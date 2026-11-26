@@ -429,7 +429,15 @@ func CountingBy(r *Runner, readBytes int64) sandbox.Counter {
 // record of the session rather than its stream.
 func RecordCounted(h Harness) bool {
 	_, one := h.(recordCounted)
-	return one || countedBeside(h)
+	_, several := h.(recordsCounted)
+	return one || several
+}
+
+// CounterKept reports whether h is counted live off a counter its run keeps
+// ([countersKept]).
+func CounterKept(h Harness) bool {
+	_, ok := h.(countersKept)
+	return ok
 }
 
 // CodexRolloutKinds is the rollout lines a Codex run's script appends.

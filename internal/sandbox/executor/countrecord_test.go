@@ -43,19 +43,9 @@ const fixtureSession = "0b5e0000-0000-4000-8000-000000000001"
 
 // The rows of records named apart from their runner ([recordFixtures]).
 const (
-	geminiChatRow    = executor.GeminiCLIName + " chat"
-	qwenChatRow      = executor.QwenCodeName + " chat"
-	openCodeCountRow = executor.OpenCodeName + " count"
+	geminiChatRow = executor.GeminiCLIName + " chat"
+	qwenChatRow   = executor.QwenCodeName + " chat"
 )
-
-// openCodeCountLine is a line of an OpenCode run's count plugin's record: kind
-// "start" its load, else a request of session's.
-func openCodeCountLine(kind, session string) string {
-	if kind == "start" {
-		return `{"type":"start"}`
-	}
-	return `{"type":"request","session":"` + session + `"}`
-}
 
 // qwenChatLine is a line of a Qwen Code chat file: kind "response" an answered
 // request's ui_telemetry line, "error" a failed attempt's, else an assistant entry.
@@ -192,18 +182,6 @@ var recordFixtures = map[string]recordFixture{
 			return []string{qwenChatLine(i, "response"), qwenChatLine(i, "assistant")}
 		},
 	},
-	openCodeCountRow: {
-		harness: executor.OpenCodeName,
-		path:    func(p executor.Paths) string { return p.OpenCodeCountRecord() },
-		earlier: []string{openCodeCountLine("start", "")},
-		request: func(i int) []string {
-			session := "ses_main"
-			if i%3 == 0 {
-				session = "ses_sub"
-			}
-			return []string{openCodeCountLine("request", session)}
-		},
-	},
 }
 
 // fixtureRecord is fixture's record of made requests, the request line of
@@ -251,9 +229,10 @@ func recordBox(t *testing.T, runner *executor.Runner, fixture recordFixture) *sa
 // EVERY RUNNER IS COUNTED LIVE: off its stream, held to a stream of requests
 // ([requestStreams]), or, where its stream shows its requests only once its
 // harness exits, off the harness's own record of the session, held to a
-// record of requests ([recordFixtures]), or off its session store
-// ([TestAHermesRunIsCountedOffItsSessionStore]). A runner neither counts nothing while
-// it runs, and fails.
+// record of requests ([recordFixtures]), off a counter its run keeps
+// ([TestAnOpenCodeRunIsCountedByTheLargerOfItsStreamAndCounter]), or off its
+// session store ([TestAHermesRunIsCountedOffItsSessionStore]). A runner
+// neither counts nothing while it runs, and fails.
 //
 // Mutation: answer no count for a runner, or count one off its stream that
 // shows its requests only at its end, and its row fails.
@@ -270,6 +249,9 @@ func TestEveryRunnerIsCountedLive(t *testing.T) {
 		}
 		switch {
 		case executor.StoreCounted(h):
+		case executor.CounterKept(h) && !executor.RecordCounted(h):
+			// COUNTED OFF ITS COUNTER beside its stream, which its own test holds
+			// to its requests.
 		case executor.RecordCounted(h) && !recorded:
 			t.Errorf("%s is counted off its own record and has no record of requests to hold its count to", h.Name())
 		case !executor.RecordCounted(h) && recorded:
@@ -598,29 +580,27 @@ func TestAQwenRunIsCountedByTheLargerOfItsStreamAndChatFile(t *testing.T) {
 }
 
 // AN OPENCODE RUN IS COUNTED BY THE LARGER OF ITS STREAM AND ITS COUNT
-// PLUGIN'S RECORD, live and at its collection alike: the stream shows the
-// main session's steps alone, the record each request the server answered,
+// PLUGIN'S COUNTER, live and at its collection alike: the stream shows the
+// main session's steps alone, the counter each request the server answered,
 // a subagent's and a compaction's included. Each is a lower bound, so the
 // larger never counts a request the run did not make.
 //
-// Mutation: count the stream alone, the record alone, or their sum, and a row
+// Mutation: count the stream alone, the counter alone, or their sum, and a row
 // goes red.
-func TestAnOpenCodeRunIsCountedByTheLargerOfItsStreamAndCountRecord(t *testing.T) {
+func TestAnOpenCodeRunIsCountedByTheLargerOfItsStreamAndCounter(t *testing.T) {
 	t.Parallel()
 	runner := executor.New(executor.OpenCode{})
-	record := recordFixtures[openCodeCountRow]
 	for _, c := range []struct {
 		name             string
 		streamed, record int
 		want             int
 	}{
 		{"a subagent's requests the stream never shows", 4, 7, 7},
-		{"a record behind the stream", 5, 2, 5},
+		{"a counter behind the stream", 5, 2, 5},
 	} {
-		b := recordBox(t, runner, record)
+		b := box(t, runner)
 		p := executor.PathsFor(b)
-		lines, _ := fixtureRecord(record, c.record, 0)
-		b.Put(record.path(p), lines)
+		b.Put(p.OpenCodeCount(), keptLine(strconv.Itoa(c.record)))
 		out := executor.OpenCode{}.Output(p)
 		stream := requestStreams[executor.OpenCodeName](c.streamed)
 		b.Put(out.Stdout, stream)
@@ -640,13 +620,13 @@ func TestAnOpenCodeRunIsCountedByTheLargerOfItsStreamAndCountRecord(t *testing.T
 }
 
 // A CAPPED OPENCODE RUN WHOSE COUNT PLUGIN NEVER LOADED IS NEVER JUDGED WITHIN
-// ITS CAP: its record holds no start line, so nothing recorded the requests
-// the stream cannot show. Live, once the stream shows a request, the count
+// ITS CAP: it wrote no counter, so nothing counted the requests the stream
+// cannot show. Live, once the stream shows a request, the count
 // holds a request undecided, so the watch ends the run past what its cap
 // allows; collected, the run is never a success, and says why.
 //
-// Mutation: read a record with no start line as none, live or at collection,
-// and a check goes red.
+// Mutation: read no counter as a count of none, live or at collection, and a
+// check goes red.
 func TestACappedOpenCodeRunWhoseCountPluginNeverLoadedIsNeverJudgedWithin(t *testing.T) {
 	t.Parallel()
 	runner := executor.New(executor.OpenCode{})
@@ -665,7 +645,7 @@ func TestACappedOpenCodeRunWhoseCountPluginNeverLoadedIsNeverJudgedWithin(t *tes
 		t.Errorf("collected under a cap of 10: success %v, error %q (%v); want a failure saying the plugin never "+
 			"loaded", res.Success, res.Error, err)
 	}
-	b.Put(p.OpenCodeCountRecord(), openCodeCountLine("start", "")+"\n")
+	b.Put(p.OpenCodeCount(), keptLine("0"))
 	if res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: 10}, queue.NewAnswerBudget(nil)); err != nil ||
 		!res.Success {
 		t.Errorf("with the plugin loaded: success %v, error %q (%v); want the success it reported", res.Success,

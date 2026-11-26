@@ -75,37 +75,13 @@ func (m *maxCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.Reque
 		}
 	}
 	out := reachOf(counts...)
-	// A RECORD THAT NEVER STARTED while the stream shows a request may hide
+	// A COUNTER THAT NEVER STARTED while the stream shows a request may hide
 	// every request it should have held: the run is not judged within its cap
-	// ([armedRecord]).
+	// ([armedCounter]).
 	if unarmed && len(counts) > 0 && counts[0].Requests > 0 {
 		out.Undecided = max(out.Undecided, 1)
 	}
 	return out, errors.Join(errs...)
-}
-
-// armedRecord is a record a capped run must have started writing: one a
-// plugin of the run's writes, which says it loaded by its first line. A
-// capped run whose record never started is never judged within its cap.
-type armedRecord interface {
-	recordCounted
-	// unarmed is why a run capped at turnCap had nothing recording its requests.
-	unarmed(turnCap int) string
-}
-
-// armedTally is a record's count that knows whether its record started.
-type armedTally interface {
-	armed() bool
-}
-
-// armed reports whether c's record is not one that must start ([armedRecord]),
-// or has started.
-func (c *recordCount) armed() bool {
-	if _, ok := c.harness.(armedRecord); !ok {
-		return true
-	}
-	t, ok := c.rec.(armedTally)
-	return ok && t.armed()
 }
 
 // reachOf is counts read as one: the most requests any shows, and undecided
@@ -319,9 +295,6 @@ func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, stre
 				return sandbox.RequestCount{}, "", err
 			}
 			counts = append(counts, count)
-			if a, ok := rc.(armedRecord); ok && turnCap > 0 && !c.armed() && unheld == "" {
-				unheld = a.unarmed(turnCap)
-			}
 		}
 	}
 	return reachOf(counts...), unheld, nil

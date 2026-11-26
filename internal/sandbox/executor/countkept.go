@@ -94,7 +94,7 @@ func (c *counterRecord) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.
 func (c *counterRecord) armed() bool { return c.started }
 
 // armedCounter is a part of a [maxCount] that knows whether what it reads
-// started being written ([armedRecord], [counterRecord]).
+// started being written ([counterRecord]).
 type armedCounter interface {
 	armed() bool
 }

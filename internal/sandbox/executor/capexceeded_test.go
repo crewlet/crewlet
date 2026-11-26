@@ -138,11 +138,9 @@ func collectCapped(t *testing.T, h executor.Harness, stream string, turnCap int)
 		}
 	}
 	if h.Name() == executor.OpenCodeName {
-		// ITS COUNT PLUGIN'S RECORD BESIDE IT, loaded: a line for each step the
-		// stream names.
-		made := strings.Count(stream, `"type":"step_start"`)
-		record := `{"type":"start"}` + "\n" + strings.Repeat(`{"type":"request","session":"s"}`+"\n", made)
-		b.Put(p.OpenCodeCountRecord(), record)
+		// ITS COUNT PLUGIN'S COUNTER BESIDE IT, loaded: a request for each step
+		// the stream names.
+		b.Put(p.OpenCodeCount(), keptLine(strconv.Itoa(strings.Count(stream, `"type":"step_start"`))))
 	}
 	if h.Name() == executor.GeminiCLIName {
 		// ITS RECEIVER'S COUNT BESIDE IT, which its collection counts: as many

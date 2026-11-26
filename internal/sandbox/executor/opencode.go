@@ -1431,15 +1431,15 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	if req.WebDenied {
 		plugins = append(plugins, "-opencode.tool.webfetch", "-opencode.tool.websearch")
 	}
-	// A CAPPED RUN'S COUNT PLUGIN, recording each request its server answers
-	// for the turn cap ([openCodeCountRecord]).
+	// A CAPPED RUN'S COUNT PLUGIN, counting each request its server answers
+	// for the turn cap ([openCodeCountCounter]).
 	if req.Limits.MaxTurns > 0 {
 		if err := box.WriteFile(ctx, paths.OpenCodeCountPlugin()+"/"+openCodeSteerEntry, openCodeCountPlugin); err != nil {
 			return "", fmt.Errorf("executor: writing OpenCode's count plugin: %w", err)
 		}
 		plugins = append(plugins, map[string]any{
 			"package": paths.OpenCodeCountPlugin(),
-			"options": map[string]string{"file": paths.OpenCodeCountRecord()},
+			"options": map[string]string{"file": paths.OpenCodeCount()},
 		})
 	}
 	// AND ON EVERY RUN THE PLUGIN THAT KEEPS [openCodeHarnessEnv] OUT OF THE
@@ -2371,7 +2371,7 @@ func (OpenCode) notesOffWhy() string {
 
 // artifactFiles is the files an OpenCode run leaves in its box of its own.
 func (OpenCode) artifactFiles(p Paths) []string {
-	return []string{p.OpenCodeConfig(), p.OpenCodeRenewExport(), p.OpenCodeCountRecord()}
+	return []string{p.OpenCodeConfig(), p.OpenCodeRenewExport(), p.OpenCodeCount(), p.OpenCodeCount() + ".next"}
 }
 
 // artifactDirs is the directories an OpenCode run leaves in its box of its
