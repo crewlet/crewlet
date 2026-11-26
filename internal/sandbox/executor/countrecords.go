@@ -119,17 +119,17 @@ func (c *copilotJournalCount) Skipped(line LongLine) {
 func (c *copilotJournalCount) requests() int  { return c.n + c.compactions }
 func (c *copilotJournalCount) undecided() int { return c.unread }
 
-// countedRecords implements [recordsCounted]: the chat file and the
-// telemetry, each a lower bound of the run's requests and neither the whole.
-// The chat file shows each main-model response at once (at most 0.14 s behind
-// it, measured on 0.70.0) and never a side call on the flash model; the
-// telemetry shows the side calls too (41 for 41), but a second at a time, and
-// an exit that skips Gemini CLI's flush (its own turn limit's, exit 53, or an
-// end the engine asks) loses its last unflushed batch (8 of 20 at a cap of
-// 20). So the count is their larger. NOT COUNTED: side calls in that last
-// second before such an exit.
+// countedRecords implements [recordsCounted]: the chat file, beside the
+// telemetry's counter ([GeminiCLI.keptCounters]), each a lower bound of the
+// run's requests and neither the whole. The chat file shows each main-model
+// response at once (at most 0.14 s behind it, measured on 0.70.0) and never a
+// side call on the flash model; the telemetry shows the side calls too (41 for
+// 41), but a batch at a time, and an exit that skips Gemini CLI's flush (its
+// own turn limit's, exit 53, or an end the engine asks) loses its last
+// unflushed batch (8 of 20 at a cap of 20). So the count is their larger. NOT
+// COUNTED: side calls in that last batch before such an exit.
 func (GeminiCLI) countedRecords() []recordCounted {
-	return []recordCounted{geminiChatRecord{}, geminiTelemetryRecord{}}
+	return []recordCounted{geminiChatRecord{}}
 }
 
 // geminiChatRecord is a Gemini CLI run's chat file as a record its requests
@@ -216,56 +216,6 @@ func jsTruthy(v json.RawMessage) bool {
 		return json.Unmarshal([]byte(s), &n) != nil || n != 0
 	}
 }
-
-// geminiTelemetryRecord is a Gemini CLI run's own telemetry file as a record
-// its requests are counted off ([GeminiCLI.countedRecords]), live and at its
-// collection alike.
-type geminiTelemetryRecord struct{}
-
-// liveRecord implements [recordCounted]: the run's own telemetry file, at the
-// run's own path, cleared before the run starts ([Paths.GeminiTelemetry]): no
-// pointer to read. IT IS LARGE, about 130 KB a request (measured on 0.70.0:
-// request metadata, and the system instructions and tool definitions Gemini
-// CLI sends, never the messages), so a tick at the fastest measured pace (31
-// requests in 2 s) reads some 4 MB, under [countReadBytes]. BOUNDED BY THE CAP:
-// pinned for a capped run alone, it holds at most (cap + 1 + one tick's ~31)
-// requests before the watch ends the run, until the next launch clears it or
-// the box goes. IT LAGS, written a second at a time (at most 1.1 s, measured).
-//
-//nolint:unparam // the interface's: the runners whose scripts find their record read a pointer that can fail.
-func (geminiTelemetryRecord) liveRecord(_ context.Context, _ sandbox.Sandbox, paths Paths) (string, int, bool, error) {
-	return paths.GeminiTelemetry(), 0, true, nil
-}
-
-// recordTally implements [recordCounted].
-func (geminiTelemetryRecord) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally, error) {
-	return &geminiTelemetryCount{}, nil
-}
-
-// collectsFromRecord implements [recordCollected]: the stream states no request
-// the side calls make, and the telemetry does.
-func (geminiTelemetryRecord) collectsFromRecord() {}
-
-// geminiResponse is the line of the telemetry file, a JSON object printed whole
-// a field a line, that names one model response: each request answered, its
-// side calls on the flash model included, a request retried after a 429 or a
-// 500 once (measured on 0.70.0: 31 main and 10 side calls of 41 at the stand-in;
-// 6 for 6 answered beside 2 failed attempts).
-var geminiResponse = regexp.MustCompile(`^ *"event\.name": "gemini_cli\.api_response",$`)
-
-// geminiTelemetryCount is a telemetry file's count of its responses.
-type geminiTelemetryCount struct{ n int }
-
-func (g *geminiTelemetryCount) Line(line []byte) {
-	if geminiResponse.Match(line) {
-		g.n++
-	}
-}
-
-// Skipped is no response: the line naming one is that field alone.
-func (g *geminiTelemetryCount) Skipped(LongLine) {}
-func (g *geminiTelemetryCount) requests() int    { return g.n }
-func (g *geminiTelemetryCount) undecided() int   { return 0 }
 
 // liveRecord implements [recordCounted]: the main thread's session.jsonl the
 // script found for the run's session, and its lines as the run began

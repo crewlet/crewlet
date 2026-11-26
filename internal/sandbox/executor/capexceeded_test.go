@@ -145,14 +145,13 @@ func collectCapped(t *testing.T, h executor.Harness, stream string, turnCap int)
 		b.Put(p.OpenCodeCountRecord(), record)
 	}
 	if h.Name() == executor.GeminiCLIName {
-		// ITS TELEMETRY BESIDE IT, the record its collection counts: as many
+		// ITS RECEIVER'S COUNT BESIDE IT, which its collection counts: as many
 		// responses as the stream's own record states requests.
 		made := 0
 		if m := regexp.MustCompile(`"requests":([0-9]+)`).FindStringSubmatch(stream); m != nil {
 			made, _ = strconv.Atoi(m[1])
 		}
-		record, _ := fixtureRecord(recordFixtures[geminiTelemetryRow], made, 0)
-		b.Put(p.GeminiTelemetry(), record)
+		b.Put(p.GeminiCount(), keptLine(strconv.Itoa(made)))
 	}
 	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: turnCap}, queue.NewAnswerBudget(nil))
 	if err != nil {
