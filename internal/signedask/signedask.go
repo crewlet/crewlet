@@ -153,6 +153,16 @@
 // assistant frame is encrypted under the fleet keyring before it is sealed as
 // well, because it carries the person's conversation and a seal hides nothing.
 //
+// THE EXPIRY IS THE SENDING NODE'S INSTANT, JUDGED ON THE RECEIVING NODE'S
+// CLOCK, as a request's deadline is, so a one-way channel states its allowance
+// for two clocks as a request channel does ([ClockAllowance], which [NewOneWay]
+// takes as [New] does), and a receiver believes a frame until its expiry plus
+// that allowance. A receiver remembers no frame, so every copy of one is
+// believed as long as the original: what keeps a copy harmless inside the
+// allowance is what the channel's receiver makes of it, which is the channel's
+// to weigh before it states one. A channel built without one judges the expiry
+// on the receiving node's clock alone.
+//
 // # And a read whose answer is shown
 //
 // One request-and-reply channel carries no instruction either: the LIVE RELAY
@@ -233,7 +243,7 @@ type Channel[Q Request, R Reply] struct {
 	apart time.Duration
 }
 
-// Option is a choice a channel is built with ([New]).
+// Option is a choice a channel is built with ([New], [NewOneWay]).
 type Option func(*options)
 
 // options is what the [Option]s a channel was built with chose.
@@ -242,15 +252,41 @@ type options struct {
 }
 
 // ClockAllowance is how far apart, at most, the clocks of the node that sends a
-// request and the node that takes it may stand: the taking node admits a request
-// until its deadline plus apart by its own clock, and remembers its id exactly as
-// long — or a replay arriving after it forgot the id, inside the allowance, would
-// be taken again. Each channel states its own, because what a wider window costs
-// is a replay at a node that restarted inside it, and what a replay does is the
-// channel's to weigh. A channel built without it judges the sender's deadline on
-// its own clock, as every channel did. [New] refuses a negative one.
+// request or a frame and the node that takes it may stand. A request's taking
+// node admits it until its deadline plus apart by its own clock, and remembers
+// its id exactly as long — or a replay arriving after it forgot the id, inside
+// the allowance, would be taken again. A one-way frame's receiver believes it
+// until its expiry plus apart, remembering nothing. Each channel states its
+// own, because a wider window is a longer one for a replay too, and what a
+// replay does is the channel's to weigh. A channel built without it judges the
+// sender's instant on its own clock alone. [New] and [NewOneWay] refuse a
+// negative one.
 func ClockAllowance(apart time.Duration) Option {
 	return func(o *options) { o.apart = apart }
+}
+
+// choose is what opts choose for the channel name, refusing a negative clock
+// allowance, which would refuse a request before its deadline or a frame before
+// its expiry, and is a wiring fault in the channel that states it.
+func choose(name string, opts []Option) (options, error) {
+	var chosen options
+	for _, opt := range opts {
+		opt(&chosen)
+	}
+	if chosen.apart < 0 {
+		return chosen, fmt.Errorf("signedask: %s: a clock allowance of %v is negative — it is how "+
+			"far two nodes' clocks may stand apart, zero or more", name, chosen.apart)
+	}
+	return chosen, nil
+}
+
+// allowed is the clause a stale sentence names its channel's clock allowance
+// in, empty where the channel states none.
+func allowed(apart time.Duration) string {
+	if apart <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(", and the %v this channel allows two nodes' clocks to stand apart,", apart)
 }
 
 // New builds a node's half of the channel name from the fleet keyring — Tier A
@@ -266,17 +302,12 @@ func New[Q Request, R Reply](name string, ring recordseal.Keyring, opts ...Optio
 		return nil, errors.New("signedask: a channel needs a name — it is the key domain " +
 			"its envelopes are signed under")
 	}
-	var chosen options
-	for _, opt := range opts {
-		opt(&chosen)
-	}
-	if chosen.apart < 0 {
-		return nil, fmt.Errorf("signedask: %s: a clock allowance of %v is negative — it is how "+
-			"far two nodes' clocks may stand apart, zero or more", name, chosen.apart)
+	chosen, err := choose(name, opts)
+	if err != nil {
+		return nil, err
 	}
 	c := &Channel[Q, R]{requestDomain: name + ".request", replyDomain: name + ".reply",
 		apart: chosen.apart}
-	var err error
 	if c.requests, err = recordseal.NewSigner(c.requestDomain, ring); err != nil {
 		return nil, fmt.Errorf("signedask: %s: sign the requests this node sends: %w", name, err)
 	}
@@ -502,12 +533,8 @@ func (g *Guard) take(id string, deadline time.Time, apart time.Duration, now tim
 		return "the request names no deadline, so nothing bounds how long its id " +
 			"would have to be remembered"
 	case !now.Before(until):
-		allowed := ""
-		if apart > 0 {
-			allowed = fmt.Sprintf(", and the %v this channel allows two nodes' clocks to stand apart,", apart)
-		}
 		return fmt.Sprintf("the request's deadline %s%s had passed when it arrived — "+
-			"nobody is waiting for its answer", deadline.UTC().Format(time.RFC3339Nano), allowed)
+			"nobody is waiting for its answer", deadline.UTC().Format(time.RFC3339Nano), allowed(apart))
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
