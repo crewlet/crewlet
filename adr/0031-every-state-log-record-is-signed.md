@@ -38,6 +38,8 @@
   - `internal/assistant/live.TestAFrameTheFleetDidNotSealIsDropped`
   - `internal/estate.TestADataNodeRunsNothingOfARequestItsBuildCannotReadWhole`
   - `internal/signedask.TestARequestIsTakenOnceUntilItsDeadlinePlusItsChannelsAllowance`
+  - `internal/engine.TestAnAssistantFrameSealedOnAClockAnHourBehindIsShown`
+  - `internal/assistant/live.TestACopyOfAFrameShowsNothingTwiceOrOutOfOrder`
 - **Cost-when-tried:** both readers shipped handing the frame on, and neither failed as a signature bug. The applier put the framed bytes on `Record.Payload`, which every domain decodes, so every record came back `invalid character 'c' looking for beginning of value` from inside the apply transaction — the position never moved, health read the node as BEHIND rather than broken, and it shed its seats to a peer that would have done the same. The change feed read the same bytes and acknowledged each one under its own rule for a record it cannot decode, so every notification in the company stopped.
 - **Tag-status:** unreleased
 
@@ -327,6 +329,20 @@ under the keyring's AEAD before it is sealed, with the turn as associated
 data, because it carries what the person asked and what their reads returned,
 and a seal hides nothing. The replay that fills a follower's gaps and the Stop
 are instruction channels, listed above.
+
+A frame's validity is the running node's instant, judged on the following
+node's clock, and two machines' clocks stand up to two hours apart before
+`clock_skew` is raised, so a follower whose clock ran more than the validity
+ahead refused every frame and showed the turn only at each keepalive's replay.
+The channel states an allowance for two clocks (`live.FrameClockAllowance`,
+two hours, the option `signedask.NewOneWay` takes as `signedask.New` does), and
+a follower believes a frame until its validity and that allowance have passed
+by its own clock. A copy replayed inside them, which opens on its own turn
+alone, shows nothing twice and nothing out of order: a follower writes a frame
+only as the seq after the last it wrote, which is the frame the running node
+numbered there, and a copy further on makes it ask the running node for what
+it missed, as a lost frame does.
+
 ## Amendment: the embedded broker authenticates its connections
 
 The premise this record opens with — the broker has no authentication of its

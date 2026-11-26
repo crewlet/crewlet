@@ -240,6 +240,13 @@ hours of each other:
   of the trim duty, from the previous holder's instant; and
   [`maintenance_open`](../reference/alarms.md#every-alarm), from the instant
   the entering node stamped, which can be raised at once or two hours late.
+- A node streaming a turn of Ask Crewlet that
+  [another node runs](../reference/api-endpoints.md#the-turns-stream) believes
+  each frame the running node tells the fleet until thirty seconds after it was
+  sealed, by the running node's clock, and two hours more by its own. A node
+  whose clock runs further ahead of the running node's than that refuses every
+  frame, and shows the turn only as it asks the running node for what it
+  missed, at each fifteen-second keepalive.
 
 Who holds a seat, a duty or a node's presence is not among them, nor how long
 its lease has left on Settings › Nodes and in `fleet_health`: a lease is judged,
@@ -265,9 +272,9 @@ too; on an external NATS cluster the server leading the register's stream. So
 while no node raises it, every data node and that member keep within an hour of
 the fleet's clock, and any two of them — every member of an embedded broker
 among them — within two hours of each other, inside every margin above. A rule
-judged on the clock of a node that runs seats, a turn's hold, a capture's or a
-standby's age, a box read's or an MCP test's admission, a stop's or a run's
-give-up above, rests on a
+judged on the clock of a node that runs seats or serves the dashboard, a turn's
+hold, a capture's or a standby's age, a box read's or an MCP test's admission,
+a stop's or a run's give-up, or an Ask Crewlet frame's expiry above, rests on a
 clock the alarm measures only where that node holds data too: a node without
 the `data` role writes no row to the register, so nothing measures its clock,
 and NTP on it is all that keeps it inside the bound. With two data nodes

@@ -41,7 +41,9 @@ func AssistantFleet(e *Engine) (*live.Fleet, error) {
 
 // assistantWires are the assistant's three channels across the fleet, each
 // over the fleet keyring in a key domain of its own: a turn's frames, sealed
-// one way, and the replay and stop a node asks the running node for.
+// one way and believed within the allowance the assistant states for two
+// nodes' clocks ([live.FrameClockAllowance]), and the replay and stop a node
+// asks the running node for.
 type assistantWires struct {
 	frames  *signedask.OneWay[live.Sealed]
 	replays *signedask.Channel[live.ReplayRequest, live.ReplayReply]
@@ -57,7 +59,8 @@ func newAssistantWires(ring recordseal.Keyring) (assistantWires, error) {
 		w   assistantWires
 		err error
 	)
-	if w.frames, err = signedask.NewOneWay[live.Sealed](live.FrameChannel, ring); err != nil {
+	if w.frames, err = signedask.NewOneWay[live.Sealed](live.FrameChannel, ring,
+		signedask.ClockAllowance(live.FrameClockAllowance)); err != nil {
 		return assistantWires{}, fmt.Errorf("engine: the assistant's frame channel: %w", err)
 	}
 	if w.replays, err = signedask.New[live.ReplayRequest, live.ReplayReply](live.ReplayChannel, ring); err != nil {
