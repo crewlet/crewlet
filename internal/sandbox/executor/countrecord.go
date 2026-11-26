@@ -70,7 +70,7 @@ func (m *maxCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.Reque
 		if err != nil {
 			errs = append(errs, err)
 		}
-		if rc, ok := p.(*recordCount); ok && !rc.armed() {
+		if a, ok := p.(armedCounter); ok && !a.armed() {
 			unarmed = true
 		}
 	}
@@ -284,15 +284,32 @@ func (r *Runner) collectedRecord(ctx context.Context, box sandbox.Sandbox, rc re
 	return c.read(ctx, box, true)
 }
 
-// collectedRecords is the requests a harness counted off several records shows
-// once its job is over ([recordsCounted]): the largest of streamed, its
-// stream's count of the records whose lines its script appends there, and
-// each record its collection reads itself ([recordCollected]), as [maxCount]
-// reads them live.
-func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, rs recordsCounted,
-	streamed sandbox.RequestCount, turnCap int) (sandbox.RequestCount, string, error) {
+// collectedRecords is the requests a harness counted off several records or
+// counters shows once its job is over ([countedBeside]): the largest of
+// streamed, its stream's count of the records whose lines its script appends
+// there, each record its collection reads itself ([recordCollected]) and each
+// counter it keeps ([countersKept]), as [maxCount] reads them live.
+func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, streamed sandbox.RequestCount,
+	turnCap int) (sandbox.RequestCount, string, error) {
 
 	counts, unheld := []sandbox.RequestCount{streamed}, ""
+	if ck, ok := r.harness.(countersKept); ok {
+		for _, k := range ck.keptCounters() {
+			c := r.keptCount(k)
+			count, err := c.Read(ctx, box)
+			if err != nil {
+				return sandbox.RequestCount{}, "", err
+			}
+			counts = append(counts, count)
+			if turnCap > 0 && !c.armed() && unheld == "" {
+				unheld = k.unarmed(turnCap)
+			}
+		}
+	}
+	rs, ok := r.harness.(recordsCounted)
+	if !ok {
+		return reachOf(counts...), unheld, nil
+	}
 	for _, rc := range rs.countedRecords() {
 		if collected, ok := rc.(recordCollected); ok {
 			c := &recordCount{harness: collected, bound: r.lineBound, readBytes: math.MaxInt64,

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"slices"
@@ -428,8 +429,7 @@ func CountingBy(r *Runner, readBytes int64) sandbox.Counter {
 // record of the session rather than its stream.
 func RecordCounted(h Harness) bool {
 	_, one := h.(recordCounted)
-	_, several := h.(recordsCounted)
-	return one || several
+	return one || countedBeside(h)
 }
 
 // CodexRolloutKinds is the rollout lines a Codex run's script appends.
@@ -442,8 +442,8 @@ const MuseTraceNeedle = museTraceNeedle
 // record in box ([recordCollected]), or its records beside a stream that counts
 // none of them ([recordsCounted]); none for a harness counted off its stream.
 func CollectedRecordCount(ctx context.Context, r *Runner, box sandbox.Sandbox) (sandbox.RequestCount, error) {
-	if rs, ok := r.harness.(recordsCounted); ok {
-		count, _, err := r.collectedRecords(ctx, box, rs, sandbox.RequestCount{}, 0)
+	if countedBeside(r.harness) {
+		count, _, err := r.collectedRecords(ctx, box, sandbox.RequestCount{}, 0)
 		return count, err
 	}
 	rc, ok := r.harness.(recordCollected)
@@ -471,3 +471,24 @@ func CheckoutSkipLogs(p Paths) map[string]string {
 	}
 	return logs
 }
+
+// keptHarness is a harness counted also off one counter its run keeps
+// ([countersKept]), named in the work directory.
+type keptHarness struct {
+	Harness
+	name string
+}
+
+func (k keptHarness) keptCounters() []keptCounter { return []keptCounter{testCounter(k.name)} }
+
+// testCounter is a counter kept at its name in the work directory.
+type testCounter string
+
+func (t testCounter) counterPath(p Paths) string { return p.WorkDir() + "/" + string(t) }
+func (testCounter) unarmed(turnCap int) string {
+	return fmt.Sprintf("this run had a cap of %d and nothing counted its requests", turnCap)
+}
+
+// WithKeptCounter is h counted also off a counter kept at name in the work
+// directory, beside its stream.
+func WithKeptCounter(h Harness, name string) Harness { return keptHarness{Harness: h, name: name} }
