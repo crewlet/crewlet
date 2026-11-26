@@ -2,7 +2,17 @@
 
 - **Status:** accepted
 - **Authority:** `internal/browser/screen`
-- **Enforced-by:** `internal/browser/screen.TestTheBoxsScreenReachesTheHubOnlyWhileWatched`, `internal/api/mcpbridge.TestTheBrowserRoutesReachTheHubOnlyThroughTheirToken`, `internal/api/mcpbridge.TestABrowserCallReachingItsOpeningAsItEndsIsTurnedAwayToAskAgain`, `internal/api/mcpbridge.TestABrowserPostIsRelayedToTheSeatsHolder`, `internal/sandbox/executor.TestARelayStartsOnTheTokenOfTheSessionItsBoxStarted`, `internal/sandbox/executor.TestEveryRunnersJobRunsItsRelayBesideItsHarness`, `internal/sandbox.TestOnlyAReadyBrowserAtOrAboveTheFloorIsWiredToItsRun`, `internal/browser.TestAFrameIsTakenOnlyWhereItsBytesAreTheJPEGItsMetadataNames`, `internal/browser/boxhelper/live.TestNoFrameLeavesTheBoxWhileNobodyWatches`, `internal/browser/boxhelper/live.TestTheRelayCarriesItsTokenOnNoCommandLineAndInNoLog`
+- **Enforced-by:**
+  - `internal/browser/screen.TestTheBoxsScreenReachesTheHubOnlyWhileWatched`
+  - `internal/api/mcpbridge.TestTheBrowserRoutesReachTheHubOnlyThroughTheirToken`
+  - `internal/api/mcpbridge.TestABrowserCallReachingItsOpeningAsItEndsIsTurnedAwayToAskAgain`
+  - `internal/api/mcpbridge.TestABrowserPostIsRelayedToTheSeatsHolder`
+  - `internal/sandbox/executor.TestARelayStartsOnTheTokenOfTheSessionItsBoxStarted`
+  - `internal/sandbox/executor.TestEveryRunnersJobRunsItsRelayBesideItsHarness`
+  - `internal/sandbox.TestOnlyAReadyBrowserAtOrAboveTheFloorIsWiredToItsRun`
+  - `internal/browser.TestAFrameIsTakenOnlyWhereItsBytesAreTheJPEGItsMetadataNames`
+  - `internal/browser/boxhelper/live.TestNoFrameLeavesTheBoxWhileNobodyWatches`
+  - `internal/browser/boxhelper/live.TestTheRelayCarriesItsTokenOnNoCommandLineAndInNoLog`
 - **Measured:** on 2026-11-25, on Chrome for Testing 153.0.8010.52, the newest patch of each major from 154 to 159 and Playwright's expected 159.0.8154.6, three runs each: from 154 on, a screencast held to one frame in flight keeps one frame unacknowledged and sends the last picture painted 9 to 19 ms after its acknowledgement, while 153 keeps three and sends it only once the page paints again, so on the older builds a box takes one capture of its own once its screen falls quiet; and on 2026-11-26, on a 12-core Linux host outside a container, at each pinned Chromium with its Node, a job's relay held 56 to 65 MiB resident, the supervisor 3 to 10 MiB more with its live view attached than without it, and the supervisor and Chromium together 30 to 43 MiB more while the screen was watched at two frames a second than while it was not
 - **Tag-status:** unreleased
 
