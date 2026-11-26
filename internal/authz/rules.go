@@ -2098,14 +2098,14 @@ const (
 // assistantNever is THE HUMAN-ONLY LIST: every verb the Dashboard Assistant
 // never takes, each with a reviewer's reason and the person's sentence
 // (ADR-0052). Every other verb is the person's own (ADR-0050, ADR-0051).
-// FIVE KINDS AND NO OTHER; a verb joins only in a reviewed diff that names
+// SIX KINDS AND NO OTHER; a verb joins only in a reviewed diff that names
 // which: a sign-in or session ceremony; an answer or body carrying a
 // credential in clear (it would sit in a model's context and stored
 // proposal); the assistant's own decisions; a gesture whose effect a grant
 // would falsify (spend outside the turn's meter, a render or check result only
-// its source reports); a person's approval of an agent's call. Seat-only verbs
-// are kept out by parity alone. BUILT AT FIRST USE: Gitlet's push hook pays
-// every init.
+// its source reports); an agent seat's own verb, which no person takes; a
+// person's approval of an agent's call. BUILT AT FIRST USE: Gitlet's push hook
+// pays every init.
 var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 	return map[Action]neverEntry{
 		ActionCredentialWrite: {"a machine token's mint answers the token in clear, and revoking " +
