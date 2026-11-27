@@ -3,6 +3,7 @@ package executor_test
 import (
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -32,13 +33,17 @@ const (
 )
 
 // otlpLogs is an export of responses answered requests' log records, each
-// beside its request's, and one record whose body quotes the event's name.
+// beside its request's.
 func otlpLogs(responses int) string {
 	var records []string
 	for range responses {
 		records = append(records, `{"attributes":[`+geminiRequestAttr+`]}`, `{"attributes":[`+geminiResponseAttr+`]}`)
 	}
-	records = append(records, `{"body":{"stringValue":"`+strings.ReplaceAll(geminiResponseAttr, `"`, `\"`)+`"}}`)
+	return otlpRecords(records...)
+}
+
+// otlpRecords is an export of records.
+func otlpRecords(records ...string) string {
 	return `{"resourceLogs":[{"scopeLogs":[{"logRecords":[` + strings.Join(records, ",") + `]}]}]}`
 }
 
@@ -115,35 +120,52 @@ func (r *countReceiver) counted(t *testing.T) (string, int) {
 	return strings.TrimSpace(string(raw)), len(raw)
 }
 
-func countIs(n int) string { return fmt.Sprintf(`{"started":true,"requests":%d}`, n) }
+// awaitCounted waits for r's counter to hold want, which the receiver writes
+// once it has handled a connection the test cannot read an answer on.
+func (r *countReceiver) awaitCounted(t *testing.T, want, what string) {
+	t.Helper()
+	for range 500 {
+		if got, _ := r.counted(t); got == want {
+			return
+		}
+		// A BOUND ON THE RECEIVER'S HANDLING, never what decides: the counter does.
+		time.Sleep(20 * time.Millisecond) //fixedwait:liveness
+	}
+	got, _ := r.counted(t)
+	t.Fatalf("%s: the counter holds %q, want %q", what, got, want)
+}
+
+func countIs(n, undecided int) string {
+	return fmt.Sprintf(`{"started":true,"requests":%d,"undecided":%d}`, n, undecided)
+}
 
 // THE GEMINI COUNT RECEIVER COUNTS EACH RESPONSE AND KEEPS A COUNTER, NEVER A
-// RECORD: an export's answered requests (never a request's record, nor a body
-// that quotes the event) add to one line, rewritten whole, whose size is the
+// RECORD: an export's answered requests (never a request's record) add to one
+// line, rewritten whole, nothing undecided, whose size is the
 // same after one export and after five hundred, with nothing else written
 // beside it; traces and metrics count nothing; a gzipped export counts as
 // plain; and an export far past any buffer is counted as it streams, the
 // receiver holding none of it.
 //
-// Mutation: append a line an export, count the request records or every
-// mention, count traces, or hold a body whole, and a check goes red.
+// Mutation: append a line an export, count the request records, count traces,
+// or hold a body whole, and a check goes red.
 func TestTheGeminiCountReceiverCountsEachResponseAndKeepsACounter(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	r := startCountReceiver(t, dir)
-	if got, _ := r.counted(t); got != countIs(0) {
+	if got, _ := r.counted(t); got != countIs(0, 0) {
 		t.Fatalf("a receiver that listens holds %q, want it started at 0", got)
 	}
 	r.logs(t, 3)
 	got, first := r.counted(t)
-	if got != countIs(3) {
+	if got != countIs(3, 0) {
 		t.Fatalf("one export of 3 responses holds %q", got)
 	}
 	for range 500 {
 		r.logs(t, 3)
 	}
 	got, later := r.counted(t)
-	if got != countIs(1503) || first != len(countIs(3))+1 || later != len(countIs(1503))+1 || later > 64 {
+	if got != countIs(1503, 0) || first != len(countIs(3, 0))+1 || later != len(countIs(1503, 0))+1 || later > 64 {
 		t.Fatalf("after 501 exports the counter holds %q in %d bytes (%d after one), want 1503 in its one line",
 			got, later, first)
 	}
@@ -160,7 +182,7 @@ func TestTheGeminiCountReceiverCountsEachResponseAndKeepsACounter(t *testing.T) 
 	if status := r.post(t, http.MethodPost, "/"+r.token+"/v1/logs", "application/json", &zipped, true); status != http.StatusOK {
 		t.Errorf("a gzipped export was answered %d", status)
 	}
-	if got, _ := r.counted(t); got != countIs(1505) {
+	if got, _ := r.counted(t); got != countIs(1505, 0) {
 		t.Fatalf("after traces, metrics and a gzipped export of 2 the counter holds %q, want 1505", got)
 	}
 
@@ -197,7 +219,7 @@ func TestTheGeminiCountReceiverCountsEachResponseAndKeepsACounter(t *testing.T) 
 	if status := <-done; status != http.StatusOK {
 		t.Fatalf("the long export was answered %d", status)
 	}
-	if got, _ := r.counted(t); got != countIs(1507) {
+	if got, _ := r.counted(t); got != countIs(1507, 0) {
 		t.Fatalf("after a 512 MiB export of 2 responses the counter holds %q, want 1507", got)
 	}
 	entries, _ := os.ReadDir(dir)
@@ -210,42 +232,50 @@ func TestTheGeminiCountReceiverCountsEachResponseAndKeepsACounter(t *testing.T) 
 	}
 }
 
-// THE GEMINI COUNT RECEIVER COUNTS NOTHING IT WAS NOT SENT AS AN EXPORT, AND
-// LIVES ON: a wrong token, another path, another method, another content type
-// or encoding, a body that is not one JSON object, one cut off mid-way and a
-// gzip that does not inflate each leave the count as it was, are refused, and
-// the next export still counts.
+// THE GEMINI COUNT RECEIVER COUNTS NOTHING IT WAS NOT SENT AS AN EXPORT, DOUBTS
+// ONLY WHAT BORE ITS TOKEN, AND LIVES ON: a request without its token (wrong,
+// cut short, none) is refused and changes nothing, so nothing outside the run
+// can make its count undecided; a request bearing it that it cannot count whole
+// (another signal, another method, another content type, a body that is not
+// one JSON object, a gzip that does not inflate, a body cut off by its sender)
+// is refused and raises the undecided by the responses the body names, one at
+// least; and the next export still counts.
 //
-// Mutation: compare the token loosely, take any method, commit a count before
-// the body ends, or count a body that is not one object, and a row goes red.
+// Mutation: compare the token loosely, doubt a request without the token, take
+// any method, commit a body before it ends, count a body that is not one
+// object, or doubt nothing it refused, and a row goes red.
 func TestTheGeminiCountReceiverCountsNothingItWasNotSent(t *testing.T) {
 	t.Parallel()
 	r := startCountReceiver(t, t.TempDir())
 	r.logs(t, 1)
 	wrong := strings.Repeat("0", len(r.token))
-	cases := []struct {
+	logs := "/" + r.token + "/v1/logs"
+	undecided := 0
+	for _, c := range []struct {
 		name, method, path, contentType, body string
 		gzipped                               bool
-		want                                  int
+		want, doubt                           int
 	}{
-		{"a wrong token", http.MethodPost, "/" + wrong + "/v1/logs", "application/json", otlpLogs(5), false, 404},
-		{"a token cut short", http.MethodPost, "/" + r.token[:len(r.token)-1] + "/v1/logs", "application/json", otlpLogs(5), false, 404},
-		{"no token", http.MethodPost, "/v1/logs", "application/json", otlpLogs(5), false, 404},
-		{"another signal", http.MethodPost, "/" + r.token + "/v1/profiles", "application/json", otlpLogs(5), false, 404},
-		{"a GET", http.MethodGet, "/" + r.token + "/v1/logs", "application/json", "", false, 405},
-		{"a PUT", http.MethodPut, "/" + r.token + "/v1/logs", "application/json", otlpLogs(5), false, 405},
-		{"protobuf", http.MethodPost, "/" + r.token + "/v1/logs", "application/x-protobuf", otlpLogs(5), false, 415},
-		{"not one object", http.MethodPost, "/" + r.token + "/v1/logs", "application/json", "[" + otlpLogs(5) + "]", false, 400},
-		{"an object cut off", http.MethodPost, "/" + r.token + "/v1/logs", "application/json", strings.TrimSuffix(otlpLogs(5), "}"), false, 400},
-		{"words around it", http.MethodPost, "/" + r.token + "/v1/logs", "application/json", "x" + otlpLogs(5) + "x", false, 400},
-		{"a gzip that does not inflate", http.MethodPost, "/" + r.token + "/v1/logs", "application/json", otlpLogs(5), true, 400},
-	}
-	for _, c := range cases {
+		{"a wrong token", http.MethodPost, "/" + wrong + "/v1/logs", "application/json", otlpLogs(5), false, 404, 0},
+		{"a token cut short", http.MethodPost, "/" + r.token[:len(r.token)-1] + "/v1/logs", "application/json", otlpLogs(5), false, 404, 0},
+		{"no token", http.MethodPost, "/v1/logs", "application/json", otlpLogs(5), false, 404, 0},
+		{"a wrong token on another signal", http.MethodPost, "/" + wrong + "/v1/profiles", "application/json", otlpLogs(5), false, 404, 0},
+		{"a wrong token's GET", http.MethodGet, "/" + wrong + "/v1/logs", "application/json", "", false, 404, 0},
+		{"another signal", http.MethodPost, "/" + r.token + "/v1/profiles", "application/json", otlpLogs(5), false, 404, 1},
+		{"a GET", http.MethodGet, logs, "application/json", "", false, 405, 1},
+		{"a PUT", http.MethodPut, logs, "application/json", otlpLogs(5), false, 405, 1},
+		{"protobuf", http.MethodPost, logs, "application/x-protobuf", otlpLogs(5), false, 415, 1},
+		{"not one object", http.MethodPost, logs, "application/json", "[" + otlpLogs(5) + "]", false, 400, 5},
+		{"an object cut off", http.MethodPost, logs, "application/json", strings.TrimSuffix(otlpLogs(5), "}"), false, 400, 5},
+		{"words around it", http.MethodPost, logs, "application/json", "x" + otlpLogs(5) + "x", false, 400, 5},
+		{"a gzip that does not inflate", http.MethodPost, logs, "application/json", otlpLogs(5), true, 400, 1},
+	} {
 		if status := r.post(t, c.method, c.path, c.contentType, strings.NewReader(c.body), c.gzipped); status != c.want {
 			t.Errorf("%s: answered %d, want %d", c.name, status, c.want)
 		}
-		if got, _ := r.counted(t); got != countIs(1) {
-			t.Fatalf("%s: the counter holds %q, want the one response it was sent", c.name, got)
+		undecided += c.doubt
+		if got, _ := r.counted(t); got != countIs(1, undecided) {
+			t.Fatalf("%s: the counter holds %q, want %q", c.name, got, countIs(1, undecided))
 		}
 	}
 
@@ -258,38 +288,118 @@ func TestTheGeminiCountReceiverCountsNothingItWasNotSent(t *testing.T) {
 	fmt.Fprintf(conn, "POST /%s/v1/logs HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s",
 		r.token, len(body)+10, body)
 	_ = conn.Close()
+	r.awaitCounted(t, countIs(1, undecided+5), "the body cut off doubted")
 	r.logs(t, 2)
-	if got, _ := r.counted(t); got != countIs(3) {
-		t.Fatalf("after a body cut off and an export of 2 the counter holds %q, want 3", got)
+	if got, _ := r.counted(t); got != countIs(3, undecided+5) {
+		t.Fatalf("after a body cut off and an export of 2 the counter holds %q, want %q", got, countIs(3, undecided+5))
 	}
 	if err := r.cmd.Process.Signal(syscall.Signal(0)); err != nil {
 		t.Fatalf("the receiver did not live through what it refused: %v", err)
 	}
 }
 
-// A GEMINI COUNT RECEIVER STARTED AGAIN GOES ON FROM ITS COUNT, under a token of
-// its own, so its counter never goes back; and one that cannot write its
-// counter ends at once, saying so, before it says where it listens, so the run's
-// script refuses the run.
+// A GEMINI EXPORT NAMING A RESPONSE IN A SHAPE THE SCAN DOES NOT READ IS
+// UNDECIDED: a body naming gemini_cli.api_response more often than its records
+// carry the attribute the scan counts holds a record of another shape, so each
+// name past the matches is a response the count may have missed, never none.
 //
-// Mutation: start the count at 0, keep a fixed token, or listen on though the
-// counter cannot be written, and a check goes red.
-func TestAGeminiCountReceiverGoesOnFromItsCountOrEnds(t *testing.T) {
+// Mutation: drop the name count, and the body reads as one response, certain.
+func TestAGeminiExportNamingAResponseOtherwiseIsUndecided(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	first := startCountReceiver(t, dir)
-	first.logs(t, 4)
-	_ = first.cmd.Process.Kill()
-	_ = first.cmd.Wait()
-	again := startCountReceiver(t, dir)
-	if again.token == first.token {
-		t.Errorf("the receiver started again under the same token")
+	r := startCountReceiver(t, t.TempDir())
+	export := otlpRecords(`{"attributes":[`+geminiResponseAttr+`]}`,
+		`{"attributes":[{"key":"event.name","value":{"stringValue":"gemini_cli.api_response","kind":1}}]}`,
+		`{"body":{"stringValue":"saw gemini_cli.api_response"}}`)
+	if status := r.post(t, http.MethodPost, "/"+r.token+"/v1/logs", "application/json", strings.NewReader(export),
+		false); status != http.StatusOK {
+		t.Fatalf("the export was answered %d", status)
 	}
-	again.logs(t, 1)
-	if got, _ := again.counted(t); got != countIs(5) {
-		t.Fatalf("the receiver started again holds %q after one more response, want 5", got)
+	if got, _ := r.counted(t); got != countIs(1, 2) {
+		t.Fatalf("an export of one response read and two names past it holds %q, want 1 counted and 2 undecided", got)
 	}
+}
 
+// A GEMINI EXPORT'S RESPONSE ACROSS THE GUNZIP'S CHUNKS IS COUNTED ONCE: node's
+// gunzip hands its output on in 16 KiB chunks, so a gzipped export whose
+// response attribute starts 30 bytes before the 16,384th byte reaches the scan
+// split across two of them, and is counted, as is the name it carries.
+//
+// Mutation: drop the check across a chunk's edge, and the response is missed.
+func TestAGeminiResponseAcrossTheGunzipsChunksIsCountedOnce(t *testing.T) {
+	t.Parallel()
+	r := startCountReceiver(t, t.TempDir())
+	const edge = 16384
+	head := `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"body":{"stringValue":"`
+	mid := `"}},{"attributes":[`
+	pad := edge - 30 - len(head) - len(mid)
+	export := head + strings.Repeat("x", pad) + mid + geminiResponseAttr + `]}]}]}]}`
+	if at := strings.Index(export, geminiResponseAttr); at != edge-30 {
+		t.Fatalf("the premise: the attribute starts at %d, want %d", at, edge-30)
+	}
+	var zipped bytes.Buffer
+	zw := gzip.NewWriter(&zipped)
+	_, _ = zw.Write([]byte(export))
+	_ = zw.Close()
+	if status := r.post(t, http.MethodPost, "/"+r.token+"/v1/logs", "application/json", &zipped, true); status != http.StatusOK {
+		t.Fatalf("the export was answered %d", status)
+	}
+	if got, _ := r.counted(t); got != countIs(1, 0) {
+		t.Fatalf("a response across the gunzip's 16 KiB edge holds %q, want it counted once", got)
+	}
+}
+
+// THE GEMINI COUNT RECEIVER CLOSES A CONNECTION THAT SENDS NOTHING, so no number
+// of idle connections from any local process keeps an export out: with 64
+// connections held open sending nothing and one sending its headers a byte at a
+// time, an export is answered and counted, and an idle connection is closed
+// within 6 s: the headers' 2 s and the half-second check, where node's default
+// would hold it for the whole request's 10 s.
+//
+// Mutation: cap the connections, or leave node's header timeout, and a check
+// goes red.
+func TestTheGeminiCountReceiverClosesConnectionsThatSendNothing(t *testing.T) {
+	t.Parallel()
+	r := startCountReceiver(t, t.TempDir())
+	addr := strings.TrimPrefix(r.base, "http://")
+	var idle []net.Conn
+	for range 64 {
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatalf("opening an idle connection: %v", err)
+		}
+		idle = append(idle, conn)
+	}
+	t.Cleanup(func() {
+		for _, c := range idle {
+			_ = c.Close()
+		}
+	})
+	slow, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slow.Close()
+	_, _ = slow.Write([]byte("PO"))
+	r.logs(t, 2)
+	if got, _ := r.counted(t); got != countIs(2, 0) {
+		t.Fatalf("beside 65 idle connections an export of 2 holds %q", got)
+	}
+	// A BOUND, NOT WHAT DECIDES: the receiver closing the connection does.
+	_ = idle[0].SetReadDeadline(time.Now().Add(6 * time.Second))
+	// CLOSED, its 408 read or not: reading to the end ends, never at the bound.
+	var timeout net.Error
+	if said, err := io.ReadAll(idle[0]); errors.As(err, &timeout) && timeout.Timeout() {
+		t.Errorf("an idle connection was still open after 6 s, having said %q", said)
+	}
+}
+
+// A GEMINI COUNT RECEIVER THAT CANNOT WRITE ITS COUNTER ENDS AT ONCE, saying so,
+// before it says where it listens, so the run's script refuses the run.
+//
+// Mutation: listen on though the counter cannot be written, and the check goes
+// red.
+func TestAGeminiCountReceiverThatCannotWriteEnds(t *testing.T) {
+	t.Parallel()
 	broken := t.TempDir()
 	if err := os.Mkdir(filepath.Join(broken, "count.json.next"), 0o700); err != nil {
 		t.Fatal(err)
@@ -309,10 +419,12 @@ func TestAGeminiCountReceiverGoesOnFromItsCountOrEnds(t *testing.T) {
 // the run's script starts the receiver before Gemini CLI, hands Gemini CLI its
 // address, and stops it once Gemini CLI exits, so a run's exports are its
 // count; and where the receiver ends while Gemini CLI runs, the guard ends
-// Gemini CLI and the run is never a success, saying why.
+// Gemini CLI, and the child it relaunched itself as, though both ignore
+// SIGTERM, leaving no process of it, and the run is never a success, saying
+// why.
 //
 // Mutation: hand Gemini CLI no address, leave the receiver running, drop the
-// guard, or let the loss pass, and a check goes red.
+// guard, spare the child, or let the loss pass, and a check goes red.
 func TestACappedGeminiRunIsCountedOffItsReceiverAndEndedWhereItIsLost(t *testing.T) {
 	t.Parallel()
 	const export = `node -e 'fetch(process.env.GEMINI_TELEMETRY_OTLP_ENDPOINT + "/v1/logs", {method: "POST", ` +
@@ -335,7 +447,11 @@ echo '{"type":"result","status":"success"}'
 	}
 	receiverGone(t, box)
 
-	runner, box = geminiBox(t, `: > "$HOME/working"; exec sleep 600`)
+	// AS 0.70.0 RUNS: a parent that relaunched itself as a child, here both
+	// deaf to SIGTERM, so only the guard's SIGKILL of each ends them.
+	runner, box = geminiBox(t, `trap '' TERM
+sh -c 'echo $$ > "$HOME/child"; exec sleep 600' &
+echo $$ > "$HOME/parent"; : > "$HOME/working"; wait`)
 	handle, err = runner.Start(t.Context(), box, capped)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -350,6 +466,28 @@ echo '{"type":"result","status":"success"}'
 		t.Errorf("a run whose receiver was killed collected as success %v, error %q (%v); want a failure saying "+
 			"its requests could no longer be counted", res.Success, res.Error, err)
 	}
+	for _, who := range []string{"parent", "child"} {
+		pid, err := strconv.Atoi(strings.TrimSpace(boxFile(t, box, filepath.Join(box.Home(), who))))
+		if err != nil {
+			t.Fatalf("the stand-in's %s pid: %v", who, err)
+		}
+		if running(t, pid) {
+			t.Errorf("Gemini CLI's %s, %d, still runs after the guard ended the run", who, pid)
+		}
+	}
+}
+
+// running reports whether pid is a process that has not exited: a zombie no
+// init reaped, as a box without one leaves, is not running.
+func running(t *testing.T, pid int) bool {
+	t.Helper()
+	if syscall.Kill(pid, 0) != nil {
+		return false
+	}
+	ps := prereqtest.OnPath(t, "ps", "a process's state is read off ps", "install procps")
+	out, err := exec.CommandContext(t.Context(), ps, "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	state := strings.TrimSpace(string(out))
+	return err == nil && state != "" && !strings.HasPrefix(state, "Z")
 }
 
 // A GEMINI RUN WHOSE COUNT WAS LOST IS NEVER A SUCCESS, whatever Gemini CLI

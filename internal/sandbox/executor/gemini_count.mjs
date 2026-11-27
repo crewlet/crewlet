@@ -1,23 +1,15 @@
 // crewlet's Gemini CLI count receiver: what a capped run's round cap is counted
-// off beside its chat file (gemini.go, geminiCountStart; countkept.go). Gemini
-// CLI exports its own telemetry here over OTLP/HTTP JSON instead of to a file,
-// which grew by about 128 KB a request (measured on 0.70.0): every request's
-// system instructions and tool definitions. Plain node, no imports beyond its
-// own: Gemini CLI needs node, so every box that runs it has one.
+// off beside its chat file, in place of a telemetry file that grew by about
+// 128 KB a request (docs/concepts/code-sandbox.md, "Gemini CLI"; countkept.go).
 //
 //   node gemini-count.mjs <port file> <count file>
 //
-// Listens on 127.0.0.1, at a port the system picks, under a path token of 256
-// random bits, and writes "<port> <token> <pid>" to the port file (beside it,
-// then renamed) once it listens. Each POST to /<token>/v1/logs is counted as it
-// streams in, never held: the log records whose event.name is
-// gemini_cli.api_response (one an answered request, every model's), committed
-// only once the whole body has arrived as one JSON object. Traces and metrics
-// are read and dropped. The count file holds one line, {"started":true,
-// "requests":N}, rewritten whole after each commit, and a receiver started over
-// it goes on from its count. Anything else is answered 404 (another path, the
-// token compared in constant time) or 405 (another method) and counts nothing.
-// A count it cannot write ends it, exit 2: the run's guard then ends the run.
+// Listens on 127.0.0.1 under a path token of 256 random bits, writes "<port>
+// <token> <pid>" to the port file once it listens, and keeps one line in the
+// count file, {"started":true,"requests":N,"undecided":U}, rewritten whole. A
+// request bearing the token that it cannot count whole raises U; one without
+// the token is refused and changes nothing. A count it cannot write ends it,
+// exit 2, and the run's guard then ends the run.
 import crypto from "node:crypto"
 import fs from "node:fs"
 import http from "node:http"
@@ -32,26 +24,24 @@ if (!portFile || !countFile) {
 // RESPONSE is how one api_response record names its event in OTLP's JSON, as
 // Gemini CLI's exporter writes every attribute: key, then value. A JSON string
 // escapes every quote it holds, so the sequence never occurs inside a value,
-// and every occurrence in a well-formed body is one record's attribute.
+// and every occurrence in a well-formed body is one record's attribute. NAME is
+// the event's name alone: a body naming it more often than RESPONSE matched
+// holds a record in a shape the scan does not read, and is undecided.
 const RESPONSE = Buffer.from('{"key":"event.name","value":{"stringValue":"gemini_cli.api_response"}}')
+const NAME = Buffer.from("gemini_cli.api_response")
 
 // SIGNALS are the paths under the token Gemini CLI exports to.
 const SIGNALS = new Set(["v1/logs", "v1/traces", "v1/metrics"])
 
 const token = Buffer.from(crypto.randomBytes(32).toString("hex"))
 let requests = 0
-try {
-  const kept = JSON.parse(fs.readFileSync(countFile, "utf8"))
-  if (kept?.started === true && Number.isSafeInteger(kept.requests) && kept.requests >= 0) requests = kept.requests
-} catch {
-  // None yet: the count starts at 0.
-}
+let undecided = 0
 
 // keep writes the count whole: beside, then renamed, so a reader takes the
 // last count or this one, never a part. A count not written ends the receiver.
 function keep() {
   try {
-    fs.writeFileSync(countFile + ".next", JSON.stringify({ started: true, requests }) + "\n", { mode: 0o600 })
+    fs.writeFileSync(countFile + ".next", JSON.stringify({ started: true, requests, undecided }) + "\n", { mode: 0o600 })
     fs.renameSync(countFile + ".next", countFile)
   } catch (err) {
     process.stderr.write(`crewlet: the round cap's count could not be written to ${countFile}: ${err.message}\n`)
@@ -59,35 +49,47 @@ function keep() {
   }
 }
 
-// signal is the signal path req names under the token, "" for none.
-function signal(url) {
-  const [pathname] = (url ?? "").split("?", 1)
-  const parts = pathname.split("/")
-  if (parts.length !== 4 || parts[0] !== "") return ""
+// route is whether url bears the token, compared in constant time, and the
+// signal it names under it ("" for none).
+function route(url) {
+  const parts = (url ?? "").split("?", 1)[0].split("/")
+  if (parts.length < 2 || parts[0] !== "") return { bearer: false, signal: "" }
   const given = Buffer.from(parts[1])
-  if (given.length !== token.length || !crypto.timingSafeEqual(given, token)) return ""
-  const named = parts[2] + "/" + parts[3]
-  return SIGNALS.has(named) ? named : ""
+  const bearer = given.length === token.length && crypto.timingSafeEqual(given, token)
+  const named = parts.slice(2).join("/")
+  return { bearer, signal: bearer && SIGNALS.has(named) ? named : "" }
 }
 
-// Scan counts RESPONSE in a body as it streams, keeping of it only the last
-// needle's length less one, a copy, so no chunk outlives its own count; and
-// whether the body opens with "{" and closes with "}".
-class Scan {
+// Needle counts one needle in a body as it streams, keeping of it only its
+// last needle-length-less-one bytes, a copy, so no chunk outlives its count.
+class Needle {
   carry = Buffer.alloc(0)
   found = 0
+  constructor(needle) {
+    this.needle = needle
+  }
+  add(chunk) {
+    const n = this.needle
+    // ONLY ONE ACROSS THE EDGE: the carry is too short to hold one, and
+    // neither needle can overlap itself.
+    if (this.carry.length > 0 && Buffer.concat([this.carry, chunk.subarray(0, n.length - 1)]).includes(n)) this.found++
+    for (let at = chunk.indexOf(n); at >= 0; at = chunk.indexOf(n, at + n.length)) this.found++
+    const keep = n.length - 1
+    const tail = chunk.length >= keep ? chunk.subarray(chunk.length - keep) : Buffer.concat([this.carry, chunk])
+    this.carry = Buffer.from(tail.subarray(Math.max(0, tail.length - keep)))
+  }
+}
+
+// Scan reads a logs body as it streams: its RESPONSE and NAME counts, and
+// whether it opens with "{" and closes with "}".
+class Scan {
+  responses = new Needle(RESPONSE)
+  names = new Needle(NAME)
   first = -1
   last = -1
   add(chunk) {
-    // ONLY ONE ACROSS THE EDGE: the carry is too short to hold one, and the
-    // needle cannot overlap itself.
-    if (this.carry.length > 0 && Buffer.concat([this.carry, chunk.subarray(0, RESPONSE.length - 1)]).includes(RESPONSE)) {
-      this.found++
-    }
-    for (let at = chunk.indexOf(RESPONSE); at >= 0; at = chunk.indexOf(RESPONSE, at + RESPONSE.length)) this.found++
-    const keep = RESPONSE.length - 1
-    const tail = chunk.length >= keep ? chunk.subarray(chunk.length - keep) : Buffer.concat([this.carry, chunk])
-    this.carry = Buffer.from(tail.subarray(Math.max(0, tail.length - keep)))
+    this.responses.add(chunk)
+    this.names.add(chunk)
     for (let i = 0; this.first < 0 && i < chunk.length; i++) if (!space(chunk[i])) this.first = chunk[i]
     for (let i = chunk.length - 1; i >= 0; i--) {
       if (space(chunk[i])) continue
@@ -109,47 +111,70 @@ function answer(res, status, headers = {}) {
   res.end(status === 200 ? "{}" : "")
 }
 
-const server = http.createServer((req, res) => {
-  const named = signal(req.url)
-  if (named === "") {
-    req.resume()
-    return answer(res, 404)
-  }
-  if (req.method !== "POST") {
-    req.resume()
-    return answer(res, 405, { allow: "POST" })
-  }
-  const encoding = (req.headers["content-encoding"] ?? "identity").toLowerCase()
-  const json = (req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")
-  if (!json || (encoding !== "identity" && encoding !== "gzip")) {
-    req.resume()
-    return answer(res, 415)
-  }
-  const body = encoding === "gzip" ? req.pipe(zlib.createGunzip()) : req
-  const scan = named === "v1/logs" ? new Scan() : null
-  let failed = false
-  const fail = () => {
-    if (failed) return
-    failed = true
-    req.resume()
-    if (!res.headersSent) answer(res, 400)
-  }
-  body.on("error", fail)
-  req.on("close", () => req.complete || fail())
-  body.on("data", (chunk) => scan?.add(chunk))
-  body.on("end", () => {
-    if (failed) return
-    if (scan && !scan.whole()) return answer(res, 400)
-    if (scan && scan.found > 0) {
-      requests += scan.found
-      keep()
-    }
-    answer(res, 200)
-  })
-})
+// doubt raises the undecided count by n, for a request bearing the token that
+// was not counted whole.
+function doubt(n) {
+  undecided += n
+  keep()
+}
 
-// A FEW CONNECTIONS AT ONCE: Gemini CLI holds one an exporter, three in all.
-server.maxConnections = 16
+// TIMEOUTS, not a connection cap, keep the receiver answering: a cap is a
+// count any local process could fill with idle connections, a timeout closes
+// each. Headers within 2 s: an export's arrive in its first write over
+// loopback. The whole request within 10 s, the OTLP exporter's own timeout, past
+// which it gives the export up anyway. Checked every half second.
+const server = http.createServer(
+  { headersTimeout: 2000, requestTimeout: 10000, connectionsCheckingInterval: 500 },
+  (req, res) => {
+    const { bearer, signal } = route(req.url)
+    if (!bearer) {
+      req.resume()
+      return answer(res, 404)
+    }
+    if (signal === "") {
+      req.resume()
+      doubt(1)
+      return answer(res, 404)
+    }
+    if (req.method !== "POST") {
+      req.resume()
+      doubt(1)
+      return answer(res, 405, { allow: "POST" })
+    }
+    const encoding = (req.headers["content-encoding"] ?? "identity").toLowerCase()
+    const json = (req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")
+    if (!json || (encoding !== "identity" && encoding !== "gzip")) {
+      req.resume()
+      if (signal === "v1/logs") doubt(1)
+      return answer(res, 415)
+    }
+    const body = encoding === "gzip" ? req.pipe(zlib.createGunzip()) : req
+    const scan = signal === "v1/logs" ? new Scan() : null
+    let failed = false
+    // A LOGS BODY NOT COUNTED holds as many responses as it names, one at least.
+    const fail = () => {
+      if (failed) return
+      failed = true
+      req.resume()
+      if (scan) doubt(Math.max(1, scan.names.found))
+      if (!res.headersSent) answer(res, 400)
+    }
+    body.on("error", fail)
+    req.on("close", () => req.complete || fail())
+    body.on("data", (chunk) => scan?.add(chunk))
+    body.on("end", () => {
+      if (failed) return
+      if (scan && !scan.whole()) return fail()
+      if (scan) {
+        requests += scan.responses.found
+        undecided += Math.max(0, scan.names.found - scan.responses.found)
+        if (scan.names.found > 0) keep()
+      }
+      answer(res, 200)
+    })
+  },
+)
+
 server.listen(0, "127.0.0.1", () => {
   keep()
   try {

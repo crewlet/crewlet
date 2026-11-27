@@ -38,10 +38,24 @@ const geminiCountGuardPoll = codexGuardPoll
 const geminiCountStop = `[ -z "${cg:-}" ] || { kill "$cg"; wait "$cg"; } 2> /dev/null; ` +
 	`[ -z "${cr:-}" ] || { kill "$cr"; wait "$cr"; } 2> /dev/null; cg= cr=`
 
+// geminiCountGraceTries is how many tenths of a second the guard waits for
+// Gemini CLI to end on SIGTERM before it SIGKILLs it: five seconds, past the
+// under two seconds 0.70.0 took to end both its processes (measured).
+const geminiCountGraceTries = 50
+
+// geminiCountKids lists the children of the pid in p: by pgrep where the box
+// has it, else off /proc. GEMINI CLI 0.70.0 RELAUNCHES ITSELF as a child with a
+// larger heap and forwards SIGTERM to it, but a SIGKILL reaches the parent alone
+// and leaves the child making requests (both measured), so the guard takes the
+// children before it signals and SIGKILLs them with the parent.
+const geminiCountKids = `{ pgrep -P "$p" 2> /dev/null || for s in /proc/[0-9]*/status; do ` +
+	`[ "$(sed -n 's/^PPid:[[:space:]]*//p' "$s" 2> /dev/null)" = "$p" ] && { d=${s%/status}; echo "${d#/proc/}"; }; done; }`
+
 // geminiCountStart starts the receiver as cr, waits for it to listen, exports
 // its address for Gemini CLI, and starts the guard as cg: once the receiver is
 // gone while the script runs, the guard marks the count lost and ends Gemini
-// CLI by the pid it writes as it starts ([Paths.GeminiPID]).
+// CLI by the pid it writes as it starts ([Paths.GeminiPID]), and its children
+// ([geminiCountKids]).
 func geminiCountStart(paths Paths) string {
 	q := shellword.Quote
 	port, pid := q(paths.GeminiCountPort()), q(paths.GeminiPID())
@@ -50,9 +64,9 @@ node %[4]s %[1]s %[5]s < /dev/null > /dev/null & cr=$!
 i=0; while [ ! -s %[1]s ] && kill -0 "$cr" 2> /dev/null && [ "$i" -lt %[6]d ]; do sleep 0.1; i=$((i+1)); done
 { read -r cport ctoken cpid < %[1]s; } 2> /dev/null; [ -n "$ctoken" ] || { echo "crewlet: the receiver that counts this capped run's model requests did not start; the run was not started." >&2; exit 1; }
 export GEMINI_TELEMETRY_OTLP_ENDPOINT="http://127.0.0.1:$cport/$ctoken"
-( while kill -0 $$ 2> /dev/null && kill -0 "$cr" 2> /dev/null; do sleep %[7]s; done; kill -0 $$ 2> /dev/null || exit 0; : > %[3]s; until p=$(cat %[2]s 2> /dev/null) && [ -n "$p" ] || ! kill -0 $$ 2> /dev/null; do sleep 0.1; done; [ -n "$p" ] || exit 0; kill "$p" 2> /dev/null; i=0; while kill -0 "$p" 2> /dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i+1)); done; kill -9 "$p" 2> /dev/null ) & cg=$!`,
+( while kill -0 $$ 2> /dev/null && kill -0 "$cr" 2> /dev/null; do sleep %[7]s; done; kill -0 $$ 2> /dev/null || exit 0; : > %[3]s; until p=$(cat %[2]s 2> /dev/null) && [ -n "$p" ] || ! kill -0 $$ 2> /dev/null; do sleep 0.1; done; [ -n "$p" ] || exit 0; k=$(%[8]s); kill "$p" 2> /dev/null; i=0; while kill -0 "$p" 2> /dev/null && [ "$i" -lt %[9]d ]; do sleep 0.1; i=$((i+1)); done; kill -9 "$p" $k 2> /dev/null ) & cg=$!`,
 		port, pid, q(paths.GeminiCountLost()), q(paths.GeminiCountReceiver()), q(paths.GeminiCount()),
-		geminiCountStartTries, geminiCountGuardPoll)
+		geminiCountStartTries, geminiCountGuardPoll, geminiCountKids, geminiCountGraceTries)
 }
 
 // geminiCountEnded is the script's lines once Gemini CLI has exited: the guard

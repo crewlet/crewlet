@@ -32,15 +32,18 @@ type keptCounter interface {
 }
 
 // keptCounterBytes is the most a counter's file may hold. Its line,
-// {"started":true,"requests":N}, is under 50 bytes for any N an int holds, so
-// a file past this holds something its writer never writes, and is undecided.
+// {"started":true,"requests":N,"undecided":U}, is under 90 bytes for any N and
+// U an int holds, so a file past this holds something its writer never writes,
+// and is undecided.
 const keptCounterBytes = 256
 
 // keptCount is the line a counter's file holds, as its writers write it
-// (gemini_count.mjs, opencode_count.js).
+// (gemini_count.mjs, opencode_count.js): the requests it counted, and those it
+// knows were made but could not count, which may each be one more.
 type keptCount struct {
-	Started  *bool `json:"started"`
-	Requests *int  `json:"requests"`
+	Started   *bool `json:"started"`
+	Requests  *int  `json:"requests"`
+	Undecided *int  `json:"undecided"`
 }
 
 // counterRecord is one count off a [keptCounter]: read whole each time, never
@@ -81,12 +84,13 @@ func (c *counterRecord) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.
 	}
 	var k keptCount
 	if size > keptCounterBytes || json.Unmarshal(bytes.TrimSpace(raw), &k) != nil || k.Started == nil ||
-		!*k.Started || k.Requests == nil || *k.Requests < 0 {
+		!*k.Started || k.Requests == nil || *k.Requests < 0 || k.Undecided == nil || *k.Undecided < 0 {
 		c.most.Undecided = max(c.most.Undecided, 1)
 		return c.most, nil
 	}
 	c.started = true
 	c.most.Requests = max(c.most.Requests, *k.Requests)
+	c.most.Undecided = max(c.most.Undecided, *k.Undecided)
 	return c.most, nil
 }
 

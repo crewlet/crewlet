@@ -1,18 +1,15 @@
-// crewlet.count — the plugin a capped OpenCode run's server loads so the
-// run's model requests are counted for its turn cap: each request its server
-// answered, every session's, a subagent's and a compaction's included, as the
-// server's own `session.usage.updated` event says it (measured on 2.3.2
-// against a stand-in: one an answered request, a request retried after a 429
-// or a 500 once). It keeps the count as one line rewritten whole (beside it,
-// then renamed), {"started":true,"requests":N}, the same size however many
-// requests the run makes, written as it loads so a capped run whose requests
-// were never counted reads as such, and gone on from by a server started again.
-//
-// The engine embeds this file (opencodecountplugin.go) and writes it as index.js
-// in a directory of its own, which the run's configuration names with the
-// counter's path as its `file` option. Its one import is node's own fs.
+// crewlet.count — the plugin a capped OpenCode run's server loads so its model
+// requests are counted for its turn cap: one for each `session.usage.updated`
+// the server emits, every session's (measured on 2.3.2: one an answered request,
+// a retried one once). It keeps the count as one line rewritten whole,
+// {"started":true,"requests":N,"undecided":0}, written as it loads, so a capped
+// run that never loaded it reads as such (docs/concepts/code-sandbox.md,
+// "OpenCode"; opencodecountplugin.go). A count it cannot write ends the server,
+// failing the run rather than letting it run on uncounted. The engine writes
+// this file as index.js in a directory its configuration names, the counter's
+// path as the `file` option.
 
-import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { renameSync, writeFileSync } from "node:fs"
 
 export default {
   id: "crewlet.count",
@@ -20,18 +17,13 @@ export default {
     const file = ctx?.options?.file
     if (typeof file !== "string" || file === "") return undefined
     let requests = 0
-    try {
-      const kept = JSON.parse(readFileSync(file, "utf8"))
-      if (kept?.started === true && Number.isSafeInteger(kept.requests) && kept.requests >= 0) requests = kept.requests
-    } catch {
-      // None yet: the count starts at 0.
-    }
     const keep = () => {
       try {
-        writeFileSync(file + ".next", JSON.stringify({ started: true, requests }) + "\n")
+        writeFileSync(file + ".next", JSON.stringify({ started: true, requests, undecided: 0 }) + "\n")
         renameSync(file + ".next", file)
-      } catch {
-        // Said by the count: a count never written is requests it reads as missing.
+      } catch (err) {
+        process.stderr.write(`crewlet: the round cap's count could not be written to ${file}: ${err.message}\n`)
+        process.exit(2)
       }
     }
     keep()

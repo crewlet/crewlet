@@ -29,7 +29,7 @@ func TestAGeminiRunsCountIsInNoKeptSession(t *testing.T) {
 	}
 	h := geminiTrimHarness
 	for path, body := range map[string]string{filepath.Join(root, h.member): `{"sessionId":"x"}` + "\n",
-		p.GeminiCount(): `{"started":true,"requests":1}` + "\n"} {
+		p.GeminiCount(): `{"started":true,"requests":1,"undecided":0}` + "\n"} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}
