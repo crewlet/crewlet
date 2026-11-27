@@ -1090,9 +1090,11 @@ type Engine struct {
 	screenLimits screen.Limits
 	// screenWires seal what a seat's browser screen sends between nodes, and
 	// screenPublisher sends what this node's watched hubs broadcast, handed to
-	// every hub here like the limits (browserscreen.go).
+	// every hub here like the limits; stopViewServe withdraws the node as the
+	// answerer of its seats' browsers (browserscreen.go).
 	screenWires     *screen.Wires
 	screenPublisher *screen.Publisher
+	stopViewServe   queue.Unsubscribe
 
 	// runSteers is this node's half of the notes a turn's executor holds on
 	// its record, from launch to the turn's end (runsteer.go, ADR-0067).
@@ -2250,6 +2252,11 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err = e.armExecutorTails(ctx); err != nil {
 		return nil, fmt.Errorf("engine: serve executors' live output: %w", err)
 	}
+	// And the browsers of the seats it holds, which only it can show
+	// (browserscreen.go).
+	if err = e.armBrowserScreens(ctx); err != nil {
+		return nil, fmt.Errorf("engine: serve seats' browsers: %w", err)
+	}
 	// And what a relaunch of its seats' turns would be launched on, which its
 	// own bench decides (relaunchtarget.go).
 	if err = e.armRelaunchTargets(ctx); err != nil {
@@ -3177,6 +3184,8 @@ func (e *Engine) teardown(ctx context.Context) {
 	// A run's live output, read from boxes this node is about to stop driving,
 	// and a peer's read of a box on its host.
 	e.stopExecutorTails(ctx)
+	// A watch of a seat's browser, whose hub goes with the seat.
+	e.stopBrowserScreens(ctx)
 	// What a relaunch of a seat it holds would be launched on, which it is about
 	// to stop holding.
 	e.stopRelaunchTargets(ctx)

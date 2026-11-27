@@ -63,6 +63,9 @@ var answerDecls = map[string]answerDecl{
 	// to its log's record cap where written, the second to the request
 	// (internal/estate's answerShape.weight).
 	"internal/estate|l.subject(opts.Self)": {kind: "AnswerEstate", in: "internal/estate"},
+	// A watch's reply carrying a frame or its view acquires; a read's, or
+	// one carrying neither, is a view without the page's words, small.
+	"internal/browser/screen|viewSubject(o.Node)": {kind: "AnswerBrowserView", in: "internal/browser/screen"},
 }
 
 // answerKindNames is every kind by the name a declaration gives it.
@@ -70,7 +73,7 @@ var answerKindNames = map[string]AnswerKind{
 	"AnswerBoxRead": AnswerBoxRead, "AnswerHistory": AnswerHistory, "AnswerMemory": AnswerMemory,
 	"AnswerReplay": AnswerReplay, "AnswerLiveRelay": AnswerLiveRelay, "AnswerBridge": AnswerBridge,
 	"AnswerTail": AnswerTail, "AnswerCodeSearch": AnswerCodeSearch, "AnswerSlice": AnswerSlice,
-	"AnswerMCPCheck": AnswerMCPCheck, "AnswerEstate": AnswerEstate,
+	"AnswerMCPCheck": AnswerMCPCheck, "AnswerEstate": AnswerEstate, "AnswerBrowserView": AnswerBrowserView,
 }
 
 // EVERY SERVE REGISTRATION IS DECLARED AGAINST THE NODE'S ANSWER BUDGET: a

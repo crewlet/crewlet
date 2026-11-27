@@ -58,7 +58,14 @@
 //   - a CODE SEARCH of several repositories (internal/codesearch): every Gitlet
 //     node reads the repositories a request assigns it AS THE ASKER IT NAMES,
 //     judging that asker's grant to each — so unsigned, anybody on the broker
-//     could read any repository as any seat or person in the company.
+//     could read any repository as any seat or person in the company;
+//   - a WATCH OF A SEAT'S BROWSER (internal/browser/screen): the node holding
+//     the seat has the box's browser show its screen to the fleet and lists
+//     the people watching it, on the asking node's word. So unsigned, anybody
+//     on the broker could have any box's browser show its screen, or list
+//     anybody as watching it. Its reply is signed and not encrypted, so the
+//     page a watch's reply carries crosses the fleet in clear, as the
+//     screen's broadcast does.
 //
 // # One frame, the state log's
 //

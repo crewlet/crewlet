@@ -12,6 +12,11 @@ import "github.com/google/uuid"
 const (
 	// BrowserPrefix prefixes every subject of a seat's browser screen.
 	BrowserPrefix = "crewlet.browser."
+	// BrowserViewPrefix prefixes one node's view subject, followed by the
+	// node's id escaped as a token: where a viewer's node asks the node
+	// holding a seat for its browser, a watch or a read, signed, and only
+	// the node the subject names answers.
+	BrowserViewPrefix = BrowserPrefix + "view."
 	// BrowserLivePrefix prefixes the broadcast of one job's screen, which
 	// the node holding its seat sends while somebody watches it and every
 	// node following the job listens to.

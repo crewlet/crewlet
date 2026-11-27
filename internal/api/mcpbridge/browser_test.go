@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
@@ -786,4 +787,31 @@ func TestARelayIsHeardWellInsideTheSilenceItsScreenReads(t *testing.T) {
 		t.Errorf("three polls held %s each take %s, past the %s after which a hub calls its relay silent",
 			mcpbridge.PollHold, 3*mcpbridge.PollHold, screen.RelaySilent)
 	}
+}
+
+// A JOB'S SCREEN IS FOUND BY THE VERDICT A BOX'S CALL GETS: before this node has
+// finished taking the job's seat it is held elsewhere; once taken, the
+// opening's screen serves; another job of the run, with no opening here, is
+// refused as over; and once the seat is released it is held elsewhere again,
+// its screen gone with it.
+//
+// Mutation: answer from the openings without the seat's readiness, and the
+// seat not yet taken serves.
+func TestAJobsScreenIsFoundByTheVerdictABoxsCallGets(t *testing.T) {
+	t.Parallel()
+	hub := newRecordedHub(t, true)
+	f := newBrowserFixture(t, hub, nil)
+	look := func(step, launch string, want httprelay.Verdict, wantScreen mcpbridge.Browser) {
+		t.Helper()
+		got, verdict := f.bridge.ScreenOf(seat(), "run-1", launch)
+		if verdict != want || got != wantScreen {
+			t.Errorf("%s: the job's screen is %v under %s, want %v under %s", step, got, verdict, wantScreen, want)
+		}
+	}
+	look("before the seat is taken", browserJob, httprelay.Elsewhere, nil)
+	f.bridge.SeatReady(seat())
+	look("once the seat is taken", browserJob, httprelay.Serve, hub)
+	look("another job of the run", "9c3e5a71-2d4b-4f68-8e10-6a7b8c9d0e1f", httprelay.Refuse, nil)
+	f.bridge.ReleaseSeat(seat())
+	look("once the seat is released", browserJob, httprelay.Elsewhere, nil)
 }

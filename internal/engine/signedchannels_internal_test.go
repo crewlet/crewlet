@@ -33,15 +33,16 @@ import (
 // note to a running turn, a box read, the tool bridge's relay, the Dashboard
 // Assistant's replays and stops, a code search, an MCP server's test, a parked
 // run's answer, a run's kept leads, a note on a run record, its seat anchor, a
-// wake on it and another run's message) and the sealed ones that are no
-// instruction (presence, the live relay, the assistant's frames, a seat's
-// browser screen). The domain is in the derived key and the MAC, so two
-// channels sharing one verify each other's frames: an estate reply sent as a
-// broker request, a state-log record replayed as a note. Nothing else compares
-// the names; TestEverySignedChannelTheTreeBuildsIsClaimed holds the tree to it.
+// wake on it, another run's message, a watch of a seat's browser) and the
+// sealed ones that are no instruction (presence, the live relay, the
+// assistant's frames, a seat's browser screen). The domain is in the derived
+// key and the MAC, so two channels sharing one verify each other's frames: an
+// estate reply sent as a broker request, a state-log record replayed as a
+// note. Nothing else compares the names;
+// TestEverySignedChannelTheTreeBuildsIsClaimed holds the tree to this list.
 func TestEveryInstructionChannelSignsInDomainsOfItsOwn(t *testing.T) {
 	t.Parallel()
-	if owner := claimedDomains(t); len(owner) != len(registeredDomains())+31 {
+	if owner := claimedDomains(t); len(owner) != len(registeredDomains())+33 {
 		t.Fatalf("%d domains claimed: %v", len(owner), owner)
 	}
 }
@@ -133,6 +134,7 @@ func claimedDomains(t *testing.T) map[string]string {
 		"the live relay":               pair(liveWire.Domains()),
 		"a code search":                pair(searchWire.Domains()),
 		"an MCP server's test":         pair(checks.wire.Domains()),
+		"a watch of a seat's browser":  pair(screens.ViewDomains()),
 	} {
 		claim(domains[0], name+"'s requests")
 		claim(domains[1], name+"'s replies")

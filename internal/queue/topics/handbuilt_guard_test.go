@@ -77,7 +77,7 @@ func TestNoPackageBuildsASubjectByHand(t *testing.T) {
 		"crewlet.atlas.log.entry.x", "crewlet.atlas.log.%s.%s",
 		"crewlet.advisor.log.finding.x", "crewlet.advisor.log.%s.%s",
 		"crewlet.rooms.artifact.0f3c", "crewlet.rooms.chat.0f3c", "crewlet.rooms.ask",
-		"crewlet.browser.live.0f3c",
+		"crewlet.browser.live.0f3c", "crewlet.browser.view.node-a",
 		// A leaf suffix: the base of a concatenation, and the end of a
 		// format string a seat's subject would come from.
 		".inbox", "crewlet.agent.%s.control", "crewlet.agent.%s.reflect",

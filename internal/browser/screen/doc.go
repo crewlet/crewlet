@@ -108,6 +108,48 @@
 // transit past that memory keeps the screen on, listing the people it named,
 // for at most [WatchLapse].
 //
+// # A watch is asked of the seat's holder
+//
+// A person's watch of a seat's browser, and a read of its state, are asked of
+// the node holding the seat on a signed channel ([ViewChannel],
+// internal/signedask), since that node carries a watch out: it has the box's
+// browser show its screen to the fleet and lists the people watching. Each
+// node answers on a subject of its own (internal/queue/topics'
+// BrowserViewPrefix and the node's id), so only the holder verifies a request
+// and remembers its id for the channel's allowance for two clocks
+// ([ClockAllowance]), never every node of the fleet; of that node's processes
+// only the incarnation the seat's lease names answers, and another answers
+// moved ([ServeViews]). So a copy of a watch, an unwatch or a read changes
+// nothing at any holder: the guard takes an id once, until the request's
+// deadline and the allowance have passed, and a process started since the
+// request was sent, its guard empty, is another incarnation, which answers
+// moved before any hub is asked.
+//
+// The server finds the job's hub through the bridge's own verdict on the job's
+// opening ([Openings]), the rule every box call is routed by, never a registry
+// of hubs beside it: a node that has not finished taking the seat, or has
+// released it, answers moved; one holding the seat and no opening of the job,
+// not_running; an opening serving no browser, no_screen. A request is read
+// whole or not at all: one carrying a member this build does not declare is
+// answered undeclared, naming it, one past a bound invalid, and neither
+// changes anything. A request whose asker's wait was spent before it could be
+// answered (signedask.Due) is answered busy and changes nothing either. A
+// watch takes the asking node's lease, naming its people, an unwatch drops it,
+// each under the number its viewer drew, and one older than its node's live
+// lease, or than its unwatch while the hub remembers it, is answered overtaken
+// ([Hub.Watch]); a read takes nothing. The reply carries the hub's id and its
+// count of what it broadcast, with the view and the frame as of that count
+// where the asker lacks them, the frame to a watch alone; a read's view has no
+// tabs, boot or rev, so the page's words cross the fleet only for a watch. A
+// reply is signed and not encrypted, so the page a watch's reply carries, its
+// tabs and its frame, crosses the fleet network in clear, as the broadcast
+// does. A reply carrying a frame, or a watch's view, holds its weight of the
+// node's answer budget (internal/queue) until it is written, and a watch whose
+// reply the budget does not admit within its share of the asker's wait,
+// counted from the request's arrival (sandbox.ShareLeft), is answered busy,
+// its lease renewed. The server answers from memory and never waits on the
+// box.
+//
 // # What leaves the holder
 //
 // While a lease lives, the hub broadcasts its job's screen on the job's own

@@ -1172,6 +1172,24 @@ func (b *Bridge) SeatReady(seat uuid.UUID) {
 	b.ready[seat] = true
 }
 
+// ScreenOf is the browser screen of a job's opening on this node, and what this
+// node can do for the job by the verdict every box call is routed by
+// ([Bridge.verdict]): [httprelay.Serve] with the opening's screen, nil where it
+// has none or has ended; [httprelay.Elsewhere] while this node has not
+// finished taking the seat, or has released it, or has no bridge;
+// [httprelay.Refuse] once it has, holding no opening of the job. For
+// internal/browser/screen's view server, which the engine hands it to.
+func (b *Bridge) ScreenOf(seat uuid.UUID, run, launch string) (Browser, httprelay.Verdict) {
+	if b == nil {
+		return nil, httprelay.Elsewhere
+	}
+	opened, verdict := b.verdict(subject{launch: launch, route: route{seat: seat}, run: run})
+	if verdict != httprelay.Serve {
+		return nil, verdict
+	}
+	return opened.browserOf(), verdict
+}
+
 // Ready reports whether this node finished taking a seat and has not released
 // it since. For a test.
 func (b *Bridge) Ready(seat uuid.UUID) bool {
