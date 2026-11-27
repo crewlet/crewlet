@@ -166,9 +166,7 @@ func TestARelationalInboxHalfReachesEveryWatcherNamingNoObject(t *testing.T) {
 // audience nothing.
 func TestTheSnapshotCarriesOnlyWhatItsAudienceMayRead(t *testing.T) {
 	t.Parallel()
-	svc := newServiceOver(t, authz.NoChart{}, func(string) (SeatState, bool) {
-		return SeatState{}, false
-	})
+	svc := newDecidingService(t, authz.NoChart{})
 
 	every := svc.Snapshot(NewAudience(adminPrincipal, nil))
 	for key := range every {
@@ -336,7 +334,6 @@ func TestAnAudienceReadsTheTrailOfTheSeatsTheTableAdmits(t *testing.T) {
 			Placement: func() (map[string]bool, error) { return map[string]bool{}, nil },
 			Chart:     chart,
 			Holders:   blindHolders{},
-			SeatOf:    func(string) (SeatState, bool) { return SeatState{}, false },
 		})
 		if err != nil {
 			t.Fatal(err)

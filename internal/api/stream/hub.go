@@ -44,15 +44,23 @@
 // Decided like reading the artifact, and decided again whenever access to it
 // can have narrowed: see rooms.go.
 //
-// # An open socket's credential
+// # A held connection's credential
 //
-// A socket is authenticated at its handshake and ended by what ends its
-// credential, never by a timer of its own: an identity move naming it is
-// decided by the guard ([Service.CredentialsMoved]), a move naming nobody
-// closes every socket [CloseUndecided] for the handshake to decide, a
-// published company is decided in memory, and the credential's own end by a
-// timer. lifetime.go states every case and what each close code asks of the
-// client.
+// A socket, and a request a surface holds open past its answer
+// ([Service.Hold]), is authenticated as it opens and ended by what ends its
+// credential, never by a timer of its own, and one loop decides both: an
+// identity move naming it is decided by the guard ([Service.CredentialsMoved]),
+// a move naming nobody ends every one undecided for the reconnect to decide, a
+// published company is decided in memory by the guard's seat rule
+// ([auth.Guard.SeatRefusal]), and the credential's own end by a timer.
+// lifetime.go states every case, what each close code asks of a socket's
+// client, and what a held request's holder is told ([Ending]).
+//
+// ONLY THIS PACKAGE DECIDES AN OPEN CONNECTION'S CREDENTIAL AGAIN:
+// TestOnlyTheStreamDecidesAHeldConnectionAgain refuses a selection of
+// [auth.Guard.ResolveOpen] outside internal/api/auth and this package, so a
+// surface that holds a request open takes [Service.Hold] rather than a rule of
+// its own beside the socket's (ADR-0008).
 //
 // # The rest of the socket
 //

@@ -664,7 +664,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 				GitText(w, refusal.Status, refusal.Detail)
 				return
 			}
-			refusal.write(w)
+			refusal.Write(w)
 			return
 		}
 		if how == iam.Unknown {

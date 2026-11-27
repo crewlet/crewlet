@@ -203,7 +203,7 @@
 | `assistant/evals` | The Dashboard Assistant run without a node, as production code: the one scripted provider, the shared rig and the evaluation cases `crewlet assistant eval` loads and judges. |
 | `api/assistantapi` | `/assistant/`: a person's assistant conversations, turns, streams, files and approvals over HTTP, guarded and refusing in the engine's envelope. |
 | `api/secretsapi` | `/secrets`: the company's credentials, written through a running node because the coordination broker has no socket; admin-only, reveals are break-glass and logged, a write re-activates the revision that reads it. |
-| `api/stream` | The dashboard's `/ws/stream` socket: live pushes decided per reader and room, its query channel, and how an open socket's credential is decided again. |
+| `api/stream` | The dashboard's `/ws/stream` socket: pushes decided per reader and room, its query channel, and how any held connection's credential is decided again. |
 | `api/dictation` | The `/ws/dictation` socket: a person's audio to the recognizer and its partials and finals back, admitted and kept decided as `/ws/stream` is, with its session limits. |
 | `observe` | The observability edge: what becomes a durable event-store row, what reaches the live dashboard, and the custody that lets a node without `data` keep its events on the fleet's data nodes. |
 | `eventfan` | Answers the fleet's turn-level history (events, turns, traces, tool calls, outcomes) by asking every data node its own store at query time and merging exactly, with a coverage naming nodes that did not answer (ADR-0021) |

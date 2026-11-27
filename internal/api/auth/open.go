@@ -2,8 +2,14 @@ package auth
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iam/session"
 )
 
 // AN OPEN CONNECTION'S CREDENTIAL, decided again on the connection's behalf.
@@ -12,10 +18,11 @@ import (
 // dashboard's live socket — is decided at its handshake and then stays open
 // for as long as the tab does, and what ends it is not a timer but the record
 // that ended its credential: the holder of the connection decides it again
-// when the identity estate says that credential moved, and at the instant the
-// credential ends on its own ([Lifetime]). Both are answered here, by the
-// guard's own rules, so a connection and a request presenting the same
-// credential are never told two different things.
+// when the identity estate says that credential moved, at the instant the
+// credential ends on its own ([Lifetime]), and, in memory, on each company
+// published ([Guard.SeatRefusal]). Each is answered here, by the guard's own
+// rules, so a connection and a request presenting the same credential are
+// never told two different things.
 
 // ResolveOpen answers who the credential an OPEN CONNECTION was opened with is
 // NOW, by [Guard.Resolve]'s rules over the connection's handshake request, with
@@ -35,6 +42,55 @@ func (g *Guard) ResolveOpen(r *http.Request) (*http.Request, *Refusal) {
 	// refusal is not COUNTED (audit.go): a re-decision is the connection's,
 	// not a presented credential.
 	return g.resolve(discardWriter{header: http.Header{}}, r, true)
+}
+
+// SeatRefusal is the guard's own seat rule for p's credential acting as p's
+// seat now, decided in memory: nil while the running organisation holds it as
+// a human seat; the refusal a request presenting the credential is answered
+// with once it does not ([seatRefusal]: 403 `seat_unavailable` naming the
+// seat); and an error where this node cannot say, which a request is answered
+// 503. It is [session.ResolveSeat] over the chart of the arm that composed p
+// ([Guard.seatChart]) and reads no identity row, so a connection held open is
+// decided by it on every company published.
+func (g *Guard) SeatRefusal(ctx context.Context, p iam.Principal) (*Refusal, error) {
+	if p.Seat == "" {
+		return nil, nil
+	}
+	binding := session.ResolveSeat(ctx, g.seatChart(p), session.PersonRow{Found: true, Seat: p.Seat})
+	switch binding.Answer() {
+	case session.AnswerServe:
+		return nil, nil
+	case session.AnswerUnavailable:
+		if binding.Err != nil {
+			return nil, fmt.Errorf("auth: %s: %w", binding.Detail, binding.Err)
+		}
+		return nil, errors.New("auth: " + binding.Detail)
+	}
+	return seatRefusal(binding), nil
+}
+
+// seatChart is the chart the arm that composed p resolves its seat in, told by
+// the credential p acts through ([LineageOf]) as [Lineages.PrincipalFor] tells
+// the arm: a machine token's arm; a Tier A token's bindings, presented or
+// through a session exchanged from it; and the session arm for a browser
+// session, an assistant grant's included, which acts only through its
+// person's own session ([iam.Assistable]). Nil for any other: no arm seats it.
+func (g *Guard) seatChart(p iam.Principal) session.Chart {
+	name, err := LineageOf(p)
+	switch {
+	case err != nil:
+	case strings.HasPrefix(name, iam.MachineTokenPrefix):
+		if g.machine != nil {
+			return g.machine.chart
+		}
+	case strings.HasPrefix(p.Login, iam.TokenLoginPrefix):
+		return g.bindings.Chart
+	case strings.HasPrefix(name, iam.SessionPrefix), strings.HasPrefix(name, iam.AssistPrefix):
+		if g.sessions != nil {
+			return g.sessions.chart
+		}
+	}
+	return nil
 }
 
 // lifetimeKey carries the instant the credential a request presented ends on

@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/tokens"
 )
 
@@ -63,12 +64,14 @@ func (s *switched) answer(r *http.Request) (*http.Request, *auth.Refusal) {
 }
 
 // socketCase is one socket a case serves: who its handshake resolved, what it
-// was opened with, when its credential ends, and how it is decided again.
+// was opened with, when its credential ends, and how it is decided again, a
+// published company by seat ([heldSeat] where nil).
 type socketCase struct {
 	principal iam.Principal
 	opened    opened
 	ends      time.Time
 	decide    answer
+	seat      seatFunc
 	query     Query
 
 	// chat is the chat hub the socket joins, nil for none.
@@ -81,11 +84,12 @@ type served struct {
 
 	// decisions counts every time the socket's credential was decided by
 	// the guard (a read of the identity estate), once the decision has been
-	// APPLIED: its principal set, or the socket closed. Counted as it began,
-	// a case that waited for its first decision and then moved the answer
-	// could see that decision read the moved one. Counted as it answered,
-	// before it was applied, a case that waited for it and then asked a
-	// question could have the question asked as the principal before it.
+	// APPLIED: its principal set, or the ending the socket then closes with
+	// decided. Counted as it began, a case that waited for its first decision
+	// and then moved the answer could see that decision read the moved one.
+	// Counted as it answered, before it was applied, a case that waited for
+	// it and then asked a question could have the question asked as the
+	// principal before it.
 	decisions atomic.Int64
 
 	// who is the principal the socket's questions are asked as, and
@@ -95,27 +99,15 @@ type served struct {
 	appliedAs []iam.Principal
 }
 
-// newDecidingService builds a service whose watches are decided through chart,
-// over a published company that holds every seat as a human seat.
+// newDecidingService builds a service whose watches are decided through chart.
 func newDecidingService(t *testing.T, chart authz.Chart) *Service {
 	t.Helper()
-	return newServiceOver(t, chart, func(string) (SeatState, bool) {
-		return SeatState{Human: true}, true
-	})
+	return newServiceWithSeats(t, chart, tokens.Seats{})
 }
 
-// newServiceOver is [newDecidingService] over the published company seatOf
-// reads.
-func newServiceOver(t *testing.T, chart authz.Chart, seatOf SeatOfFunc) *Service {
-	t.Helper()
-	return newServiceWithSeats(t, chart, seatOf, tokens.Seats{})
-}
-
-// newServiceWithSeats is [newServiceOver] over a chart holding seats — the
+// newServiceWithSeats is [newDecidingService] over a chart holding seats — the
 // agent seats whose trail an audience is decided against.
-func newServiceWithSeats(t *testing.T, chart authz.Chart, seatOf SeatOfFunc,
-	seats tokens.Seats) *Service {
-
+func newServiceWithSeats(t *testing.T, chart authz.Chart, seats tokens.Seats) *Service {
 	t.Helper()
 	svc, err := NewService(livestate.New(), Options{
 		Health:    func() Health { return nodeHealth{Status: "ok"} },
@@ -128,7 +120,6 @@ func newServiceWithSeats(t *testing.T, chart authz.Chart, seatOf SeatOfFunc,
 		Placement: func() (map[string]bool, error) { return map[string]bool{}, nil },
 		Chart:     chart,
 		Holders:   blindHolders{},
-		SeatOf:    seatOf,
 	})
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
@@ -158,6 +149,9 @@ func dial(t *testing.T, svc *Service, c socketCase) *served {
 			return nil, nil
 		}
 	}
+	if c.seat == nil {
+		c.seat = heldSeat
+	}
 	s := &served{who: &asking{principal: c.principal}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
@@ -171,6 +165,7 @@ func dial(t *testing.T, svc *Service, c socketCase) *served {
 			decide: func(ctx context.Context) (*http.Request, *auth.Refusal) {
 				return c.decide(r.Clone(ctx))
 			},
+			seat: c.seat,
 			applied: func() {
 				s.mu.Lock()
 				s.appliedAs = append(s.appliedAs, s.who.current())
@@ -262,6 +257,24 @@ func person(handle string) iam.Principal {
 // sessionOf is what a person's session socket was opened with.
 func sessionOf(p iam.Principal) opened {
 	return opened{lineage: uuid.NewString(), person: p.ID.String()}
+}
+
+// heldSeat is the guard's word on a seat the published company holds as a
+// human seat: nothing to refuse.
+func heldSeat(context.Context, iam.Principal) (*auth.Refusal, error) { return nil, nil }
+
+// boundTo is a Tier A token bound to the seat handle, as the guard composes
+// it: a credential whose seat its Tier A bindings resolve ([seatRuleOver]).
+func boundTo(handle string) iam.Principal {
+	return iam.Principal{ID: uuid.New(), Login: iam.TokenLogin(handle), Kind: iam.KindPerson,
+		Seat: handle, Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantWorklet}}
+}
+
+// seatRuleOver is the guard's own seat rule ([auth.Guard.SeatRefusal]) over
+// the published company book, whose seats a Tier A token's bindings read.
+func seatRuleOver(book *seatBook) seatFunc {
+	b := config.DefaultBootstrap()
+	return auth.New(&b).BindSeats(auth.SeatBindings{Chart: book}).SeatRefusal
 }
 
 // A DECISION IS COUNTED ONCE IT HAS ANSWERED, not as it begins.
@@ -661,7 +674,6 @@ func TestACredentialsEndIsMeasuredOnTheServicesClock(t *testing.T) {
 		Placement: func() (map[string]bool, error) { return map[string]bool{}, nil },
 		Chart:     authz.NoChart{},
 		Holders:   blindHolders{},
-		SeatOf:    func(string) (SeatState, bool) { return SeatState{Human: true}, true },
 		Now:       func() time.Time { return fixed },
 	})
 	if err != nil {
@@ -722,40 +734,39 @@ func TestAnEndTheGuardStillServesIsDecidedAgain(t *testing.T) {
 //
 // The org a seat binding resolves through may have moved and nothing on the
 // identity log says so. Every apply publishes a company, so deciding each
-// socket by the guard would be an identity read per open tab: it is decided
-// against the company just published instead. A seat the socket saw held and
-// no longer a human seat is what the guard refuses `seat_unavailable` (4403);
-// one it never saw held is the handshake's (1013). The control is a seat still
-// held: the socket stays open. The guard is never asked again.
-//
-// Mutation: close every seat that fails to match 4403, and the unseen seat is
-// told access was withdrawn.
+// socket by the guard would be an identity read per open tab: the guard's seat
+// rule decides it over the company just published instead. A seat the socket
+// saw held and no longer a human seat is the guard's `seat_unavailable`
+// (4403); one it never saw held, or one this node cannot say, the handshake's
+// (1013); a seat still held, the control, keeps it. The guard is never asked
+// again. Mutations: close every seat that fails to match 4403, and the unseen
+// seat is told access was withdrawn; keep a seat this node cannot say, and
+// its socket stays open.
 func TestAPublishedCompanyDecidesEachSocketInMemory(t *testing.T) {
 	t.Parallel()
-	held := SeatState{Human: true}
+	held := map[string]string{"ana": session.SeatKindHuman}
+	unreadable := errors.New("this node runs no company yet")
 	for _, c := range []struct {
 		name          string
-		before, after map[string]SeatState
+		before, after map[string]string
+		afterErr      error
 		code          websocket.StatusCode
 	}{
-		{"still held, the control", map[string]SeatState{"ana": held},
-			map[string]SeatState{"ana": held}, 0},
-		{"removed", map[string]SeatState{"ana": held}, map[string]SeatState{},
-			CloseUnauthorized},
-		{"turned over to an agent", map[string]SeatState{"ana": held},
-			map[string]SeatState{"ana": {}}, CloseUnauthorized},
-		{"never seen published", map[string]SeatState{}, map[string]SeatState{},
-			CloseUndecided},
+		{"still held, the control", held, held, nil, 0},
+		{"removed", held, map[string]string{}, nil, CloseUnauthorized},
+		{"turned over to an agent", held, map[string]string{"ana": "agent"}, nil, CloseUnauthorized},
+		{"never seen published", map[string]string{}, map[string]string{}, nil, CloseUndecided},
+		{"one this node cannot say", held, held, unreadable, CloseUndecided},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			book := &seatBook{seats: c.before}
-			svc := newServiceOver(t, authz.NoChart{}, book.of)
-			ana := person("ana")
-			s := serve(t, svc, socketCase{principal: ana, opened: sessionOf(ana),
-				decide: resolvedAs(ana)})
+			svc := newDecidingService(t, authz.NoChart{})
+			ana := boundTo("ana")
+			s := serve(t, svc, socketCase{principal: ana, opened: openedWith(ana),
+				decide: resolvedAs(ana), seat: seatRuleOver(book)})
 			s.settled(t, 1)
-			book.set(c.after)
+			book.set(c.after, c.afterErr)
 			svc.CompanyPublished()
 			if c.code == 0 {
 				// ONCE BEFORE THE PUBLISH, as the socket started
@@ -789,12 +800,12 @@ func TestAPublishedCompanyDecidesEachSocketInMemory(t *testing.T) {
 // Mutation: learn it after every decision, and the dropped seat closes 1013.
 func TestADecisionThatKeepsTheSeatLearnsNothingAboutIt(t *testing.T) {
 	t.Parallel()
-	ana := person("ana")
-	book := &seatBook{seats: map[string]SeatState{"ana": {Human: true}}}
-	svc := newServiceOver(t, authz.NoChart{}, book.of)
-	s := serve(t, svc, socketCase{principal: ana, opened: sessionOf(ana),
+	ana := boundTo("ana")
+	book := &seatBook{seats: map[string]string{"ana": session.SeatKindHuman}}
+	svc := newDecidingService(t, authz.NoChart{})
+	s := serve(t, svc, socketCase{principal: ana, opened: openedWith(ana), seat: seatRuleOver(book),
 		decide: func(r *http.Request) (*http.Request, *auth.Refusal) {
-			book.set(map[string]SeatState{})
+			book.set(map[string]string{}, nil)
 			return resolvedAs(ana)(r)
 		}})
 	s.settled(t, 1)
@@ -806,26 +817,31 @@ func TestADecisionThatKeepsTheSeatLearnsNothingAboutIt(t *testing.T) {
 	}
 }
 
-// seatBook is a published company's seats by handle, changeable while sockets
-// are open, counting how often it was asked.
+// seatBook is a published company's seats, each one's kind by its handle, as
+// the guard's seat rule reads them ([session.Chart]): changeable while
+// connections are open, unreadable while err is set, counting each read.
 type seatBook struct {
 	mu    sync.Mutex
-	seats map[string]SeatState
+	seats map[string]string
+	err   error
 	n     int
 }
 
-func (b *seatBook) of(name string) (SeatState, bool) {
+func (b *seatBook) Seat(_ context.Context, handle string) (session.Seat, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.n++
-	s, ok := b.seats[name]
-	return s, ok
+	if b.err != nil {
+		return session.Seat{}, false, b.err
+	}
+	kind, ok := b.seats[handle]
+	return session.Seat{Handle: handle, Kind: kind}, ok, nil
 }
 
-func (b *seatBook) set(seats map[string]SeatState) {
+func (b *seatBook) set(seats map[string]string, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.seats = seats
+	b.seats, b.err = seats, err
 }
 
 func (b *seatBook) asked() int {
@@ -968,9 +984,7 @@ func TestALeadMovedOffATeamIsClosedToReconnect(t *testing.T) {
 			t.Parallel()
 			chart := &mutableChart{}
 			chart.set(tc.before, nil)
-			svc := newServiceWithSeats(t, chart, func(string) (SeatState, bool) {
-				return SeatState{Human: true}, true
-			}, seats)
+			svc := newServiceWithSeats(t, chart, seats)
 			lead := person("platform-lead")
 			if got := svc.AudienceFor(t.Context(), lead).Body("agent-sarah"); got != tc.before {
 				t.Fatalf("before the publish the lead reads the seat's body = %v, "+

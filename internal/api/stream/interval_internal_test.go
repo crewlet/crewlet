@@ -58,6 +58,5 @@ func quietOptions() Options {
 		Placement: func() (map[string]bool, error) { return map[string]bool{}, nil },
 		Chart:     authz.NoChart{},
 		Holders:   blindHolders{},
-		SeatOf:    func(string) (SeatState, bool) { return SeatState{}, false },
 	}
 }

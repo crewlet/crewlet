@@ -388,10 +388,9 @@ func Admit(guard *auth.Guard, origins CrossSite, w http.ResponseWriter,
 	}
 	if refusal != nil {
 		// A PERSON WHOSE SEAT IS GONE is resolved and still refused,
-		// with the guard's own code and detail: a socket is a
-		// surface that acts as the seat.
-		httpjson.FailWith(w, refusal.Status, refusal.Code,
-			map[string]string{"detail": refusal.Detail})
+		// in the guard's own words through its one writer: a socket is
+		// a surface that acts as the seat.
+		refusal.Write(w)
 		return nil, false
 	}
 	if how != iam.Resolved {
@@ -425,14 +424,7 @@ func Admit(guard *auth.Guard, origins CrossSite, w http.ResponseWriter,
 	}
 	// WHAT THE SOCKET WAS OPENED WITH, which is what decides it again
 	// for as long as it is open (lifetime.go).
-	//nolint:contextcheck // the resolved request's; see where it is resolved
-	ends, _ := auth.Lifetime(r.Context())
-	cred := credential{
-		who:    &asking{principal: principal},
-		opened: openedWith(principal),
-		ends:   ends,
-		decide: deciderFor(guard, r),
-	}
+	cred := credentialOf(guard, r, principal)
 
 	// THE HANDSHAKE'S ORIGIN IS JUDGED BY THE WRITES' RULE, and only
 	// a handshake's: see [auth.CSRF.RefuseCrossSite] for why the
@@ -467,7 +459,7 @@ func (s *Service) KeepDecided(ctx context.Context, conn *websocket.Conn, a *Admi
 	defer containPanic(ctx, "socket_decide", func() {
 		_ = conn.Close(CloseUndecided, "Sign-in could not be decided again. Reconnecting.")
 	})
-	keepDecided(ctx, conn, l, a.cred, s.seatOf, s.now, nil, nil)
+	keepDecided(ctx, conn, l, a.cred, s.now, nil, nil)
 }
 
 // CrossSite judges a handshake's `Origin` and answers the refusal itself. The
@@ -576,7 +568,7 @@ func serveSocket(ctx context.Context, conn *websocket.Conn,
 		defer containPanic(ctx, "socket_decide", func() {
 			_ = conn.Close(CloseUndecided, "Sign-in could not be decided again. Reconnecting.")
 		})
-		keepDecided(ctx, conn, l, cred, svc.seatOf, svc.now,
+		keepDecided(ctx, conn, l, cred, svc.now,
 			func(ctx context.Context, p iam.Principal) bool {
 				return !svc.AudienceFor(ctx, p).Equal(client.Audience())
 			}, func(ctx context.Context) {
