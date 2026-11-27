@@ -500,45 +500,116 @@ func TestAPayloadIsKeptFromTheShapeRulesWhole(t *testing.T) {
 	}
 }
 
-// A TEXT READ AS A PAYLOAD THAT TURNS OUT NONE IS SHAPED AS EVERY TEXT IS: a
-// mebibyte and more of base64 and then words is kept byte for byte as a take
-// keeping no media apart keeps it, and inline, whether the shape rules changed
-// its first mebibyte (the first reading read again, every payload shaped) or
-// left it as it came (shaped on from where it was written), a key in its
-// words taken out either way.
+// A PAYLOAD-LIKE RUN IS KEPT, AND WHAT FOLLOWS IT SHAPED: a mebibyte and more
+// of base64 and then other bytes is no payload, kept inline, its run written
+// as the by-value pass wrote it whatever the shape rules read in it, and what
+// follows the break shaped, a key in its words taken out. A run as it came
+// keeps the text as a take keeping no media apart keeps it.
 //
-// Mutation: write its first mebibyte unshaped where the rules change it, or
-// its words unshaped, and a case goes red.
-func TestATextReadAsAPayloadThatTurnsOutNoneIsShaped(t *testing.T) {
+// Mutation: shape the run, or write what follows it unshaped, and a case goes
+// red.
+func TestAPayloadLikeRunIsKeptAndWhatFollowsItShaped(t *testing.T) {
 	t.Parallel()
 	words := " and then the key sk-ant-api03-" + "REALKEY0123456789abcdef" + "ABCDEF here"
 	clean := mediaPayload(41, mediaMinBytes+8)
 	if redact.Secrets(clean) != clean {
-		t.Fatal("the premise: the shape rules leave the clean payload alone")
+		t.Fatal("the premise: the shape rules leave the clean run alone")
+	}
+	spelt := shapedPayload(42, mediaMinBytes+8, false, payloadShapes["a Google refresh token's"].shape)
+	if redact.Secrets(spelt) == spelt {
+		t.Fatal("the premise: the shape rules change the spelt run read alone")
 	}
 	long := "ghp_" + strings.Repeat("Ab3", 128<<10/3)
-	for name, text := range map[string]string{
-		"its first mebibyte changed by the shape rules": shapedPayload(42, mediaMinBytes+8, false,
-			payloadShapes["a Google refresh token's"].shape) + words,
-		"its first mebibyte as it came":                      clean + words,
-		"a token longer than a piece, then one byte outside": shapedPayload(43, mediaMinBytes+8, true, long) + ".",
+	inURL := shapedPayload(43, mediaMinBytes+8, true, long)
+	for name, c := range map[string]struct {
+		run, rest string
+		inline    bool
+	}{
+		"a run its shapes spell, then words":       {spelt, words, false},
+		"a run as it came, then words":             {clean, words, true},
+		"a token longer than a piece, then a byte": {inURL, ".", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			archive := claudeArchive(t, claudeRead(text, false))
+			archive := claudeArchive(t, claudeRead(c.run+c.rest, false))
 			whole, body := mediaTake(t, archiveTar, archive, newScrubber(nil), executorkeep.SessionMaxBytes)
 			if body[0] != sandbox.BodyWhole {
 				t.Error("a text that turned out no payload is kept apart")
 			}
-			plain, want := mediaPlain(t, whole), mediaPlain(t, inlineTake(t, archiveTar, archive, newScrubber(nil)))
-			if plain != want {
-				t.Errorf("the text kept is not what a take keeping no media apart keeps (%d bytes, want %d)",
-					len(plain), len(want))
+			plain := mediaPlain(t, whole)
+			if !strings.Contains(plain, c.run) {
+				t.Error("the run is not kept as it came")
 			}
-			if strings.Contains(plain, "REALKEY") || strings.Contains(plain, long[:64]) {
-				t.Error("a token in the text is kept")
+			if strings.Contains(plain, "REALKEY") {
+				t.Error("a token in the words after the run is kept")
+			}
+			if c.inline && plain != mediaPlain(t, inlineTake(t, archiveTar, archive, newScrubber(nil))) {
+				t.Error("the text kept is not what a take keeping no media apart keeps")
 			}
 		})
+	}
+}
+
+// A KEY IN THE RUN NAMES A VALUE AFTER ITS BREAK: `<run>/password=v` breaks
+// at the value's first byte, past the `=` its pad reads, and the value is
+// taken out from there, the key kept in the run, as a take keeping no media
+// apart takes it out (D1008's second condition).
+//
+// Mutation: read no prime before the break, and the value is kept.
+func TestAKeyInTheRunNamesAValueAfterItsBreak(t *testing.T) {
+	t.Parallel()
+	const value = "hunter2SecretValue9"
+	run := mediaPayload(44, mediaMinBytes+8) + "/password="
+	text := run + value + `" and words`
+	if strings.Contains(redact.Secrets(text), value) {
+		t.Fatal("the premise: the password's rule takes the value out of the text read whole")
+	}
+	archive := claudeArchive(t, claudeRead(run+value+" and words", false))
+	whole, body := mediaTake(t, archiveTar, archive, newScrubber(nil), executorkeep.SessionMaxBytes)
+	if body[0] != sandbox.BodyWhole {
+		t.Fatal("a text that turned out no payload is kept apart")
+	}
+	plain := mediaPlain(t, whole)
+	if strings.Contains(plain, value) {
+		t.Error("the password's value after the break is kept")
+	}
+	if !strings.Contains(plain, run+redact.Marker) {
+		t.Error("the run, its key included, is not kept as it came, the value's marker after it")
+	}
+}
+
+// A TOKEN ACROSS THE BREAK KEEPS ITS PREFIX IN THE RUN, AND IS TAKEN OUT FROM
+// THE BREAK: a Google refresh token whose `1//0` and first characters close a
+// standard run, and whose `-` breaks it, is written as the run holds it up to
+// the break and as a marker from there, nothing of it past the break kept
+// (D1008's third condition; code-sandbox.md's "What is a payload").
+//
+// Mutation: drop a marker that crosses the break, or write the run's bytes a
+// marker crosses again, and the case goes red.
+func TestATokenAcrossTheBreakKeepsItsPrefixInTheRun(t *testing.T) {
+	t.Parallel()
+	prefix := "1//0" + strings.Repeat("Ab3", 12)
+	tail := "-" + strings.Repeat("xY7", 12)
+	run := mediaPayload(45, mediaMinBytes+8) + "/" + prefix
+	if !strings.Contains(redact.Secrets("/"+prefix+tail), redact.Marker) {
+		t.Fatal("the premise: the token's rule takes it out read alone")
+	}
+	archive := claudeArchive(t, claudeRead(run+tail+" and words", false))
+	whole, _ := mediaTake(t, archiveTar, archive, newScrubber(nil), executorkeep.SessionMaxBytes)
+	plain := mediaPlain(t, whole)
+	at := strings.Index(plain, run)
+	if at < 0 {
+		t.Fatal("the run, the token's prefix included, is not kept as it came")
+	}
+	after := plain[at+len(run):]
+	if !strings.HasPrefix(after, redact.Marker) {
+		t.Errorf("the break is followed by %.40q, want the token's marker", after)
+	}
+	if strings.Contains(plain, tail[1:]) {
+		t.Error("the token past the break is kept")
+	}
+	if strings.Count(plain, prefix) != 1 {
+		t.Error("the token's prefix in the run is written more than once")
 	}
 }
 
@@ -984,29 +1055,33 @@ func TestACredentialsValueIsItsMarkerWithMediaApart(t *testing.T) {
 }
 
 // THE MEDIA BOUNDARY IS WHERE THE DOCS SAY: inside a session's payload, well-
-// formed base64 of a mebibyte or more, no content-shape rule applies, so a
-// GitHub token glued inside a base64url run is kept with it; a configured
-// value inside one is still taken out, the payload still kept apart; and a
-// `password=` inside a run leaves it no payload, so it is scrubbed as every
-// text is, the password's value taken out (ADR-0073's amendment, code-
-// sandbox.md's "What is a payload").
+// formed base64 of a mebibyte or more, or a payload-like leading run of one,
+// no content-shape rule applies, so a GitHub token glued inside a base64url
+// run is kept with it, payload or not; a configured value inside one is still
+// taken out, the payload still kept apart; a `password=` inside a run's first
+// mebibyte leaves it no payload, scrubbed as every text is; and after a run's
+// break the text is shaped (ADR-0073's amendments, code-sandbox.md's "What is
+// a payload").
 //
-// Mutation: shape a payload's content, keep a payload from the values, or
-// take a run with a pad within it, and a case goes red.
+// Mutation: shape a payload's content or a run's, keep a payload from the
+// values, or take a run with a pad within it, and a case goes red.
 func TestTheMediaBoundaryIsWhereTheDocsSay(t *testing.T) {
 	t.Parallel()
 	token := "ghp_" + strings.Repeat("Ab3", 12) + "A"
 	const planted, secret = "PlantedUrlValue0123456789abcdefg", "Hunter2Hunter2Hunter2"
 	for name, c := range map[string]struct {
 		text, kept, gone string
-		apart            bool
+		apart, run       bool
 	}{
-		"a token in its alphabet": {shapedPayload(57, mediaMinBytes+8, true, token), token, "", true},
-		"a configured value":      {shapedPayload(58, mediaMinBytes+8, true, planted), scrubMarker, planted, true},
+		"a token in its alphabet": {shapedPayload(57, mediaMinBytes+8, true, token), token, "", true, false},
+		"a configured value": {shapedPayload(58, mediaMinBytes+8, true, planted), scrubMarker, planted, true,
+			false},
 		"a password's assignment, base64url": {shapedPayload(59, mediaMinBytes+8, true, "password="+secret), "",
-			"", false},
+			"", false, false},
 		"a password's assignment, standard": {shapedPayload(60, mediaMinBytes+8, false, "password="+secret), "",
-			secret, false},
+			secret, false, false},
+		"a token in a payload-like run": {shapedPayload(61, mediaMinBytes+8, true, token) + ". password=" + secret,
+			token, secret, false, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1017,12 +1092,140 @@ func TestTheMediaBoundaryIsWhereTheDocsSay(t *testing.T) {
 			if got := body[0] == sandbox.BodySpliced; got != c.apart {
 				t.Errorf("the string is kept apart: %v, want %v", got, c.apart)
 			}
-			if !c.apart && plain != mediaPlain(t, inlineTake(t, archiveTar, archive, s)) {
+			if !c.apart && !c.run && plain != mediaPlain(t, inlineTake(t, archiveTar, archive, s)) {
 				t.Error("the string is not scrubbed as a take keeping no media apart scrubs it")
 			}
 			if c.kept != "" && !strings.Contains(plain, c.kept) || c.gone != "" && strings.Contains(plain, c.gone) {
 				t.Errorf("the session keeps %q and not %q: want the reverse", c.gone, c.kept)
 			}
 		})
+	}
+}
+
+// pieceLog records a piece stream's pieces as it hands them.
+type pieceLog struct {
+	pieces []loggedPiece
+}
+
+type loggedPiece struct {
+	text     string
+	from, to int
+	marker   bool
+}
+
+func (l *pieceLog) WritePiece(text []byte, from, to int, marker bool) error {
+	l.pieces = append(l.pieces, loggedPiece{string(text), from, to, marker})
+	return nil
+}
+
+// breakText is a run of base64 of one alphabet, drawn from r, holding matches
+// wholly inside its last [payloadPrimeBytes] and one across its end, and what
+// follows its break: words, tokens and a password's assignment. Every shape is
+// built here, so no scanner reads the source as holding a credential.
+func breakText(r *rand.Rand) (run, rest string) {
+	url := r.IntN(2) == 0
+	raw := make([]byte, (payloadPrimeBytes+r.IntN(8<<10))/4*3)
+	for i := range raw {
+		raw[i] = byte(r.Uint32())
+	}
+	enc := base64.StdEncoding.EncodeToString(raw)
+	inside := "/1//0" + strings.Repeat("Ab3", 21)
+	crossing, cross := "/1//0"+strings.Repeat("Cd5", 12), "-"+strings.Repeat("ef7", 12)
+	if url {
+		enc = base64.RawURLEncoding.EncodeToString(raw)
+		inside = "-sk-ant-" + strings.Repeat("Ab3_", 6)
+		crossing, cross = "-1", "//0"+strings.Repeat("Cd5", 21)
+	}
+	at := r.IntN(len(enc)/2) + len(enc)/2
+	run = enc[:at] + inside + enc[at:]
+	if r.IntN(2) == 0 {
+		run += crossing
+		rest = cross
+	}
+	words := []string{" and words ", "password=" + strings.Repeat("pW9", 3) + " ", awsKeyID("ASIA") + " ",
+		"ghp_" + strings.Repeat("Ab3", 12) + "A ", "xoxb-" + strings.Repeat("Ab3-", 6) + " ", "\n"}
+	for range 4 + r.IntN(8) {
+		rest += words[r.IntN(len(words))]
+	}
+	return run, rest
+}
+
+// A BREAK'S SHAPE PASS DROPS NO MARKER AND WRITES NO RUN BYTE TWICE: over runs
+// holding chance matches inside their last bytes, a token across the break or
+// none, and words of tokens and keys after it, the pieces a break's shape
+// pass is handed are, put together, Secrets of the run's last bytes and what
+// follows (D1029 (a)); and what the break writes is that redaction from where
+// the run ends in it on, a marker that crosses the end whole (D1029 (b)).
+//
+// Mutation: write a piece the run's end falls inside whole, or drop a marker
+// that crosses it, and (b) goes red; drop a byte of a marker's piece in
+// redact's piece stream, and (a) does.
+func TestABreaksShapePassDropsNoMarkerAndWritesNoRunByteTwice(t *testing.T) {
+	t.Parallel()
+	if payloadCrossingBytes != 16<<10 {
+		t.Fatalf("a break's crossing room is %d bytes: move redact's payloadCrossingBytes, which its "+
+			"TestABreaksPrimeHoldsEveryCredentialThatCrossesIt reads, with it", payloadCrossingBytes)
+	}
+	r := rand.New(rand.NewPCG(1008, 1029))
+	crossed := 0
+	for i := range 24 {
+		run, rest := breakText(r)
+		var written, after bytes.Buffer
+		pr := &payloadRun{out: &textOut{w: &written}}
+		if _, err := pr.Write([]byte(run)); err != nil {
+			t.Fatal(err)
+		}
+		cut := pr.breakTo(&textOut{w: &after})
+		for at := 0; at < len(rest); {
+			n := min(len(rest)-at, 1+r.IntN(16))
+			if _, err := cut.Write([]byte(rest[at : at+n])); err != nil {
+				t.Fatal(err)
+			}
+			at += n
+		}
+		if err := pr.close(); err != nil {
+			t.Fatal(err)
+		}
+		prime := pr.primed()
+		var log pieceLog
+		s := redact.NewPieceStream(&log)
+		if _, err := s.Write([]byte(string(prime) + rest)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		var whole strings.Builder
+		cutAt, end := -1, len(prime)
+		for _, p := range log.pieces {
+			switch {
+			case cutAt >= 0:
+			case p.from >= end || p.marker && p.to > end:
+				cutAt = whole.Len()
+			case p.to > end:
+				cutAt = whole.Len() + end - p.from
+			}
+			if p.marker && p.from < end && p.to > end {
+				crossed++
+			}
+			whole.WriteString(p.text)
+		}
+		if got, want := whole.String(), redact.Secrets(string(prime)+rest); got != want {
+			t.Fatalf("text %d: the pieces put together are not Secrets of the text (%d bytes, want %d)", i,
+				len(got), len(want))
+		}
+		if cutAt < 0 {
+			cutAt = whole.Len()
+		}
+		if got, want := after.String(), whole.String()[cutAt:]; got != want {
+			t.Fatalf("text %d: the break wrote %.80q, want the redaction from the run's end on, %.80q", i, got,
+				want)
+		}
+		if written.String() != run {
+			t.Fatalf("text %d: the run is not written as the by-value pass wrote it", i)
+		}
+	}
+	if crossed == 0 {
+		t.Fatal("the premise: no marker crossed a run's end")
 	}
 }

@@ -347,9 +347,6 @@ type scrubber struct {
 	// which each string value's rewrite tells ([payloadScrub]); nil finds
 	// none.
 	media *mediaPlan
-	// shapePayloads says a payload's text is shaped as every text is
-	// ([scrubber.shapingPayloads]).
-	shapePayloads bool
 }
 
 // firstReading is s staging its texts through pieces, on its text way first
@@ -363,15 +360,6 @@ func (s scrubber) firstReading(pieces *firstPieces) scrubber {
 // telling none.
 func (s scrubber) finding(media *mediaPlan) scrubber {
 	s.media = media
-	return s
-}
-
-// shapingPayloads is s shaping a payload's text as every text's, where
-// shaped: a first reading read again once a text read as a payload diverged
-// ([errPayloadDiverged]), so it diverges no more. Its payloads are still
-// classed as they came, and kept apart, with the shape rules' markers.
-func (s scrubber) shapingPayloads(shaped bool) scrubber {
-	s.shapePayloads = shaped
 	return s
 }
 
@@ -448,6 +436,27 @@ type valueStream struct {
 	joined []byte
 	// err is the first error of w, which ends the stream.
 	err error
+	// in is where in the text the next byte it writes of comes from, and
+	// split, where set, where its writes part ([valueSplit]).
+	in    int64
+	split *valueSplit
+}
+
+// valueSplit parts what a [valueStream] writes: what it decides of the text
+// before at goes to its writer, and from at on to after, a value taken out
+// going where it begins ([payloadScrub]'s break).
+type valueSplit struct {
+	at    int64
+	after io.Writer
+}
+
+// to is where the stream writes what it decides of the text from where it
+// stands.
+func (v *valueStream) to() io.Writer {
+	if v.split != nil && v.in >= v.split.at {
+		return v.split.after
+	}
+	return v.w
 }
 
 // valueTable is the values a [scrubber] takes out, as a [valueStream] reads
@@ -542,21 +551,31 @@ func (v *valueStream) step(text []byte, stop int, ended bool) (int, error) {
 		if err := v.literal(text[last:at]); err != nil {
 			return at, err
 		}
-		if _, err := io.WriteString(v.w, scrubMarker); err != nil {
+		if _, err := io.WriteString(v.to(), scrubMarker); err != nil {
 			return at, err
 		}
 		at += matched
+		v.in += int64(matched)
 		last = at
 	}
 	return at, v.literal(text[last:at])
 }
 
-// literal writes text as it is, and nothing where it is empty.
+// literal writes text as it is, and nothing where it is empty, parted where
+// the stream's split falls inside it.
 func (v *valueStream) literal(text []byte) error {
+	if sp := v.split; sp != nil && v.in < sp.at && sp.at < v.in+int64(len(text)) {
+		k := sp.at - v.in
+		if err := v.literal(text[:k]); err != nil {
+			return err
+		}
+		text = text[k:]
+	}
 	if len(text) == 0 {
 		return nil
 	}
-	_, err := v.w.Write(text)
+	_, err := v.to().Write(text)
+	v.in += int64(len(text))
 	return err
 }
 
@@ -1065,9 +1084,7 @@ func firstTarReadings(first io.Reader, reopen func() (io.ReadCloser, error), s s
 // to it kept and the unit's spooled ways cut back ([errReadBothWays],
 // [errTextAgain], [tarPlan.memberAt]); and from the start, the spool emptied,
 // where the memo's answer for a text diverged ([errMemoDiverged]), once with
-// that text's first chunk looked up no more, then with no lookups at all; and
-// once where a text read as a payload diverged ([errPayloadDiverged]), with
-// every payload shaped.
+// that text's first chunk looked up no more, then with no lookups at all.
 func firstReadings(first io.Reader, reopen func() (io.ReadCloser, error), s scrubber, b scrubBounds,
 	spool *unitSpool, read func(io.Reader, scrubber, *tarPlan) error) (*tarPlan, error) {
 
@@ -1075,8 +1092,8 @@ func firstReadings(first io.Reader, reopen func() (io.ReadCloser, error), s scru
 	plan := &tarPlan{gate: b.gate, spool: spool,
 		media: mediaPlan{on: b.split.body != nil, allowance: b.split.allowance, pace: b.split.pace,
 			textMax: b.split.textMax}}
-	for src, diverged, shaped := first, 0, false; ; {
-		err := read(src, s.firstReading(pieces).finding(plan.media.finding()).shapingPayloads(shaped), plan)
+	for src, diverged := first, 0; ; {
+		err := read(src, s.firstReading(pieces).finding(plan.media.finding()), plan)
 		switch {
 		case errors.Is(err, errReadBothWays) || errors.Is(err, errTextAgain):
 			// THE UNIT'S JSON IS CUT BACK OUT ALREADY, so the spool stands
@@ -1084,16 +1101,6 @@ func firstReadings(first io.Reader, reopen func() (io.ReadCloser, error), s scru
 			if spool.at != plan.resume.spoolAt {
 				return plan, errSpoolRead
 			}
-		case errors.Is(err, errPayloadDiverged) && !shaped:
-			// READ AGAIN FROM ITS START with every payload shaped, as a
-			// diverged memo is: once, since a shaped payload diverges no more.
-			shaped = true
-			plan.letGo()
-			if err = spool.empty(); err != nil {
-				return plan, err
-			}
-			plan = &tarPlan{gate: b.gate, spool: spool, bothFrom: plan.bothFrom, textUnit: plan.textUnit,
-				media: plan.media.restarted()}
 		case errors.Is(err, errMemoDiverged):
 			if diverged++; diverged == 2 {
 				pieces.lookups = false

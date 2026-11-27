@@ -1,7 +1,6 @@
 package executor
 
 import (
-	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/binary"
@@ -624,25 +623,16 @@ type stringScrub interface {
 	took() int64
 }
 
-// errPayloadDiverged is a string kept from the shape rules while it read as a
-// payload, then found no payload, whose text the shape rules would have
-// changed in what was already written: the first reading is read again with
-// every payload's text shaped ([scrubber.shapingPayloads]). A
-// [errMemoDiverged], so every reading that hands a diverged text back to be
-// read again hands this one back too.
-var errPayloadDiverged = fmt.Errorf("%w: a text read as a payload was none, and the shape rules changed it",
-	errMemoDiverged)
-
 // payloadScrub is the scrub of a string value the first reading finds media
 // in ([scrubber.media]). Its text is classed as it came ([mediaRun]): held, at
 // most [mediaMinBytes] and a piece, until it is no payload, scrubbed as every
 // text is ([textScrub]), or one, measured as kept ([payloadSpan]) and KEPT FROM
 // THE SHAPE RULES, never from the values: each byte is written as the by-value
-// pass decides it and handed to the shape pass beside it, whose output is only
-// compared ([payloadTee]). A text that turns out no payload goes on through
-// that shape pass from where its written bytes end, where the two agree, and
-// is read again where they do not ([errPayloadDiverged]). ADR-0073's amendment
-// "a payload is classed as it came, and kept from the shape rules" has why.
+// pass decides it. A text that breaks from the run after its first mebibyte
+// is no payload, yet its run stays as the by-value pass wrote it, and what
+// follows the break is shaped from there ([payloadBreak]). ADR-0073's
+// amendments "a payload is classed as it came, and kept from the shape rules"
+// and "a payload-like run is kept from the shape rules" have why.
 type payloadScrub struct {
 	s     scrubber
 	str   *jsonStringWriter
@@ -652,14 +642,16 @@ type payloadScrub struct {
 	// lends (room) and gets back grown, so each string reuses it.
 	held []byte
 	room *[]byte
-	// classing says the text may still turn out no payload.
+	// classing says the text may still turn out no payload, and read how
+	// many of its bytes were written to it.
 	classing bool
-	// text is the ordinary scrub, once the text is no payload, or every
-	// payload's shaped ([scrubber.shapingPayloads]).
+	read     int64
+	// text is the ordinary scrub, once the text is no payload.
 	text *textScrub
-	// tee, values and out are a payload's own scrub; in is what it was
-	// handed, as charged.
-	tee    *payloadTee
+	// run, values and out are a payload's own scrub, run keeping its last
+	// bytes for a break ([payloadBreak]); in is what it was handed, as
+	// charged.
+	run    *payloadRun
 	values *valueStream
 	out    *textOut
 	in     int64
@@ -669,6 +661,10 @@ type payloadScrub struct {
 // read for a payload: under [mediaMinBytes] of its run, a data URI's head, and
 // the piece that decides it, at most [textWholeBytes].
 const payloadHeldBytes = mediaMinBytes + len(mediaRun{}.head) + textWholeBytes
+
+// A RUN'S PRIME COMES AFTER ITS HOLD IS LET GO, in less room ([payloadRun]),
+// so the hold's figure is the string's. A negative constant does not compile.
+const _ = uint(payloadHeldBytes - 2*payloadPrimeBytes)
 
 // payloadText is s's scrub of a string value str writes, span measuring it
 // where its text is a payload, held in *held's room, grown only as far as a
@@ -682,24 +678,24 @@ func (s scrubber) payloadText(str *jsonStringWriter, span *payloadSpan, held *[]
 
 func (p *payloadScrub) Write(b []byte) (int, error) {
 	n := len(b)
+	before := p.class
 	if p.classing {
 		p.class.feed(b)
 	}
 	switch {
-	case p.tee != nil:
+	case p.run != nil:
 		if p.classing && !p.class.candidate() {
 			p.classing = false
 			p.span.reject()
-			p.tee.becomeText()
+			p.values.split = &valueSplit{at: p.read + breakIn(before, b), after: p.run.breakTo(p.out)}
 		}
+		p.read += int64(n)
 		return n, p.payloadWrite(b)
 	case p.text != nil:
-		if p.classing && !p.class.candidate() {
-			p.classing = false
-			p.span.reject()
-		}
+		p.read += int64(n)
 		return p.text.Write(b)
 	}
+	p.read += int64(n)
 	p.hold(b)
 	if !p.class.candidate() {
 		p.classing = false
@@ -713,12 +709,20 @@ func (p *payloadScrub) Write(b []byte) (int, error) {
 			return n, p.toText()
 		}
 		p.span.measure(int64(len(head)))
-		if p.s.shapePayloads {
-			return n, p.toText()
-		}
 		return n, p.toPayload()
 	}
 	return n, nil
+}
+
+// breakIn is where in b the run class was reading, as before, breaks: the
+// first byte of b it reads as no payload's.
+func breakIn(before mediaRun, b []byte) int64 {
+	for i := range b {
+		if before.feed(b[i : i+1]); !before.candidate() {
+			return int64(i)
+		}
+	}
+	return int64(len(b))
 }
 
 // hold appends b to the text held, growing the room by doubling up to
@@ -754,8 +758,8 @@ func (p *payloadScrub) toPayload() error {
 	if p.s.tally {
 		p.out.own = newOwnCharge()
 	}
-	p.tee = newPayloadTee(p.out)
-	p.values = p.s.stream(p.tee)
+	p.run = &payloadRun{out: p.out}
+	p.values = p.s.stream(p.run)
 	return p.payloadWrite(p.release())
 }
 
@@ -769,20 +773,15 @@ func (p *payloadScrub) payloadWrite(b []byte) error {
 }
 
 // Close writes the rest of the text: a payload kept from the shape rules, or
-// a text no payload, shaped, read again where it diverged. A run that ends
-// short of whole base64 ([mediaRun.payload]) is no payload.
+// a text no payload, its run kept from them and what follows shaped. A run
+// that ends short of whole base64 ([mediaRun.payload]) is no payload.
 func (p *payloadScrub) Close() error {
-	ended := p.classing && !p.class.payload()
 	switch {
-	case p.tee != nil:
-		if ended {
+	case p.run != nil:
+		if p.classing && !p.class.payload() {
 			p.span.reject()
-			p.tee.becomeText()
 		}
 	case p.text != nil:
-		if ended {
-			p.span.reject()
-		}
 		return p.text.Close()
 	default:
 		if err := p.toText(); err != nil {
@@ -793,7 +792,7 @@ func (p *payloadScrub) Close() error {
 	if err := redactionRefusal(p.values.Close(), p.out.err); err != nil {
 		return err
 	}
-	return p.tee.close()
+	return redactionRefusal(p.run.close(), p.out.err)
 }
 
 func (p *payloadScrub) took() int64 {
@@ -803,135 +802,106 @@ func (p *payloadScrub) took() int64 {
 	return p.out.own.taken(p.in)
 }
 
-// payloadTee is where a payload's by-value pass writes: onto out as decided,
-// while it is a payload, and to the shape pass beside it, whose output is
-// compared with what was written ([payloadShadow]); once the text is no
-// payload, only to the shape pass, whose output past what was written goes
-// on to out.
-type payloadTee struct {
-	out    *textOut
-	shape  *redact.Stream
-	shadow *payloadShadow
-	// text says the text is no payload; written and sum are what went to out
-	// while it read as one.
-	text    bool
-	written int64
-	sum     hash.Hash
-	// shapeErr is the shape pass's first refusal, which counts only once the
-	// text is no payload.
-	shapeErr error
+// payloadPrimeBytes is how much of a run a break's shape pass reads before
+// what follows the break ([payloadBreak]): every read a rule makes back from
+// where it decides ([redact.MaxReach]), from as far back as a credential that
+// crosses the break begins in the run. redact's
+// TestABreaksPrimeHoldsEveryCredentialThatCrossesIt holds it to the rules.
+const payloadPrimeBytes = redact.MaxReach + payloadCrossingBytes
+
+// payloadCrossingBytes is the longest stretch of a real credential a run can
+// hold before a break crosses it: 16 KiB, past an OpenSSH certificate at the
+// largest keys OpenSSH takes and the 8 KiB header a bearer token travels in
+// (redact's TestABreaksPrimeHoldsEveryCredentialThatCrossesIt holds each rule
+// to it, with its longest and its source).
+const payloadCrossingBytes = 16 << 10
+
+// payloadRun is where a payload's by-value pass writes: onto out as decided,
+// its last [payloadPrimeBytes] kept, so that a break's shape pass reads them
+// first ([payloadRun.breakTo]). Kept in twice that room, moved down when it
+// fills, so a run written a byte at a time copies each byte twice at most.
+type payloadRun struct {
+	out   *textOut
+	prime []byte
+	cut   *payloadBreak
 }
 
-func newPayloadTee(out *textOut) *payloadTee {
-	t := &payloadTee{out: out, sum: sha256.New()}
-	t.shadow = &payloadShadow{tee: t, sum: sha256.New()}
-	t.shape = redact.NewStream(t.shadow)
-	return t
-}
-
-func (t *payloadTee) Write(b []byte) (int, error) {
-	if !t.text {
-		if _, err := t.out.Write(b); err != nil {
-			return 0, err
+func (r *payloadRun) Write(b []byte) (int, error) {
+	if len(b) >= payloadPrimeBytes {
+		r.prime = append(r.prime[:0], b[len(b)-payloadPrimeBytes:]...)
+	} else {
+		if len(r.prime)+len(b) > 2*payloadPrimeBytes {
+			r.prime = append(r.prime[:0], r.prime[len(r.prime)-payloadPrimeBytes:]...)
 		}
-		_, _ = t.sum.Write(b)
-		t.written += int64(len(b))
+		r.prime = append(r.prime, b...)
 	}
-	if t.shapeErr == nil {
-		if _, err := t.shape.Write(b); err != nil {
-			t.shapeErr = err
-		}
-	}
-	if t.text && t.shapeErr != nil {
-		return 0, t.shapeErr
-	}
-	if err := t.shadow.err; err != nil {
-		return 0, err
-	}
-	return len(b), nil
+	return r.out.Write(b)
 }
 
-// becomeText has the shape pass write on to out past what was written, which
-// it must have written itself.
-func (t *payloadTee) becomeText() {
-	t.text = true
-	t.shadow.settle()
+// primed is the run's last [payloadPrimeBytes].
+func (r *payloadRun) primed() []byte {
+	return r.prime[max(0, len(r.prime)-payloadPrimeBytes):]
 }
 
-// close ends the shape pass: a payload's output is let go, and a text's
-// written on, refused where the shape pass refused it or diverged from what
-// was written.
-func (t *payloadTee) close() error {
-	err := t.shape.Close()
-	if !t.text {
+// breakTo is where what the by-value pass decides past a break goes: a shape
+// pass that reads the run's last bytes first, writing on to out only what it
+// makes of the text from the break on.
+func (r *payloadRun) breakTo(out *textOut) io.Writer {
+	r.cut = &payloadBreak{out: out, run: r}
+	return r.cut
+}
+
+// close ends a break's shape pass, where the text broke.
+func (r *payloadRun) close() error {
+	if r.cut == nil {
 		return nil
 	}
-	if t.shapeErr != nil {
-		err = t.shapeErr
-	}
-	if err != nil {
-		return redactionRefusal(err, t.out.err)
-	}
-	if t.shadow.err == nil && t.shadow.n < t.written {
-		t.shadow.err = errPayloadDiverged
-	}
-	return t.shadow.err
+	return r.cut.close()
 }
 
-// payloadShadow is where a payload's shape pass writes: its first bytes, up
-// to what was written as the payload, hashed and compared with them; past
-// them, once the text is no payload, on to out.
-type payloadShadow struct {
-	tee *payloadTee
-	sum hash.Hash
-	n   int64
-	// checked says the first bytes were compared; err is a divergence, or
-	// out's failure.
-	checked bool
-	err     error
+// payloadBreak is the shape pass of what follows a payload-like run: a
+// stream of redact's that names, of each piece it writes, the stretch of its
+// text it stands for ([redact.NewPieceStream]), read the run's last bytes
+// first. THE ONE PLACE the pieces are mapped ([payloadBreak.WritePiece]).
+type payloadBreak struct {
+	out    *textOut
+	run    *payloadRun
+	shape  *redact.Stream
+	primed int
 }
 
-// Write takes every byte, whatever came of the ones before: the shape pass
-// reads on to its end, and a divergence or out's failure is the tee's to
-// answer ([payloadTee.Write]).
-func (s *payloadShadow) Write(b []byte) (int, error) {
-	if s.tee.text {
-		s.past(b)
-		return len(b), nil
-	}
-	_, _ = s.sum.Write(b)
-	s.n += int64(len(b))
-	return len(b), nil
-}
-
-// past reads b once the text is no payload: its bytes up to what was written
-// compared, and the rest written on, until a divergence or out's failure.
-func (s *payloadShadow) past(b []byte) {
-	if s.err != nil {
-		return
-	}
-	if take := min(int64(len(b)), s.tee.written-s.n); take > 0 {
-		_, _ = s.sum.Write(b[:take])
-		s.n += take
-		b = b[take:]
-	}
-	s.settle()
-	if s.err == nil && s.checked && len(b) > 0 {
-		if _, err := s.tee.out.Write(b); err != nil {
-			s.err = err
+func (b *payloadBreak) Write(p []byte) (int, error) {
+	if b.shape == nil {
+		// Primed at the first byte past the break: the by-value pass
+		// decides in order, so the run is all written by then.
+		b.shape = redact.NewPieceStream(b)
+		prime := b.run.primed()
+		b.primed = len(prime)
+		if _, err := b.shape.Write(prime); err != nil {
+			return 0, err
 		}
 	}
+	return b.shape.Write(p)
 }
 
-// settle compares, once the shape pass has written as much as was written as
-// the payload, the two: equal, its output goes on; otherwise, or where it
-// wrote more before the text was no payload, the text diverged.
-func (s *payloadShadow) settle() {
-	if s.checked || s.err != nil || !s.tee.text || s.n < s.tee.written {
-		return
+// WritePiece writes on what the shape pass makes of the text from the break:
+// nothing of the run, which is written already, but a marker that crosses
+// into what follows the break, which stands where the break is.
+func (b *payloadBreak) WritePiece(text []byte, from, to int, marker bool) error {
+	switch {
+	case to <= b.primed:
+		return nil
+	case marker || from >= b.primed:
+		_, err := b.out.Write(text)
+		return err
 	}
-	s.checked = true
-	if s.n > s.tee.written || !bytes.Equal(s.sum.Sum(nil), s.tee.sum.Sum(nil)) {
-		s.err = errPayloadDiverged
+	_, err := b.out.Write(text[b.primed-from:])
+	return err
+}
+
+func (b *payloadBreak) close() error {
+	if b.shape == nil {
+		return nil
 	}
+	return b.shape.Close()
 }

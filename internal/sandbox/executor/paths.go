@@ -863,17 +863,17 @@
 //	`pwd=` lines, torn:        183 s a scrub
 //
 // The last three, harnesses' tool results, set SessionScrubWait (its sum, and
-// why a take past it fails closed, in code-sandbox.md); the torn string is the
-// slowest. A string is redacted once, as JSON, in its first reading.
+// why a take past it fails closed, in code-sandbox.md). A string is redacted
+// once, as JSON, in its first reading.
 //
 // # A kept session's media is kept apart
 //
 // A payload, well-formed base64 of a mebibyte or more as it came, is a gzip
 // member alone ([memberSplit], [payloadScrub]). No content-shape rule applies
-// inside it: configured values are still taken out and keyed and credential
-// rules apply, so a token pasted in it in its own alphabet is kept; nor reads
-// the text way's keyed rule a value after `key: [`. ADR-0073, "a payload is
-// classed as it came".
+// inside it or a payload-like run ([payloadBreak]): configured values are
+// still taken out and keyed and credential rules apply, so a token in its
+// alphabet is kept there; nor reads the text way's keyed rule a value after
+// `key: [`. ADR-0073, "a payload is classed as it came".
 //
 // # A definition the scrub renamed is cut out of its line
 //

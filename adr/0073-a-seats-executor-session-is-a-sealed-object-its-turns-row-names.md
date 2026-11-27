@@ -1056,7 +1056,13 @@
   - `internal/sandbox/executor.TestASessionSplicedFromItsMembersIsRestoredAsOne`
   - `internal/sandbox/executor.TestAPayloadIsKeptFromTheShapeRulesWhole`
   - `internal/sandbox/executor.TestAPayloadHoldingAValueIsKeptApartRedacted`
-  - `internal/sandbox/executor.TestATextReadAsAPayloadThatTurnsOutNoneIsShaped`
+  - `internal/sandbox/executor.TestAPayloadLikeRunIsKeptAndWhatFollowsItShaped`
+  - `internal/sandbox/executor.TestAKeyInTheRunNamesAValueAfterItsBreak`
+  - `internal/sandbox/executor.TestATokenAcrossTheBreakKeepsItsPrefixInTheRun`
+  - `internal/sandbox/executor.TestABreaksShapePassDropsNoMarkerAndWritesNoRunByteTwice`
+  - `internal/redact.TestAPieceStreamWritesWhatSecretsDoesAndNamesWhatEachPieceStandsFor`
+  - `internal/redact.TestAPlainStreamBuildsNothingAPieceStreamDoes`
+  - `internal/redact.TestABreaksPrimeHoldsEveryCredentialThatCrossesIt`
   - `internal/redact.TestTheRulesBase64CanSpellAreKnown`
   - `internal/redact.TestNoRuleMatchesWithinAMediaHeadsPart`
   - `internal/sandbox/executor.TestOnlyWellFormedBase64IsAPayload`
@@ -6916,15 +6922,11 @@ reads anything new and no stamp or record version moves.
 
 **Kept from the shape rules, never from the values.** A payload's text gets
 the by-value pass and no shape rule (`executor.payloadScrub`); `redact.Secrets`
-and `redact.Stream` are unchanged. The shape pass still reads its text beside
-it, writing nothing while the string is a payload: one that turns out none, at
-a byte outside the alphabet or ending short, goes on through that shape pass
-from where its written bytes end, which is what every text gets wherever the
-shape pass left those bytes as they were; where it changed them, the first
-reading is read again from its start with every payload shaped, as a memo
-that diverged is. That costs one reading, for a mebibyte of base64 followed by
-words that spells a token. A text under a mebibyte is held until it is
-decided, never written unshaped.
+and `redact.Stream` are unchanged. A string that breaks from its run after its
+first mebibyte keeps that run as the by-value pass wrote it, and what follows
+the break is shaped ("a payload-like run is kept from the shape rules",
+below). A text under a mebibyte is held until it is decided, never written
+unshaped.
 
 **Only well-formed base64, and what that leaves.** A payload's run is one
 alphabet, standard or base64url, `=` only as one or two pad bytes at its end;
@@ -6934,9 +6936,74 @@ than any shape rule those bytes spell. Content-shape rules do not apply inside
 a session's media payload; configured secrets are still removed there, and the
 keyed and credential rules still apply, every value under a credential's key
 being its marker at any depth. The residual: a token pasted literally inside a
-payload, written in that payload's own alphabet, is not caught. In a standard
+payload, or inside a payload-like leading run of a string, written in that
+run's own alphabet, is not caught. In a standard
 run that is an AWS access key id's form and an alphanumeric Google refresh
 token's; in a base64url run, also the `sk-`, GitHub, GitLab, Slack, Google
 client secret and DigitalOcean forms
 (`executor.TestTheMediaBoundaryIsWhereTheDocsSay`).
+
+## Amendment: a payload-like run is kept from the shape rules
+
+A string whose run reaches a mebibyte of well-formed base64 and then breaks,
+at a byte outside the run's alphabet or ending short of whole base64, is no
+payload: it stays inline, and the take's class is as before. Its run was
+written as the by-value pass decided it, unshaped, while it read as one. The
+first build read the string's shape pass beside it and, where that pass had
+changed the run, read the whole session again with every payload shaped. That
+re-read cost a first reading again: 313.1 s on the bench against 150.2 s, past
+D928's 183 s figure, for one such string at the plaintext bound.
+
+**The run is kept, what follows is shaped.** No reading is repeated. The run,
+1 MiB or more, stays as written, kept from the content-shape rules whatever
+follows it, as a payload's text is; configured values are still taken out
+there, and keyed and credential rules still apply. From the break, the by-value
+pass writes into a fresh shape pass (`executor.payloadBreak`) that first reads
+the run's last `redact.MaxReach` + 16 KiB (`executor.payloadPrimeBytes`). Of
+what that pass writes, nothing that stands for the run is written again, and
+everything from the break on is. A marker for a match that begins in the run
+and crosses the break is written where the break is. So a key in the run names
+a value after the break, and `<run>/password=v` loses its value after the `=`,
+which a pad reads, so the run breaks at the value's first byte. A token
+straddling the break keeps its part in the run, and is redacted from the
+break on: its marker follows the run. The prime is every rule's reach back
+from where it decides, plus the longest stretch of a real credential that a
+run can hold before a break crosses it. The bounded rules give their longest
+match. A keyed rule's in-run part is its key and the `=`, since any other
+separator breaks the run first. The unbounded token shapes are each cited:
+8 KiB for a bearer token in an HTTP header, and Google's documented 2,048-byte
+access tokens and 512-byte refresh tokens. An OpenSSH certificate at OpenSSH's
+largest RSA keys is about 9.6 KiB as base64
+(`redact.TestABreaksPrimeHoldsEveryCredentialThatCrossesIt`).
+
+**Only redact says where a piece of its output stands.** The break's pass
+must tell, of its output, what stands for the primed run. Its output alone
+cannot say. A chance match inside the run, or a token across the break,
+changes lengths there. Comparing the output with the run, or reading its
+markers back, drops marked bytes or writes run bytes twice. So `redact` gains
+`NewPieceStream`, a Stream whose writer is handed each piece with the stretch
+of the text as written it stands for: written bytes copied as they stand, or a
+marker and all it replaced.
+
+- Its stages are a plain stream's. Each stage it writes through keeps where
+  its input stands in the text as written, as the claims stages always have.
+  The keys' stage hands each block's marker as an edit, and one end
+  (`redact.pieceMap`) turns those into pieces. That end is the one place the
+  offsets are read, and `executor.payloadBreak.WritePiece` is the one place
+  they are mapped.
+- What the stages decide is a plain stream's, so the pieces, put together, are
+  `redact.Secrets` of the text
+  (`redact.TestAPieceStreamWritesWhatSecretsDoesAndNamesWhatEachPieceStandsFor`).
+- A plain stream and Secrets build none of this and run the code they ran
+  before (`redact.TestAPlainStreamBuildsNothingAPieceStreamDoes`). A piece
+  stream holds no head redacted whole, since Secrets says nothing of where its
+  markers stand.
+
+The break's output is the run's redaction from where the run ends in it, and
+it drops no marker and writes no run byte twice
+(`executor.TestABreaksShapePassDropsNoMarkerAndWritesNoRunByteTwice`). Its
+cost is one shape pass over what follows the break, and no reading again: a
+string of `pwd=x ` to the plaintext bound followed by such a string scrubs in
+143.3 s, against 143.5 s without it, on four cores of the build machine, under
+D928's 183 s.
 
