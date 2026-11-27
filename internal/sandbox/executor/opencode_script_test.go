@@ -93,6 +93,7 @@ serve)
   printf '%s' "$pw" > "$d/server-password"
   echo "server listening on http://127.0.0.1:4242"
   [ -z "$minted" ] || echo "server password $pw"
+  [ -z "${FAKE_COUNT_UNWRITTEN:-}" ] || echo "crewlet: the count could not be written: EISDIR" > "$HOME/.crewlet/opencode-count.json.lost"
   serving ;;
 api)
   if [ "$2" = --standalone ]; then shift 2; else authed; shift 3; hangs "$1"; fi
@@ -1382,6 +1383,32 @@ func TestTheRunWaitsForTheServersAddressAndItsPassword(t *testing.T) {
 		if at := run.callIndex("run "); at < 0 ||
 			!strings.HasPrefix(run.calls[at], "run --server http://127.0.0.1:4242 ") {
 			t.Errorf("the brief was not sent to the server's address:\n%s", strings.Join(run.calls, "\n"))
+		}
+	})
+}
+
+// A CAPPED OPENCODE RUN WHOSE COUNT PLUGIN COULD NOT WRITE ITS COUNT IS NEVER
+// COUNTED AS FINE: the plugin ends the server, marking it beside the counter,
+// and the script, once the run is over, finds the mark and fails the run, its
+// stream saying its requests could no longer be counted. An uncapped run loads
+// no such plugin, and its script looks for none.
+//
+// Mutation: drop the script's look, and the run collects as the success it
+// reported.
+func TestACappedOpenCodeRunWhoseCountWasNotWrittenIsNeverASuccess(t *testing.T) {
+	t.Parallel()
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		capped := sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: 5}}
+		run := runScript(t, scriptOpts{shell: sh, req: capped, env: []string{"FAKE_COUNT_UNWRITTEN=1"}})
+		res := executor.OpenCode{}.Parse([]byte(run.stdout))
+		if run.code == 0 || res.Success || !strings.Contains(res.Error, "could no longer be counted") {
+			t.Errorf("exit %d, success %v, error %q; want the run failed, its requests no longer counted", run.code,
+				res.Success, res.Error)
+		}
+		run = runScript(t, scriptOpts{shell: sh, env: []string{"FAKE_COUNT_UNWRITTEN=1"}})
+		res = executor.OpenCode{}.Parse([]byte(run.stdout))
+		if run.code != 0 || !res.Success {
+			t.Errorf("an uncapped run failed: exit %d, %q", run.code, res.Error)
 		}
 	})
 }

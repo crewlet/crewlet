@@ -638,6 +638,15 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 			secs(times.call), ans, ans, openCodeUsageBefore, ans)
 	}
 	b.WriteString(launchHarness(strings.Join(run, " "), paths))
+	// A COUNT THE PLUGIN COULD NOT WRITE ended the server, marked beside the
+	// counter, and fails the run, saying why ([openCodeCountLostEvent]). The
+	// server's own output is no place for it: the script unlinks that once it
+	// has read the password. Where even the mark failed, the server's end
+	// fails the run's client all the same.
+	if req.Limits.MaxTurns > 0 {
+		line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; fi`, shellword.Quote(paths.OpenCodeCountLost()),
+			openCodeCountLostEvent)
+	}
 	// NOTHING THE PLUGIN ADMITTED IS LEFT IN THE SESSION once the run has
 	// ended: see [openCodeLeftoverSteers].
 	if req.Steer.Set() {
@@ -1801,6 +1810,10 @@ func decodeOpenCodeEvent(line []byte) (openCodeEvent, bool) {
 type openCodeEvents struct {
 	undecidedLines
 
+	// countLost says the count plugin ended the server for a count it could
+	// not write ([openCodeCountLostEvent]).
+	countLost bool
+
 	// answers is the text of the latest message that produced any, in
 	// order, and message that message's id. A text event that names no
 	// message belongs to the latest one: only a message that names itself
@@ -1931,6 +1944,9 @@ func (d *openCodeEvents) Line(line []byte) {
 		}
 	case openCodeContextEvent:
 		d.contextLine(line)
+	case openCodeCountLostEvent:
+		d.countLost = true
+		d.transcript.add(activityline.Words(activityline.TagError, openCodeCountLostWords))
 	}
 }
 
@@ -2183,7 +2199,7 @@ func (d *openCodeEvents) Result() sandbox.Result {
 		return sandbox.Result{Text: text, Success: true, DeliveredRefs: deliveredRefs(text)}
 	}
 	body := strings.TrimSpace(strings.Join(d.answers, "\n"))
-	success := body != "" && d.errText == ""
+	success := body != "" && d.errText == "" && !d.countLost
 	if d.answerDropped > 0 {
 		var lines strings.Builder
 		for _, chunk := range d.answers {
@@ -2193,7 +2209,7 @@ func (d *openCodeEvents) Result() sandbox.Result {
 		kept, held := settledHead(lines.String())
 		body = withNote(strings.TrimSpace(kept), fmt.Sprintf("(%s more of the answer not kept: past the %s "+
 			"a run's answer is read to)", humanSize(int64(d.answerDropped+held)), humanSize(int64(d.bound()))))
-		success = d.errText == ""
+		success = d.errText == "" && !d.countLost
 	}
 	res := sandbox.Result{
 		Text:          body,
@@ -2233,6 +2249,9 @@ func (d *openCodeEvents) Result() sandbox.Result {
 	// reported counts as the one call the engine asked for.
 	if !success {
 		res.Error = d.errText
+		if d.countLost {
+			res.Error = openCodeCountLostWords
+		}
 		if res.Error == "" {
 			res.Error = "the harness produced no answer"
 		}
@@ -2371,7 +2390,8 @@ func (OpenCode) notesOffWhy() string {
 
 // artifactFiles is the files an OpenCode run leaves in its box of its own.
 func (OpenCode) artifactFiles(p Paths) []string {
-	return []string{p.OpenCodeConfig(), p.OpenCodeRenewExport(), p.OpenCodeCount(), p.OpenCodeCount() + ".next"}
+	return []string{p.OpenCodeConfig(), p.OpenCodeRenewExport(), p.OpenCodeCount(), p.OpenCodeCount() + ".next",
+		p.OpenCodeCountLost()}
 }
 
 // artifactDirs is the directories an OpenCode run leaves in its box of its

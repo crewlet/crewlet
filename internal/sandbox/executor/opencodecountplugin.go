@@ -24,6 +24,15 @@ var openCodeCountPlugin []byte
 // server never answered is in neither.
 func (OpenCode) keptCounters() []keptCounter { return []keptCounter{openCodeCountCounter{}} }
 
+// openCodeCountLostEvent is the line the script adds to the stream where the
+// plugin ended the server for its count ([Paths.OpenCodeCountLost]): the run
+// is never a success.
+const openCodeCountLostEvent = "crewlet.count_lost"
+
+// openCodeCountLostWords is the run's error where its count was lost.
+const openCodeCountLostWords = "the plugin counting this run's model requests for its round cap could not write " +
+	"its count and ended OpenCode's server, so the run was ended: its requests could no longer be counted"
+
 // openCodeCountCounter is the count plugin's counter.
 type openCodeCountCounter struct{}
 

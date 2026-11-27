@@ -1153,13 +1153,14 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		}
 		requests, undecided = count.Requests, count.Undecided
 	}
+	doubted := 0
 	if countedBeside(r.harness) {
-		count, unarmed, err := r.collectedRecords(ctx, box, sandbox.RequestCount{Requests: requests,
+		count, unarmed, doubt, err := r.collectedRecords(ctx, box, sandbox.RequestCount{Requests: requests,
 			Undecided: undecided}, handle.TurnCap)
 		if err != nil {
 			return sandbox.Result{}, err
 		}
-		requests, undecided = count.Requests, count.Undecided
+		requests, undecided, doubted = count.Requests, count.Undecided, doubt
 		if unheld == "" {
 			unheld = unarmed
 		}
@@ -1459,7 +1460,15 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// hides one request at most, so a run within its cap with all of them
 	// counted is judged within it. ONE PREDICATE with the launching node's
 	// watch, which ends a run as soon as this would fail it ([sandbox.RequestCount]).
-	if count.Unjudged(handle.TurnCap) {
+	// A COUNTER'S DOUBT is said as its own: requests it was sent but could not
+	// count, at most as many as it holds ([keptCount]).
+	switch {
+	case count.Unjudged(handle.TurnCap) && doubted > 0:
+		result.Success = false
+		sentences = append(sentences, fmt.Sprintf("the run's turn cap of %d could not be judged: its count of %d "+
+			"model request(s) leaves out up to %d more its counter was sent but could not count", handle.TurnCap,
+			requests, doubted))
+	case count.Unjudged(handle.TurnCap):
 		result.Success = false
 		sentences = append(sentences, fmt.Sprintf("the run's turn cap of %d could not be judged: %d line(s) of its "+
 			"stream, past the %s a line is read within, may hold a model request whose marker neither end of the "+

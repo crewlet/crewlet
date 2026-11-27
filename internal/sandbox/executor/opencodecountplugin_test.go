@@ -69,10 +69,10 @@ func TestAnOpenCodeCountPluginCountsEachAnsweredRequestInACounter(t *testing.T) 
 }
 
 // AN OPENCODE COUNT PLUGIN THAT CANNOT WRITE ITS COUNTER ENDS THE SERVER, saying
-// so, as Gemini CLI's receiver ends: a count it cannot keep would let the run
-// go on uncounted.
+// so and marking it beside the counter for the run's script, as Gemini CLI's
+// receiver ends: a count it cannot keep would let the run go on uncounted.
 //
-// Mutation: swallow the failed write, and the server lives on.
+// Mutation: swallow the failed write, or leave no mark, and a check goes red.
 func TestAnOpenCodeCountPluginThatCannotWriteEndsTheServer(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -85,5 +85,9 @@ func TestAnOpenCodeCountPluginThatCannotWriteEndsTheServer(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if code := cmd.ProcessState.ExitCode(); err == nil || code != 2 || !strings.Contains(string(out), "could not be written") {
 		t.Fatalf("a plugin that cannot write its counter left its server exiting %d (%v): %s", code, err, out)
+	}
+	if mark, err := os.ReadFile(filepath.Join(dir, "count.json.lost")); err != nil ||
+		!strings.Contains(string(mark), "could not be written") {
+		t.Errorf("the plugin left no mark beside its counter for the run's script (%v): %q", err, mark)
 	}
 }

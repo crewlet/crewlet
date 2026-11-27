@@ -451,7 +451,7 @@ const MuseTraceNeedle = museTraceNeedle
 // none of them ([recordsCounted]); none for a harness counted off its stream.
 func CollectedRecordCount(ctx context.Context, r *Runner, box sandbox.Sandbox) (sandbox.RequestCount, error) {
 	if countedBeside(r.harness) {
-		count, _, err := r.collectedRecords(ctx, box, sandbox.RequestCount{}, 0)
+		count, _, _, err := r.collectedRecords(ctx, box, sandbox.RequestCount{}, 0)
 		return count, err
 	}
 	rc, ok := r.harness.(recordCollected)

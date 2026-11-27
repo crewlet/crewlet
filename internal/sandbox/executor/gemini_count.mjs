@@ -1,15 +1,15 @@
-// crewlet's Gemini CLI count receiver: what a capped run's round cap is counted
-// off beside its chat file, in place of a telemetry file that grew by about
-// 128 KB a request (docs/concepts/code-sandbox.md, "Gemini CLI"; countkept.go).
+// crewlet's Gemini CLI count receiver, what a capped run's round cap is counted
+// off beside its chat file (docs/concepts/code-sandbox.md, "Gemini CLI"):
 //
 //   node gemini-count.mjs <port file> <count file>
 //
 // Listens on 127.0.0.1 under a path token of 256 random bits, writes "<port>
 // <token> <pid>" to the port file once it listens, and keeps one line in the
-// count file, {"started":true,"requests":N,"undecided":U}, rewritten whole. A
-// request bearing the token that it cannot count whole raises U; one without
-// the token is refused and changes nothing. A count it cannot write ends it,
-// exit 2, and the run's guard then ends the run.
+// count file, {"started":true,"requests":N,"undecided":U}, rewritten whole. U
+// is the most responses a whole body it could not count may hold; a request
+// bearing the token that it could not read whole ends it, exit 3, as a count
+// it cannot write does, exit 2, and the run's guard then ends the run. A
+// request without the token is refused and changes nothing.
 import crypto from "node:crypto"
 import fs from "node:fs"
 import http from "node:http"
@@ -111,11 +111,28 @@ function answer(res, status, headers = {}) {
   res.end(status === 200 ? "{}" : "")
 }
 
-// doubt raises the undecided count by n, for a request bearing the token that
-// was not counted whole.
+// doubt raises the undecided count by n, the most responses a body it read
+// whole but could not count may hold: each names the event's name.
 function doubt(n) {
+  if (n === 0) return
   undecided += n
   keep()
+}
+
+// lose ends the receiver once a request bearing the token was not read whole:
+// it may have held any number of responses, so the count is no longer known,
+// and the run's guard ends the run (geminicountkept.go).
+function lose(why) {
+  process.stderr.write(`crewlet: the round cap's count receiver could not read an export (${why}), so the ` +
+    "run's requests can no longer be counted\n")
+  process.exit(3)
+}
+
+// refuse answers status, then ends the receiver for why.
+function refuse(req, res, status, why, headers = {}) {
+  req.resume()
+  res.on("close", () => lose(why))
+  answer(res, status, headers)
 }
 
 // TIMEOUTS, not a connection cap, keep the receiver answering: a cap is a
@@ -131,43 +148,42 @@ const server = http.createServer(
       req.resume()
       return answer(res, 404)
     }
-    if (signal === "") {
-      req.resume()
-      doubt(1)
-      return answer(res, 404)
-    }
-    if (req.method !== "POST") {
-      req.resume()
-      doubt(1)
-      return answer(res, 405, { allow: "POST" })
-    }
+    if (signal === "") return refuse(req, res, 404, `a path not exported to, ${req.url.split("/").slice(2).join("/")}`)
+    if (req.method !== "POST") return refuse(req, res, 405, `a ${req.method}`, { allow: "POST" })
     const encoding = (req.headers["content-encoding"] ?? "identity").toLowerCase()
     const json = (req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")
     if (!json || (encoding !== "identity" && encoding !== "gzip")) {
-      req.resume()
-      if (signal === "v1/logs") doubt(1)
-      return answer(res, 415)
+      if (signal !== "v1/logs") {
+        req.resume()
+        return answer(res, 415)
+      }
+      return refuse(req, res, 415, `${req.headers["content-type"] ?? "no content type"}, ${encoding}`)
     }
     const body = encoding === "gzip" ? req.pipe(zlib.createGunzip()) : req
     const scan = signal === "v1/logs" ? new Scan() : null
-    let failed = false
-    // A LOGS BODY NOT COUNTED holds as many responses as it names, one at least.
-    const fail = () => {
-      if (failed) return
-      failed = true
+    let over = false
+    // A LOGS BODY NOT READ WHOLE (cut off, a gzip that does not inflate) ends
+    // the count; any other signal's is dropped.
+    const broken = (why) => {
+      if (over) return
+      over = true
       req.resume()
-      if (scan) doubt(Math.max(1, scan.names.found))
+      if (scan) lose(why)
       if (!res.headersSent) answer(res, 400)
     }
-    body.on("error", fail)
-    req.on("close", () => req.complete || fail())
+    body.on("error", (err) => broken(err.message))
+    req.on("close", () => req.complete || broken("the body was cut off"))
     body.on("data", (chunk) => scan?.add(chunk))
     body.on("end", () => {
-      if (failed) return
-      if (scan && !scan.whole()) return fail()
+      if (over) return
+      over = true
+      if (scan && !scan.whole()) {
+        doubt(scan.names.found)
+        return answer(res, 400)
+      }
       if (scan) {
         requests += scan.responses.found
-        undecided += Math.max(0, scan.names.found - scan.responses.found)
+        undecided += scan.names.found - scan.responses.found
         if (scan.names.found > 0) keep()
       }
       answer(res, 200)

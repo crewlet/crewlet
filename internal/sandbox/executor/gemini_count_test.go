@@ -52,6 +52,8 @@ func otlpRecords(records ...string) string {
 // open, so no goroutine of its outlives the case (requireNoStrays).
 type countReceiver struct {
 	cmd                *exec.Cmd
+	exited             chan struct{}
+	stderr             *bytes.Buffer
 	client             *http.Client
 	base, token, count string
 	pid                int
@@ -64,10 +66,14 @@ func startCountReceiver(t *testing.T, dir string) *countReceiver {
 	port, count := filepath.Join(dir, "port"), filepath.Join(dir, "count.json")
 	_ = os.Remove(port)
 	cmd := exec.CommandContext(t.Context(), geminiNode(t), "gemini_count.mjs", port, count) //nolint:gosec // the receiver under test
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("starting the receiver: %v", err)
 	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-exited })
 	waitForFile(t, port, "the receiver to listen")
 	raw, err := os.ReadFile(port)
 	if err != nil {
@@ -78,8 +84,47 @@ func startCountReceiver(t *testing.T, dir string) *countReceiver {
 		t.Fatalf("the receiver says it listens at %q, want a port, a token of 128 bits or more and a pid", raw)
 	}
 	pid, _ := strconv.Atoi(fields[2])
-	return &countReceiver{cmd: cmd, client: &http.Client{Transport: &http.Transport{DisableKeepAlives: true}},
-		base: "http://127.0.0.1:" + fields[0], token: fields[1], count: count, pid: pid}
+	return &countReceiver{
+		cmd:    cmd,
+		exited: exited,
+		stderr: &stderr,
+		client: &http.Client{Transport: &http.Transport{DisableKeepAlives: true}},
+		base:   "http://127.0.0.1:" + fields[0],
+		token:  fields[1],
+		count:  count,
+		pid:    pid,
+	}
+}
+
+// ended waits for r to exit, answering its exit code and what it said.
+func (r *countReceiver) ended(t *testing.T) (int, string) {
+	t.Helper()
+	select {
+	case <-r.exited:
+		return r.cmd.ProcessState.ExitCode(), r.stderr.String()
+	case <-time.After(10 * time.Second): //fixedwait:liveness
+		t.Fatal("the receiver still runs 10 s after the request it was to end on")
+		return 0, ""
+	}
+}
+
+// send sends body to path on r, answering the status, or 0 where no answer came.
+func (r *countReceiver) send(t *testing.T, method, path, contentType string, body io.Reader, gzipped bool) int {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, r.base+path, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("content-type", contentType)
+	if gzipped {
+		req.Header.Set("content-encoding", "gzip")
+	}
+	res, err := r.client.Do(req)
+	if err != nil {
+		return 0
+	}
+	_ = res.Body.Close()
+	return res.StatusCode
 }
 
 // post sends body to path on r, answering the status.
@@ -118,21 +163,6 @@ func (r *countReceiver) counted(t *testing.T) (string, int) {
 		t.Fatal(err)
 	}
 	return strings.TrimSpace(string(raw)), len(raw)
-}
-
-// awaitCounted waits for r's counter to hold want, which the receiver writes
-// once it has handled a connection the test cannot read an answer on.
-func (r *countReceiver) awaitCounted(t *testing.T, want, what string) {
-	t.Helper()
-	for range 500 {
-		if got, _ := r.counted(t); got == want {
-			return
-		}
-		// A BOUND ON THE RECEIVER'S HANDLING, never what decides: the counter does.
-		time.Sleep(20 * time.Millisecond) //fixedwait:liveness
-	}
-	got, _ := r.counted(t)
-	t.Fatalf("%s: the counter holds %q, want %q", what, got, want)
 }
 
 func countIs(n, undecided int) string {
@@ -232,18 +262,15 @@ func TestTheGeminiCountReceiverCountsEachResponseAndKeepsACounter(t *testing.T) 
 	}
 }
 
-// THE GEMINI COUNT RECEIVER COUNTS NOTHING IT WAS NOT SENT AS AN EXPORT, DOUBTS
-// ONLY WHAT BORE ITS TOKEN, AND LIVES ON: a request without its token (wrong,
-// cut short, none) is refused and changes nothing, so nothing outside the run
-// can make its count undecided; a request bearing it that it cannot count whole
-// (another signal, another method, another content type, a body that is not
-// one JSON object, a gzip that does not inflate, a body cut off by its sender)
-// is refused and raises the undecided by the responses the body names, one at
-// least; and the next export still counts.
+// THE GEMINI COUNT RECEIVER COUNTS NOTHING IT WAS NOT SENT AS AN EXPORT, AND
+// LIVES ON: a request without its token (wrong, cut short, none) is refused and
+// changes nothing, so nothing outside the run can sway its count; a logs body
+// bearing it, read whole but not one JSON object, is refused and holds as many
+// requests undecided as it names, the most it can hold; and the next export
+// still counts.
 //
-// Mutation: compare the token loosely, doubt a request without the token, take
-// any method, commit a body before it ends, count a body that is not one
-// object, or doubt nothing it refused, and a row goes red.
+// Mutation: compare the token loosely, act on a request without the token,
+// count a body that is not one object, or doubt none of it, and a row goes red.
 func TestTheGeminiCountReceiverCountsNothingItWasNotSent(t *testing.T) {
 	t.Parallel()
 	r := startCountReceiver(t, t.TempDir())
@@ -253,24 +280,20 @@ func TestTheGeminiCountReceiverCountsNothingItWasNotSent(t *testing.T) {
 	undecided := 0
 	for _, c := range []struct {
 		name, method, path, contentType, body string
-		gzipped                               bool
 		want, doubt                           int
 	}{
-		{"a wrong token", http.MethodPost, "/" + wrong + "/v1/logs", "application/json", otlpLogs(5), false, 404, 0},
-		{"a token cut short", http.MethodPost, "/" + r.token[:len(r.token)-1] + "/v1/logs", "application/json", otlpLogs(5), false, 404, 0},
-		{"no token", http.MethodPost, "/v1/logs", "application/json", otlpLogs(5), false, 404, 0},
-		{"a wrong token on another signal", http.MethodPost, "/" + wrong + "/v1/profiles", "application/json", otlpLogs(5), false, 404, 0},
-		{"a wrong token's GET", http.MethodGet, "/" + wrong + "/v1/logs", "application/json", "", false, 404, 0},
-		{"another signal", http.MethodPost, "/" + r.token + "/v1/profiles", "application/json", otlpLogs(5), false, 404, 1},
-		{"a GET", http.MethodGet, logs, "application/json", "", false, 405, 1},
-		{"a PUT", http.MethodPut, logs, "application/json", otlpLogs(5), false, 405, 1},
-		{"protobuf", http.MethodPost, logs, "application/x-protobuf", otlpLogs(5), false, 415, 1},
-		{"not one object", http.MethodPost, logs, "application/json", "[" + otlpLogs(5) + "]", false, 400, 5},
-		{"an object cut off", http.MethodPost, logs, "application/json", strings.TrimSuffix(otlpLogs(5), "}"), false, 400, 5},
-		{"words around it", http.MethodPost, logs, "application/json", "x" + otlpLogs(5) + "x", false, 400, 5},
-		{"a gzip that does not inflate", http.MethodPost, logs, "application/json", otlpLogs(5), true, 400, 1},
+		{"a wrong token", http.MethodPost, "/" + wrong + "/v1/logs", "application/json", otlpLogs(5), 404, 0},
+		{"a token cut short", http.MethodPost, "/" + r.token[:len(r.token)-1] + "/v1/logs", "application/json", otlpLogs(5), 404, 0},
+		{"no token", http.MethodPost, "/v1/logs", "application/json", otlpLogs(5), 404, 0},
+		{"a wrong token on another signal", http.MethodPost, "/" + wrong + "/v1/profiles", "application/json", otlpLogs(5), 404, 0},
+		{"a wrong token's GET", http.MethodGet, "/" + wrong + "/v1/logs", "application/json", "", 404, 0},
+		{"a wrong token's protobuf", http.MethodPost, "/" + wrong + "/v1/logs", "application/x-protobuf", otlpLogs(5), 404, 0},
+		{"not one object", http.MethodPost, logs, "application/json", "[" + otlpLogs(5) + "]", 400, 5},
+		{"an object cut off", http.MethodPost, logs, "application/json", strings.TrimSuffix(otlpLogs(5), "}"), 400, 5},
+		{"words around it", http.MethodPost, logs, "application/json", "x" + otlpLogs(4) + "x", 400, 4},
+		{"words naming nothing", http.MethodPost, logs, "application/json", "nothing to count", 400, 0},
 	} {
-		if status := r.post(t, c.method, c.path, c.contentType, strings.NewReader(c.body), c.gzipped); status != c.want {
+		if status := r.post(t, c.method, c.path, c.contentType, strings.NewReader(c.body), false); status != c.want {
 			t.Errorf("%s: answered %d, want %d", c.name, status, c.want)
 		}
 		undecided += c.doubt
@@ -278,23 +301,60 @@ func TestTheGeminiCountReceiverCountsNothingItWasNotSent(t *testing.T) {
 			t.Fatalf("%s: the counter holds %q, want %q", c.name, got, countIs(1, undecided))
 		}
 	}
-
-	// A BODY CUT OFF BY ITS SENDER, its responses sent and its end never.
-	conn, err := net.Dial("tcp", strings.TrimPrefix(r.base, "http://"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := otlpLogs(5)
-	fmt.Fprintf(conn, "POST /%s/v1/logs HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s",
-		r.token, len(body)+10, body)
-	_ = conn.Close()
-	r.awaitCounted(t, countIs(1, undecided+5), "the body cut off doubted")
 	r.logs(t, 2)
-	if got, _ := r.counted(t); got != countIs(3, undecided+5) {
-		t.Fatalf("after a body cut off and an export of 2 the counter holds %q, want %q", got, countIs(3, undecided+5))
+	if got, _ := r.counted(t); got != countIs(3, undecided) {
+		t.Fatalf("after an export of 2 the counter holds %q, want %q", got, countIs(3, undecided))
 	}
 	if err := r.cmd.Process.Signal(syscall.Signal(0)); err != nil {
 		t.Fatalf("the receiver did not live through what it refused: %v", err)
+	}
+}
+
+// A GEMINI COUNT RECEIVER ENDS ON A REQUEST BEARING ITS TOKEN THAT IT COULD NOT
+// READ WHOLE: another signal, another method, a logs body of another content
+// type, a gzip that does not inflate, or one its sender cut off may hold any
+// number of responses, so the count is no longer known. The receiver says why
+// and exits 3, its count as it was, for the run's guard to end the run.
+//
+// Mutation: answer and live on, or count what it could read of such a request,
+// and a row goes red.
+func TestAGeminiCountReceiverEndsOnAnExportItCannotRead(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, method, signal, contentType string
+		gzipped, cut                      bool
+	}{
+		{name: "another signal", method: http.MethodPost, signal: "v1/profiles", contentType: "application/json"},
+		{name: "a GET", method: http.MethodGet, signal: "v1/logs", contentType: "application/json"},
+		{name: "a PUT", method: http.MethodPut, signal: "v1/logs", contentType: "application/json"},
+		{name: "protobuf", method: http.MethodPost, signal: "v1/logs", contentType: "application/x-protobuf"},
+		{name: "a gzip that does not inflate", method: http.MethodPost, signal: "v1/logs", contentType: "application/json", gzipped: true},
+		{name: "a body cut off", method: http.MethodPost, signal: "v1/logs", contentType: "application/json", cut: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := startCountReceiver(t, t.TempDir())
+			if c.cut {
+				conn, err := net.Dial("tcp", strings.TrimPrefix(r.base, "http://"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				body := otlpLogs(5)
+				fmt.Fprintf(conn, "POST /%s/v1/logs HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"+
+					"Content-Length: %d\r\n\r\n%s", r.token, len(body)+10, body)
+				_ = conn.Close()
+			} else {
+				r.send(t, c.method, "/"+r.token+"/"+c.signal, c.contentType, strings.NewReader(otlpLogs(5)), c.gzipped)
+			}
+			code, said := r.ended(t)
+			if code != 3 || !strings.Contains(said, "can no longer be counted") {
+				t.Errorf("the receiver exited %d saying %q, want 3 and that the requests can no longer be counted",
+					code, said)
+			}
+			if got, _ := r.counted(t); got != countIs(0, 0) {
+				t.Errorf("the counter holds %q, want nothing counted of what was not read", got)
+			}
+		})
 	}
 }
 
@@ -488,6 +548,62 @@ func running(t *testing.T, pid int) bool {
 	out, err := exec.CommandContext(t.Context(), ps, "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
 	state := strings.TrimSpace(string(out))
 	return err == nil && state != "" && !strings.HasPrefix(state, "Z")
+}
+
+// A CAPPED GEMINI RUN IS NEVER COUNTED AS FINE ON AN EXPORT ITS RECEIVER COULD
+// NOT COUNT. One it could not read whole (here, protobuf) ends the receiver, so
+// the guard ends the run as it ends one whose receiver died, the run saying its
+// requests could no longer be counted. One it read whole but could not count
+// holds the responses it names undecided: the live count and the collection
+// judge the run by them, so a run whose undecided may take it past its cap is
+// ended by the watch and fails saying so, and only one within its cap even if
+// every one of them was a request is judged within it.
+//
+// Mutation: answer and live on after the unreadable export, or drop the
+// counter's undecided from the count or the verdict, and a check goes red.
+func TestACappedGeminiRunIsNeverCountedFineOnAnExportItsReceiverCouldNotCount(t *testing.T) {
+	t.Parallel()
+	post := func(contentType, body string) string {
+		return `node -e 'fetch(process.env.GEMINI_TELEMETRY_OTLP_ENDPOINT + "/v1/logs", {method: "POST", headers: ` +
+			`{"content-type": "` + contentType + `"}, body: process.argv[1]}).catch(() => {}).finally(() => process.exit(0))' ` +
+			shellword.Quote(body)
+	}
+	capped := sandbox.RunRequest{Brief: "go", Model: "gemini-2.5-pro", Limits: sandbox.Limits{MaxTurns: 5}}
+
+	runner, box := geminiBox(t, post("application/x-protobuf", otlpLogs(3))+`
+: > "$HOME/working"; exec sleep 600`)
+	handle, err := runner.Start(t.Context(), box, capped)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	awaitOver(t, runner, box, handle, time.Minute, "the guard ends Gemini CLI once its receiver ends on the export")
+	res, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
+	if err != nil || res.Success || !strings.Contains(res.Error, "could no longer be counted") {
+		t.Errorf("an unreadable export collected as success %v, error %q (%v); want the run ended, its requests "+
+			"no longer counted", res.Success, res.Error, err)
+	}
+
+	runner, box = geminiBox(t, post("application/json", "["+otlpLogs(3)+"]")+`
+echo '{"type":"result","status":"success"}'`)
+	handle, err = runner.Start(t.Context(), box, capped)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	awaitOver(t, runner, box, handle, time.Minute, "a stand-in that exports once takes a second")
+	for turnCap, past := range map[int]bool{2: true, 3: false} {
+		handle.TurnCap = turnCap
+		live, err := runner.Count(handle).Read(t.Context(), box)
+		if err != nil || live.Undecided != 3 || live.PastCap(turnCap) != past {
+			t.Errorf("under a cap of %d the live count reads %+v (%v), want 3 undecided, past the cap %v", turnCap, live,
+				err, past)
+		}
+		res, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
+		doubted := strings.Contains(res.Error, "leaves out up to 3 more its counter was sent but could not count")
+		if err != nil || res.Success == past || doubted != past {
+			t.Errorf("under a cap of %d an export of 3 it could not count collected as success %v, error %q (%v)",
+				turnCap, res.Success, res.Error, err)
+		}
+	}
 }
 
 // A GEMINI RUN WHOSE COUNT WAS LOST IS NEVER A SUCCESS, whatever Gemini CLI

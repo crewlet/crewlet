@@ -5,7 +5,7 @@
 // {"started":true,"requests":N,"undecided":0}, written as it loads, so a capped
 // run that never loaded it reads as such (docs/concepts/code-sandbox.md,
 // "OpenCode"; opencodecountplugin.go). A count it cannot write ends the server,
-// failing the run rather than letting it run on uncounted. The engine writes
+// marked beside the counter (.lost), failing the run. The engine writes
 // this file as index.js in a directory its configuration names, the counter's
 // path as the `file` option.
 
@@ -22,7 +22,13 @@ export default {
         writeFileSync(file + ".next", JSON.stringify({ started: true, requests, undecided: 0 }) + "\n")
         renameSync(file + ".next", file)
       } catch (err) {
-        process.stderr.write(`crewlet: the round cap's count could not be written to ${file}: ${err.message}\n`)
+        const why = `crewlet: the round cap's count could not be written to ${file}: ${err.message}\n`
+        try {
+          writeFileSync(file + ".lost", why)
+        } catch {
+          // Said by the run all the same: its server ends below, and its client with it.
+        }
+        process.stderr.write(why)
         process.exit(2)
       }
     }
