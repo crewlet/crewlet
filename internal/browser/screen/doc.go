@@ -171,11 +171,72 @@
 // view says so, counted from the hub's start for a relay never heard.
 //
 // A hub closed while watched, its opening ended by a recovery, a relaunch or
-// its seat's release, broadcasts `closed` once, so each follower asks again at
-// once rather than at its next renewal. The hub hands it to its sender and
-// never waits on the broker. A node's teardown releases its seats, closing
-// their hubs, before it closes the publisher ([Publisher.Close]), which sends
-// every `closed` a sender still holds before it cancels any.
+// its seat's release, broadcasts `closed` once, so each follower asks again as
+// soon as its pace allows rather than at its next renewal. The hub hands it to
+// its sender and never waits on the broker. A node's teardown releases its
+// seats, closing their hubs, before it closes the publisher
+// ([Publisher.Close]), which sends every `closed` a sender still holds before
+// it cancels any.
+//
+// # A viewer's node follows each job once
+//
+// Every stream of one job a viewer's node serves is fed by one follower
+// ([Followers]): one subscription to the job's live subject, made before it
+// first asks, and one renewal at a time, the first at once, then every ten
+// seconds while the holder's replies take a lease, and from a second after the
+// last began, doubling to ten, after a reply that took none or a busy one, or
+// a launch still starting. A hub's `closed`, another hub's message or a gap in
+// the numbers brings the next renewal forward to a second after the last began
+// and starts the doubling again, so sustained wakes hold a follower at one ask
+// a second. Whichever of its followers asks, across successive followers of a
+// launch as within one, a node asks a launch's holder at most once a second
+// ([renewFloor]), an unwatch waiting its turn, never dropped: the holder keeps
+// at most 7,200 of a viewer node's watch and unwatch ids a launch for the two
+// hours it keeps each ([ClockAllowance]), 720 at the renewals' pace, and with
+// the reads' 720 ([readReuse]) 7,920, about 0.8 MB. A renewal reads the run's
+// record and names the node's people, at most [MaxNodeWatchers] and a count of
+// the rest. A watch names at least one, since one naming nobody would have the
+// hub take a lease and the box capture for nobody: a watch whose people all
+// left while it waited its turn is not asked, and its turn goes back to the
+// pace, which bounds asks, not turns, so the unwatch the follower then owes,
+// where a watch went out since its last unwatch, takes it at once, and a
+// follower owing none asks nothing. Each watch and unwatch carries the number
+// its node drew, one above the last, counted from the wall clock's nanoseconds
+// as the node's followers started, which the hub orders them by: an unwatch's
+// as it was decided and a watch's as it goes out, so a watch overtakes any
+// unwatch of the launch decided while it waited its turn. The follower takes
+// only the hub its newest reply named and only what is newer than what it took
+// of each kind: a reply states what its hub held as of its number, so nothing
+// numbered at or below it is newer, carried or not. It keeps, until a reply
+// names it, the newest of each kind of a hub none has named, so nothing sent
+// between a reply's making and its arrival is lost, and a copy of a message
+// replayed shows nothing, as a message of a version this build does not read
+// shows nothing.
+//
+// Only the run's record ends a stream ([Ended]): not_running, or no_browser
+// where the launch's browser turned out none, withheld or below the floor,
+// each end carrying the refusal a watch of that record meets before any
+// stream. A holder's silence, a seat moving and a relay gone quiet each show
+// an outcome and end nothing, and a run parked on a question stays watched,
+// box_paused, until the record names the next launch. A watch is judged first
+// ([Followers.Admit]), reading and starting nothing, and one the record gives
+// nothing to stream is refused there by the same judge ([Unwatchable]); only
+// the [Admission] it makes starts the stream ([Followers.Watch]), so a watch
+// can be recorded before the holder is asked or anybody is named to it. A
+// person's fifth stream of a job on a node supersedes their oldest
+// ([MaxStreamsPerPerson]). The job's last stream to close has its follower
+// unwatch, its turn allowing, where a watch went out since its last unwatch,
+// answered or not, and the follower stays the job's until it has, so a stream
+// opened meanwhile rejoins it rather than starting another: one that joins
+// before the unwatch's ask began, while a renewal is out or the unwatch waits
+// its turn, asks nothing until the next renewal, and one that joins once it
+// began has the follower renew at once, its turn allowing, since the unwatch
+// may have landed; a stream opened once the follower went starts another. A
+// drain ends every stream draining and unwatches; a follower that cannot
+// listen ends its streams failed. A stream holds its newest view and frame, a
+// newer replacing one unsent, so a reader that lags is handed the newest,
+// never a backlog, and its view marks its person among the watchers, naming
+// nobody by id ([StreamView]).
 //
 // # The query carries no page words
 //

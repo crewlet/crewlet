@@ -49,25 +49,35 @@ func (h heldScreens) Opening(seat uuid.UUID, turn, launch string) (*screen.Hub, 
 	return hub, verdict
 }
 
-// armBrowserScreens builds this node's reader of its seats' browsers' state,
-// for a person reading a run here whichever node holds its seat, and makes the
-// node the answerer of the watches and reads of the browsers of the seats it
-// holds, as the incarnation their leases name. Armed with the node's other
-// answerers, after the boot's registrations and before its host claims a
-// seat, so no seat's browser is asked about before this node answers for it.
-// A node with no broker asks and answers nobody; one with no coordination
-// store reads no seat's holder, and one with no bridge holds no hub.
+// armBrowserScreens builds this node's reader of its seats' browsers' state
+// and its followers of the browsers its people watch, for a person here
+// whichever node holds the seat, and makes the node the answerer of the
+// watches and reads of the browsers of the seats it holds, as the incarnation
+// their leases name. Armed with the node's other answerers, after the boot's
+// registrations and before its host claims a seat, so no seat's browser is
+// asked about before this node answers for it. A node with no broker asks and
+// answers nobody; one with no coordination store reads no seat's holder, one
+// with no fleet record follows no run, and one with no bridge holds no hub.
 func (e *Engine) armBrowserScreens(ctx context.Context) error {
 	if e.backends == nil || e.backends.Queue == nil {
 		return nil
 	}
 	if e.backends.Coord != nil {
-		reader, err := screen.NewReader(screen.FleetOptions{Node: e.id, Broker: e.backends.Queue,
-			Leases: e.backends.Coord, Wires: e.screenWires})
+		fleet := screen.FleetOptions{Node: e.id, Broker: e.backends.Queue, Leases: e.backends.Coord,
+			Wires: e.screenWires}
+		reader, err := screen.NewReader(fleet)
 		if err != nil {
 			return err
 		}
 		e.browserReader = reader
+		if e.backends.Fleet != nil {
+			fleet.Records = sandbox.NewCoordStore(e.backends.Fleet)
+			followers, err := screen.NewFollowers(ctx, fleet)
+			if err != nil {
+				return err
+			}
+			e.browserFollowers = followers
+		}
 	}
 	if e.bridge == nil {
 		return nil
@@ -82,9 +92,14 @@ func (e *Engine) armBrowserScreens(ctx context.Context) error {
 	return nil
 }
 
-// stopBrowserScreens withdraws this node as the answerer of its seats'
+// stopBrowserScreens drains this node's followers, every stream ending
+// draining and each job unwatched while the holders still answer, this node's
+// own among them, then withdraws the node as the answerer of its seats'
 // browsers, before the seats are released and their hubs close.
 func (e *Engine) stopBrowserScreens(ctx context.Context) {
+	if e.browserFollowers != nil {
+		e.browserFollowers.Close(context.WithoutCancel(ctx))
+	}
 	if e.stopViewServe != nil {
 		if err := e.stopViewServe(context.WithoutCancel(ctx)); err != nil {
 			log.WarnContext(ctx, "executor_browser_view_answerer_not_withdrawn", "error", err)
@@ -97,3 +112,8 @@ func (e *Engine) stopBrowserScreens(ctx context.Context) {
 // from the run's record and the seat's holder. Nil on a node with no broker or
 // no coordination store.
 func (e *Engine) BrowserReader() *screen.Reader { return e.browserReader }
+
+// BrowserFollowers feed a person's stream of a seat's browser from this node:
+// one follower a watched job. Nil on a node with no broker, coordination store
+// or fleet record.
+func (e *Engine) BrowserFollowers() *screen.Followers { return e.browserFollowers }

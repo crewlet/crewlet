@@ -1091,12 +1091,14 @@ type Engine struct {
 	// screenWires seal what a seat's browser screen sends between nodes, and
 	// screenPublisher sends what this node's watched hubs broadcast, handed to
 	// every hub here like the limits; stopViewServe withdraws the node as the
-	// answerer of its seats' browsers, and browserReader answers a person
-	// reading one's state here (browserscreen.go).
-	screenWires     *screen.Wires
-	screenPublisher *screen.Publisher
-	stopViewServe   queue.Unsubscribe
-	browserReader   *screen.Reader
+	// answerer of its seats' browsers, browserReader answers a person reading
+	// one's state here, and browserFollowers feed their streams of one
+	// (browserscreen.go).
+	screenWires      *screen.Wires
+	screenPublisher  *screen.Publisher
+	stopViewServe    queue.Unsubscribe
+	browserReader    *screen.Reader
+	browserFollowers *screen.Followers
 
 	// runSteers is this node's half of the notes a turn's executor holds on
 	// its record, from launch to the turn's end (runsteer.go, ADR-0067).

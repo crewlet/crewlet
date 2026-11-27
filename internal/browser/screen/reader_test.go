@@ -528,14 +528,14 @@ func TestTheQueryCarriesNoWordOfThePage(t *testing.T) {
 // replies is an asker that keeps every reply its asks were handed, each
 // opened as the reply to the request it was handed for.
 type replies struct {
-	next Asker
-	mu   sync.Mutex
-	got  []viewReply
+	*memory.Queue
+	mu  sync.Mutex
+	got []viewReply
 }
 
 func (r *replies) AskEach(ctx context.Context, subject string, request []byte, each func([]byte) bool) error {
 	asked := suiteWires().views.Admit(request, signedask.NewGuard(), time.Now())
-	return r.next.AskEach(ctx, subject, request, func(reply []byte) bool {
+	return r.Queue.AskEach(ctx, subject, request, func(reply []byte) bool {
 		if rep, why, err := suiteWires().views.OpenReply(reply, asked.Request.ID); err == nil && why == "" {
 			r.mu.Lock()
 			r.got = append(r.got, rep)
@@ -573,7 +573,7 @@ func TestTheQueryTakesNoLeaseAndNoFrame(t *testing.T) {
 		if err := post(t, h, boot, 1); err != nil {
 			t.Fatal(err)
 		}
-		kept := &replies{next: startedClient(t, broker)}
+		kept := &replies{Queue: startedClient(t, broker)}
 		r, err := NewReader(FleetOptions{Node: viewAsker, Broker: kept, Leases: &seatLease{owner: viewOwner},
 			Wires: suiteWires()})
 		if err != nil {

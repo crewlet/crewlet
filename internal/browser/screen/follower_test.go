@@ -1,0 +1,1856 @@
+package screen
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/httprelay"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// A viewer's node following a watched job: one follower for every stream of
+// it, which takes only the hub its newest reply named and only what is newer,
+// ends a stream only on the run's record, and bounds a person's streams.
+
+// recordsOf is a stand-in for the fleet's run records: one record, or an
+// error, counting its reads.
+type recordsOf struct {
+	mu    sync.Mutex
+	run   sandbox.PendingRun
+	found bool
+	err   error
+	reads int
+}
+
+func (r *recordsOf) Get(context.Context, string) (sandbox.PendingRun, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reads++
+	return r.run, r.found, r.err
+}
+
+// set makes the record run, found or not, or an error.
+func (r *recordsOf) set(run sandbox.PendingRun, found bool, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.run, r.found, r.err = run, found, err
+}
+
+// read is the record as a decision would have read it, and how often it was.
+func (r *recordsOf) read() (sandbox.PendingRun, bool, int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.run, r.found, r.reads
+}
+
+// listens is a viewer's client of the broker counting the subscriptions made
+// on it and the asks it was handed.
+type listens struct {
+	*memory.Queue
+	mu   sync.Mutex
+	n    int
+	asks int
+}
+
+func (l *listens) Listen(ctx context.Context, pattern string, h queue.ListenFunc) (queue.Unsubscribe, error) {
+	l.mu.Lock()
+	l.n++
+	l.mu.Unlock()
+	return l.Queue.Listen(ctx, pattern, h)
+}
+
+func (l *listens) AskEach(ctx context.Context, subject string, request []byte, each func(reply []byte) bool) error {
+	l.mu.Lock()
+	l.asks++
+	l.mu.Unlock()
+	return l.Queue.AskEach(ctx, subject, request, each)
+}
+
+func (l *listens) count() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.n
+}
+
+// asked is how many asks the client was handed.
+func (l *listens) asked() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.asks
+}
+
+// viewer is node viewAsker's followers on a client of broker, over the seat's
+// leases and the run's records, closed as t ends.
+type viewer struct {
+	f       *Followers
+	q       *listens
+	records *recordsOf
+}
+
+func newViewer(t *testing.T, broker *memory.Broker, leases *seatLease, records *recordsOf) *viewer {
+	t.Helper()
+	q := &listens{Queue: startedClient(t, broker)}
+	f, err := NewFollowers(t.Context(), FleetOptions{Node: viewAsker, Broker: q, Leases: leases, Wires: suiteWires(),
+		Records: records})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close(context.WithoutCancel(t.Context())) })
+	return &viewer{f: f, q: q, records: records}
+}
+
+// watch opens person's stream of the cases' job under name, from the record
+// as the decision read it, admitted and then watched, closed as t ends.
+func (v *viewer) watch(t *testing.T, person uuid.UUID, name string) *Stream {
+	t.Helper()
+	run, found, _ := v.records.read()
+	admitted, err := v.f.Admit(WatchSpec{Run: run, Found: found, LaunchID: uuid.MustParse(job),
+		Session: uuid.New(), Person: person, Name: name})
+	if err != nil {
+		t.Fatalf("the watch was refused: %v", err)
+	}
+	s, err := v.f.Watch(t.Context(), admitted)
+	if err != nil {
+		t.Fatalf("the admitted watch was not started: %v", err)
+	}
+	t.Cleanup(s.Close)
+	return s
+}
+
+// settle waits until the bubble is idle and the viewer's listener has handled
+// every broadcast handed to it.
+func (v *viewer) settle(t *testing.T) {
+	t.Helper()
+	synctest.Wait()
+	if err := v.q.ListenBarrier(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Wait()
+}
+
+// drain is everything s holds once the viewer settled: its records in the
+// order Take hands them, and its end.
+func (v *viewer) drain(t *testing.T, s *Stream) ([]Record, error) {
+	t.Helper()
+	v.settle(t)
+	var all []Record
+	for {
+		r, ok, err := s.Take()
+		if err != nil || !ok {
+			return all, err
+		}
+		all = append(all, r)
+	}
+}
+
+// seqs is the sequence numbers of the frames among records.
+func seqs(records []Record) []int64 {
+	var out []int64
+	for _, r := range records {
+		if r.Frame != nil {
+			out = append(out, r.Frame.Seq)
+		}
+	}
+	return out
+}
+
+// lastView is the last view among records, nil for none.
+func lastView(records []Record) *StreamView {
+	var v *StreamView
+	for _, r := range records {
+		if r.View != nil {
+			v = r.View
+		}
+	}
+	return v
+}
+
+// liveOut broadcasts sealed live messages of the cases' job, as a hub's
+// publisher would, from a client of broker of its own.
+type liveOut struct {
+	q     *memory.Queue
+	wires *Wires
+}
+
+func newLiveOut(t *testing.T, broker *memory.Broker) *liveOut {
+	t.Helper()
+	return &liveOut{q: startedClient(t, broker), wires: suiteWires()}
+}
+
+// raw is m sealed, valid for liveValidity from now unless m names its own
+// instant.
+func (s *liveOut) raw(t *testing.T, m liveMessage) []byte {
+	t.Helper()
+	if m.V == 0 {
+		m.V = FleetWireVersion
+	}
+	if m.LaunchID == uuid.Nil {
+		m.LaunchID = uuid.MustParse(job)
+	}
+	if m.Until.IsZero() {
+		m.Until = time.Now().Add(liveValidity)
+	}
+	sealed, err := s.wires.frames.Seal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sealed
+}
+
+// send broadcasts sealed on the cases' job's live subject.
+func (s *liveOut) send(t *testing.T, sealed []byte) {
+	t.Helper()
+	if err := s.q.Broadcast(t.Context(), topics.BrowserLive(uuid.MustParse(job)), sealed); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// frameAt is a live frame of hub numbered n, the frame boot's seq.
+func frameAt(hub string, n int64, boot string, seq int64) liveMessage {
+	jpeg := shot()
+	return liveMessage{Hub: hub, N: n, Kind: liveFrame, Frame: &frame{Meta: browser.FrameMeta{V: 1, Boot: boot,
+		Seq: seq, Tab: "t1", Capture: browser.CaptureScreencast, AtMS: 1, Width: 8, Height: 8, DeviceWidth: 8,
+		DeviceHeight: 8, PageScale: 1, Bytes: len(jpeg)}, JPEG: jpeg}}
+}
+
+// readyAt is a holder's ready of hub at its first publication, carrying view.
+func readyAt(hub string, view *View) func(viewRequest) *viewReply {
+	return func(viewRequest) *viewReply { return &viewReply{Answer: answerReady, Hub: hub, N: 1, View: view} }
+}
+
+// running is the cases' run running its launch with a browser that relays its
+// screen.
+func running() sandbox.PendingRun { return runOf(sandbox.StatusRunning, readyBrowser(158)) }
+
+// A FRAME THE FLEET DID NOT SEAL SHOWS NOTHING: on a followed job's subject, a
+// message whose seal was changed, one sealed under a key this node does not
+// hold, one past its validity and its channel's allowance, one the fleet
+// sealed for another job, and one of a version this build does not read, a
+// newer holder's, each reach no stream, while the hub's own frame does.
+//
+// Mutations, each red: read a message's body without opening its seal; take a
+// sealed message whatever launch it names; read a message of another version
+// as this build's shape.
+func TestAFrameTheFleetDidNotSealShowsNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		serveHolder(t, broker, viewOwner, readyAt("hub-1", &View{Outcome: OutcomeReady}))
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		s := v.watch(t, uuid.New(), "jane")
+		if _, err := v.drain(t, s); err != nil {
+			t.Fatal(err)
+		}
+		out := newLiveOut(t, broker)
+		tampered := out.raw(t, frameAt("hub-1", 2, bootOf(1), 2))
+		tampered[len(tampered)-1] ^= 0xff
+		elsewhere, err := NewWires(recordseal.OneKey("k9", "another fleet's key material"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		foreign, err := elsewhere.frames.Seal(liveMessage{V: FleetWireVersion, LaunchID: uuid.MustParse(job),
+			Hub: "hub-1", N: 3, Until: time.Now().Add(liveValidity), Kind: liveFrame,
+			Frame: frameAt("hub-1", 3, bootOf(1), 3).Frame})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stale := frameAt("hub-1", 4, bootOf(1), 4)
+		stale.Until = time.Now().Add(-ClockAllowance - time.Second)
+		another := frameAt("hub-1", 5, bootOf(1), 5)
+		another.LaunchID = uuid.MustParse(otherJob)
+		newer := frameAt("hub-1", 6, bootOf(1), 6)
+		newer.V = FleetWireVersion + 1
+		for _, c := range []struct {
+			name   string
+			sealed []byte
+		}{
+			{"a message whose seal was changed", tampered},
+			{"a message under a key this node does not hold", foreign},
+			{"a message past its validity and the allowance", out.raw(t, stale)},
+			{"a message the fleet sealed for another job", out.raw(t, another)},
+			{"a message of a version this build does not read", out.raw(t, newer)},
+		} {
+			out.send(t, c.sealed)
+			if records, err := v.drain(t, s); err != nil || len(seqs(records)) > 0 {
+				t.Errorf("%s handed the stream frames %v (%v), want none", c.name, seqs(records), err)
+			}
+		}
+		out.send(t, out.raw(t, frameAt("hub-1", 7, bootOf(1), 7)))
+		records, err := v.drain(t, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := seqs(records); !slices.Equal(got, []int64{7}) {
+			t.Errorf("the stream was handed frames %v, want the hub's own sealed frame 7", got)
+		}
+	})
+}
+
+// A FOLLOWER TAKES ONLY THE HUB ITS REPLY NAMED, AND ONLY WHAT IS NEWER: a
+// frame the hub sent before its reply reached the follower is taken once the
+// reply names the hub; a copy of a message already taken shows nothing;
+// another hub's message shows nothing and has the holder asked again at once,
+// but no sooner than a second after the last ask; and so does a gap in the
+// numbers.
+//
+// Mutations, each red: take any hub's frame; drop what came before the reply.
+func TestAFollowerTakesOnlyTheHubItsReplyNamedAndOnlyNewer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		out := newLiveOut(t, broker)
+		early := out.raw(t, frameAt("hub-1", 2, bootOf(1), 1))
+		var asked []time.Time
+		var mu sync.Mutex
+		serveHolder(t, broker, viewOwner, func(req viewRequest) *viewReply {
+			mu.Lock()
+			asked = append(asked, time.Now())
+			first := len(asked) == 1
+			mu.Unlock()
+			if first {
+				// SENT BEFORE THE REPLY: the hub's next frame, broadcast as
+				// the holder answers.
+				if err := out.q.Broadcast(t.Context(), topics.BrowserLive(req.LaunchID), early); err != nil {
+					t.Errorf("the hub's next frame was not sent: %v", err)
+				}
+			}
+			return &viewReply{Answer: answerReady, Hub: "hub-1", N: 1, View: &View{Outcome: OutcomeReady}}
+		})
+		asks := func() []time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(asked)
+		}
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		s := v.watch(t, uuid.New(), "jane")
+		records, err := v.drain(t, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := seqs(records); !slices.Equal(got, []int64{1}) {
+			t.Fatalf("the stream was handed frames %v, want frame 1, sent before the reply named its hub", got)
+		}
+		took := out.raw(t, frameAt("hub-1", 3, bootOf(1), 2))
+		out.send(t, took)
+		out.send(t, took)
+		out.send(t, out.raw(t, frameAt("another-hub", 9, bootOf(2), 9)))
+		records, err = v.drain(t, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := seqs(records); !slices.Equal(got, []int64{2}) {
+			t.Errorf("the stream was handed frames %v, want frame 2 once and nothing of another hub", got)
+		}
+		time.Sleep(renewFloor)
+		v.settle(t)
+		at := asks()
+		if len(at) != 2 || at[1].Sub(at[0]) != renewFloor {
+			t.Errorf("the holder was asked at %v: another hub's message has it asked again at once, a second "+
+				"after the last ask", at)
+		}
+		out.send(t, out.raw(t, frameAt("hub-1", 6, bootOf(1), 3)))
+		time.Sleep(renewFloor)
+		v.settle(t)
+		if got := asks(); len(got) != 3 || got[2].Sub(got[1]) != renewFloor {
+			t.Errorf("the holder was asked at %v: a gap in the numbers has it asked again at once, a second "+
+				"after the last ask", got)
+		}
+	})
+}
+
+// A REPLY STATES WHAT ITS HUB HELD AS OF ITS NUMBER, CARRIED OR NOT: a copy of
+// an earlier frame of the followed hub, sealed an hour ago and replayed after a
+// reply that named the hub at a later number and carried no frame, shows
+// nothing; and a renewal's reply made before a view and a frame the follower
+// already took from the hub's broadcasts, arriving after them, hands the
+// stream nothing older, neither its word (helper_silent), view nor frame.
+//
+// Mutations, each red: take a reply's view and frame, and their numbers, only
+// where it carries them, and the replayed frame is shown and the older reply's
+// view and frame follow the broadcasts'; take every reply's word whatever its
+// number, and the stream is shown its helper_silent over the broadcasts' ready.
+func TestAReplyStatesWhatItsHubHeldAsOfItsNumber(t *testing.T) {
+	t.Parallel()
+	t.Run("a copy of an earlier message", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			broker := memory.NewBroker()
+			serveHolder(t, broker, viewOwner, func(viewRequest) *viewReply {
+				return &viewReply{Answer: answerReady, Hub: "hub-1", N: 100, View: &View{Outcome: OutcomeReady}}
+			})
+			v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+			s := v.watch(t, uuid.New(), "jane")
+			if _, err := v.drain(t, s); err != nil {
+				t.Fatal(err)
+			}
+			out := newLiveOut(t, broker)
+			earlier := frameAt("hub-1", 5, bootOf(1), 5)
+			earlier.Until = time.Now().Add(-time.Hour + liveValidity)
+			out.send(t, out.raw(t, earlier))
+			records, err := v.drain(t, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := seqs(records); len(got) > 0 {
+				t.Errorf("a copy of hub-1's frame #5, sealed an hour ago, was handed to the stream after a reply "+
+					"named hub-1 at #100: frames %v", got)
+			}
+		})
+	})
+	t.Run("a reply older than the broadcasts taken", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			broker := memory.NewBroker()
+			out := newLiveOut(t, broker)
+			var following atomic.Pointer[viewer]
+			var calls atomic.Int32
+			inHand, release := make(chan struct{}), make(chan struct{})
+			letGo := sync.OnceFunc(func() { close(release) })
+			t.Cleanup(letGo)
+			newer := &View{Outcome: OutcomeReady, Running: browser.RunStateRunning}
+			serveHolder(t, broker, viewOwner, func(req viewRequest) *viewReply {
+				switch calls.Add(1) {
+				case 1:
+					return &viewReply{Answer: answerReady, Hub: "hub-1", N: 1, View: &View{Outcome: OutcomeReady},
+						Frame: frameAt("hub-1", 1, bootOf(1), 1).Frame}
+				case 2:
+					// THE HUB'S NEXT VIEW AND FRAME GO OUT, and the follower
+					// takes both, before this reply, made at #2 with what the
+					// hub held then, its relay silent, reaches it.
+					subject := topics.BrowserLive(req.LaunchID)
+					for _, m := range []liveMessage{{Hub: "hub-1", N: 3, Kind: liveView, View: newer},
+						frameAt("hub-1", 4, bootOf(1), 4)} {
+						if err := out.q.Broadcast(t.Context(), subject, out.raw(t, m)); err != nil {
+							t.Errorf("the hub's broadcast was not sent: %v", err)
+						}
+					}
+					if err := following.Load().q.ListenBarrier(t.Context()); err != nil {
+						t.Errorf("the follower did not hear the hub's broadcasts: %v", err)
+					}
+					return &viewReply{Answer: answerHelperSilent, Hub: "hub-1", N: 2,
+						View: &View{Outcome: OutcomeHelperSilent}, Frame: frameAt("hub-1", 2, bootOf(1), 2).Frame}
+				case 3:
+					// THE RENEWAL THE GAP BEFORE #3 BROUGHT FORWARD, held in
+					// hand, so no newer reply restates the word before the
+					// stream is read.
+					close(inHand)
+					<-release
+				}
+				return &viewReply{Answer: answerReady, Hub: "hub-1", N: 4}
+			})
+			v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+			following.Store(v)
+			s := v.watch(t, uuid.New(), "jane")
+			if records, err := v.drain(t, s); err != nil || !slices.Equal(seqs(records), []int64{1}) {
+				t.Fatalf("the first reply handed the stream frames %v (%v), want frame 1", seqs(records), err)
+			}
+			<-inHand
+			records, err := v.drain(t, s)
+			letGo()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := seqs(records); !slices.Equal(got, []int64{4}) {
+				t.Errorf("the stream was handed frames %v past the renewal, want the broadcast's frame 4 alone, "+
+					"never the older reply's frame 2 after it", got)
+			}
+			if got := lastView(records); got == nil || got.Outcome != OutcomeReady ||
+				got.Running != browser.RunStateRunning {
+				t.Errorf("the stream shows %+v past the renewal, want the broadcast's newer view, ready, never the "+
+					"older reply's helper_silent", got)
+			}
+		})
+	})
+}
+
+// A FRAME SEALED ON A CLOCK AN HOUR BEHIND IS SHOWN: the broadcast channel
+// allows two nodes' clocks two hours apart, so a holder whose clock runs an
+// hour behind the viewer's is followed, and only a frame past its validity by
+// more than the allowance is refused.
+//
+// Mutation: build the frame channel with no allowance, and the hour-behind
+// frame is refused.
+func TestAFrameSealedOnAClockAnHourBehindIsShown(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		serveHolder(t, broker, viewOwner, readyAt("hub-1", &View{Outcome: OutcomeReady}))
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		s := v.watch(t, uuid.New(), "jane")
+		if _, err := v.drain(t, s); err != nil {
+			t.Fatal(err)
+		}
+		out := newLiveOut(t, broker)
+		behind := frameAt("hub-1", 2, bootOf(1), 1)
+		behind.Until = time.Now().Add(-time.Hour + liveValidity)
+		out.send(t, out.raw(t, behind))
+		past := frameAt("hub-1", 3, bootOf(1), 2)
+		past.Until = time.Now().Add(-ClockAllowance - time.Second)
+		out.send(t, out.raw(t, past))
+		records, err := v.drain(t, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := seqs(records); !slices.Equal(got, []int64{1}) {
+			t.Errorf("the stream was handed frames %v, want the frame sealed an hour behind and not the one "+
+				"past the allowance", got)
+		}
+	})
+}
+
+// A JOB'S STREAMS ON ONE NODE SHARE ONE SUBSCRIPTION AND ONE RENEWAL: three
+// people's streams of one job make one listener on its live subject and one
+// request a renewal at the holder, which names all three.
+//
+// Mutation: build a follower for every stream, and the job is listened to,
+// and asked about, three times.
+func TestAJobsStreamsOnOneNodeShareOneSubscriptionAndOneRenewal(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		holder := serveHolder(t, broker, viewOwner, readyAt("hub-1", &View{Outcome: OutcomeReady}))
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		for _, name := range []string{"jane", "kim", "lee"} {
+			v.watch(t, uuid.New(), name)
+		}
+		v.settle(t)
+		if got := v.q.count(); got != 1 {
+			t.Errorf("the job's three streams listen %d times, want once", got)
+		}
+		time.Sleep(renewEvery + renewEvery/5)
+		v.settle(t)
+		asked := holder.requests()
+		if len(asked) != 2 {
+			t.Fatalf("the holder was asked %d times over a renewal's span, want twice", len(asked))
+		}
+		if last := asked[1]; len(last.Watchers) != 3 {
+			t.Errorf("a renewal names %d people, want the three watching", len(last.Watchers))
+		}
+	})
+}
+
+// A SLOW READER GETS THE NEWEST FRAME, NOT A BACKLOG: five frames heard while
+// its reader takes nothing leave it one frame, the newest.
+//
+// Mutation: queue the frames a stream is handed, and the reader is handed all
+// five.
+func TestASlowReaderGetsTheNewestFrameNotABacklog(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		serveHolder(t, broker, viewOwner, readyAt("hub-1", &View{Outcome: OutcomeReady}))
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		s := v.watch(t, uuid.New(), "jane")
+		if _, err := v.drain(t, s); err != nil {
+			t.Fatal(err)
+		}
+		out := newLiveOut(t, broker)
+		for seq := int64(1); seq <= 5; seq++ {
+			out.send(t, out.raw(t, frameAt("hub-1", 1+seq, bootOf(1), seq)))
+		}
+		records, err := v.drain(t, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := seqs(records); !slices.Equal(got, []int64{5}) {
+			t.Errorf("a reader that took nothing for five frames is handed %v, want the newest alone", got)
+		}
+	})
+}
+
+// holderRig is a seat's real holder on broker: one job's hub broadcasting
+// through its node's publisher, answered for by its node's view server.
+func holderRig(t *testing.T, broker *memory.Broker) *Hub {
+	t.Helper()
+	h := newHubOn(t, job, NewLimits(nil), newPublisher(t, startedClient(t, broker)))
+	stop, err := ServeViews(t.Context(), ViewServerOptions{Node: "node-b", Owner: viewOwner,
+		Broker: startedClient(t, broker), Wires: suiteWires(),
+		Openings: &openingsOf{verdict: httprelay.Serve, hub: h}, Answers: queue.NewAnswerBudget(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
+	return h
+}
+
+// THE LAST STREAM'S CLOSE UNWATCHES WITHIN THE FLOOR: a job's hub, watched for
+// two streams, is still watched once one closes, and unwatched once the other
+// does, its unwatch waiting at most renewFloor for the node's pace, the
+// first watch having just gone out: delayed, never dropped, and never a
+// lease's lapse later.
+//
+// Mutations, each red: end a follower without unwatching, and the hub stays
+// watched until its lease lapses; drop an ask that must wait its turn, and the
+// same.
+func TestTheLastStreamsCloseUnwatchesWithinTheFloor(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		h := holderRig(t, broker)
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		first, second := v.watch(t, uuid.New(), "jane"), v.watch(t, uuid.New(), "kim")
+		v.settle(t)
+		if !watched(t, h) {
+			t.Fatal("the hub is not watched for two streams")
+		}
+		first.Close()
+		v.settle(t)
+		if !watched(t, h) {
+			t.Error("the hub was unwatched with a stream of its job still open")
+		}
+		second.Close()
+		time.Sleep(renewFloor)
+		v.settle(t)
+		if watched(t, h) {
+			t.Error("the hub is still watched a floor after its job's last stream closed")
+		}
+	})
+}
+
+// A RUN COLLECTED WHILE WATCHED IS UNWATCHED AT ONCE: its record gone, the
+// renewal ends the job's stream not_running, and its unwatch, the node having
+// asked the holder nothing within the floor, goes out at once, asked by the
+// last record that named the run, so it reaches the seat's holder, never a
+// lease's lapse later.
+//
+// Mutation: ask the unwatch by the record the renewal read, which names no
+// seat, and the hub stays watched.
+func TestARunCollectedWhileWatchedIsUnwatchedAtOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		h := holderRig(t, broker)
+		records := &recordsOf{run: running(), found: true}
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, records)
+		s := v.watch(t, uuid.New(), "jane")
+		v.settle(t)
+		if !watched(t, h) {
+			t.Fatal("the hub is not watched for its job's stream")
+		}
+		records.set(sandbox.PendingRun{}, false, nil)
+		time.Sleep(renewEvery + renewEvery/5)
+		_, err := v.drain(t, s)
+		var ended *Ended
+		if !errors.As(err, &ended) || ended.Reason != types.WatchNotRunning {
+			t.Fatalf("the run's record gone ended the stream %v, want not_running", err)
+		}
+		if watched(t, h) {
+			t.Error("the hub is still watched once the stream its run's collection ended has gone")
+		}
+	})
+}
+
+// heldLease is the seat's lease whose next read, once armed, waits until it
+// is let go: an ask decided and not yet sent.
+type heldLease struct {
+	seatLease
+	armed   atomic.Bool
+	release chan struct{}
+	letGo   func()
+}
+
+// newHeldLease is a held lease naming owner, let go as t ends at the latest.
+func newHeldLease(t *testing.T, owner string) *heldLease {
+	t.Helper()
+	l := &heldLease{seatLease: seatLease{owner: owner}, release: make(chan struct{})}
+	l.letGo = sync.OnceFunc(func() { close(l.release) })
+	t.Cleanup(l.letGo)
+	return l
+}
+
+func (l *heldLease) Get(ctx context.Context, key string) (*coord.Lease, error) {
+	if l.armed.CompareAndSwap(true, false) {
+		<-l.release
+	}
+	return l.seatLease.Get(ctx, key)
+}
+
+// heldReplies is a viewer's client of the broker whose next ask, once armed,
+// reaches the holder and is answered there, its reply kept from its asker
+// until the ask ends: an unwatch that landed while its asker still waits.
+type heldReplies struct {
+	*listens
+	armed    atomic.Bool
+	answered chan struct{}
+}
+
+func (q *heldReplies) AskEach(ctx context.Context, subject string, request []byte,
+	each func(reply []byte) bool) error {
+	if !q.armed.CompareAndSwap(true, false) {
+		return q.listens.AskEach(ctx, subject, request, each)
+	}
+	return q.listens.AskEach(ctx, subject, request, func([]byte) bool {
+		close(q.answered)
+		<-ctx.Done()
+		return false
+	})
+}
+
+// A STREAM OPENED WHILE ITS JOB'S FOLLOWER UNWATCHES REJOINS IT, AND THE
+// FOLLOWER RENEWS AT ONCE: the last stream's unwatch reaches the hub, dropping
+// the lease, while its asker still waits; a stream opening on the node then
+// rejoins the follower, calling the unwatch off, and since it may have landed
+// the follower renews as soon as the node's pace allows: watched again a floor
+// after the unwatch went out, under one subscription, and still a lapse later.
+//
+// Mutations, each red: end a follower the moment its last stream leaves, and
+// the stream opened next starts a second follower, listening twice; keep the
+// renewals as they stood after any called-off unwatch, and the job stays
+// unwatched until the next renewal.
+func TestAStreamOpenedWhileItsJobsFollowerUnwatchesRejoinsIt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		h := holderRig(t, broker)
+		q := &heldReplies{listens: &listens{Queue: startedClient(t, broker)}, answered: make(chan struct{})}
+		records := &recordsOf{run: running(), found: true}
+		f, err := NewFollowers(t.Context(), FleetOptions{Node: viewAsker, Broker: q,
+			Leases: &seatLease{owner: viewOwner}, Wires: suiteWires(), Records: records})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close(context.WithoutCancel(t.Context())) })
+		v := &viewer{f: f, q: q.listens, records: records}
+		person := uuid.New()
+		first := v.watch(t, person, "jane")
+		v.settle(t)
+		if !watched(t, h) {
+			t.Fatal("the job is not watched for its first stream")
+		}
+		q.armed.Store(true)
+		first.Close()
+		<-q.answered
+		if watched(t, h) {
+			t.Fatal("the job is still watched once its follower's unwatch reached the hub")
+		}
+		second := v.watch(t, person, "jane")
+		time.Sleep(renewFloor)
+		v.settle(t)
+		if got := q.count(); got != 1 || !watched(t, h) {
+			t.Fatalf("a stream opened while the job's follower unwatched made %d subscriptions in all, watched "+
+				"%v a floor later; want it to rejoin the one follower, watched again", got, watched(t, h))
+		}
+		time.Sleep(WatchLapse)
+		if records, err := v.drain(t, second); err != nil || !watched(t, h) {
+			t.Errorf("a lease's lapse after rejoining, the stream ended %v (%d records), watched %v; want it "+
+				"going on, watched", err, len(records), watched(t, h))
+		}
+	})
+}
+
+// A CALLED-OFF UNWATCH IS ASKED AGAIN WHEN THE LAST STREAM LEAVES: the job's
+// last stream closes, and while its follower's unwatch is out, its ask begun
+// and not yet sent, a stream opens and closes again; the unwatch called off
+// may not have reached the holder, so the follower asks it again before it
+// goes, and the job is unwatched within the floor, never a lease's lapse
+// later.
+//
+// Mutation: take a called-off unwatch as sent, and the follower goes leaving
+// the job watched until its lease lapses.
+func TestACalledOffUnwatchIsAskedAgainWhenTheLastStreamLeaves(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		h := holderRig(t, broker)
+		lease := newHeldLease(t, viewOwner)
+		q := &listens{Queue: startedClient(t, broker)}
+		records := &recordsOf{run: running(), found: true}
+		f, err := NewFollowers(t.Context(), FleetOptions{Node: viewAsker, Broker: q, Leases: lease,
+			Wires: suiteWires(), Records: records})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close(context.WithoutCancel(t.Context())) })
+		v := &viewer{f: f, q: q, records: records}
+		first := v.watch(t, uuid.New(), "jane")
+		v.settle(t)
+		if !watched(t, h) {
+			t.Fatal("the job is not watched for its first stream")
+		}
+		lease.armed.Store(true)
+		first.Close()
+		time.Sleep(renewFloor)
+		v.settle(t)
+		v.watch(t, uuid.New(), "kim").Close()
+		lease.letGo()
+		time.Sleep(renewFloor)
+		v.settle(t)
+		if watched(t, h) {
+			t.Error("the job is still watched a floor after its last stream left again: the unwatch called off " +
+				"was never asked again")
+		}
+	})
+}
+
+// A STREAM JOINING BEFORE THE UNWATCH WENT OUT ASKS NOTHING UNTIL THE NEXT
+// RENEWAL: the job's last stream closes and another opens, while a renewal is
+// out or while the follower's unwatch waits its turn on the node's pace, the
+// first watch having just gone out; either way the follower keeps the lease
+// as it stands and asks again only at its next renewal, naming the new
+// stream's person then.
+//
+// Mutations, each red: renew at once whenever the last stream left, whether
+// or not a stream joined since, and the holder is asked again a floor after
+// the renewal out; renew at once after any called-off unwatch, and it is
+// asked again a floor after the first watch.
+func TestAStreamJoiningBeforeTheUnwatchWentOutAsksNothingUntilTheNextRenewal(t *testing.T) {
+	t.Parallel()
+	t.Run("while a renewal is out", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			broker := memory.NewBroker()
+			inHand, release := make(chan struct{}), make(chan struct{})
+			var calls atomic.Int32
+			holder := serveHolder(t, broker, viewOwner, func(viewRequest) *viewReply {
+				if calls.Add(1) == 2 {
+					close(inHand)
+					<-release
+				}
+				return &viewReply{Answer: answerReady, Hub: "hub-1", N: 1, View: &View{Outcome: OutcomeReady}}
+			})
+			v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+			first := v.watch(t, uuid.New(), "jane")
+			v.settle(t)
+			<-inHand
+			first.Close()
+			kim := uuid.New()
+			v.watch(t, kim, "kim")
+			close(release)
+			v.settle(t)
+			time.Sleep(renewFloor)
+			v.settle(t)
+			if got := len(holder.requests()); got != 2 {
+				t.Errorf("the holder was asked %d times a floor after the renewal out, want 2: a stream closed "+
+					"and opened again is no reason to ask sooner", got)
+			}
+			time.Sleep(renewEvery + renewEvery/5 - renewFloor)
+			v.settle(t)
+			asked := holder.requests()
+			if len(asked) != 3 || len(asked[2].Watchers) != 1 || asked[2].Watchers[0].Person != kim {
+				t.Errorf("the next renewal named %+v (%d asks in all), want kim alone, at the renewals' pace",
+					asked[len(asked)-1].Watchers, len(asked))
+			}
+		})
+	})
+	t.Run("while the unwatch waits its turn", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			broker := memory.NewBroker()
+			holder := serveHolder(t, broker, viewOwner, readyAt("hub-1", &View{Outcome: OutcomeReady}))
+			v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+			first := v.watch(t, uuid.New(), "jane")
+			v.settle(t)
+			first.Close()
+			v.settle(t)
+			kim := uuid.New()
+			v.watch(t, kim, "kim")
+			time.Sleep(renewFloor)
+			v.settle(t)
+			if got := len(holder.requests()); got != 1 {
+				t.Errorf("the holder was asked %d times a floor after the first watch, want once: an unwatch "+
+					"called off before it went out changed nothing at the holder", got)
+			}
+			time.Sleep(renewEvery + renewEvery/5 - renewFloor)
+			v.settle(t)
+			asked := holder.requests()
+			if len(asked) != 2 || len(asked[1].Watchers) != 1 || asked[1].Watchers[0].Person != kim {
+				t.Errorf("the next renewal named %+v (%d asks in all), want kim alone, at the renewals' pace",
+					asked[len(asked)-1].Watchers, len(asked))
+			}
+		})
+	})
+}
+
+// A NODE'S NEXT PROCESS NUMBERS ITS WATCHES PAST THIS ONE'S: the numbers a
+// node's followers draw count up from the wall clock's nanoseconds as they
+// started, so followers built later on the same node, a restarted process's,
+// draw past every number the earlier ones drew, and the hub takes their
+// watches rather than refusing them as overtaken until the old lease lapses.
+//
+// Mutation: count the numbers from zero, and the later followers draw below
+// the earlier ones.
+func TestANodesNextProcessNumbersItsWatchesPastThisOnes(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		before := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		var last int64
+		for range 1000 {
+			last = before.f.draw()
+		}
+		time.Sleep(time.Second)
+		after := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		if first := after.f.draw(); first <= last {
+			t.Errorf("followers built a second later drew %d first, at or below the earlier ones' %d", first, last)
+		}
+	})
+}
+
+// transit is a viewer's client of the broker that can hold the next request
+// handed to it in transit past its asker's wait: the asker hears nothing, and
+// the request reaches the holder, its reply read by nobody, when
+// [transit.land] lets it.
+type transit struct {
+	*listens
+	mu      sync.Mutex
+	holding chan struct{}
+	late    []lateAsk
+}
+
+// lateAsk is a request held in transit: its subject and its bytes.
+type lateAsk struct {
+	subject string
+	request []byte
+}
+
+func (q *transit) AskEach(ctx context.Context, subject string, request []byte, each func(reply []byte) bool) error {
+	q.mu.Lock()
+	hold := q.holding != nil
+	if hold {
+		close(q.holding)
+		q.holding = nil
+		q.late = append(q.late, lateAsk{subject: subject, request: slices.Clone(request)})
+	}
+	q.mu.Unlock()
+	if !hold {
+		return q.listens.AskEach(ctx, subject, request, each)
+	}
+	<-ctx.Done()
+	return nil
+}
+
+// holdNext holds the next request handed to the client in transit, and is a
+// channel closed once it is held.
+func (q *transit) holdNext() <-chan struct{} {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.holding = make(chan struct{})
+	return q.holding
+}
+
+// land delivers every request held in transit and waits for the holder's
+// answer to each, which nobody reads.
+func (q *transit) land(t *testing.T) {
+	t.Helper()
+	q.mu.Lock()
+	late := q.late
+	q.late = nil
+	q.mu.Unlock()
+	for _, a := range late {
+		ctx, cancel := context.WithTimeout(t.Context(), askBudget)
+		answered := 0
+		err := q.listens.AskEach(ctx, a.subject, a.request, func([]byte) bool {
+			answered++
+			return false
+		})
+		cancel()
+		if err != nil || answered != 1 {
+			t.Fatalf("a request held in transit landed and was answered %d times (%v), want once", answered, err)
+		}
+	}
+}
+
+// A WATCH OR AN UNWATCH LANDING LATE NEVER UNDOES A NEWER ONE OF ITS NODE: the
+// job's last stream closes and its follower's unwatch is held in transit past
+// its wait, the follower going; a stream opened next starts a new follower,
+// whose watch the hub takes, and the old unwatch, landing after it, leaves the
+// job watched. Then that follower's renewal is held in transit, its last
+// stream closes, and its unwatch goes out though the renewal was never
+// answered; the renewal, landing after the unwatch, takes no lease back. Each
+// is ordered by the number its node drew as it decided it.
+//
+// Mutations, each red: have the hub apply every watch and unwatch whatever its
+// number; unwatch only where the last reply took a lease.
+func TestAWatchOrAnUnwatchLandingLateNeverUndoesANewerOneOfItsNode(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		h := holderRig(t, broker)
+		q := &transit{listens: &listens{Queue: startedClient(t, broker)}}
+		records := &recordsOf{run: running(), found: true}
+		f, err := NewFollowers(t.Context(), FleetOptions{Node: viewAsker, Broker: q,
+			Leases: &seatLease{owner: viewOwner}, Wires: suiteWires(), Records: records})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close(context.WithoutCancel(t.Context())) })
+		v := &viewer{f: f, q: q.listens, records: records}
+		first := v.watch(t, uuid.New(), "jane")
+		v.settle(t)
+		if !watched(t, h) {
+			t.Fatal("the job is not watched for its first stream")
+		}
+		unwatch := q.holdNext()
+		first.Close()
+		<-unwatch
+		time.Sleep(askBudget)
+		v.settle(t)
+		second := v.watch(t, uuid.New(), "kim")
+		v.settle(t)
+		q.land(t)
+		if got := q.count(); got != 2 || !watched(t, h) {
+			t.Errorf("the old follower's unwatch, landing after the next follower's watch (%d subscriptions), "+
+				"left the job watched %v; want it watched", got, watched(t, h))
+		}
+		renewal := q.holdNext()
+		<-renewal
+		second.Close()
+		time.Sleep(askBudget)
+		v.settle(t)
+		if watched(t, h) {
+			t.Fatal("the job is still watched once its last stream closed with its renewal unanswered")
+		}
+		q.land(t)
+		if watched(t, h) {
+			t.Error("a renewal landing after its follower's unwatch took the lease back for nobody")
+		}
+	})
+}
+
+// A FIRST WATCH LANDING AFTER ITS UNWATCH TAKES NO LEASE: a follower's first
+// watch is held in transit past its asker's wait, the job's stream closes, and
+// the follower's unwatch reaches a hub holding no lease of its node; the
+// watch, landing after it, is overtaken, so the job stays unwatched rather
+// than showing its screen to the fleet for a lease's lapse with nobody
+// watching.
+//
+// Mutations, each red: have the hub remember only an unwatch that dropped a
+// lease, and the late watch takes one; unwatch only where the last reply took
+// a lease, and the same.
+func TestAFirstWatchLandingAfterItsUnwatchTakesNoLease(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		h := holderRig(t, broker)
+		q := &transit{listens: &listens{Queue: startedClient(t, broker)}}
+		records := &recordsOf{run: running(), found: true}
+		f, err := NewFollowers(t.Context(), FleetOptions{Node: viewAsker, Broker: q,
+			Leases: &seatLease{owner: viewOwner}, Wires: suiteWires(), Records: records})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close(context.WithoutCancel(t.Context())) })
+		v := &viewer{f: f, q: q.listens, records: records}
+		held := q.holdNext()
+		first := v.watch(t, uuid.New(), "jane")
+		<-held
+		first.Close()
+		time.Sleep(askBudget)
+		v.settle(t)
+		if watched(t, h) {
+			t.Fatal("the job is watched though its first watch never landed and its stream closed")
+		}
+		q.land(t)
+		if watched(t, h) {
+			t.Error("a first watch landing after its follower's unwatch took a lease for nobody")
+		}
+	})
+}
+
+// A NODE ASKS ONE LAUNCH'S HOLDER AT MOST ONCE A FLOOR, WHICHEVER FOLLOWER
+// ASKS: a person's stream of the job opened and closed again and again, each
+// follower gone, its unwatch answered, before the next stream starts another,
+// leaves every two of the node's asks of the launch's holder, watches and
+// unwatches alike, at least renewFloor apart; each unwatch waits its turn and
+// goes out.
+//
+// Mutations, each red: ask without the node's pace, and each follower's watch
+// and unwatch, and the next one's watch, reach the holder at once; pace each
+// follower's own asks alone, and each follower's first watch reaches the
+// holder at once after the last one's unwatch.
+func TestANodeAsksOneLaunchsHolderAtMostOnceAFloor(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		modes := make(chan viewMode, 8)
+		var mu sync.Mutex
+		var asked []time.Time
+		serveHolder(t, broker, viewOwner, func(req viewRequest) *viewReply {
+			mu.Lock()
+			asked = append(asked, time.Now())
+			mu.Unlock()
+			modes <- req.Mode
+			return &viewReply{Answer: answerReady, Hub: "hub-1", N: 1, View: &View{Outcome: OutcomeReady}}
+		})
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		const rounds = 3
+		person := uuid.New()
+		for round := range rounds {
+			s := v.watch(t, person, "jane")
+			if mode := <-modes; mode != modeWatch {
+				t.Fatalf("round %d: the holder was asked %s first, want a watch", round, mode)
+			}
+			v.settle(t)
+			s.Close()
+			if mode := <-modes; mode != modeUnwatch {
+				t.Fatalf("round %d: the holder was asked %s once the stream closed, want an unwatch", round, mode)
+			}
+			v.settle(t)
+		}
+		if got := v.q.count(); got != rounds {
+			t.Errorf("%d rounds started %d followers, want one each, the last gone before the next", rounds, got)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		for i := 1; i < len(asked); i++ {
+			if gap := asked[i].Sub(asked[i-1]); gap < renewFloor {
+				t.Errorf("asks %d and %d of the launch's holder came %v apart, want at least %v: %v", i, i+1, gap,
+					renewFloor, asked)
+			}
+		}
+	})
+}
+
+// A FIRST WATCH WHOSE STREAM LEFT WHILE IT WAITED ITS TURN ASKS NOTHING: the
+// job's last stream closes and its follower's unwatch goes out, the follower
+// going; within the floor a stream opens, its new follower's first watch
+// waiting its turn, and closes again. That watch would name nobody, so it is
+// never asked: at its turn the holder is asked nothing, neither a watch naming
+// nobody nor an unwatch, holds no lease of the node and has broadcast nothing
+// since the unwatch landed; and the turn goes back, so a stream opened then
+// is watched at once.
+//
+// Mutations, each red: ask a watch whatever people it names, and the new
+// follower's takes a lease for nobody; hand back only a turn whose follower
+// owes an unwatch, and the next stream's first watch waits a floor.
+func TestAFirstWatchWhoseStreamLeftWhileItWaitedItsTurnAsksNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		h := holderRig(t, broker)
+		heard := listenTo(t, broker, job)
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		first := v.watch(t, uuid.New(), "jane")
+		v.settle(t)
+		if !watched(t, h) {
+			t.Fatal("the job is not watched for its first stream")
+		}
+		first.Close()
+		time.Sleep(renewFloor)
+		v.settle(t)
+		if watched(t, h) {
+			t.Fatal("the job is still watched a floor after its last stream closed")
+		}
+		asked, landed := v.q.asked(), len(heard.all(t))
+		second := v.watch(t, uuid.New(), "kim")
+		v.settle(t)
+		if got := v.q.count(); got != 2 || v.q.asked() != asked {
+			t.Fatalf("the stream opened next made %d subscriptions in all and asked %d times, want a second "+
+				"follower whose first watch waits its turn", got, v.q.asked()-asked)
+		}
+		second.Close()
+		time.Sleep(renewFloor)
+		v.settle(t)
+		if watched(t, h) {
+			t.Error("the hub holds a lease of the node once the new follower's turn came, taken for nobody")
+		}
+		if got := v.q.asked() - asked; got != 0 {
+			t.Errorf("the holder was asked %d times by the new follower's turn, want none: no watch naming "+
+				"nobody and no unwatch", got)
+		}
+		if got := heard.all(t)[landed:]; len(got) > 0 {
+			t.Errorf("the hub broadcast%s once the unwatch landed, nobody watching", kinds(got))
+		}
+		v.watch(t, uuid.New(), "lee")
+		v.settle(t)
+		if got := v.q.asked() - asked; got != 1 || !watched(t, h) {
+			t.Errorf("a stream opened as the new follower's turn came had the holder asked %d times, watched "+
+				"%v; want its first watch asked at once, at the turn handed back", got, watched(t, h))
+		}
+	})
+}
+
+// A RENEWAL WHOSE PEOPLE LEFT WHILE IT WAITED HANDS ITS TURN TO THE UNWATCH:
+// the job's last stream closes, and while its follower's unwatch is out a
+// stream opens, calling it off, so the follower renews as soon as the node's
+// pace allows; that stream closes while the renewal waits its turn. The
+// renewal would name nobody, so it is never asked, and the unwatch the
+// follower then owes is asked at the instant the renewal's turn came, never
+// a floor later.
+//
+// Mutations, each red: ask a watch whatever people it names, and a watch
+// naming nobody reaches the holder, its unwatch a floor later; keep the
+// renewal's turn rather than hand it back, and the unwatch goes a floor later.
+func TestARenewalWhosePeopleLeftWhileItWaitedHandsItsTurnToTheUnwatch(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		type stamped struct {
+			at  time.Time
+			req viewRequest
+		}
+		var mu sync.Mutex
+		var asked []stamped
+		serveHolder(t, broker, viewOwner, func(req viewRequest) *viewReply {
+			mu.Lock()
+			asked = append(asked, stamped{at: time.Now(), req: req})
+			mu.Unlock()
+			return &viewReply{Answer: answerReady, Hub: "hub-1", N: 1, View: &View{Outcome: OutcomeReady}}
+		})
+		asks := func() []stamped {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(asked)
+		}
+		q := &heldReplies{listens: &listens{Queue: startedClient(t, broker)}, answered: make(chan struct{})}
+		records := &recordsOf{run: running(), found: true}
+		f, err := NewFollowers(t.Context(), FleetOptions{Node: viewAsker, Broker: q,
+			Leases: &seatLease{owner: viewOwner}, Wires: suiteWires(), Records: records})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close(context.WithoutCancel(t.Context())) })
+		v := &viewer{f: f, q: q.listens, records: records}
+		first := v.watch(t, uuid.New(), "jane")
+		v.settle(t)
+		q.armed.Store(true)
+		first.Close()
+		<-q.answered
+		out := time.Now()
+		second := v.watch(t, uuid.New(), "kim")
+		v.settle(t)
+		if got := len(asks()); got != 2 {
+			t.Fatalf("the holder was asked %d times once a stream rejoined the follower whose unwatch was out, "+
+				"want 2, a watch and that unwatch, the renewal waiting its turn", got)
+		}
+		second.Close()
+		for range 2 {
+			time.Sleep(renewFloor)
+			v.settle(t)
+		}
+		var unwatched []time.Duration
+		for _, a := range asks()[2:] {
+			switch {
+			case a.req.Mode == modeWatch && len(a.req.Watchers) == 0 && a.req.More == 0:
+				t.Errorf("a watch naming nobody reached the holder %v after the unwatch called off went out",
+					a.at.Sub(out))
+			case a.req.Mode == modeUnwatch:
+				unwatched = append(unwatched, a.at.Sub(out))
+			}
+		}
+		if len(unwatched) != 1 || unwatched[0] != renewFloor {
+			t.Errorf("the follower unwatched %v after the unwatch called off went out, want once, %v after it: "+
+				"at the turn the renewal handed back", unwatched, renewFloor)
+		}
+	})
+}
+
+// A TURN HANDED BACK FREES ONLY ITSELF: a turn the node's pace counted and
+// had handed back, no ask begun in it, lets the launch's next ask go at once;
+// and one handed back only after the next ask counted its own turn, a floor
+// later, leaves that turn standing, so the ask after it still waits a floor.
+// A renewal stalled past the floor between its turn and its hand-back, while
+// a follower the record ended unwatches the launch, hands back that late.
+//
+// Mutations, each red: hand a turn back whatever turn stands, and the late
+// hand-back frees the newer turn, the ask after it going at once; hand
+// nothing back, and the next ask waits a floor after the turn handed back.
+func TestATurnHandedBackFreesOnlyItself(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var p pacer
+		launch := uuid.MustParse(job)
+		turn := func() time.Time {
+			t.Helper()
+			at, ok := p.wait(t.Context(), launch)
+			if !ok {
+				t.Fatal("the pace's wait ended counting no turn, its context alive")
+			}
+			return at
+		}
+		first := turn()
+		p.handBack(launch, first)
+		if next := turn(); !next.Equal(first) {
+			t.Errorf("the ask after a turn handed back went out %v later, want at once", next.Sub(first))
+		}
+		stalled := turn()
+		newer := turn()
+		p.handBack(launch, stalled)
+		if after := turn(); after.Sub(newer) != renewFloor {
+			t.Errorf("the ask after a turn handed back late went out %v after the newer turn, want %v",
+				after.Sub(newer), renewFloor)
+		}
+	})
+}
+
+// A PACE HANDS OUT THE TURN IT COUNTED, so a turn handed back frees its launch
+// on the machine's clock as in a bubble. Inside one every reading of the clock
+// at one instant is equal, so only a case outside one tells the instant the
+// pace counted from a second reading of the clock; it waits for nothing, the
+// launch's first turn being free, and reads no elapsed time.
+//
+// Mutation: have wait hand out a second reading of the clock rather than the
+// instant it counted, and the turn handed back frees nothing.
+func TestAPaceHandsOutTheTurnItCounted(t *testing.T) {
+	t.Parallel()
+	var p pacer
+	launch := uuid.MustParse(job)
+	turn, ok := p.wait(t.Context(), launch)
+	if !ok {
+		t.Fatal("the pace's wait ended counting no turn, its context alive")
+	}
+	p.handBack(launch, turn)
+	p.mu.Lock()
+	_, counted := p.began[launch]
+	p.mu.Unlock()
+	if counted {
+		t.Error("the launch's turn still stands once the turn its wait handed out was handed back: wait " +
+			"handed out another instant than the one it counted")
+	}
+}
+
+// A FIFTH STREAM OF ONE PERSON SUPERSEDES THE OLDEST: the person's oldest
+// stream of the job on the node ends superseded, their other three and
+// everybody else's going on.
+//
+// Mutation: refuse the fifth stream, ending it at once, and the oldest is never
+// ended.
+func TestAFifthStreamOfOnePersonSupersedesTheOldest(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		serveHolder(t, broker, viewOwner, readyAt("hub-1", &View{Outcome: OutcomeReady}))
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		jane := uuid.New()
+		other := v.watch(t, uuid.New(), "kim")
+		var hers []*Stream
+		for range MaxStreamsPerPerson + 1 {
+			hers = append(hers, v.watch(t, jane, "jane"))
+		}
+		for i, s := range append(hers, other) {
+			_, err := v.drain(t, s)
+			var ended *Ended
+			switch {
+			case i == 0 && (!errors.As(err, &ended) || ended.Reason != types.WatchSuperseded):
+				t.Errorf("the person's oldest stream ended %v, want superseded", err)
+			case i != 0 && err != nil:
+				t.Errorf("stream %d ended %v, want it going on", i, err)
+			}
+		}
+	})
+}
+
+// ONLY THE RECORD ENDS A STREAM: the holder's not_running or no_screen for a
+// launch the record runs shows helper_silent and ends nothing; a record that
+// cannot be read ends nothing; a run parked on a question holding its box
+// shows box_paused and goes on; and only the record naming another launch
+// ends the stream not_running, carrying the refusal a watch meets now, its
+// status.
+//
+// Mutations, each red: end on the holder's word; end at the park.
+func TestOnlyTheRecordEndsAStream(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		holder := serveHolder(t, broker, viewOwner, readyAt("hub-1", &View{Outcome: OutcomeReady}))
+		records := &recordsOf{run: running(), found: true}
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, records)
+		s := v.watch(t, uuid.New(), "jane")
+		if _, err := v.drain(t, s); err != nil {
+			t.Fatal(err)
+		}
+		renewal := func(step string, want ViewOutcome) {
+			t.Helper()
+			time.Sleep(renewEvery + renewEvery/5)
+			records, err := v.drain(t, s)
+			if err != nil {
+				t.Fatalf("%s: the stream ended %v", step, err)
+			}
+			if got := lastView(records); want != "" && (got == nil || got.Outcome != want) {
+				t.Errorf("%s: the stream shows %v, want %s", step, got, want)
+			}
+		}
+		holder.answering(says(answerNotRunning, nil))
+		renewal("the holder holding no opening of the job", OutcomeHelperSilent)
+		holder.answering(says(answerReady, &View{Outcome: OutcomeReady}))
+		renewal("the holder ready again", OutcomeReady)
+		holder.answering(says(answerNoScreen, nil))
+		renewal("the holder serving no screen", OutcomeHelperSilent)
+		records.set(running(), true, errors.New("the store is unreachable"))
+		renewal("a record that cannot be read", "")
+		parked := runOf(sandbox.StatusAwaiting, readyBrowser(158))
+		parked.SandboxID, parked.UpdatedAt = "box-1", time.Now().UTC()
+		records.set(parked, true, nil)
+		renewal("the run parked on a question", OutcomeBoxPaused)
+		renewal("the run still parked", "")
+		replaced := running()
+		replaced.LaunchID = otherJob
+		records.set(replaced, true, nil)
+		time.Sleep(renewEvery + renewEvery/5)
+		_, err := v.drain(t, s)
+		var ended *Ended
+		if !errors.As(err, &ended) || ended.Reason != types.WatchNotRunning || ended.Unwatchable == nil ||
+			ended.Unwatchable.Outcome != OutcomeNotRunning || ended.Unwatchable.Status != sandbox.StatusReplaced {
+			t.Errorf("a record naming another launch ended the stream %v, want not_running (replaced)", err)
+		}
+	})
+}
+
+// A RECORD'S END CARRIES THE REFUSAL A WATCH MEETS NOW: a stream opened on a
+// launch still starting ends no_browser once the record says its browser was
+// withheld, or ready below the floor, carrying what Followers.Admit refuses a
+// watch of that record with before any stream (the outcome, the record's
+// browser and the floor), so the end can be written as that refusal is.
+//
+// Mutations, each red: end no_browser without the refusal; end it with the
+// record's browser left out.
+func TestARecordsEndCarriesTheRefusalAWatchMeetsNow(t *testing.T) {
+	t.Parallel()
+	withheld := &types.ExecutorBrowser{State: browser.EnsureWithheld, Reason: browser.ReasonChromiumMissing,
+		Cause: browser.CauseNotOnPath}
+	below := readyBrowser(browser.MinChromiumMajor - 1)
+	for _, c := range []struct {
+		name    string
+		browser *types.ExecutorBrowser
+		want    ViewOutcome
+	}{
+		{"its browser withheld", withheld, OutcomeWithheld},
+		{"its browser below the floor", below, OutcomeLiveViewUnavailable},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				broker := memory.NewBroker()
+				serveHolder(t, broker, viewOwner, readyAt("hub-1", &View{Outcome: OutcomeReady}))
+				records := &recordsOf{run: runOf(sandbox.StatusLaunching, nil), found: true}
+				v := newViewer(t, broker, &seatLease{owner: viewOwner}, records)
+				s := v.watch(t, uuid.New(), "jane")
+				if _, err := v.drain(t, s); err != nil {
+					t.Fatalf("a launch still starting ended the stream %v", err)
+				}
+				records.set(runOf(sandbox.StatusRunning, c.browser), true, nil)
+				time.Sleep(renewEvery + renewEvery/5)
+				_, err := v.drain(t, s)
+				var ended *Ended
+				if !errors.As(err, &ended) || ended.Reason != types.WatchNoBrowser {
+					t.Fatalf("the stream ended %v, want no_browser", err)
+				}
+				_, refused := v.f.Admit(WatchSpec{Run: runOf(sandbox.StatusRunning, c.browser), Found: true,
+					LaunchID: uuid.MustParse(job), Session: uuid.New(), Person: uuid.New(), Name: "kim"})
+				var before *Unwatchable
+				if !errors.As(refused, &before) {
+					t.Fatalf("a watch of that record was answered %v, want refused", refused)
+				}
+				if got := ended.Unwatchable; got == nil || got.Outcome != c.want || got.Floor != before.Floor ||
+					got.Status != before.Status || got.Browser == nil || *got.Browser != *before.Browser {
+					t.Errorf("the stream ended carrying %+v, want the refusal before any stream, %+v", got, before)
+				}
+			})
+		})
+	}
+}
+
+// A SEAT MOVED TO ANOTHER NODE IS FOLLOWED THERE: the old hub's `closed` has
+// the follower ask again at once, the seat's lease now naming the new
+// holder's incarnation, whose hub is followed from then on, its numbers
+// counted afresh from one however far the old hub's had gone, and the old
+// hub's later messages show nothing.
+//
+// Mutations, each red: keep the first hub a reply named, and the new holder's
+// frames show nothing while the old one's do; keep the old hub's numbers
+// across the move, and the new hub's first view and frame, numbered below
+// them, show nothing.
+func TestASeatMovedToAnotherNodeIsFollowedThere(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		leases := &seatLease{owner: viewOwner}
+		old := serveHolder(t, broker, viewOwner, readyAt("hub-b", &View{Outcome: OutcomeReady}))
+		const next = "node-c:7a2e4c10-0000-4000-8000-0000000000c2"
+		moved := serveHolder(t, broker, next, readyAt("hub-c", &View{Outcome: OutcomeReady,
+			Running: browser.RunStateRunning}))
+		v := newViewer(t, broker, leases, &recordsOf{run: running(), found: true})
+		s := v.watch(t, uuid.New(), "jane")
+		if _, err := v.drain(t, s); err != nil {
+			t.Fatal(err)
+		}
+		// THE OLD HUB'S NUMBERS GO FAR past the new hub's first: its view at
+		// #39 and its frame at #40 are taken.
+		out := newLiveOut(t, broker)
+		out.send(t, out.raw(t, liveMessage{Hub: "hub-b", N: 39, Kind: liveView,
+			View: &View{Outcome: OutcomeHelperSilent}}))
+		out.send(t, out.raw(t, frameAt("hub-b", 40, bootOf(1), 5)))
+		if records, err := v.drain(t, s); err != nil || !slices.Equal(seqs(records), []int64{5}) {
+			t.Fatalf("the old hub's frame #40 handed the stream frames %v (%v), want frame 5", seqs(records), err)
+		}
+		// THE GAP BEFORE #39 had the old holder asked again a second later.
+		time.Sleep(renewFloor)
+		v.settle(t)
+		leases.set(next)
+		old.answering(says(answerMoved, nil))
+		out.send(t, out.raw(t, liveMessage{Hub: "hub-b", N: 41, Kind: liveClosed}))
+		time.Sleep(renewFloor)
+		v.settle(t)
+		if got := len(moved.requests()); got != 1 {
+			t.Fatalf("the seat's new holder was asked %d times once the old hub closed, want once", got)
+		}
+		out.send(t, out.raw(t, frameAt("hub-b", 42, bootOf(1), 7)))
+		out.send(t, out.raw(t, frameAt("hub-c", 2, bootOf(2), 1)))
+		records, err := v.drain(t, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := seqs(records); !slices.Equal(got, []int64{1}) {
+			t.Errorf("the stream was handed frames %v, want the new holder's frame 1 alone", got)
+		}
+		if got := lastView(records); got == nil || got.Outcome != OutcomeReady || got.Running != browser.RunStateRunning {
+			t.Errorf("the stream shows %+v once the seat moved, want the new hub's first view", got)
+		}
+	})
+}
+
+// A DRAIN ENDS EVERY STREAM DRAINING AND UNWATCHES: closing a node's followers
+// ends each stream draining and leaves the job's hub unwatched by the time
+// Close returns, its unwatch having waited its turn on the node's pace; and a
+// watch admitted after is refused ErrFollowersClosed.
+//
+// Mutations, each red: end a follower without unwatching, and the hub stays
+// watched; start a watch on followers that closed, and it is taken.
+func TestADrainEndsEveryStreamDrainingAndUnwatches(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		h := holderRig(t, broker)
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		streams := []*Stream{v.watch(t, uuid.New(), "jane"), v.watch(t, uuid.New(), "kim")}
+		v.settle(t)
+		if !watched(t, h) {
+			t.Fatal("the hub is not watched")
+		}
+		v.f.Close(t.Context())
+		for i, s := range streams {
+			_, err := v.drain(t, s)
+			var ended *Ended
+			if !errors.As(err, &ended) || ended.Reason != types.WatchDraining {
+				t.Errorf("stream %d ended %v, want draining", i, err)
+			}
+		}
+		if watched(t, h) {
+			t.Error("the hub is still watched once the viewer's followers drained")
+		}
+		admitted, err := v.f.Admit(WatchSpec{Run: running(), Found: true, LaunchID: uuid.MustParse(job),
+			Session: uuid.New(), Person: uuid.New()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s, err := v.f.Watch(t.Context(), admitted); !errors.Is(err, ErrFollowersClosed) {
+			t.Errorf("a watch started on followers that drained was answered %v, want ErrFollowersClosed", err)
+			if s != nil {
+				s.Close()
+			}
+		}
+	})
+}
+
+// A DRAIN UNWATCHES A JOB WHOSE UNWATCH A JOINING STREAM CALLED OFF: the job's
+// last stream closes, and while its follower's unwatch is out, its ask begun
+// and not yet sent, a stream opens, calling it off, and the node drains. The
+// unwatch called off may not have reached the holder, so the follower the
+// drain ended asks it again before it goes, its turn allowing: the job is
+// unwatched by the time Close returns, within a floor of the drain, never a
+// lease's lapse later.
+//
+// Mutation: let a follower the drain ended go without the unwatch it owes,
+// and the hub stays watched until its lease lapses.
+func TestADrainUnwatchesAJobWhoseUnwatchAJoiningStreamCalledOff(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		h := holderRig(t, broker)
+		lease := newHeldLease(t, viewOwner)
+		q := &listens{Queue: startedClient(t, broker)}
+		records := &recordsOf{run: running(), found: true}
+		f, err := NewFollowers(t.Context(), FleetOptions{Node: viewAsker, Broker: q, Leases: lease,
+			Wires: suiteWires(), Records: records})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close(context.WithoutCancel(t.Context())) })
+		v := &viewer{f: f, q: q, records: records}
+		first := v.watch(t, uuid.New(), "jane")
+		v.settle(t)
+		if !watched(t, h) {
+			t.Fatal("the job is not watched for its first stream")
+		}
+		lease.armed.Store(true)
+		first.Close()
+		time.Sleep(renewFloor)
+		v.settle(t)
+		v.watch(t, uuid.New(), "kim")
+		began := time.Now()
+		drained := make(chan struct{})
+		go func() {
+			defer close(drained)
+			f.Close(context.WithoutCancel(t.Context()))
+		}()
+		synctest.Wait()
+		lease.letGo()
+		<-drained
+		if took := time.Since(began); took > renewFloor {
+			t.Errorf("the drain returned %v after it began, want within a floor, at the unwatch's turn", took)
+		}
+		if watched(t, h) {
+			t.Error("the hub is still watched once the node drained: the follower whose unwatch a joining " +
+				"stream called off went without asking it again")
+		}
+	})
+}
+
+// A WATCH NAMING NO PERSON, OR A NAME PAST ITS BOUND, IS REFUSED BEFORE ANY
+// ASK: a renewal naming either would be refused whole by the holder, and
+// every stream of the job on the node shown a silent holder, so Admit refuses
+// both, asking and starting nothing, and the job's other stream goes on shown
+// ready through the next renewal.
+//
+// Mutation: admit any spec, and both are admitted and watched, and the other
+// stream is shown a silent holder.
+func TestAWatchNamingNoPersonOrANamePastItsBoundIsRefused(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		holderRig(t, broker)
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		s := v.watch(t, uuid.New(), "jane")
+		if _, err := v.drain(t, s); err != nil {
+			t.Fatal(err)
+		}
+		var taken []*Stream
+		before := v.q.asked()
+		for _, spec := range []WatchSpec{
+			{Run: running(), Found: true, LaunchID: uuid.MustParse(job), Session: uuid.New(), Name: "nobody"},
+			{Run: running(), Found: true, LaunchID: uuid.MustParse(job), Session: uuid.New(), Person: uuid.New(),
+				Name: strings.Repeat("a", MaxWatcherNameBytes+1)},
+		} {
+			admitted, err := v.f.Admit(spec)
+			if err == nil {
+				t.Errorf("a watch naming person %v under a name of %d bytes was admitted, want it refused",
+					spec.Person, len(spec.Name))
+				if bad, err := v.f.Watch(t.Context(), admitted); err == nil {
+					taken = append(taken, bad)
+				}
+				continue
+			}
+			if !errors.Is(err, errWatchSpec) {
+				t.Errorf("a watch naming person %v under a name of %d bytes was refused %v, want the spec's "+
+					"refusal", spec.Person, len(spec.Name), err)
+			}
+		}
+		v.settle(t)
+		if got := v.q.asked() - before; got != 0 {
+			t.Errorf("refusing the two watches asked the holder %d times, want none", got)
+		}
+		time.Sleep(renewEvery + renewEvery/5)
+		records, err := v.drain(t, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := lastView(records); got != nil && got.Outcome != OutcomeReady {
+			t.Errorf("the job's other stream is shown %s past the renewal, want ready", got.Outcome)
+		}
+		for _, bad := range taken {
+			bad.Close()
+		}
+	})
+}
+
+// A PERSON PAST THE NODE'S WATCHER BOUND IS COUNTED, NOT TURNED AWAY: a 65th
+// person's stream opens like the rest, and the renewal names 64 people and
+// counts one more.
+//
+// Mutations, each red: refuse the 65th person; name every person.
+func TestAPersonPastTheNodesWatcherBoundIsCountedNotTurnedAway(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		holder := serveHolder(t, broker, viewOwner, readyAt("hub-1", &View{Outcome: OutcomeReady}))
+		records := &recordsOf{run: running(), found: true}
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, records)
+		for i := range MaxNodeWatchers + 1 {
+			run, found, _ := records.read()
+			admitted, err := v.f.Admit(WatchSpec{Run: run, Found: found, LaunchID: uuid.MustParse(job),
+				Session: uuid.New(), Person: uuid.New(), Name: fmt.Sprintf("p%02d", i)})
+			if err != nil {
+				t.Fatalf("person %d was turned away: %v", i+1, err)
+			}
+			s, err := v.f.Watch(t.Context(), admitted)
+			if err != nil {
+				t.Fatalf("person %d's admitted watch was not started: %v", i+1, err)
+			}
+			t.Cleanup(s.Close)
+		}
+		time.Sleep(renewEvery + renewEvery/5)
+		v.settle(t)
+		asked := holder.requests()
+		if last := asked[len(asked)-1]; len(last.Watchers) != MaxNodeWatchers || last.More != 1 {
+			t.Errorf("a renewal for %d people names %d and counts %d more, want %d and 1", MaxNodeWatchers+1,
+				len(last.Watchers), last.More, MaxNodeWatchers)
+		}
+	})
+}
+
+// A RUN THE RECORD REFUSES IS UNWATCHABLE BEFORE ANY STREAM: no record, one
+// naming another launch, one ended, no browser, one withheld and one below the
+// floor, a run parked holding its box with no browser or a withheld one among
+// them, are each refused by Admit with their outcome from the record handed,
+// its status, browser and the floor, with no record read again and nothing
+// listened to or asked.
+//
+// Mutations, each red: admit every record, leaving the stream to end at its
+// first renewal, and the watch is not refused; judge a held box before its
+// browser, and the parked runs are admitted as box_paused.
+func TestARunTheRecordRefusesIsUnwatchableBeforeAnyStream(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		holder := serveHolder(t, broker, viewOwner, readyAt("hub-1", &View{Outcome: OutcomeReady}))
+		records := &recordsOf{}
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, records)
+		replaced := running()
+		replaced.LaunchID = otherJob
+		withheld := &types.ExecutorBrowser{State: browser.EnsureWithheld, Reason: browser.ReasonWebDenied}
+		parkedNone := runOf(sandbox.StatusAwaiting, nil)
+		parkedNone.SandboxID, parkedNone.UpdatedAt = "box-1", time.Now().UTC()
+		parkedWithheld := runOf(sandbox.StatusAwaiting, withheld)
+		parkedWithheld.SandboxID, parkedWithheld.UpdatedAt = "box-1", time.Now().UTC()
+		for _, c := range []struct {
+			name   string
+			run    sandbox.PendingRun
+			found  bool
+			want   ViewOutcome
+			status string
+		}{
+			{"no record", sandbox.PendingRun{}, false, OutcomeNotRunning, ""},
+			{"another launch", replaced, true, OutcomeNotRunning, sandbox.StatusReplaced},
+			{"an ended run", runOf("completed", readyBrowser(158)), true, OutcomeNotRunning, "completed"},
+			{"no browser", runOf(sandbox.StatusRunning, nil), true, OutcomeNoBrowser, ""},
+			{"a browser withheld", runOf(sandbox.StatusRunning, withheld), true, OutcomeWithheld, ""},
+			{"a browser below the floor", runOf(sandbox.StatusRunning, readyBrowser(browser.MinChromiumMajor-1)),
+				true, OutcomeLiveViewUnavailable, ""},
+			{"a parked run holding its box, with no browser", parkedNone, true, OutcomeNoBrowser, ""},
+			{"a parked run holding its box, its browser withheld", parkedWithheld, true, OutcomeWithheld, ""},
+		} {
+			_, err := v.f.Admit(WatchSpec{Run: c.run, Found: c.found, LaunchID: uuid.MustParse(job),
+				Session: uuid.New(), Person: uuid.New(), Name: "jane"})
+			var refused *Unwatchable
+			switch {
+			case !errors.As(err, &refused):
+				t.Errorf("%s: the watch was admitted (%v), want it refused", c.name, err)
+			case refused.Outcome != c.want || refused.Status != c.status || refused.Floor != browser.MinChromiumMajor:
+				t.Errorf("%s: refused %+v, want %s with status %q and the floor", c.name, refused, c.want, c.status)
+			case c.want == OutcomeWithheld && (refused.Browser == nil ||
+				refused.Browser.Reason != browser.ReasonWebDenied):
+				t.Errorf("%s: refused with browser %+v, want its reason", c.name, refused.Browser)
+			}
+		}
+		v.settle(t)
+		if _, _, reads := records.read(); reads != 0 || v.q.count() != 0 || len(holder.requests()) != 0 {
+			t.Errorf("refusing read the record %d times, listened %d times and asked the holder %d times, "+
+				"want none", reads, v.q.count(), len(holder.requests()))
+		}
+	})
+}
+
+// AN ADMITTED WATCH STARTS NOTHING UNTIL IT IS WATCHED: Admit judges a watch
+// of a running record reading, listening to and asking nothing, so a watch
+// can be recorded before anybody is named to the seat's holder; only Watch,
+// handed its Admission, starts the job's follower, which listens and asks.
+//
+// Mutation: start the job's follower in Admit, and the holder is asked before
+// the watch is started.
+func TestAnAdmittedWatchStartsNothingUntilItIsWatched(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		holder := serveHolder(t, broker, viewOwner, readyAt("hub-1", &View{Outcome: OutcomeReady}))
+		records := &recordsOf{run: running(), found: true}
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, records)
+		admitted, err := v.f.Admit(WatchSpec{Run: running(), Found: true, LaunchID: uuid.MustParse(job),
+			Session: uuid.New(), Person: uuid.New(), Name: "jane"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		v.settle(t)
+		if _, _, reads := records.read(); reads != 0 || v.q.count() != 0 || len(holder.requests()) != 0 {
+			t.Fatalf("admitting read the record %d times, listened %d times and asked the holder %d times, "+
+				"want none", reads, v.q.count(), len(holder.requests()))
+		}
+		s, err := v.f.Watch(t.Context(), admitted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.Close)
+		v.settle(t)
+		if got, asked := v.q.count(), len(holder.requests()); got != 1 || asked != 1 {
+			t.Errorf("the admitted watch, started, listened %d times and asked the holder %d times, want once "+
+				"each", got, asked)
+		}
+	})
+}
+
+// A WATCH NOBODY ADMITTED STARTS NOTHING: the zero Admission, which Admit
+// never makes, is its caller's fault, and Watch panics on it before it joins
+// or starts a follower.
+//
+// Mutation: start whatever Watch is handed, and the zero Admission starts a
+// follower of no launch for no person.
+func TestAWatchNobodyAdmittedStartsNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		holder := serveHolder(t, broker, viewOwner, readyAt("hub-1", &View{Outcome: OutcomeReady}))
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Error("Watch took an Admission Admit did not make, want it to panic")
+				}
+			}()
+			if s, err := v.f.Watch(t.Context(), Admission{}); err == nil {
+				t.Cleanup(s.Close)
+			}
+		}()
+		v.settle(t)
+		if v.q.count() != 0 || len(holder.requests()) != 0 {
+			t.Errorf("an Admission nobody made listened %d times and asked the holder %d times, want none",
+				v.q.count(), len(holder.requests()))
+		}
+	})
+}
+
+// A RENEWAL'S WAIT IS NEVER SPREAD BELOW THE FLOOR: every wait after a
+// renewal, after a reply that took a lease or at any step of the floor's
+// doubling, spread by its jitter, is at least renewFloor, so a follower's own
+// renewals keep the floor's pace however the spread falls.
+//
+// Mutation: spread the wait with no floor, and the doubling's first step
+// falls below a second about half the time.
+func TestARenewalsWaitIsNeverSpreadBelowTheFloor(t *testing.T) {
+	t.Parallel()
+	for attempt := range 6 {
+		for _, soon := range []bool{true, false} {
+			for range 2000 {
+				if wait := renewalWait(soon, attempt+1); wait < renewFloor {
+					t.Fatalf("a renewal at the floor's pace %v, attempt %d, waits %v for the next, below the "+
+						"floor's %v", soon, attempt+1, wait, renewFloor)
+				}
+			}
+		}
+	}
+}

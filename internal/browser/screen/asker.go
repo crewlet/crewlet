@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/signedask"
 )
@@ -23,32 +24,38 @@ import (
 // reason. The request carries it, so the holder waits its share of it.
 const askBudget = sandbox.TailReadBudget
 
-// Asker is the broker's ask verb, the one a viewer's node asks a seat's holder
-// on: internal/queue's AskEach.
-type Asker interface {
+// FleetBroker is the broker's verbs a viewer's node asks a seat's holder and
+// hears a watched job's screen on: internal/queue's AskEach and Listen.
+type FleetBroker interface {
 	AskEach(ctx context.Context, subject string, request []byte, each func(reply []byte) bool) error
+	Listen(ctx context.Context, pattern string, h queue.ListenFunc) (queue.Unsubscribe, error)
 }
 
-// FleetOptions are what a viewer's node asks the holders of seats with. Every
-// field is required.
+// FleetOptions are what a viewer's node asks the holders of seats with, and
+// follows their screens with. Every field is required but Records, which only
+// the followers read ([NewFollowers]).
 type FleetOptions struct {
 	// Node is this node's id, whose lease a watch takes.
 	Node   string
-	Broker Asker
+	Broker FleetBroker
 	// Leases are the coordination store's, which name each seat's holder.
 	Leases coord.LeaseGetter
 	Wires  *Wires
+	// Records are the fleet's run records, which a follower reads at each
+	// renewal.
+	Records sandbox.PendingReader
 }
 
 // errFleetOptions is a reader or a follower asked for without what it asks
 // with.
 var errFleetOptions = errors.New("screen: a viewer's node asks the incarnation a seat's lease names, on its " +
-	"broker, signed with its wires: FleetOptions.Node, Broker, Leases and Wires are all required")
+	"broker, signed with its wires: FleetOptions.Node, Broker, Leases and Wires are all required, and " +
+	"Records too for its followers")
 
 // asker asks the holders of seats for one node.
 type asker struct {
 	node   string
-	broker Asker
+	broker FleetBroker
 	leases coord.LeaseGetter
 	wires  *Wires
 }
@@ -61,10 +68,12 @@ func newAsker(o FleetOptions) (*asker, error) {
 	return &asker{node: o.Node, broker: o.Broker, leases: o.Leases, wires: o.Wires}, nil
 }
 
-// ask is one question of a seat's holder: its mode, and for a watch the
-// people watching from this node, how many more, and what it last took.
+// ask is one question of a seat's holder: its mode, the number a watch or an
+// unwatch was decided under ([Followers.draw]), and for a watch the people
+// watching from this node, how many more, and what it last took.
 type ask struct {
 	mode     viewMode
+	order    int64
 	watchers []Watcher
 	more     int
 	after    after
@@ -171,7 +180,7 @@ func (a *asker) once(ctx context.Context, run sandbox.PendingRun, seat, launch u
 	}
 	req := viewRequest{V: FleetWireVersion, ID: signedask.NewID(), Deadline: deadline,
 		BudgetMS: signedask.WaitMS(wait), Holder: holder, Node: a.node, Seat: seat, TurnID: run.TurnID,
-		LaunchID: launch, Mode: q.mode, Watchers: q.watchers, More: q.more, After: q.after}
+		LaunchID: launch, Mode: q.mode, Order: q.order, Watchers: q.watchers, More: q.more, After: q.after}
 	sealed, err := a.wires.views.SealRequest(req)
 	if err != nil {
 		log.ErrorContext(ctx, "executor_browser_view_unasked", "turn_id", run.TurnID, "error", err.Error())

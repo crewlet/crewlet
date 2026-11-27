@@ -217,7 +217,8 @@ func TestASlowBrokerDropsFramesRatherThanHoldingThePost(t *testing.T) {
 }
 
 // A HUB CLOSED WHILE WATCHED SAYS SO ONCE, numbered after what it sent, so its
-// followers ask again at once; a hub nobody watches closes in silence.
+// followers ask again as soon as their pace allows; a hub nobody watches
+// closes in silence.
 //
 // Mutation: drop the hub's `closed`, and the watched hub's followers hear
 // nothing of it.
