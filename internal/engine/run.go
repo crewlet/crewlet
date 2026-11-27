@@ -1088,6 +1088,11 @@ type Engine struct {
 	// screenLimits are this node's limits on what its jobs' browser screens
 	// take, built once a node and handed to every hub here (browserscreen.go).
 	screenLimits screen.Limits
+	// screenWires seal what a seat's browser screen sends between nodes, and
+	// screenPublisher sends what this node's watched hubs broadcast, handed to
+	// every hub here like the limits (browserscreen.go).
+	screenWires     *screen.Wires
+	screenPublisher *screen.Publisher
 
 	// runSteers is this node's half of the notes a turn's executor holds on
 	// its record, from launch to the turn's end (runsteer.go, ADR-0067).
@@ -1493,6 +1498,12 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err != nil {
 		return nil, err
 	}
+	// A seat's browser screen's: sealed because what it carries is shown to a
+	// person as the box's browser (browserscreen.go).
+	screenWires, err := screen.NewWires(recordKeyring(opts.Bootstrap))
+	if err != nil {
+		return nil, err
+	}
 	// A person's answer to a parked run waits on the run's row in the
 	// coordination store and reaches the resumed run as their words: sealed
 	// like every instruction (internal/sandbox, answerseal.go).
@@ -1640,6 +1651,14 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		}
 		return nil, err
 	}
+	// What this node's watched browser screens broadcast, on its own queue.
+	screenPublisher, err := screen.NewPublisher(screen.PublisherOptions{Broker: backends.Queue, Wires: screenWires})
+	if err != nil {
+		if ownsBackends {
+			backends.Close(ctx)
+		}
+		return nil, err
+	}
 
 	e := &Engine{
 		cloudIDs: atlassian.NewCloudIDs(atlassian.CloudIDOptions{}),
@@ -1667,8 +1686,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// Over the fleet's run records, built here, not with the sandbox runtime:
 		// an ingress-only node with no runtime still files a person's note on a
 		// run another node launched.
-		connectMarks: newConnectMarks(),
-		screenLimits: screen.NewLimits(nil),
+		connectMarks:    newConnectMarks(),
+		screenLimits:    screen.NewLimits(nil),
+		screenWires:     screenWires,
+		screenPublisher: screenPublisher,
 		runSteers: newRunSteers(steerSeals, sandbox.NewCoordStore(backends.Fleet), backends.Queue).
 			claimingIn(ledgerstore.NewFleetCompletions(backends.Fleet)).
 			seeingThrough(ledgerstore.NewSeenThrough(backends.Fleet)),
@@ -3183,6 +3204,14 @@ func (e *Engine) teardown(ctx context.Context) {
 	// lease is given back Gitlet's expiry reads this node among the holders, and
 	// a holder that stops answering first costs a pass its expiry (codeholds.go).
 	e.stopCodeHolds(ctx)
+	// The browser screens' publisher, after the seats' release closed their
+	// hubs: each watched hub handed its sender a `closed` to tell its
+	// followers, and the close sends every one a sender has not yet sent
+	// before it ends them, with the broker still there. None on a boot that
+	// failed before New built it.
+	if e.screenPublisher != nil {
+		e.screenPublisher.Close(context.WithoutCancel(ctx))
+	}
 	// What this node published of itself (MCP listings, status record) is
 	// removed together on what the give-backs left of the allowance: nothing
 	// counts either since the presence went, and a removal running out of it

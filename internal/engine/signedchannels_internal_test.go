@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/presence"
@@ -33,14 +34,14 @@ import (
 // Assistant's replays and stops, a code search, an MCP server's test, a parked
 // run's answer, a run's kept leads, a note on a run record, its seat anchor, a
 // wake on it and another run's message) and the sealed ones that are no
-// instruction (presence, the live relay, the assistant's frames). The domain
-// is in the derived key and the MAC, so two channels sharing one verify each
-// other's frames: an estate reply sent as a broker request, a state-log record
-// replayed as a note. Nothing else compares the names;
-// TestEverySignedChannelTheTreeBuildsIsClaimed holds the tree to this list.
+// instruction (presence, the live relay, the assistant's frames, a seat's
+// browser screen). The domain is in the derived key and the MAC, so two
+// channels sharing one verify each other's frames: an estate reply sent as a
+// broker request, a state-log record replayed as a note. Nothing else compares
+// the names; TestEverySignedChannelTheTreeBuildsIsClaimed holds the tree to it.
 func TestEveryInstructionChannelSignsInDomainsOfItsOwn(t *testing.T) {
 	t.Parallel()
-	if owner := claimedDomains(t); len(owner) != len(registeredDomains())+30 {
+	if owner := claimedDomains(t); len(owner) != len(registeredDomains())+31 {
 		t.Fatalf("%d domains claimed: %v", len(owner), owner)
 	}
 }
@@ -108,6 +109,10 @@ func claimedDomains(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	screens, err := screen.NewWires(ring)
+	if err != nil {
+		t.Fatal(err)
+	}
 	owner := map[string]string{}
 	claim := func(domain, by string) {
 		if prior, taken := owner[domain]; taken {
@@ -137,6 +142,7 @@ func claimedDomains(t *testing.T) map[string]string {
 	}
 	claim(assistant.frames.Domain(), "an assistant turn's frame")
 	claim(presenceWire.Domain(), "a presence frame")
+	claim(screens.FrameDomain(), "a seat's browser screen")
 	claim(answers.Domain(), "an answer to a parked run")
 	claim(leads.Domain(), "a lead a run keeps")
 	note, seat, wake, run := notes.Domains()

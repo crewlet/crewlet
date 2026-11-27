@@ -141,17 +141,22 @@
 //
 // # And one way, for a frame a node shows to people
 //
-// Two channels carry no instruction and expect no reply, and are signed all
+// Three channels carry no instruction and expect no reply, and are signed all
 // the same. A PRESENCE frame (internal/presence) is broadcast to every node
 // listening, and what a node does with it is show a person in a room: a forged
 // one would put a colleague somewhere they are not. An ASSISTANT FRAME
 // (internal/assistant/live) is broadcast to every node following a person's
 // turn, and what a node does with it is stream it to that person: a forged one
-// would put words in their own conversation. So each is sealed one way
-// ([OneWay]): the same frame, a key domain of its own, and an expiry inside the
-// signed body in place of the id and deadline a reply would be bound to. An
-// assistant frame is encrypted under the fleet keyring before it is sealed as
-// well, because it carries the person's conversation and a seal hides nothing.
+// would put words in their own conversation. A SEAT'S BROWSER SCREEN
+// (internal/browser/screen) is broadcast to every node following a watched
+// seat's browser, and what a node does with it is stream it to the people
+// watching: a forged one would show them a page the box never showed. So each
+// is sealed one way ([OneWay]): the same frame, a key domain of its own, and an
+// expiry inside the signed body in place of the id and deadline a reply would
+// be bound to. An assistant frame is encrypted under the fleet keyring before
+// it is sealed as well, because it carries the person's conversation and a
+// seal hides nothing. A browser screen is not, so the pages a watched browser
+// shows cross the fleet network in clear, as the state logs' records do.
 //
 // THE EXPIRY IS THE SENDING NODE'S INSTANT, JUDGED ON THE RECEIVING NODE'S
 // CLOCK, as a request's deadline is, so a one-way channel states its allowance

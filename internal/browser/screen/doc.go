@@ -1,7 +1,8 @@
 // Package screen keeps a job's browser screen on the node holding its seat:
 // the per-job hub ([Hub]) that takes what the job's relay in its box posts
 // about the box's browser, on internal/browser's wire, keeps the newest of
-// each, and answers the relay's one held poll with whether anybody watches.
+// each, answers the relay's one held poll with whether anybody watches, and
+// while somebody does, broadcasts it to the fleet ([Publisher]).
 // internal/api/mcpbridge serves the routes the relay posts to and hands each
 // post to the hub of the opening its token reaches; the hub decides what it
 // takes. The path a box's screen takes to its seat's holder is recorded as
@@ -87,8 +88,50 @@
 // every change of whether anybody watches, so an answer lost on its way to
 // the box is made good by the next poll, which names the level it last read.
 //
-// Whether anybody watches is a lease a viewer's node renews ([Hub.Watch]):
-// each lives [WatchLapse] past its renewal, at most [MaxWatchNodes] of them,
-// and the box's screen runs only while one lives. The hub lapses them on its
-// own clock, one timer for the earliest.
+// Whether anybody watches is a lease a viewer's node renews ([Hub.Watch]),
+// naming the people watching from it: each lives [WatchLapse] past its
+// renewal, and the box's screen runs only while one lives. The hub lapses them
+// on its own clock, one timer for the earliest. Past [MaxWatchNodes] nodes, a
+// new one's lease replaces the lease nearest its lapse rather than being
+// refused, since the screen is broadcast to every node following the job, so
+// the node replaced loses only its people from the view until it renews. The
+// view names each person once, whichever nodes watch for them, at most
+// [MaxViewWatchers] of them and a count of the rest.
+//
+// A node's watches and unwatches cross the broker independently, so each
+// carries the number its viewer drew as it decided it, and the hub applies one
+// only where it is no older than the node's live lease, or than the node's
+// unwatch, which it remembers for [WatchLapse] whether or not it dropped a
+// lease: an ending viewer's unwatch never drops the lease a newer watch of
+// its node took, and a watch its viewer gave up on, its first among them,
+// takes no lease after the unwatch that followed it. A watch held back in
+// transit past that memory keeps the screen on, listing the people it named,
+// for at most [WatchLapse].
+//
+// # What leaves the holder
+//
+// While a lease lives, the hub broadcasts its job's screen on the job's own
+// live subject (internal/queue/topics' BrowserLive), every node following the
+// job listening, the holder's own included: the newest frame and the view
+// ([View]), each in a message sealed one way under [FrameChannel], so a forged
+// one cannot show a person a page the box never showed, and not encrypted, so
+// the pages a watched browser shows cross the fleet network in clear, as the
+// state logs' records do. Nothing is broadcast while nobody watches.
+//
+// A watched hub's sender, one goroutine its node's publisher counts, takes the
+// newest view and frame as it sends them, so a broker that lags costs older
+// frames, never the box's post, which is answered once the hub keeps the
+// frame. Each message is numbered as it is sent, from one, so a gap a follower
+// hears is a message lost, never one the hub replaced; the hub keeps the
+// numbers that last sent its view and its frame. A view is sent where it
+// differs from the last one sent, when the relay was last heard aside, which
+// moves on every post and poll; past [RelaySilent] with nothing heard the
+// view says so, counted from the hub's start for a relay never heard.
+//
+// A hub closed while watched, its opening ended by a recovery, a relaunch or
+// its seat's release, broadcasts `closed` once, so each follower asks again at
+// once rather than at its next renewal. The hub hands it to its sender and
+// never waits on the broker. A node's teardown releases its seats, closing
+// their hubs, before it closes the publisher ([Publisher.Close]), which sends
+// every `closed` a sender still holds before it cancels any.
 package screen

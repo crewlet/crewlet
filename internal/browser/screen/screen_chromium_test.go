@@ -14,12 +14,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -119,6 +122,27 @@ func (h *heardHub) next(t *testing.T, what string, after int, match func(heard) 
 		}
 	}
 }
+
+// quietPublisher is a publisher whose broadcasts reach nobody, closed as t
+// ends: a case that reads its hub alone.
+func quietPublisher(t *testing.T) *screen.Publisher {
+	t.Helper()
+	wires, err := screen.NewWires(recordseal.OneKey("k1", "the cross case's fleet key material"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := screen.NewPublisher(screen.PublisherOptions{Broker: nowhere{}, Wires: wires})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Close(context.WithoutCancel(t.Context())) })
+	return p
+}
+
+// nowhere is a broker that takes every broadcast and hands it to nobody.
+type nowhere struct{}
+
+func (nowhere) Broadcast(context.Context, string, []byte) error { return nil }
 
 // bridged serves the real bridge's routes over HTTP with one job's session
 // open on hub, as a seat's holder serves its run, and answers the job's
@@ -269,8 +293,8 @@ func TestTheBoxsScreenReachesTheHubOnlyWhileWatched(t *testing.T) {
 		if r := model.Call("browser_navigate", map[string]any{"url": site.srv.URL + "/"}); r.Error != nil || r.IsError {
 			t.Fatalf("the first navigate was answered %+v %q", r.Error, r.Text())
 		}
-		raw, err := screen.NewHub(screen.HubOptions{Launch: crossJob, Turn: "run-1", Seat: "dev", Serving: true,
-			Limits: screen.NewLimits(nil)})
+		raw, err := screen.NewHub(screen.HubOptions{Launch: uuid.MustParse(crossJob), Turn: "run-1", Seat: "dev",
+			Serving: true, Limits: screen.NewLimits(nil), Publisher: quietPublisher(t)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -307,7 +331,7 @@ func TestTheBoxsScreenReachesTheHubOnlyWhileWatched(t *testing.T) {
 		}
 		hub.mu.Unlock()
 		// WATCHED: the screen starts, and the page's new colour reaches the hub.
-		if err = hub.Watch("node-a"); err != nil {
+		if err = hub.Watch("node-a", 1, nil, 0); err != nil {
 			t.Fatal(err)
 		}
 		site.paint(t, model, "green", green.css())
@@ -315,13 +339,15 @@ func TestTheBoxsScreenReachesTheHubOnlyWhileWatched(t *testing.T) {
 		// UNWATCHED AGAIN: Unwatch moves the hub's answer at once, never a
 		// lapse waited out; once the relay polls at that level, the page
 		// repaints, and is watched again.
-		hub.Unwatch("node-a")
+		if err = hub.Unwatch("node-a", 2); err != nil {
+			t.Fatal(err)
+		}
 		if a, err := hub.Answer(); err != nil || a.Level != 2 || a.Watch.On {
 			t.Fatalf("right after Unwatch the hub answers %+v (%v), want level 2 with nobody watching", a, err)
 		}
 		_, at = hub.next(t, "the relay's poll at the level that stopped its screen", at, polled(2))
 		site.paint(t, model, "yellow", yellow.css())
-		if err = hub.Watch("node-a"); err != nil {
+		if err = hub.Watch("node-a", 3, nil, 0); err != nil {
 			t.Fatal(err)
 		}
 		first, at := hub.next(t, "a frame of the yellow page", at, func(h heard) bool {

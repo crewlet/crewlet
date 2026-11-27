@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -20,6 +21,8 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -30,6 +33,36 @@ import (
 // one set of limits, serving only once the job's ensure answered ready at or
 // above the floor, or at once for a job opened again from a record that says
 // so.
+
+// testScreenWires are the wires the screens of an engine a case builds by hand
+// broadcast with: one fleet keyring for every such engine, as a fleet shares
+// one.
+var testScreenWires = sync.OnceValue(func() *screen.Wires {
+	wires, err := screen.NewWires(recordseal.OneKey("screens", "the engine cases' fleet key material"))
+	if err != nil {
+		panic(err)
+	}
+	return wires
+})
+
+// screenPublisherOn is a publisher broadcasting on q, as New builds a node's,
+// closed as t ends.
+func screenPublisherOn(t *testing.T, q screen.Broadcaster) *screen.Publisher {
+	t.Helper()
+	p, err := screen.NewPublisher(screen.PublisherOptions{Broker: q, Wires: testScreenWires()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Close(context.WithoutCancel(t.Context())) })
+	return p
+}
+
+// The launches the cases below open a job's bridge session for, each a UUID as
+// every launch the store mints is.
+const (
+	screenJob      = "5a8e0c42-7f13-4d96-b2a1-0c3e5d7f9b24"
+	otherScreenJob = "9d4b6f18-2e7a-4c35-8f90-1b2d3e4f5a67"
+)
 
 // ensureReady is ensure's ready line for a Chromium of version, on build.
 func ensureReady(version, build string) string {
@@ -200,10 +233,10 @@ func TestAHubWhoseOpeningIsRefusedIsClosed(t *testing.T) {
 	t.Parallel()
 	seat := &org.Role{Name: "Engineer", DeclaredHandle: "swe"}
 	refused := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key")}),
-		screenLimits: screen.NewLimits(nil)}
+		screenLimits: screen.NewLimits(nil), screenPublisher: screenPublisherOn(t, memory.New())}
 	session := screenSession(seat)
 	if _, err := refused.openBridge(t.Context(), session, newBridgeLedger(nil, nil), nil,
-		sandbox.OpenedJob{LaunchID: "job-1", Browser: sandbox.JobBrowserAsked}); err == nil {
+		sandbox.OpenedJob{LaunchID: screenJob, Browser: sandbox.JobBrowserAsked}); err == nil {
 		t.Fatal("a bridge nothing reaches opened the job's session")
 	}
 	if session.Browser == nil {
@@ -214,11 +247,12 @@ func TestAHubWhoseOpeningIsRefusedIsClosed(t *testing.T) {
 	}
 
 	served := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"),
-		BaseURL: "https://engine.example.com"}), screenLimits: screen.NewLimits(nil)}
+		BaseURL: "https://engine.example.com"}), screenLimits: screen.NewLimits(nil),
+		screenPublisher: screenPublisherOn(t, memory.New())}
 	_ = served.bridge.Handler()
 	bare := screenSession(seat)
 	opening, err := served.openBridge(t.Context(), bare, newBridgeLedger(nil, nil), nil,
-		sandbox.OpenedJob{LaunchID: "job-1"})
+		sandbox.OpenedJob{LaunchID: screenJob})
 	if err != nil {
 		t.Fatalf("openBridge: %v", err)
 	}
@@ -241,11 +275,11 @@ func TestEveryJobsScreenOnANodeSharesItsLimits(t *testing.T) {
 	e := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"),
 		BaseURL: "https://engine.example.com"}),
 		screenLimits: screen.Limits{Frames: costlimit.New(one, nil), States: costlimit.New(one, nil),
-			Checkins: costlimit.New(one, nil)}}
+			Checkins: costlimit.New(one, nil)}, screenPublisher: screenPublisherOn(t, memory.New())}
 	_ = e.bridge.Handler()
 	seat := &org.Role{Name: "Engineer", DeclaredHandle: "swe"}
 	var answers []error
-	for _, job := range []string{"job-1", "job-2"} {
+	for _, job := range []string{screenJob, otherScreenJob} {
 		session := screenSession(seat)
 		session.RunID = "run-" + job
 		if _, err := e.openBridge(t.Context(), session, newBridgeLedger(nil, nil), nil,
