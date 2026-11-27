@@ -6215,8 +6215,7 @@
           ]
         },
         "max_turns": {
-          "description": "Agentic-round cap for one of this seat's executor runs. Unset = providers.sandbox.default_max_turns; 0 = uncapped; at most 1000.",
-          "maximum": 1000,
+          "description": "Agentic-round cap for one of this seat's executor runs. Unset = providers.sandbox.default_max_turns; 0 = uncapped.",
           "minimum": 0,
           "type": [
             "integer",
@@ -6699,8 +6698,7 @@
           ]
         },
         "default_max_turns": {
-          "description": "Agentic-round cap for one executor run on seats that name none. Unset or 0 = uncapped; at most 1000.",
-          "maximum": 1000,
+          "description": "Agentic-round cap for one executor run on seats that name none. Unset or 0 = uncapped.",
           "minimum": 0,
           "type": [
             "integer",
