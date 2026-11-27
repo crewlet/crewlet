@@ -49,13 +49,27 @@ func (h heldScreens) Opening(seat uuid.UUID, turn, launch string) (*screen.Hub, 
 	return hub, verdict
 }
 
-// armBrowserScreens makes this node the answerer of the watches and reads of
-// the browsers of the seats it holds, as the incarnation their leases name.
-// Armed with the node's other answerers, after the boot's registrations and
-// before its host claims a seat, so no seat's browser is asked about before
-// this node answers for it. A node with no broker or no bridge holds no hub.
+// armBrowserScreens builds this node's reader of its seats' browsers' state,
+// for a person reading a run here whichever node holds its seat, and makes the
+// node the answerer of the watches and reads of the browsers of the seats it
+// holds, as the incarnation their leases name. Armed with the node's other
+// answerers, after the boot's registrations and before its host claims a
+// seat, so no seat's browser is asked about before this node answers for it.
+// A node with no broker asks and answers nobody; one with no coordination
+// store reads no seat's holder, and one with no bridge holds no hub.
 func (e *Engine) armBrowserScreens(ctx context.Context) error {
-	if e.backends == nil || e.backends.Queue == nil || e.bridge == nil {
+	if e.backends == nil || e.backends.Queue == nil {
+		return nil
+	}
+	if e.backends.Coord != nil {
+		reader, err := screen.NewReader(screen.FleetOptions{Node: e.id, Broker: e.backends.Queue,
+			Leases: e.backends.Coord, Wires: e.screenWires})
+		if err != nil {
+			return err
+		}
+		e.browserReader = reader
+	}
+	if e.bridge == nil {
 		return nil
 	}
 	stop, err := screen.ServeViews(ctx, screen.ViewServerOptions{Node: e.id, Owner: e.incarnation,
@@ -78,3 +92,8 @@ func (e *Engine) stopBrowserScreens(ctx context.Context) {
 		e.stopViewServe = nil
 	}
 }
+
+// BrowserReader answers `executor_browser`: what state a seat's browser is in,
+// from the run's record and the seat's holder. Nil on a node with no broker or
+// no coordination store.
+func (e *Engine) BrowserReader() *screen.Reader { return e.browserReader }

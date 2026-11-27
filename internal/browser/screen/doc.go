@@ -176,4 +176,34 @@
 // never waits on the broker. A node's teardown releases its seats, closing
 // their hubs, before it closes the publisher ([Publisher.Close]), which sends
 // every `closed` a sender still holds before it cancels any.
+//
+// # The query carries no page words
+//
+// What a person reading a run is told of its browser ([Status], [Reader]) is
+// judged first from the run's record, the one the API's decision read, by the
+// judge the followers share: no record, or one naming another launch, is
+// not_running; a launch still starting, launching; a browser none, withheld
+// or ready below the floor ([browser.MinChromiumMajor]) says so; a box the
+// record holds paused is box_paused whatever the run's status, so a run parked
+// on a question reads paused, not gone; any other status than running is
+// not_running. Only a running record whose browser relays its screen is asked
+// of the seat's holder, in read mode, which takes no lease and carries no
+// frame, and whose view has no tabs, boot or rev: no title or address of the
+// page reaches a reader who is not watching. A holder that does not answer
+// within the fleet's read budget, a busy one included, is owner_silent,
+// naming its node; one holding the seat and serving no screen for a job the
+// record says runs is helper_silent, its relay not yet heard.
+//
+// The asker reads the seat's lease, asks the incarnation it names on that
+// node's subject, carrying the wait it waits, and believes only a reply bound
+// to its request, from that incarnation over another process of its node; one
+// answering moved is asked again where the lease now names another, within
+// the same budget. A reply of a version this build does not speak is read as
+// another build's, owner_silent, never as this build's shape. A node's reads
+// of one launch share one ask, and what it heard for [readReuse]. The ask runs
+// apart from every reader, within the fleet's read budget, so a reader that
+// leaves stops waiting and the ask goes on for the others, and a reader whose
+// context has ended starts none: however many people read a launch from one
+// node, and whatever they do, the node asks its holder at most once every ten
+// seconds, 720 ids over [ClockAllowance].
 package screen

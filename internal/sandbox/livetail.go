@@ -219,15 +219,28 @@ func LiveLaunch(ctx context.Context, store PendingReader, turnID, launchID strin
 	if err != nil {
 		return PendingRun{}, false, "", fmt.Errorf("sandbox: read run %s: %w", turnID, err)
 	}
-	switch {
-	case !ok:
+	if !ok {
 		return PendingRun{}, false, "", nil
-	case run.LaunchID != launchID:
-		return run, false, StatusReplaced, nil
-	case run.Status != StatusRunning:
-		return run, false, run.Status, nil
 	}
-	return run, true, "", nil
+	running, status := LaunchStatus(run, true, launchID)
+	return run, running, status, nil
+}
+
+// LaunchStatus is [LiveLaunch]'s reading of a record its caller already read,
+// found or not: whether it shows the launch named running, and otherwise the
+// status saying why. One reading for the tail and for a seat's browser's judge
+// (internal/browser/screen), which is handed the record the API's decision
+// read and reads the store no second time.
+func LaunchStatus(run PendingRun, found bool, launchID string) (bool, string) {
+	switch {
+	case !found:
+		return false, ""
+	case run.LaunchID != launchID:
+		return false, StatusReplaced
+	case run.Status != StatusRunning:
+		return false, run.Status
+	}
+	return true, ""
 }
 
 // notRunning is the outcome for a launch [LiveLaunch] did not find running.
