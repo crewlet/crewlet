@@ -882,13 +882,13 @@ func containerJobGroup(l boxLayout, pid int) (int, bool) {
 // reading: the group may end between two of them, and its pid is then free to
 // be reissued to a stranger before the next.
 func killJobGroup(ctx context.Context, l boxLayout) {
-	if signalJob(l, "continue", procgroup.Continue) {
-		signalJob(l, "terminate", procgroup.Terminate)
+	if signalLogged(l, "continue", procgroup.Continue) {
+		signalLogged(l, "terminate", procgroup.Terminate)
 		awaitJobExit(ctx, l)
 		// Whether or not it went: SIGKILL reaches nothing on a group that
 		// is already gone, and the alternative is a tree left running
 		// because the grace expired.
-		if signalJob(l, "kill", procgroup.Kill) {
+		if signalLogged(l, "kill", procgroup.Kill) {
 			// Waited for again: a teardown's removal of the box races the
 			// dying wrapper's last writes exactly as Kill's does, and a read
 			// after a kill reads what the wrapper last wrote.
@@ -947,21 +947,67 @@ func readJobRecord(l boxLayout) (procgroup.Leader, bool, error) {
 //
 // Every signal a box sends goes through here, so none of them can reach a
 // recycled pid. Reports whether the group was current, which is what tells a
-// teardown whether there is anything to wait for.
-func signalJob(l boxLayout, what string, send func(pid int) error) bool {
+// teardown whether there is anything to wait for, and a [signalError] for a
+// signal that did not reach it. No job left to signal is no error.
+func signalJob(l boxLayout, what string, send func(pid int) error) (bool, error) {
 	leader, current, err := jobGroup(l)
 	if err != nil {
-		localLog.Warn("local_sandbox_signal_withheld", "sandbox_id", l.id, "signal", what,
-			"pgid", leader.PID, "error", err.Error(),
-			"detail", "the kernel's record of the job's process group could not be read, so "+
-				"the signal is not sent: it may no longer be this box's job")
-		return false
+		return false, &signalError{box: l.id, signal: what, pgid: leader.PID, withheld: true, err: err}
 	}
 	if !current {
-		return false
+		return false, nil
 	}
-	logSignal(what, leader.PID, send(leader.PID))
-	return true
+	if err := send(leader.PID); err != nil {
+		return true, &signalError{box: l.id, signal: what, pgid: leader.PID, err: err}
+	}
+	return true, nil
+}
+
+// signalLogged is [signalJob] for a caller with nothing to return a signal's
+// failure to (a teardown, a kill, a resume), which logs it ([signalError.log]).
+// A pause answers its own ([directBox.Pause]).
+func signalLogged(l boxLayout, what string, send func(pid int) error) bool {
+	current, err := signalJob(l, what, send)
+	var failed *signalError
+	if errors.As(err, &failed) {
+		failed.log()
+	}
+	return current
+}
+
+// signalError is a signal [signalJob] did not deliver to a box's job group.
+type signalError struct {
+	box, signal string
+	pgid        int
+	// withheld is a signal not sent, since whether the group is still the
+	// job could not be read ([jobGroup]): it may be a stranger's by now.
+	// Otherwise the kernel refused it.
+	withheld bool
+	err      error
+}
+
+func (e *signalError) Error() string {
+	if e.withheld {
+		return fmt.Sprintf("sandbox: the %s signal to box %s's job was not sent, since whether its "+
+			"process group is still the job could not be read: %v", e.signal, e.box, e.err)
+	}
+	return fmt.Sprintf("sandbox: the %s signal to box %s's job group %d failed: %v",
+		e.signal, e.box, e.pgid, e.err)
+}
+
+func (e *signalError) Unwrap() error { return e.err }
+
+// log writes the line a signal that did not reach its group leaves:
+// local_sandbox_signal_withheld, or [logSignal]'s for one the kernel refused.
+func (e *signalError) log() {
+	if !e.withheld {
+		logSignal(e.signal, e.pgid, e.err)
+		return
+	}
+	localLog.Warn("local_sandbox_signal_withheld", "sandbox_id", e.box, "signal", e.signal,
+		"pgid", e.pgid, "error", e.err.Error(),
+		"detail", "whether the job's process group is still the job could not be read, so "+
+			"the signal is not sent: it may no longer be this box's job")
 }
 
 // ---------------------------------------------------------------------
@@ -1363,7 +1409,7 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 		if err := box.remove(ctx); err != nil {
 			return err
 		}
-	} else if signalJob(layout, "kill", procgroup.Kill) {
+	} else if signalLogged(layout, "kill", procgroup.Kill) {
 		// SIGKILL alone, with NO SIGCONT first: SIGKILL takes a stopped process
 		// directly, and waking the group would let a paused run execute again on
 		// its way out, which this method exists to prevent.
@@ -1714,7 +1760,7 @@ func (l *Local) liveContainers(ctx context.Context) (map[string]bool, error) {
 
 // logSignal reports a signal that did not reach its process group.
 //
-// Every caller is on a teardown or a pause path, where there is nothing to
+// Every caller is on a teardown, kill or resume path, where there is nothing to
 // return the failure to and nothing useful to do about it — but a kill that
 // silently did not land leaves a harness running on the engine host,
 // which is the one outcome an operator has to be able to find. An empty group
