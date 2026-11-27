@@ -407,6 +407,7 @@ var runKeys = map[string]runShown{
 	"provider_key":        runConfig, // which entry's plan the job spends: the company's configuration
 	"model":               runStatus, // the model it runs under: what it is doing
 	"placement":           runStatus,
+	"browser":             runStatus, // whether its job's browser is ready or withheld, never why
 	"task_description":    runBody,
 	"question":            runQuestion,
 	"question_context":    runQuestion,
@@ -542,7 +543,7 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 	if reclaimed {
 		heldSince = time.Time{}
 	}
-	return withHeld(run, opened, withDecision(run, map[string]any{
+	return withHeld(run, opened, withBrowser(run, withDecision(run, map[string]any{
 		"turn_id": run.TurnID,
 		// The unit of work behind that run, so a board row links back to
 		// the trigger rather than only to the one execution that detached.
@@ -679,7 +680,7 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		"put_to_you": false,
 		"may_answer": false,
 		"needs_you":  false,
-	}))
+	})))
 }
 
 // toldCall is one late call of a run's log a job's own session is known to
@@ -708,6 +709,17 @@ func toldCalls(calls sandbox.BridgeLog, tellings []sandbox.CallTelling) []toldCa
 func withDecision(run sandbox.PendingRun, row map[string]any) map[string]any {
 	if run.Decision != nil {
 		row["decision"] = run.Decision
+	}
+	return row
+}
+
+// withBrowser adds whether the job's browser is ready or withheld to its row,
+// as the launch readied it, and leaves the key ABSENT where the job's record
+// names none, as withDecision does. EVERYBODY'S, as the run's status is; why
+// one was withheld, and its Chromium, stay on the launch's own record.
+func withBrowser(run sandbox.PendingRun, row map[string]any) map[string]any {
+	if b := run.Launch.Browser; b != nil {
+		row["browser"] = b.State
 	}
 	return row
 }

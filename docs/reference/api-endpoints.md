@@ -9223,7 +9223,7 @@ reclaimed, work preserved on a pushed branch) is listed on both.
     {
       "turn_id": "<uuid>", "launch_id": "<uuid>", "agent_handle": "eng", "role": "Engineer",
       "status": "awaiting_clarification", "harness": "claude-code",
-      "provider_key": "default", "model": "sonnet",
+      "provider_key": "default", "model": "sonnet", "browser": "ready",
       "task_description": "Add retry to the webhook client",
       "question": "Which backoff ceiling should I use?",
       "question_context": "The webhook provider retries for **24 hours**; see the [retry spec](https://example.com/retry).",
@@ -9298,6 +9298,10 @@ one — a reviewer that sends the work back, or a person's answer carrying a
 parked run on, relaunches the executor under the same row — and
 `executor_tail` is asked by it, so a run's page polls the live
 output of the job it shows rather than of whichever replaced it.
+`browser` is `ready` or `withheld`, the job's [browser](../concepts/code-sandbox.md#a-seats-browser)
+as its launch readied it, sent to every reader as the run's status is, and
+absent for a job whose seat has no browser; why one was withheld is the
+launch's own record ([What is recorded](../concepts/code-sandbox.md#what-is-recorded)).
 `provider_key` and `model` name the member of the seat's executor chain the
 job was launched on, which a fallback at launch makes other than the chain's
 head. `provider_key` is the company's configuration and is sent to an admin

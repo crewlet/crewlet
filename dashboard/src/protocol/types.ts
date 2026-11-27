@@ -971,6 +971,11 @@ export interface ExecutorRow {
   model?: string;
   /** Which configured cell the run's box is in: direct or container. */
   placement: string;
+  /** Whether the job's browser is ready or withheld, as its launch readied it:
+   *  everybody's, as the status is. Absent for a job with no browser, and on a
+   *  live entry whose durable row has not been read yet. Why one was withheld
+   *  is `executor_browser`'s, which only the seat's leads read. */
+  browser?: "ready" | "withheld";
   /**
    * THE RUN'S BODY (`task_description`, `question`, `question_context`,
    * `decision`, `reply` and `bridge_calls`) is the launching seat's trail:
