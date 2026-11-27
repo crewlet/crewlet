@@ -343,18 +343,26 @@ func titleChars(title string) int {
 
 // carriesUser reports whether address names a user, with a password or
 // without: an @ in its authority, from its scheme's // up to a path, a query
-// or a fragment. It reads bytes, as the box does before it sends a state
-// (live's state.mjs), never through net/url, which refuses an escape Chromium
-// keeps (%zz) and so would take such an address with its user whole.
+// or a fragment, whatever scheme wraps it (view-source:, blob:), each read as
+// the address it wraps. It reads bytes, as the box does before it sends a
+// state (live's state.mjs), never through net/url, which refuses an escape
+// Chromium keeps (%zz) and so would take such an address with its user whole.
 func carriesUser(address string) bool {
-	scheme, rest, ok := strings.Cut(address, "://")
-	if !ok || !isScheme(scheme) {
-		return false
+	for {
+		scheme, rest, ok := strings.Cut(address, ":")
+		if !ok || !isScheme(scheme) {
+			return false
+		}
+		authority, hierarchical := strings.CutPrefix(rest, "//")
+		if !hierarchical {
+			address = rest
+			continue
+		}
+		if end := strings.IndexAny(authority, "/?#"); end >= 0 {
+			authority = authority[:end]
+		}
+		return strings.Contains(authority, "@")
 	}
-	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
-		rest = rest[:end]
-	}
-	return strings.Contains(rest, "@")
 }
 
 // isScheme reports whether s is a URL's scheme: a letter, then letters,

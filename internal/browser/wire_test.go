@@ -357,11 +357,12 @@ func equalStates(a, b browser.State) bool {
 // AN ADDRESS CARRYING A USER IS REFUSED: a tab whose address names a user,
 // with a password or without, refuses its state, since every watcher would
 // read it, whether or not the rest of the address parses (Chromium keeps an
-// escape net/url refuses, %zz, as it is); an address without one, an opaque
-// one, and one with an @ outside its authority are taken.
+// escape net/url refuses, %zz, as it is) and whatever scheme wraps it
+// (view-source:, blob:); an address without one, an opaque one, and one with
+// an @ outside its authority are taken.
 //
 // Mutations, each red: drop the user check; read the address through
-// net/url.
+// net/url; read only the scheme in front.
 func TestAnAddressCarryingAUserIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -376,7 +377,14 @@ func TestAnAddressCarryingAUserIsRefused(t *testing.T) {
 		{"https://user:secret@example.com/a%2", browser.WhyState},
 		{"https://user:secret@exa%41mple.com/", browser.WhyState},
 		{"https://user:secret@example.com", browser.WhyState},
+		{"view-source:https://u:p@example.com/", browser.WhyState},
+		{"VIEW-SOURCE:HTTPS://U@EXAMPLE.COM/", browser.WhyState},
+		{"view-source:view-source:https://u:p@example.com/", browser.WhyState},
+		{"blob:https://u:p@example.com/1b4c", browser.WhyState},
 		{"https://example.com/", ""},
+		{"view-source:https://example.com/a@b", ""},
+		{"blob:https://example.com/1b4c", ""},
+		{"view-source:mailto:a@example.com", ""},
 		{"https://example.com/%zz", ""},
 		{"https://example.com/?to=a@example.com", ""},
 		{"https://example.com/a@b#c@d", ""},
