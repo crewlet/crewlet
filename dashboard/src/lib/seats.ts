@@ -79,6 +79,25 @@ import type {
 } from "~/protocol/index.ts";
 import { callOf, eachTurn, turnOf, turnsOf } from "./seatturn.ts";
 
+/**
+ * The handle of the seat an event concerns, or "" when no seat this tab knows
+ * carries its id.
+ *
+ * BY THE SEAT'S ID, never its actor. An event's actor is a display name
+ * ("Agent PM"), and the seat's page is addressed by its handle — so the
+ * actor's link and button went to `#/company/org/seats/Agent PM`, which is no
+ * seat's address, on every event a seat published. The id is the store's own
+ * `agent_id` tag, and the agents push is what maps it to a handle.
+ */
+export function seatHandleOf(
+  event: { tags?: Record<string, string> },
+  agents: readonly Pick<AgentRow, "agent_id" | "handle">[],
+): string {
+  const id = event.tags?.agent_id;
+  if (!id) return "";
+  return agents.find((a) => a.agent_id === id)?.handle ?? "";
+}
+
 /** One unit, as the projection wrote it and as the engine resolved it. */
 export interface Unit {
   /** Stable React key and DOM id suffix: the unit's depth-first position. */

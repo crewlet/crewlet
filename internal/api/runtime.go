@@ -49,6 +49,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
@@ -312,6 +313,12 @@ type NodeRuntime interface {
 	// run's record and the seat's holder (`executor_browser`), nil where the
 	// engine built no reader: read here for ExecutorTails' reason.
 	ExecutorBrowsers() queries.ExecutorBrowsers
+
+	// BrowserWatches judges and starts a person's stream of a seat's browser
+	// on this node (`GET /executors/{turn_id}/browser/frames`), nil where
+	// the engine built no followers, which mounts no stream: read here for
+	// ExecutorTails' reason.
+	BrowserWatches() browserapi.Watches
 
 	// MCPValues is the secret store a server's value is sealed in, under
 	// the engine's keyring.

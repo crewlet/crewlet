@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/api/assistantapi"
 	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/api/dictation"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/livestate"
@@ -138,6 +139,10 @@ type App struct {
 	// its tools changed ([OperatorListens]); nil where the app serves no
 	// operator surface.
 	listens *OperatorListens
+
+	// browser streams a seat's browser to a person who may watch it
+	// (internal/api/browserapi); nil where the engine built no followers.
+	browser *browserapi.Service
 
 	// capacity drives a stream's byte ceiling through the maintenance
 	// window. On a node that is publishing the verb refuses rather than
@@ -596,7 +601,7 @@ type Options struct {
 	// transport that its tools changed ([OperatorListens]): it joins the
 	// fleet's announcements at [App.Start], is told of this node's moves
 	// through [App.OperatorToolsMoved], ends every stream at
-	// [App.EndListens] and leaves the fleet at [App.Stop].
+	// [App.EndStreams] and leaves the fleet at [App.Stop].
 	// [HumanSurfaces.Mount] is what hands it over, beside Operator. Nil
 	// tells nobody, which is what a suite about something else has.
 	OperatorListens *OperatorListens
@@ -672,12 +677,12 @@ type Options struct {
 	// would then never be ready.
 	Estate EstateFloor
 
-	// Audit is where a backup, and an MCP server's restart, publish their
-	// runtime audit record: this node's own queue, whose publish listener
-	// writes the event store. The operator surface is handed the same one by
-	// whoever builds it ([operator.Options.Audit]). REQUIRED: copying every credential the
-	// company holds to a directory somebody named is the one call an audit
-	// is most often opened to find.
+	// Audit is where a backup, an MCP server's restart and a watch of a seat's
+	// browser publish their runtime audit records: this node's own queue,
+	// whose publish listener writes the event store. The operator surface is
+	// handed the same one by whoever builds it ([operator.Options.Audit]).
+	// REQUIRED: copying every credential the company holds to a directory
+	// somebody named is the one call an audit is most often opened to find.
 	Audit operator.AuditPublisher
 
 	// Assets overrides the embedded dashboard tree. Nil serves the one
@@ -952,6 +957,18 @@ func New(opts Options) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A SEAT'S BROWSER, streamed to a person who may watch it, where the
+	// engine built followers: decided as `executor_browser` is, by the same
+	// decision over the same record, and held to its credential as the
+	// socket is (internal/api/browserapi).
+	if watches := opts.Runtime.BrowserWatches(); watches != nil {
+		a.browser, err = browserapi.New(browserapi.Options{Watches: watches, Decide: sources.MayWatchBrowser,
+			Recheck: sources.WatchDecision, Holds: a.stream, Credentials: a.guard,
+			Guard: authz.ContextGuard(sources.Chart), CrossSite: a.csrf, Audit: opts.Audit, Now: now})
+		if err != nil {
+			return nil, fmt.Errorf("api: %w", err)
+		}
+	}
 	// Only the engine knows which parsers registered and what its ${VAR}s
 	// resolved to, so both are read off the runtime rather than taken from
 	// the caller: one source for each, and the one that actually knows.
@@ -1159,6 +1176,13 @@ func New(opts Options) (*App, error) {
 		}
 		if err := surface.m.Routes(mounted); err != nil {
 			return nil, fmt.Errorf("api: mount the %s surface: %w", surface.name, err)
+		}
+	}
+	// A SEAT'S BROWSER'S STREAM, a read: a refusal changes nothing and
+	// logs no line, as every refused read.
+	if a.browser != nil {
+		if err := a.browser.Routes(mux); err != nil {
+			return nil, fmt.Errorf("api: mount the browser surface: %w", err)
 		}
 	}
 	// AND THE WAY IN. Mounted after the guarded surfaces and before the
@@ -1675,14 +1699,20 @@ func (a *App) Stop(ctx context.Context) {
 // surface tells nobody.
 func (a *App) OperatorToolsMoved(ctx context.Context) { a.listens.Moved(ctx) }
 
-// EndListens ends every stream an MCP client listens on at this node's
-// operator surface ([OperatorListens.End]). The node registers it on api.port's
-// listener, to run as its graceful shutdown begins: a stream is one request
-// held open, and the shutdown would otherwise wait for every listening
-// assistant until its grace ran out and then cut them, logging
-// api_shutdown_failed — a warning meant for a request that was stuck. Only
-// api.port: the operator routes are never public.
-func (a *App) EndListens() { a.listens.End() }
+// EndStreams ends every request this node holds open as a stream: each MCP
+// client listening on the operator surface ([OperatorListens.End]) and each
+// person watching a seat's browser ([browserapi.Service.End]). The node
+// registers it on api.port's listener, to run as its graceful shutdown begins:
+// a stream is one request held open, and the shutdown would otherwise wait for
+// each until its grace ran out and then cut them, logging api_shutdown_failed,
+// a warning meant for a request that was stuck. Only api.port: neither surface
+// is ever public.
+func (a *App) EndStreams() {
+	a.listens.End()
+	if a.browser != nil {
+		a.browser.End()
+	}
+}
 
 func (a *App) serveHealth(w http.ResponseWriter, r *http.Request) {
 	// ALWAYS 200 while the process is alive, INCLUDING through a drain: an

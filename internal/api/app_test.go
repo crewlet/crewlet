@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api"
+	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/stream"
@@ -111,9 +112,11 @@ type fakeRuntime struct {
 	tails queries.ExecutorTails
 	// browsers reads a seat's browser's state, a stub where a case sets none
 	// so every route walk sees the question; readsNone is an engine that
-	// built no reader of a seat's browser at all.
-	browsers  queries.ExecutorBrowsers
-	readsNone bool
+	// built no reader of a seat's browser at all, and followsNone one that
+	// built no followers of one, so mounts no stream of it.
+	browsers    queries.ExecutorBrowsers
+	readsNone   bool
+	followsNone bool
 
 	// presenceHangs makes Fleet's presence read one that never returns on
 	// its own, the way a wedged broker's key scan does: it answers only
@@ -193,6 +196,25 @@ type launchingBrowsers struct{}
 func (launchingBrowsers) View(_ context.Context, q screen.ViewQuery) (screen.Status, error) {
 	return screen.Status{V: screen.StatusVersion, TurnID: q.TurnID, LaunchID: q.LaunchID,
 		Outcome: screen.OutcomeLaunching, Floor: browser.MinChromiumMajor, Watchers: []screen.StatusWatcher{}}, nil
+}
+
+// BrowserWatches is a stand-in that starts no stream, so every route walk sees
+// the stream's route, and none for an engine that built no followers.
+func (f *fakeRuntime) BrowserWatches() browserapi.Watches {
+	if f.followsNone {
+		return nil
+	}
+	return noWatches{}
+}
+
+// noWatches starts no stream, as a node whose followers closed: the stream's
+// route is mounted, and answers 503 once a watch is judged and recorded.
+type noWatches struct{}
+
+func (noWatches) Admit(screen.WatchSpec) (screen.Admission, error) { return screen.Admission{}, nil }
+
+func (noWatches) Watch(context.Context, screen.Admission) (browserapi.Watched, error) {
+	return nil, screen.ErrFollowersClosed
 }
 
 func (f *fakeRuntime) SeatPauses() queries.SeatPauseLister { return nil }

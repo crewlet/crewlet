@@ -503,6 +503,11 @@ assistant_turn_completed   # one segment of a person's Ask Crewlet
                            # every step's tool, route pattern, outcome,
                            # status and bytes; never an argument, an answer
                            # or the question
+executor_browser_watched   # a person's watch of a seat's browser, as it
+                           # started and as it ended: session, agent_id,
+                           # agent_handle, run_turn_id (never turn_id),
+                           # launch_id, ended_by and duration_ms; never
+                           # anything the box showed. STORED, NOT FED
 seat_paused                # a person, or the engine for a failure a
                            # retry cannot cure, paused a seat (paused_by,
                            # paused_by_kind and operator_id from

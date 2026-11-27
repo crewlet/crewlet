@@ -157,7 +157,7 @@ A refusal is `503` with a `Retry-After` of 30 seconds, long enough for a load ba
 }
 ```
 
-A write still needs its token first: an unauthenticated write answers `401` whether or not the node is draining. A request already running when the drain began is cut only if still running five seconds after the listener starts to close; except an assistant's listening stream, answered the moment the listener starts to close, and a connection that has sent no request, closed then, so `api_shutdown_failed` keeps meaning a request was stuck.
+A write still needs its token first: an unauthenticated write answers `401` whether or not the node is draining. A request already running when the drain began is cut only if still running five seconds after the listener starts to close; except an assistant's listening stream and a person's stream of a seat's browser (ended `draining`, one opened after it too), each answered the moment the listener starts to close, and a connection that has sent no request, closed then, so `api_shutdown_failed` keeps meaning a request was stuck.
 
 **A git request is finished, not cut.** A clone or push cut part way restarts from nothing against a peer, so every rolling restart would pay twice, and five seconds is a REST read's grace, not a transfer's. So once the turns have finished, and before the listener starts to close, the node waits for every git request it is serving: a push, fetch or download running when the drain began, and a fetch's upload `POST` served during it. Because git keeps no state between an exchange's requests, it then goes on listening five seconds after the last of them ends (git's own keepalive interval, many times the pause between two requests of one exchange), so a fetch between rounds does not face a closed port. The drain begins no fetch or push, but serves every upload `POST` that reaches it (a fetch begun on a peer, which a load balancer keeps sending here until it acts on `/ready`, or under Kubernetes until the pod leaves its Service's endpoints), so the wait can grow and ends once that traffic has moved and what was running is done. The deployment guide's [`preStop` sleep](../guides/deployment.md#separate-processes-a-split-deployment) shortens that window. The node logs `git_draining` with the count when there is something to wait for and `git_drain_complete` when done. Like the wait for the turns, it has no deadline of its own: the supervisor's kill grace or a second interrupt bounds it (see [Graceful shutdown](../concepts/agent-runtime.md#graceful-shutdown) for sizing the grace).
 
@@ -615,7 +615,7 @@ A request the node **cannot decide** (it holds no company yet) is `503 unavailab
 | `gitlet` | Every door to the company's code ([ADR-0110](../../adr/0110-reaching-a-repository-takes-the-gitlet-permission.md)): git under `/git/`, the reads under `/gitlet/*` and every `code_*` question but who read a repository and the Gitlet nodes' cache report, the inbox's code half, `code_mark_inbox`, `code_mark_viewed` and the socket's `inbox_changed` push for that half, a turn's `code_change` origin, and the code tools of `/operator/mcp` and `/operator/act`. A principal without it is refused `403 unauthorized` naming `gitlet` before any repository is read. Behind it, WHICH repository and what on it is the repository's grant ([Gitlet](#gitlet-git-and-gitlet)): a person maintains every one, a credential bound to no seat reads every one and pushes none. Who read a repository (`GET /gitlet/repos/{name}/readers`, `code_repo_readers`), a verify (`/gitlet/repos/{name}/verify`) and `code_status` are `admin`'s instead |
 | `admin` | Running the company and the engine, and **host access**, conferred like it: the configuration it writes runs commands on every engine host (an `mcp_servers` entry, a seat's `mcp_env`, a `providers.llm` model (a harness the host runs) and a `direct` cell, an entry's `run_in` or `providers.sandbox.default_run_in`, which runs agent seats' executors there as fully permissioned harnesses), so a holder can run anything there and read whatever a process there can, the keyring included (see [Identity and Access](../concepts/identity-and-access.md#what-admin-runs)). Every route under `/config*` (the org chart's leads may also read and write what is inside the units they lead: [A lead edits their own team](#a-lead-edits-their-own-team)), `/integrations`, the administrator's reading of `/mcp-servers`, `/mcp-servers/{name}` and `/mcp-catalogue` and a restart (`POST /mcp-servers/{name}/retry`), `/setup`, every `/secrets` route, every `/iam/*` route about anybody but the caller, the deployment's own controls (`/fleet`, `/fleet/broker*`, every `/worklet/retention*` route, `/feeds/dead-letters*`, `/backup`, `/backups`), the company-wide trail (`/events*`, the socket's `event` push and the snapshot's `events` section, the turn, phase, trace and A2A-channel questions, `/iam/audit`, `/artifacts/trail`), a seat's resolved model chain and tool sources on `/org`, the workspace catalogue's writes, a page in the tool-skills container, the artifacts' quota counters (`GET /artifacts/usage`), the three purges (`/worklet/items/{key}/purge`, `/doclet/pages/{id}/purge`, `/artifacts/{id}/purge`) and chat's three destructions (`/chatlet/channels/{channel_id}/erase`, `/prune` and `/retention`). It **includes every app**, and it is the **admin path** of every relation rule: a holder is admitted where a lead or an owner would be |
 | `audit.seat.read` | One seat's own trail: `/agents/{id}/memory`, `/agents/{id}/memory/episodes/{episode}`, `memory_overview` (filtered to the seats the caller may read), `turns?seat=` and `phases?seat=`, an executor's tail (`/executors/{turn_id}/tail`), and the seat's executor sessions with each one's transcript (`/agents/{id}/sessions`, `/agents/{id}/sessions/{turn_id}`). Decided per seat: **its lead**, or `admin` |
-| `executors.browser.watch` | One seat's browser: the state it is in (`/executors/{turn_id}/browser`, `executor_browser`). Decided per seat: **its lead**, or `admin`. A person's alone: an agent seat is refused it (`seat_refused`), and Ask Crewlet never takes it (`assist_refused`), since a page, a title or an address can show a credential in clear |
+| `executors.browser.watch` | One seat's browser: the state it is in (`/executors/{turn_id}/browser`, `executor_browser`) and its screen (`/executors/{turn_id}/browser/frames`). Decided per seat: **its lead**, or `admin`. A person's alone: an agent seat is refused it (`seat_refused`), and Ask Crewlet never takes it (`assist_refused`), since a page, a title or an address can show a credential in clear |
 
 A question asked on the socket is decided by the same declaration as the REST route (one registry, both transports), so a channel is no way round a permission.
 
@@ -3722,6 +3722,7 @@ or not it went through:
 | `backup_requested` | Every [`POST /backup`](#post-backup) that began copying, finished or not |
 | `assistant_conversation_read` | Every administrator's compliance read of a person's Ask Crewlet conversation: the reader, `conversation_id`, `owner_id` and the reason given, and `file_id` for a compliance download of one file. The conversation itself is never copied here |
 | `assistant_turn_completed` | Every segment of a person's Ask Crewlet turn: answered, stopped, failed, out of budget, or parked on a proposal. It names the conversation, the turn (`assistant_turn_id`, never a seat's `turn_id`), how it ended and every step's tool, route pattern, outcome, HTTP status and bytes read; never an argument, an answer or the person's question |
+| `executor_browser_watched` | Every [watch of a seat's browser](#get-executorsturn_idbrowserframes), twice: `phase` `started`, before the seat's holder is asked, and `ended`. Both name the watch's `session`, the seat (`agent_id`, `agent_handle`), the run as `run_turn_id` (never `turn_id`: a watch is no row of the run's turn) and its `launch_id`; the end adds `ended_by` (`closed`, `not_running`, `no_browser`, `refused`, `draining`, `too_slow`, `failed` or `superseded`) and `duration_ms`, which a start sends as `""` and `0`. Never anything the box showed |
 
 Each carries `source: "operator"` on the envelope, so
 `GET /events?source=operator` is the runtime audit alone. Who acted is
@@ -9477,6 +9478,99 @@ with `unknown_query` rather than an empty board; a record, or a run's
 `bridge_calls`, that could not be read answers `503` with a `Retry-After`,
 because "no run is parked" is a claim — and a run drawn with no calls one
 that it did nothing — and a store blip is not evidence for either.
+
+### `GET /executors/{turn_id}/browser/frames`
+
+One job's [browser](../concepts/code-sandbox.md#a-seats-browser) as its box
+shows it, streamed to a person: its screen, a JPEG at a time, and its state,
+every tab's title and address included. It is how the dashboard shows an
+agent's browser. A script reads the state alone, with no word of the page,
+through `executor_browser` (`GET /executors/{turn_id}/browser`, [the
+questions](#queries)).
+
+**Who may open one.** `executors.browser.watch` on the run's seat: its lead or
+`admin`, a person's alone. An agent seat is refused `403 seat_refused` and Ask
+Crewlet `403 assist_refused` before anything is read; anybody else is decided
+on the seat the run's record names, as `executor_browser` is. A stream is
+opened only by a request that names its reader in `X-Crewlet-Reader`, as the
+dashboard's requests do: one carrying the session cookie and naming none is
+refused `403 csrf_origin` before anything is decided or recorded. A script
+sending an access token is not asked to name one.
+
+**Parameters.** `launch_id`, the job, exactly once and a UUID. Any other
+parameter is refused `400 bad_params`, so a dashboard newer than the node is
+never streamed short.
+
+**Before the stream**, each refusal is made at its step, in this order, so a
+refusal says every step before it passed:
+
+1. `401 invalid_token` for a request with no valid credential, or another of
+   the guard's refusals ([the auth note under Routes](#routes));
+2. `403 seat_refused` for an agent seat, or `403 assist_refused` for Ask
+   Crewlet;
+3. `403 csrf_origin`;
+4. `400 bad_params`;
+5. the decision on the run's seat: its own `403`, with its `reason` and the
+   `grants` that would admit, or `503 unavailable` with a `Retry-After` where
+   this node cannot decide yet or cannot read the run's record (a caller who
+   leads nobody is refused before the record is read);
+6. `409 not_running` with the record's `status` (`replaced` for a launch a
+   later one replaced, the status of a run that no longer runs and holds no
+   box, empty where no record is left), or `409 no_browser`, "This run has no
+   browser to show", with `outcome` (`no_browser`, `withheld` or
+   `live_view_unavailable`), the record's `reason` and `cause`, the `floor` and
+   the browser's `chromium_major`;
+7. `503 unavailable` with a `Retry-After` for a watch whose start could not be
+   recorded;
+8. `503 unavailable` with a `Retry-After` where this node's followers closed as
+   it shuts down: the watch's start was recorded, and its end is recorded as
+   `draining`.
+
+A launch still starting, a paused box (a run parked on a question among them)
+and a running job start the stream.
+
+**The response** is `200` with `Content-Type:
+application/vnd.crewlet.browser-stream`, the headers a repository's download
+carries (a `Content-Security-Policy` with `sandbox`, `X-Content-Type-Options:
+nosniff`, `Cross-Origin-Resource-Policy: same-origin`), `Cache-Control:
+no-store` and `X-Accel-Buffering: no`: no browser renders it as a page, and a
+proxy passes each record on as it is written. Each record is a four-byte
+big-endian length, that many bytes of JSON head (at most 256 KiB, its `<` and
+`&` written as themselves), then the head's `bytes` of payload:
+
+| `kind` | Head | Payload |
+|---|---|---|
+| `hello` | `bytes: 0`, `v` (1), `session` (the watch, which its two audit records name), `turn_id`, `launch_id`, `max_frame_bytes` (524,288) | none |
+| `frame` | `bytes`, the JPEG's, and `frame`: `{v, boot, seq, tab, capture, at_ms, width, height, device_width, device_height, offset_top, page_scale, bytes}` | the JPEG |
+| `view` | `bytes: 0`, and `view`: `executor_browser`'s answer, with `watchers[].you` set for the reader, plus `tabs` (each `{id, title, title_cut, url, url_cut, front, loading, crashed}`), `boot` and `rev` | none |
+| `keepalive` | `bytes: 0`, after 15 s with no other record | none |
+| `end` | `bytes: 0`, `reason`; and where a request before the stream would have been refused for the same cause, `refusal`, that refusal's envelope, and `refusal_status`, its status | none: the response ends |
+
+The newest view always comes before the newest frame, and a reader slower than
+the screen is handed the newest of each, never a backlog. A paused box ends
+nothing: the stream shows `box_paused` until the record names the run's next
+launch.
+
+**How it ends.** `end`'s `reason` is `not_running` (the record no longer runs
+this job: the next launch replaced it, or the run ended; `refusal` is the `409
+not_running`), `no_browser` (the job no longer has a browser to show; `refusal`
+is the `409 no_browser` with its detail), `refused` (the person's sign-in ended,
+`401 invalid_token`; the company no longer holds their own seat as a human
+seat, `403 seat_unavailable` naming it; or they no longer lead the seat, `403`;
+`refusal` is that answer), `draining` (this node is shutting down; opening the
+stream again reaches another), `failed` (this node could not go on: a sign-in
+change it could not decide, or a follower that could not listen) or
+`superseded` (the person opened a fifth stream of this job on this node, which
+ends their oldest). A reader that stops reading is cut at the pace every
+streamed response is held to, thirty seconds a mebibyte ([Project
+files](#project-files)), and one that left is told nothing more.
+
+**One watch, two records.** Each stream is one watch session, audited as
+`executor_browser_watched` ([the runtime audit](#the-runtime-audit-sourceoperator)):
+`started` before the seat's holder is asked, so before anything is captured or
+shown for the watch, and `ended`, saying how it ended and how long it lasted. A
+start that cannot be recorded refuses the stream `503 unavailable` with the
+holder never asked, so nobody watches unrecorded.
 
 ### `GET /budgets`
 

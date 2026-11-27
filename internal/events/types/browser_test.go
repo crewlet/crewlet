@@ -30,3 +30,24 @@ func TestAWatchsEndsAreOneClosedSet(t *testing.T) {
 		}
 	}
 }
+
+// EVERY WAY A WATCH ENDS IS SAID IN ITS RECORD'S SUMMARY, and nothing else is:
+// the Audit log reads the summary as what became of the watch.
+//
+// Mutation: drop superseded's words, and its end reads as nothing.
+func TestEveryWayAWatchEndsIsSaid(t *testing.T) {
+	t.Parallel()
+	for _, e := range WatchEnds() {
+		if watchEndWords[e] == "" {
+			t.Errorf("a watch that ended %s is said in no words", e)
+		}
+	}
+	if len(watchEndWords) != len(WatchEnds()) {
+		t.Errorf("the summary words %d ends, and a watch ends %d ways", len(watchEndWords), len(WatchEnds()))
+	}
+	got := ExecutorBrowserWatched{Phase: WatchEnded, AgentHandle: "eng", EndedBy: WatchClosed,
+		DurationMS: 252_400}.SummaryFor("jane-founder")
+	if want := "jane-founder stopped watching eng's browser after 4m12s: they closed it"; got != want {
+		t.Errorf("the end reads %q, want %q", got, want)
+	}
+}

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -19,15 +20,15 @@ import (
 // THE NODE'S RUNTIME ANSWERS THE ENGINE'S EXECUTOR READERS. Both composition
 // roots, `crewlet run` and the end-to-end suite's copy, build the API over the
 // runtime NewEngineRuntime makes, and api.New registers executor_tail and
-// executor_browser only where that runtime answers their reader: over a real
-// data node's engine, which reads the fleet's runs, the runtime answers the
-// engine's own readers, and each answers a launch no record names not_running,
-// the launch echoed, rather than unknown_query.
+// executor_browser, and mounts the frames route, only where that runtime
+// answers their reader or followers: over a real data node's engine they are
+// the engine's own, a launch no record names is answered not_running, the
+// launch echoed, and a watch of it is refused not_running.
 //
-// Mutations: answer nil from engineRuntime.ExecutorTails or ExecutorBrowsers,
-// or leave the engine's browser reader unbuilt, and every node registers no
-// executor_tail or no executor_browser; the API's own case reads a stand-in
-// runtime and stays green.
+// Mutations: answer nil from engineRuntime.ExecutorTails, ExecutorBrowsers or
+// BrowserWatches, or leave the engine's browser reader or followers unbuilt,
+// and a node registers or mounts none of them; the API's own cases read a
+// stand-in runtime and stay green.
 func TestTheNodesRuntimeAnswersTheEnginesExecutorReaders(t *testing.T) {
 	t.Parallel()
 	e := nodeEngine(t, "")
@@ -61,6 +62,18 @@ func TestTheNodesRuntimeAnswersTheEnginesExecutorReaders(t *testing.T) {
 	if err != nil || status.Outcome != screen.OutcomeNotRunning || status.LaunchID != launch {
 		t.Errorf("the runtime's browser reader answered a launch no record names %+v, %v; want not_running",
 			status, err)
+	}
+	watches := runtime.BrowserWatches()
+	if watches == nil || e.BrowserFollowers() == nil {
+		t.Fatalf("a data node's runtime answers followers %v over the engine's %v: the node mounts no frames "+
+			"route", watches, e.BrowserFollowers())
+	}
+	_, err = watches.Admit(screen.WatchSpec{LaunchID: launch, Session: uuid.New(), Person: uuid.New(),
+		Name: "jane"})
+	var unwatchable *screen.Unwatchable
+	if !errors.As(err, &unwatchable) || unwatchable.Outcome != screen.OutcomeNotRunning {
+		t.Errorf("the runtime's followers admitted a watch of a launch no record names with %v; want it "+
+			"refused not_running", err)
 	}
 }
 

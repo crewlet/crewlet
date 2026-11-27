@@ -68,6 +68,7 @@ var liveCall = map[string]carried{
 // and its key on the wire.
 var opaqueFields = func() map[string]carried {
 	rows := map[string]carried{
+		"internal/api/browserapi.endHead.refusal":              {reason: "a refusal's envelope as httpjson.Envelope writes every one: its code, sentence and detail, each a scalar or a list of them"},
 		"internal/api/livestate.Envelope.payload":              {types: event()},
 		"internal/store.EventRecord.payload":                   {types: event()},
 		"internal/api/livestate.overlayView.live_calls":        {types: []string{"internal/api/livestate.LiveCall", "internal/api/livestate.leanCall", "internal/api/livestate.withheldCall"}},
