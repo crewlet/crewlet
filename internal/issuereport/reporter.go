@@ -31,9 +31,11 @@ const (
 	// nothing was filed, so the promise does not hold it, and a day keeps a
 	// relay's outage from being retried by every node at every occurrence.
 	failedRetryAfter = 24 * time.Hour
-	// sendingLease is how long a claim stands with no settle: long past
-	// [maxAttempts] of its requests and waits, so it only lapses on a node
-	// that died mid-send. The relay then answers the retry as a duplicate.
+	// sendingLease is how long a claim stands with no settle, from the
+	// instant the store took it and with [coord.StoredClockAllowance] beside
+	// it: long past [maxAttempts] of its requests and waits, so it only
+	// lapses on a node that died mid-send. The relay then answers the retry
+	// as a duplicate.
 	sendingLease = time.Hour
 	// maxAttempts bounds one send, and its waits double from [retryBase] to
 	// [retryCeiling]: about eight minutes in all.
@@ -591,8 +593,14 @@ func (r *Reporter) claim(ctx context.Context, report Report, body []byte, status
 	return claim, true
 }
 
-// mayResend is the one rule over a held record, by what became of it.
+// mayResend is the one rule over a held record, by what became of it. A send
+// under way is aged on the instant the store took its claim, on any clock the
+// engine allows ([coord.StoodFor]): judged by the claiming node's stamp, a node
+// ahead of it by more than the lease would send the report a second time.
 func mayResend(held coord.IssueReport, now time.Time) bool {
+	if held.Status == coord.IssueReportSending {
+		return coord.StoodFor(held.StoredAt, now, sendingLease)
+	}
 	return !now.Before(held.ClaimedAt.Add(holdOf(held.Status)))
 }
 
@@ -608,10 +616,16 @@ func holdOf(status coord.IssueReportStatus) time.Duration {
 
 // holdOff keeps this node from asking the store again before a held record
 // could let it: without it, each occurrence of a loop is a coordination read.
+// A send under way is held off from its stored instant, as [mayResend] reads
+// it; one a write answered, with none, from its claim.
 func (r *Reporter) holdOff(fingerprint Fingerprint, held coord.IssueReport) {
+	until := held.ClaimedAt.Add(holdOf(held.Status))
+	if held.Status == coord.IssueReportSending && !held.StoredAt.IsZero() {
+		until = held.StoredAt.Add(sendingLease + coord.StoredClockAllowance)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.quiet[fingerprint] = held.ClaimedAt.Add(holdOf(held.Status))
+	r.quiet[fingerprint] = until
 }
 
 // post sends with jittered, doubling waits, and says what became of it. Only a

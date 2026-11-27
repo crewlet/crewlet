@@ -139,7 +139,10 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	return newRigOn(t, memory.NewFleet(), newFakeRelay(t), newClock())
+	now := newClock()
+	fleet := memory.NewFleet()
+	fleet.Clock = now.Now
+	return newRigOn(t, fleet, newFakeRelay(t), now)
 }
 
 func newRigOn(t *testing.T, fleet *memory.Fleet, relay *fakeRelay, now *clock,
@@ -1220,7 +1223,8 @@ func TestAnUnreadableStoreSendsNothing(t *testing.T) {
 }
 
 // A DEAD NODE'S CLAIM LAPSES, and the next occurrence takes it over; while it
-// stands nobody else sends.
+// stands nobody else sends. It stands its lease and the clock allowance from
+// the instant the store took it.
 func TestAStuckClaimLapsesOnItsLease(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -1236,11 +1240,61 @@ func TestAStuckClaimLapsesOnItsLease(t *testing.T) {
 	if got := len(r.relay.received()); got != 0 {
 		t.Fatalf("%d sent past another node's live claim", got)
 	}
-	r.clock.Advance(sendingLease)
+	r.clock.Advance(sendingLease + coord.StoredClockAllowance)
 	r.panicOnce("seat")
 	r.settled(panicFingerprint)
 	if got := len(r.relay.received()); got != 1 {
 		t.Errorf("%d sent after the lease lapsed, want 1", got)
+	}
+}
+
+// A SEND CLAIM IS AGED ON THE INSTANT THE STORE TOOK IT, never on the claiming
+// node's stamp nor as if the reader's clock were the store's: a node up to the
+// allowance ahead never sends a report beside a send still under way, and one
+// up to the allowance behind takes a dead claim over by the lease and twice the
+// allowance.
+func TestASendClaimIsAgedOnTheStoresClock(t *testing.T) {
+	t.Parallel()
+	allow := coord.StoredClockAllowance
+	cases := map[string]struct {
+		// stamped is the claiming node's clock less the store's; reader the
+		// sending node's; elapsed the real time since the store took the claim.
+		stamped, reader, elapsed time.Duration
+		resent                   bool
+	}{
+		"a reader the allowance ahead leaves a send under way": {
+			reader: allow, elapsed: sendingLease - time.Second},
+		"a claimer the allowance behind decides nothing by its stamp": {
+			stamped: -allow, elapsed: sendingLease - time.Second},
+		"a reader the allowance behind takes a dead claim over by the bound": {
+			reader: -allow, elapsed: sendingLease + 2*allow, resent: true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store, fleet := newClock(), memory.NewFleet()
+			fleet.Clock = store.Now
+			taken := store.Now()
+			if _, _, err := fleet.ClaimIssueReport(context.Background(), coord.IssueReport{
+				Fingerprint: string(panicFingerprint), Class: string(ClassEnginePanicked),
+				Status: coord.IssueReportSending, FirstSent: taken, ClaimedAt: taken.Add(c.stamped),
+			}, func(coord.IssueReport) bool { return true }); err != nil {
+				t.Fatal(err)
+			}
+			reader := &clock{now: taken.Add(c.reader + c.elapsed)}
+			store.Advance(c.elapsed)
+			r := newRigOn(t, fleet, newFakeRelay(t), reader)
+			r.panicOnce("seat")
+			want := 0
+			if c.resent {
+				r.settled(panicFingerprint)
+				want = 1
+			}
+			r.idle()
+			if got := len(r.relay.received()); got != want {
+				t.Errorf("%d sent, want %d", got, want)
+			}
+		})
 	}
 }
 
