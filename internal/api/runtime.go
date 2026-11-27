@@ -301,6 +301,13 @@ type NodeRuntime interface {
 	// nil on a node with no reporter.
 	IssueReports() queries.IssueReportReader
 
+	// ExecutorTails reads a running executor's live output from the node
+	// hosting its box (`executor_tail`), nil where the engine built no
+	// reader. READ HERE, not handed over by each composition root: every
+	// root builds this runtime, so every node's API answers the question
+	// alike, the test suites' as `crewlet run`'s.
+	ExecutorTails() queries.ExecutorTails
+
 	// MCPValues is the secret store a server's value is sealed in, under
 	// the engine's keyring.
 	MCPValues() mcpapi.ValueStore

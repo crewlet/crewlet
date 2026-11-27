@@ -886,6 +886,9 @@ func New(opts Options) (*App, error) {
 	// coordination store.
 	sources.MCPChecks = opts.Runtime.MCPChecks()
 	sources.IssueReports = opts.Runtime.IssueReports()
+	// And a running executor's live output, which only the engine reads,
+	// from the node hosting the run's box.
+	sources.ExecutorTail = opts.Runtime.ExecutorTails()
 	// THE OPERATING INSIGHTS, over the fleet's record, sending only from a
 	// public build (ADR-0101's origin rule) to the relay's constant address.
 	if sources.Insights != nil {

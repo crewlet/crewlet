@@ -5,11 +5,51 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 )
+
+// THE NODE'S RUNTIME ANSWERS THE ENGINE'S TAIL READER. Both composition roots,
+// `crewlet run` and the end-to-end suite's copy, build the API over the
+// runtime NewEngineRuntime makes, and api.New registers executor_tail only
+// where that runtime answers a reader: over a real data node's engine, which
+// reads the fleet's runs, the runtime answers the engine's own reader, and it
+// answers a launch no record names not_running rather than unknown_query.
+//
+// Mutation: answer nil from engineRuntime.ExecutorTails, and every node
+// registers no executor_tail; the API's own case reads a stand-in runtime and
+// stays green.
+func TestTheNodesRuntimeAnswersTheEnginesTailReader(t *testing.T) {
+	t.Parallel()
+	e := nodeEngine(t, "")
+	backends := e.Backends()
+	reconciler, err := e.NewReconciler(t.Context(), engine.ReconcilerOptions{Store: backends.Store,
+		Fleet: backends.Fleet, Queue: backends.Queue, NodeID: e.Node().ID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := NewEngineRuntime(e, reconciler)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tails := runtime.ExecutorTails()
+	if tails == nil || e.ExecutorTails() == nil {
+		t.Fatalf("a data node's runtime answers tail reader %v over the engine's %v: the node registers "+
+			"no executor_tail", tails, e.ExecutorTails())
+	}
+	launch := uuid.NewString()
+	answer, err := tails.Tail(t.Context(), sandbox.TailQuery{TurnID: "turn-nobody-ran", LaunchID: launch})
+	if err != nil || answer.Outcome != sandbox.TailNotRunning || answer.LaunchID != launch {
+		t.Errorf("the runtime's reader answered a launch no record names %+v, %v; want not_running", answer,
+			err)
+	}
+}
 
 // offeredTool is a builtin by its name alone, which is all an offer reads of
 // one.

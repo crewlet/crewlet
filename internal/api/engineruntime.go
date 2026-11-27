@@ -244,6 +244,15 @@ func (r engineRuntime) IssueReports() queries.IssueReportReader {
 	return nil
 }
 
+// ExecutorTails is the engine's tail reader, nil where it built none, for
+// IssueReports' reason.
+func (r engineRuntime) ExecutorTails() queries.ExecutorTails {
+	if reader := r.engine.ExecutorTails(); reader != nil {
+		return reader
+	}
+	return nil
+}
+
 // GrowthCards is the engine's growth products, which word each held act's card.
 func (r engineRuntime) GrowthCards() mcpapi.GrowthCards { return r.engine.GrowthCards() }
 

@@ -104,6 +104,9 @@ type fakeRuntime struct {
 	// alarms is the node's latest alarm evaluation, nil for none run.
 	alarms  []statelog.Alarm
 	checker mcpapi.Checker
+	// tails reads a running executor's live output, nil for an engine that
+	// built no reader.
+	tails queries.ExecutorTails
 
 	// presenceHangs makes Fleet's presence read one that never returns on
 	// its own, the way a wedged broker's key scan does: it answers only
@@ -159,6 +162,9 @@ func (f *fakeRuntime) MCPChecks() queries.MCPCheckReader { return noChecks{} }
 
 // IssueReports is no reporter.
 func (f *fakeRuntime) IssueReports() queries.IssueReportReader { return nil }
+
+// ExecutorTails is the tail reader a case set, none otherwise.
+func (f *fakeRuntime) ExecutorTails() queries.ExecutorTails { return f.tails }
 
 func (f *fakeRuntime) SeatPauses() queries.SeatPauseLister { return nil }
 

@@ -377,8 +377,9 @@ type Sources struct {
 	// ExecutorTail is a running executor's live output, ANSWERED BY THE
 	// NODE THAT HOSTS ITS BOX (internal/sandbox/livetail.go): the box is
 	// reachable only through the node that launched it, and what it has said so
-	// far is on no record anywhere until the run is collected. Nil leaves
-	// the question unregistered.
+	// far is on no record anywhere until the run is collected. The app sets
+	// it from its NodeRuntime, whichever root built it; nil leaves the
+	// question unregistered.
 	ExecutorTail ExecutorTails
 
 	// ExecutorSessions is the seats' executor sessions — a row per turn whose

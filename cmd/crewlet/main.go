@@ -2088,9 +2088,6 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// What a held call would send, sealed on its run's row and opened
 			// under the fleet keyring for who may approve it.
 			HeldCalls: sandbox.NewCallSeal(e.Cipher()),
-			// A running run's live output, answered by the node owning the
-			// run: the engine's reader, since a node serving no API may own it.
-			ExecutorTail: executorTails(e),
 			// A seat's executor sessions: rows through the estate router (a
 			// node without `data` answers as one with it), sealed bytes
 			// through the fleet's object store under this node's keyring.
@@ -3013,16 +3010,6 @@ func feedDeadLetters(e *engine.Engine) api.FeedDeadLetters {
 // that cannot answer.
 func memoryReads(e *engine.Engine) queries.SeatMemory {
 	if r := e.MemoryReads(); r != nil {
-		return r
-	}
-	return nil
-}
-
-// executorTails is this node's run-output reader, converted for
-// [memoryReads]'s reason: a nil *TailReader would register a question whose
-// every answer panics.
-func executorTails(e *engine.Engine) queries.ExecutorTails {
-	if r := e.ExecutorTails(); r != nil {
 		return r
 	}
 	return nil
