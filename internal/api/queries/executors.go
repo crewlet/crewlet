@@ -8,8 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -159,6 +162,112 @@ func (s Sources) mayTail(ctx context.Context, turnID string) (gone bool, err err
 // in neither a login's grammar nor a seat handle's, so nobody's login or seat
 // is ever this.
 const unresolvedRunSeat = "(unresolved)"
+
+// ExecutorBrowsers answers what state a seat's browser is in, from the run's
+// record the decision read: the one method this surface calls of
+// [screen.Reader].
+type ExecutorBrowsers interface {
+	View(ctx context.Context, q screen.ViewQuery) (screen.Status, error)
+}
+
+// executorBrowser answers `executor_browser{turn_id, launch_id}`: what state
+// that launch's browser is in ([screen.Status]), every outcome an answer, judged
+// from the run's record [Sources.MayWatchBrowser] read and from the seat's
+// holder only where the record leaves it to them. NO WORD OF THE PAGE: no tab,
+// title or address, which only a watch's audited stream carries.
+//
+// BOTH IDS ARE REQUIRED, the launch a UUID: a turn can launch more than one
+// job, and a job's browser is that job's. DECIDED AS A WATCH IS: the state is
+// what a person watching reads beside the screen, and who watches is the
+// watch's own fact.
+func (s Sources) executorBrowser(ctx context.Context, p Params) (any, error) {
+	turnID := strings.TrimSpace(p.String("turn_id"))
+	raw := strings.TrimSpace(p.String("launch_id"))
+	if turnID == "" || raw == "" {
+		return nil, fmt.Errorf("%w: the turn_id and launch_id parameters are both required: a run can "+
+			"launch more than one job, and a browser is its job's", ErrBadParams)
+	}
+	launch, err := uuid.Parse(raw)
+	if err != nil || launch == uuid.Nil {
+		return nil, fmt.Errorf("%w: the launch_id parameter is the job's id, a UUID, and %q isn't one",
+			ErrBadParams, raw)
+	}
+	viewer, how := iam.From(ctx)
+	if how == iam.Unknown {
+		return nil, unresolved(ctx, "executor_browser")
+	}
+	run, found, err := s.MayWatchBrowser(ctx, turnID)
+	if err != nil {
+		return nil, err
+	}
+	status, err := s.ExecutorBrowser.View(ctx, screen.ViewQuery{Run: run, Found: found, TurnID: turnID,
+		LaunchID: launch, Viewer: viewer.ID})
+	if err != nil {
+		return nil, err
+	}
+	return status, nil
+}
+
+// MayWatchBrowser decides whether the caller may watch the browser of the run
+// of turnID, or read its state, and answers the record it read, found false
+// where none names the run: the one decision `executor_browser` and the
+// browser's stream are made by, each answering from that record.
+//
+// [authz.ActionBrowserWatch] on the run's SEAT, which only the record names,
+// decided FIRST on an unresolved run ([unresolvedRunSeat]): an administrator is
+// admitted there, a caller who leads nobody is refused before anything is read,
+// and only one told to resolve has the record read and is decided on its seat
+// ([Sources.WatchDecision]). NOT mayTail's company-wide step: `audit.read` is
+// an assistant's read, so deciding it first would admit an administrator's
+// assistant to a verb no assistant takes.
+func (s Sources) MayWatchBrowser(ctx context.Context, turnID string) (sandbox.PendingRun, bool, error) {
+	principal, how := iam.From(ctx)
+	if how == iam.Unknown {
+		return sandbox.PendingRun{}, false, unresolved(ctx, "executor_browser")
+	}
+	first := authz.Decide(ctx, principal, authz.ActionBrowserWatch, authz.Object{
+		Kind: authz.KindPerson, ID: turnID, Owner: unresolvedRunSeat, Unresolved: true,
+	}, s.Chart, s.clock())
+	switch {
+	case first.Allowed, errors.Is(first.Err, authz.ErrUnresolved):
+		// ADMITTED, or LEADS SOMEBODY: read the record below.
+	case first.Unknown():
+		return sandbox.PendingRun{}, false, fmt.Errorf("%w: this node cannot decide %s yet: %w",
+			ErrUnavailable, authz.ActionBrowserWatch, first.Err)
+	default:
+		return sandbox.PendingRun{}, false, NewRefusal("executor_browser", first)
+	}
+	run, found, err := s.Sandbox.Get(ctx, turnID)
+	switch {
+	case err != nil:
+		return sandbox.PendingRun{}, false, fmt.Errorf("%w: the record of run %s, which names its seat, "+
+			"could not be read: %w", ErrUnavailable, turnID, err)
+	case !found || first.Allowed:
+		return run, found, nil
+	}
+	switch d := s.WatchDecision(ctx, run.AgentHandle); {
+	case d.Unknown():
+		return sandbox.PendingRun{}, false, fmt.Errorf("%w: this node cannot decide %s on %s's record "+
+			"yet: %w", ErrUnavailable, authz.ActionBrowserWatch, run.AgentHandle, d.Err)
+	case !d.Allowed:
+		return sandbox.PendingRun{}, false, NewRefusal("executor_browser", d)
+	}
+	return run, true, nil
+}
+
+// WatchDecision decides [authz.ActionBrowserWatch] on the record of the seat
+// handle names, for the principal in ctx: the decision on the run's seat
+// [Sources.MayWatchBrowser] makes, and the one a held stream of the seat's
+// browser makes again when its principal is decided again. A principal this
+// node could not resolve is undecided, never refused.
+func (s Sources) WatchDecision(ctx context.Context, handle string) authz.Decision {
+	principal, how := iam.From(ctx)
+	if how == iam.Unknown {
+		return authz.Decision{Err: unresolved(ctx, "executor_browser")}
+	}
+	return authz.Decide(ctx, principal, authz.ActionBrowserWatch,
+		authz.Object{Kind: authz.KindPerson, ID: handle, Owner: handle}, s.Chart, s.clock())
+}
 
 // executorRows answers the board, or — with `audience=<name>` — the runs whose
 // question is put to that one person and still waits for them ([putTo]).
@@ -715,8 +824,9 @@ func withDecision(run sandbox.PendingRun, row map[string]any) map[string]any {
 
 // withBrowser adds whether the job's browser is ready or withheld to its row,
 // as the launch readied it, and leaves the key ABSENT where the job's record
-// names none, as withDecision does. EVERYBODY'S, as the run's status is; why
-// one was withheld, and its Chromium, stay on the launch's own record.
+// names none, as withDecision does. EVERYBODY'S, as the run's status is: why it
+// was withheld, its Chromium and the box's account of it are the seat's leads'
+// to read (`executor_browser`).
 func withBrowser(run sandbox.PendingRun, row map[string]any) map[string]any {
 	if b := run.Launch.Browser; b != nil {
 		row["browser"] = b.State

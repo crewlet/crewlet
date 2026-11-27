@@ -308,6 +308,11 @@ type NodeRuntime interface {
 	// alike, the test suites' as `crewlet run`'s.
 	ExecutorTails() queries.ExecutorTails
 
+	// ExecutorBrowsers reads what state a seat's browser is in, from the
+	// run's record and the seat's holder (`executor_browser`), nil where the
+	// engine built no reader: read here for ExecutorTails' reason.
+	ExecutorBrowsers() queries.ExecutorBrowsers
+
 	// MCPValues is the secret store a server's value is sealed in, under
 	// the engine's keyring.
 	MCPValues() mcpapi.ValueStore

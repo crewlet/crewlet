@@ -253,6 +253,15 @@ func (r engineRuntime) ExecutorTails() queries.ExecutorTails {
 	return nil
 }
 
+// ExecutorBrowsers is the engine's reader of its seats' browsers, nil where it
+// built none, for IssueReports' reason.
+func (r engineRuntime) ExecutorBrowsers() queries.ExecutorBrowsers {
+	if reader := r.engine.BrowserReader(); reader != nil {
+		return reader
+	}
+	return nil
+}
+
 // GrowthCards is the engine's growth products, which word each held act's card.
 func (r engineRuntime) GrowthCards() mcpapi.GrowthCards { return r.engine.GrowthCards() }
 

@@ -13,8 +13,11 @@ const (
 	EnsureWithheld EnsureVerdict = "withheld"
 )
 
+// EnsureVerdicts is every verdict ensure gives.
+func EnsureVerdicts() []EnsureVerdict { return []EnsureVerdict{EnsureReady, EnsureWithheld} }
+
 // Valid reports whether v is a verdict ensure gives.
-func (v EnsureVerdict) Valid() bool { return v == EnsureReady || v == EnsureWithheld }
+func (v EnsureVerdict) Valid() bool { return slices.Contains(EnsureVerdicts(), v) }
 
 // EnsureReason is why a box's browser is withheld: one a box's ensure prints,
 // first failing check first, or one the engine adds about a box
@@ -210,8 +213,11 @@ const (
 	BuildUntested ChromiumBuild = "untested"
 )
 
+// ChromiumBuilds is every build ensure records.
+func ChromiumBuilds() []ChromiumBuild { return []ChromiumBuild{BuildExpected, BuildUntested} }
+
 // Valid reports whether b is a build ensure records.
-func (b ChromiumBuild) Valid() bool { return b == BuildExpected || b == BuildUntested }
+func (b ChromiumBuild) Valid() bool { return slices.Contains(ChromiumBuilds(), b) }
 
 // ChromiumSandbox is a cell's Chromium sandbox: required, Chromium's own
 // sandbox on or no browser; or waived, Chromium run with --no-sandbox. Its

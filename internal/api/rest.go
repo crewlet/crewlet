@@ -118,6 +118,8 @@ var namedRoutes = []struct {
 	// ONE RUNNING RUN'S LIVE OUTPUT, with the job as `launch_id=`: a run is
 	// one execution of a turn and may launch more than one job.
 	{method: "GET", pattern: "/executors/{turn_id}/tail", what: "executor_tail", path: map[string]string{"turn_id": "turn_id"}},
+	// AND THE STATE ITS BROWSER IS IN, with the job as `launch_id=`.
+	{method: "GET", pattern: "/executors/{turn_id}/browser", what: "executor_browser", path: map[string]string{"turn_id": "turn_id"}},
 	{method: "GET", pattern: "/budgets", what: "budgets"},
 	{method: "GET", pattern: "/integrations", what: "integrations"},
 	// WHERE THE COMPANY'S APPS LIVE IN A BROWSER, everybody's where

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image/jpeg"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -236,10 +237,13 @@ const (
 	RunStateCrashedOut RunState = "crashed_out"
 )
 
-// Valid reports whether s is a state a box's browser is in.
-func (s RunState) Valid() bool {
-	return s == RunStateRunning || s == RunStateRestarting || s == RunStateCrashedOut
+// RunStates is every state a box's browser is in.
+func RunStates() []RunState {
+	return []RunState{RunStateRunning, RunStateRestarting, RunStateCrashedOut}
 }
+
+// Valid reports whether s is a state a box's browser is in.
+func (s RunState) Valid() bool { return slices.Contains(RunStates(), s) }
 
 // State is the box's state of its browser: the boot it numbers under, its
 // rev, what the browser is doing, and its tabs. A report: keys it does not
@@ -391,8 +395,13 @@ const (
 	SupervisorAbsent    SupervisorPresence = "absent"
 )
 
+// SupervisorPresences is every presence a check-in says of a box's supervisor.
+func SupervisorPresences() []SupervisorPresence {
+	return []SupervisorPresence{SupervisorAnswering, SupervisorAbsent}
+}
+
 // Valid reports whether p says whether a supervisor answers.
-func (p SupervisorPresence) Valid() bool { return p == SupervisorAnswering || p == SupervisorAbsent }
+func (p SupervisorPresence) Valid() bool { return slices.Contains(SupervisorPresences(), p) }
 
 // Checkin is whether a job's model connection holds its box's browser, and
 // since when by the box's clock, as the relay reports it; Supervisor says

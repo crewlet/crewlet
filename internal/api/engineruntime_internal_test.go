@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -15,17 +16,19 @@ import (
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// THE NODE'S RUNTIME ANSWERS THE ENGINE'S TAIL READER. Both composition roots,
-// `crewlet run` and the end-to-end suite's copy, build the API over the
-// runtime NewEngineRuntime makes, and api.New registers executor_tail only
-// where that runtime answers a reader: over a real data node's engine, which
-// reads the fleet's runs, the runtime answers the engine's own reader, and it
-// answers a launch no record names not_running rather than unknown_query.
+// THE NODE'S RUNTIME ANSWERS THE ENGINE'S EXECUTOR READERS. Both composition
+// roots, `crewlet run` and the end-to-end suite's copy, build the API over the
+// runtime NewEngineRuntime makes, and api.New registers executor_tail and
+// executor_browser only where that runtime answers their reader: over a real
+// data node's engine, which reads the fleet's runs, the runtime answers the
+// engine's own readers, and each answers a launch no record names not_running,
+// the launch echoed, rather than unknown_query.
 //
-// Mutation: answer nil from engineRuntime.ExecutorTails, and every node
-// registers no executor_tail; the API's own case reads a stand-in runtime and
-// stays green.
-func TestTheNodesRuntimeAnswersTheEnginesTailReader(t *testing.T) {
+// Mutations: answer nil from engineRuntime.ExecutorTails or ExecutorBrowsers,
+// or leave the engine's browser reader unbuilt, and every node registers no
+// executor_tail or no executor_browser; the API's own case reads a stand-in
+// runtime and stays green.
+func TestTheNodesRuntimeAnswersTheEnginesExecutorReaders(t *testing.T) {
 	t.Parallel()
 	e := nodeEngine(t, "")
 	backends := e.Backends()
@@ -43,11 +46,21 @@ func TestTheNodesRuntimeAnswersTheEnginesTailReader(t *testing.T) {
 		t.Fatalf("a data node's runtime answers tail reader %v over the engine's %v: the node registers "+
 			"no executor_tail", tails, e.ExecutorTails())
 	}
-	launch := uuid.NewString()
-	answer, err := tails.Tail(t.Context(), sandbox.TailQuery{TurnID: "turn-nobody-ran", LaunchID: launch})
-	if err != nil || answer.Outcome != sandbox.TailNotRunning || answer.LaunchID != launch {
+	launch := uuid.New()
+	answer, err := tails.Tail(t.Context(), sandbox.TailQuery{TurnID: "turn-nobody-ran", LaunchID: launch.String()})
+	if err != nil || answer.Outcome != sandbox.TailNotRunning || answer.LaunchID != launch.String() {
 		t.Errorf("the runtime's reader answered a launch no record names %+v, %v; want not_running", answer,
 			err)
+	}
+	browsers := runtime.ExecutorBrowsers()
+	if browsers == nil || e.BrowserReader() == nil {
+		t.Fatalf("a data node's runtime answers browser reader %v over the engine's %v: the node registers "+
+			"no executor_browser", browsers, e.BrowserReader())
+	}
+	status, err := browsers.View(t.Context(), screen.ViewQuery{TurnID: "turn-nobody-ran", LaunchID: launch})
+	if err != nil || status.Outcome != screen.OutcomeNotRunning || status.LaunchID != launch {
+		t.Errorf("the runtime's browser reader answered a launch no record names %+v, %v; want not_running",
+			status, err)
 	}
 }
 

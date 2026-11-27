@@ -889,6 +889,9 @@ func New(opts Options) (*App, error) {
 	// And a running executor's live output, which only the engine reads,
 	// from the node hosting the run's box.
 	sources.ExecutorTail = opts.Runtime.ExecutorTails()
+	// And what state a seat's browser is in, which only the engine reads,
+	// from the run's record and the node holding the seat.
+	sources.ExecutorBrowser = opts.Runtime.ExecutorBrowsers()
 	// THE OPERATING INSIGHTS, over the fleet's record, sending only from a
 	// public build (ADR-0101's origin rule) to the relay's constant address.
 	if sources.Insights != nil {

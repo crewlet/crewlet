@@ -540,6 +540,12 @@ const (
 	// because the object is ONE seat: a question naming one asks this, the
 	// company-wide trail asks the other.
 	ActionSeatTrailRead Action = "audit.seat.read"
+	// ActionBrowserWatch is a person's live view of ONE SEAT'S BROWSER, as its
+	// box shows it, and the state it is in (internal/browser/screen). DOTTED:
+	// no tool watches a browser. ITS OWN VERB rather than the trail's: a page
+	// can show a credential in clear, which its pixels do not redact, so no
+	// agent and no assistant ever takes it ([assistantNever]).
+	ActionBrowserWatch Action = "executors.browser.watch"
 
 	// --- the identity directory -------------------------------------- //
 	//
@@ -1533,6 +1539,11 @@ var rules = map[Action]rule{
 	// somebody who merely shares the company does not read every prompt. The
 	// COMPANY-WIDE trail stays admin's ([ActionAuditRead]).
 	ActionSeatTrailRead: {class: ClassOwnOrLead, recency: iam.RecencyAny, assist: AssistRead},
+	// A SEAT'S BROWSER IS ITS LEADS' TO WATCH, and admin's, as its trail is,
+	// and A PERSON'S ALONE: no agent watches another seat's browser, and the
+	// assistant never does ([assistantNever]). No presence: a question may not
+	// be decided by a presence verb, and its state is one.
+	ActionBrowserWatch: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny, assist: AssistRead},
 
 	// --- running the company ------------------------------------------ //
 	//
@@ -2093,6 +2104,8 @@ const (
 		"Ask Crewlet runs no CI."
 	tellSSHAudit = "An SSH command's text can carry a credential typed into it, so the SSH audit " +
 		"stays with you: read it from Integrations."
+	tellBrowser = "An agent's browser can show a credential on its page, so watching it stays with " +
+		"you: open the agent's run in Live."
 )
 
 // assistantNever is THE HUMAN-ONLY LIST: every verb the Dashboard Assistant
@@ -2165,6 +2178,9 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			tellApproval},
 		ActionSSHAuditRead: {"the SSH audit answers each command's text in clear, which can carry a " +
 			"credential typed into it", tellSSHAudit},
+		ActionBrowserWatch: {"an agent's browser is shown as its box reports it, unredacted: a page, a title " +
+			"or an address can carry a credential in clear, and pixels are not redacted by shape as live " +
+			"output is", tellBrowser},
 	}
 })
 
