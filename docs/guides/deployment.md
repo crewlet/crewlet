@@ -247,6 +247,11 @@ hours of each other:
   whose clock runs further ahead of the running node's than that refuses every
   frame, and shows the turn only as it asks the running node for what it
   missed, at each fifteen-second keepalive.
+- A node showing [who is in a room](../concepts/artifacts.md#presence) believes
+  each frame a peer tells the fleet about the room until sixty seconds after
+  the peer sealed it, by the peer's clock, and two hours more by its own. A
+  node whose clock runs further ahead of a peer's than that refuses every such
+  frame, and shows none of the peer's people in any room.
 
 Who holds a seat, a duty or a node's presence is not among them, nor how long
 its lease has left on Settings › Nodes and in `fleet_health`: a lease is judged,
@@ -274,10 +279,10 @@ the fleet's clock, and any two of them — every member of an embedded broker
 among them — within two hours of each other, inside every margin above. A rule
 judged on the clock of a node that runs seats or serves the dashboard, a turn's
 hold, a capture's or a standby's age, a box read's or an MCP test's admission,
-a stop's or a run's give-up, or an Ask Crewlet frame's expiry above, rests on a
-clock the alarm measures only where that node holds data too: a node without
-the `data` role writes no row to the register, so nothing measures its clock,
-and NTP on it is all that keeps it inside the bound. With two data nodes
+a stop's or a run's give-up, or a frame's expiry above, rests on a clock the
+alarm measures only where that node holds data too: a node without the `data`
+role writes no row to the register, so nothing measures its clock, and NTP on
+it is all that keeps it inside the bound. With two data nodes
 neither clock outvotes the other, so both are named once they stand more than
 two hours apart. The alarm names a clock that has already drifted rather than
 keeping one from drifting, and it cannot see the other servers of an external

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/signedask"
 )
 
@@ -16,9 +17,19 @@ const Channel = "presence"
 
 // Wire is the one-way sealed channel presence frames cross the fleet on. The
 // engine builds it once from the fleet keyring
-// (`signedask.NewOneWay[presence.Frame](presence.Channel, ring)`), and the hub
-// seals what it sends and opens what it hears with it.
+// (`signedask.NewOneWay[presence.Frame]`, in [Channel] with
+// [FrameClockAllowance]), and the hub seals what it sends and opens what it
+// hears with it.
 type Wire = signedask.OneWay[Frame]
+
+// FrameClockAllowance is how far the wire lets the clock of the node that
+// seals a frame and the clock of a node that hears it stand apart
+// (internal/signedask's ClockAllowance): the most two machines stand apart
+// before `clock_skew` is raised, twice objstore.AssumedClockSkew, so no node
+// refuses a peer's frames, and hides the peer's people, over a clock the fleet
+// still tolerates. What a copy of a frame believed inside it can show is
+// weighed in the package doc and ADR-0038.
+const FrameClockAllowance = 2 * objstore.AssumedClockSkew
 
 // FrameKind is what one presence frame is.
 type FrameKind string
@@ -56,8 +67,9 @@ type Frame struct {
 	Leave  []string `json:"leave,omitempty"`
 	Full   bool     `json:"full,omitempty"`
 
-	// Until is when the frame stops being believed, inside the seal:
-	// [FrameValidity] after it was sealed.
+	// Until is the instant the frame expires, by the sending node's clock,
+	// inside the seal: [FrameValidity] after it was sealed. A node believes
+	// it until this and [FrameClockAllowance] have passed by its own clock.
 	Until time.Time `json:"until"`
 }
 
