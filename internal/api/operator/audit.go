@@ -31,27 +31,41 @@ type AuditPublisher interface {
 	Publish(ctx context.Context, topic string, ev *events.Event) error
 }
 
-// Audit publishes one runtime audit record, with the envelope's source set to
-// [types.OperatorSource].
+// Publish publishes one runtime audit record, with the envelope's source set
+// to [types.OperatorSource], and answers whether it was published: for a
+// caller that must not go on without its record, as a gesture recorded before
+// it begins.
 //
 // It outlives the request: WithoutCancel, because the record must be written
 // EXACTLY when the caller has gone (a closed tab's call may still have
 // landed), bounded by the broker's default publish deadline.
+func Publish(ctx context.Context, pub AuditPublisher, data events.Payload) error {
+	_, err := publish(ctx, pub, data)
+	return err
+}
+
+// Audit is [Publish] for a call that has already happened, its failure
+// logged.
 //
 // # A failure is logged, never answered
 //
 // The call has already happened: failing its answer would tell the caller a
 // write that landed did not.
 func Audit(ctx context.Context, pub AuditPublisher, data events.Payload) {
-	ev := events.NewFrom(data, tracing.TraceOf(ctx))
-	ev.Source = types.OperatorSource
-	ctx = context.WithoutCancel(ctx)
-	if err := pub.Publish(ctx, topics.Event(ev.Type), ev); err != nil {
-		log.ErrorContext(ctx, "operator_audit_not_published", "type", ev.Type,
-			"actor", ev.Actor(), "error", err,
+	if ev, err := publish(ctx, pub, data); err != nil {
+		log.ErrorContext(context.WithoutCancel(ctx), "operator_audit_not_published",
+			"type", ev.Type, "actor", ev.Actor(), "error", err,
 			"detail", "the call was made and its answer sent; only its "+
 				"runtime audit record is missing from this node's event log")
 	}
+}
+
+// publish is [Publish], answering the record it built: the one construction
+// of a runtime audit record's envelope.
+func publish(ctx context.Context, pub AuditPublisher, data events.Payload) (*events.Event, error) {
+	ev := events.NewFrom(data, tracing.TraceOf(ctx))
+	ev.Source = types.OperatorSource
+	return ev, pub.Publish(context.WithoutCancel(ctx), topics.Event(ev.Type), ev)
 }
 
 // Acted is one call's runtime audit record, built from the request's
