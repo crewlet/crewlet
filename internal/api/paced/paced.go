@@ -85,6 +85,12 @@ const Pace = objstore.MiBPace
 // connection, not the store's, so a route answers it 400 rather than 503.
 var ErrBody = errors.New("paced: the request body could not be read")
 
+// ErrTooSlow is a response cut because the client took more than [Pace] to
+// take a mebibyte of it ([Writer.Write]). Any other write error is the
+// connection's own, a client that went away, so a surface that records how a
+// response ended tells a reader cut for its pace from one that left by it.
+var ErrTooSlow = errors.New("paced: the client took more than the pace to take a mebibyte")
+
 // Unread is [ErrBody] as the person whose upload it was reads it, on every
 // surface that streams a file in.
 //
@@ -200,11 +206,11 @@ func NewWriter(w http.ResponseWriter, now func() time.Time) *Writer {
 // in one mebibyte — written and flushed inside what is left of that
 // mebibyte's budget.
 //
-// A budget already spent is refused before anything is written, with an
-// error naming the pace; so is a write the connection cut at the deadline
-// this set (os.ErrDeadlineExceeded), since what that says is the same — the
-// client took longer than the pace to take a mebibyte. Any other failure is
-// the connection's own, returned as it is.
+// A budget already spent is refused before anything is written, with
+// [ErrTooSlow] naming the pace; so is a write the connection cut at the
+// deadline this set (os.ErrDeadlineExceeded, wrapped beside it), since what
+// that says is the same — the client took longer than the pace to take a
+// mebibyte. Any other failure is the connection's own, returned as it is.
 //
 // An empty p writes nothing and still flushes, so a caller can push what it
 // wrote through the ResponseWriter directly — its headers — to the client.
@@ -280,13 +286,13 @@ func (w *Writer) End() {
 	_ = w.rc.SetWriteDeadline(w.now().Add(max(budget, 0)))
 }
 
-// tooSlow is the error of a client that took longer than the pace to take a
-// mebibyte — cut, when the connection cut it, as cut.
+// tooSlow is [ErrTooSlow] naming the pace, with cut beside it when the
+// connection cut the write.
 func (w *Writer) tooSlow(cut error) error {
 	if cut == nil {
-		return fmt.Errorf("paced: the client took more than %v to take a mebibyte", w.pace)
+		return fmt.Errorf("%w (%v)", ErrTooSlow, w.pace)
 	}
-	return fmt.Errorf("paced: the client took more than %v to take a mebibyte: %w", w.pace, cut)
+	return fmt.Errorf("%w (%v): %w", ErrTooSlow, w.pace, cut)
 }
 
 // Send writes src to the client through a [Writer], [sendPiece] at a time,
