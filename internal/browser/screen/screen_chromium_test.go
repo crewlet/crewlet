@@ -21,9 +21,15 @@ import (
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
 	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/runtoken"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -100,6 +106,12 @@ func (h *heardHub) Poll(ctx context.Context, q browser.PollQuery) (browser.PollA
 	return h.Hub.Poll(ctx, q)
 }
 
+// polledAt holds for the relay's poll of h at level, the level of the answer it
+// last read.
+func polledAt(h *heardHub, level int) func(heard) bool {
+	return func(e heard) bool { return e.verb == "poll" && e.query.Hub == h.ID() && e.query.Level == level }
+}
+
 // next is the first thing the hub was handed after the after-th that match
 // holds, and its place, waiting for it within crossWithin.
 func (h *heardHub) next(t *testing.T, what string, after int, match func(heard) bool) (heard, int) {
@@ -146,8 +158,9 @@ func (nowhere) Broadcast(context.Context, string, []byte) error { return nil }
 
 // bridged serves the real bridge's routes over HTTP with one job's session
 // open on hub, as a seat's holder serves its run, and answers the job's
-// browser routes, the URL its relay's wiring names.
-func bridged(t *testing.T, hub mcpbridge.Browser) string {
+// browser routes, the URL its relay's wiring names, with the bridge and the
+// seat the session is the run of.
+func bridged(t *testing.T, hub mcpbridge.Browser) (string, *mcpbridge.Bridge, uuid.UUID) {
 	t.Helper()
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
@@ -167,7 +180,20 @@ func bridged(t *testing.T, hub mcpbridge.Browser) string {
 	if endpoint == "" {
 		t.Fatal("the bridge minted no endpoint for the run")
 	}
-	return mcpbridge.BrowserURL(endpoint)
+	return mcpbridge.BrowserURL(endpoint), bridge, uuid.MustParse(turn.AgentID())
+}
+
+// heldOpenings is the bridge's openings as a view server finds a job's hub,
+// as the engine adapts them, for a bridge serving the hub through a
+// [heardHub]: the bridge's verdict, and the hub the heard one wraps.
+type heldOpenings struct{ bridge *mcpbridge.Bridge }
+
+func (o heldOpenings) Opening(seat uuid.UUID, turn, launch string) (*screen.Hub, httprelay.Verdict) {
+	b, verdict := o.bridge.ScreenOf(seat, turn, launch)
+	if h, ok := b.(*heardHub); ok {
+		return h.Hub, verdict
+	}
+	return nil, verdict
 }
 
 // paintedPage is a page one colour whole, which paints a list of colours on
@@ -300,7 +326,8 @@ func TestTheBoxsScreenReachesTheHubOnlyWhileWatched(t *testing.T) {
 		}
 		t.Cleanup(raw.Close)
 		hub := &heardHub{Hub: raw, came: make(chan struct{}, 1)}
-		relay := box.Relay(t, bridged(t, hub), crossJob)
+		routes, _, _ := bridged(t, hub)
+		relay := box.Relay(t, routes, crossJob)
 		t.Cleanup(func() {
 			if t.Failed() {
 				t.Logf("the relay's log:\n%s", relay.LogText())
@@ -308,10 +335,7 @@ func TestTheBoxsScreenReachesTheHubOnlyWhileWatched(t *testing.T) {
 		})
 		// UNWATCHED: the relay's poll held at the hub's level, its state and its
 		// check-in of the job, no frame.
-		polled := func(level int) func(heard) bool {
-			return func(h heard) bool { return h.verb == "poll" && h.query.Hub == hub.ID() && h.query.Level == level }
-		}
-		_, at := hub.next(t, "the relay's poll held at level 0", 0, polled(0))
+		_, at := hub.next(t, "the relay's poll held at level 0", 0, polledAt(hub, 0))
 		hub.next(t, "the relay's state", 0, func(h heard) bool { return h.verb == "state" })
 		checkin, _ := hub.next(t, "the relay's check-in", 0, func(h heard) bool { return h.verb == "checkin" })
 		var said struct {
@@ -345,7 +369,7 @@ func TestTheBoxsScreenReachesTheHubOnlyWhileWatched(t *testing.T) {
 		if a, err := hub.Answer(); err != nil || a.Level != 2 || a.Watch.On {
 			t.Fatalf("right after Unwatch the hub answers %+v (%v), want level 2 with nobody watching", a, err)
 		}
-		_, at = hub.next(t, "the relay's poll at the level that stopped its screen", at, polled(2))
+		_, at = hub.next(t, "the relay's poll at the level that stopped its screen", at, polledAt(hub, 2))
 		site.paint(t, model, "yellow", yellow.css())
 		if err = hub.Watch("node-a", 3, nil, 0); err != nil {
 			t.Fatal(err)
@@ -374,6 +398,126 @@ func TestTheBoxsScreenReachesTheHubOnlyWhileWatched(t *testing.T) {
 		site.paint(t, model, "burst", append(colours, magenta.css())...)
 		hub.next(t, "a frame of the burst's last colour", at, func(h heard) bool {
 			return h.verb == "frame" && shows(t, h, magenta)
+		})
+	})
+}
+
+// THE BOX'S SCREEN REACHES A PERSON'S STREAM ACROSS THE FLEET: the case above
+// with the fleet's half in place of Hub.Watch, the bridge's node holding the
+// seat and answering its view subject over the bridge's openings, and a viewer
+// node's follower feeding a person's stream, both on one broker. The stream is
+// handed a frame of the page's new colour; once the follower has ended with
+// the stream's close the hub is unwatched, and its relay polls at the level
+// that stopped its screen; watched again, a burst's last colour reaches the
+// stream. On both pins.
+//
+// Mutation: keep a node's lease past its unwatch, and the hub is still watched
+// once the follower that asked for it has ended.
+func TestTheBoxsScreenReachesAPersonsStreamAcrossTheFleet(t *testing.T) {
+	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
+		site := newPaintSite(t)
+		box := boxhelpertest.Start(t, env, boxhelpertest.Options{})
+		if got := box.Ensure(t); got.Verdict != browser.EnsureReady {
+			t.Fatalf("ensure answered %+v", got)
+		}
+		model := box.MCP(t, crossJob)
+		model.Initialize("2025-11-25", map[string]any{})
+		if r := model.Call("browser_navigate", map[string]any{"url": site.srv.URL + "/"}); r.Error != nil || r.IsError {
+			t.Fatalf("the first navigate was answered %+v %q", r.Error, r.Text())
+		}
+		// THE SEAT'S HOLDER, node-b: the job's hub broadcasting through the
+		// node's publisher, the bridge's routes over it, the seat's lease, and
+		// the node's view server over the bridge's openings.
+		broker, leases := memory.NewBroker(), coordmemory.New()
+		wires, err := screen.NewWires(recordseal.OneKey("k1", "the fleet case's key material"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		publisher, err := screen.NewPublisher(screen.PublisherOptions{Broker: startedQueue(t, broker), Wires: wires})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { publisher.Close(context.WithoutCancel(t.Context())) })
+		raw, err := screen.NewHub(screen.HubOptions{Launch: uuid.MustParse(crossJob), Turn: "run-1", Seat: "dev",
+			Serving: true, Limits: screen.NewLimits(nil), Publisher: publisher})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(raw.Close)
+		hub := &heardHub{Hub: raw, came: make(chan struct{}, 1)}
+		routes, bridge, seat := bridged(t, hub)
+		const owner = "node-b:5c1e0d2a-0000-4000-8000-0000000000b2"
+		if lease, _, err := leases.TryAcquire(t.Context(), coord.SeatResource(seat),
+			coord.AcquireOptions{Owner: owner, TTL: time.Hour}); err != nil || lease == nil {
+			t.Fatalf("hold the seat for node-b: %v", err)
+		}
+		bridge.SeatReady(seat)
+		stop, err := screen.ServeViews(t.Context(), screen.ViewServerOptions{Node: "node-b", Owner: owner,
+			Broker: startedQueue(t, broker), Wires: wires, Openings: heldOpenings{bridge: bridge},
+			Answers: queue.NewAnswerBudget(nil)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
+		relay := box.Relay(t, routes, crossJob)
+		t.Cleanup(func() {
+			if t.Failed() {
+				t.Logf("the relay's log:\n%s", relay.LogText())
+			}
+		})
+		_, at := hub.next(t, "the relay's poll held at level 0", 0, polledAt(hub, 0))
+		// A PERSON WATCHING from node-a, through its follower of the job.
+		run := sandbox.PendingRun{TurnID: "run-1", AgentID: seat.String(), LaunchID: crossJob,
+			Status: sandbox.StatusRunning, Launch: sandbox.LaunchRecord{Browser: readyAtFloor()}}
+		person := uuid.New()
+		watch := func() (*screen.Followers, *screen.Stream) {
+			followers, err := screen.NewFollowers(t.Context(), screen.FleetOptions{Node: "node-a",
+				Broker: startedQueue(t, broker), Leases: leases, Wires: wires, Records: records{run: run}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { followers.Close(context.WithoutCancel(t.Context())) })
+			admitted, err := followers.Admit(screen.WatchSpec{Run: run, Found: true,
+				LaunchID: uuid.MustParse(crossJob), Session: uuid.New(), Person: person, Name: "jane"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, err := followers.Watch(t.Context(), admitted)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(s.Close)
+			return followers, s
+		}
+		followers, stream := watch()
+		next(t, "the holder's view naming the person as the viewer", stream, func(r screen.Record) bool {
+			return r.View != nil && r.View.Outcome == screen.OutcomeReady && len(r.View.Watchers) == 1 &&
+				r.View.Watchers[0].Name == "jane" && r.View.Watchers[0].You
+		})
+		site.paint(t, model, "green", green.css())
+		next(t, "a frame of the green page", stream, func(r screen.Record) bool {
+			return r.Frame != nil && shows(t, heard{meta: *r.Frame, jpeg: r.JPEG}, green)
+		})
+		// THE STREAM'S CLOSE: its follower unwatches the job as it ends, and
+		// the followers' close waits for it, so the hub is unwatched by then,
+		// and its relay polls at the level that stopped its screen.
+		stream.Close()
+		followers.Close(t.Context())
+		answer, err := raw.Answer()
+		if err != nil || answer.Watch.On {
+			t.Fatalf("once the follower of the closed stream ended the hub answers %+v (%v), want nobody "+
+				"watching", answer, err)
+		}
+		hub.next(t, "the relay's poll at the level that stopped its screen", at, polledAt(hub, answer.Level))
+		// WATCHED AGAIN: a burst of paint ends on its last colour.
+		_, stream = watch()
+		colours := make([]string, 0, 13)
+		for range 4 {
+			colours = append(colours, green.css(), yellow.css(), green.css())
+		}
+		site.paint(t, model, "burst", append(colours, magenta.css())...)
+		next(t, "a frame of the burst's last colour", stream, func(r screen.Record) bool {
+			return r.Frame != nil && shows(t, heard{meta: *r.Frame, jpeg: r.JPEG}, magenta)
 		})
 	})
 }
