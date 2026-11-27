@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -162,6 +163,14 @@ func node(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Server) (
 func nodeOver(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Server,
 	file signedask.Ledger) (*Fleet, *spy) {
 	t.Helper()
+	return nodeLogged(t, b, id, keys, s, file, nil)
+}
+
+// nodeLogged is [nodeOver] logging to logger, set before the fleet starts;
+// nil keeps the package's own.
+func nodeLogged(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Server,
+	file signedask.Ledger, logger *slog.Logger) (*Fleet, *spy) {
+	t.Helper()
 	q := b.Client()
 	if err := q.Start(t.Context()); err != nil {
 		t.Fatal(err)
@@ -185,6 +194,9 @@ func nodeOver(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Serve
 		Taken: file, Answers: queue.NewAnswerBudget(nil)})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if logger != nil {
+		f.log = logger
 	}
 	if err := f.Start(t.Context(), s); err != nil {
 		t.Fatal(err)
@@ -490,16 +502,19 @@ func TestAStopReplayedAfterARestartStopsNothing(t *testing.T) {
 
 // A STOP FOR ANOTHER NODE IS KEPT NOWHERE BUT THERE: every node hears a
 // stop, and only the node running the turn records it, so the others write no
-// row, fsync nothing and log nothing, and answer nothing on the wire.
+// row, fsync nothing and log nothing above debug, and answer nothing on the
+// wire.
 //
-// Mutation: admitted takes the stop before asking whether it is addressed here:
-// node-a's file holds the stop, red.
+// Mutations: admitted takes the stop before asking whether it is addressed
+// here (node-a's file holds the stop, red), or answers NotAddressed through
+// its refusal log (node-a logs a warning, red).
 func TestAStopForAnotherNodeWritesNoRow(t *testing.T) {
 	t.Parallel()
 	fleet := keysOf(t, "fleet-material", 1)
 	file := signedasktest.NewLedger()
 	srv := &server{frames: map[uuid.UUID][]wire.Frame{turnB: {frameOf(turnB, 1, wire.EventDelta)}}}
-	here, _ := nodeOver(t, memory.NewBroker(), "node-a", fleet, srv, file)
+	logged := &aboveDebug{}
+	here, _ := nodeLogged(t, memory.NewBroker(), "node-a", fleet, srv, file, slog.New(logged))
 	stop, err := here.stops.SealRequest(StopRequest{V: FleetWireVersion, ID: signedask.NewID(),
 		Deadline: time.Now().Add(time.Minute), Node: "node-b", Owner: owner, Turn: turnB})
 	if err != nil {
@@ -511,6 +526,36 @@ func TestAStopForAnotherNodeWritesNoRow(t *testing.T) {
 	if n := file.Len(StopChannel); n != 0 || len(srv.stopped) != 0 {
 		t.Errorf("a stop for node-b left %d rows in node-a's file and stopped %v", n, srv.stopped)
 	}
+	if got := logged.messages(); len(got) != 0 {
+		t.Errorf("node-a logged %q above debug for a stop meant for node-b", got)
+	}
+}
+
+// aboveDebug is a log handler that keeps the message of every record above
+// debug it is handed.
+type aboveDebug struct {
+	mu   sync.Mutex
+	kept []string
+}
+
+func (h *aboveDebug) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *aboveDebug) Handle(_ context.Context, r slog.Record) error {
+	if r.Level > slog.LevelDebug {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.kept = append(h.kept, r.Message)
+	}
+	return nil
+}
+
+func (h *aboveDebug) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *aboveDebug) WithGroup(string) slog.Handler      { return h }
+
+func (h *aboveDebug) messages() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.kept...)
 }
 
 func mustOneWay(t *testing.T, ring recordseal.Keyring) *signedask.OneWay[Sealed] {

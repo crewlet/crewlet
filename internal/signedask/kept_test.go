@@ -205,4 +205,11 @@ func TestARequestForAnotherNodeTakesNothing(t *testing.T) {
 	if got := c.AdmitTo(t.Context(), sealed(t, forged, write), g, instant, elsewhere); got.Disposition != Tampered || asked != 0 {
 		t.Errorf("a forged request = %+v with the address asked %d times, want it tampered and never asked", got, asked)
 	}
+	// NOR UNDER A KEY THIS NODE DOES NOT HOLD, whose body is decoded untrusted.
+	// Mutation: AdmitTo asks addressed of the untrusted request: asked once, red.
+	unheld := channel(t, "test.channel", recordseal.OneKey("k9", "a key this node does not hold"))
+	asked = 0
+	if got := c.AdmitTo(t.Context(), sealed(t, unheld, write), g, instant, elsewhere); got.Disposition != KeyUnknown || asked != 0 {
+		t.Errorf("a request under an unheld key = %+v with the address asked %d times, want key_unknown and never asked", got, asked)
+	}
 }
