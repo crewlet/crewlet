@@ -150,6 +150,14 @@
 // Whether a text is refused never turns on how it is cut, and an ordinary text
 // decides no window early.
 //
+// # A text whose pieces say what they stand for
+//
+// [NewPieceStream] is a Stream whose writer is told, of each piece of the
+// redaction, the written bytes it copies or the stretch a marker replaced, so
+// a reader can keep part of a text from the rules it reads past. A plain
+// stream builds none of it. ADR-0073's amendment "a payload-like run is kept
+// from the shape rules" has why and how.
+//
 // # A key's block beside a password
 //
 // The keys' blocks are read beside what the rules claim in the text as written
