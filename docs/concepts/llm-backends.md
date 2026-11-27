@@ -1230,11 +1230,14 @@ ended it. Where the box dials depends on its cell and the node:
 - With `api.public.port` set the bridge is served on that public listener and
   nowhere else, so a direct box dials it there and the variable names it.
 - A loopback `CREWLET_MCP_BRIDGE_URL` serves a `container` box on the engine host
-  too: the box is handed the runtime's name for the engine host in its place
-  ([Local sandboxes](code-sandbox.md#local-sandboxes)), which on Linux needs the
-  API to listen beyond loopback. Docker Desktop and Podman's machine on macOS and
-  Windows deliver that name on the host's loopback, where a loopback bind hears
-  it.
+  where its runtime delivers the box's calls on the host's loopback, as Docker
+  Desktop and Podman's machine on macOS and Windows do: the box is handed the
+  runtime's name for the engine host in its place. Docker Engine and Podman on
+  Linux deliver them from the boxes' own network instead, so there the variable
+  names the address that network reaches the host at, where `api.public` serves
+  the box routes and `api.host` stays on loopback ([Local
+  sandboxes](code-sandbox.md#local-sandboxes) gives the address for each
+  runtime).
 - Whatever name a call arrives under (a proxy's or tunnel's included), the bridge
   admits it on the token in its path.
 

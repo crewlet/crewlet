@@ -134,8 +134,10 @@ warns, since only a node that runs seats reports a cell its boxes cannot reach
 seats' executors `direct` on nodes that bind `api.port`: each box dials its own
 node's loopback listener, which relays a call whose seat has moved. A
 `container` box always dials the variable; a loopback value reaches a
-`container` box under the runtime's name for the engine host, which on Linux
-needs the API to listen beyond loopback.
+`container` box under the runtime's name for the engine host where its runtime
+delivers that name on the host's loopback, and under Docker Engine or Podman on
+Linux the variable names the address the boxes' network reaches the host at
+([Local sandboxes](../concepts/code-sandbox.md#local-sandboxes)).
 
 **One keyring on every node.** Every node holds the same `secrets.keys`:
 records are signed under it, the company document is sealed under it, and an
