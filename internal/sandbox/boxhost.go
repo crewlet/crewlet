@@ -291,20 +291,30 @@ type BoxReadRequest struct {
 func (r BoxReadRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
 
 // AnswerBudget is how long the host may read for a request that reached it
-// waited ago, both on the host's clock: what is left of [BoxReadAnswerShare] of
-// the carried wait, counted from arrival, so the read ends by arrival plus that
-// share whatever it waited for, and the last quarter stays whole for the
-// crossings. A share of what the asker still waits would end later the longer
-// the read waited: at the waiting bound's end it would leave a sixteenth of the
-// wait for the crossings, under the nine minutes [BoxReadAnswerShare] counts,
-// and the host would take a session out of the box for an asker that had gone.
-// Zero once the share is spent. Not ok for a request carrying no wait, or one
-// too long to be a duration, which a host refuses as another build's.
+// waited ago, both on the host's clock: what is left of its share of the
+// carried wait ([ShareLeft]). At the waiting bound's end a share of what the
+// asker still waits would leave a sixteenth of the wait for the crossings,
+// under the nine minutes [BoxReadAnswerShare] counts, and the host would take a
+// session out of the box for an asker that had gone.
 func (r BoxReadRequest) AnswerBudget(waited time.Duration) (time.Duration, bool) {
-	if r.BudgetMS <= 0 || r.BudgetMS > int64(math.MaxInt64/time.Millisecond) {
+	return ShareLeft(r.BudgetMS, waited)
+}
+
+// ShareLeft is how long an answer may still take for a request carrying its
+// asker's wait of waitMS (whole milliseconds, as signedask.WaitMS carries one)
+// that reached its answerer waited ago, both on the answerer's clock: what is
+// left of [BoxReadAnswerShare] of the wait, counted from the request's arrival
+// (internal/queue's Arrived), so the answer ends by arrival plus that share
+// whatever it waited for, and the last quarter stays whole for the crossings.
+// A share of what the asker still waits would end later the longer the answer
+// waited. Zero once spent. Not ok for a request carrying no wait, or one too
+// long to be a duration, which an answerer refuses as another build's. The one
+// rule a box read, a tail and a watch of a seat's browser are answered by.
+func ShareLeft(waitMS int64, waited time.Duration) (time.Duration, bool) {
+	if waitMS <= 0 || waitMS > int64(math.MaxInt64/time.Millisecond) {
 		return 0, false
 	}
-	share := time.Duration(float64(time.Duration(r.BudgetMS)*time.Millisecond) * BoxReadAnswerShare)
+	share := time.Duration(float64(time.Duration(waitMS)*time.Millisecond) * BoxReadAnswerShare)
 	return max(0, share-waited), true
 }
 
