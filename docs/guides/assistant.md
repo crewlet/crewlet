@@ -12,7 +12,7 @@ Ask Crewlet answers questions and prepares changes for the person to approve, **
   ([ADR-0051](https://github.com/crewlet/crewlet/blob/main/adr/0051-an-assistant-write-executes-only-from-its-owners-approval-of-a-server-rendered-preview.md)).
 - It may do whatever its person may, as a read or an approved change, except a short human-only list it never takes, whoever approves:
   - signing in and the session and token ceremonies (minting or revoking a token, changing a second factor, issuing a password or invitation link, ending sessions);
-  - anything carrying a credential or secret in clear (revealing or writing a secret, entering an integration's credentials, a frame's view ticket, the SSH audit, whose commands' text can carry a credential typed into one);
+  - anything carrying a credential or secret in clear (revealing or writing a secret, entering an integration's credentials, a frame's view ticket, the SSH audit, whose commands' text can carry a credential typed into one, watching an agent's browser, whose page can show one);
   - approving its own proposals, or an agent's call (a tool call held for approval, an agent's command on a production server, a merge or a deploy an agent asked for, a growth integration's spend, public or admin act), which would be a model approving a model's request;
   - asking the knowledge base's own model (it searches the pages itself);
   - reporting a check's result onto a commit: your CI does that with its own token ([External CI](gitlet.md#external-ci)), a report is recorded as your CI's, and Ask Crewlet runs no CI.
