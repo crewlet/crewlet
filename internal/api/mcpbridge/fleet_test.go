@@ -62,6 +62,19 @@ func newFleet(t *testing.T, n int, holderWait time.Duration) *fleetOf {
 // newFleetOn is [newFleet] over leases, the lease table its members share.
 func newFleetOn(t *testing.T, leases *coordmemory.Backend, n int, holderWait time.Duration) *fleetOf {
 	t.Helper()
+	keys := make([]runtoken.Material, n)
+	for i := range keys {
+		keys[i] = runtoken.OneKey("k", "test-key")
+	}
+	return newFleetKeyed(t, leases, keys, holderWait)
+}
+
+// newFleetKeyed is [newFleetOn] with a member per keyring, whose bridge signs
+// and verifies a box's token under it.
+func newFleetKeyed(t *testing.T, leases *coordmemory.Backend, keys []runtoken.Material,
+	holderWait time.Duration) *fleetOf {
+	t.Helper()
+	n := len(keys)
 	f := &fleetOf{broker: memory.NewBroker(), leases: leases, held: map[string]*coord.Lease{}}
 	servers := make([]*httptest.Server, n)
 	muxes := make([]*http.ServeMux, n)
@@ -71,9 +84,7 @@ func newFleetOn(t *testing.T, leases *coordmemory.Backend, n int, holderWait tim
 		t.Cleanup(servers[i].Close)
 	}
 	for i := range n {
-		bridge := bridgeFor(t, mcpbridge.Options{
-			Material: runtoken.OneKey("k", "test-key"), BaseURL: servers[0].URL,
-		})
+		bridge := bridgeFor(t, mcpbridge.Options{Material: keys[i], BaseURL: servers[0].URL})
 		muxes[i].Handle(mcpbridge.PathPrefix+"{token}", bridge.Handler())
 		muxes[i].Handle(mcpbridge.ServerPattern, bridge.Handler())
 		node := "node-" + string(rune('a'+i))

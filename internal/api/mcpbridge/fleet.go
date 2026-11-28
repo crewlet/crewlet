@@ -126,6 +126,11 @@ func (b *Bridge) relayed() http.Handler {
 
 // admitRelayed is what this node can do for a call relayed to it: the same
 // verdict it gives a call that reached its own route.
+//
+// A REFUSAL IS LOGGED HERE, by the node that can say why ([miss.log]): the node
+// relaying the call learns only that it was refused ([Bridge.forward]). Once a
+// call, since the relay answers a repeated OPEN unadmitted
+// ([httprelay.Options.Admit]).
 func (b *Bridge) admitRelayed(r *http.Request) httprelay.Verdict {
 	// THE TOKEN IS THE FIRST SEGMENT after the prefix, whatever route under
 	// it the call is for: the MCP endpoint, one of the seat's MCP servers
@@ -133,11 +138,22 @@ func (b *Bridge) admitRelayed(r *http.Request) httprelay.Verdict {
 	token, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, PathPrefix), "/")
 	sub, ok := b.parse(token)
 	if !ok {
+		unverified.log(r.Context())
 		return httprelay.Refuse
 	}
 	_, verdict := b.verdict(sub)
+	if verdict == httprelay.Refuse {
+		b.missOf(sub).log(r.Context())
+	}
 	return verdict
 }
+
+// unverified is why this node refuses a relayed token it cannot verify. The
+// node that relayed it verified it first ([Bridge.routed]), so it is the fleet's
+// nodes disagreeing, never a stranger's token.
+var unverified = miss{kind: missUnexpected, reason: "the node this call reached verified its token and " +
+	"this node cannot: the token is signed under a key this node's secrets.keys does not hold (its id " +
+	"missing, or held with other material), or in a form this build does not read"}
 
 // The pace a waiting call reads the seat's lease again at. A takeover is
 // measured in a lease's lifetime, so the ceiling only has to keep a call from
@@ -191,8 +207,8 @@ func (b *Bridge) forward(w http.ResponseWriter, r *http.Request, sub subject, f 
 			case httprelay.Served:
 				return
 			case httprelay.Refused:
-				b.refuse(w, r, sub.run, "the run has ended: "+node+", "+holds+", "+
-					"holds no session for its job")
+				b.refuse(w, r, miss{run: sub.run, kind: missRelayed,
+					reason: node + ", " + holds + ", refused it, and its own line says why"})
 				return
 			case httprelay.Lost:
 				// THE CALL MAY HAVE RUN, so it is not offered to anyone

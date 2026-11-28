@@ -1116,31 +1116,41 @@ func (b *Bridge) verdict(sub subject) (*binding, httprelay.Verdict) {
 	}
 }
 
-// Miss says why a token reaches no opening on this node, for the log only: the
-// run id where the token is the fleet's, "" where not ([Bridge.Handler]).
+// Miss says why a token reaches no opening on this node ([Bridge.missOf]), ""
+// where it reaches one, and the run it names, "" where the token is not the
+// fleet's. FOR TESTS, this package's and the engine's: a refusal logs its reason
+// itself ([miss.log]) and never answers it.
 func (b *Bridge) Miss(token string) (runID, reason string) {
 	sub, ok := b.parse(token)
-	if !ok {
-		return "", "the token is forged, malformed or expired"
+	switch {
+	case !ok:
+		return "", forged.reason
+	case b.held(sub) != nil:
+		return sub.run, ""
 	}
+	why := b.missOf(sub)
+	return why.run, why.reason
+}
+
+// missOf is why sub's job has no opening on this node, its caller having found
+// none.
+func (b *Bridge) missOf(sub subject) miss {
 	b.mu.RLock()
 	current := b.runs[sub.run]
 	b.mu.RUnlock()
 	switch {
-	case b.held(sub) != nil:
-		return sub.run, ""
-	case current != nil:
-		return sub.run, "this node holds a DIFFERENT job's session for that run: " +
-			"the run was relaunched and this token names the superseded job, " +
-			"which is a box that outlived the run it was started for"
+	case current != nil && current.id != sub.launch:
+		return miss{run: sub.run, kind: missUnexpected, reason: "this node holds a DIFFERENT job's " +
+			"session for that run: the run was relaunched and this token names the superseded job, " +
+			"which is a box that outlived the run it was started for"}
 	case b.fleet.Load() == nil:
-		return sub.run, "this fleet signed the token, and this node holds no session " +
-			"for that run's job and has no fleet to find its holder in: the run has " +
-			"ended, or this node restarted and has not yet taken the run's seat back " +
-			"(it re-opens the session as it recovers the seat, before the seat's " +
-			"mailbox opens)"
+		return miss{run: sub.run, kind: missExpected, reason: "this fleet signed the token, and this " +
+			"node holds no session for that run's job and has no fleet to find its holder in: the run " +
+			"has ended, or this node restarted and has not yet taken the run's seat back (it re-opens " +
+			"the session as it recovers the seat, before the seat's mailbox opens)"}
 	default:
-		return sub.run, "the run has ended: the node holding its seat holds no session for its job"
+		return miss{run: sub.run, kind: missExpected,
+			reason: "the run has ended: the node holding its seat holds no session for its job"}
 	}
 }
 
@@ -1315,7 +1325,7 @@ func (b *Bridge) routed(serve func(http.ResponseWriter, *http.Request, *binding)
 		// JSON-RPC error a client would retry.
 		sub, ok := b.parse(r.PathValue("token"))
 		if !ok {
-			b.refuse(w, r, "", "the token is forged, malformed or expired")
+			b.refuse(w, r, forged)
 			return
 		}
 		opened := b.held(sub)
@@ -1337,8 +1347,7 @@ func (b *Bridge) routed(serve func(http.ResponseWriter, *http.Request, *binding)
 			b.serveBegun(w, r, sub, opened, serve)
 			return
 		}
-		_, reason := b.Miss(r.PathValue("token"))
-		b.refuse(w, r, sub.run, reason)
+		b.refuse(w, r, b.missOf(sub))
 	})
 }
 
@@ -1354,7 +1363,7 @@ func (b *Bridge) heldOnly(serve func(http.ResponseWriter, *http.Request, *bindin
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sub, ok := b.parse(r.PathValue("token"))
 		if !ok {
-			b.refuse(w, r, "", "the token is forged, malformed or expired")
+			b.refuse(w, r, forged)
 			return
 		}
 		opened, verdict := b.verdict(sub)
@@ -1367,8 +1376,7 @@ func (b *Bridge) heldOnly(serve func(http.ResponseWriter, *http.Request, *bindin
 					"told to call again, which reaches the seat's next holder")
 			httpjson.Unavailable(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(holderRetryCeiling))
 		default:
-			_, reason := b.Miss(r.PathValue("token"))
-			b.refuse(w, r, sub.run, reason)
+			b.refuse(w, r, b.missOf(sub))
 		}
 	})
 }
@@ -1381,25 +1389,71 @@ func (b *Bridge) serveBegun(w http.ResponseWriter, r *http.Request, sub subject,
 
 	//nolint:contextcheck // the session is told under the run's own context, as every call of the run is made, never the request's (started.go)
 	if !opened.begin(sub) {
-		b.refuse(w, r, sub.run, otherSession)
+		b.refuse(w, r, miss{run: sub.run, kind: missUnexpected, reason: otherSession})
 		return
 	}
 	serve(w, r, opened)
 }
 
-// refuse answers a call no opening will take. NO DETAIL: forged, expired and
-// "run over" differ, and saying which tells an attacker too.
-//
-// LEVELLED BY WHO COULD HAVE CAUSED IT: this route is exempt from
-// authentication (see [PathPrefix]), so a line per bad token is one anyone can
-// write without limit. Only runID set, which takes the signing key, warns.
-func (b *Bridge) refuse(w http.ResponseWriter, r *http.Request, runID, reason string) {
-	if runID == "" {
-		log.DebugContext(r.Context(), "mcp_bridge_unresolved", "reason", reason)
-	} else {
-		log.WarnContext(r.Context(), "mcp_bridge_unresolved", "run_id", runID, "reason", reason)
-	}
+// refuse answers a call no opening will take, and logs why ([miss.log]). NO
+// DETAIL: forged, expired and "run over" differ, and saying which tells an
+// attacker too.
+func (b *Bridge) refuse(w http.ResponseWriter, r *http.Request, why miss) {
+	why.log(r.Context())
 	httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeInvalidToken)
+}
+
+// miss is why a call is refused, which its line says ([miss.log]): the run its
+// token names, "" where the token does not verify here.
+type miss struct {
+	run    string
+	kind   missKind
+	reason string
+}
+
+// forged is why a token this fleet did not sign reaches nothing.
+var forged = miss{kind: missUnsigned, reason: "the token is forged, malformed or expired"}
+
+// missKind is what a miss asks of an operator, which levels its line. A NAMED
+// STRING for that alone; it never crosses a wire.
+type missKind string
+
+const (
+	// missUnsigned is a token this fleet did not sign.
+	missUnsigned missKind = "unsigned"
+	// missRelayed is a call this node relayed and the node holding its seat
+	// refused, saying why itself ([Bridge.admitRelayed]).
+	missRelayed missKind = "relayed"
+	// missExpected is a job whose opening ended with its run, or, on a node with
+	// no fleet, one it has not opened again yet.
+	missExpected missKind = "expected"
+	// missUnexpected is a signed call no step of the engine's makes: a job a
+	// relaunch replaced, the job's other token once its box started one session,
+	// or a token the seat's holder cannot verify though the node it reached could.
+	missUnexpected missKind = "unexpected"
+)
+
+// log writes a refused call's line, LEVELLED BY WHAT IT ASKS OF AN OPERATOR.
+// Debug asks nothing: a token this fleet never signed, which anyone can send to
+// a route exempt from authentication ([PathPrefix]), and a call this node only
+// relayed. Info, an expected miss: every ending the engine makes (a stop, a cap,
+// a loss) closes the run's session before it ends the job (internal/sandbox's
+// Coordinator.finishEnding and collect), so a box calls into that gap by design,
+// and the ending's own lines say where a box outlived its job. Warning, a
+// signed call no step of the engine's makes.
+func (m miss) log(ctx context.Context) {
+	args := []any{"reason", m.reason}
+	if m.run != "" {
+		args = append([]any{"run_id", m.run}, args...)
+	}
+	switch m.kind {
+	case missUnsigned, missRelayed:
+		log.DebugContext(ctx, "mcp_bridge_unresolved", args...)
+	case missExpected:
+		log.InfoContext(ctx, "mcp_bridge_unresolved", args...)
+	default:
+		log.WarnContext(ctx, "mcp_bridge_unresolved", args...)
+	}
 }
 
 // Connections reports how many MCP sessions the current opening holds, for
