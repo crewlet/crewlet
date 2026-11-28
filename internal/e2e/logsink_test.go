@@ -68,8 +68,13 @@ func TestMain(m *testing.M) {
 	}
 	logging.Configure(slog.LevelDebug, logging.FormatJSON, logs)
 	// Every launch writes the note helper, which this binary finds only where
-	// helperbuild names it (go doc ./internal/notehelper/helperbuild).
-	os.Exit(helperbuild.WithHelpers(func() int { return solo.Run(m) }))
+	// helperbuild names it (go doc ./internal/notehelper/helperbuild); a
+	// container box's stand-in is built once a case asks for it, and removed
+	// here ([boxStandIns]).
+	os.Exit(helperbuild.WithHelpers(func() int {
+		defer removeBoxStandIns()
+		return solo.Run(m)
+	}))
 }
 
 // logs indexes what a test can assert on, and passes on what a PERSON needs.

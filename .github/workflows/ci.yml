@@ -1159,12 +1159,14 @@ jobs:
       - *node-restore
       - *playwright-tree-cache-dir
       - *playwright-tree-restore
-      # THE BROWSER BOX IMAGE, the one internal/e2e's
-      # TestABrowserSeatsBoxRunsItsBrowserInAContainer runs a seat's browser
-      # in, kept as a tar in CREWLET_BROWSERBOX_CACHE and loaded through
-      # internal/imagetest, as the sshd test images are and for their reasons
-      # (the race shards above): its build runs apt too. KEYED ON the test,
-      # which holds the Dockerfile, on what that names (the tree's installed
+      # THE BROWSER BOX IMAGE, the one internal/e2e's three browser cases run
+      # a seat's browser in (TestABrowserSeatsBoxRunsItsBrowserInAContainer,
+      # TestABrowserIsWithheldWhereItsBoxReachesItsHostsLoopback and
+      # TestAPersonWatchesASeatsBrowserThroughItsParkInAContainer), kept as a
+      # tar in CREWLET_BROWSERBOX_CACHE and loaded through internal/imagetest,
+      # as the sshd test images are and for their reasons (the race shards
+      # above): its build runs apt too. KEYED ON browserbox_test.go, which
+      # holds the Dockerfile, on what that names (the tree's installed
       # digest and the floor Node's pin), and on imagetest.go, which names the
       # tar, with no restore-keys. Every shard restores it, since the plan
       # decides which one runs internal/e2e.

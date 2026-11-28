@@ -75,7 +75,8 @@ const (
 	// ([codingInvocation]) — outside because the box is reclaimed when the
 	// turn ends.
 	codingArgvEnv = "FAKE_AGENT_ARGV"
-	// codingReleaseEnv names a file a [codingModeHeld] run waits for.
+	// codingReleaseEnv names a file a [codingModeHeld] or [codingModeBrowse]
+	// run waits for.
 	codingReleaseEnv = "FAKE_AGENT_RELEASE"
 	// codingCancelEnv, set, has a released [codingModeHeld] run give its
 	// batch's hook call up as Claude Code does past the hook's timeout
@@ -130,6 +131,11 @@ const (
 	// and ends without submitting, as a harness told to end its turn does.
 	// The run carrying it on, told the call's answer, does the work.
 	codingModeApproval = "approval"
+	// codingModeBrowse drives the box's own browser through the server its
+	// MCP config names, holds until [codingReleaseEnv] exists and asks the
+	// seat's manager; the run carrying it on opens another page, holds again
+	// and submits (codingbrowse_test.go). It asks no model.
+	codingModeBrowse = "browse"
 	// codingModeCutAsk is a run cut off after it asked
 	// ([codingCutAsk]): it makes [codingCutCalls] calls over the seat's
 	// bridge and files only the first [codingCutKept] of them, each its call
@@ -398,13 +404,19 @@ func (s codingStream) init(tools []string) {
 		"tools": tools})
 }
 
-// toolUse is one call as Claude Code streams it: under the name it gives an MCP
-// server's tool, `mcp__<server>__<tool>`.
+// toolUse is one call of the bridge's tool as Claude Code streams it: under
+// the name it gives an MCP server's tool, `mcp__<server>__<tool>`.
 func (s codingStream) toolUse(id, name string, input map[string]any) {
+	s.toolUseOn(config.ToolServerName, id, name, input)
+}
+
+// toolUseOn is [codingStream.toolUse] for a tool of server, the box's own
+// browser's among them.
+func (s codingStream) toolUseOn(server, id, name string, input map[string]any) {
 	s.line(map[string]any{"type": "assistant", "session_id": s.session,
 		"message": map[string]any{"content": []map[string]any{{
 			"type": "tool_use", "id": id,
-			"name": "mcp__" + config.ToolServerName + "__" + name, "input": input,
+			"name": "mcp__" + server + "__" + name, "input": input,
 		}}}})
 }
 
@@ -505,6 +517,12 @@ func runHarness(endpoint string) int {
 		if err := thread.carryOn(); err != nil {
 			return fail("carrying the session's transcript on: %v", err)
 		}
+		if os.Getenv(codingModeEnv) == codingModeBrowse {
+			if err := browseCarryOn(context.Background(), parsed, hooks, thread, stream); err != nil {
+				return fail("%v", err)
+			}
+			return 0
+		}
 		if err := codingWork(context.Background(), endpoint, parsed, hooks, thread, stream); err != nil {
 			return fail("%v", err)
 		}
@@ -553,6 +571,24 @@ func runHarness(endpoint string) int {
 			return fail("%v", err)
 		}
 		stream.result("success", "waiting on a person's approval", 1, replyUsage{})
+		return 0
+	case codingModeBrowse:
+		// A FRESH RUN CARRYING ON ONE THAT ASKED is told the question and the
+		// answer in its brief, and carries on as a resumed one does.
+		if strings.Contains(parsed.brief, codingQuestion) {
+			if err := browseCarryOn(context.Background(), parsed, hooks, thread, stream); err != nil {
+				return fail("%v", err)
+			}
+			return 0
+		}
+		if told, err := toldHowToAsk(parsed); err != nil || !told {
+			return fail("the run was to ask a person, and its standing instructions "+
+				"never say how (%s): %v", builtin.AskAndWaitTool, err)
+		}
+		if err := browseAsk(context.Background(), parsed, hooks, thread, stream); err != nil {
+			return fail("%v", err)
+		}
+		stream.result("success", "blocked on a question", 1, replyUsage{})
 		return 0
 	case codingModeAsk:
 		// A FRESH RUN CARRYING ON ONE THAT ASKED is told the question and
