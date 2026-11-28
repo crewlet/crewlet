@@ -64,8 +64,10 @@
 // have started the exchange all the same, and a CLOSE that overtakes its OPEN
 // keeps the request from starting at all.
 //
-// An OPEN repeated after a lost reply names the same exchange, so the holder
-// answers it as it answered the first and starts nothing twice.
+// An OPEN repeated after a lost or late reply names the same exchange, so the
+// holder answers it as it answered the first, admitting and starting nothing
+// twice: a copy that arrives while the first is still being admitted waits for
+// the first's verdict, as long as its entry reads the reply.
 //
 // # Every message is signed
 //
