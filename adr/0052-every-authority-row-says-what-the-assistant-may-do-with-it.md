@@ -24,6 +24,7 @@
   - `internal/api.TestAnApprovedPrinciplesChangeIsThePagesOwnWrite`
   - `internal/assistant/catalog.TestACallOnTheActRouteIsTitledByItsTool`
   - `internal/assistant/catalog.TestAReadDecidedByAVerbTheAssistantNeverTakesIsKept`
+  - `internal/api.TestTheBrowserIsNeverReadThroughTheAssistant`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -197,3 +198,16 @@ against, a credential acting with nobody there, an exec grant cannot be.
 Which tools the model is offered and how a call is shaped
 (`internal/assistant/catalog`), how a grant is scoped and bound (ADR-0050,
 ADR-0051), and the class each verb is decided by, which is the table's own doc.
+
+## Amendment: watching a seat's browser is never the assistant's
+
+A person who leads a seat, or an administrator, watches the seat's browser:
+the state it is in and its screen, as its box shows it, on one verb,
+`executors.browser.watch`
+([ADR-0182](0182-a-seats-browser-screen-leaves-its-box-only-for-its-seats-holder.md)).
+The verb is on the human-only list, in the credential kind: a page, a title or
+an address can show a credential in clear, and pixels are not redacted by
+shape as live output is, so a model that could watch would read whatever the
+agent's browser showed. Its state is decided by it too, so the assistant's
+table keeps the question `executor_browser`, its named route and the stream
+alike, and refuses each in the person's words.
