@@ -32,8 +32,12 @@ const (
 	MaxFrameWidth  = 1280
 	MaxFrameHeight = 800
 	FrameQuality   = 70
-	// WatchFPS is the frames a second a watched box sends: enough to follow
-	// what a model does to a page, at the cost of two encodes a second.
+	// WatchFPS is the most frames a second a watched box sends: enough to
+	// follow what a model does to a page, at the cost of one capture a slot
+	// while it changes, two where the first passes MaxFrameBytes and is
+	// taken again smaller, and none while it is still. A slot opens
+	// 1000/WatchFPS ms after the last frame sent, and its capture's own time
+	// comes on top.
 	WatchFPS = 2
 	// MaxFrameMetaBytes bounds FrameHeader: its thirteen fields take under
 	// 300 bytes.
@@ -471,8 +475,8 @@ func ParsePollQuery(q url.Values) (PollQuery, error) {
 	return PollQuery{Hub: hub, Level: n}, nil
 }
 
-// Watch is whether anybody watches a job's browser, and at how many frames
-// a second the box is to send while they do.
+// Watch is whether anybody watches a job's browser, and the most frames a
+// second the box is to send while they do.
 type Watch struct {
 	On  bool `json:"on"`
 	FPS int  `json:"fps"`

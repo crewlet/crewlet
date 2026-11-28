@@ -10,7 +10,7 @@
 // helper's one Version, and helper.mjs attaches them to the supervisor, which
 // imports nothing of them. internal/browser holds the wire, and the bounds
 // config.json carries for the box beside this package's own knobs
-// ([ScreencastFlowMajor] and its fellows). The split is boxhelper's: what
+// ([OversizeQuality] and its fellows). The split is boxhelper's: what
 // sits behind relay.sock is here, the browser's server (ensure, the tree,
 // the supervisor, serving, the fence, the shim) there.
 //
@@ -65,46 +65,60 @@
 //
 // # The screen
 //
-// A screencast of the page in view, on its own session, only while the
-// relay's newest watch says on; never Playwright's own, whose frames carry no
+// The page in view's screen, on its own session, only while the relay's
+// newest watch says on; never Playwright's screencast, whose frames carry no
 // device size and whose frames in flight it fixes. It stops on a watch of
-// off, on the relay's bye and on its connection's close; the next relay's
-// watch starts it again. Each start, and each change of page, opens with one
-// capture of the page as it is, sent before any frame of the screencast.
+// off, on the relay's bye and on its connection's close, and what it runs
+// stops with it; the next relay's watch starts it again. Each start, and
+// each change of page, opens with one capture of the page as it is, sent
+// whatever it shows.
+//
+// While the page changes the screen takes one capture a slot and runs no
+// screencast: Chromium's screencast copies every frame the compositor draws,
+// sixty a second on a page that moves, whatever its parameters ask, since
+// they act only on the copies. A capture that shows what the one before it
+// did, its bytes and the page's size and scale alike, is not sent, and a
+// screencast stands watch instead: on a still page the compositor draws
+// nothing, so it costs nothing there. It is started with every frame and
+// nothing else, at the quality of the capture that found the page still and
+// bounded by that capture's size, into which it fits the page as the capture
+// was fitted; its first frame, the page as it is, is sent, and every frame
+// is acknowledged to Chromium as it comes. Any later frame, or a resize, is
+// a change: the screencast is stopped at once and the captures take over,
+// the first sent whatever it shows, until two agree again, so the last
+// picture always arrives. A capture never runs beside its page's
+// screencast, since it makes its page's compositor draw, which that
+// screencast reads as a change, so a capture waits for the answer to its
+// page's last stop. It waits for no other page's: a capture makes no other
+// page draw, and the floor pin answers the stop of a page whose main thread
+// is busy only once it is free, and a crashed page's never (measured
+// 2026-11-28 on both pins). This rests on two things the suite holds each
+// pin to (ADR-0182, Measured): a start over a still page sends one frame,
+// and captures of an unchanged page encode to the same bytes; a build that
+// broke either would keep a still page in the captures, one a slot.
 //
 // One frame is in flight at every rate: the container is the browser's one
-// cell, where a post's round trip is milliseconds against a slot. A slot opens
-// once 1000/fps ms have passed since the last frame sent and none awaits its
-// frame_ack: the newest frame held is sent and the older are acknowledged to
-// Chromium unsent, so no picture is slots old; and a frame sent is
-// acknowledged once its frame_ack has come and the next slot has opened, so
-// what Chromium sends then is what the page shows then.
-//
-// The last picture always arrives. From ScreencastFlowMajor on, the screencast
-// is given its flow pair, one frame in flight and the last frame made meanwhile
-// sent on its acknowledgement: measured on 2026-11-25, every Chrome for Testing
-// build from 154 to 159 and Playwright's 159.0.8154.6 does so, and 153
-// declares neither and keeps three. Below it, once a screencast frame sent
-// has had its slot, frames.quiet_ms with no frame takes one capture, and a
-// still page, its capture taken, takes no more. On either arm a page that
-// resizes takes one capture: measured the same day, after a scaled capture
-// the screencast sent the resized page under its old device size, or not at
-// all, in some runs; with no capture, in none of twelve. A capture is an
-// ordinary frame, of the visual viewport, its metadata from the same layout
-// metrics; it resizes no page, and is scaled only where it must be, for a
-// page past the frame bound or a frame past the byte bound.
+// cell, where a post's round trip is milliseconds against a slot. A slot
+// opens once 1000/fps ms have passed since the last frame sent and none
+// awaits its frame_ack. A capture that sends nothing and starts no
+// screencast, one that failed or that never fits, takes its slot as a frame
+// sent does, so a page whose captures fail is captured no faster; a failed
+// capture is logged once until one succeeds. A capture is an ordinary frame,
+// of the visual viewport, its metadata from the same layout metrics, read
+// afresh for each; it resizes no page, and is scaled, by a clip, only where
+// it must be, for a page past the frame bound or a frame past the byte bound,
+// since a scaled capture runs through device emulation.
 //
 // A frame's header is what the panel maps clicks with: its JPEG's own size,
 // read as the hub reads it (jpeg.mjs mirrors image/jpeg's DecodeConfig within
 // internal/browser's JPEGHeaderBytes), and the page's device size, offset and
-// scale. A frame the hub would refuse is dropped, and one past
-// frames.max_bytes replaced by one capture at frames.oversize_scale and
-// oversize_quality, sent only if it fits; either is acknowledged to Chromium
-// at the next slot, as an older frame is, since acknowledged at once, a page
-// whose every frame passed the bound was measured running Chromium flat out.
-// The screen decodes no pixel and evaluates nothing in a page, and every
-// call it makes is in cdp.mjs's table, which refuses one off it and which the
-// suite holds to each pin.
+// scale. A frame the hub would refuse is dropped, logged. A capture past
+// frames.max_bytes is taken again at frames.oversize_scale and
+// oversize_quality, sent only if it fits; a screencast's first frame past it
+// is dropped, since the capture that would replace it would run beside the
+// screencast. The screen decodes no pixel and evaluates nothing in a page,
+// and every call it makes is in cdp.mjs's table, which refuses one off it and
+// which the suite holds to each pin.
 //
 // # The state and the check-in
 //

@@ -26,7 +26,7 @@
   - `internal/api/browserapi.TestAWatchThatCannotBeRecordedShowsNothing`
   - `internal/api/browserapi.TestAStreamIsOpenedOnlyByARequestThatNamesItsReader`
   - `internal/e2e.TestAPersonWatchesASeatsBrowserThroughItsParkInAContainer`
-- **Measured:** on 2026-11-25, on Chrome for Testing 153.0.8010.52, the newest patch of each major from 154 to 159 and Playwright's expected 159.0.8154.6, three runs each: from 154 on, a screencast held to one frame in flight keeps one frame unacknowledged and sends the last picture painted 9 to 19 ms after its acknowledgement, while 153 keeps three and sends it only once the page paints again, so on the older builds a box takes one capture of its own once its screen falls quiet; and on 2026-11-26, on a 12-core Linux host outside a container, at each pinned Chromium with its Node, a job's relay held 56 to 65 MiB resident, the supervisor 3 to 10 MiB more with its live view attached than without it, and the supervisor and Chromium together 30 to 43 MiB more while the screen was watched at two frames a second than while it was not
+- **Measured:** on 2026-11-28, on a 12-core Linux host, on Chrome for Testing 153.0.8010.52 and 157.0.8103.50, the suite's pins, and Playwright's expected 159.0.8154.6, each launched as a box's supervisor launches it: a screencast started over a still page as a box's screen starts one, with every frame and each acknowledged as it comes, sends exactly one frame (the suite's still-page case, run at each), and captures of an unchanged page encode to the same bytes (60 of 60 alike over 30 s on 159, in a container box), the two facts a box's screen rests on to leave a still page to a screencast and capture a page only while it changes; at each pin with its Node, outside a container, the supervisor and Chromium together held 2 to 22 MiB more resident while the screen was watched at up to two frames a second than while it was not, on a still page and on one that moves; and on 2026-11-26, on a 12-core Linux host outside a container, at each pinned Chromium with its Node, a job's relay held 56 to 65 MiB resident, and the supervisor 3 to 10 MiB more with its live view attached than without it
 - **Tag-status:** unreleased
 
 ## The decision
@@ -68,9 +68,9 @@ with it. The holder already serves the run; the fleet's relay brings every post
 there.
 
 **Frames over the notes poll.** The notes route is the harness's, its poll held
-for what the model reads next. A box posts its screen several times a second,
-under bounds and rates of its own, and nothing the box sends about its browser
-belongs on the route the model's notes take.
+for what the model reads next. While somebody watches, a box posts up to two
+frames a second, under bounds and rates of their own, and nothing the box sends
+about its browser belongs on the route the model's notes take.
 
 **A relay step in each runner's session gate.** Twelve gates choose a session
 each in its own way, and a step in each would be twelve copies of one rule. The

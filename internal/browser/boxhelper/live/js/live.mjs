@@ -53,7 +53,6 @@ class Live {
       clock: this.clock,
       log: this.log,
       frames: this.launch.frames,
-      major: () => this.major,
       boot: () => this.pages.boot,
       emit: (header, jpeg) => this.relay?.send(header, jpeg),
     })

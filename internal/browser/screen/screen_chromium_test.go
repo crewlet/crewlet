@@ -390,7 +390,8 @@ func TestTheBoxsScreenReachesTheHubOnlyWhileWatched(t *testing.T) {
 				"opens the screen, one past the last frame sent before it, %d", first.meta.Capture, first.meta.Seq,
 				last.Seq)
 		}
-		// A BURST OF PAINT ends on its last colour, on either arm of the screen.
+		// A BURST OF PAINT ends on its last colour, which the captures after a
+		// change send until two agree.
 		colours := make([]string, 0, 13)
 		for range 4 {
 			colours = append(colours, green.css(), yellow.css(), green.css())
