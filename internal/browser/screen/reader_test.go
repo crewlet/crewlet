@@ -143,17 +143,17 @@ func readyBrowser(major int) *types.ExecutorBrowser {
 }
 
 // EACH OUTCOME IS DECIDED WHERE IT IS KNOWN: the record decides what it can,
-// asking no holder: not_running for none or another launch's, launching, a
-// browser none, withheld or below the floor (a parked run's held box among
-// them), box_paused for a box it holds paused whatever its status, and
-// not_running naming any other status than running. Only a running record
-// whose browser relays its screen asks the holder, whose word decides; its
-// silence, a busy answer and another build's or version's are owner_silent,
-// naming the node asked, and a seat nothing holds names none. A relay never
-// heard is sent as null. Each case is a read ten seconds apart.
+// asking no holder: not_running for none, another launch's or a running one
+// whose stop is decided (ended, never running); launching; a browser none,
+// withheld or below the floor, a parked run's held box among them; box_paused
+// for a box held paused whatever the status; not_running for any other status.
+// Only a running record whose browser relays its screen asks the holder, whose
+// word decides: silence, busy, another build or version is owner_silent naming
+// the node asked, none where nothing holds the seat; an unheard relay is null.
 //
 // Mutations, each red: judge box_paused by the pause's stamp alone; judge a
-// held box before its browser; read a later version's reply as this build's.
+// held box before its browser; read a later version's reply as this build's;
+// judge a stopped run by its status alone.
 func TestEachOutcomeIsDecidedWhereItIsKnown(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -207,6 +207,8 @@ func TestEachOutcomeIsDecidedWhereItIsKnown(t *testing.T) {
 			{name: "a running record whose box is stamped paused", run: stamped, found: true,
 				want: OutcomeBoxPaused},
 			{name: "an ended run", run: ended, found: true, want: OutcomeNotRunning, status: "completed"},
+			{name: "a running record whose stop is decided", run: stopped(running()), found: true, owner: viewOwner,
+				answer: says(answerNotRunning, nil), want: OutcomeNotRunning, status: StatusEnded},
 			{name: "a holder hearing its relay", run: runOf(sandbox.StatusRunning, readyBrowser(158)), found: true,
 				owner: viewOwner, answer: says(answerReady, &View{Outcome: OutcomeReady,
 					Running: browser.RunStateRunning, RelaySeen: seen, Watchers: []Watcher{{Person: viewer,
@@ -236,7 +238,7 @@ func TestEachOutcomeIsDecidedWhereItIsKnown(t *testing.T) {
 			{name: "a seat nothing holds", run: runOf(sandbox.StatusRunning, readyBrowser(158)), found: true,
 				want: OutcomeOwnerSilent},
 		} {
-			time.Sleep(readReuse)
+			time.Sleep(readReuse) // each case a read of its own, past the last one's reuse
 			leases.set(c.owner)
 			if c.answer != nil {
 				holder.answering(c.answer)
@@ -277,6 +279,56 @@ func TestEachOutcomeIsDecidedWhereItIsKnown(t *testing.T) {
 				if raw, err := json.Marshal(st); err != nil || !strings.Contains(string(raw), `"relay_seen":null`) {
 					t.Errorf("%s: a relay never heard is sent as %s (%v), want null", c.name, raw, err)
 				}
+			}
+		}
+	})
+}
+
+// AN ANSWER CARRIES THE RECORD'S BROWSER WHATEVER ITS OUTCOME, wherever the
+// record names the launch: a launch still starting whose job's attach recorded
+// it, a run whose ending is decided, running or parked, one that ended, one
+// parked holding its box and one running; and none where no record is left or
+// it names another launch, whose browser is not the launch's.
+//
+// Mutations, each red: judge a decided ending, or a launch still starting,
+// without the record's browser.
+func TestAnAnswerCarriesTheRecordsBrowserWhateverItsOutcome(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		serveHolder(t, broker, viewOwner, says(answerReady, &View{Outcome: OutcomeReady}))
+		r := newReader(t, broker, &seatLease{owner: viewOwner})
+		parked := runOf(sandbox.StatusAwaiting, readyBrowser(158))
+		parked.SandboxID, parked.UpdatedAt = "box-1", time.Now().UTC()
+		replaced := running()
+		replaced.LaunchID = otherJob
+		for _, c := range []struct {
+			name  string
+			run   sandbox.PendingRun
+			found bool
+			want  ViewOutcome
+		}{
+			{"a launch still starting", runOf(sandbox.StatusLaunching, readyBrowser(158)), true, OutcomeLaunching},
+			{"a running run whose stop is decided", stopped(running()), true, OutcomeNotRunning},
+			{"a parked run whose loss is decided", lost(parked), true, OutcomeNotRunning},
+			{"an ended run", runOf("completed", readyBrowser(158)), true, OutcomeNotRunning},
+			{"a parked run holding its box", parked, true, OutcomeBoxPaused},
+			{"a running run", running(), true, OutcomeReady},
+			{"a record of another launch", replaced, true, OutcomeNotRunning},
+			{"no record", sandbox.PendingRun{}, false, OutcomeNotRunning},
+		} {
+			time.Sleep(readReuse) // each case a read of its own, past the last one's reuse
+			st, err := r.View(t.Context(), ViewQuery{Run: c.run, Found: c.found, TurnID: "turn-1",
+				LaunchID: uuid.MustParse(job), Viewer: uuid.New()})
+			if err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			var want *Browser
+			if c.found && c.run.LaunchID == job {
+				want = browserOf(c.run.Launch.Browser)
+			}
+			if st.Outcome != c.want || (st.Browser == nil) != (want == nil) || want != nil && *st.Browser != *want {
+				t.Errorf("%s: %s with browser %+v, want %s with %+v", c.name, st.Outcome, st.Browser, c.want, want)
 			}
 		}
 	})

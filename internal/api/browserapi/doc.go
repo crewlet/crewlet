@@ -24,9 +24,10 @@
 //
 // The record the decision read is the one the watch is judged by: a run its
 // record says is not running, or whose job has no browser to show, is refused
-// before any stream, `409 not_running` with the record's status or `409
-// no_browser` with the browser's account and the floor. A launch still
-// starting, a paused box and a running one start the stream.
+// before any stream, `409 not_running` with the record's status
+// (screen.StatusEnded once the run's ending is decided) or `409 no_browser`
+// with the browser's account and the floor. A launch still starting, a paused
+// box and a running one start the stream, unless the run's ending is decided.
 //
 // # One watch, two records
 //

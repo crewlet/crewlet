@@ -5578,7 +5578,8 @@ export interface ExecutorBrowserAnswer {
   launch_id: string;
   outcome: (typeof BROWSER_VIEW_OUTCOMES)[number];
   /** The record's status where the outcome is `not_running` (`replaced` for a
-   *  record naming another launch), "" with no record and for any other. */
+   *  record naming another launch, `ended` for a run whose ending is decided),
+   *  "" with no record and for any other. */
   status: string;
   /** The node of a holder that did not answer, for `owner_silent`; "" where
    *  nothing holds the seat or its lease could not be read, so none was asked. */

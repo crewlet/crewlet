@@ -239,6 +239,22 @@ func readyAt(hub string, view *View) func(viewRequest) *viewReply {
 // screen.
 func running() sandbox.PendingRun { return runOf(sandbox.StatusRunning, readyBrowser(158)) }
 
+// stopped is run as the store holds it once a person's stop is decided: its
+// ending and the stop on the record, whose status stays until the job is over.
+func stopped(run sandbox.PendingRun) sandbox.PendingRun {
+	run.Ending = &sandbox.RecordedEnding{ID: "ending-1", At: time.Now().UTC(), Reclaim: true}
+	run.Stop = &sandbox.RunStop{By: "founder", ByKind: "human"}
+	return run
+}
+
+// lost is run as the store holds it once a loss is decided: its ending, naming
+// why, on the record, whose status stays until the box is reclaimed.
+func lost(run sandbox.PendingRun) sandbox.PendingRun {
+	run.Ending = &sandbox.RecordedEnding{ID: "ending-1", At: time.Now().UTC(),
+		Reason: types.ExecutorFailureResumeBroken, Reclaim: true}
+	return run
+}
+
 // A FRAME THE FLEET DID NOT SEAL SHOWS NOTHING: on a followed job's subject, a
 // message whose seal was changed, one sealed under a key this node does not
 // hold, one past its validity and its channel's allowance, one the fleet
@@ -1403,6 +1419,94 @@ func TestOnlyTheRecordEndsAStream(t *testing.T) {
 	})
 }
 
+// A DECIDED ENDING ENDS THE STREAM, never shown as a relay unheard first: a
+// person's stop decided on a running record, which says running until the job
+// is over, ends it not_running, ended, at the renewal its hub's `closed` brings
+// forward, asking the holder no watch; and one decided while a renewal is out,
+// which read the record before and hears the holder's not_running after the
+// job's opening closed, ends it at that renewal. Each case is a viewer of its
+// own, so no earlier stream's unwatch holds its node's turn ([pacer]).
+//
+// Mutations, each red: judge the record by its status alone; name the record's
+// own status for its decided ending; take the holder's not_running without
+// reading the record again (the stop during a renewal).
+func TestAStreamEndsOnceItsRunsEndingIsDecided(t *testing.T) {
+	t.Parallel()
+	// following is a viewer's stream of the running job, shown ready.
+	following := func(t *testing.T) (*memory.Broker, *standIn, *recordsOf, *viewer, *Stream) {
+		t.Helper()
+		broker := memory.NewBroker()
+		holder := serveHolder(t, broker, viewOwner, says(answerReady, &View{Outcome: OutcomeReady}))
+		records := &recordsOf{run: running(), found: true}
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, records)
+		s := v.watch(t, uuid.New(), "kim")
+		if shown, err := v.drain(t, s); err != nil || lastView(shown) == nil ||
+			lastView(shown).Outcome != OutcomeReady {
+			t.Fatalf("the stream of the running job shows %v (%v), want ready", lastView(shown), err)
+		}
+		return broker, holder, records, v, s
+	}
+	endedThen := func(t *testing.T, when string, shown []Record, err error) {
+		t.Helper()
+		var ended *Ended
+		if !errors.As(err, &ended) || ended.Reason != types.WatchNotRunning || ended.Unwatchable == nil ||
+			ended.Unwatchable.Outcome != OutcomeNotRunning || ended.Unwatchable.Status != StatusEnded {
+			t.Errorf("a stop decided %s left the stream %v, showing %v, want it ended not_running (%s) then",
+				when, err, lastView(shown), StatusEnded)
+		}
+	}
+	t.Run("as it lands", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			broker, holder, records, v, s := following(t)
+			watches := func() (n int) {
+				for _, r := range holder.requests() {
+					if r.Mode == modeWatch {
+						n++
+					}
+				}
+				return n
+			}
+			before := watches()
+			// THE STOP AS IT LANDS: decided on the record, which says running
+			// until the job is over, then the job's opening closed, and its hub
+			// with it, which says so once; the holder answers not_running.
+			records.set(stopped(running()), true, nil)
+			holder.answering(says(answerNotRunning, nil))
+			time.Sleep(renewFloor)
+			out := newLiveOut(t, broker)
+			out.send(t, out.raw(t, liveMessage{Hub: "hub-1", N: 2, Kind: liveClosed}))
+			shown, err := v.drain(t, s)
+			endedThen(t, "and its hub closed", shown, err)
+			if got := watches() - before; got != 0 {
+				t.Errorf("the holder was asked to watch %d times once the stop was decided, want the record "+
+					"alone to decide", got)
+			}
+		})
+	})
+	t.Run("while a renewal is out", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			_, holder, records, v, s := following(t)
+			// THE STOP LANDS AS THE NEXT RENEWAL ASKS, having read the record
+			// before the decision: the holder, the job's opening closed by
+			// then, answers not_running.
+			landed := make(chan struct{})
+			var once sync.Once
+			holder.answering(func(viewRequest) *viewReply {
+				once.Do(func() {
+					records.set(stopped(running()), true, nil)
+					close(landed)
+				})
+				return &viewReply{Answer: answerNotRunning}
+			})
+			<-landed
+			shown, err := v.drain(t, s)
+			endedThen(t, "while a renewal was out", shown, err)
+		})
+	})
+}
+
 // A RECORD'S END CARRIES THE REFUSAL A WATCH MEETS NOW: a stream opened on a
 // launch still starting ends no_browser once the record says its browser was
 // withheld, or ready below the floor, carrying what Followers.Admit refuses a
@@ -1707,14 +1811,16 @@ func TestAPersonPastTheNodesWatcherBoundIsCountedNotTurnedAway(t *testing.T) {
 
 // A RUN THE RECORD REFUSES IS UNWATCHABLE BEFORE ANY STREAM: no record, one
 // naming another launch, one ended, no browser, one withheld and one below the
-// floor, a run parked holding its box with no browser or a withheld one among
-// them, are each refused by Admit with their outcome from the record handed,
-// its status, browser and the floor, with no record read again and nothing
-// listened to or asked.
+// floor, a run parked holding its box with no browser or a withheld one, and
+// one whose ending is decided, running, launching or parked holding its box,
+// are each refused by Admit with their outcome from the record handed, its
+// status (ended for a decided ending), browser and the floor, with no record
+// read again and nothing listened to or asked.
 //
 // Mutations, each red: admit every record, leaving the stream to end at its
-// first renewal, and the watch is not refused; judge a held box before its
-// browser, and the parked runs are admitted as box_paused.
+// first renewal; judge a held box before its browser, and the parked runs are
+// admitted as box_paused; judge a decided ending after the status, or not at
+// all, and those runs are admitted.
 func TestARunTheRecordRefusesIsUnwatchableBeforeAnyStream(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1729,6 +1835,8 @@ func TestARunTheRecordRefusesIsUnwatchableBeforeAnyStream(t *testing.T) {
 		parkedNone.SandboxID, parkedNone.UpdatedAt = "box-1", time.Now().UTC()
 		parkedWithheld := runOf(sandbox.StatusAwaiting, withheld)
 		parkedWithheld.SandboxID, parkedWithheld.UpdatedAt = "box-1", time.Now().UTC()
+		parked := runOf(sandbox.StatusAwaiting, readyBrowser(158))
+		parked.SandboxID, parked.UpdatedAt = "box-1", time.Now().UTC()
 		for _, c := range []struct {
 			name   string
 			run    sandbox.PendingRun
@@ -1745,6 +1853,10 @@ func TestARunTheRecordRefusesIsUnwatchableBeforeAnyStream(t *testing.T) {
 				true, OutcomeLiveViewUnavailable, ""},
 			{"a parked run holding its box, with no browser", parkedNone, true, OutcomeNoBrowser, ""},
 			{"a parked run holding its box, its browser withheld", parkedWithheld, true, OutcomeWithheld, ""},
+			{"a running run whose stop is decided", stopped(running()), true, OutcomeNotRunning, StatusEnded},
+			{"a launch still starting whose stop is decided", stopped(runOf(sandbox.StatusLaunching, nil)), true,
+				OutcomeNotRunning, StatusEnded},
+			{"a parked run holding its box, its loss decided", lost(parked), true, OutcomeNotRunning, StatusEnded},
 		} {
 			_, err := v.f.Admit(WatchSpec{Run: c.run, Found: c.found, LaunchID: uuid.MustParse(job),
 				Session: uuid.New(), Person: uuid.New(), Name: "jane"})

@@ -170,13 +170,13 @@
 // moves on every post and poll; past [RelaySilent] with nothing heard the
 // view says so, counted from the hub's start for a relay never heard.
 //
-// A hub closed while watched, its opening ended by a recovery, a relaunch or
-// its seat's release, broadcasts `closed` once, so each follower asks again as
-// soon as its pace allows rather than at its next renewal. The hub hands it to
-// its sender and never waits on the broker. A node's teardown releases its
-// seats, closing their hubs, before it closes the publisher
-// ([Publisher.Close]), which sends every `closed` a sender still holds before
-// it cancels any.
+// A hub closed while watched, its opening ended by its run's ending, a
+// recovery, a relaunch or its seat's release, broadcasts `closed` once, so
+// each follower asks again as soon as its pace allows rather than at its next
+// renewal. The hub hands it to its sender and never waits on the broker. A
+// node's teardown releases its seats, closing their hubs, before it closes the
+// publisher ([Publisher.Close]), which sends every `closed` a sender still
+// holds before it cancels any.
 //
 // # A viewer's node follows each job once
 //
@@ -194,8 +194,9 @@
 // at most 7,200 of a viewer node's watch and unwatch ids a launch for the two
 // hours it keeps each ([ClockAllowance]), 720 at the renewals' pace, and with
 // the reads' 720 ([readReuse]) 7,920, about 0.8 MB. A renewal reads the run's
-// record and names the node's people, at most [MaxNodeWatchers] and a count of
-// the rest. A watch names at least one, since one naming nobody would have the
+// record, again where the holder answers that it serves no screen for the job,
+// and names the node's people, at most [MaxNodeWatchers] and a count of the
+// rest. A watch names at least one, since one naming nobody would have the
 // hub take a lease and the box capture for nobody: a watch whose people all
 // left while it waited its turn is not asked, and its turn goes back to the
 // pace, which bounds asks, not turns, so the unwatch the follower then owes,
@@ -216,44 +217,55 @@
 // Only the run's record ends a stream ([Ended]): not_running, or no_browser
 // where the launch's browser turned out none, withheld or below the floor,
 // each end carrying the refusal a watch of that record meets before any
-// stream. A holder's silence, a seat moving and a relay gone quiet each show
-// an outcome and end nothing, and a run parked on a question stays watched,
-// box_paused, until the record names the next launch. A watch is judged first
-// ([Followers.Admit]), reading and starting nothing, and one the record gives
-// nothing to stream is refused there by the same judge ([Unwatchable]); only
-// the [Admission] it makes starts the stream ([Followers.Watch]), so a watch
-// can be recorded before the holder is asked or anybody is named to it. A
-// person's fifth stream of a job on a node supersedes their oldest
-// ([MaxStreamsPerPerson]). The job's last stream to close has its follower
-// unwatch, its turn allowing, where a watch went out since its last unwatch,
-// answered or not, and the follower stays the job's until it has, so a stream
-// opened meanwhile rejoins it rather than starting another: one that joins
-// before the unwatch's ask began, while a renewal is out or the unwatch waits
-// its turn, asks nothing until the next renewal, and one that joins once it
-// began has the follower renew at once, its turn allowing, since the unwatch
-// may have landed; a stream opened once the follower went starts another. A
-// drain ends every stream draining and unwatches; a follower that cannot
-// listen ends its streams failed. A stream holds its newest view and frame, a
-// newer replacing one unsent, so a reader that lags is handed the newest,
-// never a backlog, and its view marks its person among the watchers, naming
-// nobody by id ([StreamView]).
+// stream. A run whose ending is decided ends it not_running, naming
+// [StatusEnded], at the first renewal after the decision, which its hub's
+// `closed` brings forward: a stop or a loss closes the job's opening, and its
+// hub, before the job is over, and its record says running until it is, beside
+// which the holder's not_running would read as a relay not yet heard. So a
+// holder serving no screen for the job is believed only where the record, read
+// again, still leaves the outcome to it: a stop's or a loss's ending is
+// decided, and a collection's claim made, before the opening closes, so a
+// renewal that read the record before and asked after ends the stream there,
+// never showing helper_silent first. A holder's silence, a seat moving and a
+// relay gone quiet each show an outcome and end nothing, and a run parked on a
+// question stays watched, box_paused, until the record names the next launch
+// or its ending is decided. A watch is judged first ([Followers.Admit]),
+// reading and starting nothing, and one the record gives nothing to stream is
+// refused there by the same judge ([Unwatchable]); only the [Admission] it
+// makes starts the stream ([Followers.Watch]), so a watch can be recorded
+// before the holder is asked or anybody is named to it. A person's fifth
+// stream of a job on a node supersedes their oldest ([MaxStreamsPerPerson]).
+// The job's last stream to close has its follower unwatch, its turn allowing,
+// where a watch went out since its last unwatch, answered or not, and the
+// follower stays the job's until it has, so a stream opened meanwhile rejoins
+// it rather than starting another: one that joins before the unwatch's ask
+// began, while a renewal is out or the unwatch waits its turn, asks nothing
+// until the next renewal, and one that joins once it began has the follower
+// renew at once, its turn allowing, since the unwatch may have landed; a
+// stream opened once the follower went starts another. A drain ends every
+// stream draining and unwatches; a follower that cannot listen ends its
+// streams failed. A stream holds its newest view and frame, a newer replacing
+// one unsent, so a reader that lags is handed the newest, never a backlog, and
+// its view marks its person among the watchers, naming nobody by id
+// ([StreamView]).
 //
 // # The query carries no page words
 //
 // What a person reading a run is told of its browser ([Status], [Reader]) is
 // judged first from the run's record, the one the API's decision read, by the
-// judge the followers share: no record, or one naming another launch, is
-// not_running; a launch still starting, launching; a browser none, withheld
-// or ready below the floor ([browser.MinChromiumMajor]) says so; a box the
-// record holds paused is box_paused whatever the run's status, so a run parked
-// on a question reads paused, not gone; any other status than running is
-// not_running. Only a running record whose browser relays its screen is asked
-// of the seat's holder, in read mode, which takes no lease and carries no
-// frame, and whose view has no tabs, boot or rev: no title or address of the
-// page reaches a reader who is not watching. A holder that does not answer
-// within the fleet's read budget, a busy one included, is owner_silent,
-// naming its node; one holding the seat and serving no screen for a job the
-// record says runs is helper_silent, its relay not yet heard.
+// judge the followers share: no record, one naming another launch, or one
+// whose ending is decided is not_running; a launch still starting, launching;
+// a browser none, withheld or ready below the floor
+// ([browser.MinChromiumMajor]) says so; a box the record holds paused is
+// box_paused whatever the run's status, so a run parked on a question reads
+// paused, not gone; any other status than running is not_running. Only a
+// running record whose browser relays its screen is asked of the seat's
+// holder, in read mode, which takes no lease and carries no frame, and whose
+// view has no tabs, boot or rev: no title or address of the page reaches a
+// reader who is not watching. A holder that does not answer within the fleet's
+// read budget, a busy one included, is owner_silent, naming its node; one
+// holding the seat and serving no screen for a job the record says runs is
+// helper_silent, its relay not yet heard.
 //
 // The asker reads the seat's lease, asks the incarnation it names on that
 // node's subject, carrying the wait it waits, and believes only a reply bound

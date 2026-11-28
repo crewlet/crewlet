@@ -108,6 +108,13 @@ func (h heard) shown() (ViewOutcome, string) {
 	return OutcomeOwnerSilent, h.node
 }
 
+// servesNoScreen reports whether the holder said it holds the seat and serves
+// no screen for the job: no opening of it, or one serving no browser, an
+// opening that ended as it was asked among them.
+func (h heard) servesNoScreen() bool {
+	return h.answered && (h.reply.Answer == answerNotRunning || h.reply.Answer == answerNoScreen)
+}
+
 // ask asks the holder of run's seat q about launch, within [askBudget]: the
 // incarnation the seat's lease names, on its node's view subject, believing
 // only a reply bound to the request, and the incarnation's own over another

@@ -237,13 +237,15 @@ func followersOver(t *testing.T, heard *fleet, records *runs, leases coord.Lease
 // A RUN WITH NO BROWSER TO WATCH IS REFUSED BEFORE THE STREAM STARTS, by the
 // record the decision read, over the node's real followers: `409 not_running`
 // with the record's status for no record, a launch a later one replaced and a
-// run that no longer runs with no box held; `409 no_browser` with the
-// browser's account and the floor for none, withheld and below the floor; and
-// a parameter the stream does not take is `400 bad_params`. Nothing is audited
-// and no follower asks or listens. A parked run holding its box is no refusal:
-// it is watched as `box_paused` until the record names the next launch.
+// run that no longer runs with no box held, and `ended` for a running one whose
+// stop is decided; `409 no_browser` with the browser's account and the floor
+// for none, withheld and below the floor; and a parameter the stream does not
+// take is `400 bad_params`. Nothing is audited and no follower asks or listens.
+// A parked run holding its box is no refusal: it is watched as `box_paused`
+// until the record names the next launch or its ending is decided.
 //
-// Mutation: start the stream and end it, and every case answers 200.
+// Mutations, each red: start the stream and end it, and every case answers
+// 200; judge the record by its status alone, and the stopped run's is 200.
 func TestARunWithNoBrowserToWatchIsRefusedBeforeTheStreamStarts(t *testing.T) {
 	t.Parallel()
 	with := func(change func(*sandbox.PendingRun)) sandbox.PendingRun {
@@ -264,6 +266,10 @@ func TestARunWithNoBrowserToWatchIsRefusedBeforeTheStreamStarts(t *testing.T) {
 			frames, http.StatusConflict, httpjson.CodeNotRunning, map[string]any{"status": sandbox.StatusReplaced}},
 		{"a run that no longer runs", new(with(func(r *sandbox.PendingRun) { r.Status = sandbox.StatusResumed })),
 			frames, http.StatusConflict, httpjson.CodeNotRunning, map[string]any{"status": sandbox.StatusResumed}},
+		{"a running run whose stop is decided", new(with(func(r *sandbox.PendingRun) {
+			r.Ending = &sandbox.RecordedEnding{ID: "ending-1", Reclaim: true}
+			r.Stop = &sandbox.RunStop{By: "founder", ByKind: "human"}
+		})), frames, http.StatusConflict, httpjson.CodeNotRunning, map[string]any{"status": screen.StatusEnded}},
 		{"no browser", new(with(func(r *sandbox.PendingRun) { r.Launch.Browser = nil })), frames,
 			http.StatusConflict, httpjson.CodeNoBrowser, map[string]any{"outcome": "no_browser", "reason": "",
 				"cause": "", "floor": float64(browser.MinChromiumMajor), "chromium_major": float64(0)}},

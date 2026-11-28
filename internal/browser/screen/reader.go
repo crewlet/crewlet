@@ -28,8 +28,9 @@ type Status struct {
 	LaunchID uuid.UUID   `json:"launch_id"`
 	Outcome  ViewOutcome `json:"outcome"`
 	// RecordStatus is the record's status where the outcome is not_running,
-	// sandbox.StatusReplaced for one naming another launch, and "" with no
-	// record or for any other outcome.
+	// sandbox.StatusReplaced for one naming another launch, [StatusEnded] for
+	// one whose ending is decided, and "" with no record or for any other
+	// outcome.
 	RecordStatus string `json:"status"`
 	// Node is the node of a holder that did not answer, for owner_silent;
 	// "" for any other outcome, and for a seat nothing holds or whose lease

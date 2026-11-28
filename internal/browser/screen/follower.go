@@ -80,8 +80,8 @@ type WatchSpec struct {
 
 // Unwatchable is a launch its record gives nothing to stream, refused before
 // any stream starts by the judge every end follows: not_running, with the
-// record's status, or a browser none, withheld or below the floor, with the
-// record's browser and the floor.
+// record's status, sandbox.StatusReplaced or [StatusEnded], or a browser none,
+// withheld or below the floor, with the record's browser and the floor.
 type Unwatchable struct {
 	Outcome ViewOutcome
 	Status  string
@@ -735,49 +735,22 @@ func (j *follower) poke() {
 	}
 }
 
-// renew reads the job's record and judges it: where it says the launch no
-// longer runs, or gives it no browser to watch, every stream ends and over is
-// true. An unreadable record ends nothing: the last one read stands. Where it
-// runs the launch with a browser that relays its screen the holder is asked to
+// renew reads the job's record and judges it ([follower.judged]), and where it
+// runs the launch with a browser that relays its screen asks the holder to
 // watch once the node's pace allows ([pacer]), naming the node's people as
 // they then stand. A watch names at least one person, since one naming nobody
 // would have the box capture for nobody: one whose people all left while it
 // waited its turn asks nothing and hands the turn back, for the unwatch the
-// follower then owes. soon is true where the next renewal comes at the floor's
-// pace: a launch still starting, a reply that took no lease, or a turn handed
-// back, so a stream joining meanwhile is named within the floor.
+// follower then owes. A holder serving no screen for the job is believed only
+// where the record, read again, still leaves the outcome to it. over is true
+// where the record ended every stream; soon where the next renewal comes at
+// the floor's pace: a launch still starting, a reply that took no lease, or a
+// turn handed back, so a stream joining meanwhile is named within the floor.
 func (j *follower) renew(ctx context.Context) (soon, over bool) {
-	run, found, err := j.f.records.Get(ctx, j.turnID)
-	if ctx.Err() != nil {
-		return false, false
+	run, v, over := j.judged(ctx)
+	if over || ctx.Err() != nil {
+		return false, over
 	}
-	j.mu.Lock()
-	if err != nil {
-		log.WarnContext(ctx, "executor_browser_record_unread", "turn_id", j.turnID, "launch_id", j.launch.String(),
-			"error", err.Error(), "detail", "the run's record could not be read, so the stream shows what the "+
-				"last one read said and ends nothing")
-		run, found = j.run, j.found
-	}
-	j.found = found
-	if found {
-		j.run = run
-	}
-	v := judge(run, found, j.launch)
-	var end *Ended
-	switch v.outcome {
-	case OutcomeNotRunning:
-		end = &Ended{Reason: types.WatchNotRunning, Unwatchable: v.unwatchable()}
-	case OutcomeNoBrowser, OutcomeWithheld, OutcomeLiveViewUnavailable:
-		end = &Ended{Reason: types.WatchNoBrowser, Unwatchable: v.unwatchable()}
-	}
-	if end != nil {
-		j.mu.Unlock()
-		j.f.forget(j, end)
-		return false, true
-	}
-	j.verdict = v
-	j.pushLocked()
-	j.mu.Unlock()
 	if !v.relays {
 		// NOTHING TO ASK: a launch still starting, asked again at the floor's
 		// pace, or a run parked on a question holding its box, re-read at the
@@ -810,12 +783,62 @@ func (j *follower) renew(ctx context.Context) (soon, over bool) {
 	if err != nil {
 		log.ErrorContext(ctx, "executor_browser_follow_unasked", "turn_id", j.turnID, "error", err.Error())
 	}
+	if h.servesNoScreen() {
+		// THE RECORD, READ AGAIN, BEFORE THE HOLDER'S NO SCREEN: a stop's or a
+		// loss's ending is decided, and a collection's claim made, before the
+		// job's opening closes, so a renewal that read the record before and
+		// asked after ends the stream here (the package doc's "A viewer's node
+		// follows each job once").
+		if _, _, ended := j.judged(ctx); ended || ctx.Err() != nil {
+			return false, ended
+		}
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.asking = false
 	soon = j.tookLocked(h)
 	j.pushLocked()
 	return soon, false
+}
+
+// judged reads the job's record and judges it: where it says the launch no
+// longer runs, or gives it no browser to watch, every stream ends and over is
+// true; otherwise its verdict is what the streams are shown. An unreadable
+// record ends nothing: the last one read stands, and is the one answered.
+// Where ctx ends first, nothing is judged.
+func (j *follower) judged(ctx context.Context) (_ sandbox.PendingRun, _ verdict, over bool) {
+	run, found, err := j.f.records.Get(ctx, j.turnID)
+	if ctx.Err() != nil {
+		return sandbox.PendingRun{}, verdict{}, false
+	}
+	j.mu.Lock()
+	if err != nil {
+		log.WarnContext(ctx, "executor_browser_record_unread", "turn_id", j.turnID, "launch_id", j.launch.String(),
+			"error", err.Error(), "detail", "the run's record could not be read, so the stream shows what the "+
+				"last one read said and ends nothing")
+		run, found = j.run, j.found
+	}
+	j.found = found
+	if found {
+		j.run = run
+	}
+	v := judge(run, found, j.launch)
+	var end *Ended
+	switch v.outcome {
+	case OutcomeNotRunning:
+		end = &Ended{Reason: types.WatchNotRunning, Unwatchable: v.unwatchable()}
+	case OutcomeNoBrowser, OutcomeWithheld, OutcomeLiveViewUnavailable:
+		end = &Ended{Reason: types.WatchNoBrowser, Unwatchable: v.unwatchable()}
+	}
+	if end != nil {
+		j.mu.Unlock()
+		j.f.forget(j, end)
+		return run, v, true
+	}
+	j.verdict = v
+	j.pushLocked()
+	j.mu.Unlock()
+	return run, v, false
 }
 
 // watchersLocked is the distinct people of the job's streams, sorted by name,
