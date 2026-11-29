@@ -223,7 +223,11 @@ export function useCreateArtifact(): CreateArtifact {
         );
         for (let retry = 0; retry < BATCH_RETRIES; retry++) {
           if (result.verdict !== "unknown" && result.verdict !== "rate_limited") break;
-          const wait = result.verdict === "rate_limited" ? (result.retryAfterMs ?? 1000) : 500;
+          // A SPENT BUDGET IS WAITED A SECOND AT LEAST, the least the engine
+          // names: a zero, or no header, sent again at once meets the same
+          // refusal, and both retries are spent in a millisecond.
+          const wait =
+            result.verdict === "rate_limited" ? Math.max(result.retryAfterMs ?? 0, 1_000) : 500;
           await new Promise((settle) => setTimeout(settle, wait));
           result = resultOf(
             await keyedWrite({ ...writeData(id, batch, client, { via: "dashboard" }), key }),

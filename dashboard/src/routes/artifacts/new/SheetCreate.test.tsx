@@ -10,7 +10,10 @@ import { LayerHost, ToastProvider } from "@crewlethq/ui";
 import { Router } from "~/app/router.tsx";
 import { TestClient } from "~/test/client.tsx";
 import { ViewerProvider } from "~/lib/viewer.ts";
+import { RETRY_AFTER_MAX_MS } from "~/contract/retry.ts";
 import { keyedWrite, type KeyedAnswer, type KeyedRequest } from "~/lib/keyedWrite.ts";
+import { RestError } from "~/protocol/index.ts";
+import { settled } from "~/test/settle.ts";
 import { SheetCreate } from "./SheetCreate.tsx";
 import { draftField, openFrame, setDraft } from "../draftTesting.ts";
 
@@ -184,6 +187,63 @@ test("a refused row batch still opens the sheet, and says how many rows went in"
   fireEvent.click(create());
   await waitFor(() => expect(location.hash).toBe(`#/artifacts/${ID}`));
   expect(await screen.findByText("The sheet was made, and its rows were not written")).toBeTruthy();
+});
+
+// A SPENT WRITE BUDGET IS WAITED OUT FOR THE WAIT IT NAMED, a second at least
+// and thirty seconds at most (`throttledWaitMs`). A zero, or no header, sent
+// again at once meets the same refusal; an hour unbounded holds the new
+// sheet's rows for the hour, and a month, past 2^31-1 ms, fires the timer at
+// once: either way the batch's retries are spent in a millisecond.
+// Mutations: drop the floor; wait the header unbounded.
+test("a row batch the write budget refused is sent again after the wait it named, a second at least and thirty seconds at most", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    for (const [after, waited] of [
+      [null, 1_000],
+      [0, 1_000],
+      [3, 3_000],
+      [3600, RETRY_AFTER_MAX_MS],
+      [2592000, RETRY_AFTER_MAX_MS],
+    ] as const) {
+      const said = `Retry-After: ${after ?? "none"}`;
+      sent.length = 0;
+      let refused = false;
+      vi.mocked(keyedWrite).mockImplementation(async (req: KeyedRequest): Promise<KeyedAnswer> => {
+        sent.push(req);
+        if (req.path === "/artifacts") {
+          return { kind: "done", pending: false, body: { artifact: ID } };
+        }
+        if (req.path.endsWith("/data/writes") && !refused) {
+          refused = true;
+          return {
+            kind: "refused",
+            text: "Slow down",
+            stale: false,
+            error: new RestError(429, { error: "write_budget" }, after, true),
+          };
+        }
+        return { kind: "done", pending: false, body: { verdict: "applied", seq: 1 } };
+      });
+      const writes = () => sent.filter((r) => r.path.endsWith("/data/writes")).length;
+      const { unmount } = mount();
+      fireEvent.change(screen.getByRole("textbox", { name: "Sheet title" }), {
+        target: { value: "Launch plan" },
+      });
+      fireEvent.click(screen.getByRole("radio", { name: /Tracker/ }));
+      fireEvent.click(create());
+      await settled(() => sent.length);
+      expect(writes(), said).toBe(1);
+      await act(() => vi.advanceTimersByTimeAsync(waited - 1));
+      expect(writes(), said).toBe(1);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      await settled(() => sent.length);
+      expect(writes(), said).toBe(2);
+      expect(location.hash, said).toBe(`#/artifacts/${ID}`);
+      unmount();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a press on a header opens its settings; Add column appends one and opens it", () => {

@@ -50,7 +50,7 @@ import type {
   LiveSocket,
   LogPosition,
 } from "~/protocol/index.ts";
-import { QueryError, RestError } from "~/protocol/index.ts";
+import { QueryError, RestError, throttledWaitMs } from "~/protocol/index.ts";
 import { DATA_BATCH_MAX_OPS, DATA_QUERY_MAX_ROWS } from "~/contract/artifactsworkspace.ts";
 import { keyedWrite, type KeyedAnswer, type KeyedRequest } from "../keyedWrite.ts";
 import { undoData, writeData, type DataVia } from "./api.ts";
@@ -90,7 +90,11 @@ export type WriteResult =
       reason: string;
       conflict?: DataDoc[];
     }
-  /** Nothing was decided: this node's write budget is spent, and the same write may be sent again after the wait. */
+  /**
+   * Nothing was decided: this node's write budget is spent, and the same write
+   * may be sent again after the wait its `Retry-After` names, read by
+   * `throttledWaitMs`; `retryAfterMs` is absent where it named none.
+   */
   | { verdict: "rate_limited"; reason: string; retryAfterMs?: number }
   /** Nobody could establish whether it landed; Retry sends exactly it again. */
   | { verdict: "unknown"; reason: string };
@@ -983,10 +987,11 @@ export function resultOf(answer: KeyedAnswer): WriteResult {
   const err = answer.error;
   if (!err) return { verdict: "invalid", reason: answer.text };
   if (err.status === 429) {
+    const wait = throttledWaitMs(err.retryAfterSeconds);
     return {
       verdict: "rate_limited",
       reason: refusedReason(err, answer.text),
-      ...(err.retryAfterSeconds !== null ? { retryAfterMs: err.retryAfterSeconds * 1000 } : {}),
+      ...(wait !== null ? { retryAfterMs: wait } : {}),
     };
   }
   // THE APPLIER'S VERDICT IN THE READER'S WORDS. Its own detail names the

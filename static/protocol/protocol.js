@@ -2498,6 +2498,9 @@ var auth = {
 * where waiting will not change the answer: a log at its byte ceiling, a
 * record this node cannot decode, a barrier its broker refused.
 *
+* A `429`'S WAIT IS READ HERE TOO, apart from a hint ([throttledWaitMs]): a
+* budget, the engine's or a proxy's, saying when it takes the request again.
+*
 * PURE ARITHMETIC OVER A NUMBER, bounded by the engine's own ceiling
 * {@link RETRY_AFTER_MAX_MS}, declared in `contract/retry.ts` beside the
 * fallback a caller waits when an answer carried no hint at all.
@@ -2522,6 +2525,21 @@ var auth = {
 function retryAfterMs(seconds) {
 	if (!(seconds > 0)) return null;
 	return Math.min(seconds * 1e3, RETRY_AFTER_MAX_MS);
+}
+/**
+* The wait a `429`'s `Retry-After` of `seconds` names, in milliseconds, or
+* `null` where it named none: what an absent header means is the caller's,
+* as is the least it waits.
+*
+* NOT [retryAfterMs]: a budget's zero is "now", where a hint's is "never on a
+* timer".
+*
+* BOUNDED AS A HINT IS, though the engine's budgets name a few seconds: the
+* bound cuts a proxy's header or a date far off, which unbounded holds a
+* screen for as long as it names, or past 2^31-1 ms fires its timer at once.
+*/
+function throttledWaitMs(seconds) {
+	return seconds === null ? null : Math.min(seconds * 1e3, RETRY_AFTER_MAX_MS);
 }
 // src/protocol/socket.ts
 /**
@@ -5630,4 +5648,4 @@ function refusalOf(tool, opId, err, floors) {
 		opId
 	};
 }
-export { BROKER_FINDING_KINDS, BROKER_KINDS, BROKER_REMOVE_TIMEOUT_MS, DETAILED_QUERY_ERRORS, LiveSocket, PHASE_RECORD_TYPES, QueryError, REQUEST_TIMEOUT_MS, RestError, SESSION_KEEPALIVE_MS, SessionFloors, SessionKeepAlive, Store, act, api, auth, confirmStepUp, currentSessionNeed, domainsOf, isAbort, isLogRefusal, keepsOperation, lastAnsweredAt, layoutOpID, needSession, newActOpID, newGateOpID, onSessionNeed, onStepUpAsked, pathSegment, queryErrorCode, refusedGrants, rest, retryAfterMs, retryAfterSeconds, sessionNeedsEnrolment, sessionRestored, setStepUpConfirmer, setTabReader, stepUpAsked, unavailableRetryMs, whenRequestsSettle };
+export { BROKER_FINDING_KINDS, BROKER_KINDS, BROKER_REMOVE_TIMEOUT_MS, DETAILED_QUERY_ERRORS, LiveSocket, PHASE_RECORD_TYPES, QueryError, REQUEST_TIMEOUT_MS, RestError, SESSION_KEEPALIVE_MS, SessionFloors, SessionKeepAlive, Store, act, api, auth, confirmStepUp, currentSessionNeed, domainsOf, isAbort, isLogRefusal, keepsOperation, lastAnsweredAt, layoutOpID, needSession, newActOpID, newGateOpID, onSessionNeed, onStepUpAsked, pathSegment, queryErrorCode, refusedGrants, rest, retryAfterMs, retryAfterSeconds, sessionNeedsEnrolment, sessionRestored, setStepUpConfirmer, setTabReader, stepUpAsked, throttledWaitMs, unavailableRetryMs, whenRequestsSettle };

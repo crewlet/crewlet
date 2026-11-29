@@ -52,10 +52,9 @@ import {
   BROWSER_STREAM_VERSION,
 } from "../contract/browser.ts";
 import { READER_HEADER } from "../contract/identity.ts";
-import { RETRY_AFTER_MAX_MS } from "../contract/retry.ts";
 import { readableAnswer, readableUnwatchable } from "./browserAnswer.ts";
 import { isAbort, openStream, pathSegment, RestError, streamRefusal } from "./rest.ts";
-import { retryAfterMs } from "./retry.ts";
+import { retryAfterMs, throttledWaitMs } from "./retry.ts";
 import { readerHeaders } from "./signin.ts";
 import type {
   BrowserStreamEnd,
@@ -418,10 +417,9 @@ function answerTo(err: RestError): BrowserStreamStop | number {
     const wait = retryAfterMs(err.retryHint);
     return wait === null ? { code: "refused", error: err } : wait;
   }
-  // BOUNDED AT RETRY_AFTER_MAX_MS, as `retryAfterMs` bounds a hint: the
-  // engine refuses a watch with no 429, and a proxy's header can name a
-  // month, where a timer past 2^31-1 ms fires at once.
-  if (err.status === 429) return Math.min((err.retryAfterSeconds ?? 0) * 1000, RETRY_AFTER_MAX_MS);
+  // A PROXY'S, since the engine refuses a watch with no 429: its wait, read by
+  // `throttledWaitMs`, or the backoff alone where it names none.
+  if (err.status === 429) return throttledWaitMs(err.retryAfterSeconds) ?? 0;
   if (err.status >= 400 && err.status < 500 && err.status !== 408) {
     return { code: "refused", error: err };
   }

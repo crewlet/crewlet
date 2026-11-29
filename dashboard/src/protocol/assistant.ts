@@ -57,9 +57,8 @@
 // RELATIVE, not through `~`: protocol/ is also built alone as protocol.js,
 // where the alias does not exist.
 import { ASSISTANT_PROTOCOL_VERSION } from "../contract/assistant.ts";
-import { RETRY_AFTER_MAX_MS } from "../contract/retry.ts";
 import { isAbort, pathSegment, rest, RestError } from "./rest.ts";
-import { retryAfterMs } from "./retry.ts";
+import { retryAfterMs, throttledWaitMs } from "./retry.ts";
 import {
   ASSISTANT_STALL_MS,
   assistantEventId,
@@ -346,10 +345,7 @@ export function openTurnStream(
         }
         told = hinted;
       } else if (err instanceof RestError && err.status === 429) {
-        // BOUNDED AT RETRY_AFTER_MAX_MS, as `retryAfterMs` bounds a hint: a
-        // proxy's header can name a month, and a timer past 2^31-1 ms fires
-        // at once.
-        told = Math.min((err.retryAfterSeconds ?? 0) * 1000, RETRY_AFTER_MAX_MS);
+        told = throttledWaitMs(err.retryAfterSeconds) ?? 0;
       }
       return false;
     } finally {

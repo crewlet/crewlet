@@ -22,11 +22,12 @@
  *  - `derived` (a calculation): whenever any dataset it stands on is read.
  *
  * A read the engine's budget turned away (`429 read_budget`) is asked again
- * once the wait it named is over, keeping the rows already drawn.
+ * once the wait it named is over, a second at least and thirty seconds at
+ * most (`throttledWaitMs`), keeping the rows already drawn.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RestError } from "~/protocol/index.ts";
+import { RestError, throttledWaitMs } from "~/protocol/index.ts";
 import type { DashboardBoardAnswer, DashboardBoardDataset } from "~/protocol/index.ts";
 import { useRest, type RestResult } from "~/lib/useRest.ts";
 import { useAgents, useTokens } from "~/lib/store-hooks.ts";
@@ -134,7 +135,7 @@ export function useBoardData(
           if (err instanceof RestError && err.status === 429 && err.code === "read_budget") {
             // THE BUDGET REFILLS: keep what is drawn and ask again once it
             // has, by the wait the engine named.
-            const wait = Math.max(err.retryAfterSeconds ?? 1, 1) * 1000;
+            const wait = Math.max(throttledWaitMs(err.retryAfterSeconds) ?? 0, 1_000);
             retries.current.set(
               dataset,
               setTimeout(() => readOne(dataset), wait),

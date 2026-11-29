@@ -22,7 +22,7 @@ export {
   unavailableRetryMs,
 } from "./socket.ts";
 export type { RoomListener } from "./socket.ts";
-export { retryAfterMs } from "./retry.ts";
+export { retryAfterMs, throttledWaitMs } from "./retry.ts";
 export { api } from "./api.ts";
 export {
   pathSegment,
