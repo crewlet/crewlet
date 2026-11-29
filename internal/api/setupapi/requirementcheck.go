@@ -120,8 +120,7 @@ func (s *Service) judgeRequirement(ctx context.Context, q AccessQuery, req setup
 		if req.Present {
 			return StepDone, req.Label + " is signed in."
 		}
-		return StepUnchecked, "Sign in with the button on the integration's page; Crewlet keeps the sign-in " +
-			"and its next pass uses it."
+		return StepMissing, "Nobody has signed in yet: sign in with the button on the integration's page."
 	}
 	switch {
 	case !req.Present:

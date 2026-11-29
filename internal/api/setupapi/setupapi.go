@@ -886,6 +886,9 @@ func (s *Service) one(w http.ResponseWriter, r *http.Request) {
 		}
 		state.SSH = servers
 	}
+	// THE REVISION IT WAS READ AT, which a change prepared from it is sent
+	// under (If-Match), so it cannot overwrite a value changed since.
+	w.Header().Set("ETag", `"`+fc.revision+`"`)
 	httpjson.Write(w, http.StatusOK, state)
 }
 
@@ -2655,6 +2658,7 @@ func (s *Service) stateFor(
 	if !ok {
 		return state, false
 	}
+	s.fillConsents(ctx, kind, state.Requirements)
 	return withLoopFindings(state, s.loopFindings(ctx, kind)), true
 }
 
