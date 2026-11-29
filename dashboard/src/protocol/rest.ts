@@ -925,10 +925,11 @@ export interface OpenedStream {
  * ([readerHeaders], so a browser that changed hands is refused
  * `reader_changed` and the tab handed over), no browser cache in front of it,
  * and a refusal read as every one is ([refused]), a `401` sending the reader
- * to sign in exactly as a request's does. Only the STATUS LINE has a
- * deadline ([REQUEST_TIMEOUT_MS]); the body runs for as long as the engine
- * keeps it open, and the caller decides when a quiet stream has stalled,
- * since only the caller knows how often the engine promised to speak.
+ * to sign in exactly as a request's does. Only the ANSWER has a deadline
+ * ([REQUEST_TIMEOUT_MS]): its status line, and a refusal's body, which is
+ * read whole within it as a request's is. A stream's body runs for as long
+ * as the engine keeps it open, and the caller decides when a quiet stream has
+ * stalled, since only the caller knows how often the engine promised to speak.
  *
  * NOT COUNTED IN FLIGHT ([whenRequestsSettle]), for a download's reason: a
  * stream may run for minutes, and it sets no cookie.
@@ -965,10 +966,9 @@ export async function openStream(path: string, options: StreamOptions): Promise<
       signal: controller.signal,
     });
   } catch (err) {
+    clearTimeout(timer);
     release();
     throw unanswered(err);
-  } finally {
-    clearTimeout(timer);
   }
   // ANSWERED ONCE, here, and never per chunk ([lastAnsweredAt]).
   answeredAt = Date.now();
@@ -977,14 +977,26 @@ export async function openStream(path: string, options: StreamOptions): Promise<
   // NO CONTENT IS AN ANSWER, not an unreadable one: a browser hands a 204
   // no body, and reading it as a failure would dial it again.
   if (response.status === 204) {
+    clearTimeout(timer);
     release();
     return { read: async () => null, noContent: true, contentType, marked };
   }
   if (!response.ok || response.body === null) {
-    const refusal = await refused(response);
-    release();
-    throw refusal;
+    // A REFUSAL'S BODY IS STILL THE ANSWER, read under its deadline: a
+    // gateway that sends a status and never finishes the body held the
+    // caller, whose stall is armed only once a stream is open, for ever.
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (err) {
+      throw unanswered(err);
+    } finally {
+      clearTimeout(timer);
+      release();
+    }
+    throw await refused(response, text);
   }
+  clearTimeout(timer);
   const reader = response.body.getReader();
   // AN ABORT ENDS A READ IN FLIGHT: a body whose connection a proxy dropped
   // without a word never errors, so a caller that judged the stream stalled

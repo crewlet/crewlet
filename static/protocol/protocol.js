@@ -2147,10 +2147,11 @@ async function blob(path, signal) {
 * ([readerHeaders], so a browser that changed hands is refused
 * `reader_changed` and the tab handed over), no browser cache in front of it,
 * and a refusal read as every one is ([refused]), a `401` sending the reader
-* to sign in exactly as a request's does. Only the STATUS LINE has a
-* deadline ([REQUEST_TIMEOUT_MS]); the body runs for as long as the engine
-* keeps it open, and the caller decides when a quiet stream has stalled,
-* since only the caller knows how often the engine promised to speak.
+* to sign in exactly as a request's does. Only the ANSWER has a deadline
+* ([REQUEST_TIMEOUT_MS]): its status line, and a refusal's body, which is
+* read whole within it as a request's is. A stream's body runs for as long
+* as the engine keeps it open, and the caller decides when a quiet stream has
+* stalled, since only the caller knows how often the engine promised to speak.
 *
 * NOT COUNTED IN FLIGHT ([whenRequestsSettle]), for a download's reason: a
 * stream may run for minutes, and it sets no cookie.
@@ -2188,15 +2189,15 @@ async function openStream(path, options) {
 			signal: controller.signal
 		});
 	} catch (err) {
+		clearTimeout(timer);
 		release();
 		throw unanswered(err);
-	} finally {
-		clearTimeout(timer);
 	}
 	answeredAt = Date.now();
 	const contentType = response.headers.get("Content-Type") ?? "";
 	const marked = markedByEngine(response.headers);
 	if (response.status === 204) {
+		clearTimeout(timer);
 		release();
 		return {
 			read: async () => null,
@@ -2206,10 +2207,18 @@ async function openStream(path, options) {
 		};
 	}
 	if (!response.ok || response.body === null) {
-		const refusal = await refused(response);
-		release();
-		throw refusal;
+		let text;
+		try {
+			text = await response.text();
+		} catch (err) {
+			throw unanswered(err);
+		} finally {
+			clearTimeout(timer);
+			release();
+		}
+		throw await refused(response, text);
 	}
+	clearTimeout(timer);
 	const reader = response.body.getReader();
 	controller.signal.addEventListener("abort", () => {
 		reader.cancel(controller.signal.reason).catch(() => {});

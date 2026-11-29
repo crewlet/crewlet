@@ -665,6 +665,35 @@ describe("an opened stream", () => {
     expect(isAbort(cancelled)).toBe(true);
   });
 
+  // A REFUSAL'S BODY IS READ WITHIN THE ANSWER'S DEADLINE, as a request's is:
+  // a gateway that sends its status and never finishes the body would hold
+  // the caller for ever, since a stream's own stall is armed only once it is
+  // open. Mutation: clear the deadline once the status line arrives.
+  test("a refusal whose body never finishes is given up on at the deadline", async () => {
+    vi.useFakeTimers();
+    stub((_url, init) => {
+      // A FETCH'S ABORT ERRORS ITS BODY, as the browser's does.
+      const body = new ReadableStream<Uint8Array>({
+        start: (control) =>
+          init.signal?.addEventListener("abort", () => control.error(init.signal?.reason)),
+      });
+      return new Response(body, { status: 502 });
+    });
+    let done = false;
+    const settled = openStream("/x", { accept: "application/octet-stream" })
+      .catch((err: unknown) => err)
+      .finally(() => {
+        done = true;
+      });
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS - 1);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done, "a refusal's body read past the deadline").toBe(true);
+    const err = (await settled) as RestError;
+    expect(err).toBeInstanceOf(RestError);
+    expect([err.status, err.detail]).toEqual([0, "the engine did not answer within 30 seconds"]);
+  });
+
   // A 204 IS AN ANSWER, the event-stream one that says nothing follows: read
   // as a failure, a stream would be dialled again. Mutation: read it as one.
   test("a 204 is an answer with nothing to read", async () => {
