@@ -34,6 +34,14 @@
  *    when one is merely answered: a connection answered and closed with
  *    nothing new is the same outage, and redialling it at the first step of
  *    the backoff every time is a loop on the engine;
+ *  - a `503` the engine wrote is dialled again no sooner than its
+ *    `Retry-After` says, read by `retryAfterMs` (`retry.ts`): bounded, and a
+ *    hint of zero, the engine saying waiting will not change the answer,
+ *    stops the stream with its refusal. A `503` without the engine's mark is
+ *    a proxy's, whose header is not the engine's word, and keeps the backoff;
+ *    a `429` waits no less than the `Retry-After` it names, bounded at
+ *    `RETRY_AFTER_MAX_MS`. Either waits the backoff instead where a run of
+ *    drops has grown it longer;
  *  - a frame of another protocol version stops the stream for good with
  *    `protocol_mismatch`, which the drawer answers by asking for a reload,
  *    and a refusal (a 4xx) stops it with the refusal;
@@ -49,7 +57,9 @@
 // RELATIVE, not through `~`: protocol/ is also built alone as protocol.js,
 // where the alias does not exist.
 import { ASSISTANT_PROTOCOL_VERSION } from "../contract/assistant.ts";
+import { RETRY_AFTER_MAX_MS } from "../contract/retry.ts";
 import { isAbort, pathSegment, rest, RestError } from "./rest.ts";
+import { retryAfterMs } from "./retry.ts";
 import {
   ASSISTANT_STALL_MS,
   assistantEventId,
@@ -228,8 +238,8 @@ export function openTurnStream(
   let stopped = false;
   let outageSince: number | null = null;
   let wait = backoffMs;
-  // THE WAIT THE ENGINE NAMED for the next dial (a `429 assistant_busy`'s or
-  // a `503`'s Retry-After), in ms; 0 where it named none.
+  // THE WAIT THE ENGINE NAMED for the next dial (a `429 assistant_busy`'s
+  // Retry-After, or its own `503`'s hint), in ms; 0 where it named none.
   let told = 0;
 
   const setState = (state: StreamState) => {
@@ -326,9 +336,20 @@ export function openTurnStream(
       }
       // A BUSY ENGINE SAYS WHEN TO COME BACK: the next dial waits for its
       // Retry-After rather than for the backoff, which would ask again
-      // into the same refusal.
-      if (err instanceof RestError && err.retryAfterSeconds !== null) {
-        told = err.retryAfterSeconds * 1000;
+      // into the same refusal. Its own 503 says it through `retryHint`, and a
+      // zero there is no wait at all: the answer, which stops the stream.
+      if (err instanceof RestError && err.retryHint !== null) {
+        const hinted = retryAfterMs(err.retryHint);
+        if (hinted === null) {
+          stop({ code: "refused", error: err });
+          return true;
+        }
+        told = hinted;
+      } else if (err instanceof RestError && err.status === 429) {
+        // BOUNDED AT RETRY_AFTER_MAX_MS, as `retryAfterMs` bounds a hint: a
+        // proxy's header can name a month, and a timer past 2^31-1 ms fires
+        // at once.
+        told = Math.min((err.retryAfterSeconds ?? 0) * 1000, RETRY_AFTER_MAX_MS);
       }
       return false;
     } finally {

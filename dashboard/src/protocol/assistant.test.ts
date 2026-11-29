@@ -14,7 +14,9 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { eventually } from "~/test/settle.ts";
 
 import { repoRoot } from "~/test/engineFiles.ts";
+import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 import { ASSISTANT_PROTOCOL_VERSION } from "~/contract/assistant.ts";
+import { RETRY_AFTER_MAX_MS } from "~/contract/retry.ts";
 
 /** A protocol version this build does not speak. */
 const OTHER_VERSION = ASSISTANT_PROTOCOL_VERSION + 1;
@@ -226,7 +228,7 @@ describe("a turn's stream", () => {
         at.push(Date.now());
         return new Response(JSON.stringify({ error: "assistant_busy" }), {
           status: 429,
-          headers: { "Content-Type": "application/json", "Retry-After": "1" },
+          headers: { ...ENGINE_HEADERS, "Content-Type": "application/json", "Retry-After": "1" },
         });
       },
       () => {
@@ -239,6 +241,114 @@ describe("a turn's stream", () => {
     expect(w.stops).toEqual([]);
     expect(w.frames).toHaveLength(FIRST.length);
     expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(950);
+  });
+
+  // A 429'S WAIT IS BOUNDED AT `RETRY_AFTER_MAX_MS`, as the engine's hint is:
+  // a proxy's header can name a month, and a timer past 2^31-1 ms fires at
+  // once, a redial loop with no backoff at all.
+  // Mutation: wait the header unbounded, and the hour is waited out.
+  test("a 429's wait is bounded at thirty seconds", async () => {
+    vi.useFakeTimers();
+    const busy = (after: string, headers: Record<string, string>) => () =>
+      new Response(JSON.stringify({ error: "assistant_busy" }), {
+        status: 429,
+        headers: { ...headers, "Content-Type": "application/json", "Retry-After": after },
+      });
+    for (const [what, answer, waited] of [
+      ["the engine's", busy("20", ENGINE_HEADERS), 20_000],
+      ["a proxy's", busy("3600", {}), RETRY_AFTER_MAX_MS],
+    ] as const) {
+      const sent = serve(answer, () => sse(body(FIRST)));
+      const w = watch(URL_);
+      await vi.advanceTimersByTimeAsync(waited - 1);
+      expect(sent, what).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent, what).toHaveLength(2);
+      await w.ended;
+      expect(w.stops, what).toEqual([]);
+    }
+  });
+
+  // A 429 NAMING NO WAIT IS A PROXY'S, since the engine's always names one, and
+  // a zero is now, never a hint's "do not ask again": each is dialled again on
+  // the backoff alone, neither held past it nor taken for a refusal.
+  // Mutations: give one naming none a wait of its own; read its zero as a
+  // hint's, which stops the stream.
+  test("a 429 naming no wait, or a zero, is dialled again on the backoff", async () => {
+    vi.useFakeTimers();
+    for (const [what, headers] of [
+      ["naming none", {}],
+      ["naming zero", { "Retry-After": "0" }],
+    ] as const) {
+      const sent = serve(
+        () =>
+          new Response("{}", {
+            status: 429,
+            headers: { "Content-Type": "application/json", ...headers },
+          }),
+        () => sse(body(FIRST)),
+      );
+      const w = watch(URL_);
+      await vi.advanceTimersByTimeAsync(4);
+      expect(sent, what).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent, what).toHaveLength(2);
+      await w.ended;
+      expect(w.stops, what).toEqual([]);
+    }
+  });
+
+  // AN ENGINE'S 503 IS READ BY `retryAfterMs` (`retry.ts`): a hint of zero is
+  // the engine saying waiting will not change the answer, so the stream stops
+  // with its refusal rather than redialling it for as long as the drawer is
+  // open; a hint is waited out, bounded; and a proxy's 503, whose header is
+  // not the engine's word, keeps the backoff. Mutation: read a 503's wait off
+  // `retryAfterSeconds` again, and the zero is redialled while the proxy's
+  // waits out its header.
+  describe("a 503", () => {
+    const engines =
+      (headers: Record<string, string> = {}) =>
+      () =>
+        new Response(JSON.stringify({ error: "unavailable" }), {
+          status: 503,
+          headers: { ...ENGINE_HEADERS, "Content-Type": "application/json", ...headers },
+        });
+
+    test("the engine's naming no wait stops the stream with its refusal", async () => {
+      const sent = serve(engines(), () => sse(body(FIRST)));
+      const w = watch(URL_);
+      await w.ended;
+      expect(sent).toHaveLength(1);
+      const stop = w.stops[0];
+      expect(stop?.code).toBe("refused");
+      expect(stop?.code === "refused" && stop.error.retryHint).toBe(0);
+    });
+
+    test("the engine's naming a wait is dialled after it, bounded", async () => {
+      vi.useFakeTimers();
+      const sent = serve(engines({ "Retry-After": "120" }), () => sse(body(FIRST)));
+      const w = watch(URL_);
+      await vi.advanceTimersByTimeAsync(RETRY_AFTER_MAX_MS - 1);
+      expect(sent).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent).toHaveLength(2);
+      await w.ended;
+      expect(w.stops).toEqual([]);
+      expect(w.frames).toHaveLength(FIRST.length);
+    });
+
+    test("a proxy's keeps the backoff, whatever wait it names", async () => {
+      vi.useFakeTimers();
+      const sent = serve(
+        () => new Response("{}", { status: 503, headers: { "Retry-After": "12" } }),
+        () => sse(body(FIRST)),
+      );
+      const w = watch(URL_);
+      await vi.advanceTimersByTimeAsync(5);
+      expect(sent).toHaveLength(2);
+      await w.ended;
+      expect(w.stops).toEqual([]);
+    });
   });
 
   test("a refusal stops it with the engine's own answer; a 5xx is dialled again", async () => {
