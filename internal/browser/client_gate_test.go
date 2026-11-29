@@ -81,7 +81,8 @@ func TestTheDashboardKnowsEveryWithheldReasonCauseAndState(t *testing.T) {
 // BROWSER, both ways: the box card reads an answer only while each of them is
 // on its list, so a value it does not know turns the answer into the row's
 // word and a reload, and one it names that the engine never records is a
-// check nothing reaches.
+// check nothing reaches. The trace carries a launch's verdict on its span only
+// while it is on its list: one it does not know is a launch with no browser.
 //
 // Mutation: drop `untested` from contract/browser.ts's BROWSER_CHROMIUM_BUILDS,
 // or a setting from browser.ChromiumSandboxes, and this names it.

@@ -142,9 +142,10 @@ test("an outcome in a stream's place is read only as the engine writes it", () =
   }
 });
 
-// THE EXECUTORS ROW'S WORD IS READ AS ITS LIST TOO: a verdict a newer build
-// records is not one this build has a word for.
-test("a row's verdict is read only when it is one this build knows", () => {
+// THE EXECUTORS ROW'S WORD AND A LAUNCH ANNOUNCEMENT'S VERDICT ARE READ AS
+// THEIR LIST TOO: a verdict a newer build records is not one this build has a
+// word for, and the trace's span carries none for it.
+test("a verdict, a row's or an announcement's, is read only when it is one this build knows", () => {
   expect(readableVerdict("ready")).toBe(true);
   expect(readableVerdict("withheld")).toBe(true);
   expect(readableVerdict("partial")).toBe(false);

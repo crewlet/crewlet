@@ -52,8 +52,9 @@ export const BROWSER_SUPERVISOR_PRESENCES = ["answering", "absent"] as const;
 
 /**
  * What a box's ensure answered of its job's browser, as the launch recorded it
- * — `browser.EnsureVerdicts`: the executor row's word and the answer's
- * `browser.state`. HELD BY
+ * — `browser.EnsureVerdicts`: the executor row's word, the answer's
+ * `browser.state`, and the launch's announcement's (`executor_launched`'s),
+ * which the trace carries on the launch's span. HELD BY
  * `internal/browser.TestTheDashboardKnowsEveryVerdictBuildAndSandboxOfABrowser`,
  * as are the two lists below.
  */

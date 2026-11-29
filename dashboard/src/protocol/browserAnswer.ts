@@ -64,8 +64,13 @@ export function readableAnswer(answer: ExecutorBrowserAnswer): boolean {
   );
 }
 
-/** Whether verdict, the executors row's word for a job's browser, is one this build knows. */
-export function readableVerdict(verdict: string): boolean {
+/**
+ * Whether verdict, a job's browser as the executors row words it or its
+ * launch's announcement records it (`browser.state`), is one this build knows.
+ */
+export function readableVerdict(
+  verdict: string,
+): verdict is (typeof BROWSER_ENSURE_VERDICTS)[number] {
   return listed(BROWSER_ENSURE_VERDICTS, verdict);
 }
 
