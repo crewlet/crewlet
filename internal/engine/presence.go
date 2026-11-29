@@ -16,11 +16,13 @@ import (
 // in rooms and a seats node holds the agents whose tool calls put them there.
 
 // newPresenceWire is the one-way sealed channel presence frames cross the
-// fleet on, built from the keyring every state-log record is signed under. It
-// fails only on a bootstrap [config.Bootstrap.Validate] would already have
-// refused.
+// fleet on, built from the keyring every state-log record is signed under and
+// believing a frame within the allowance presence states for two nodes'
+// clocks ([presence.FrameClockAllowance]). It fails only on a bootstrap
+// [config.Bootstrap.Validate] would already have refused.
 func newPresenceWire(ring recordseal.Keyring) (*presence.Wire, error) {
-	wire, err := signedask.NewOneWay[presence.Frame](presence.Channel, ring)
+	wire, err := signedask.NewOneWay[presence.Frame](presence.Channel, ring,
+		signedask.ClockAllowance(presence.FrameClockAllowance))
 	if err != nil {
 		return nil, fmt.Errorf("engine: the presence channel's seal: %w", err)
 	}

@@ -16,9 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/httprelay"
+	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -28,8 +32,35 @@ import (
 // every refusal of the screen's answered in its own code. What the screen takes
 // is internal/browser/screen's, whose hub these cases run where they can.
 
-// browserJob is the launch every case's session serves.
-const browserJob = "job-1"
+// browserJob is the launch every case's session serves, a UUID as every
+// launch the store mints is.
+const browserJob = "2b7e4d19-8c3a-4f60-9e15-7a0d2c4b6e81"
+
+// screenWires are the wires every case's hubs broadcast with, built once.
+var screenWires = sync.OnceValue(func() *screen.Wires {
+	wires, err := screen.NewWires(recordseal.OneKey("k1", "the bridge cases' fleet key material"))
+	if err != nil {
+		panic(err)
+	}
+	return wires
+})
+
+// nowhere is a broker that takes every broadcast and hands it to nobody.
+type nowhere struct{}
+
+func (nowhere) Broadcast(context.Context, string, []byte) error { return nil }
+
+// quietPublisher is a publisher whose broadcasts reach nobody, closed as t
+// ends: these cases read what the bridge answers its relay, not the fleet.
+func quietPublisher(t *testing.T) *screen.Publisher {
+	t.Helper()
+	p, err := screen.NewPublisher(screen.PublisherOptions{Broker: nowhere{}, Wires: screenWires()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Close(context.WithoutCancel(t.Context())) })
+	return p
+}
 
 // recordedHub is a real hub as its bridge serves it, saying when it holds a
 // poll and counting its closes.
@@ -43,8 +74,8 @@ type recordedHub struct {
 // where serving.
 func newRecordedHub(t *testing.T, serving bool) *recordedHub {
 	t.Helper()
-	hub, err := screen.NewHub(screen.HubOptions{Launch: browserJob, Turn: "run-1", Seat: "dev", Serving: serving,
-		Limits: screen.NewLimits(nil)})
+	hub, err := screen.NewHub(screen.HubOptions{Launch: uuid.MustParse(browserJob), Turn: "run-1", Seat: "dev",
+		Serving: serving, Limits: screen.NewLimits(nil), Publisher: quietPublisher(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -681,8 +712,8 @@ func TestEachHubRefusalIsAnsweredInItsCode(t *testing.T) {
 func TestAPostIsChargedBeforeItsBodyIsRead(t *testing.T) {
 	t.Parallel()
 	still := time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)
-	hub, err := screen.NewHub(screen.HubOptions{Launch: browserJob, Turn: "run-1", Seat: "dev", Serving: true,
-		Limits: screen.NewLimits(func() time.Time { return still })})
+	hub, err := screen.NewHub(screen.HubOptions{Launch: uuid.MustParse(browserJob), Turn: "run-1", Seat: "dev",
+		Serving: true, Limits: screen.NewLimits(func() time.Time { return still }), Publisher: quietPublisher(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -727,7 +758,7 @@ func TestAHeldBrowserPollIsAnsweredWhenItMovesAndAtItsHold(t *testing.T) {
 	answered := make(chan browserAnswer, 1)
 	go func() { answered <- pollCall(hub.ID(), 0).to(t.Context(), t, f.server.Client(), f.url) }()
 	<-hub.held
-	if err := hub.Watch("node-a"); err != nil {
+	if err := hub.Watch("node-a", 1, nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := <-answered; got.status != http.StatusOK || got.poll.Level != 1 || !got.poll.Watch.On {
@@ -741,4 +772,46 @@ func TestAHeldBrowserPollIsAnsweredWhenItMovesAndAtItsHold(t *testing.T) {
 		t.Errorf("a poll nothing moved was answered %d %+v at its hold, want the answer it waited on",
 			got.status, got.poll)
 	}
+}
+
+// A RELAY IS HEARD WELL INSIDE THE SILENCE ITS SCREEN READS: the bridge holds a
+// relay's poll at most PollHold and the relay polls again at once, so a live
+// relay reaches its hub at least that often, and the hub calls it silent only
+// past three such holds; a hold any longer would show a person a live box's
+// browser as silent between two polls.
+//
+// Mutation: hold a poll fifteen seconds, and three holds pass RelaySilent.
+func TestARelayIsHeardWellInsideTheSilenceItsScreenReads(t *testing.T) {
+	t.Parallel()
+	if 3*mcpbridge.PollHold > screen.RelaySilent {
+		t.Errorf("three polls held %s each take %s, past the %s after which a hub calls its relay silent",
+			mcpbridge.PollHold, 3*mcpbridge.PollHold, screen.RelaySilent)
+	}
+}
+
+// A JOB'S SCREEN IS FOUND BY THE VERDICT A BOX'S CALL GETS: before this node has
+// finished taking the job's seat it is held elsewhere; once taken, the
+// opening's screen serves; another job of the run, with no opening here, is
+// refused as over; and once the seat is released it is held elsewhere again,
+// its screen gone with it.
+//
+// Mutation: answer from the openings without the seat's readiness, and the
+// seat not yet taken serves.
+func TestAJobsScreenIsFoundByTheVerdictABoxsCallGets(t *testing.T) {
+	t.Parallel()
+	hub := newRecordedHub(t, true)
+	f := newBrowserFixture(t, hub, nil)
+	look := func(step, launch string, want httprelay.Verdict, wantScreen mcpbridge.Browser) {
+		t.Helper()
+		got, verdict := f.bridge.ScreenOf(seat(), "run-1", launch)
+		if verdict != want || got != wantScreen {
+			t.Errorf("%s: the job's screen is %v under %s, want %v under %s", step, got, verdict, wantScreen, want)
+		}
+	}
+	look("before the seat is taken", browserJob, httprelay.Elsewhere, nil)
+	f.bridge.SeatReady(seat())
+	look("once the seat is taken", browserJob, httprelay.Serve, hub)
+	look("another job of the run", "9c3e5a71-2d4b-4f68-8e10-6a7b8c9d0e1f", httprelay.Refuse, nil)
+	f.bridge.ReleaseSeat(seat())
+	look("once the seat is released", browserJob, httprelay.Elsewhere, nil)
 }

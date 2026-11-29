@@ -27,6 +27,9 @@ func TestALateFullFrameFillsInAndNeverUndoes(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 10, 18, 9, 0, 0, 0, time.UTC)
 	at := func(d time.Duration) time.Time { return start.Add(d).Add(FrameValidity) }
+	// THIS NODE'S CLOCK RUNS AN HOUR AHEAD OF NODE-A'S, which stamps every
+	// frame's Until: it hears each at its own instant.
+	here := start.Add(time.Hour)
 	member := func(session string) Member {
 		return Member{Session: session, Seat: session, Kind: iam.ActorHuman,
 			Activity: Viewing, At: start}
@@ -47,13 +50,13 @@ func TestALateFullFrameFillsInAndNeverUndoes(t *testing.T) {
 	}
 
 	// AN OLDER FRAME FIRST: bob was viewing, half a second in.
-	r.hear(frame(500*time.Millisecond, false, []Member{member("bob")}), start)
+	r.hear(frame(500*time.Millisecond, false, []Member{member("bob")}), here)
 
 	// THE NEWER FRAMES: dana joins, ida joins, sam joins and leaves.
-	r.hear(frame(2*time.Second, false, []Member{member("dana")}), start)
-	r.hear(frame(2500*time.Millisecond, false, []Member{member("ida")}), start)
-	r.hear(frame(3*time.Second, false, []Member{member("sam")}), start)
-	r.hear(frame(4*time.Second, false, nil, "sam"), start)
+	r.hear(frame(2*time.Second, false, []Member{member("dana")}), here)
+	r.hear(frame(2500*time.Millisecond, false, []Member{member("ida")}), here)
+	r.hear(frame(3*time.Second, false, []Member{member("sam")}), here)
+	r.hear(frame(4*time.Second, false, nil, "sam"), here)
 
 	// THE ANSWER, sealed at one second, names bob (editing since, which is
 	// newer than what the room holds of him), dana (idle, which is older
@@ -62,7 +65,7 @@ func TestALateFullFrameFillsInAndNeverUndoes(t *testing.T) {
 	editing, idle := member("bob"), member("dana")
 	editing.Activity, idle.Activity = Editing, Idle
 	r.hear(frame(time.Second, true, []Member{editing, idle, member("jane"),
-		member("sam")}), start)
+		member("sam")}), here)
 	if got, want := held(), []string{"bob", "dana", "ida", "jane"}; !slices.Equal(got, want) {
 		t.Fatalf("after the late answer the room holds %v from node-a, want %v: a frame older "+
 			"than what the room heard since fills in and never undoes", got, want)
@@ -75,18 +78,30 @@ func TestALateFullFrameFillsInAndNeverUndoes(t *testing.T) {
 	}
 
 	// A REBROADCAST NEWER THAN EVERYTHING still replaces node-a's members.
-	r.hear(frame(5*time.Second, true, []Member{member("dana")}), start)
+	r.hear(frame(5*time.Second, true, []Member{member("dana")}), here)
 	if got, want := held(), []string{"dana"}; !slices.Equal(got, want) {
 		t.Fatalf("after a newer rebroadcast the room holds %v from node-a, want %v", got, want)
 	}
 
-	// AND THE MEMORY OF A DEPARTURE ENDS WITH THE FRAMES IT GUARDS AGAINST:
-	// once the leave's validity has passed, nothing sealed before it can be
-	// opened.
-	r.expire(at(6 * time.Second))
+	// AND A DEPARTURE IS REMEMBERED FOR [FrameValidity] AFTER THIS NODE HEARD
+	// IT, by its own clock, whatever the two clocks read: an hour ahead of
+	// node-a's, it heard sam's leave already past the leave's own Until, and
+	// a frame sealed before the leave, arriving inside the window, must still
+	// not bring him back; once the window has passed the room forgets it, so
+	// what it holds is bounded by how fast members leave. Mutations: forget a
+	// departure once its leave's Until has passed by this node's clock, or
+	// keep it for the wire's allowance for two clocks past that.
+	late := here.Add(FrameValidity - time.Second)
+	r.expire(late)
+	r.hear(frame(time.Second, false, []Member{member("sam")}), late)
+	if _, back := r.remote[remoteKey{node: "node-a", session: "sam"}]; back {
+		t.Fatal("a frame sealed before sam left, arriving inside the window after this node heard " +
+			"him leave, brought him back")
+	}
+	r.expire(here.Add(FrameValidity))
 	if len(r.departed) != 0 {
-		t.Fatalf("the room still remembers %d departure(s) past every frame's validity",
-			len(r.departed))
+		t.Fatalf("the room still remembers %d departure(s) a whole FrameValidity after it heard "+
+			"them", len(r.departed))
 	}
 }
 

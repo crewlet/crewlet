@@ -78,6 +78,7 @@ import { deliveredLine, fromPhaseEvent, type PhaseRecord, type PushedRef } from 
 import { changePath, parseChangeRef, refName } from "~/lib/code.ts";
 import { AnswerRunButton } from "~/components/writes.tsx";
 import { LiveOutput } from "./trace/Waterfall.tsx";
+import { BrowserState } from "./browser/BrowserState.tsx";
 import { ActivityLog } from "~/components/ActivityLog.tsx";
 import { NotContinuedCallout } from "~/components/NotContinued.tsx";
 import { turnVerdicts } from "~/lib/sessionLoss.ts";
@@ -893,6 +894,18 @@ export function ExecutorScreen({ turnId }: { turnId: string }) {
   // WHAT THE RUNNING LAUNCH DID NOT CONTINUE, as it decided at its start
   // (`executor_launched`): a long run that started fresh says so while it works.
   const verdicts = useMemo(() => turnVerdicts(turn.data?.events), [turn.data]);
+  // ITS BROWSER'S STATE, asked ONCE for the page: only of a job with a browser,
+  // and only for a reader the run's body is shown to, whom the engine decides
+  // it for as it decides a watch; everybody else reads the row's own word. On
+  // the board's poll while the job runs, once otherwise.
+  const browser = useQuery(
+    "executor_browser",
+    { turn_id: turnId, launch_id: run?.launch_id ?? "" },
+    {
+      enabled: Boolean(run?.browser && !run.body_withheld && run.launch_id),
+      pollMs: run && !run.ending && RUNNING.includes(run.status) ? RUNS_POLL_MS : undefined,
+    },
+  );
 
   const status = run?.status ?? "";
   const moved = useRef(status);
@@ -1079,6 +1092,15 @@ export function ExecutorScreen({ turnId }: { turnId: string }) {
                       value: run.owner,
                       title: "the node that holds the executor's record",
                     },
+                    // A JOB WITH A BROWSER SAYS SO, in its reader's words.
+                    ...(run.browser
+                      ? [
+                          {
+                            label: "Browser",
+                            value: <BrowserState row={run.browser} state={browser.data} />,
+                          },
+                        ]
+                      : []),
                     { label: "Started", value: fmtDateTime(run.started_at) },
                     { label: "Updated", value: fmtDateTime(run.updated_at) },
                     {

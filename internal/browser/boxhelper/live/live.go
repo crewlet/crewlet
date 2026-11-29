@@ -38,18 +38,10 @@ func Module(name string) []byte {
 // The box's own knobs for its screen, which config.json carries as the
 // frames block beside internal/browser's wire bounds.
 const (
-	// ScreencastFlowMajor is the oldest Chromium major whose screencast
-	// keeps one frame unacknowledged and sends the last one made meanwhile
-	// once it is acknowledged (the package doc, "The screen"): measured
-	// 2026-11-25 on 153 to 159, 154 the first that does.
-	ScreencastFlowMajor = 154
-	// QuietMS is one watch slot: a page still that long has finished
-	// painting, so a capture then shows its last picture, and a capture
-	// sooner races the screencast's own last frame.
-	QuietMS = 500
-	// OversizeQuality and OversizeScale are the capture that replaces a
-	// frame past its byte bound: half the size at quality 40, both cut,
-	// since a page of noise defeats either alone.
+	// OversizeQuality and OversizeScale are a capture's second try where
+	// its first passes the byte bound, and the start of the screencast over
+	// a page whose captures needed them: half the size at quality 40, both
+	// cut, since a page of noise defeats either alone.
 	OversizeQuality = 40
 	OversizeScale   = 0.5
 	// MaxHeaderBytes bounds one header on relay.sock: a state at its 64 KiB

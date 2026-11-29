@@ -51,12 +51,12 @@ func (r *recorder) WriteFile(_ context.Context, path string, content []byte) err
 // floors, sandbox, the live view's blocks from their constants, and bounds
 // that nest: npm's fetches in the install's, a launch in the supervisor's
 // wait, both in ensure's deadline, under EnsureTimeout and a takeover; a
-// quiet capture no sooner than a watch slot; a state in a relay.sock header;
-// a smaller oversize capture; a relay's frame given up before a post, a post
-// before a poll, a poll past two seat leases and a post.
+// state in a relay.sock header; a smaller oversize capture; a relay's frame
+// given up before a post, a post before a poll, a poll past two seat leases
+// and a post.
 //
 // Mutations, each red: config.json first; the digest over the lock alone; a
-// 30 s fetch timeout; quiet_ms a literal 50; a poll given up at 60 s.
+// 30 s fetch timeout; oversize_quality a literal 70; a poll given up at 60 s.
 func TestTheBoxIsWrittenTheEmbeddedHelperThenAConfigNamingIt(t *testing.T) {
 	t.Parallel()
 	const home = "/home/user"
@@ -155,8 +155,8 @@ func TestTheBoxIsWrittenTheEmbeddedHelperThenAConfigNamingIt(t *testing.T) {
 			"max_height": browser.MaxFrameHeight, "max_bytes": browser.MaxFrameBytes,
 			"meta_bytes": browser.MaxFrameMetaBytes, "jpeg_header_bytes": browser.JPEGHeaderBytes,
 			"device_max": browser.MaxDeviceSize, "scale_min": browser.MinPageScale, "scale_max": browser.MaxPageScale,
-			"watch_fps": browser.WatchFPS, "flow_major": live.ScreencastFlowMajor, "quiet_ms": live.QuietMS,
-			"oversize_quality": live.OversizeQuality, "oversize_scale": live.OversizeScale},
+			"watch_fps": browser.WatchFPS, "oversize_quality": live.OversizeQuality,
+			"oversize_scale": live.OversizeScale},
 		"state": {"max_bytes": browser.MaxStateBytes, "max_tabs": browser.MaxTabs,
 			"title_chars": browser.MaxTitleChars, "url_bytes": browser.MaxURLBytes, "title_ms": live.TitleMS},
 		"relay": {"wiring_v": browser.RelayWiringVersion, "header_bytes": live.MaxHeaderBytes,
@@ -175,10 +175,6 @@ func TestTheBoxIsWrittenTheEmbeddedHelperThenAConfigNamingIt(t *testing.T) {
 		if len(got) != len(want) {
 			t.Errorf("config.json's %s holds %d keys, want the %d its constants name", block, len(got), len(want))
 		}
-	}
-	if slot := 1000 / count(frames, "watch_fps"); count(frames, "quiet_ms") < slot {
-		t.Errorf("frames.quiet_ms %d is under one watch slot, %d ms: a capture would race the screencast's own last "+
-			"frame", count(frames, "quiet_ms"), slot)
 	}
 	if header := count(relay, "header_bytes"); header <= count(state, "max_bytes") || header < count(frames, "meta_bytes") {
 		t.Errorf("relay.header_bytes %d holds no state of %d bytes with its record's own fields, or no frame's "+
@@ -277,8 +273,8 @@ func TestAConfigOfAnotherLiveShapeIsRefusedWhole(t *testing.T) {
 		{"frames", "max_width", 0}, {"frames", "max_height", nil}, {"frames", "max_bytes", 0},
 		{"frames", "meta_bytes", -1}, {"frames", "jpeg_header_bytes", 3}, {"frames", "device_max", 0},
 		{"frames", "scale_min", 0}, {"frames", "scale_max", 0.05}, {"frames", "watch_fps", 0},
-		{"frames", "watch_fps", 61}, {"frames", "flow_major", 0}, {"frames", "quiet_ms", 0},
-		{"frames", "oversize_quality", nil}, {"frames", "oversize_scale", 1.5}, {"frames", "oversize_scale", 0},
+		{"frames", "watch_fps", 61}, {"frames", "oversize_quality", nil}, {"frames", "oversize_scale", 1.5},
+		{"frames", "oversize_scale", 0},
 		{"state", "max_bytes", 0}, {"state", "max_tabs", 1001}, {"state", "title_chars", -1},
 		{"state", "url_bytes", nil}, {"state", "title_ms", 0}, {"relay", "header_bytes", 1},
 		{"relay", "wiring_v", 0}, {"relay", "retry_base_ms", nil}, {"relay", "retry_ceiling_ms", 50},

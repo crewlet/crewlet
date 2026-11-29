@@ -273,9 +273,10 @@ func launchRigRestoring(t *testing.T, c *Company, bridge *mcpbridge.Bridge,
 	e := &Engine{
 		backends: &Backends{Queue: q},
 		bridge:   bridge,
-		// THE NODE'S LIMITS ON ITS JOBS' BROWSER SCREENS, as New builds them:
-		// a browser seat's launch builds its job's hub on them.
-		screenLimits: screen.NewLimits(nil),
+		// THE NODE'S LIMITS ON ITS JOBS' BROWSER SCREENS AND ITS PUBLISHER, as
+		// New builds them: a browser seat's launch builds its job's hub on them.
+		screenLimits:    screen.NewLimits(nil),
+		screenPublisher: screenPublisherOn(t, q),
 	}
 	// The engine's own resumer, as buildSandboxRuntime hands it over: the
 	// coordinator refuses to be built without one.

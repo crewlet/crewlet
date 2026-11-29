@@ -16,9 +16,11 @@
 // (GOAMD64=v1, GOARM64=v8.0), with -trimpath, no VCS stamp and an empty build
 // id, so the bytes depend on the source, the modules and the toolchain alone.
 // GOFLAGS is cleared: a caller's flags (a test run's -race, a -tags) are for
-// what the caller builds, never for the helper. It builds with the go that
-// builds the engine beside it, with no toolchain pin of its own: the pin to
-// go.mod's go line existed only so committed builds matched a rebuild.
+// what the caller builds, never for the helper. [StaticEnv] is that
+// environment, named once so that every box program is built for the same
+// boxes. It builds with the go that builds the engine beside it, with no
+// toolchain pin of its own: the pin to go.mod's go line existed only so
+// committed builds matched a rebuild.
 //
 // # Tests
 //
@@ -67,6 +69,14 @@ const DigestFile = "internal/notehelper/helpersource/digest.go"
 // File is the name of the helper's build for a linux box of arch.
 func File(arch string) string { return "notehelper-linux-" + arch }
 
+// StaticEnv is the environment a box program is built in for a linux box of
+// arch, by the recipe the package doc gives. A build appends it to its own
+// environment, where the last of a duplicated key wins (os/exec), so the
+// caller's settings never reach the program.
+func StaticEnv(arch string) []string {
+	return []string{"CGO_ENABLED=0", "GOOS=linux", "GOARCH=" + arch, "GOAMD64=v1", "GOARM64=v8.0", "GOFLAGS="}
+}
+
 // Build writes the helper's build for every arch in [Archs] into dir, as
 // [File] names each, by goCmd.
 func Build(ctx context.Context, goCmd, dir string) error {
@@ -77,10 +87,7 @@ func Build(ctx context.Context, goCmd, dir string) error {
 		out := filepath.Join(dir, File(arch))
 		cmd := exec.CommandContext(ctx, goCmd, "build", "-trimpath", "-buildvcs=false", //nolint:gosec // the caller's go, building this module's helper
 			"-ldflags=-s -w -buildid=", "-o", out, pkg)
-		// The last of a duplicated key wins (os/exec), so these hold whatever
-		// the caller's environment says.
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch, "GOAMD64=v1",
-			"GOARM64=v8.0", "GOFLAGS=")
+		cmd.Env = append(os.Environ(), StaticEnv(arch)...)
 		if msg, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("helperbuild: building %s with %s: %w\n%s", out, goCmd, err, msg)
 		}
@@ -126,7 +133,7 @@ func SourceDigest(ctx context.Context, goCmd string) (string, error) {
 	dirs := map[string]string{}
 	for _, arch := range Archs {
 		cmd := exec.CommandContext(ctx, goCmd, "list", "-deps", "-json=ImportPath,Dir,Module", pkg) //nolint:gosec // the caller's go, listing this module's helper
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch, "GOFLAGS=")
+		cmd.Env = append(os.Environ(), StaticEnv(arch)...)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()

@@ -56,6 +56,16 @@ import type { GrowthChangesAnswer } from "../contract/growth.ts";
 import type { OBJECT_FINDINGS, OBJECTS_STATES } from "../contract/fleet.ts";
 import type { BudgetState, GROUPS } from "../contract/spend.ts";
 import type { EXECUTOR_TAIL_OUTCOMES } from "../contract/executor.ts";
+import type {
+  BROWSER_CHROMIUM_BUILDS,
+  BROWSER_CHROMIUM_SANDBOXES,
+  BROWSER_ENSURE_VERDICTS,
+  BROWSER_RUN_STATES,
+  BROWSER_SUPERVISOR_PRESENCES,
+  BROWSER_VIEW_OUTCOMES,
+  BROWSER_WITHHELD_CAUSES,
+  BROWSER_WITHHELD_REASONS,
+} from "../contract/browser.ts";
 import type { LIVE_CALL_DETAIL } from "../contract/wire.ts";
 import type { DictationReason } from "../contract/dictation.ts";
 import type { CHECK_PURPOSES, CHECK_STATES, QUEUE_STATES } from "../contract/checks.ts";
@@ -971,6 +981,11 @@ export interface ExecutorRow {
   model?: string;
   /** Which configured cell the run's box is in: direct or container. */
   placement: string;
+  /** Whether the job's browser is ready or withheld, as its launch readied it:
+   *  everybody's, as the status is. Absent for a job with no browser, and on a
+   *  live entry whose durable row has not been read yet. Why one was withheld
+   *  is `executor_browser`'s, which only the seat's leads read. */
+  browser?: (typeof BROWSER_ENSURE_VERDICTS)[number];
   /**
    * THE RUN'S BODY (`task_description`, `question`, `question_context`,
    * `decision`, `reply` and `bridge_calls`) is the launching seat's trail:
@@ -5508,6 +5523,84 @@ export interface ExecutorTailAnswer {
   output?: ExecutorOutput;
 }
 
+/**
+ * A launch's browser as its record has it (`screen.Browser`): ready, or
+ * withheld for a reason and the cause that could be told, with the Chromium
+ * the box chose and what the box claims of it. Every closed value is one of
+ * the contract's lists.
+ */
+export interface ExecutorBrowserRecord {
+  state: (typeof BROWSER_ENSURE_VERDICTS)[number];
+  /** Why it was withheld, "" for a ready one. */
+  reason: "" | (typeof BROWSER_WITHHELD_REASONS)[number];
+  /** What could be told of the reason's cause, "" where nothing could. */
+  cause: "" | (typeof BROWSER_WITHHELD_CAUSES)[number];
+  /** The box's Chromium version, and its first number; "" and 0 where ensure
+   *  learnt none. */
+  chromium: string;
+  chromium_major: number;
+  /** A ready browser's: the build the pinned Playwright expects, or another;
+   *  Chromium's own sandbox required, or waived. "" on a withheld one. */
+  build: "" | (typeof BROWSER_CHROMIUM_BUILDS)[number];
+  sandbox: "" | (typeof BROWSER_CHROMIUM_SANDBOXES)[number];
+  /** Older than the build this Crewlet's Playwright expects: a warning, never
+   *  a reason. */
+  outdated: boolean;
+}
+
+/** Whether a job's model connection holds its box's browser, and whether the
+ *  box's supervisor answers the relay that says so (`screen.Checkin`). */
+export interface BrowserCheckin {
+  connected: boolean;
+  supervisor: (typeof BROWSER_SUPERVISOR_PRESENCES)[number];
+  /** Since when, by the clock of the node holding the seat. */
+  since: string;
+}
+
+/** A person watching a seat's browser, as somebody else is shown them: their
+ *  name, and whether they are the reader. Never their id. */
+export interface BrowserWatcher {
+  name: string;
+  you: boolean;
+}
+
+/**
+ * One `executor_browser{turn_id, launch_id}` answer (`screen.Status`): what
+ * state that launch's browser is in. The outcome is decided where it is known —
+ * the run's record, whether the seat's holder answered, the hub there — and
+ * the rest is the record's and the holder's account. NEVER A WORD OF THE PAGE:
+ * no tab, title or address, which only a watch's stream carries. Read through
+ * `readableAnswer` (`protocol/browserAnswer.ts`) before any of it is worded.
+ */
+export interface ExecutorBrowserAnswer {
+  v: number;
+  turn_id: string;
+  launch_id: string;
+  outcome: (typeof BROWSER_VIEW_OUTCOMES)[number];
+  /** The record's status where the outcome is `not_running` (`replaced` for a
+   *  record naming another launch, `ended` for a run whose ending is decided),
+   *  "" with no record and for any other. */
+  status: string;
+  /** The node of a holder that did not answer, for `owner_silent`; "" where
+   *  nothing holds the seat or its lease could not be read, so none was asked. */
+  node: string;
+  /** The Chromium major a box's screen is shown at or above. */
+  floor: number;
+  /** Null where the job's record names no browser. */
+  browser: ExecutorBrowserRecord | null;
+  /** What the browser is doing, as the holder last heard; "" where the holder
+   *  was not asked or has heard no state. */
+  running: "" | (typeof BROWSER_RUN_STATES)[number];
+  /** Null before the relay checked in, and where the holder was not asked. */
+  checkin: BrowserCheckin | null;
+  /** When the holder last heard the box's relay, by its clock; null before it
+   *  has, and where the holder was not asked. */
+  relay_seen: string | null;
+  /** Who watches, each person once, at most 64, and how many more. */
+  watchers: BrowserWatcher[];
+  watchers_more: number;
+}
+
 /** A seat's phase history, newest first, with a cursor. */
 /** One seat's live state and finished calls, asked by its handle and answered
  *  by the agent id that handle resolves to. */
@@ -8578,6 +8671,9 @@ export interface QueryMap {
   link_hosts: LinkHostsAnswer;
   executors: { runs: ExecutorRow[] };
   executor_tail: ExecutorTailAnswer;
+  /** What state a launch's browser is in, with no word of the page — decided
+   *  as a watch of it is, so its leads' and an admin's alone. */
+  executor_browser: ExecutorBrowserAnswer;
   /** A seat's executor sessions, a page at a time — its trail, as the run's
    *  live output is. */
   executor_sessions: ExecutorSessionsAnswer;

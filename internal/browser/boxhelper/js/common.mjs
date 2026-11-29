@@ -233,10 +233,6 @@ const SCALE_MAX = 100
 // rate, where the engine asks 2, so more is no engine's.
 const FPS_MAX = 60
 
-// MAJOR_MAX is the highest Chromium major config.json may name: four digits,
-// as chromium.expected_version's grammar holds a version's.
-const MAJOR_MAX = 9999
-
 // TABS_MAX is the most tabs config.json may let a state list: a thousand,
 // where the engine lets 32, so more is no engine's.
 const TABS_MAX = 1000
@@ -359,8 +355,6 @@ function liveBounds(config, file) {
     jpeg_header_bytes: [4, SIZE_MAX],
     device_max: [1, VIEWPORT_MAX],
     watch_fps: [1, FPS_MAX],
-    flow_major: [1, MAJOR_MAX],
-    quiet_ms: [1, BOUND_MAX],
     oversize_quality: [1, QUALITY_MAX],
   })
   if (frames !== "") refuseAt("frames", frames)

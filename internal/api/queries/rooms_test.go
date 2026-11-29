@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/config"
@@ -153,6 +154,9 @@ func everySeam(t *testing.T) queries.Sources {
 		// fleet record, which answers every run `not_running`.
 		ExecutorTail: &sandbox.TailReader{Pending: sandbox.NewCoordStore(coordmemory.NewFleet()),
 			Condition: func(err error) bool { _, ok := builtin.Condition(err); return ok }},
+		// A SEAT'S BROWSER'S STATE: a reader the sweep asks nothing of, since
+		// it is about which names exist, beside Sandbox's run records.
+		ExecutorBrowser: &screen.Reader{},
 		// A SEAT'S EXECUTOR SESSIONS: the rows, and the store their sealed
 		// objects open through — two seams, because a node with no object
 		// store still lists the rows.

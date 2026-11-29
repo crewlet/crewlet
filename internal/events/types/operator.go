@@ -46,6 +46,7 @@ var RuntimeAuditTypes = []string{
 	MCPServerActed{}.EventType(),
 	AssistantConversationRead{}.EventType(),
 	AssistantTurnCompleted{}.EventType(),
+	ExecutorBrowserWatched{}.EventType(),
 }
 
 // AuditOutcome is what became of an audited call.

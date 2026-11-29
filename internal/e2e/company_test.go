@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -290,7 +291,10 @@ func startWith(t *testing.T, amend func(doc string) string) *node {
 // nodeSpec is what a case may vary about the node it stands up. The zero value
 // is the golden company on the harness's own environment.
 type nodeSpec struct {
-	// company amends the golden company document.
+	// doc is the company document over the node's model, in place of the
+	// golden one, for a case whose company shares nothing with it.
+	doc func(model *scriptedModel) string
+	// company amends the golden company document, or doc's.
 	company func(doc string) string
 	// boot amends the operator's half of the configuration, for the cases
 	// that need it — the sign-in a person's browser uses ([withSignIn]), or
@@ -302,6 +306,10 @@ type nodeSpec struct {
 	// env is what the node's `${VAR}` references resolve to beyond the
 	// harness's own ([nodeEnvironment]).
 	env map[string]string
+	// listener is what the node's API and bridge are served on, bound by a
+	// case that names its address in env before the node boots; nil binds
+	// one on loopback ([bridgeListener]).
+	listener net.Listener
 }
 
 // nodeEnvironment is the environment a node in this package resolves its
@@ -328,6 +336,9 @@ func startNode(t *testing.T, spec nodeSpec) *node {
 	model := newScriptedModel(t)
 
 	doc := goldenCompany(model)
+	if spec.doc != nil {
+		doc = spec.doc(model)
+	}
 	if spec.company != nil {
 		doc = spec.company(doc)
 	}
@@ -349,7 +360,10 @@ func startNode(t *testing.T, spec nodeSpec) *node {
 	}
 	seedStore(t, &boot)
 
-	ln := bridgeListener(t, "")
+	ln := spec.listener
+	if ln == nil {
+		ln = bridgeListener(t, "")
+	}
 	e, chatLive, engineStops, err := newEngine(t.Context(), engine.Options{
 		Bootstrap: &boot, Company: cfg, ActivatedAt: harnessActivation,
 		Environment: nodeEnvironment(spec.env), SandboxPollInterval: runPollInterval,

@@ -146,7 +146,8 @@ func (c *CSRF) Middleware(next http.Handler) http.Handler {
 // RefuseCrossSite judges one request's `Origin` by the rule above, whatever
 // its method, answers the refusal itself and reports whether it refused.
 //
-// Exported for the live socket, the one GET that must be judged: a handshake
+// Exported for the live socket, one of the two GETs that must be judged (a
+// seat's browser stream is the other, [CSRF.RefuseUnnamedReader]): a handshake
 // is a GET, so [CSRF.Middleware] passes it as a read, yet it streams the
 // company's state under a cookie the browser attaches cross-site. The
 // WebSocket library compares `Origin` with `Host`, refusing allowed_origins
@@ -157,14 +158,34 @@ func (c *CSRF) RefuseCrossSite(w http.ResponseWriter, r *http.Request) bool {
 	switch origin := r.Header.Get("Origin"); {
 	case origin == "":
 		if c.cookieAuthenticated(r) {
-			c.refuse(w, r, "The request had no Origin header.")
+			c.refuse(w, r, "The request had no Origin header.", addressHint)
 			return true
 		}
 	case !c.Permits(origin):
-		c.refuse(w, r, origin+" isn't an address for this deployment.")
+		c.refuse(w, r, origin+" isn't an address for this deployment.", addressHint)
 		return true
 	}
 	return false
+}
+
+// RefuseUnnamedReader refuses a request whose credential is the session cookie
+// and that names no reader ([httpjson.ReaderHeader]), answers the refusal
+// itself and reports whether it refused: the rule of a GET that is recorded
+// in its reader's name, so that only a request naming its reader starts one.
+// A navigation, a link, an image or a form from another site carries the
+// cookie but never a header, and a cross-origin fetch that sets one is
+// preflighted and refused; the dashboard names its reader on every request it
+// makes for that reader. A bearer is sent only by a client that holds it, so a
+// script names none and passes. Ask it before anything is read or recorded.
+func (c *CSRF) RefuseUnnamedReader(w http.ResponseWriter, r *http.Request) bool {
+	// THE HEADER ALONE: a handshake's reader parameter ([ReaderParam]) sits in a
+	// URL any page writes, so it may refuse a request, never admit one.
+	if r.Header.Get(httpjson.ReaderHeader) != "" || !c.cookieAuthenticated(r) {
+		return false
+	}
+	c.refuse(w, r, "The request carries the session cookie and names no reader in "+httpjson.ReaderHeader+".",
+		"Open it from the dashboard, which names its reader, or send an access token.")
+	return true
 }
 
 // cookieAuthenticated reports whether this request's credential is one the
@@ -188,14 +209,15 @@ func (c *CSRF) cookieAuthenticated(r *http.Request) bool {
 	return false
 }
 
-// refuse answers a cross-site state change, naming what to change.
-func (c *CSRF) refuse(w http.ResponseWriter, r *http.Request, why string) {
+// addressHint is what clears a request refused for its `Origin`.
+const addressHint = "Set this deployment's address in `api.external_url`, and any other hostname in " +
+	"`api.auth.allowed_origins`."
+
+// refuse answers a request a page elsewhere could have caused, saying why and
+// what to change.
+func (c *CSRF) refuse(w http.ResponseWriter, r *http.Request, why, hint string) {
 	log.Warn("api_csrf_refused", "route", r.URL.Path, "reason", why,
 		"remote", remoteHost(r))
 	httpjson.FailWith(w, http.StatusForbidden, httpjson.CodeCSRFOrigin,
-		map[string]string{
-			"detail": why,
-			"hint": "Set this deployment's address in `api.external_url`, " +
-				"and any other hostname in `api.auth.allowed_origins`.",
-		})
+		map[string]string{"detail": why, "hint": hint})
 }

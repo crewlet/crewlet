@@ -27,6 +27,7 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { ACT_ERRORS } from "~/contract/errors.ts";
 import { EXECUTOR_TAIL_POLL_MS } from "~/contract/executor.ts";
+import { RUNS_POLL_MS } from "~/lib/runs.ts";
 import { overflowing } from "~/testing.tsx";
 import {
   BridgeLog,
@@ -1435,4 +1436,99 @@ test("an executor's page is headed by its task's first line", async () => {
   const heading = document.querySelector(".crewlet-object-header__title");
   expect(heading?.textContent).toBe("PROD-4 created: Add dark mode to the console");
   expect(document.body.textContent).not.toContain("## Context");
+});
+
+/** A ready browser's `executor_browser` answer, as a lead is sent it. */
+function browserAnswer(extra: Record<string, unknown> = {}) {
+  return {
+    v: 1,
+    turn_id: "turn-1",
+    launch_id: "job-1",
+    outcome: "ready",
+    status: "",
+    node: "",
+    floor: 153,
+    browser: {
+      state: "ready",
+      reason: "",
+      cause: "",
+      chromium: "158.0.8127.18",
+      chromium_major: 158,
+      build: "untested",
+      sandbox: "required",
+      outdated: false,
+    },
+    running: "running",
+    checkin: { connected: true, supervisor: "answering", since: "2026-06-15T12:00:00Z" },
+    relay_seen: "2026-06-15T12:00:05Z",
+    watchers: [],
+    watchers_more: 0,
+    ...extra,
+  };
+}
+
+// THE BOX CARD NAMES ITS RUN'S BROWSER IN ITS READER'S WORDS. A job with no
+// browser has no Browser row. A reader the run's body is withheld from reads
+// the row's own word, and nothing is asked for them: why a browser was withheld
+// is the seat's leads' to read. A reader shown the body is answered once for
+// the page, by the job's turn and launch, on the board's poll while the job
+// runs and once otherwise.
+//
+// Mutation: ask `executor_browser` whatever the reader is shown, and the reader
+// the body is withheld from asks a question the engine refuses them.
+test("a run's box card names its browser in its reader's words", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+  const none = mountPage({
+    executors: { runs: [run({ status: "running", launch_id: "job-1" })] },
+    turn: { turn_id: "turn-1", events: [] },
+  });
+  await settle();
+  expect(await screen.findByText("The box")).toBeTruthy();
+  expect(screen.queryByText("Browser")).toBeNull();
+  expect(none.asked.some((a) => a.what === "executor_browser")).toBe(false);
+  cleanup();
+
+  const withheld = mountPage({
+    executors: {
+      runs: [run({ launch_id: "job-1", browser: "withheld", body_withheld: true })],
+    },
+    turn: { turn_id: "turn-1", events: [] },
+  });
+  await settle();
+  expect(await screen.findByText("Browser")).toBeTruthy();
+  expect(withheld.asked.some((a) => a.what === "executor_browser")).toBe(false);
+  expect(screen.getByText("Withheld")).toBeTruthy();
+  cleanup();
+
+  const lead = mountPage({
+    executors: { runs: [run({ status: "running", launch_id: "job-1", browser: "ready" })] },
+    turn: { turn_id: "turn-1", events: [] },
+    executor_browser: browserAnswer(),
+  });
+  await settle();
+  expect(
+    await screen.findByText("Ready · Chromium 158.0.8127.18, a build this Crewlet has not tested"),
+  ).toBeTruthy();
+  const asked = () => lead.asked.filter((a) => a.what === "executor_browser");
+  expect(asked()[0]?.params).toEqual({ turn_id: "turn-1", launch_id: "job-1" });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(RUNS_POLL_MS + 1000);
+  });
+  expect(asked().length).toBeGreaterThan(1);
+  cleanup();
+
+  const parked = mountPage({
+    executors: {
+      runs: [run({ status: "awaiting_clarification", launch_id: "job-1", browser: "ready" })],
+    },
+    turn: { turn_id: "turn-1", events: [] },
+    executor_browser: browserAnswer({ outcome: "box_paused" }),
+  });
+  await settle();
+  expect(await screen.findByText("Kept with its box")).toBeTruthy();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(RUNS_POLL_MS * 2);
+  });
+  expect(parked.asked.filter((a) => a.what === "executor_browser").length).toBe(1);
+  vi.useRealTimers();
 });

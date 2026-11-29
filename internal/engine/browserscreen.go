@@ -1,22 +1,119 @@
 package engine
 
 import (
+	"context"
+	"fmt"
+
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // browserHub is the browser screen of job, which s is opened for: the hub its
 // box's relay posts to (internal/browser/screen), on the node's one set of
-// limits ([Engine.screenLimits]). Nil for a job with no browser. A launch's
-// waits for its ensure ([sandbox.JobBrowserAsked]), told through the opening
-// once ensure answered ready at or above the floor; a job opened again from a
+// limits ([Engine.screenLimits]) and broadcasting through its one publisher
+// ([Engine.screenPublisher]). Nil for a job with no browser. A launch's waits
+// for its ensure ([sandbox.JobBrowserAsked]), told through the opening once
+// ensure answered ready at or above the floor; a job opened again from a
 // record whose browser relays its screen serves at once
 // ([sandbox.JobBrowserReady]). The one place a job's hub is built.
 func (e *Engine) browserHub(s *mcpbridge.Session, job sandbox.OpenedJob) (*screen.Hub, error) {
 	if job.Browser == "" {
 		return nil, nil
 	}
-	return screen.NewHub(screen.HubOptions{Launch: job.LaunchID, Turn: s.RunID, Seat: s.Handle,
-		Serving: job.Browser == sandbox.JobBrowserReady, Limits: e.screenLimits})
+	launch, err := uuid.Parse(job.LaunchID)
+	if err != nil {
+		return nil, fmt.Errorf("the job's launch id %q is no UUID, which its live subject is named by: %w",
+			job.LaunchID, err)
+	}
+	return screen.NewHub(screen.HubOptions{Launch: launch, Turn: s.RunID, Seat: s.Handle,
+		Serving: job.Browser == sandbox.JobBrowserReady, Limits: e.screenLimits, Publisher: e.screenPublisher})
 }
+
+// A seat's browser, watched from any node (internal/browser/screen): this node
+// answers the watches and reads of the browsers of the seats it holds, on its
+// own view subject, from the hubs of its bridge's openings.
+
+// heldScreens is the bridge's openings as the view server finds a job's hub
+// ([screen.Openings]): the bridge's own verdict on the job's opening, and its
+// screen as the hub [Engine.browserHub] built, the one setter of a session's
+// screen ([Engine.openBridge]).
+type heldScreens struct{ bridge *mcpbridge.Bridge }
+
+func (h heldScreens) Opening(seat uuid.UUID, turn, launch string) (*screen.Hub, httprelay.Verdict) {
+	b, verdict := h.bridge.ScreenOf(seat, turn, launch)
+	hub, _ := b.(*screen.Hub)
+	return hub, verdict
+}
+
+// armBrowserScreens builds this node's reader of its seats' browsers' state
+// and its followers of the browsers its people watch, for a person here
+// whichever node holds the seat, and makes the node the answerer of the
+// watches and reads of the browsers of the seats it holds, as the incarnation
+// their leases name. Armed with the node's other answerers, after the boot's
+// registrations and before its host claims a seat, so no seat's browser is
+// asked about before this node answers for it. A node with no broker asks and
+// answers nobody; one with no coordination store reads no seat's holder, one
+// with no fleet record follows no run, and one with no bridge holds no hub.
+func (e *Engine) armBrowserScreens(ctx context.Context) error {
+	if e.backends == nil || e.backends.Queue == nil {
+		return nil
+	}
+	if e.backends.Coord != nil {
+		fleet := screen.FleetOptions{Node: e.id, Broker: e.backends.Queue, Leases: e.backends.Coord,
+			Wires: e.screenWires}
+		reader, err := screen.NewReader(fleet)
+		if err != nil {
+			return err
+		}
+		e.browserReader = reader
+		if e.backends.Fleet != nil {
+			fleet.Records = sandbox.NewCoordStore(e.backends.Fleet)
+			followers, err := screen.NewFollowers(ctx, fleet)
+			if err != nil {
+				return err
+			}
+			e.browserFollowers = followers
+		}
+	}
+	if e.bridge == nil {
+		return nil
+	}
+	stop, err := screen.ServeViews(ctx, screen.ViewServerOptions{Node: e.id, Owner: e.incarnation,
+		Broker: e.backends.Queue, Wires: e.screenWires, Openings: heldScreens{bridge: e.bridge},
+		Answers: e.answerBudget})
+	if err != nil {
+		return err
+	}
+	e.stopViewServe = stop
+	return nil
+}
+
+// stopBrowserScreens drains this node's followers, every stream ending
+// draining and each job unwatched while the holders still answer, this node's
+// own among them, then withdraws the node as the answerer of its seats'
+// browsers, before the seats are released and their hubs close.
+func (e *Engine) stopBrowserScreens(ctx context.Context) {
+	if e.browserFollowers != nil {
+		e.browserFollowers.Close(context.WithoutCancel(ctx))
+	}
+	if e.stopViewServe != nil {
+		if err := e.stopViewServe(context.WithoutCancel(ctx)); err != nil {
+			log.WarnContext(ctx, "executor_browser_view_answerer_not_withdrawn", "error", err)
+		}
+		e.stopViewServe = nil
+	}
+}
+
+// BrowserReader answers `executor_browser`: what state a seat's browser is in,
+// from the run's record and the seat's holder. Nil on a node with no broker or
+// no coordination store.
+func (e *Engine) BrowserReader() *screen.Reader { return e.browserReader }
+
+// BrowserFollowers feed a person's stream of a seat's browser from this node:
+// one follower a watched job. Nil on a node with no broker, coordination store
+// or fleet record.
+func (e *Engine) BrowserFollowers() *screen.Followers { return e.browserFollowers }

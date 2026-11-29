@@ -330,6 +330,8 @@ func TestEveryQuestionDeclaresAPosture(t *testing.T) {
 		// its run's live output is.
 		"executor_sessions": "decided_by:" + string(authz.ActionSeatTrailRead),
 		"executor_session":  "decided_by:" + string(authz.ActionSeatTrailRead),
+		// A SEAT'S BROWSER'S STATE, decided as a watch of it is.
+		"executor_browser": "decided_by:" + string(authz.ActionBrowserWatch),
 
 		// WHAT DELEGATES DECIDED, read by the people a rule answers to and by
 		// administrators (ADR-0125).

@@ -337,7 +337,7 @@ const RecordWithin = 12 * time.Hour
 // (collect.PendingGrace against [RecordWithin], gitlet's RetireGrace,
 // PruneGrace, PushDaysKept and holds, sandbox's capture, standby, box-read,
 // ledger, handed-lapse and row-timed waits, the engine's join donors,
-// statelog's ages), each argued at its rule or in
+// statelog's ages, signedask's one-way frames), each argued at its rule or in
 // docs/guides/deployment.md. Any TWO held machines differ by up to TWICE it, so
 // each margin takes twice it. Nodes without the data role and external NATS
 // servers are unmeasured: run NTP on every one. AN HOUR: further off means no

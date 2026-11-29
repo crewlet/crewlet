@@ -582,7 +582,7 @@ func (g *Guard) assistEdge(w http.ResponseWriter, r *http.Request) bool {
 	if AssistRefusedPath(r.URL.Path) {
 		log.InfoContext(r.Context(), "api_assist_path_refused", "route", r.URL.Path)
 		assistRefusal(authz.ReasonAssistRefused, "Ask Crewlet can't reach "+
-			r.URL.Path+".").write(w)
+			r.URL.Path+".").Write(w)
 		return true
 	}
 	return false

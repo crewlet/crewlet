@@ -65,11 +65,15 @@ const (
 	// AnswerEstate is a data node's page or capped list of the estate
 	// (internal/estate).
 	AnswerEstate AnswerKind = "estate"
+	// AnswerBrowserView is a view of a seat's browser a watch asked for, a
+	// frame among it (internal/browser/screen).
+	AnswerBrowserView AnswerKind = "browser_view"
 )
 
 // AnswerKinds is every kind this build holds for.
 var AnswerKinds = []AnswerKind{AnswerBoxRead, AnswerHistory, AnswerMemory, AnswerReplay,
-	AnswerLiveRelay, AnswerBridge, AnswerTail, AnswerCodeSearch, AnswerSlice, AnswerMCPCheck, AnswerEstate}
+	AnswerLiveRelay, AnswerBridge, AnswerTail, AnswerCodeSearch, AnswerSlice, AnswerMCPCheck, AnswerEstate,
+	AnswerBrowserView}
 
 // Valid reports whether this build knows the kind.
 func (k AnswerKind) Valid() bool { return slices.Contains(AnswerKinds, k) }

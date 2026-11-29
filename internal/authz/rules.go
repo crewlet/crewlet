@@ -540,6 +540,12 @@ const (
 	// because the object is ONE seat: a question naming one asks this, the
 	// company-wide trail asks the other.
 	ActionSeatTrailRead Action = "audit.seat.read"
+	// ActionBrowserWatch is a person's live view of ONE SEAT'S BROWSER, as its
+	// box shows it, and the state it is in (internal/browser/screen). DOTTED:
+	// no tool watches a browser. ITS OWN VERB rather than the trail's: a page
+	// can show a credential in clear, which its pixels do not redact, so no
+	// agent and no assistant ever takes it ([assistantNever]).
+	ActionBrowserWatch Action = "executors.browser.watch"
 
 	// --- the identity directory -------------------------------------- //
 	//
@@ -1533,6 +1539,11 @@ var rules = map[Action]rule{
 	// somebody who merely shares the company does not read every prompt. The
 	// COMPANY-WIDE trail stays admin's ([ActionAuditRead]).
 	ActionSeatTrailRead: {class: ClassOwnOrLead, recency: iam.RecencyAny, assist: AssistRead},
+	// A SEAT'S BROWSER IS ITS LEADS' TO WATCH, and admin's, as its trail is,
+	// and A PERSON'S ALONE: no agent watches another seat's browser, and the
+	// assistant never does ([assistantNever]). No presence: a question may not
+	// be decided by a presence verb, and its state is one.
+	ActionBrowserWatch: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny, assist: AssistRead},
 
 	// --- running the company ------------------------------------------ //
 	//
@@ -2093,19 +2104,21 @@ const (
 		"Ask Crewlet runs no CI."
 	tellSSHAudit = "An SSH command's text can carry a credential typed into it, so the SSH audit " +
 		"stays with you: read it from Integrations."
+	tellBrowser = "An agent's browser can show a credential on its page, so watching it stays with " +
+		"you: open the agent's run in Live."
 )
 
 // assistantNever is THE HUMAN-ONLY LIST: every verb the Dashboard Assistant
 // never takes, each with a reviewer's reason and the person's sentence
 // (ADR-0052). Every other verb is the person's own (ADR-0050, ADR-0051).
-// FIVE KINDS AND NO OTHER; a verb joins only in a reviewed diff that names
+// SIX KINDS AND NO OTHER; a verb joins only in a reviewed diff that names
 // which: a sign-in or session ceremony; an answer or body carrying a
 // credential in clear (it would sit in a model's context and stored
 // proposal); the assistant's own decisions; a gesture whose effect a grant
 // would falsify (spend outside the turn's meter, a render or check result only
-// its source reports); a person's approval of an agent's call. Seat-only verbs
-// are kept out by parity alone. BUILT AT FIRST USE: Gitlet's push hook pays
-// every init.
+// its source reports); an agent seat's own verb, which no person takes; a
+// person's approval of an agent's call. BUILT AT FIRST USE: Gitlet's push hook
+// pays every init.
 var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 	return map[Action]neverEntry{
 		ActionCredentialWrite: {"a machine token's mint answers the token in clear, and revoking " +
@@ -2165,6 +2178,9 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			tellApproval},
 		ActionSSHAuditRead: {"the SSH audit answers each command's text in clear, which can carry a " +
 			"credential typed into it", tellSSHAudit},
+		ActionBrowserWatch: {"an agent's browser is shown as its box reports it, unredacted: a page, a title " +
+			"or an address can carry a credential in clear, and pixels are not redacted by shape as live " +
+			"output is", tellBrowser},
 	}
 })
 

@@ -1,0 +1,101 @@
+package browser_test
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/clientsource"
+)
+
+// clientList reads one of the dashboard's lists, sorted.
+func clientList(t *testing.T, name string) []string {
+	t.Helper()
+	body, err := clientsource.Literal(clientsource.Tree(t), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.Sorted(slices.Values(clientsource.Strings(body)))
+}
+
+// sortedStrings is a list of the engine's values as strings, sorted.
+func sortedStrings[T ~string](values []T) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		out = append(out, string(v))
+	}
+	return slices.Sorted(slices.Values(out))
+}
+
+// THE DASHBOARD KNOWS EVERY REASON, CAUSE AND STATE A SEAT'S BROWSER IS SHOWN
+// IN, both ways: the box card words a withheld browser by its reason and cause,
+// and a running one by what it is doing, so a value it does not know is drawn
+// as nothing a person can act on, and one it names that the engine never sends
+// is a word nothing reaches.
+//
+// Mutation: drop a reason, a cause or `crashed_out` from contract/browser.ts,
+// and this names it.
+func TestTheDashboardKnowsEveryWithheldReasonCauseAndState(t *testing.T) {
+	t.Parallel()
+	var causes []browser.EnsureCause
+	for _, r := range browser.EnsureReasons() {
+		for _, c := range r.Causes() {
+			if !slices.Contains(causes, c) {
+				causes = append(causes, c)
+			}
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		engine []string
+	}{
+		{"BROWSER_WITHHELD_REASONS", sortedStrings(browser.EnsureReasons())},
+		{"BROWSER_WITHHELD_CAUSES", sortedStrings(causes)},
+		{"BROWSER_RUN_STATES", sortedStrings(browser.RunStates())},
+	} {
+		if client := clientList(t, c.name); !slices.Equal(client, c.engine) {
+			t.Errorf("the dashboard's %s are %v and the engine's %v: change contract/browser.ts to the "+
+				"engine's set", c.name, client, c.engine)
+		}
+	}
+}
+
+// THE DASHBOARD KNOWS EVERY VERDICT, BUILD AND SANDBOX A LAUNCH RECORDS OF ITS
+// BROWSER, both ways: the box card reads an answer only while each of them is
+// on its list, so a value it does not know turns the answer into the row's
+// word and a reload, and one it names that the engine never records is a
+// check nothing reaches.
+//
+// Mutation: drop `untested` from contract/browser.ts's BROWSER_CHROMIUM_BUILDS,
+// or a setting from browser.ChromiumSandboxes, and this names it.
+func TestTheDashboardKnowsEveryVerdictBuildAndSandboxOfABrowser(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		engine []string
+	}{
+		{"BROWSER_ENSURE_VERDICTS", sortedStrings(browser.EnsureVerdicts())},
+		{"BROWSER_CHROMIUM_BUILDS", sortedStrings(browser.ChromiumBuilds())},
+		{"BROWSER_CHROMIUM_SANDBOXES", sortedStrings(browser.ChromiumSandboxes())},
+	} {
+		if client := clientList(t, c.name); !slices.Equal(client, c.engine) {
+			t.Errorf("the dashboard's %s are %v and the engine's %v: change contract/browser.ts to the "+
+				"engine's set", c.name, client, c.engine)
+		}
+	}
+}
+
+// THE DASHBOARD KNOWS WHETHER A BOX'S SUPERVISOR ANSWERS, both ways: a ready
+// browser whose relay checks in with no supervisor answering it is still ready,
+// and the box card says the supervisor is absent rather than "Ready" alone.
+//
+// Mutation: drop `absent` from contract/browser.ts's
+// BROWSER_SUPERVISOR_PRESENCES, and this names it.
+func TestTheDashboardKnowsEveryPresenceOfABoxsSupervisor(t *testing.T) {
+	t.Parallel()
+	client, engine := clientList(t, "BROWSER_SUPERVISOR_PRESENCES"), sortedStrings(browser.SupervisorPresences())
+	if !slices.Equal(client, engine) {
+		t.Errorf("the dashboard knows the supervisor %v and the engine reports it %v: change "+
+			"contract/browser.ts's BROWSER_SUPERVISOR_PRESENCES to the engine's set", client, engine)
+	}
+}

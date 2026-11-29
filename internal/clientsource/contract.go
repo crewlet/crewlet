@@ -635,10 +635,34 @@ var contract = []Entry{
 	{"STEER_BOUNDARIES", ReadLiteral, "internal/events/types.TestTheDashboardNamesEverySteerBoundary"},
 	{"STEER_OUTCOMES", ReadLiteral, "internal/events/types.TestTheDashboardNamesEverySteerOutcome"},
 
-	// sandbox.ts
+	// executor.ts
 	{"EXECUTOR_TAIL_OUTCOMES", ReadLiteral, "internal/sandbox.TestTheDashboardKnowsEveryTailOutcome"},
 	{"LIVE_OUTPUT_MAX_BYTES", ReadScalar, "internal/sandbox.TestTheDashboardHoldsWhatTheRecordWillHold"},
 	{"EXECUTOR_TAIL_POLL_MS", ReadScalar, "internal/sandbox.TestTheDashboardPollsPastTheHostsReuse"},
+
+	// browser.ts
+	{"BROWSER_VIEW_OUTCOMES", ReadLiteral, "internal/browser/screen.TestTheDashboardKnowsEveryBrowserOutcome"},
+	{"BROWSER_RUN_STATES", ReadLiteral, "internal/browser.TestTheDashboardKnowsEveryWithheldReasonCauseAndState"},
+	{"BROWSER_WITHHELD_REASONS", ReadLiteral,
+		"internal/browser.TestTheDashboardKnowsEveryWithheldReasonCauseAndState"},
+	{"BROWSER_WITHHELD_CAUSES", ReadLiteral,
+		"internal/browser.TestTheDashboardKnowsEveryWithheldReasonCauseAndState"},
+	{"BROWSER_SUPERVISOR_PRESENCES", ReadLiteral,
+		"internal/browser.TestTheDashboardKnowsEveryPresenceOfABoxsSupervisor"},
+	{"BROWSER_ENSURE_VERDICTS", ReadLiteral,
+		"internal/browser.TestTheDashboardKnowsEveryVerdictBuildAndSandboxOfABrowser"},
+	{"BROWSER_CHROMIUM_BUILDS", ReadLiteral,
+		"internal/browser.TestTheDashboardKnowsEveryVerdictBuildAndSandboxOfABrowser"},
+	{"BROWSER_CHROMIUM_SANDBOXES", ReadLiteral,
+		"internal/browser.TestTheDashboardKnowsEveryVerdictBuildAndSandboxOfABrowser"},
+	{"BROWSER_STATUS_VERSION", ReadScalar,
+		"internal/browser/screen.TestTheDashboardReadsABrowsersStateAtTheEnginesVersion"},
+	{"BROWSER_MIN_NODE_MAJOR", ReadScalar,
+		"internal/browser/boxhelper.TestTheDashboardWordsAWithheldBrowserAtTheHelpersFigures"},
+	{"BROWSER_MIN_NPM_MAJOR", ReadScalar,
+		"internal/browser/boxhelper.TestTheDashboardWordsAWithheldBrowserAtTheHelpersFigures"},
+	{"BROWSER_ENSURE_TIMEOUT_MS", ReadScalar,
+		"internal/browser/boxhelper.TestTheDashboardWordsAWithheldBrowserAtTheHelpersFigures"},
 
 	// assistant.ts
 	{"AssistantEventKind", ReadUnion, "internal/assistant/wire.TestTheDashboardKnowsEveryAssistantClosedSet"},

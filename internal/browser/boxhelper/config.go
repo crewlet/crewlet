@@ -238,8 +238,6 @@ type configFrames struct {
 	ScaleMin        float64 `json:"scale_min"`
 	ScaleMax        float64 `json:"scale_max"`
 	WatchFPS        int     `json:"watch_fps"`
-	FlowMajor       int     `json:"flow_major"`
-	QuietMS         int     `json:"quiet_ms"`
 	OversizeQuality int     `json:"oversize_quality"`
 	OversizeScale   float64 `json:"oversize_scale"`
 }
@@ -314,8 +312,8 @@ func configJSON(s Settings) ([]byte, error) {
 	c.Frames = configFrames{Quality: browser.FrameQuality, MaxWidth: browser.MaxFrameWidth,
 		MaxHeight: browser.MaxFrameHeight, MaxBytes: browser.MaxFrameBytes, MetaBytes: browser.MaxFrameMetaBytes,
 		JPEGHeaderBytes: browser.JPEGHeaderBytes, DeviceMax: browser.MaxDeviceSize, ScaleMin: browser.MinPageScale,
-		ScaleMax: browser.MaxPageScale, WatchFPS: browser.WatchFPS, FlowMajor: live.ScreencastFlowMajor,
-		QuietMS: live.QuietMS, OversizeQuality: live.OversizeQuality, OversizeScale: live.OversizeScale}
+		ScaleMax: browser.MaxPageScale, WatchFPS: browser.WatchFPS, OversizeQuality: live.OversizeQuality,
+		OversizeScale: live.OversizeScale}
 	c.State = configState{MaxBytes: browser.MaxStateBytes, MaxTabs: browser.MaxTabs, TitleChars: browser.MaxTitleChars,
 		URLBytes: browser.MaxURLBytes, TitleMS: live.TitleMS}
 	c.Relay = configRelay{WiringV: browser.RelayWiringVersion, HeaderBytes: live.MaxHeaderBytes,

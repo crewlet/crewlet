@@ -49,6 +49,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
@@ -300,6 +301,24 @@ type NodeRuntime interface {
 	// IssueReports reads the company's issue reports and what one would say,
 	// nil on a node with no reporter.
 	IssueReports() queries.IssueReportReader
+
+	// ExecutorTails reads a running executor's live output from the node
+	// hosting its box (`executor_tail`), nil where the engine built no
+	// reader. READ HERE, not handed over by each composition root: every
+	// root builds this runtime, so every node's API answers the question
+	// alike, the test suites' as `crewlet run`'s.
+	ExecutorTails() queries.ExecutorTails
+
+	// ExecutorBrowsers reads what state a seat's browser is in, from the
+	// run's record and the seat's holder (`executor_browser`), nil where the
+	// engine built no reader: read here for ExecutorTails' reason.
+	ExecutorBrowsers() queries.ExecutorBrowsers
+
+	// BrowserWatches judges and starts a person's stream of a seat's browser
+	// on this node (`GET /executors/{turn_id}/browser/frames`), nil where
+	// the engine built no followers, which mounts no stream: read here for
+	// ExecutorTails' reason.
+	BrowserWatches() browserapi.Watches
 
 	// MCPValues is the secret store a server's value is sealed in, under
 	// the engine's keyring.

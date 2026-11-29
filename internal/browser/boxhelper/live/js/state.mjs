@@ -61,9 +61,13 @@ export function titleOf(text, chars) {
 
 // AUTHORITY is the authority of an address as the hub reads one, by its
 // bytes (internal/browser's carriesUser): what follows the scheme's // up to
-// a path, a query or a fragment. A user name or password is what precedes
-// its last @.
-const AUTHORITY = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/
+// a path, a query or a fragment, through any scheme that wraps the address
+// (view-source:, blob:). A user name or password is what precedes its last @.
+const AUTHORITY = /^(?:[A-Za-z][A-Za-z0-9+.-]*:)+\/\/([^/?#]*)/
+
+// WRAPPED is an address as its wrapping schemes, each with its colon, and the
+// address they wrap, which names its own scheme and authority.
+const WRAPPED = /^((?:[A-Za-z][A-Za-z0-9+.-]*:)*?)([A-Za-z][A-Za-z0-9+.-]*:\/\/[\s\S]*)$/
 
 // carriesUser is whether address names a user to the hub's reader, whether
 // or not the rest of it parses.
@@ -81,18 +85,20 @@ export function addressOf(url, bytes) {
   return { url: originOf(address), url_cut: true }
 }
 
-// withoutUser is address with its user name and password gone, or its
-// origin where the URL parser leaves the hub's reader one.
+// withoutUser is address with its user name and password gone, whatever
+// schemes wrap it, which stay in front of the address they wrap; or the
+// wrapped address's origin where the URL parser leaves the hub's reader one.
 function withoutUser(address) {
+  const [, wrapping, wrapped] = WRAPPED.exec(address) ?? [address, "", address]
   try {
-    const u = new URL(address)
+    const u = new URL(wrapped)
     u.username = ""
     u.password = ""
-    if (!carriesUser(u.href)) return u.href
+    if (!carriesUser(u.href)) return wrapping + u.href
   } catch {
     // Not a URL the parser reads: its scheme alone.
   }
-  return originOf(address)
+  return wrapping + originOf(wrapped)
 }
 
 // originOf is address's origin, or its scheme and a colon where the URL

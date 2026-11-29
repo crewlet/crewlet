@@ -296,7 +296,8 @@ const (
 
 	// CodeCSRFOrigin is a state-changing request a cross-site page could have
 	// caused: an `Origin` this deployment is not reached at, or a
-	// cookie-authenticated request with none.
+	// cookie-authenticated request with none; or a cookie-authenticated stream
+	// that records its reader and names none.
 	//
 	// ITS OWN CODE, not a 403 sharing the authorization one: a missing grant is
 	// asking for more than one holds, while this may be exactly what its holder
@@ -685,6 +686,9 @@ const (
 	// CodeNotRunning is a run or turn that is not running, or not waiting
 	// for what the call supplies.
 	CodeNotRunning Code = "not_running"
+	// CodeNoBrowser is a run with no browser to show: none, withheld by its
+	// launch, or below the live view's floor; 409, its detail saying which.
+	CodeNoBrowser Code = "no_browser"
 	// CodeBudgetExhausted is a call that would spend tokens refused because
 	// a window of the company's budget has no room left; nothing was spent.
 	CodeBudgetExhausted Code = "budget_exhausted"
@@ -1339,6 +1343,7 @@ var codes = map[Code]string{
 		"nothing was sent, and sending it again changes nothing. Put the rest on " +
 		"the work item.",
 	CodeNotRunning: "It is not running any more, or not waiting for this.",
+	CodeNoBrowser:  "This run has no browser to show. The detail says why.",
 	CodeBudgetExhausted: "The token budget for this window is spent, so " +
 		"nothing was spent on this. Raise it, or wait for the window to turn " +
 		"over.",

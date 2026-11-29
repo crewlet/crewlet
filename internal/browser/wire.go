@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image/jpeg"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,8 +32,12 @@ const (
 	MaxFrameWidth  = 1280
 	MaxFrameHeight = 800
 	FrameQuality   = 70
-	// WatchFPS is the frames a second a watched box sends: enough to follow
-	// what a model does to a page, at the cost of two encodes a second.
+	// WatchFPS is the most frames a second a watched box sends: enough to
+	// follow what a model does to a page, at the cost of one capture a slot
+	// while it changes, two where the first passes MaxFrameBytes and is
+	// taken again smaller, and none while it is still. A slot opens
+	// 1000/WatchFPS ms after the last frame sent, and its capture's own time
+	// comes on top.
 	WatchFPS = 2
 	// MaxFrameMetaBytes bounds FrameHeader: its thirteen fields take under
 	// 300 bytes.
@@ -236,10 +241,13 @@ const (
 	RunStateCrashedOut RunState = "crashed_out"
 )
 
-// Valid reports whether s is a state a box's browser is in.
-func (s RunState) Valid() bool {
-	return s == RunStateRunning || s == RunStateRestarting || s == RunStateCrashedOut
+// RunStates is every state a box's browser is in.
+func RunStates() []RunState {
+	return []RunState{RunStateRunning, RunStateRestarting, RunStateCrashedOut}
 }
+
+// Valid reports whether s is a state a box's browser is in.
+func (s RunState) Valid() bool { return slices.Contains(RunStates(), s) }
 
 // State is the box's state of its browser: the boot it numbers under, its
 // rev, what the browser is doing, and its tabs. A report: keys it does not
@@ -343,18 +351,26 @@ func titleChars(title string) int {
 
 // carriesUser reports whether address names a user, with a password or
 // without: an @ in its authority, from its scheme's // up to a path, a query
-// or a fragment. It reads bytes, as the box does before it sends a state
-// (live's state.mjs), never through net/url, which refuses an escape Chromium
-// keeps (%zz) and so would take such an address with its user whole.
+// or a fragment, whatever scheme wraps it (view-source:, blob:), each read as
+// the address it wraps. It reads bytes, as the box does before it sends a
+// state (live's state.mjs), never through net/url, which refuses an escape
+// Chromium keeps (%zz) and so would take such an address with its user whole.
 func carriesUser(address string) bool {
-	scheme, rest, ok := strings.Cut(address, "://")
-	if !ok || !isScheme(scheme) {
-		return false
+	for {
+		scheme, rest, ok := strings.Cut(address, ":")
+		if !ok || !isScheme(scheme) {
+			return false
+		}
+		authority, hierarchical := strings.CutPrefix(rest, "//")
+		if !hierarchical {
+			address = rest
+			continue
+		}
+		if end := strings.IndexAny(authority, "/?#"); end >= 0 {
+			authority = authority[:end]
+		}
+		return strings.Contains(authority, "@")
 	}
-	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
-		rest = rest[:end]
-	}
-	return strings.Contains(rest, "@")
 }
 
 // isScheme reports whether s is a URL's scheme: a letter, then letters,
@@ -383,8 +399,13 @@ const (
 	SupervisorAbsent    SupervisorPresence = "absent"
 )
 
+// SupervisorPresences is every presence a check-in says of a box's supervisor.
+func SupervisorPresences() []SupervisorPresence {
+	return []SupervisorPresence{SupervisorAnswering, SupervisorAbsent}
+}
+
 // Valid reports whether p says whether a supervisor answers.
-func (p SupervisorPresence) Valid() bool { return p == SupervisorAnswering || p == SupervisorAbsent }
+func (p SupervisorPresence) Valid() bool { return slices.Contains(SupervisorPresences(), p) }
 
 // Checkin is whether a job's model connection holds its box's browser, and
 // since when by the box's clock, as the relay reports it; Supervisor says
@@ -454,8 +475,8 @@ func ParsePollQuery(q url.Values) (PollQuery, error) {
 	return PollQuery{Hub: hub, Level: n}, nil
 }
 
-// Watch is whether anybody watches a job's browser, and at how many frames
-// a second the box is to send while they do.
+// Watch is whether anybody watches a job's browser, and the most frames a
+// second the box is to send while they do.
 type Watch struct {
 	On  bool `json:"on"`
 	FPS int  `json:"fps"`

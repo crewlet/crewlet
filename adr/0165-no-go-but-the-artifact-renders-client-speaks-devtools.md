@@ -2,7 +2,9 @@
 
 - **Status:** accepted
 - **Authority:** `internal/browser`
-- **Enforced-by:** `internal/browser.TestNoGoFileButTheRendersClientNamesADevToolsMethod`, and Go's internal-package rule, which makes an import of `internal/artifactrender/internal/cdp` from outside `internal/artifactrender` a compile error
+- **Enforced-by:**
+  - `internal/browser.TestNoGoFileButTheRendersClientNamesADevToolsMethod`
+  - Go's internal-package rule, which makes an import of `internal/artifactrender/internal/cdp` from outside `internal/artifactrender` a compile error
 - **Measured:** on 2026-11-18 the walk read 7,885 Go files of the module, 4,512 of them tests, besides the client's 31, and the string literals of 484 packages of other modules that the module's builds and tests link, against the 909 commands and events the newest pin's protocol describes and the 897 the floor's does, and found none outside the client
 - **Tag-status:** unreleased
 

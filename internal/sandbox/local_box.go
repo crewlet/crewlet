@@ -566,11 +566,17 @@ func (b *directBox) Touch(ctx context.Context) error {
 	return nil
 }
 
-// Pause SIGSTOPs the job's process group, resumed on Connect. A paused box
-// still holds its directory and whatever of the group is left in RAM, which
-// is why the waiter's pause reaper bounds it.
+// Pause SIGSTOPs the job's process group, resumed on Connect: nil once the
+// stop is sent or where no job is left to stop, and otherwise the stop withheld
+// or refused ([signalJob]), so the collection records no pause that did not
+// take. A paused box still holds its directory and whatever of the group is
+// left in RAM, which is why the waiter's pause reaper bounds it.
 func (b *directBox) Pause(ctx context.Context) error {
-	if signalJob(b.layout, "stop", procgroup.Stop) {
+	current, err := signalJob(b.layout, "stop", procgroup.Stop)
+	if err != nil {
+		return err
+	}
+	if current {
 		localLog.Debug("local_sandbox_paused", "sandbox_id", b.layout.id)
 	}
 	return nil
@@ -578,7 +584,7 @@ func (b *directBox) Pause(ctx context.Context) error {
 
 // resume SIGCONTs a paused box — the Connect auto-resume.
 func (b *directBox) resume() {
-	signalJob(b.layout, "continue", procgroup.Continue)
+	signalLogged(b.layout, "continue", procgroup.Continue)
 }
 
 // Close kills the job's process group ([killJobGroup], which continues a
@@ -1234,16 +1240,25 @@ func (b *containerBox) Touch(ctx context.Context) error {
 	return nil
 }
 
+// Pause pauses the container, and answers nil only where the runtime says it
+// is paused ([containerBox.paused]): a `pause` refused for a container already
+// paused is still a pause. Any other refusal is the error in the runtime's
+// words, so the collection records no pause that did not take. A pause that
+// timed out is not asked after, as [containerBox.remove] says why.
 func (b *containerBox) Pause(ctx context.Context) error {
-	result, err := runHost(ctx, b.cli.command(0, "pause", b.container))
-	if err != nil || result.ExitCode != 0 {
-		detail := strings.TrimSpace(result.Stderr)
-		if err != nil {
-			detail = err.Error()
-		}
-		localLog.Warn("local_sandbox_pause_failed", "sandbox_id", b.layout.id, "error", detail)
+	res, err := runHost(ctx, b.cli.command(0, "pause", b.container))
+	if err == nil && res.ExitCode == 0 {
+		return nil
 	}
-	return nil
+	if err == nil {
+		// 124 is runHost's own timeout or the caller's deadline.
+		if res.ExitCode != 124 && b.paused(ctx) {
+			return nil
+		}
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+	}
+	return fmt.Errorf("sandbox: container %s of box %s was not paused, so it runs on while its run "+
+		"waits: %w", b.container, b.layout.id, err)
 }
 
 // unpause resumes a paused container, best-effort: an already-running one

@@ -748,9 +748,11 @@ each), then wire them in:
   `CREWLET_MCP_BRIDGE_URL="http://127.0.0.1:8000"`, which the node reads as
   it starts, and start it again with `crewlet run -import-company
   company.yaml`. The boxes dial that address under the runtime's name for
-  this host, and `api.host` above is already off loopback, which Docker and
-  Podman on Linux need. A box is seeded with the same `crewlet llm
-  login`
+  this host, which Docker and Podman on Linux deliver from the boxes' own
+  network, where `api.host` above listens too; [Local
+  sandboxes](../concepts/code-sandbox.md#local-sandboxes) says how to serve
+  them there apart from the rest of the API. A box is seeded with the same
+  `crewlet llm login`.
 - **You already have chat.** `chat.backend` defaults to the engine's own, so
   the units you gave a `channel` above have rooms in the dashboard right now,
   with their seats in them, and you are in them as your own seat once signed in

@@ -74,6 +74,15 @@ crewlet.config.revision_applied
 crewlet.rooms.{artifact|chat}.{id}
 crewlet.rooms.ask
 
+# A seat's browser, watched (ADR-0182): one subject per node, on which a
+# person's node asks the node holding the seat to watch or read a job's
+# browser, SIGNED, and one per job, on which that node broadcasts the newest
+# frame and state while a watch lives, SEALED. Ephemeral and outside every
+# log's wildcard, as the rooms are; a message the fleet did not sign or seal
+# shows nothing
+crewlet.browser.view.{node}
+crewlet.browser.live.{launch-id}
+
 # A seat's memory, ONE SUBJECT PER ROW, on a stream that retains one message
 # per subject — so it holds the current value of every row rather than a log of
 # every write, and a node acquiring a seat reads each row once, a table at a time
@@ -503,6 +512,11 @@ assistant_turn_completed   # one segment of a person's Ask Crewlet
                            # every step's tool, route pattern, outcome,
                            # status and bytes; never an argument, an answer
                            # or the question
+executor_browser_watched   # a person's watch of a seat's browser, as it
+                           # started and as it ended: session, agent_id,
+                           # agent_handle, run_turn_id (never turn_id),
+                           # launch_id, ended_by and duration_ms; never
+                           # anything the box showed. STORED, NOT FED
 seat_paused                # a person, or the engine for a failure a
                            # retry cannot cure, paused a seat (paused_by,
                            # paused_by_kind and operator_id from

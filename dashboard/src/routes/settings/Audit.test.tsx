@@ -34,7 +34,7 @@ import {
 } from "./Audit.tsx";
 import { Router } from "~/app/router.tsx";
 import { ACT_ERRORS } from "~/contract/errors.ts";
-import { useClient, useConnection, useEngineHealth, useOrg } from "~/lib/store-hooks.ts";
+import { useAgents, useClient, useConnection, useEngineHealth, useOrg } from "~/lib/store-hooks.ts";
 import { QueryError, type QueryName } from "~/protocol/index.ts";
 import { withDerived } from "~/test/org.ts";
 
@@ -47,6 +47,7 @@ vi.mock("~/lib/store-hooks.ts", async () => {
     useConnection: vi.fn(),
     useOrg: vi.fn(),
     useEngineHealth: vi.fn(() => null),
+    useAgents: vi.fn(() => []),
   };
 });
 
@@ -613,6 +614,52 @@ test("runtime calls are merged in, drawn as their author, and narrowed by Where"
   );
   expect(screen.queryByText("took it off the board")).toBeNull();
   expect(screen.queryByText("Refused (conflict).")).toBeNull();
+});
+
+// A WATCH OF AN AGENT'S BROWSER IS A LIVE ROW NAMING THE AGENT: its start and
+// its end each a "browser watch", the agent named from the record's `agent_id`
+// through the agents push and the chart's name for it, linked to Live's
+// executors, and the two told apart by their detail. Nothing the box showed is
+// in either.
+//
+// Mutation: map the watch to another Where in runtimeWhere, and the row is not
+// Live's.
+test("a watch of an agent's browser is a Live row naming the agent", async () => {
+  vi.mocked(useAgents).mockReturnValue([{ agent_id: "id-ada", handle: "ada" }] as never);
+  const watch = (id: string, summary: string) =>
+    runtimeEvent({
+      id,
+      type: "executor_browser_watched",
+      failed: false,
+      summary,
+      tags: {
+        node: "node-a",
+        actor_kind: "human",
+        operator_id: "session:0192f00e",
+        agent_id: "id-ada",
+      },
+    });
+  serving({
+    events: {
+      events: [
+        watch("ev-start", "jane started watching ada's browser"),
+        watch("ev-end", "jane stopped watching ada's browser after 4m12s: they closed it"),
+      ],
+      next: null,
+      exhausted: true,
+    },
+  });
+  mount();
+  await waitFor(() => expect(screen.getByText("Started watching ada's browser.")).toBeTruthy());
+  const ended = screen
+    .getByText("Stopped watching ada's browser after 4m12s: they closed it.")
+    .closest(".crewlet-data-grid__row") as HTMLElement;
+  expect(within(ended).getByText("browser watch")).toBeTruthy();
+  expect(within(ended).getByText("Live")).toBeTruthy();
+  const agent = within(ended).getByRole("link", { name: "Ada Okonkwo" });
+  expect(agent.getAttribute("href")).toBe("#/live/executors");
+  expect(screen.getAllByText("browser watch").length).toBe(2);
+  expect(runtimeWhere({ type: "executor_browser_watched", tags: {} })).toBe("live");
 });
 
 // A CALL MADE IN CHATLET OR GITLET SAYS SO, and the filter offers both: every

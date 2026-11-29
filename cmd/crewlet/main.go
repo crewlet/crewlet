@@ -1600,9 +1600,9 @@ func shutdownListener(ctx context.Context, l *apiListener, listener string, log 
 // [mcpbridge.PathPrefix] sessions have no idle timeout
 // ([mcpbridge.Bridge.Handler]) because a harness goes quiet for a build, so
 // stopping with one open spends the grace and logs api_shutdown_failed,
-// honestly: this process never resumes that run. The /operator/mcp stream
-// ends as shutdown begins ([api.App.EndListens]); idle connections close
-// ([unusedConns]).
+// honestly: this process never resumes that run. The /operator/mcp stream and
+// a seat's browser stream end as shutdown begins ([api.App.EndStreams]); idle
+// connections close ([unusedConns]).
 const apiShutdownGrace = 5 * time.Second
 
 // seedPauses puts every paused seat on the live projection, by the agent id the
@@ -2088,9 +2088,6 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// What a held call would send, sealed on its run's row and opened
 			// under the fleet keyring for who may approve it.
 			HeldCalls: sandbox.NewCallSeal(e.Cipher()),
-			// A running run's live output, answered by the node owning the
-			// run: the engine's reader, since a node serving no API may own it.
-			ExecutorTail: executorTails(e),
 			// A seat's executor sessions: rows through the estate router (a
 			// node without `data` answers as one with it), sealed bytes
 			// through the fleet's object store under this node's keyring.
@@ -2343,11 +2340,12 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// on api.port, so an orchestrator is answered before a vendor.
 	listeners.api.serve(app)
 	surface.server = listeners.api
-	// An assistant's listening stream is one request held open on
-	// /operator/mcp; unended, shutdown waited out apiShutdownGrace and cut it,
-	// logging api_shutdown_failed on every such stop and burying the real
-	// stuck-request warning. Only api.port: operator routes are never public.
-	listeners.api.server.RegisterOnShutdown(app.EndListens)
+	// An assistant's listening stream on /operator/mcp, and a person's stream
+	// of a seat's browser, are each one request held open; unended, shutdown
+	// waited out apiShutdownGrace and cut them, logging api_shutdown_failed on
+	// every such stop and burying the real stuck-request warning. Only
+	// api.port: neither route is ever public.
+	listeners.api.server.RegisterOnShutdown(app.EndStreams)
 	addr, publicAddr := listeners.api.socket.Addr().String(), ""
 	if listeners.public != nil {
 		listeners.public.serve(app.Public())
@@ -3013,16 +3011,6 @@ func feedDeadLetters(e *engine.Engine) api.FeedDeadLetters {
 // that cannot answer.
 func memoryReads(e *engine.Engine) queries.SeatMemory {
 	if r := e.MemoryReads(); r != nil {
-		return r
-	}
-	return nil
-}
-
-// executorTails is this node's run-output reader, converted for
-// [memoryReads]'s reason: a nil *TailReader would register a question whose
-// every answer panics.
-func executorTails(e *engine.Engine) queries.ExecutorTails {
-	if r := e.ExecutorTails(); r != nil {
 		return r
 	}
 	return nil

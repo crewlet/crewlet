@@ -141,13 +141,19 @@ func TestTheStateNamesEachTabOnceAndFitsItsBound(t *testing.T) {
 		t.Fatalf("the fitted state is %d bytes, rev %d, %d tabs: want at most %d, rev 3, every tab", made.Bytes,
 			made.Doc.Rev, len(made.Doc.Tabs), browser.MaxStateBytes)
 	}
-	var user struct {
-		Doc browser.State `json:"doc"`
-	}
-	w.box.Probe(t).Do(map[string]any{"op": "state_make", "boot": w.boot, "running": "running", "tabs": []any{
-		map[string]any{"id": "t1", "front": true, "title": "", "url": "https://u:p@example.com/x?y#z"}}}, &user)
-	if len(user.Doc.Tabs) != 1 || user.Doc.Tabs[0].URL != "https://example.com/x?y#z" || user.Doc.Tabs[0].URLCut {
-		t.Errorf("an address with a user name and password reads %+v, want https://example.com/x?y#z", user.Doc.Tabs)
+	for address, want := range map[string]string{
+		"https://u:p@example.com/x?y#z":             "https://example.com/x?y#z",
+		"view-source:https://u:p@example.com/x?y#z": "view-source:https://example.com/x?y#z",
+	} {
+		var user struct {
+			Doc browser.State `json:"doc"`
+		}
+		w.box.Probe(t).Do(map[string]any{"op": "state_make", "boot": w.boot, "running": "running", "tabs": []any{
+			map[string]any{"id": "t1", "front": true, "title": "", "url": address}}}, &user)
+		if len(user.Doc.Tabs) != 1 || user.Doc.Tabs[0].URL != want || user.Doc.Tabs[0].URLCut {
+			t.Errorf("an address with a user name and password, %s, reads %+v, want %s", address, user.Doc.Tabs,
+				want)
+		}
 	}
 	cut := 0
 	for i, tab := range made.Doc.Tabs {
@@ -168,14 +174,15 @@ func TestTheStateNamesEachTabOnceAndFitsItsBound(t *testing.T) {
 // THE BOX READS A USER IN AN ADDRESS AS THE HUB DOES: over addresses the two
 // readers could part on (an escape net/url refuses, %zz, a%2 or one in the
 // host; an empty user; an upper-case scheme; an @ in a path, a query or a
-// fragment; an opaque address; one no URL parser reads), the box keeps an
-// address as it is exactly where internal/browser's ParseState takes it, and
-// the hub takes every state the box makes, the addresses it changed among
-// them. So no state is refused for a user the box's reader missed. On the
-// probe, on each Node.
+// fragment; an opaque address; one no URL parser reads; one a scheme wraps,
+// view-source: or blob:), the box keeps an address as it is exactly where
+// internal/browser's ParseState takes it, and the hub takes every state the
+// box makes, the addresses it changed among them. So no state is refused for
+// a user the box's reader missed. On the probe, on each Node.
 //
 // Mutations, each red: the hub reads a user through net/url; the box reads
-// one through the URL parser's username and password.
+// one through the URL parser's username and password; either reads only the
+// scheme in front.
 func TestTheBoxReadsAUserInAnAddressAsTheHubDoes(t *testing.T) {
 	const boot = "00000000000000b1"
 	addresses := []string{
@@ -184,6 +191,9 @@ func TestTheBoxReadsAUserInAnAddressAsTheHubDoes(t *testing.T) {
 		"https://user:secret@exa%41mple.com/", "https://u:p@[::1/", "ftp://u:p@example.com/f",
 		"https://example.com/", "https://example.com/%zz", "https://example.com/?to=a@example.com",
 		"https://example.com/a@b#c@d", "mailto:a@example.com", "data:,a@b", "about:blank",
+		"view-source:https://u:p@example.com/", "VIEW-SOURCE:HTTPS://U@EXAMPLE.COM/",
+		"view-source:view-source:https://u:p@example.com/", "blob:https://u:p@example.com/1b4c",
+		"view-source:https://u:p@[::1/", "view-source:https://example.com/a@b", "view-source:mailto:a@example.com",
 	}
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)

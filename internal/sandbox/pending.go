@@ -1746,10 +1746,11 @@ type PendingRun struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-// Paused reports whether a pause was RECORDED for this run's box: the record's
-// fact, not "is a box being held" ([PendingRun.HeldSince], which callers acting
-// on a held box read). They differ on one row: a parked run whose pause reached
-// the box and whose stamp never reached the row.
+// Paused reports whether a pause was RECORDED for this run's box, which only one
+// that reached the box is: the record's fact, not "is a box being held"
+// ([PendingRun.HeldSince], which callers acting on a held box read). They differ
+// on a parked run with no stamp: its pause reached the box and the stamp never
+// reached the row, or the box refused the pause.
 func (r PendingRun) Paused() bool { return !r.PausedAt.IsZero() }
 
 // HasBox reports whether a box exists for this run at all.
@@ -2052,18 +2053,18 @@ func committedOnce(have, more []string) []string {
 	return have
 }
 
-// HeldSince is when this run's box started being held paused with nothing
-// driving it, and whether it is held at all.
+// HeldSince is when this run's box started being held with nothing driving it,
+// paused or not, and whether it is held at all.
 //
 // THE ROW DESCRIBES THE BOX; THE STAMP ONLY DATES IT. [Coordinator.collect] pauses the
-// box THEN records the instant, a second warn-only write that can fail alone, so a
-// run PARKED ON A QUESTION can hold a paused box with no stamp, and reading that as
-// "not paused" made such a box invisible to the reaper ([pauseExpired]) for good.
-// THE FALLBACK IS THE ROW'S OWN LAST WRITE, on a parked row the park itself
+// box THEN records the instant, a second warn-only write that can fail alone, and a box
+// that refused its pause gets none, so a run PARKED ON A QUESTION can hold its box with
+// no stamp: read as "not paused", such a box was invisible to the reaper ([pauseExpired])
+// for good. THE FALLBACK IS THE ROW'S OWN LAST WRITE, on a parked row the park itself
 // ([Coordinator.park]), landing just after the pause and so never EARLIER than it:
 // held a moment longer rather than reclaimed from under a person typing. AN ANSWERED
 // RUN TAKES THE SAME FALLBACK. A RUN THE ENGINE IS DRIVING TAKES NONE: its pauses last
-// one dispatch, so a missing stamp means a live box, not a held one.
+// one dispatch, so a missing stamp means a live box.
 func (r PendingRun) HeldSince() (time.Time, bool) {
 	if !r.HasBox() {
 		return time.Time{}, false

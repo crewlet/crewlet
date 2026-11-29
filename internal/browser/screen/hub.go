@@ -1,15 +1,22 @@
 package screen
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/costlimit"
+	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/logging"
 )
 
@@ -22,27 +29,43 @@ var log = logging.Get("browser.screen")
 const WatchLapse = 30 * time.Second
 
 // MaxWatchNodes bounds the viewer nodes a hub keeps a lease for: far past the
-// nodes a fleet runs, so only a node renewing for nobody meets it.
+// nodes a fleet runs. A new node's watch past it replaces the lease nearest its
+// lapse rather than being refused: the screen is broadcast to every follower of
+// the job, so the node replaced loses no frame, only its people from the view
+// until it renews, and a refusal would leave them a panel that never opens.
 const MaxWatchNodes = 64
+
+// MaxViewWatchers bounds the people a view names, each once whichever nodes
+// watch for them, sorted by name, with a count of the rest: far past the people
+// watching one agent, and a list a person reads.
+const MaxViewWatchers = 64
+
+// RelaySilent is how long a hub goes without hearing its box's relay before
+// its view says so: three of the relay's heartbeats (httprelay's Heartbeat),
+// since the bridge holds a relay's poll at most ten seconds and the relay polls
+// again at once, so a live relay is heard at least that often.
+const RelaySilent = 3 * httprelay.Heartbeat
 
 // replacedBoots is how many boots a hub remembers having replaced: more
 // supervisor restarts than one job sees, each one ensure's.
 const replacedBoots = 8
 
-// ErrTooManyWatchers is a watch lease past [MaxWatchNodes].
-var ErrTooManyWatchers = errors.New("screen: the job's screen is watched from as many nodes as it takes")
+// errOvertaken is a watch or an unwatch of a node older than the node's live
+// lease, or than its unwatch while the hub remembers it ([Hub.Watch]): it
+// changed nothing.
+var errOvertaken = errors.New("screen: the hub applied a newer watch or unwatch of the node")
 
 // ErrNoLaunch is a hub asked for no job.
-var ErrNoLaunch = errors.New("screen: a hub serves one job, and none was named")
+var ErrNoLaunch = errors.New("screen: a hub serves one job, and its options name no job's launch id")
 
 // ErrNoLimits is a hub asked for without its node's limits ([NewLimits]).
 var ErrNoLimits = errors.New("screen: a hub takes posts only under its node's limits, and none were handed")
 
 // HubOptions are what a hub serves.
 type HubOptions struct {
-	// Launch is the job the hub serves, the launch its check-ins must name.
-	// Required.
-	Launch string
+	// Launch is the job the hub serves, the launch its check-ins must name
+	// and its live subject is named by. Required.
+	Launch uuid.UUID
 	// Turn and Seat name the job's run and seat for the operator's log.
 	Turn, Seat string
 	// Serving is a hub that serves from the first: a job opened again from a
@@ -50,15 +73,23 @@ type HubOptions struct {
 	Serving bool
 	// Limits are the node's ([NewLimits]). Required.
 	Limits Limits
+	// Publisher is the node's ([NewPublisher]), which sends what the hub
+	// broadcasts while watched. Required: a hub that could not tell the fleet
+	// could be watched from no node, its own included.
+	Publisher *Publisher
 }
 
 // Hub is one job's browser screen on the node holding its seat, for one
 // bridge opening (the package doc). Safe for concurrent use.
 type Hub struct {
-	id                 string
-	launch, turn, seat string
-	limits             Limits
-	heard              sync.Once
+	id         string
+	launch     uuid.UUID
+	launchID   string
+	turn, seat string
+	limits     Limits
+	publisher  *Publisher
+	started    time.Time
+	heard      sync.Once
 
 	mu      sync.Mutex
 	closed  bool
@@ -72,18 +103,43 @@ type Hub struct {
 	frame    *frame
 	state    *browser.State
 	checkin  *checkin
+	// relaySeen is when the hub last heard its relay, by its own clock, zero
+	// before the first.
+	relaySeen time.Time
 	// level rises with every change of whether anybody watches, and held is
 	// the held poll's channel, closed when it moves.
 	level  int
 	held   chan struct{}
-	leases map[string]time.Time
-	lapse  *time.Timer
+	leases map[string]lease
+	// unwatched is, by node, the newest unwatch the hub applied, kept for
+	// [WatchLapse] so a watch the node decided before it, landing after it,
+	// changes nothing ([Hub.Unwatch]).
+	unwatched map[string]unwatched
+	lapse     *time.Timer
+	// sender broadcasts while a lease lives (publish.go). n counts what it
+	// sent, viewN and frameN are the n that last sent the view and the frame,
+	// and sentView and sentFrame are what they sent.
+	sender           *sender
+	n, viewN, frameN int64
+	sentView         *View
+	sentFrame        *frame
 }
 
-// frame is a frame a hub keeps: its metadata and its JPEG.
-type frame struct {
-	meta browser.FrameMeta
-	jpeg []byte
+// lease is a viewer node's watch: until when, by the hub's clock, the number
+// the node decided it under, and the node's watchers, the people it names and
+// how many more it counts.
+type lease struct {
+	until  time.Time
+	order  int64
+	people []Watcher
+	more   int
+}
+
+// unwatched is a node's newest unwatch the hub applied: the number the node
+// decided it under, and until when, by the hub's clock, it is remembered.
+type unwatched struct {
+	order int64
+	until time.Time
 }
 
 // checkin is the newest check-in a hub keeps: whether the job's model
@@ -99,21 +155,24 @@ type checkin struct {
 }
 
 // NewHub builds a job's hub, waiting unless opts.Serving, under an id of its
-// own: 32 lower-case hex digits from crypto/rand, which its poll's answer
-// names.
+// own: 32 lower-case hex digits from crypto/rand, which its poll's answer and
+// everything it broadcasts name.
 func NewHub(opts HubOptions) (*Hub, error) {
 	switch {
-	case opts.Launch == "":
+	case opts.Launch == uuid.Nil:
 		return nil, ErrNoLaunch
 	case !opts.Limits.complete():
 		return nil, ErrNoLimits
+	case opts.Publisher == nil:
+		return nil, ErrNoPublisher
 	}
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return nil, err
 	}
-	return &Hub{id: hex.EncodeToString(raw[:]), launch: opts.Launch, turn: opts.Turn, seat: opts.Seat,
-		limits: opts.Limits, serving: opts.Serving, leases: map[string]time.Time{}}, nil
+	return &Hub{id: hex.EncodeToString(raw[:]), launch: opts.Launch, launchID: opts.Launch.String(),
+		turn: opts.Turn, seat: opts.Seat, limits: opts.Limits, publisher: opts.Publisher, started: time.Now(),
+		serving: opts.Serving, leases: map[string]lease{}, unwatched: map[string]unwatched{}}, nil
 }
 
 // ID is the hub's id, which every answer to its relay's poll names.
@@ -140,7 +199,8 @@ func (h *Hub) Serve() {
 // hub keeps rather than copies. Charged first ([Hub.admit]), then read whole
 // (browser.ParseFrameMeta and browser.CheckJPEG), then held to the boot rule
 // (the package doc's "The newest only"), and kept only while a watch lease
-// lives. nil for a frame taken or dropped as stale alike.
+// lives, for the hub's sender to broadcast. nil for a frame taken or dropped
+// as stale alike.
 func (h *Hub) Frame(ctx context.Context, meta string, read func() ([]byte, error)) error {
 	jpeg, err := h.admit(ctx, "frame", h.limits.Frames, read)
 	if err != nil {
@@ -163,7 +223,8 @@ func (h *Hub) Frame(ctx context.Context, meta string, read func() ([]byte, error
 	}
 	h.seq = m.Seq
 	if len(h.leases) > 0 {
-		h.frame = &frame{meta: m, jpeg: jpeg}
+		h.frame = &frame{Meta: m, JPEG: jpeg}
+		h.changedLocked()
 	}
 	return nil
 }
@@ -189,6 +250,7 @@ func (h *Hub) State(ctx context.Context, read func() ([]byte, error)) error {
 		return nil
 	}
 	h.rev, h.state = s.Rev, &s
+	h.changedLocked()
 	return nil
 }
 
@@ -201,7 +263,7 @@ func (h *Hub) Checkin(ctx context.Context, read func() ([]byte, error)) error {
 	if err != nil {
 		return err
 	}
-	c, err := browser.ParseCheckin(body, h.launch)
+	c, err := browser.ParseCheckin(body, h.launchID)
 	if err != nil {
 		return h.refused(ctx, "checkin", err)
 	}
@@ -215,6 +277,7 @@ func (h *Hub) Checkin(ctx context.Context, read func() ([]byte, error)) error {
 		since = last.since
 	}
 	h.checkin = &checkin{connected: c.Connected, supervisor: c.Supervisor, since: since, sinceMS: c.SinceMS}
+	h.changedLocked()
 	return nil
 }
 
@@ -229,7 +292,7 @@ func (h *Hub) admit(ctx context.Context, verb string, limiter *costlimit.Limiter
 	if err := h.open(); err != nil {
 		return nil, err
 	}
-	if err := charge(limiter, h.launch); err != nil {
+	if err := charge(limiter, h.launchID); err != nil {
 		return nil, h.refused(ctx, verb, err)
 	}
 	return read()
@@ -303,8 +366,8 @@ func (h *Hub) Answer() (browser.PollAnswer, error) {
 }
 
 // answerLocked is a poll's answer as the hub stands, every field set; under
-// mu. The rate is the one a watched box sends at whether or not anybody
-// watches, since it says how fast, never whether.
+// mu. The rate, the most frames a second a watched box sends, is set whether
+// or not anybody watches, since it says how fast, never whether.
 func (h *Hub) answerLocked() browser.PollAnswer {
 	return browser.PollAnswer{V: browser.WireVersion, Hub: h.id, Level: h.level,
 		Watch: browser.Watch{On: len(h.leases) > 0, FPS: browser.WatchFPS}}
@@ -319,67 +382,165 @@ func (h *Hub) moveLocked() {
 	}
 }
 
-// Watch sets node's watch lease to [WatchLapse] from now, the first turning
-// the box's screen on: a renewal of a live lease changes nothing a poll reads.
-// [ErrTooManyWatchers] for a node past [MaxWatchNodes];
-// [browser.ErrScreenClosed] once the hub has closed.
-func (h *Hub) Watch(node string) error {
+// Watch sets node's watch lease to [WatchLapse] from now, naming the people
+// watching from it and counting more it does not name, the first lease turning
+// the box's screen on and starting the hub's sender: a renewal of a live lease
+// changes nothing a poll reads, and only a renewal naming other people changes
+// the view. Past [MaxWatchNodes] nodes, a new one's lease replaces the lease
+// nearest its lapse. [browser.ErrScreenClosed] once the hub has closed.
+//
+// A NODE'S WATCHES AND UNWATCHES ARE ORDERED BY order, the number its viewer
+// drew as it decided each, since two of them cross the broker independently: a
+// watch older than the node's lease, or than its unwatch the hub remembers, is
+// [errOvertaken] and changes nothing.
+func (h *Hub) Watch(node string, order int64, people []Watcher, more int) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
 		return browser.ErrScreenClosed
 	}
+	if h.overtakenLocked(node, order, time.Now()) {
+		return errOvertaken
+	}
+	delete(h.unwatched, node)
 	if _, renewed := h.leases[node]; !renewed && len(h.leases) >= MaxWatchNodes {
-		return ErrTooManyWatchers
+		delete(h.leases, h.nearestLapseLocked())
 	}
 	if len(h.leases) == 0 {
 		h.moveLocked()
+		h.sender = h.publisher.start(h)
 	}
-	h.leases[node] = time.Now().Add(WatchLapse)
+	h.leases[node] = lease{until: time.Now().Add(WatchLapse), order: order, people: slices.Clone(people),
+		more: more}
+	h.changedLocked()
 	h.armLocked()
 	return nil
 }
 
-// Unwatch drops node's watch lease, the last turning the box's screen off.
-func (h *Hub) Unwatch(node string) {
+// overtakenLocked reports whether node's watch or unwatch decided under order
+// is older than one the hub applied for the node and still holds: its lease's,
+// or its unwatch's while remembered at now; under mu.
+func (h *Hub) overtakenLocked(node string, order int64, now time.Time) bool {
+	if l, ok := h.leases[node]; ok && order < l.order {
+		return true
+	}
+	u, ok := h.unwatched[node]
+	return ok && now.Before(u.until) && order < u.order
+}
+
+// nearestLapseLocked is the node whose lease lapses first; under mu, with a
+// lease held.
+func (h *Hub) nearestLapseLocked() string {
+	var nearest string
+	var at time.Time
+	for node, l := range h.leases {
+		if nearest == "" || l.until.Before(at) || (l.until.Equal(at) && node < nearest) {
+			nearest, at = node, l.until
+		}
+	}
+	return nearest
+}
+
+// Unwatch drops node's watch lease, the last turning the box's screen off,
+// unless order, the number node's viewer drew as it decided the unwatch, is
+// older than the lease's ([errOvertaken], as for [Hub.Watch]). The unwatch is
+// remembered for [WatchLapse], lease or none, so a watch node decided before
+// it and still crossing the broker, an ask its asker gave up on included,
+// takes no lease when it lands, the node's first watch too: an ask lives the
+// fleet's read budget, far inside that, and a watch held back in transit
+// longer still keeps the screen on, listing the people it named, for at most
+// [WatchLapse]. At most [MaxWatchNodes] are remembered, the one nearest its
+// end going first. [browser.ErrScreenClosed] once the hub has closed.
+func (h *Hub) Unwatch(node string, order int64) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if _, ok := h.leases[node]; !ok || h.closed {
-		return
+	if h.closed {
+		return browser.ErrScreenClosed
+	}
+	now := time.Now()
+	if h.overtakenLocked(node, order, now) {
+		return errOvertaken
+	}
+	h.rememberUnwatchLocked(node, order, now)
+	if _, ok := h.leases[node]; !ok {
+		return nil
 	}
 	delete(h.leases, node)
 	h.unwatchedLocked()
+	h.changedLocked()
 	h.armLocked()
+	return nil
+}
+
+// rememberUnwatchLocked keeps node's unwatch under order until [WatchLapse]
+// from now, dropping what has ended and, past [MaxWatchNodes], the one nearest
+// its end; under mu.
+func (h *Hub) rememberUnwatchLocked(node string, order int64, now time.Time) {
+	var nearest string
+	for n, u := range h.unwatched {
+		switch {
+		case !now.Before(u.until):
+			delete(h.unwatched, n)
+		case nearest == "" || u.until.Before(h.unwatched[nearest].until):
+			nearest = n
+		}
+	}
+	if _, kept := h.unwatched[node]; !kept && nearest != "" && len(h.unwatched) >= MaxWatchNodes {
+		delete(h.unwatched, nearest)
+	}
+	h.unwatched[node] = unwatched{order: order, until: now.Add(WatchLapse)}
 }
 
 // unwatchedLocked turns the screen off where no lease is left: the level
-// moves, and the frame nothing reads any more goes; under mu.
+// moves, the frame nothing reads any more goes, and the sender stops; under
+// mu.
 func (h *Hub) unwatchedLocked() {
-	if len(h.leases) == 0 {
-		h.moveLocked()
-		h.frame = nil
+	if len(h.leases) > 0 {
+		return
+	}
+	h.moveLocked()
+	h.frame, h.sentFrame = nil, nil
+	if h.sender != nil {
+		h.sender.stop()
+		h.sender = nil
 	}
 }
 
-// armLocked sets the hub's one timer to the earliest lease's lapse, or stops
-// it where none is left; under mu.
+// changedLocked wakes the hub's sender, if it has one, to send what changed:
+// it sends only a view that differs from the one it last sent, or a frame it
+// has not sent, so a wake for nothing new sends nothing; under mu.
+func (h *Hub) changedLocked() {
+	if h.sender != nil {
+		h.sender.poke()
+	}
+}
+
+// armLocked sets the hub's one timer to the first moment its leases or its
+// view change by time alone: the earliest lease's lapse, and, while watched,
+// the moment its relay passes [RelaySilent] unheard; or stops it where neither
+// is to come. Under mu.
 func (h *Hub) armLocked() {
 	if h.lapse != nil {
 		h.lapse.Stop()
 		h.lapse = nil
 	}
 	var earliest time.Time
-	for _, until := range h.leases {
-		if earliest.IsZero() || until.Before(earliest) {
-			earliest = until
+	for _, l := range h.leases {
+		if earliest.IsZero() || l.until.Before(earliest) {
+			earliest = l.until
 		}
+	}
+	if quiet := h.lastHeardLocked().Add(RelaySilent); len(h.leases) > 0 && time.Now().Before(quiet) &&
+		quiet.Before(earliest) {
+		earliest = quiet
 	}
 	if !earliest.IsZero() {
 		h.lapse = time.AfterFunc(time.Until(earliest), h.lapsed)
 	}
 }
 
-// lapsed drops every lease whose time has come, by the hub's clock.
+// lapsed drops every lease whose time has come, by the hub's clock, and wakes
+// the sender for a view the relay's silence changed.
 func (h *Hub) lapsed() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -388,8 +549,8 @@ func (h *Hub) lapsed() {
 	}
 	now := time.Now()
 	gone := false
-	for node, until := range h.leases {
-		if !until.After(now) {
+	for node, l := range h.leases {
+		if !l.until.After(now) {
 			delete(h.leases, node)
 			gone = true
 		}
@@ -397,12 +558,96 @@ func (h *Hub) lapsed() {
 	if gone {
 		h.unwatchedLocked()
 	}
+	h.changedLocked()
 	h.armLocked()
 }
 
+// lastHeardLocked is when the hub last heard its relay, or its start for one
+// never heard; under mu.
+func (h *Hub) lastHeardLocked() time.Time {
+	if h.relaySeen.IsZero() {
+		return h.started
+	}
+	return h.relaySeen
+}
+
+// viewLocked is the hub's view as it stands at now ([View]); under mu.
+func (h *Hub) viewLocked(now time.Time) View {
+	v := View{Outcome: OutcomeReady, RelaySeen: h.relaySeen.UTC()}
+	if !now.Before(h.lastHeardLocked().Add(RelaySilent)) {
+		v.Outcome = OutcomeHelperSilent
+	}
+	if s := h.state; s != nil {
+		v.Running, v.Tabs, v.Boot, v.Rev = s.Running, s.Tabs, s.Boot, s.Rev
+	}
+	if c := h.checkin; c != nil {
+		v.Checkin = &Checkin{Connected: c.connected, Supervisor: c.supervisor, Since: c.since}
+	}
+	v.Watchers, v.WatchersMore = h.watchersLocked()
+	return v
+}
+
+// watchersLocked is who watches, each person once whichever leases name them,
+// under the name the newest renewal gave, sorted by name, at most
+// [MaxViewWatchers], and how many more: those past it and every lease's own
+// count; under mu.
+func (h *Hub) watchersLocked() ([]Watcher, int) {
+	named := map[uuid.UUID]Watcher{}
+	renewed := map[uuid.UUID]time.Time{}
+	more := 0
+	for _, l := range h.leases {
+		more += l.more
+		for _, w := range l.people {
+			if at, seen := renewed[w.Person]; !seen || l.until.After(at) {
+				named[w.Person], renewed[w.Person] = w, l.until
+			}
+		}
+	}
+	all := slices.SortedFunc(maps.Values(named), func(a, b Watcher) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Person.String(), b.Person.String()))
+	})
+	if all == nil {
+		all = []Watcher{}
+	}
+	if over := len(all) - MaxViewWatchers; over > 0 {
+		more += over
+		all = all[:MaxViewWatchers]
+	}
+	return all, more
+}
+
+// next is what the hub's sender s sends now: the view where it differs from
+// the one last sent, else the frame where it is not the one last sent, each
+// numbered as it is taken to be sent, so a gap in the numbers a follower hears
+// is a message lost, never one the hub replaced; false for nothing, or for a
+// sender that is no longer the hub's.
+func (h *Hub) next(s *sender) (liveMessage, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed || h.sender != s {
+		return liveMessage{}, false
+	}
+	m := liveMessage{V: FleetWireVersion, LaunchID: h.launch, Hub: h.id}
+	if v := h.viewLocked(time.Now()); h.sentView == nil || !sameView(v, *h.sentView) {
+		h.n++
+		h.viewN, h.sentView = h.n, &v
+		m.N, m.Kind, m.View = h.n, liveView, &v
+		return m, true
+	}
+	if h.frame != nil && h.frame != h.sentFrame {
+		h.n++
+		h.frameN, h.sentFrame = h.n, h.frame
+		m.N, m.Kind, m.Frame = h.n, liveFrame, h.frame
+		return m, true
+	}
+	return liveMessage{}, false
+}
+
 // Close ends the hub with its opening: the held poll is answered, the timer
-// stopped, the leases and everything kept dropped, and every later call
-// answers [browser.ErrScreenClosed]. Safe to call more than once.
+// stopped, a watched hub's `closed` handed to its sender to broadcast, the
+// leases and everything kept dropped, and every later call answers
+// [browser.ErrScreenClosed]. It never waits on the broker: the bridge calls it
+// as the opening ends. Safe to call more than once.
 func (h *Hub) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -418,7 +663,13 @@ func (h *Hub) Close() {
 		h.lapse.Stop()
 		h.lapse = nil
 	}
-	h.leases, h.frame, h.state, h.checkin = nil, nil, nil, nil
+	if s := h.sender; s != nil {
+		h.n++
+		s.hand(liveMessage{V: FleetWireVersion, LaunchID: h.launch, Hub: h.id, N: h.n, Kind: liveClosed})
+		h.sender = nil
+	}
+	h.leases, h.unwatched, h.frame, h.state, h.checkin = nil, nil, nil, nil, nil
+	h.sentView, h.sentFrame = nil, nil
 }
 
 // open is [browser.ErrScreenClosed] once the hub has closed, else nil.
@@ -431,19 +682,33 @@ func (h *Hub) open() error {
 	return nil
 }
 
-// hear says once, the first time the job's relay reaches its hub, that it
-// did: the operator's sign that a box's relay reaches its seat's holder.
+// hear dates the relay's last contact by the hub's clock, on every post and
+// poll, and says once, the first time the job's relay reaches its hub, that it
+// did: the operator's sign that a box's relay reaches its seat's holder. A
+// relay heard after its silence changes the view.
 func (h *Hub) hear(ctx context.Context) {
 	h.heard.Do(func() {
-		log.InfoContext(ctx, "executor_browser_relay_heard", "turn_id", h.turn, "launch_id", h.launch,
+		log.InfoContext(ctx, "executor_browser_relay_heard", "turn_id", h.turn, "launch_id", h.launchID,
 			"seat", h.seat, "hub", h.id)
 	})
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
+	now := time.Now()
+	silent := !now.Before(h.lastHeardLocked().Add(RelaySilent))
+	h.relaySeen = now
+	if silent {
+		h.changedLocked()
+		h.armLocked()
+	}
 }
 
 // refused logs a post the hub refused, at debug since the box can cause one
 // at will, naming the verb and why, never the box's words, and answers err.
 func (h *Hub) refused(ctx context.Context, verb string, err error) error {
-	attrs := []any{"turn_id", h.turn, "launch_id", h.launch, "seat", h.seat, "verb", verb}
+	attrs := []any{"turn_id", h.turn, "launch_id", h.launchID, "seat", h.seat, "verb", verb}
 	if invalid, ok := errors.AsType[*browser.Invalid](err); ok {
 		attrs = append(attrs, "why", string(invalid.Why), "rule", invalid.Rule)
 	} else if fast, ok := errors.AsType[*browser.TooFast](err); ok {

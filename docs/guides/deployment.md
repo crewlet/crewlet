@@ -240,6 +240,30 @@ hours of each other:
   of the trim duty, from the previous holder's instant; and
   [`maintenance_open`](../reference/alarms.md#every-alarm), from the instant
   the entering node stamped, which can be raised at once or two hours late.
+- A node streaming a turn of Ask Crewlet that
+  [another node runs](../reference/api-endpoints.md#the-turns-stream) believes
+  each frame the running node tells the fleet until thirty seconds after it was
+  sealed, by the running node's clock, and two hours more by its own. A node
+  whose clock runs further ahead of the running node's than that refuses every
+  frame, and shows the turn only as it asks the running node for what it
+  missed, at each fifteen-second keepalive.
+- A node showing [who is in a room](../concepts/artifacts.md#presence) believes
+  each frame a peer tells the fleet about the room until sixty seconds after
+  the peer sealed it, by the peer's clock, and two hours more by its own. A
+  node whose clock runs further ahead of a peer's than that refuses every such
+  frame, and shows none of the peer's people in any room.
+- A node following [a seat's browser](../concepts/code-sandbox.md#a-seats-browser)
+  believes each message the node holding the seat broadcasts about the box's
+  screen until thirty seconds after the holder sealed it, by the holder's
+  clock, and two hours more by its own. A node whose clock runs further ahead
+  of the holder's than that refuses every such message, and shows the screen
+  only as the holder's answers to its watch carry it. The holder takes a watch
+  of the browser, or a read of its state, until the asker's deadline, by the
+  asker's clock, and two hours more by its own, and counts the asker's wait
+  from the request's arrival on its own clock; a holder whose clock runs ahead
+  of its asker's by more than those two hours and the ask's two seconds
+  refuses every such request, and its asker hears a holder that did not
+  answer.
 
 Who holds a seat, a duty or a node's presence is not among them, nor how long
 its lease has left on Settings › Nodes and in `fleet_health`: a lease is judged,
@@ -265,12 +289,13 @@ too; on an external NATS cluster the server leading the register's stream. So
 while no node raises it, every data node and that member keep within an hour of
 the fleet's clock, and any two of them — every member of an embedded broker
 among them — within two hours of each other, inside every margin above. A rule
-judged on the clock of a node that runs seats, a turn's hold, a capture's or a
-standby's age, a box read's or an MCP test's admission, a stop's or a run's
-give-up above, rests on a
-clock the alarm measures only where that node holds data too: a node without
-the `data` role writes no row to the register, so nothing measures its clock,
-and NTP on it is all that keeps it inside the bound. With two data nodes
+judged on the clock of a node that runs seats or serves the dashboard, a turn's
+hold, a capture's or a standby's age, a box read's, a watch's or an MCP test's
+admission, a stop's or a run's give-up, or a frame's or a screen message's
+expiry above, rests on a clock the alarm measures only where that node holds
+data too: a node without the `data` role writes no row to the register, so
+nothing measures its clock, and NTP on it is all that keeps it inside the
+bound. With two data nodes
 neither clock outvotes the other, so both are named once they stand more than
 two hours apart. The alarm names a clock that has already drifted rather than
 keeping one from drifting, and it cannot see the other servers of an external
@@ -2028,7 +2053,7 @@ from that map — a guard test fails if the two drift.
 | `auth` | `iam_credential_minted`, `iam_credential_revoked`, `iam_grants_changed`, `iam_invitation_cancelled`, `iam_login_failures`, `iam_mfa_reset`, `iam_password_changed`, `iam_password_reset`, `iam_password_reset_issued`, `iam_recovery_code_used`, `iam_second_factor_throttled`, `iam_session_ended`, `iam_session_generation_bumped`, `iam_session_started`, `iam_stepup_completed`, `statelog_record_tampered`, `statelog_record_unverifiable` |
 | `decision` | `contribution_received`, `contribution_requested`, `decision_requested`, `decision_resolved` |
 | `learning` | `compaction_completed`, `compaction_requested`, `counterparty_profile_updated`, `episode_written`, `knowledge_read`, `persist_decider_completed`, `prefetch_summary`, `reflection_completed`, `skill_archived`, `skill_promoted`, `skill_refined`, `skill_revived`, `skill_staled`, `skill_synthesized`, `skill_used`, `turn_completed` |
-| `lifecycle` | `agent_capability_told`, `assistant_conversation_read`, `assistant_turn_completed`, `backup_requested`, `config_revision_activated`, `config_revision_applied`, `mcp_server_acted`, `model_acted`, `operator_acted`, `org_started`, `own_record_marked`, `org_stopped`, `seat_access_drift_restored`, `seat_grant_changed`, `seat_paused`, `seat_resumed` |
+| `lifecycle` | `agent_capability_told`, `assistant_conversation_read`, `assistant_turn_completed`, `backup_requested`, `config_revision_activated`, `config_revision_applied`, `executor_browser_watched`, `mcp_server_acted`, `model_acted`, `operator_acted`, `org_started`, `own_record_marked`, `org_stopped`, `seat_access_drift_restored`, `seat_grant_changed`, `seat_paused`, `seat_resumed` |
 | `notification` | `external_notification`, `notification_skipped`, `notifications_coalesced`, `turn_trigger_skipped`, `wake_held` |
 | `system` | `agent_phase_completed`, `agent_phase_started`, `agent_turn_completed`, `agent_turn_joined`, `agent_turn_started`, `agent_turn_steered`, `agent_turn_stopped`, `auxiliary_spend`, `budget_exhausted`, `executor_collected`, `change_merged`, `change_opened`, `code_check_finished`, `code_expunged`, `code_fetched`, `code_imported`, `code_mirror_pushed`, `code_queue_ejected`, `code_target_broken`, `llm_fleet_full`, `llm_fleet_moved`, `llm_fleet_room`, `llm_unavailable`, `phase.tool_skill_blocked`, `prompt.size`, `provider_fallback`, `review_submitted`, `seat_placed`, `seat_provider_parked`, `seat_provider_released`, `seat_released`, `skill_telemetry_write_failed`, `subagent_batched`, `turn.guard_breach` |
 | `task` | `executor_asked`, `executor_answered`, `executor_finished`, `executor_failed`, `executor_launched`, `executor_stopped`, `scheduled_fire_superseded`, `scheduled_task_fired`, `task_assigned`, `work_pickup`, `delegated_review` |
@@ -2101,6 +2126,7 @@ category.
 | `code_fetched` | **An audit, not activity**: one reader's reads of a `visibility: unit` repository's contents — fetches whose answers carried a pack, a code tool's answers, or a download of a file or a commit's ZIP (`kind` `raw` or `archive`), its bytes sent — coalesced per fifteen-second flush, with how many and their bytes ([Gitlet § Who read it](../concepts/gitlet.md#who-read-it)). A busy company's readers — a CI token fetching on every build, seats reading files a line range at a time — write a record each every flush, faster than anybody reads a feed. Who read a repository is answered by `GET /gitlet/repos/{name}/readers` and by the operator catalogue's readers tool, summed across the fleet. |
 | `code_imported` | **An audit, not activity**: where a repository's contents came from — the source it was imported from, the chunks, refs and bytes that landed, and the error where it ended short of its source — published once an import, by the home Gitlet node that ended it ([Gitlet § Mirrors and imports](../concepts/gitlet.md#mirrors-and-imports)). A person's import is already in the feed as that person's `operator_acted`, and a declared one is the company document's. The repository's row keeps only its latest import, so the event log is where every one is kept. |
 | `code_mirror_pushed` | **An audit, not activity**: what a repository's home Gitlet node pushed to its push mirror at another forge — the refs it set and onto what, those it deleted and the protected branches it held back with no green commit, each list its first 16 refs beside the count of all of them — published once a push that moved something ([Gitlet § Mirrors and imports](../concepts/gitlet.md#mirrors-and-imports)). A busy repository's mirror pushes as often as once a minute, each where the repository's settings told it to, and nobody acts on one. A push that failed is no event: it is its home's state, which the mirror alarm ([Alarms](../reference/alarms.md)) raises once it outlasts the mirror's refresh. |
+| `executor_browser_watched` | **An audit, not activity**: one start and one end per person's [watch of an agent's browser](../reference/api-endpoints.md#get-executorsturn_idbrowserframes), opened and closed as fast as a person scrolls past a run's panel, faster than a feed is read. The audit keeps every one, read with every other runtime audit record ([The runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator)). |
 | `own_record_marked` | **Bookkeeping, not activity**: the runtime audit's record of a call that kept the caller's own bookkeeping, a chat room's read cursor, an inbox's read and snooze marks or their pins (the chat, inbox and pin tools that take no name), which nobody else's work reads. It is the same record as `operator_acted`, field for field, under a type of its own: a person reading their rooms writes one a room, and in the feed they pushed the company's turns, failures and deliveries out of Live's Activity card and the event log. The audit keeps every one ([The runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator)). |
 | `wake_held` | **Counted, not watched**: an agent seat a change told and did not wake, published once per seat and notice under an id derived from the one its wake would have had, so a redelivery collapses onto it and it never shares an id with a wake. Every comment, chat post and page edit that reaches a seat without asking it anything holds one, so in the feed they would push out the turns and failures a reader is watching; a seat's held wakes are read from the turn ledger they are counted into |
 

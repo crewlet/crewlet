@@ -75,6 +75,9 @@ type Route struct {
 	// decides inside its handler: a question (its registered posture), an
 	// overview read (the push table) or the act route (each tool's own verb).
 	Action authz.Action
+	// Decides is, for a read that decides inside its handler, the verb its
+	// question's answer decides by; empty for a question with none.
+	Decides authz.Action
 	// Absent is what a PUT here does at an address that holds nothing, as
 	// the route was mounted with it ([authz.Absent]); nil for every other
 	// route, and for a PUT that declares nothing, which then creates
@@ -100,9 +103,16 @@ type Route struct {
 	// Apps are the apps a read deciding inside its handler draws on, as the
 	// question behind it is registered; nil where it needs none.
 	Apps []iam.Grant
-	// QuestionApps are, for [QuestionRoute], the apps each question it asks
-	// draws on, by name.
-	QuestionApps map[string][]iam.Grant
+	// Questions are, for [QuestionRoute], each question it asks, by name.
+	Questions map[string]Question
+}
+
+// Question is one question [QuestionRoute] asks by name, as it is registered.
+type Question struct {
+	// Apps are the apps its answer draws on; nil where it needs none.
+	Apps []iam.Grant
+	// Decides is the verb its answer decides by; empty for none.
+	Decides authz.Action
 }
 
 // QuestionRoute is the route any registered question is asked on by name.
@@ -149,17 +159,21 @@ var writeMethods = []string{http.MethodPost, http.MethodPut, http.MethodPatch, h
 type RouteTable struct {
 	routes    []Route
 	byPattern map[string]Route
-	// kept are the routes left out for a verb on the human-only list, so a
-	// call naming one is told why in the person's own words.
-	kept map[string]authz.Action
+	// kept are the routes left out for a verb on the human-only list, and
+	// keptQuestions the questions [QuestionRoute] asks that are, so a call
+	// naming one is told why in the person's own words.
+	kept          map[string]authz.Action
+	keptQuestions map[string]authz.Action
 }
 
 // NewRouteTable is the table of routes, refusing a route that is not "METHOD
 // /path", a method no generic tool sends, a pattern given twice, and a route
-// mounted on a verb the authority table does not know. A route whose verb the
-// assistant never takes is left out here, so nothing offered can name it.
+// or question decided by a verb the authority table does not know. A route
+// mounted on a verb the assistant never takes, or whose answer decides by one,
+// is left out here, and so is such a question, so nothing offered can name it.
 func NewRouteTable(routes []Route) (*RouteTable, error) {
-	t := &RouteTable{byPattern: map[string]Route{}, kept: map[string]authz.Action{}}
+	t := &RouteTable{byPattern: map[string]Route{}, kept: map[string]authz.Action{},
+		keptQuestions: map[string]authz.Action{}}
 	for _, r := range routes {
 		method, path, ok := strings.Cut(r.Pattern, " ")
 		switch {
@@ -176,22 +190,74 @@ func NewRouteTable(routes []Route) (*RouteTable, error) {
 			// mounted outside a router, so no policy says so.
 			r.Effect = authz.EffectCalls
 		}
-		if r.Action != "" {
-			class, known := authz.AssistOf(r.Action)
-			if !known {
-				return nil, fmt.Errorf("catalog: route %q is mounted on %q, which the "+
-					"authority table has no row for", r.Pattern, r.Action)
+		var kept authz.Action
+		for _, d := range []struct {
+			verb authz.Action
+			how  string
+		}{{r.Action, "is mounted on"}, {r.Decides, "decides by"}} {
+			never, err := neverTaken(d.verb, fmt.Sprintf("route %q %s", r.Pattern, d.how))
+			if err != nil {
+				return nil, err
 			}
-			if class == authz.AssistNever {
-				t.kept[r.Pattern] = r.Action
-				continue
+			if never && kept == "" {
+				kept = d.verb
 			}
+		}
+		if kept != "" {
+			t.kept[r.Pattern] = kept
+			continue
+		}
+		if r.Questions != nil {
+			// A QUESTION DECIDED BY A VERB THE ASSISTANT NEVER TAKES is
+			// asked by name on this route alone, so it is kept here as a
+			// route is kept above; the caller's map is not written to.
+			asked := maps.Clone(r.Questions)
+			for what, q := range r.Questions {
+				never, err := neverTaken(q.Decides, fmt.Sprintf("question %q decides by", what))
+				if err != nil {
+					return nil, err
+				}
+				if never {
+					t.keptQuestions[what] = q.Decides
+					delete(asked, what)
+				}
+			}
+			r.Questions = asked
 		}
 		t.byPattern[r.Pattern] = r
 		t.routes = append(t.routes, r)
 	}
 	slices.SortFunc(t.routes, func(a, b Route) int { return strings.Compare(a.Pattern, b.Pattern) })
 	return t, nil
+}
+
+// neverTaken reports whether the assistant never takes verb, refusing one the
+// authority table has no row for as what names it; an empty verb is one it
+// may take.
+func neverTaken(verb authz.Action, what string) (bool, error) {
+	if verb == "" {
+		return false, nil
+	}
+	class, known := authz.AssistOf(verb)
+	if !known {
+		return false, fmt.Errorf("catalog: %s %q, which the authority table has no row for",
+			what, verb)
+	}
+	return class == authz.AssistNever, nil
+}
+
+// Kept is the verb on the human-only list a route was left out of the table
+// for, and whether it was.
+func (t *RouteTable) Kept(pattern string) (authz.Action, bool) {
+	verb, kept := t.kept[strings.TrimSpace(pattern)]
+	return verb, kept
+}
+
+// KeptQuestion is the verb on the human-only list a question [QuestionRoute]
+// asks by name was left out of the table for, and whether it was.
+func (t *RouteTable) KeptQuestion(what string) (authz.Action, bool) {
+	verb, kept := t.keptQuestions[what]
+	return verb, kept
 }
 
 // Routes are the table's routes, sorted by pattern.
@@ -236,12 +302,12 @@ type API struct {
 // Bind hands the API's route table to the catalogue, once, as the guarded
 // routes with the verb each is mounted with, the named and overview reads, the
 // question route and the act route. THE TABLE IS A FILTER, NEVER AUTHORITY: a
-// route whose verb the authority table keeps from the assistant is left out of
-// what the model is offered, and every call is still decided by the API's own
-// guard, as the person, through the turn's grant (ADR-0050): the guard refuses
-// a write to a read grant, the authority table's assistant column the
-// human-only verbs, and the request binding holds an exec grant to the one
-// request that was approved.
+// route or question whose verb the authority table keeps from the assistant is
+// left out of what the model is offered, and every call is still decided by
+// the API's own guard, as the person, through the turn's grant (ADR-0050): the
+// guard refuses a write to a read grant, the authority table's assistant
+// column the human-only verbs, and the request binding holds an exec grant to
+// the one request that was approved.
 func (a *API) Bind(routes []Route) error {
 	table, err := NewRouteTable(routes)
 	if err != nil {
@@ -399,7 +465,7 @@ func (g generic) appsOf(args Args) []iam.Grant {
 		apps = VerbApps(route.Action)
 	case route.Pattern == QuestionRoute:
 		path, _ := pathValues(args["path"])
-		apps = route.QuestionApps[path["what"]]
+		apps = route.Questions[path["what"]].Apps
 	}
 	var held []iam.Grant
 	for _, app := range apps {
@@ -484,6 +550,10 @@ func (g generic) request(args Args, reading bool) (exec.Request, Route, error) {
 	path, err := pathValues(args["path"])
 	if err != nil {
 		return exec.Request{}, Route{}, err
+	}
+	if verb, kept := g.table.keptQuestions[path["what"]]; kept && pattern == QuestionRoute {
+		return exec.Request{}, Route{}, fmt.Errorf("%s stays with the person: %s", path["what"],
+			authz.AssistNeverSentence(verb))
 	}
 	query, err := queryValues(args["query"])
 	if err != nil {
