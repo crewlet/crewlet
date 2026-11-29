@@ -6,13 +6,14 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/googlegrowth"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
 
 // usersURL is Search Console, where a person adds an identity to a property
 // under Settings.
-const usersURL = "https://search.google.com/search-console/users"
+const usersURL = outside.SearchConsoleUsersURL
 
 // Requirements says what the company still needs for Search Console: the
 // integration turned on, and the company's reader added to each property as a

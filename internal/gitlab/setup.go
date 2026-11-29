@@ -3,6 +3,7 @@ package gitlab
 import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -118,7 +119,7 @@ func Requirements(in *config.GitLab, resolve func(string) (string, bool)) []setu
 			Hint: vendortext.Of(vendortext.W("A read-only token with "), vendortext.UI(scopeReadAPI),
 				vendortext.W(", for thread activity.")),
 			More: vendortext.Of(vendortext.W("Create a "),
-				vendortext.W("personal access token").At("https://gitlab.com/-/user_settings/personal_access_tokens"),
+				vendortext.W("personal access token").At(outside.GitLabTokensURL),
 				vendortext.W(". Without it, thread activity reaches only the people a payload names.")),
 			Format: "glpat-…",
 		},
@@ -184,8 +185,8 @@ func AdminCredential() setup.Requirement {
 // The pages a person opens at gitlab.com: their groups, and the form that
 // makes a legacy personal access token.
 const (
-	groupsURL      = "https://gitlab.com/dashboard/groups"
-	legacyTokenURL = "https://gitlab.com/-/user_settings/personal_access_tokens/legacy/new"
+	groupsURL      = outside.GitLabGroupsURL
+	legacyTokenURL = outside.GitLabLegacyToken
 )
 
 // Guide is what the connect form says around its fields.

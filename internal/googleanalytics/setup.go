@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/googlegrowth"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -15,7 +16,7 @@ const roleViewerName = "Viewer"
 
 // adminHome is Google Analytics' web app, whose Admin adds an identity to an
 // account or a property.
-const adminHome = "https://analytics.google.com/analytics/web/"
+const adminHome = outside.GoogleAnalyticsURL
 
 // Requirements says what the company still needs for Google Analytics: the
 // integration turned on, and the company's reader added to the account at

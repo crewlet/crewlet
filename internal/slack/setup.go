@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -175,7 +176,7 @@ func ManageURL(appID string) string {
 	if id == "" {
 		return ""
 	}
-	return "https://api.slack.com/apps/" + url.PathEscape(id)
+	return outside.SlackAppsURL + "/" + url.PathEscape(id)
 }
 
 // ManagePath is what a person clicks once [ManageURL] has opened.
@@ -186,7 +187,7 @@ func ManageURL(appID string) string {
 func ManagePath() string { return "Settings > Basic Information > Delete App" }
 
 // appsURL is Slack's page listing the apps a person manages.
-const appsURL = "https://api.slack.com/apps"
+const appsURL = outside.SlackAppsURL
 
 // Guide is what the connect form says around its fields: what the reader has
 // to do first, which depends on whether they hold an app configuration token.

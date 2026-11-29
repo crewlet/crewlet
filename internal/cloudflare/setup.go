@@ -3,6 +3,7 @@ package cloudflare
 import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 	"github.com/crewlet/crewlet/internal/words"
@@ -35,7 +36,7 @@ func Requirements(in *config.Cloudflare, resolve func(string) (string, bool)) []
 			Connect:    true,
 			Format:     "32 hexadecimal characters",
 			Hint: vendortext.Of(vendortext.W("Shown on your account's "),
-				vendortext.W("overview page").At("https://dash.cloudflare.com/"), vendortext.W(".")),
+				vendortext.W("overview page").At(outside.CloudflareDashboardURL), vendortext.W(".")),
 			Blocks: integration.FindingCredentialMissing,
 		},
 		{
@@ -121,7 +122,7 @@ func provisionerMore() vendortext.Text {
 
 // apiTokensURL is the account's API tokens page, the account picked at
 // Cloudflare (`:account`): the token comes before the account ID is known.
-const apiTokensURL = "https://dash.cloudflare.com/?to=/:account/api-tokens"
+const apiTokensURL = outside.CloudflareAPITokensURL
 
 // atlasGrants is the atlas's optional permissions as the token builder
 // names them, and atlasShows what each lets the atlas show.

@@ -6,13 +6,14 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/googlegrowth"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
 
 // accessURL is Google Ads' access settings, where a person adds an identity
 // to an account.
-const accessURL = "https://ads.google.com/aw/accountaccess/users"
+const accessURL = outside.GoogleAdsAccessURL
 
 // Requirements says what the company still needs for Google Ads: the
 // integration turned on, and the company's reader added to each account at

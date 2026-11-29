@@ -6,6 +6,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -188,7 +189,7 @@ func regionsMore(prov config.AWSProvisioning) vendortext.Text {
 const CloudShellURL = "https://{home_region}.console.aws.amazon.com/cloudshell/home?region={home_region}"
 
 // stacksURL is CloudFormation's stack list.
-const stacksURL = "https://console.aws.amazon.com/cloudformation/home"
+const stacksURL = outside.AWSStacksURL
 
 // cloudShellView is the CloudShell block for the held certificate authority:
 // the stack rendered with its certificate, never its key, for the slug, home

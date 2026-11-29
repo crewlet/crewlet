@@ -4,6 +4,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -46,8 +47,8 @@ func ReaderEmail(c *config.Company) string {
 
 // The Google pages a person makes and sets up the company's OAuth client on.
 const (
-	credentialsURL = "https://console.cloud.google.com/apis/credentials"
-	audienceURL    = "https://console.cloud.google.com/auth/audience"
+	credentialsURL = outside.GoogleCloudCredentialURL
+	audienceURL    = outside.GoogleCloudAudienceURL
 	audienceDocURL = "https://support.google.com/cloud/answer/15549945"
 )
 
