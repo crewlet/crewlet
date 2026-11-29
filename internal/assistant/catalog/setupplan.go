@@ -150,8 +150,8 @@ func setupStepPreview(ctx context.Context, read proposal.Read, _ time.Time,
 		return proposal.Preview{}, err
 	}
 	var s setupplan.Setup
-	if err := redecode(doc, &s); err != nil {
-		return proposal.Preview{}, fmt.Errorf("%w: %s's setup: %w", ErrPreviewRead, kind, err)
+	if bad := redecode(doc, &s); bad != nil {
+		return proposal.Preview{}, fmt.Errorf("%w: %s's setup: %w", ErrPreviewRead, kind, bad)
 	}
 	in := PlanInput(kind)
 	in.Setup = s

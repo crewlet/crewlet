@@ -732,8 +732,8 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 	var setup setupplan.Setup
 	if err := json.Unmarshal(resp.Body, &setup); err != nil {
 		s.t.stepEnd(ctx, step, wire.StepFailed, "Not started", nil, resp.Status, len(resp.Body))
-		return failed(mcp.RefusalInvalid, "Refused: the setup answered nothing a "+
-			"plan reads."), nil
+		return failed(mcp.Classify(mcp.RefusalInvalid, err), "Refused: the setup answered "+
+			"nothing a plan reads."), nil
 	}
 	in := catalog.PlanInput(kind)
 	in.Setup = setup

@@ -1633,8 +1633,8 @@ var rules = map[Action]rule{
 		presence: PresenceRequired, assist: AssistApprove},
 	// A SETTING IS ADMIN'S AT THE STEP-UP, as the connect it is part of.
 	ActionSetupSettingsWrite: {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
-	ActionFleetOperate: {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
-	ActionFleetRead:    {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
+	ActionFleetOperate:       {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
+	ActionFleetRead:          {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
 	// THE FLEET'S HEALTH IS ADMIN'S, as the `fleet` question is, and A SEAT'S
 	// ONLY BY ITS ROLE'S GRANT: an agent whose role carries `health_tools` reads
 	// both, every other is refused before the class is read ([rule.seatGrant]).

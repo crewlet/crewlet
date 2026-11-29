@@ -97,6 +97,8 @@ func (k PlanStepKind) Valid() bool { return slices.Contains(PlanStepKinds, k) }
 // PlanStepState is where a step stands.
 type PlanStepState string
 
+// The states a step is in: done, the one next, waiting behind it, failed its
+// last check, optional, or skipped by the person.
 const (
 	PlanDone     PlanStepState = "done"
 	PlanNext     PlanStepState = "next"
@@ -120,6 +122,7 @@ func (s PlanStepState) Valid() bool { return slices.Contains(PlanStepStates, s) 
 // PlanCheckOutcome is what a check came to.
 type PlanCheckOutcome string
 
+// What a check came to: met, still missing, not seen from the engine.
 const (
 	PlanCheckDone      PlanCheckOutcome = "done"
 	PlanCheckMissing   PlanCheckOutcome = "missing"
