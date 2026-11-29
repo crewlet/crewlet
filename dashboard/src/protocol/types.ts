@@ -61,6 +61,7 @@ import type {
   BROWSER_CHROMIUM_SANDBOXES,
   BROWSER_ENSURE_VERDICTS,
   BROWSER_RUN_STATES,
+  BROWSER_STREAM_ENDS,
   BROWSER_SUPERVISOR_PRESENCES,
   BROWSER_VIEW_OUTCOMES,
   BROWSER_WITHHELD_CAUSES,
@@ -5669,6 +5670,130 @@ export interface ExecutorBrowserAnswer {
   watchers: BrowserWatcher[];
   watchers_more: number;
 }
+
+/**
+ * A frame's metadata as a box's browser sent it (`browser.FrameMeta`): the
+ * boot and number it was made under, the tab it shows, how and when it was
+ * taken, its JPEG's size, the page's layout it maps a point through, and its
+ * bytes.
+ */
+export interface BrowserFrameMeta {
+  v: number;
+  boot: string;
+  seq: number;
+  tab: string;
+  /** How it was taken, a capture or a screencast's frame; the panel reads none of it. */
+  capture: string;
+  /** When it was taken, by the box's clock, never compared with another. */
+  at_ms: number;
+  width: number;
+  height: number;
+  device_width: number;
+  device_height: number;
+  offset_top: number;
+  page_scale: number;
+  bytes: number;
+}
+
+/**
+ * One tab of a seat's browser as its box reports it (`browser.Tab`): words a
+ * page chose, shown as text. `front` is the page in view, at most one;
+ * `title_cut` and `url_cut` say the box cut the title, or replaced the address
+ * by its origin, to fit.
+ */
+export interface BrowserTab {
+  id: string;
+  title: string;
+  title_cut: boolean;
+  url: string;
+  url_cut: boolean;
+  front: boolean;
+  loading: boolean;
+  crashed: boolean;
+}
+
+/**
+ * A seat's browser as a person watching it is shown it (`screen.StreamView`):
+ * the query's answer, personalised for them, with the page as its box last
+ * reported it. Only a watch's stream carries it, a watch being audited. Read
+ * through `readableView` (`protocol/browserStream.ts`) before any of it is
+ * worded.
+ */
+export interface BrowserView extends ExecutorBrowserAnswer {
+  /** The browser's tabs; [] before the box has reported any. */
+  tabs: BrowserTab[];
+  /** The boot and rev the box numbered this state under; "" and 0 before any. */
+  boot: string;
+  rev: number;
+}
+
+/** How a seat's browser's stream says it ended. */
+export type BrowserStreamEnd = (typeof BROWSER_STREAM_ENDS)[number];
+
+/**
+ * A browser stream's first record: the records' shape, the watch session, the
+ * job, and the largest frame it carries.
+ */
+export interface BrowserStreamHello {
+  kind: "hello";
+  bytes: number;
+  v: number;
+  session: string;
+  turn_id: string;
+  launch_id: string;
+  max_frame_bytes: number;
+}
+
+/** A browser stream's frame: the JPEG's length, which follows the head, and its metadata. */
+export interface BrowserStreamFrameHead {
+  kind: "frame";
+  bytes: number;
+  frame: BrowserFrameMeta;
+}
+
+/** A browser stream's view: the browser's state as the watcher is shown it. */
+export interface BrowserStreamViewHead {
+  kind: "view";
+  bytes: number;
+  view: BrowserView;
+}
+
+/** A quiet browser stream's record, written after the keepalive's silence. */
+export interface BrowserStreamKeepaliveHead {
+  kind: "keepalive";
+  bytes: number;
+}
+
+/**
+ * A browser stream's last record: why it ended, and for an end a request
+ * before the stream is refused for, that refusal's envelope and status, so it
+ * reads as the same refusal before it.
+ */
+export interface BrowserStreamEndHead {
+  kind: "end";
+  bytes: number;
+  reason: BrowserStreamEnd;
+  refusal?: Record<string, unknown>;
+  refusal_status?: number;
+}
+
+/**
+ * What a `409` before a seat's browser's stream, or an end of it, names of the
+ * job in a stream's place, as the engine writes the refusal: a run whose
+ * record does not run the job, with the record's status, or a job with no
+ * browser to show, with what its record says of the browser and the floor it
+ * is shown at. Read through `readableUnwatchable` (`protocol/browserAnswer.ts`).
+ */
+export type BrowserUnwatchable =
+  | { error: "not_running"; status: string }
+  | {
+      error: "no_browser";
+      outcome: "no_browser" | "withheld" | "live_view_unavailable";
+      reason: "" | (typeof BROWSER_WITHHELD_REASONS)[number];
+      cause: "" | (typeof BROWSER_WITHHELD_CAUSES)[number];
+      floor: number;
+      chromium_major: number;
+    };
 
 /** A seat's phase history, newest first, with a cursor. */
 /** One seat's live state and finished calls, asked by its handle and answered

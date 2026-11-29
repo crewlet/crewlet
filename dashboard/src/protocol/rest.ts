@@ -335,6 +335,18 @@ export async function refused(response: Response, text?: string): Promise<RestEr
 }
 
 /**
+ * The refusal a stream's last record carries, as the [RestError] the same
+ * refusal before the stream would have been: the engine's, since only the
+ * engine writes inside its stream, and noted as every refusal is
+ * ([noteSession]), so a sign-out during a stream sends the reader to sign in.
+ */
+export function streamRefusal(status: number, envelope: Record<string, unknown>): RestError {
+  const refusal = new RestError(status, envelope, null, true);
+  noteSession(refusal);
+  return refusal;
+}
+
+/**
  * [RestError.retryHint] for a refused response read outside this module's
  * paths: the socket's plain-HTTP re-ask of a refused handshake (`socket.ts`),
  * which drives the socket's loop itself. Read as every refusal is

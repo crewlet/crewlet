@@ -21,7 +21,7 @@ import {
   BROWSER_WITHHELD_CAUSES,
   BROWSER_WITHHELD_REASONS,
 } from "../contract/browser.ts";
-import type { ExecutorBrowserAnswer, ExecutorBrowserRecord } from "./types.ts";
+import type { BrowserUnwatchable, ExecutorBrowserAnswer, ExecutorBrowserRecord } from "./types.ts";
 
 /** Whether value is one of list's. */
 function listed(list: readonly string[], value: unknown): boolean {
@@ -67,4 +67,32 @@ export function readableAnswer(answer: ExecutorBrowserAnswer): boolean {
 /** Whether verdict, the executors row's word for a job's browser, is one this build knows. */
 export function readableVerdict(verdict: string): boolean {
   return listed(BROWSER_ENSURE_VERDICTS, verdict);
+}
+
+/** The outcomes a `409 no_browser` names: no browser, one withheld, or one below the floor. */
+const UNWATCHABLE_OUTCOMES: readonly (typeof BROWSER_VIEW_OUTCOMES)[number][] = [
+  "no_browser",
+  "withheld",
+  "live_view_unavailable",
+];
+
+/**
+ * Whether envelope, a `409`'s body before a watch's stream or an end's
+ * refusal, names an outcome a reader can word: `not_running` with its
+ * record's status, or `no_browser` with an outcome, reason and cause each on
+ * its list ("" for none) and a whole floor and Chromium major, as the engine
+ * writes them.
+ */
+export function readableUnwatchable(
+  envelope: Record<string, unknown>,
+): envelope is Record<string, unknown> & BrowserUnwatchable {
+  if (envelope.error === "not_running") return typeof envelope.status === "string";
+  return (
+    envelope.error === "no_browser" &&
+    listed(UNWATCHABLE_OUTCOMES, envelope.outcome) &&
+    listedOrNone(BROWSER_WITHHELD_REASONS, envelope.reason) &&
+    listedOrNone(BROWSER_WITHHELD_CAUSES, envelope.cause) &&
+    Number.isInteger(envelope.floor) &&
+    Number.isInteger(envelope.chromium_major)
+  );
 }

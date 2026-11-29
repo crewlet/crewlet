@@ -1,10 +1,12 @@
 /**
- * A seat's browser, as the engine decides and words its state
- * (`internal/browser`, `internal/browser/screen` and `internal/browser/boxhelper`).
+ * A seat's browser, as the engine decides and words its state and streams its
+ * screen (`internal/browser`, `internal/browser/screen`,
+ * `internal/browser/boxhelper` and `internal/api/browserapi`).
  *
  * Each is a COPY of something the engine owns, held to it by the gate its row
  * names (`internal/clientsource/contract.go`). What each value is called is
- * behaviour, and lives in `routes/live/browser/words.ts`.
+ * behaviour, and lives in `routes/live/browser/words.ts`; how the stream's
+ * records are read, in `protocol/browserStream.ts`.
  */
 
 /**
@@ -146,3 +148,59 @@ export const BROWSER_MIN_NPM_MAJOR = 10;
  * `internal/browser/boxhelper.TestTheDashboardWordsAWithheldBrowserAtTheHelpersFigures`.
  */
 export const BROWSER_ENSURE_TIMEOUT_MS = 120_000;
+
+/**
+ * The frames stream's media type — `browserapi.StreamType`: sent as `Accept`,
+ * and a `200` of any other is not the stream. HELD BY
+ * `internal/api/browserapi.TestTheDashboardReadsTheStreamAtTheEnginesBounds`,
+ * as are the version and the head's bound below.
+ */
+export const BROWSER_STREAM_TYPE = "application/vnd.crewlet.browser-stream";
+
+/** The records' shape, a hello's `v` — `browserapi.StreamVersion`: a later one is refused. */
+export const BROWSER_STREAM_VERSION = 1;
+
+/**
+ * Every record a stream writes — `browserapi.StreamKinds`: a kind not named
+ * here is skipped by its length. HELD BY
+ * `internal/api/browserapi.TestTheDashboardReadsEveryRecordAndEndTheStreamWrites`,
+ * as are the ends.
+ */
+export const BROWSER_STREAM_KINDS = ["hello", "frame", "view", "keepalive", "end"] as const;
+
+/** How an `end` record says the stream ended — `browserapi.StreamEnds`. */
+export const BROWSER_STREAM_ENDS = [
+  "not_running",
+  "no_browser",
+  "refused",
+  "draining",
+  "failed",
+  "superseded",
+] as const;
+
+/** The largest record head, in bytes — `browserapi.MaxStreamHeadBytes`. */
+export const BROWSER_STREAM_HEAD_MAX_BYTES = 262_144;
+
+/**
+ * How long a quiet stream waits before it writes a `keepalive`, in seconds —
+ * `browserapi.Keepalive`. HELD BY
+ * `internal/api/browserapi.TestTheDashboardCountsAStallFromTheEnginesKeepalive`.
+ */
+export const BROWSER_STREAM_KEEPALIVE_SECONDS = 15;
+
+/**
+ * The largest frame, in bytes — `browser.MaxFrameBytes`: the most a hello may
+ * name. HELD BY
+ * `internal/browser.TestTheDashboardBoundsAFrameAtTheBoxsViewportAndBytes`, as
+ * is the viewport below.
+ */
+export const BROWSER_MAX_FRAME_BYTES = 524_288;
+
+/**
+ * The width of the viewport a box's browser lays its page out at, so of the
+ * largest frame — `browser.MaxFrameWidth`.
+ */
+export const BROWSER_FRAME_MAX_WIDTH = 1280;
+
+/** That viewport's height — `browser.MaxFrameHeight`. */
+export const BROWSER_FRAME_MAX_HEIGHT = 800;

@@ -1,0 +1,163 @@
+{
+  "stream": "AAAAsHsia2luZCI6ImhlbGxvIiwiYnl0ZXMiOjAsInYiOjEsInNlc3Npb24iOiIwMTkzOGEyYy01ZjFlLTdjM2EtOWQ0Yi0yZTZmOGExYzBiN2QiLCJ0dXJuX2lkIjoidHVybi03IiwibGF1bmNoX2lkIjoiNmYyZDljMWUtNGI3YS00ZTNmLThhNWQtMWM5ZTdiM2YyYTYwIiwibWF4X2ZyYW1lX2J5dGVzIjo1MjQyODh9AAADiXsia2luZCI6InZpZXciLCJieXRlcyI6MCwidmlldyI6eyJ2IjoxLCJ0dXJuX2lkIjoidHVybi03IiwibGF1bmNoX2lkIjoiNmYyZDljMWUtNGI3YS00ZTNmLThhNWQtMWM5ZTdiM2YyYTYwIiwib3V0Y29tZSI6InJlYWR5Iiwic3RhdHVzIjoiIiwibm9kZSI6IiIsImZsb29yIjoxNTMsImJyb3dzZXIiOnsic3RhdGUiOiJyZWFkeSIsInJlYXNvbiI6IiIsImNhdXNlIjoiIiwiY2hyb21pdW0iOiIxNTguMC44MTI3LjE4IiwiY2hyb21pdW1fbWFqb3IiOjE1OCwiYnVpbGQiOiJ1bnRlc3RlZCIsInNhbmRib3giOiJ3YWl2ZWQiLCJvdXRkYXRlZCI6dHJ1ZX0sInJ1bm5pbmciOiJydW5uaW5nIiwiY2hlY2tpbiI6eyJjb25uZWN0ZWQiOnRydWUsInN1cGVydmlzb3IiOiJhbnN3ZXJpbmciLCJzaW5jZSI6IjIwMjYtMDYtMTVUMTI6MDA6MDBaIn0sInJlbGF5X3NlZW4iOiIyMDI2LTA2LTE1VDEyOjAwOjA0LjVaIiwid2F0Y2hlcnMiOlt7Im5hbWUiOiJhbmEiLCJ5b3UiOnRydWV9LHsibmFtZSI6ImJlbiIsInlvdSI6ZmFsc2V9XSwid2F0Y2hlcnNfbW9yZSI6MywidGFicyI6W3siaWQiOiJ0MSIsInRpdGxlIjoi4oCuPGI+RmlzaCAmIGNoaXBzPC9iPiA+IG1lbnUiLCJ0aXRsZV9jdXQiOnRydWUsInVybCI6Imh0dHBzOi8vZXhhbXBsZS5jb20vbWVudT9hPTEmYj0yIiwidXJsX2N1dCI6ZmFsc2UsImZyb250Ijp0cnVlLCJsb2FkaW5nIjpmYWxzZSwiY3Jhc2hlZCI6ZmFsc2V9LHsiaWQiOiJ0MiIsInRpdGxlIjoiQsO8Y2hlciIsInRpdGxlX2N1dCI6ZmFsc2UsInVybCI6Imh0dHBzOi8vYsO8Y2hlci5leGFtcGxlL3N0cmHDn2UiLCJ1cmxfY3V0Ijp0cnVlLCJmcm9udCI6ZmFsc2UsImxvYWRpbmciOnRydWUsImNyYXNoZWQiOmZhbHNlfV0sImJvb3QiOiIwMTIzNDU2Nzg5YWJjZGVmIiwicmV2IjoxMn19AAAA9Xsia2luZCI6ImZyYW1lIiwiYnl0ZXMiOjIxLCJmcmFtZSI6eyJ2IjoxLCJib290IjoiMDEyMzQ1Njc4OWFiY2RlZiIsInNlcSI6NywidGFiIjoidDEiLCJjYXB0dXJlIjoic2NyZWVuc2hvdCIsImF0X21zIjoxNzgxNTI0ODAwMjUwLCJ3aWR0aCI6MTI4MCwiaGVpZ2h0Ijo4MDAsImRldmljZV93aWR0aCI6MTI4MCwiZGV2aWNlX2hlaWdodCI6MjQwMCwib2Zmc2V0X3RvcCI6NjQwLCJwYWdlX3NjYWxlIjoxLjUsImJ5dGVzIjoyMX19/9ggYSBmcmFtZSdzIGJ5dGVzIP/ZAAAAHnsia2luZCI6ImtlZXBhbGl2ZSIsImJ5dGVzIjowfQAAAQF7ImtpbmQiOiJlbmQiLCJieXRlcyI6MCwicmVhc29uIjoicmVmdXNlZCIsInJlZnVzYWwiOnsiZXJyb3IiOiJ1bmF1dGhvcml6ZWQiLCJncmFudHMiOlsiYWRtaW4iXSwibWVzc2FnZSI6Ik9ubHkgaXRzIGxlYWQgaW4gdGhlIG9yZyBjaGFydCBjYW4gZG8gdGhpcy4gV2l0aCBBZG1pbiBhY2Nlc3MgeW91IGNvdWxkIGRvIGl0IGFueXdheS4gQXNrIGFuIGFkbWluIGZvciBpdC4iLCJyZWFzb24iOiJub3RfbGVhZCJ9LCJyZWZ1c2FsX3N0YXR1cyI6NDAzfQAAALt7ImtpbmQiOiJlbmQiLCJieXRlcyI6MCwicmVhc29uIjoibm90X3J1bm5pbmciLCJyZWZ1c2FsIjp7ImVycm9yIjoibm90X3J1bm5pbmciLCJtZXNzYWdlIjoiSXQgaXMgbm90IHJ1bm5pbmcgYW55IG1vcmUsIG9yIG5vdCB3YWl0aW5nIGZvciB0aGlzLiIsInN0YXR1cyI6InJlcGxhY2VkIn0sInJlZnVzYWxfc3RhdHVzIjo0MDl9AAABDnsia2luZCI6ImVuZCIsImJ5dGVzIjowLCJyZWFzb24iOiJub19icm93c2VyIiwicmVmdXNhbCI6eyJjYXVzZSI6Im5wbV90b29fb2xkIiwiY2hyb21pdW1fbWFqb3IiOjAsImVycm9yIjoibm9fYnJvd3NlciIsImZsb29yIjoxNTMsIm1lc3NhZ2UiOiJUaGlzIHJ1biBoYXMgbm8gYnJvd3NlciB0byBzaG93LiBUaGUgZGV0YWlsIHNheXMgd2h5LiIsIm91dGNvbWUiOiJ3aXRoaGVsZCIsInJlYXNvbiI6InBsYXl3cmlnaHRfbWlzc2luZyJ9LCJyZWZ1c2FsX3N0YXR1cyI6NDA5fQ==",
+  "records": [
+    {
+      "head": {
+        "kind": "hello",
+        "bytes": 0,
+        "v": 1,
+        "session": "01938a2c-5f1e-7c3a-9d4b-2e6f8a1c0b7d",
+        "turn_id": "turn-7",
+        "launch_id": "6f2d9c1e-4b7a-4e3f-8a5d-1c9e7b3f2a60",
+        "max_frame_bytes": 524288
+      },
+      "payload": ""
+    },
+    {
+      "head": {
+        "kind": "view",
+        "bytes": 0,
+        "view": {
+          "v": 1,
+          "turn_id": "turn-7",
+          "launch_id": "6f2d9c1e-4b7a-4e3f-8a5d-1c9e7b3f2a60",
+          "outcome": "ready",
+          "status": "",
+          "node": "",
+          "floor": 153,
+          "browser": {
+            "state": "ready",
+            "reason": "",
+            "cause": "",
+            "chromium": "158.0.8127.18",
+            "chromium_major": 158,
+            "build": "untested",
+            "sandbox": "waived",
+            "outdated": true
+          },
+          "running": "running",
+          "checkin": {
+            "connected": true,
+            "supervisor": "answering",
+            "since": "2026-06-15T12:00:00Z"
+          },
+          "relay_seen": "2026-06-15T12:00:04.5Z",
+          "watchers": [
+            {
+              "name": "ana",
+              "you": true
+            },
+            {
+              "name": "ben",
+              "you": false
+            }
+          ],
+          "watchers_more": 3,
+          "tabs": [
+            {
+              "id": "t1",
+              "title": "‮<b>Fish & chips</b> > menu",
+              "title_cut": true,
+              "url": "https://example.com/menu?a=1&b=2",
+              "url_cut": false,
+              "front": true,
+              "loading": false,
+              "crashed": false
+            },
+            {
+              "id": "t2",
+              "title": "Bücher",
+              "title_cut": false,
+              "url": "https://bücher.example/straße",
+              "url_cut": true,
+              "front": false,
+              "loading": true,
+              "crashed": false
+            }
+          ],
+          "boot": "0123456789abcdef",
+          "rev": 12
+        }
+      },
+      "payload": ""
+    },
+    {
+      "head": {
+        "kind": "frame",
+        "bytes": 21,
+        "frame": {
+          "v": 1,
+          "boot": "0123456789abcdef",
+          "seq": 7,
+          "tab": "t1",
+          "capture": "screenshot",
+          "at_ms": 1781524800250,
+          "width": 1280,
+          "height": 800,
+          "device_width": 1280,
+          "device_height": 2400,
+          "offset_top": 640,
+          "page_scale": 1.5,
+          "bytes": 21
+        }
+      },
+      "payload": "/9ggYSBmcmFtZSdzIGJ5dGVzIP/Z"
+    },
+    {
+      "head": {
+        "kind": "keepalive",
+        "bytes": 0
+      },
+      "payload": ""
+    },
+    {
+      "head": {
+        "kind": "end",
+        "bytes": 0,
+        "reason": "refused",
+        "refusal": {
+          "error": "unauthorized",
+          "grants": [
+            "admin"
+          ],
+          "message": "Only its lead in the org chart can do this. With Admin access you could do it anyway. Ask an admin for it.",
+          "reason": "not_lead"
+        },
+        "refusal_status": 403
+      },
+      "payload": ""
+    },
+    {
+      "head": {
+        "kind": "end",
+        "bytes": 0,
+        "reason": "not_running",
+        "refusal": {
+          "error": "not_running",
+          "message": "It is not running any more, or not waiting for this.",
+          "status": "replaced"
+        },
+        "refusal_status": 409
+      },
+      "payload": ""
+    },
+    {
+      "head": {
+        "kind": "end",
+        "bytes": 0,
+        "reason": "no_browser",
+        "refusal": {
+          "cause": "npm_too_old",
+          "chromium_major": 0,
+          "error": "no_browser",
+          "floor": 153,
+          "message": "This run has no browser to show. The detail says why.",
+          "outcome": "withheld",
+          "reason": "playwright_missing"
+        },
+        "refusal_status": 409
+      },
+      "payload": ""
+    }
+  ]
+}
