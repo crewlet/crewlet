@@ -61,7 +61,7 @@ func (p *planRig) handle(r exec.Request) exec.Response {
 		return playSetup()
 	case "GET /setup/integrations/google_play/places":
 		return evals.JSON(map[string]any{"kind": "google_play", "values": map[string]any{}, "places": []any{}})
-	case "POST /setup/integrations/google_play/requirements/reader/check":
+	case "GET /setup/integrations/google_play/requirements/reader/check":
 		said := map[string]string{"missing": "The reader reaches no app yet.", "done": "It reaches 2 apps."}
 		return evals.JSON(map[string]any{"outcome": p.check, "said": said[p.check]})
 	}
@@ -142,7 +142,7 @@ func TestAPlanMovesOnlyWithTheSetupOrThePersonAndStaysWithTheConversation(t *tes
 	}
 	rig.mu.Lock()
 	defer rig.mu.Unlock()
-	if strings.Count(strings.Join(rig.seen, "\n"), "POST /setup/integrations/google_play/requirements/reader/check") != 2 {
+	if strings.Count(strings.Join(rig.seen, "\n"), "GET /setup/integrations/google_play/requirements/reader/check") != 2 {
 		t.Errorf("the setup surface saw %v, want each check sent through its own route", rig.seen)
 	}
 }

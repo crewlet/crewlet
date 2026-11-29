@@ -35,7 +35,7 @@ func (o StepOutcome) Valid() bool {
 }
 
 // RequirementCheck is one requirement's check, made as the person
-// (`POST /setup/integrations/{kind}/requirements/{field}/check`): what it came
+// (`GET /setup/integrations/{kind}/requirements/{field}/check`): what it came
 // to in a plain sentence, never a value the requirement holds.
 type RequirementCheck struct {
 	Kind    integration.Kind `json:"kind"`

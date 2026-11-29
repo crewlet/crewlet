@@ -487,13 +487,9 @@ func (s *Service) Routes(mux authz.Mux) error {
 		http.HandlerFunc(s.settings)); err != nil {
 		failures = append(failures, err)
 	}
-	// One requirement's check, as a setup plan's step asks it: a read sent as
-	// a POST, since each one may call the vendor and is budgeted (requirementcheck.go).
-	if err := router.Handle("POST /setup/integrations/{kind}/requirements/{field}/check",
-		authz.Policy{Action: authz.ActionSetupRead, Effect: authz.EffectReads},
-		http.HandlerFunc(s.requirementCheck)); err != nil {
-		failures = append(failures, err)
-	}
+	// One requirement's check, as a setup plan's step asks it: a read, budgeted
+	// because it may call the vendor (requirementcheck.go).
+	mount("GET /setup/integrations/{kind}/requirements/{field}/check", authz.ActionSetupRead, s.requirementCheck)
 	// The plan is a read sent as a POST (a draft is a body), so it keeps the
 	// read verb.
 	if err := router.Handle("POST /setup/integrations/{kind}/access/plan",

@@ -160,7 +160,7 @@ func (s *Service) checkStep(ctx context.Context, read exec.Grant, kind string, s
 	if step.Field == "" {
 		return wire.PlanCheck{Outcome: wire.PlanCheckAttested, Said: "You said this is done.", At: now}, nil
 	}
-	req := exec.Request{Method: http.MethodPost, Body: []byte("{}"),
+	req := exec.Request{Method: http.MethodGet,
 		Path: "/setup/integrations/" + kind + "/requirements/" + url.PathEscape(step.Field) + "/check"}
 	resp, err := s.dispatcher.Do(ctx, read, req)
 	switch {

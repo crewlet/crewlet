@@ -53,17 +53,17 @@ func TestARequirementIsCheckedInWordsAndBudgeted(t *testing.T) {
 	t.Parallel()
 	s := newSurfaceSeeded(t)
 	path := "/setup/integrations/datadog/requirements/api_key/check"
-	res := s.do(t, http.MethodPost, path, `{}`, nil)
+	res := s.do(t, http.MethodGet, path, "", nil)
 	body := decode(t, res)
 	if res.Code != http.StatusOK || body["outcome"] != "missing" || body["said"] != "Nothing is saved for API key yet." {
 		t.Fatalf("check = %d %s, want missing in words", res.Code, res.Body)
 	}
-	if res := s.do(t, http.MethodPost, "/setup/integrations/datadog/requirements/nope/check", `{}`, nil); res.Code != http.StatusNotFound {
+	if res := s.do(t, http.MethodGet, "/setup/integrations/datadog/requirements/nope/check", "", nil); res.Code != http.StatusNotFound {
 		t.Errorf("an unknown field = %d, want 404", res.Code)
 	}
 	var last int
 	for range 3 {
-		last = s.do(t, http.MethodPost, path, `{}`, nil).Code
+		last = s.do(t, http.MethodGet, path, "", nil).Code
 	}
 	if last != http.StatusTooManyRequests {
 		t.Errorf("the fourth check in a row = %d, want 429", last)
