@@ -1080,10 +1080,14 @@ const (
 	// at 3 MiB over a 2.3 MB baseline and is set so a bundle that doubled the
 	// baseline is still refused; screens fetched only when opened (the rich
 	// editor, the brand and folder screens, the assistant's panel, Gitlet) and
-	// kit releases account for its growth, and the last measure was 7621.2 KiB,
-	// with one agent's row and sheet addressable on an integration's Agents tab,
-	// on kit 0.197.0. A raise names the measured size and its cause in its commit.
-	treeBudget = 5<<20 + 2502<<10
+	// kit releases account for its growth, and the last measure was 7654.2 KiB,
+	// with a seat's browser watched beside a run's live output, an undecided
+	// write sent again only on the engine's wait, a refused request asked again
+	// only on the engine's wait, every screen that draws runs following their
+	// push, every read of a person's own record following theirs and a
+	// gateway's answer said as who answered, on kit 0.197.0. A raise names the
+	// measured size and its cause in its commit.
+	treeBudget = 5<<20 + 2535<<10
 )
 
 // TestTheDashboardFitsItsBudget holds the built dashboard to the four numbers
