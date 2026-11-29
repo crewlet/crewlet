@@ -5647,8 +5647,9 @@ Structure shows the draft as an Org chart and a Table, both reading one module (
     screen whose code is not in it.
 18. **Everything the page runs or loads is its own bundle.** The engine serves
     the shell under a Content-Security-Policy allowing scripts, styles, fonts,
-    images and connections from this origin only (images also as `data:`), and
-    no inline script or `<style>` block
+    images and connections from this origin only (images also as `data:`, and
+    as `blob:` URLs the page mints itself), and no inline script or
+    `<style>` block
     ([API endpoints](api-endpoints.md#security-headers-on-every-response)). A
     `style` prop is fine, because React applies it through the CSSOM; a `style`
     attribute set as a string in markup, an injected `<style>`, an `eval`, or a
