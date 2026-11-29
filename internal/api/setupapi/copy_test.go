@@ -199,6 +199,11 @@ func checkGuide(t *testing.T, tool string, g setup.Guide, fields map[string]setu
 		if _, ok := fields[step.Yields]; step.Yields != "" && !ok {
 			t.Errorf("%s: yields %q, which is no field of %s", label, step.Yields, tool)
 		}
+		for _, asked := range step.Asks {
+			if _, ok := fields[asked]; !ok {
+				t.Errorf("%s: asks %q, which is no field of %s", label, asked, tool)
+			}
+		}
 		for _, grant := range step.Grants {
 			if grant != strings.TrimSpace(grant) || grant == "" || strings.ContainsAny(grant, "\"\n\u2014") {
 				t.Errorf("%s: grant %q is not a name a person can find at the vendor", label, grant)

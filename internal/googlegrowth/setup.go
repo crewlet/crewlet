@@ -65,7 +65,7 @@ func CloudSteps(name, apis string) []setup.Step {
 			Text: vendortext.Plain("Connect Google Cloud first; no project needs preparing for " + name + "."),
 		},
 		{
-			Title: "Turn " + name + " on", Where: setup.Here,
+			Title: "Turn " + name + " on", Where: setup.Here, Asks: []string{"enabled"},
 			Text: vendortext.Of(w("Press "), ui("Connect"), w(" here. Crewlet turns on "+apis+" in the "+
 				"identity project and makes the company reader.")),
 		},
