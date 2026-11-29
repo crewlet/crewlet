@@ -690,14 +690,7 @@ export type AssistantPlanStepKind = "first" | "form" | "hand_off" | "outside" | 
 
 /** Where a setup plan's step stands; `in_progress` and `checking` are the drawer's own. */
 export type AssistantPlanStepState =
-  | "done"
-  | "next"
-  | "waiting"
-  | "failed"
-  | "optional"
-  | "skipped"
-  | "in_progress"
-  | "checking";
+  "done" | "next" | "waiting" | "failed" | "optional" | "skipped" | "in_progress" | "checking";
 
 /** What a step's check came to. */
 export type AssistantPlanCheckOutcome = "done" | "missing" | "unchecked" | "attested";
@@ -732,6 +725,8 @@ export interface AssistantPlanStep {
   outside?: AssistantOpenOutsideCard;
   copy?: AssistantPlanCopy[];
   check?: AssistantPlanCheck;
+  /** The page in Crewlet the step is taken on. */
+  open?: AssistantLink;
 }
 
 /** A value the person copies to the vendor. */

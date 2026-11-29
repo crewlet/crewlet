@@ -140,7 +140,8 @@ func (s *Service) buildPlan(ctx context.Context, read exec.Grant, kind string,
 	if !cards.Permitted(resp.Status) {
 		return wire.SetupPlanCard{}, &PlanRefused{Status: resp.Status, Body: resp.Body}
 	}
-	in := setupplan.Input{State: state, Open: catalog.SetupLink(kind)}
+	in := catalog.PlanInput(kind)
+	in.State = state
 	if err := json.Unmarshal(resp.Body, &in.Setup); err != nil {
 		return wire.SetupPlanCard{}, fmt.Errorf("assistant: %s's setup: %w", kind, err)
 	}

@@ -72,6 +72,20 @@ func SetupLink(kind string) wire.Link {
 	return link
 }
 
+// PageLink is the integration's own page in Crewlet.
+func PageLink(kind string) wire.Link {
+	link, err := cards.Link("integration", map[string]string{"kind": kind}, setupplan.Name(kind))
+	if err != nil {
+		return wire.Link{Label: setupplan.Name(kind), Screen: "integration", Href: "#/company/integrations/" + kind}
+	}
+	return link
+}
+
+// PlanInput is a plan's input for kind but its setup, places and state.
+func PlanInput(kind string) setupplan.Input {
+	return setupplan.Input{Open: SetupLink(kind), Page: PageLink(kind), First: PageLink}
+}
+
 // setupPlanTools are the plan tools.
 func setupPlanTools() []Tool {
 	act := authz.ActionSetupSettingsWrite
@@ -139,7 +153,9 @@ func setupStepPreview(ctx context.Context, read proposal.Read, _ time.Time,
 	if err := redecode(doc, &s); err != nil {
 		return proposal.Preview{}, fmt.Errorf("%w: %s's setup: %w", ErrPreviewRead, kind, err)
 	}
-	plan := setupplan.Build(setupplan.Input{Setup: s, Open: SetupLink(kind)})
+	in := PlanInput(kind)
+	in.Setup = s
+	plan := setupplan.Build(in)
 	id := args.String("step")
 	step, ok := setupplan.Step(plan, id)
 	ids := make([]string, 0, len(plan.Steps))

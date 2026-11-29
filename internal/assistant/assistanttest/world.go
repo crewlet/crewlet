@@ -133,7 +133,7 @@ func World() map[string]any {
 				"hidden": true, "default": "true", "present": false, "resolved": nil}},
 			"prepare": []any{
 				map[string]any{"title": "Connect Google Cloud first", "where": "Crewlet",
-					"text": []any{map[string]any{"text": "Connect Google Cloud first."}},
+					"text":  []any{map[string]any{"text": "Connect Google Cloud first."}},
 					"needs": "google_cloud", "connected": true, "done": true},
 				map[string]any{"title": "Turn Google Play on", "where": "Crewlet", "asks": []any{"enabled"},
 					"text": []any{map[string]any{"text": "Press Connect here."}}, "done": false}}},
@@ -215,7 +215,7 @@ var ProposalArgs = map[string]map[string]any{
 	"set_token_budget": {"seat": "qa", "window": "day", "tokens": float64(1500000)},
 	"set_seat_access": {"handle": "qa", "integration": "datadog", "enabled": true,
 		"access": "Datadog Read Only Role"},
-	"do_setup_step": {"integration": "google_play", "step": "enabled"},
+	"do_setup_step":          {"integration": "google_play", "step": "enabled"},
 	"add_atlas_entry":        {"kind": "service", "key": "billing", "name": "Billing"},
 	"correct_atlas_fact":     {"atlas_entry": AtlasServiceID, "fact": "environment", "value": "staging"},
 	"confirm_atlas_entry":    {"atlas_entry": AtlasServiceID, "fact": "name"},

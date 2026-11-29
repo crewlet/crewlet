@@ -52,6 +52,9 @@ type PlanStep struct {
 	Copy []PlanCopy `json:"copy,omitempty"`
 	// Check is the step's last check, nil before any.
 	Check *PlanCheck `json:"check,omitempty"`
+	// Open is the page in Crewlet the step is taken on, nil for a step taken
+	// only at the vendor.
+	Open *Link `json:"open,omitempty"`
 }
 
 // PlanCopy is one value a person copies.

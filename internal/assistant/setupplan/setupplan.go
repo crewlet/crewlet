@@ -65,8 +65,11 @@ type Input struct {
 	Setup  Setup
 	Places []Place
 	State  assistantdomain.PlanState
-	// Open is the integration's own page in Crewlet.
-	Open wire.Link
+	// Open is the integration's setup form in Crewlet, Page its page, where a
+	// setting the form does not ask (a product's switch) is turned on.
+	Open, Page wire.Link
+	// First is the page of an integration a step connects first.
+	First func(kind string) wire.Link
 }
 
 // Name is the integration's name as people say it, its kind where no tool
@@ -124,8 +127,16 @@ func Build(in Input) wire.SetupPlanCard {
 		case g.Needs != "":
 			s.Kind, s.Where = wire.PlanFirst, setup.Here
 			s.done = g.Connected != nil && *g.Connected
+			if in.First != nil {
+				first := in.First(string(g.Needs))
+				s.Open = &first
+			}
 		case g.Where == setup.Here:
 			s.Kind = wire.PlanCrewlet
+			if in.Page.Href != "" {
+				page := in.Page
+				s.Open = &page
+			}
 		default:
 			s.Kind = wire.PlanOutside
 			s.Outside = pageOf(in, kind, g.Text.URLs())
@@ -165,9 +176,16 @@ func asked(r setup.Requirement) bool {
 func fieldStep(in Input, r setup.Requirement, name string) step {
 	s := step{PlanStep: wire.PlanStep{ID: r.Field, Title: r.Label, Where: setup.Here, Field: r.Field,
 		Label: r.Label, Text: r.Hint.String()}, required: r.Required || r.Connect, done: held(r)}
+	open := in.Open
+	if r.Hidden {
+		open = in.Page
+	}
+	if open.Href != "" {
+		s.Open = &open
+	}
 	switch {
 	case r.Kind == setup.KindAddIdentity:
-		s.Kind, s.Where = wire.PlanOutside, name
+		s.Kind, s.Where, s.Open = wire.PlanOutside, name, nil
 		if r.Identity != nil {
 			s.Copy = identityCopy(r.Identity)
 			s.Outside = pageOf(in, in.Setup.Kind, r.Identity.Where.URLs())

@@ -735,7 +735,8 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 		return failed(mcp.RefusalInvalid, "Refused: the setup answered nothing a "+
 			"plan reads."), nil
 	}
-	in := setupplan.Input{Setup: setup, Open: catalog.SetupLink(kind)}
+	in := catalog.PlanInput(kind)
+	in.Setup = setup
 	if places := catalog.PlacesRead(kind); places != nil {
 		if got, err := s.t.svc.dispatcher.Do(ctx, s.t.read, *places); err == nil && cards.Permitted(got.Status) {
 			in.Places = catalog.PlacesOf(got.Body)
