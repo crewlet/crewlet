@@ -2138,8 +2138,9 @@ async function blob(path, signal) {
 	}
 }
 /**
-* A long-lived text answer, read as it arrives: the Dashboard Assistant's
-* turn stream (`assistant.ts`), whose bytes are server-sent events.
+* A long-lived answer, opened for its caller to read as it arrives: the
+* Dashboard Assistant's turn stream ([stream]) and a seat's browser's frames
+* (`browserStream.ts`).
 *
 * THE SAME CREDENTIAL AND THE SAME REFUSALS as every request here: the
 * session cookie and nothing else, the tab's reader named last
@@ -2154,8 +2155,8 @@ async function blob(path, signal) {
 * NOT COUNTED IN FLIGHT ([whenRequestsSettle]), for a download's reason: a
 * stream may run for minutes, and it sets no cookie.
 */
-async function stream(path, options = {}) {
-	const { headers = {}, signal } = options;
+async function openStream(path, options) {
+	const { accept, headers = {}, query, signal } = options;
 	if (signal?.aborted) throw signal.reason;
 	const controller = new AbortController();
 	let timedOut = false;
@@ -2175,12 +2176,12 @@ async function stream(path, options = {}) {
 	const release = () => signal?.removeEventListener("abort", forward);
 	let response;
 	try {
-		response = await fetch(location.origin + path, {
+		response = await fetch(location.origin + withQuery(path, query), {
 			method: "GET",
 			cache: "no-store",
 			credentials: "same-origin",
 			headers: {
-				Accept: "text/event-stream",
+				Accept: accept,
 				...headers,
 				...readerHeaders()
 			},
@@ -2193,11 +2194,15 @@ async function stream(path, options = {}) {
 		clearTimeout(timer);
 	}
 	answeredAt = Date.now();
+	const contentType = response.headers.get("Content-Type") ?? "";
+	const marked = markedByEngine(response.headers);
 	if (response.status === 204) {
 		release();
 		return {
-			next: async () => null,
-			noContent: true
+			read: async () => null,
+			noContent: true,
+			contentType,
+			marked
 		};
 	}
 	if (!response.ok || response.body === null) {
@@ -2209,10 +2214,11 @@ async function stream(path, options = {}) {
 	controller.signal.addEventListener("abort", () => {
 		reader.cancel(controller.signal.reason).catch(() => {});
 	}, { once: true });
-	const decoder = new TextDecoder();
 	return {
 		noContent: false,
-		async next() {
+		contentType,
+		marked,
+		async read() {
 			let chunk;
 			try {
 				chunk = await reader.read();
@@ -2222,10 +2228,36 @@ async function stream(path, options = {}) {
 			}
 			if (chunk.done) {
 				release();
+				return null;
+			}
+			return chunk.value;
+		}
+	};
+}
+/**
+* A long-lived text answer, read as it arrives: the Dashboard Assistant's
+* turn stream (`assistant.ts`), whose bytes are server-sent events, opened as
+* every stream is ([openStream]) and decoded as UTF-8 across its chunks.
+*/
+async function stream(path, options = {}) {
+	const opened = await openStream(path, {
+		...options,
+		accept: "text/event-stream"
+	});
+	if (opened.noContent) return {
+		next: async () => null,
+		noContent: true
+	};
+	const decoder = new TextDecoder();
+	return {
+		noContent: false,
+		async next() {
+			const chunk = await opened.read();
+			if (chunk === null) {
 				const tail = decoder.decode();
 				return tail === "" ? null : tail;
 			}
-			return decoder.decode(chunk.value, { stream: true });
+			return decoder.decode(chunk, { stream: true });
 		}
 	};
 }

@@ -887,19 +887,38 @@ async function blob(path: string, signal?: AbortSignal): Promise<Blob> {
   }
 }
 
-/** A text stream being read: the next chunk, or null once the engine ended it. */
-export interface TextStream {
-  next: () => Promise<string | null>;
+/** What [openStream] is asked: what its caller reads, and what it sends beside. */
+export interface StreamOptions {
+  /** The media type the caller reads, sent as `Accept`. */
+  accept: string;
+  headers?: Record<string, string>;
+  /** Appended to the path's query string; `undefined` values are skipped. */
+  query?: Record<string, QueryValue>;
+  signal?: AbortSignal;
+}
+
+/** A long-lived answer, opened: its bytes as they arrive, and what its headers said. */
+export interface OpenedStream {
+  /**
+   * The body's next chunk, or null once it ended. A read that fails rejects
+   * as an unanswered request does: the caller's abort, or status 0.
+   */
+  read: () => Promise<Uint8Array | null>;
   /**
    * The engine answered `204 No Content`: there is nothing to read and
    * nothing will follow, the event-stream answer that says not to dial again.
    */
   noContent: boolean;
+  /** The answer's `Content-Type` as it came, "" where it named none. */
+  contentType: string;
+  /** Whether the answer carried the engine's mark ([markedByEngine]). */
+  marked: boolean;
 }
 
 /**
- * A long-lived text answer, read as it arrives: the Dashboard Assistant's
- * turn stream (`assistant.ts`), whose bytes are server-sent events.
+ * A long-lived answer, opened for its caller to read as it arrives: the
+ * Dashboard Assistant's turn stream ([stream]) and a seat's browser's frames
+ * (`browserStream.ts`).
  *
  * THE SAME CREDENTIAL AND THE SAME REFUSALS as every request here: the
  * session cookie and nothing else, the tab's reader named last
@@ -914,11 +933,8 @@ export interface TextStream {
  * NOT COUNTED IN FLIGHT ([whenRequestsSettle]), for a download's reason: a
  * stream may run for minutes, and it sets no cookie.
  */
-async function stream(
-  path: string,
-  options: { headers?: Record<string, string>; signal?: AbortSignal } = {},
-): Promise<TextStream> {
-  const { headers = {}, signal } = options;
+export async function openStream(path: string, options: StreamOptions): Promise<OpenedStream> {
+  const { accept, headers = {}, query, signal } = options;
   if (signal?.aborted) throw signal.reason;
   const controller = new AbortController();
   let timedOut = false;
@@ -940,12 +956,12 @@ async function stream(
   const release = () => signal?.removeEventListener("abort", forward);
   let response: Response;
   try {
-    response = await fetch(location.origin + path, {
+    response = await fetch(location.origin + withQuery(path, query), {
       method: "GET",
       cache: "no-store",
       // The whole of how this stream is authenticated, as for [request].
       credentials: "same-origin",
-      headers: { Accept: "text/event-stream", ...headers, ...readerHeaders() },
+      headers: { Accept: accept, ...headers, ...readerHeaders() },
       signal: controller.signal,
     });
   } catch (err) {
@@ -954,12 +970,15 @@ async function stream(
   } finally {
     clearTimeout(timer);
   }
+  // ANSWERED ONCE, here, and never per chunk ([lastAnsweredAt]).
   answeredAt = Date.now();
+  const contentType = response.headers.get("Content-Type") ?? "";
+  const marked = markedByEngine(response.headers);
   // NO CONTENT IS AN ANSWER, not an unreadable one: a browser hands a 204
   // no body, and reading it as a failure would dial it again.
   if (response.status === 204) {
     release();
-    return { next: async () => null, noContent: true };
+    return { read: async () => null, noContent: true, contentType, marked };
   }
   if (!response.ok || response.body === null) {
     const refusal = await refused(response);
@@ -977,10 +996,11 @@ async function stream(
     },
     { once: true },
   );
-  const decoder = new TextDecoder();
   return {
     noContent: false,
-    async next() {
+    contentType,
+    marked,
+    async read() {
       let chunk: ReadableStreamReadResult<Uint8Array>;
       try {
         chunk = await reader.read();
@@ -990,10 +1010,44 @@ async function stream(
       }
       if (chunk.done) {
         release();
+        return null;
+      }
+      return chunk.value;
+    },
+  };
+}
+
+/** A text stream being read: the next chunk, or null once the engine ended it. */
+export interface TextStream {
+  next: () => Promise<string | null>;
+  /**
+   * The engine answered `204 No Content`: there is nothing to read and
+   * nothing will follow, the event-stream answer that says not to dial again.
+   */
+  noContent: boolean;
+}
+
+/**
+ * A long-lived text answer, read as it arrives: the Dashboard Assistant's
+ * turn stream (`assistant.ts`), whose bytes are server-sent events, opened as
+ * every stream is ([openStream]) and decoded as UTF-8 across its chunks.
+ */
+async function stream(
+  path: string,
+  options: { headers?: Record<string, string>; signal?: AbortSignal } = {},
+): Promise<TextStream> {
+  const opened = await openStream(path, { ...options, accept: "text/event-stream" });
+  if (opened.noContent) return { next: async () => null, noContent: true };
+  const decoder = new TextDecoder();
+  return {
+    noContent: false,
+    async next() {
+      const chunk = await opened.read();
+      if (chunk === null) {
         const tail = decoder.decode();
         return tail === "" ? null : tail;
       }
-      return decoder.decode(chunk.value, { stream: true });
+      return decoder.decode(chunk, { stream: true });
     },
   };
 }

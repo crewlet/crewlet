@@ -17,7 +17,7 @@ import {
   retryAfterSeconds,
   sessionRestored,
 } from "./index.ts";
-import { retryHintOf } from "./rest.ts";
+import { openStream, retryHintOf } from "./rest.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 
 afterEach(() => {
@@ -594,6 +594,87 @@ describe("whether an answer is the engine's own", () => {
       .catch((e: unknown) => e);
     expect((err as RestError).status).toBe(0);
     expect((err as RestError).unanswered).toBe(true);
+  });
+});
+
+// A STREAM IS OPENED AS EVERY REQUEST IS SENT, and its caller reads its bytes
+// as they come.
+describe("an opened stream", () => {
+  /** A task boundary: every microtask queued before it, and every one those queue, has run. */
+  const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  test("asks for its type, merges its query, and says what came back", async () => {
+    const sent = stub(
+      () =>
+        new Response("bytes", {
+          status: 200,
+          headers: { ...ENGINE_HEADERS, "Content-Type": "application/vnd.example; v=1" },
+        }),
+    );
+    const opened = await openStream("/x?a=1", {
+      accept: "application/vnd.example",
+      headers: { "Last-Event-ID": "t.1" },
+      query: { b: "2", c: undefined },
+    });
+    expect(sent[0]!.url).toMatch(/\/x\?a=1&b=2$/);
+    const headers = new Headers(sent[0]!.init.headers);
+    expect(headers.get("Accept")).toBe("application/vnd.example");
+    expect(headers.get("Last-Event-ID")).toBe("t.1");
+    expect(sent[0]!.init.cache).toBe("no-store");
+    expect([opened.contentType, opened.marked]).toEqual(["application/vnd.example; v=1", true]);
+    expect(new TextDecoder().decode((await opened.read())!)).toBe("bytes");
+    expect(await opened.read()).toBeNull();
+  });
+
+  // AN ABORT ENDS A READ IN FLIGHT. A body whose connection a proxy dropped
+  // without a word never errors, so the read its caller waits on ends only
+  // because the abort cancels the body. Mutation: drop the abort's listener,
+  // and the read waits for ever.
+  test("an abort ends a stream's read in flight", async () => {
+    let cancelled: unknown = null;
+    stub(
+      () =>
+        new Response(
+          new ReadableStream({
+            pull: () => new Promise<void>(() => {}),
+            cancel: (reason) => {
+              cancelled = reason;
+            },
+          }),
+          {
+            status: 200,
+            headers: { ...ENGINE_HEADERS, "Content-Type": "application/octet-stream" },
+          },
+        ),
+    );
+    const caller = new AbortController();
+    const opened = await openStream("/x", {
+      accept: "application/octet-stream",
+      signal: caller.signal,
+    });
+    let ended = false;
+    const end = () => {
+      ended = true;
+    };
+    opened.read().then(end, end);
+    await nextTask();
+    expect(ended).toBe(false);
+    caller.abort();
+    await nextTask();
+    expect(ended).toBe(true);
+    expect(isAbort(cancelled)).toBe(true);
+  });
+
+  // A 204 IS AN ANSWER, the event-stream one that says nothing follows: read
+  // as a failure, a stream would be dialled again. Mutation: read it as one.
+  test("a 204 is an answer with nothing to read", async () => {
+    stub(() => new Response(null, { status: 204, headers: ENGINE_HEADERS }));
+    const opened = await openStream("/x", { accept: "application/octet-stream" });
+    expect(opened.noContent).toBe(true);
+    expect(await opened.read()).toBeNull();
+    const text = await rest.stream("/assistant/conversations/c/stream");
+    expect(text.noContent).toBe(true);
+    expect(await text.next()).toBeNull();
   });
 });
 
