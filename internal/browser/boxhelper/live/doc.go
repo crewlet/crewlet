@@ -204,6 +204,8 @@
 // relay's run as its job's script starts it against a stand-in bridge and
 // supervisor (boxhelpertest.FakeBridge, Box.Relay, Box.StandIn). The screen's
 // pacing, the table, the state's fitting, the ids and the relay's retries,
-// gaps, TERM and parent check run on the probe's clock. No Go text names a
-// DevTools method (internal/browser).
+// gaps, TERM and parent check run on the probe's clock, as does the screen
+// once a relay's connection closes, through the live view's own relay.sock:
+// with the relay gone, nothing reaches relay.sock for a real browser's case
+// to read. No Go text names a DevTools method (internal/browser).
 package live

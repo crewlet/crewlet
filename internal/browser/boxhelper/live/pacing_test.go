@@ -776,6 +776,55 @@ func TestAWatchThatEndsStopsWhateverRunsAndTheNextOpensWithACapture(t *testing.T
 	})
 }
 
+// THE SCREEN STOPS WHEN ITS RELAY'S CONNECTION CLOSES WITHOUT A BYE: a relay
+// dials the live view's own relay.sock, says hello and watches a page that
+// keeps changing, and is sent a capture a slot; it acknowledges its last
+// frame, so the next capture waits for its slot alone, and its connection
+// closes with no bye, as a killed relay's does; once the live view is told,
+// five slots pass with no capture and no screencast, where a screen still
+// watched would capture the page for nobody. On the probe's clock and a page
+// its session plays, on each Node: with the relay gone nothing reaches
+// relay.sock, so no real browser's case can see what the screen does then.
+//
+// Mutation: leave the screen watched once the relay's connection closes.
+func TestTheScreenStopsWhenItsRelaysConnectionClosesWithoutABye(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		box := boxhelpertest.Start(t, env, boxhelpertest.Options{})
+		p := &screenProbe{t: t, probe: box.Probe(t)}
+		changing := pictures(t, 12)
+		p.do(map[string]any{"op": "live", "job": jobA, "shot_b64": changing[0]})
+		p.shots(changing...)
+		relay := box.DialRelay(t)
+		if got := relay.Hello(helperOf(t, box), jobA); got.T != "hello" {
+			t.Fatalf("the relay's hello was answered %s", got.Header)
+		}
+		relay.Watch(true, browser.WatchFPS)
+		slot := 1000 / browser.WatchFPS
+		f := frameOf(t, relay.Next("frame", "the opening capture", func(boxhelpertest.Record) bool { return true }))
+		for range 3 {
+			p.advance(slot)
+			relay.Ack(f.Boot, f.Seq)
+			next := frameOf(t, relay.Next("frame", "the capture due once its frame_ack came",
+				func(boxhelpertest.Record) bool { return true }))
+			if next.Capture != browser.CaptureScreenshot || next.Seq != f.Seq+1 {
+				t.Fatalf("after frame %d's frame_ack the changing page was sent %+v, want its capture, frame %d", f.Seq,
+					next, f.Seq+1)
+			}
+			f = next
+		}
+		relay.Ack(f.Boot, f.Seq)
+		relay.Hangup()
+		p.do(map[string]any{"op": "relay_closed"})
+		metrics, captured, started := p.count("metrics"), p.count("captured"), p.count("started")
+		p.advance(5 * slot)
+		if p.count("metrics") != metrics || p.count("captured") != captured || p.count("started") != started {
+			t.Errorf("five slots after the relay's connection closed, the screen read the page's metrics %d times, "+
+				"captured it %d times and started %d screencasts, want none of each", p.count("metrics")-metrics,
+				p.count("captured")-captured, p.count("started")-started)
+		}
+	})
+}
+
 // THE SCREEN LEAVES NO REJECTION UNHANDLED: with every call of its session
 // failing, as a page's that is going, a change mid-screencast, captures
 // that go on failing and its page closing, the screen logs each failure, a

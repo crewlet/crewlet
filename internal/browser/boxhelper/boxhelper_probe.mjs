@@ -174,7 +174,24 @@
 //                                          view's session fails
 //   {"op":"page_closed"}                   no page is in view
 //   {"op":"watch","on":O,"fps":F}          the relay's watch moves
-//   {"op":"relay_gone"}                    the relay's connection closes
+//   {"op":"relay_gone"}                    the screen is told the relay went,
+//                                          as the live view tells it on a
+//                                          relay's bye or close
+//   {"op":"live","job":J,"shot_b64":S,"viewport":V}
+//                                          the live view (live.mjs) on the
+//                                          probe's clock, attached to a
+//                                          stand-in of a ready supervisor whose
+//                                          browser has one page, t1, in view
+//                                          under J's model connection, on a
+//                                          session the probe plays as the
+//                                          screen op's, with S and V as there:
+//                                          its relay.sock listens in the box's
+//                                          folder, where a case dials it as a
+//                                          relay does and is sent its frames
+//   {"op":"relay_closed"}                  answer once every connection made
+//                                          to the live view's relay.sock has
+//                                          closed, the live view told of each
+//                                          it accepted
 //   {"op":"relay_retry","verb":V,"answers":A}
 //                                          a relay on the probe's clock whose
 //                                          requests of V (state, poll, or
@@ -221,7 +238,11 @@
 // stopped, stop_answered (the session's answer to it), or chromium_ack
 // {session_id}, each with its page's tab; forwarded {the frame's header, its
 // bytes and their sha256}; logged {log}; and the rejections nobody handled in
-// the probe.
+// the probe. The live and relay_closed ops answer alike of the live view's
+// screen, whose frames go to the relay dialled on relay.sock rather than
+// here, and which that relay tells its watch, acknowledgements and end: of
+// the ops after screen only the cdp ones reach it, and advance answers of it
+// too.
 // A fault X is {method, errno, after, times, kill, uid, kill_holder,
 // kill_reading, blank_reading, hold}: every call of the file system's method
 // after the first `after`, or with times only that many, throws the error
@@ -240,6 +261,7 @@
 // A command that throws anything else answers {"op":"error","message":M}.
 
 import { createHash } from "node:crypto"
+import dc from "node:diagnostics_channel"
 import { EventEmitter } from "node:events"
 import fs from "node:fs"
 import fsp from "node:fs/promises"
@@ -604,19 +626,27 @@ function takeovers(folder, config, planted) {
 }
 
 // unhandled counts the rejections nobody handled in the probe, from the
-// first screen op on.
+// first screen or live op on, each of which calls countUnhandled.
 let unhandled = 0
 let countingUnhandled = false
+
+function countUnhandled() {
+  if (countingUnhandled) return
+  countingUnhandled = true
+  process.on("unhandledRejection", () => {
+    unhandled += 1
+  })
+}
 
 // session is the DevTools session the probe plays for page tab: each call
 // recorded with its tab and answered as the browser would, failing where a
 // case says, and each event the case raises handed to its listeners. Its
-// page is its viewport at its scale, at the top; its captures answer its
-// shots in turn, the last of them every later one; each start of its
-// screencast is answered, then followed by a frame of its page, start1,
-// start2 and on, as Chromium's every start is, of what the last capture
-// showed or of cast where a case set one; and while stops are held it
-// answers none.
+// target is named by its tab, untitled, and it detaches at once. Its page
+// is its viewport at its scale, at the top; its captures answer its shots
+// in turn, the last of them every later one; each start of its screencast
+// is answered, then followed by a frame of its page, start1, start2 and on,
+// as Chromium's every start is, of what the last capture showed or of cast
+// where a case set one; and while stops are held it answers none.
 class Session {
   constructor(tab, shot, viewport) {
     this.tab = tab
@@ -643,6 +673,7 @@ class Session {
       screened.push({ kind: "stop_answered", tab: this.tab, at: clock.now() })
     }
     if (this.failing) throw new Error(`the probe fails ${method}`)
+    if (method === "Target.getTargetInfo") return { targetInfo: { targetId: this.tab, type: "page", title: "" } }
     if (method === "Page.getLayoutMetrics") {
       const viewport = { pageX: 0, pageY: 0, clientWidth: this.viewport.width, clientHeight: this.viewport.height }
       return {
@@ -672,6 +703,7 @@ class Session {
   emit(event, params) {
     for (const f of this.listeners.get(event) ?? []) f(params)
   }
+  async detach() {}
 }
 
 // stopsHeld, while a case holds them, keeps every session's answer to a stop
@@ -690,9 +722,10 @@ function holdStops(on) {
   stopsHeld = undefined
 }
 
-// screened is everything the probe's screen did, in order; screen is it;
-// staged every page it was shown, by tab, each on its session, opened at its
-// first show with opening's shot and viewport; and stage the page in view.
+// screened is everything the probe's screen, or the live op's, did, in
+// order; screen is the probe's; staged every page it was shown, by tab, each
+// on its session, opened at its first show with opening's shot and viewport;
+// and stage the page in view.
 const screened = []
 let screen
 const staged = new Map()
@@ -703,6 +736,46 @@ let stage
 const stageOf = (tab) => {
   if (!staged.has(tab)) staged.set(tab, { id: tab, session: new Session(tab, opening.shot, opening.viewport) })
   return staged.get(tab)
+}
+
+// screenLog logs into screened, as the screen's log and the live view's.
+const screenLog = (kind, fields = {}) => screened.push({ kind: "logged", log: kind, ...fields, at: clock.now() })
+
+// contextOf is the browser context the live op tells its view was launched,
+// in Playwright's stead: the one context of a browser at version, holding one
+// page whose session is session. Its title reads find no page, and nothing
+// opens, closes or loads, so it raises no event.
+function contextOf(session, version) {
+  const quiet = { on() {}, off() {} }
+  const browser = {
+    ...quiet,
+    version: () => version,
+    contexts: () => [context],
+    newBrowserCDPSession: async () => ({ send: async () => ({ targetInfos: [] }), detach: async () => {} }),
+  }
+  const page = { ...quiet, context: () => context, url: () => "about:blank" }
+  const context = { ...quiet, browser: () => browser, pages: () => [page], newCDPSession: async () => session }
+  return context
+}
+
+// relayConns are the connections made to the live view's relay.sock and not
+// yet closed, as Node's channel of a server's connections tells them, the
+// view keeping its server to itself; relayConnsClosed is what awaits the last
+// one's close, and an await resumes only once every listener of that close
+// has run, the live view's among them.
+const relayConns = new Set()
+const relayConnsClosed = []
+
+// keepRelayConns keeps relayConns for the server listening on socket.
+function keepRelayConns(socket) {
+  dc.subscribe("net.server.socket", ({ socket: conn }) => {
+    if (conn.server?.address() !== socket) return
+    relayConns.add(conn)
+    conn.on("close", () => {
+      relayConns.delete(conn)
+      if (relayConns.size === 0) for (const closed of relayConnsClosed.splice(0)) closed()
+    })
+  })
 }
 
 // turn answers once the promises of the moment have run.
@@ -841,19 +914,14 @@ const commands = {
     return { numbered, ids: pages.records.map((r) => r.id), added, boot_before: before, boot: pages.boot, logged }
   },
   async screen({ fps, shot_b64: shot, viewport = { width: 1280, height: 800 } }) {
-    if (!countingUnhandled) {
-      countingUnhandled = true
-      process.on("unhandledRejection", () => {
-        unhandled += 1
-      })
-    }
+    countUnhandled()
     const config = await readConfig(folder)
     opening = { shot, viewport }
     staged.clear()
     stage = stageOf("t1")
     screen = new Screen({
       clock,
-      log: (kind, fields = {}) => screened.push({ kind: "logged", log: kind, ...fields, at: clock.now() }),
+      log: screenLog,
       frames: config.frames,
       boot: () => "0123456789abcdef",
       emit: (header, jpeg) =>
@@ -908,6 +976,44 @@ const commands = {
   },
   relay_gone() {
     screen.watched(undefined)
+    return screenAnswer()
+  },
+  async live({ job, shot_b64: shot, viewport = { width: 1280, height: 800 } }) {
+    countUnhandled()
+    const config = await readConfig(folder)
+    opening = { shot, viewport }
+    staged.clear()
+    stage = stageOf("t1")
+    const socket = path.join(folder, "relay.sock")
+    keepRelayConns(socket)
+    const expected = config.chromium.expected_version
+    const context = contextOf(stage.session, expected)
+    // What the live view reads of a supervisor: its launch's fields as ensure
+    // writes them from config.json, its browser the build the pin expects.
+    const hooks = await liveView().attach({
+      launch: {
+        helper: config.helper,
+        sandbox: config.sandbox,
+        hello_ms: config.hello_ms,
+        frames: config.frames,
+        state: config.state,
+        relay: { header_bytes: config.relay.header_bytes },
+        sockets: { relay: socket },
+        chromium: { build: "expected", version: expected },
+      },
+      clock,
+      io: { log: screenLog },
+      boot: "0123456789abcdef",
+      state: "ready",
+      current: { context },
+    })
+    hooks.onLaunched(context)
+    hooks.onState("ready")
+    hooks.onModel(job)
+    return screenAnswer()
+  },
+  async relay_closed() {
+    if (relayConns.size > 0) await new Promise((resolve) => relayConnsClosed.push(resolve))
     return screenAnswer()
   },
   async relay_retry({ verb: asked = "state", answers }) {
@@ -1189,7 +1295,7 @@ const commands = {
   },
   async advance({ ms }) {
     clock.advance(ms)
-    if (screen === undefined) return { now: clock.now() }
+    if (stage === undefined) return { now: clock.now() }
     return { now: clock.now(), ...(await screenAnswer()) }
   },
   async kill_chromium({ until }) {
