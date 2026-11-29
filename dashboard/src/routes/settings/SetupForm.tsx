@@ -84,7 +84,7 @@ import type {
 } from "~/protocol/index.ts";
 import { href } from "~/app/router.tsx";
 import { useAssistantDraft, useDraftState, writeVia } from "~/app/assistant/draft.ts";
-import { useSpotlight } from "~/app/assistant/spotlight.ts";
+import { clearSpotlight, useSpotlight } from "~/app/assistant/spotlight.ts";
 import { Spotlit } from "~/components/Spotlit.tsx";
 import { SETUP_ASSISTANT_HELP, setupDraftFields } from "./setupDraft.ts";
 import { linkSegment } from "~/lib/segment.ts";
@@ -1216,6 +1216,8 @@ export function SetupForm({
         answers.push({ section, state: answer.state });
       }
       refused.current = undefined;
+      // A SAVE ENDS WHAT ASK CREWLET POINTED AT on this form.
+      clearSpotlight();
       await onDone();
       // WHAT IS LEFT AT THE APP keeps the form open on the block, redrawn from
       // what was just saved: closing it sent the person to reopen the form
