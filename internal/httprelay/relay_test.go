@@ -148,12 +148,14 @@ func (silentFabric) Serve(context.Context, string, int, queue.AnswerFunc) (queue
 // exchanges end, before the bubble does. admit is its Admit.
 func bubbledHolder(t *testing.T, admit func(*http.Request) Verdict, h http.Handler) *Relay {
 	t.Helper()
-	return bubbledOn(t, silentFabric{}, admit, h)
+	return bubbledOn(t, silentFabric{}, admit, h, nil)
 }
 
 // bubbledOn is [bubbledHolder] on fabric, which blocks on nothing the bubble
-// cannot see either.
-func bubbledOn(t *testing.T, fabric Fabric, admit func(*http.Request) Verdict, h http.Handler) *Relay {
+// cannot see either; tune, when set, is handed the relay before it serves, as
+// [fleet]'s is.
+func bubbledOn(t *testing.T, fabric Fabric, admit func(*http.Request) Verdict, h http.Handler,
+	tune func(*Relay)) *Relay {
 	t.Helper()
 	rl, err := New(Options{
 		Fabric: fabric, Name: "testrelay", Node: "holder", Owner: "holder:incarnation", Keyring: ring,
@@ -161,6 +163,9 @@ func bubbledOn(t *testing.T, fabric Fabric, admit func(*http.Request) Verdict, h
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
+	}
+	if tune != nil {
+		tune(rl)
 	}
 	stop, err := rl.Serve(t.Context())
 	if err != nil {
@@ -1198,6 +1203,50 @@ func TestACopyWaitsNoLongerThanItsEntryReadsTheReply(t *testing.T) {
 	})
 }
 
+// A WAIT FOR THE NODE'S ANSWER BUDGET IS ON THE RELAY'S CLOCK, as every instant
+// and timer of the relay is ([timeSource]): an OPEN that finds the budget held
+// waits for it until [openWait] has passed on that clock, never sooner, and is
+// then answered nothing, with the budget's error.
+//
+// IN A BUBBLE, the relay on a [manualTime] and its openWait an hour: the
+// bubble's own clock moves only once every goroutine waits on it, which the
+// case never does, so a wait on the runtime clock is plainly waiting still.
+//
+// Mutation: take the budget's wait from context.WithTimeout (Relay.hold on the
+// runtime clock): the OPEN is waiting still once openWait has passed: red.
+func TestAWaitForTheAnswerBudgetIsOnTheRelaysClock(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		clock := newManualTime()
+		rl := bubbledOn(t, silentFabric{}, serveAll, http.NotFoundHandler(), func(rl *Relay) {
+			rl.time, rl.clock.openWait = clock, time.Hour
+		})
+		release, err := rl.answers.Acquire(t.Context(), queue.AnswerBridge, queue.AnswerBudgetBytes)
+		if err != nil {
+			t.Fatalf("hold the whole budget: %v", err)
+		}
+		defer release()
+		waiting := openCopy(t.Context(), rl, "EXCHANGE")
+		synctest.Wait()
+		clock.Advance(rl.clock.openWait - time.Nanosecond)
+		synctest.Wait()
+		if got, ok := answeredNow(waiting); ok {
+			t.Fatalf("an OPEN was answered %q (%v) before openWait had passed on the relay's clock",
+				got.rep.Verdict, got.err)
+		}
+		clock.Advance(time.Nanosecond)
+		synctest.Wait()
+		switch got, ok := answeredNow(waiting); {
+		case !ok:
+			t.Error("an OPEN is waiting still for the node's answer budget once openWait has passed on the " +
+				"relay's clock")
+		case !errors.Is(got.err, queue.ErrAnswerBudget):
+			t.Errorf("an OPEN that waited openWait for the budget was answered %q (%v), want nothing, for the "+
+				"budget", got.rep.Verdict, got.err)
+		}
+	})
+}
+
 // A CLOSE THAT OVERTAKES AN OPEN BEING ADMITTED KEEPS ITS REQUEST FROM RUNNING,
 // AND CHANGES NO COPY'S ANSWER: the CLOSE is answered at once, a served verdict
 // starts nothing, and the first copy, a copy arriving after the CLOSE while the
@@ -1995,7 +2044,7 @@ func TestAnUnacknowledgedPushWaitsOutItsRoundTrip(t *testing.T) {
 					http.NewResponseController(w).Flush()
 					<-r.Context().Done()
 					cancelled <- time.Now()
-				}))
+				}), nil)
 				if rep := openOn(t, rl, "EXCHANGE"); rep.Verdict != Serve {
 					t.Fatalf("verdict = %s, want serve", rep.Verdict)
 				}
@@ -2064,7 +2113,7 @@ func TestAPushWaitsOutItsOwnRoundTripAndNoMore(t *testing.T) {
 					return
 				}
 			}
-		}))
+		}), nil)
 		if rep := openOn(t, rl, "EXCHANGE"); rep.Verdict != Serve {
 			t.Fatalf("verdict = %s, want serve", rep.Verdict)
 		}

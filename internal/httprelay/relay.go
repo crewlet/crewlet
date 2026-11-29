@@ -537,9 +537,10 @@ func (rl *Relay) finish(ex *exchange) {
 func bridgeWeight(raw []byte) int64 { return 3 * max(int64(len(raw)), 1) }
 
 // hold takes raw's weight of the node's answer budget, waiting no longer than
-// wait, the round trip its sender allows before it sends it again.
+// wait on the relay's clock, the round trip its sender allows before it sends
+// it again.
 func (rl *Relay) hold(ctx context.Context, raw []byte, wait time.Duration) (func(), error) {
-	waitCtx, cancel := context.WithTimeout(ctx, wait)
+	waitCtx, cancel := rl.time.WithTimeout(ctx, wait)
 	defer cancel()
 	release, err := rl.answers.Acquire(waitCtx, queue.AnswerBridge, bridgeWeight(raw))
 	if err != nil {
