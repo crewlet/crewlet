@@ -32,7 +32,7 @@ import { on as onBus } from "../bus.ts";
 import { useAssistantControl } from "../control.ts";
 import { draftPaths, fillDraft } from "../context.ts";
 import { clearSpotlight, spotlight } from "../spotlight.ts";
-import { setupPath } from "~/routes/settings/setupDraft.ts";
+import { setupPath } from "~/lib/setupPath.ts";
 import type { CardHandlers } from "./blocks.tsx";
 import { openInApp } from "./openInApp.ts";
 import { OutsideCard } from "./outside.tsx";

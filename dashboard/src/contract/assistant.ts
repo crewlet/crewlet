@@ -686,14 +686,14 @@ export interface AssistantOpenOutsideCard {
 }
 
 /** How a setup plan's step is taken. */
-export type AssistantPlanStepKind = "first" | "form" | "hand_off" | "outside" | "crewlet";
+type AssistantPlanStepKind = "first" | "form" | "hand_off" | "outside" | "crewlet";
 
 /** Where a setup plan's step stands; `in_progress` and `checking` are the drawer's own. */
 export type AssistantPlanStepState =
   "done" | "next" | "waiting" | "failed" | "optional" | "skipped" | "in_progress" | "checking";
 
 /** What a step's check came to. */
-export type AssistantPlanCheckOutcome = "done" | "missing" | "unchecked" | "attested";
+type AssistantPlanCheckOutcome = "done" | "missing" | "unchecked" | "attested";
 
 /**
  * An engine setup taken one step at a time: its steps and their states are the
@@ -730,13 +730,13 @@ export interface AssistantPlanStep {
 }
 
 /** A value the person copies to the vendor. */
-export interface AssistantPlanCopy {
+interface AssistantPlanCopy {
   label: string;
   value: string;
 }
 
 /** A step's last check, in plain words. */
-export interface AssistantPlanCheck {
+interface AssistantPlanCheck {
   outcome: AssistantPlanCheckOutcome;
   said: string;
   at: string;

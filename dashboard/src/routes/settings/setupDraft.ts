@@ -10,6 +10,7 @@
  * one. Submitting stays the person's.
  */
 
+import { setupPath } from "~/lib/setupPath.ts";
 import { refuse, type DraftFieldSpec } from "~/app/assistant/draft.ts";
 import type { SetupRequirement } from "~/protocol/index.ts";
 
@@ -23,19 +24,6 @@ export const SETUP_ASSISTANT_HELP =
 export interface SetupDraftEntry {
   key: string;
   r: SetupRequirement;
-}
-
-/**
- * A form key as a draft path: lowercase, dotted where the key separates a
- * surface from its field (`jira:url` reads `jira.url`), and in the page
- * context's grammar.
- */
-export function setupPath(key: string): string {
-  const path = key
-    .toLowerCase()
-    .replace(/[:/]/g, ".")
-    .replace(/[^a-z0-9_.]/g, "_");
-  return (/^[a-z]/.test(path) ? path : `f_${path}`).slice(0, 64);
 }
 
 /** The values a choice or a toggle takes, or null for a free field. */
