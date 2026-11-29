@@ -70,8 +70,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/assistant"
+	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -92,6 +94,9 @@ type Service interface {
 	Stop(ctx context.Context, owner, turn uuid.UUID, key string) (wire.StopAnswer, error)
 	Stream(ctx context.Context, owner, conversation, turn uuid.UUID, after uint64, w assistant.FrameWriter) error
 	Table(ctx context.Context, p iam.Principal, card uuid.UUID) (wire.TableCard, error)
+	PlanCardOf(ctx context.Context, p iam.Principal, card uuid.UUID) (assistantdomain.Card, error)
+	Plan(ctx context.Context, p iam.Principal, card assistantdomain.Card, read exec.Grant,
+		move assistant.PlanMove, step, key string) (wire.SetupPlanCard, error)
 }
 
 var _ Service = (*assistant.Service)(nil)
@@ -183,6 +188,8 @@ func (s *Surface) Routes(mux authz.Mux) error {
 	mount("POST /assistant/turns/{id}/stop", converse, s.stop)
 	mount("GET /assistant/cards/{id}/export.csv", read, s.exportCSV)
 	mount("GET /assistant/cards/{id}/export.xlsx", read, s.exportXLSX)
+	mount("GET /assistant/cards/{id}/plan", read, s.planRead)
+	mount("POST /assistant/cards/{id}/plan/{move}", converse, s.planMove)
 	if s.files != nil {
 		mount(UploadPattern, converse, s.upload)
 		mount(DownloadPattern, read, s.download)

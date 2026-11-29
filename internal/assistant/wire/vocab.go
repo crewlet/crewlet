@@ -235,6 +235,9 @@ const (
 	// CardOpenOutside is a page at an integration's vendor, at an address
 	// the engine built from the company's own values ([OpenOutsideCard]).
 	CardOpenOutside CardKind = "open_outside"
+	// CardSetupPlan is an engine setup's steps, each with its state
+	// ([SetupPlanCard]).
+	CardSetupPlan CardKind = "setup_plan"
 	// CardError is a refusal or a failure, in the engine's own words.
 	CardError CardKind = "error"
 	// CardNotice is a line the engine adds: a shortened table, a withheld
@@ -251,10 +254,10 @@ const (
 	CardBrief CardKind = "brief"
 )
 
-// CardKinds are the nine, in declaration order.
+// CardKinds are the ten, in declaration order.
 var CardKinds = []CardKind{
-	CardTable, CardEntity, CardProposal, CardOpenInApp, CardOpenOutside, CardError, CardNotice,
-	CardOversize, CardBrief,
+	CardTable, CardEntity, CardProposal, CardOpenInApp, CardOpenOutside, CardSetupPlan, CardError,
+	CardNotice, CardOversize, CardBrief,
 }
 
 // Valid reports whether k is a kind this build knows.

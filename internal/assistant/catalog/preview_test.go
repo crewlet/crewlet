@@ -155,6 +155,7 @@ var objectBodies = map[string]map[string]any{
 			"to 1,500,000 tokens"},
 	"set_seat_access": {"seats": map[string]any{"qa": map[string]any{"datadog": map[string]any{
 		"enabled": true, "level": "role-ro"}}}},
+	"do_setup_step": {"values": map[string]any{"enabled": "true"}, "summary": "Turn Google Play on"},
 	// THE ROOM'S MEMBERSHIP AS THE CARD READ IT rides the call as its
 	// expectation, beside the membership the call states.
 	"set_chat_room_members": {"args": map[string]any{

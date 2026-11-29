@@ -14,6 +14,7 @@ var all = sync.OnceValues(func() ([]Tool, error) {
 	out = append(out, writeTools()...)
 	out = append(out, interactionTools()...)
 	out = append(out, outsideTools()...)
+	out = append(out, setupPlanTools()...)
 	out = append(out, engineDocTools()...)
 	seen := map[string]bool{}
 	for i := range out {
@@ -74,7 +75,7 @@ func Offered(p iam.Principal, acts []string) []Tool {
 	var out []Tool
 	for _, t := range Tools() {
 		switch t.Kind {
-		case KindRead:
+		case KindRead, KindPlan:
 			if t.offeredTo(p) {
 				out = append(out, t)
 			}

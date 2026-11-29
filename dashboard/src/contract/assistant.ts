@@ -143,6 +143,7 @@ export type AssistantCardKind =
   | "proposal"
   | "open_in_app"
   | "open_outside"
+  | "setup_plan"
   | "error"
   | "notice"
   | "oversize"
@@ -446,6 +447,7 @@ export interface AssistantCard {
   proposal?: AssistantProposalCard;
   open_in_app?: AssistantOpenInAppCard;
   open_outside?: AssistantOpenOutsideCard;
+  setup_plan?: AssistantSetupPlanCard;
   error?: AssistantErrorCard;
   notice?: AssistantNoticeCard;
   oversize?: AssistantOversizeCard;
@@ -681,6 +683,68 @@ export interface AssistantOpenOutsideCard {
   label: string[];
   url: string;
   host: string;
+}
+
+/** How a setup plan's step is taken. */
+export type AssistantPlanStepKind = "first" | "form" | "hand_off" | "outside" | "crewlet";
+
+/** Where a setup plan's step stands; `in_progress` and `checking` are the drawer's own. */
+export type AssistantPlanStepState =
+  | "done"
+  | "next"
+  | "waiting"
+  | "failed"
+  | "optional"
+  | "skipped"
+  | "in_progress"
+  | "checking";
+
+/** What a step's check came to. */
+export type AssistantPlanCheckOutcome = "done" | "missing" | "unchecked" | "attested";
+
+/**
+ * An engine setup taken one step at a time: its steps and their states are the
+ * engine's, built from the setup itself, and redrawn from the plan route.
+ */
+export interface AssistantSetupPlanCard {
+  setup: string;
+  kind: string;
+  title: string;
+  source: string;
+  open: AssistantLink;
+  steps: AssistantPlanStep[];
+  stopped: boolean;
+}
+
+/** One step of a setup plan. */
+export interface AssistantPlanStep {
+  id: string;
+  title: string;
+  where: string;
+  kind: AssistantPlanStepKind;
+  state: AssistantPlanStepState;
+  text?: string;
+  field?: string;
+  label?: string;
+  /** What a form step proposes, never a credential. */
+  value?: string;
+  value_said?: string;
+  outside?: AssistantOpenOutsideCard;
+  copy?: AssistantPlanCopy[];
+  check?: AssistantPlanCheck;
+}
+
+/** A value the person copies to the vendor. */
+export interface AssistantPlanCopy {
+  label: string;
+  value: string;
+}
+
+/** A step's last check, in plain words. */
+export interface AssistantPlanCheck {
+  outcome: AssistantPlanCheckOutcome;
+  said: string;
+  at: string;
 }
 
 export interface AssistantOpenInAppCard {

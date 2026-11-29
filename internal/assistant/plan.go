@@ -1,0 +1,200 @@
+package assistant
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/assistant/cards"
+	"github.com/crewlet/crewlet/internal/assistant/catalog"
+	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/setupplan"
+	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/iam"
+)
+
+// PlanMove is what the person does to a setup plan from its card.
+type PlanMove string
+
+const (
+	// PlanRead redraws the plan where it stands, moving nothing.
+	PlanRead PlanMove = ""
+	// PlanCheckStep checks one step as the person: a field's requirement
+	// through the setup's own check, a step with nothing to check as said done.
+	PlanCheckStep PlanMove = "check"
+	// PlanSkipStep skips an optional step.
+	PlanSkipStep PlanMove = "skip"
+	// PlanStop stops the plan; what was saved stays saved.
+	PlanStop PlanMove = "stop"
+)
+
+// PlanMoves are the moves a card's route takes.
+var PlanMoves = []PlanMove{PlanCheckStep, PlanSkipStep, PlanStop}
+
+// ErrPlanStep is a move the plan refuses: a step it does not have, or a skip
+// of a step the setup needs.
+var ErrPlanStep = errors.New("assistant: the plan takes no such move")
+
+// ErrPlanThrottled is a check the setup surface's budget refused; RetryAfter
+// on [PlanThrottled] is how long to wait.
+var ErrPlanThrottled = errors.New("assistant: the step was checked a moment ago")
+
+// PlanThrottled is a refused check and when it may be asked again.
+type PlanThrottled struct{ RetryAfter time.Duration }
+
+func (e *PlanThrottled) Error() string { return ErrPlanThrottled.Error() }
+func (e *PlanThrottled) Unwrap() error { return ErrPlanThrottled }
+
+// PlanCardOf is the plan card of p's conversation with id, for its route to
+// mint a read grant on: its conversation and turn.
+func (s *Service) PlanCardOf(ctx context.Context, p iam.Principal, id uuid.UUID) (assistantdomain.Card, error) {
+	if err := s.eligible(p); err != nil {
+		return assistantdomain.Card{}, err
+	}
+	c, err := s.transcripts.Card(ctx, p.ID, id)
+	if err != nil {
+		return assistantdomain.Card{}, s.readFailure(err)
+	}
+	if c.Card.Type != wire.CardSetupPlan || c.Card.SetupPlan == nil {
+		return assistantdomain.Card{}, ErrNotFound
+	}
+	return c, nil
+}
+
+// Plan makes move on step of the plan drawn as card and answers the plan as
+// it then stands, rebuilt from the setup read as the person through read: the
+// steps are never what the card first drew, only where they stand now.
+func (s *Service) Plan(ctx context.Context, p iam.Principal, card assistantdomain.Card, read exec.Grant,
+	move PlanMove, step, key string) (wire.SetupPlanCard, error) {
+
+	kind := card.Card.SetupPlan.Kind
+	t, err := s.transcripts.Transcript(ctx, p.ID, card.Conversation)
+	if err != nil {
+		return wire.SetupPlanCard{}, s.readFailure(err)
+	}
+	state := t.Plans[card.ID]
+	plan, err := s.buildPlan(ctx, read, kind, state)
+	if err != nil || move == PlanRead {
+		return plan, err
+	}
+	at := plan.Steps
+	i := slices.IndexFunc(at, func(x wire.PlanStep) bool { return x.ID == step })
+	if move != PlanStop && i < 0 {
+		return wire.SetupPlanCard{}, fmt.Errorf("%w: the plan has no step %q", ErrPlanStep, step)
+	}
+	var apply func(*assistantdomain.PlanState)
+	switch move {
+	case PlanStop:
+		apply = func(st *assistantdomain.PlanState) { st.Stopped = true }
+	case PlanSkipStep:
+		if at[i].State != wire.PlanOptional {
+			return wire.SetupPlanCard{}, fmt.Errorf("%w: %q is needed, so it cannot be skipped",
+				ErrPlanStep, at[i].Title)
+		}
+		apply = func(st *assistantdomain.PlanState) {
+			if !st.Skips(step) {
+				st.Skipped = append(st.Skipped, step)
+			}
+		}
+	case PlanCheckStep:
+		check, err := s.checkStep(ctx, read, kind, at[i])
+		if err != nil {
+			return wire.SetupPlanCard{}, err
+		}
+		apply = func(st *assistantdomain.PlanState) {
+			if st.Checks == nil {
+				st.Checks = map[string]wire.PlanCheck{}
+			}
+			st.Checks[step] = check
+		}
+	default:
+		return wire.SetupPlanCard{}, fmt.Errorf("%w: %q is no move", ErrPlanStep, move)
+	}
+	if err := s.records.MovePlan(ctx, Write{Owner: p.ID, By: iam.ActorFor(p), Key: key,
+		Steps: []string{"plan", string(move), step}}, card.Conversation, card.ID, apply); err != nil {
+		return wire.SetupPlanCard{}, s.writeFailure(err)
+	}
+	apply(&state)
+	return s.buildPlan(ctx, read, kind, state)
+}
+
+// buildPlan reads kind's setup and vendor pages through read and builds its
+// plan at state.
+func (s *Service) buildPlan(ctx context.Context, read exec.Grant, kind string,
+	state assistantdomain.PlanState) (wire.SetupPlanCard, error) {
+
+	req := exec.Request{Method: http.MethodGet, Path: "/setup/integrations/" + kind}
+	resp, err := s.dispatcher.Do(ctx, read, req)
+	if err != nil {
+		return wire.SetupPlanCard{}, err
+	}
+	if !cards.Permitted(resp.Status) {
+		return wire.SetupPlanCard{}, &PlanRefused{Status: resp.Status, Body: resp.Body}
+	}
+	in := setupplan.Input{State: state, Open: catalog.SetupLink(kind)}
+	if err := json.Unmarshal(resp.Body, &in.Setup); err != nil {
+		return wire.SetupPlanCard{}, fmt.Errorf("assistant: %s's setup: %w", kind, err)
+	}
+	if places := catalog.PlacesRead(kind); places != nil {
+		if got, err := s.dispatcher.Do(ctx, read, *places); err == nil && cards.Permitted(got.Status) {
+			in.Places = catalog.PlacesOf(got.Body)
+		}
+	}
+	return setupplan.Build(in), nil
+}
+
+// checkStep checks step as the person: its requirement through the setup's
+// own check, or, for a step with nothing to check, the person's word.
+func (s *Service) checkStep(ctx context.Context, read exec.Grant, kind string, step wire.PlanStep) (wire.PlanCheck, error) {
+	now := s.now().UTC().Format(time.RFC3339)
+	if step.Field == "" {
+		return wire.PlanCheck{Outcome: wire.PlanCheckAttested, Said: "You said this is done.", At: now}, nil
+	}
+	req := exec.Request{Method: http.MethodPost, Body: []byte("{}"),
+		Path: "/setup/integrations/" + kind + "/requirements/" + url.PathEscape(step.Field) + "/check"}
+	resp, err := s.dispatcher.Do(ctx, read, req)
+	switch {
+	case err != nil:
+		return wire.PlanCheck{}, err
+	case resp.Status == http.StatusTooManyRequests:
+		return wire.PlanCheck{}, &PlanThrottled{RetryAfter: retryAfter(resp)}
+	case !cards.Permitted(resp.Status):
+		return wire.PlanCheck{}, &PlanRefused{Status: resp.Status, Body: resp.Body}
+	}
+	var answer struct {
+		Outcome wire.PlanCheckOutcome `json:"outcome"`
+		Said    string                `json:"said"`
+	}
+	if err := json.Unmarshal(resp.Body, &answer); err != nil || !answer.Outcome.Valid() {
+		return wire.PlanCheck{}, fmt.Errorf("assistant: the check of %s answered no outcome", step.Field)
+	}
+	return wire.PlanCheck{Outcome: answer.Outcome, Said: answer.Said, At: now}, nil
+}
+
+// retryAfter is the wait a 429 names, a second where it names none.
+func retryAfter(resp exec.Response) time.Duration {
+	if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && n > 0 {
+		return time.Duration(n) * time.Second
+	}
+	return time.Second
+}
+
+// PlanRefused is a setup read or check the route refused the person, with
+// its answer, which the plan route passes on as it stands.
+type PlanRefused struct {
+	Status int
+	Body   []byte
+}
+
+func (e *PlanRefused) Error() string {
+	return fmt.Sprintf("assistant: the setup answered %d", e.Status)
+}

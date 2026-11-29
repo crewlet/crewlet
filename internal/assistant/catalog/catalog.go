@@ -211,6 +211,9 @@ const (
 	// that takes a value of the company's reads the places route as the
 	// person, and the vendor's home sends nothing.
 	KindOutside Kind = "outside"
+	// KindPlan builds a setup plan card from the setup's own answer, read
+	// as the person ([StartSetupPlanTool]); it sends nothing.
+	KindPlan Kind = "plan"
 	// KindDocs answers from the engine's own API reference and the route
 	// table the API bound, and sends nothing ([DescribeAPITool]).
 	KindDocs Kind = "docs"
@@ -220,8 +223,9 @@ const (
 	KindBrief Kind = "brief"
 )
 
-// Kinds are the seven, in declaration order.
-var Kinds = []Kind{KindRead, KindWrite, KindPageAction, KindNavigate, KindOutside, KindDocs, KindBrief}
+// Kinds are the eight, in declaration order.
+var Kinds = []Kind{KindRead, KindWrite, KindPageAction, KindNavigate, KindOutside, KindPlan, KindDocs,
+	KindBrief}
 
 // Valid reports whether k is a kind this build knows.
 func (k Kind) Valid() bool { return slices.Contains(Kinds, k) }
@@ -386,6 +390,8 @@ func (t Tool) StepLabel(args map[string]any, o cards.Options) string {
 		return "Finding where to open it"
 	case KindOutside:
 		return "Finding the vendor's page"
+	case KindPlan:
+		return "Reading the setup's steps"
 	}
 	if t.Phrase == "" {
 		return t.Name
