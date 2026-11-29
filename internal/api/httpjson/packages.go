@@ -52,7 +52,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"named": true, "nativelib": true, "natsobj": true, "node": true, "notify": true, "oauth": true, "objstore": true,
 		"objstoretest": true, "observe": true, "operator": true,
 		"objectives": true, "query": true,
-		"opkey": true, "org": true, "orgchart": true, "origin": true, "paced": true, "pagepolicy": true,
+		"opkey": true, "org": true, "orgchart": true, "origin": true, "outside": true, "paced": true, "pagepolicy": true,
 		"panics": true,
 		"period": true, "phase": true, "pickup": true, "placement": true,
 		"plainjson": true, "prefetch": true, "procgroup": true,
