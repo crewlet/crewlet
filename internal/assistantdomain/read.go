@@ -294,6 +294,8 @@ type Transcript struct {
 	// messages, empty with 0 before one is written.
 	Summary        string
 	SummaryThrough int
+	// Plans are where the person took each setup plan the conversation shows.
+	Plans Plans
 }
 
 // TurnTranscript is what one turn wrote, in a [Transcript]'s order.
@@ -564,6 +566,9 @@ func (r *Reader) transcriptIn(ctx context.Context, tx *sql.Tx, id uuid.UUID,
 	if t.Summary, err = r.sealer.openString(summary, AAD(id, RecordConversation, id,
 		ColumnSummary)); err != nil {
 		return Transcript{}, fmt.Errorf("conversation %s's summary: %w", id, err)
+	}
+	if t.Plans, err = readPlans(ctx, tx, r.sealer, id); err != nil {
+		return Transcript{}, err
 	}
 	written, err := r.recordsIn(ctx, tx, id, uuid.Nil)
 	if err != nil {

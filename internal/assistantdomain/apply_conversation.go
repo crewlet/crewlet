@@ -28,6 +28,15 @@ func applyConversation(ctx context.Context, tx *sql.Tx, c applyContext, payload 
 				id, c.position, err)
 		}
 		return affected(res), nil
+	case ConversationPlanned:
+		res, err := tx.ExecContext(ctx, `
+			UPDATE assistant_conversations SET plans_sealed = ?, version = ?
+			WHERE id = ? AND version < ?`, p.PlansSealed, c.packed, id, c.packed)
+		if err != nil {
+			return 0, fmt.Errorf("assistantdomain: plan conversation %s at %s: %w",
+				id, c.position, err)
+		}
+		return affected(res), nil
 	case ConversationTitled:
 		// A PERSON'S TITLE STAYS: an engine title applied after it changes
 		// nothing, in whichever order the two were published.

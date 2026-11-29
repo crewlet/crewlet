@@ -67,6 +67,13 @@ type ConversationSummarized struct {
 	Through       int    `json:"through"`
 }
 
+// ConversationPlanned is where the person took the conversation's setup
+// plans, the whole set as it stands after one move ([PlanState]).
+type ConversationPlanned struct {
+	V           int    `json:"v"`
+	PlansSealed string `json:"plans_sealed"`
+}
+
 // ConversationPurged removes a conversation. A retention purge names the
 // instant the conversation had to be untouched since, and the apply refuses it
 // when activity landed after the writer decided: that activity is on a turn's
@@ -289,6 +296,8 @@ func DecodeMutation(rec MutationRecord) (any, error) {
 		return decodePayload[ConversationTitled](rec)
 	case k == KindConversation && op == OpConversationSummarized:
 		return decodePayload[ConversationSummarized](rec)
+	case k == KindConversation && op == OpConversationPlanned:
+		return decodePayload[ConversationPlanned](rec)
 	case k == KindConversation && op == OpConversationPurged:
 		return decodePayload[ConversationPurged](rec)
 	case k == KindConversation && op == OpConversationAuditRead:
