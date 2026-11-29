@@ -59,6 +59,7 @@ import {
 } from "~/contract/assistant.ts";
 import { narrowCard } from "~/protocol/assistantWire.ts";
 import { OutsideCard } from "./outside.tsx";
+import { SetupPlan } from "./plan.tsx";
 import { statusLabel } from "~/lib/work.ts";
 import { ASSISTANT_WORDS, renderMarkdown } from "~/lib/markdown.ts";
 import { fmtCount, fmtDateTime, fmtDuration, fmtElapsed, fmtExact, fmtTime } from "~/lib/format.ts";
@@ -878,6 +879,8 @@ export function CardBlock({
     }
     case "open_outside":
       return <OutsideCard card={card.open_outside} />;
+    case "setup_plan":
+      return <SetupPlan cardId={event.card_id} card={card.setup_plan} on={on} />;
     case "error": {
       const { refusal, phrase } = card.error;
       // THE CARD'S OWN NEXT STEP, or else the refusal's: the engine's words,

@@ -58,6 +58,7 @@ import type {
   AssistantOversizeCard,
   AssistantOpenInAppCard,
   AssistantOpenOutsideCard,
+  AssistantSetupPlanCard,
   AssistantPageContext,
   AssistantPageContextEvent,
   AssistantProposalAnswer,
@@ -110,6 +111,7 @@ export interface AssistantCardBodies {
   proposal: AssistantProposalCard;
   open_in_app: AssistantOpenInAppCard;
   open_outside: AssistantOpenOutsideCard;
+  setup_plan: AssistantSetupPlanCard;
   error: AssistantErrorCard;
   notice: AssistantNoticeCard;
   oversize: AssistantOversizeCard;
@@ -152,6 +154,7 @@ const CARD_KINDS: Record<AssistantCardKind, true> = {
   proposal: true,
   open_in_app: true,
   open_outside: true,
+  setup_plan: true,
   error: true,
   notice: true,
   oversize: true,
@@ -433,6 +436,11 @@ export function isProposalDigest(digest: string): boolean {
  * gives: the one table the drawer's requests are typed by, so a route and its
  * shapes are named together once.
  */
+/** A move on a setup plan's step; `step` is empty for a stop. */
+export interface AssistantPlanMove extends AssistantVersioned {
+  step: string;
+}
+
 export interface AssistantRoutes {
   "GET /assistant/conversations": { body: null; answer: AssistantConversationList };
   "POST /assistant/conversations": {
@@ -464,6 +472,21 @@ export interface AssistantRoutes {
     answer: AssistantProposalAnswer;
   };
   "PUT /assistant/actions/{id}": { body: AssistantActionReport; answer: AssistantActionAnswer };
+  /** A setup plan where it stands, rebuilt from the setup read as the person. */
+  "GET /assistant/cards/{id}/plan": { body: null; answer: AssistantSetupPlanCard };
+  /** A step checked as the person, an optional step skipped, or the plan stopped. */
+  "POST /assistant/cards/{id}/plan/check": {
+    body: AssistantPlanMove;
+    answer: AssistantSetupPlanCard;
+  };
+  "POST /assistant/cards/{id}/plan/skip": {
+    body: AssistantPlanMove;
+    answer: AssistantSetupPlanCard;
+  };
+  "POST /assistant/cards/{id}/plan/stop": {
+    body: AssistantPlanMove;
+    answer: AssistantSetupPlanCard;
+  };
   "POST /assistant/audit/conversations/{id}/read": {
     body: AssistantAuditReadRequest;
     answer: AssistantTranscript;

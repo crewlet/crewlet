@@ -12,6 +12,8 @@ import type { GooglePlace, GoogleProductRow } from "./google.ts";
 import { switchProduct } from "./GooglePane.tsx";
 import type { Model } from "./model.ts";
 import { actionName } from "./parts.tsx";
+import { useSpotlight } from "~/app/assistant/spotlight.ts";
+import { Spotlit } from "~/components/Spotlit.tsx";
 
 /** The page's way on: Turn on (here once Google is connected), or Google's own form. */
 export function GoogleAction({
@@ -24,6 +26,7 @@ export function GoogleAction({
   model: Model;
 }) {
   const [busy, setBusy] = useState(false);
+  const spot = useSpotlight(row.kind);
   const [refused, setRefused] = useState("");
   const name = row.tool.entry.name;
   if (!row.switchable) {
@@ -54,23 +57,32 @@ export function GoogleAction({
     (row.signIn?.required && !place.clientSet
       ? "Add the Google sign-in client first, on the Google page."
       : undefined);
+  const on = (
+    <Button
+      size="small"
+      variant="primary"
+      aria-label={actionName("Turn on", name)}
+      loading={busy}
+      disabledReason={held}
+      onClick={async () => {
+        if (held) return;
+        setBusy(true);
+        setRefused(await switchProduct(model, row.kind, true));
+        setBusy(false);
+      }}
+    >
+      Turn on
+    </Button>
+  );
   return (
     <>
-      <Button
-        size="small"
-        variant="primary"
-        aria-label={actionName("Turn on", name)}
-        loading={busy}
-        disabledReason={held}
-        onClick={async () => {
-          if (held) return;
-          setBusy(true);
-          setRefused(await switchProduct(model, row.kind, true));
-          setBusy(false);
-        }}
-      >
-        Turn on
-      </Button>
+      {spot?.field === "enabled" ? (
+        <Spotlit spot={spot} inline>
+          {on}
+        </Spotlit>
+      ) : (
+        on
+      )}
       {refused && (
         <span className="t-caption" role="alert">
           {refused}

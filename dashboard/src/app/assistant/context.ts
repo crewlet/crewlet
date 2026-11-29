@@ -751,6 +751,28 @@ export function applyPageAction(
   });
 }
 
+/**
+ * Fill the open screen's draft with `values` (by the draft's own paths)
+ * through its `draft.set`, as a setup plan shows a field filled before the
+ * person approves saving it: parsed and gated by the screen as any change is,
+ * and saving nothing. Null once filled, else why not.
+ */
+export function fillDraft(values: Readonly<Record<string, string>>): string | null {
+  const spec = registration?.actions?.["draft.set"];
+  if (!spec) return "This page has no form open.";
+  const parsed = spec.parse({ values });
+  if (!parsed.ok) return parsed.reason;
+  const blocked = spec.blocked(parsed.value);
+  if (blocked !== null) return blocked;
+  spec.apply(parsed.value);
+  return null;
+}
+
+/** The open draft's paths, for a caller that names a field by its own key. */
+export function draftPaths(): readonly string[] {
+  return registration?.draft?.fields.map((f) => f.path) ?? [];
+}
+
 /** What a screen says about a page action it was proposed, for the card the person approves. */
 export interface PageActionPreview {
   /** Each field it changes, in the screen's own words. */

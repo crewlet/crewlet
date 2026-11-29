@@ -93,6 +93,7 @@ describe("the engine's golden stream", () => {
       "open_outside",
       "oversize",
       "proposal",
+      "setup_plan",
       "table",
     ]);
   });
