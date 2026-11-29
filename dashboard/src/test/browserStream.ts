@@ -1,7 +1,8 @@
 /**
  * A seat's browser's frames stream as the suites write it: records encoded as
- * the engine's codec writes them (`internal/api/browserapi`), and the records
- * and views a case starts from.
+ * the engine's codec writes them (`internal/api/browserapi`), the records and
+ * views a case starts from, and the decode of a frame's picture as a case
+ * answers it, which jsdom does not.
  *
  * HELD TO THE ENGINE'S OWN BYTES: `protocol/browserStream.test.ts` encodes the
  * codec's golden (`internal/api/browserapi/testdata/stream.json`) with
@@ -201,5 +202,45 @@ export function browserView(
     boot: "0123456789abcdef",
     rev: 1,
     ...extra,
+  };
+}
+
+/** A picture's decode a case holds: the picture's URL, and how the case answers it. */
+export interface HeldDecode {
+  url: string;
+  /** The picture is decoded, ready to paint. */
+  decoded: () => void;
+  /** The picture cannot be decoded, as a browser refuses one. */
+  refused: () => void;
+}
+
+/**
+ * `HTMLImageElement.prototype.decode`, which jsdom lacks, answered by the case
+ * until the function returned puts back what was there: every picture decoded
+ * as soon as it is asked, whatever its bytes, or, given `held`, each decode
+ * pushed there for the case to answer.
+ */
+export function standInDecode(held?: HeldDecode[]): () => void {
+  const proto = HTMLImageElement.prototype;
+  const was = Object.getOwnPropertyDescriptor(proto, "decode");
+  Object.defineProperty(proto, "decode", {
+    configurable: true,
+    writable: true,
+    value(this: HTMLImageElement): Promise<void> {
+      if (!held) return Promise.resolve();
+      const url = this.getAttribute("src") ?? "";
+      return new Promise<void>((decoded, refuse) => {
+        held.push({
+          url,
+          decoded: () => decoded(),
+          refused: () =>
+            refuse(new DOMException("The source image cannot be decoded.", "EncodingError")),
+        });
+      });
+    },
+  });
+  return () => {
+    if (was) Object.defineProperty(proto, "decode", was);
+    else Reflect.deleteProperty(proto, "decode");
   };
 }
