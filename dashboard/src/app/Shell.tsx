@@ -392,11 +392,13 @@ const PageCovered = createContext(false);
  * the page ([PageCovered]).
  *
  * FOR A SCREEN THAT WRITES DOWN WHAT ITS READER HAS SEEN, a chat room's read
- * cursor (`routes/chatlet/Room.tsx`). A row drawn in a tab in the background,
- * under the assistant or behind a dialog is drawn for nobody, and counted as
- * seen it clears a badge on every device over messages nobody read. A value
- * the screen re-renders on, so what it drew meanwhile can count the moment
- * the page is back in view.
+ * cursor (`routes/chatlet/Room.tsx`), or that opens what the engine records
+ * as watched, a seat's browser panel (`routes/live/browser/watch.ts`). A row
+ * drawn in a tab in the background, under the assistant or behind a dialog is
+ * drawn for nobody, and counted as seen it clears a badge on every device over
+ * messages nobody read; a stream open there is a watch recorded of nobody. A
+ * value the screen re-renders on, so what it drew meanwhile can count, and a
+ * stream open again, the moment the page is back in view.
  */
 export function usePageInView(): boolean {
   const covered = useContext(PageCovered);

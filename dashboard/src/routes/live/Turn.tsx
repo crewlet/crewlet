@@ -69,6 +69,8 @@ import type { Coverage } from "~/contract/coverage.ts";
 import { ToolsTab } from "./trace/Tools.tsx";
 import { useTurnOrdinal } from "./trace/useTurnOrdinal.ts";
 import { LiveOutput, NoJobCaption, steerMarks, Waterfall } from "./trace/Waterfall.tsx";
+import { BrowserPanel } from "./browser/BrowserPanel.tsx";
+import { useBrowserWatch } from "./browser/watch.ts";
 import { QueryState, SeatChip } from "~/components/common.tsx";
 import { withoutActor } from "~/lib/words.ts";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
@@ -1654,9 +1656,25 @@ export function turnCrumbLabel(view: TurnView, ordinal: number | null): string {
  * nothing live and no way to the thing that was: the executor's output was a
  * Timeline span and a click away. It is the SAME poll that span opens
  * (`LiveOutput`, `executor_tail`), and the executor's own page is one link
- * away for its history.
+ * away for its history. A launch with a browser draws it after its output,
+ * watched while the card is seen; the turn is an administrator's page.
  */
-function ParkedRun({ turnId, run, now }: { turnId: string; run: Span | null; now: number }) {
+function ParkedRun({
+  turnId,
+  run,
+  agent,
+  now,
+}: {
+  turnId: string;
+  run: Span | null;
+  agent: string;
+  now: number;
+}) {
+  const browser = useBrowserWatch(turnId, run?.launchId ?? "", {
+    enabled: Boolean(run?.launchId && run.browser !== null),
+    running: true,
+    row: false,
+  });
   return (
     <Card padding="sm">
       <Card.Header
@@ -1671,7 +1689,10 @@ function ParkedRun({ turnId, run, now }: { turnId: string; run: Span | null; now
         <Card.Title>Executor</Card.Title>
       </Card.Header>
       {run?.launchId ? (
-        <LiveOutput turnId={turnId} launchId={run.launchId} now={now} />
+        <div className="col gap-3">
+          <LiveOutput turnId={turnId} launchId={run.launchId} now={now} />
+          {run.browser !== null && <BrowserPanel watch={browser} agent={agent} />}
+        </div>
       ) : run ? (
         <NoJobCaption />
       ) : (
@@ -2108,7 +2129,12 @@ export function TurnScreen({ turnId }: { turnId: string }) {
               {tab === "transcript" && (
                 <div className="col gap-4">
                   {view.parked && running && (
-                    <ParkedRun turnId={turnId} run={parkedRun} now={clock || Date.now()} />
+                    <ParkedRun
+                      turnId={turnId}
+                      run={parkedRun}
+                      agent={role}
+                      now={clock || Date.now()}
+                    />
                   )}
                   <Card padding="sm">
                     <Card.Header icon={<BrainGlyph size="sm" />} count={own.length}>

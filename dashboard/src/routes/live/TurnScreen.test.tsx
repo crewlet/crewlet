@@ -1144,7 +1144,12 @@ test("a watch link lands on the transcript with the running phase open", async (
  * Mount on a watch link over the seat's push and the turn's stored events,
  * answering `executor_tail` with `tail` — the page a reader lands on.
  */
-function mountWatching(seat: Record<string, unknown>, events: EventRecord[], tail?: unknown) {
+function mountWatching(
+  seat: Record<string, unknown>,
+  events: EventRecord[],
+  tail?: unknown,
+  browser?: unknown,
+) {
   location.hash = watchHref(TURN);
   const store = new Store();
   // THE ROSTER FIRST, as the engine sends it — its overlay merged in — since
@@ -1156,7 +1161,9 @@ function mountWatching(seat: Record<string, unknown>, events: EventRecord[], tai
       ? Promise.resolve({ turn_id: TURN, events, truncated: false, nodes: [] })
       : what === "executor_tail" && tail
         ? Promise.resolve(tail)
-        : Promise.resolve({});
+        : what === "executor_browser" && browser
+          ? Promise.resolve(browser)
+          : Promise.resolve({});
   frame(store, socket);
   return store;
 }
@@ -1263,8 +1270,11 @@ function parkedSeat() {
   };
 }
 
-/** The run the executor launched before it parked, as the engine announces it. */
-function launched(at: string, launchId = "L1") {
+/**
+ * The run the executor launched before it parked, as the engine announces it,
+ * with a browser of the state given.
+ */
+function launched(at: string, launchId = "L1", browser?: string) {
   return event({
     type: "executor_launched",
     timestamp: at,
@@ -1273,6 +1283,7 @@ function launched(at: string, launchId = "L1") {
       launch_id: launchId,
       started_at: at,
       harness: "claude-code",
+      ...(browser ? { browser: { state: browser } } : {}),
     },
   });
 }
@@ -1330,6 +1341,63 @@ test("a parked turn on its second iteration opens the executor it parked in", as
   );
   await waitFor(() => expect(cards()).toHaveLength(3));
   expect(cards().map((c) => c.open)).toEqual([true, false, true]);
+});
+
+/** The parked launch's browser, kept with its box: nothing to stream. */
+const KEPT_BROWSER = {
+  v: 1,
+  turn_id: TURN,
+  launch_id: "L1",
+  outcome: "box_paused",
+  status: "",
+  node: "",
+  floor: 153,
+  browser: {
+    state: "ready",
+    reason: "",
+    cause: "",
+    chromium: "158.0.8127.18",
+    chromium_major: 158,
+    build: "expected",
+    sandbox: "required",
+    outdated: false,
+  },
+  running: "",
+  checkin: null,
+  relay_seen: null,
+  watchers: [],
+  watchers_more: 0,
+};
+
+// A PARKED TURN'S LAUNCH WITH A BROWSER is watched in its Executor card, after
+// the live output, the order the run's own page and the trace keep: what the
+// run says, then what its browser shows. A launch with none draws no panel.
+//
+// Mutations: draw the panel before the live output; draw it for a launch whose
+// announcement names no browser.
+test("a parked turn's Executor card draws its launch's browser after the live output", async () => {
+  mountWatching(
+    parkedSeat(),
+    [phase("2026-09-13T10:01:30Z", 90_000), launched("2026-09-13T10:01:20Z", "L1", "ready")],
+    TAIL,
+    KEPT_BROWSER,
+  );
+  expect(await screen.findByText("running go test ./provisioner/...")).toBeTruthy();
+  const card = screen.getByText("Executor").closest(".crewlet-card") as HTMLElement;
+  const output = card.querySelector(".live-output")!;
+  const panel = await waitFor(() => card.querySelector(".browser-panel")!);
+  expect(panel).toBeTruthy();
+  expect(output.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  cleanup();
+
+  mountWatching(
+    parkedSeat(),
+    [phase("2026-09-13T10:01:30Z", 90_000), launched("2026-09-13T10:01:20Z")],
+    TAIL,
+    KEPT_BROWSER,
+  );
+  expect(await screen.findByText("running go test ./provisioner/...")).toBeTruthy();
+  expect(document.querySelector(".browser-panel")).toBeNull();
 });
 
 // A LAUNCH WHOSE ANNOUNCEMENT HAS NOT BEEN READ YET is still said to be out:

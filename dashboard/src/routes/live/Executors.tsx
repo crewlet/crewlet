@@ -64,6 +64,7 @@ import { peekHref, usePeekControls } from "~/app/frame/peekAddress.ts";
 import { usePeekNeighbours } from "~/app/frame/PeekHost.tsx";
 import {
   CircleQuestionMarkGlyph,
+  GlobeGlyph,
   PackageGlyph,
   SquareTerminalGlyph,
 } from "@crewlethq/icons/glyphs";
@@ -78,7 +79,10 @@ import { deliveredLine, fromPhaseEvent, type PhaseRecord, type PushedRef } from 
 import { changePath, parseChangeRef, refName } from "~/lib/code.ts";
 import { AnswerRunButton } from "~/components/writes.tsx";
 import { LiveOutput } from "./trace/Waterfall.tsx";
+import { BrowserPanel } from "./browser/BrowserPanel.tsx";
 import { BrowserState } from "./browser/BrowserState.tsx";
+import { useBrowserWatch } from "./browser/watch.ts";
+import { PANEL_TITLE } from "./browser/words.ts";
 import { ActivityLog } from "~/components/ActivityLog.tsx";
 import { NotContinuedCallout } from "~/components/NotContinued.tsx";
 import { turnVerdicts } from "~/lib/sessionLoss.ts";
@@ -870,6 +874,15 @@ export function collectedRuns(events: readonly EventRecord[] | undefined): Phase
  * THE TURN IS ASKED AGAIN when the executor's status moves: a collected
  * launch's own record lands on the turn, and the row leaving the board is the
  * moment it does.
+ *
+ * THE BOARD IS ASKED AGAIN when the live push moves the run, its launch or its
+ * status. The row the page draws is the durable one, which wins the merge
+ * ([mergeRuns]), so only a read brings what moved: a park's question, a
+ * resume, an end, the next launch. The projection names a launch running only
+ * off its announcement, which the engine publishes once the launch's record
+ * names its browser, so that launch's card and Browser row follow it at once
+ * rather than on the board's poll. Once a move: a push and a row that go on
+ * disagreeing ask nothing more.
  */
 export function ExecutorScreen({ turnId }: { turnId: string }) {
   const nav = useNavigator();
@@ -894,18 +907,17 @@ export function ExecutorScreen({ turnId }: { turnId: string }) {
   // WHAT THE RUNNING LAUNCH DID NOT CONTINUE, as it decided at its start
   // (`executor_launched`): a long run that started fresh says so while it works.
   const verdicts = useMemo(() => turnVerdicts(turn.data?.events), [turn.data]);
-  // ITS BROWSER'S STATE, asked ONCE for the page: only of a job with a browser,
+  // ITS BROWSER, watched ONCE for the page: the box card's Browser row and the
+  // panel read one answer (`browser/watch.ts`). Only of a job with a browser,
   // and only for a reader the run's body is shown to, whom the engine decides
-  // it for as it decides a watch; everybody else reads the row's own word. On
-  // the board's poll while the job runs, once otherwise.
-  const browser = useQuery(
-    "executor_browser",
-    { turn_id: turnId, launch_id: run?.launch_id ?? "" },
-    {
-      enabled: Boolean(run?.browser && !run.body_withheld && run.launch_id),
-      pollMs: run && !run.ending && RUNNING.includes(run.status) ? RUNS_POLL_MS : undefined,
-    },
-  );
+  // it for as it decides a watch; everybody else reads the row's own word. A
+  // `replaced` launch reads the board again, as the live output's does.
+  const browser = useBrowserWatch(turnId, run?.launch_id ?? "", {
+    enabled: Boolean(run?.browser && !run.body_withheld && run.launch_id),
+    running: Boolean(run && !run.ending && RUNNING.includes(run.status)),
+    row: true,
+    onReplaced: board.refetch,
+  });
 
   const status = run?.status ?? "";
   const moved = useRef(status);
@@ -915,6 +927,19 @@ export function ExecutorScreen({ turnId }: { turnId: string }) {
     moved.current = status;
     refetchTurn();
   }, [status, refetchTurn]);
+
+  const entry = live.find((e) => e.turn_id === turnId);
+  const pushed = entry ? `${entry.launch_id ?? ""}|${entry.status}` : "";
+  const pushedWas = useRef(pushed);
+  const refetchBoard = board.refetch;
+  useEffect(() => {
+    if (pushedWas.current === pushed) return;
+    pushedWas.current = pushed;
+    refetchBoard();
+  }, [pushed, refetchBoard]);
+  // THE NEXT LAUNCH'S BROWSER IS NOT NAMED YET: the record names it with the
+  // launch's box, before the run leaves `launching`.
+  const unnamed = run !== null && run.browser === undefined && run.status === "launching";
 
   // WHAT THE EXECUTOR IS CALLED, for the breadcrumb, the browser tab and the
   // palette's recents — the task only, never the header's "No task was
@@ -1075,6 +1100,25 @@ export function ExecutorScreen({ turnId }: { turnId: string }) {
             )}
           </Card>
         )}
+        {/* ITS BROWSER, after what it is doing and outside it, so a park keeps
+            the last picture in place. Drawn only while a stream can serve the
+            launch or the panel holds a picture: otherwise the box card's
+            Browser row below says all there is. A replaced launch's last
+            picture stays until the next launch's record names its browser,
+            and then until that launch answers: not keyed by the launch, as
+            the live output is, since the watch moves the panel itself. */}
+        {run &&
+          !run.body_withheld &&
+          run.launch_id &&
+          (run.browser === "ready" || (browser.replaced && unnamed)) &&
+          (browser.mayOpen || browser.screen.frame !== null) && (
+            <Card>
+              <Card.Header icon={<GlobeGlyph size="sm" />}>
+                <Card.Title>{PANEL_TITLE}</Card.Title>
+              </Card.Header>
+              <BrowserPanel watch={browser} agent={nameOf(run.agent_handle) || run.role} />
+            </Card>
+          )}
         {collected.map((record, i) => (
           <CollectedRun key={record.key} record={record} ordinal={i + 1} of={collected.length} />
         ))}
@@ -1097,7 +1141,7 @@ export function ExecutorScreen({ turnId }: { turnId: string }) {
                       ? [
                           {
                             label: "Browser",
-                            value: <BrowserState row={run.browser} state={browser.data} />,
+                            value: <BrowserState row={run.browser} state={browser.latest} />,
                           },
                         ]
                       : []),
