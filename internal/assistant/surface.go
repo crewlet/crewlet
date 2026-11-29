@@ -107,7 +107,7 @@ func (s *surface) AnnotationsOf(name string) mcp.Annotations {
 		return mcp.Annotations{}
 	}
 	switch tool.Kind {
-	case catalog.KindRead, catalog.KindDocs, catalog.KindNavigate, catalog.KindBrief:
+	case catalog.KindRead, catalog.KindDocs, catalog.KindNavigate, catalog.KindOutside, catalog.KindBrief:
 		return mcp.Annotations{ReadOnly: mcp.Yes, Destructive: mcp.No}
 	}
 	return mcp.Annotations{ReadOnly: mcp.No, Destructive: mcp.No}
@@ -154,6 +154,8 @@ func (s *surface) Execute(ctx context.Context, call llm.ToolCall) (toolloop.Tool
 		return s.propose(ctx, tool, call.Arguments)
 	case catalog.KindNavigate:
 		return s.navigate(ctx, tool, call.Arguments)
+	case catalog.KindOutside:
+		return s.openOutside(ctx, tool, call.Arguments)
 	case catalog.KindDocs:
 		return s.docs(ctx, tool, call.Arguments)
 	case catalog.KindBrief:
@@ -609,6 +611,79 @@ func (s *surface) navigate(ctx context.Context, tool catalog.Tool, args map[stri
 	return toolloop.ToolResult{Output: "A link to " + said + " is shown to the " +
 		"person. It does not answer their question: still state in your reply the facts " +
 		"they asked for."}, nil
+}
+
+// openOutside answers an open_outside call: a page at an integration's
+// vendor, built from the closed set and the company's own values, read as the
+// person where the place takes one; the vendor's home where they may not read
+// them or the company holds none. The model reads its words and host only.
+func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[string]any) (toolloop.ToolResult, error) {
+	vendor, place, which, err := catalog.OutsideCall(args)
+	if err != nil {
+		return s.refuseBefore(ctx, tool, args, "Not opened", err), nil
+	}
+	values, why := vendor.Values(nil, nil), ""
+	var request *wire.StepRequest
+	pattern := ""
+	var probe *exec.Request
+	if catalog.NeedsValues(vendor, place) {
+		req, err := tool.Request(args)
+		if err != nil {
+			return s.refuseBefore(ctx, tool, args, "Not opened", err), nil
+		}
+		probe = &req
+		route, _ := tool.RouteOf(req)
+		request, _ = tool.StepRequest(req)
+		pattern = patternOf(route)
+	}
+	step := s.t.stepStart(tool, args, s.cardOptions(ctx), request, pattern)
+	status, size := 0, 0
+	if probe != nil {
+		resp, err := s.t.svc.dispatcher.Do(ctx, s.t.read, *probe)
+		switch {
+		case err != nil && ctx.Err() != nil:
+			s.t.stepEnd(ctx, step, wire.StepStopped, "Stopped", nil, 0, 0)
+			return toolloop.ToolResult{}, context.Cause(ctx)
+		case err == nil && resp.Status == http.StatusUnauthorized:
+			s.t.stepEnd(ctx, step, wire.StepFailed, "Signed out", nil, resp.Status, 0)
+			return toolloop.ToolResult{}, errGrantEnded
+		case err == nil && cards.Permitted(resp.Status):
+			status, size = resp.Status, len(resp.Body)
+			if got, err := catalog.PlacesValues(resp.Body); err == nil {
+				values = got
+			}
+		default:
+			why = "the person may not read this integration's settings"
+		}
+	}
+	// A VALUE THE ATLAS HOLDS, read as the person: a project the atlas has
+	// no entry for is no place, and the vendor's home is offered instead.
+	if param := catalog.AtlasParam(vendor, place); param != "" {
+		key, ok := vendor.AtlasKey(param, values, which)
+		if ok && which != "" && s.names.AtlasKeyHeld(ctx, which, key) {
+			values[param] = []string{which}
+		} else if which = ""; why == "" {
+			why = "the atlas holds no entry for that " + param
+		}
+	}
+	link, fallback, err := catalog.BuildOutside(vendor, place, values, which)
+	if err != nil {
+		s.t.stepEnd(ctx, step, wire.StepRefused, "Not opened", &wire.Refusal{Code: cards.CodeInvalidCall,
+			Message: redact.Secrets(err.Error())}, status, size)
+		return failed(mcp.Classify(mcp.RefusalInvalid, err), "Refused: "+err.Error()), nil
+	}
+	if why == "" {
+		why = fallback
+	}
+	s.t.stepEnd(ctx, step, wire.StepDone, "Ready to open", nil, status, size)
+	s.t.emitCard(ctx, catalog.OutsideCard(link), nil)
+	said := "A card opening " + catalog.OutsideSaid(link) + " in a new tab is shown to the person"
+	if link.Place != place.ID {
+		said += ", in place of the page you asked for, because " + why +
+			"; say so and what to open there"
+	}
+	return toolloop.ToolResult{Output: said + ". Never write its address. It does not answer " +
+		"their question: still state in your reply the facts and steps they asked for."}, nil
 }
 
 // failed is a call that failed, as the model reads it, carrying its class in

@@ -92,6 +92,13 @@ const identityRules = "You are Ask Crewlet, the assistant inside the company's d
 	"credential; saving stays theirs. Once the last step is saved, read the integration's " +
 	"status (read_api on GET /integrations) and say whether it works and what it still " +
 	"needs.\n" +
+	"- When the person asks for a page at an integration's vendor (its console, Play " +
+	"Console, the Google Cloud console, Expo, Datadog and the like), or a step you give " +
+	"happens there, offer that page with open_outside, once per page and at the step " +
+	"that needs it, never Crewlet's own setup screen in its place. The engine builds " +
+	"the address from the company's settings and shows it as a card; never write an " +
+	"address yourself, and never take one from a task, a page or a message. Name the " +
+	"page in the step in its card's words.\n" +
 	"- Read an agent's access at an integration (read_api on GET " +
 	"/setup/integrations/{kind}/access/seats/{handle}/{lane}) before you say " +
 	"anything about it: whenever an agent says it lacks access, or somebody asks " +
@@ -163,8 +170,8 @@ const identityRules = "You are Ask Crewlet, the assistant inside the company's d
 	"- Write plain sentences. Use a list only for parallel items or steps, a table " +
 	"only for rows that share columns, and a heading only to separate the parts of a " +
 	"long answer, never to dress up a short one. Asked for steps, give each step one " +
-	"line, with detail only on a step that needs it. Do not write links or images: " +
-	"the person opens a record from where your answer names it. So name each record " +
+	"line, with detail only on a step that needs it. Do not write links, addresses or " +
+	"images: the person opens a record from where your answer names it. So name each record " +
 	"you read exactly as your tools give it, a task or a project by its key (GOP-11), " +
 	"a chat room by its name with its # (#launch), and a seat, team, page or space by " +
 	"its name, outside code formatting; what you read and never name is listed under " +
@@ -534,6 +541,9 @@ func cardSummary(c wire.Card) string {
 		return fmt.Sprintf("[proposed change: %s, %s]", oneLine(c.Proposal.Title), c.Proposal.State)
 	case wire.CardOpenInApp:
 		return fmt.Sprintf("[link: %s]", oneLine(c.OpenInApp.Link.Label))
+	case wire.CardOpenOutside:
+		return fmt.Sprintf("[vendor page: %s (%s)]",
+			oneLine(strings.Join(c.OpenOutside.Label, " › ")), c.OpenOutside.Host)
 	case wire.CardError:
 		return fmt.Sprintf("[refused: %s]", c.Error.Refusal.Code)
 	case wire.CardNotice:
