@@ -45,10 +45,17 @@ export function GoogleAction({
   // TURNED ON HERE once the connection works; before, Google's page connects
   // it first, with this product's row waiting there.
   if (place.state !== "connected") {
-    return (
+    const link = (
       <ButtonLink size="small" variant="primary" href={googleAddress({ product: row.kind })}>
         Turn on in Google
       </ButtonLink>
+    );
+    return spot?.field === "enabled" ? (
+      <Spotlit spot={spot} inline>
+        {link}
+      </Spotlit>
+    ) : (
+      link
     );
   }
   const held =

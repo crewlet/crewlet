@@ -10807,3 +10807,7 @@ ul.md-tasks > li > input[type="checkbox"] {
   padding-top: var(--spacing-3);
   border-top: 1px solid var(--color-border-default);
 }
+.outside-card-open {
+  display: flex;
+  padding-top: var(--spacing-2);
+}

@@ -36,6 +36,7 @@ import { setupPath } from "~/routes/settings/setupDraft.ts";
 import type { CardHandlers } from "./blocks.tsx";
 import { openInApp } from "./openInApp.ts";
 import { OutsideCard } from "./outside.tsx";
+import { onWritten } from "./session.ts";
 
 /** The kit's words for a state the wire spells with an underscore. */
 const STATE: Record<AssistantPlanStepState, StepperPlanState> = {
@@ -99,25 +100,26 @@ export function SetupPlan({
   useEffect(() => {
     alive.current = true;
     void reload();
-    // A SAVE LANDED OR THE PERSON CAME BACK from the vendor's tab: read again.
+    // A SAVE LANDED (the screen's or an approved change) OR THE PERSON CAME
+    // BACK from the vendor's tab: read again.
     const off = onBus("assistant.context.invalidate", () => void reload());
+    const offWritten = onWritten(() => void reload());
     const focus = () => void reload();
     window.addEventListener("focus", focus);
     return () => {
       alive.current = false;
       off();
+      offWritten();
       window.removeEventListener("focus", focus);
     };
   }, [reload]);
 
-  // A STEP THE ENGINE NOW SAYS IS DONE ends what the drawer was doing to it.
+  // A STEP THE ENGINE NOW SAYS IS DONE ends what the drawer was doing to it,
+  // and takes the ring off its field.
   useEffect(() => {
-    if (local === null) return;
-    const step = plan.steps.find((s) => s.id === local.step);
-    if (step?.state === "done") {
+    for (const s of plan.steps) if (s.state === "done" && s.field) clearSpotlight(s.field);
+    if (local !== null && plan.steps.find((s) => s.id === local.step)?.state === "done")
       setLocal(null);
-      if (step.field) clearSpotlight(step.field);
-    }
   }, [plan, local]);
 
   async function move(m: Move, step = "") {
@@ -357,7 +359,7 @@ function StepBody({
     case "outside":
       return (
         <span className="setup-plan-task">
-          {step.outside && <OutsideCard card={step.outside} />}
+          {step.outside && <OutsideCard card={step.outside} stacked />}
           {step.copy && step.copy.length > 0 && (
             <span className="setup-plan-copy">
               {step.copy.map((c) => (

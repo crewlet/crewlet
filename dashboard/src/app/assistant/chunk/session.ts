@@ -327,6 +327,16 @@ function invalidated(frame: AssistantNarrowFrame): void {
     ? (write.domain as SessionDomain)
     : null;
   floors.written(domain, write.position === "" ? null : write.position, [EVERY_QUESTION]);
+  for (const l of writtenListeners) l();
+}
+
+/** Who hears that a write the engine made for this person landed: a setup plan, which reads again. */
+const writtenListeners = new Set<() => void>();
+
+/** Hear every write that lands; the answer stops hearing. */
+export function onWritten(listener: () => void): () => void {
+  writtenListeners.add(listener);
+  return () => writtenListeners.delete(listener);
 }
 
 /** The turns this tab asked, so a page action answering one of them is this tab's to apply. */

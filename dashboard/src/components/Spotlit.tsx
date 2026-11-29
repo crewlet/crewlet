@@ -25,9 +25,10 @@ export function Spotlit({
     ref.current?.reveal({ focus: spot.focus });
   }, [spot]);
   return (
+    // AN INLINE CONTROL IS NARROWER than a field's label, which never wraps.
     <FieldSpotlight
       ref={ref}
-      label={spot.label}
+      label={inline ? "Ask Crewlet" : spot.label}
       tone={spot.tone}
       pulse={spot.pulse}
       inline={inline}
