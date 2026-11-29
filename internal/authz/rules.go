@@ -403,6 +403,11 @@ const (
 	// [ActionSetupAccessWrite] and refused to a machine token: making an agent
 	// a vendor administrator is a person's decision at a keyboard.
 	ActionSetupAccessRaise Action = "setup.access.raise"
+	// ActionSetupSettingsWrite is writing an integration's settings that are
+	// not credentials (`POST /setup/integrations/{kind}/settings`): its own
+	// verb, not [ActionSetupConnect], because it carries no credential and
+	// mints none, so a person's assistant may prepare it for their approval.
+	ActionSetupSettingsWrite Action = "setup.settings.write"
 	// ActionFleetOperate is the deployment's own controls: a backup, retention,
 	// the capacity window, the fleet broker's membership, discarding a wake
 	// feed's dead letter, and a verify of a Gitlet node's cache of one
@@ -1626,6 +1631,8 @@ var rules = map[Action]rule{
 		assist: AssistApprove},
 	ActionSetupAccessRaise: {class: ClassAdmin, humanOnly: true, recency: iam.RecencyStepUp,
 		presence: PresenceRequired, assist: AssistApprove},
+	// A SETTING IS ADMIN'S AT THE STEP-UP, as the connect it is part of.
+	ActionSetupSettingsWrite: {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
 	ActionFleetOperate: {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
 	ActionFleetRead:    {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
 	// THE FLEET'S HEALTH IS ADMIN'S, as the `fleet` question is, and A SEAT'S

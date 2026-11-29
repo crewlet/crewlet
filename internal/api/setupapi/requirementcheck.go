@@ -1,0 +1,157 @@
+package setupapi
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/costlimit"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/seataccess"
+	"github.com/crewlet/crewlet/internal/setup"
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// StepOutcome is what one requirement's check came to.
+type StepOutcome string
+
+const (
+	// StepDone is a requirement the company now meets.
+	StepDone StepOutcome = "done"
+	// StepMissing is one it does not, Said naming what is still missing.
+	StepMissing StepOutcome = "missing"
+	// StepUnchecked is one the engine cannot see from here (an address
+	// registered at the vendor), Said naming when it is proved.
+	StepUnchecked StepOutcome = "unchecked"
+)
+
+// Valid reports whether o is an outcome this build knows.
+func (o StepOutcome) Valid() bool {
+	return slices.Contains([]StepOutcome{StepDone, StepMissing, StepUnchecked}, o)
+}
+
+// RequirementCheck is one requirement's check, made as the person
+// (`POST /setup/integrations/{kind}/requirements/{field}/check`): what it came
+// to in a plain sentence, never a value the requirement holds.
+type RequirementCheck struct {
+	Kind    integration.Kind `json:"kind"`
+	Field   string           `json:"field"`
+	Outcome StepOutcome      `json:"outcome"`
+	Said    string           `json:"said"`
+	At      time.Time        `json:"at"`
+}
+
+// Each check may call the vendor once (the company reader's listing), and a
+// person presses it after doing a step elsewhere: one every ten seconds a
+// person, a burst of three, and twice that a requirement for everybody.
+const (
+	stepChecksPerPersonPerSecond = 0.1
+	stepChecksPersonBurst        = 3
+	stepChecksPerStepPerSecond   = 0.2
+	stepChecksStepBurst          = 6
+)
+
+// newStepCheckLimiter builds the node's step check buckets on a clock.
+func newStepCheckLimiter(now func() time.Time) *costlimit.Limiter {
+	return costlimit.New(costlimit.Rates{
+		PrincipalRate: stepChecksPerPersonPerSecond, PrincipalBurst: stepChecksPersonBurst,
+		ScopeRate: stepChecksPerStepPerSecond, ScopeBurst: stepChecksStepBurst,
+	}, now)
+}
+
+// requirementCheck serves one requirement's check: a value field from the
+// company's setup state, the company's identity at the vendor from what that
+// identity lists there now. It writes nothing.
+func (s *Service) requirementCheck(w http.ResponseWriter, r *http.Request) {
+	kind := integration.Kind(r.PathValue("kind"))
+	field := r.PathValue("field")
+	fc, ok := s.companyFor(w, r, "no company configuration is active")
+	if !ok {
+		return
+	}
+	state, ok := s.stateFor(r.Context(), fc.company, fc.roster, kind)
+	if !ok {
+		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownKind, map[string]string{
+			"hint": "one of " + words.Or(integration.Kinds),
+		})
+		return
+	}
+	at := slices.IndexFunc(state.Requirements, func(q setup.Requirement) bool { return q.Field == field })
+	if at < 0 {
+		fields := make([]string, 0, len(state.Requirements))
+		for _, q := range state.Requirements {
+			fields = append(fields, q.Field)
+		}
+		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNotFound, map[string]string{
+			"detail": string(kind) + " has no requirement " + strconv.Quote(field),
+			"hint":   "one of " + words.Or(fields),
+		})
+		return
+	}
+	p, _ := iam.From(r.Context())
+	if refused := s.stepChecks.Take(string(kind)+"/"+field, iam.RecordOwner(p), 1); refused != nil {
+		scope := "person"
+		if refused.Scope == costlimit.ScopeShared {
+			scope = "step"
+		}
+		httpjson.ThrottledWith(w, httpjson.CodeStepCheckBudget, refused.RetryAfter,
+			httpjson.Detail{"scope": scope})
+		return
+	}
+	out := RequirementCheck{Kind: kind, Field: field, At: s.clock().UTC()}
+	out.Outcome, out.Said = s.judgeRequirement(r.Context(), AccessQuery{Kind: kind, Company: fc.company,
+		Roster: fc.roster, Revision: fc.revision}, state.Requirements[at])
+	httpjson.Write(w, http.StatusOK, out)
+}
+
+// judgeRequirement is what q's company has for req, in a person's words.
+func (s *Service) judgeRequirement(ctx context.Context, q AccessQuery, req setup.Requirement) (StepOutcome, string) {
+	switch req.Kind {
+	case setup.KindAddIdentity:
+		return s.judgeIdentity(ctx, q, req)
+	case setup.KindRedirect:
+		return StepUnchecked, "Crewlet cannot read what the vendor has registered; the first sign-in through " +
+			"it proves it."
+	case setup.KindConsent:
+		if req.Present {
+			return StepDone, req.Label + " is signed in."
+		}
+		return StepUnchecked, "Sign in with the button on the integration's page; Crewlet keeps the sign-in " +
+			"and its next pass uses it."
+	}
+	switch {
+	case !req.Present:
+		return StepMissing, "Nothing is saved for " + req.Label + " yet."
+	case req.Resolved != nil && !*req.Resolved:
+		return StepMissing, req.Label + " is saved but this engine cannot read it; save it again."
+	case req.Kind == setup.KindSecret:
+		return StepDone, req.Label + " is saved."
+	}
+	return StepDone, req.Label + " is set."
+}
+
+// judgeIdentity reads what the company's identity lists at the vendor now,
+// the listing the Agents tab's pickers read, as its check.
+func (s *Service) judgeIdentity(ctx context.Context, q AccessQuery, req setup.Requirement) (StepOutcome, string) {
+	id := req.Identity
+	if id == nil || id.Level != "company" || !slices.Contains(seataccess.Kinds(), q.Kind) {
+		return StepUnchecked, "Crewlet checks this on the integration's next pass."
+	}
+	answer, err := s.access.Answer(ctx, q)
+	if err != nil {
+		return StepMissing, "Crewlet could not read the company's access just now; check again in a moment."
+	}
+	for _, o := range answer.Options {
+		switch {
+		case o.ScopeUnlisted != "":
+			return StepMissing, o.ScopeUnlisted
+		case len(o.Scope) > 0:
+			return StepDone, id.Email + " reaches " + words.Count(len(o.Scope), "entry", "entries") + "."
+		}
+	}
+	return StepMissing, id.Email + " reaches nothing yet: it does not hold " + id.Role.Name + "."
+}

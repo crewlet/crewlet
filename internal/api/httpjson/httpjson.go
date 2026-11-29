@@ -1077,6 +1077,10 @@ const (
 	// one per keystroke is held to a few a second. 429 with a Retry-After; never a
 	// lockout.
 	CodeCheckBudget Code = "check_budget"
+	// CodeStepCheckBudget is a setup step's check (`POST
+	// /setup/integrations/{kind}/requirements/{field}/check`) refused by this
+	// node's budget, each one a call at the vendor. 429 with a Retry-After.
+	CodeStepCheckBudget Code = "step_check_budget"
 	// CodeRateLimited is a comment on an artifact refused by this node's comment
 	// budget, the writer's own on the artifact or the artifact's. 429 with a
 	// Retry-After; never a lockout.
@@ -1659,6 +1663,8 @@ var codes = map[Code]string{
 		"moment Retry-After names, then refresh it.",
 	CodeCheckBudget: "Too many checks at once. Wait the moment Retry-After names, " +
 		"then check the page again.",
+	CodeStepCheckBudget: "This step was checked a moment ago. Wait the moment " +
+		"Retry-After names, then check it again.",
 	CodeRateLimited: "Too many comments on this artifact at once. Wait the moment " +
 		"Retry-After names, then send it again.",
 	CodeTooFast: "This is arriving faster than it can be taken. Wait the moment " +
