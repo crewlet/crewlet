@@ -527,6 +527,11 @@ let answeredAt = 0;
  * the epoch, or 0 for never. Any answer to a request carrying the session
  * cookie re-issues it once it is five minutes old, so a tab that has heard
  * from the engine this recently needs no keepalive (`keepalive.ts`).
+ *
+ * A STREAM COUNTS ONCE, when its answer arrives: a cookie is re-issued only
+ * on an answer's headers, and what a stream sends after them carries none.
+ * Counted per chunk, a stream kept the keepalive quiet for as long as it ran
+ * while the session's idle deadline went unrenewed.
  */
 export function lastAnsweredAt(): number {
   return answeredAt;
@@ -998,7 +1003,6 @@ async function stream(
         const tail = decoder.decode();
         return tail === "" ? null : tail;
       }
-      answeredAt = Date.now();
       return decoder.decode(chunk.value, { stream: true });
     },
   };

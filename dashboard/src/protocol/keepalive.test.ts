@@ -7,7 +7,8 @@
  * kept signed in WHETHER OR NOT IT IS VISIBLE (an open live view is somebody
  * using the dashboard); a tab whose socket is down asks nothing (there is no
  * live view to keep); and a tab another request already renewed asks nothing
- * either, because that answer re-issued the cookie just as well.
+ * either, because that answer re-issued the cookie just as well — an answer,
+ * never the chunks a stream reads after one, which carry no cookie.
  */
 
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -68,6 +69,55 @@ test("a request answered inside the interval already renewed the session", async
   new SessionKeepAlive({ connected: true }).tick(Date.now());
   await settle();
   expect(asked).toEqual([]);
+});
+
+// A STREAM IS ANSWERED ONCE. The engine re-issues the cookie only on an
+// answer's headers, so the chunks a stream reads after them renew nothing:
+// counted as answers, they kept the keepalive quiet for as long as a stream
+// ran, and the session idled out under the person reading it. Mutation: mark
+// the engine as having answered on every chunk, and the tick asks nothing.
+test("a stream's chunks do not stand in for an answer that renewed the session", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const reading = new AbortController();
+  try {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://engine.test").pathname;
+        asked.push(path);
+        if (path === "/auth/session") {
+          return new Response(JSON.stringify({ login: "jane.doe" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        const chunk = new TextEncoder().encode(": keepalive\n\n");
+        return new Response(new ReadableStream({ pull: (body) => body.enqueue(chunk) }), {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }),
+    );
+    // IN THE PAST, so the tick's own answer leaves no instant ahead of the
+    // real clock for a later case's tick to measure from.
+    const opened = Date.now() - 2 * SESSION_KEEPALIVE_MS;
+    vi.setSystemTime(opened);
+    const body = await rest.stream("/assistant/conversations/c/stream", {
+      signal: reading.signal,
+    });
+    // Chunks keep arriving for longer than a whole interval past the answer.
+    for (const after of [SESSION_KEEPALIVE_MS / 2, SESSION_KEEPALIVE_MS + 1]) {
+      vi.setSystemTime(opened + after);
+      expect(await body.next()).not.toBeNull();
+    }
+    asked = [];
+    new SessionKeepAlive({ connected: true }).tick(Date.now());
+    await settle();
+    expect(asked).toEqual(["/auth/session"]);
+  } finally {
+    reading.abort();
+    vi.useRealTimers();
+  }
 });
 
 // THE CADENCE IS THE ENGINE'S RE-ISSUE INTERVAL: sooner re-issues nothing,
