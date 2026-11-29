@@ -28,6 +28,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/words"
@@ -127,13 +128,13 @@ func (v Vendor) IDs() []string {
 	return out
 }
 
-// placeholder matches one `{param}` of a template.
-var placeholder = regexp.MustCompile(`\{([a-z_]+)\}`)
+// placeholder matches one `{param}` of a template, compiled at first use.
+var placeholder = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\{([a-z_]+)\}`) })
 
 // ParamsOf are the parameters p's address and label take, in order, each once.
 func ParamsOf(p Place) []string {
 	var out []string
-	for _, m := range placeholder.FindAllStringSubmatch(p.URL+" "+strings.Join(p.Label, " "), -1) {
+	for _, m := range placeholder().FindAllStringSubmatch(p.URL+" "+strings.Join(p.Label, " "), -1) {
 		if !slices.Contains(out, m[1]) {
 			out = append(out, m[1])
 		}
@@ -180,7 +181,7 @@ func (v Vendor) Build(id string, values Values, which string) (Link, error) {
 	}
 	label := make([]string, len(p.Label))
 	for i, part := range p.Label {
-		label[i] = placeholder.ReplaceAllStringFunc(part, func(m string) string {
+		label[i] = placeholder().ReplaceAllStringFunc(part, func(m string) string {
 			return chosen[m[1:len(m)-1]]
 		})
 	}
@@ -211,7 +212,7 @@ func (v Vendor) fill(template string, values map[string]string) (string, error) 
 	host, tail, _ := strings.Cut(rest, "/")
 	path, query, _ := strings.Cut(tail, "?")
 	sub := func(s string, escape func(string) string) string {
-		return placeholder.ReplaceAllStringFunc(s, func(m string) string {
+		return placeholder().ReplaceAllStringFunc(s, func(m string) string {
 			return escape(values[m[1:len(m)-1]])
 		})
 	}
@@ -246,17 +247,17 @@ func Allowed(kind, address string) bool {
 
 // VendorOf is the vendor of integration kind.
 func VendorOf(kind string) (Vendor, bool) {
-	i := slices.IndexFunc(Vendors, func(v Vendor) bool { return v.Kind == kind })
+	i := slices.IndexFunc(Vendors(), func(v Vendor) bool { return v.Kind == kind })
 	if i < 0 {
 		return Vendor{}, false
 	}
-	return Vendors[i], true
+	return Vendors()[i], true
 }
 
 // Kinds are every integration with places, in [Vendors]' order.
 func Kinds() []string {
-	out := make([]string, 0, len(Vendors))
-	for _, v := range Vendors {
+	out := make([]string, 0, len(Vendors()))
+	for _, v := range Vendors() {
 		out = append(out, v.Kind)
 	}
 	return out
@@ -266,7 +267,7 @@ func Kinds() []string {
 // every vendor holds, then the rest sorted.
 func PlaceIDs() []string {
 	var out []string
-	for _, v := range Vendors {
+	for _, v := range Vendors() {
 		for _, p := range v.Places {
 			if p.ID != "home" && !slices.Contains(out, p.ID) {
 				out = append(out, p.ID)
@@ -311,7 +312,7 @@ func (v Vendor) AtlasKey(param string, values Values, value string) (string, boo
 		return "", false
 	}
 	key, ok := g.Atlas, true
-	key = placeholder.ReplaceAllStringFunc(key, func(m string) string {
+	key = placeholder().ReplaceAllStringFunc(key, func(m string) string {
 		name := m[1 : len(m)-1]
 		have := values[name]
 		if len(have) != 1 || v.Params[name].check(have[0]) != nil {

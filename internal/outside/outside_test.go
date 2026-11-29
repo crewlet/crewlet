@@ -19,7 +19,7 @@ import (
 // a parameter with no grammar, and this fails.
 func TestEveryPlaceIsAClosedAddressOnTheVendorsHosts(t *testing.T) {
 	t.Parallel()
-	for _, v := range outside.Vendors {
+	for _, v := range outside.Vendors() {
 		if !slices.ContainsFunc(integration.Tools, func(tool integration.Tool) bool { return tool.Key == v.Kind }) {
 			t.Errorf("%s is not an integration this build serves", v.Kind)
 		}

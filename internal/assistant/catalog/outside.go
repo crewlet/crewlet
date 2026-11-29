@@ -52,8 +52,8 @@ func outsideTools() []Tool {
 
 // placesSaid is each integration's places, as the tool's description lists them.
 func placesSaid() string {
-	parts := make([]string, 0, len(outside.Vendors))
-	for _, v := range outside.Vendors {
+	parts := make([]string, 0, len(outside.Vendors()))
+	for _, v := range outside.Vendors() {
 		parts = append(parts, v.Kind+": "+strings.Join(v.IDs(), ", "))
 	}
 	return strings.Join(parts, "; ")
