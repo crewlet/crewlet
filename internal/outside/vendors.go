@@ -216,15 +216,20 @@ var vendors = sync.OnceValue(func() []Vendor {
 				{ID: "webhooks", Label: []string{"Datadog", "Integrations", "Webhooks"},
 					URL: "https://{site}" + datadogWebhooksPath},
 			},
-			// THE DEFAULT SITE WHERE NONE IS NAMED, as Datadog's own client reads it.
+			// ONLY THE HOME TAKES THE DEFAULT SITE: a company's places open at the
+			// site it names, never a guessed one (datadog.DefaultSite).
 			Values: func(c *config.Company, deref func(string) string) Values {
-				site := []string{DatadogAppHost}
-				if c != nil && c.Integrations.Datadog != nil && c.Integrations.Datadog.Provisioning != nil {
-					if named := one(deref, c.Integrations.Datadog.Provisioning.Site); len(named) == 1 {
-						site = []string{datadogHost(named[0])}
-					}
+				if c == nil {
+					return Values{"site": {DatadogAppHost}}
 				}
-				return Values{"site": site}
+				if c.Integrations.Datadog == nil || c.Integrations.Datadog.Provisioning == nil {
+					return Values{}
+				}
+				named := one(deref, c.Integrations.Datadog.Provisioning.Site)
+				if len(named) == 0 {
+					return Values{}
+				}
+				return Values{"site": {datadogHost(strings.ToLower(named[0]))}}
 			},
 		},
 		{

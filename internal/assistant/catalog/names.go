@@ -511,25 +511,26 @@ func (r *Resolver) atlasEntry(ctx context.Context, path, value string) (string, 
 	return "", &nameFault{path: path, value: value, dir: DirAtlasEntry, choices: hits}
 }
 
-// AtlasKeyHeld reports whether the atlas's own search for value, read as the
-// person, answers an entry whose key is key: a value the engine holds in a
-// record of its own, never one a call merely names.
-func (r *Resolver) AtlasKeyHeld(ctx context.Context, value, key string) bool {
+// AtlasKeys are the keys of the entries of kind that the atlas's own search
+// for value answers, read as the person: records the engine holds, never
+// a value a call merely names.
+func (r *Resolver) AtlasKeys(ctx context.Context, value string, kind atlas.Kind) []string {
 	if r.read == nil {
-		return false
+		return nil
 	}
 	doc, err := readGet(ctx, r.read, atlasSearchRoute, nil,
 		url.Values{"q": {value}, "limit": {strconv.Itoa(atlas.PageMax)}})
 	if err != nil {
-		return false
+		return nil
 	}
 	rows, _ := cards.Lookup(doc, "rows").([]any)
+	var keys []string
 	for _, row := range rows {
-		if strings.EqualFold(cards.Text(cards.Lookup(row, "key")), key) {
-			return true
+		if cards.Text(cards.Lookup(row, "kind")) == string(kind) {
+			keys = append(keys, cards.Text(cards.Lookup(row, "key")))
 		}
 	}
-	return false
+	return keys
 }
 
 // atlasHits are the entries the atlas's own search for value answers the

@@ -19,13 +19,13 @@ type Places struct {
 	Places []Place        `json:"places"`
 }
 
-// Place is one of them: the place's id, its words, the value it was built
-// from where the company holds several, and the address.
+// Place is one of them: the place's id, its words, and the value it takes
+// where the company holds several. NEVER ITS ADDRESS: Ask Crewlet's model may
+// read this route, and an address is built only into a card ([outside]).
 type Place struct {
 	Place string   `json:"place"`
 	Label []string `json:"label"`
 	Which string   `json:"which,omitempty"`
-	URL   string   `json:"url"`
 }
 
 // places answers the company's outside places of one integration, every
@@ -54,7 +54,7 @@ func (s *Service) places(w http.ResponseWriter, r *http.Request) {
 	}
 	out := Places{Kind: kind, Values: values, Places: []Place{}}
 	for _, l := range vendor.Built(values) {
-		out.Places = append(out.Places, Place{Place: l.Place, Label: l.Label, Which: l.Which, URL: l.URL})
+		out.Places = append(out.Places, Place{Place: l.Place, Label: l.Label, Which: l.Which})
 	}
 	httpjson.Write(w, http.StatusOK, out)
 }

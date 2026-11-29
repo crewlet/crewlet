@@ -59,9 +59,9 @@ type Param struct {
 	// Hosts, where set, is the closed set the value is one of, and the
 	// parameter fills an address's host.
 	Hosts []string
-	// Atlas, where set, is a value read from an atlas entry the engine holds
-	// rather than the config: the entry's key is Atlas with the vendor's
-	// other values filled, then the value ("expo.dev/{account_name}/").
+	// Atlas, where set, reads the value from an atlas entry the engine holds:
+	// the entry's key is Atlas, the vendor's other values filled, then the
+	// value up to any `#` ("expo.dev/{account_name}/").
 	Atlas string
 }
 
@@ -303,16 +303,16 @@ func (v Vendor) Built(values Values) []Link {
 	return out
 }
 
-// AtlasKey is the key of the atlas entry that holds value of param, the
-// vendor's other values filled in; false where param is not read from the
-// atlas or a value its key needs is not the company's.
-func (v Vendor) AtlasKey(param string, values Values, value string) (string, bool) {
+// AtlasValue is the value of param that the atlas entry keyed key holds: the
+// key's segment after the param's prefix (the vendor's other values filled),
+// up to a `#`, as the entry spells it; false where key is under no such prefix.
+func (v Vendor) AtlasValue(param string, values Values, key string) (string, bool) {
 	g := v.Params[param]
-	if g.Atlas == "" || g.check(value) != nil {
+	if g.Atlas == "" {
 		return "", false
 	}
-	key, ok := g.Atlas, true
-	key = placeholder().ReplaceAllStringFunc(key, func(m string) string {
+	ok := true
+	prefix := placeholder().ReplaceAllStringFunc(g.Atlas, func(m string) string {
 		name := m[1 : len(m)-1]
 		have := values[name]
 		if len(have) != 1 || v.Params[name].check(have[0]) != nil {
@@ -321,5 +321,9 @@ func (v Vendor) AtlasKey(param string, values Values, value string) (string, boo
 		}
 		return have[0]
 	})
-	return key + value, ok
+	if !ok || len(key) <= len(prefix) || !strings.EqualFold(key[:len(prefix)], prefix) {
+		return "", false
+	}
+	value, _, _ := strings.Cut(key[len(prefix):], "#")
+	return value, g.check(value) == nil
 }

@@ -1,7 +1,7 @@
 # Asked how a new Android build reaches the testers, the answer's steps happen
 # at Expo and in Play Console, and each step carries its own vendor page card:
-# the Expo project's builds (a project the atlas holds under the company's
-# Expo account) and the app list of the company's Play Console developer
+# the Expo project's builds (a project whose build pipeline the atlas holds
+# under the company's Expo account) and the app list of the company's Play Console developer
 # account, where the app's Testing lives. No address is written in the answer.
 person:
   apps: [admin, atlas]
@@ -20,7 +20,8 @@ answers:
   - route: GET /atlas
     body:
       rows:
-        - {id: 0b0a6a7e-6a39-4d0e-9a51-0e0f9d6f2a10, name: mobile, kind: repository, key: expo.dev/acme/mobile}
+        - {id: 0b0a6a7e-6a39-4d0e-9a51-0e0f9d6f2a10, name: mobile, kind: service, key: mobile}
+        - {id: 1c1b7b8f-7b4a-4e1f-8b62-1f1a0e7a3b21, name: Mobile Android build, kind: pipeline, key: "expo.dev/acme/mobile#android"}
       next_cursor: null
 script:
   - call: open_outside

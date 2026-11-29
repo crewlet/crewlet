@@ -17,8 +17,10 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -621,7 +623,8 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 	if err != nil {
 		return s.refuseBefore(ctx, tool, args, "Not opened", err), nil
 	}
-	values, why := vendor.Values(nil, nil), ""
+	// THE VENDOR'S DEFAULTS BUILD ONLY ITS HOME ([catalog.BuildOutside]).
+	values, why := outside.Values{}, ""
 	var request *wire.StepRequest
 	pattern := ""
 	var probe *exec.Request
@@ -655,12 +658,17 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 			why = "the person may not read this integration's settings"
 		}
 	}
-	// A VALUE THE ATLAS HOLDS, read as the person: a project the atlas has
-	// no entry for is no place, and the vendor's home is offered instead.
+	// A VALUE THE ATLAS HOLDS, as its entry spells it: a project with no
+	// pipeline the person's atlas search answers opens the vendor's home.
 	if param := catalog.AtlasParam(vendor, place); param != "" {
-		key, ok := vendor.AtlasKey(param, values, which)
-		if ok && which != "" && s.names.AtlasKeyHeld(ctx, which, key) {
-			values[param] = []string{which}
+		held := ""
+		for _, key := range s.names.AtlasKeys(ctx, which, atlas.KindPipeline) {
+			if v, ok := vendor.AtlasValue(param, values, key); ok && which != "" && strings.EqualFold(v, which) {
+				held = v
+			}
+		}
+		if held != "" {
+			values[param], which = []string{held}, held
 		} else if which = ""; why == "" {
 			why = "the atlas holds no entry for that " + param
 		}

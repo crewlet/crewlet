@@ -138,22 +138,51 @@ func TestAnAddressOffTheVendorsHostsIsRefused(t *testing.T) {
 	}
 }
 
-// AN ATLAS-HELD VALUE IS KEYED BY THE COMPANY'S OWN ACCOUNT: an Expo project's
-// key is under the configured account. Mutation: key it by anything else.
-func TestAnAtlasValueIsKeyedByTheCompanysAccount(t *testing.T) {
+// AN ATLAS-HELD VALUE IS READ FROM AN ENTRY UNDER THE COMPANY'S OWN ACCOUNT, as
+// the entry spells it. Mutation: read it under any other prefix.
+func TestAnAtlasValueIsReadUnderTheCompanysAccount(t *testing.T) {
 	t.Parallel()
 	expo := vendor(t, "expo")
 	values := expo.Values(company(), nil)
-	if key, ok := expo.AtlasKey("project", values, "mobile"); !ok || key != "expo.dev/acme/mobile" {
-		t.Errorf("AtlasKey = %q, %v", key, ok)
+	for key, want := range map[string]string{
+		"expo.dev/acme/mobile#android": "mobile",
+		"expo.dev/ACME/mobile#ios":     "mobile",
+		"expo.dev/acme/mobile":         "mobile",
+		"expo.dev/other/mobile#ios":    "",
+		"expo.dev/acme/../x#ios":       "",
+		"expo.dev/acme/":               "",
+	} {
+		got, ok := expo.AtlasValue("project", values, key)
+		if (want == "") == ok || got != want && ok {
+			t.Errorf("AtlasValue(%s) = %q, %v; want %q", key, got, ok, want)
+		}
 	}
-	if _, ok := expo.AtlasKey("project", outside.Values{}, "mobile"); ok {
-		t.Error("a key was made with no configured account")
+	if _, ok := expo.AtlasValue("project", outside.Values{}, "expo.dev/acme/mobile#ios"); ok {
+		t.Error("a value was read with no configured account")
 	}
-	if _, ok := expo.AtlasKey("project", values, "../x"); ok {
-		t.Error("a key was made for a project outside its grammar")
-	}
-	if _, ok := expo.AtlasKey("account_name", values, "acme"); ok {
+	if _, ok := expo.AtlasValue("account_name", values, "expo.dev/acme/mobile"); ok {
 		t.Error("a config value was read from the atlas")
+	}
+}
+
+// A DATADOG PLACE OPENS ONLY AT THE COMPANY'S OWN SITE, spelled as Datadog's
+// client reads it; the default site is the home's alone. Mutation: default
+// a company's site, or keep its case.
+func TestADatadogPlaceOpensOnlyAtTheCompanysSite(t *testing.T) {
+	t.Parallel()
+	dd := vendor(t, "datadog")
+	mixed := &config.Company{Integrations: config.Integrations{Datadog: &config.Datadog{
+		Provisioning: &config.DatadogProvisioning{Site: "Datadoghq.EU"}}}}
+	if l, err := dd.Build("monitors", dd.Values(mixed, nil), ""); err != nil || l.Host != "app.datadoghq.eu" {
+		t.Errorf("a mixed-case site built %+v (%v)", l, err)
+	}
+	unset := &config.Company{Integrations: config.Integrations{Datadog: &config.Datadog{}}}
+	if l, err := dd.Build("monitors", dd.Values(unset, nil), ""); !errors.Is(err, outside.ErrNoValue) {
+		t.Errorf("no site built %+v (%v), want no value", l, err)
+	}
+	unresolved := &config.Company{Integrations: config.Integrations{Datadog: &config.Datadog{
+		Provisioning: &config.DatadogProvisioning{Site: "${DD_SITE}"}}}}
+	if l, err := dd.Build("monitors", dd.Values(unresolved, func(string) string { return "" }), ""); err == nil {
+		t.Errorf("an unresolved site built %+v", l)
 	}
 }

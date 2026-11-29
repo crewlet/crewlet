@@ -20,13 +20,15 @@
   - for the amendment below, `internal/outside.TestEveryPlaceIsAClosedAddressOnTheVendorsHosts`
   - `internal/outside.TestAPlacesValuesAreOnlyTheCompanys`
   - `internal/outside.TestAnAddressOffTheVendorsHostsIsRefused`
-  - `internal/outside.TestAnAtlasValueIsKeyedByTheCompanysAccount`
+  - `internal/outside.TestAnAtlasValueIsReadUnderTheCompanysAccount`
   - `internal/api/setupapi.TestAnIntegrationsVendorPagesAreTheCompanysOwn`
   - `internal/assistant.TestAPlaceIsBuiltOnlyFromTheValuesThePersonMayRead`
   - `internal/assistant.TestAVendorsHomeIsOfferedAndTheModelNeverReadsItsAddress`
   - `internal/assistant.TestAPlaceOutsideTheClosedSetIsRefused`
   - the dashboard's `outsideCard.test.tsx`
   - `internal/assistant.TestAPlaceWithADefaultReadsTheCompanysValue`
+  - `internal/outside.TestADatadogPlaceOpensOnlyAtTheCompanysSite`
+  - `internal/assistant.TestAnExpoProjectsBuildsAreTheAtlasEntrysOwn`
 - **Cost-when-tried:** the drawer drew a folded card for every read a turn made. An answer on the Inbox that read two tasks, a table and an agent, and then both tasks again, stood six cards of about 140px each between the reader and the answer in a 560px drawer, each saying its key twice (in its summary and as its link's label), and the same record twice. An answer on Company › Brand added a blue notice per read and table cards whose CSV, XLSX and link wrapped onto a second line or not depending on the length of the title.
 - **Tag-status:** unreleased
 
@@ -262,11 +264,13 @@ still writes no address, and nothing it wrote is opened.
 - **Only the company's values.** A place that takes a value (a developer
   account, a project, a zone, a site) is built from the company's settings,
   read as the person through `GET /setup/integrations/{kind}/places`, an
-  administrator's read; an Expo project's builds only for a project whose
-  atlas entry the person's own search answers under the configured account.
-  The model may say which of those values it means, and that word is only
-  matched against them, never written into an address. Every value is held
-  to its vendor's grammar and escaped where it stands.
+  administrator's read that answers values and never an address; an Expo
+  project's builds only for a project whose build pipeline the person's
+  atlas search answers under the configured account, spelled as that entry
+  spells it. The model may say which of those values it means, and that
+  word is only matched against them, never written into an address. A
+  vendor's default (Datadog's site) builds its home alone. Every value is
+  held to its vendor's grammar and escaped where it stands.
 - **The vendor's own hosts.** The address is https, with no user name or
   fragment, on a host the vendor declares, checked as it is built and again
   before the card is drawn. A place whose value the person may not read, or

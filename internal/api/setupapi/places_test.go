@@ -49,21 +49,29 @@ func TestAnIntegrationsVendorPagesAreTheCompanysOwn(t *testing.T) {
 	}
 	var lists []string
 	for _, p := range play {
+		if _, addressed := p["url"]; addressed {
+			t.Errorf("a place answered its address %v; only a card carries one", p)
+		}
 		if p["place"] == "app_list" {
-			lists = append(lists, p["url"].(string))
+			lists = append(lists, p["which"].(string))
 		}
 	}
-	want := []string{"https://play.google.com/console/developers/5678901234567890123/app-list",
-		"https://play.google.com/console/developers/1111/app-list"}
-	if !slices.Equal(lists, want) {
+	if want := []string{"5678901234567890123", "1111"}; !slices.Equal(lists, want) {
 		t.Errorf("app lists = %v, want one per developer account %v", lists, want)
 	}
 
-	_, cf := placesOf(t, s, "cloudflare")
+	code, cf := placesOf(t, s, "cloudflare")
 	i := slices.IndexFunc(cf, func(p map[string]any) bool { return p["place"] == "zone" })
-	if i < 0 || cf[i]["url"] != "https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/example.com" ||
-		cf[i]["which"] != "example.com" {
-		t.Errorf("cloudflare places = %v, want the zone at the resolved account", cf)
+	if code != http.StatusOK || i < 0 || cf[i]["which"] != "example.com" {
+		t.Errorf("cloudflare places = %v, want the zone", cf)
+	}
+	var body struct {
+		Values map[string][]string `json:"values"`
+	}
+	res := s.do(t, http.MethodGet, "/setup/integrations/cloudflare/places", "", nil)
+	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil ||
+		!slices.Equal(body.Values["account_id"], []string{"0123456789abcdef0123456789abcdef"}) {
+		t.Errorf("cloudflare values = %v (%v), want the resolved account", body.Values, err)
 	}
 
 	if code, _ := placesOf(t, s, "mattermost"); code != http.StatusNotFound {
