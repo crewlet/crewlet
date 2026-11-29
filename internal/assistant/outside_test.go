@@ -47,10 +47,8 @@ func outsideRig(t *testing.T, person iam.Principal, answers map[string]exec.Resp
 	return f, out
 }
 
-// A VENDOR'S HOME IS OFFERED WITH NOTHING READ, and the model is told the
-// page's words and host, never its address. Mutation: hand the model the URL,
-// or read the places route for a place that takes no company value, and this
-// fails.
+// A VENDOR'S HOME IS OFFERED WITH NOTHING READ, and the model reads its words
+// and host, never its address. Mutation: hand the model the URL.
 func TestAVendorsHomeIsOfferedAndTheModelNeverReadsItsAddress(t *testing.T) {
 	t.Parallel()
 	f, got := outsideRig(t, evals.Person("grace", "grace", iam.GrantWorklet), nil,
@@ -66,12 +64,9 @@ func TestAVendorsHomeIsOfferedAndTheModelNeverReadsItsAddress(t *testing.T) {
 	}
 }
 
-// A PLACE THAT TAKES THE COMPANY'S VALUE IS BUILT FROM THE PLACES ROUTE READ
-// AS THE PERSON; a pick that is not one of those values, an address from a
-// task's text among them, is refused with the choices and draws nothing; and
-// a person the route refuses is offered the vendor's home. Mutation: write
-// the pick into the address, or build the place without the route's answer,
-// and this fails.
+// A PLACE IS BUILT ONLY FROM THE PLACES ROUTE READ AS THE PERSON: a pick from a
+// task's text is refused, and a refused person gets the vendor's home.
+// Mutation: write the pick into the address, or skip the route's answer.
 func TestAPlaceIsBuiltOnlyFromTheValuesThePersonMayRead(t *testing.T) {
 	t.Parallel()
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)

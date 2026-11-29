@@ -32,12 +32,9 @@ func placesOf(t *testing.T, s *surface, kind string) (int, []map[string]any) {
 	return res.Code, body.Places
 }
 
-// AN INTEGRATION'S VENDOR PAGES ARE BUILT FROM THE COMPANY'S OWN CONFIG, a
-// reference resolved as a form's link is, one place per value the company
-// holds and the vendor's home first; and only for a person who may read the
-// integration's setup. Mutation: answer a place for a value the config does
-// not hold, skip the reference's resolution, or mount the route under a verb
-// a non-administrator holds, and this fails.
+// VENDOR PAGES ARE BUILT FROM THE COMPANY'S CONFIG, references resolved, one per
+// value, home first, for a setup reader only. Mutation: skip the resolution,
+// build a value the config lacks, or mount the route under a wider verb.
 func TestAnIntegrationsVendorPagesAreTheCompanysOwn(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)

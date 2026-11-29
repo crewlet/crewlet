@@ -613,10 +613,9 @@ func (s *surface) navigate(ctx context.Context, tool catalog.Tool, args map[stri
 		"they asked for."}, nil
 }
 
-// openOutside answers an open_outside call: a page at an integration's
-// vendor, built from the closed set and the company's own values, read as the
-// person where the place takes one; the vendor's home where they may not read
-// them or the company holds none. The model reads its words and host only.
+// openOutside answers an open_outside call: a vendor page built from the
+// closed set and the company's values, read as the person, or the vendor's
+// home where they may not read them. The model reads its words and host only.
 func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[string]any) (toolloop.ToolResult, error) {
 	vendor, place, which, err := catalog.OutsideCall(args)
 	if err != nil {

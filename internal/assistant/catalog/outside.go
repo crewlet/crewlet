@@ -117,10 +117,9 @@ func AtlasParam(v outside.Vendor, p outside.Place) string {
 // or none where the company holds several.
 var ErrPick = errors.New("catalog: name one of the company's values")
 
-// BuildOutside is place p of v built from values, or the vendor's home where
-// the company holds nothing p takes, with why in fallback. A pick that is not
-// the company's is the model's to correct ([ErrPick]), naming the values it
-// may pick from.
+// BuildOutside is place p of v built from values, or the vendor's home, with
+// why in fallback, where the company holds nothing p takes. A pick that is
+// not one of the company's values is the model's to correct ([ErrPick]).
 func BuildOutside(v outside.Vendor, p outside.Place, values outside.Values, which string) (
 	link outside.Link, fallback string, err error) {
 

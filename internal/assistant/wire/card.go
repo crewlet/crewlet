@@ -328,9 +328,8 @@ type OpenInAppCard struct {
 }
 
 // OpenOutsideCard is a page at an integration's vendor, built by the engine
-// from a closed set of places and the company's own values, never a model's
-// words (ADR-0061): the drawer opens it in a new tab, and the model is told
-// its label and host, never its address.
+// from a closed set and the company's values, never a model's words
+// (ADR-0061); the model is told its label and host, never its address.
 type OpenOutsideCard struct {
 	// Integration is the integration's kind, which names the vendor's mark.
 	Integration string `json:"integration"`

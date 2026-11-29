@@ -12,11 +12,9 @@ import (
 	"github.com/crewlet/crewlet/internal/outside"
 )
 
-// EVERY PLACE IS A CLOSED, CHECKABLE ADDRESS: each vendor is an integration
-// this build serves, its home is offered with no value of the company's, and
-// every place names only parameters with a grammar, at https on the vendor's
-// own hosts. Mutation: give a place an http address, a host off the list, or
-// a parameter with no grammar, and this fails.
+// EVERY PLACE IS A CLOSED ADDRESS: a served integration, a home needing no
+// company value, a grammar per parameter, https on the vendor's hosts.
+// Mutation: an http place, a host off the list or an ungrammared parameter.
 func TestEveryPlaceIsAClosedAddressOnTheVendorsHosts(t *testing.T) {
 	t.Parallel()
 	for _, v := range outside.Vendors() {
@@ -72,10 +70,9 @@ func vendor(t *testing.T, kind string) outside.Vendor {
 	return v
 }
 
-// A PLACE'S VALUES ARE THE COMPANY'S AND NOTHING ELSE: a pick is matched
-// against the config's values and never written into an address, and a
-// value outside its grammar builds nothing, even from the config. Mutation:
-// write the pick into the address, or drop a grammar check, and this fails.
+// A PLACE'S VALUES ARE THE COMPANY'S: a pick is only matched against them, and
+// a value outside its grammar builds nothing, even from the config.
+// Mutation: write the pick into the address, or drop a grammar check.
 func TestAPlacesValuesAreOnlyTheCompanys(t *testing.T) {
 	t.Parallel()
 	c := company()
@@ -115,9 +112,8 @@ func TestAPlacesValuesAreOnlyTheCompanys(t *testing.T) {
 	}
 }
 
-// AN ADDRESS OFF THE VENDOR'S HOSTS IS NEVER BUILT, and [outside.Allowed]
-// holds a card's address to the same hosts. Mutation: drop the host check
-// from the build or from Allowed, and this fails.
+// AN ADDRESS OFF THE VENDOR'S HOSTS IS NEVER BUILT, nor [outside.Allowed].
+// Mutation: drop the host check from the build or from Allowed.
 func TestAnAddressOffTheVendorsHostsIsRefused(t *testing.T) {
 	t.Parallel()
 	v := outside.Vendor{Kind: "datadog", Hosts: []string{"app.datadoghq.com"},
@@ -142,10 +138,8 @@ func TestAnAddressOffTheVendorsHostsIsRefused(t *testing.T) {
 	}
 }
 
-// AN ATLAS-HELD VALUE IS KEYED BY THE COMPANY'S OWN ACCOUNT: an Expo
-// project's builds open only for a project whose atlas key is under the
-// configured account. Mutation: build the key from anything but the config's
-// account, and this fails.
+// AN ATLAS-HELD VALUE IS KEYED BY THE COMPANY'S OWN ACCOUNT: an Expo project's
+// key is under the configured account. Mutation: key it by anything else.
 func TestAnAtlasValueIsKeyedByTheCompanysAccount(t *testing.T) {
 	t.Parallel()
 	expo := vendor(t, "expo")
