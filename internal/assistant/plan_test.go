@@ -129,7 +129,7 @@ func TestAPlanMovesOnlyWithTheSetupOrThePersonAndStaysWithTheConversation(t *tes
 	if _, err := move(assistant.PlanSkipStep, "enabled"); !errors.Is(err, assistant.ErrPlanStep) {
 		t.Errorf("skipping a needed step: %v, want it refused", err)
 	}
-	if _, err := move(assistant.PlanSkipStep, "step-4"); err != nil {
+	if _, err := move(assistant.PlanSkipStep, "guide-invite-each-agent-s-account"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := move(assistant.PlanStop, ""); err != nil {
@@ -137,7 +137,7 @@ func TestAPlanMovesOnlyWithTheSetupOrThePersonAndStaysWithTheConversation(t *tes
 	}
 	reopened, err := f.Svc.Plan(ctx, admin, card, grant, assistant.PlanRead, "", "")
 	if err != nil || !reopened.Stopped || stepOf(reopened, "reader").State != wire.PlanDone ||
-		stepOf(reopened, "step-4").State != wire.PlanSkipped {
+		stepOf(reopened, "guide-invite-each-agent-s-account").State != wire.PlanSkipped {
 		t.Fatalf("the plan read again = %+v, %v, want stopped, the reader done and step 4 skipped", reopened, err)
 	}
 	rig.mu.Lock()

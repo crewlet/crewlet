@@ -127,7 +127,7 @@ func World() map[string]any {
 		"/config": Entity(`"rev-4"`, map[string]any{"name": "Acme",
 			"token_budget": map[string]any{"day": 10000000, "month": 120000000}}),
 		// GOOGLE PLAY'S SETUP: Google Cloud connected, the Play switch off.
-		"/setup/integrations/google_play": map[string]any{"key": "google_play", "configured": false,
+		"/setup/integrations/google_play": Entity(`"rev-4"`, map[string]any{"key": "google_play", "configured": false,
 			"requirements": []any{map[string]any{"field": "enabled", "label": "Let agents reach Google Play",
 				"kind": "toggle", "config_path": "integrations.google_play.enabled", "required": true,
 				"hidden": true, "default": "true", "present": false, "resolved": nil}},
@@ -136,7 +136,7 @@ func World() map[string]any {
 					"text":  []any{map[string]any{"text": "Connect Google Cloud first."}},
 					"needs": "google_cloud", "connected": true, "done": true},
 				map[string]any{"title": "Turn Google Play on", "where": "Crewlet", "asks": []any{"enabled"},
-					"text": []any{map[string]any{"text": "Press Connect here."}}, "done": false}}},
+					"text": []any{map[string]any{"text": "Press Connect here."}}, "done": false}}}),
 		// DATADOG'S AGENTS TAB: the QA engineer off, and the roles the
 		// organization lists, under the company revision's tag.
 		"/setup/integrations/datadog/access": Entity(`"rev-4"`, map[string]any{

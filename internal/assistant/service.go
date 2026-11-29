@@ -708,6 +708,12 @@ func historyEntries(t assistantdomain.Transcript, reader iam.Principal) []histor
 	apps := map[uuid.UUID][]string{}
 	for _, c := range t.Cards {
 		card, visible := cards.Visible(c.Apps, c.Card, reader)
+		if card.SetupPlan != nil && t.Plans[c.ID].Stopped {
+			// WHERE THE PERSON TOOK IT, not the card as first drawn.
+			plan := *card.SetupPlan
+			plan.Stopped = true
+			card.SetupPlan = &plan
+		}
 		summaries[c.Message] = append(summaries[c.Message], cardSummary(card))
 		if visible {
 			apps[c.Message] = append(apps[c.Message], c.Apps...)

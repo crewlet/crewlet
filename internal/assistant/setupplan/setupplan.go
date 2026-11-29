@@ -90,6 +90,10 @@ type step struct {
 	wire.PlanStep
 	required bool
 	done     bool
+	// live is a step whose done the engine reads from the setup itself (a
+	// value held, an identity seen, a sign-in held, a connection), which no
+	// stored check outranks.
+	live bool
 	// guided is a guide step with no field, whose done the guide answers.
 	guided bool
 }
@@ -121,18 +125,19 @@ func Build(in Input) wire.SetupPlanCard {
 			}
 			continue
 		}
-		s := step{PlanStep: wire.PlanStep{ID: "step-" + strconv.Itoa(i+1), Title: titleOf(g), Where: g.Where,
+		s := step{PlanStep: wire.PlanStep{ID: guideID(g, i), Title: titleOf(g), Where: g.Where,
 			Text: g.Text.String()}, required: !g.Optional, guided: true, done: g.Done}
 		switch {
 		case g.Needs != "":
-			s.Kind, s.Where = wire.PlanFirst, setup.Here
-			s.done = g.Connected != nil && *g.Connected
+			s.Kind, s.Where, s.guided = wire.PlanFirst, setup.Here, false
+			s.done, s.live = g.Connected != nil && *g.Connected, g.Connected != nil
 			if in.First != nil {
 				first := in.First(string(g.Needs))
 				s.Open = &first
 			}
-		case g.Where == setup.Here:
-			s.Kind = wire.PlanCrewlet
+		case g.Where == setup.Here || (g.Where == "" && len(g.Text.URLs()) == 0):
+			// A STEP WITH NO PLACE AND NO VENDOR PAGE is taken on Crewlet's form.
+			s.Kind, s.Where = wire.PlanCrewlet, setup.Here
 			if in.Page.Href != "" {
 				page := in.Page
 				s.Open = &page
@@ -148,7 +153,7 @@ func Build(in Input) wire.SetupPlanCard {
 					claimed[r.Field] = true
 					s.ID, s.Field, s.Label, s.guided = r.Field, r.Field, r.Label, false
 					s.Copy = identityCopy(r.Identity)
-					s.done = r.Identity.State == "present"
+					s.done, s.live = r.Identity.State == "present", r.Identity.State != "unknown"
 				}
 			}
 		}
@@ -175,7 +180,7 @@ func asked(r setup.Requirement) bool {
 // fieldStep is r's own step.
 func fieldStep(in Input, r setup.Requirement, name string) step {
 	s := step{PlanStep: wire.PlanStep{ID: r.Field, Title: r.Label, Where: setup.Here, Field: r.Field,
-		Label: r.Label, Text: r.Hint.String()}, required: r.Required || r.Connect, done: held(r)}
+		Label: r.Label, Text: r.Hint.String()}, required: r.Required || r.Connect, done: held(r), live: true}
 	open := in.Open
 	if r.Hidden {
 		open = in.Page
@@ -189,10 +194,13 @@ func fieldStep(in Input, r setup.Requirement, name string) step {
 		if r.Identity != nil {
 			s.Copy = identityCopy(r.Identity)
 			s.Outside = pageOf(in, in.Setup.Kind, r.Identity.Where.URLs())
-			s.done = r.Identity.State == "present"
+			s.done, s.live = r.Identity.State == "present", r.Identity.State != "unknown"
 		}
-	case r.Kind == setup.KindConsent || r.Kind == setup.KindRedirect:
-		s.Kind = wire.PlanCrewlet
+	case r.Kind == setup.KindConsent:
+		s.Kind, s.live = wire.PlanCrewlet, r.Resolved != nil
+	case r.Kind == setup.KindRedirect:
+		// NOTHING THE ENGINE CAN SEE: an address registered at the vendor.
+		s.Kind, s.live = wire.PlanCrewlet, false
 	case r.Kind != setup.KindSecret && !r.Mintable && valueOf(r) != "":
 		s.Kind, s.Value, s.ValueSaid = wire.PlanForm, valueOf(r), said(r, valueOf(r))
 	default:
@@ -277,6 +285,25 @@ func sharesPage(a, b []string) bool {
 	return slices.ContainsFunc(a, func(u string) bool { return slices.Contains(b, u) })
 }
 
+// guideID is a guide step's id: its title's words where it has one, so a
+// person's check or skip stays with the step when the guide's steps move
+// around it; its position only where the guide gives no titles.
+func guideID(g setup.Step, i int) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(g.Title) {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case b.Len() > 0 && !strings.HasSuffix(b.String(), "-"):
+			b.WriteByte('-')
+		}
+	}
+	if id := strings.TrimSuffix(b.String(), "-"); id != "" {
+		return "guide-" + id
+	}
+	return "step-" + strconv.Itoa(i+1)
+}
+
 // titleOf is a guide step's heading, or its words where the guide gives none.
 func titleOf(g setup.Step) string {
 	if g.Title != "" {
@@ -289,11 +316,13 @@ func titleOf(g setup.Step) string {
 // person's moves.
 func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 	// A GUIDE STEP IS DONE ONCE A STEP AFTER IT IS: the steps run in order.
+	// THE LIVE SETUP WINS: a stored check decides only a step the engine
+	// cannot see (an identity not yet looked at, a guide step with no field).
 	later := false
 	for i := len(steps) - 1; i >= 0; i-- {
 		s := &steps[i]
-		if c, ok := state.Checks[s.ID]; ok && (c.Outcome == wire.PlanCheckDone ||
-			c.Outcome == wire.PlanCheckAttested) {
+		if c, ok := state.Checks[s.ID]; ok && !s.live && ((s.Field != "" && c.Outcome == wire.PlanCheckDone) ||
+			(s.Field == "" && c.Outcome == wire.PlanCheckAttested)) {
 			s.done = true
 		}
 		if s.guided && s.required && later {

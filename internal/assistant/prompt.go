@@ -552,6 +552,10 @@ func cardSummary(c wire.Card) string {
 		return fmt.Sprintf("[vendor page: %s (%s)]",
 			oneLine(strings.Join(c.OpenOutside.Label, " › ")), c.OpenOutside.Host)
 	case wire.CardSetupPlan:
+		if c.SetupPlan.Stopped {
+			return fmt.Sprintf("[setup plan: %s, stopped by the person; propose none of its steps]",
+				oneLine(c.SetupPlan.Title))
+		}
 		return fmt.Sprintf("[setup plan: %s, %d steps]", oneLine(c.SetupPlan.Title), len(c.SetupPlan.Steps))
 	case wire.CardError:
 		return fmt.Sprintf("[refused: %s]", c.Error.Refusal.Code)

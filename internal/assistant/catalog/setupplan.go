@@ -145,12 +145,24 @@ func setupStepPreview(ctx context.Context, read proposal.Read, _ time.Time,
 	if err != nil {
 		return proposal.Preview{}, err
 	}
-	doc, err := readGet(ctx, read, setupplan.SetupRoute, map[string]string{"kind": kind}, nil)
+	readReq, err := get(setupplan.SetupRoute, map[string]string{"kind": kind}, nil)
 	if err != nil {
 		return proposal.Preview{}, err
 	}
+	// THE SETUP AS READ, bound to its revision: a value the person changed on
+	// the form since makes the approval stale rather than overwriting it.
+	rep, err := readRepresentation(ctx, read, Route{Pattern: setupplan.SetupRoute}, readReq.Path)
+	switch {
+	case err != nil:
+		return proposal.Preview{}, err
+	case rep.absent != nil:
+		return proposal.Preview{}, rep.absent
+	case rep.revision == "":
+		return proposal.Preview{}, fmt.Errorf("%w: %s was answered without an entity tag to bind the "+
+			"step to", ErrPreviewRead, readReq.Path)
+	}
 	var s setupplan.Setup
-	if bad := redecode(doc, &s); bad != nil {
+	if bad := redecode(rep.doc, &s); bad != nil {
 		return proposal.Preview{}, fmt.Errorf("%w: %s's setup: %w", ErrPreviewRead, kind, bad)
 	}
 	in := PlanInput(kind)
@@ -172,6 +184,9 @@ func setupStepPreview(ctx context.Context, read proposal.Read, _ time.Time,
 			step.Kind)
 	case step.State == wire.PlanDone:
 		return proposal.Preview{}, fmt.Errorf("%w: %q is already done", ErrInvalidArguments, step.Title)
+	case step.State != wire.PlanNext && step.State != wire.PlanFailed:
+		return proposal.Preview{}, fmt.Errorf("%w: %q waits for an earlier step; propose the plan's "+
+			"next step first", ErrInvalidArguments, step.Title)
 	}
 	req, err := at(settingsRoute, map[string]string{"kind": kind}, nil)
 	if err != nil {
@@ -194,7 +209,7 @@ func setupStepPreview(ctx context.Context, read proposal.Read, _ time.Time,
 		Note: wire.Plain("Saved to the company configuration as you would save it on the form; " +
 			"it can be changed back there."),
 		ApproveLabel: "Approve and save", Changes: c.rows(), Request: req,
-		StepUp: recency == iam.RecencyStepUp}, nil
+		StepUp: recency == iam.RecencyStepUp, SourceRevision: rep.revision}, nil
 }
 
 // PlacesRead is the places route for kind, nil where its vendor has none.

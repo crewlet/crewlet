@@ -88,6 +88,9 @@ func (s *Service) Plan(ctx context.Context, p iam.Principal, card assistantdomai
 	}
 	at := plan.Steps
 	i := slices.IndexFunc(at, func(x wire.PlanStep) bool { return x.ID == step })
+	if state.Stopped {
+		return wire.SetupPlanCard{}, fmt.Errorf("%w: the plan is stopped; ask again to start it anew", ErrPlanStep)
+	}
 	if move != PlanStop && i < 0 {
 		return wire.SetupPlanCard{}, fmt.Errorf("%w: the plan has no step %q", ErrPlanStep, step)
 	}
@@ -157,6 +160,10 @@ func (s *Service) buildPlan(ctx context.Context, read exec.Grant, kind string,
 // own check, or, for a step with nothing to check, the person's word.
 func (s *Service) checkStep(ctx context.Context, read exec.Grant, kind string, step wire.PlanStep) (wire.PlanCheck, error) {
 	now := s.now().UTC().Format(time.RFC3339)
+	if step.Field == "" && step.Kind != wire.PlanCrewlet && step.Kind != wire.PlanOutside {
+		return wire.PlanCheck{}, fmt.Errorf("%w: %q is read from the setup, never said done", ErrPlanStep,
+			step.Title)
+	}
 	if step.Field == "" {
 		return wire.PlanCheck{Outcome: wire.PlanCheckAttested, Said: "You said this is done.", At: now}, nil
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/setup"
+	"github.com/crewlet/crewlet/internal/vendortext"
 )
 
 const usersURL = "https://play.google.com/console/developers/users-and-permissions"
@@ -59,8 +60,8 @@ func TestAPlanIsTheIntegrationsOwnSetupInOrder(t *testing.T) {
 	if err := (wire.Card{Type: wire.CardSetupPlan, SetupPlan: &plan}).Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := states(plan), "step-1=done enabled=next reader=waiting step-4=waiting "+
-		"step-5=optional google_sign_in=optional"; got != want {
+	if got, want := states(plan), "guide-connect-google-cloud-first=done enabled=next reader=waiting guide-turn-agents-on=waiting "+
+		"guide-invite-each-agent-s-account=optional google_sign_in=optional"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 	on, _ := setupplan.Step(plan, "enabled")
@@ -85,20 +86,20 @@ func TestAStepMovesOnlyWithTheSetupOrThePerson(t *testing.T) {
 	in.Setup.Requirements = googleplay.Requirements(&config.Company{Integrations: config.Integrations{
 		GooglePlay: &config.GooglePlay{Enabled: true}}})
 	in.Setup.Requirements = slices.Insert(in.Setup.Requirements, 1, play().Setup.Requirements[1])
-	in.State = assistantdomain.PlanState{Skipped: []string{"step-5", "enabled"},
+	in.State = assistantdomain.PlanState{Skipped: []string{"guide-invite-each-agent-s-account", "enabled"},
 		Checks: map[string]wire.PlanCheck{"reader": {Outcome: wire.PlanCheckMissing,
 			Said: "The reader reaches no app yet."}}}
 	plan := setupplan.Build(in)
-	if got, want := states(plan), "step-1=done enabled=done reader=failed step-4=waiting "+
-		"step-5=skipped google_sign_in=optional"; got != want {
+	if got, want := states(plan), "guide-connect-google-cloud-first=done enabled=done reader=failed guide-turn-agents-on=waiting "+
+		"guide-invite-each-agent-s-account=skipped google_sign_in=optional"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 	in.State.Checks["reader"] = wire.PlanCheck{Outcome: wire.PlanCheckDone, Said: "It reaches 2 apps."}
-	in.State.Checks["step-4"] = wire.PlanCheck{Outcome: wire.PlanCheckAttested}
+	in.State.Checks["guide-turn-agents-on"] = wire.PlanCheck{Outcome: wire.PlanCheckAttested}
 	in.State.Stopped = true
 	plan = setupplan.Build(in)
-	if got, want := states(plan), "step-1=done enabled=done reader=done step-4=done "+
-		"step-5=skipped google_sign_in=optional"; got != want || !plan.Stopped {
+	if got, want := states(plan), "guide-connect-google-cloud-first=done enabled=done reader=done guide-turn-agents-on=done "+
+		"guide-invite-each-agent-s-account=skipped google_sign_in=optional"; got != want || !plan.Stopped {
 		t.Fatalf("steps = %s stopped %v, want %s and stopped", got, plan.Stopped, want)
 	}
 }
@@ -131,5 +132,55 @@ func TestACredentialIsAHandOffAndCarriesNoValue(t *testing.T) {
 	}
 	if strings.Contains(setupplan.Said(plan), "dd-secret-value") {
 		t.Error("the model's words carry the credential")
+	}
+}
+
+// THE LIVE SETUP OUTRANKS A STORED CHECK, and a connection is never inferred:
+// a key checked done and removed since reads next, an identity checked done
+// that the engine now sees missing reads waiting, and Google Cloud not
+// connected stays undone however far the steps after it went. Mutation: let a
+// stored Done set a live step done, or let the later-rule reach a connect
+// first step, and this fails.
+func TestTheLiveSetupOutranksAStoredCheck(t *testing.T) {
+	t.Parallel()
+	in := play()
+	in.Setup.Prepare[0].Connected = new(bool)
+	in.Setup.Requirements[1].Identity.State = "missing"
+	in.Setup.Requirements = googleplay.Requirements(&config.Company{Integrations: config.Integrations{
+		GooglePlay: &config.GooglePlay{Enabled: true}}})
+	in.Setup.Requirements = slices.Insert(in.Setup.Requirements, 1, play().Setup.Requirements[1])
+	in.Setup.Requirements[1].Identity.State = "missing"
+	in.State = assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
+		"reader": {Outcome: wire.PlanCheckDone}, "guide-turn-agents-on": {Outcome: wire.PlanCheckAttested}}}
+	plan := setupplan.Build(in)
+	if got, want := states(plan), "guide-connect-google-cloud-first=next enabled=done reader=waiting "+
+		"guide-turn-agents-on=done guide-invite-each-agent-s-account=optional google_sign_in=optional"; got != want {
+		t.Fatalf("steps = %s, want %s", got, want)
+	}
+
+	dd := datadog.Requirements(nil, nil)
+	ddPlan := setupplan.Build(setupplan.Input{Setup: setupplan.Setup{Kind: "datadog", Requirements: dd,
+		Prepare: datadog.Guide().Prepare}, State: assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
+		"api_key": {Outcome: wire.PlanCheckDone}}}})
+	if s, _ := setupplan.Step(ddPlan, "api_key"); s.State == wire.PlanDone {
+		t.Error("a key checked done and since removed reads done")
+	}
+}
+
+// A GUIDE STEP KEEPS ITS ID WHEN THE GUIDE MOVES AROUND IT, and a step with no
+// place and no vendor page is taken on Crewlet's form. Mutation: number the
+// steps by position, or class a placeless step as outside, and this fails.
+func TestAGuideStepKeepsItsIDAndAPlacelessStepIsCrewlets(t *testing.T) {
+	t.Parallel()
+	in := play()
+	in.State = assistantdomain.PlanState{Skipped: []string{"guide-invite-each-agent-s-account"}}
+	in.Setup.Prepare = slices.Insert(in.Setup.Prepare, 0, setup.Step{Title: "Read this first", Where: setup.Here,
+		Text: vendortext.Plain("Read this first.")}, setup.Step{Text: vendortext.Plain("Paste the client's ID and secret below, press Connect.")})
+	plan := setupplan.Build(in)
+	if s, _ := setupplan.Step(plan, "guide-invite-each-agent-s-account"); s.State != wire.PlanSkipped {
+		t.Errorf("a skipped step reads %s once a step was added before it", s.State)
+	}
+	if s := plan.Steps[1]; s.Kind != wire.PlanCrewlet || s.Outside != nil {
+		t.Errorf("a step with no place and no vendor page = %+v, want a Crewlet step", s)
 	}
 }
