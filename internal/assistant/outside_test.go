@@ -113,3 +113,17 @@ func TestAPlaceOutsideTheClosedSetIsRefused(t *testing.T) {
 		t.Errorf("the refusal read %q, want Google Play's places listed", answer.Content)
 	}
 }
+
+// A PLACE WITH A VENDOR DEFAULT STILL READS THE COMPANY'S OWN VALUE: Datadog's
+// monitors open at the company's site, not the default one. Mutation: build
+// a place from the vendor's defaults whenever they fill it.
+func TestAPlaceWithADefaultReadsTheCompanysValue(t *testing.T) {
+	t.Parallel()
+	answers := map[string]exec.Response{"GET /setup/integrations/datadog/places": evals.JSON(map[string]any{
+		"kind": "datadog", "values": map[string]any{"site": []string{"app.datadoghq.eu"}}, "places": []any{}})}
+	_, got := outsideRig(t, evals.Person("ada", "ada", iam.GrantAdmin), answers,
+		map[string]any{"integration": "datadog", "place": "monitors"})
+	if len(got) != 1 || got[0].URL != "https://app.datadoghq.eu/monitors/manage" {
+		t.Fatalf("cards = %+v, want the monitors at the company's own site", got)
+	}
+}

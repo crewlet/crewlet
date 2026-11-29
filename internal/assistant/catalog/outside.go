@@ -76,17 +76,9 @@ func OutsideCall(a Args) (outside.Vendor, outside.Place, string, error) {
 	return v, p, strings.TrimSpace(a.String("which")), nil
 }
 
-// NeedsValues reports whether p takes a value of the company's that only the
-// places route answers, rather than the vendor's defaults alone.
-func NeedsValues(v outside.Vendor, p outside.Place) bool {
-	defaults := v.Values(nil, nil)
-	for _, param := range outside.ParamsOf(p) {
-		if len(defaults[param]) == 0 {
-			return true
-		}
-	}
-	return false
-}
+// TakesValues reports whether p takes a value the company may set, so the
+// places route is read for it even where the vendor has a default (a site).
+func TakesValues(p outside.Place) bool { return len(outside.ParamsOf(p)) > 0 }
 
 // PlacesValues are the company's values the places route answered.
 func PlacesValues(body []byte) (outside.Values, error) {

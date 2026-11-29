@@ -625,7 +625,7 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 	var request *wire.StepRequest
 	pattern := ""
 	var probe *exec.Request
-	if catalog.NeedsValues(vendor, place) {
+	if catalog.TakesValues(place) {
 		req, reqErr := tool.Request(args)
 		if reqErr != nil {
 			return s.refuseBefore(ctx, tool, args, "Not opened", reqErr), nil

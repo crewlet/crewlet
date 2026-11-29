@@ -26,6 +26,7 @@
   - `internal/assistant.TestAVendorsHomeIsOfferedAndTheModelNeverReadsItsAddress`
   - `internal/assistant.TestAPlaceOutsideTheClosedSetIsRefused`
   - the dashboard's `outsideCard.test.tsx`
+  - `internal/assistant.TestAPlaceWithADefaultReadsTheCompanysValue`
 - **Cost-when-tried:** the drawer drew a folded card for every read a turn made. An answer on the Inbox that read two tasks, a table and an agent, and then both tasks again, stood six cards of about 140px each between the reader and the answer in a 560px drawer, each saying its key twice (in its summary and as its link's label), and the same record twice. An answer on Company › Brand added a blue notice per read and table cards whose CSV, XLSX and link wrapped onto a second line or not depending on the length of the title.
 - **Tag-status:** unreleased
 
