@@ -27,6 +27,8 @@ export type WithheldCause = (typeof BROWSER_WITHHELD_CAUSES)[number];
 
 /**
  * The row's word for each outcome, as a person reading the run is told it.
+ * `box_paused`'s says kept, not paused: the record keeps the box from its
+ * collection's claim, which reads the box before it pauses it.
  * `owner_silent`'s is for an answer naming no node: nothing holds the seat, or
  * its lease could not be read, so no node was asked. A holder that was asked
  * and did not answer is named ([silentHolderWords]).
@@ -38,7 +40,7 @@ export const OUTCOME_WORDS: Record<BrowserOutcome, string> = {
   no_browser: "None",
   withheld: "Withheld",
   live_view_unavailable: "Ready, with no live view",
-  box_paused: "Paused with its box",
+  box_paused: "Kept with its box",
   owner_silent: "No node is answering for the seat right now",
   helper_silent: "Not heard from its box",
 };

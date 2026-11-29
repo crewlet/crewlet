@@ -1525,7 +1525,7 @@ test("a run's box card names its browser in its reader's words", async () => {
     executor_browser: browserAnswer({ outcome: "box_paused" }),
   });
   await settle();
-  expect(await screen.findByText("Paused with its box")).toBeTruthy();
+  expect(await screen.findByText("Kept with its box")).toBeTruthy();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(RUNS_POLL_MS * 2);
   });

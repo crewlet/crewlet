@@ -26,6 +26,9 @@
   - `internal/api/browserapi.TestAWatchThatCannotBeRecordedShowsNothing`
   - `internal/api/browserapi.TestAStreamIsOpenedOnlyByARequestThatNamesItsReader`
   - `internal/e2e.TestAPersonWatchesASeatsBrowserThroughItsParkInAContainer`
+  - `internal/browser/screen.TestAStreamEndsOnceItsRunsEndingIsDecided`
+  - `internal/browser/screen.TestAStreamStaysOpenThroughItsRunsCollection`
+  - `internal/browser/screen.TestAJobLostWithABoxNothingReadsAgainEndsItsWatchAtItsClaim`
 - **Measured:** on 2026-11-28, on a 12-core Linux host, on Chrome for Testing 153.0.8010.52 and 157.0.8103.50, the suite's pins, and Playwright's expected 159.0.8154.6, each launched as a box's supervisor launches it: a screencast started over a still page as a box's screen starts one, with every frame and each acknowledged as it comes, sends exactly one frame (the suite's still-page case, run at each), and captures of an unchanged page encode to the same bytes (60 of 60 alike over 30 s on 159, in a container box), the two facts a box's screen rests on to leave a still page to a screencast and capture a page only while it changes; at each pin with its Node, outside a container, the supervisor and Chromium together held 2 to 22 MiB more resident while the screen was watched at up to two frames a second than while it was not, on a still page and on one that moves; and on 2026-11-26, on a 12-core Linux host outside a container, at each pinned Chromium with its Node, a job's relay held 56 to 65 MiB resident, and the supervisor 3 to 10 MiB more with its live view attached than without it
 - **Tag-status:** unreleased
 
@@ -95,10 +98,12 @@ lease lives the hub broadcasts its newest frame and state, sealed one way, not
 encrypted, and numbered by its id and its count, on the job's own subject, and
 it says once that it closed. The follower takes only the hub its newest reply
 named, and only what is newer than it took, so a seat that moves is followed to
-its next holder. Only the run's record ends a stream: a launch it no longer
-runs, or one with no browser to show; a run parked on a question holding its
-box is shown `box_paused` and stays watched. The state of a browser is asked of
-the holder the same way, taking no lease: neither its answer nor the question
+its next holder. Only the run's record ends a stream: a launch it neither runs
+nor keeps the box of (a job lost with a box nothing reads again keeps none), one
+whose ending is decided, or one with no browser to show. Until then a box it
+keeps, claimed by the run's collection or held by a park on a question, is shown
+`box_paused` and stays watched. The state of a browser is asked of the holder
+the same way, taking no lease: neither its answer nor the question
 `executor_browser` carries a word of the page.
 
 **Only a person who leads the seat, or an administrator, watches**

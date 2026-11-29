@@ -255,6 +255,42 @@ func lost(run sandbox.PendingRun) sandbox.PendingRun {
 	return run
 }
 
+// claimed is run as the store holds it once its collection claimed it for its
+// job's completion (sandbox.CompletionTail): resumed with no answer, naming
+// its box, which the collection reads and then pauses, stamping the pause on
+// the record only as its read ends.
+func claimed(run sandbox.PendingRun) sandbox.PendingRun {
+	run.Status, run.SandboxID = sandbox.StatusResumed, "box-1"
+	return run
+}
+
+// followingReady is a viewer of its own following the running job, so no
+// other stream's unwatch holds its node's turn ([pacer]), and kim's stream of
+// it, shown ready.
+func followingReady(t *testing.T) (*memory.Broker, *standIn, *recordsOf, *viewer, *Stream) {
+	t.Helper()
+	broker := memory.NewBroker()
+	holder := serveHolder(t, broker, viewOwner, says(answerReady, &View{Outcome: OutcomeReady}))
+	records := &recordsOf{run: running(), found: true}
+	v := newViewer(t, broker, &seatLease{owner: viewOwner}, records)
+	s := v.watch(t, uuid.New(), "kim")
+	if shown, err := v.drain(t, s); err != nil || lastView(shown) == nil ||
+		lastView(shown).Outcome != OutcomeReady {
+		t.Fatalf("the stream of the running job shows %v (%v), want ready", lastView(shown), err)
+	}
+	return broker, holder, records, v, s
+}
+
+// watchesAsked is how many watches holder was asked.
+func watchesAsked(holder *standIn) (n int) {
+	for _, r := range holder.requests() {
+		if r.Mode == modeWatch {
+			n++
+		}
+	}
+	return n
+}
+
 // A FRAME THE FLEET DID NOT SEAL SHOWS NOTHING: on a followed job's subject, a
 // message whose seal was changed, one sealed under a key this node does not
 // hold, one past its validity and its channel's allowance, one the fleet
@@ -1432,20 +1468,6 @@ func TestOnlyTheRecordEndsAStream(t *testing.T) {
 // reading the record again (the stop during a renewal).
 func TestAStreamEndsOnceItsRunsEndingIsDecided(t *testing.T) {
 	t.Parallel()
-	// following is a viewer's stream of the running job, shown ready.
-	following := func(t *testing.T) (*memory.Broker, *standIn, *recordsOf, *viewer, *Stream) {
-		t.Helper()
-		broker := memory.NewBroker()
-		holder := serveHolder(t, broker, viewOwner, says(answerReady, &View{Outcome: OutcomeReady}))
-		records := &recordsOf{run: running(), found: true}
-		v := newViewer(t, broker, &seatLease{owner: viewOwner}, records)
-		s := v.watch(t, uuid.New(), "kim")
-		if shown, err := v.drain(t, s); err != nil || lastView(shown) == nil ||
-			lastView(shown).Outcome != OutcomeReady {
-			t.Fatalf("the stream of the running job shows %v (%v), want ready", lastView(shown), err)
-		}
-		return broker, holder, records, v, s
-	}
 	endedThen := func(t *testing.T, when string, shown []Record, err error) {
 		t.Helper()
 		var ended *Ended
@@ -1458,16 +1480,8 @@ func TestAStreamEndsOnceItsRunsEndingIsDecided(t *testing.T) {
 	t.Run("as it lands", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			broker, holder, records, v, s := following(t)
-			watches := func() (n int) {
-				for _, r := range holder.requests() {
-					if r.Mode == modeWatch {
-						n++
-					}
-				}
-				return n
-			}
-			before := watches()
+			broker, holder, records, v, s := followingReady(t)
+			before := watchesAsked(holder)
 			// THE STOP AS IT LANDS: decided on the record, which says running
 			// until the job is over, then the job's opening closed, and its hub
 			// with it, which says so once; the holder answers not_running.
@@ -1478,7 +1492,7 @@ func TestAStreamEndsOnceItsRunsEndingIsDecided(t *testing.T) {
 			out.send(t, out.raw(t, liveMessage{Hub: "hub-1", N: 2, Kind: liveClosed}))
 			shown, err := v.drain(t, s)
 			endedThen(t, "and its hub closed", shown, err)
-			if got := watches() - before; got != 0 {
+			if got := watchesAsked(holder) - before; got != 0 {
 				t.Errorf("the holder was asked to watch %d times once the stop was decided, want the record "+
 					"alone to decide", got)
 			}
@@ -1487,7 +1501,7 @@ func TestAStreamEndsOnceItsRunsEndingIsDecided(t *testing.T) {
 	t.Run("while a renewal is out", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			_, holder, records, v, s := following(t)
+			_, holder, records, v, s := followingReady(t)
 			// THE STOP LANDS AS THE NEXT RENEWAL ASKS, having read the record
 			// before the decision: the holder, the job's opening closed by
 			// then, answers not_running.
@@ -1503,6 +1517,325 @@ func TestAStreamEndsOnceItsRunsEndingIsDecided(t *testing.T) {
 			<-landed
 			shown, err := v.drain(t, s)
 			endedThen(t, "while a renewal was out", shown, err)
+		})
+	})
+}
+
+// renewedOpen waits out a renewal of v's follower and drains s, which must
+// still be open, its last view showing want where want is not "": only inside
+// a bubble, whose clock the wait moves on at once.
+//
+//fixedwait:bubble
+func renewedOpen(t *testing.T, v *viewer, s *Stream, step string, want ViewOutcome) {
+	t.Helper()
+	time.Sleep(renewEvery + renewEvery/5)
+	shown, err := v.drain(t, s)
+	if err != nil {
+		t.Fatalf("%s ended the stream %v, want it open", step, err)
+	}
+	if got := lastView(shown); want != "" && (got == nil || got.Outcome != want) {
+		t.Errorf("%s: the stream shows %v, want %s", step, got, want)
+	}
+}
+
+// A STREAM STAYS OPEN THROUGH ITS RUN'S COLLECTION: the record a collection
+// claimed for its job's completion, naming its box with no pause stamped yet,
+// shows box_paused, asking the holder no watch, as do the stamp, the job's
+// opening closing and the park; the record naming the next launch, or
+// releasing the box, ends it not_running. A renewal hearing no screen after a
+// cap's claim closed the opening reads the claim and shows box_paused, never
+// helper_silent; a watch asked during the collection is admitted, box_paused;
+// a stop decided during it ends the stream not_running, ended.
+//
+// Mutations, each red: judge a claim by its pause's stamp alone
+// (sandbox.PendingRun.HeldSince); judge a kept box before a decided ending;
+// believe the holder's no screen without reading the record again.
+func TestAStreamStaysOpenThroughItsRunsCollection(t *testing.T) {
+	t.Parallel()
+	t.Run("claimed, stamped, closed and parked, then the next launch", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			broker, holder, records, v, s := followingReady(t)
+			before := watchesAsked(holder)
+			records.set(claimed(running()), true, nil)
+			renewedOpen(t, v, s, "the record its collection claimed, no pause stamped", OutcomeBoxPaused)
+			stamped := claimed(running())
+			stamped.PausedAt = time.Now().UTC()
+			records.set(stamped, true, nil)
+			renewedOpen(t, v, s, "the pause stamped", "")
+			// THE JOB'S OPENING CLOSES once the read is over, and its hub says
+			// so once: the holder serves no screen for the job.
+			holder.answering(says(answerNotRunning, nil))
+			out := newLiveOut(t, broker)
+			out.send(t, out.raw(t, liveMessage{Hub: "hub-1", N: 2, Kind: liveClosed}))
+			time.Sleep(renewFloor)
+			if shown, err := v.drain(t, s); err != nil {
+				t.Fatalf("the job's opening closing ended the stream %v, showing %v", err, lastView(shown))
+			}
+			parked := stamped
+			parked.Status, parked.UpdatedAt = sandbox.StatusAwaiting, time.Now().UTC()
+			records.set(parked, true, nil)
+			renewedOpen(t, v, s, "the run parked on its question", "")
+			if got := watchesAsked(holder) - before; got != 0 {
+				t.Errorf("the holder was asked to watch %d times once the collection claimed the run, want the "+
+					"record alone to decide", got)
+			}
+			next := running()
+			next.LaunchID = otherJob
+			records.set(next, true, nil)
+			time.Sleep(renewEvery + renewEvery/5)
+			_, err := v.drain(t, s)
+			var ended *Ended
+			if !errors.As(err, &ended) || ended.Reason != types.WatchNotRunning || ended.Unwatchable == nil ||
+				ended.Unwatchable.Status != sandbox.StatusReplaced {
+				t.Errorf("the record naming the next launch ended the stream %v, want not_running (%s)", err,
+					sandbox.StatusReplaced)
+			}
+		})
+	})
+	t.Run("a park that releases the box", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			_, _, records, v, s := followingReady(t)
+			records.set(claimed(running()), true, nil)
+			renewedOpen(t, v, s, "the record its collection claimed", OutcomeBoxPaused)
+			// A PARK KEEPING NO PAUSED BOX tears the box down and releases it
+			// from the record, which parks on with none.
+			released := claimed(running())
+			released.Status, released.SandboxID = sandbox.StatusAwaiting, ""
+			records.set(released, true, nil)
+			time.Sleep(renewEvery + renewEvery/5)
+			_, err := v.drain(t, s)
+			var ended *Ended
+			if !errors.As(err, &ended) || ended.Reason != types.WatchNotRunning || ended.Unwatchable == nil ||
+				ended.Unwatchable.Status != sandbox.StatusAwaiting {
+				t.Errorf("the record releasing the box ended the stream %v, want not_running (%s)", err,
+					sandbox.StatusAwaiting)
+			}
+		})
+	})
+	t.Run("a cap's claim heard during a renewal", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			_, holder, records, v, s := followingReady(t)
+			// THE CAP'S CLAIM LANDS AS THE NEXT RENEWAL ASKS, which read the
+			// record running: a cap's collection closes the job's opening
+			// before it reads the box, so the holder answers not_running.
+			landed := make(chan struct{})
+			var once sync.Once
+			holder.answering(func(viewRequest) *viewReply {
+				once.Do(func() {
+					records.set(claimed(running()), true, nil)
+					close(landed)
+				})
+				return &viewReply{Answer: answerNotRunning}
+			})
+			<-landed
+			shown, err := v.drain(t, s)
+			if err != nil || lastView(shown) == nil || lastView(shown).Outcome != OutcomeBoxPaused {
+				t.Fatalf("a cap's claim heard during a renewal left the stream %v, showing %v, want it open "+
+					"showing %s", err, lastView(shown), OutcomeBoxPaused)
+			}
+			for _, r := range shown {
+				if r.View != nil && r.View.Outcome != OutcomeBoxPaused {
+					t.Errorf("the stream showed %s once the claim was made, want %s alone", r.View.Outcome,
+						OutcomeBoxPaused)
+				}
+			}
+		})
+	})
+	t.Run("a watch asked during the collection", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			broker := memory.NewBroker()
+			holder := serveHolder(t, broker, viewOwner, says(answerReady, &View{Outcome: OutcomeReady}))
+			v := newViewer(t, broker, &seatLease{owner: viewOwner},
+				&recordsOf{run: claimed(running()), found: true})
+			s := v.watch(t, uuid.New(), "kim")
+			if shown, err := v.drain(t, s); err != nil || lastView(shown) == nil ||
+				lastView(shown).Outcome != OutcomeBoxPaused {
+				t.Fatalf("a watch asked during the collection shows %v (%v), want %s", lastView(shown), err,
+					OutcomeBoxPaused)
+			}
+			renewedOpen(t, v, s, "a renewal during the collection", "")
+			if asked := len(holder.requests()); asked != 0 {
+				t.Errorf("the holder was asked %d times during the collection, want the record alone to decide",
+					asked)
+			}
+		})
+	})
+	t.Run("a stop decided during the collection", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			_, _, records, v, s := followingReady(t)
+			records.set(claimed(running()), true, nil)
+			renewedOpen(t, v, s, "the record its collection claimed", OutcomeBoxPaused)
+			records.set(stopped(claimed(running())), true, nil)
+			time.Sleep(renewEvery + renewEvery/5)
+			shown, err := v.drain(t, s)
+			var ended *Ended
+			if !errors.As(err, &ended) || ended.Reason != types.WatchNotRunning || ended.Unwatchable == nil ||
+				ended.Unwatchable.Outcome != OutcomeNotRunning || ended.Unwatchable.Status != StatusEnded {
+				t.Errorf("a stop decided during the collection left the stream %v, showing %v, want it ended "+
+					"not_running (%s)", err, lastView(shown), StatusEnded)
+			}
+		})
+	})
+}
+
+// A BOX THE RECORD KEEPS IS NEVER ASKED OF THE HOLDER: a record running again
+// with its box stamped paused, a claim its collection handed back after the
+// pause, shows box_paused and asks the holder no watch, renewal after
+// renewal, and neither does the completion claimed again.
+//
+// Mutation: relay a running record whatever box it keeps, and the holder is
+// asked to watch the paused box at every renewal.
+func TestABoxTheRecordKeepsIsNeverAskedOfTheHolder(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		_, holder, records, v, s := followingReady(t)
+		before := watchesAsked(holder)
+		handedBack := running()
+		handedBack.SandboxID, handedBack.PausedAt = "box-1", time.Now().UTC()
+		records.set(handedBack, true, nil)
+		renewedOpen(t, v, s, "the claim handed back after its pause", OutcomeBoxPaused)
+		renewedOpen(t, v, s, "a renewal of the claim handed back", "")
+		records.set(claimed(handedBack), true, nil)
+		renewedOpen(t, v, s, "the completion claimed again", "")
+		if got := watchesAsked(holder) - before; got != 0 {
+			t.Errorf("the holder was asked to watch %d times for a box the record keeps paused, want none", got)
+		}
+	})
+}
+
+// A CLAIM HANDED BACK SHOWS NOTHING THE HOLDER SAID BEFORE IT: a collection
+// whose read fails before the pause hands its claim back, running and naming
+// its box with no pause stamped, which leaves the outcome to the holder again;
+// while the renewal that reads it waits on the holder, the stream still shows
+// box_paused, never the ready heard before the claim, then what the holder
+// answers.
+//
+// Mutation: keep the holder's word across the record's verdict, and the
+// stream shows the ready heard before the claim while the holder is asked.
+func TestAClaimHandedBackShowsNothingTheHolderSaidBeforeIt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		_, holder, records, v, s := followingReady(t)
+		records.set(claimed(running()), true, nil)
+		renewedOpen(t, v, s, "the record its collection claimed", OutcomeBoxPaused)
+		// THE HOLDER IS HELD on the renewal that reads the claim handed back,
+		// until the stream has been read.
+		asked, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		holder.answering(func(viewRequest) *viewReply {
+			once.Do(func() { close(asked) })
+			<-release
+			return &viewReply{Answer: answerHelperSilent, Hub: "hub-1", N: 2}
+		})
+		handedBack := running()
+		handedBack.SandboxID = "box-1"
+		records.set(handedBack, true, nil)
+		<-asked
+		shown, err := v.drain(t, s)
+		if err != nil {
+			t.Fatalf("the claim handed back ended the stream %v", err)
+		}
+		for _, r := range shown {
+			if r.View != nil && r.View.Outcome != OutcomeBoxPaused {
+				t.Errorf("while the holder was asked of the claim handed back, the stream showed %s, want "+
+					"nothing new until the holder answers", r.View.Outcome)
+			}
+		}
+		close(release)
+		shown, err = v.drain(t, s)
+		if err != nil || lastView(shown) == nil || lastView(shown).Outcome != OutcomeHelperSilent {
+			t.Errorf("the holder's answer of the claim handed back left the stream %v, showing %v, want it "+
+				"open showing %s", err, lastView(shown), OutcomeHelperSilent)
+		}
+	})
+}
+
+// A RENEWAL FORGETS NOTHING THE HOLDER SAID WHILE THE RECORD LEAVES IT THE
+// OUTCOME: a stream joining while a renewal of the running job waits on the
+// holder is handed what the job shows, the holder's ready, at once.
+//
+// Mutation: forget the holder's word at every renewal, and the stream joining
+// then is handed no view until the holder's word changes.
+func TestAStreamJoiningWhileARenewalAsksIsHandedWhatTheJobShows(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		_, holder, _, v, _ := followingReady(t)
+		asked, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		holder.answering(func(viewRequest) *viewReply {
+			once.Do(func() { close(asked) })
+			<-release
+			return &viewReply{Answer: answerReady, Hub: "hub-1", N: 1, View: &View{Outcome: OutcomeReady}}
+		})
+		<-asked
+		joined := v.watch(t, uuid.New(), "lee")
+		shown, err := v.drain(t, joined)
+		if err != nil || lastView(shown) == nil || lastView(shown).Outcome != OutcomeReady {
+			t.Errorf("a stream joining while a renewal waited on the holder was handed %v (%v), want %s",
+				lastView(shown), err, OutcomeReady)
+		}
+		close(release)
+	})
+}
+
+// A JOB LOST WITH A BOX NOTHING READS AGAIN ENDS ITS WATCH AT ITS CLAIM: its
+// round goes on in a box of its own, so its record keeps no box, and the claim
+// ends the stream not_running, resumed, whether the loss is the collection's,
+// recorded on its claim, or its waiter's, claimed after; a claim whose loss
+// left its box keeps the stream open, box_paused.
+//
+// Mutations, each red: keep a lost job's box whatever its loss; keep none.
+func TestAJobLostWithABoxNothingReadsAgainEndsItsWatchAtItsClaim(t *testing.T) {
+	t.Parallel()
+	lostTo := func(run sandbox.PendingRun, cause sandbox.LossCause) sandbox.PendingRun {
+		run.Lost = &sandbox.JobLoss{Cause: cause, Node: "node-b", At: time.Now().UTC()}
+		return run
+	}
+	endedResumed := func(t *testing.T, step string, shown []Record, err error) {
+		t.Helper()
+		var ended *Ended
+		if !errors.As(err, &ended) || ended.Reason != types.WatchNotRunning || ended.Unwatchable == nil ||
+			ended.Unwatchable.Outcome != OutcomeNotRunning || ended.Unwatchable.Status != sandbox.StatusResumed {
+			t.Errorf("%s left the stream %v, showing %v, want it ended not_running (%s)", step, err,
+				lastView(shown), sandbox.StatusResumed)
+		}
+	}
+	t.Run("lost on its collection's claim", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			_, _, records, v, s := followingReady(t)
+			records.set(claimed(running()), true, nil)
+			renewedOpen(t, v, s, "the record its collection claimed", OutcomeBoxPaused)
+			records.set(lostTo(claimed(running()), sandbox.LossLaunchNodeStoreSilent), true, nil)
+			time.Sleep(renewEvery + renewEvery/5)
+			shown, err := v.drain(t, s)
+			endedResumed(t, "a loss its collection recorded on its claim", shown, err)
+		})
+	})
+	t.Run("lost by its waiter, then claimed", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			_, _, records, v, s := followingReady(t)
+			records.set(lostTo(running(), sandbox.LossBoxGone), true, nil)
+			renewedOpen(t, v, s, "the job its waiter recorded lost", "")
+			records.set(lostTo(claimed(running()), sandbox.LossBoxGone), true, nil)
+			time.Sleep(renewEvery + renewEvery/5)
+			shown, err := v.drain(t, s)
+			endedResumed(t, "the claim of a job lost with its box", shown, err)
+		})
+	})
+	t.Run("lost leaving its box", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			_, _, records, v, s := followingReady(t)
+			records.set(lostTo(claimed(running()), sandbox.LossEngineRestarted), true, nil)
+			renewedOpen(t, v, s, "the claim of a job whose loss left its box", OutcomeBoxPaused)
+			renewedOpen(t, v, s, "a renewal of that claim", "")
 		})
 	})
 }
@@ -1811,16 +2144,16 @@ func TestAPersonPastTheNodesWatcherBoundIsCountedNotTurnedAway(t *testing.T) {
 
 // A RUN THE RECORD REFUSES IS UNWATCHABLE BEFORE ANY STREAM: no record, one
 // naming another launch, one ended, no browser, one withheld and one below the
-// floor, a run parked holding its box with no browser or a withheld one, and
-// one whose ending is decided, running, launching or parked holding its box,
-// are each refused by Admit with their outcome from the record handed, its
-// status (ended for a decided ending), browser and the floor, with no record
-// read again and nothing listened to or asked.
+// floor, a run parked holding its box with no browser or a withheld one, a
+// claim naming no box or whose loss took it, and one whose ending is decided,
+// running, launching, parked or claimed holding its box, are each refused by
+// Admit with their outcome, status (ended for a decided ending), browser and
+// the floor, reading, listening to and asking nothing.
 //
-// Mutations, each red: admit every record, leaving the stream to end at its
-// first renewal; judge a held box before its browser, and the parked runs are
-// admitted as box_paused; judge a decided ending after the status, or not at
-// all, and those runs are admitted.
+// Mutations, each red: admit every record; judge a held box before its
+// browser, and the parked runs are admitted; judge a decided ending after the
+// status, or not at all, or keep a lost job's box whatever its loss, and those
+// are admitted.
 func TestARunTheRecordRefusesIsUnwatchableBeforeAnyStream(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1837,6 +2170,10 @@ func TestARunTheRecordRefusesIsUnwatchableBeforeAnyStream(t *testing.T) {
 		parkedWithheld.SandboxID, parkedWithheld.UpdatedAt = "box-1", time.Now().UTC()
 		parked := runOf(sandbox.StatusAwaiting, readyBrowser(158))
 		parked.SandboxID, parked.UpdatedAt = "box-1", time.Now().UTC()
+		claimedBoxless := running()
+		claimedBoxless.Status = sandbox.StatusResumed
+		claimedLost := claimed(running())
+		claimedLost.Lost = &sandbox.JobLoss{Cause: sandbox.LossBoxGone, Node: "node-b", At: time.Now().UTC()}
 		for _, c := range []struct {
 			name   string
 			run    sandbox.PendingRun
@@ -1853,10 +2190,16 @@ func TestARunTheRecordRefusesIsUnwatchableBeforeAnyStream(t *testing.T) {
 				true, OutcomeLiveViewUnavailable, ""},
 			{"a parked run holding its box, with no browser", parkedNone, true, OutcomeNoBrowser, ""},
 			{"a parked run holding its box, its browser withheld", parkedWithheld, true, OutcomeWithheld, ""},
+			{"a run its collection claimed, naming no box", claimedBoxless, true, OutcomeNotRunning,
+				sandbox.StatusResumed},
+			{"a lost job's claim, its box gone with its host", claimedLost, true, OutcomeNotRunning,
+				sandbox.StatusResumed},
 			{"a running run whose stop is decided", stopped(running()), true, OutcomeNotRunning, StatusEnded},
 			{"a launch still starting whose stop is decided", stopped(runOf(sandbox.StatusLaunching, nil)), true,
 				OutcomeNotRunning, StatusEnded},
 			{"a parked run holding its box, its loss decided", lost(parked), true, OutcomeNotRunning, StatusEnded},
+			{"a run its collection claimed naming its box, its stop decided", stopped(claimed(running())), true,
+				OutcomeNotRunning, StatusEnded},
 		} {
 			_, err := v.f.Admit(WatchSpec{Run: c.run, Found: c.found, LaunchID: uuid.MustParse(job),
 				Session: uuid.New(), Person: uuid.New(), Name: "jane"})
@@ -1874,6 +2217,53 @@ func TestARunTheRecordRefusesIsUnwatchableBeforeAnyStream(t *testing.T) {
 		v.settle(t)
 		if _, _, reads := records.read(); reads != 0 || v.q.count() != 0 || len(holder.requests()) != 0 {
 			t.Errorf("refusing read the record %d times, listened %d times and asked the holder %d times, "+
+				"want none", reads, v.q.count(), len(holder.requests()))
+		}
+	})
+}
+
+// A RUN WHOSE RECORD KEEPS ITS BOX IS ADMITTED AS BOX_PAUSED, by the judge
+// every end follows, with no record read again and nothing listened to or
+// asked: a run its collection claimed for its job's completion, no pause
+// stamped yet; a claimed answer whose park stamped no pause; a lost job's
+// claim whose loss left its box where it was; and a parked run holding its
+// box.
+//
+// Mutations, each red: judge a claimed record by its pause's stamp alone, and
+// the claims are refused not_running (resumed); keep no lost job's box, and
+// the claim whose loss left its box is refused.
+func TestARunWhoseRecordKeepsItsBoxIsAdmittedAsBoxPaused(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		holder := serveHolder(t, broker, viewOwner, readyAt("hub-1", &View{Outcome: OutcomeReady}))
+		records := &recordsOf{}
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, records)
+		answered := claimed(running())
+		answered.Answer = &sandbox.RecordedAnswer{Via: types.AnswerViaChat}
+		left := claimed(running())
+		left.Lost = &sandbox.JobLoss{Cause: sandbox.LossEngineRestarted, Node: "node-b", At: time.Now().UTC()}
+		parked := runOf(sandbox.StatusAwaiting, readyBrowser(158))
+		parked.SandboxID, parked.UpdatedAt = "box-1", time.Now().UTC()
+		for _, c := range []struct {
+			name string
+			run  sandbox.PendingRun
+		}{
+			{"a run its collection claimed, no pause stamped", claimed(running())},
+			{"a claimed answer whose park stamped no pause", answered},
+			{"a lost job's claim, its loss having left its box", left},
+			{"a parked run holding its box", parked},
+		} {
+			admitted, err := v.f.Admit(WatchSpec{Run: c.run, Found: true, LaunchID: uuid.MustParse(job),
+				Session: uuid.New(), Person: uuid.New(), Name: "jane"})
+			if err != nil || admitted.verdict.outcome != OutcomeBoxPaused || admitted.verdict.relays {
+				t.Errorf("%s: admitted as %q asking the holder %v (%v), want admitted as %s with no holder to "+
+					"ask", c.name, admitted.verdict.outcome, admitted.verdict.relays, err, OutcomeBoxPaused)
+			}
+		}
+		v.settle(t)
+		if _, _, reads := records.read(); reads != 0 || v.q.count() != 0 || len(holder.requests()) != 0 {
+			t.Errorf("admitting read the record %d times, listened %d times and asked the holder %d times, "+
 				"want none", reads, v.q.count(), len(holder.requests()))
 		}
 	})

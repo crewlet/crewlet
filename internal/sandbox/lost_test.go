@@ -329,9 +329,9 @@ func TestALossCauseThisBuildDoesNotKnowIsCarriedOnInGeneralTerms(t *testing.T) {
 		}
 	}
 	unknown := LossCause("a_cause_of_a_newer_build")
-	if unknown.Valid() || unknown.Why() != general || unknown.leavesBox() {
+	if unknown.Valid() || unknown.Why() != general || unknown.LeavesBox() {
 		t.Fatalf("an unknown cause: Valid %v, why %q, leaves its box %v; want it unknown, said in general "+
-			"terms, leaving no box to read", unknown.Valid(), unknown.Why(), unknown.leavesBox())
+			"terms, leaving no box to read", unknown.Valid(), unknown.Why(), unknown.LeavesBox())
 	}
 
 	rig := newCoordRig(t)

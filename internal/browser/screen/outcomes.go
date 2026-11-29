@@ -22,7 +22,7 @@ const (
 	OutcomeLaunching ViewOutcome = "launching"
 	// OutcomeNotRunning is a launch its record does not run: no record, one
 	// naming another launch, one whose ending is decided, or one in any other
-	// status than running whose box is not held.
+	// status than running that keeps no box of it ([keepsBox]).
 	OutcomeNotRunning ViewOutcome = "not_running"
 	// OutcomeNoBrowser is a launch whose record names no browser.
 	OutcomeNoBrowser ViewOutcome = "no_browser"
@@ -32,8 +32,9 @@ const (
 	// OutcomeLiveViewUnavailable is a ready browser below the Chromium floor
 	// a box's screen is shown at (browser.MinChromiumMajor).
 	OutcomeLiveViewUnavailable ViewOutcome = "live_view_unavailable"
-	// OutcomeBoxPaused is a box its record holds paused, whatever the run's
-	// status (sandbox.PendingRun.HeldSince).
+	// OutcomeBoxPaused is a box its record keeps, whatever the run's status
+	// ([keepsBox]): paused, held by a park, or claimed by the run's
+	// collection, which reads it and then pauses it.
 	OutcomeBoxPaused ViewOutcome = "box_paused"
 	// OutcomeOwnerSilent is a seat whose holder did not answer, or that
 	// nothing holds.
@@ -76,9 +77,9 @@ type verdict struct {
 // not_running for no record or one naming another launch; then, each carrying
 // the record's browser, not_running for one whose ending is decided;
 // launching; a browser none, withheld or below the floor; box_paused wherever
-// the record holds the box, so a run parked on a question reads paused rather
-// than gone; not_running for any other status than running; and otherwise the
-// holder.
+// the record keeps the box ([keepsBox]), so a run its collection claimed, or
+// one parked on a question, reads box_paused rather than gone; not_running for
+// any other status than running; and otherwise the holder.
 func judge(run sandbox.PendingRun, found bool, launch uuid.UUID) verdict {
 	running, status := sandbox.LaunchStatus(run, found, launch.String())
 	if !found || status == sandbox.StatusReplaced {
@@ -110,11 +111,37 @@ func judge(run sandbox.PendingRun, found bool, launch uuid.UUID) verdict {
 		v.outcome = OutcomeLiveViewUnavailable
 		return v
 	}
-	v.relays = running
-	if _, held := run.HeldSince(); held {
+	// A BOX THE RECORD KEEPS IS NEVER ASKED OF THE HOLDER, a record running
+	// again with its pause stamped (a claim handed back) among them: a paused
+	// box relays nothing, and the record already decides what is shown.
+	kept := keepsBox(run)
+	v.relays = running && !kept
+	if kept {
 		v.outcome = OutcomeBoxPaused
 	} else if !running {
 		v.outcome, v.status = OutcomeNotRunning, status
 	}
 	return v
+}
+
+// keepsBox reports whether run's record keeps its box for what follows its
+// launch: one it holds, paused or not, whatever its status
+// (sandbox.PendingRun.HeldSince), or one its tail's claim still names, which
+// the run's collection reads and then pauses, or an answer's resume relaunches
+// into. HELD IS NOT ENOUGH: HeldSince reads a claim as holding its box only
+// once the pause is stamped, as the reaper must, the claim being live work on
+// the box; but a claimed record runs its launch no more, and the stamp lands
+// only as the collection's read ends, which the session's size draws out, so a
+// watch judged by it would end at the claim, short of the park that keeps it
+// open. A job lost with a box nothing reads again
+// (sandbox.LossCause.LeavesBox) keeps none (the package doc's "A viewer's node
+// follows each job once").
+func keepsBox(run sandbox.PendingRun) bool {
+	if run.Lost != nil && !run.Lost.Cause.LeavesBox() {
+		return false
+	}
+	if _, held := run.HeldSince(); held {
+		return true
+	}
+	return run.Status == sandbox.StatusResumed && run.HasBox()
 }

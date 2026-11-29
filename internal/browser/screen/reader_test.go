@@ -143,17 +143,17 @@ func readyBrowser(major int) *types.ExecutorBrowser {
 }
 
 // EACH OUTCOME IS DECIDED WHERE IT IS KNOWN: the record decides what it can,
-// asking no holder: not_running for none, another launch's or a running one
-// whose stop is decided (ended, never running); launching; a browser none,
-// withheld or below the floor, a parked run's held box among them; box_paused
-// for a box held paused whatever the status; not_running for any other status.
-// Only a running record whose browser relays its screen asks the holder, whose
-// word decides: silence, busy, another build or version is owner_silent naming
-// the node asked, none where nothing holds the seat; an unheard relay is null.
+// asking no holder: not_running for none, another launch's, a decided ending
+// (ended, never running) or a status other than running keeping no box;
+// launching; a browser none, withheld or below the floor, held box or not;
+// box_paused for a box the record keeps, paused or claimed, unless a loss took
+// it. Only a running record whose browser relays its screen asks the holder:
+// silence, busy, another build or version is owner_silent naming the node
+// asked, none where nothing holds the seat; an unheard relay is null.
 //
-// Mutations, each red: judge box_paused by the pause's stamp alone; judge a
-// held box before its browser; read a later version's reply as this build's;
-// judge a stopped run by its status alone.
+// Mutations, each red: judge box_paused by the stamp alone, or keep a lost
+// job's box whatever its loss; judge a held box before its browser; read a
+// later version's reply as this build's; judge a stopped run by status alone.
 func TestEachOutcomeIsDecidedWhereItIsKnown(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -173,6 +173,19 @@ func TestEachOutcomeIsDecidedWhereItIsKnown(t *testing.T) {
 		parkedNone.SandboxID, parkedNone.UpdatedAt = "box-1", time.Now().UTC()
 		parkedWithheld := runOf(sandbox.StatusAwaiting, withheld)
 		parkedWithheld.SandboxID, parkedWithheld.UpdatedAt = "box-1", time.Now().UTC()
+		// A CLAIM: the record a collection claimed for its job's completion,
+		// or an answer's resume claimed, resumed and naming its box, whose
+		// pause a collection stamps only as its read ends.
+		claim := runOf(sandbox.StatusResumed, readyBrowser(158))
+		claim.SandboxID = "box-1"
+		claimedAnswer := claim
+		claimedAnswer.Answer = &sandbox.RecordedAnswer{Via: types.AnswerViaChat}
+		claimedBoxless := runOf(sandbox.StatusResumed, readyBrowser(158))
+		boxGone := &sandbox.JobLoss{Cause: sandbox.LossBoxGone, Node: "node-b", At: time.Now().UTC()}
+		lostWithBox, lostBoxLeft, stampedLost := claim, claim, stamped
+		lostWithBox.Lost, stampedLost.Lost = boxGone, boxGone
+		lostBoxLeft.Lost = &sandbox.JobLoss{Cause: sandbox.LossEngineRestarted, Node: "node-b",
+			At: time.Now().UTC()}
 		seen := time.Now().UTC().Add(-time.Second)
 		for _, c := range []struct {
 			name   string
@@ -206,6 +219,19 @@ func TestEachOutcomeIsDecidedWhereItIsKnown(t *testing.T) {
 				want: OutcomeWithheld},
 			{name: "a running record whose box is stamped paused", run: stamped, found: true,
 				want: OutcomeBoxPaused},
+			{name: "a run its collection claimed, naming its box, no pause stamped", run: claim, found: true,
+				want: OutcomeBoxPaused},
+			{name: "a claimed answer naming its box, no pause stamped", run: claimedAnswer, found: true,
+				want: OutcomeBoxPaused},
+			{name: "a run its collection claimed, naming no box", run: claimedBoxless, found: true,
+				want: OutcomeNotRunning, status: sandbox.StatusResumed},
+			{name: "a lost job's claim, its box gone with its host", run: lostWithBox, found: true,
+				want: OutcomeNotRunning, status: sandbox.StatusResumed},
+			{name: "a lost job's claim, its loss having left its box", run: lostBoxLeft, found: true,
+				want: OutcomeBoxPaused},
+			{name: "a running record stamped paused, its job lost with its box", run: stampedLost, found: true,
+				owner: viewOwner, answer: says(answerReady, &View{Outcome: OutcomeReady}), want: OutcomeReady,
+				asks: true},
 			{name: "an ended run", run: ended, found: true, want: OutcomeNotRunning, status: "completed"},
 			{name: "a running record whose stop is decided", run: stopped(running()), found: true, owner: viewOwner,
 				answer: says(answerNotRunning, nil), want: OutcomeNotRunning, status: StatusEnded},
@@ -287,8 +313,9 @@ func TestEachOutcomeIsDecidedWhereItIsKnown(t *testing.T) {
 // AN ANSWER CARRIES THE RECORD'S BROWSER WHATEVER ITS OUTCOME, wherever the
 // record names the launch: a launch still starting whose job's attach recorded
 // it, a run whose ending is decided, running or parked, one that ended, one
-// parked holding its box and one running; and none where no record is left or
-// it names another launch, whose browser is not the launch's.
+// its collection claimed naming its box, one parked holding its box and one
+// running; and none where no record is left or it names another launch, whose
+// browser is not the launch's.
 //
 // Mutations, each red: judge a decided ending, or a launch still starting,
 // without the record's browser.
@@ -312,6 +339,7 @@ func TestAnAnswerCarriesTheRecordsBrowserWhateverItsOutcome(t *testing.T) {
 			{"a running run whose stop is decided", stopped(running()), true, OutcomeNotRunning},
 			{"a parked run whose loss is decided", lost(parked), true, OutcomeNotRunning},
 			{"an ended run", runOf("completed", readyBrowser(158)), true, OutcomeNotRunning},
+			{"a run its collection claimed, naming its box", claimed(running()), true, OutcomeBoxPaused},
 			{"a parked run holding its box", parked, true, OutcomeBoxPaused},
 			{"a running run", running(), true, OutcomeReady},
 			{"a record of another launch", replaced, true, OutcomeNotRunning},

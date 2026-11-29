@@ -92,11 +92,11 @@ func (c LossCause) Why() string {
 	return "it was lost with the host it ran on"
 }
 
-// leavesBox reports whether a job lost to c left its box where it was, so what
+// LeavesBox reports whether a job lost to c left its box where it was, so what
 // it did up to then can still be read off it. A box only a node cut off from
 // the coordination store can read ([LossLaunchNodeStoreSilent]) is still where
 // it was, but nothing reads it.
-func (c LossCause) leavesBox() bool { return c == LossEngineRestarted }
+func (c LossCause) LeavesBox() bool { return c == LossEngineRestarted }
 
 // JobLoss is the verdict that a running job was lost with its host — see
 // [PendingRun.Lost].
@@ -141,7 +141,7 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 		result Result
 		read   bool
 	)
-	if loss.Cause.leavesBox() {
+	if loss.Cause.LeavesBox() {
 		boxed, _, err := c.boxResult(ctx, run, BoxReadCollect)
 		// ONE VERDICT ON A READ THAT FAILED, at one reading of the clock, and
 		// the hand-back below acts on that verdict rather than judging the
@@ -215,7 +215,7 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 	outcome.Engine = run.Launch.Bridged.Plus(EngineSpend{Aux: result.Condensed})
 	outcome.Lost = &LostRun{
 		Cause: loss.Cause, Why: loss.Cause.Why(),
-		BoxKept: loss.Cause.leavesBox() && run.SandboxID != "",
+		BoxKept: loss.Cause.LeavesBox() && run.SandboxID != "",
 		Losses:  run.RoundLosses + 1, Limit: MaxRoundLosses,
 	}
 	line := []any{"turn_id", run.TurnID,

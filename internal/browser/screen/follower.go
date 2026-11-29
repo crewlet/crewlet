@@ -448,10 +448,11 @@ type follower struct {
 	run     sandbox.PendingRun
 	found   bool
 	verdict verdict
-	// said and node are the holder's word as last heard, "" before any, and
-	// the node of a silent one; watching is whether a watch went out since the
-	// last unwatch, answered or not, so the hub may hold the node's lease, and
-	// asking whether a watch is asked and its reply not yet taken.
+	// said and node are the holder's word as last heard since the record last
+	// left the outcome to it, "" before any, and the node of a silent one;
+	// watching is whether a watch went out since the last unwatch, answered or
+	// not, so the hub may hold the node's lease, and asking whether a watch is
+	// asked and its reply not yet taken.
 	said             ViewOutcome
 	node             string
 	watching, asking bool
@@ -753,8 +754,8 @@ func (j *follower) renew(ctx context.Context) (soon, over bool) {
 	}
 	if !v.relays {
 		// NOTHING TO ASK: a launch still starting, asked again at the floor's
-		// pace, or a run parked on a question holding its box, re-read at the
-		// renewal's.
+		// pace, or a box the record keeps, a collection's claim or a park,
+		// re-read at the renewal's.
 		return v.outcome == OutcomeLaunching, false
 	}
 	turn, ok := j.f.pace.wait(ctx, j.launch)
@@ -787,7 +788,9 @@ func (j *follower) renew(ctx context.Context) (soon, over bool) {
 		// THE RECORD, READ AGAIN, BEFORE THE HOLDER'S NO SCREEN: a stop's or a
 		// loss's ending is decided, and a collection's claim made, before the
 		// job's opening closes, so a renewal that read the record before and
-		// asked after ends the stream here (the package doc's "A viewer's node
+		// asked after shows what the record says by then: the stream's end, the
+		// claim's box_paused, or, for a claim already handed back, which runs
+		// the job again, helper_silent (the package doc's "A viewer's node
 		// follows each job once").
 		if _, _, ended := j.judged(ctx); ended || ctx.Err() != nil {
 			return false, ended
@@ -801,11 +804,12 @@ func (j *follower) renew(ctx context.Context) (soon, over bool) {
 	return soon, false
 }
 
-// judged reads the job's record and judges it: where it says the launch no
-// longer runs, or gives it no browser to watch, every stream ends and over is
-// true; otherwise its verdict is what the streams are shown. An unreadable
-// record ends nothing: the last one read stands, and is the one answered.
-// Where ctx ends first, nothing is judged.
+// judged reads the job's record and judges it: where it judges the launch
+// not_running, or gives it no browser to watch, every stream ends and over is
+// true; otherwise its verdict is what the streams are shown, and one leaving
+// to the holder what the record had decided forgets the holder's word heard
+// before. An unreadable record ends nothing: the last one read stands, and is
+// the one answered. Where ctx ends first, nothing is judged.
 func (j *follower) judged(ctx context.Context) (_ sandbox.PendingRun, _ verdict, over bool) {
 	run, found, err := j.f.records.Get(ctx, j.turnID)
 	if ctx.Err() != nil {
@@ -834,6 +838,13 @@ func (j *follower) judged(ctx context.Context) (_ sandbox.PendingRun, _ verdict,
 		j.mu.Unlock()
 		j.f.forget(j, end)
 		return run, v, true
+	}
+	if j.verdict.outcome != "" && v.outcome == "" {
+		// THE HOLDER'S WORD FROM BEFORE THE RECORD DECIDED is older than what
+		// the streams were shown since, so a record leaving the outcome to the
+		// holder again, a claim handed back before its pause, has them keep
+		// what they were shown until the holder is heard again.
+		j.said, j.node = "", ""
 	}
 	j.verdict = v
 	j.pushLocked()
