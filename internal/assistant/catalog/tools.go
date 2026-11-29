@@ -13,6 +13,7 @@ var all = sync.OnceValues(func() ([]Tool, error) {
 	var out []Tool
 	out = append(out, writeTools()...)
 	out = append(out, interactionTools()...)
+	out = append(out, outsideTools()...)
 	out = append(out, engineDocTools()...)
 	seen := map[string]bool{}
 	for i := range out {
@@ -85,7 +86,7 @@ func Offered(p iam.Principal, acts []string) []Tool {
 			if slices.Contains(acts, t.Act) || (isDotted(t.Act) && t.offeredTo(p)) {
 				out = append(out, t)
 			}
-		case KindPageAction, KindNavigate, KindDocs:
+		case KindPageAction, KindNavigate, KindOutside, KindDocs:
 			// THE ENGINE'S OWN DOCUMENTATION is everybody's, as its site
 			// is: it holds no company's data.
 			out = append(out, t)

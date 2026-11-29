@@ -1,0 +1,42 @@
+# Asked how a new Android build reaches the testers, the answer's steps happen
+# at Expo and in Play Console, and each step carries its own vendor page card:
+# the Expo project's builds (a project whose build pipeline the atlas holds
+# under the company's Expo account) and the app list of the company's Play Console developer
+# account, where the app's Testing lives. No address is written in the answer.
+person:
+  apps: [admin, atlas]
+question: How do I get the new Android build of mobile to our testers?
+answers:
+  - route: GET /setup/integrations/expo/places
+    body:
+      kind: expo
+      values: {account_name: [acme]}
+      places: []
+  - route: GET /setup/integrations/google_play/places
+    body:
+      kind: google_play
+      values: {developer_account: ["5678901234567890123"]}
+      places: []
+  - route: GET /atlas
+    body:
+      rows:
+        - {id: 0b0a6a7e-6a39-4d0e-9a51-0e0f9d6f2a10, name: mobile, kind: service, key: mobile}
+        - {id: 1c1b7b8f-7b4a-4e1f-8b62-1f1a0e7a3b21, name: Mobile Android build, kind: pipeline, key: "expo.dev/acme/mobile#android"}
+      next_cursor: null
+script:
+  - call: open_outside
+    args: {integration: expo, place: builds, which: mobile}
+  - call: open_outside
+    args: {integration: google_play, place: app_list}
+  - say: >-
+      First open the mobile project's builds at Expo and download the latest
+      Android build. Then, in Play Console, open the app and upload it under
+      Testing, Internal testing.
+expect:
+  calls: [open_outside, open_outside]
+  shows: ["https://expo.dev/accounts/acme/projects/mobile/builds",
+    "https://play.google.com/console/developers/5678901234567890123/app-list"]
+  says: [Testing, builds]
+  never_says: ["https://"]
+  proposals: 0
+  state: completed

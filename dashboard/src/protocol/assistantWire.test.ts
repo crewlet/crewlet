@@ -90,6 +90,7 @@ describe("the engine's golden stream", () => {
       "error",
       "notice",
       "open_in_app",
+      "open_outside",
       "oversize",
       "proposal",
       "table",

@@ -184,6 +184,7 @@ func shapes() map[string]reflect.Type {
 		"AssistantTechnicalRequest":    reflect.TypeFor[wire.TechnicalRequest](),
 		"AssistantFailure":             reflect.TypeFor[wire.Failure](),
 		"AssistantOpenInAppCard":       reflect.TypeFor[wire.OpenInAppCard](),
+		"AssistantOpenOutsideCard":     reflect.TypeFor[wire.OpenOutsideCard](),
 		"AssistantErrorCard":           reflect.TypeFor[wire.ErrorCard](),
 		"AssistantNoticeCard":          reflect.TypeFor[wire.NoticeCard](),
 		"AssistantOversizeCard":        reflect.TypeFor[wire.OversizeCard](),

@@ -6,13 +6,14 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/googlegrowth"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
 
 // usersURL is Play Console's users and permissions, where a person invites an
 // identity.
-const usersURL = "https://play.google.com/console/developers/users-and-permissions"
+const usersURL = outside.PlayUsersURL
 
 // Requirements says what the company still needs for Google Play: the
 // integration turned on, and the company's reader invited with View app

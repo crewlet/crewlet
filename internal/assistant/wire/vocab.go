@@ -232,6 +232,9 @@ const (
 	CardProposal CardKind = "proposal"
 	// CardOpenInApp is a link to a screen the person may open.
 	CardOpenInApp CardKind = "open_in_app"
+	// CardOpenOutside is a page at an integration's vendor, at an address
+	// the engine built from the company's own values ([OpenOutsideCard]).
+	CardOpenOutside CardKind = "open_outside"
 	// CardError is a refusal or a failure, in the engine's own words.
 	CardError CardKind = "error"
 	// CardNotice is a line the engine adds: a shortened table, a withheld
@@ -248,10 +251,10 @@ const (
 	CardBrief CardKind = "brief"
 )
 
-// CardKinds are the eight, in declaration order.
+// CardKinds are the nine, in declaration order.
 var CardKinds = []CardKind{
-	CardTable, CardEntity, CardProposal, CardOpenInApp, CardError, CardNotice, CardOversize,
-	CardBrief,
+	CardTable, CardEntity, CardProposal, CardOpenInApp, CardOpenOutside, CardError, CardNotice,
+	CardOversize, CardBrief,
 }
 
 // Valid reports whether k is a kind this build knows.

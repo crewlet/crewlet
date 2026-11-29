@@ -3,6 +3,7 @@ package atlassian
 import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -108,8 +109,8 @@ func Requirements(in *config.Atlassian, resolve func(string) (string, bool)) []s
 // The organization's admin console, and its API keys page, whose `{org_id}`
 // the form fills from the organization ID field.
 const (
-	adminConsoleURL = "https://admin.atlassian.com"
-	apiKeysURL      = "https://admin.atlassian.com/o/{org_id}/api-keys"
+	adminConsoleURL = outside.AtlassianAdminURL
+	apiKeysURL      = outside.AtlassianAPIKeysURL
 )
 
 // Guide is the connect form's words for the declared deployment, Cloud (through

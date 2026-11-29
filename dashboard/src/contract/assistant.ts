@@ -138,7 +138,15 @@ type AssistantStepState = "running" | "done" | "failed" | "refused" | "stopped" 
 
 /** An engine-built card's kind. */
 export type AssistantCardKind =
-  "table" | "entity" | "proposal" | "open_in_app" | "error" | "notice" | "oversize" | "brief";
+  | "table"
+  | "entity"
+  | "proposal"
+  | "open_in_app"
+  | "open_outside"
+  | "error"
+  | "notice"
+  | "oversize"
+  | "brief";
 
 /** Where a proposal stands. */
 type AssistantProposalState =
@@ -437,6 +445,7 @@ export interface AssistantCard {
   entity?: AssistantEntityCard;
   proposal?: AssistantProposalCard;
   open_in_app?: AssistantOpenInAppCard;
+  open_outside?: AssistantOpenOutsideCard;
   error?: AssistantErrorCard;
   notice?: AssistantNoticeCard;
   oversize?: AssistantOversizeCard;
@@ -660,6 +669,20 @@ interface AssistantFailure {
 }
 
 /** A link to a screen or a record, and whether this person may open it. */
+/**
+ * A page at an integration's vendor, built by the engine from a closed set of
+ * places and the company's own values: opened in a new tab, never in place.
+ */
+export interface AssistantOpenOutsideCard {
+  /** The integration's kind, which names the vendor's mark. */
+  integration: string;
+  place: string;
+  /** The place in the vendor's words, outermost first. */
+  label: string[];
+  url: string;
+  host: string;
+}
+
 export interface AssistantOpenInAppCard {
   link: AssistantLink;
   permitted: boolean;

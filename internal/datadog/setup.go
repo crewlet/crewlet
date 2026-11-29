@@ -3,6 +3,7 @@ package datadog
 import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -138,7 +139,7 @@ func Requirements(in *config.Datadog, resolve func(string) (string, bool)) []set
 			Default:    DefaultWebhookName,
 			Hint:       vendortext.Plain("The webhook Crewlet registers at Datadog."),
 			More: vendortext.Of(vendortext.W("Add \"@webhook-{webhook_name}\" to any monitor whose alerts an agent should see. "+
-				"It is listed on your "), vendortext.W("webhooks page").At("https://app.datadoghq.com/integrations/webhooks"),
+				"It is listed on your "), vendortext.W("webhooks page").At(outside.DatadogWebhooksURL),
 				vendortext.W(".")),
 		},
 		{
@@ -280,6 +281,6 @@ func siteChoices() []setup.Choice {
 
 // Datadog's pages for the two keys the connect form asks.
 const (
-	apiKeysURL = "https://app.datadoghq.com/organization-settings/api-keys"
-	appKeysURL = "https://app.datadoghq.com/organization-settings/application-keys"
+	apiKeysURL = outside.DatadogAPIKeysURL
+	appKeysURL = outside.DatadogAppKeysURL
 )

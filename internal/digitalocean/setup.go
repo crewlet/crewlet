@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -108,7 +109,7 @@ func Guide() setup.Guide {
 }
 
 // teamURL is the control panel's team page, whose menu shows the team's name.
-const teamURL = "https://cloud.digitalocean.com/account/team"
+const teamURL = outside.DigitalOceanTeamURL
 
 // probeCallTimeout bounds the whole check inside [setup.VerifyBudget]: about
 // thirty requests, six at a time, each answered in well under a second.

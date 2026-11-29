@@ -3,6 +3,7 @@ package confluence
 import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -97,7 +98,7 @@ func Requirements(
 			// whose API token is in the field below, not in the
 			// organization's directory.
 			Hint: vendortext.Of(vendortext.W("Shown at the end of your "),
-				vendortext.UI("Profile and visibility").At("https://id.atlassian.com/manage-profile/profile-and-visibility"),
+				vendortext.UI("Profile and visibility").At(outside.AtlassianProfileURL),
 				vendortext.W(" page.")),
 		},
 		{
@@ -117,7 +118,7 @@ func Requirements(
 			// the token, which is the same answer for both.
 			Hint: vendortext.Plain("An Atlassian API token, or a personal access token on Data Center."),
 			More: vendortext.Of(vendortext.W("On Cloud, create it on your "),
-				vendortext.W("API tokens page").At("https://id.atlassian.com/manage-profile/security/api-tokens"),
+				vendortext.W("API tokens page").At(outside.AtlassianAPITokensURL),
 				vendortext.W(". On Data Center, create it under your profile's "), vendortext.UI("Personal Access Tokens"),
 				vendortext.W(".")),
 			Blocks: integration.FindingCredentialMissing,

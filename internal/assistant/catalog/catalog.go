@@ -207,6 +207,10 @@ const (
 	KindPageAction Kind = "page_action"
 	// KindNavigate builds an open in app card and sends nothing.
 	KindNavigate Kind = "navigate"
+	// KindOutside builds an open outside card ([OpenOutsideTool]): a place
+	// that takes a value of the company's reads the places route as the
+	// person, and the vendor's home sends nothing.
+	KindOutside Kind = "outside"
 	// KindDocs answers from the engine's own API reference and the route
 	// table the API bound, and sends nothing ([DescribeAPITool]).
 	KindDocs Kind = "docs"
@@ -216,8 +220,8 @@ const (
 	KindBrief Kind = "brief"
 )
 
-// Kinds are the six, in declaration order.
-var Kinds = []Kind{KindRead, KindWrite, KindPageAction, KindNavigate, KindDocs, KindBrief}
+// Kinds are the seven, in declaration order.
+var Kinds = []Kind{KindRead, KindWrite, KindPageAction, KindNavigate, KindOutside, KindDocs, KindBrief}
 
 // Valid reports whether k is a kind this build knows.
 func (k Kind) Valid() bool { return slices.Contains(Kinds, k) }
@@ -380,6 +384,8 @@ func (t Tool) StepLabel(args map[string]any, o cards.Options) string {
 		return "Preparing a change to this screen"
 	case KindNavigate:
 		return "Finding where to open it"
+	case KindOutside:
+		return "Finding the vendor's page"
 	}
 	if t.Phrase == "" {
 		return t.Name

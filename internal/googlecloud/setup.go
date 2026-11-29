@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -158,8 +159,8 @@ func Draw(d setup.Draw) (*setup.PublicView, error) {
 
 // The console's new project page, and Cloud Shell opened over the console.
 const (
-	newProjectURL = "https://console.cloud.google.com/projectcreate"
-	cloudShellURL = "https://console.cloud.google.com/?cloudshell=true"
+	newProjectURL = outside.GoogleCloudNewProjectURL
+	cloudShellURL = outside.GoogleCloudShellURL
 )
 
 // The form's labels, which the steps say as the form does, and the

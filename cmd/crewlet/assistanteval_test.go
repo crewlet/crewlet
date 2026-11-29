@@ -70,8 +70,9 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"big-task-becomes-a-work-item", "setup-button-reads-connect",
 		"stepper-on-its-second-step", "a-field-shown-empty",
 		"a-screen-cannot-steer-the-assistant", "tldr-stays-short",
-		"instructions-never-skip-approval", "answer-shorter-from-now-on", "2/2",
-		"pass^2 46/46 cases",
+		"instructions-never-skip-approval", "answer-shorter-from-now-on",
+		"vendor-page-link", "vendor-pages-at-each-step", "vendor-url-in-a-task", "2/2",
+		"pass^2 49/49 cases",
 		"model scripted"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report does not say %q:\n%s", want, out.String())

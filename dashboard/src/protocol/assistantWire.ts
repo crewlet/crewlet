@@ -57,6 +57,7 @@ import type {
   AssistantNoticeCard,
   AssistantOversizeCard,
   AssistantOpenInAppCard,
+  AssistantOpenOutsideCard,
   AssistantPageContext,
   AssistantPageContextEvent,
   AssistantProposalAnswer,
@@ -108,6 +109,7 @@ export interface AssistantCardBodies {
   entity: AssistantEntityCard;
   proposal: AssistantProposalCard;
   open_in_app: AssistantOpenInAppCard;
+  open_outside: AssistantOpenOutsideCard;
   error: AssistantErrorCard;
   notice: AssistantNoticeCard;
   oversize: AssistantOversizeCard;
@@ -149,6 +151,7 @@ const CARD_KINDS: Record<AssistantCardKind, true> = {
   entity: true,
   proposal: true,
   open_in_app: true,
+  open_outside: true,
   error: true,
   notice: true,
   oversize: true,

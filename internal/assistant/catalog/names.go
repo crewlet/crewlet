@@ -511,6 +511,28 @@ func (r *Resolver) atlasEntry(ctx context.Context, path, value string) (string, 
 	return "", &nameFault{path: path, value: value, dir: DirAtlasEntry, choices: hits}
 }
 
+// AtlasKeys are the keys of the entries of kind that the atlas's own search
+// for value answers, read as the person: records the engine holds, never
+// a value a call merely names.
+func (r *Resolver) AtlasKeys(ctx context.Context, value string, kind atlas.Kind) []string {
+	if r.read == nil {
+		return nil
+	}
+	doc, err := readGet(ctx, r.read, atlasSearchRoute, nil,
+		url.Values{"q": {value}, "limit": {strconv.Itoa(atlas.PageMax)}})
+	if err != nil {
+		return nil
+	}
+	rows, _ := cards.Lookup(doc, "rows").([]any)
+	var keys []string
+	for _, row := range rows {
+		if cards.Text(cards.Lookup(row, "kind")) == string(kind) {
+			keys = append(keys, cards.Text(cards.Lookup(row, "key")))
+		}
+	}
+	return keys
+}
+
 // atlasHits are the entries the atlas's own search for value answers the
 // person, each by its id and its name with its kind, and among them the ones
 // whose name or key is value; false where the atlas could not be read.
