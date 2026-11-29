@@ -433,6 +433,7 @@ func (s *Service) Routes(mux authz.Mux) error {
 	}
 	mount("GET /setup/integrations", authz.ActionSetupRead, s.list)
 	mount("GET /setup/integrations/{kind}", authz.ActionSetupRead, s.one)
+	mount("GET /setup/integrations/{kind}/places", authz.ActionSetupRead, s.places)
 	post("POST /setup/integrations/{kind}/inputs", authz.EffectRewrites, s.inputs)
 	mount("DELETE /setup/integrations/{kind}", authz.ActionSetupConnect, s.disconnect)
 	// A typed credential checked at its vendor, nothing stored: the connect
