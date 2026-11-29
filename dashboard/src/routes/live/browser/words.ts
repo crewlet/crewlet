@@ -13,7 +13,10 @@ import {
   BROWSER_ENSURE_TIMEOUT_MS,
   BROWSER_MIN_NODE_MAJOR,
   BROWSER_MIN_NPM_MAJOR,
+  type BROWSER_CHROMIUM_BUILDS,
+  type BROWSER_CHROMIUM_SANDBOXES,
   type BROWSER_RUN_STATES,
+  type BROWSER_SUPERVISOR_PRESENCES,
   type BROWSER_VIEW_OUTCOMES,
   type BROWSER_WITHHELD_CAUSES,
   type BROWSER_WITHHELD_REASONS,
@@ -22,8 +25,11 @@ import { fmtSetting } from "~/lib/format.ts";
 
 export type BrowserOutcome = (typeof BROWSER_VIEW_OUTCOMES)[number];
 export type BrowserRunState = (typeof BROWSER_RUN_STATES)[number];
+export type SupervisorPresence = (typeof BROWSER_SUPERVISOR_PRESENCES)[number];
 export type WithheldReason = (typeof BROWSER_WITHHELD_REASONS)[number];
 export type WithheldCause = (typeof BROWSER_WITHHELD_CAUSES)[number];
+export type ChromiumBuild = (typeof BROWSER_CHROMIUM_BUILDS)[number];
+export type ChromiumSandbox = (typeof BROWSER_CHROMIUM_SANDBOXES)[number];
 
 /**
  * The row's word for each outcome, as a person reading the run is told it.
@@ -58,11 +64,15 @@ export function silentHolderWords(node: string): string {
 export const UNREADABLE_ANSWER = "This version of the dashboard cannot say more: reload the page.";
 
 /**
- * A ready browser whose box's supervisor does not answer its relay: still
- * `ready`, since the relay checks in, but nothing in the box keeps the browser
- * running.
+ * Whether a ready browser's supervisor answers its box's relay, said beside
+ * its outcome only where it does not: the outcome stays `ready`, since the
+ * relay checks in, but nothing in the box keeps the browser running, so it is
+ * said in place of what the browser is doing.
  */
-export const READY_UNSUPERVISED = "Ready, its supervisor not answering";
+export const PRESENCE_WORDS: Record<SupervisorPresence, string> = {
+  answering: "",
+  absent: "its supervisor not answering",
+};
 
 /** What a ready browser is doing, beside its outcome, where it is not running. */
 export const RUN_STATE_WORDS: Record<BrowserRunState, string> = {
@@ -152,12 +162,27 @@ export const CAUSE_WORDS: Record<WithheldCause, string> = {
   bad_line: "",
 };
 
-/** What a ready browser's box claims of its Chromium, each said as the box's. */
-export const CLAIM_WORDS = {
+/**
+ * What a ready browser's box claims of its Chromium's build, said as the box's:
+ * "" for the build this Crewlet's Playwright expects, which claims nothing.
+ */
+export const BUILD_CLAIMS: Record<ChromiumBuild, string> = {
+  expected: "",
   untested: "a build this Crewlet has not tested",
+};
+
+/** What it claims of Chromium's own sandbox: "" where the sandbox is required. */
+export const SANDBOX_CLAIMS: Record<ChromiumSandbox, string> = {
+  required: "",
   waived: "its own sandbox waived",
-  outdated: "older than the build this Crewlet's Playwright expects",
-} as const;
+};
+
+/**
+ * What it claims of a Chromium older than the build this Crewlet's Playwright
+ * expects (`browser.Outdated`): a flag of the launch's record, not a value of
+ * a list, so the one claim no table holds.
+ */
+export const OUTDATED_CLAIM = "older than the build this Crewlet's Playwright expects";
 
 /** A Chromium named by its version, as its box reported it. */
 export function chromiumWords(version: string): string {

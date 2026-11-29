@@ -10,20 +10,27 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 
 import {
+  BROWSER_CHROMIUM_BUILDS,
+  BROWSER_CHROMIUM_SANDBOXES,
   BROWSER_ENSURE_TIMEOUT_MS,
   BROWSER_MIN_NODE_MAJOR,
   BROWSER_MIN_NPM_MAJOR,
+  BROWSER_RUN_STATES,
+  BROWSER_SUPERVISOR_PRESENCES,
   BROWSER_VIEW_OUTCOMES,
   BROWSER_WITHHELD_REASONS,
 } from "~/contract/browser.ts";
 import type { ExecutorBrowserAnswer } from "~/protocol/index.ts";
 import { BrowserState, browserWords, type BrowserRowState } from "./BrowserState.tsx";
 import {
+  BUILD_CLAIMS,
   CAUSE_WORDS,
-  CLAIM_WORDS,
   OUTCOME_WORDS,
+  OUTDATED_CLAIM,
+  PRESENCE_WORDS,
   REASON_CLAUSES,
   RUN_STATE_WORDS,
+  SANDBOX_CLAIMS,
   UNREADABLE_ANSWER,
 } from "./words.ts";
 
@@ -114,14 +121,16 @@ test("a ready browser says its Chromium and every claim its box makes", () => {
     "Ready · Chromium 158.0.8127.18, a build this Crewlet has not tested, its own sandbox " +
       "waived, older than the build this Crewlet's Playwright expects",
   );
-  expect(CLAIM_WORDS.outdated).not.toMatch(/security/);
+  expect(OUTDATED_CLAIM).not.toMatch(/security/);
 });
 
 // A READY BROWSER WHOSE SUPERVISOR IS ABSENT SAYS SO: the relay keeps checking
 // in, so the outcome stays `ready`, and "Ready" alone would hide that nothing
-// in the box keeps the browser running. One that crashed says that too.
+// in the box keeps the browser running. One that crashed says that too, and an
+// absent supervisor is said in place of what the browser is doing.
 //
-// Mutation: read the outcome alone, and the row says "Ready".
+// Mutation: read the outcome alone, and the row says "Ready"; read the run
+// state first, and the crashed browser's supervisor goes unsaid.
 test("a ready browser says when its supervisor is absent or it crashed", () => {
   const unsupervised = answer({
     checkin: { connected: false, supervisor: "absent", since: "2026-06-15T12:00:00Z" },
@@ -131,6 +140,76 @@ test("a ready browser says when its supervisor is absent or it crashed", () => {
   );
   expect(browserWords("ready", answer({ running: "crashed_out" }))).toBe(
     `Ready, ${RUN_STATE_WORDS.crashed_out} · Chromium 158.0.8127.18`,
+  );
+  expect(browserWords("ready", { ...unsupervised, running: "crashed_out" })).toBe(
+    "Ready, its supervisor not answering · Chromium 158.0.8127.18",
+  );
+});
+
+/** A ready browser's row with nothing said beside its outcome or its Chromium. */
+const READY = "Ready · Chromium 158.0.8127.18";
+
+/**
+ * Every value on list but unsaid is said: words holds words for it, and the
+ * row of the answer answerFor makes of it says them where saying puts them.
+ * unsaid has none, and its row is [READY].
+ */
+function saidAllBut<K extends string>(
+  list: readonly K[],
+  words: Record<K, string>,
+  unsaid: K,
+  answerFor: (value: K) => ExecutorBrowserAnswer,
+  saying: (words: string) => string,
+) {
+  for (const value of list) {
+    expect(words[value], value).toMatch(value === unsaid ? /^$/ : /\S/);
+    expect(browserWords("ready", answerFor(value)), value).toBe(
+      value === unsaid ? READY : saying(words[value]),
+    );
+  }
+}
+
+// EVERY BUILD, SANDBOX, PRESENCE AND RUN STATE IS SAID BUT THE ONE A READY
+// BROWSER NEEDS NO WORD FOR: the build this Crewlet's Playwright expects, a
+// required sandbox, a supervisor that answers and a running browser say
+// nothing, and the row says every other value on their lists in its table's
+// words, so a value the engine adds and the contract copies is worded and said
+// rather than drawn as nothing.
+//
+// Mutation: give BROWSER_CHROMIUM_SANDBOXES a value SANDBOX_CLAIMS lacks, word
+// `waived` "", or word a new sandbox while the row compares with `waived`
+// alone, and this names it.
+test("every build, sandbox, presence and run state is said but the one that needs no word", () => {
+  const ready = answer();
+  const claimed = (claim: string) => `${READY}, ${claim}`;
+  const beside = (state: string) => `Ready, ${state} · Chromium 158.0.8127.18`;
+  saidAllBut(
+    BROWSER_CHROMIUM_BUILDS,
+    BUILD_CLAIMS,
+    "expected",
+    (build) => answer({ browser: { ...ready.browser!, build } }),
+    claimed,
+  );
+  saidAllBut(
+    BROWSER_CHROMIUM_SANDBOXES,
+    SANDBOX_CLAIMS,
+    "required",
+    (sandbox) => answer({ browser: { ...ready.browser!, sandbox } }),
+    claimed,
+  );
+  saidAllBut(
+    BROWSER_SUPERVISOR_PRESENCES,
+    PRESENCE_WORDS,
+    "answering",
+    (supervisor) => answer({ checkin: { ...ready.checkin!, supervisor } }),
+    beside,
+  );
+  saidAllBut(
+    BROWSER_RUN_STATES,
+    RUN_STATE_WORDS,
+    "running",
+    (running) => answer({ running }),
+    beside,
   );
 });
 
@@ -191,7 +270,10 @@ test("every figure the words say is one the engine holds", () => {
     ...Object.values(CAUSE_WORDS),
     ...Object.values(OUTCOME_WORDS),
     ...Object.values(RUN_STATE_WORDS),
-    ...Object.values(CLAIM_WORDS),
+    ...Object.values(PRESENCE_WORDS),
+    ...Object.values(BUILD_CLAIMS),
+    ...Object.values(SANDBOX_CLAIMS),
+    OUTDATED_CLAIM,
     UNREADABLE_ANSWER,
   ];
   for (const word of words) {

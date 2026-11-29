@@ -16,12 +16,14 @@
 import { readableAnswer, readableVerdict } from "~/protocol/browserAnswer.ts";
 import type { ExecutorBrowserAnswer, ExecutorRow } from "~/protocol/index.ts";
 import {
+  BUILD_CLAIMS,
   CAUSE_WORDS,
-  CLAIM_WORDS,
   OUTCOME_WORDS,
-  READY_UNSUPERVISED,
+  OUTDATED_CLAIM,
+  PRESENCE_WORDS,
   REASON_CLAUSES,
   RUN_STATE_WORDS,
+  SANDBOX_CLAIMS,
   UNREADABLE_ANSWER,
   chromiumWords,
   silentHolderWords,
@@ -58,13 +60,10 @@ function answerWords(state: ExecutorBrowserAnswer): string {
         .join(" ");
     }
     case "ready": {
-      const lead =
-        state.checkin?.supervisor === "absent"
-          ? READY_UNSUPERVISED
-          : state.running && RUN_STATE_WORDS[state.running]
-            ? `${OUTCOME_WORDS.ready}, ${RUN_STATE_WORDS[state.running]}`
-            : OUTCOME_WORDS.ready;
-      return withClaims(lead, b);
+      const said =
+        (state.checkin ? PRESENCE_WORDS[state.checkin.supervisor] : "") ||
+        (state.running ? RUN_STATE_WORDS[state.running] : "");
+      return withClaims(said ? `${OUTCOME_WORDS.ready}, ${said}` : OUTCOME_WORDS.ready, b);
     }
     case "live_view_unavailable":
       return withClaims(`${OUTCOME_WORDS.live_view_unavailable} below Chromium ${state.floor}`, b);
@@ -78,9 +77,9 @@ function answerWords(state: ExecutorBrowserAnswer): string {
 function withClaims(lead: string, b: ExecutorBrowserAnswer["browser"]): string {
   if (!b?.chromium) return lead;
   const claims = [
-    b.build === "untested" ? CLAIM_WORDS.untested : "",
-    b.sandbox === "waived" ? CLAIM_WORDS.waived : "",
-    b.outdated ? CLAIM_WORDS.outdated : "",
+    b.build ? BUILD_CLAIMS[b.build] : "",
+    b.sandbox ? SANDBOX_CLAIMS[b.sandbox] : "",
+    b.outdated ? OUTDATED_CLAIM : "",
   ].filter(Boolean);
   return `${lead} · ${[chromiumWords(b.chromium), ...claims].join(", ")}`;
 }
