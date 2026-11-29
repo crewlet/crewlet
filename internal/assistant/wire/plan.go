@@ -8,7 +8,7 @@ import (
 )
 
 // SetupPlanCard is an engine setup a person goes through one step at a time
-// (an integration's connection, ADR-0051's amendment): its steps and each
+// (an integration's connection, ADR-0183): its steps and each
 // one's state are the engine's, built from the setup's own requirements and
 // guide, never from a model's words. The drawer redraws it from the plan
 // route as the setup moves; each change it leads to is the person's approval.

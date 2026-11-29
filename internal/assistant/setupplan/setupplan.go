@@ -1,5 +1,5 @@
 // Package setupplan builds a setup plan: an engine setup a person goes through
-// one step at a time with Ask Crewlet (ADR-0051's amendment on setup plans).
+// one step at a time with Ask Crewlet (ADR-0183).
 //
 // # The steps are the engine's
 //
