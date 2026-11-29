@@ -7,13 +7,17 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { GATE_REQUEST_TIMEOUT_MS } from "../contract/gate.ts";
 import { lineOf, modules, parse, stringValue, walk, type Node } from "../test/source.ts";
 import {
+  api,
+  currentSessionNeed,
   isAbort,
   pathSegment,
   REQUEST_TIMEOUT_MS,
   rest,
   RestError,
   retryAfterSeconds,
+  sessionRestored,
 } from "./index.ts";
+import { retryHintOf } from "./rest.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 
 afterEach(() => {
@@ -591,6 +595,114 @@ describe("whether an answer is the engine's own", () => {
     expect((err as RestError).status).toBe(0);
     expect((err as RestError).unanswered).toBe(true);
   });
+});
+
+// EVERY REFUSED ANSWER IS READ ONE WAY, WHICHEVER PATH MET IT. A request, a
+// download, a stream, the degraded-mode snapshot and the socket's re-ask each
+// read a refusal in a copy of their own, three ways between them: a proxy's
+// HTML 401 sent the tab to sign in from a stream, a download and the snapshot
+// but not from a request, and an empty body was a refusal with no code on one
+// path and an unreadable one on another. Mutations: throw a request's
+// unreadable refusal before the session rule, and its HTML 401 leaves the
+// session alone; give the download a reader of its own that drops the
+// `Retry-After`, and its engine 503 names no wait.
+describe("every refused answer is read one way, whichever path met it", () => {
+  afterEach(() => sessionRestored());
+
+  /** What a caller reads off a refusal. */
+  const reading = (err: RestError) => ({
+    status: err.status,
+    code: err.code,
+    detail: err.detail,
+    sentence: err.sentence,
+    body: err.body,
+    retryAfterSeconds: err.retryAfterSeconds,
+    marked: err.marked,
+    unanswered: err.unanswered,
+    retryHint: err.retryHint,
+    refusal: err.refusal,
+  });
+
+  /** The paths that reject with the refusal they met. */
+  const paths: [string, () => Promise<unknown>][] = [
+    ["a request", () => rest.get("/secrets")],
+    ["a download", () => rest.blob("/worklet/files/ENG/report.md")],
+    ["a stream", () => rest.stream("/assistant/conversations/c/stream")],
+  ];
+
+  const answers: [string, () => Response, (read: ReturnType<typeof reading>) => void][] = [
+    [
+      "a 403 naming grants",
+      () => json({ error: "unauthorized", reason: "no_grant", grants: ["admin"] }, 403),
+      (read) => expect(read.refusal).toEqual({ reason: "no_grant", grants: ["admin"] }),
+    ],
+    [
+      "a 409 with detail",
+      () => json({ error: "conflict", detail: "the revision moved" }, 409),
+      (read) => expect([read.code, read.detail]).toEqual(["conflict", "the revision moved"]),
+    ],
+    [
+      "an engine's 503 naming a wait",
+      () => json({ error: "unavailable" }, 503, { "Retry-After": "7" }),
+      (read) => expect([read.retryAfterSeconds, read.retryHint]).toEqual([7, 7]),
+    ],
+    [
+      "a proxy's 503",
+      () => new Response("<html>down</html>", { status: 503, headers: { "Retry-After": "3" } }),
+      (read) => expect([read.unanswered, read.retryHint]).toEqual([true, null]),
+    ],
+    [
+      "a proxy's HTML 401",
+      () =>
+        new Response("<html>sign in</html>", {
+          status: 401,
+          headers: { "Content-Type": "text/html" },
+        }),
+      (read) => expect([read.status, read.code]).toEqual([401, "unreadable_body"]),
+    ],
+    [
+      "an empty refusal",
+      () => new Response(null, { status: 500 }),
+      (read) => expect([read.code, read.unanswered]).toEqual(["unreadable_body", true]),
+    ],
+  ];
+
+  for (const [name, answer, says] of answers) {
+    test(name, async () => {
+      const reads: ReturnType<typeof reading>[] = [];
+      const needs: Record<string, string | null> = {};
+      for (const [path, call] of paths) {
+        stub(answer);
+        sessionRestored();
+        const err = await call().catch((e: unknown) => e);
+        expect(err, path).toBeInstanceOf(RestError);
+        reads.push(reading(err as RestError));
+        needs[path] = currentSessionNeed();
+      }
+      says(reads[0]!);
+      reads.forEach((read, i) => expect(read, paths[i]![0]).toEqual(reads[0]));
+
+      stub(answer);
+      sessionRestored();
+      expect(await api.snapshot()).toEqual(
+        reads[0]!.status === 401
+          ? { state: "nobody" }
+          : { state: "unread", retryAfter: reads[0]!.retryHint },
+      );
+      needs["the snapshot"] = currentSessionNeed();
+      expect(await retryHintOf(answer())).toBe(reads[0]!.retryHint);
+
+      // A 401 IS NOBODY SIGNED IN, whoever wrote it and whatever its body,
+      // on every path that notes a session; nothing else asks for one.
+      const need = reads[0]!.status === 401 ? "sign_in" : null;
+      expect(needs).toEqual({
+        "a request": need,
+        "a download": need,
+        "a stream": need,
+        "the snapshot": need,
+      });
+    });
+  }
 });
 
 // A REFUSAL ON AUTHORITY IS THE RULE'S, and only `unauthorized` is one. The

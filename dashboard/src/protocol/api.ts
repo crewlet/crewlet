@@ -16,8 +16,8 @@
  * the shell never populated. Only `socket.ts` imports this file.
  */
 
-import { retryHintOf } from "./rest.ts";
-import { needSession, READER_CHANGED, readerHeaders, readerMoved } from "./signin.ts";
+import { refused } from "./rest.ts";
+import { readerHeaders } from "./signin.ts";
 import type { Snapshot } from "./types.ts";
 
 /**
@@ -63,22 +63,14 @@ export const api = {
         headers: readerHeaders(),
       });
       if (!response.ok) {
-        // A 401 is nobody signed in, which the sign-in screen repairs — the
-        // same reading `rest.ts` gives every other request's.
-        if (response.status === 401) {
-          needSession("sign_in");
-          return { state: "nobody" };
-        }
-        // AND A 409 `reader_changed` IS THE BROWSER IN SOMEBODY ELSE'S HANDS,
-        // which hands the tab to them — `rest.ts`'s reading again.
-        if (response.status === 409) {
-          const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
-          if (body?.error === READER_CHANGED) readerMoved();
-          return { state: "unread", retryAfter: null };
-        }
-        // WHOSE REFUSAL, read by the rule every other read takes: only a 503
-        // carrying the engine's own error code carries its hint.
-        return { state: "unread", retryAfter: await retryHintOf(response) };
+        // READ AS EVERY REFUSED ANSWER IS (`rest.ts`'s `refused`): a 401 is
+        // nobody signed in, which the sign-in screen repairs, a 409
+        // `reader_changed` hands the tab to whoever holds the browser now, and
+        // only a 503 the engine wrote carries its hint.
+        const refusal = await refused(response);
+        return refusal.status === 401
+          ? { state: "nobody" }
+          : { state: "unread", retryAfter: refusal.retryHint };
       }
       return { state: "read", snapshot: (await response.json()) as Snapshot };
     } catch {

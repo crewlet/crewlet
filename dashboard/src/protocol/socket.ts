@@ -51,7 +51,7 @@ import { UNAVAILABLE_RETRY_MS } from "../contract/retry.ts";
 import { MAX_ARTIFACT_ROOMS, QUERY_TIMEOUT_MS } from "../contract/wire.ts";
 import { api } from "./api.ts";
 import { auth } from "./auth.ts";
-import { RestError, retryHintOf, whenRequestsSettle } from "./rest.ts";
+import { readRefusal, RestError, retryHintOf, whenRequestsSettle } from "./rest.ts";
 import { retryAfterMs } from "./retry.ts";
 import {
   needSession,
@@ -1131,24 +1131,22 @@ export class LiveSocket {
       });
       // Not `!res.ok`: 426 is the healthy answer here, and every other failure
       // is the network or a proxy, neither of which the reader fixes by
-      // signing in.
+      // signing in. Each body is read as every refused answer is
+      // (`readRefusal`), and what it says drives this loop, so the dispatch
+      // is the probe's own.
       if (res.status === 401) this.authRejected();
       else if (res.status === 409) {
-        const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
-        if (body?.error === READER_CHANGED) readerMoved();
+        if ((await readRefusal(res)).code === READER_CHANGED) readerMoved();
       } else if (res.status === 503) await this.redialWhenSaid(res);
       else if (res.status === 403) {
-        const body = (await res.json().catch(() => null)) as {
-          error?: string;
-          detail?: string;
-        } | null;
+        const refusal = await readRefusal(res);
         // A SESSION THAT MAY ONLY ENROL A SECOND FACTOR is refused this
         // surface until it has, and its repair is the person's own — the
         // enrolment screen — rather than an administrator's. So it stops
         // the loop as a refusal does, and asks for the enrolment rather
         // than saying access was withdrawn.
-        if (body?.error === "second_factor_enrolment_required") this.enrolmentRequired();
-        else this.accessRefused(body?.detail ?? body?.error ?? "");
+        if (refusal.code === "second_factor_enrolment_required") this.enrolmentRequired();
+        else this.accessRefused(refusal.detail || refusal.code);
       }
     } catch {
       // Offline, or a proxy that refuses the request outright. The reconnect

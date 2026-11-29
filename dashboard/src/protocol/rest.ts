@@ -234,17 +234,18 @@ export function refusedGrants(body: unknown): string[] {
 const TYPED_REFUSALS = new Set(["sign_in_refused", "second_factor_required"]);
 
 /**
- * What a refusal says about the browser's SESSION, noted where every screen's
- * request passes — so no screen has to recognise a lost session itself, and
- * none can forget to.
+ * What a refusal says about the browser's SESSION, noted where every path that
+ * meets one passes ([refused]), so no screen has to recognise a lost session
+ * itself, and none can forget to.
  *
- * A `401` that is not an answer about typed details is a browser signed in as
- * nobody the engine accepts: never signed in, its session ended, expired or
- * revoked. A `403 second_factor_enrolment_required` is a session that may do
- * nothing but enrol the second factor the deployment requires. A `409
- * reader_changed` is a session that is somebody else's than the tab that
- * sent the request — whoever signed in in another tab — and the tab is handed
- * to them. Every other refusal is about the REQUEST, and the session is fine.
+ * A `401` that is not an answer about typed details, WHOEVER WROTE IT and
+ * whatever its body, is a browser the engine is not letting through: never
+ * signed in, its session ended, expired or revoked, or a proxy refusing it. A
+ * `403 second_factor_enrolment_required` is a session that may do nothing but
+ * enrol the second factor the deployment requires. A `409 reader_changed` is a
+ * session that is somebody else's than the tab that sent the request — whoever
+ * signed in in another tab — and the tab is handed to them. Every other
+ * refusal is about the REQUEST, and the session is fine.
  */
 function noteSession(refusal: RestError): void {
   if (refusal.status === 401 && !TYPED_REFUSALS.has(refusal.code)) needSession("sign_in");
@@ -280,22 +281,67 @@ function retryAfterOf(response: Response): number | null {
   return retryAfterSeconds(response.headers.get("Retry-After"), Date.now());
 }
 
+/** text as a JSON object, or null for anything else: no JSON, a list, a scalar, nothing. */
+function jsonObject(text: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * [RestError.retryHint] for a refused response that did not come through
- * [request] — the degraded-mode snapshot (`api.ts`) and the socket's
- * plain-HTTP re-ask of a refused handshake (`socket.ts`), each of which reads
- * the response itself. Consumes the body.
+ * A refused answer as the [RestError] it is, THE ONE READING wherever it was
+ * met (a request, a download, a stream, the snapshot, the socket's re-ask):
+ * its body as the engine's JSON object, its `Retry-After` and the engine's
+ * mark. `text` is the body where the caller has read it; else it is read here.
+ *
+ * ANY OTHER BODY, an empty one included, is `unreadable_body`, which says
+ * nothing of what the engine did ([RestError.unanswered]); its `Retry-After`
+ * still travels, since a proxy's 503 page for a restarting engine says when to
+ * come back in the header. A success read here is one its caller could not
+ * read, a 502.
+ */
+export async function readRefusal(response: Response, text?: string): Promise<RestError> {
+  const retryAfter = response.ok ? null : retryAfterOf(response);
+  const marked = markedByEngine(response.headers);
+  const envelope = response.ok ? null : jsonObject(text ?? (await response.text().catch(() => "")));
+  if (envelope !== null) return new RestError(response.status, envelope, retryAfter, marked);
+  return new RestError(
+    response.ok ? 502 : response.status,
+    {
+      error: "unreadable_body",
+      detail: response.ok
+        ? "the answer was cut short, or is not the engine's JSON"
+        : `a ${response.status} came back without the engine's JSON, so something in front of it answered`,
+    },
+    retryAfter,
+    marked,
+  );
+}
+
+/**
+ * A refused answer read ([readRefusal]), with what it says of the session
+ * noted ([noteSession]): what every path calls that meets a refusal for a
+ * screen, so a `401` sends the tab to sign in from each of them alike.
+ */
+export async function refused(response: Response, text?: string): Promise<RestError> {
+  const refusal = await readRefusal(response, text);
+  noteSession(refusal);
+  return refusal;
+}
+
+/**
+ * [RestError.retryHint] for a refused response read outside this module's
+ * paths: the socket's plain-HTTP re-ask of a refused handshake (`socket.ts`),
+ * which drives the socket's loop itself. Read as every refusal is
+ * ([readRefusal]), which consumes the body.
  */
 export async function retryHintOf(response: Response): Promise<number | null> {
-  const body = (await response.json().catch(() => null)) as unknown;
-  const envelope =
-    body !== null && typeof body === "object" ? (body as Record<string, unknown>) : {};
-  return new RestError(
-    response.status,
-    envelope,
-    retryAfterOf(response),
-    markedByEngine(response.headers),
-  ).retryHint;
+  return (await readRefusal(response)).retryHint;
 }
 
 /**
@@ -726,6 +772,11 @@ async function attempt(
 
   answeredAt = Date.now();
 
+  // 304 IS NOT A REFUSAL. It answers a conditional read whose precondition
+  // the caller wrote, and it means the representation the caller holds is
+  // still current.
+  if (!response.ok && response.status !== 304) throw await refused(response, text);
+
   if (read === "text" && response.ok) {
     return {
       status: response.status,
@@ -741,41 +792,10 @@ async function attempt(
     try {
       parsed = JSON.parse(text);
     } catch {
-      // A proxy's HTML error page, or a body cut short. On a refusal that is
-      // all the detail there is; on a success it is a broken answer either
-      // way, so both become an error rather than a silent null — and one
-      // that says it is not the engine's answer ([RestError.unanswered]),
-      // since nothing in it says what the engine did. A refusal's
-      // `Retry-After` still travels: a proxy answering a 503 page for an
-      // engine that is restarting says when to come back in the header,
-      // whatever its body is.
-      throw new RestError(
-        response.ok ? 502 : response.status,
-        {
-          error: "unreadable_body",
-          detail: response.ok
-            ? "the answer was cut short, or is not the engine's JSON"
-            : `a ${response.status} came back without the engine's JSON, so something in front of it answered`,
-        },
-        response.ok ? null : retryAfterOf(response),
-        markedByEngine(response.headers),
-      );
+      // A success cut short, or not the engine's JSON: a broken answer
+      // either way, so an error rather than a silent null ([readRefusal]).
+      throw await readRefusal(response, text);
     }
-  }
-
-  // 304 IS NOT A REFUSAL. It answers a conditional read whose precondition
-  // the caller wrote, and it means the representation the caller holds is
-  // still current.
-  if (!response.ok && response.status !== 304) {
-    const body = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
-    const refusal = new RestError(
-      response.status,
-      body,
-      retryAfterOf(response),
-      markedByEngine(response.headers),
-    );
-    noteSession(refusal);
-    throw refusal;
   }
   return {
     status: response.status,
@@ -807,9 +827,8 @@ export const DOWNLOAD_TIMEOUT_MS = 15 * 60_000;
  * the browser's to handle: a refusal would be saved to disk as the file — the
  * engine's JSON envelope under the file's own name — and a lost session would
  * download a 401 rather than sending the reader to sign in. Fetched here, a
- * refusal is the engine's JSON read like every other ([RestError], with its
- * `Retry-After`), and a `401` reaches [noteSession] exactly as a request's
- * does.
+ * refusal is read as every one is ([refused]), with its `Retry-After`, and a
+ * `401` sends the reader to sign in exactly as a request's does.
  *
  * NOT COUNTED IN FLIGHT ([whenRequestsSettle]): a download may run for
  * [DOWNLOAD_TIMEOUT_MS], and a socket closed 4401 waits for the requests that
@@ -853,22 +872,7 @@ async function blob(path: string, signal?: AbortSignal): Promise<Blob> {
       throw unanswered(err);
     }
     answeredAt = Date.now();
-    if (!response.ok) {
-      let body: Record<string, unknown>;
-      try {
-        body = (await response.json()) as Record<string, unknown>;
-      } catch {
-        body = { error: "unreadable_body" };
-      }
-      const refusal = new RestError(
-        response.status,
-        body,
-        retryAfterOf(response),
-        markedByEngine(response.headers),
-      );
-      noteSession(refusal);
-      throw refusal;
-    }
+    if (!response.ok) throw await refused(response);
     try {
       return await response.blob();
     } catch (err) {
@@ -901,9 +905,8 @@ export interface TextStream {
  * session cookie and nothing else, the tab's reader named last
  * ([readerHeaders], so a browser that changed hands is refused
  * `reader_changed` and the tab handed over), no browser cache in front of it,
- * and a
- * refusal read as the engine's JSON ([RestError]), a `401` reaching
- * [noteSession] exactly as a request's does. Only the STATUS LINE has a
+ * and a refusal read as every one is ([refused]), a `401` sending the reader
+ * to sign in exactly as a request's does. Only the STATUS LINE has a
  * deadline ([REQUEST_TIMEOUT_MS]); the body runs for as long as the engine
  * keeps it open, and the caller decides when a quiet stream has stalled,
  * since only the caller knows how often the engine promised to speak.
@@ -959,21 +962,8 @@ async function stream(
     return { next: async () => null, noContent: true };
   }
   if (!response.ok || response.body === null) {
-    let body: Record<string, unknown>;
-    try {
-      body = (await response.json()) as Record<string, unknown>;
-    } catch {
-      body = { error: "unreadable_body" };
-    } finally {
-      release();
-    }
-    const refusal = new RestError(
-      response.ok ? 502 : response.status,
-      body,
-      retryAfterOf(response),
-      markedByEngine(response.headers),
-    );
-    noteSession(refusal);
+    const refusal = await refused(response);
+    release();
     throw refusal;
   }
   const reader = response.body.getReader();
