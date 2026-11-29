@@ -33,7 +33,7 @@ func outsideRig(t *testing.T, person iam.Principal, answers map[string]exec.Resp
 	f := assistanttest.NewRig(t, evals.RigOptions{
 		Tools:   []catalog.Tool{assistanttest.Tool(t, catalog.OpenOutsideTool)},
 		Handler: assistanttest.Routes(answers), Person: &person,
-		Rounds:  append(rounds, evals.Say("There."))})
+		Rounds: append(rounds, evals.Say("There."))})
 	accepted, err := f.Ask("outside", "Give me the Google Play link to open", nil)
 	if err != nil {
 		t.Fatal(err)

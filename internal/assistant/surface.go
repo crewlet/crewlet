@@ -627,9 +627,9 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 	pattern := ""
 	var probe *exec.Request
 	if catalog.NeedsValues(vendor, place) {
-		req, err := tool.Request(args)
-		if err != nil {
-			return s.refuseBefore(ctx, tool, args, "Not opened", err), nil
+		req, reqErr := tool.Request(args)
+		if reqErr != nil {
+			return s.refuseBefore(ctx, tool, args, "Not opened", reqErr), nil
 		}
 		probe = &req
 		route, _ := tool.RouteOf(req)
@@ -639,17 +639,17 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 	step := s.t.stepStart(tool, args, s.cardOptions(ctx), request, pattern)
 	status, size := 0, 0
 	if probe != nil {
-		resp, err := s.t.svc.dispatcher.Do(ctx, s.t.read, *probe)
+		resp, readErr := s.t.svc.dispatcher.Do(ctx, s.t.read, *probe)
 		switch {
-		case err != nil && ctx.Err() != nil:
+		case readErr != nil && ctx.Err() != nil:
 			s.t.stepEnd(ctx, step, wire.StepStopped, "Stopped", nil, 0, 0)
 			return toolloop.ToolResult{}, context.Cause(ctx)
-		case err == nil && resp.Status == http.StatusUnauthorized:
+		case readErr == nil && resp.Status == http.StatusUnauthorized:
 			s.t.stepEnd(ctx, step, wire.StepFailed, "Signed out", nil, resp.Status, 0)
 			return toolloop.ToolResult{}, errGrantEnded
-		case err == nil && cards.Permitted(resp.Status):
+		case readErr == nil && cards.Permitted(resp.Status):
 			status, size = resp.Status, len(resp.Body)
-			if got, err := catalog.PlacesValues(resp.Body); err == nil {
+			if got, decodeErr := catalog.PlacesValues(resp.Body); decodeErr == nil {
 				values = got
 			}
 		default:
