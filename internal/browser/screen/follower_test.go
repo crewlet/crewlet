@@ -627,6 +627,94 @@ func TestASlowReaderGetsTheNewestFrameNotABacklog(t *testing.T) {
 	})
 }
 
+// A RENEWAL HANDS ITS VIEW BEFORE ITS FRAME: a stream whose job's first reply
+// carries the hub's view and frame, or its view while a frame the hub sent
+// before it waits, takes the view first however soon its reader takes, as a
+// stream joining a followed job does; and the hub's next view is handed alone,
+// the frame never twice. A second stream's lock holds the follower once it has
+// handed the first, so the first's reader takes there.
+//
+// Mutations, each red: hand a reply's frame, or the frame waiting for it, to
+// every stream before its view, and the first stream's reader takes the frame
+// first; hand the frame taken at every push, and the next view brings it again.
+func TestARenewalHandsItsViewBeforeItsFrame(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		// n and frame are the reply's number and frame, early what the hub
+		// sent before it, and want the seq of the frame the streams are
+		// handed.
+		n     int64
+		frame *frame
+		early []liveMessage
+		want  int64
+	}{
+		{name: "a reply carrying the hub's view and frame", n: 2, frame: frameAt("hub-1", 2, bootOf(1), 1).Frame,
+			want: 1},
+		{name: "a reply's view and a frame the hub sent before it", n: 1,
+			early: []liveMessage{frameAt("hub-1", 2, bootOf(1), 2)}, want: 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				broker := memory.NewBroker()
+				out := newLiveOut(t, broker)
+				asked, answer := make(chan struct{}), make(chan struct{})
+				letGo := sync.OnceFunc(func() { close(answer) })
+				t.Cleanup(letGo)
+				var calls atomic.Int32
+				serveHolder(t, broker, viewOwner, func(viewRequest) *viewReply {
+					if calls.Add(1) == 1 {
+						close(asked)
+						<-answer
+					}
+					return &viewReply{Answer: answerReady, Hub: "hub-1", N: c.n, View: &View{Outcome: OutcomeReady},
+						Frame: c.frame}
+				})
+				v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+				first := v.watch(t, uuid.New(), "jane")
+				<-asked
+				for _, m := range c.early {
+					out.send(t, out.raw(t, m))
+				}
+				if err := v.q.ListenBarrier(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				second := v.watch(t, uuid.New(), "kim")
+				second.mu.Lock()
+				letGo()
+				<-first.Ready()
+				took, ok, err := first.Take()
+				second.mu.Unlock()
+				if err != nil || !ok || took.View == nil || took.View.Outcome != OutcomeReady {
+					t.Errorf("signalled by the reply, the first stream's reader took a view %v, a frame %v (%v, %v): "+
+						"want the view, ready, before the frame", took.View != nil, took.Frame != nil, ok, err)
+				}
+				rest, err := v.drain(t, first)
+				if err != nil || len(rest) != 1 || !slices.Equal(seqs(rest), []int64{c.want}) {
+					t.Errorf("then the first stream holds %d records, frames %v (%v): want frame %d alone",
+						len(rest), seqs(rest), err, c.want)
+				}
+				both, err := v.drain(t, second)
+				if err != nil || len(both) != 2 || both[0].View == nil || !slices.Equal(seqs(both), []int64{c.want}) {
+					t.Errorf("the second stream holds %d records, frames %v (%v): want its view, then frame %d",
+						len(both), seqs(both), err, c.want)
+				}
+				out.send(t, out.raw(t, liveMessage{Hub: "hub-1", N: 3, Kind: liveView,
+					View: &View{Outcome: OutcomeReady, Running: browser.RunStateRunning}}))
+				for _, s := range []*Stream{first, second} {
+					rest, err = v.drain(t, s)
+					if err != nil || len(rest) != 1 || rest[0].View == nil ||
+						rest[0].View.Running != browser.RunStateRunning {
+						t.Errorf("the hub's next view handed a stream %d records, frames %v (%v): want that view alone",
+							len(rest), seqs(rest), err)
+					}
+				}
+			})
+		})
+	}
+}
+
 // holderRig is a seat's real holder on broker: one job's hub broadcasting
 // through its node's publisher, answered for by its node's view server.
 func holderRig(t *testing.T, broker *memory.Broker) *Hub {
@@ -1755,12 +1843,77 @@ func TestAClaimHandedBackShowsNothingTheHolderSaidBeforeIt(t *testing.T) {
 	})
 }
 
-// A RENEWAL FORGETS NOTHING THE HOLDER SAID WHILE THE RECORD LEAVES IT THE
-// OUTCOME: a stream joining while a renewal of the running job waits on the
-// holder is handed what the job shows, the holder's ready, at once.
+// A STREAM JOINING A CLAIM HANDED BACK IS HANDED WHAT THE JOB'S STREAMS KEEP:
+// one opened while the renewal that reads the claim handed back waits on the
+// holder is handed box_paused, the view the job's streams keep until the
+// holder is heard again, before the frame taken before the claim, never that
+// frame alone; then what the holder answers.
 //
-// Mutation: forget the holder's word at every renewal, and the stream joining
-// then is handed no view until the holder's word changes.
+// Mutations, each red: show a joining stream only what the record or the
+// holder's word decides, handing it the frame alone, and its reader takes the
+// frame first; or nothing, and it shows nothing until the holder answers.
+func TestAStreamJoiningAClaimHandedBackIsHandedWhatTheStreamsKeep(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		holder := serveHolder(t, broker, viewOwner, func(viewRequest) *viewReply {
+			return &viewReply{Answer: answerReady, Hub: "hub-1", N: 1, View: &View{Outcome: OutcomeReady},
+				Frame: frameAt("hub-1", 1, bootOf(1), 7).Frame}
+		})
+		records := &recordsOf{run: running(), found: true}
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, records)
+		kim := v.watch(t, uuid.New(), "kim")
+		if shown, err := v.drain(t, kim); err != nil || lastView(shown) == nil ||
+			lastView(shown).Outcome != OutcomeReady || !slices.Equal(seqs(shown), []int64{7}) {
+			t.Fatalf("the stream of the running job shows %v, frames %v (%v): want ready and frame 7",
+				lastView(shown), seqs(shown), err)
+		}
+		records.set(claimed(running()), true, nil)
+		renewedOpen(t, v, kim, "the record its collection claimed", OutcomeBoxPaused)
+		// THE HOLDER IS HELD on the renewal that reads the claim handed back,
+		// until the joining stream has been read.
+		asked, release := make(chan struct{}), make(chan struct{})
+		letGo := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(letGo)
+		var once sync.Once
+		holder.answering(func(viewRequest) *viewReply {
+			once.Do(func() { close(asked) })
+			<-release
+			return &viewReply{Answer: answerHelperSilent, Hub: "hub-1", N: 2}
+		})
+		handedBack := running()
+		handedBack.SandboxID = "box-1"
+		records.set(handedBack, true, nil)
+		<-asked
+		lee := v.watch(t, uuid.New(), "lee")
+		shown, err := v.drain(t, lee)
+		if err != nil || len(shown) != 2 || shown[0].View == nil || shown[0].View.Outcome != OutcomeBoxPaused ||
+			!slices.Equal(seqs(shown), []int64{7}) {
+			first := "nothing"
+			switch {
+			case len(shown) > 0 && shown[0].View != nil:
+				first = "view " + string(shown[0].View.Outcome)
+			case len(shown) > 0:
+				first = "a frame"
+			}
+			t.Errorf("a stream joining the claim handed back took %s first, of %d records, frames %v (%v): "+
+				"want box_paused, then frame 7", first, len(shown), seqs(shown), err)
+		}
+		letGo()
+		shown, err = v.drain(t, lee)
+		if err != nil || len(shown) != 1 || lastView(shown) == nil || lastView(shown).Outcome != OutcomeHelperSilent {
+			t.Errorf("the holder's answer handed the joined stream %d records, showing %v (%v): want %s alone",
+				len(shown), lastView(shown), err, OutcomeHelperSilent)
+		}
+	})
+}
+
+// A STREAM JOINING WHILE A RENEWAL ASKS IS HANDED WHAT THE JOB SHOWS: a stream
+// joining while a renewal of the running job waits on the holder is handed
+// what the job's streams show, the holder's ready, at once.
+//
+// Mutation: hand a joining stream a view only where the record decides one,
+// and the stream joining then is handed none until the holder's word changes.
 func TestAStreamJoiningWhileARenewalAsksIsHandedWhatTheJobShows(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

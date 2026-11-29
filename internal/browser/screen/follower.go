@@ -457,12 +457,13 @@ type follower struct {
 	node             string
 	watching, asking bool
 	// hub is the hub the newest reply named, heard the highest number heard
-	// of it, and view and frame the newest of each taken, with their numbers.
+	// of it, view and frame the newest of each taken, with their numbers, and
+	// handed the frame the streams were last handed.
 	hub            string
 	heard          int64
 	view           *View
 	viewN, frameN  int64
-	frame          *frame
+	frame, handed  *frame
 	waiting        waiting
 	shown          shownState
 	shownSomething bool
@@ -498,8 +499,11 @@ func (a shownState) same(b shownState) bool {
 }
 
 // join adds s to the job, superseding the person's oldest stream past
-// [MaxStreamsPerPerson], and hands it what the job shows now. A follower
-// leaving is kept, its unwatch called off where it waits its turn or is out.
+// [MaxStreamsPerPerson], and hands it what the job's streams show now, its view
+// and the frame in one hand, so its reader takes the view first; there is no
+// frame before a view was shown, frames coming only of a hub whose reply
+// showed its word. A follower leaving is kept, its unwatch called off where it
+// waits its turn or is out.
 func (j *follower) join(ctx context.Context, s *Stream) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -527,12 +531,8 @@ func (j *follower) join(ctx context.Context, s *Stream) {
 		}
 	}
 	j.streams = append(j.streams, s)
-	var view *StreamView
 	if shown, ok := j.shownLocked(); ok {
-		view = j.viewFor(shown, s.person)
-	}
-	if view != nil || j.frame != nil {
-		s.hand(view, j.frame)
+		s.hand(j.viewFor(shown, s.person), j.frame)
 	}
 }
 
@@ -1006,40 +1006,54 @@ func (j *follower) takeLocked(m liveMessage) {
 	}
 }
 
-// takeFrameLocked takes f, numbered n, and hands it to every stream unless it
-// is the frame already taken, sent again; under j.mu.
+// takeFrameLocked takes f, numbered n, for [follower.pushLocked] to hand every
+// stream, unless it is the frame already taken, sent again; under j.mu.
 func (j *follower) takeFrameLocked(f *frame, n int64) {
 	j.frameN = n
 	if j.frame != nil && j.frame.Meta.Boot == f.Meta.Boot && j.frame.Meta.Seq == f.Meta.Seq {
 		return
 	}
 	j.frame = f
-	for _, s := range j.streams {
-		s.hand(nil, f)
-	}
 }
 
 // shownLocked is what the job's streams show now: the record's outcome where
-// it decides one, else the holder's word, and false where the holder decides
-// and has not been heard yet; under j.mu.
+// it decides one, else the holder's word, else what they were last shown,
+// kept while the holder is unheard since the record left it the outcome
+// ([follower.judged]); false where they were shown nothing; under j.mu.
 func (j *follower) shownLocked() (shownState, bool) {
 	s := shownState{outcome: j.verdict.outcome, status: j.verdict.status, browser: j.verdict.browser, view: j.view}
 	if s.outcome == "" {
 		s.outcome, s.node = j.said, j.node
 	}
-	return s, s.outcome != ""
+	if s.outcome == "" {
+		return j.shown, j.shownSomething
+	}
+	return s, true
 }
 
-// pushLocked hands every stream its view where what the job shows changed;
-// under j.mu.
+// pushLocked hands every stream, in one hand, its view where what the job
+// shows changed and the frame taken since the streams were last handed one,
+// which the stream gives its reader view first ([Stream.Take]): handed apart,
+// a reply's frame could be taken before its view; under j.mu.
 func (j *follower) pushLocked() {
 	shown, ok := j.shownLocked()
-	if !ok || (j.shownSomething && shown.same(j.shown)) {
+	changed := ok && (!j.shownSomething || !shown.same(j.shown))
+	var f *frame
+	if j.frame != j.handed {
+		f, j.handed = j.frame, j.frame
+	}
+	if !changed && f == nil {
 		return
 	}
-	j.shown, j.shownSomething = shown, true
+	if changed {
+		j.shown, j.shownSomething = shown, true
+	}
 	for _, s := range j.streams {
-		s.hand(j.viewFor(shown, s.person), nil)
+		var v *StreamView
+		if changed {
+			v = j.viewFor(shown, s.person)
+		}
+		s.hand(v, f)
 	}
 }
 

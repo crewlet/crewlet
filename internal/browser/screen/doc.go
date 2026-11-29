@@ -254,8 +254,12 @@
 // the follower went starts another. A drain ends every stream draining and
 // unwatches; a follower that cannot listen ends its streams failed. A stream
 // holds its newest view and frame, a newer replacing one unsent, so a reader
-// that lags is handed the newest, never a backlog, and its view marks its
-// person among the watchers, naming nobody by id ([StreamView]).
+// that lags is handed the newest, never a backlog, the view first. The
+// follower hands a stream what it takes at once, a reply's view and frame and
+// what it heard of the reply's hub before it, in one hand, as it hands a
+// joining stream the view and frame the job's streams show, so a reader never
+// takes a frame before the view that came with it. Its view marks its person
+// among the watchers, naming nobody by id ([StreamView]).
 //
 // # The query carries no page words
 //
