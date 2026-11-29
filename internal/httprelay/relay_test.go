@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -113,7 +114,7 @@ func fleet(t *testing.T, h http.Handler, tune func(*Relay)) (entry, holder *node
 			http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
 			return
 		}
-		outcome, why := entry.relay.Forward(r.Context(), w, req, holder.relay.Owner())
+		outcome, why := entry.relay.Forward(r.Context(), w, req, holder.relay.Owner(), nil)
 		if outcome != Served {
 			w.Header().Set("X-Outcome", string(outcome))
 			http.Error(w, why, http.StatusBadGateway)
@@ -147,8 +148,15 @@ func (silentFabric) Serve(context.Context, string, int, queue.AnswerFunc) (queue
 // exchanges end, before the bubble does. admit is its Admit.
 func bubbledHolder(t *testing.T, admit func(*http.Request) Verdict, h http.Handler) *Relay {
 	t.Helper()
+	return bubbledOn(t, silentFabric{}, admit, h)
+}
+
+// bubbledOn is [bubbledHolder] on fabric, which blocks on nothing the bubble
+// cannot see either.
+func bubbledOn(t *testing.T, fabric Fabric, admit func(*http.Request) Verdict, h http.Handler) *Relay {
+	t.Helper()
 	rl, err := New(Options{
-		Fabric: silentFabric{}, Name: "testrelay", Node: "holder", Owner: "holder:incarnation", Keyring: ring,
+		Fabric: fabric, Name: "testrelay", Node: "holder", Owner: "holder:incarnation", Keyring: ring,
 		Admit: admit, Handler: h, Answers: queue.NewAnswerBudget(nil),
 	})
 	if err != nil {
@@ -164,6 +172,365 @@ func bubbledHolder(t *testing.T, admit func(*http.Request) Verdict, h http.Handl
 
 // serveAll is an Admit that serves every request.
 func serveAll(*http.Request) Verdict { return Serve }
+
+// pushedEntry is a broker for a case in a bubble, on which one exchange's entry
+// answers what the holder pushes as the case sets it ([entryState]), and which
+// keeps every push: when, on the bubble's clock, the relay's own, and of which
+// frame. An OPEN and a CLOSE are answered by calling [Relay.answer] directly,
+// as on a [silentFabric].
+type pushedEntry struct {
+	silentFabric
+	frames *signedask.Channel[frameRequest, frameReply]
+	guard  *signedask.Guard
+
+	mu     sync.Mutex
+	state  entryState
+	pushes []pushed
+}
+
+// entryState is how an entry answers a push.
+type entryState string
+
+const (
+	// reading acknowledges each frame at once: its client takes it.
+	reading entryState = "reading"
+	// slow acknowledges nothing, each push's ask ending empty at its bound:
+	// the entry acknowledges a frame once its client has taken it, and its
+	// client has not yet.
+	slow entryState = "slow"
+	// gone answers nothing, at once, as both queue backends answer an ask to
+	// a subject nobody serves: the entry withdrew its subject, its CLOSE lost.
+	gone entryState = "gone"
+	// refused has the broker refuse each push at once, as both backends
+	// refuse an ask to a broker their node cannot reach.
+	refused entryState = "refused"
+	// foreign answers each push at once with a reply that does not open as
+	// its acknowledgement: one the fleet signed for another request.
+	foreign entryState = "foreign"
+	// misnumbered answers each push at once with an acknowledgement of
+	// another frame.
+	misnumbered entryState = "misnumbered"
+)
+
+// atOnce reports whether an entry answering s answers each push at once, and
+// acknowledges none.
+func (s entryState) atOnce() bool {
+	return s == gone || s == refused || s == foreign || s == misnumbered
+}
+
+// pushed is one push of the holder's: when, of which frame, and how its entry
+// answered pushes then.
+type pushed struct {
+	at    time.Time
+	seq   int
+	state entryState
+}
+
+func newPushedEntry(t *testing.T) *pushedEntry {
+	t.Helper()
+	frames, err := signedask.New[frameRequest, frameReply]("testrelay.frame", ring)
+	if err != nil {
+		t.Fatalf("signedask.New: %v", err)
+	}
+	return &pushedEntry{frames: frames, guard: signedask.NewGuard(), state: reading}
+}
+
+// answering has the entry answer every push from now on as s has it.
+func (e *pushedEntry) answering(s entryState) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.state = s
+}
+
+// seen is every push so far, in the order they were made.
+func (e *pushedEntry) seen() []pushed {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.pushes)
+}
+
+// Ask answers one push as the entry's state has it. Where it answers at once
+// ([entryState.atOnce]), a push at the very instant of the one before it waits
+// for its bound: a holder that pushes again at once then reads red, rather than
+// spinning where the bubble's clock cannot move.
+func (e *pushedEntry) Ask(ctx context.Context, _ string, raw []byte, _ int) ([][]byte, error) {
+	admitted := e.frames.Admit(raw, e.guard, time.Now())
+	if admitted.Disposition != signedask.Admitted {
+		return nil, fmt.Errorf("a frame not to be taken: %s", admitted.Why)
+	}
+	f, now := admitted.Request, time.Now()
+	e.mu.Lock()
+	state := e.state
+	spun := state.atOnce() && len(e.pushes) > 0 && e.pushes[len(e.pushes)-1].at.Equal(now)
+	e.pushes = append(e.pushes, pushed{at: now, seq: f.Seq, state: state})
+	e.mu.Unlock()
+	ack := frameReply{Request: f.ID, Seq: f.Seq}
+	switch {
+	case state == slow || spun:
+		<-ctx.Done()
+		return nil, nil
+	case state == gone:
+		return nil, nil
+	case state == refused:
+		return nil, queue.ErrUnavailable
+	case state == foreign:
+		ack.Request = signedask.NewID()
+	case state == misnumbered:
+		ack.Seq++
+	}
+	reply, err := e.frames.SealReply(ack)
+	if err != nil {
+		return nil, err
+	}
+	return [][]byte{reply}, nil
+}
+
+// entryCase is how a case in a bubble has an entry forward a request to
+// "holder:incarnation" ([forwardInABubble]).
+type entryCase struct {
+	// answer is how the holder's node answers the nth request it is sent,
+	// from 1 ([holderNode]); nil, nothing serves the node's subject unless
+	// holding is set, which has it answer nothing until the case ends, its
+	// reply lost or late.
+	answer  func(n int, q openRequest) openReply
+	holding bool
+	// refusing has the entry's broker refuse every request to the holder's
+	// node ([nodeAsks]).
+	refusing bool
+	// pushAt, where set, is how long after Forward began the holder pushes
+	// the entry its response whole, "served" in one frame, as a holder that
+	// started the exchange does; leaveAt, where set, is when the client goes.
+	pushAt, leaveAt time.Duration
+	// giveUpAt, where set, is when Forward's caller stops waiting for the
+	// holder (its giveUp), and gaveUp has it stopped before Forward began.
+	giveUpAt time.Duration
+	gaveUp   bool
+}
+
+// forwarded is what became of a case's Forward: its outcome and reason, how
+// long after it began it returned, what it sent the holder's node, and what it
+// wrote.
+type forwarded struct {
+	outcome Outcome
+	why     string
+	took    time.Duration
+	sent    []sent
+	w       *httptest.ResponseRecorder
+}
+
+// sent is one request an entry sent the holder's node: how long after its
+// Forward began, and of which kind.
+type sent struct {
+	after time.Duration
+	kind  openKind
+}
+
+// wroteNothing reports whether the case's Forward wrote nothing at all.
+func (f forwarded) wroteNothing() bool {
+	return f.w.Code == http.StatusOK && f.w.Body.Len() == 0 && len(f.w.Header()) == 0
+}
+
+// forwardInABubble has an entry on its default clocks, alone on a memory
+// broker with the holder's node c has, forward one request to the holder, and
+// answers what became of it: every instant on the bubble's clock, the relay's
+// own, so each is exact.
+//
+//fixedwait:bubble
+func forwardInABubble(t *testing.T, c entryCase) forwarded {
+	t.Helper()
+	broker := memory.NewBroker()
+	asks := &nodeAsks{Fabric: startedOn(t, broker), opens: openChannel(t), guard: signedask.NewGuard(),
+		refusing: c.refusing}
+	rl, err := New(Options{
+		Fabric: asks, Name: "testrelay", Node: "entry", Owner: "entry:incarnation", Keyring: ring,
+		Admit: serveAll, Handler: http.NotFoundHandler(), Answers: queue.NewAnswerBudget(nil),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	holder := &holderNode{answer: c.answer, holding: c.holding, opens: openChannel(t), guard: signedask.NewGuard()}
+	if c.answer != nil || c.holding {
+		holder.serve(t, broker)
+	}
+	req, err := Read(httptest.NewRequest(http.MethodPost, "/x", nil))
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	giveUp := make(chan struct{})
+	if c.gaveUp {
+		close(giveUp)
+	}
+	w, began, done := httptest.NewRecorder(), time.Now(), make(chan forwarded, 1)
+	go func() {
+		outcome, why := rl.Forward(ctx, w, req, "holder:incarnation", giveUp)
+		done <- forwarded{outcome: outcome, why: why, took: time.Since(began), w: w}
+	}()
+	switch {
+	case c.pushAt > 0:
+		time.Sleep(c.pushAt)
+		if !pushResponse(t, broker, holder.named()) {
+			t.Error("the entry never acknowledged the response pushed it")
+		}
+	case c.leaveAt > 0:
+		time.Sleep(c.leaveAt)
+		leave()
+	case c.giveUpAt > 0:
+		time.Sleep(c.giveUpAt)
+		close(giveUp)
+	}
+	got := <-done
+	for _, a := range asks.seen() {
+		got.sent = append(got.sent, sent{after: a.at.Sub(began), kind: a.kind})
+	}
+	return got
+}
+
+// startedOn is a client of broker, started.
+func startedOn(t *testing.T, broker *memory.Broker) *memory.Queue {
+	t.Helper()
+	q := broker.Client()
+	if err := q.Start(t.Context()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	return q
+}
+
+// openChannel is the fleet's OPEN channel, as the case's relays sign it.
+func openChannel(t *testing.T) *signedask.Channel[openRequest, openReply] {
+	t.Helper()
+	opens, err := signedask.New[openRequest, openReply]("testrelay.open", ring)
+	if err != nil {
+		t.Fatalf("signedask.New: %v", err)
+	}
+	return opens
+}
+
+// nodeAsks is an entry's broker that keeps every request the entry sends the
+// holder's node subject — when, on the bubble's clock, the relay's own, and of
+// which kind — and refuses each where refusing is set, as both queue backends
+// refuse an ask while their node cannot reach the broker.
+type nodeAsks struct {
+	Fabric
+	opens    *signedask.Channel[openRequest, openReply]
+	guard    *signedask.Guard
+	refusing bool
+
+	mu    sync.Mutex
+	asked []askedNode
+}
+
+// askedNode is one request an entry sent the holder's node.
+type askedNode struct {
+	at   time.Time
+	kind openKind
+}
+
+func (a *nodeAsks) Ask(ctx context.Context, subject string, raw []byte, want int) ([][]byte, error) {
+	if subject != nodeSubject("testrelay", "holder") {
+		return a.Fabric.Ask(ctx, subject, raw, want)
+	}
+	q := a.opens.Admit(raw, a.guard, time.Now()).Request
+	a.mu.Lock()
+	a.asked = append(a.asked, askedNode{at: time.Now(), kind: q.Kind})
+	a.mu.Unlock()
+	if a.refusing {
+		return nil, queue.ErrUnavailable
+	}
+	return a.Fabric.Ask(ctx, subject, raw, want)
+}
+
+// seen is every request so far, in the order they were sent.
+func (a *nodeAsks) seen() []askedNode {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.asked)
+}
+
+// holderNode is the holder's node subject served on a broker, answering the nth
+// request it is sent (from 1), opened, with the reply answer has for it, or,
+// holding, nothing until the case ends; it keeps the exchange its OPENs name.
+type holderNode struct {
+	answer  func(n int, q openRequest) openReply
+	holding bool
+	opens   *signedask.Channel[openRequest, openReply]
+	guard   *signedask.Guard
+
+	mu       sync.Mutex
+	n        int
+	exchange string
+}
+
+// serve makes the node one of broker's, until the case ends.
+func (h *holderNode) serve(t *testing.T, broker *memory.Broker) {
+	t.Helper()
+	stop, err := startedOn(t, broker).Serve(t.Context(), nodeSubject("testrelay", "holder"),
+		queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
+			admitted := h.opens.Admit(raw, h.guard, time.Now())
+			if admitted.Disposition != signedask.Admitted {
+				return nil, fmt.Errorf("a request not to be taken: %s", admitted.Why)
+			}
+			q := admitted.Request
+			h.mu.Lock()
+			h.n++
+			n := h.n
+			if q.Kind == kindOpen {
+				h.exchange = q.Exchange
+			}
+			h.mu.Unlock()
+			if h.holding {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return h.opens.SealReply(h.answer(n, q))
+		})
+	if err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
+}
+
+// named is the exchange the node was last sent the OPEN of.
+func (h *holderNode) named() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.exchange
+}
+
+// forAnotherRequest is a holder's node's answer to any request: a reply the
+// fleet signed for another request, which does not open as the asker's.
+func forAnotherRequest(int, openRequest) openReply {
+	return openReply{Request: signedask.NewID(), Verdict: Serve}
+}
+
+// pushResponse pushes the entry of exchange, on broker, its response whole in
+// one frame, "served", and reports whether the entry acknowledged it.
+func pushResponse(t *testing.T, broker *memory.Broker, exchange string) bool {
+	t.Helper()
+	frames, err := signedask.New[frameRequest, frameReply]("testrelay.frame", ring)
+	if err != nil {
+		t.Fatalf("signedask.New: %v", err)
+	}
+	f := frameRequest{ID: signedask.NewID(), Deadline: time.Now().Add(pushWait), Exchange: exchange, Seq: 1,
+		Status: http.StatusOK, Body: []byte("served"), End: true}
+	sealed, err := frames.SealRequest(f)
+	if err != nil {
+		t.Fatalf("SealRequest: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), pushWait)
+	defer cancel()
+	replies, err := startedOn(t, broker).Ask(ctx, exchangeSubject("testrelay", exchange), sealed, 1)
+	if err != nil {
+		t.Fatalf("push: %v", err)
+	}
+	for _, raw := range replies {
+		if ack, _, err := frames.OpenReply(raw, f.ID); err == nil && ack.Seq == f.Seq {
+			return true
+		}
+	}
+	return false
+}
 
 // openOf is an OPEN of exchange for rl, carrying a request any holder rebuilds.
 func openOf(rl *Relay, exchange string) openRequest {
@@ -593,7 +960,7 @@ func TestAnOpenForAnotherIncarnationIsRerouted(t *testing.T) {
 	entry, _ := fleet(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran.Store(true) }), nil)
 	req, _ := Read(httptest.NewRequest(http.MethodGet, "/x", nil))
 	w := httptest.NewRecorder()
-	outcome, _ := entry.relay.Forward(t.Context(), w, req, "holder:an-earlier-incarnation")
+	outcome, _ := entry.relay.Forward(t.Context(), w, req, "holder:an-earlier-incarnation", nil)
 	if outcome != Rerouted {
 		t.Errorf("outcome = %q, want rerouted", outcome)
 	}
@@ -1243,7 +1610,7 @@ func TestAClientThatHangsUpBeforeItsOpenIsAnsweredRunsNothing(t *testing.T) {
 			t.Errorf("Read: %v", err)
 			return
 		}
-		if outcome, _ := entry.relay.Forward(r.Context(), w, req, holder.relay.Owner()); outcome != Unanswered {
+		if outcome, _ := entry.relay.Forward(r.Context(), w, req, holder.relay.Owner(), nil); outcome != Unanswered {
 			t.Errorf("an exchange whose client left during its open was %s; want %s", outcome, Unanswered)
 		}
 	}))
@@ -1363,19 +1730,197 @@ func TestAHolderThatStopsAnsweringCutsTheResponse(t *testing.T) {
 	}
 }
 
-// A HOLDER NOTHING ANSWERS FOR IS UNANSWERED, after its open is repeated, and
-// nothing is written — the entry is free to find the seat's holder again.
-func TestAnUnservedHolderIsUnanswered(t *testing.T) {
+// AN OPEN NOT ANSWERED IS SENT AGAIN NO SOONER THAN ITS ROUND TRIP, however it
+// came back: at once with nothing from a node nobody serves (its holder gone, as
+// both queue backends answer a subject nobody serves), with replies that do not
+// open, or refused by the broker. So Forward answers [Unanswered] once
+// [openTries] × [openWait] have passed, with the broker's reason or one naming
+// that span, then true; its CLOSE, sent once, waits for nothing past its ask,
+// and nothing is written. IN A BUBBLE, on its clock, the relay's: each instant
+// is exact.
+//
+// Mutations: send an OPEN again at once where its ask came back empty
+// (Relay.openOnce waiting out a refusal alone): its OPENs go at one instant:
+// red. Wait out the CLOSE's round trip too: Forward returns a try late: red.
+func TestAnUnansweredOpenWaitsOutItsRoundTrip(t *testing.T) {
 	t.Parallel()
-	entry, _ := fleet(t, http.NotFoundHandler(), fast)
-	req, _ := Read(httptest.NewRequest(http.MethodGet, "/x", nil))
-	w := httptest.NewRecorder()
-	outcome, why := entry.relay.Forward(t.Context(), w, req, "nobody:incarnation")
-	if outcome != Unanswered || why == "" {
-		t.Errorf("outcome = %q (%q), want unanswered with a reason", outcome, why)
+	spent := "the holder answered no open in " + (openTries * openWait).String()
+	for _, c := range []struct {
+		name  string
+		entry entryCase
+		why   string
+	}{
+		{name: "a node nobody serves", why: spent},
+		{name: "a node whose replies do not open", entry: entryCase{answer: forAnotherRequest}, why: spent},
+		{name: "a broker that refuses", entry: entryCase{refusing: true},
+			why: "the broker refused the open: " + queue.ErrUnavailable.Error()},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				got := forwardInABubble(t, c.entry)
+				if got.outcome != Unanswered || got.why != c.why {
+					t.Errorf("Forward answered %s (%q), want %s (%q)", got.outcome, got.why, Unanswered, c.why)
+				}
+				want := []sent{{0, kindOpen}, {openWait, kindOpen}, {2 * openWait, kindOpen},
+					{openTries * openWait, kindClose}}
+				wantSent(t, got, want)
+				if got.took != openTries*openWait {
+					t.Errorf("Forward returned %s after it began, want %s, as its CLOSE was sent",
+						got.took, openTries*openWait)
+				}
+				if !got.wroteNothing() {
+					t.Errorf("an unanswered relay wrote %d %v %q", got.w.Code, got.w.Header(), got.w.Body.String())
+				}
+			})
+		})
 	}
-	if w.Code != http.StatusOK || w.Body.Len() != 0 || len(w.Header()) != 0 {
-		t.Errorf("an unanswered relay wrote %d %v %q", w.Code, w.Header(), w.Body.String())
+}
+
+// WHAT AN OPEN WAITS FOR ENDS ITS TRIES AT ONCE: a reply it believes, the one
+// before it not opening; the exchange's first frame, which answers an OPEN as
+// surely, arriving while the entry waits out a try or while its ask still waits
+// for a reply the holder holds; and its client going away, in the first try or
+// the last, which is then the reason given, never a span of tries it cut short.
+// IN A BUBBLE, on its clock, the relay's: each instant is exact.
+//
+// Mutations: wait out the round trip whatever came back (Relay.openOnce), or
+// let a first frame end no try: Forward returns late: red. Give the tries' own
+// reason once the client went: red.
+func TestWhatAnOpenWaitsForEndsItsTriesAtOnce(t *testing.T) {
+	t.Parallel()
+	// refusesSecond answers the first request with a reply that does not
+	// open, and every later one with a refusal the entry believes.
+	refusesSecond := func(n int, q openRequest) openReply {
+		if n == 1 {
+			return forAnotherRequest(n, q)
+		}
+		return openReply{Request: q.ID, Verdict: Refuse, Why: "the run is over"}
+	}
+	for _, c := range []struct {
+		name    string
+		entry   entryCase
+		outcome Outcome
+		why     string
+		sent    []sent
+		// ended is when, after Forward began, what ends its tries happens.
+		ended time.Duration
+	}{
+		{name: "a believed reply", entry: entryCase{answer: refusesSecond}, outcome: Refused,
+			why: "the run is over", sent: []sent{{0, kindOpen}, {openWait, kindOpen}}, ended: openWait},
+		{name: "the exchange's first frame, its reply not opening",
+			entry:   entryCase{answer: forAnotherRequest, pushAt: openWait / 2},
+			outcome: Served, sent: []sent{{0, kindOpen}}, ended: openWait / 2},
+		{name: "the exchange's first frame, its reply held", entry: entryCase{holding: true, pushAt: openWait / 2},
+			outcome: Served, sent: []sent{{0, kindOpen}}, ended: openWait / 2},
+		{name: "the client going in the first try", entry: entryCase{leaveAt: openWait / 2},
+			outcome: Unanswered, why: "the client went away",
+			sent: []sent{{0, kindOpen}, {openWait / 2, kindClose}}, ended: openWait / 2},
+		{name: "the client going in the last try", entry: entryCase{leaveAt: 2*openWait + openWait/2},
+			outcome: Unanswered, why: "the client went away", sent: []sent{{0, kindOpen},
+				{openWait, kindOpen}, {2 * openWait, kindOpen}, {2*openWait + openWait/2, kindClose}},
+			ended: 2*openWait + openWait/2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				got := forwardInABubble(t, c.entry)
+				if got.outcome != c.outcome || got.why != c.why {
+					t.Errorf("Forward answered %s (%q), want %s (%q)", got.outcome, got.why, c.outcome, c.why)
+				}
+				wantSent(t, got, c.sent)
+				if got.took != c.ended {
+					t.Errorf("Forward returned %s after it began, want %s, as its tries ended", got.took, c.ended)
+				}
+				switch {
+				case c.outcome == Served && (got.w.Code != http.StatusOK || got.w.Body.String() != "served"):
+					t.Errorf("the relay wrote %d %q, want the response pushed it", got.w.Code, got.w.Body.String())
+				case c.outcome != Served && !got.wroteNothing():
+					t.Errorf("the relay wrote %d %v %q, want nothing", got.w.Code, got.w.Header(),
+						got.w.Body.String())
+				}
+			})
+		})
+	}
+}
+
+// AN OPEN WHOSE CALLER STOPS WAITING IS SENT NO MORE AND WAITED OUT NO MORE,
+// BUT ITS ASK UNDER WAY IS ANSWERED, and one given up before Forward began is
+// still sent once: so a node that is stopping, or a wait past its bound,
+// spends no more round trips on a holder that does not answer, and is still
+// served by one that does. The reason keeps what a try said, else says the
+// holder answered none before the caller stopped waiting, never a span of
+// tries not run. IN A BUBBLE, on its clock, the relay's: each instant is exact.
+//
+// Mutations: wait out the round trip whatever giveUp says (Relay.openOnce), or
+// send the next OPEN all the same (Relay.open): red. End the ask under way too,
+// or send nothing once given up: the held reply and the answering holder: red.
+func TestAnOpenWhoseCallerStopsWaitingIsSentNoMoreButAnswered(t *testing.T) {
+	t.Parallel()
+	gaveUp := "the holder answered no open before this node stopped waiting"
+	servesAll := func(_ int, q openRequest) openReply { return openReply{Request: q.ID, Verdict: Serve} }
+	for _, c := range []struct {
+		name    string
+		entry   entryCase
+		outcome Outcome
+		why     string
+		sent    []sent
+		took    time.Duration
+	}{
+		{name: "nobody serving, given up while a try waits out its round trip",
+			entry: entryCase{giveUpAt: openWait / 2}, outcome: Unanswered, why: gaveUp,
+			sent: []sent{{0, kindOpen}, {openWait / 2, kindClose}}, took: openWait / 2},
+		{name: "nobody serving, given up in the last try", entry: entryCase{giveUpAt: 2*openWait + openWait/2},
+			outcome: Unanswered, why: gaveUp, sent: []sent{{0, kindOpen}, {openWait, kindOpen},
+				{2 * openWait, kindOpen}, {2*openWait + openWait/2, kindClose}}, took: 2*openWait + openWait/2},
+		{name: "nobody serving, given up before it began", entry: entryCase{gaveUp: true},
+			outcome: Unanswered, why: gaveUp, sent: []sent{{0, kindOpen}, {0, kindClose}}},
+		{name: "a broker that refuses, given up before it began", entry: entryCase{refusing: true, gaveUp: true},
+			outcome: Unanswered, why: "the broker refused the open: " + queue.ErrUnavailable.Error(),
+			sent: []sent{{0, kindOpen}, {0, kindClose}}},
+		// The CLOSE waits out its round trip too: the holder holds every reply.
+		{name: "the holder holding its reply, given up while it is asked",
+			entry: entryCase{holding: true, giveUpAt: openWait / 2}, outcome: Unanswered, why: gaveUp,
+			sent: []sent{{0, kindOpen}, {openWait, kindClose}}, took: 2 * openWait},
+		{name: "the holder answering, given up before it began",
+			entry:   entryCase{answer: servesAll, pushAt: openWait / 2, gaveUp: true},
+			outcome: Served, sent: []sent{{0, kindOpen}}, took: openWait / 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				got := forwardInABubble(t, c.entry)
+				if got.outcome != c.outcome || got.why != c.why {
+					t.Errorf("Forward answered %s (%q), want %s (%q)", got.outcome, got.why, c.outcome, c.why)
+				}
+				wantSent(t, got, c.sent)
+				if got.took != c.took {
+					t.Errorf("Forward returned %s after it began, want %s", got.took, c.took)
+				}
+				switch {
+				case c.outcome == Served && (got.w.Code != http.StatusOK || got.w.Body.String() != "served"):
+					t.Errorf("the relay wrote %d %q, want the response pushed it", got.w.Code, got.w.Body.String())
+				case c.outcome != Served && !got.wroteNothing():
+					t.Errorf("the relay wrote %d %v %q, want nothing", got.w.Code, got.w.Header(),
+						got.w.Body.String())
+				}
+			})
+		})
+	}
+}
+
+// wantSent fails t unless the case's entry sent the holder's node exactly
+// want, each when want has it.
+func wantSent(t *testing.T, got forwarded, want []sent) {
+	t.Helper()
+	if len(got.sent) != len(want) {
+		t.Errorf("the entry sent the holder's node %d requests, want %d", len(got.sent), len(want))
+	}
+	for i := range min(len(got.sent), len(want)) {
+		if g, w := got.sent[i], want[i]; g != w {
+			t.Errorf("request %d was a %s %s after Forward began, want a %s %s after", i+1, g.kind, g.after,
+				w.kind, w.after)
+		}
 	}
 }
 
@@ -1386,8 +1931,7 @@ func TestAFramePushedAgainIsWrittenOnce(t *testing.T) {
 	t.Parallel()
 	entry, _ := fleet(t, http.NotFoundHandler(), nil)
 	rl := entry.relay
-	in := &inbound{rl: rl, id: "EX", frames: make(chan delivery), stopped: make(chan struct{}),
-		guard: signedask.NewGuard()}
+	in := newInbound(rl, "EX")
 	var written bytes.Buffer
 	go func() {
 		for d := range in.frames {
@@ -1423,6 +1967,192 @@ func TestAFramePushedAgainIsWrittenOnce(t *testing.T) {
 	}
 	if got := written.String(); got != "one two" {
 		t.Errorf("the client read %q, want each frame once", got)
+	}
+}
+
+// A PUSH NOT ACKNOWLEDGED WAITS OUT ITS ROUND TRIP HOWEVER IT CAME BACK, so an
+// entry heard from no more costs its exchange the idle bound, never a spin:
+// each push comes back at once with nothing (its entry gone, as both queue
+// backends answer a subject nobody serves), refused (a broker out of reach),
+// or with a reply that does not open or acknowledges another frame (each a
+// [pushedEntry] state), and the holder pushes again no sooner than [pushWait]
+// after the last, until the idle bound since the last acknowledgement ends the
+// exchange and cancels its request, within a round trip of it. IN A BUBBLE, on
+// its clock, the relay's: a push made again at once is one at the same instant.
+//
+// Mutation: push again at once on any of the four (Relay.pushOnce returning
+// before its round trip): that state's pushes come at one instant: red.
+func TestAnUnacknowledgedPushWaitsOutItsRoundTrip(t *testing.T) {
+	t.Parallel()
+	for _, state := range []entryState{gone, refused, foreign, misnumbered} {
+		t.Run(string(state), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				entry := newPushedEntry(t)
+				cancelled := make(chan time.Time, 1)
+				rl := bubbledOn(t, entry, serveAll, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusOK)
+					http.NewResponseController(w).Flush()
+					<-r.Context().Done()
+					cancelled <- time.Now()
+				}))
+				if rep := openOn(t, rl, "EXCHANGE"); rep.Verdict != Serve {
+					t.Fatalf("verdict = %s, want serve", rep.Verdict)
+				}
+				synctest.Wait()
+				heard := time.Now()
+				if got := entry.seen(); len(got) != 1 || got[0].seq != 1 || !got[0].at.Equal(heard) {
+					t.Fatalf("the holder pushed %d frames once its exchange opened, want the status frame alone",
+						len(got))
+				}
+				entry.answering(state)
+				time.Sleep(pastEveryTimer(rl))
+				synctest.Wait()
+				afterwards := entry.seen()[1:]
+				if len(afterwards) == 0 {
+					t.Fatalf("the holder never pushed again to a %s entry", state)
+				}
+				for i := 1; i < len(afterwards); i++ {
+					if since := afterwards[i].at.Sub(afterwards[i-1].at); since < rl.clock.pushWait {
+						t.Fatalf("push %d to a %s entry came %s after the one before it, sooner than a "+
+							"round trip (%s)", i+1, state, since, rl.clock.pushWait)
+					}
+				}
+				select {
+				case at := <-cancelled:
+					if since := at.Sub(heard); since <= rl.clock.idle || since > rl.clock.idle+rl.clock.pushWait {
+						t.Errorf("the exchange's request was cancelled %s after its last acknowledgement, "+
+							"want past the idle bound (%s) by no more than a round trip (%s)", since,
+							rl.clock.idle, rl.clock.pushWait)
+					}
+				default:
+					t.Errorf("the exchange of a %s entry was never ended", state)
+				}
+				if !rl.answering(0) {
+					t.Errorf("the holder still answers the exchange of a %s entry", state)
+				}
+			})
+		})
+	}
+}
+
+// A PUSH WAITS OUT ITS OWN ROUND TRIP AND NO MORE: an acknowledged frame lets
+// the next go the instant it is written, the first frame included, and a frame
+// whose entry holds the acknowledgement past the round trip, its client slow
+// ([pushedEntry]'s slow), is pushed again the moment that round trip has
+// passed, not a round trip later. So neither a healthy exchange nor a slow
+// reader waits for what a push to an entry that is gone costs.
+//
+// IN A BUBBLE, on its clock, the relay's: each push's instant is exact.
+//
+// Mutations: wait out the round trip after an acknowledged push too: the
+// second frame goes a round trip late: red. Wait a round trip more once an ask
+// has ended empty: the slow frame is pushed again a round trip late: red.
+func TestAPushWaitsOutItsOwnRoundTripAndNoMore(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		entry := newPushedEntry(t)
+		write := make(chan string)
+		rl := bubbledOn(t, entry, serveAll, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			http.NewResponseController(w).Flush()
+			for {
+				select {
+				case s := <-write:
+					fmt.Fprint(w, s)
+				case <-r.Context().Done():
+					return
+				}
+			}
+		}))
+		if rep := openOn(t, rl, "EXCHANGE"); rep.Verdict != Serve {
+			t.Fatalf("verdict = %s, want serve", rep.Verdict)
+		}
+		synctest.Wait()
+		opened := time.Now()
+		write <- "healthy"
+		synctest.Wait()
+		entry.answering(slow)
+		write <- "slow"
+		synctest.Wait()
+		entry.answering(reading)
+		time.Sleep(rl.clock.pushWait)
+		synctest.Wait()
+		got, want := entry.seen(), []pushed{
+			{at: opened, seq: 1, state: reading},
+			{at: opened, seq: 2, state: reading},
+			{at: opened, seq: 3, state: slow},
+			{at: opened.Add(rl.clock.pushWait), seq: 3, state: reading},
+		}
+		if len(got) != len(want) {
+			t.Errorf("the holder pushed %d times, want %d", len(got), len(want))
+		}
+		for i := range min(len(got), len(want)) {
+			if g, w := got[i], want[i]; !g.at.Equal(w.at) || g.seq != w.seq || g.state != w.state {
+				t.Errorf("push %d was of frame %d, %s after the exchange opened, to a %s entry; want frame %d, %s "+
+					"after, to a %s entry", i+1, g.seq, g.at.Sub(opened), g.state, w.seq, w.at.Sub(opened), w.state)
+			}
+		}
+	})
+}
+
+// A PUSH ENDS WITH ITS EXCHANGE: a CLOSE that arrives while a push waits for
+// its acknowledgement, or waits out the round trip of one that came back
+// empty, retires the exchange at that instant, never once the push's round
+// trip has passed. IN A BUBBLE, on its clock, the relay's.
+//
+// Mutation: bound a push's round trip by a context its exchange does not end
+// (Relay.pushOnce): the exchange outlives its CLOSE: red.
+func TestAPushEndsWithItsExchange(t *testing.T) {
+	t.Parallel()
+	for _, state := range []entryState{slow, gone} {
+		t.Run(string(state), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				entry := newPushedEntry(t)
+				write := make(chan string)
+				rl, err := New(Options{Fabric: entry, Name: "testrelay", Node: "holder", Owner: "holder:incarnation",
+					Keyring: ring, Admit: serveAll, Answers: queue.NewAnswerBudget(nil),
+					Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						w.WriteHeader(http.StatusOK)
+						http.NewResponseController(w).Flush()
+						select {
+						case s := <-write:
+							fmt.Fprint(w, s)
+						case <-r.Context().Done():
+							return
+						}
+						<-r.Context().Done()
+					})})
+				if err != nil {
+					t.Fatalf("New: %v", err)
+				}
+				stop, err := rl.Serve(t.Context())
+				if err != nil {
+					t.Fatalf("Serve: %v", err)
+				}
+				t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
+				if rep := openOn(t, rl, "EXCHANGE"); rep.Verdict != Serve {
+					t.Fatalf("verdict = %s, want serve", rep.Verdict)
+				}
+				// A MOMENT ON, so a push answered at once is no repeat at its
+				// predecessor's instant, which [pushedEntry] holds to its bound.
+				time.Sleep(rl.clock.pushWait / 2)
+				entry.answering(state)
+				write <- "more"
+				time.Sleep(rl.clock.pushWait / 2)
+				if rep, err := sendOn(t.Context(), rl, kindClose, "EXCHANGE"); err != nil || rep.Verdict != Serve {
+					t.Fatalf("the CLOSE was answered %q (%v), want it taken", rep.Verdict, err)
+				}
+				synctest.Wait()
+				if got := entry.seen(); len(got) != 2 || got[1].seq != 2 {
+					t.Errorf("the holder pushed %d frames, want the status and the one its CLOSE cut short", len(got))
+				}
+				if !rl.answering(0) {
+					t.Errorf("the holder still answers an exchange closed mid-push to a %s entry", state)
+				}
+			})
+		})
 	}
 }
 

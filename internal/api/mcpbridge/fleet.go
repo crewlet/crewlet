@@ -159,7 +159,10 @@ var unverified = miss{kind: missUnexpected, reason: "the node this call reached 
 // measured in a lease's lifetime, so the ceiling only has to keep a call from
 // waking far more often than the lease can change; the base answers the
 // common case — a holder a moment from finishing taking the seat — within a
-// round trip or two.
+// round trip or two. Each pause follows an attempt, and one at a holder that
+// answers nothing first spends the relay's tries (three two-second round
+// trips, internal/httprelay), so through a dead holder's lease a call reads it
+// every six to eight seconds: still a fraction of the lifetime it waits out.
 const (
 	holderRetryBase    = 100 * time.Millisecond
 	holderRetryCeiling = 2 * time.Second
@@ -169,13 +172,14 @@ const (
 // holder answers it, here or relayed, or the call waits for one that can. The
 // holder is the one its seat's lease names ([route]).
 //
-// A STOPPING NODE WAITS FOR NO HOLDER ([Bridge.Shutdown]). A waiting call has
-// been taken by no node, and one that kept waiting would hold the listener
-// busy through the graceful stop (up to [FleetOptions.HolderWait], two
-// seat-lease lifetimes) and then be cut, which a box's client reads as a
-// broken connection, not a retry. So the wait ends at shutdown with an answer
-// that this node is draining and when to retry, landing on a node that stays.
-// A call already handed to its holder finishes, as [Bridge.forwardPoll] has it.
+// A STOPPING NODE WAITS FOR NO HOLDER ([Bridge.Shutdown]): a call kept waiting
+// held the listener through the graceful stop and was then cut, which a box's
+// client reads as a broken connection, not a retry; answered that this node is
+// draining, it retries on a node that stays. AND THE WAIT ENDS AT
+// [FleetOptions.HolderWait]. Either end reaches into the relay's open, which
+// then sends no OPEN after the ask under way and waits out none
+// ([httprelay.Relay.Forward]), so a gone holder's tries are not spent past it.
+// A call its holder takes finishes, as [Bridge.forwardPoll] has it.
 func (b *Bridge) forward(w http.ResponseWriter, r *http.Request, sub subject, f *fleet) {
 	req, err := httprelay.Read(r)
 	switch {
@@ -188,6 +192,16 @@ func (b *Bridge) forward(w http.ResponseWriter, r *http.Request, sub subject, f 
 	}
 	ctx := r.Context()
 	deadline := time.Now().Add(f.holderWait)
+	// waiting ends with the wait (above), at its bound or at shutdown.
+	waiting, stop := context.WithDeadline(ctx, deadline)
+	defer stop()
+	go func() {
+		select {
+		case <-b.shutdown:
+			stop()
+		case <-waiting.Done():
+		}
+	}()
 	const holds = "which holds the run's seat"
 	var why string
 	for attempt := 0; ; attempt++ {
@@ -201,7 +215,7 @@ func (b *Bridge) forward(w http.ResponseWriter, r *http.Request, sub subject, f 
 			// THE HOLDER IS ASKED THE SAME WAY WHEREVER IT IS, this node
 			// included: one path decides every call, and a node's own
 			// relay answers it as a peer's would.
-			outcome, reason := f.relay.Forward(ctx, w, req, owner)
+			outcome, reason := f.relay.Forward(ctx, w, req, owner, waiting.Done())
 			node := config.IncarnationNode(owner)
 			switch outcome {
 			case httprelay.Served:

@@ -482,21 +482,32 @@ func (rl *Relay) push(ctx context.Context, ex *exchange) {
 }
 
 // pushOnce pushes one frame and waits up to [pushWait] for its
-// acknowledgement.
+// acknowledgement. One acknowledged returns at once; one not returns only once
+// that round trip has passed, however the ask ended — the broker refused it,
+// or it came back at once with nothing — so a frame is pushed at most once a
+// round trip (the package doc's "Both sides know when the other has gone"),
+// unless its exchange ends first (ctx), which ends the ask and the wait alike.
 func (rl *Relay) pushOnce(ctx context.Context, subject string, f frameRequest) (frameReply, bool) {
+	askCtx, done := rl.time.WithTimeout(ctx, rl.clock.pushWait)
+	defer done()
+	if ack, ok := rl.askFrame(askCtx, subject, f); ok {
+		return ack, true
+	}
+	<-askCtx.Done()
+	return frameReply{}, false
+}
+
+// askFrame pushes one frame under ctx, and answers the acknowledgement that came
+// back for it, if one did.
+func (rl *Relay) askFrame(ctx context.Context, subject string, f frameRequest) (frameReply, bool) {
 	f.ID, f.Deadline = signedask.NewID(), rl.time.Now().Add(rl.clock.pushWait)
 	sealed, err := rl.frames.SealRequest(f)
 	if err != nil {
 		log.ErrorContext(ctx, "relay_frame_unsealed", "relay", rl.name, "error", err.Error())
 		return frameReply{}, false
 	}
-	askCtx, done := rl.time.WithTimeout(ctx, rl.clock.pushWait)
-	defer done()
-	replies, err := rl.fabric.Ask(askCtx, subject, sealed, 1)
+	replies, err := rl.fabric.Ask(ctx, subject, sealed, 1)
 	if err != nil {
-		// THE BROKER, not the entry: waited out here so a broker that is
-		// down costs this exchange its idle bound rather than a spin.
-		<-askCtx.Done()
 		return frameReply{}, false
 	}
 	for _, raw := range replies {
