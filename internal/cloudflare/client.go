@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/integration"
 )
@@ -486,6 +487,27 @@ func (c *Client) Zones(ctx context.Context) ([]Zone, error) {
 		return len(rows), nil
 	})
 	return out, err
+}
+
+// ZoneNamed reads the account's zone named name, reporting whether the token
+// sees one. A read that failed is an error, never an absent zone.
+func (c *Client) ZoneNamed(ctx context.Context, name string) (Zone, bool, error) {
+	var rows []struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	}
+	query := url.Values{"account.id": {c.account}, "name": {name}}
+	if _, err := c.do(ctx, http.MethodGet, "/zones", query, nil, &rows); err != nil {
+		return Zone{}, false, err
+	}
+	// CLOUDFLARE FILTERS BY NAME, and the answer is still held to it.
+	for _, row := range rows {
+		if row.ID != "" && config.CloudflareZoneKey(row.Name) == config.CloudflareZoneKey(name) {
+			return Zone(row), true, nil
+		}
+	}
+	return Zone{}, false, nil
 }
 
 // Policy is one statement of a token's policy. Resources is Cloudflare's own

@@ -8230,6 +8230,21 @@
     "providers": {
       "$ref": "#/$defs/Providers"
     },
+    "public_hosts": {
+      "description": "The company's own public hosts on no integrated DNS (www.acme.example), which a check may read anonymously over https. Its Cloudflare zones and the atlas's public addresses are read without listing them.",
+      "items": {
+        "type": [
+          "string",
+          "number",
+          "boolean",
+          "null"
+        ]
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
     "roles": {
       "description": "Seats belonging to no unit.",
       "items": {

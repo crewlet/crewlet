@@ -12,14 +12,16 @@ import (
 
 // What the atlas reads as one installation (ADR-0131): the repositories it
 // covers, each one's workflows with their last result on the default branch,
-// and the environments its deployments name.
+// and the environments its deployments name; a check's probes read runs and
+// deployments the same way (checkprobe.go).
 //
 // # Closed rows
 //
-// Every row decodes the fields the atlas maps and no other. A person's login
-// or email (a run's actor, a deployment's creator, a head commit's author), a
-// deployment's payload, a status's description and log address are never
-// decoded, so nothing a later change could map by accident is in memory.
+// Every row decodes the fields the atlas maps or a probe observes and no
+// other. A person's login or email (a run's actor, a deployment's creator, a
+// head commit's author), a deployment's payload, a status's description and
+// log address, and a run's title are never decoded, so nothing a later change
+// could map by accident is in memory.
 
 // InventoryRepo is a repository as the atlas reads it.
 type InventoryRepo struct {
@@ -48,12 +50,23 @@ type Deployment struct {
 	ID          int64  `json:"id"`
 	Environment string `json:"environment"`
 	Transient   bool   `json:"transient_environment"`
+	SHA         string `json:"sha"`
 }
 
 // DeploymentStatus is the newest status of one deployment.
 type DeploymentStatus struct {
 	State          string `json:"state"`
 	EnvironmentURL string `json:"environment_url"`
+	UpdatedAt      string `json:"updated_at"`
+}
+
+// WorkflowRun is one run of a workflow: never its title, actor or commit.
+type WorkflowRun struct {
+	ID         int64  `json:"id"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	HeadSHA    string `json:"head_sha"`
+	UpdatedAt  string `json:"updated_at"`
 }
 
 // inventoryPageSize is GitHub's per_page maximum on every listing here.
@@ -148,6 +161,31 @@ func (r installationReader) lastConclusions(ctx context.Context, repo, branch st
 	return out, nil
 }
 
+// latestRun is the newest run of the workflow file in repo, on branch where
+// one is named and completed where asked; false for a workflow with none.
+func (r installationReader) latestRun(ctx context.Context, repo, file, branch string,
+	completed bool) (WorkflowRun, bool, error) {
+
+	var body struct {
+		Runs []WorkflowRun `json:"workflow_runs"`
+	}
+	params := url.Values{"per_page": {"1"}}
+	if branch != "" {
+		params.Set("branch", branch)
+	}
+	if completed {
+		params.Set("status", "completed")
+	}
+	path := inventoryPath(repo) + "/actions/workflows/" + url.PathEscape(file) + "/runs"
+	if err := r.get(ctx, path, params, &body); err != nil {
+		return WorkflowRun{}, false, err
+	}
+	if len(body.Runs) == 0 {
+		return WorkflowRun{}, false, nil
+	}
+	return body.Runs[0], true, nil
+}
+
 // latestDeployments is the newest deployment to each lasting environment of
 // a repository, newest first, over its [deploymentPages] newest pages. A
 // transient environment (a preview) is left out: it is gone by design.
@@ -171,6 +209,20 @@ func (r installationReader) latestDeployments(ctx context.Context, repo string) 
 		}
 	}
 	return out, nil
+}
+
+// latestDeployment is repo's newest deployment to environment; false for an
+// environment nothing was deployed to.
+func (r installationReader) latestDeployment(ctx context.Context, repo, environment string) (Deployment, bool, error) {
+	var rows []Deployment
+	params := url.Values{"environment": {environment}, "per_page": {"1"}}
+	if err := r.get(ctx, inventoryPath(repo)+"/deployments", params, &rows); err != nil {
+		return Deployment{}, false, err
+	}
+	if len(rows) == 0 {
+		return Deployment{}, false, nil
+	}
+	return rows[0], true, nil
 }
 
 // deploymentStatus is a deployment's newest status; false for a deployment
@@ -198,12 +250,17 @@ func (r installationReader) branchHead(ctx context.Context, repo, branch string)
 			SHA string `json:"sha"`
 		} `json:"object"`
 	}
-	parts := strings.Split(branch, "/")
+	err := r.get(ctx, inventoryPath(repo)+"/git/ref/heads/"+refPath(branch), nil, &out)
+	return out.Object.SHA, err
+}
+
+// refPath is a git ref as a REST path, each of its segments escaped.
+func refPath(ref string) string {
+	parts := strings.Split(ref, "/")
 	for i, part := range parts {
 		parts[i] = url.PathEscape(part)
 	}
-	err := r.get(ctx, inventoryPath(repo)+"/git/ref/heads/"+strings.Join(parts, "/"), nil, &out)
-	return out.Object.SHA, err
+	return strings.Join(parts, "/")
 }
 
 // TreeEntry is one entry of a commit's tree.
