@@ -10,6 +10,9 @@
   - `internal/api/setupapi.TestTheSettingsRouteWritesASettingAndNeverACredential`
   - `internal/api/setupapi.TestARequirementIsCheckedInWordsAndBudgeted`
   - `internal/assistant/catalog.TestEveryWriteIsPreviewedFromTheObjectAsItIsNow`
+  - `internal/assistant/setupplan.TestTheLiveSetupOutranksAStoredCheck`
+  - `internal/api/setupapi.TestASettingPreparedAtOneRevisionIsNotSavedOverALaterOne`
+  - `internal/assistant/catalog.TestASetupSettingIsNeverAGenericChange`
 - **Tag-status:** unreleased
 
 ## The decision
