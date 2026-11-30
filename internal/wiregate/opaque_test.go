@@ -90,6 +90,7 @@ var opaqueFields = func() map[string]carried {
 		"internal/backup.StreamArtifact.config":                {reason: "nats-server's own stream configuration, as it marshals it"},
 		"internal/backup.StreamArtifact.state":                 {reason: "nats-server's own stream state, as it marshals it"},
 		"internal/worklet.HistoryEntry.fields":                 {types: []string{"internal/worklet.Delta"}},
+		"internal/worklet.Watch.check":                         {types: []string{"internal/check.Spec"}},
 		"internal/api/mcpapi.ApprovalAnswer.revision":          {types: []string{"internal/config.Warning", "internal/api/configapi.checkedWarning", "internal/config.Derived"}},
 		"internal/api/mcpapi.ChangesAnswer.revision":           {types: []string{"internal/config.Warning", "internal/api/configapi.checkedWarning", "internal/config.Derived"}},
 		"internal/api/configapi.Change.from":                   {types: []string{"internal/config.Company"}},
