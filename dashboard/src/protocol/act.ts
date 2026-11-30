@@ -31,9 +31,11 @@
  *    yet: the floor rises, and the reads wait for it;
  *  - `unknown` — nobody can say whether it landed: the connection dropped
  *    after the request left, a gateway gave up, or the engine itself said so.
- *    ASKED AGAIN HERE under the same `opId` ([CONFIRM_WAITS_MS]), which finds
- *    the first attempt's write rather than making a second; still unknown, it
- *    is the person's to retry, under the same `opId` again;
+ *    ASKED AGAIN HERE under the same `opId` after the wait the engine named
+ *    on it, up to [CONFIRM_ASKS] times, which finds the first attempt's write
+ *    rather than making a second; one that named no wait (a lost answer, an
+ *    unvouched outcome, a zero), or still unknown, is the person's to retry,
+ *    under the same `opId` again;
  *  - `refused` — the engine said no, with a code from `contract/errors.ts`
  *    and the sentence a person is shown for it.
  *
@@ -48,6 +50,7 @@ import { ACTIONS } from "../contract/actions.ts";
 import { session, type SessionDomain, type SessionFloors } from "./session.ts";
 import { layoutOpID } from "./gate.ts";
 import { isAbort, pathSegment, rest, RestError } from "./rest.ts";
+import { retryAfterMs } from "./retry.ts";
 import {
   CONNECTION_DROPPED,
   writeFailed,
@@ -106,6 +109,11 @@ export type ActResult =
       opId: string;
       /** What is known about why nobody knows. */
       reason: string;
+      /**
+       * The wait the engine named before the same press may be sent again,
+       * in milliseconds (`retryAfterMs`); absent where it named none.
+       */
+      retryAfterMs?: number;
     }
   | {
       kind: "refused";
@@ -166,16 +174,21 @@ export interface ActOptions {
   signal?: AbortSignal;
   /** The floors a write raises. The tab's own unless a suite brings one. */
   floors?: SessionFloors;
-  /** Called before each wait to ask an unknown answer again ([CONFIRM_WAITS_MS]). */
+  /** Called before each wait to ask an unknown answer again ([CONFIRM_ASKS]). */
   onRecheck?: () => void;
 }
 
 /**
- * The waits before an unknown answer is asked again under its key: a write
- * that lands under a slow store shows within a second or two (a broker stall
- * is a few), and past about seven a person is better offered the Retry.
+ * How many times an unknown answer is asked again under its key, each after
+ * the wait the engine named on it; an answer naming none is never asked again
+ * on a timer, since no wait the client picks is the engine's.
+ *
+ * THREE: the engine names two seconds for a write it could not decide
+ * (`authz.RetryUndecidedSeconds`), and a write that lands under a slow store
+ * shows within a second or two (a broker stall is a few); past three such
+ * waits, about six seconds, a person is better offered the Retry.
  */
-export const CONFIRM_WAITS_MS: readonly number[] = [1000, 2000, 4000];
+export const CONFIRM_ASKS = 3;
 
 /** Resolves after ms, or rejects as an abort ([isAbort]) once signal aborts. */
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
@@ -242,10 +255,10 @@ export async function act<T extends ActionTool>(
   // be the first attempt's own effect (a name it took), so it stays unknown.
   // A write keyed on state rather than the key is never asked again.
   const reask = (ACTIONS[tool] as { reask?: boolean }).reask !== false;
-  for (const wait of reask ? CONFIRM_WAITS_MS : []) {
-    if (result.kind !== "unknown") break;
+  for (let asked = 0; reask && asked < CONFIRM_ASKS; asked++) {
+    if (result.kind !== "unknown" || result.retryAfterMs === undefined) break;
     options.onRecheck?.();
-    await pause(wait, options.signal);
+    await pause(result.retryAfterMs, options.signal);
     const again = await attempt(tool, args, opId, options);
     if (again.kind === "refused") break;
     result = again;
@@ -302,7 +315,17 @@ function refusalOf(
   floors: SessionFloors,
 ): ActResult {
   const failed = writeFailed(err);
-  if (failed.kind === "unknown") return { kind: "unknown", tool, opId, reason: failed.reason };
+  if (failed.kind === "unknown") {
+    // THE ENGINE'S WAIT, where its 503 named one; none for no answer at all.
+    const wait = err.retryHint === null ? null : retryAfterMs(err.retryHint);
+    return {
+      kind: "unknown",
+      tool,
+      opId,
+      reason: failed.reason,
+      ...(wait === null ? {} : { retryAfterMs: wait }),
+    };
+  }
   // THE SCREEN IS OUT OF DATE: ask again every question the write would have
   // moved, without raising a floor, since nothing of this tab's landed.
   if (failed.lookAgain) {

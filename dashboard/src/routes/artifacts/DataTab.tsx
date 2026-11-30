@@ -21,7 +21,9 @@ import {
   TableTextCell,
   Tag,
   downloadText,
+  sheetLabels,
   useToast,
+  type SheetSyncState,
 } from "@crewlethq/ui";
 import { ArrowDownToLineGlyph } from "@crewlethq/icons/glyphs";
 import { useParam } from "~/app/router.tsx";
@@ -53,7 +55,7 @@ import {
   roleIncludes,
 } from "~/lib/artifacts/words.ts";
 import { SchemaEditor } from "./SchemaEditor.tsx";
-import { sheetCollections, useSheetParam } from "./SheetView.tsx";
+import { sheetCollections, unconfirmedSyncWords, useSheetParam } from "./SheetView.tsx";
 import { useRowDelete } from "./RowDelete.tsx";
 
 const VIEWS = ["rows", "schema", "history"] as const;
@@ -223,6 +225,17 @@ function Rows({
     name,
     collection ? roleIncludes(role, collection.delete) : false,
   );
+  // NEVER "not saved" OF A CHANGE NOBODY COULD CONFIRM: it may have landed.
+  const unconfirmed = store.unconfirmedCount;
+  const labels = useMemo(
+    () => ({
+      sync: (state: SheetSyncState) =>
+        (!state.offline &&
+          unconfirmedSyncWords(state.failed ?? 0, unconfirmed, state.refused ?? 0)) ||
+        sheetLabels().sync(state),
+    }),
+    [unconfirmed],
+  );
   if (!collection)
     return (
       <EmptyState
@@ -268,6 +281,7 @@ function Rows({
             : undefined
         }
         sync={{ ...store.pending.sync(false), failed: store.unsettledCount }}
+        labels={labels}
         onRetry={() => void store.retry()}
         onDismissRefused={() => store.pending.dismissAll()}
       />

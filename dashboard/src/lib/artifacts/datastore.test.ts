@@ -51,16 +51,22 @@ function page(docs: DataDoc[], through: number): DataDocPage {
   };
 }
 
-/** A store over a socket whose collection read answers `read`, and a write the suite decides. */
+/**
+ * A store over a socket whose collection read answers `read`, a one-document
+ * read `readDoc`, and a write the suite decides.
+ */
 function store(
   read: () => Promise<DataDocPage>,
   write: (req: KeyedRequest) => Promise<KeyedAnswer>,
   schema: unknown = {},
+  readDoc: (id: string) => Promise<DataDoc> = async () => {
+    throw new Error("not asked in this suite");
+  },
 ) {
-  const query = vi.fn(async (kind: string) => {
+  const query = vi.fn(async (kind: string, params?: { doc?: string }) => {
     if (kind === "artifact_data") return read();
     if (kind === "artifact_data_schema") return schema;
-    if (kind === "artifact_data_doc") throw new Error("not asked in this suite");
+    if (kind === "artifact_data_doc") return readDoc(params?.doc ?? "");
     return {};
   });
   const sent: KeyedRequest[] = [];
@@ -172,12 +178,12 @@ describe("a new row", () => {
     const id = s.addRow("rows");
     expect(sent).toHaveLength(1);
     await afterMicrotasks();
-    expect(s.addRefusal).not.toBeNull();
+    expect(s.addNotice).not.toBeNull();
     // The row it drew goes, and the reason stays until the reader dismisses it.
     expect(fieldsOf(s, id)).toBeUndefined();
-    expect(s.addRefusal).toMatch(/^Not saved: /);
-    s.dismissAddRefusal();
-    expect(s.addRefusal).toBeNull();
+    expect(s.addNotice).toMatch(/^Not saved: /);
+    s.dismissAddNotice();
+    expect(s.addNotice).toBeNull();
     s.stop();
   });
 
@@ -404,6 +410,59 @@ describe("an edit", () => {
     s.stop();
   });
 
+  // EACH WRITE SETTLES ONLY WHAT IT DREW: an earlier edit of a cell, refused
+  // or applied with its push in, leaves a later edit's value drawn while
+  // that one is out.
+  // Mutation: settle whatever is drawn at the earlier write's cells, and the
+  // cell reads "Old" after the refusal, or "A" after the push, under the
+  // later edit's pending mark.
+  test.each([
+    [
+      "refused",
+      {
+        kind: "refused",
+        text: "Refused",
+        stale: false,
+        error: new RestError(422, { error: "invalid", verdict: "invalid" }),
+      } as KeyedAnswer,
+    ],
+    ["applied", applied(4, 4)],
+  ])("%s, leaves a later edit of the same cell drawn", async (_, earlier) => {
+    const answers: ((a: KeyedAnswer) => void)[] = [];
+    const { s } = store(
+      async () => page([doc("r1", 3, { name: "Old" })], 3),
+      () => new Promise((resolve) => answers.push(resolve)),
+    );
+    await s.load("rows");
+    vi.useFakeTimers();
+    const a = s.edit("rows", [{ rowId: "r1", field: "name", value: "A" }]);
+    const b = s.edit("rows", [{ rowId: "r1", field: "name", value: "B" }]);
+    answers[0]?.(earlier);
+    await a;
+    if (earlier.kind === "done") {
+      s.applyPush({
+        artifact: "a1",
+        deltas: [
+          {
+            collection: "rows",
+            doc: "r1",
+            version: 4,
+            body: { name: "A" },
+            read: "all",
+            created_by: "maya",
+            updated_by: actor,
+            updated_at: "2026-10-18T10:03:00Z",
+          },
+        ],
+      });
+    }
+    expect(fieldsOf(s, "r1")).toMatchObject({ fields: { name: "B" }, pending: true });
+    answers[1]?.(applied(5, 5));
+    await b;
+    expect(fieldsOf(s, "r1")).toMatchObject({ fields: { name: "B" }, pending: false });
+    s.stop();
+  });
+
   test("whose outcome nobody knows is kept, and Retry sends exactly it again", async () => {
     const answers: KeyedAnswer[] = [
       { kind: "unknown", key: "key-1", text: "The engine could not be reached." },
@@ -421,6 +480,262 @@ describe("an edit", () => {
     expect(s.unsettledCount).toBe(0);
     expect(sent).toHaveLength(2);
     expect(sent[1]).toBe(sent[0]);
+    s.stop();
+  });
+});
+
+describe("a Retry", () => {
+  const unknown: KeyedAnswer = { kind: "unknown", key: "k", text: "Try again." };
+  const refused = (status: number, body: Record<string, unknown>, wait?: number): KeyedAnswer => ({
+    kind: "refused",
+    text: "Refused.",
+    stale: false,
+    error: new RestError(status, body, wait),
+  });
+  const overBudget = refused(429, { error: "write_budget" }, 1);
+  const noAccess = refused(403, { error: "forbidden" });
+  /** A sheet a row is added to at once, no column required. */
+  const OPEN = {
+    role: "editor",
+    collections: [{ name: "rows", create: "contributor", columns: [] }],
+  };
+
+  /**
+   * An edit of r1 and a new row, each answered unknown: two writes kept for a
+   * Retry, whose answers follow in `answers`.
+   */
+  async function unconfirmedPair(
+    answers: (KeyedAnswer | Promise<KeyedAnswer>)[],
+    readDoc?: (id: string) => Promise<DataDoc>,
+  ) {
+    const made = store(
+      async () => page([doc("r1", 3, { name: "Old" })], 3),
+      async () => (await answers.shift()) ?? applied(99, 99),
+      OPEN,
+      readDoc,
+    );
+    await made.s.loadSchema();
+    await made.s.load("rows");
+    vi.useFakeTimers();
+    await made.s.edit("rows", [{ rowId: "r1", field: "name", value: "New" }]);
+    const id = made.s.addRow("rows");
+    await afterMicrotasks();
+    expect(made.s.unsettledCount).toBe(2);
+    return { ...made, id };
+  }
+
+  // A REFUSAL OF THE KEY SENT AGAIN SAYS NOTHING OF AN EARLIER SENDING: the
+  // engine takes the write budget before it looks the key up. So the edit
+  // and the row that may have landed stay drawn, not confirmed, and a spent
+  // budget's wait can change the answer, so Retry is offered again.
+  // Mutation: revert a refused Retry as a refused first sending, and the
+  // cell reads "Old" again and the row is gone.
+  test("refused for a spent write budget is still unconfirmed and offered again, never reverted", async () => {
+    const answers = [unknown, unknown, overBudget, overBudget, applied(12, 10), applied(13, 11)];
+    const { s, sent, query, id } = await unconfirmedPair(answers);
+    await s.retry();
+    expect(sent.map((r) => r.key)).toEqual(["key-1", "key-2", "key-1", "key-2"]);
+    expect(fieldsOf(s, "r1")).toMatchObject({ fields: { name: "New" }, pending: true });
+    expect(fieldsOf(s, id)).toMatchObject({ pending: true });
+    expect(s.unsettledCount).toBe(2);
+    expect(s.pending.refusal("r1", "name")).toBe(
+      "This change could not be confirmed. Too many changes at once. Wait a moment, then try again.",
+    );
+    expect(s.unconfirmedCount).toBe(0);
+    expect(s.addNotice).toBeNull();
+    expect(query.mock.calls.filter(([kind]) => kind === "artifact_data_doc")).toEqual([]);
+    // A RETRY THE ENGINE THEN APPLIES confirms both, under the same keys.
+    await s.retry();
+    expect(sent.slice(4).map((r) => r.key)).toEqual(["key-1", "key-2"]);
+    expect(s.unsettledCount).toBe(0);
+    expect(s.pending.refusal("r1", "name")).toBeUndefined();
+    expect(fieldsOf(s, "r1")).toMatchObject({ fields: { name: "New" }, pending: false });
+    expect(fieldsOf(s, id)).toBeDefined();
+    s.stop();
+  });
+
+  // ASKING AGAIN CANNOT CHANGE A REFUSAL ON ACCESS, so no Retry is offered;
+  // the write may still have landed, so nothing is reverted, and the store
+  // reads its documents, drawing the engine's body as each read lands.
+  // Mutation: revert it as a refused first sending, and the cell reads "Old"
+  // before any read and the row is gone; keep it for Retry, and the Retry is
+  // offered again; or read nothing, and "New" stands over the engine's "Old".
+  test("refused on access lets the write go unconfirmed, never reverted, and draws the engine's body once read", async () => {
+    const reads = new Map<string, (found: DataDoc | null) => void>();
+    const { s, id } = await unconfirmedPair(
+      [unknown, unknown, noAccess, noAccess],
+      (doc) =>
+        new Promise((resolve, reject) =>
+          reads.set(doc, (found) => (found ? resolve(found) : reject(new QueryError("not_found")))),
+        ),
+    );
+    await s.retry();
+    expect(fieldsOf(s, "r1")).toMatchObject({ fields: { name: "New" }, pending: true });
+    expect(fieldsOf(s, id)).toMatchObject({ pending: true });
+    expect(s.unsettledCount).toBe(0);
+    expect(s.pending.refusal("r1", "name")).toBe(
+      "This change could not be confirmed, and sending it again was refused. You can view this but not change it.",
+    );
+    expect(s.unconfirmedCount).toBe(1);
+    expect(s.addNotice).toBe(
+      "A new row could not be confirmed, and sending it again was refused. You can view this but not change it.",
+    );
+    expect([...reads.keys()].sort()).toEqual([id, "r1"].sort());
+    // NEITHER LANDED: the cell is drawn as the engine holds it, and the row,
+    // which it holds none of, goes.
+    reads.get("r1")?.(doc("r1", 3, { name: "Old" }));
+    reads.get(id)?.(null);
+    await afterMicrotasks();
+    expect(fieldsOf(s, "r1")).toMatchObject({ fields: { name: "Old" }, pending: false });
+    expect(fieldsOf(s, id)).toBeUndefined();
+    // THE MARK STAYS UNTIL THE READER DISMISSES IT, and the count with it.
+    expect(s.unconfirmedCount).toBe(1);
+    s.pending.dismissAll();
+    expect(s.unconfirmedCount).toBe(0);
+    s.stop();
+  });
+
+  // THE APPLIER'S VERDICT ON THE KEY SENT AGAIN IS SAID, never as "Not saved":
+  // the retry rule takes every refusal of a key sent again as unconfirmed.
+  // Mutation: say the refusal's own reason, and the cell says "Not saved".
+  test("refused by the applier says why without saying it was not saved", async () => {
+    const conflict = refused(409, { error: "stale_version", verdict: "conflict" });
+    const { s } = await unconfirmedPair([unknown, unknown, conflict, conflict], async () =>
+      doc("r1", 3, { name: "Old" }),
+    );
+    await s.retry();
+    expect(s.pending.refusal("r1", "name")).toBe(
+      "This change could not be confirmed, and sending it again was refused. It changed since it was read.",
+    );
+    expect(s.unsettledCount).toBe(0);
+    s.stop();
+  });
+
+  // WHAT A WRITE NOBODY COULD CONFIRM DREW GIVES WAY TO THE ENGINE'S BODY as
+  // soon as it is read, by a push or a whole read, while the write is still
+  // offered for Retry; the Retry draws it again as it goes.
+  // Mutation: keep it over a push, and "New" stands over "Theirs"; over a
+  // whole read, and the row the engine holds none of stays; or send a Retry
+  // without drawing it, and "Theirs" is drawn while the Retry is out.
+  test("gives way to the engine's body once read, and a Retry draws it again", async () => {
+    let answer: (a: KeyedAnswer) => void = () => {};
+    const out = new Promise<KeyedAnswer>((resolve) => (answer = resolve));
+    const { s, id } = await unconfirmedPair([unknown, unknown, out, applied(13, 11)]);
+    s.applyPush({
+      artifact: "a1",
+      deltas: [
+        {
+          collection: "rows",
+          doc: "r1",
+          version: 5,
+          body: { name: "Theirs" },
+          read: "all",
+          created_by: "maya",
+          updated_by: actor,
+          updated_at: "2026-10-18T10:03:00Z",
+        },
+      ],
+    });
+    expect(fieldsOf(s, "r1")).toMatchObject({ fields: { name: "Theirs" }, pending: false });
+    expect(fieldsOf(s, id)).toBeDefined();
+    await s.load("rows");
+    expect(fieldsOf(s, id)).toBeUndefined();
+    expect(s.unsettledCount).toBe(2);
+    const retrying = s.retry();
+    await afterMicrotasks();
+    expect(fieldsOf(s, "r1")).toMatchObject({ fields: { name: "New" }, pending: true });
+    answer(applied(12, 10));
+    await retrying;
+    expect(fieldsOf(s, "r1")).toMatchObject({ fields: { name: "New" }, pending: false });
+    expect(fieldsOf(s, id)).toBeDefined();
+    s.stop();
+  });
+
+  // AN APPLIED RETRY CONFIRMS WHAT IT DREW, as an applied first sending does:
+  // it stands until its document reaches the Retry's position, a version
+  // below it included, and gives way to what the engine holds from then on.
+  // Mutation: confirm nothing of a Retry the engine applied, and "New" stands
+  // over "Theirs" for as long as the store lives.
+  test("applied, confirms what it drew, which gives way once its document reaches it", async () => {
+    const { s } = await unconfirmedPair([unknown, unknown, applied(12, 10), applied(13, 11)]);
+    await s.retry();
+    expect(fieldsOf(s, "r1")).toMatchObject({ fields: { name: "New" }, pending: false });
+    const push = (version: number, name: string) =>
+      s.applyPush({
+        artifact: "a1",
+        deltas: [
+          {
+            collection: "rows",
+            doc: "r1",
+            version,
+            body: { name },
+            read: "all",
+            created_by: "maya",
+            updated_by: actor,
+            updated_at: "2026-10-18T10:03:00Z",
+          },
+        ],
+      });
+    push(9, "Older");
+    expect(fieldsOf(s, "r1"), "below the Retry's position").toMatchObject({
+      fields: { name: "New" },
+    });
+    push(10, "Theirs");
+    expect(fieldsOf(s, "r1"), "at the Retry's position").toMatchObject({
+      fields: { name: "Theirs" },
+      pending: false,
+    });
+    s.stop();
+  });
+
+  // A FINISHED CATCH-UP READS EVERY DOCUMENT OF ITS COLLECTION: what it
+  // carries is the engine's body, and what it leaves out is unchanged. Here
+  // the new row landed and the edit did not, and each is drawn so.
+  // Mutation: keep what an unconfirmed write drew over a catch-up that left
+  // its document out, and "New" stands over the engine's "Old".
+  test("gives way to a finished catch-up, carried or not", async () => {
+    let read = page([doc("r1", 3, { name: "Old" })], 3);
+    const answers = [unknown, unknown];
+    const { s } = store(
+      async () => read,
+      async () => answers.shift() ?? applied(99, 99),
+      OPEN,
+    );
+    await s.loadSchema();
+    await s.load("rows");
+    vi.useFakeTimers();
+    await s.edit("rows", [{ rowId: "r1", field: "name", value: "New" }]);
+    const id = s.addRow("rows");
+    await afterMicrotasks();
+    read = page([doc(id, 5, {})], 5);
+    await s.catchUp("rows");
+    expect(fieldsOf(s, "r1")).toMatchObject({ fields: { name: "Old" }, pending: false });
+    expect(fieldsOf(s, id)).toMatchObject({ doc: { version: 5 }, pending: false });
+    expect(s.unsettledCount).toBe(2);
+    s.stop();
+  });
+
+  // A DELETE IS DRAWN WHEN THE ENGINE HAS IT, a Retry's as a first sending's:
+  // the push for a delete whose answer was lost may never come.
+  // Mutation: read a deleted row back only after a first sending, and the
+  // row a Retry deleted stays drawn.
+  test("applied, draws the delete it confirmed", async () => {
+    const answers = [unknown, applied(12, 10)];
+    const { s } = store(
+      async () => page([doc("r1", 3, { name: "Old" })], 3),
+      async () => answers.shift() ?? applied(99, 99),
+      {},
+      async () => {
+        throw new QueryError("not_found");
+      },
+    );
+    await s.load("rows");
+    vi.useFakeTimers();
+    await s.deleteRows("rows", ["r1"]);
+    expect(fieldsOf(s, "r1")).toBeDefined();
+    await s.retry();
+    await afterMicrotasks();
+    expect(fieldsOf(s, "r1")).toBeUndefined();
     s.stop();
   });
 });
@@ -466,6 +781,20 @@ describe("a keyed answer", () => {
       verdict: "conflict",
       reason: "Not saved: it changed since it was read.",
       conflict: [{ id: "r1" }],
+    });
+  });
+
+  // AN UNDECIDED WRITE KEEPS THE ENGINE'S WAIT, the only one a caller may send
+  // it again on, and carries none where the engine named none.
+  // Mutation: drop the wait from the unknown verdict, and the new sheet's
+  // batches can never be sent again on the engine's word.
+  test("an unknown answer is unknown with the wait the engine named, and none where it named none", () => {
+    expect(
+      resultOf({ kind: "unknown", key: "k", text: "Try again.", retryAfterMs: 2_000 }),
+    ).toEqual({ verdict: "unknown", reason: "Try again.", retryAfterMs: 2_000 });
+    expect(resultOf({ kind: "unknown", key: "k", text: "Try again." })).toEqual({
+      verdict: "unknown",
+      reason: "Try again.",
     });
   });
 

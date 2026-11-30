@@ -103,6 +103,17 @@ function harness(answers: ((body: AssistantActionReport) => unknown)[] = []) {
 
 const noWait = () => Promise.resolve();
 
+/** The engine's `503` for a request it could not decide, naming `after` seconds to wait. */
+const undecided = (after: number | null) => () => {
+  throw new RestError(503, { error: "unavailable", outcome: "unknown" }, after, true);
+};
+
+/** A wait that resolves at once and records what it was asked to wait. */
+function waits() {
+  const asked: number[] = [];
+  return { asked, wait: (ms: number) => (asked.push(ms), Promise.resolve()) };
+}
+
 beforeEach(() => {
   applied = [];
   shown = null;
@@ -177,25 +188,45 @@ describe("a page action", () => {
     expect(settled[0]?.state).toBe("elsewhere");
   });
 
-  test("a claim nobody ever answered is not a claim: nothing is applied and nothing reported", async () => {
+  // NO ANSWER NAMES NO WAIT, and nothing asks again on one of its own: a lost
+  // answer, an unvouched outcome (which carries no Retry-After) and a zero
+  // each leave the claim unconfirmed after one request, and a claim the engine
+  // could not decide three times over is left so too.
+  // Mutation: send an unanswered claim again on a backoff of the client's
+  // own, and it goes out more than once.
+  test("a claim nobody answered, or the engine never decided, is not a claim: nothing is applied and nothing reported", async () => {
     const unanswered = () => {
       throw new RestError(0, { error: "unreachable" });
     };
-    const { reports, keys, settled, deps } = harness([unanswered, unanswered, unanswered]);
-    await takeAction(action(), true, deps, noWait);
-    expect(applied).toEqual([]);
-    expect(reports.map((r) => r.state)).toEqual(["applying", "applying", "applying"]);
-    expect(new Set(keys).size).toBe(1);
-    expect(settled[0]).toMatchObject({ state: "unconfirmed", undoable: false });
+    for (const [what, answers, sent] of [
+      ["no answer", [unanswered], 1],
+      ["an unvouched outcome", [undecided(null)], 1],
+      ["a wait of zero", [undecided(0)], 1],
+      ["three undecided answers", [undecided(2), undecided(2), undecided(2)], 3],
+    ] as const) {
+      resetPageActionsForTest();
+      applied = [];
+      const { reports, keys, settled, deps } = harness([...answers]);
+      await takeAction(action(), true, deps, noWait);
+      expect(applied, what).toEqual([]);
+      expect(
+        reports.map((r) => r.state),
+        what,
+      ).toEqual(Array(sent).fill("applying"));
+      expect(new Set(keys).size, what).toBe(1);
+      expect(settled[0], what).toMatchObject({ state: "unconfirmed", undoable: false });
+    }
   });
 
-  test("a claim whose answer was lost is asked again as the same claim, and then applied", async () => {
-    const { reports, keys, deps } = harness([
-      () => {
-        throw new RestError(0, { error: "unreachable" });
-      },
-    ]);
-    await takeAction(action(), true, deps, noWait);
+  // THE ENGINE COULD NOT DECIDE THE CLAIM and named when to ask: asked again
+  // as the same claim after exactly that wait, and then applied.
+  // Mutation: wait a backoff of the client's own, and the wait asked is not
+  // the engine's two seconds.
+  test("a claim the engine could not decide is asked again as the same claim after the wait it named, and then applied", async () => {
+    const { reports, keys, deps } = harness([undecided(2)]);
+    const { asked, wait } = waits();
+    await takeAction(action(), true, deps, wait);
+    expect(asked).toEqual([2_000]);
     expect(reports.map((r) => r.state)).toEqual(["applying", "applying", "applied"]);
     // THE SAME OPERATION for the claim and its retry, another for the report.
     expect(keys[0]).toBe(keys[1]);
@@ -282,18 +313,25 @@ describe("a page action", () => {
     expect(receipt).toMatch(/^Applied to Knowledge › (設計)+設?…$/);
   });
 
-  test("an outcome report nobody answered is sent again, and one the engine refused is not", async () => {
+  test("an outcome report the engine could not decide is sent again after its wait, and one nobody answered, or the engine refused, is not", async () => {
     const unanswered = () => {
       throw new RestError(0, { error: "unreachable" });
     };
-    const first = harness([(b) => ({ state: b.state }), unanswered, unanswered]);
-    await takeAction(action(), true, first.deps, noWait);
+    const first = harness([(b) => ({ state: b.state }), undecided(3), undecided(3)]);
+    const { asked, wait } = waits();
+    await takeAction(action(), true, first.deps, wait);
     expect(first.reports.map((r) => r.state)).toEqual([
       "applying",
       "applied",
       "applied",
       "applied",
     ]);
+    expect(asked).toEqual([3_000, 3_000]);
+
+    resetPageActionsForTest();
+    const lost = harness([(b) => ({ state: b.state }), unanswered]);
+    await takeAction(action(), true, lost.deps, noWait);
+    expect(lost.reports.map((r) => r.state)).toEqual(["applying", "applied"]);
 
     resetPageActionsForTest();
     const second = harness([

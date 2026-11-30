@@ -5508,9 +5508,11 @@ function refusedFieldSentence(tool, fields) {
 *    yet: the floor rises, and the reads wait for it;
 *  - `unknown` — nobody can say whether it landed: the connection dropped
 *    after the request left, a gateway gave up, or the engine itself said so.
-*    ASKED AGAIN HERE under the same `opId` ([CONFIRM_WAITS_MS]), which finds
-*    the first attempt's write rather than making a second; still unknown, it
-*    is the person's to retry, under the same `opId` again;
+*    ASKED AGAIN HERE under the same `opId` after the wait the engine named
+*    on it, up to [CONFIRM_ASKS] times, which finds the first attempt's write
+*    rather than making a second; one that named no wait (a lost answer, an
+*    unvouched outcome, a zero), or still unknown, is the person's to retry,
+*    under the same `opId` again;
 *  - `refused` — the engine said no, with a code from `contract/errors.ts`
 *    and the sentence a person is shown for it.
 *
@@ -5519,16 +5521,6 @@ function refusedFieldSentence(tool, fields) {
 * abort, which is not an answer at all.
 */
 var ROWS = ACTIONS;
-/**
-* The waits before an unknown answer is asked again under its key: a write
-* that lands under a slow store shows within a second or two (a broker stall
-* is a few), and past about seven a person is better offered the Retry.
-*/
-var CONFIRM_WAITS_MS = [
-	1e3,
-	2e3,
-	4e3
-];
 /** Resolves after ms, or rejects as an abort ([isAbort]) once signal aborts. */
 function pause(ms, signal) {
 	const aborted = () => new DOMException("The press was abandoned.", "AbortError");
@@ -5580,10 +5572,10 @@ async function act(tool, args, options = {}) {
 	const opId = options.opId ?? newActOpID();
 	let result = await attempt(tool, args, opId, options);
 	const reask = ACTIONS[tool].reask !== false;
-	for (const wait of reask ? CONFIRM_WAITS_MS : []) {
-		if (result.kind !== "unknown") break;
+	for (let asked = 0; reask && asked < 3; asked++) {
+		if (result.kind !== "unknown" || result.retryAfterMs === void 0) break;
 		options.onRecheck?.();
-		await pause(wait, options.signal);
+		await pause(result.retryAfterMs, options.signal);
 		const again = await attempt(tool, args, opId, options);
 		if (again.kind === "refused") break;
 		result = again;
@@ -5629,12 +5621,16 @@ async function attempt(tool, args, opId, options) {
 /** What a refusal, or a request that never got an answer, came to. */
 function refusalOf(tool, opId, err, floors) {
 	const failed = writeFailed(err);
-	if (failed.kind === "unknown") return {
-		kind: "unknown",
-		tool,
-		opId,
-		reason: failed.reason
-	};
+	if (failed.kind === "unknown") {
+		const wait = err.retryHint === null ? null : retryAfterMs(err.retryHint);
+		return {
+			kind: "unknown",
+			tool,
+			opId,
+			reason: failed.reason,
+			...wait === null ? {} : { retryAfterMs: wait }
+		};
+	}
 	if (failed.lookAgain) {
 		const { domain, refreshes } = ROWS[tool];
 		floors.written(domain, null, refreshes);

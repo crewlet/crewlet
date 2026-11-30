@@ -1,11 +1,17 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { KeyedAnswer, KeyedRequest } from "~/lib/keyedWrite.ts";
-import { RestError, type ArtifactDetail, type LiveSocket } from "~/protocol/index.ts";
+import {
+  QueryError,
+  RestError,
+  type ArtifactDetail,
+  type DataDoc,
+  type LiveSocket,
+} from "~/protocol/index.ts";
 import { ArtifactDataStore } from "~/lib/artifacts/datastore.ts";
 import type { ArtifactRoom } from "~/lib/artifacts/room.ts";
 import type { PresenceReport } from "./presence.ts";
-import { SheetView } from "./SheetView.tsx";
+import { SheetView, unconfirmedSyncWords } from "./SheetView.tsx";
 
 vi.mock("~/app/router.tsx", () => ({
   useParam: () => ["", () => {}],
@@ -47,16 +53,41 @@ const SCHEMA = {
   ],
 };
 
-function draw(schema: unknown, write: (req: KeyedRequest) => Promise<KeyedAnswer>) {
-  const query = vi.fn(async (kind: string) => {
+/** A row of the sheet's one collection, as the engine holds it. */
+function row(id: string, fields: Record<string, unknown>): DataDoc {
+  const by = { name: "maya", kind: "human" };
+  const at = "2026-10-18T10:00:00Z";
+  return {
+    collection: "rows",
+    id,
+    fields,
+    version: 1,
+    created_by: by,
+    created_at: at,
+    updated_by: by,
+    updated_at: at,
+  };
+}
+
+function draw(
+  schema: unknown,
+  write: (req: KeyedRequest) => Promise<KeyedAnswer>,
+  docs: DataDoc[] = [],
+) {
+  const query = vi.fn(async (kind: string, params?: { doc?: string }) => {
     if (kind === "artifact_data_schema") return schema;
     if (kind === "artifact_data") {
       return {
-        docs: [],
+        docs,
         through: 1,
         position: { stream: "data", generation: 0, seq: 1 },
         complete: true,
       };
+    }
+    if (kind === "artifact_data_doc") {
+      const held = docs.find((d) => d.id === params?.doc);
+      if (!held) throw new QueryError("not_found");
+      return held;
     }
     return {};
   });
@@ -116,8 +147,104 @@ describe("Add row", () => {
     expect(await screen.findByText(/^Not saved: /)).toBeTruthy();
     expect(screen.queryByText("Saved")).toBeNull();
     act(() => fireEvent.click(screen.getByRole("button", { name: "Dismiss" })));
-    expect(store.addRefusal).toBeNull();
+    expect(store.addNotice).toBeNull();
     expect(await screen.findByText("Saved")).toBeTruthy();
+  });
+});
+
+describe("a change nobody could confirm", () => {
+  const NOTES = {
+    role: "editor",
+    collections: [
+      { ...SCHEMA.collections[0], columns: [{ key: "note", label: "Note", type: "text" }] },
+    ],
+  };
+  const unknown: KeyedAnswer = { kind: "unknown", key: "key", text: "Try again." };
+  const noAccess: KeyedAnswer = {
+    kind: "refused",
+    text: "Refused",
+    stale: false,
+    error: new RestError(403, { error: "forbidden" }),
+  };
+
+  // IT MAY HAVE LANDED, so the strip never says it was not saved: Retry is
+  // offered while asking again can be answered, and once a Retry is refused
+  // for good the change is counted as not confirmed until it is dismissed.
+  // Mutation: leave the strip to the kit's words, and it says "Could not
+  // save." and then "1 change not saved".
+  test("is said not confirmed on the strip, with Retry, and with Dismiss once a Retry is refused", async () => {
+    const answers = [unknown, noAccess];
+    const store = draw(NOTES, async () => answers.shift()!, [row("r1", { note: "Old" })]);
+    await screen.findByText("Saved");
+    await act(() => store.edit("rows", [{ rowId: "r1", field: "note", value: "New" }]));
+    expect(await screen.findByText("Could not confirm.")).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry" })));
+    expect(await screen.findByText("1 change not confirmed")).toBeTruthy();
+    expect(screen.queryByText(/not saved|Could not save/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    act(() => fireEvent.click(screen.getByRole("button", { name: "Dismiss" })));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+  });
+
+  // NEVER THE KIT'S "Could not save." OR "not saved" of a change that may
+  // have landed: a Retry's own words while one is offered, and the cells no
+  // Retry will send counted as not confirmed, beside every other refused cell
+  // counted as not saved.
+  // Mutations: answer null for either, and the strip falls back to the kit's;
+  // count the cells let go alone, and the change not saved goes unsaid.
+  test("the strip's words: a Retry's first, then the cells no Retry will send, then those not saved", () => {
+    expect(unconfirmedSyncWords(2, 3, 5)).toBe("Could not confirm.");
+    expect(unconfirmedSyncWords(0, 1, 1)).toBe("1 change not confirmed");
+    expect(unconfirmedSyncWords(0, 3, 3)).toBe("3 changes not confirmed");
+    expect(unconfirmedSyncWords(0, 1, 2)).toBe("1 change not confirmed, 1 change not saved");
+    expect(unconfirmedSyncWords(0, 2, 5)).toBe("2 changes not confirmed, 3 changes not saved");
+    expect(unconfirmedSyncWords(0, 0, 2)).toBeNull();
+  });
+
+  // A CHANGE NOT SAVED IS SAID BESIDE ONE NOT CONFIRMED: once a cell is let
+  // go, a later edit the engine refuses on its first sending is counted on
+  // the strip too, never hidden behind the let-go cell's words.
+  // Mutation: count the let-go cells alone, and the strip says "1 change not
+  // confirmed" with two cells marked.
+  test("counts a change not saved beside one not confirmed", async () => {
+    const invalid: KeyedAnswer = {
+      kind: "refused",
+      text: "Refused",
+      stale: false,
+      error: new RestError(400, {
+        error: "validation_error",
+        detail: "The value does not fit this column.",
+      }),
+    };
+    const answers = [unknown, noAccess, invalid];
+    const store = draw(NOTES, async () => answers.shift()!, [
+      row("r1", { note: "Old" }),
+      row("r2", { note: "Two" }),
+    ]);
+    await screen.findByText("Saved");
+    await act(() => store.edit("rows", [{ rowId: "r1", field: "note", value: "New" }]));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry" })));
+    expect(await screen.findByText("1 change not confirmed")).toBeTruthy();
+    await act(() => store.edit("rows", [{ rowId: "r2", field: "note", value: "Too long" }]));
+    expect(await screen.findByText("1 change not confirmed, 1 change not saved")).toBeTruthy();
+  });
+
+  // A NEW ROW WITH NO CELL TO SAY IT ON says it on the strip, never "Saved".
+  // Mutation: set no notice for it, and the strip reads "Saved".
+  test("adding a row is said on the strip once its Retry is refused", async () => {
+    const answers = [unknown, noAccess];
+    const store = draw(NOTES, async () => answers.shift()!);
+    fireEvent.click(await screen.findByRole("button", { name: "Add row" }));
+    expect(await screen.findByText("Could not confirm.")).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry" })));
+    expect(
+      await screen.findByText(
+        "A new row could not be confirmed, and sending it again was refused. You can view this but not change it.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("Saved")).toBeNull();
+    act(() => fireEvent.click(screen.getByRole("button", { name: "Dismiss" })));
+    expect(store.addNotice).toBeNull();
   });
 });
 

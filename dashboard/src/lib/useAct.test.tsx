@@ -20,7 +20,7 @@ import { useClient, useConnection } from "./store-hooks.ts";
 import { useViewer, type ViewerState } from "./viewer.ts";
 import { WriteButton } from "~/components/WriteButton.tsx";
 import { session } from "~/protocol/session.ts";
-import { CONFIRM_WAITS_MS } from "~/protocol/act.ts";
+import { CONFIRM_ASKS } from "~/protocol/act.ts";
 import { eventually } from "~/test/settle.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 
@@ -112,11 +112,11 @@ async function runPendingTimers() {
 
 /** Runs out, on the faked clock, every wait before an unknown answer is asked again. */
 async function runOutRechecks() {
-  for (let i = 0; i <= CONFIRM_WAITS_MS.length; i++) await runPendingTimers();
+  for (let i = 0; i <= CONFIRM_ASKS; i++) await runPendingTimers();
 }
 
-/** How many times one press is sent when no answer ever confirms it. */
-const SENDS_UNCONFIRMED = 1 + CONFIRM_WAITS_MS.length;
+/** How many times one press is sent when the engine, each time, could not decide it. */
+const SENDS_UNCONFIRMED = 1 + CONFIRM_ASKS;
 
 /** One press as the act route received it: its operation key, and its body. */
 interface Post {
@@ -134,6 +134,20 @@ function received(init: RequestInit): Post {
 }
 
 /** The engine's act route, answering every press with `answer`. */
+/**
+ * The engine's `503` for a write it could not decide, naming the two seconds
+ * `authz.RetryUndecidedSeconds` names, as `httpjson.UnknownOutcome` writes it.
+ */
+function undecided(): Response {
+  return new Response(
+    JSON.stringify({ tool: "set_pins", error: "unavailable", outcome: "unknown" }),
+    {
+      status: 503,
+      headers: { ...ENGINE_HEADERS, "Content-Type": "application/json", "Retry-After": "2" },
+    },
+  );
+}
+
 function engine(answer: () => Response) {
   const posts: Post[] = [];
   vi.stubGlobal(
@@ -281,12 +295,13 @@ test("a press that reads its receipt is told in the receipt's words", async () =
   );
 });
 
-// UNKNOWN IS NEVER RETRIED ON ITS OWN, and a Retry the person presses sends
-// the SAME operation key: the engine takes it as the write's identity, so the
-// retry is the first attempt again rather than a second change.
+// UNKNOWN IS ASKED AGAIN ONLY ON THE ENGINE'S WAIT, and once that is spent a
+// Retry the person presses sends the SAME operation key: the engine takes it
+// as the write's identity, so the retry is the first attempt again rather than
+// a second change.
 test("unknown is asked again under its key, then stays on screen with a Retry of the same key", async () => {
   fakeTimers();
-  const posts = engine(() => new Response("bad gateway", { status: 502 }));
+  const posts = engine(() => undecided());
   mount();
   fireEvent.click(screen.getByRole("button", { name: "Pin" }));
   await eventually(() =>
@@ -326,8 +341,8 @@ test("unknown is asked again under its key, then stays on screen with a Retry of
 test("an unknown answer that is found landed becomes the change's toast, with no Retry", async () => {
   fakeTimers();
   const answers = [
-    () => json({ tool: "set_pins", outcome: "unknown" }, 200),
-    () => json({ tool: "set_pins", outcome: "unknown" }, 200),
+    () => undecided(),
+    () => undecided(),
     () =>
       json({ tool: "set_pins", outcome: "applied", position: "CREWLET_TRACKER_LOG@1:940" }, 200),
   ];
@@ -388,8 +403,7 @@ test("an unknown press's Retry sends that press, whatever was pressed since", as
       posts.push(received(init));
       // PIN A IS NEVER CONFIRMED until the person retries it; Pin B lands.
       const pinA = JSON.stringify(received(init).args).includes("va");
-      if (pinA && posts.length <= SENDS_UNCONFIRMED)
-        return new Response("bad gateway", { status: 502 });
+      if (pinA && posts.length === 1) return new Response("bad gateway", { status: 502 });
       return json(
         {
           tool: "set_pins",
@@ -426,8 +440,10 @@ test("an unknown press's Retry sends that press, whatever was pressed since", as
 
 // AN ANSWERED CHANGE SETTLES ITS UNKNOWN: a press that came back unknown and
 // the same change pressed again and landed left the warning on screen, its
-// Retry offering to send what was already decided. Mutation: keep the toast
-// and the warning outlives the answer.
+// Retry offering to send what was already decided. A lost answer names no
+// wait, so it is told at once, never checked on a timer of the client's own.
+// Mutations: keep the toast, and the warning outlives the answer; ask a lost
+// answer again on a wait of the client's own, and it is sent more than once.
 test("an unknown toast goes once the same change is pressed again and lands", async () => {
   fakeTimers();
   const posts: Post[] = [];
@@ -435,8 +451,7 @@ test("an unknown toast goes once the same change is pressed again and lands", as
     "fetch",
     vi.fn(async (_url: string, init: RequestInit) => {
       posts.push(received(init));
-      if (posts.length <= SENDS_UNCONFIRMED)
-        return Promise.reject(new TypeError("Failed to fetch"));
+      if (posts.length === 1) return Promise.reject(new TypeError("Failed to fetch"));
       return json(
         { tool: "set_pins", outcome: "applied", position: "CREWLET_TRACKER_LOG@1:960" },
         200,
@@ -450,10 +465,12 @@ test("an unknown toast goes once the same change is pressed again and lands", as
   );
   fireEvent.click(screen.getByRole("button", { name: "Pin A" }));
   await eventually(() => expect(posts.length).toBe(1));
-  await runOutRechecks();
   await eventually(() =>
     expect(screen.getAllByText(/Could not confirm\. It may have landed/).length).toBeGreaterThan(0),
   );
+  await runOutRechecks();
+  expect(posts, "a lost answer sent again on a wait the engine never named").toHaveLength(1);
+  expect(screen.queryAllByText(/Checking that it landed/)).toHaveLength(0);
   // SAID FOR A PERSON: the reason first, the change as a statement, and none
   // of the browser's transport words.
   const said = document.body.textContent ?? "";
@@ -465,7 +482,7 @@ test("an unknown toast goes once the same change is pressed again and lands", as
     expect(screen.getByRole("button", { name: "Pin A" }).getAttribute("aria-busy")).toBeNull(),
   );
   fireEvent.click(screen.getByRole("button", { name: "Pin A" }));
-  await eventually(() => expect(posts).toHaveLength(SENDS_UNCONFIRMED + 1));
+  await eventually(() => expect(posts).toHaveLength(2));
   await eventually(() => expect(screen.getAllByText("Pinned A").length).toBeGreaterThan(0));
   await eventually(() => expect(screen.queryAllByText(/Could not confirm/)).toHaveLength(0));
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
@@ -683,7 +700,7 @@ function Repeat({ onResult }: { onResult: (r: unknown) => void }) {
 // retry sent under a fresh key is a second message rather than the first again.
 test("a press naming an earlier press's operation key is that press again", async () => {
   fakeTimers();
-  const posts = engine(() => json({ tool: "set_pins", outcome: "unknown" }, 504));
+  const posts = engine(() => undecided());
   const got = vi.fn();
   render(
     <ToastProvider>

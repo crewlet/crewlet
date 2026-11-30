@@ -10,15 +10,20 @@
  *    moment later);
  *  - **unknown**: nobody can say whether it landed: the engine's `503` with
  *    `outcome: "unknown"`, or no answer at all (a dropped connection, a
- *    gateway's page). It is NEVER retried here: a retry is the person's, and it
- *    sends the SAME operation key, which the engine resolves to the first
- *    attempt's write rather than a second one, except on a route that reads no
- *    key, where a retry is a new one and the sentence says so. So is a write
- *    that LANDED and whose answer the node could not read back yet — a created
- *    person's first password link, an invitation's: the engine's `503` with the
- *    write's own outcome (`applied` or `pending`), in its own words. Only the
- *    same request under the same key hands back what it made, and a new key is
- *    refused by what the first attempt now holds;
+ *    gateway's page). It is NEVER retried here: a retry sends the SAME
+ *    operation key, which the engine resolves to the first attempt's write
+ *    rather than a second one, except on a route that reads no key, where a
+ *    retry is a new one and the sentence says so. So is a write that LANDED
+ *    and whose answer the node could not read back yet — a created person's
+ *    first password link, an invitation's: the engine's `503` with the write's
+ *    own outcome (`applied` or `pending`), in its own words. Only the same
+ *    request under the same key hands back what it made, and a new key is
+ *    refused by what the first attempt now holds. A keyed answer carries the
+ *    wait the engine named before the same request may go again (its `503`'s
+ *    `Retry-After`, read by `retryAfterMs`), for a caller that sends it again
+ *    itself, as a new sheet's row batches do; where it named none (a zero, an
+ *    unvouched outcome, no header, no answer at all), or the route reads no
+ *    key, nothing sends it again on a timer, and the retry is the person's;
  *  - **refused**: the engine said no, in its own words, with the access that
  *    would have admitted the caller where that access is the way past the
  *    rule, the steps a sequence had already landed (`landed`, worded by the
@@ -42,7 +47,14 @@
  */
 
 import { useCallback, useState } from "react";
-import { isAbort, newActOpID, rest, RestError, type QueryValue } from "~/protocol/index.ts";
+import {
+  isAbort,
+  newActOpID,
+  rest,
+  RestError,
+  retryAfterMs,
+  type QueryValue,
+} from "~/protocol/index.ts";
 import { openSentence } from "./format.ts";
 import { refusalText } from "./refusal.ts";
 import { accessToAsk } from "./authorityRemedy.ts";
@@ -61,6 +73,12 @@ export type KeyedAnswer =
       /** The key a retry sends, or "" on a route that reads none. */
       key: string;
       text: string;
+      /**
+       * The wait the engine named before the same request may be sent again,
+       * in milliseconds (`retryAfterMs`); absent where it named none, and on
+       * a route that reads no key, where sent again it is a new write.
+       */
+      retryAfterMs?: number;
     }
   | {
       kind: "refused";
@@ -156,6 +174,11 @@ function refusalOf(
   // A WRITE THAT LANDED, whose answer the node could not read back yet: the
   // key is kept for the retry its words ask for, which is the only one that
   // hands back what it made.
+  // THE ENGINE'S WAIT, where its 503 named one: the only timer a caller may
+  // send the same request again on, under its key (`retryHint` is null for no
+  // answer at all).
+  const hint = err.retryHint === null ? null : retryAfterMs(err.retryHint);
+  const wait = hint === null ? {} : { retryAfterMs: hint };
   const unread =
     err.status === 503 && (err.body.outcome === "applied" || err.body.outcome === "pending");
   if (unread && sent) {
@@ -164,6 +187,7 @@ function refusalOf(
       kind: "unknown",
       key,
       text: `${openSentence(err.detail)}${changed}`,
+      ...wait,
     };
   }
   const unknown = err.unanswered || (err.status === 503 && err.body.outcome === "unknown");
@@ -176,8 +200,10 @@ function refusalOf(
         kind: "unknown",
         key,
         text: `${changed.trim()} Try again. It won’t happen twice.`.trim(),
+        ...wait,
       };
     }
+    // KEYLESS, A RETRY IS A NEW WRITE, which no timer may make: no wait.
     const said = err.unanswered
       ? "No answer came back, so nothing here knows whether this landed."
       : "The engine could not confirm whether this landed.";
