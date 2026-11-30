@@ -39,6 +39,8 @@ export interface SetupStep {
   asks?: string[];
   /** A step the setup works without. */
   optional?: boolean;
+  /** Taken once for each agent, on its own row or block; a setup plan reads it from the agents. */
+  per_agent?: boolean;
   /** The integration this step connects first. */
   needs?: string;
   /** Whether `needs` is connected: on, with nothing it requires outstanding. */

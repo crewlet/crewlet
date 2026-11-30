@@ -234,7 +234,8 @@ func Guide() setup.Guide {
 				Text:   vendortext.Plain("Only for organization-wide events, create a user token with:"),
 				Grants: []string{orgHookScope}, Yields: "token",
 			},
-			{ID: "connect-then-create-each-agents", Text: vendortext.Plain("Connect, then create each agent's app from the Agents tab.")},
+			{ID: "connect-then-create-each-agents", Text: vendortext.Plain("Connect, then create each agent's app from the Agents tab."),
+				PerAgent: true},
 		},
 	}
 }
