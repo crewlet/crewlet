@@ -412,6 +412,51 @@ test("a message this tab has said is pending until the room hands it back", asyn
   expect(screen.getAllByText("shipping it")).toHaveLength(1);
 });
 
+// A BUSY ROOM MOVES ITS NEWEST PAGE, and a move never gives up the read out:
+// the frames that come while it is out are answered by one read after it, and
+// its answer lands. Given up at every window, a room whose company kept
+// talking faster than one read's round trip drew nothing new until the talk
+// stopped. The clock is faked, so every window is the case's own.
+// Mutation: re-read the newest page through `refetch`, and every window gives
+// the read out up for another, whose answer is the only one drawn.
+test("a burst of frames while the newest page is out costs one read after it, and the page lands", async () => {
+  const held: (() => void)[] = [];
+  let hold = false;
+  const cursors = new ReadCursors({ flush: async () => undefined });
+  const { socket, store } = mountChat(
+    <LoneRoom channelID="room-1" viewer="ada" nameOf={(handle) => handle} cursors={cursors} />,
+    {
+      viewer: ADA,
+      answer: (what) =>
+        what === "chat_messages" && hold
+          ? new Promise((resolve) => held.push(() => resolve(answers.chat_messages)))
+          : Promise.resolve(answers[what as QueryName] ?? {}),
+    },
+  );
+  await screen.findByText("line 2");
+  const newest = () => socket.query.mock.calls.filter(([what]) => what === "chat_messages").length;
+  const before = newest();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  hold = true;
+  answers.chat_messages = {
+    ...served,
+    channel_id: "room-1",
+    messages: [message(3), message(2), message(1)],
+  };
+  act(() => frame(store, 3));
+  for (let seq = 4; seq <= 8; seq++) {
+    await act(() => vi.advanceTimersByTimeAsync(LIVE_REFETCH_MS - 50));
+    act(() => frame(store, seq));
+  }
+  await act(() => vi.advanceTimersByTimeAsync(LIVE_REFETCH_MS));
+  expect(newest() - before, "the first frame's read, still out through the burst").toBe(1);
+  hold = false;
+  await act(async () => held.shift()?.());
+  await afterMicrotasks();
+  expect(screen.getByText("line 3"), "the read out lands").toBeTruthy();
+  expect(newest() - before, "and one read after it, for the frames it was sent before").toBe(2);
+});
+
 test("a message the room hands back before the press is answered is drawn once", async () => {
   // THE FRAME BEATS THE ANSWER on a slow network: the room re-reads and holds
   // the message while the press is still in flight, so the row has no id to

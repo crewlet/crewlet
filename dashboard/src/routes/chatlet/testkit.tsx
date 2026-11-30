@@ -86,7 +86,7 @@ function RoomInFrame({
   const shown: ChatNav = useMemo(() => ({ ...nav, landed: () => setLanded(true) }), [nav]);
   if (probe) probe.nav = shown;
   const detail = useQuery("chat_channel", { channel_id: channelID });
-  useChatFrames(channelID, () => detail.refetch());
+  useChatFrames(channelID, () => detail.moved());
   const rail = useChatRooms();
   const waiting = useChatWaiting();
   const channels = useMemo(() => rail.data?.channels ?? [], [rail.data]);

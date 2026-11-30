@@ -900,17 +900,19 @@ export function ExecutorScreen({ turnId }: { turnId: string }) {
     enabled: Boolean(run?.browser && !run.body_withheld && run.launch_id),
     running: Boolean(run && !run.ending && RUNNING.includes(run.status)),
     row: true,
-    onReplaced: board.refetch,
+    onReplaced: board.moved,
   });
 
+  // A STATUS MOVE IS A PUSH, asked as one ([QueryReading.moved]): moves that
+  // come while the turn's read is out are answered by one read after it.
   const status = run?.status ?? "";
-  const moved = useRef(status);
-  const refetchTurn = turn.refetch;
+  const lastStatus = useRef(status);
+  const turnMoved = turn.moved;
   useEffect(() => {
-    if (moved.current === status) return;
-    moved.current = status;
-    refetchTurn();
-  }, [status, refetchTurn]);
+    if (lastStatus.current === status) return;
+    lastStatus.current = status;
+    turnMoved();
+  }, [status, turnMoved]);
 
   // THE NEXT LAUNCH'S BROWSER IS NOT NAMED YET: the record names it with the
   // launch's box, before the run leaves `launching`.
@@ -1066,7 +1068,7 @@ export function ExecutorScreen({ turnId }: { turnId: string }) {
                 turnId={run.turn_id}
                 launchId={run.launch_id}
                 now={now}
-                onReplaced={board.refetch}
+                onReplaced={board.moved}
               />
             ) : !run.ending && RUNNING.includes(run.status) ? (
               <span className="t-caption">Live output appears once the launch is recorded.</span>

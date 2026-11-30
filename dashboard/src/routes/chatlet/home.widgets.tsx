@@ -214,7 +214,7 @@ function NewestMentions() {
   );
   // A MENTION ANYWHERE IS A FRAME SOMEWHERE, so the newest page re-reads on
   // every chat frame, coalesced, exactly as Activity does.
-  useCoalesced(useChatActivity(), feed.refetch);
+  useCoalesced(useChatActivity(), feed.moved);
   const nameOf = useNameOf();
   const now = useNow();
   const mentions = feed.data?.items ?? [];

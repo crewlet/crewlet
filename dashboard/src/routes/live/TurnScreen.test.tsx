@@ -946,6 +946,49 @@ test("this turn's reflection sentinel refetches the turn, another turn's does no
   await waitFor(() => expect(asked).toBe(2));
 });
 
+// A RUNNING TURN'S PHASES MOVE ITS ANSWER, and a move never gives up the read
+// out: the phases that land while it is out are answered by one read after it,
+// and its answer lands. Given up on every phase, a turn whose phases landed
+// faster than its read's round trip was not read again while it ran.
+// Mutation: ask the turn again through `refetch`, and every phase gives the
+// read out up for another: five reads where two are out.
+test("phases that land while the turn's read is out cost one read after it, and that read lands", async () => {
+  onTab("timeline");
+  const store = new Store();
+  const socket = new LiveSocket(store);
+  const held: (() => void)[] = [];
+  let hold = false;
+  let truncated = false;
+  let asked = 0;
+  (socket as unknown as { query: (what: string) => Promise<unknown> }).query = (what: string) => {
+    if (what !== "turn") return Promise.resolve({});
+    asked++;
+    const answer = {
+      turn_id: TURN,
+      nodes: [],
+      events: [phase("2026-09-13T10:01:30Z", 90_000)],
+      truncated,
+    };
+    return hold
+      ? new Promise((resolve) => held.push(() => resolve(answer)))
+      : Promise.resolve(answer);
+  };
+  frame(store, socket);
+  await waitFor(() => expect(asked).toBe(1));
+  hold = true;
+  truncated = true;
+  for (let second = 10; second < 14; second++) {
+    act(() => store.applyEvent({ ...phase(`2026-09-13T10:02:${second}Z`, 1_000), failed: false }));
+  }
+  await settled(() => asked);
+  expect(asked, "the first phase's read, still out").toBe(2);
+  hold = false;
+  await act(async () => held.shift()?.());
+  await settled(() => asked);
+  expect(screen.getByText(/middle not shown/), "the read out lands").toBeTruthy();
+  expect(asked, "and one read after it, for the phases it was sent before").toBe(3);
+});
+
 // ---------------------------------------------------------------------------
 // Steer
 // ---------------------------------------------------------------------------

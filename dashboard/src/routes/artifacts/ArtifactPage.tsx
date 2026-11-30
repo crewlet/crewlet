@@ -217,9 +217,10 @@ export function ArtifactPage({ id, standalone = false }: { id: string; standalon
     },
     onChanged: (push) => {
       // A HINT, NEVER CONTENT: what moved is read again through the
-      // questions that decide what this reader may see.
-      detail.refetch();
-      if (push.what === "version" || push.what === "reset") versions.refetch();
+      // questions that decide what this reader may see, each as a move of
+      // its question (`moved`), never giving up a read of it that is out.
+      detail.moved();
+      if (push.what === "version" || push.what === "reset") versions.moved();
       if (push.what === "comment") for (const ask of commentsMoved.current) ask();
     },
   });

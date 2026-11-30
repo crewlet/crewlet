@@ -1,7 +1,7 @@
 import { createContext, createElement, useContext, useMemo, type ReactNode } from "react";
 import { decisionTexts } from "./work.ts";
 import { tsKey } from "./format.ts";
-import { useQuery, type QueryResult } from "./useQuery.ts";
+import { useQuery, type QueryReading } from "./useQuery.ts";
 import { useExecutors, useSliceValue } from "./store-hooks.ts";
 import type { ExecutorEntry, ExecutorRow, ExecutorStatus, QueryMap } from "~/protocol/index.ts";
 
@@ -149,8 +149,12 @@ function runMoves(live: readonly ExecutorEntry[]): string {
     .join("\n");
 }
 
-/** The board: every run's durable record, as the frame reads it. */
-type Board = QueryResult<QueryMap["executors"]>;
+/**
+ * The board: every run's durable record, as the frame reads it, and `moved`
+ * for a push a screen follows itself that says a run moved (a launch's stream
+ * naming it replaced), asked as the push's own moves are.
+ */
+type Board = QueryReading<QueryMap["executors"]>;
 
 const Reading = createContext<Board | null>(null);
 
@@ -169,14 +173,15 @@ const Reading = createContext<Board | null>(null);
  */
 export function RunsBoardProvider({ children }: { children: ReactNode }) {
   const moves = useSliceValue(["executors"], (s) => runMoves(s.executors));
-  const { data, loading, error, refusal, detail, refetch } = useQuery("executors", undefined, {
-    pollMs: RUNS_POLL_MS,
-    refetchOnMove: moves,
-  });
+  const { data, loading, error, refusal, detail, refetch, moved } = useQuery(
+    "executors",
+    undefined,
+    { pollMs: RUNS_POLL_MS, refetchOnMove: moves },
+  );
   // ONE VALUE PER ANSWER, so a move that only asks again redraws no reader.
   const board = useMemo<Board>(
-    () => ({ data, loading, error, refusal, ...(detail ? { detail } : {}), refetch }),
-    [data, loading, error, refusal, detail, refetch],
+    () => ({ data, loading, error, refusal, ...(detail ? { detail } : {}), refetch, moved }),
+    [data, loading, error, refusal, detail, refetch, moved],
   );
   return createElement(Reading.Provider, { value: board }, children);
 }

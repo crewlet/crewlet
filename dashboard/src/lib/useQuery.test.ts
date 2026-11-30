@@ -362,3 +362,28 @@ test("a question enabled with a move is asked once, and a later move once more",
   await settled(() => query.mock.calls.length);
   expect(query).toHaveBeenCalledTimes(2);
 });
+
+// A VALUE THAT MOVES AND MOVES BACK WHILE AN ASK IS OUT HAS STILL MOVED: the ask
+// out may have read the record between the two, so one ask after it reads it
+// again. A move is counted, never compared with the value an ask was sent after.
+//
+// Mutation: compare the newest value with the one the ask out was sent after,
+// and the record is left as that ask read it.
+test("a value that moves and moves back while an ask is out is asked once after it", async () => {
+  let answer: (value: unknown) => void = () => undefined;
+  const query = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+  vi.mocked(useClient).mockReturnValue({ socket: { query } } as never);
+  vi.mocked(useConnection).mockReturnValue({ connected: true, accessRefused: null } as never);
+  const { rerender } = renderHook(
+    ({ move }: { move: string }) => useQuery("executors", undefined, { refetchOnMove: move }),
+    { initialProps: { move: "m1" } },
+  );
+  await settled(() => query.mock.calls.length);
+  rerender({ move: "m2" });
+  rerender({ move: "m1" });
+  await settled(() => query.mock.calls.length);
+  expect(query, "nothing over the ask out").toHaveBeenCalledTimes(1);
+  await act(async () => answer({ runs: [] }));
+  await settled(() => query.mock.calls.length);
+  expect(query).toHaveBeenCalledTimes(2);
+});

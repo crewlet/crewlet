@@ -80,6 +80,23 @@ export interface QueryResult<T> {
   refetch: () => void;
 }
 
+/**
+ * A socket question's reading: its [QueryResult], and [moved] for a push its
+ * caller follows. Apart from [QueryResult], which a code read over REST
+ * (`useCodeQuery`) answers too, and which follows no push.
+ */
+export interface QueryReading<T> extends QueryResult<T> {
+  /**
+   * A push the caller follows says the record this question reads moved (a
+   * chat frame, an artifact room's hint, a turn's events): ask again ONCE, at
+   * once when no ask is out and otherwise once after the ask out ends, however
+   * many come meanwhile, as [QueryOptions.refetchOnMove]'s moves are. Never
+   * [QueryResult.refetch] for a push: it gives up the ask out, so while pushes
+   * came faster than a read's round trip no answer landed at all.
+   */
+  moved: () => void;
+}
+
 export interface QueryOptions {
   /** Skip the query entirely — for a screen whose parameter is not chosen yet. */
   enabled?: boolean;
@@ -116,22 +133,27 @@ export interface QueryOptions {
   /**
    * Ask again whenever the engine pushes `inbox_changed` for this seat — the
    * seat this tab WATCHES (`app/Shell.tsx`), so a person's inbox and queue
-   * move the moment a commit moves them rather than at the next poll. The
-   * poll stays: the push is only sent to a socket whose watch the engine
-   * allowed, and a refused or dropped one must not leave a screen frozen.
+   * move the moment a commit moves them rather than at the next poll. Each
+   * frame for this seat is a move of the record, asked again as
+   * [refetchOnMove]'s are; a frame for another seat is none. The poll stays:
+   * the push is only sent to a socket whose watch the engine allowed, and a
+   * refused or dropped one must not leave a screen frozen.
    */
   refetchOnInboxOf?: string;
   /**
    * Ask again once for each change of this value: what a push says has moved
    * in the record the question reads, where the push does not carry the record
-   * itself (every run's launch and status, `lib/runs.ts`). Compared with the
-   * value the last ask was sent after, never per render, so a redraw and a push
-   * that moved nothing ask nothing.
+   * itself (every run's launch and status, `lib/runs.ts`). Counted as it
+   * changes, never per render, so a redraw and a push that moved nothing ask
+   * nothing.
    *
-   * A CHANGE WHILE AN ASK IS OUT IS ANSWERED BY ONE ASK AFTER IT, however many
-   * come: the ask out was sent before them, and cancelling it for a new one on
-   * each, as a write does, would leave a record that keeps moving unread for as
-   * long as it moves.
+   * A MOVE WHILE AN ASK IS OUT IS ANSWERED BY ONE ASK AFTER IT, however many
+   * come, this value's, [refetchOnInboxOf]'s frames and a caller's
+   * [QueryReading.moved] alike: the ask out was sent before them, and
+   * cancelling it for a new one on each would leave a record that keeps moving
+   * unread for as long as it moves. A WRITE FROM THIS TAB DOES CANCEL IT and
+   * asks at the floor it raised ([withFloor]): an ask sent below that floor is
+   * stale by construction, and a press is no burst.
    */
   refetchOnMove?: string;
 }
@@ -146,11 +168,11 @@ export interface QueryOptions {
  * record this node cannot decode). The wait replaces the poll's next tick,
  * sooner or later, and a zero holds it: nothing re-asks on a timer until
  * something else asks, which asks at once and starts the poll again — a
- * reconnect, a write, a frame for the watched seat's inbox
- * ([QueryOptions.refetchOnInboxOf]), a move of [QueryOptions.refetchOnMove]'s
- * value, the tab coming back ([QueryOptions.refetchOnFocus]) or the reader.
- * Every other refusal is a fact about the request or the reader that names no
- * wait: the poll asks again, as does any of those.
+ * reconnect, a write, a move a push announces ([QueryOptions.refetchOnInboxOf],
+ * [QueryOptions.refetchOnMove], [QueryReading.moved]), the tab coming back
+ * ([QueryOptions.refetchOnFocus]) or the reader. Every other refusal is a fact
+ * about the request or the reader that names no wait: the poll asks again, as
+ * does any of those.
  */
 export function retryDelayMs(code: QueryErrorCode, err: unknown): number | null {
   if (code !== "unavailable") return null;
@@ -180,7 +202,7 @@ export function useQuery<K extends QueryName>(
   what: K,
   params?: Record<string, unknown>,
   options: QueryOptions = {},
-): QueryResult<QueryMap[K]> {
+): QueryReading<QueryMap[K]> {
   const { socket, store } = useClient();
   const { connected } = useConnection();
   const {
@@ -225,17 +247,34 @@ export function useQuery<K extends QueryName>(
   const [asked, setAsked] = useState(0);
   const refetch = useCallback(() => setAsked((n) => n + 1), []);
 
-  // THE NEWEST MOVE ([QueryOptions.refetchOnMove]), the move each ask was sent
-  // after, and whether an ask is out. The newest is taken in a LAYOUT effect,
-  // which runs before every passive effect of its commit whatever their order,
-  // so an ask sent in the commit that brings a move (the question enabled with
-  // it) counts as sent after it rather than earning one more ask.
-  const move = useRef(refetchOnMove);
-  const sentAfter = useRef(refetchOnMove);
+  // THE MOVES THE PUSHES HAVE ANNOUNCED in the record this question reads
+  // ([QueryOptions.refetchOnMove], [QueryOptions.refetchOnInboxOf],
+  // [QueryReading.moved]), COUNTED whichever push brought them: one comparison answers every push, and a
+  // value that moves and moves back while an ask is out has still moved.
+  // Beside them, the count each ask was sent after, and whether one is out. A
+  // value's change is counted in a LAYOUT effect, which runs before every
+  // passive effect of its commit whatever their order, so an ask sent in the
+  // commit that brings a move (the question enabled with it) counts as sent
+  // after it rather than earning one more ask.
+  const moves = useRef(0);
+  const sentAfter = useRef(0);
   const out = useRef(false);
+  const lastMove = useRef(refetchOnMove);
   useLayoutEffect(() => {
-    move.current = refetchOnMove;
+    if (lastMove.current === refetchOnMove) return;
+    lastMove.current = refetchOnMove;
+    moves.current++;
   }, [refetchOnMove]);
+  // A MOVE ASKS AGAIN, ONCE: at once when no ask is out, and otherwise when the
+  // ask out ends, which compares the count it was sent after with the newest.
+  const askAfterMoves = useCallback(() => {
+    if (!out.current && sentAfter.current !== moves.current) refetch();
+  }, [refetch]);
+  // A MOVE A PUSH ANNOUNCES, a frame's or a caller's ([QueryReading.moved]).
+  const moved = useCallback(() => {
+    moves.current++;
+    askAfterMoves();
+  }, [askAfterMoves]);
 
   // A RECONNECT ASKS AGAIN, COUNTED: the ask's effect re-runs on the count,
   // which only a socket coming back moves. It re-ran on the flag
@@ -267,7 +306,7 @@ export function useQuery<K extends QueryName>(
       // When this question is asked again: the screen's poll, unless the
       // engine said when ([retryDelayMs]).
       let next: number | null | undefined = pollMs;
-      sentAfter.current = move.current;
+      sentAfter.current = moves.current;
       out.current = true;
       try {
         // A WAIT OF ITS OWN ONLY WHERE THE SCREEN NAMED ONE: every other
@@ -305,7 +344,7 @@ export function useQuery<K extends QueryName>(
           out.current = false;
           // A MOVE CAME WHILE THIS ASK WAS OUT: one more now answers it, and
           // every other move that came meanwhile.
-          if (sentAfter.current !== move.current) {
+          if (sentAfter.current !== moves.current) {
             void run();
           } else if (next) {
             // THE ENGINE'S WAIT REPLACES THE POLL'S TICK, sooner or later: a
@@ -329,18 +368,33 @@ export function useQuery<K extends QueryName>(
     };
   }, [socket, what, key, question, enabled, pollMs, asked, reconnects, waitMs]);
 
-  // A MOVE ASKS AGAIN, ONCE ([QueryOptions.refetchOnMove]): at once when no ask
-  // is out, and otherwise when the ask out ends, which compares the move it was
-  // sent after with the newest.
+  // A VALUE'S MOVE ASKS ([askAfterMoves]) once the asking effect of its commit
+  // has sent whatever it sends.
   useEffect(() => {
-    if (!enabled || out.current || sentAfter.current === refetchOnMove) return;
-    refetch();
-  }, [enabled, refetchOnMove, refetch]);
+    if (enabled) askAfterMoves();
+  }, [enabled, refetchOnMove, askAfterMoves]);
+
+  // A FRAME FOR THE SEAT'S INBOX IS A MOVE ([askAfterMoves]). Subscribed to the
+  // store directly rather than through `useSlice`, because nothing here renders
+  // the counter; it is compared against the count this effect started from, so
+  // a frame for ANOTHER seat — which moves the same slice — asks nothing.
+  useEffect(() => {
+    if (!enabled || refetchOnInboxOf === "") return;
+    let seen = store.state.inboxMoves[refetchOnInboxOf] ?? 0;
+    return store.subscribe(["inboxMoves"], () => {
+      const now = store.state.inboxMoves[refetchOnInboxOf] ?? 0;
+      if (now === seen) return;
+      seen = now;
+      moved();
+    });
+  }, [store, enabled, refetchOnInboxOf, moved]);
 
   // A WRITE FROM THIS TAB ASKS AGAIN — at the floor it raised, which
   // `withFloor` reads on the very next ask. The screen that pressed a button
   // is redrawn from an answer that includes the press, never from the one it
-  // held before it, and never from a guess about what the press did.
+  // held before it, and never from a guess about what the press did. Through
+  // [refetch], which cancels the ask out, never as a move: see
+  // [QueryOptions.refetchOnMove].
   useEffect(() => {
     if (!enabled) return;
     return session.onWritten((domain, refreshes) => {
@@ -379,21 +433,6 @@ export function useQuery<K extends QueryName>(
     return () => document.removeEventListener("visibilitychange", wake);
   }, [enabled, refetchOnFocus, refetch]);
 
-  // A SEAT'S INBOX MOVING ASKS AGAIN. Subscribed to the store directly rather
-  // than through `useSlice`, because nothing here renders the counter; it is
-  // compared against the count this effect started from, so a frame for
-  // ANOTHER seat — which moves the same slice — asks nothing.
-  useEffect(() => {
-    if (!enabled || refetchOnInboxOf === "") return;
-    let seen = store.state.inboxMoves[refetchOnInboxOf] ?? 0;
-    return store.subscribe(["inboxMoves"], () => {
-      const now = store.state.inboxMoves[refetchOnInboxOf] ?? 0;
-      if (now === seen) return;
-      seen = now;
-      refetch();
-    });
-  }, [store, enabled, refetchOnInboxOf, refetch]);
-
   // A QUESTION NOT YET ANSWERED IS LOADING where no answer is on hand,
   // whatever the effect has had the chance to write: a read gated on the
   // viewer's answer turns `enabled` on in a render whose state was written
@@ -409,6 +448,7 @@ export function useQuery<K extends QueryName>(
     refusal: current ? state.refusal : null,
     ...(current && state.detail ? { detail: state.detail } : {}),
     refetch,
+    moved,
   };
 }
 

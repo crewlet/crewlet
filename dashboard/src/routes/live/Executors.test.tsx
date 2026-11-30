@@ -1828,6 +1828,153 @@ test("a replaced launch reads the board again", async () => {
   }
 });
 
+/** turn-1's answer a delegate gave under `rule`, as the turn carries it. */
+const answeredUnder = (rule: number) => ({
+  id: "a-1",
+  type: "executor_answered",
+  timestamp: "2026-06-15T12:05:00Z",
+  source: "SWE",
+  actor: "SWE",
+  summary: "SWE's executor was answered",
+  category: "task",
+  trace_id: "tr-1",
+  span_id: "",
+  parent_span_id: "",
+  topic: "",
+  payload: { turn_id: "turn-1", delegated_rule: rule },
+});
+
+// A RUN'S STATUS MOVES ASK ITS TURN AGAIN AS PUSHES, and never give up the
+// read out: the moves that land while it is out are answered by one read after
+// it, and its answer lands, on a clock that never moves. Given up on every
+// move, a run whose status moved faster than the turn's round trip was not
+// read again while it moved.
+// Mutation: ask the turn again through `refetch`, and every move gives the
+// read out up for another: four reads where two are out, and none lands.
+test("status moves that land while the turn's read is out cost one read after it, and that read lands", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let status: ExecutorRow["status"] = "running";
+  let hold = false;
+  const held: (() => void)[] = [];
+  const page = mountPage({
+    executors: () => ({ runs: [run({ status, launch_id: "job-1" })] }),
+    turn: () => {
+      if (!hold) return { turn_id: "turn-1", events: [] };
+      const answer = { turn_id: "turn-1", events: [answeredUnder(2)] };
+      return new Promise((resolve) => held.push(() => resolve(answer)));
+    },
+  });
+  const turns = () => page.asked.filter((a) => a.what === "turn").length;
+  const boards = () => page.asked.filter((a) => a.what === "executors").length;
+  await settled(turns, boards);
+  const first = turns();
+  hold = true;
+  for (const next of ["awaiting_clarification", "running", "awaiting_clarification"] as const) {
+    status = next;
+    act(() => page.store.applyExecutors([pushedRun("job-1", next)]));
+    await settled(turns, boards);
+  }
+  expect(turns(), "the first move's read, still out").toBe(first + 1);
+  await act(async () => held.shift()?.());
+  await settled(turns);
+  expect(screen.getByText("Decided under delegation, rule 2"), "the read out lands").toBeTruthy();
+  expect(turns(), "and one read after it, for the moves it was sent before").toBe(first + 2);
+});
+
+// A REPLACED END IS A PUSH, asked of the board as its moves are: the board's
+// read out when it comes is not given up, and one read after it answers it.
+// Mutation: read the board again through `refetch` on a replaced end, and the
+// read out is given up: its answer never lands.
+test("a replaced end while the board's read is out costs one read after it, and that read lands", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const uninstall = setTabReader(READER);
+  const { bodies, answer } = streams();
+  let hold = false;
+  const held: (() => void)[] = [];
+  try {
+    const page = mountPage(
+      {
+        executors: () => {
+          if (!hold) {
+            return { runs: [run({ status: "running", launch_id: "job-1", browser: "ready" })] };
+          }
+          const later = { runs: [run({ status: "launching", launch_id: "job-2" })] };
+          return new Promise((resolve) => held.push(() => resolve(later)));
+        },
+        turn: { turn_id: "turn-1", events: [] },
+        executor_browser: browserAnswer(),
+      },
+      "pending",
+      answer,
+    );
+    const boards = () => page.asked.filter((a) => a.what === "executors").length;
+    await settled(() => bodies.length, boards);
+    expect(bodies).toHaveLength(1);
+    hold = true;
+    act(() => page.store.applyExecutors([pushedRun("job-2", "launching")]));
+    await settled(boards);
+    const before = boards();
+    const replaced = { error: "not_running", status: "replaced", message: "Not running." };
+    act(() => bodies[0]!.send([hello("turn-1", "job-1"), end("not_running", replaced, 409)]));
+    await settled(boards);
+    expect(boards(), "the move's read, still out").toBe(before);
+    await act(async () => held.shift()?.());
+    await settled(boards);
+    expect(browserRow(), "the read out lands: the next launch names no browser yet").toBeNull();
+    expect(boards(), "and one read after it, for the replaced end").toBe(before + 1);
+  } finally {
+    uninstall();
+  }
+});
+
+// THE LIVE OUTPUT'S REPLACED ANSWER IS ASKED OF THE BOARD AS A MOVE too: the
+// board's read out when it comes is not given up, and one read after it
+// answers it.
+// Mutation: read the board again through `refetch` on the live output's
+// replaced answer, and the read out is given up: its answer never lands.
+test("the live output's replaced answer while the board's read is out costs one read after it", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let hold = false;
+  let tails = 0;
+  const held: (() => void)[] = [];
+  const page = mountPage({
+    executors: () => {
+      if (!hold) return { runs: [run({ status: "running", launch_id: "job-1" })] };
+      const later = { runs: [run({ status: "launching", launch_id: "job-2" })] };
+      return new Promise((resolve) => held.push(() => resolve(later)));
+    },
+    turn: { turn_id: "turn-1", events: [] },
+    executor_tail: (params: Record<string, unknown>) => {
+      if (params.launch_id !== "job-1") return { outcome: "launching", turn_id: "turn-1" };
+      tails++;
+      return tails === 1
+        ? {
+            outcome: "tail",
+            turn_id: "turn-1",
+            launch_id: "job-1",
+            output: liveOutput("the first job's output\n"),
+          }
+        : { outcome: "not_running", turn_id: "turn-1", launch_id: "job-1", status: "replaced" };
+    },
+  });
+  const boards = () => page.asked.filter((a) => a.what === "executors").length;
+  await settled(boards, () => tails);
+  expect(screen.getByText(/the first job's output/)).toBeTruthy();
+  hold = true;
+  act(() => page.store.applyExecutors([pushedRun("job-2", "launching")]));
+  await settled(boards);
+  const before = boards();
+  await act(() => vi.advanceTimersByTimeAsync(EXECUTOR_TAIL_POLL_MS));
+  await settled(boards, () => tails);
+  expect(tails, "the tail answered replaced").toBe(2);
+  expect(boards(), "the move's read, still out").toBe(before);
+  await act(async () => held.shift()?.());
+  const next = () => page.asked.filter((a) => a.params.launch_id === "job-2").length;
+  await settled(boards, next);
+  expect(next(), "the read out lands: the next launch's output is asked").toBeGreaterThan(0);
+  expect(boards(), "and one read after it, for the replaced answer").toBe(before + 1);
+});
+
 /** turn-1's run on the live push, on launch, in status: what the socket's `executors` frame carries. */
 function pushedRun(launch: string, status: string): ExecutorEntry {
   return {

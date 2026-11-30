@@ -237,6 +237,58 @@ describe("the frame's one reading", () => {
     expect(asked()).toHaveLength(2);
   });
 
+  // A BURST OF FRAMES IS A MOVE OF THE READING, never a reason to give up the
+  // read out: the frames that come while it is out are answered by one read
+  // after it, and its answer lands. Given up at every window instead, a list
+  // whose company kept talking faster than one read's round trip was not drawn
+  // again until the talk stopped. The clock is faked, so every window is the
+  // case's own and no poll stands in for a frame.
+  //
+  // Mutation: re-read the rooms through `refetch`, and every window gives the
+  // read out up for another: seven reads where two are out.
+  test("a burst of frames while a read is out costs one read after it, and the read out lands", async () => {
+    const held: (() => void)[] = [];
+    let rows = [row("ada-bo", "dm")];
+    const { socket, store, view } = mountChat(
+      <ChatRoomsProvider>
+        <Rooms />
+      </ChatRoomsProvider>,
+      {
+        services: NATIVE_SERVICES,
+        answer: (what) =>
+          what === "chat_channels"
+            ? new Promise((resolve) => held.push(() => resolve(answer(rows))))
+            : Promise.resolve({}),
+      },
+    );
+    const asked = () => socket.query.mock.calls.filter(([what]) => what === "chat_channels");
+    const answerOne = async () => {
+      await act(async () => held.shift()?.());
+      await settled(() => socket.query.mock.calls.length);
+    };
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    await answerOne();
+    expect(view.getByLabelText("rooms").textContent).toBe("1");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      rows = [row("ada-bo", "dm"), row("general", "public")];
+      frame(store, 1);
+      for (let seq = 2; seq <= 6; seq++) {
+        await act(() => vi.advanceTimersByTimeAsync(LIVE_REFETCH_MS - 50));
+        frame(store, seq);
+      }
+      await act(() => vi.advanceTimersByTimeAsync(LIVE_REFETCH_MS));
+      expect(asked(), "the first frame's read, still out through the burst").toHaveLength(2);
+      await answerOne();
+      expect(view.getByLabelText("rooms").textContent, "the read out lands").toBe("2");
+      expect(asked(), "and one read after it, for the frames it was sent before").toHaveLength(3);
+      await answerOne();
+      expect(view.getByLabelText("rooms").textContent).toBe("2");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("re-reads when this person's own read state moves past what it drew", async () => {
     const { asked, store } = mount(<Badge />);
     await waitFor(() => expect(asked()).toHaveLength(1));
