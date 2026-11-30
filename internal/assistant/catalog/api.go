@@ -270,6 +270,49 @@ func (t *RouteTable) Lookup(pattern string) (Route, bool) {
 	return r, ok
 }
 
+// Filled is the route whose pattern a filled-in address ("POST
+// /operator/act/save_assistant_instructions") matches, and the value of each
+// of its wildcards, so a call naming the address is told the route it means.
+func (t *RouteTable) Filled(address string) (Route, map[string]string, bool) {
+	method, path, ok := strings.Cut(strings.TrimSpace(address), " ")
+	if !ok {
+		return Route{}, nil, false
+	}
+	have := strings.Split(strings.Trim(path, "/"), "/")
+	for _, r := range t.routes {
+		m, p, _ := strings.Cut(r.Pattern, " ")
+		want := strings.Split(strings.Trim(p, "/"), "/")
+		if m != method || len(want) != len(have) || !strings.Contains(p, "{") {
+			continue
+		}
+		values := map[string]string{}
+		for i, w := range want {
+			switch {
+			case strings.HasPrefix(w, "{") && strings.HasSuffix(w, "}") && have[i] != "":
+				values[strings.Trim(w, "{}")] = have[i]
+			case w != have[i]:
+				values = nil
+			}
+			if values == nil {
+				break
+			}
+		}
+		if values != nil {
+			return r, values, true
+		}
+	}
+	return Route{}, nil, false
+}
+
+// pathSaid is path values as a call's path argument reads.
+func pathSaid(values map[string]string) string {
+	parts := make([]string, 0, len(values))
+	for _, k := range slices.Sorted(maps.Keys(values)) {
+		parts = append(parts, k+": "+values[k])
+	}
+	return "{" + strings.Join(parts, ", ") + "}"
+}
+
 // patterns are the patterns of the routes keep admits.
 func (t *RouteTable) patterns(keep func(Route) bool) []string {
 	var out []string
@@ -537,6 +580,10 @@ func (g generic) request(args Args, reading bool) (exec.Request, Route, error) {
 			authz.AssistNeverSentence(verb))
 	}
 	if !ok {
+		if r, values, found := g.table.Filled(pattern); found {
+			return exec.Request{}, Route{}, fmt.Errorf("%q is a filled-in address: name the "+
+				"route as %s with path %s", pattern, r.Pattern, pathSaid(values))
+		}
 		return exec.Request{}, Route{}, fmt.Errorf("%q is not a route you can use; "+
 			"describe_api lists them", pattern)
 	}

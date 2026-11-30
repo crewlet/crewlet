@@ -12,12 +12,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
-	"github.com/crewlet/crewlet/internal/assistant/setupplan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/atlas"
@@ -163,7 +165,7 @@ func (s *surface) Execute(ctx context.Context, call llm.ToolCall) (toolloop.Tool
 	case catalog.KindOutside:
 		return s.openOutside(ctx, tool, call.Arguments)
 	case catalog.KindPlan:
-		return s.startPlan(ctx, tool, call.Arguments)
+		return s.plan(ctx, tool, call.Arguments)
 	case catalog.KindDocs:
 		return s.docs(ctx, tool, call.Arguments)
 	case catalog.KindBrief:
@@ -367,6 +369,15 @@ func (s *surface) unsent(ctx context.Context, step stepClock, tool catalog.Tool,
 // propose turns a write or a page action into a proposal the person approves,
 // and suspends the loop on it.
 func (s *surface) propose(ctx context.Context, tool catalog.Tool, args map[string]any) (toolloop.ToolResult, error) {
+	return s.proposeFor(ctx, tool, args, nil)
+}
+
+// proposeFor is [surface.propose], for a plan's change step where hooks is
+// set: the proposal it prepares is recorded as the step's, and a preview that
+// finds nothing to change records the step as already so.
+func (s *surface) proposeFor(ctx context.Context, tool catalog.Tool, args map[string]any,
+	hooks *planStepHooks) (toolloop.ToolResult, error) {
+
 	scope := wire.ScopeServer
 	pageRevision := ""
 	immediate, reads := false, false
@@ -404,9 +415,12 @@ func (s *surface) propose(ctx context.Context, tool catalog.Tool, args map[strin
 			s.t.stepEnd(ctx, step, wire.StepFailed, "Not proposed", nil, 0, 0)
 			return toolloop.ToolResult{}, terr
 		}
-		ctx = setupplan.WithState(ctx, setupplan.Latest(t, catalog.Args(args).String("integration")))
+		ctx = plan.WithState(ctx, plan.Latest(t, catalog.Args(args).String("integration")))
 	}
 	preview, err := tool.Preview(ctx, read, s.t.svc.now(), args)
+	if hooks != nil && errors.Is(err, proposal.ErrNoChange) {
+		return s.alreadySo(ctx, step, hooks, err)
+	}
 	if err == nil && !s.t.onSubject(scope, preview) {
 		err = fmt.Errorf("%w: this turn read a web page, so it prepares changes only to "+
 			"what the person asked about (%s), never to %s; ask the person to name it",
@@ -423,6 +437,9 @@ func (s *surface) propose(ctx context.Context, tool catalog.Tool, args map[strin
 	if err == nil {
 		err = s.t.svc.records.CreateProposal(ctx,
 			s.t.write().Step("proposal", strconv.Itoa(step.Index)), drafted)
+	}
+	if err == nil && hooks != nil {
+		err = hooks.prepared(ctx, drafted.Proposal)
 	}
 	if err == nil && (immediate || reads) {
 		return s.applyAtOnce(ctx, step, drafted, reads)
@@ -673,25 +690,10 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 			why = "the person may not read this integration's settings"
 		}
 	}
-	// A VALUE THE ATLAS HOLDS, as its entry spells it, joins the config's. A
-	// pick neither holds is refused where the company holds others, and opens
-	// the vendor's home where it holds none.
-	if param := catalog.AtlasParam(vendor, place); param != "" && !slices.ContainsFunc(values[param],
-		func(v string) bool { return strings.EqualFold(v, which) }) {
-		held := ""
-		for _, key := range s.names.AtlasKeys(ctx, which, atlas.Kind(vendor.Params[param].AtlasKind)) {
-			if v, ok := vendor.AtlasValue(param, values, key); ok && which != "" && strings.EqualFold(v, which) {
-				held = v
-			}
-		}
-		switch {
-		case held != "":
-			values[param], which = append(values[param], held), held
-		case len(values[param]) == 0:
-			if which = ""; why == "" {
-				why = "the atlas holds no entry for that " + param
-			}
-		}
+	var missed string
+	values, which, missed = s.atlasPick(ctx, vendor, place, values, which)
+	if why == "" {
+		why = missed
 	}
 	link, fallback, err := catalog.BuildOutside(vendor, place, values, which)
 	if err != nil {
@@ -711,6 +713,32 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 	}
 	return toolloop.ToolResult{Output: said + ". Never write its address or the way to it (menus, " +
 		"tabs, clicks). Say in your reply what to do on that page."}, nil
+}
+
+// atlasPick is values with the atlas's entry for which added where t's root
+// takes a value the atlas holds, as its entry spells it. A pick neither holds
+// is kept and refused where the company holds others, and dropped, with why,
+// where it holds none, so the vendor's home opens.
+func (s *surface) atlasPick(ctx context.Context, vendor outside.Vendor, t outside.Target,
+	values outside.Values, which string) (outside.Values, string, string) {
+
+	param := catalog.AtlasParam(vendor, t)
+	if param == "" || slices.ContainsFunc(values[param], func(v string) bool { return strings.EqualFold(v, which) }) {
+		return values, which, ""
+	}
+	held := ""
+	for _, key := range s.names.AtlasKeys(ctx, which, atlas.Kind(vendor.Params[param].AtlasKind)) {
+		if v, ok := vendor.AtlasValue(param, values, key); ok && which != "" && strings.EqualFold(v, which) {
+			held = v
+		}
+	}
+	switch {
+	case held != "":
+		values[param], which = append(values[param], held), held
+	case len(values[param]) == 0:
+		return values, "", "the atlas holds no entry for that " + param
+	}
+	return values, which, ""
 }
 
 // startPlan answers a start_setup_plan call: the integration's setup and its
@@ -742,25 +770,25 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 		}
 		s.t.stepEnd(ctx, step, wire.StepRefused, "Not started", refusal, status, 0)
 		return failed(mcp.RefusalForbidden, "Refused: the person may not read "+
-			setupplan.Name(kind)+"'s setup, so no plan is shown; say so."), nil
+			plan.Name(kind)+"'s setup, so no plan is shown; say so."), nil
 	}
-	var setup setupplan.Setup
+	var setup plan.Setup
 	if err := json.Unmarshal(resp.Body, &setup); err != nil {
 		s.t.stepEnd(ctx, step, wire.StepFailed, "Not started", nil, resp.Status, len(resp.Body))
 		return failed(mcp.Classify(mcp.RefusalInvalid, err), "Refused: the setup answered "+
 			"nothing a plan reads."), nil
 	}
 	in := catalog.PlanInput(kind)
-	in.Setup = setup
+	in.ID, in.Setup = uuid.New(), setup
 	if places := catalog.PlacesRead(kind); places != nil {
 		if got, err := s.t.svc.dispatcher.Do(ctx, s.t.read, *places); err == nil && cards.Permitted(got.Status) {
 			in.Values, _ = catalog.PlacesValues(got.Body)
 		}
 	}
-	plan := setupplan.Build(in)
+	built := plan.Build(in)
 	s.t.stepEnd(ctx, step, wire.StepDone, "Plan ready", nil, resp.Status, len(resp.Body))
-	s.t.emitCard(ctx, wire.Card{Type: wire.CardSetupPlan, SetupPlan: &plan}, nil)
-	return toolloop.ToolResult{Output: "A plan card is shown to the person. " + setupplan.Said(plan) +
+	s.t.emitCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &built}, nil)
+	return toolloop.ToolResult{Output: "A plan card is shown to the person. " + plan.Said(built) +
 		"\nSay in a sentence or two where the setup stands and what the next step is, by its " +
 		"title. Never list the steps again, add one or change one. A form step's setting you may " +
 		"propose with do_setup_step when the person asks for it; every other step is theirs, and " +

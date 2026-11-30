@@ -352,6 +352,11 @@ type Tool struct {
 	// Docs answers a [KindDocs] call from the reference and the route table.
 	Docs func(args Args) (string, error)
 
+	// Composes marks a plan tool that sends nothing itself: each step it
+	// binds is read by the tool of its own kind, as the person, and a change
+	// is prepared through its own write tool.
+	Composes bool
+
 	// StepUp reports a call whose effect asks the approver to confirm who
 	// they are on top of whatever the verb's own row asks: a share to the
 	// whole company (D09). Nil asks nothing more. The approval asks the

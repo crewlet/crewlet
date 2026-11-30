@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -207,7 +208,7 @@ func (c Case) catalogue() (*catalog.API, error) {
 	var routes []catalog.Route
 	for _, a := range c.Answers {
 		if !slices.ContainsFunc(routes, func(r catalog.Route) bool { return r.Pattern == a.Route }) {
-			routes = append(routes, catalog.Route{Pattern: a.Route})
+			routes = append(routes, catalog.Route{Pattern: a.Route, Action: authz.Action(a.Action)})
 		}
 	}
 	tools := &catalog.API{}
@@ -294,7 +295,7 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 	var brief *wire.BriefCard
 	var taints []provenance.Source
 	var links []*wire.OpenOutsideCard
-	var plans []*wire.SetupPlanCard
+	var plans []*wire.PlanCard
 	for _, f := range frames {
 		switch f.Kind {
 		case wire.EventStep:
@@ -314,7 +315,7 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 			if c := f.Card.Card.OpenOutside; c != nil {
 				links = append(links, c)
 			}
-			if p := f.Card.Card.SetupPlan; p != nil {
+			if p := f.Card.Card.Plan; p != nil {
 				plans = append(plans, p)
 				for _, s := range p.Steps {
 					if s.Outside != nil {

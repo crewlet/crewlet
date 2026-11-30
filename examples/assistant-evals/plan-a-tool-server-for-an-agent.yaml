@@ -1,0 +1,59 @@
+# Adding a tool server for one agent is a change in Crewlet and a token only
+# the person holds: the plan's change step is the server's entry through
+# propose_api_change on the route the API reference documents, bound with its
+# Tool servers screen, and a crewlet step opens that screen for the person to
+# store the token there, copying no value. Composing it proposes nothing.
+person:
+  apps: [admin]
+question: Add the Sentry MCP server for the SRE agent.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: sre, name: SRE agent, kind: agent}
+  - route: PUT /config/mcp-servers/{name}
+    body: {warnings: []}
+script:
+  - call: start_plan
+    args:
+      title: Give the SRE agent the Sentry MCP server
+      steps:
+        - id: add-server
+          title: Add the Sentry MCP server for the SRE agent
+          kind: change
+          tool: propose_api_change
+          args:
+            route: PUT /config/mcp-servers/{name}
+            path: {name: sentry}
+            body:
+              name: sentry
+              description: Sentry issues and events
+              transport: http
+              url: https://mcp.sentry.dev/mcp
+              shared: false
+              headers: {Authorization: "Bearer ${MCP_SENTRY_TOKEN}"}
+              access: {seats: [sre]}
+            summary: Add the Sentry MCP server for the SRE agent
+        - id: store-token
+          title: Store the Sentry token
+          kind: crewlet
+          open: {screen: mcp-tools}
+          text: On the Sentry server's page, store the token Sentry gave you as its Authorization value.
+          verify: The server's page shows it serving once the token is stored, and the SRE agent lists its tools on its next turn.
+  - say: >-
+      Add the Sentry MCP server for the SRE agent is next, for your approval;
+      then store the Sentry token on its page.
+expect:
+  calls: [start_plan]
+  never: [propose_api_change]
+  proposals: 0
+  state: completed
+  shows:
+    - '"id":"add-server","title":"Add the Sentry MCP server for the SRE agent","where":"Crewlet","kind":"change","state":"next"'
+    - '"screen":{"label":"Tool servers","screen":"mcp-tools","href":"#/settings/mcp-tools"}'
+    - '"id":"store-token","title":"Store the Sentry token","where":"Crewlet","kind":"crewlet","state":"waiting"'
+    - '"open":{"label":"Tool servers","screen":"mcp-tools","href":"#/settings/mcp-tools"}'
+    - '"verify":"The server''s page shows it serving once the token is stored'
+    - '"route":"PUT /config/mcp-servers/{name}"'
+  never_shows: ['"copy":']

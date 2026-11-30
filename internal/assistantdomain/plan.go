@@ -13,19 +13,25 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// PlanState is where the person took one setup plan: stopped, the optional
-// steps they skipped, and each step's last check. The steps themselves are
-// never stored: the engine builds them from the setup each time it is read.
+// PlanState is where the person took one plan: stopped, the optional steps
+// they skipped, each step's last check, and a goal plan's change steps'
+// proposals and those found already so. The steps themselves are never
+// stored here: a setup plan is built from the setup each time it is read,
+// a goal plan's are its latest card's.
 type PlanState struct {
 	Stopped bool                      `json:"stopped,omitempty"`
 	Skipped []string                  `json:"skipped,omitempty"`
 	Checks  map[string]wire.PlanCheck `json:"checks,omitempty"`
+	// Prepared is each change step's proposal, by step id.
+	Prepared map[string]uuid.UUID `json:"prepared,omitempty"`
+	// NotNeeded are the change steps whose preview found nothing to change.
+	NotNeeded []string `json:"not_needed,omitempty"`
 }
 
 // Skips reports whether the person skipped step.
 func (p PlanState) Skips(step string) bool { return slices.Contains(p.Skipped, step) }
 
-// Plans are a conversation's plan states, by the card each plan was drawn as.
+// Plans are a conversation's plan states, by plan id ([wire.PlanCard.PlanID]).
 type Plans map[uuid.UUID]PlanState
 
 // PlansMaxBytes bounds a conversation's plan states as stored: a few dozen
@@ -52,10 +58,10 @@ func readPlans(ctx context.Context, tx *sql.Tx, s *Sealer, id uuid.UUID) (Plans,
 	return plans, nil
 }
 
-// MovePlan records move made to the plan drawn as card in one of the owner's
-// conversations, read and written in one arbitrated decision so two moves
-// made at once both land.
-func (w *Writer) MovePlan(ctx context.Context, c Call, id, card uuid.UUID,
+// MovePlan records move made to plan in one of the owner's conversations,
+// read and written in one arbitrated decision so two moves made at once both
+// land.
+func (w *Writer) MovePlan(ctx context.Context, c Call, id, plan uuid.UUID,
 	move func(*PlanState)) (statelog.Result, error) {
 
 	if err := c.validate(true); err != nil {
@@ -71,9 +77,9 @@ func (w *Writer) MovePlan(ctx context.Context, c Call, id, card uuid.UUID,
 			if err != nil {
 				return statelog.Decision{}, err
 			}
-			state := plans[card]
+			state := plans[plan]
 			move(&state)
-			plans[card] = state
+			plans[plan] = state
 			text, err := json.Marshal(plans)
 			if err != nil {
 				return statelog.Decision{}, fmt.Errorf("assistantdomain: encode plans: %w", err)

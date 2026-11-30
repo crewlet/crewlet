@@ -3,7 +3,8 @@
  * expired (by its expiry passing, with no frame), stale on approval, settled
  * in a transcript read again, never made, or the plan stopped: each puts the
  * form's draft back and takes the ring off. A ring is taken off only for its
- * own integration's field.
+ * own integration's field. A goal step's approved change rings the fields its
+ * rows changed only once it is applied.
  */
 
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -11,7 +12,7 @@ import { renderHook } from "@testing-library/react";
 import type { AssistantNarrowFrame } from "~/protocol/assistantWire.ts";
 import type { AssistantCardEvent, AssistantProposalCard } from "~/contract/assistant.ts";
 import { RestError } from "~/protocol/rest.ts";
-import { clearSpotlight, spotlight, useSpotlight } from "../spotlight.ts";
+import { clearSpotlight, spotlight, useNamedSpotlight, useSpotlight } from "../spotlight.ts";
 
 const call = vi.hoisted(() => vi.fn());
 vi.mock("~/protocol/assistant.ts", async (importOriginal) => ({
@@ -20,8 +21,18 @@ vi.mock("~/protocol/assistant.ts", async (importOriginal) => ({
   openTurnStream: vi.fn(() => ({ close: () => {} })),
 }));
 
-const { askedIn, beginFill, filled, onFillSettled, planCards, planFrame, proposalMoved, stopFill } =
-  await import("./planFill.ts");
+const {
+  askedIn,
+  beginFill,
+  filled,
+  onFillSettled,
+  planCards,
+  planFrame,
+  proposalMoved,
+  ringWhenApplied,
+  stopFill,
+  stopRing,
+} = await import("./planFill.ts");
 const { approve } = await import("./session.ts");
 
 /** The step's proposal for Datadog's region, expiring `inMs` from now. */
@@ -74,6 +85,7 @@ beforeEach(() => call.mockReset());
 afterEach(() => {
   vi.useRealTimers();
   stopFill("datadog");
+  stopRing();
   clearSpotlight();
 });
 
@@ -152,5 +164,54 @@ test("a ring is taken off only for its own integration's field", () => {
   clearSpotlight("confluence", "url");
   expect(rung()).toBe("jira.url");
   clearSpotlight("jira");
+  expect(rung()).toBeNull();
+});
+
+/** The fields a ring by label names now, or null for none. */
+function named(): string[] | null {
+  const { result } = renderHook(() => useNamedSpotlight());
+  return result.current === null ? null : [...result.current.names];
+}
+
+/** A goal step's change: a fact about it, then the rows it changes. */
+function change(id = "g1"): AssistantProposalCard {
+  return {
+    proposal_id: id,
+    tool: "set_token_budget",
+    state: "proposed",
+    changes: [
+      { kind: "fact", field: "seat", label: "Seat" },
+      { kind: "changed", field: "tokens", label: "Token budget" },
+      { kind: "added", field: "window", label: "Window" },
+    ],
+  } as unknown as AssistantProposalCard;
+}
+
+test("a goal step's change rings the fields its rows change once applied, on its screen", () => {
+  ringWhenApplied(change(), ["company", "budgets"]);
+  planFrame(card(change("other")));
+  proposalMoved(change(), "executing");
+  expect(named()).toBeNull();
+  planFrame(card({ ...change(), state: "applied" }));
+  expect(named()).toEqual(["Token budget", "Window"]);
+});
+
+test("a goal step's change that is declined, or whose plan stopped, rings nothing", () => {
+  ringWhenApplied(change(), ["company", "budgets"]);
+  proposalMoved(change(), "declined");
+  proposalMoved(change(), "applied");
+  expect(named()).toBeNull();
+  ringWhenApplied(change(), ["company", "budgets"]);
+  stopRing();
+  proposalMoved(change(), "applied");
+  expect(named()).toBeNull();
+});
+
+test("a ring by label is never taken off by a setup step's field", () => {
+  ringWhenApplied(change(), ["company", "budgets"]);
+  proposalMoved(change(), "applied");
+  clearSpotlight("datadog", "site");
+  clearSpotlight("datadog");
+  expect(named()).toEqual(["Token budget", "Window"]);
   expect(rung()).toBeNull();
 });

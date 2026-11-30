@@ -71,6 +71,7 @@ import { href, samePath, useNavigator, useRoute } from "./router.tsx";
 import { crumbsFor, titleOf, type Labels } from "./crumbs.ts";
 import { remember } from "~/lib/recents.ts";
 import { SCREEN_SCROLL_ID } from "~/lib/scroller.ts";
+import { SpotlitFields } from "~/components/Spotlit.tsx";
 import { AsideBoundary, LayerBoundary } from "./boundaries.tsx";
 import { NewTaskOpener, type NewTaskPreset } from "./newTask.ts";
 import { lazyScreen } from "./lazyScreen.ts";
@@ -1076,6 +1077,9 @@ function Frame({ children, standalone }: { children: ReactNode; standalone: bool
             </LayerBoundary>
           )}
           {legendOpen && <KeyLegend runs={runs} onClose={() => setLegendOpen(false)} />}
+          {/* WHAT AN APPROVED PLAN STEP CHANGED, ringed on its screen whether
+              or not the panel stands beside it (a phone steps it aside). */}
+          <SpotlitFields />
         </AssistantControlContext.Provider>
       </PeekNeighbours>
     </NewTaskOpener.Provider>

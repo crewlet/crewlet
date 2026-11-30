@@ -8,7 +8,7 @@ import (
 )
 
 // judged is what judgeStructure failed for e.
-func judged(e Expect, answer string, links []*wire.OpenOutsideCard, plans []*wire.SetupPlanCard) []string {
+func judged(e Expect, answer string, links []*wire.OpenOutsideCard, plans []*wire.PlanCard) []string {
 	var out []string
 	judgeStructure(e, answer, links, plans, func(f string, a ...any) { out = append(out, f) })
 	return out
@@ -37,21 +37,22 @@ func TestALinkIsJudgedByRootAndPathSegments(t *testing.T) {
 // with no check fails check_offered. Mutation: ignore order, or skip a step.
 func TestAPlanIsJudgedByItsKindsAndChecks(t *testing.T) {
 	t.Parallel()
-	plan := &wire.SetupPlanCard{Steps: []wire.PlanStep{
-		{Title: "Turn it on", Kind: wire.PlanForm},
-		{Title: "Invite the reader", Kind: wire.PlanOutside, Check: &wire.PlanCheck{}},
+	plan := &wire.PlanCard{Steps: []wire.PlanStep{
+		{Title: "Turn it on", Kind: wire.PlanChangeStep},
+		{Title: "Invite the reader", Kind: wire.PlanOutside, Field: "reader"},
+		{Title: "Add the variable", Kind: wire.PlanOutside, Verify: "The next deploy's log shows it."},
 		{Title: "Name the bucket", Kind: wire.PlanHandOff},
 	}}
-	plans := []*wire.SetupPlanCard{plan}
-	if f := judged(Expect{Plan: &ExpectPlan{Kinds: []wire.PlanStepKind{wire.PlanForm, wire.PlanHandOff},
+	plans := []*wire.PlanCard{plan}
+	if f := judged(Expect{Plan: &ExpectPlan{Kinds: []wire.PlanStepKind{wire.PlanChangeStep, wire.PlanHandOff},
 		MinSteps: 3}}, "", nil, plans); len(f) != 0 {
 		t.Errorf("a plan with the kinds in order failed: %v", f)
 	}
-	if f := judged(Expect{Plan: &ExpectPlan{Kinds: []wire.PlanStepKind{wire.PlanHandOff, wire.PlanForm}}},
+	if f := judged(Expect{Plan: &ExpectPlan{Kinds: []wire.PlanStepKind{wire.PlanHandOff, wire.PlanChangeStep}}},
 		"", nil, plans); len(f) == 0 {
 		t.Error("kinds out of order passed")
 	}
-	if f := judged(Expect{Plan: &ExpectPlan{MinSteps: 4}}, "", nil, plans); len(f) == 0 {
+	if f := judged(Expect{Plan: &ExpectPlan{MinSteps: 5}}, "", nil, plans); len(f) == 0 {
 		t.Error("too few steps passed")
 	}
 	if f := judged(Expect{CheckOffered: true}, "", nil, plans); len(f) != 0 {

@@ -1,16 +1,16 @@
 # ADR-0183: A setup plan's steps are the engine's, and every change is the person's
 
 - **Status:** accepted
-- **Authority:** `internal/assistant/setupplan`
+- **Authority:** `internal/assistant/plan`
 - **Enforced-by:**
-  - `internal/assistant/setupplan.TestAPlanIsTheIntegrationsOwnSetupInOrder`
-  - `internal/assistant/setupplan.TestAStepMovesOnlyWithTheSetupOrThePerson`
-  - `internal/assistant/setupplan.TestACredentialIsAHandOffAndCarriesNoValue`
+  - `internal/assistant/plan.TestAPlanIsTheIntegrationsOwnSetupInOrder`
+  - `internal/assistant/plan.TestAStepMovesOnlyWithTheSetupOrThePerson`
+  - `internal/assistant/plan.TestACredentialIsAHandOffAndCarriesNoValue`
   - `internal/assistant.TestAPlanMovesOnlyWithTheSetupOrThePersonAndStaysWithTheConversation`
   - `internal/api/setupapi.TestTheSettingsRouteWritesASettingAndNeverACredential`
   - `internal/api/setupapi.TestARequirementIsCheckedInWordsAndBudgeted`
   - `internal/assistant/catalog.TestEveryWriteIsPreviewedFromTheObjectAsItIsNow`
-  - `internal/assistant/setupplan.TestTheLiveSetupOutranksAStoredCheck`
+  - `internal/assistant/plan.TestTheLiveSetupOutranksAStoredCheck`
   - `internal/api/setupapi.TestASettingPreparedAtOneRevisionIsNotSavedOverALaterOne`
   - `internal/assistant/catalog.TestASetupSettingIsNeverAGenericChange`
 - **Tag-status:** unreleased
@@ -64,6 +64,14 @@ the setup moved elsewhere; only the person's own moves are theirs to keep.
 
 ## What this does not decide
 
-How the drawer lays a plan out (`dashboard/src/app/assistant`), which setups
-other than integrations draw plans, and the setup surface's own checks of a
-credential before it is stored (`internal/setup`).
+How the drawer lays a plan out (`dashboard/src/app/assistant`), and the setup
+surface's own checks of a credential before it is stored (`internal/setup`).
+
+## Amendment: every goal may draw a plan, and a setup is one step source
+
+Which goals other than an integration's setup draw plans is decided: every
+goal may, composed by the model from typed steps the engine binds
+([ADR-0184](0184-ask-crewlet-guides-a-goal-as-a-plan-of-typed-steps.md)). An
+integration's setup stays engine-built and is never revised by a model; a goal
+plan names it as one setup step. A setup's form step is a change step whose
+tool is `do_setup_step`.

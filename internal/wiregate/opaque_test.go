@@ -77,6 +77,8 @@ var opaqueFields = func() map[string]carried {
 		"internal/api/queries.Immutable.Answer":                {types: []string{"internal/api/queries.CodePage", "internal/api/queries.CheckLogPage"}},
 		"internal/api/queries.ModelCheck.check":                {types: []string{"internal/api/llmapi.CheckAnswer", "internal/api/llmapi.CheckLine"}},
 		"internal/api/queries.SettingRow.value":                {reason: "a setting's value: a string, a list of them or a bool"},
+		"internal/assistant/wire.PlanChange.args":              {reason: "a change step's write as its own tool's call takes it, held to that tool's schema when the step is bound and again when it is prepared; no client reads inside it"},
+		"internal/assistant/wire.PlanStep.check_spec":          {reason: "a check as internal/check's Spec spells it: a kind, a route and its path values, a field, an integration, a requirement, a probe and its target, a public address and a condition, each a string or a map of strings"},
 		"internal/api/queries.SettingRow.default":              {reason: "a setting's default: a string, a list of them or a bool"},
 		"internal/api/queries.homeBoardAnswer.board":           {reason: "a person's Home board as the dashboard saved it, which the engine never reads inside"},
 		"internal/api/stream.Envelope.data":                    {reason: "built only in internal/api/stream, so the walk reads every value it holds as a root"},

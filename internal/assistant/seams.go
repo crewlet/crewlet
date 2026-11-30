@@ -118,9 +118,9 @@ type Records interface {
 	// is applied at once with an Undo receipt rather than asked of the
 	// person, and is recorded as a proposal all the same.
 	ApproveProposal(ctx context.Context, w Write, proposal uuid.UUID) error
-	// MovePlan records move made to the setup plan drawn as card in the
-	// conversation, read and written in one decision.
-	MovePlan(ctx context.Context, w Write, conversation, card uuid.UUID,
+	// MovePlan records move made to plan in the conversation, read and
+	// written in one decision.
+	MovePlan(ctx context.Context, w Write, conversation, plan uuid.UUID,
 		move func(*assistantdomain.PlanState)) error
 }
 

@@ -59,7 +59,7 @@ import {
 } from "~/contract/assistant.ts";
 import { narrowCard } from "~/protocol/assistantWire.ts";
 import { OutsideCard } from "./outside.tsx";
-import { SetupPlan } from "./plan.tsx";
+import { Plan, PlanUpdated } from "./plan.tsx";
 import { statusLabel } from "~/lib/work.ts";
 import { ASSISTANT_WORDS, renderMarkdown } from "~/lib/markdown.ts";
 import { fmtCount, fmtDateTime, fmtDuration, fmtElapsed, fmtExact, fmtTime } from "~/lib/format.ts";
@@ -829,18 +829,45 @@ function OpenTarget({
 /** The card's words for a page that was showing before anything was pressed. */
 const ALREADY_OPEN = { opened: "Open", openedNotice: "Already open beside this conversation." };
 
+/** What a plan card reads from the whole thread: each plan's latest card, and the proposals. */
+export interface ThreadPlans {
+  /** The card holding each plan's highest revision, by plan id. */
+  latest: ReadonlyMap<string, string>;
+  /** Every proposal card the thread holds, by proposal id. */
+  proposals: ReadonlyMap<string, AssistantProposalCard>;
+}
+
+/** The thread's plans and proposals, from its cards in the order they came. */
+export function threadPlansOf(cards: Iterable<AssistantCardEvent>): ThreadPlans {
+  const latest = new Map<string, string>();
+  const revision = new Map<string, number>();
+  const proposals = new Map<string, AssistantProposalCard>();
+  for (const event of cards) {
+    const { plan, proposal } = event.card;
+    if (event.card.type === "plan" && plan && plan.revision >= (revision.get(plan.plan_id) ?? 0)) {
+      latest.set(plan.plan_id, event.card_id);
+      revision.set(plan.plan_id, plan.revision);
+    }
+    if (event.card.type === "proposal" && proposal) proposals.set(proposal.proposal_id, proposal);
+  }
+  return { latest, proposals };
+}
+
 /** One card of an answer, drawn as the design system's component for its kind. */
 export function CardBlock({
   event,
   local,
   on,
   opened,
+  plans,
 }: {
   event: AssistantCardEvent;
   local: ProposalLocal | undefined;
   on: CardHandlers;
   /** Whether this card's place was opened beside the conversation. */
   opened: boolean;
+  /** The thread's plans and proposals; left out, a plan card is the latest of its plan. */
+  plans?: ThreadPlans;
 }): ReactNode {
   const card = narrowCard(event.card);
   if (card === null) {
@@ -883,8 +910,14 @@ export function CardBlock({
     }
     case "open_outside":
       return <OutsideCard card={card.open_outside} />;
-    case "setup_plan":
-      return <SetupPlan cardId={event.card_id} card={card.setup_plan} on={on} />;
+    case "plan": {
+      // A LATER REVISION IN THE THREAD replaces this one, which folds to a line.
+      const latest = plans?.latest.get(card.plan.plan_id);
+      if (latest !== undefined && latest !== event.card_id) {
+        return <PlanUpdated title={card.plan.title} />;
+      }
+      return <Plan cardId={event.card_id} card={card.plan} on={on} proposals={plans?.proposals} />;
+    }
     case "error": {
       const { refusal, phrase } = card.error;
       // THE CARD'S OWN NEXT STEP, or else the refusal's: the engine's words,

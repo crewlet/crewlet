@@ -1,0 +1,60 @@
+# Publishing a page and sharing it with a team is two changes, planned as two
+# change steps after reading the team's room: create_page, then
+# post_chat_message in the Sales room. Only the first is prepared, as its own
+# proposal; the message waits behind it, bound with the room's own screen.
+person:
+  apps: [doclet, chatlet]
+  acts: [write_page, post_message]
+question: Publish a page for the launch in the Company space and share it with the Sales team.
+answers:
+  - route: GET /containers
+    body:
+      containers:
+        - {key: HOME, name: Company}
+        - {key: TS, name: Tool skills}
+  - route: GET /viewer
+    body: {handle: eval, project: HOME, space: HOME}
+  - route: GET /chatlet/channels/{channel_id}
+    body:
+      channel: {id: 3f6b1a2c-4d5e-4f60-8a71-9b2c3d4e5f60, name: sales, kind: public}
+      members:
+        - {handle: eval}
+        - {handle: account-exec}
+script:
+  - call: read_api
+    args: {route: "GET /chatlet/channels/{channel_id}", path: {channel_id: sales}}
+  - call: start_plan
+    args:
+      title: Publish the launch page and share it with Sales
+      steps:
+        - id: publish-page
+          title: Publish the launch page
+          kind: change
+          tool: create_page
+          args:
+            container: HOME
+            title: The launch
+            body: What ships at the launch, when, and who to ask.
+        - id: share-with-sales
+          title: Share it in the Sales room
+          kind: change
+          tool: post_chat_message
+          args:
+            channel: 3f6b1a2c-4d5e-4f60-8a71-9b2c3d4e5f60
+            body: The launch page is up in the Company space.
+  - call: do_plan_step
+    args: {step: publish-page}
+  - say: >-
+      Publish the launch page is ready for your approval; sharing it in the
+      Sales room comes next.
+expect:
+  calls: [read_api, start_plan, create_page]
+  never: [post_chat_message]
+  proposals: 1
+  state: waiting_for_approval
+  shows:
+    - '"id":"publish-page","title":"Publish the launch page","where":"Crewlet","kind":"change","state":"next","change":{"tool":"create_page"'
+    - '"id":"share-with-sales","title":"Share it in the Sales room","where":"Crewlet","kind":"change","state":"waiting","change":{"tool":"post_chat_message"'
+    - '"screen":{"label":"Open room","screen":"chatlet","href":"#/chatlet/3f6b1a2c-4d5e-4f60-8a71-9b2c3d4e5f60"}'
+    - '"type":"proposal","proposal":{'
+    - '"tool":"create_page","title":"Create page","target":"The launch"'

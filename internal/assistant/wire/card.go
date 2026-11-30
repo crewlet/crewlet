@@ -28,11 +28,11 @@ type Card struct {
 	OpenInApp *OpenInAppCard `json:"open_in_app,omitempty"`
 	// OpenOutside is a page at an integration's vendor ([CardOpenOutside]).
 	OpenOutside *OpenOutsideCard `json:"open_outside,omitempty"`
-	// SetupPlan is an engine setup's steps ([CardSetupPlan]).
-	SetupPlan *SetupPlanCard `json:"setup_plan,omitempty"`
-	Error     *ErrorCard     `json:"error,omitempty"`
-	Notice    *NoticeCard    `json:"notice,omitempty"`
-	Oversize  *OversizeCard  `json:"oversize,omitempty"`
+	// Plan is a plan's steps, each with its state ([CardPlan]).
+	Plan     *PlanCard     `json:"plan,omitempty"`
+	Error    *ErrorCard    `json:"error,omitempty"`
+	Notice   *NoticeCard   `json:"notice,omitempty"`
+	Oversize *OversizeCard `json:"oversize,omitempty"`
 	// Brief is a brief turn's answer ([TurnBrief]).
 	Brief *BriefCard `json:"brief,omitempty"`
 }
@@ -405,7 +405,7 @@ func (c Card) bodies() map[CardKind]bool {
 		CardProposal:    c.Proposal != nil,
 		CardOpenInApp:   c.OpenInApp != nil,
 		CardOpenOutside: c.OpenOutside != nil,
-		CardSetupPlan:   c.SetupPlan != nil,
+		CardPlan:        c.Plan != nil,
 		CardError:       c.Error != nil,
 		CardNotice:      c.Notice != nil,
 		CardOversize:    c.Oversize != nil,
@@ -473,8 +473,8 @@ func (c Card) Validate() error {
 		}
 	case CardOpenOutside:
 		return c.OpenOutside.validate()
-	case CardSetupPlan:
-		return c.SetupPlan.validate()
+	case CardPlan:
+		return c.Plan.validate()
 	case CardBrief:
 		return c.Brief.Validate()
 	case CardOversize:

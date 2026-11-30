@@ -2,6 +2,7 @@ package proposal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -95,6 +96,10 @@ type Preview struct {
 	// the digest binds.
 	Removes []string
 }
+
+// ErrNoChange is a change whose object already holds what it would make it:
+// nothing to propose, and a plan's change step is already so.
+var ErrNoChange = errors.New("proposal: it is already so")
 
 // Check refuses a preview no card is drawn from: a write with no title, no
 // approve label, no change or no request, one that changes visibility and
