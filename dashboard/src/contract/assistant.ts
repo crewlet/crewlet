@@ -672,14 +672,20 @@ interface AssistantFailure {
 
 /** A link to a screen or a record, and whether this person may open it. */
 /**
- * A page at an integration's vendor, built by the engine from a closed set of
- * places and the company's own values: opened in a new tab, never in place.
+ * A page at an integration's vendor, built by the engine from a root the
+ * company holds and a path: opened in a new tab, never in place.
  */
 export interface AssistantOpenOutsideCard {
   /** The integration's kind, which names the vendor's mark. */
   integration: string;
-  place: string;
-  /** The place in the vendor's words, outermost first. */
+  /** The shortcut's id; absent for a page composed from a root and a path. */
+  place?: string;
+  root: string;
+  /** The page's path under its root, as built. */
+  path?: string;
+  /** A shortcut, labelled in the vendor's words; false for a composed page. */
+  declared: boolean;
+  /** The page in the vendor's words, outermost first. */
   label: string[];
   url: string;
   host: string;
