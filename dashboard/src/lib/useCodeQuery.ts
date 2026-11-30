@@ -77,7 +77,8 @@
  * carries no tag is read whole every time.
  */
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useContext, useEffect, useRef } from "react";
+import { ClientContext } from "./store-hooks.ts";
 import { restErrorCode, useRest } from "./useRest.ts";
 import { withFloor, type QueryResult } from "./useQuery.ts";
 import type { ClockEdge } from "./range.ts";
@@ -132,6 +133,18 @@ interface CodeAskOptions {
    * option of the same name.
    */
   refetchOnReconnect?: boolean | "unreached";
+  /**
+   * Ask again, quietly, on the engine's `inbox_changed` push for this seat
+   * (the seat the tab watches, `app/Shell.tsx`), as `useQuery`'s option of the
+   * same name does: a code notice to the reader (a review asked of them,
+   * changes asked of theirs, a change of theirs merging) moves the listing
+   * that draws it. At once with no ask out, and otherwise once that ask's
+   * answer has landed, however many frames came meanwhile: asked through
+   * `reload`, each frame gave the ask out up, and frames faster than its round
+   * trip left the listing unread. A frame for another seat asks nothing, and
+   * the poll stays, for a frame the push dropped.
+   */
+  refetchOnInboxOf?: string;
 }
 
 /**
@@ -149,8 +162,9 @@ export interface CodeWindow {
 export interface CodeQueryOptions extends CodeAskOptions {
   /**
    * Re-ask every N ms, quietly. Only for an answer something else moves while
-   * the screen is open: the code log has no push to the dashboard, so another
-   * person's push reaches a screen by this or not at all.
+   * the screen is open: the code log has no push to the dashboard of its own,
+   * so another person's push reaches a screen by this, or by the reader's
+   * inbox push where it writes them a notice ([CodeAskOptions.refetchOnInboxOf]).
    */
   pollMs?: number;
   /** A window the clock moves ([CodeWindow]). */
@@ -404,7 +418,14 @@ export function useCodeQuery<K extends CodeQueryName>(
 ): CodeQueryResult<CodeQueryMap[K]> {
   // A FILL IS ONLY EVER A LISTING OF CHANGES': the overloads offer it on
   // `code_changes` alone, the listing a screen draws a few kept rows of.
-  const { enabled = true, pollMs, refetchOnFocus, refetchOnReconnect, fill } = options;
+  const {
+    enabled = true,
+    pollMs,
+    refetchOnFocus,
+    refetchOnReconnect,
+    refetchOnInboxOf = "",
+    fill,
+  } = options;
   const windowed = options.window;
   // THE QUESTION IS THE KEY — its kind and its parameters, never the floor
   // (see the file's doc). The parameters are a fresh literal on every render,
@@ -422,50 +443,90 @@ export function useCodeQuery<K extends CodeQueryName>(
   const asking = useRef({ sent, edges });
   asking.current = { sent, edges };
   const tagged = useRef<Tagged<CodeQueryMap[K]> | null>(null);
+  // THE ASKS OUT, counted rather than flagged, since one given up for a newer
+  // one ends after the newer one began; and whether a frame came while one was
+  // out ([CodeAskOptions.refetchOnInboxOf]).
+  const out = useRef(0);
+  const framed = useRef(false);
 
   const result = useRest<Asked<CodeQueryMap[K]>>(
     key,
     async (signal) => {
-      // THE EDGES THIS ASK SENT, carried with its answer (the file's doc).
-      const { sent: now, edges: at } = asking.current;
-      if (fill) {
-        // `code_changes`'s own answer, which the overloads make K's.
-        const filled: unknown = await filledChanges(now, fill, signal);
-        return { body: filled as CodeQueryMap[K], edges: at };
+      out.current++;
+      try {
+        return await askOnce(signal);
+      } finally {
+        out.current--;
       }
-      // KEPT AND TAGGED BY WHAT WAS SENT, edges included: an answer belongs to the instants it was
-      // asked at, whatever the question's key.
-      const sentKey = keyOf(what, now);
-      // AN ANSWER THE ENGINE MARKED IMMUTABLE is the tab's, and never asked
-      // again while it is kept (the file's doc).
-      const keptBody = keptAnswer(sentKey);
-      if (keptBody !== undefined) return { body: keptBody as CodeQueryMap[K], edges: at };
-      const held = tagged.current?.key === sentKey ? tagged.current : null;
-      const answer = await rest.request(
-        "GET",
-        `/query/${pathSegment(what)}?${codeSearch(what, now)}`,
-        { signal, ...(held ? { headers: { "If-None-Match": held.etag } } : {}) },
-      );
-      if (answer.status === 304) {
-        // ONLY EVER THE ANSWER THIS READ NAMED: a 304 to a request that named
-        // no tag is no answer to anything this hook holds.
-        if (held) {
-          if (answer.immutable) keep(sentKey, held.body);
-          return { body: held.body, edges: at };
-        }
-        throw new RestError(502, {
-          error: "unreadable_body",
-          detail: "the engine answered 304 to a read that named no tag",
-        });
-      }
-      const body = answer.body as CodeQueryMap[K];
-      if (answer.immutable) keep(sentKey, body);
-      tagged.current = answer.etag ? { key: sentKey, etag: answer.etag, body } : null;
-      return { body, edges: at };
     },
     { pollMs, refetchOnFocus, refetchOnReconnect },
   );
   const { reload } = result;
+
+  /** One ask of the question, the read `useRest` runs. */
+  async function askOnce(signal: AbortSignal): Promise<Asked<CodeQueryMap[K]>> {
+    // THE EDGES THIS ASK SENT, carried with its answer (the file's doc).
+    const { sent: now, edges: at } = asking.current;
+    if (fill) {
+      // `code_changes`'s own answer, which the overloads make K's.
+      const filled: unknown = await filledChanges(now, fill, signal);
+      return { body: filled as CodeQueryMap[K], edges: at };
+    }
+    // KEPT AND TAGGED BY WHAT WAS SENT, edges included: an answer belongs to the instants it was
+    // asked at, whatever the question's key.
+    const sentKey = keyOf(what, now);
+    // AN ANSWER THE ENGINE MARKED IMMUTABLE is the tab's, and never asked
+    // again while it is kept (the file's doc).
+    const keptBody = keptAnswer(sentKey);
+    if (keptBody !== undefined) return { body: keptBody as CodeQueryMap[K], edges: at };
+    const held = tagged.current?.key === sentKey ? tagged.current : null;
+    const answer = await rest.request(
+      "GET",
+      `/query/${pathSegment(what)}?${codeSearch(what, now)}`,
+      { signal, ...(held ? { headers: { "If-None-Match": held.etag } } : {}) },
+    );
+    if (answer.status === 304) {
+      // ONLY EVER THE ANSWER THIS READ NAMED: a 304 to a request that named
+      // no tag is no answer to anything this hook holds.
+      if (held) {
+        if (answer.immutable) keep(sentKey, held.body);
+        return { body: held.body, edges: at };
+      }
+      throw new RestError(502, {
+        error: "unreadable_body",
+        detail: "the engine answered 304 to a read that named no tag",
+      });
+    }
+    const body = answer.body as CodeQueryMap[K];
+    if (answer.immutable) keep(sentKey, body);
+    tagged.current = answer.etag ? { key: sentKey, etag: answer.etag, body } : null;
+    return { body, edges: at };
+  }
+
+  // A FRAME FOR THE SEAT'S INBOX IS A MOVE ([CodeAskOptions.refetchOnInboxOf]):
+  // asked at once with no ask out, else held for the answer out. Compared
+  // against the count this effect started from, so a frame for ANOTHER seat,
+  // which moves the same slice, asks nothing.
+  const client = useContext(ClientContext);
+  const inboxOf = enabled ? refetchOnInboxOf : "";
+  useEffect(() => {
+    if (!client || inboxOf === "") return;
+    const { store } = client;
+    let seen = store.state.inboxMoves[inboxOf] ?? 0;
+    return store.subscribe(["inboxMoves"], () => {
+      const now = store.state.inboxMoves[inboxOf] ?? 0;
+      if (now === seen) return;
+      seen = now;
+      if (out.current > 0) framed.current = true;
+      else void reload({ quiet: true });
+    });
+  }, [client, inboxOf, reload]);
+  // THE ANSWER OUT HAS LANDED: the frames it was sent before cost one ask.
+  useEffect(() => {
+    if (!framed.current || out.current > 0) return;
+    framed.current = false;
+    void reload({ quiet: true });
+  }, [result.data, result.error, reload]);
 
   // A MOVED WINDOW ON A SCREEN THAT DOES NOT POLL is asked again, quietly, at
   // a random moment within [WINDOW_SPREAD_MS] (the file's doc): a later move

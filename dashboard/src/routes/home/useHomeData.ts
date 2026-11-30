@@ -43,8 +43,10 @@ import {
 } from "./model.ts";
 import { gapsOf } from "./board/kit.tsx";
 
-/** How often the decisions are asked again: a person answers one and another
- *  lands, and the push carries neither. */
+/** How often the decisions are asked again besides the push for the reader's
+ *  record, which brings an ask put to them: the beat for what moves them with
+ *  no notice to the reader, a parked executor's question among it
+ *  (`lib/decisions.ts`). The frame's count asks on the same beat. */
 const DECISIONS_POLL_MS = 30_000;
 
 /** The series and the spend move on the scale of minutes. */
@@ -92,6 +94,7 @@ export function useHomeData() {
   const decisions = useQuery("decisions", undefined, {
     enabled: viewer.owner !== "",
     pollMs: DECISIONS_POLL_MS,
+    refetchOnInboxOf: viewer.owner,
   });
   // WORKLET'S HISTORY, asked only of a reader holding Worklet: the
   // engine refuses it to anybody else, and the tiles and chart it feeds say

@@ -273,8 +273,15 @@ export function SeatScreen({ handle }: { handle: string }) {
       sort: "-priority,updated",
       limit: WORK_PAGE,
     },
-    // WORKLET'S QUESTION, asked only of a reader holding it.
-    { enabled: !!seat?.handle && viewer.worklet && ask.tracker, pollMs: 30_000 },
+    // WORKLET'S QUESTION, asked only of a reader holding it. ON THE PUSH for
+    // the seat's record, which comes for the reader's own seat alone: work
+    // handed to them or taken off them writes them a notice
+    // (`lib/useQueueCount.ts`).
+    {
+      enabled: !!seat?.handle && viewer.worklet && ask.tracker,
+      pollMs: 30_000,
+      refetchOnInboxOf: seat?.handle ?? "",
+    },
   );
   // WHAT THE SEAT SAID is its lead's and an admin's to read — see the file's
   // doc.

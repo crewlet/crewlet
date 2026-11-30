@@ -126,7 +126,7 @@ function mount(
       </SessionReading>
     </ClientContext.Provider>,
   );
-  return { onSocket };
+  return { onSocket, store };
 }
 
 const codeAsks = (asked: URL[], what: string) =>
@@ -251,6 +251,37 @@ test("Home's card asks a seated reader's reviews and what waits on a person", as
   expect(within(mine).getByRole("img", { name: "Open" })).toBeTruthy();
   expect(mine.querySelector(".code-change-facts")).not.toBeNull();
   expect(mine.closest(".code-list--compact")).not.toBeNull();
+});
+
+// THE READER'S OWN HALF FOLLOWS THE PUSH FOR THEIR RECORD: a review asked of
+// them writes them a code notice, so the frame for their seat asks that half
+// again, and a frame for another seat asks nothing. What waits on any person
+// is no notice to the reader, and stays on its poll. No timer runs here, so a
+// poll cannot stand in for the push.
+// Mutation: drop the half's `refetchOnInboxOf`, and the frame asks nothing.
+test("Home's card asks the reader's own reviews again on the push for their record", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  try {
+    const asked = stubFetch((url) =>
+      url.pathname === "/query/code_changes"
+        ? { changes: [], position: POSITION, level: "session" }
+        : undefined,
+    );
+    const { store } = mount(<CodeWaiting />);
+    const listed = (needs: string) =>
+      codeAsks(asked, "code_changes").filter((u) => u.searchParams.get("needs") === needs).length;
+    const lists = () => listed("review") + listed("person");
+    await settled(lists);
+    expect([listed("review"), listed("person")]).toEqual([1, 1]);
+    act(() => store.applyInboxChanged({ handle: "bob" }));
+    await settled(lists);
+    expect([listed("review"), listed("person")], "a frame for another seat").toEqual([1, 1]);
+    act(() => store.applyInboxChanged({ handle: "jane", reason: "review_requested" }));
+    await settled(lists);
+    expect([listed("review"), listed("person")], "a frame for theirs").toEqual([2, 1]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 // THE CARD PUBLISHES ONE PEEK ORDER: ] from the asked half's last row lands on the waiting
@@ -480,6 +511,40 @@ test("a seat's Code tab lists the changes asking its review", async () => {
       .getAttribute("href"),
   ).toBe("#/gitlet?needs=review&reviewer=dev");
   expect(screen.getByText("No open change")).toBeTruthy();
+});
+
+// A SEAT'S OPEN CHANGES AND THE REVIEWS ASKED OF IT FOLLOW THE PUSH FOR ITS
+// RECORD: a change of theirs merging or turning, and a review asked of them,
+// each write them a code notice, so the frame for the seat asks both again; a
+// frame for another seat asks nothing, and the reviews it gave move only by its
+// own writes. No timer runs here, so a poll cannot stand in for the push.
+// Mutation: drop either list's `refetchOnInboxOf`, and the frame asks it
+// nothing.
+test("a seat's Code tab asks its open changes and the reviews asked of it again on the push for its record", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  try {
+    const asked = stubFetch((url) =>
+      url.pathname.startsWith("/query/code_")
+        ? { position: POSITION, level: "session" }
+        : undefined,
+    );
+    const { store } = mount(<SeatCode seat={seat("jane")} human />);
+    const owned = () =>
+      codeAsks(asked, "code_changes").filter((u) => u.searchParams.has("owner")).length;
+    const reviews = () =>
+      codeAsks(asked, "code_changes").filter((u) => u.searchParams.has("reviewer")).length;
+    const given = () => codeAsks(asked, "code_reviews").length;
+    await settled(owned, reviews, given);
+    expect([owned(), reviews(), given()]).toEqual([1, 1, 1]);
+    act(() => store.applyInboxChanged({ handle: "bob" }));
+    await settled(owned, reviews, given);
+    expect([owned(), reviews(), given()], "a frame for another seat").toEqual([1, 1, 1]);
+    act(() => store.applyInboxChanged({ handle: "jane", reason: "merged" }));
+    await settled(owned, reviews, given);
+    expect([owned(), reviews(), given()], "a frame for this one").toEqual([2, 2, 1]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 // A SEAT'S LISTING IS FILLED PAST A PAGE THAT KEPT NOTHING before it says none.

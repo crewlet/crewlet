@@ -3916,6 +3916,105 @@ function answeredItem(extra: Record<string, unknown> = {}) {
   };
 }
 
+// WHAT THE PUSH FOR THE READER'S RECORD SAYS MOVED is drawn on it, by every
+// read of that record the screen draws: the frame's badge counts an ask the
+// moment its notice lands, and a list that waited for its poll drew it up to
+// a beat later. NO TIMER RUNS in these cases, so a poll cannot stand in for
+// the push.
+describe("the push for the reader's record", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(PINNED_NOW));
+  });
+
+  // Mutation: ask `decisions` on the poll alone, and Needs you stays empty.
+  test("an ask put to the reader shows on Needs you on the push", async () => {
+    let put = decisionsOf();
+    const { store } = mount({ answers: { decisions: async () => put } });
+    await settle();
+    expect(screen.queryByRole("region", { name: /^Needs you/ })).toBeNull();
+    put = decisionsOf(askItem());
+    await act(async () =>
+      store.applyInboxChanged({
+        handle: "jane",
+        unread_delta: 1,
+        subject: "t-12",
+        reason: "asked",
+      }),
+    );
+    await settle();
+    const needs = within(screen.getByRole("region", { name: /^Needs you/ }));
+    expect(needs.getAllByRole("listitem")).toHaveLength(1);
+    expect(needs.getByText(DECISION.question)).toBeTruthy();
+  });
+
+  // THE OPEN AND THE CLOSED ASKS ARE HALVES OF ONE RECORD, paired
+  // ([pairAnswered]): an ask answered in another tab leaves `decisions` and
+  // joins `answered_decisions` at once, and the next frame for the reader's
+  // record (a mention, here) re-reads both. Mutation: ask the answered ones on
+  // the poll alone, and the ask leaves Needs you for nowhere.
+  test("an ask the push takes out of Needs you lands in Answered on it", async () => {
+    let put = decisionsOf(askItem());
+    let answered: unknown[] = [];
+    const { store } = mount({
+      answers: {
+        decisions: async () => put,
+        answered_decisions: async () => ({ handle: "jane", items: answered }),
+      },
+    });
+    await settle();
+    expect(screen.getByRole("region", { name: /^Needs you/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Answered/ })).toBeNull();
+    put = decisionsOf();
+    answered = [
+      answeredItem({
+        ask: { ...askItem().ask, open: false, answer_with: undefined },
+        answer: {
+          by: "jane",
+          by_kind: "human",
+          at: new Date(Date.now() - 60_000).toISOString(),
+          comment: "c-22",
+          choice: "hold",
+          body: "Chose “Hold release”",
+        },
+      }),
+    ];
+    await act(async () =>
+      store.applyInboxChanged({
+        handle: "jane",
+        unread_delta: 1,
+        subject: "t-91",
+        reason: "mention",
+      }),
+    );
+    await settle();
+    expect(screen.queryByRole("region", { name: /^Needs you/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Answered, 1" })).toBeTruthy();
+  });
+
+  // A QUESTION AN AGENT PUTS TO THE READER HOLDS ITS ITEM ON THEM and lands as
+  // a notice, so the lead naming the agent work they hold up moves with it, as
+  // My work's own count does. Mutation: ask `work_my_work` on the poll alone,
+  // and the lead never appears.
+  test("the agent work the reader holds up leads the Inbox on the push", async () => {
+    let day: unknown = { holding_agents: { items: 0, agent_items: 0 } };
+    const { store } = mount({ answers: { work_my_work: async () => day } });
+    await settle();
+    expect(screen.queryByText(/^You hold/)).toBeNull();
+    day = { holding_agents: { items: 1, agent_items: 1 } };
+    await act(async () =>
+      store.applyInboxChanged({
+        handle: "jane",
+        unread_delta: 1,
+        subject: "t-12",
+        reason: "asked",
+      }),
+    );
+    await settle();
+    expect(screen.getByText("You hold 1 item that 1 agent item waits on.")).toBeTruthy();
+  });
+});
+
 describe("what was answered", () => {
   test("answers from before this visit wait in a closed, counted group after Updates", async () => {
     mount({
