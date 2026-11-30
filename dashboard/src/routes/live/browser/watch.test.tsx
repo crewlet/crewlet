@@ -396,8 +396,11 @@ test("every committed render hands the row the newest view as it came, and says 
   }
 });
 
-/** One place following a launch the case moves, on a page with a box card. */
-function follow(answers: (ExecutorBrowserAnswer | Error | typeof PENDING)[]) {
+/**
+ * One place following a launch the case moves, on a page with a box card where
+ * `row` holds; `drawn` is the watch as every committed render drew it.
+ */
+function follow(answers: (ExecutorBrowserAnswer | Error | typeof PENDING)[], { row = true } = {}) {
   const store = new Store();
   const socket = new LiveSocket(store);
   const asked: Record<string, unknown>[] = [];
@@ -408,10 +411,13 @@ function follow(answers: (ExecutorBrowserAnswer | Error | typeof PENDING)[]) {
     if (answer === PENDING) return new Promise(() => {});
     return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
   }) as typeof socket.query;
-  let watch: BrowserWatch | null = null;
+  const drawn: BrowserWatch[] = [];
   function Place({ launch }: { launch: string }) {
-    watch = useBrowserWatch(TURN, launch, { enabled: true, running: true, row: true });
-    return <div ref={watch.ref} />;
+    const watch = useBrowserWatch(TURN, launch, { enabled: true, running: true, row });
+    useLayoutEffect(() => {
+      drawn.push(watch);
+    });
+    return <div data-path="panel" ref={watch.ref} />;
   }
   const tree = (launch: string) => (
     <ClientContext.Provider value={{ store, socket }}>
@@ -419,7 +425,12 @@ function follow(answers: (ExecutorBrowserAnswer | Error | typeof PENDING)[]) {
     </ClientContext.Provider>
   );
   const { rerender } = render(tree(LAUNCH));
-  return { asked, now: () => watch!, move: (launch: string) => rerender(tree(launch)) };
+  return {
+    asked,
+    drawn,
+    now: () => drawn[drawn.length - 1]!,
+    move: (launch: string) => rerender(tree(launch)),
+  };
 }
 
 // A LATER LAUNCH TAKES THE PANEL WITH ITS FIRST ANSWER: until then the place
@@ -464,4 +475,33 @@ test("a later launch takes the panel with its first answer, the replaced one's l
     answer: status({ launch_id: NEXT, outcome: "launching" }),
   });
   expect(now().mayOpen).toBe(true);
+});
+
+// A READ'S FAILURE IS ITS LAUNCH'S. A turn's place that moves to the next
+// launch with no picture held follows it at once, and draws no failure of the
+// launch before: the status read the last launch failed is not the next
+// one's, so nothing is drawn failing, from the render that names it, until
+// the next launch's own read settles, and then that one's failure is.
+//
+// Mutation: report the status read's refusal across a change of its
+// parameters, and the next launch is drawn failing with the last one's.
+test("on a turn's place a launch change with no picture held draws no failure of the launch before", async () => {
+  vi.stubGlobal("IntersectionObserver", NearBy);
+  const { asked, drawn, now, move } = follow([new Error("unavailable"), new Error("timeout")], {
+    row: false,
+  });
+  NearBy.near("panel");
+  await settle();
+  expect(now().error).toBe("unavailable");
+  expect(now().screen.frame).toBeNull();
+  const from = drawn.length;
+  move(NEXT);
+  expect(asked.at(-1)).toEqual({ turn_id: TURN, launch_id: NEXT });
+  const naming = drawn.slice(from).map((w) => [w.replaced, w.error, w.refusal]);
+  expect(naming.length, "renders naming the next launch").toBeGreaterThan(0);
+  expect(naming, "a render naming the next launch before its read settled").toEqual(
+    naming.map(() => [false, null, null]),
+  );
+  await settle();
+  expect(now().error, "the next launch's own failure").toBe("timeout");
 });

@@ -12,6 +12,14 @@
  * every poll interval is named and justified at the call site, and a query
  * re-runs when the socket comes back because an answer taken before a
  * reconnect is an answer about a company that has since moved.
+ *
+ * A REFUSAL BELONGS TO ITS QUESTION, `what` with its parameters, as a REST
+ * read's answer belongs to its key (`useRest`): a read whose parameters
+ * changed reports no `error`, `refusal` or `detail` until the new question
+ * answers. Kept, a screen whose question names another object drew the first
+ * object's refusal under the second's name, and Try again re-sent a question
+ * still in flight. The data is the last answer until the new one lands, as a
+ * poll keeps it.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -33,13 +41,14 @@ export interface QueryResult<T> {
   data: T | null;
   /** True only before the FIRST answer. A poll keeps the last answer on
    *  screen — replacing a rendered table with a skeleton every 30 seconds is
-   *  how a polled screen becomes unreadable. True too for a question that has
-   *  just been ENABLED and not yet sent: see the hook's return. */
+   *  how a polled screen becomes unreadable. True too, from its first render,
+   *  for a question just ENABLED, or changed with no answer on hand: see the
+   *  hook's return. */
   loading: boolean;
   /** The engine's machine-readable code (`unauthorized`, `unavailable`,
-   *  `timeout`, …), or null. Typed as the contract's own union, so a screen
-   *  comparing it against a code the engine does not send fails the
-   *  typecheck. */
+   *  `timeout`, …) for the question asked now, or null. Typed as the
+   *  contract's own union, so a screen comparing it against a code the engine
+   *  does not send fails the typecheck. */
   error: QueryErrorCode | null;
   /**
    * What the engine said beyond the code, or null: on a refusal on AUTHORITY,
@@ -170,6 +179,12 @@ export function useQuery<K extends QueryName>(
     waitMs,
   } = options;
 
+  // The params object is a fresh literal on every render, so it cannot be a
+  // dependency. Its serialisation can.
+  const key = JSON.stringify(params ?? {});
+  // What a refusal belongs to: the kind and its parameters.
+  const question = `${what} ${key}`;
+
   const [state, setState] = useState<{
     data: QueryMap[K] | null;
     loading: boolean;
@@ -177,17 +192,13 @@ export function useQuery<K extends QueryName>(
     refusal: QueryRefusal | LogRefusal | null;
     detail?: string;
     /**
-     * Whether this state was written for the question ENABLED — by the first
-     * render, or by an effect that sent it. Never "data is null": an engine
-     * may answer null (the company document, where none is active), and that
-     * answer is not a question still to be sent.
+     * The question this state's answer or refusal is for, written as an ask
+     * settles: null before one has, and while the question is off. Never
+     * "data is null": an engine may answer null (the company document, where
+     * none is active), and that answer is not a question still unanswered.
      */
-    sent: boolean;
-  }>({ data: null, loading: enabled, error: null, refusal: null, sent: enabled });
-
-  // The params object is a fresh literal on every render, so it cannot be a
-  // dependency. Its serialisation can.
-  const key = JSON.stringify(params ?? {});
+    question: string | null;
+  }>({ data: null, loading: false, error: null, refusal: null, question: null });
 
   // Which generation of the effect is allowed to write state. A ref rather
   // than a captured boolean so a poll tick started by an earlier generation
@@ -216,7 +227,7 @@ export function useQuery<K extends QueryName>(
 
   useEffect(() => {
     if (!enabled) {
-      setState({ data: null, loading: false, error: null, refusal: null, sent: false });
+      setState({ data: null, loading: false, error: null, refusal: null, question: null });
       return;
     }
     const mine = ++generation.current;
@@ -235,7 +246,7 @@ export function useQuery<K extends QueryName>(
         // question waits the socket's (`waitMs` undefined).
         const data = await socket.query(what, withFloor(what, key), waitMs, asking.signal);
         if (generation.current !== mine) return;
-        setState({ data, loading: false, error: null, refusal: null, sent: true });
+        setState({ data, loading: false, error: null, refusal: null, question });
       } catch (err) {
         if (generation.current !== mine) return;
         // A socket rejection always carries a code; anything else that
@@ -259,7 +270,7 @@ export function useQuery<K extends QueryName>(
           error: code,
           refusal,
           ...(detail ? { detail } : {}),
-          sent: true,
+          question,
         }));
       } finally {
         // THE ENGINE'S WAIT REPLACES THE POLL'S TICK, sooner or later: a
@@ -272,7 +283,7 @@ export function useQuery<K extends QueryName>(
       }
     };
 
-    setState((prev) => ({ ...prev, loading: prev.data === null, sent: true }));
+    setState((prev) => ({ ...prev, loading: prev.data === null }));
     void run();
 
     return () => {
@@ -280,7 +291,7 @@ export function useQuery<K extends QueryName>(
       clearTimeout(timer);
       asking.abort();
     };
-  }, [socket, what, key, enabled, pollMs, asked, reconnects, waitMs]);
+  }, [socket, what, key, question, enabled, pollMs, asked, reconnects, waitMs]);
 
   // A WRITE FROM THIS TAB ASKS AGAIN — at the floor it raised, which
   // `withFloor` reads on the very next ask. The screen that pressed a button
@@ -294,9 +305,16 @@ export function useQuery<K extends QueryName>(
     });
   }, [enabled, what, refetch, refetchOnReconnect]);
 
+  // A REFUSAL IS REPORTED ONLY FOR THE QUESTION IT ANSWERED (the module doc
+  // says why), read in every render: the one that changes the question is
+  // committed, and drawn, before any effect could clear what it holds.
+  const current = state.question === question;
+  const error = current ? state.error : null;
+
   // A FAILED READ IS ASKED AGAIN BY "Try again" ([retryFailedReads]), and by
-  // nothing else new: its poll and its reconnect still ask as they did.
-  useAskedAgainOnFailure(enabled && state.error !== null, refetch);
+  // nothing else new: its poll and its reconnect still ask as they did. Only
+  // while ITS question failed: the next one, still in flight, is not re-sent.
+  useAskedAgainOnFailure(enabled && error !== null, refetch);
 
   // A TAB COMING BACK ASKS AGAIN.
   //
@@ -332,15 +350,22 @@ export function useQuery<K extends QueryName>(
     });
   }, [store, enabled, refetchOnInboxOf, refetch]);
 
-  // A QUESTION ENABLED AND NOT YET SENT IS LOADING, whatever the effect has
-  // had the chance to write: a read gated on the viewer's answer turns
-  // `enabled` on in a render whose state was written while it was off
-  // (loading false, no data), and for that one render the screen drew the
-  // question as answered with nothing — a run's page mounted its live output
-  // and asked for it, then went back to its skeleton when the effect caught
-  // up, and asked again. `sent` and not "no data", because null is an answer.
-  const { sent, ...result } = state;
-  return { ...result, loading: state.loading || (enabled && !sent), refetch };
+  // A QUESTION NOT YET ANSWERED IS LOADING where no answer is on hand,
+  // whatever the effect has had the chance to write: a read gated on the
+  // viewer's answer turns `enabled` on in a render whose state was written
+  // while it was off (loading false, no data), and for that one render the
+  // screen drew the question as answered with nothing — a run's page mounted
+  // its live output and asked for it, then went back to its skeleton when the
+  // effect caught up, and asked again. Whether it is answered is read off the
+  // question, never off "no data", because null is an answer.
+  return {
+    data: state.data,
+    loading: enabled && !current ? state.data === null : state.loading,
+    error,
+    refusal: current ? state.refusal : null,
+    ...(current && state.detail ? { detail: state.detail } : {}),
+    refetch,
+  };
 }
 
 /** The keys that already say how fresh an answer must be. */

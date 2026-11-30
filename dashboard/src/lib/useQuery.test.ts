@@ -10,10 +10,12 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
-import { useQuery } from "./useQuery.ts";
+import { useQuery, type QueryResult } from "./useQuery.ts";
+import { retryFailedReads } from "./failedReads.ts";
 import { TRANSCRIPT_QUERY_TIMEOUT_MS } from "~/contract/wire.ts";
 import { useClient, useConnection } from "./store-hooks.ts";
 import { eventually, settled } from "~/test/settle.ts";
+import { QueryError, type LogRefusal } from "~/protocol/index.ts";
 import { APPLIED_REVISION, session } from "~/protocol/session.ts";
 
 vi.mock("./store-hooks.ts", () => ({
@@ -215,4 +217,122 @@ test("a revision this node applied asks again every read that a reconnect would,
   });
   await eventually(() => expect(count("limits")).toBe(2));
   expect(count("settings")).toBe(1);
+});
+
+/** An ask the case answers or refuses when it chooses. */
+interface HeldAsk {
+  params: Record<string, unknown>;
+  answer: (data: unknown) => void;
+  refuse: (err: unknown) => void;
+}
+
+/** A socket whose every ask waits for the case: each lands in the list. */
+function heldAsks(): HeldAsk[] {
+  const asks: HeldAsk[] = [];
+  const query = vi.fn(
+    (_what: string, params: Record<string, unknown>) =>
+      new Promise((answer, refuse) => {
+        asks.push({ params, answer, refuse });
+      }),
+  );
+  vi.mocked(useClient).mockReturnValue({ socket: { query } } as never);
+  vi.mocked(useConnection).mockReturnValue({ connected: true, accessRefused: null } as never);
+  return asks;
+}
+
+/** A turn read whose turn the case moves, and every result it rendered. */
+function turnRead(asks: HeldAsk[]) {
+  const seen: QueryResult<unknown>[] = [];
+  const hook = renderHook(
+    ({ turn }: { turn: string }) => {
+      const read = useQuery("turn", { turn_id: turn });
+      seen.push(read);
+      return read;
+    },
+    { initialProps: { turn: "A" } },
+  );
+  /** Name another turn, and let its ask go out; the results rendered since. */
+  const move = async (turn: string) => {
+    const from = seen.length;
+    hook.rerender({ turn });
+    await settled(() => asks.length);
+    return seen.slice(from).map(({ error, refusal, detail, loading }) => ({
+      error,
+      refusal,
+      detail,
+      loading,
+    }));
+  };
+  return { result: hook.result, move };
+}
+
+/** What a result says of a refusal. */
+function refused({ error, refusal, detail }: QueryResult<unknown>) {
+  return { error, refusal, detail };
+}
+
+// A REFUSAL IS ITS QUESTION'S. Once the parameters name another question, the
+// refusal of the one before is not reported, from the render that names it,
+// until the new question answers: kept, a screen moved to another object drew
+// the first one's refusal under the second's name. The new question's own
+// refusal is reported when it comes. The same question asked again is not a
+// new one: its refusal stands while it is asked, and its failure to answer
+// keeps the last good answer beside it.
+// Mutations: keep a refusal across a change of parameters, or drop it only
+// once the effect has caught up, and the renders naming B carry A's; drop it
+// on every ask, and the same question asked again loses its own.
+test("a refusal is reported only for its question: none once the parameters name another, until that one answers", async () => {
+  const asks = heldAsks();
+  const { result, move } = turnRead(asks);
+  await settled(() => asks.length);
+  const full: LogRefusal = { code: "log_full", detail: "The state log is full.", retryAfter: 0 };
+  await act(async () => asks[0]!.refuse(new QueryError("unavailable", full)));
+  expect(refused(result.current)).toEqual({ error: "unavailable", refusal: full });
+
+  const naming = { error: null, refusal: null, detail: undefined, loading: true };
+  const namingB = await move("B");
+  expect(asks.map((a) => a.params.turn_id)).toEqual(["A", "B"]);
+  expect(namingB, "a render naming B before it answered").toEqual(namingB.map(() => naming));
+  const sentence = "turn_id must be a UUID.";
+  await act(async () => asks[1]!.refuse(new QueryError("bad_params", null, sentence)));
+  expect(refused(result.current)).toEqual({ error: "bad_params", refusal: null, detail: sentence });
+
+  const namingC = await move("C");
+  expect(namingC, "a render naming C before it answered").toEqual(namingC.map(() => naming));
+  const answer = { events: [] };
+  await act(async () => asks[2]!.answer(answer));
+  act(() => result.current.refetch());
+  await settled(() => asks.length);
+  await act(async () => asks[3]!.refuse(new QueryError("timeout")));
+  expect([result.current.data, result.current.error]).toEqual([answer, "timeout"]);
+  act(() => result.current.refetch());
+  await settled(() => asks.length);
+  expect(asks.map((a) => a.params.turn_id)).toEqual(["A", "B", "C", "C", "C"]);
+  expect([result.current.data, result.current.error], "C asked again").toEqual([answer, "timeout"]);
+});
+
+// TRY AGAIN ASKS A READ AGAIN ONLY WHILE ITS OWN QUESTION FAILED. A read whose
+// parameters moved on from a refused question leaves the set the banner's Try
+// again asks until its new question is refused: held there by the refusal
+// before, a press re-sent the new question while it was still in flight.
+// Mutation: hold the read in the set on any refusal it holds, whatever
+// question it answered, and the press sends B a second time.
+test("Try again asks a read again only while its own question failed", async () => {
+  const asks = heldAsks();
+  const { move } = turnRead(asks);
+  const turns = () => asks.map((a) => a.params.turn_id);
+  const press = async () => {
+    act(() => retryFailedReads());
+    await settled(() => asks.length);
+  };
+  await settled(() => asks.length);
+  await act(async () => asks[0]!.refuse(new QueryError("timeout")));
+  await press();
+  expect(turns(), "A failed, and the press asks it again").toEqual(["A", "A"]);
+  await move("B");
+  await press();
+  expect(turns(), "B asked while still in flight").toEqual(["A", "A", "B"]);
+  await act(async () => asks[2]!.refuse(new QueryError("timeout")));
+  await press();
+  expect(turns()).toEqual(["A", "A", "B", "B"]);
 });
