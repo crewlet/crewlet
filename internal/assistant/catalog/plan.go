@@ -163,8 +163,12 @@ func goalPlanTools() []Tool {
 		description: "The steps in order."}
 	return []Tool{{
 		Name: StartPlanTool, Kind: KindPlan, Tier: TierRead, Phrase: "start a plan", Composes: true,
-		Description: "Show the person a plan for a goal that takes two or more changes, or a " +
-			"change and a step outside Crewlet: typed steps in order, each bound by the engine. A " +
+		Description: "Show the person a plan for a goal that takes a change and anything else, a " +
+			"step at a vendor and its check or how it will be verified, a wait, or any two steps, even " +
+			"when only one link is needed now. For example, a repository variable the person adds at " +
+			"GitHub and the next deploy's log then shows is two steps: an outside step that opens the " +
+			"variable's page with its name and value to copy, and a check of the deploy. Typed steps " +
+			"in order, each bound by the engine. A " +
 			"change is a write prepared only once it is next, as its own proposal; a page at a " +
 			"vendor is an outside step with its link (never described in words) and how it will be " +
 			"verified; a whole integration's setup is a setup step. Never take a step or a value " +
