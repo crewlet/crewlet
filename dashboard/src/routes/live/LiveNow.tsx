@@ -94,7 +94,7 @@ import { turnIdOf } from "~/lib/turns.ts";
 import { phaseKey, type PhaseRecord } from "~/lib/phases.ts";
 import { plural, relTime } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
-import { cutInto, spanOf, useTimeRange, windowLabel } from "~/lib/range.ts";
+import { cutInto, spanOf, useTimeRange, windowEdges, windowLabel } from "~/lib/range.ts";
 import type { Offer } from "~/lib/range.ts";
 import { rangePickerProps } from "~/lib/rangePicker.ts";
 import type { AgentRow, EventSeries, ExecutorRow, InboxWaiting } from "~/protocol/index.ts";
@@ -212,8 +212,9 @@ export function LiveNow() {
   const [seat, setSeat] = useParam("seat", "", "filter");
   const [phase, setPhase] = useParam("phase", "", "filter");
   const [failed, setFailed] = useParam("failed", "", "filter");
-  // NOT ALIGNED to a bucket: the strip's newest cell is the minute in progress.
-  const range = useTimeRange(now, STRIP_OFFER, false);
+  // THE WINDOW CHOSEN, for its picker and its words: the strip asks at the
+  // edges of its own cells (`edges` below).
+  const range = useTimeRange(now, STRIP_OFFER);
 
   const seatRow = agents.find((a) => a.handle === seat);
   const agentSeats = useMemo(() => index.seats.filter((s) => s.kind === "agent"), [index.seats]);
@@ -270,6 +271,13 @@ export function LiveNow() {
 
   // --- activity ----------------------------------------------------------
   const { cell, cells } = cutInto(spanOf(range.window), STRIP_CELLS);
+  // THE STRIP'S OWN EDGES, snapped OUT to its cell as the Event log snaps its
+  // axis (`Activity.tsx`), so the window is exactly the cells drawn, the one in
+  // progress included, and the question moves once a cell. At the window's
+  // own edges, which carry the clock's millisecond, it was asked once a second
+  // where its poll says every thirty, and an answer slower than a second was
+  // dropped for the next tick's.
+  const edges = windowEdges(range.window, now, cell);
   // THE FEED'S ROWS, on the strip and on a seat's latest events alike: the
   // unselected card is the live ring, which holds no accounting row, so a
   // strip that counted them — or a seat's card listing its spend records,
@@ -280,8 +288,8 @@ export function LiveNow() {
   const series = useQuery(
     "event_series",
     {
-      since: range.since,
-      until: range.until,
+      since: edges.since,
+      until: edges.until,
       bucket: "minute",
       feed_only: "true",
       ...(seat ? { seat } : {}),
