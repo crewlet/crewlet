@@ -35,7 +35,9 @@
 // The atlas reads the account's projects and their latest builds only where a
 // person made one more robot for it alone (`integrations.expo.atlas.token`,
 // ADR-0146): a Viewer, proven before every read to hold that role and to be
-// no agent's ([CheckAtlas]). The one query names every field it is sent.
+// no agent's ([CheckAtlas]). The build probe ([Probes]) reads one project's
+// latest build as the same robot, proven the same way. Each query names every
+// field it is sent.
 package expo
 
 // Backend is the integration's name: the config block's key, the integration

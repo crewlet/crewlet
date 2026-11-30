@@ -65,6 +65,10 @@ type fakeExpo struct {
 	projects []map[string]any
 	pageCap  int
 	queries  map[string]string
+
+	// builds is each project's builds by its full name, newest first, as the
+	// build probe's read answers them.
+	builds map[string][]map[string]any
 }
 
 func newFakeExpo() *fakeExpo {
@@ -158,11 +162,12 @@ func (f *fakeExpo) setRole(id string, role expo.Role) {
 }
 
 // writes is every operation the fake answered that is not one of the two
-// reads a seat's token makes or the atlas's listing: anything a person would have to undo at Expo.
+// reads a seat's token makes, the atlas's listing or the build probe's read:
+// anything a person would have to undo at Expo.
 func (f *fakeExpo) writes() []string {
 	var out []string
 	for _, op := range f.operations() {
-		if op != "CrewletViewer" && op != "CrewletRole" && op != "CrewletAtlasProjects" {
+		if !slices.Contains([]string{"CrewletViewer", "CrewletRole", "CrewletAtlasProjects", "CrewletLatestBuild"}, op) {
 			out = append(out, op)
 		}
 	}
@@ -280,6 +285,28 @@ func (f *fakeExpo) serve(w http.ResponseWriter, r *http.Request) {
 			"id": "account-1", "name": name, "owners": []any{map[string]any{"email": "owner@example.com"}},
 			"appsPaginated": map[string]any{"edges": edges,
 				"pageInfo": map[string]any{"hasNextPage": to < len(f.projects), "endCursor": strconv.Itoa(to)}}}}})
+	case "CrewletLatestBuild":
+		full, _ := vars["fullName"].(string)
+		account, _, _ := strings.Cut(strings.TrimPrefix(full, "@"), "/")
+		if _, ok := actor.roles[account]; !ok {
+			f.gqlError(w, fakeRefusal{code: "UNAUTHORIZED_ERROR", message: "not a member of " + account})
+			return
+		}
+		builds, ok := f.builds[full]
+		if !ok {
+			f.gqlError(w, fakeRefusal{code: "EXPERIENCE_NOT_FOUND", errorType: "USER",
+				message: "Experience with name '" + full + "' does not exist."})
+			return
+		}
+		filter, _ := vars["filter"].(map[string]any)
+		out := []any{}
+		for _, b := range builds {
+			if b["platform"] == filter["platform"] && (filter["buildProfile"] == nil ||
+				b["buildProfile"] == filter["buildProfile"]) {
+				out = append(out, b)
+			}
+		}
+		f.data(w, map[string]any{"app": map[string]any{"byFullName": map[string]any{"builds": out}}})
 	default:
 		f.gqlError(w, fakeRefusal{code: "GRAPHQL_VALIDATION_FAILED", message: "unknown operation " + op})
 	}

@@ -182,7 +182,7 @@ func statusOf(e gqlError) int {
 		return http.StatusUnauthorized
 	case "UNAUTHORIZED_ERROR", "FORBIDDEN":
 		return http.StatusForbidden
-	case "ENTITY_NOT_FOUND", "NOT_FOUND_ERROR":
+	case "ENTITY_NOT_FOUND", "NOT_FOUND_ERROR", "EXPERIENCE_NOT_FOUND":
 		return http.StatusNotFound
 	case "TOO_MANY_REQUESTS", "RATE_LIMITED":
 		return http.StatusTooManyRequests
