@@ -80,10 +80,11 @@ func TestAWatchRunsAtItsCadenceWithinItsJitter(t *testing.T) {
 	rnd := rand.New(rand.NewPCG(1, 2))
 	for range 200 {
 		for _, backoff := range []int{0, 1, 2, 4} {
-			got := watch.Next(now, 5*time.Minute, backoff, rnd).Sub(now)
+			got := watch.Next(now, 5*time.Minute, backoff, rnd)
 			base := 5 * time.Minute * time.Duration(max(backoff, 1))
-			if got < base*9/10 || got > base*11/10 {
-				t.Fatalf("backoff %d: next run in %s, want within a tenth of %s", backoff, got, base)
+			//fixedwait:stated the test's constant now and the run Next computed from it
+			if got.Before(now.Add(base*9/10)) || got.After(now.Add(base*11/10)) {
+				t.Fatalf("backoff %d: next run at %s, want within a tenth of %s after %s", backoff, got, base, now)
 			}
 		}
 	}
@@ -256,7 +257,8 @@ func TestAWatchEndsWithItsUntilOrItsItemAndBacksOffARateLimit(t *testing.T) {
 	d := newDuty(tr, ev, &clock)
 	_, _ = d.Tick(context.Background())
 	sched := d.Schedule.(memSchedule)
-	if r := sched["w-1"]; r.Backoff != 2 || r.Next.Sub(now) < 9*time.Minute {
+	//fixedwait:stated the test's constant now and the next run the duty computed from its fake clock
+	if r := sched["w-1"]; r.Backoff != 2 || r.Next.Before(now.Add(9*time.Minute)) {
 		t.Fatalf("after a rate limit the run is %+v, want its cadence doubled", r)
 	}
 	if len(tr.woken) != 0 {
