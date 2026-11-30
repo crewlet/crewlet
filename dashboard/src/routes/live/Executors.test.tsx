@@ -18,7 +18,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { useSyncExternalStore, type ReactElement } from "react";
+import type { ReactElement } from "react";
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
 
 import { Router } from "~/app/router.tsx";
@@ -42,6 +42,7 @@ import { notRunningWords } from "./browser/words.ts";
 import { healthFrame } from "~/test/health.ts";
 import { withDerived } from "~/test/org.ts";
 import { afterMicrotasks, settled } from "~/test/settle.ts";
+import { readBound } from "~/test/readBound.tsx";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 import {
   browserView,
@@ -629,43 +630,11 @@ const ORG = {
 };
 
 /**
- * A bound on how often a case asks the board: the fake engine counts each read,
- * and once the count passes `most` a component in the page's tree throws while
- * rendering. React ends the render there and `act` hands the error to the case,
- * so a page that asks once per render fails by its count at once, rather than
- * spinning inside `act` until the worker runs out of memory. Within the bound it
- * never renders again.
- */
-function boardBound(most: number) {
-  let reads = 0;
-  const heard = new Set<() => void>();
-  const subscribe = (fn: () => void) => {
-    heard.add(fn);
-    return () => {
-      heard.delete(fn);
-    };
-  };
-  function Tripwire() {
-    if (useSyncExternalStore(subscribe, () => reads > most)) {
-      throw new Error(`the board was read ${reads} times, past the ${most} this case makes`);
-    }
-    return null;
-  }
-  return {
-    read: () => {
-      reads++;
-      for (const fn of heard) fn();
-    },
-    tripwire: <Tripwire />,
-  };
-}
-
-/**
  * Mount `#/live/executors/turn-1` over stubbed answers, recording every question
  * and every write; `outcome` is what the engine answers a write with, and
  * `frames` what it answers a GET with: a seat's browser's stream, for a case
  * that watches one. `boardReads` is the most reads of the board the case makes
- * ([boardBound]).
+ * (`test/readBound.tsx`).
  */
 function mountPage(
   answers: Record<string, unknown>,
@@ -673,7 +642,7 @@ function mountPage(
   frames?: (url: string) => Response,
   boardReads?: number,
 ) {
-  const bound = boardReads === undefined ? null : boardBound(boardReads);
+  const bound = boardReads === undefined ? null : readBound("the board", boardReads);
   location.hash = "#/live/executors/turn-1";
   Object.defineProperty(globalThis, "WebSocket", { writable: true, value: InertWebSocket });
   const asked: { what: string; params: Record<string, unknown> }[] = [];
@@ -1879,7 +1848,7 @@ function pushedRun(launch: string, status: string): ExecutorEntry {
  * A page watching job-1's browser, whose board answers `row()` as it stands
  * and whose `executor_browser` answers each launch asked as browser(launch)
  * does; every stream answered, and the launch each was opened for.
- * `boardReads` is the most reads of the board the case makes ([boardBound]).
+ * `boardReads` is the most reads of the board the case makes (`test/readBound.tsx`).
  */
 async function watchedPage(
   row: () => ExecutorRow,
@@ -1903,6 +1872,9 @@ async function watchedPage(
     },
     boardReads,
   );
+  // THE BOARD'S FIRST ANSWER LANDS INSIDE `act`, so a read loop it starts
+  // trips the case's bound there rather than spinning through the waits below.
+  await settle();
   // WAITED ON SIGNALS, never on a clock, so a case may hold its clock still.
   await settled(() => bodies.length);
   expect(bodies).toHaveLength(1);
@@ -1945,14 +1917,13 @@ const browserRow = () => {
 // reads the board once, and the move to running brings the next launch's
 // browser: its card watches it and its Browser row words it, with the clock
 // never advanced by a poll. A push saying what it said, and a redraw, ask
-// nothing. The board is read five times in all, two at mount (the frame's
-// attention queue and the page) and one for each of the replaced end and the
-// two moves, and the fake engine fails the case past them.
+// nothing. The board is read four times in all, once at mount (the frame's
+// one read, `lib/runs.ts`) and once for each of the replaced end and the two
+// moves, and the fake engine fails the case past them.
 //
-// Mutations: drop the page's read on the push's move, and the next launch is
-// followed only after RUNS_POLL_MS; read only while the push and the row
-// differ, and the move to the launch the replaced end's read already brought
-// asks nothing; read on every render, and the sixth read fails the case.
+// Mutations: drop the board's read on a move of the push (`refetchOnMove`),
+// and the next launch is followed only after RUNS_POLL_MS; ask on every
+// render, and the fifth read fails the case.
 test("the next launch's card and Browser row follow the push's move, never the board's poll", async () => {
   // A CLOCK THAT NEVER MOVES: no poll can stand in for a move, however short.
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -1960,7 +1931,7 @@ test("the next launch's card and Browser row follow the push's move, never the b
   const uninstall = setTabReader(READER);
   let row = run({ status: "running", launch_id: "job-1", browser: "ready" });
   try {
-    const page = await watchedPage(() => row, undefined, 5);
+    const page = await watchedPage(() => row, undefined, 4);
     row = run({ status: "launching", launch_id: "job-2" });
     const before = page.boards();
     page.replace();

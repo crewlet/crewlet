@@ -1,28 +1,31 @@
-import { useMemo } from "react";
+import { createContext, createElement, useContext, useMemo, type ReactNode } from "react";
 import { decisionTexts } from "./work.ts";
 import { tsKey } from "./format.ts";
-import { useQuery } from "./useQuery.ts";
-import { useExecutors } from "./store-hooks.ts";
-import type { ExecutorEntry, ExecutorRow, ExecutorStatus } from "~/protocol/index.ts";
+import { useQuery, type QueryResult } from "./useQuery.ts";
+import { useExecutors, useSliceValue } from "./store-hooks.ts";
+import type { ExecutorEntry, ExecutorRow, ExecutorStatus, QueryMap } from "~/protocol/index.ts";
 
 /**
- * How often the executors' durable record is asked again.
+ * How often the board, every run's durable record (`executors`), is asked
+ * again between moves ([RunsBoardProvider]).
  *
- * ONE VALUE for every reader of `executors` — the Executors board, an
- * executor's own page and rail, and the attention queue Home and the Inbox
- * draw. It was two: the board polled every 20 s and the queue every 30 s, so
- * an executor that parked on a question appeared on the board and then, up to
- * ten seconds later, as
- * the decision the Inbox asks a person to make — two screens disagreeing about
- * whether anybody was being waited on.
+ * THE LIVE PUSH CARRIES EACH RUN'S LAUNCH AND STATUS, NEVER ITS RECORD: a
+ * launch, a question and an end as each is announced, and any other status (an
+ * answer recorded, a resume, a relaunch, a reseed) only when the projection
+ * reads the record back, every 30 s (`livestate.ReconcileInterval`). Each move
+ * asks the board at once, and that read draws what the record holds when it
+ * lands. A question is announced before the run's row records the park
+ * (`sandbox.Coordinator.park`), so that read can find the run not parked yet,
+ * and this poll draws the park. What moves on the record alone is this poll's
+ * too: an answer somebody else gave until that reconcile pushes it, a decided
+ * ending, the bridge's calls, and who a question is put to as a delegate's
+ * deadline passes.
  *
- * TWENTY SECONDS, because nothing pushes this record: an executor's status
- * moves on its own row in the coordination store and the live projection
- * carries only what a panel of executors in flight draws. A launch lives for
- * minutes and a parked executor waits for a person, who is not answering
- * inside twenty seconds either; the
- * live projection reconciles its own panel against the same record every
- * 30 s, so a shorter poll here would be reading a record that has not moved.
+ * TWENTY SECONDS, under the reconcile's thirty, so this poll bounds how long a
+ * screen offers Answer to a question somebody else answered (a press then is
+ * refused, in the engine's words naming who). No shorter: each read lists every
+ * run in the coordination store, and a person takes longer to read a question
+ * and answer it.
  */
 export const RUNS_POLL_MS = 20_000;
 
@@ -112,14 +115,13 @@ function fromLiveBox(box: ExecutorEntry): ExecutorRow {
  * half — an executor that launched two seconds ago is exactly what somebody
  * watching this screen is watching for.
  *
- * SHARED by every screen that draws a run (the Executors board, Live now, a
- * seat's page and its peek, through [useRuns]): two screens folding "what is
- * in a box" their own way is how they come to disagree about whether anything
- * is. A seat's page that read the live push alone said its executor asked to
- * call a tool, with the answer beside it, while Live, reading the durable row
- * the answer had already settled, said nobody was waiting.
+ * ONE FOLD, through [useRuns]: two screens folding "what is in a box" their own
+ * way is how they come to disagree about whether anything is. A seat's page
+ * that read the live push alone said its executor asked to call a tool, with
+ * the answer beside it, while Live, reading the durable row the answer had
+ * already settled, said nobody was waiting.
  */
-export function mergeRuns(durable: ExecutorRow[], live: ExecutorEntry[]): ExecutorRow[] {
+function mergeRuns(durable: ExecutorRow[], live: ExecutorEntry[]): ExecutorRow[] {
   const byTurn = new Map<string, ExecutorRow>();
   for (const run of durable) byTurn.set(run.turn_id, run);
   for (const box of live) {
@@ -132,14 +134,80 @@ export function mergeRuns(durable: ExecutorRow[], live: ExecutorEntry[]): Execut
 }
 
 /**
- * Every run, as the durable record and the live push fold them ([mergeRuns]),
- * on the board's own poll: the one reading of "what is in a box" every screen
- * that draws a run takes, with whatever the engine states about each for this
- * reader (`put_to_you`, `may_answer`, `needs_you`) on its durable row.
+ * What the live push says of every run, as a value that changes exactly when
+ * one MOVES: its launch or its status changes, or it comes or goes.
+ *
+ * NOTHING ELSE IS A MOVE: the push's other fields (a question's words, when a
+ * box paused) are the record's to say, and a push saying what the last one
+ * said is no news. Nor is a push that goes on disagreeing with the row: one
+ * read answers a move, whatever the row then says.
  */
-export function useRuns(enabled = true): { runs: ExecutorRow[]; loading: boolean } {
+function runMoves(live: readonly ExecutorEntry[]): string {
+  return live
+    .map((run) => JSON.stringify([run.turn_id, run.launch_id ?? "", run.status]))
+    .sort()
+    .join("\n");
+}
+
+/** The board: every run's durable record, as the frame reads it. */
+type Board = QueryResult<QueryMap["executors"]>;
+
+const Reading = createContext<Board | null>(null);
+
+/**
+ * Read the board ONCE for the tab, for every screen that draws a run: the
+ * Executors board, an executor's page and rail, Live now, Home's Executors
+ * widget, a seat's page and its peek, an answer's pane and dialog, and the
+ * attention queue Home and the Inbox draw. The frame mounts it
+ * (`FrameReadings`, `app/Shell.tsx`).
+ *
+ * ONE READ PER TAB, however many of those are open: a read each is two or three
+ * reads of one record on most screens, at every poll and every move. Asked
+ * again on each move of a run on the live push ([runMoves]), once a move, with
+ * the moves that come while a read is out answered by one read after it
+ * (`refetchOnMove`), and between moves every [RUNS_POLL_MS].
+ */
+export function RunsBoardProvider({ children }: { children: ReactNode }) {
+  const moves = useSliceValue(["executors"], (s) => runMoves(s.executors));
+  const { data, loading, error, refusal, detail, refetch } = useQuery("executors", undefined, {
+    pollMs: RUNS_POLL_MS,
+    refetchOnMove: moves,
+  });
+  // ONE VALUE PER ANSWER, so a move that only asks again redraws no reader.
+  const board = useMemo<Board>(
+    () => ({ data, loading, error, refusal, ...(detail ? { detail } : {}), refetch }),
+    [data, loading, error, refusal, detail, refetch],
+  );
+  return createElement(Reading.Provider, { value: board }, children);
+}
+
+/**
+ * The board, as the frame read it: for a reader of the durable rows alone (the
+ * attention queue, an answer's fate).
+ *
+ * THROWS OUTSIDE ONE rather than asking for itself, as `useInboxCounts` does:
+ * a fallback read here is the per-screen read the frame's exists to remove,
+ * and it would work, so nothing would say so.
+ */
+export function useRunsBoard(): Board {
+  const board = useContext(Reading);
+  if (board === null) {
+    throw new Error(
+      "useRunsBoard() outside a RunsBoardProvider: the frame mounts one (FrameReadings, app/Shell.tsx), and a suite that mounts a screen without the frame mounts one around it",
+    );
+  }
+  return board;
+}
+
+/**
+ * Every run, as the frame's board and the live push fold them ([mergeRuns]):
+ * the one reading of "what is in a box" every screen that draws a run takes,
+ * with whatever the engine states about each for this reader (`put_to_you`,
+ * `may_answer`, `needs_you`) on its durable row, beside the board's own state.
+ */
+export function useRuns(): Board & { runs: ExecutorRow[] } {
+  const board = useRunsBoard();
   const live = useExecutors();
-  const { data, loading } = useQuery("executors", undefined, { pollMs: RUNS_POLL_MS, enabled });
-  const runs = useMemo(() => mergeRuns(data?.runs ?? [], live), [data, live]);
-  return { runs, loading };
+  const runs = useMemo(() => mergeRuns(board.data?.runs ?? [], live), [board.data, live]);
+  return useMemo(() => ({ ...board, runs }), [board, runs]);
 }

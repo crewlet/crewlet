@@ -87,7 +87,7 @@ import { Composer } from "~/components/Composer.tsx";
 import { useAct } from "~/lib/useAct.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { heldCallTitle, heldRunCall, type HeldCallSubject } from "~/lib/heldCall.ts";
-import { RUNS_POLL_MS, runAskTexts, unanswerable } from "~/lib/runs.ts";
+import { runAskTexts, unanswerable, useRunsBoard } from "~/lib/runs.ts";
 import { useFocusLanding } from "~/lib/focusLanding.ts";
 import { RunQuestion } from "~/components/RunQuestion.tsx";
 import { answerFate, closedAt, type GivenAnswer } from "./answerFate.ts";
@@ -1317,8 +1317,8 @@ function RunPane({
   // When it was answered is said beside it off the executor's record, on the
   // reader's own clock.
   const [refusedAnswered, setRefusedAnswered] = useState<{ worded: boolean } | null>(null);
-  const runs = useQuery("executors", undefined, { pollMs: RUNS_POLL_MS });
-  const record = runs.data?.runs.find((r) => r.turn_id === run.turn_id);
+  const board = useRunsBoard();
+  const record = board.data?.runs.find((r) => r.turn_id === run.turn_id);
   // WHETHER THIS ANSWER WAS SEEN ON THE EXECUTOR'S RECORD, so a record that
   // then goes away is read as the executor finishing with it rather than as
   // its ending.
@@ -1329,7 +1329,7 @@ function RunPane({
   // READ ONCE THE BOARD HAS ANSWERED: its data is null until then, never
   // undefined, and a record not read yet says nothing about an ending.
   const fate = given
-    ? answerFate(given, record, runs.data !== null, seenTaken.current)
+    ? answerFate(given, record, board.data !== null, seenTaken.current)
     : answered
       ? "taken"
       : null;
@@ -1413,7 +1413,7 @@ function RunPane({
 
   // THE SEAT'S OTHER WORK, while this answer waits for it: its executor on
   // another turn holding the seat.
-  const busyOn = runs.data?.runs.find(
+  const busyOn = board.data?.runs.find(
     (r) =>
       r.agent_handle === run.agent_handle &&
       r.turn_id !== run.turn_id &&

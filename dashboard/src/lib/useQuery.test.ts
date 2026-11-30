@@ -336,3 +336,29 @@ test("Try again asks a read again only while its own question failed", async () 
   await press();
   expect(turns()).toEqual(["A", "A", "B", "B"]);
 });
+
+// AN ASK SENT IN THE COMMIT THAT BRINGS A MOVE ANSWERS IT: a question enabled
+// together with a move is asked once, not once and again for the move, and a
+// later move asks once more. The newest move is taken before the commit's
+// effects send anything (`refetchOnMove`).
+//
+// Mutation: take the newest move in a passive effect declared after the one
+// that asks, and the first answer is followed by a second ask for a move it
+// already held.
+test("a question enabled with a move is asked once, and a later move once more", async () => {
+  const query = asked();
+  const { rerender } = renderHook(
+    ({ on, move }: { on: boolean; move: string }) =>
+      useQuery("executors", undefined, { enabled: on, refetchOnMove: move }),
+    { initialProps: { on: false, move: "m1" } },
+  );
+  rerender({ on: true, move: "m2" });
+  await settled(() => query.mock.calls.length);
+  expect(query).toHaveBeenCalledTimes(1);
+  rerender({ on: true, move: "m2" });
+  await settled(() => query.mock.calls.length);
+  expect(query, "a redraw saying the same move").toHaveBeenCalledTimes(1);
+  rerender({ on: true, move: "m3" });
+  await settled(() => query.mock.calls.length);
+  expect(query).toHaveBeenCalledTimes(2);
+});

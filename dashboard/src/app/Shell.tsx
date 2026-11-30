@@ -93,6 +93,7 @@ import { ViewerProvider, useHeldGrants, useViewer } from "~/lib/viewer.ts";
 import { SessionReading, useFrameSession } from "~/lib/frameSession.ts";
 import { InboxCountsProvider } from "~/lib/useInboxCounts.ts";
 import { QueueCountProvider } from "~/lib/useQueueCount.ts";
+import { RunsBoardProvider } from "~/lib/runs.ts";
 import { useViewerPrefs } from "~/lib/prefs.ts";
 import {
   ASSISTANT_MAX,
@@ -469,38 +470,41 @@ function PageCover({
 
 /**
  * What the frame reads ONCE for every surface in it: who this browser is,
- * how much is waiting on them, how much open work is on them, and where the
- * company's apps live, which project keys are real and which rooms a `#name`
- * may be, which every rendered link, key and room reads (`lib/linkHosts.ts`,
- * `lib/projectKeys.ts`, `lib/roomNames.ts`), and the reader's own rooms, which
- * the sidebar's Chatlet badge and the Chatlet screen both draw
- * (`lib/chatRooms.ts`).
+ * how much is waiting on them, how much open work is on them, every run in a
+ * box (`lib/runs.ts`), and where the company's apps live, which project keys
+ * are real and which rooms a `#name` may be, which every rendered link, key
+ * and room reads (`lib/linkHosts.ts`, `lib/projectKeys.ts`,
+ * `lib/roomNames.ts`), and the reader's own rooms, which the sidebar's Chatlet
+ * badge and the Chatlet screen both draw (`lib/chatRooms.ts`).
  *
- * All three are standing reads, and the first two used to be made per caller
+ * All four are standing reads, and the first two used to be made per caller
  * — the viewer by the frame, the sidebar and the Inbox count, the count by the
  * sidebar, Home and the Inbox — so one tab held up to six slots of the
  * socket's four on two facts, and the badge and the screen beside it polled on
  * separate minutes and could name two numbers. The third is the same case: the
  * sidebar's My work figure and the Queue tab on the reader's own day are one
- * number (`lib/useQueueCount.ts`). Mounted here, every caller reads one
- * answer. A suite that mounts a screen without the frame mounts this around
- * it, because a hook that fell back to its own read would bring the
- * per-caller reads back without a sound.
+ * number (`lib/useQueueCount.ts`); and so is the fourth, which every screen
+ * that draws a run and the count read. Mounted here, every caller reads one
+ * answer, the runs above the count that reads them. A suite that mounts a
+ * screen without the frame mounts this around it, because a hook that fell
+ * back to its own read would bring the per-caller reads back without a sound.
  */
 export function FrameReadings({ children }: { children: ReactNode }) {
   return (
     <ViewerProvider>
-      <InboxCountsProvider>
-        <QueueCountProvider>
-          <LinkHostsProvider>
-            <ProjectKeysProvider>
-              <RoomNamesProvider>
-                <ChatRoomsProvider>{children}</ChatRoomsProvider>
-              </RoomNamesProvider>
-            </ProjectKeysProvider>
-          </LinkHostsProvider>
-        </QueueCountProvider>
-      </InboxCountsProvider>
+      <RunsBoardProvider>
+        <InboxCountsProvider>
+          <QueueCountProvider>
+            <LinkHostsProvider>
+              <ProjectKeysProvider>
+                <RoomNamesProvider>
+                  <ChatRoomsProvider>{children}</ChatRoomsProvider>
+                </RoomNamesProvider>
+              </ProjectKeysProvider>
+            </LinkHostsProvider>
+          </QueueCountProvider>
+        </InboxCountsProvider>
+      </RunsBoardProvider>
     </ViewerProvider>
   );
 }

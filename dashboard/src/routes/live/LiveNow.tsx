@@ -81,9 +81,9 @@ import { LiveDot, LiveRoom, LiveTurnRow } from "~/components/LiveTurnRow.tsx";
 import { peekHref, usePeekControls } from "~/app/frame/peekAddress.ts";
 import { PageActions } from "~/app/frame/PageActions.tsx";
 import { RunStatus, runTitle } from "./Executors.tsx";
-import { mergeRuns } from "~/lib/runs.ts";
+import { useRuns } from "~/lib/runs.ts";
 import { RecentPhases } from "./RecentPhases.tsx";
-import { useAgents, useEngineHealth, useEvents, useOrg, useExecutors } from "~/lib/store-hooks.ts";
+import { useAgents, useEngineHealth, useEvents, useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { ADMIN } from "~/lib/access.ts";
@@ -142,9 +142,6 @@ export const LATEST_EVENTS = 7;
  */
 const IN_BOX_ROWS = 8;
 
-/** How often the executors' durable rows are read again. */
-const RUNS_POLL_MS = 30_000;
-
 /** How often a seat's own latest events are read again, when one is chosen. */
 const SEAT_EVENTS_POLL_MS = 15_000;
 
@@ -200,7 +197,6 @@ function runningPhase(row: AgentRow): string {
 export function LiveNow() {
   const now = useNow();
   const agents = useAgents();
-  const executors = useExecutors();
   const pushed = useEvents();
   const engine = useEngineHealth();
   const org = useOrg();
@@ -253,14 +249,12 @@ export function LiveNow() {
   );
 
   // --- executors ---------------------------------------------------------
-  // THE DURABLE ROWS AND THE PUSH, folded by the Executors screen's own function:
-  // the push is a reconcile behind a box that came up two seconds ago, the
-  // store a poll behind it, and neither alone is "right now".
-  const runs = useQuery("executors", undefined, { pollMs: RUNS_POLL_MS });
+  // THE DURABLE ROWS AND THE PUSH, folded as every screen that draws a run
+  // folds them (`lib/runs.ts`): neither alone is "right now".
+  const runs = useRuns();
   const inFlight = useMemo(
-    () =>
-      mergeRuns(runs.data?.runs ?? [], executors).filter((r) => !seat || r.agent_handle === seat),
-    [runs.data, executors, seat],
+    () => runs.runs.filter((r) => !seat || r.agent_handle === seat),
+    [runs.runs, seat],
   );
   // NO EMPTY CLAIM BEFORE THE ENGINE HAS ANSWERED: the executors are the
   // query's answer and the live set the snapshot brings, and "nothing is

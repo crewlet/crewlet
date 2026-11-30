@@ -70,10 +70,10 @@ import {
 } from "@crewlethq/icons/glyphs";
 import { useQuery } from "~/lib/useQuery.ts";
 import { WITHHELD_WHY, WITHHELD_WORDS, questionWithheld } from "~/lib/access.ts";
-import { useOrg, useExecutors } from "~/lib/store-hooks.ts";
+import { useOrg } from "~/lib/store-hooks.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { indexOrg, nameOfIn, useSeatBadgeOf, type NameOf } from "~/lib/seats.ts";
-import { RUNS_POLL_MS } from "~/lib/runs.ts";
+import { useRuns } from "~/lib/runs.ts";
 import { RunQuestionLine } from "~/components/RunQuestion.tsx";
 import { deliveredLine, fromPhaseEvent, type PhaseRecord, type PushedRef } from "~/lib/phases.ts";
 import { changePath, parseChangeRef, refName } from "~/lib/code.ts";
@@ -100,7 +100,6 @@ import {
 } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
 import { andList } from "~/lib/words.ts";
-import { mergeRuns } from "~/lib/runs.ts";
 import { indentJSON } from "~/lib/jsontext.ts";
 import { firstBlockText, plainText } from "~/lib/markdownText.ts";
 import { droppedWords } from "~/lib/dropped.ts";
@@ -247,7 +246,7 @@ function runFacts(run: ExecutorRow, nameOf: NameOf): Fact[] {
 /**
  * The engine's own status word, toned.
  *
- * Exported for the same reason `lib/runs.ts`' [mergeRuns] is shared: Live now draws these executors too,
+ * Exported for the same reason `lib/runs.ts`' [useRuns] is shared: Live now draws these executors too,
  * and a second spelling of one status is how one screen comes to call a
  * `reseed` unremarkable while this one calls it a caution.
  */
@@ -486,13 +485,13 @@ export function BridgeSummary({ run }: { run: ExecutorRow }) {
 /**
  * One executor, beside the list it was found in.
  *
- * # It asks for its own row
+ * # It finds its own row
  *
- * From the durable record, merged with the live projection exactly as the list
- * does — because a `peek=run:` arrives from a pasted URL as often as from a
- * row, and the two sources answer different halves: the projection has the
- * executor that launched a second ago, and the store has the one whose box is
- * gone.
+ * In the durable record, merged with the live projection exactly as the list
+ * does ([useRuns]) — because a `peek=run:` arrives from a pasted URL as often
+ * as from a row, and the two sources answer different halves: the projection
+ * has the executor that launched a second ago, and the store has the one whose
+ * box is gone.
  *
  * # What it answers
  *
@@ -503,17 +502,10 @@ export function BridgeSummary({ run }: { run: ExecutorRow }) {
  */
 export function RunPeek({ turnId }: { turnId: string }) {
   const now = useNow();
-  const live = useExecutors();
   const nameOf = useNameOf();
-  const { data, loading, error, refusal } = useQuery("executors", undefined, {
-    enabled: turnId !== "",
-    pollMs: RUNS_POLL_MS,
-  });
+  const { runs, data, loading, error, refusal } = useRuns();
 
-  const run = useMemo(
-    () => mergeRuns(data?.runs ?? [], live).find((r) => r.turn_id === turnId) ?? null,
-    [data, live, turnId],
-  );
+  const run = useMemo(() => runs.find((r) => r.turn_id === turnId) ?? null, [runs, turnId]);
 
   return (
     <>
@@ -601,15 +593,8 @@ export function RunPeek({ turnId }: { turnId: string }) {
 export function Executors() {
   const seatBadge = useSeatBadgeOf();
   const nameOf = useNameOf();
-  const live = useExecutors();
   const now = useNow();
-  // The durable rows have no push behind them, so this is the one place a poll
-  // is correct — and it is slow, because a launch's lifetime is minutes.
-  const { data, loading, error, refusal } = useQuery("executors", undefined, {
-    pollMs: RUNS_POLL_MS,
-  });
-
-  const rows = useMemo(() => mergeRuns(data?.runs ?? [], live), [data, live]);
+  const { runs: rows, loading, error, refusal } = useRuns();
 
   // THE ORDER `[` AND `]` WALK is the one on screen, which is this list sorted
   // as the reader left it. Published from the merged rows rather than from the
@@ -864,41 +849,40 @@ export function collectedRuns(events: readonly EventRecord[] | undefined): Phase
  * # Two records, one per half of its life
  *
  * The durable row (`executors`, merged with the live projection exactly as
- * the board does) while the executor is in flight — its status, its box, the
- * question it is parked on and the bridge's tool log — and each launch's own
- * `executor_collected` once it is collected. The page reads both, because an
- * executor's page is reached from a link long after the turn it names has
- * settled, and "no such executor" is the wrong thing to tell somebody holding
- * a link to one that finished.
+ * the board does, [useRuns]) while the executor is in flight — its status, its
+ * box, the question it is parked on and the bridge's tool log — and each
+ * launch's own `executor_collected` once it is collected. The page reads both,
+ * because an executor's page is reached from a link long after the turn it
+ * names has settled, and "no such executor" is the wrong thing to tell
+ * somebody holding a link to one that finished.
  *
  * THE TURN IS ASKED AGAIN when the executor's status moves: a collected
  * launch's own record lands on the turn, and the row leaving the board is the
  * moment it does.
  *
- * THE BOARD IS ASKED AGAIN when the live push moves the run, its launch or its
- * status. The row the page draws is the durable one, which wins the merge
- * ([mergeRuns]), so only a read brings what moved: a park's question, a
- * resume, an end, the next launch. The projection names a launch running only
- * off its announcement, which the engine publishes once the launch's record
- * names its browser, so that launch's card and Browser row follow it at once
- * rather than on the board's poll. Once a move: a push and a row that go on
- * disagreeing ask nothing more.
+ * THE ROW IS READ AGAIN AT ONCE ON A MOVE OF THE LIVE PUSH: the frame reads
+ * the board on each move of a run there, its launch or its status
+ * (`lib/runs.ts`), and draws what the record holds when the read lands. The
+ * projection names a launch running only off its announcement, which the
+ * engine publishes once the launch's record names its browser, so that
+ * launch's card and Browser row follow it then rather than on the board's
+ * poll. A park is announced before the run's row records it, so that read can
+ * find the run not parked yet, and the board's poll draws the park.
  */
 export function ExecutorScreen({ turnId }: { turnId: string }) {
   const nav = useNavigator();
   const now = useNow();
-  const live = useExecutors();
   const nameOf = useNameOf();
   const viewer = useViewer();
-  const board = useQuery("executors", undefined, { pollMs: RUNS_POLL_MS });
+  const board = useRuns();
   // THE TURN IS THE COMPANY-WIDE TRAIL, an admin's question: everybody else
   // reads the executor's own row, and nothing is asked that would be refused.
   const asksTurn = viewer.admin;
   const turn = useQuery("turn", { turn_id: turnId }, { enabled: asksTurn });
 
   const run = useMemo(
-    () => mergeRuns(board.data?.runs ?? [], live).find((r) => r.turn_id === turnId) ?? null,
-    [board.data, live, turnId],
+    () => board.runs.find((r) => r.turn_id === turnId) ?? null,
+    [board.runs, turnId],
   );
   const collected = useMemo(() => collectedRuns(turn.data?.events), [turn.data]);
   // AN ANSWER A DELEGATE GAVE is marked with its rule, off the turn's own
@@ -928,15 +912,6 @@ export function ExecutorScreen({ turnId }: { turnId: string }) {
     refetchTurn();
   }, [status, refetchTurn]);
 
-  const entry = live.find((e) => e.turn_id === turnId);
-  const pushed = entry ? `${entry.launch_id ?? ""}|${entry.status}` : "";
-  const pushedWas = useRef(pushed);
-  const refetchBoard = board.refetch;
-  useEffect(() => {
-    if (pushedWas.current === pushed) return;
-    pushedWas.current = pushed;
-    refetchBoard();
-  }, [pushed, refetchBoard]);
   // THE NEXT LAUNCH'S BROWSER IS NOT NAMED YET: the record names it with the
   // launch's box, before the run leaves `launching`.
   const unnamed = run !== null && run.browser === undefined && run.status === "launching";

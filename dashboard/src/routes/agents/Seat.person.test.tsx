@@ -21,6 +21,7 @@ import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { InboxCountsProvider } from "~/lib/useInboxCounts.ts";
+import { RunsBoardProvider } from "~/lib/runs.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { emptyDay } from "~/test/myWork.ts";
 import { settled } from "~/test/settle.ts";
@@ -116,9 +117,11 @@ async function askedAs(grants: string[], anaLeads = false): Promise<string[]> {
     <ClientContext.Provider value={{ store, socket }}>
       <Router>
         <ViewerProvider>
-          <InboxCountsProvider>
-            <SeatScreen handle="ceo" />
-          </InboxCountsProvider>
+          <RunsBoardProvider>
+            <InboxCountsProvider>
+              <SeatScreen handle="ceo" />
+            </InboxCountsProvider>
+          </RunsBoardProvider>
         </ViewerProvider>
       </Router>
     </ClientContext.Provider>,
