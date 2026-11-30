@@ -2001,6 +2001,52 @@ describe("the pane", () => {
     expect(row.textContent).toContain("You replied “Yes, but keep the golden files.”");
   });
 
+  // AN ANSWER SENT BEFORE THE EXECUTOR'S RECORD IS READ IS SENT, AND NO MORE:
+  // a record nobody has read says nothing about an ending. The pane took the
+  // board for read from its first render, since a read's data is null before
+  // its first answer and never undefined, so an answer accepted while that
+  // read was out said the executor was no longer running.
+  //
+  // Mutation: take the board for read before it answers, and the pane says
+  // the executor is no longer running.
+  test("an answer sent before the executor's record is read is drawn sent, never ended", async () => {
+    location.hash = "#/inbox/run/turn-7";
+    const run = {
+      turn_id: "turn-7",
+      launch_id: "q1",
+      agent_handle: "cto",
+      status: "awaiting_clarification",
+      question: "May I delete the fixtures directory?",
+      question_context: "",
+      audience_handles: ["jane"],
+      started_at: new Date(Date.now() - 20 * 60_000).toISOString(),
+      updated_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+    };
+    actAnswers = {
+      answer_executor: { outcome: "pending", receipt: { launch_id: "q1", answer_id: "a1" } },
+    };
+    mount({
+      answers: {
+        decisions: decisionsOf({
+          kind: "run",
+          at: new Date(Date.now() - 5 * 60_000).toISOString(),
+          run,
+        }),
+        // THE BOARD NEVER ANSWERS in this case: the record stays unread.
+        executors: () => new Promise(() => {}),
+      },
+    });
+    await settle();
+    fireEvent.change(screen.getByRole("textbox", { name: "Your answer to the executor" }), {
+      target: { value: "Yes, but keep the golden files." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
+    await waitFor(() => expect(posted.some((p) => p.tool === "answer_executor")).toBe(true));
+    await settle();
+    expect(screen.queryByText(/is no longer running/)).toBeNull();
+    expect(screen.getByText(/Answer sent\. Waiting for .+ to take it\./)).toBeTruthy();
+  });
+
   // THE E-W9 LINE: only an ask that promised a channel says it posts to one.
   test("the posts-to line is drawn only for an ask that promised a channel", async () => {
     location.hash = "#/inbox/ask/c-12";

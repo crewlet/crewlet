@@ -1326,8 +1326,10 @@ function RunPane({
   // WHAT THE PANE SAYS WAS ANSWERED: the answer sent from it, or the one the
   // executor took before it opened, which has no fate left to follow.
   const said = given?.answer ?? answered ?? null;
+  // READ ONCE THE BOARD HAS ANSWERED: its data is null until then, never
+  // undefined, and a record not read yet says nothing about an ending.
   const fate = given
-    ? answerFate(given, record, runs.data !== undefined, seenTaken.current)
+    ? answerFate(given, record, runs.data !== null, seenTaken.current)
     : answered
       ? "taken"
       : null;
