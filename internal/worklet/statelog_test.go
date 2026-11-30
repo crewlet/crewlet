@@ -290,7 +290,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	case "Comment.Deferral":
 		// A PERSON'S "NOT YET" TO AN ASK, with the wait it sets.
 		until := time.Date(2026, 3, 9, 9, 0, 0, 0, time.UTC)
-		reason := worklet.DeferralWait("ada", "the vendor review is still open")
+		reason := "the vendor review is still open"
 		answers := "c-ask"
 		patch, err := json.Marshal(worklet.TaskPatch{StartAt: &until, WaitReason: &reason,
 			Comment: &worklet.Comment{ID: "c-later", Task: "carrying", Author: "ada",

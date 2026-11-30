@@ -45,7 +45,7 @@ func TestAPutOffQuestionComesBackAsAskAgain(t *testing.T) {
 	t.Parallel()
 	ana := provenance.Author{Kind: iam.ActorHuman, Seat: "ana"}
 	back := types.WorkPickup{Key: "ENG-1", Status: "in_progress", Why: types.PickupDue,
-		WaitReason: "ana asked to check back: Not ready yet", WaitBy: &ana, CheckBack: true}.Brief()
+		WaitReason: "Not ready yet", WaitBy: &ana, CheckBack: true}.Brief()
 	if !strings.Contains(back, "ana asked you to check back now. Re-check what your question "+
 		"rested on, then ask again with up-to-date steps, or carry on if it is resolved.") {
 		t.Errorf("a put-off question's brief = %q, want it to ask again", back)

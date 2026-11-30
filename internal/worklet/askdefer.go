@@ -32,9 +32,8 @@ const (
 	// reflex.
 	MaxDeferralsRunning = 3
 
-	// MaxDeferralReason is a deferral's reason, one line, leaving room in
-	// [MaxWaitReason] for the words [DeferralWait] puts around it.
-	MaxDeferralReason = 120
+	// MaxDeferralReason is a deferral's reason: the item's wait reason.
+	MaxDeferralReason = MaxWaitReason
 
 	// DefaultDeferralReason is the reason of a deferral that gave none.
 	DefaultDeferralReason = "Not ready yet"
@@ -45,11 +44,6 @@ const (
 type Deferral struct {
 	Until  time.Time `json:"until"`
 	Reason string    `json:"reason" untrusted:"name"`
-}
-
-// DeferralWait is the item's wait reason a deferral by author sets.
-func DeferralWait(author, reason string) string {
-	return author + " asked to check back: " + reason
 }
 
 // DeferralWords is the answering comment's body: what its thread shows.
@@ -113,13 +107,8 @@ func (w *Writer) settleDeferral(ctx context.Context, tx *sql.Tx, task string, pa
 			"questions to %s on task %s were each answered \"not yet\": answer this one, or move "+
 			"the item", run, ask.asked, task)
 	}
-	wait := DeferralWait(c.Author, d.Reason)
-	if len(wait) > MaxWaitReason {
-		return patch, invalid("a deferral's reason on task %s is too long for its wait: at most "+
-			"%d bytes with %q before it", task, MaxWaitReason-len(DeferralWait(c.Author, "")),
-			DeferralWait(c.Author, ""))
-	}
-	until := d.Until
+	// THE REASON ALONE: who set the wait is its history row's writer.
+	until, wait := d.Until, d.Reason
 	patch.StartAt, patch.WaitReason = &until, &wait
 	return patch, nil
 }

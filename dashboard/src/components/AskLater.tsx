@@ -39,7 +39,7 @@ export const LATER_MAX_DAYS = 90;
 export const LATER_DEFAULT_REASON = "Not ready yet";
 
 /** The longest reason, in bytes (`worklet.MaxDeferralReason`). */
-const LATER_REASON_MAX = 120;
+const LATER_REASON_MAX = 200;
 
 /** What a "not yet" sends: the day to check back on, and why. */
 export interface Later {

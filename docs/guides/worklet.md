@@ -1242,8 +1242,8 @@ A person may answer a question **not yet**: `comment_on_work_item` with
 (a date, `tomorrow`, `eow`, `+3d`) on the company's clock, and `reason` is one
 line, "Not ready yet" when left out. The answer closes the question as put off
 (`deferral` on its card, and its thread reads "Not yet, check back on <date>:
-<reason>"), and the same record sets the item's start to that day with the wait
-reason "<person> asked to check back: <reason>", so the item reads `waiting`
+<reason>"), and the same record sets the item's start to that day with the
+reason as its wait reason, written by the person, so the item reads `waiting`
 until then. On the day it is due, and its holder is handed it once with a brief
 saying the person asked to be checked back with: re-check what the question
 rested on, then ask again with up-to-date steps, or carry on if it is resolved.

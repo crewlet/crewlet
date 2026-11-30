@@ -90,9 +90,9 @@ func TestADeferredAskWaitsAndComesBackOnce(t *testing.T) {
 	}
 
 	got := r.task(t, "verify").Task
-	if got.StartAt == nil || !got.StartAt.Equal(until) || got.WaitReason != worklet.DeferralWait("ana", reason) {
+	if got.StartAt == nil || !got.StartAt.Equal(until) || got.WaitReason != reason {
 		t.Fatalf("the deferred item starts %v waiting %q, want %s waiting %q", got.StartAt,
-			got.WaitReason, until, worklet.DeferralWait("ana", reason))
+			got.WaitReason, until, reason)
 	}
 	notices := r.inbox(worklet.InboxQuery{Handle: "ana"}).Notices
 	if len(notices) == 0 || notices[0].Ask == nil || notices[0].Ask.Open ||
