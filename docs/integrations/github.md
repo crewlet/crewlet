@@ -773,6 +773,12 @@ It reads as each agent's installation that holds Contents, under one token minte
 
 ---
 
+## What a check reads
+
+A [check](../concepts/checks.md) reads GitHub through the same agent installations the atlas does: the latest run of a workflow (`workflow_run`), whether its logs hold a literal (`run_log_contains`), a ref's combined check runs (`checks`) and an environment's newest deployment (`deployment`). Each run mints a token of an installation that already holds the read, with that one permission (and Metadata) on that one repository, and revokes it after; a probe no installation holds is not offered. A log search downloads the run's archive (at most 8 MiB) through the public-address guard, searches it in the engine, and answers only whether the literal was found.
+
+---
+
 ## Webhooks
 
 `POST /webhooks/github` verifies HMAC-SHA256 over the raw body against

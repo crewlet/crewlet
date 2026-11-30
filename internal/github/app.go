@@ -1,6 +1,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -749,34 +750,41 @@ func (c *AppClient) call(ctx context.Context, method, path string, body, out any
 	return c.send(ctx, assertion, method, path, body, out)
 }
 
+// request is one request to path with bearer as its credential and body, if
+// any, as its JSON.
+func (c *AppClient) request(ctx context.Context, bearer, method, path string, body []byte) (*http.Request, error) {
+	var payload io.Reader
+	if body != nil {
+		payload = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, payload)
+	if err != nil {
+		return nil, fmt.Errorf("github: build %s %s: %w", method, path, err)
+	}
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	req.Header.Set("Accept", Accept)
+	req.Header.Set("X-GitHub-Api-Version", APIVersion)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return req, nil
+}
+
 // send performs one request with bearer as its credential: the app's
 // assertion for the app endpoints ([AppClient.call]), or an installation
 // token for the few reads GitHub serves only to an installation
 // ([AppClient.InstallationRepositories]).
 func (c *AppClient) send(ctx context.Context, bearer, method, path string, body, out any) error {
-	var err error
-	var reader *strings.Reader
+	var encoded []byte
 	if body != nil {
-		encoded, encodeErr := json.Marshal(body)
-		if encodeErr != nil {
-			return fmt.Errorf("github: encode %s %s: %w", method, path, encodeErr)
+		var err error
+		if encoded, err = json.Marshal(body); err != nil {
+			return fmt.Errorf("github: encode %s %s: %w", method, path, err)
 		}
-		reader = strings.NewReader(string(encoded))
 	}
-	var req *http.Request
-	if reader != nil {
-		req, err = http.NewRequestWithContext(ctx, method, c.base+path, reader)
-	} else {
-		req, err = http.NewRequestWithContext(ctx, method, c.base+path, nil)
-	}
+	req, err := c.request(ctx, bearer, method, path, encoded)
 	if err != nil {
-		return fmt.Errorf("github: build %s %s: %w", method, path, err)
-	}
-	req.Header.Set("Authorization", "Bearer "+bearer)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", APIVersion)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		return err
 	}
 
 	res, err := c.http.Do(req)
