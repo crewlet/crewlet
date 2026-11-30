@@ -4,11 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
-	"sync"
 
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -106,7 +105,7 @@ var kindFields = map[Kind][]string{
 	KindRequirement: {"integration", "requirement"},
 	KindVendorProbe: {"integration", "probe", "target", "field", "cond"},
 	KindPublicURL:   {"url", "cond"},
-	KindAgent:       {"seat", "ask"},
+	KindAgent:       {"seat", "ask", "item"},
 }
 
 // setFields are the JSON names of s's fields that hold something.
@@ -127,6 +126,7 @@ func (s Spec) setFields() []string {
 	add("url", s.URL != nil)
 	add("seat", s.Seat != "")
 	add("ask", s.Ask != "")
+	add("item", s.Item != "")
 	add("cond", s.Cond != (Condition{}))
 	return out
 }
@@ -234,45 +234,11 @@ func (s Spec) checkURL(b Bounds) []error {
 		if !b.Hosts.Holds(u.Host) {
 			fault(ErrNotBound, "url.host %q is not one of the company's public hosts", u.Host)
 		}
-		if err := checkPath(u.Path); err != nil {
+		if err := outside.CheckPath(u.Path); err != nil {
 			fault(ErrInvalid, "url.path: %v", err)
 		}
 	}
 	return faults
-}
-
-// The tail grammar a public_url path is held to, the one an outside link's
-// path is (ADR-0061): RFC 3986's unreserved set, so nothing needs escaping.
-const (
-	MaxSegments  = 8
-	MaxPathBytes = 160
-)
-
-var segment = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$`)
-})
-
-func checkPath(path string) error {
-	if path == "" {
-		return nil
-	}
-	if len(path) > MaxPathBytes {
-		return fmt.Errorf("%d bytes is more than %d", len(path), MaxPathBytes)
-	}
-	parts := strings.Split(path, "/")
-	if len(parts) > MaxSegments {
-		return fmt.Errorf("%d segments is more than %d", len(parts), MaxSegments)
-	}
-	for _, s := range parts {
-		switch {
-		case !segment().MatchString(s):
-			return fmt.Errorf("%q is not letters, digits and . _ ~ - (no query, fragment, escape or "+
-				"dot segment)", s)
-		case redact.Secrets(s) != s:
-			return errors.New("a segment is shaped like a credential")
-		}
-	}
-	return nil
 }
 
 // checkRoutePath holds an engine_read's path values to its route's wildcards.

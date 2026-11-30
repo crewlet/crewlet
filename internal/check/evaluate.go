@@ -23,9 +23,23 @@ type RouteReader interface {
 	Get(ctx context.Context, path string) ([]byte, error)
 }
 
+// Answer is a seat's typed answer to an agent check, as its item holds it.
+type Answer struct {
+	Outcome Outcome
+	By      string
+	At      time.Time
+}
+
+// AnswerReader reads the answer an agent check's item holds.
+type AnswerReader interface {
+	// Answer is item's answer, false while its seat has not answered.
+	Answer(ctx context.Context, item string) (Answer, bool, error)
+}
+
 // Env is what an evaluation reads through, every part the caller's.
 type Env struct {
-	Routes RouteReader
+	Routes  RouteReader
+	Answers AnswerReader
 	// Probes are the declared probes, Probers what runs each integration's.
 	Probes  Probes
 	Probers map[string]Prober
@@ -60,7 +74,7 @@ func Evaluate(ctx context.Context, s Spec, env Env, baseline *Result) (Result, e
 	case KindPublicURL:
 		r, err = publicURL(ctx, s, env)
 	case KindAgent:
-		r, err = Result{Outcome: OutcomeError, Said: "An agent check is answered by its seat."}, ErrNotEvaluated
+		r, err = agentAnswer(ctx, s, env)
 	default:
 		r, err = Result{Outcome: OutcomeError, Said: "This check's kind is not one this engine knows."},
 			fmt.Errorf("%w: kind %q", ErrInvalid, s.Kind)
@@ -70,6 +84,29 @@ func Evaluate(ctx context.Context, s Spec, env Env, baseline *Result) (Result, e
 		r = changed(r, baseline)
 	}
 	return r, err
+}
+
+// agentAnswer is the seat's answer on the check's item: unknown until it
+// answers. Its evidence is the seat's words and never part of the result.
+func agentAnswer(ctx context.Context, s Spec, env Env) (Result, error) {
+	switch {
+	case s.Item == "":
+		return Result{Outcome: OutcomeUnknown, Said: s.Seat + " has not been asked yet."}, nil
+	case env.Answers == nil:
+		return errored("No answer reader was handed to the check."), errors.New("check: no answer reader")
+	}
+	a, answered, err := env.Answers.Answer(ctx, s.Item)
+	switch {
+	case err != nil:
+		return errored("Reading " + s.Seat + "'s answer failed."), fmt.Errorf("check: read item %s: %w", s.Item, err)
+	case !answered:
+		return Result{Outcome: OutcomeUnknown, Said: "Waiting for " + s.Seat + "'s answer."}, nil
+	case a.Outcome != OutcomePassed && a.Outcome != OutcomeFailed && a.Outcome != OutcomeUnknown:
+		return errored(s.Seat + "'s answer is not one a seat may give."),
+			fmt.Errorf("%w: item %s answers %q", ErrInvalid, s.Item, a.Outcome)
+	}
+	return Result{Outcome: a.Outcome, Said: s.Seat + " answered " + string(a.Outcome) + ".",
+		Observed: string(a.Outcome), Digest: digest(string(a.Outcome))}, nil
 }
 
 // reading is one value a check read, before its condition.

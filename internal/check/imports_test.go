@@ -20,7 +20,7 @@ func TestACheckImportsNoWritePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	allowed := []string{"internal/config", "internal/httpx", "internal/redact", "internal/words"}
+	allowed := []string{"internal/config", "internal/httpx", "internal/outside", "internal/redact", "internal/words"}
 	for _, imp := range pkg.Imports {
 		if !strings.HasPrefix(imp, "github.com/crewlet/crewlet/") {
 			continue
