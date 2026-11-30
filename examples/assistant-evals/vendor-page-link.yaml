@@ -7,7 +7,7 @@ person:
 question: can you give me the Google Play link to open
 script:
   - call: open_outside
-    args: {integration: google_play, place: home}
+    args: {integration: google_play, root: home}
   - say: >-
       Here is Play Console; open it from the card in a new tab.
 expect:

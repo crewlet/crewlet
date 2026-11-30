@@ -52,7 +52,7 @@ func outsideRig(t *testing.T, person iam.Principal, answers map[string]exec.Resp
 func TestAVendorsHomeIsOfferedAndTheModelNeverReadsItsAddress(t *testing.T) {
 	t.Parallel()
 	f, got := outsideRig(t, evals.Person("grace", "grace", iam.GrantWorklet), nil,
-		map[string]any{"integration": "google_play", "place": "home"})
+		map[string]any{"integration": "google_play", "root": "home"})
 	if len(got) != 1 || got[0].URL != "https://play.google.com/console" || got[0].Host != "play.google.com" ||
 		strings.Join(got[0].Label, " › ") != "Play Console" {
 		t.Fatalf("cards = %+v, want Play Console's home", got)
@@ -92,7 +92,7 @@ func TestAPlaceIsBuiltOnlyFromTheValuesThePersonMayRead(t *testing.T) {
 		Body: []byte(`{"error": "forbidden"}`)}}
 	f, got = outsideRig(t, evals.Person("grace", "grace", iam.GrantWorklet), refused,
 		map[string]any{"integration": "google_play", "place": "app_list", "which": "1111"})
-	if len(got) != 1 || got[0].Place != "home" || strings.Contains(got[0].URL, "1111") {
+	if len(got) != 1 || got[0].Root != "home" || strings.Contains(got[0].URL, "1111") {
 		t.Fatalf("a person who may not read the settings got %+v, want the vendor's home", got)
 	}
 	if answer, ok := lastToolAnswer(f, "c1"); !ok || !strings.Contains(answer.Content, "in place of") {
@@ -130,7 +130,7 @@ func TestAPlaceWithADefaultReadsTheCompanysValue(t *testing.T) {
 		Body: []byte(`{"error": "forbidden"}`)}}
 	_, got = outsideRig(t, evals.Person("grace", "grace", iam.GrantWorklet), refused,
 		map[string]any{"integration": "datadog", "place": "monitors"})
-	if len(got) != 1 || got[0].Place != "home" {
+	if len(got) != 1 || got[0].Root != "home" {
 		t.Fatalf("a person who may not read the site got %+v, want the vendor's home", got)
 	}
 }
@@ -156,7 +156,66 @@ func TestAnExpoProjectsBuildsAreTheAtlasEntrysOwn(t *testing.T) {
 	_, got = outsideRig(t, admin, map[string]exec.Response{"GET /setup/integrations/expo/places": expo,
 		"GET /atlas": atlasOf("host", "expo.dev/acme/mobile")},
 		map[string]any{"integration": "expo", "place": "builds", "which": "mobile"})
-	if len(got) != 1 || got[0].Place != "home" {
+	if len(got) != 1 || got[0].Root != "home" {
 		t.Fatalf("an entry that is no pipeline drew %+v, want the vendor's home", got)
+	}
+}
+
+// ghPlaces is the places route's answer for a company whose GitHub org is acme
+// with one configured repository.
+func ghPlaces() exec.Response {
+	return evals.JSON(map[string]any{"kind": "github", "values": map[string]any{
+		"host": []string{"github.com"}, "org": []string{"acme"}, "repo": []string{"acme/web"}}, "places": []any{}})
+}
+
+// A REPOSITORY'S PAGE OPENS FROM ITS ROOT AND A PATH: a path equal to a
+// shortcut reads in that shortcut's words, any other is labelled by its
+// segments and marked composed. Mutation: refuse a path, or label it with the
+// model's words.
+func TestARepositoryPageOpensFromItsRootAndAPath(t *testing.T) {
+	t.Parallel()
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	answers := map[string]exec.Response{"GET /setup/integrations/github/places": ghPlaces()}
+	f, got := outsideRig(t, admin, answers,
+		map[string]any{"integration": "github", "root": "repo", "which": "acme/web",
+			"path": "settings/variables/actions/new"},
+		map[string]any{"integration": "github", "root": "repo", "which": "acme/web", "path": "settings/hooks"})
+	if len(got) != 2 || got[0].URL != "https://github.com/acme/web/settings/variables/actions/new" ||
+		!got[0].Declared || got[0].Place != "repo_new_variable" || got[0].Root != "repo" ||
+		strings.Join(got[0].Label, " › ") !=
+			"GitHub › acme/web › Settings › Secrets and variables › Actions › New variable" {
+		t.Fatalf("cards = %+v, want the new variable page in its shortcut's words", got)
+	}
+	if got[1].URL != "https://github.com/acme/web/settings/hooks" || got[1].Declared || got[1].Place != "" ||
+		got[1].Path != "settings/hooks" {
+		t.Fatalf("composed card = %+v, want the hooks page marked composed", got[1])
+	}
+	if answer, ok := lastToolAnswer(f, "c2"); !ok || strings.Contains(answer.Content, "https://") ||
+		!strings.Contains(answer.Content, "GitHub › acme/web › settings › hooks (github.com)") {
+		t.Errorf("the model read %q, want the label and host only", answer.Content)
+	}
+}
+
+// AN INJECTED OWNER OR PATH IS REFUSED: a repository the company does not hold,
+// a traversal or a query never builds a card, and the refusal names what the
+// company holds. Mutation: write the pick or the raw path into the address.
+func TestAnInjectedRepositoryOrPathIsRefused(t *testing.T) {
+	t.Parallel()
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	answers := map[string]exec.Response{"GET /setup/integrations/github/places": ghPlaces()}
+	for _, args := range []map[string]any{
+		{"integration": "github", "root": "repo", "which": "evil/x", "path": "settings/hooks"},
+		{"integration": "github", "root": "repo", "which": "acme/web", "path": "../../evil/x"},
+		{"integration": "github", "root": "repo", "which": "acme/web", "path": "settings?next=https://evil.example"},
+		{"integration": "github", "root": "repo", "which": "acme/web", "path": "raw/main/secrets.txt"},
+		{"integration": "github", "root": "home", "path": "evil/x"},
+	} {
+		f, got := outsideRig(t, admin, answers, args)
+		if len(got) != 0 {
+			t.Errorf("%v drew %+v, want nothing", args, got)
+		}
+		if answer, ok := lastToolAnswer(f, "c1"); !ok || answer.Content == "" {
+			t.Errorf("%v: the model read no refusal", args)
+		}
 	}
 }

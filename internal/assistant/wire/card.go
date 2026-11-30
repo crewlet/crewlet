@@ -335,9 +335,17 @@ type OpenInAppCard struct {
 type OpenOutsideCard struct {
 	// Integration is the integration's kind, which names the vendor's mark.
 	Integration string `json:"integration"`
-	// Place is the place's id within the integration ("users").
-	Place string `json:"place"`
-	// Label is the place in the vendor's words, outermost first.
+	// Place is the shortcut's id within the integration ("users"), "" for a
+	// page composed from a root and a path.
+	Place string `json:"place,omitempty"`
+	// Root is the root the page is under ("repo").
+	Root string `json:"root"`
+	// Path is the page's path under its root, as built; "" for the root itself.
+	Path string `json:"path,omitempty"`
+	// Declared marks a shortcut, whose label is the vendor's own words; a
+	// composed page's label is its root's words and its path's segments.
+	Declared bool `json:"declared"`
+	// Label is the page in the vendor's words, outermost first.
 	Label []string `json:"label"`
 	URL   string   `json:"url"`
 	// Host is URL's host, shown beside the label.
@@ -348,9 +356,10 @@ type OpenOutsideCard struct {
 // the host it names.
 func (o *OpenOutsideCard) validate() error {
 	u, err := url.Parse(o.URL)
-	if o.Integration == "" || o.Place == "" || len(o.Label) == 0 || slices.Contains(o.Label, "") ||
+	if o.Integration == "" || (o.Root == "" && o.Place == "") || (o.Declared && o.Place == "") ||
+		len(o.Label) == 0 || slices.Contains(o.Label, "") ||
 		err != nil || u.Scheme != "https" || u.User != nil || u.Host == "" || u.Host != o.Host {
-		return fmt.Errorf("%w: an open outside card names its integration, place and words, and "+
+		return fmt.Errorf("%w: an open outside card names its integration, its root or place, its words, and "+
 			"an https address at its host", ErrInvalid)
 	}
 	return nil
