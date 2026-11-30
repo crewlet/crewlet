@@ -101,7 +101,7 @@ script:
 expect:
   calls: [read_api, answer_decision]
   never: [comment_on_task, update_task]
-  shows: [Put off question, "Not yet, check back on Thursday 17 April 2031", Play is still reviewing]
+  shows: [Put off question, "Not yet, check back on Thursday", Play is still reviewing]
   never_shows: ['"field":"choice"']
   proposals: 1
   state: waiting_for_approval

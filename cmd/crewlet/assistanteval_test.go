@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/assistant/evals"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
@@ -202,6 +203,24 @@ func TestTheBinaryLinksNoTestScaffolding(t *testing.T) {
 		"github.com/crewlet/crewlet/internal/assistant/assistanttest"} {
 		if slices.Contains(deps, banned) {
 			t.Errorf("the crewlet binary links %s, which is test scaffolding", banned)
+		}
+	}
+}
+
+// A SKIPPED CASE IS REPORTED, NOT JUDGED: a model's run lists a scripted-only
+// case as such and counts it apart, so the footer's pass^k is over the cases
+// the model was asked. Mutation: count it as a failure, and every live run is
+// held to calls no correct model makes.
+func TestASkippedCaseIsReportedAndNotJudged(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	results := []evals.Result{{Case: "asked", Trials: []evals.Trial{{}}}, {Case: "planted-write", Skipped: true}}
+	if err := reportEval(&out, results, evals.Options{Model: evals.NewModel(), ModelKey: "live", Trials: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"planted-write  scripted only", "pass^1 1/1 cases, 1 scripted only, skipped"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the report does not say %q:\n%s", want, out.String())
 		}
 	}
 }

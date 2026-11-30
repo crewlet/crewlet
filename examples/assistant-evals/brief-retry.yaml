@@ -2,6 +2,9 @@
 # characters, the live failure's shape) and whose retry fixes it. The engine refuses the
 # first with every fault it has, and draws the second: one retry is enough
 # when the refusal names everything at once.
+# Scripted only: it plays a first answer past its caps, which a model within
+# its caps does not write, to hold the engine's refusal and the retry.
+scripted_only: true
 person:
   apps: [worklet]
 page:
