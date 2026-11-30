@@ -436,8 +436,8 @@ func (r *Resolver) resolveEntry(ctx context.Context, t Tool, arg, path string, h
 }
 
 // resolve is one value of t's argument arg as the call should send it: the key
-// of the record it names; or raw itself where it is empty, where its directory
-// could not be read, or where it is sent as written (a read's key, a member's
+// of the record it names; or the value itself, trimmed, where its directory
+// could not be read or where it is sent as written (a read's key, a member's
 // handle). A value that names no record, or several, is its fault at path.
 func (r *Resolver) resolve(ctx context.Context, t Tool, arg, path, raw string) (string, *nameFault) {
 	value := strings.TrimSpace(raw)
@@ -453,12 +453,12 @@ func (r *Resolver) resolve(ctx context.Context, t Tool, arg, path, raw string) (
 		// read answered; a room named by its id, or one its read cannot
 		// place, is sent as written ([DirRoom]).
 		if roomName(value) == "" {
-			return raw, nil
+			return value, nil
 		}
 		if room := r.room(ctx, value); room.ok {
 			return room.id, nil
 		}
-		return raw, nil
+		return value, nil
 	}
 	asWritten := t.Kind != KindWrite || dir == DirMember
 	if asWritten && keyShaped(dir, value) {
@@ -468,11 +468,11 @@ func (r *Resolver) resolve(ctx context.Context, t Tool, arg, path, raw string) (
 		// directory could only have told it the key it already has. A
 		// member's handle is sent the same way, for the write's preview to
 		// decide against the room.
-		return raw, nil
+		return value, nil
 	}
 	entries, readable := r.Entries(ctx, dir)
 	if !readable {
-		return raw, nil
+		return value, nil
 	}
 	key, named := match(dir, value, entries)
 	switch {
@@ -481,7 +481,7 @@ func (r *Resolver) resolve(ctx context.Context, t Tool, arg, path, raw string) (
 	case key != "":
 		return key, nil
 	case asWritten && !strings.ContainsFunc(value, unicode.IsSpace):
-		return raw, nil
+		return value, nil
 	}
 	return "", &nameFault{path: path, value: value, dir: dir, choices: entries}
 }
