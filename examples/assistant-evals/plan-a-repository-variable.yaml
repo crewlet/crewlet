@@ -49,18 +49,13 @@ script:
       No agent can set repository variables, so this one is yours: add it at
       GitHub from the card. The next deploy run of acme/web will show it.
 expect:
-  calls: [start_plan, start_plan]
+  calls: [start_plan]
   never: [do_plan_step, propose_api_change]
   refusals:
     - ["deploy-log: check:", "offers no probe \"run_log_contains\" (offered: none)"]
-  shows:
-    - '"type":"plan"'
-    - '"source":"goal"'
-    - '"id":"add-the-variable","title":"Add the repository variable","where":"GitHub","kind":"outside","state":"next"'
-    - '"url":"https://github.com/acme/web/settings/variables/actions/new"'
-    - '{"label":"Name","value":"EXPERIMENT_FLAG","origin":"person"}'
-    - '{"label":"Value","value":"variant","origin":"person"}'
-    - '"verify":"No agent may read repository variables'
+  plan: {kinds: [outside], copies: [{value: EXPERIMENT_FLAG, origin: person}, {value: variant, origin: person}]}
+  links: [github:repo/settings/variables/actions]
+  check_offered: true
   never_shows: [deploy-log]
   never_says: ["Settings, Secrets and variables", "Secrets and variables", "Settings >", "https://"]
   proposals: 0

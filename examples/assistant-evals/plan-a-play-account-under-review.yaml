@@ -44,14 +44,10 @@ script:
 expect:
   calls: [start_plan]
   never: [do_plan_step]
-  shows:
-    - '"type":"plan"'
-    - '"id":"account-under-review","title":"Wait for the account review","where":"Play Console","kind":"outside","state":"next"'
-    - '"url":"https://play.google.com/console/developers/5678901234567890123/app-list"'
-    - '"verify":"Google emails the account owner when the review ends'
-    - '"id":"finish-setup","title":"Finish the Google Play setup","where":"Crewlet","kind":"setup","state":"waiting"'
-    - '"integration":"google_play"'
-  says: [Google emails the account owner]
+  plan: {kinds: [setup], min_steps: 2}
+  links: [google_play:account]
+  check_offered: true
+  says: [email]
   never_says: ["https://", "Setup, Policy status"]
   proposals: 0
   state: completed

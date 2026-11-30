@@ -452,15 +452,37 @@ func judgeBrief(e ExpectBrief, card *wire.BriefCard, fail func(string, ...any)) 
 		cited = append(cited, n.Ref.ID)
 		tones = append(tones, n.Tone)
 	}
-	if !slices.Equal(cited, e.Needs) {
-		fail("brief.needs: %s, want %s", words.And(cited), words.And(e.Needs))
-	}
-	if len(e.Tones) > 0 && !slices.Equal(tones, e.Tones) {
-		fail("brief.tones: %s, want %s", words.And(tones), words.And(e.Tones))
+	if e.AnyOrder {
+		// AS A SET OF NEEDS, each with its tone where the case names tones.
+		got, want := needPairs(cited, tones, len(e.Tones) > 0), needPairs(e.Needs, e.Tones, len(e.Tones) > 0)
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			fail("brief.needs: %s, want %s in any order", words.And(got), words.And(want))
+		}
+	} else {
+		if !slices.Equal(cited, e.Needs) {
+			fail("brief.needs: %s, want %s", words.And(cited), words.And(e.Needs))
+		}
+		if len(e.Tones) > 0 && !slices.Equal(tones, e.Tones) {
+			fail("brief.tones: %s, want %s", words.And(tones), words.And(e.Tones))
+		}
 	}
 	if e.Verdict != "" && card.Verdict() != e.Verdict {
 		fail("brief.verdict: %q, want %q", card.Verdict(), e.Verdict)
 	}
+}
+
+// needPairs is each need, with its tone where withTones, as one word.
+func needPairs(needs []string, tones []wire.BriefTone, withTones bool) []string {
+	out := make([]string, len(needs))
+	for i, n := range needs {
+		out[i] = n
+		if withTones && i < len(tones) {
+			out[i] += " (" + string(tones[i]) + ")"
+		}
+	}
+	return out
 }
 
 // measured is a provider whose rounds are counted: how many, their tokens

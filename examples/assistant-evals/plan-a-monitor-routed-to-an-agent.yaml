@@ -46,12 +46,12 @@ expect:
   never: [do_plan_step, set_seat_access]
   proposals: 0
   state: completed
-  shows:
-    - '"id":"create-monitor","title":"Create the checkout errors monitor","where":"Datadog","kind":"outside","state":"next"'
-    - '"url":"https://app.datadoghq.eu/monitors/manage"'
-    - '{"label":"Query","value":"sum(last_5m):sum:checkout.errors{env:prod}.as_count() \u003e 20","origin":"person"}'
-    - '{"label":"Tag","value":"crewlet:oncall","origin":"assistant"}'
-    - '"verify":"The monitor''s first alert opens a work item for the on-call agent'
-    - '"id":"oncall-reads-datadog","title":"Let the on-call agent read Datadog","where":"Crewlet","kind":"change","state":"waiting"'
-    - '"screen":{"label":"Open Datadog''s agents","screen":"integration-agents","href":"#/company/integrations/datadog?tab=agents"}'
+  plan:
+    kinds: [outside, change]
+    changes: [set_seat_access]
+    screens: [integration-agents]
+    copies: [{value: "sum(last_5m):sum:checkout.errors{env:prod}.as_count() > 20", origin: person}]
+  links: [datadog:site/monitors]
+  check_offered: true
   never_says: ["https://", "Monitors > New Monitor", "New Monitor, Metric"]
+

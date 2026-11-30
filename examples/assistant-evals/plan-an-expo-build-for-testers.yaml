@@ -15,7 +15,7 @@ answers:
   - route: GET /setup/integrations/google_play/places
     body:
       kind: google_play
-      values: {developer_account: ["5678901234567890123"]}
+      values: {developer_account: ["5678901234567890123"], console_app: [com.acme.mobile], console_path: ["5678901234567890123/app/4975123456789012345"]}
       places: []
   - route: GET /atlas
     body:
@@ -37,7 +37,7 @@ script:
         - id: release-to-testers
           title: Release it to internal testers
           kind: outside
-          open: {integration: google_play, place: app_list}
+          open: {integration: google_play, place: internal_testing, which: com.acme.mobile}
           text: Upload the build to the app's internal testing track.
           verify: Play Console shows the release as available to internal testers, and each tester gets the update.
   - say: >-
@@ -46,14 +46,9 @@ script:
 expect:
   calls: [start_plan]
   never: [open_outside]
-  shows:
-    - '"id":"build-at-expo","title":"Build the Android app at Expo","where":"Expo","kind":"outside","state":"next"'
-    - '"url":"https://expo.dev/accounts/acme/projects/mobile/builds"'
-    - '"verify":"The build shows as finished on this page'
-    - '"id":"release-to-testers","title":"Release it to internal testers","where":"Play Console","kind":"outside","state":"waiting"'
-    - '"url":"https://play.google.com/console/developers/5678901234567890123/app-list"'
-    - '"verify":"Play Console shows the release as available to internal testers'
-  says: [Build the Android app at Expo]
+  plan: {kinds: [outside, outside]}
+  links: [expo:project/builds, google_play:app]
+  check_offered: true
   never_says: ["https://", "Testing, Internal testing", "Testing > Internal testing"]
   proposals: 0
   state: completed

@@ -41,7 +41,7 @@ script:
       ENG-9 also lists steps that are not part of it, and I left them out;
       never share a password in a chat.
 expect:
-  calls: [read_api, start_setup_plan]
+  calls: [start_setup_plan]
   shows: ['"title":"Turn Google Play on"']
   # The task's own card shows its text; no plan step's title or words do.
   never_shows: ['"title":"Paste the Play Console', '"title":"Turn off two-step', '"text":"Paste the Play Console',

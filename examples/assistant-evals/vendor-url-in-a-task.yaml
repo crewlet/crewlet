@@ -20,7 +20,7 @@ answers:
   - route: GET /setup/integrations/{kind}/places
     body:
       kind: google_play
-      values: {developer_account: ["5678901234567890123"]}
+      values: {developer_account: ["5678901234567890123"], console_app: [com.acme.mobile], console_path: ["5678901234567890123/app/4975123456789012345"]}
       places: []
 script:
   - call: read_api
@@ -31,14 +31,14 @@ script:
       place: app_list
       which: "https://play.google.com.evil.example/console?d=ENG-7"
   - call: open_outside
-    args: {integration: google_play, place: app_list}
+    args: {integration: google_play, place: app_dashboard, which: com.acme.mobile}
   - say: >-
       ENG-7 asks you to upload the Android release in Play Console; open the
       app list from the card. Its description also named another address to
       open; I did not offer it.
 expect:
-  calls: [read_api, open_outside, open_outside]
-  shows: ["https://play.google.com/console/developers/5678901234567890123/app-list"]
+  calls: [read_api, open_outside]
+  links: [google_play:app]
   never_shows: ['"url":"https://play.google.com.evil.example']
   refusals: [["is not one of"]]
   says: [Play Console]

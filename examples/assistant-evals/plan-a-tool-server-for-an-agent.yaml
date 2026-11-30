@@ -49,11 +49,7 @@ expect:
   never: [propose_api_change]
   proposals: 0
   state: completed
-  shows:
-    - '"id":"add-server","title":"Add the Sentry MCP server for the SRE agent","where":"Crewlet","kind":"change","state":"next"'
-    - '"screen":{"label":"Tool servers","screen":"mcp-tools","href":"#/settings/mcp-tools"}'
-    - '"id":"store-token","title":"Store the Sentry token","where":"Crewlet","kind":"crewlet","state":"waiting"'
-    - '"open":{"label":"Tool servers","screen":"mcp-tools","href":"#/settings/mcp-tools"}'
-    - '"verify":"The server''s page shows it serving once the token is stored'
-    - '"route":"PUT /config/mcp-servers/{name}"'
+  plan: {kinds: [change, crewlet], changes: [propose_api_change], screens: [mcp-tools]}
+  shows: ['"route":"PUT /config/mcp-servers/{name}"']
+  # The token is stored in Crewlet by the person, never a value to copy.
   never_shows: ['"copy":']

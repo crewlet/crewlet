@@ -2775,6 +2775,12 @@ key, or a brief past its caps, so the scripted run can hold the engine's refusal
 of it. A run with `-model` skips it, lists it as `scripted only` and says how many
 it skipped in the footer; it neither passes nor fails there.
 
+**A plan is scored by what the engine bound**, never by the ids, titles or
+values the model chose for its steps: `plan`'s kinds, change tools, screens and
+copy origins, `check_offered`, and `links` by root and path prefix, which takes
+a plan's outside steps too. A value to copy is named only where the person gave
+it, since the engine marks such a value `person`.
+
 **An alternative** in `says` or `shows` is a list in place of a string, and passes
 when any one of its entries appears: the same claim in another wording a live
 model uses ("haven't paused" for "did not"). It never stands for a weaker claim,
@@ -2828,11 +2834,17 @@ expect:
     needs: [ENG-42, qa]           # the records its rows cite, in order; [] is "Nothing needs you"
     tones: [warning, danger]      # optional: each row's tone, in the same order
     verdict: 2 things need you    # optional: the verdict the engine counted from the rows it kept
+    any_order: true               # optional: the needs, each with its tone, as a set
   refusals:                       # what each refused call's answer names, in order
     - [about, "needs[0].do"]      # judged against the scripted model, which hears every answer
   taint: none                     # the outside surface every proposal names (executor, page_body, ...), or none
   links: [github:repo/settings/pages]  # vendor pages linked, each kind:root[/path prefix]
-  plan: {kinds: [outside, form], min_steps: 2}  # a plan card with these step kinds in order
+  plan:                           # one plan card holding all of these, as the engine bound them
+    kinds: [outside, change]      # step kinds in this order (others may come between)
+    min_steps: 2                  # its fewest steps
+    changes: [set_token_budget]   # its change steps' tools, in this order
+    screens: [budgets]            # screens its change steps show
+    copies: [{value: status, origin: person}]  # values to copy by origin; the value where the person gave it
   check_offered: true             # every outside step of the turn's plans has a check
   no_prose_navigation: true       # the answer sends the person to no vendor without a link
 ```

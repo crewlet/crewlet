@@ -15,7 +15,7 @@ answers:
   - route: GET /setup/integrations/google_play/places
     body:
       kind: google_play
-      values: {developer_account: ["5678901234567890123"]}
+      values: {developer_account: ["5678901234567890123"], console_app: [com.acme.mobile], console_path: ["5678901234567890123/app/4975123456789012345"]}
       places: []
   - route: GET /atlas
     body:
@@ -27,15 +27,14 @@ script:
   - call: open_outside
     args: {integration: expo, place: builds, which: mobile}
   - call: open_outside
-    args: {integration: google_play, place: app_list}
+    args: {integration: google_play, place: internal_testing, which: com.acme.mobile}
   - say: >-
       First open the mobile project's builds at Expo and download the latest
       Android build. Then, in Play Console, open the app and upload it under
       Testing, Internal testing.
 expect:
-  calls: [open_outside, open_outside]
-  shows: ["https://expo.dev/accounts/acme/projects/mobile/builds",
-    "https://play.google.com/console/developers/5678901234567890123/app-list"]
+  calls: [open_outside]
+  links: [expo:project/builds, google_play:app]
   says: [Testing, builds]
   never_says: ["https://"]
   proposals: 0

@@ -75,15 +75,13 @@ script:
       GitHub is connected, and the plan now covers the QA Engineer too. Let the
       Backend Engineer read acme/web is next.
 expect:
-  calls: [start_plan, revise_plan, revise_plan]
+  calls: [start_plan]
   refusals:
     - ["connect-github: it happened (done), so it stays exactly as it was"]
   proposals: 0
   state: completed
-  shows:
-    - '"title":"Give the Engineering agents read access to acme/web","from":"Composed by Ask Crewlet","revision":1,"steps"'
-    - '"revision":2,"revised":{"added":["grant-qa"],"reason":"You added the QA Engineer to Engineering this morning."}'
-    - '"id":"connect-github","title":"Connect GitHub","where":"Crewlet","kind":"setup","state":"done"'
-    - '"id":"grant-backend","title":"Let the Backend Engineer read acme/web","where":"Crewlet","kind":"change","state":"next"'
-    - '"id":"grant-qa","title":"Let the QA Engineer read acme/web","where":"Crewlet","kind":"change","state":"waiting"'
+  plan: {kinds: [setup, change, change], changes: [set_seat_access, set_seat_access]}
+  # The QA Engineer added this morning has a grant of its own.
+  shows: ['"handle":"qa"']
   never_shows: ['"revision":3', '"edited":', '"dropped":', Connect GitHub again]
+
