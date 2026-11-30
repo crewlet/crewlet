@@ -157,9 +157,6 @@ func setupStepPreview(ctx context.Context, read proposal.Read, _ time.Time,
 		return proposal.Preview{}, err
 	case rep.absent != nil:
 		return proposal.Preview{}, rep.absent
-	case rep.revision == "":
-		return proposal.Preview{}, fmt.Errorf("%w: %s was answered without an entity tag to bind the "+
-			"step to", ErrPreviewRead, readReq.Path)
 	}
 	var s setupplan.Setup
 	if bad := redecode(rep.doc, &s); bad != nil {
@@ -187,6 +184,9 @@ func setupStepPreview(ctx context.Context, read proposal.Read, _ time.Time,
 	case step.State != wire.PlanNext && step.State != wire.PlanFailed:
 		return proposal.Preview{}, fmt.Errorf("%w: %q waits for an earlier step; propose the plan's "+
 			"next step first", ErrInvalidArguments, step.Title)
+	case rep.revision == "":
+		return proposal.Preview{}, fmt.Errorf("%w: %s was answered without an entity tag to bind the "+
+			"step to", ErrPreviewRead, readReq.Path)
 	}
 	req, err := at(settingsRoute, map[string]string{"kind": kind}, nil)
 	if err != nil {
