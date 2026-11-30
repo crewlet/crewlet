@@ -325,6 +325,8 @@ type dispatcher struct {
 
 	mu   sync.Mutex
 	cond *sync.Cond
+	// granted are rounds past Config.MaxRounds a review gave ([Config.Review]).
+	granted int
 
 	// --- the phase, across every run of this loop invocation ---
 	state  dstate
@@ -544,16 +546,16 @@ func (d *dispatcher) adoptLocked(t *observedTurn) {
 // last round, or a note waiting while it asks for calls.
 func (d *dispatcher) reviewLocked(t *observedTurn) {
 	switch {
-	case t.round > d.cfg.MaxRounds:
+	case t.round > d.maxRoundsLocked():
 		// A REQUEST THE BUDGET DID NOT ALLOW: nothing of it runs.
 		d.exhaustLocked()
 		return
-	case t.round == d.cfg.MaxRounds && len(t.calls) > 0:
+	case t.round == d.maxRoundsLocked() && len(t.calls) > 0:
 		// THE LAST ROUND THE BUDGET ALLOWS asked for tools: once its calls
 		// have all come, the run ends before the harness can make another
 		// request — at once, where none of them is the host's.
 		d.decideLocked(stateExhausted, t.round)
-	case t.round == d.cfg.MaxRounds-1 && len(t.calls) > 0 && d.cfg.LastRoundNote != "":
+	case t.round == d.maxRoundsLocked()-1 && len(t.calls) > 0 && d.cfg.LastRoundNote != "":
 		// THE NEXT ROUND IS THE LAST: the run ends here so the next one
 		// reads [Config.LastRoundNote] first.
 		d.decideLocked(statePausing, t.round)
@@ -830,7 +832,7 @@ func (d *dispatcher) admit(r *run, in toolsession.Call) (*callRec, string) {
 	// PAST THE ROUND BUDGET: the harness made a request the budget did not
 	// allow — its record reached the engine after the request's calls did,
 	// or it records none. Nothing of it runs.
-	if c.round > d.cfg.MaxRounds {
+	if c.round > d.maxRoundsLocked() {
 		d.exhaustLocked()
 		return refuse(mcp.RefusalNotRunning, notRun(c.recorded()))
 	}
@@ -1425,4 +1427,14 @@ func (d *dispatcher) tellRefused(c *callRec, why string) {
 	if r, ok := d.cfg.Surface.(Refuser); ok {
 		r.Refused(d.ctx, llm.ToolCall{ID: c.id, Name: c.name, Arguments: c.args}, why)
 	}
+}
+
+// maxRoundsLocked is the round budget with every granted round, under d.mu.
+func (d *dispatcher) maxRoundsLocked() int { return d.cfg.MaxRounds + d.granted }
+
+// grantRounds gives the loop n rounds past its budget, for a review's note.
+func (d *dispatcher) grantRounds(n int) {
+	d.mu.Lock()
+	d.granted += n
+	d.mu.Unlock()
 }
