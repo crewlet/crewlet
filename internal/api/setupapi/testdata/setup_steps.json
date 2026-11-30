@@ -620,6 +620,27 @@
               "resolved": null
             },
             {
+              "config_path": "integrations.google_cloud.sign_in_client.project",
+              "field": "sign_in_client_project",
+              "group": "sign_in",
+              "hint": [
+                {
+                  "text": "The ID of the project the client was made in."
+                }
+              ],
+              "kind": "id",
+              "label": "Project ID",
+              "more": [
+                {
+                  "text": "Optional. With it, Ask Crewlet links that project's Credentials, Audience and API pages."
+                }
+              ],
+              "present": false,
+              "required": false,
+              "resolved": null,
+              "shape": "google_project"
+            },
+            {
               "check_note": "The client is proven by the Google sign-in, once saved.",
               "config_path": "integrations.google_cloud.sign_in_client.client_secret",
               "field": "sign_in_client_secret",
@@ -1277,6 +1298,27 @@
               "present": false,
               "required": false,
               "resolved": null
+            },
+            {
+              "config_path": "integrations.google_cloud.sign_in_client.project",
+              "field": "sign_in_client_project",
+              "group": "sign_in",
+              "hint": [
+                {
+                  "text": "The ID of the project the client was made in."
+                }
+              ],
+              "kind": "id",
+              "label": "Project ID",
+              "more": [
+                {
+                  "text": "Optional. With it, Ask Crewlet links that project's Credentials, Audience and API pages."
+                }
+              ],
+              "present": false,
+              "required": false,
+              "resolved": null,
+              "shape": "google_project"
             },
             {
               "check_note": "The client is proven by the Google sign-in, once saved.",
@@ -1937,6 +1979,27 @@
               "present": false,
               "required": false,
               "resolved": null
+            },
+            {
+              "config_path": "integrations.google_cloud.sign_in_client.project",
+              "field": "sign_in_client_project",
+              "group": "sign_in",
+              "hint": [
+                {
+                  "text": "The ID of the project the client was made in."
+                }
+              ],
+              "kind": "id",
+              "label": "Project ID",
+              "more": [
+                {
+                  "text": "Optional. With it, Ask Crewlet links that project's Credentials, Audience and API pages."
+                }
+              ],
+              "present": false,
+              "required": false,
+              "resolved": null,
+              "shape": "google_project"
             },
             {
               "check_note": "The client is proven by the Google sign-in, once saved.",

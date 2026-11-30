@@ -175,5 +175,11 @@ func SignInClient(gc *config.GoogleCloud, resolve func(string) (string, bool)) [
 			vendortext.UI("Google Cloud", "Credentials").At(credentialsURL), vendortext.W(".")),
 		CheckNote: "The client is proven by the Google sign-in, once saved."}
 	secret.Present, secret.Resolved, secret.Stored = setup.Held(held.ClientSecret, resolve)
-	return []setup.Requirement{redirect, id, secret}
+	project := setup.Requirement{Field: "sign_in_client_project", Label: "Project ID", Kind: setup.KindID,
+		ConfigPath: base + ".project", Group: setup.GroupSignIn, Shape: setup.ShapeGoogleProject,
+		Hint: vendortext.Plain("The ID of the project the client was made in."),
+		More: vendortext.Plain("Optional. With it, Ask Crewlet links that project's Credentials, Audience and " +
+			"API pages.")}
+	project.Present, project.Resolved, project.Stored = setup.Held(held.Project, resolve)
+	return []setup.Requirement{redirect, id, project, secret}
 }
