@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // Bounds are what a spec is validated against: the company's values and what
@@ -44,7 +45,7 @@ func (s Spec) Validate(b Bounds) error {
 		faults = append(faults, fmt.Errorf("%w: "+format, append([]any{ErrNotBound}, args...)...))
 	}
 	if !s.Kind.Valid() {
-		fault("kind %q is not one of %s", s.Kind, strings.Join(kindNames(), ", "))
+		fault("kind %q is not %s", s.Kind, words.Or(Kinds))
 		return errors.Join(faults...)
 	}
 	set := s.setFields()
@@ -130,14 +131,6 @@ func (s Spec) setFields() []string {
 	return out
 }
 
-func kindNames() []string {
-	out := make([]string, len(Kinds))
-	for i, k := range Kinds {
-		out[i] = string(k)
-	}
-	return out
-}
-
 // check holds c to its operator; required is a kind whose condition decides it.
 func (c Condition) check(required bool) []error {
 	var faults []error
@@ -146,9 +139,9 @@ func (c Condition) check(required bool) []error {
 	}
 	switch {
 	case c.Op == "" && required:
-		fault("cond.op is one of %s", opNames())
+		fault("cond.op is %s", words.Or(Ops))
 	case c.Op != "" && !c.Op.Valid():
-		fault("cond.op %q is not one of %s", c.Op, opNames())
+		fault("cond.op %q is not %s", c.Op, words.Or(Ops))
 	case c.Op.valued() && c.Value == "":
 		fault("cond.op %s compares against cond.value, which is empty", c.Op)
 	case !c.Op.valued() && c.Value != "":
@@ -164,14 +157,6 @@ func (c Condition) check(required bool) []error {
 		}
 	}
 	return faults
-}
-
-func opNames() string {
-	out := make([]string, len(Ops))
-	for i, o := range Ops {
-		out[i] = string(o)
-	}
-	return strings.Join(out, ", ")
 }
 
 // checkProbe holds a vendor_probe spec to its declaration and the company's
@@ -190,7 +175,7 @@ func (s Spec) checkProbe(b Bounds) []error {
 			}
 		}
 		fault(ErrNotBound, "%s offers no probe %q (offered: %s)", s.Integration, s.Probe,
-			strings.Join(offered, ", "))
+			words.Or(offered))
 		return faults
 	}
 	declared := map[string]bool{}
@@ -220,7 +205,7 @@ func (s Spec) checkProbe(b Bounds) []error {
 	}
 	if s.Field != "" && !slices.Contains(p.Fields, s.Field) {
 		fault(ErrInvalid, "field %q is not one %s.%s observes (%s)", s.Field, p.Integration, p.Name,
-			strings.Join(p.Fields, ", "))
+			words.Or(p.Fields))
 	}
 	return append(faults, s.Cond.check(true)...)
 }
