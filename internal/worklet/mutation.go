@@ -26,7 +26,7 @@ import (
 // It moves ONLY with [versionedFields], whose rows name each version's fields,
 // to that table's highest version: statelogtest refuses a build reading a
 // version no field introduced, which would drop the field it was minted for.
-const RecordVersion = 23
+const RecordVersion = WatchRecordVersion
 
 // AppsKeptVersion is the version from which the applier keeps a record's
 // apps on its history row; every older record keeps an empty column.
@@ -103,7 +103,15 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"notify", "snapshot", "departure_lead"}},
 	{Name: "Comment.Deferral", Since: 23, Op: string(OpPatch), Path: []string{"mutation", "comment", "deferral"}},
 	{Name: "Snapshot.AnswerDeferred", Since: 23, Path: []string{"notify", "snapshot", "answer_deferred"}},
+	{Name: "Subject.Kind watch", Since: WatchRecordVersion, Path: []string{"subject", "kind"},
+		Equals: string(KindWatch)},
+	{Name: "TaskPatch.Verified", Since: WatchRecordVersion, Op: string(OpPatch),
+		Path: []string{"mutation", "verified"}},
 }
+
+// WatchRecordVersion is the version from which a record carries a watch
+// (`watch` records) and a seat's verified answer on an item.
+const WatchRecordVersion = 24
 
 // FlowRecordVersion is the version from which a record carries an item's flow
 // (ADR-0162): the `flow` kind, and the notice of it a [Snapshot] names.
@@ -168,6 +176,10 @@ const (
 	// is, its apply gated on its derived key's insert ([Applier.applyFlow]).
 	OpFlow OpKind = "flow"
 
+	// OpWatch records a watch's definition, a change of its result or its
+	// end. ADDITIVE as a flow is ([Applier.applyWatch]).
+	OpWatch OpKind = "watch"
+
 	// OpGeneration is a reanchor's record.
 	OpGeneration OpKind = "generation"
 
@@ -182,10 +194,10 @@ const (
 	OpTrimmed OpKind = "trimmed"
 )
 
-// OpKinds are the eleven, in the order they are documented.
+// OpKinds are the twelve, in the order they are documented.
 var OpKinds = []OpKind{
 	OpCreate, OpPatch, OpTombstone, OpRestore, OpPurge,
-	OpTurn, OpFlow, OpGeneration, OpEviction, OpBarrier, OpTrimmed,
+	OpTurn, OpFlow, OpWatch, OpGeneration, OpEviction, OpBarrier, OpTrimmed,
 }
 
 // Valid reports whether an op off the wire is one this build knows.
