@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/authz"
@@ -748,8 +749,10 @@ func summarised(body []byte, args Args) ([]byte, error) {
 }
 
 // fill is the request on pattern with its wildcards filled from path, each
-// value escaped segment by segment, and its query. A wildcard with no value, a
-// value given for no wildcard, and a dot segment are refused.
+// value trimmed and escaped segment by segment, and its query. A wildcard with
+// no value, a value given for no wildcard, a dot segment and a value holding a
+// character nobody sees ([unseen]) are refused: the title shows the value as
+// sent ([RequestTitle]), and no key holds one.
 func fill(pattern string, path map[string]string, query url.Values) (exec.Request, error) {
 	method, template, _ := strings.Cut(pattern, " ")
 	segments := strings.Split(template, "/")
@@ -766,8 +769,14 @@ func fill(pattern string, path map[string]string, query url.Values) (exec.Reques
 			continue
 		}
 		value, given := path[name]
-		if !given || strings.TrimSpace(value) == "" {
+		value = strings.TrimSpace(value)
+		if !given || value == "" {
 			return exec.Request{}, fmt.Errorf("%s needs a value for {%s}", pattern, name)
+		}
+		if at := strings.IndexFunc(value, unseen); at >= 0 {
+			r, _ := utf8.DecodeRuneInString(value[at:])
+			return exec.Request{}, fmt.Errorf("{%s} holds %U, a character nobody sees and no "+
+				"key holds; send the value without it", name, r)
 		}
 		used[name] = true
 		parts := []string{value}

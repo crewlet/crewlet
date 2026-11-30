@@ -197,6 +197,48 @@ describe("the run chip says the turn's state in words", () => {
     expect(runChipOf(refused, at)).toMatchObject({ state: "refused", title: "Not permitted" });
   });
 
+  // A STEP REFUSED FOR WHAT ASK CREWLET'S OWN CALL NAMED is the model's to
+  // correct, and a turn that completed after it did: the chip says it quietly,
+  // in its count. Any other refused step still turns the chip. Mutation: count
+  // an own call's refusal as any other, or drop it from the meta, and this fails.
+  test("a completed turn says a refusal of its own call quietly", () => {
+    const step = (index: number, ownCall: boolean) => ({
+      step_id: `s${index}`,
+      index,
+      tool: "read_api",
+      label: "Reading seat · github › sre › github",
+      state: "refused" as const,
+      started_at: "2026-10-24T09:41:01Z",
+      refusal: {
+        code: ownCall ? "no_such_seat" : "unauthorized",
+        message: ownCall
+          ? "Ask Crewlet asked for an agent that is not set up on GitHub."
+          : "You do not have the access this needs.",
+        ...(ownCall ? { own_call: true } : {}),
+      },
+    });
+    const done = (...steps: ReturnType<typeof step>[]) => ({
+      ...base,
+      phase: "completed" as const,
+      steps,
+      done: { state: "completed" as const, duration_ms: 5000, steps: 3 },
+    });
+    expect(runChipOf(done(step(1, true)), at)).toEqual({
+      state: "done",
+      title: "Done in 5s",
+      meta: "3 steps, 1 refused",
+    });
+    expect(runChipOf(done(step(1, false)), at)).toEqual({
+      state: "refused",
+      title: "Done in 5s, 1 step refused",
+      meta: "3 steps",
+    });
+    expect(runChipOf(done(step(1, true), step(2, false)), at)).toMatchObject({
+      state: "refused",
+      title: "Done in 5s, 2 steps refused",
+    });
+  });
+
   // A VALUE THE ENGINE DID NOT ACCEPT IS NOT A PERMISSION PROBLEM, and is never
   // drawn as one. Mutation: say Not permitted for every refused step.
   test("a turn that failed on a refused value never says Not permitted", () => {

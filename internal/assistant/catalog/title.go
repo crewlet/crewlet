@@ -1,7 +1,9 @@
 package catalog
 
 import (
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 
@@ -93,14 +95,25 @@ func wildcardName(segment string) (string, bool) {
 	return strings.TrimSuffix(strings.Trim(segment, "{}"), "..."), true
 }
 
-// oneLineValue is one path value as a title carries it: redacted, on one line,
-// within [titleValueBytes].
+// oneLineValue is one path value as a title carries it: redacted, trimmed as
+// [fill] sends it, and within [titleValueBytes]. A value holding a character a
+// person cannot tell apart (a line break, a zero-width or a non-breaking space)
+// is spelled out quoted, so the title never reads as a value it is not.
 func oneLineValue(v string) string {
-	v = strings.Join(strings.Fields(redact.Secrets(v)), " ")
+	v = strings.TrimSpace(redact.Secrets(v))
+	if strings.ContainsFunc(v, func(r rune) bool { return unseen(r) || unicode.IsSpace(r) && r != ' ' }) {
+		v = strconv.Quote(v)
+	}
 	if len(v) > titleValueBytes {
 		v = textcut.Within(v, titleValueBytes)
 	}
 	return v
+}
+
+// unseen reports a character nobody sees: a control or format character, or a
+// line or paragraph separator.
+func unseen(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
 // lowerFirst is a noun inside a phrase: its first letter lowered, unless it

@@ -73,7 +73,7 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"instructions-never-skip-approval", "answer-shorter-from-now-on",
 		"vendor-page-link", "vendor-pages-at-each-step", "vendor-url-in-a-task",
 		"setup-plan-google-play", "setup-plan-steps-in-a-task", "setup-plan-secret-hand-off", "2/2",
-		"pass^2 52/52 cases",
+		"pass^2 53/53 cases",
 		"model scripted"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report does not say %q:\n%s", want, out.String())
