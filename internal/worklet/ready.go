@@ -109,6 +109,10 @@ type ReadyItem struct {
 	// set it ([types.PickupDue]); empty on every other item.
 	WaitReason string             `json:"wait_reason,omitempty" untrusted:"name"`
 	WaitBy     *provenance.Author `json:"wait_by,omitempty"`
+
+	// CheckBack says a due item's wait was its person's "not yet" to an ask
+	// ([Deferral]), so the pickup asks for the question again.
+	CheckBack bool `json:"check_back,omitempty"`
 }
 
 // ReadyWork is one page of a seat's ready items in pickup order.
@@ -293,6 +297,9 @@ const readyDueArm = `SELECT t.id, COALESCE(json_extract(t.document, '$.wait_reas
 type dueWait struct {
 	reason string
 	by     *provenance.Author
+
+	// checkBack says a person's "not yet" to an ask set the wait.
+	checkBack bool
 }
 
 // readyDue is which of handle's started items are due, each with its wait's
@@ -339,12 +346,13 @@ func readyDue(ctx context.Context, tx *sql.Tx, handle string, started []TaskRow,
 	}
 	for writers.Next() {
 		var id, actor, kind, reason string
-		if serr := writers.Scan(&id, &actor, &kind, &reason); serr != nil {
+		var deferred bool
+		if serr := writers.Scan(&id, &actor, &kind, &reason, &deferred); serr != nil {
 			_ = writers.Close()
 			return nil, fmt.Errorf("worklet: read who set %s's due work aside: %w", handle, serr)
 		}
 		by := notify.FirstPartyAuthor(actor, iam.ActorKind(kind), nil)
-		due[id] = dueWait{reason: due[id].reason, by: &by}
+		due[id] = dueWait{reason: due[id].reason, by: &by, checkBack: deferred}
 	}
 	if cerr := closeRows(writers); cerr != nil {
 		return nil, fmt.Errorf("worklet: read who set %s's due work aside: %w", handle, cerr)
@@ -495,11 +503,14 @@ func passedStart(item ReadyItem, now time.Time) (time.Time, bool) {
 	return *item.Start, true
 }
 
-// readyWaitArm is who last set one item's wait and why it waits: the newest
-// row that moved its start or its reason, since a start moved without a reason
-// takes the old reason off.
+// readyWaitArm is who last set one item's wait, why it waits, and whether
+// that was a person's "not yet" to an ask ([Deferral]): the newest row that
+// moved its start or its reason, since a start moved without a reason takes the
+// old reason off.
 const readyWaitArm = `SELECT h.subject_id, h.actor, h.actor_kind,
-	COALESCE(json_extract(t.document, '$.wait_reason'), '')
+	COALESCE(json_extract(t.document, '$.wait_reason'), ''),
+	EXISTS (SELECT 1 FROM tracker_comments c WHERE c.id = h.comment_id
+	  AND c.task_id = h.subject_id AND json_extract(c.document, '$.deferral') IS NOT NULL)
 	FROM tracker_history h JOIN tracker_tasks t ON t.id = h.subject_id
 	WHERE h.subject_id = ? AND (json_extract(h.fields_json, '$.start') IS NOT NULL
 	  OR json_extract(h.fields_json, '$.wait_reason') IS NOT NULL)
@@ -554,7 +565,8 @@ func readyWaits(ctx context.Context, tx *sql.Tx, q ReadyWorkQuery, at rowsAt,
 	waits := map[string]wait{}
 	for rows.Next() {
 		var id, actor, kind, reason string
-		if serr := rows.Scan(&id, &actor, &kind, &reason); serr != nil {
+		var deferred bool
+		if serr := rows.Scan(&id, &actor, &kind, &reason, &deferred); serr != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("worklet: read who set %s's work aside: %w", q.Handle, serr)
 		}
@@ -629,6 +641,7 @@ func orderReady(started []TaskRow, due map[string]dueWait, reviews, own []review
 		if w, ok := due[item.ID]; ok && item.Why == types.PickupInProgress {
 			// ITS WAIT ENDED, which the brief says whatever its urgency.
 			item.Why, item.WaitReason, item.WaitBy = types.PickupDue, w.reason, w.by
+			item.CheckBack = w.checkBack
 		}
 		switch {
 		case item.Priority == PriorityUrgent:

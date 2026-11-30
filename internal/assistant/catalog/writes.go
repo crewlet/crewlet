@@ -124,12 +124,20 @@ func writeTools() []Tool {
 			})),
 		write("answer_decision", authz.ActionWorkComment, false, "answer questions on tasks",
 			"Propose answering a question asked of the person on a task, choosing one of its "+
-				"options where it carries a decision.",
+				"options where it carries a decision. When the person says it is not ready yet "+
+				"(\"ask me again Thursday\"), propose `later` alone: the question closes as put "+
+				"off and its asker is handed it again then.",
 			object([]string{"item"}, map[string]*schema{
 				"item":    text("The task's key or id.", nameBytes),
 				"answers": text("The comment id of the question this answers.", nameBytes),
 				"choice":  text("The id of the option chosen, where the question offers options.", nameBytes),
 				"body":    text("The answer, or why this option, in Markdown.", bodyBytes),
+				"later": object([]string{"until"}, map[string]*schema{
+					"until": text("When to check back, between an hour and 90 days ahead: a date "+
+						"(2031-04-16) or tomorrow, eow, +2d.", nameBytes),
+					"reason": text("One line on what is not ready yet, in the person's words.",
+						lineBytes),
+				}),
 			})),
 		write("set_my_priorities", authz.ActionPrioritiesSet, false, "reorder priorities",
 			"Propose the person's priority order, most important first, or a report's by "+

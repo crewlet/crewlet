@@ -3,7 +3,8 @@
  * and the same options once it is answered, the one chosen marked.
  */
 
-import { ChoiceButtons, Stack, type ChoiceButtonOption } from "@crewlethq/ui";
+import type { ReactNode } from "react";
+import { ChoiceButtons, Inline, Stack, type ChoiceButtonOption } from "@crewlethq/ui";
 import { RefusalNote, WriteButton, pressable } from "./WriteButton.tsx";
 import { renderTokens } from "~/lib/markdown.ts";
 import type { Act } from "~/lib/useAct.ts";
@@ -50,6 +51,7 @@ export function AnswerChoices<T extends ActionTool>({
   blocked,
   onChoose,
   onSomethingElse,
+  beside,
 }: {
   /** The write a choice is sent through. */
   write: Act<T>;
@@ -64,6 +66,8 @@ export function AnswerChoices<T extends ActionTool>({
   onChoose: (choice: string) => void;
   /** "Something else" was pressed: the caller opens its field. */
   onSomethingElse: () => void;
+  /** Another answer beside "Something else", where the write offers one ("Not yet"). */
+  beside?: ReactNode;
 }) {
   return (
     <Stack gap={2}>
@@ -77,17 +81,20 @@ export function AnswerChoices<T extends ActionTool>({
           if (pressable(write, blocked)) onChoose(choice);
         }}
       />
-      <WriteButton
-        write={write}
-        size="small"
-        variant="ghost"
-        pressing={false}
-        showRefusal={false}
-        blocked={write.busy ? "Your answer to this ask is being sent" : undefined}
-        onPress={onSomethingElse}
-      >
-        Something else
-      </WriteButton>
+      <Inline gap={2}>
+        <WriteButton
+          write={write}
+          size="small"
+          variant="ghost"
+          pressing={false}
+          showRefusal={false}
+          blocked={write.busy ? "Your answer to this ask is being sent" : undefined}
+          onPress={onSomethingElse}
+        >
+          Something else
+        </WriteButton>
+        {beside}
+      </Inline>
       <RefusalNote write={write} />
     </Stack>
   );

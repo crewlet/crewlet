@@ -550,6 +550,10 @@ type Comment struct {
 	// now, set by the resolve that withdrew it; nil otherwise.
 	Withdrawal *Withdrawal `json:"withdrawal,omitempty"`
 
+	// Deferral is a person's "not yet" on the ANSWER that closes an ask
+	// (askdefer.go); nil on every other comment.
+	Deferral *Deferral `json:"deferral,omitempty"`
+
 	// Removed blanks the body and KEEPS the row, so replies still resolve
 	// against something.
 	Removed bool `json:"removed,omitempty"`

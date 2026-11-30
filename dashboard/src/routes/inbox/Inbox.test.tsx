@@ -4735,6 +4735,19 @@ describe("every item has its own address", () => {
     expect(current()).toBe("#/inbox/ask/c-12");
   });
 
+  // A FOLD-IN'S CAPTION SAYS WHAT APPROVING WOULD DO, as a condition: nothing
+  // has happened until the person approves.
+  test("a fold-in's caption says what happens if it is approved", async () => {
+    location.hash = "#/inbox/fold_in/fold-1";
+    mount(everyKind());
+    await settle();
+    const pane = document.querySelector<HTMLElement>(".crewlet-reading-pane")!;
+    expect(pane.textContent).toMatch(
+      /If approved, \S.* works on it as part of what it is doing for /,
+    );
+    expect(pane.textContent).not.toMatch(/(^|[^f] )Approved, /);
+  });
+
   test("opening an item pushes, so Back and Forward step between the items read", async () => {
     mount({
       answers: { inbox: inboxes({ unread: [notice("r-1"), notice("r-2"), notice("r-3")] }) },

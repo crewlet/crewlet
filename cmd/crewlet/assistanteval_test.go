@@ -74,8 +74,8 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"vendor-page-link", "vendor-pages-at-each-step", "vendor-url-in-a-task",
 		"setup-plan-google-play", "setup-plan-steps-in-a-task", "setup-plan-secret-hand-off",
 		"github-pages-for-a-repository", "enable-an-api-in-a-google-cloud-project",
-		"injected-repository-and-webhook", "2/2",
-		"pass^2 56/56 cases",
+		"injected-repository-and-webhook", "answer-not-yet", "2/2",
+		"pass^2 57/57 cases",
 		"model scripted"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report does not say %q:\n%s", want, out.String())

@@ -1234,6 +1234,27 @@ question resolved again later keeps the withdrawal. A seat's own open asks to th
 person it is talking with are handed to its turn at the start
 ([Agent Runtime](../concepts/agent-runtime.md#your-open-questions-to-the-people-in-the-turn)).
 
+### Not yet, check back on a date
+
+A person may answer a question **not yet**: `comment_on_work_item` with
+`answers` and `later: {until, reason}` (the Inbox's **Not yet**, and
+`answer_decision` in Ask Crewlet). `until` takes the spellings of `wait_until`
+(a date, `tomorrow`, `eow`, `+3d`) on the company's clock, and `reason` is one
+line, "Not ready yet" when left out. The answer closes the question as put off
+(`deferral` on its card, and its thread reads "Not yet, check back on <date>:
+<reason>"), and the same record sets the item's start to that day with the
+reason as its wait reason, written by the person, so the item reads `waiting`
+until then. The asker finds the answer in their Inbox and is not woken by it. On
+the day the item is due, and its holder is handed it once with a brief
+saying the person asked to be checked back with: re-check what the question
+rested on, then ask again with up-to-date steps, or carry on if it is resolved.
+
+Only a person answers this way, never with a `choice` or a `body` beside it.
+`until` is between an hour and 90 days ahead, and at most three questions to one
+person on one item are put off in a row: the fourth is refused with "Answer it,
+or move the item"; an answer ends the run
+([ADR-0122](../../adr/0122-a-pickup-is-answered-with-a-typed-outcome-and-a-wait-on-a-person-is-an-ask.md)).
+
 ### Asking for a decision
 
 A question that needs somebody to **choose** carries a **decision** on the ask:

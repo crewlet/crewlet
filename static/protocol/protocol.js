@@ -4243,7 +4243,8 @@ var ACTIONS = {
 			"body",
 			"reply_to",
 			"ask",
-			"decision"
+			"decision",
+			"later"
 		],
 		domain: "tracker",
 		apps: ["worklet"],
