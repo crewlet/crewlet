@@ -278,6 +278,14 @@ func WidestPositionsRecords() []PositionsWidest {
 			return f.PutGrantRequest(ctx, "abcdefghik", append([]byte{' '}, request...))
 		}})
 
+	run := []byte(`"` + plain(coord.SmallValueBytes-2) + `"`)
+	add(PositionsWidest{Class: coord.WatchRunClass, Key: coord.WatchRunKey("w-1"),
+		Bound: coord.SmallValueBytes, Record: run,
+		Write: func(ctx context.Context, f coord.Fleet) error { return f.PutWatchRun(ctx, "w-1", run) },
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			return f.PutWatchRun(ctx, "w-2", append([]byte{' '}, run...))
+		}})
+
 	retry := coord.ModelRetry{Key: escaped(coord.MaxModelEntryBytes), Mode: coord.RetryProbe, At: widestAt,
 		By: actor, ByKind: iam.ActorOperator, OperatorID: credential}
 	add(PositionsWidest{Class: coord.ModelRetryClass, Key: coord.ModelRetryKey(retry.Key),

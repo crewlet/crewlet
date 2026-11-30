@@ -239,6 +239,7 @@ var (
 		{keys: coord.DocumentFilter(coord.IntegrationSignInClass), class: oauthSignInValue},
 		{keys: coord.DocumentFilter(coord.GrantRequestClass), class: grantRequestValue},
 		{keys: coord.DocumentFilter(coord.AtlasWakeClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.WatchRunClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.DeviceSignInClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.PositionClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.HoldClass), class: smallValue},

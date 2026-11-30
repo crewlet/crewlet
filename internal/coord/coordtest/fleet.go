@@ -56,6 +56,7 @@ func RunFleet(t *testing.T, newFleet func(t *testing.T) (node func() coord.Fleet
 		{"grant_requests", grantRequestCases},
 		{"access_reviews", accessReviewCases},
 		{"atlas_wakes", atlasWakeCases},
+		{"watch_runs", watchRunCases},
 		{"conversation_holds", conversationHoldCases},
 		{"seen_through", seenThroughCases},
 		{"box_readings", boxReadingCases},

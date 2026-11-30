@@ -1702,6 +1702,7 @@ type Fleet interface {
 	GrantRequests
 	AccessReviews
 	AtlasWakes
+	WatchRuns
 	ConversationHolds
 	BoxReadings
 	Mailboxes
