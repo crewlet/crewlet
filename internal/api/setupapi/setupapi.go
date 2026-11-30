@@ -726,12 +726,10 @@ type SeatState struct {
 	// grew a roster.
 	Present bool `json:"present"`
 
-	// Enrolled is a seat this integration is meant to cover, holding anything
-	// or not. Separate from Present: a GitHub seat with a `github` block and no
-	// app has opted in with its first act still to do. Read as a choice it left
-	// the card finished over an agent that could do nothing; reading every
-	// listed seat as enrolled would make a roster into outstanding work for any
-	// company running an integration for some agents.
+	// Enrolled is a seat turned on for this integration, holding anything or
+	// not. Separate from Present: a GitHub seat turned on with no app has its
+	// first act still to do, and one that is off is the company's choice even
+	// where it holds a block or a half-made app.
 	Enrolled bool `json:"enrolled,omitempty"`
 
 	// Detail is the roster's one line under a seat's name: where its credential
@@ -1352,12 +1350,12 @@ func withLoopFindings(state ToolState, loop loopFound) ToolState {
 
 // agentsWaiting are the seats with a step of their own left, in roster order:
 // where agents act only through their own app (seatsRequired), one turned on
-// or started that cannot act; on any app, one a finding names for a person.
-// A seat nobody turned on is the company's choice, never waiting.
+// that cannot act; on any app, one a finding names for a person. A seat that
+// is off is the company's choice, never waiting.
 func agentsWaiting(seats []SeatState, seatsRequired bool, named map[string]bool) []string {
 	out := []string{}
 	for _, seat := range seats {
-		if named[seat.Handle] || (seatsRequired && (seat.Present || seat.Enrolled) && !seat.Satisfied) {
+		if named[seat.Handle] || (seatsRequired && seat.Enrolled && !seat.Satisfied) {
 			out = append(out, seat.Handle)
 		}
 	}
@@ -1821,6 +1819,7 @@ func slackSeats(roster *org.Organization,
 			Handle: handle, Name: role.Name,
 			Requirements: reqs,
 			Present:      len(reqs) > 0 && reqs[0].Present,
+			Enrolled:     !role.Slack.IsZero(),
 			Satisfied:    len(setup.Outstanding(reqs)) == 0,
 			InboundPath:  "/webhooks/slack/" + handle,
 		}
@@ -1912,10 +1911,9 @@ func githubSeats(company *config.Company, roster *org.Organization,
 		app := role.GitHub
 		state := SeatState{
 			Handle: seat.Handle(), Name: role.Name,
-			// A block is the opt-in, as the reconcile reads it: it reports only
-			// seats that have one, so a company running GitHub for three of ten
-			// agents is finished when those three are.
-			Enrolled: app != nil,
+			// Turned on is the opt-in, as the access sync reads it: the seat
+			// access migration writes an off block on every seat.
+			Enrolled: app != nil && app.Enabled,
 			// No requirements, deliberately: the engine writes the app id, slug
 			// and key from GitHub's answer, so a field would be a box nobody
 			// can fill.

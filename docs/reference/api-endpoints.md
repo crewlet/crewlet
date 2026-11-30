@@ -2641,7 +2641,7 @@ Connecting an integration puts a credential into the fleet's sealed secret store
 }
 ```
 
-**The connection and its agents are answered apart.** `satisfied` is the connection itself needing nothing more: no requirement of the company's is outstanding. It is not a health claim, and it never reads an agent: one agent without its own app or token leaves it true. `agents_waiting` lists, by handle, the agents with a step of their own left before they can act: on Slack and GitHub (`seats_required`), an agent turned on or started that cannot act; on any app, an agent a reconcile finding names for a person. An agent nobody turned on is the company's choice, and one whose state the loop's record leaves unread is nobody's step, so neither is listed.
+**The connection and its agents are answered apart.** `satisfied` is the connection itself needing nothing more: no requirement of the company's is outstanding. It is not a health claim, and it never reads an agent: one agent without its own app or token leaves it true. `agents_waiting` lists, by handle, the agents with a step of their own left before they can act: on Slack and GitHub (`seats_required`), an agent turned on that cannot act; on any app, an agent a reconcile finding names for a person. An agent nobody turned on is the company's choice, and one whose state the loop's record leaves unread is nobody's step, so neither is listed.
 
 **The words a form draws each have their own job**, so a form lays them out rather than running them together under one input:
 
@@ -2969,9 +2969,9 @@ agent mints no token, so `detail` names the variable to set (the reference,
 never a key).
 
 An unfinished roster does **not** make the connection unfinished: the company
-block decides whether deliveries arrive. An agent turned on (a `github` block on
-its seat) or started without a working app is in `agents_waiting`; one with no
-block is not, since a company running apps for three of its ten agents chose that.
+block decides whether deliveries arrive. An agent turned on (`enabled: true` on
+its seat's `github` block) without a working app is in `agents_waiting`; one that
+is off is not, since a company running apps for three of its ten agents chose that.
 
 **A seat is never `satisfied` on an integration the company does not
 declare.** Its `detail` says the seat is waiting for the integration to be

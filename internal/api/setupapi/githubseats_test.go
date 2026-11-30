@@ -178,12 +178,9 @@ func TestASeatWhoseAppKeyDoesNotResolveIsNotSatisfied(t *testing.T) {
 	}
 }
 
-// AN AGENT WITHOUT ITS OWN APP IS WAITING, AND THE CONNECTION IS NOT.
-//
-// One GitHub App is one bot identity, so an agent without its own acts as
-// nobody, and says so in `agents_waiting`. Read as the connection being
-// unfinished, it hid every agent behind a form with nothing left to answer.
-func TestAGitHubSeatWithWorkOutstandingIsWaiting(t *testing.T) {
+// AN AGENT'S UNFINISHED APP NEVER MAKES THE CONNECTION UNFINISHED: read so,
+// it hid every agent behind a form with nothing left to answer.
+func TestAGitHubSeatWithWorkOutstandingLeavesTheConnectionFinished(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seedGitHubApps(t)
@@ -193,8 +190,9 @@ func TestAGitHubSeatWithWorkOutstandingIsWaiting(t *testing.T) {
 	if state["satisfied"] != true {
 		t.Errorf("satisfied = %v over a connection with every answer", state["satisfied"])
 	}
-	if got := agentsWaiting(t, state); !slices.Equal(got, []string{"builder", "stray"}) {
-		t.Errorf("agents_waiting = %v, want the two started agents that cannot act", got)
+	// EVERY AGENT HERE IS OFF, so none waits whatever its app's state.
+	if got := agentsWaiting(t, state); len(got) != 0 {
+		t.Errorf("agents_waiting = %v, and every agent is off", got)
 	}
 	if state["seats_required"] != true {
 		t.Errorf("seats_required = %v: an agent without its own app acts as nobody",
@@ -532,8 +530,8 @@ func TestAGitHubCardWithOnlySeatWorkHasNoBoxLeftToFill(t *testing.T) {
 	s.seedGitHub(t)
 
 	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/github", "", nil))
-	if len(agentsWaiting(t, state)) == 0 {
-		t.Fatal("the premise is wrong: no agent has an app to create")
+	if seats := githubSeats(t, s); seats["sre-lead"]["step"] != "create_app" {
+		t.Fatalf("the premise is wrong: sre-lead = %v", seats["sre-lead"])
 	}
 	if state["form_complete"] != true {
 		t.Errorf("form_complete = %v: every box this dialog draws is answered, "+
@@ -626,8 +624,8 @@ func TestAGitHubAgentNobodyTurnedOnIsNotWaiting(t *testing.T) {
 		t.Fatalf("the premise is wrong: sre-lead = %v", seats["sre-lead"])
 	}
 	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/github", "", nil))
-	if got := agentsWaiting(t, state); slices.Contains(got, "sre-lead") || len(got) != 2 {
-		t.Errorf("agents_waiting = %v, want the two started agents and not sre-lead", got)
+	if got := agentsWaiting(t, state); len(got) != 0 {
+		t.Errorf("agents_waiting = %v: sre-lead has no block and the started agents are off", got)
 	}
 }
 

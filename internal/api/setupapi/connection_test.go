@@ -25,7 +25,8 @@ func agentsWaiting(t *testing.T, state map[string]any) []string {
 }
 
 // A connected GitHub: organization and webhook secret answered, one agent
-// working, one turned on with no app of its own, and one off.
+// working, one turned on with no app of its own, one whose app nothing
+// installed, and two off, one with the block the seat access migration writes.
 const connectedGitHubDoc = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
@@ -37,7 +38,11 @@ const connectedGitHubDoc = `{
        "installation_id": 7, "private_key": "${GITHUB_APP_KEY_REVIEWER}"}}},
     {"name": "Coder", "handle": "coder", "llm": "zulu",
      "integrations": {"github": {"enabled": true}}},
-    {"name": "Writer", "handle": "writer", "llm": "zulu"}
+    {"name": "Builder", "handle": "builder", "llm": "zulu",
+     "integrations": {"github": {"enabled": true, "app_id": 41, "app_slug": "acme-builder"}}},
+    {"name": "Writer", "handle": "writer", "llm": "zulu"},
+    {"name": "Designer", "handle": "designer", "llm": "zulu",
+     "integrations": {"github": {"enabled": false}}}
   ]
 }`
 
@@ -67,8 +72,8 @@ func TestAConnectedGitHubWithOneAgentWithoutItsAppIsConnected(t *testing.T) {
 	if state["form_complete"] != true {
 		t.Errorf("form_complete = %v: no box is left to fill", state["form_complete"])
 	}
-	if got := agentsWaiting(t, state); !slices.Equal(got, []string{"coder"}) {
-		t.Errorf("agents_waiting = %v, want the agent turned on with no app, and not the one off", got)
+	if got := agentsWaiting(t, state); !slices.Equal(got, []string{"coder", "builder"}) {
+		t.Errorf("agents_waiting = %v, want the two turned on that cannot act, and neither one off", got)
 	}
 }
 
@@ -167,14 +172,14 @@ func TestTheLoopsFindingsMoveAgentsNotTheConnection(t *testing.T) {
 		"a finding naming the working agent": {
 			findings: []integration.Finding{{Kind: integration.FindingCredentialRejected, Subject: "reviewer",
 				Detail: "reviewer's key was refused"}},
-			waiting: []string{"reviewer", "coder"},
+			waiting: []string{"reviewer", "coder", "builder"},
 		},
 		"the engine's own step on that agent": {
 			findings: []integration.Finding{{Kind: integration.FindingIdentityMissing, Subject: "reviewer",
 				Detail: "reviewer's account is being made"}},
-			waiting: []string{"coder"},
+			waiting: []string{"coder", "builder"},
 		},
-		"the record unread": {unread: true, waiting: []string{"coder"}},
+		"the record unread": {unread: true, waiting: []string{"coder", "builder"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
