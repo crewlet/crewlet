@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
+	"github.com/crewlet/crewlet/internal/assistant/setupplan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/atlas"
@@ -109,7 +111,8 @@ func (s *surface) AnnotationsOf(name string) mcp.Annotations {
 		return mcp.Annotations{}
 	}
 	switch tool.Kind {
-	case catalog.KindRead, catalog.KindDocs, catalog.KindNavigate, catalog.KindOutside, catalog.KindBrief:
+	case catalog.KindRead, catalog.KindDocs, catalog.KindNavigate, catalog.KindOutside, catalog.KindPlan,
+		catalog.KindBrief:
 		return mcp.Annotations{ReadOnly: mcp.Yes, Destructive: mcp.No}
 	}
 	return mcp.Annotations{ReadOnly: mcp.No, Destructive: mcp.No}
@@ -158,6 +161,8 @@ func (s *surface) Execute(ctx context.Context, call llm.ToolCall) (toolloop.Tool
 		return s.navigate(ctx, tool, call.Arguments)
 	case catalog.KindOutside:
 		return s.openOutside(ctx, tool, call.Arguments)
+	case catalog.KindPlan:
+		return s.startPlan(ctx, tool, call.Arguments)
 	case catalog.KindDocs:
 		return s.docs(ctx, tool, call.Arguments)
 	case catalog.KindBrief:
@@ -691,6 +696,60 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 	}
 	return toolloop.ToolResult{Output: said + ". Never write its address. It does not answer " +
 		"their question: still state in your reply the facts and steps they asked for."}, nil
+}
+
+// startPlan answers a start_setup_plan call: the integration's setup and its
+// vendor pages read as the person, built into a plan card the engine draws.
+// The model reads each step's id, title, where and state, nothing to copy.
+func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[string]any) (toolloop.ToolResult, error) {
+	req, err := tool.Request(args)
+	if err != nil {
+		return s.refuseBefore(ctx, tool, args, "Not started", err), nil
+	}
+	kind, _ := catalog.PlanCall(args)
+	route, _ := tool.RouteOf(req)
+	request, _ := tool.StepRequest(req)
+	step := s.t.stepStart(tool, args, s.cardOptions(ctx), request, patternOf(route))
+	resp, err := s.t.svc.dispatcher.Do(ctx, s.t.read, req)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		s.t.stepEnd(ctx, step, wire.StepStopped, "Stopped", nil, 0, 0)
+		return toolloop.ToolResult{}, context.Cause(ctx)
+	case err == nil && resp.Status == http.StatusUnauthorized:
+		s.t.stepEnd(ctx, step, wire.StepFailed, "Signed out", nil, resp.Status, 0)
+		return toolloop.ToolResult{}, errGrantEnded
+	case err != nil || !cards.Permitted(resp.Status):
+		refusal := &wire.Refusal{Code: cards.CodeInvalidCall,
+			Message: "This setup could not be read for you."}
+		status := 0
+		if err == nil {
+			status = resp.Status
+		}
+		s.t.stepEnd(ctx, step, wire.StepRefused, "Not started", refusal, status, 0)
+		return failed(mcp.RefusalForbidden, "Refused: the person may not read "+
+			setupplan.Name(kind)+"'s setup, so no plan is shown; say so."), nil
+	}
+	var setup setupplan.Setup
+	if err := json.Unmarshal(resp.Body, &setup); err != nil {
+		s.t.stepEnd(ctx, step, wire.StepFailed, "Not started", nil, resp.Status, len(resp.Body))
+		return failed(mcp.Classify(mcp.RefusalInvalid, err), "Refused: the setup answered "+
+			"nothing a plan reads."), nil
+	}
+	in := catalog.PlanInput(kind)
+	in.Setup = setup
+	if places := catalog.PlacesRead(kind); places != nil {
+		if got, err := s.t.svc.dispatcher.Do(ctx, s.t.read, *places); err == nil && cards.Permitted(got.Status) {
+			in.Places = catalog.PlacesOf(got.Body)
+		}
+	}
+	plan := setupplan.Build(in)
+	s.t.stepEnd(ctx, step, wire.StepDone, "Plan ready", nil, resp.Status, len(resp.Body))
+	s.t.emitCard(ctx, wire.Card{Type: wire.CardSetupPlan, SetupPlan: &plan}, nil)
+	return toolloop.ToolResult{Output: "A plan card is shown to the person. " + setupplan.Said(plan) +
+		"\nSay in a sentence or two where the setup stands and what the next step is, by its " +
+		"title. Never list the steps again, add one or change one. A form step's setting you may " +
+		"propose with do_setup_step when the person asks for it; every other step is theirs, and " +
+		"the card shows them where."}, nil
 }
 
 // failed is a call that failed, as the model reads it, carrying its class in

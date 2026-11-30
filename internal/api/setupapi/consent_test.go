@@ -23,6 +23,14 @@ type fakeConsents struct {
 	by       []iam.Actor
 	id       uuid.UUID
 	callback string
+	// held are the kinds whose grant is held.
+	held map[integration.Kind]bool
+}
+
+func (f *fakeConsents) ConsentHeld(_ context.Context, kind integration.Kind) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.held[kind], nil
 }
 
 func (f *fakeConsents) SignInCallback() string { return f.callback }
@@ -117,5 +125,34 @@ func TestAConsentSignInIsStartedReadAndGivenUpThroughSetup(t *testing.T) {
 	if res := unwired.do(t, http.MethodPost, "/setup/integrations/adsense/consent", "{}", nil); res.Code != http.StatusNotImplemented ||
 		!strings.Contains(res.Body.String(), "consent") {
 		t.Errorf("an unwired start = %d %s", res.Code, res.Body)
+	}
+}
+
+// A CONSENT SIGN-IN READS AS THE GRANT THE ENGINE HOLDS: the requirement is
+// present once the grant is held, and its check answers done, so a plan whose
+// required sign-in is held moves on. Mutation: leave Present unset for a
+// consent requirement, and AdSense's sign-in reads missing for ever.
+func TestAConsentSignInReadsAsTheGrantTheEngineHolds(t *testing.T) {
+	t.Parallel()
+	fake := &fakeConsents{id: uuid.New(), held: map[integration.Kind]bool{}}
+	s := newSurface(t)
+	s.setup = newService(t, setupapi.Options{Config: s.config, Secrets: s.vault, Status: s.status,
+		WebhookBase: fixtureWebhookBase, WebhookBaseKey: oneListener, Consents: fake,
+		Now: func() time.Time { return pinned }})
+	s.mux = http.NewServeMux()
+	mount(t, s.mux, s.setup, s.config)
+	s.seed(t)
+	if r := requirementOf(t, s, "adsense", "google_sign_in"); r["present"] != false {
+		t.Fatalf("an unheld grant reads %v, want not present", r)
+	}
+	fake.mu.Lock()
+	fake.held[integration.KindAdSense] = true
+	fake.mu.Unlock()
+	if r := requirementOf(t, s, "adsense", "google_sign_in"); r["present"] != true {
+		t.Fatalf("a held grant reads %v, want present", r)
+	}
+	res := s.do(t, http.MethodGet, "/setup/integrations/adsense/requirements/google_sign_in/check", "", nil)
+	if body := decode(t, res); res.Code != http.StatusOK || body["outcome"] != "done" {
+		t.Errorf("the sign-in's check = %d %v, want done", res.Code, body)
 	}
 }

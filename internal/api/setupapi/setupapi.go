@@ -148,6 +148,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/expo"
@@ -332,6 +333,8 @@ type Service struct {
 	ssh     SSHAccess
 	clock   func() time.Time
 	appFlow *AppFlow
+	// stepChecks is the node's budget for one requirement's check.
+	stepChecks *costlimit.Limiter
 
 	// guard decides every route and the credential write one adds. No chart: no
 	// verb here asks a relation.
@@ -401,6 +404,7 @@ func New(opts Options) (*Service, error) {
 		slackApps:      opts.SlackApps,
 		consents:       opts.Consents,
 		clock:          now,
+		stepChecks:     newStepCheckLimiter(now),
 		guard:          authz.ContextGuard(authz.NoChart{}),
 		writer: setup.Writer{
 			Secrets: opts.Secrets,
@@ -477,6 +481,15 @@ func (s *Service) Routes(mux authz.Mux) error {
 		http.HandlerFunc(s.draw)); err != nil {
 		failures = append(failures, err)
 	}
+	// Settings that are not credentials, the inputs write held to them (settings.go).
+	if err := router.Handle(SettingsRoute,
+		authz.Policy{Action: authz.ActionSetupSettingsWrite, Effect: authz.EffectRewrites},
+		http.HandlerFunc(s.settings)); err != nil {
+		failures = append(failures, err)
+	}
+	// One requirement's check, as a setup plan's step asks it: a read, budgeted
+	// because it may call the vendor (requirementcheck.go).
+	mount("GET /setup/integrations/{kind}/requirements/{field}/check", authz.ActionSetupRead, s.requirementCheck)
 	// The plan is a read sent as a POST (a draft is a body), so it keeps the
 	// read verb.
 	if err := router.Handle("POST /setup/integrations/{kind}/access/plan",
@@ -873,6 +886,9 @@ func (s *Service) one(w http.ResponseWriter, r *http.Request) {
 		}
 		state.SSH = servers
 	}
+	// THE REVISION IT WAS READ AT, which a change prepared from it is sent
+	// under (If-Match), so it cannot overwrite a value changed since.
+	w.Header().Set("ETag", `"`+fc.revision+`"`)
 	httpjson.Write(w, http.StatusOK, state)
 }
 
@@ -2018,16 +2034,7 @@ func (s *Service) inputs(w http.ResponseWriter, r *http.Request) {
 		httpjson.Refuse(w, err)
 		return
 	}
-	var req struct {
-		IfMatch string            `json:"if_match"`
-		Summary string            `json:"summary"`
-		Seat    string            `json:"seat"`
-		Values  map[string]string `json:"values"`
-		// Generate names the mintable fields the engine should produce.
-		// Separate from Values so a client cannot ask for a mint and supply a
-		// value together, and an empty Values string is never mistaken for one.
-		Generate []string `json:"generate"`
-	}
+	var req inputsRequest
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
 	if err := decode(body, &req); err != nil {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody, map[string]string{
@@ -2035,7 +2042,26 @@ func (s *Service) inputs(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	s.writeInputs(w, r, fc, state, req)
+}
 
+// inputsRequest is a submission of an integration's inputs.
+type inputsRequest struct {
+	IfMatch string            `json:"if_match"`
+	Summary string            `json:"summary"`
+	Seat    string            `json:"seat"`
+	Values  map[string]string `json:"values"`
+	// Generate names the mintable fields the engine should produce.
+	// Separate from Values so a client cannot ask for a mint and supply a
+	// value together, and an empty Values string is never mistaken for one.
+	Generate []string `json:"generate"`
+}
+
+// writeInputs writes req against state's requirements, the one write both
+// the inputs and the settings routes send.
+func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCompany, state ToolState,
+	req inputsRequest) {
+	kind, company := state.Kind, fc.company
 	// A submission is for a seat or the company, each with its own requirement
 	// list (Slack's credentials live on the seat).
 	against := state.Requirements
@@ -2632,6 +2658,7 @@ func (s *Service) stateFor(
 	if !ok {
 		return state, false
 	}
+	s.fillConsents(ctx, kind, state.Requirements)
 	return withLoopFindings(state, s.loopFindings(ctx, kind)), true
 }
 

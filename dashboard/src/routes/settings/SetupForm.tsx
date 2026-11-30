@@ -84,6 +84,8 @@ import type {
 } from "~/protocol/index.ts";
 import { href } from "~/app/router.tsx";
 import { useAssistantDraft, useDraftState, writeVia } from "~/app/assistant/draft.ts";
+import { clearSpotlight, useSpotlight } from "~/app/assistant/spotlight.ts";
+import { Spotlit } from "~/components/Spotlit.tsx";
 import { SETUP_ASSISTANT_HELP, setupDraftFields } from "./setupDraft.ts";
 import { linkSegment } from "~/lib/segment.ts";
 import { VendorWords } from "~/ui/VendorWords.tsx";
@@ -748,6 +750,7 @@ export function SetupForm({
     [sections],
   );
 
+  const spot = useSpotlight();
   const [values, setValues] = useDraftState<Record<string, string>>(() => {
     const initial: Record<string, string> = {};
     for (const section of sections) {
@@ -1213,6 +1216,8 @@ export function SetupForm({
         answers.push({ section, state: answer.state });
       }
       refused.current = undefined;
+      // A SAVE ENDS WHAT ASK CREWLET POINTED AT on this form.
+      clearSpotlight();
       await onDone();
       // WHAT IS LEFT AT THE APP keeps the form open on the block, redrawn from
       // what was just saved: closing it sent the person to reopen the form
@@ -1693,6 +1698,12 @@ export function SetupForm({
     ));
   }
 
+  /** `control`, ringed while a setup plan points at its field. */
+  function spotlit(section: SetupSection, r: SetupRequirement, control: ReactNode): ReactNode {
+    if (spot === null || spot.kind !== section.tool.key || spot.field !== r.field) return control;
+    return <Spotlit spot={spot}>{control}</Spotlit>;
+  }
+
   function renderField(section: SetupSection, r: SetupRequirement) {
     const key = valueKey(section, r);
     // WHAT THIS FORM CURRENTLY HOLDS, falling back to the field's own
@@ -1727,92 +1738,96 @@ export function SetupForm({
             {renderBlock(section, r, key, shown)}
           </FormField>
         ) : editable(section, r) ? (
-          <ValueField
-            // OUR OWN CLASS ON THE PACKAGE'S COMPONENT: `.int-form .field > label`
-            // sets this form's questions in sentence case, and a class we write
-            // is a better anchor for that rule than one the package owns.
-            className="field"
-            label={r.label}
-            kind={fieldKind(r)}
-            accept={r.accept}
-            rows={r.multiline ? 4 : undefined}
-            value={values[key] ?? ""}
-            onChange={(v) => {
-              setValues((c) => ({ ...c, [key]: v }));
-              // AN ERROR IS ABOUT THE VALUE IT JUDGED, so a new value takes it off.
-              setFieldErrors((was) => {
-                if (!(key in was)) return was;
-                const next = { ...was };
-                delete next[key];
-                return next;
-              });
-              // A NEW PRINTED VALUE ANSWERS A BLOCK THAT CHANGED.
-              if (r.printed_by) {
-                const block = refKey(section, r.printed_by);
-                setRerun((was) => {
-                  if (!(block in was)) return was;
+          spotlit(
+            section,
+            r,
+            <ValueField
+              // OUR OWN CLASS ON THE PACKAGE'S COMPONENT: `.int-form .field > label`
+              // sets this form's questions in sentence case, and a class we write
+              // is a better anchor for that rule than one the package owns.
+              className="field"
+              label={r.label}
+              kind={fieldKind(r)}
+              accept={r.accept}
+              rows={r.multiline ? 4 : undefined}
+              value={values[key] ?? ""}
+              onChange={(v) => {
+                setValues((c) => ({ ...c, [key]: v }));
+                // AN ERROR IS ABOUT THE VALUE IT JUDGED, so a new value takes it off.
+                setFieldErrors((was) => {
+                  if (!(key in was)) return was;
                   const next = { ...was };
-                  delete next[block];
+                  delete next[key];
                   return next;
                 });
+                // A NEW PRINTED VALUE ANSWERS A BLOCK THAT CHANGED.
+                if (r.printed_by) {
+                  const block = refKey(section, r.printed_by);
+                  setRerun((was) => {
+                    if (!(block in was)) return was;
+                    const next = { ...was };
+                    delete next[block];
+                    return next;
+                  });
+                }
+                // A VERDICT IS ABOUT THE VALUES IT CHECKED: typing over one
+                // makes it a verdict about something no longer in the box,
+                // whether this field's own or a check this field is part of.
+                const stale = [key, ...checksMadeWith(section, r.field)];
+                setVerdicts((was) => {
+                  if (!stale.some((k) => k in was)) return was;
+                  const next = { ...was };
+                  for (const k of stale) delete next[k];
+                  return next;
+                });
+              }}
+              // THE DOTS THAT SAY A CREDENTIAL IS HELD, and only that: a
+              // placeholder is not a value, so any keystroke produces
+              // exactly what was typed. See [HELD].
+              placeholder={r.kind === "secret" && !r.value && r.present ? HELD : undefined}
+              references={secretNames}
+              onReferencesNeeded={refreshSecrets}
+              // THE ENGINE'S GRAMMAR decides what reads as a sealed entry's name.
+              isReference={isWholeReference}
+              // WHAT THE APP SAYS, and nothing about which button opened the
+              // form. Marking a connect field required while connecting and
+              // optional afterwards made one field wear two labels in two
+              // renderings of one form, and the app's own answer is the true
+              // one: Datadog routes alerts with no keys at all, so its keys
+              // are optional whoever is looking.
+              // WHAT THE APP SAYS, and nothing about the state of this
+              // company. A stored required secret read "(optional)" here and
+              // required on the connect form, which is one field wearing two
+              // labels in two renderings of what is meant to be one form.
+              //
+              // It does not force a re-entry: nothing here is an HTML
+              // required attribute, and an empty credential field means keep
+              // the stored one (see payloadFor).
+              // WHAT THE APP SAYS, AND WHAT THIS FORM NOW HOLDS. A gated
+              // field is required by an ANSWER, so the marker follows the
+              // answer rather than a static flag: see [neededField].
+              required={neededField(r, answeredIn(section, ownBy.get(sectionKey(section)) ?? []))}
+              // AND SAID OUT LOUD FOR A GATED FIELD, whose requiredness is
+              // news: it was not on screen a moment ago, and it is now the one
+              // thing standing between the answer above it and its working.
+              // Required is the unmarked default everywhere else.
+              markRequired={r.required_when !== undefined}
+              error={withProblems(fieldErrors[key])}
+              choices={
+                r.kind === "toggle"
+                  ? [
+                      { value: "true", label: "On" },
+                      { value: "false", label: "Off" },
+                    ]
+                  : r.choices?.map((c) => ({
+                      value: c.value,
+                      label: c.label,
+                      hint: c.hint,
+                    }))
               }
-              // A VERDICT IS ABOUT THE VALUES IT CHECKED: typing over one
-              // makes it a verdict about something no longer in the box,
-              // whether this field's own or a check this field is part of.
-              const stale = [key, ...checksMadeWith(section, r.field)];
-              setVerdicts((was) => {
-                if (!stale.some((k) => k in was)) return was;
-                const next = { ...was };
-                for (const k of stale) delete next[k];
-                return next;
-              });
-            }}
-            // THE DOTS THAT SAY A CREDENTIAL IS HELD, and only that: a
-            // placeholder is not a value, so any keystroke produces
-            // exactly what was typed. See [HELD].
-            placeholder={r.kind === "secret" && !r.value && r.present ? HELD : undefined}
-            references={secretNames}
-            onReferencesNeeded={refreshSecrets}
-            // THE ENGINE'S GRAMMAR decides what reads as a sealed entry's name.
-            isReference={isWholeReference}
-            // WHAT THE APP SAYS, and nothing about which button opened the
-            // form. Marking a connect field required while connecting and
-            // optional afterwards made one field wear two labels in two
-            // renderings of one form, and the app's own answer is the true
-            // one: Datadog routes alerts with no keys at all, so its keys
-            // are optional whoever is looking.
-            // WHAT THE APP SAYS, and nothing about the state of this
-            // company. A stored required secret read "(optional)" here and
-            // required on the connect form, which is one field wearing two
-            // labels in two renderings of what is meant to be one form.
-            //
-            // It does not force a re-entry: nothing here is an HTML
-            // required attribute, and an empty credential field means keep
-            // the stored one (see payloadFor).
-            // WHAT THE APP SAYS, AND WHAT THIS FORM NOW HOLDS. A gated
-            // field is required by an ANSWER, so the marker follows the
-            // answer rather than a static flag: see [neededField].
-            required={neededField(r, answeredIn(section, ownBy.get(sectionKey(section)) ?? []))}
-            // AND SAID OUT LOUD FOR A GATED FIELD, whose requiredness is
-            // news: it was not on screen a moment ago, and it is now the one
-            // thing standing between the answer above it and its working.
-            // Required is the unmarked default everywhere else.
-            markRequired={r.required_when !== undefined}
-            error={withProblems(fieldErrors[key])}
-            choices={
-              r.kind === "toggle"
-                ? [
-                    { value: "true", label: "On" },
-                    { value: "false", label: "Off" },
-                  ]
-                : r.choices?.map((c) => ({
-                    value: c.value,
-                    label: c.label,
-                    hint: c.hint,
-                  }))
-            }
-            help={help}
-          />
+              help={help}
+            />,
+          )
         ) : null}
         {r.checkable && editable(section, r) && (
           <KeyCheck

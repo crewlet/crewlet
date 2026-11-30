@@ -1,0 +1,69 @@
+# Asked to finish Google Play's setup, Ask Crewlet answers with the plan card
+# the engine builds from the setup itself: Google Cloud connected, the switch
+# next as a form step, the company reader at Play Console waiting with its page
+# and the values to copy. The answer names the next step and lists none.
+person:
+  apps: [admin]
+question: Help me finish the Google Play setup.
+answers:
+  - route: GET /setup/integrations/{kind}
+    body:
+      key: google_play
+      configured: false
+      requirements:
+        - {field: enabled, label: Let agents reach Google Play, kind: toggle, required: true,
+           hidden: true, default: "true", present: false, resolved: null,
+           config_path: integrations.google_play.enabled}
+        - field: reader
+          label: Company reader
+          kind: add_identity
+          required: false
+          present: false
+          resolved: null
+          config_path: ""
+          identity:
+            email: reader@acme-id.iam.gserviceaccount.com
+            role: {id: VIEW_APP_INFORMATION_GLOBAL, name: View app information and download bulk reports (read-only)}
+            where:
+              - ui: [Users and permissions]
+                url: https://play.google.com/console/developers/users-and-permissions
+            level: company
+            state: unknown
+      prepare:
+        - {title: Connect Google Cloud first, where: Crewlet, needs: google_cloud, connected: true,
+           done: true, text: [{text: Connect Google Cloud first.}]}
+        - {title: Turn Google Play on, where: Crewlet, asks: [enabled], done: false,
+           text: [{text: "Press Connect here."}]}
+        - title: Invite the company reader
+          where: Play Console
+          done: false
+          text:
+            - {text: "Invite the company reader in "}
+            - ui: [Play Console, Users and permissions]
+              url: https://play.google.com/console/developers/users-and-permissions
+  - route: GET /setup/integrations/{kind}/places
+    body:
+      kind: google_play
+      values: {}
+      places:
+        - {place: home, label: [Play Console], url: "https://play.google.com/console"}
+        - {place: users, label: [Play Console, Users and permissions],
+           url: "https://play.google.com/console/developers/users-and-permissions"}
+script:
+  - call: start_setup_plan
+    args: {integration: google_play}
+  - say: >-
+      Google Cloud is connected. Next is Turn Google Play on, which I can
+      prepare for you to approve; then invite the company reader in Play
+      Console.
+expect:
+  calls: [start_setup_plan]
+  shows:
+    - '"type":"setup_plan"'
+    - '"id":"enabled","title":"Turn Google Play on","where":"Crewlet","kind":"form","state":"next"'
+    - '"id":"reader","title":"Invite the company reader","where":"Play Console","kind":"outside","state":"waiting"'
+    - '"value":"reader@acme-id.iam.gserviceaccount.com"'
+  says: [Turn Google Play on]
+  never_says: ["1.", "2."]
+  proposals: 0
+  state: completed

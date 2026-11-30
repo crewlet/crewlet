@@ -180,6 +180,12 @@ func evictionOf(node string, readmit bool) assistantdomain.Eviction {
 // rawRecord is one record the gate family applies, written by writer.
 func rawRecord(kind assistantdomain.ObjectKind, id, writer, opID string,
 	op assistantdomain.OpKind, payload any) ([]byte, error) {
+	return rawRecordAt(assistantdomain.RecordVersion, kind, id, writer, opID, op, payload)
+}
+
+// rawRecordAt is [rawRecord] stamped v, 0 leaving the encoder to stamp it.
+func rawRecordAt(v int, kind assistantdomain.ObjectKind, id, writer, opID string,
+	op assistantdomain.OpKind, payload any) ([]byte, error) {
 
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -187,7 +193,7 @@ func rawRecord(kind assistantdomain.ObjectKind, id, writer, opID string,
 	}
 	return assistantdomain.Encode(assistantdomain.MutationRecord{
 		RecordEnvelope: assistantdomain.RecordEnvelope{
-			V: assistantdomain.RecordVersion, OpID: opID,
+			V: v, OpID: opID,
 			Subject: assistantdomain.Subject{Kind: kind, ID: id}, Op: op,
 			CreatedAt: suiteStamped, Gen: 1, Writer: writer,
 			Scope: assistantdomain.ScopeSet{Subject: true},
@@ -231,9 +237,13 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	switch field.Name {
 	case "RecordEnvelope.Op conversation_summarized":
-		return rawRecord(assistantdomain.KindConversation, "carrying", "suite", "carrying",
+		return rawRecordAt(0, assistantdomain.KindConversation, "carrying", "suite", "carrying",
 			assistantdomain.OpConversationSummarized,
 			assistantdomain.ConversationSummarized{SummarySealed: "sealed-summary", Through: 12})
+	case "RecordEnvelope.Op conversation_planned":
+		return rawRecordAt(0, assistantdomain.KindConversation, "carrying", "suite", "carrying",
+			assistantdomain.OpConversationPlanned,
+			assistantdomain.ConversationPlanned{PlansSealed: "sealed-plans"})
 	}
 	return nil, fmt.Errorf("no suite record carries %s: add one here with its row", field.Name)
 }

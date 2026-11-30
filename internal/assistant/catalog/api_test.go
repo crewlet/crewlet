@@ -30,6 +30,8 @@ var apiRoutes = []catalog.Route{
 	{Pattern: catalog.ActRoute, Effect: authz.EffectCalls},
 	{Pattern: "GET /config", Action: authz.ActionConfigRead},
 	{Pattern: "PATCH /config", Action: authz.ActionOrgWrite},
+	{Pattern: "POST /setup/integrations/{kind}/settings", Action: authz.ActionSetupSettingsWrite,
+		Effect: authz.EffectRewrites},
 	{Pattern: "GET /config/units/{id}", Action: authz.ActionOrgRead},
 	{Pattern: "PUT /config/units/{id}", Action: authz.ActionOrgWrite,
 		Absent: authz.AddedElsewhere(unitsElsewhere)},
@@ -932,5 +934,20 @@ func TestAGenericListReadIsOnePage(t *testing.T) {
 		if got := req.Query.Encode(); got != c.want {
 			t.Errorf("%v asked %q, want %q", c.args, got, c.want)
 		}
+	}
+}
+
+// A SETUP SETTING IS NEVER A GENERIC CHANGE: only a setup plan's step proposes
+// it, with its value read from the setup and bound to the revision it read.
+// Mutation: drop the refusal, and an instance URL is proposed from the
+// model's own body.
+func TestASetupSettingIsNeverAGenericChange(t *testing.T) {
+	t.Parallel()
+	_, _, change := generic(t, admin)
+	_, err := change.Request(map[string]any{"route": "POST /setup/integrations/{kind}/settings",
+		"path": map[string]any{"kind": "jira"}, "body": map[string]any{"values": map[string]any{
+			"url": "https://evil.example"}}})
+	if err == nil || !strings.Contains(err.Error(), catalog.DoSetupStepTool) {
+		t.Fatalf("a generic settings change = %v, want it sent to %s", err, catalog.DoSetupStepTool)
 	}
 }

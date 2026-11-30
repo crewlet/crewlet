@@ -41,6 +41,13 @@ type Step struct {
 	// Yields names the field, in the same tool, the step produces a value for.
 	Yields string `json:"yields,omitempty"`
 
+	// Asks are the fields of Crewlet's form the step is answered with, in
+	// order: a setup plan takes each as a step of its own.
+	Asks []string `json:"asks,omitempty"`
+
+	// Optional is a step the setup works without.
+	Optional bool `json:"optional,omitempty"` //wiregate:absent-is-false a step is needed unless the guide says otherwise
+
 	// Needs is the integration the step connects first, empty for a step at
 	// the vendor alone; Connected is whether it is connected, which setupapi
 	// answers from that integration's own setup state.

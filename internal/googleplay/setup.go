@@ -50,7 +50,7 @@ func Guide() setup.Guide {
 						"reports bucket ("), vendortext.UI("Download reports", "Copy Cloud Storage URI"), vendortext.W(")."))},
 			googlegrowth.AgentsOn("Google Play", "Apps"),
 			setup.Step{
-				Title: "Invite each agent's account", Where: "Play Console",
+				Title: "Invite each agent's account", Where: "Play Console", Optional: true,
 				Text: vendortext.Plain("Invite the account on the agent's row in Play Console with the app " +
 					"permissions its level needs, or press Add it for me once a Play Console admin has signed in " +
 					"below. Crewlet checks each agent's access on every pass."),

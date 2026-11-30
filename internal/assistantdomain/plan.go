@@ -1,0 +1,91 @@
+package assistantdomain
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"slices"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// PlanState is where the person took one setup plan: stopped, the optional
+// steps they skipped, and each step's last check. The steps themselves are
+// never stored: the engine builds them from the setup each time it is read.
+type PlanState struct {
+	Stopped bool                      `json:"stopped,omitempty"`
+	Skipped []string                  `json:"skipped,omitempty"`
+	Checks  map[string]wire.PlanCheck `json:"checks,omitempty"`
+}
+
+// Skips reports whether the person skipped step.
+func (p PlanState) Skips(step string) bool { return slices.Contains(p.Skipped, step) }
+
+// Plans are a conversation's plan states, by the card each plan was drawn as.
+type Plans map[uuid.UUID]PlanState
+
+// PlansMaxBytes bounds a conversation's plan states as stored: a few dozen
+// plans of a dozen steps each, every check a sentence.
+const PlansMaxBytes = 32 << 10
+
+// readPlans is conversation id's plan states, opened.
+func readPlans(ctx context.Context, tx *sql.Tx, s *Sealer, id uuid.UUID) (Plans, error) {
+	var sealed string
+	if err := tx.QueryRowContext(ctx, `SELECT plans_sealed FROM assistant_conversations WHERE id = ?`,
+		id.String()).Scan(&sealed); err != nil {
+		return nil, fmt.Errorf("assistantdomain: conversation %s's plans: %w", id, err)
+	}
+	text, err := s.openString(sealed, AAD(id, RecordConversation, id, ColumnPlans))
+	if err != nil {
+		return nil, fmt.Errorf("conversation %s's plans: %w", id, err)
+	}
+	plans := Plans{}
+	if text != "" {
+		if err := json.Unmarshal([]byte(text), &plans); err != nil {
+			return nil, fmt.Errorf("assistantdomain: conversation %s's plans: %w", id, err)
+		}
+	}
+	return plans, nil
+}
+
+// MovePlan records move made to the plan drawn as card in one of the owner's
+// conversations, read and written in one arbitrated decision so two moves
+// made at once both land.
+func (w *Writer) MovePlan(ctx context.Context, c Call, id, card uuid.UUID,
+	move func(*PlanState)) (statelog.Result, error) {
+
+	if err := c.validate(true); err != nil {
+		return statelog.Result{}, err
+	}
+	subject, scope := ConversationSubject(id), ScopeSet{Subject: true}
+	return w.publish(ctx, request(subject, scope, c.OpID, statelog.PatternArbitrated,
+		func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
+			if _, err := owned(ctx, tx, c.Owner, id.String()); err != nil {
+				return statelog.Decision{}, err
+			}
+			plans, err := readPlans(ctx, tx, w.sealer, id)
+			if err != nil {
+				return statelog.Decision{}, err
+			}
+			state := plans[card]
+			move(&state)
+			plans[card] = state
+			text, err := json.Marshal(plans)
+			if err != nil {
+				return statelog.Decision{}, fmt.Errorf("assistantdomain: encode plans: %w", err)
+			}
+			if len(text) > PlansMaxBytes {
+				return statelog.Decision{}, invalid("a conversation's plans are at most %d bytes", PlansMaxBytes)
+			}
+			sealed, err := w.sealer.sealString(string(text), AAD(id, RecordConversation, id, ColumnPlans))
+			if err != nil {
+				return statelog.Decision{}, err
+			}
+			return decision(stamp, c.By, subject, OpConversationPlanned, scope, c.OpID,
+				ConversationPlanned{PlansSealed: sealed}, w.now())
+		}))
+}

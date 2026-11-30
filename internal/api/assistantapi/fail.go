@@ -31,8 +31,20 @@ func (s *Surface) fail(w http.ResponseWriter, r *http.Request, err error) {
 		refused     *assistant.NotAvailable
 		budget      *assistant.BudgetRefused
 		notReady    *assistant.ModelNotReady
+		throttled   *assistant.PlanThrottled
+		setup       *assistant.PlanRefused
 	)
 	switch {
+	case errors.As(err, &throttled):
+		httpjson.ThrottledWith(w, httpjson.CodeStepCheckBudget, throttled.RetryAfter, nil)
+	case errors.As(err, &setup):
+		// THE SETUP SURFACE'S OWN REFUSAL, as it answered the person.
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(setup.Status)
+		_, _ = w.Write(setup.Body)
+	case errors.Is(err, assistant.ErrPlanStep):
+		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeInvalidInput,
+			httpjson.Detail{"detail": err.Error()})
 	case errors.Is(err, assistant.ErrNotFound):
 		httpjson.Fail(w, http.StatusNotFound, httpjson.CodeNotFound)
 	case errors.As(err, &refused):

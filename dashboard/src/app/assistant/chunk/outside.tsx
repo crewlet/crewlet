@@ -18,7 +18,14 @@ function mark(integration: string) {
   return vendor ? <VendorMark vendor={vendor} size="md" /> : <GlobeGlyph size="md" />;
 }
 
-export function OutsideCard({ card }: { card: AssistantOpenOutsideCard }) {
+/** `stacked` puts Open in new tab under the title, for a column too narrow to hold both. */
+export function OutsideCard({
+  card,
+  stacked = false,
+}: {
+  card: AssistantOpenOutsideCard;
+  stacked?: boolean;
+}) {
   const label = card.label.join(" › ");
   // THE ENGINE'S ADDRESS, CHECKED AGAIN: https, no user name, at the host shown.
   const url = externalUrl(card.url);
@@ -29,6 +36,18 @@ export function OutsideCard({ card }: { card: AssistantOpenOutsideCard }) {
       </RefusalCard>
     );
   }
+  const open = (
+    <ButtonLink
+      size="small"
+      variant="secondary"
+      href={url.href}
+      target="_blank"
+      rel="noopener noreferrer"
+      trailingIcon={<ExternalLinkGlyph size="sm" />}
+    >
+      Open in new tab
+    </ButtonLink>
+  );
   return (
     <Card as="article" variant="subtle" padding="tight" aria-label={label}>
       <Card.Header
@@ -43,21 +62,11 @@ export function OutsideCard({ card }: { card: AssistantOpenOutsideCard }) {
           </Text>
         }
         subtitlePlacement="below"
-        actions={
-          <ButtonLink
-            size="small"
-            variant="secondary"
-            href={url.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            trailingIcon={<ExternalLinkGlyph size="sm" />}
-          >
-            Open in new tab
-          </ButtonLink>
-        }
+        actions={stacked ? undefined : open}
       >
         <Card.Title>{label}</Card.Title>
       </Card.Header>
+      {stacked && <div className="outside-card-open">{open}</div>}
     </Card>
   );
 }

@@ -197,6 +197,7 @@
 | `enginedocs` | The engine's own `docs/` and `adr/` pages, embedded (the module root's `Docs`), searched with `textindex`'s BM25 and read by section; `Anchor` is the one GitHub-slug rule the docs gate also uses. |
 | `assistant/cards` | Turns a tool's answer into the engine-built cards the Dashboard Assistant shows (table, entity, open in app, error, notice), never authored by the model |
 | `assistant/proposal` | The pure logic of a Dashboard Assistant proposal: the digest binding an approval to the previewed request, the legal state moves, expiry, and the card's rows drawn from the server's preview. No I/O (ADR-0051) |
+| `assistant/setupplan` | Builds a setup plan card from an integration's own setup read as the person and where the person took it; the model only starts one and names a step (ADR-0183) |
 | `assistant/proposal/approval` | Carries a person's decision on a Dashboard Assistant proposal out: approve, decline, Stop on a parked turn, and a page action's claim and report (ADR-0051) |
 | `assistant/live` | A Dashboard Assistant turn's live stream: a bounded in-memory frame log on the running node, and the fleet half that lets another node follow it and stop it |
 | `assistant/assistanttest` | The Dashboard Assistant's test-only support: golden files, a turn-frame builder, example args, a sample company and the suite rig over `assistant/evals` |

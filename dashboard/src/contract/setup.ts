@@ -33,6 +33,10 @@ export interface SetupStep {
   trouble?: SetupTrouble[];
   /** The field the step produces a value for. */
   yields?: string;
+  /** The form's fields the step is answered with, each a step of a setup plan. */
+  asks?: string[];
+  /** A step the setup works without. */
+  optional?: boolean;
   /** The integration this step connects first. */
   needs?: string;
   /** Whether `needs` is connected: on, with nothing it requires outstanding. */

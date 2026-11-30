@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -54,6 +55,8 @@ type storedConversation struct {
 	// summary and summaryThrough are the conversation's summary record.
 	summary        string
 	summaryThrough int
+	// plans are where the person took each setup plan.
+	plans assistantdomain.Plans
 }
 
 type storedTurn struct{ assistantdomain.Turn }
@@ -182,7 +185,8 @@ func (s *Store) Transcript(_ context.Context, owner, id uuid.UUID) (assistantdom
 	}
 	t := assistantdomain.Transcript{Conversation: c.Conversation,
 		Messages: slices.Clone(c.messages), Steps: slices.Clone(c.steps),
-		Cards: slices.Clone(c.cards), Summary: c.summary, SummaryThrough: c.summaryThrough}
+		Cards: slices.Clone(c.cards), Summary: c.summary, SummaryThrough: c.summaryThrough,
+		Plans: maps.Clone(c.plans)}
 	for _, turn := range c.turns {
 		t.Turns = append(t.Turns, s.turns[turn].Turn)
 	}
@@ -318,6 +322,27 @@ func (s *Store) SummarizeConversation(_ context.Context, w assistant.Write, id u
 	if s.onSummary != nil {
 		s.onSummary()
 	}
+	return nil
+}
+
+// MovePlan implements [assistant.Records].
+func (s *Store) MovePlan(_ context.Context, w assistant.Write, conversation, card uuid.UUID,
+	move func(*assistantdomain.PlanState)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.keep(w, "conversation_planned", card); err != nil {
+		return err
+	}
+	c, err := s.owned(w.Owner, conversation)
+	if err != nil {
+		return err
+	}
+	if c.plans == nil {
+		c.plans = assistantdomain.Plans{}
+	}
+	state := c.plans[card]
+	move(&state)
+	c.plans[card] = state
 	return nil
 }
 

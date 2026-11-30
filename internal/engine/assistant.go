@@ -348,6 +348,15 @@ func (a assistantRecords) SummarizeConversation(ctx context.Context, w assistant
 	return settled(a.w.SummarizeConversation(ctx, c, id, summary, through))
 }
 
+func (a assistantRecords) MovePlan(ctx context.Context, w assistant.Write, conversation, card uuid.UUID,
+	move func(*assistantdomain.PlanState)) error {
+	c, err := a.call(w)
+	if err != nil {
+		return err
+	}
+	return settled(a.w.MovePlan(ctx, c, conversation, card, move))
+}
+
 func (a assistantRecords) ClearConversation(ctx context.Context, w assistant.Write,
 	id uuid.UUID) (assistant.Written, error) {
 	c, err := a.call(w)

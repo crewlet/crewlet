@@ -22,7 +22,7 @@ import (
 //
 //   - 1: every shape this domain has.
 //   - 2: conversation_summarized, a conversation's summary of its earlier messages.
-const RecordVersion = 2
+const RecordVersion = 3
 
 // baseRecordVersion is version 1, the base format. A reanchor's generation and
 // every gate are pinned at it for ever: an older node retains what it cannot
@@ -40,6 +40,8 @@ const GateRecordVersion = 1
 var versionedFields = statelog.RecordFields{
 	{Name: "RecordEnvelope.Op conversation_summarized", Since: 2, Path: []string{"op"},
 		Equals: string(OpConversationSummarized)},
+	{Name: "RecordEnvelope.Op conversation_planned", Since: 3, Path: []string{"op"},
+		Equals: string(OpConversationPlanned)},
 }
 
 // VersionedFields is the table, for the conformance suite.
@@ -59,6 +61,10 @@ const (
 
 	// OpConversationSummarized sets a conversation's summary of its earlier messages.
 	OpConversationSummarized OpKind = "conversation_summarized"
+
+	// OpConversationPlanned sets where the person took the conversation's
+	// setup plans.
+	OpConversationPlanned OpKind = "conversation_planned"
 
 	// OpConversationPurged removes a conversation and everything in it for
 	// good, and INSTALLS A GATE by its op: its subject is an ordinary
@@ -133,7 +139,8 @@ const (
 
 // OpKinds are every op, in the order they are documented.
 var OpKinds = []OpKind{
-	OpConversationCreated, OpConversationTitled, OpConversationSummarized, OpConversationPurged,
+	OpConversationCreated, OpConversationTitled, OpConversationSummarized, OpConversationPlanned,
+	OpConversationPurged,
 	OpConversationAuditRead, OpFileStored, OpTurnOpened, OpTurnParked, OpTurnResumed, OpTurnClosed,
 	OpMessageRecorded, OpStepRecorded, OpCardRecorded, OpProposalCreated,
 	OpProposalApproved, OpProposalExecuting, OpProposalDeclined, OpProposalExpired,

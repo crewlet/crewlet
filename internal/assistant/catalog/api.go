@@ -614,6 +614,12 @@ func (g generic) request(args Args, reading bool) (exec.Request, Route, error) {
 				authz.AssistNeverSentence(authz.Action(tool)))
 		}
 	}
+	// A SETUP SETTING IS A PLAN STEP'S: do_setup_step reads its value from the
+	// setup and binds the revision it read, which a generic change cannot.
+	if !reading && route.Pattern == settingsRoute {
+		return exec.Request{}, Route{}, fmt.Errorf("a setup setting is proposed as a setup plan's "+
+			"step: start the plan with %s and propose the step with %s", StartSetupPlanTool, DoSetupStepTool)
+	}
 	if body, given := args["body"]; given {
 		if reading {
 			return exec.Request{}, Route{}, errors.New("a read sends no body")
