@@ -48,6 +48,10 @@ type Observation struct {
 	// Said is the integration's sentence for the reading: "The latest run of
 	// deploy.yml on main succeeded."
 	Said string
+	// Pending is a reading of something the vendor has not settled (a run
+	// queued or running, a zone pending): a condition it does not meet yet is
+	// [OutcomePending], never a failure.
+	Pending bool
 }
 
 // Prober runs one integration's declared probes, with the credential the

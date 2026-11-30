@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -133,7 +134,9 @@ func (p *Prober) Run(ctx context.Context, probe string, target map[string]string
 	if status, ok := values["status"]; ok {
 		said = "The latest " + of + " is " + strings.ToLower(strings.ReplaceAll(status, "_", " ")) + "."
 	}
-	return check.Observation{Values: values, Said: said}, nil
+	result, _ := buildResult(build.Status)
+	return check.Observation{Values: values, Said: said,
+		Pending: result == atlas.ResultQueued || result == atlas.ResultRunning}, nil
 }
 
 // platformOf is a probe's platform as Expo's AppPlatform spells it, and as a

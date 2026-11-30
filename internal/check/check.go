@@ -158,6 +158,10 @@ const (
 	// OutcomeUnknown is a reading that cannot say: a first reading kept as a
 	// changed check's baseline, or a requirement the engine cannot see.
 	OutcomeUnknown Outcome = "unknown"
+	// OutcomePending is a reading of something still in progress (a run
+	// queued or running, a rollout under way) that does not meet the
+	// condition yet: neither passed nor failed.
+	OutcomePending Outcome = "pending"
 	// OutcomeError is a check that could not be made: the read was refused
 	// or failed.
 	OutcomeError Outcome = "error"
@@ -165,7 +169,7 @@ const (
 
 // Valid reports whether o is an outcome this build knows.
 func (o Outcome) Valid() bool {
-	return slices.Contains([]Outcome{OutcomePassed, OutcomeFailed, OutcomeUnknown, OutcomeError}, o)
+	return slices.Contains([]Outcome{OutcomePassed, OutcomeFailed, OutcomeUnknown, OutcomePending, OutcomeError}, o)
 }
 
 // Result is one evaluation of a check.

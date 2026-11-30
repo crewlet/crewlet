@@ -32,6 +32,7 @@ func probeWorld() *atlasWorld {
 		// A version somebody typed with a space is words, never a reading.
 		build("IOS", "IN_PROGRESS", "preview", "1.5.0 beta", "43", "2026-11-11T17:00:00.000Z"),
 		build("IOS", "CANCELED", "production", "1.3.9", "41", "2026-11-10T09:00:00.000Z"),
+		build("ANDROID", "IN_QUEUE", "beta", "1.5.0", "118", "2026-11-12T09:00:00.000Z"),
 	}}
 	return w
 }
@@ -64,41 +65,47 @@ func TestEveryExpoProbeIsDeclaredWhole(t *testing.T) {
 
 // THE BUILD PROBE ANSWERS THE LATEST BUILD OF ITS PLATFORM AND PROFILE, in
 // typed values only: a field that holds words, or that has no build, is
-// absent.
+// absent, and a build queued or running is pending.
 //
 // Mutation: drop the profile from the filter, and the preview build reads as
-// production's.
+// production's; settle a running build, and it reads as finished with nothing.
 func TestTheBuildProbeAnswersTheLatestBuildOfItsPlatformAndProfile(t *testing.T) {
 	t.Parallel()
 	w := probeWorld()
 	p := proberFor(t, w)
 	for _, tc := range []struct {
-		target map[string]string
-		want   map[string]string
-		said   string
+		target  map[string]string
+		want    map[string]string
+		said    string
+		pending bool
 	}{
 		{map[string]string{"project": "shop", "platform": "ios"},
 			map[string]string{"status": "FINISHED", "app_version": "1.4.0", "build_version": "42",
 				"updated_at": "2026-11-12T08:30:00Z"},
-			"The latest iOS build of shop is finished."},
+			"The latest iOS build of shop is finished.", false},
 		{map[string]string{"project": "shop", "platform": "android", "profile": "production"},
 			map[string]string{"status": "ERRORED", "app_version": "1.4.0", "build_version": "117",
 				"updated_at": "2026-11-12T08:10:00Z"},
-			"The latest Android build of shop on profile production is errored."},
+			"The latest Android build of shop on profile production is errored.", false},
 		{map[string]string{"project": "shop", "platform": "ios", "profile": "preview"},
 			map[string]string{"status": "IN_PROGRESS", "build_version": "43", "updated_at": "2026-11-11T17:00:00Z"},
-			"The latest iOS build of shop on profile preview is in progress."},
+			"The latest iOS build of shop on profile preview is in progress.", true},
+		{map[string]string{"project": "shop", "platform": "android", "profile": "beta"},
+			map[string]string{"status": "IN_QUEUE", "app_version": "1.5.0", "build_version": "118",
+				"updated_at": "2026-11-12T09:00:00Z"},
+			"The latest Android build of shop on profile beta is in queue.", true},
 		{map[string]string{"project": "shop", "platform": "android", "profile": "preview"},
-			map[string]string{}, "Expo holds no Android build of shop on profile preview."},
+			map[string]string{}, "Expo holds no Android build of shop on profile preview.", false},
 		{map[string]string{"project": "gone", "platform": "ios"},
-			map[string]string{}, "Expo holds no project gone on the account."},
+			map[string]string{}, "Expo holds no project gone on the account.", false},
 	} {
 		obs, err := p.Run(t.Context(), expo.ProbeBuild, tc.target)
 		if err != nil {
 			t.Fatalf("%v: %v", tc.target, err)
 		}
-		if !maps.Equal(obs.Values, tc.want) || obs.Said != tc.said {
-			t.Errorf("%v = %v %q, want %v %q", tc.target, obs.Values, obs.Said, tc.want, tc.said)
+		if !maps.Equal(obs.Values, tc.want) || obs.Said != tc.said || obs.Pending != tc.pending {
+			t.Errorf("%v = %v %q pending %v, want %v %q %v", tc.target, obs.Values, obs.Said, obs.Pending,
+				tc.want, tc.said, tc.pending)
 		}
 		for field, value := range obs.Values {
 			if !check.Typed(value) || !slices.Contains(expo.Probes()[0].Fields, field) {

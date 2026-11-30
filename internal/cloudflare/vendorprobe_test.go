@@ -114,15 +114,18 @@ func TestTheDNSProbeSaysWhetherARecordExistsAndWhereItPoints(t *testing.T) {
 }
 
 // THE ZONE PROBE ANSWERS THE ZONE'S STATUS, and nothing for a zone the
-// account lacks.
+// account lacks; a zone on its way to active is pending. Mutation: settle a
+// pending or initializing zone, or mark an active one pending, and this fails.
 func TestTheZoneProbeAnswersTheZonesStatus(t *testing.T) {
 	t.Parallel()
 	f := probeFake()
 	f.zones[1].Status = "pending"
+	f.zones[2].Status = "initializing"
 	p := cloudflareProber(t, f)
 	for zone, want := range map[string]map[string]string{
 		zoneExampleName:   {"status": "active"},
 		zoneOtherName:     {"status": "pending"},
+		"example.net":     {"status": "initializing"},
 		"example.invalid": {},
 	} {
 		obs, err := p.Run(t.Context(), cloudflare.ProbeZoneStatus, map[string]string{"zone": zone})
@@ -131,6 +134,9 @@ func TestTheZoneProbeAnswersTheZonesStatus(t *testing.T) {
 		}
 		if !maps.Equal(obs.Values, want) {
 			t.Errorf("%s = %v, want %v", zone, obs.Values, want)
+		}
+		if pending := want["status"] == "pending" || want["status"] == "initializing"; obs.Pending != pending {
+			t.Errorf("%s pending = %v, want %v", zone, obs.Pending, pending)
 		}
 		if status, ok := want["status"]; ok && obs.Said != "The zone "+zone+" is "+status+"." {
 			t.Errorf("%s said %q", zone, obs.Said)

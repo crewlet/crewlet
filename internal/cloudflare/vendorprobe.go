@@ -21,6 +21,12 @@ const (
 	ProbeZoneStatus = "zone_status"
 )
 
+// The zone statuses on the way to active.
+const (
+	zoneInitializing = "initializing"
+	zonePending      = "pending"
+)
+
 // dnsRead is the permission group a zone's records are read under, which
 // the Read level grants.
 const dnsRead = "DNS Read"
@@ -158,7 +164,9 @@ func (p *Prober) zoneStatus(ctx context.Context, target map[string]string) (chec
 	if status, ok := values["status"]; ok {
 		said = "The zone " + name + " is " + status + "."
 	}
-	return check.Observation{Values: values, Said: said}, nil
+	// ON ITS WAY TO ACTIVE: Cloudflare is still waiting on the nameservers.
+	return check.Observation{Values: values, Said: said,
+		Pending: zone.Status == zoneInitializing || zone.Status == zonePending}, nil
 }
 
 func (p *Prober) dnsRecord(ctx context.Context, target map[string]string) (check.Observation, error) {

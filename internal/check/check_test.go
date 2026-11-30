@@ -287,6 +287,41 @@ func TestAProbeReadsItsDeclaredFieldThroughTheIntegrationsProber(t *testing.T) {
 	}
 }
 
+// A READING THE VENDOR HAS NOT SETTLED IS PENDING, NEVER FAILED: a run still
+// going that does not meet the condition yet is pending with the probe's own
+// sentence, one that already meets it passes, a changed check does not compare
+// it with its baseline, and a settled miss still fails. Mutation: fail a
+// pending reading, pend a passing one, or compare it for a change, and this
+// fails.
+func TestAReadingTheVendorHasNotSettledIsPending(t *testing.T) {
+	t.Parallel()
+	running := check.Observation{Values: map[string]string{"status": "in_progress"}, Pending: true,
+		Said: "The latest run of deploy.yml on main is in progress."}
+	e := env(nil)
+	e.Probers = map[string]check.Prober{"github": &fakeProber{obs: running}}
+	s := probeSpec(map[string]string{"repo": "acme/web", "workflow": "deploy.yml", "branch": "main"})
+	res, err := check.Evaluate(context.Background(), s, e, nil)
+	if err != nil || res.Outcome != check.OutcomePending || res.Said != running.Said {
+		t.Errorf("a run still going = %+v, %v; want pending with the probe's sentence", res, err)
+	}
+	started := s
+	started.Field, started.Cond = "status", check.Condition{Op: check.OpEquals, Value: "in_progress"}
+	if res, _ := check.Evaluate(context.Background(), started, e, nil); res.Outcome != check.OutcomePassed {
+		t.Errorf("a run that has started, asked whether it started = %+v, want passed", res)
+	}
+	baseline := check.Result{Outcome: check.OutcomeUnknown, Digest: "an earlier reading"}
+	if res, _ := check.Evaluate(context.Background(), withCond(s, check.Condition{Op: check.OpChanged}), e,
+		&baseline); res.Outcome != check.OutcomePending {
+		t.Errorf("a changed check of a run still going = %+v, want pending, not compared", res)
+	}
+	e.Probers = map[string]check.Prober{"github": &fakeProber{obs: check.Observation{
+		Values: map[string]string{"conclusion": "failure", "status": "completed"},
+		Said:   "The latest run of deploy.yml on main failed."}}}
+	if res, _ := check.Evaluate(context.Background(), s, e, nil); res.Outcome != check.OutcomeFailed {
+		t.Errorf("a settled miss = %+v, want failed", res)
+	}
+}
+
 // answers holds items' answers as their seats gave them.
 type answers map[string]check.Answer
 

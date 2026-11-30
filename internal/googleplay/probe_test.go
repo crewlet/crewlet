@@ -131,25 +131,41 @@ func TestTheTrackProbeReadsTheNewestReleaseInAnEditItDiscards(t *testing.T) {
 	}
 }
 
-// A TRACK'S VERSION CODES ARE ONE TYPED VALUE, and a track with no release
-// or none at all is a reading with nothing to show, not a failure.
+// A TRACK'S VERSION CODES ARE ONE TYPED VALUE, a track with no release or
+// none at all is a reading with nothing to show, not a failure, and only a
+// release still rolling out is pending. Mutation: mark a draft, halted or
+// completed release pending, or a rollout settled, and this fails.
 func TestTheTrackProbeReadsEveryShapeOfTrack(t *testing.T) {
 	t.Parallel()
+	release := func(status string) map[string]any {
+		return map[string]any{"track": "production", "releases": []any{
+			map[string]any{"versionCodes": []any{"60"}, "status": status}}}
+	}
 	for _, tc := range []struct {
-		name   string
-		track  string
-		shape  map[string]any
-		values map[string]string
-		said   string
+		name    string
+		track   string
+		shape   map[string]any
+		values  map[string]string
+		said    string
+		pending bool
 	}{
 		{"several version codes", "production", map[string]any{"track": "production", "releases": []any{
 			map[string]any{"versionCodes": []any{"41"}, "status": "completed"},
 			map[string]any{"versionCodes": []any{"51", "50"}, "status": "draft"},
 		}}, map[string]string{"status": "draft", "version_codes": "50+51"},
-			"The production track of com.acme.app holds a newest release that is draft, version codes 50+51."},
+			"The production track of com.acme.app holds a newest release that is draft, version codes 50+51.", false},
+		{"a release rolling out", "production", release("inProgress"),
+			map[string]string{"status": "inProgress", "version_codes": "60"},
+			"The production track of com.acme.app holds a newest release that is inProgress, version code 60.", true},
+		{"a release halted", "production", release("halted"),
+			map[string]string{"status": "halted", "version_codes": "60"},
+			"The production track of com.acme.app holds a newest release that is halted, version code 60.", false},
+		{"a release completed", "production", release("completed"),
+			map[string]string{"status": "completed", "version_codes": "60"},
+			"The production track of com.acme.app holds a newest release that is completed, version code 60.", false},
 		{"no release", "production", map[string]any{"track": "production"}, nil,
-			"The production track of com.acme.app holds no release."},
-		{"no such track", "beta", nil, nil, "Google Play lists no beta track for com.acme.app."},
+			"The production track of com.acme.app holds no release.", false},
+		{"no such track", "beta", nil, nil, "Google Play lists no beta track for com.acme.app.", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -162,8 +178,9 @@ func TestTheTrackProbeReadsEveryShapeOfTrack(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !maps.Equal(obs.Values, tc.values) || obs.Said != tc.said {
-				t.Errorf("read %v, %q; want %v, %q", obs.Values, obs.Said, tc.values, tc.said)
+			if !maps.Equal(obs.Values, tc.values) || obs.Said != tc.said || obs.Pending != tc.pending {
+				t.Errorf("read %v, %q, pending %v; want %v, %q, %v", obs.Values, obs.Said, obs.Pending, tc.values,
+					tc.said, tc.pending)
 			}
 			assertTyped(t, "track", obs)
 		})

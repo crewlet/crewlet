@@ -310,3 +310,42 @@ func TestAKeptResultIsTheChecksResult(t *testing.T) {
 			worklet.WatchRunErrored, check.OutcomeError)
 	}
 }
+
+// A READING THAT HAS NOT SETTLED IS NO CHANGE: a run still in progress, or one
+// that errored, wakes nothing for change, pass or fail, and is never the
+// baseline a settled reading is judged against; the settled reading that
+// differs from the first wakes the item. Mutation: let a pending result wake,
+// or keep an errored run as the first, and this fails.
+func TestAReadingThatHasNotSettledIsNoChange(t *testing.T) {
+	t.Parallel()
+	for _, wakeOn := range []worklet.WakeOn{worklet.WakeOnChange, worklet.WakeOnPass, worklet.WakeOnFail} {
+		first := result(check.OutcomePassed, "success")
+		w := running(wakeOn)
+		w.First = watch.Kept(first)
+		for _, r := range []check.Result{result(check.OutcomePending, "in_progress"),
+			result(check.OutcomeUnknown, "queued"), result(check.OutcomeError, "")} {
+			if watch.Wakes(w, r) {
+				t.Errorf("wake_on %s: a %s reading woke the item", wakeOn, r.Outcome)
+			}
+		}
+	}
+
+	clock := now
+	tr := &fakeTracker{watches: []worklet.Watch{running(worklet.WakeOnChange)}, busy: true}
+	ev := &scripted{results: []check.Result{{Outcome: check.OutcomeError, Said: "The read failed."},
+		result(check.OutcomeFailed, "failure"), result(check.OutcomePending, "in_progress"),
+		result(check.OutcomeFailed, "failure"), result(check.OutcomePassed, "success")}}
+	d := newDuty(tr, ev, &clock)
+	for i := range 5 {
+		if _, err := d.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if i < 4 && len(tr.woken) != 0 {
+			t.Fatalf("run %d woke the item: %v", i+1, tr.woken)
+		}
+		clock = clock.Add(6 * time.Minute)
+	}
+	if len(tr.woken) != 1 || !strings.Contains(tr.woken[0], "success") {
+		t.Fatalf("woken %v, want one wake on the settled reading that differs from the first", tr.woken)
+	}
+}

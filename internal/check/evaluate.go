@@ -55,8 +55,9 @@ const RequirementRoute = "GET /setup/integrations/{kind}/requirements/{field}/ch
 
 // Evaluate makes s once, s having passed [Spec.Validate]. A changed condition
 // compares against baseline, the first reading; with none, the reading is
-// kept as the baseline and the outcome is unknown. The error is non-nil only
-// when the check could not be made, and the result then says so.
+// kept as the baseline and the outcome is unknown. A probe's reading of
+// something still in progress that does not pass is pending. The error is
+// non-nil only when the check could not be made, and the result then says so.
 func Evaluate(ctx context.Context, s Spec, env Env, baseline *Result) (Result, error) {
 	now := time.Now
 	if env.Now != nil {
@@ -80,7 +81,8 @@ func Evaluate(ctx context.Context, s Spec, env Env, baseline *Result) (Result, e
 			fmt.Errorf("%w: kind %q", ErrInvalid, s.Kind)
 	}
 	r.At = now().UTC()
-	if err == nil && s.Cond.Op == OpChanged {
+	// A PENDING READING IS NO CHANGE: it is compared once the vendor settles.
+	if err == nil && s.Cond.Op == OpChanged && r.Outcome != OutcomePending {
 		r = changed(r, baseline)
 	}
 	return r, err
@@ -200,7 +202,11 @@ func probe(ctx context.Context, s Spec, env Env) (Result, error) {
 	}
 	value, present := obs.Values[field]
 	r := decide(s.Cond, reading{present: present, value: value, label: s.Integration + " " + field})
-	if obs.Said != "" {
+	switch {
+	case obs.Pending && r.Outcome != OutcomePassed:
+		// NOT SETTLED YET: what the condition wants may still come.
+		r.Outcome, r.Said = OutcomePending, obs.Said
+	case obs.Said != "":
 		r.Said = obs.Said + " " + r.Said
 	}
 	return r, nil
