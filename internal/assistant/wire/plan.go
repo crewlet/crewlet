@@ -212,8 +212,9 @@ const (
 	// preview found nothing to change.
 	PlanSetAside  PlanStepState = "set_aside"
 	PlanNotNeeded PlanStepState = "not_needed"
-	// PlanInProgress and PlanChecking are the drawer's own, while a step's
-	// change waits on approval or its check runs; the engine never sends them.
+	// PlanInProgress is the drawer's own, while a step's change waits on
+	// approval. PlanChecking is the drawer's while a step's check runs, and the
+	// engine's for a step whose last check found its target still in progress.
 	PlanInProgress PlanStepState = "in_progress"
 	PlanChecking   PlanStepState = "checking"
 )
@@ -228,19 +229,21 @@ func (s PlanStepState) Valid() bool { return slices.Contains(PlanStepStates, s) 
 // PlanCheckOutcome is what a check came to.
 type PlanCheckOutcome string
 
-// What a check came to: met, still missing, not seen from the engine.
+// What a check came to: met, still missing, not seen from the engine, still
+// in progress at the vendor.
 const (
 	PlanCheckDone      PlanCheckOutcome = "done"
 	PlanCheckMissing   PlanCheckOutcome = "missing"
 	PlanCheckUnchecked PlanCheckOutcome = "unchecked"
+	PlanCheckPending   PlanCheckOutcome = "pending"
 	// PlanCheckAttested is a step with nothing to check that the person
 	// said they did.
 	PlanCheckAttested PlanCheckOutcome = "attested"
 )
 
-// PlanCheckOutcomes are the four.
+// PlanCheckOutcomes are the five.
 var PlanCheckOutcomes = []PlanCheckOutcome{PlanCheckDone, PlanCheckMissing, PlanCheckUnchecked,
-	PlanCheckAttested}
+	PlanCheckPending, PlanCheckAttested}
 
 // Valid reports whether o is an outcome this build knows.
 func (o PlanCheckOutcome) Valid() bool { return slices.Contains(PlanCheckOutcomes, o) }

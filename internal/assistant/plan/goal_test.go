@@ -299,10 +299,11 @@ func TestAGoalStepsStateIsReadNow(t *testing.T) {
 	}
 }
 
-// A CHECK DECIDES ITS STEP: a check step is done when its last check passed
-// and failed when it found the thing missing, and an outside step that names
-// a check is done by it, never by the person's word. Mutation: let a word
-// stand for a check, or a failed check pass, and this fails.
+// A CHECK DECIDES ITS STEP: a check step is done when its last check passed,
+// failed when it found the thing missing and checking while the thing is still
+// in progress at the vendor, and an outside step that names a check is done by
+// it, never by the person's word. Mutation: let a word stand for a check, a
+// failed check pass, or a pending one fail, and this fails.
 func TestACheckDecidesItsStep(t *testing.T) {
 	t.Parallel()
 	read := map[string]any{"kind": "engine_read", "route": "GET /agents/{id}", "path": map[string]any{"id": "release"},
@@ -336,6 +337,9 @@ func TestACheckDecidesItsStep(t *testing.T) {
 		{wire.PlanCheckDone, "", "done next"},
 		{wire.PlanCheckDone, wire.PlanCheckMissing, "done failed"},
 		{wire.PlanCheckDone, wire.PlanCheckDone, "done done"},
+		{wire.PlanCheckPending, "", "checking waiting"},
+		{wire.PlanCheckDone, wire.PlanCheckPending, "done checking"},
+		{wire.PlanCheckUnchecked, "", "next waiting"},
 	} {
 		if got := state(c.outside, c.check); got != c.want {
 			t.Errorf("outside %q, check %q: %s, want %s", c.outside, c.check, got, c.want)

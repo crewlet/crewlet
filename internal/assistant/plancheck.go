@@ -172,7 +172,7 @@ func (s *Service) runCheck(ctx context.Context, read exec.Grant, step wire.PlanS
 		return wire.PlanCheck{}, err
 	}
 	outcome := map[check.Outcome]wire.PlanCheckOutcome{check.OutcomePassed: wire.PlanCheckDone,
-		check.OutcomeFailed: wire.PlanCheckMissing}[result.Outcome]
+		check.OutcomeFailed: wire.PlanCheckMissing, check.OutcomePending: wire.PlanCheckPending}[result.Outcome]
 	if outcome == "" {
 		outcome = wire.PlanCheckUnchecked
 	}

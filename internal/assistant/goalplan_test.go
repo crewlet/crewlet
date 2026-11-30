@@ -204,6 +204,80 @@ func (p *runProber) Run(context.Context, string, map[string]string) (check.Obser
 	return check.Observation{Values: map[string]string{"conclusion": "success"}}, nil
 }
 
+// runningProber reads every workflow's latest run as still in progress.
+type runningProber struct{}
+
+func (runningProber) Holds(context.Context, string) (bool, error) { return true, nil }
+
+func (runningProber) Run(context.Context, string, map[string]string) (check.Observation, error) {
+	return check.Observation{Values: map[string]string{"status": "in_progress"}, Pending: true,
+		Said: "The latest run of deploy.yml in acme/web is in progress."}, nil
+}
+
+// A PLAN'S CHECK STILL IN PROGRESS AT THE VENDOR IS NEITHER DONE NOR FAILED:
+// the step reads checking with the probe's own sentence, and the step behind
+// it waits. Mutation: map a pending reading to missing, or draw it next, and
+// this fails.
+func TestAPlansCheckStillInProgressIsNeitherDoneNorFailed(t *testing.T) {
+	t.Parallel()
+	reads := func(context.Context, bool) (check.Bounds, map[string]check.Prober, error) {
+		return check.Bounds{Probes: github.Probes(),
+			Values: map[string]map[string][]string{"github": {"repo": {"acme/web"}}},
+		}, map[string]check.Prober{"github": runningProber{}}, nil
+	}
+	handler := func(r exec.Request) exec.Response {
+		if r.Method+" "+r.Path == "GET /setup/integrations/github" {
+			return evals.JSON(map[string]any{"key": "github", "requirements": []any{}})
+		}
+		return assistanttest.Routes(nil)(r)
+	}
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	f := assistanttest.NewRig(t, evals.RigOptions{
+		Catalogue: &catalog.API{}, Handler: handler, Person: &admin, Checks: reads,
+		Rounds: []evals.Round{
+			evals.Call("c1", catalog.StartPlanTool, map[string]any{"title": "Ship the release", "steps": []any{
+				map[string]any{"id": "deploy", "title": "The deploy ran", "kind": "check",
+					"check": map[string]any{"kind": "vendor_probe", "integration": "github", "probe": "workflow_run",
+						"target": map[string]any{"repo": "acme/web", "workflow": "deploy.yml"},
+						"cond":   map[string]any{"op": "equals", "value": "success"}}},
+				map[string]any{"id": "logs", "title": "The deploy log shows the flag", "kind": "check",
+					"check": map[string]any{"kind": "vendor_probe", "integration": "github",
+						"probe": "run_log_contains", "target": map[string]any{"repo": "acme/web",
+							"workflow": "deploy.yml", "text": "EXPERIMENT_FLAG=variant"},
+						"cond": map[string]any{"op": "equals", "value": "true"}}}}}),
+			evals.Say("The plan checks the release.")}})
+	accepted, err := f.Ask("plan", "Check the release", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var planCard uuid.UUID
+	for _, fr := range f.Follow(accepted.TurnID, 0) {
+		if fr.Kind == wire.EventCard && fr.Card.Card.Type == wire.CardPlan {
+			planCard = fr.Card.CardID
+		}
+	}
+	if planCard == uuid.Nil {
+		t.Fatal("no plan was drawn")
+	}
+	ctx := t.Context()
+	card, err := f.Svc.PlanCardOf(ctx, admin, planCard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, "deploy", "key-deploy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := stepOf(got, "deploy")
+	if s.State != wire.PlanChecking || s.Check == nil || s.Check.Outcome != wire.PlanCheckPending ||
+		s.Check.Said != "The latest run of deploy.yml in acme/web is in progress." {
+		t.Errorf("a check still in progress = %+v (%+v), want checking with the probe's sentence", s, s.Check)
+	}
+	if next := stepOf(got, "logs"); next.State != wire.PlanWaiting {
+		t.Errorf("the step behind a check in progress is %s, want waiting", next.State)
+	}
+}
+
 // A PLAN'S CHECK IS BOUND BY THE ENGINE'S CHECK READS, gated by the person's
 // setup read. Mutation: bind a plan's hosts or values from anything but those
 // reads, or skip the person's setup read, and this fails.

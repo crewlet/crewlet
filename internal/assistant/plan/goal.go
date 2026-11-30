@@ -462,8 +462,8 @@ type Facts struct {
 // Evaluate is a goal plan's card with each step's state computed from where
 // the person took it and from facts read now. A change is done once its
 // proposal applied and failed when it failed; one declined, expired or
-// stale is next again. The first step not done, skipped or already so is
-// next.
+// stale is next again. A check still in progress at the vendor is checking.
+// The first step not done, skipped or already so is next.
 func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire.PlanCard {
 	out := card
 	out.Stopped = state.Stopped
@@ -475,7 +475,7 @@ func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire
 		if c, ok := state.Checks[s.ID]; ok {
 			s.Check = &c
 		}
-		done, failed := false, false
+		done, failed, pending := false, false, false
 		switch s.Kind {
 		case wire.PlanChangeStep:
 			change := *s.Change
@@ -487,13 +487,11 @@ func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire
 			}
 			s.Change = &change
 		case wire.PlanCheckStep:
-			done = s.Check != nil && s.Check.Outcome == wire.PlanCheckDone
-			failed = s.Check != nil && s.Check.Outcome == wire.PlanCheckMissing
+			done, failed, pending = checked(s.Check)
 		case wire.PlanOutside, wire.PlanCrewlet:
 			// A STEP WITH A CHECK IS DONE BY IT; one with none by the person's word.
 			if s.CheckSpec != nil {
-				done = s.Check != nil && s.Check.Outcome == wire.PlanCheckDone
-				failed = s.Check != nil && s.Check.Outcome == wire.PlanCheckMissing
+				done, failed, pending = checked(s.Check)
 			} else {
 				done = s.Check != nil && s.Check.Outcome == wire.PlanCheckAttested
 			}
@@ -507,6 +505,8 @@ func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire
 			s.State = wire.PlanNotNeeded
 		case failed:
 			s.State, next = wire.PlanFailed, true
+		case pending:
+			s.State, next = wire.PlanChecking, true
 		case !next:
 			s.State, next = wire.PlanNext, true
 		default:
@@ -514,4 +514,13 @@ func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire
 		}
 	}
 	return out
+}
+
+// checked is what a step's last check says of it: met, a settled miss, or
+// still in progress at the vendor, which is neither.
+func checked(c *wire.PlanCheck) (done, failed, pending bool) {
+	if c == nil {
+		return false, false, false
+	}
+	return c.Outcome == wire.PlanCheckDone, c.Outcome == wire.PlanCheckMissing, c.Outcome == wire.PlanCheckPending
 }
