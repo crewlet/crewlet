@@ -10797,32 +10797,38 @@ ul.md-tasks > li > input[type="checkbox"] {
   min-width: 0;
 }
 
-/* A setup plan in Ask Crewlet's answer (`app/assistant/chunk/plan.tsx`). */
-.setup-plan {
+/* A plan in Ask Crewlet's answer (`app/assistant/chunk/plan.tsx`). */
+.plan-card {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-3);
   min-width: 0;
 }
-.setup-plan-head,
-.setup-plan-task,
-.setup-plan-copy,
-.setup-plan-copy-row {
+.plan-card-head,
+.plan-card-task,
+.plan-card-copy,
+.plan-card-copy-row {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-2);
   min-width: 0;
 }
-.setup-plan-head,
-.setup-plan-copy-row {
+.plan-card-head,
+.plan-card-copy-row {
   gap: var(--spacing-1);
 }
-.setup-plan-actions {
+.plan-card-actions,
+.plan-card-copy-head,
+.plan-card-updated {
   display: flex;
   flex-wrap: wrap;
   gap: var(--spacing-2);
 }
-.setup-plan-foot {
+.plan-card-copy-head,
+.plan-card-updated {
+  align-items: baseline;
+}
+.plan-card-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;

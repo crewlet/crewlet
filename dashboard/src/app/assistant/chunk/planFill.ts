@@ -5,13 +5,16 @@
  * applied; any other outcome (declined, expired, stale, failed, or no
  * proposal at all) puts the form's draft back and takes the ring off, so the
  * form's own Save can never write a value nobody approved.
+ *
+ * A goal plan's change approved from its step is kept the same way, and once
+ * it is applied the fields its preview's rows name are ringed on its screen.
  */
 
 import type { AssistantNarrowFrame } from "~/protocol/assistantWire.ts";
 import type { AssistantCardEvent, AssistantProposalCard } from "~/contract/assistant.ts";
-import { clearSpotlight } from "../spotlight.ts";
+import { clearSpotlight, spotlight } from "../spotlight.ts";
 
-/** The catalogue's tool a plan's form step is proposed with. */
+/** The catalogue's tool a setup plan's change step is proposed with. */
 export const STEP_TOOL = "do_setup_step";
 
 /** A proposal state past which nothing more happens to it. */
@@ -33,6 +36,23 @@ interface Pending {
 
 let pending: Pending | null = null;
 const listeners = new Set<() => void>();
+
+/** A goal plan's change approved from its step: its proposal, and the screen and fields to ring. */
+let approved: { proposal: string; path: readonly string[]; names: string[] } | null = null;
+
+/**
+ * A goal plan step's change was approved with its screen at `path` open:
+ * once it is applied, ring the fields its preview's changed rows name there.
+ */
+export function ringWhenApplied(proposal: AssistantProposalCard, path: readonly string[]): void {
+  const names = proposal.changes.filter((c) => c.kind !== "fact").map((c) => c.label);
+  approved = names.length > 0 ? { proposal: proposal.proposal_id, path, names } : null;
+}
+
+/** Forget a change waiting to be ringed: its plan stopped. */
+export function stopRing(): void {
+  approved = null;
+}
 
 /** Hear every fill settle, applied or put back. */
 export function onFillSettled(listener: () => void): () => void {
@@ -84,6 +104,20 @@ export function proposalMoved(
   turn?: string,
   boundOnly = false,
 ): void {
+  if (approved?.proposal === proposal.proposal_id && SETTLED.has(state)) {
+    const { path, names } = approved;
+    approved = null;
+    if (state === "applied") {
+      spotlight({
+        names,
+        path,
+        label: "Changed by Ask Crewlet",
+        tone: "success",
+        pulse: false,
+        focus: false,
+      });
+    }
+  }
   if (pending === null || proposal.tool !== STEP_TOOL) return;
   if (pending.proposal === undefined) {
     const ours =
@@ -125,7 +159,7 @@ export function planCards(cards: readonly AssistantCardEvent[]): void {
 
 /** A frame of a turn: a step's proposal moving, or the asking turn ending with none. */
 export function planFrame(frame: AssistantNarrowFrame): void {
-  if (pending === null) return;
+  if (pending === null && approved === null) return;
   if (frame.kind === "card" && frame.card.card.type === "proposal" && frame.card.card.proposal) {
     proposalMoved(frame.card.card.proposal, frame.card.card.proposal.state, frame.turn_id);
     return;
@@ -135,6 +169,7 @@ export function planFrame(frame: AssistantNarrowFrame): void {
     return;
   }
   if (
+    pending !== null &&
     (frame.kind === "done" || frame.kind === "error") &&
     frame.turn_id === pending.turn &&
     !pending.proposed

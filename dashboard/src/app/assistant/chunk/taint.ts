@@ -1,6 +1,7 @@
 /**
- * Words for a proposal's taint: the surface whose outside text the turn read
- * before proposing (D25). A caution, never a verdict: nothing here holds Approve.
+ * Words for a proposal's or a plan's taint: the surface whose outside text the
+ * turn read before proposing or planning (D25). A caution, never a verdict:
+ * nothing here holds Approve.
  */
 
 import type { AssistantTaintSource } from "~/contract/assistant.ts";
@@ -45,4 +46,9 @@ export const TAINT_SOURCE_WORDS: Readonly<Record<AssistantTaintSource, string>> 
 /** The sentence a proposal prepared after reading outside text leads with. */
 export function cautionOf(taint: AssistantTaintSource): string {
   return `Prepared after reading ${TAINT_SOURCE_WORDS[taint]}, which may hold words written outside the company. Check that this is the change you asked for.`;
+}
+
+/** The line a plan's step written after reading outside text carries, in the same words. */
+export function writtenAfterOf(taint: AssistantTaintSource): string {
+  return `Written after reading ${TAINT_SOURCE_WORDS[taint]}`;
 }

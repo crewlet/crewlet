@@ -58,7 +58,9 @@ import {
   runChipOf,
   stepsOf,
   thinkingOf,
+  threadPlansOf,
   type CardHandlers,
+  type ThreadPlans,
 } from "./blocks.tsx";
 import { locksTheBox, refusalLines } from "./bounce.ts";
 import { SentAttachments } from "./files.tsx";
@@ -178,6 +180,7 @@ function Turn({
   now,
   on,
   opened,
+  plans,
   onRetry,
   retryDisabledReason,
   inBox,
@@ -187,6 +190,7 @@ function Turn({
   now: number;
   on: CardHandlers;
   opened: ReadonlySet<string>;
+  plans: ThreadPlans;
   onRetry: (
     text: string,
     attachments: readonly AssistantFileRef[],
@@ -230,6 +234,7 @@ function Turn({
         local={proposal ? turn.proposals[proposal.proposal_id] : undefined}
         on={on}
         opened={opened.has(event.card_id)}
+        plans={plans}
       />
     );
   };
@@ -414,6 +419,8 @@ export function Thread({
   technical = false,
 }: ThreadProps) {
   useAnnouncements(view);
+  // A PLAN IS DRAWN AT ITS LATEST REVISION, and approves through the thread's proposal cards.
+  const plans = useMemo(() => threadPlansOf(view.turns.flatMap((t) => t.cards)), [view.turns]);
   const reconnecting = view.stream === "reconnecting";
   const patient =
     view.reconnectingSince !== null && now - view.reconnectingSince > RECONNECT_PATIENCE_MS;
@@ -427,6 +434,7 @@ export function Thread({
           now={now}
           on={on}
           opened={opened}
+          plans={plans}
           onRetry={onRetry}
           retryDisabledReason={retryDisabledReason}
           inBox={turn.key === inBox}
