@@ -4742,7 +4742,9 @@ describe("every item has its own address", () => {
     mount(everyKind());
     await settle();
     const pane = document.querySelector<HTMLElement>(".crewlet-reading-pane")!;
-    expect(pane.textContent).toMatch(/If approved, \S.* works on it as part of what it is doing for /);
+    expect(pane.textContent).toMatch(
+      /If approved, \S.* works on it as part of what it is doing for /,
+    );
     expect(pane.textContent).not.toMatch(/(^|[^f] )Approved, /);
   });
 

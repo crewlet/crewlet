@@ -72,7 +72,10 @@ beforeEach(() => {
   vi.mocked(useViewer).mockReturnValue(JANE);
   vi.mocked(useConnection).mockReturnValue({ connected: true, accessRefused: null } as never);
   vi.mocked(useOrg).mockReturnValue(
-    withDerived({ name: "Nimbus", roles: [{ name: "Release", handle: "release", kind: "agent" }] }) as never,
+    withDerived({
+      name: "Nimbus",
+      roles: [{ name: "Release", handle: "release", kind: "agent" }],
+    }) as never,
   );
   vi.stubGlobal(
     "fetch",

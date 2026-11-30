@@ -109,8 +109,16 @@ export function NotYet({
   const today = dayLabelIn(Date.now(), zone);
   const [picking, setPicking] = useState<Picking | null>(null);
   const items: MenuEntry[] = [
-    { key: "tomorrow", label: "Tomorrow", onSelect: () => setPicking({ how: "day", day: addDays(today, 1) }) },
-    { key: "two", label: "In 2 days", onSelect: () => setPicking({ how: "day", day: addDays(today, 2) }) },
+    {
+      key: "tomorrow",
+      label: "Tomorrow",
+      onSelect: () => setPicking({ how: "day", day: addDays(today, 1) }),
+    },
+    {
+      key: "two",
+      label: "In 2 days",
+      onSelect: () => setPicking({ how: "day", day: addDays(today, 2) }),
+    },
     {
       key: "week",
       label: "Next week",
