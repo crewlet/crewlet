@@ -104,6 +104,9 @@ type turn struct {
 	outside provenance.Source
 	// linked are the integrations this segment's cards link ([turn.linkedByLocked]).
 	linked map[string]bool
+	// drewPage and prepared are a vendor page drawn and a change prepared in
+	// this segment, planned a plan drawn in the turn ([turn.cardsOfStepLocked]).
+	drewPage, prepared, planned bool
 	// calls counts this segment's calls of each tool a turn bounds (Tool.PerTurn).
 	calls map[string]int
 	// subjects are the records the person asked about: the page's selection and
@@ -352,6 +355,7 @@ func (t *turn) emitCard(ctx context.Context, card wire.Card, apps []string) {
 	t.cards++
 	n := t.cards
 	t.linkedByLocked(card)
+	t.cardsOfStepLocked(card)
 	message, opened := t.anchor, false
 	if message == uuid.Nil {
 		t.messages++
@@ -852,6 +856,9 @@ type parked struct {
 	// Subjects are the turn's records asked about, which a web-tainted segment
 	// proposes on alone.
 	Subjects []string `json:"subjects,omitempty"`
+	// Planned is a plan the turn drew before it parked, so a resumed
+	// segment's answer is never asked for one again.
+	Planned bool `json:"planned,omitempty"`
 	// Page is the page context the segment ran on: what a resumed segment
 	// runs on when its decision carried none. A decision that carries one
 	// replaces it ([Service.Resume]).
@@ -876,7 +883,7 @@ func (t *turn) park(ctx context.Context, res *toolloop.Result) error {
 	keep := parked{V: parkedVersion, Messages: res.Messages, PendingCall: res.PendingToolCallID,
 		PendingTool: res.PendingToolName, Steps: t.steps, Cards: t.cards, Count: t.messages,
 		Boundary: string(t.boundary), Seq: t.log.Last() + parkedTail + uint64(len(t.afterPark)),
-		Page: t.page, Outside: string(t.outside), Subjects: t.subjects}
+		Page: t.page, Outside: string(t.outside), Subjects: t.subjects, Planned: t.planned}
 	if t.anchor != uuid.Nil {
 		keep.Anchor = t.anchor.String()
 	}
@@ -912,7 +919,7 @@ func (t *turn) publishAudit(ctx context.Context, state wire.TurnState, code stri
 		ConversationID: t.conversation.String(), TurnID: t.id.String(), State: string(state),
 		ErrorCode: code, PromptVersion: t.promptVersion(), Model: model, ProviderKey: provider,
 		FleetDecision: decision, DurationMS: duration.Milliseconds(), Steps: steps,
-		OutsideUnlinked: t.outsideUnlinked(state),
+		OutsideUnlinked: t.outsideUnlinked(state), PlanMissed: t.planMissedAt(state),
 	})
 	ev := events.NewFrom(data, tracing.TraceOf(ctx))
 	ev.Source = types.OperatorSource

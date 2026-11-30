@@ -65,6 +65,10 @@ type AssistantTurnCompleted struct {
 	// OutsideUnlinked are the integrations whose vendor the segment's answer
 	// sent the person to in words, with no link, after its correction round.
 	OutsideUnlinked []string `json:"outside_unlinked,omitempty"`
+	// PlanMissed is a segment's answer that drew a vendor page or prepared a
+	// change and left the person more to do, with no plan, after its
+	// correction round.
+	PlanMissed bool `json:"plan_missed,omitempty"` //wiregate:absent-is-false an answer no plan was missing from
 
 	// Failed is stamped for a segment that ended failed, interrupted or
 	// out of budget, so the event store tags the row and the log's failure

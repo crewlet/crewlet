@@ -12,6 +12,7 @@
   - `internal/assistant/catalog.TestEveryWriteToolNamesItsScreen`
   - `internal/assistant/plan.TestACheckDecidesItsStep`
   - `internal/assistant.TestAPlansCheckReadsAsThePersonAndDecidesItsStep`
+  - `internal/assistant.TestAGoalLeftWithoutItsPlanGetsOneRound`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -46,6 +47,12 @@ says whether it is the person's, the company's, or the assistant's; an
 address-shaped value must be the person's or a page of the company's; a
 credential is never a plan's. A plan composed or revised after the turn read
 somebody's words carries that source on the steps it wrote.
+
+**A goal answered as one step is handed back once.** An answer that drew a
+vendor page or prepared a change, and still leaves the person to verify it,
+wait or take another step with no plan, is asked once, by a fixed matcher in
+the same review round as a missing link, to draw the plan or say why it is a
+single step; a miss that stays is recorded.
 
 ## Why the obvious alternatives are wrong
 

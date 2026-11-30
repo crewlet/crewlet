@@ -154,6 +154,8 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 		return wire.TurnAccepted{}, s.writeFailure(err)
 	}
 	t.steps, t.cards, t.messages = keep.Steps, keep.Cards, keep.Count
+	// A RESUMED SEGMENT follows the change its turn prepared.
+	t.planned, t.prepared = keep.Planned, true
 	// EVERY STEP OF A PARKED SEGMENT HAD ENDED: a loop parks only between
 	// its calls.
 	t.finished = keep.Steps
