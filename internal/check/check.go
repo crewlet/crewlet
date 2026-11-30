@@ -15,9 +15,8 @@
 //   - public_url: an anonymous https GET of one of the company's own hosts
 //     through the public-address guard ([PublicHosts], ADR-0072).
 //   - agent: a seat asked to verify something only it can see, answered with
-//     a typed result on a work item. Declared and validated here; the work
-//     item and the answer belong to the watches, so this package stays free
-//     of Worklet.
+//     a typed result on a work item ([Spec.Item]) and read through
+//     [Env.Answers], so this package stays free of Worklet.
 //
 // A timed re-check is not a sixth kind: it is a wait or a watch over one of
 // these.
@@ -127,9 +126,11 @@ type Spec struct {
 	// URL is public_url's address on a company host.
 	URL *URL `json:"url,omitempty"`
 
-	// Seat is the seat an agent check asks, Ask what it is to verify.
+	// Seat is the seat an agent check asks, Ask what it is to verify, and
+	// Item the work item that asks it, set by the engine once it exists.
 	Seat string `json:"seat,omitempty"`
 	Ask  string `json:"ask,omitempty"`
+	Item string `json:"item,omitempty"`
 
 	Cond Condition `json:"cond,omitzero"`
 }
@@ -139,8 +140,8 @@ type Spec struct {
 type URL struct {
 	// Host is one of the company's public hosts ([PublicHosts]).
 	Host string `json:"host,omitempty"`
-	// Path is held to the tail grammar: unreserved segments, at most
-	// [MaxSegments] of them and [MaxPathBytes] in all.
+	// Path is held to the tail grammar an outside link's path is
+	// ([outside.CheckPath]).
 	Path string `json:"path,omitempty"`
 	// Listing is a Google Play package the company holds, read at
 	// play.google.com/store/apps/details?id=<package>.
@@ -199,9 +200,6 @@ const (
 var (
 	ErrInvalid  = errors.New("check: the check is not valid")
 	ErrNotBound = errors.New("check: the target is not one the company holds")
-	// ErrNotEvaluated is an agent check handed to Evaluate: its seat answers it
-	// on its work item.
-	ErrNotEvaluated = errors.New("check: an agent check is answered by its seat, not evaluated by the engine")
 )
 
 // typedValue is the shape of a string Observed may carry: a status, an id, a

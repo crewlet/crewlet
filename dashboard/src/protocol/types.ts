@@ -3985,6 +3985,8 @@ export interface WorkItem {
   start_at?: string;
   /** Why the item waits until `start_at`, in one line, as whoever set the wait said it. */
   wait_reason?: string;
+  /** The assignee's typed answer to the check the item asks it to make, absent until it answers. */
+  verified?: WorkVerification;
   due_at?: string;
   due_all_day?: boolean;
   estimate_minutes?: number;
@@ -4076,12 +4078,77 @@ export interface WorkFieldValue {
   undeclared?: boolean;
 }
 
+/** A seat's typed answer to the check its item asks it to make. `evidence` is
+ *  one line of the seat's own words, shown as its words. `outcome` is
+ *  `passed`, `failed` or `unknown`, a plain string so a newer build's value
+ *  decodes. */
+export interface WorkVerification {
+  outcome: string;
+  evidence?: string;
+  by: string;
+  at: string;
+}
+
+/** The check a watch runs, as the engine bound it: only its kind's fields are
+ *  set. A screen names a watch by its `said`, never by these. */
+export interface WorkCheckSpec {
+  kind: string;
+  route?: string;
+  path?: Record<string, string>;
+  field?: string;
+  integration?: string;
+  requirement?: string;
+  probe?: string;
+  target?: Record<string, string>;
+  url?: { host?: string; path?: string; listing?: string };
+  seat?: string;
+  ask?: string;
+  item?: string;
+  cond?: { op: string; value?: string };
+}
+
+/** One reading a watch kept: its outcome (`passed`, `failed`, `unknown` or
+ *  `error`), the engine's sentence, and the typed value it read, absent where
+ *  that value was words or nothing was read. */
+export interface WorkCheckResult {
+  outcome: string;
+  said: string;
+  observed?: string;
+  at: string;
+}
+
+/** A check the engine runs on the item's behalf with no model turn, waking the
+ *  item when the result changes or matches (ADR-0162). `said` is the check in
+ *  the engine's words; `first` and `last` are null until a run keeps one; the
+ *  next run is the coordination store's and not on this wire. `ended` is null
+ *  while the watch runs, and `end` then says how it ended (`woke`, `expired`,
+ *  `left` or `stopped`). */
+export interface WorkWatch {
+  id: string;
+  task: string;
+  seat: string;
+  check: WorkCheckSpec;
+  every_seconds: number;
+  until: string;
+  wake_on: string;
+  said: string;
+  first: WorkCheckResult | null;
+  last: WorkCheckResult | null;
+  ended: string | null;
+  end: string;
+  ended_by: string;
+  created_by: string;
+  created_at: string;
+}
+
 export interface WorkItemDetail {
   task: WorkItem;
   comments?: WorkComment[];
   history?: WorkChange[];
   /** The item's recorded flow, newest first, read with `history`. */
   flow_history?: WorkFlowEntry[];
+  /** The watches on the item, running ones first, then the latest ended. */
+  watches?: WorkWatch[];
   /** What the tasks this answer's `history` POINTS AT are called, id to item
    *  key — the same map `WorkActivityAnswer.keys` carries, asked of one task's
    *  own rows.

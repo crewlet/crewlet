@@ -5806,6 +5806,24 @@ span.list-position-step {
   gap: var(--spacing-2);
   min-height: var(--size-control-sm);
 }
+/* A watch's words shrink and wrap, even a long repository name, so its Stop
+   keeps its place inside the rail; two watches stand apart. */
+.task-watch + .task-watch {
+  margin-top: var(--spacing-3);
+}
+.task-watch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+}
+.task-watch-row > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.task-watch-row > :last-child {
+  flex: none;
+}
 .task-peek .task-rail-body {
   padding-bottom: var(--spacing-2);
 }

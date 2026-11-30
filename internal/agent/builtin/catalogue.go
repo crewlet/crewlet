@@ -249,6 +249,7 @@ var filed = []struct {
 	{ReviewDelegatedTool, GroupWork, GateDelegate, reachesNoVendor},
 	{MergeWorkItemTool, GroupWork, GateWorklet, reachesNoVendor},
 	{worklet.MoveWorkItemTool, GroupWork, GateProjectLead, reachesNoVendor},
+	{worklet.WatchWorkItemTool, GroupWork, GateWorklet, reachesNoVendor},
 
 	{worklet.ListProjectsTool, GroupProjects, GateWorklet, reachesNoVendor},
 	{worklet.DescribeProjectTool, GroupProjects, GateWorklet, reachesNoVendor},

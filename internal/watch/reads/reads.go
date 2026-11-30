@@ -1,0 +1,303 @@
+// Package reads is what a watch reads with for one seat: the vendor probes
+// the engine's credentials hold, the probers that run them, and the
+// company's values a check is bound to (internal/check's Bounds). The caller
+// hands in what only the engine holds (its HTTP client, its Google Play
+// product, what its atlas read), so this package imports no store and no
+// engine package.
+//
+// # Two reads
+//
+// [For] is a registration's: it asks each prober whether its credential
+// holds each probe's read, so a check is offered only where it can run.
+// [ForRuns] is a running watch's, whose check was validated when it was
+// registered: it asks no prober, since each answer is a vendor call or more
+// and a run's own read answers a credential that lost the permission.
+//
+// # Values are the company's
+//
+// Every bound value is read from config or from what the caller's atlas
+// read took from an integration's own claims, never a value a model named.
+// An agent check is not watchable, so no seat is a bound value.
+package reads
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/crewlet/crewlet/internal/check"
+	"github.com/crewlet/crewlet/internal/cloudflare"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/datadog"
+	"github.com/crewlet/crewlet/internal/envref"
+	"github.com/crewlet/crewlet/internal/expo"
+	"github.com/crewlet/crewlet/internal/github"
+	"github.com/crewlet/crewlet/internal/googlecloud"
+	"github.com/crewlet/crewlet/internal/googleplay"
+	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/logging"
+)
+
+var log = logging.Get("watch.reads")
+
+// Deps is what the caller hands in.
+type Deps struct {
+	// HTTP reaches the vendors; nil takes each client's own.
+	HTTP *http.Client
+	// GooglePlay is the engine's Google Play product, nil where it runs none.
+	GooglePlay *googleplay.Product
+	// Atlas reads the company's targets the engine's atlas holds; nil reads
+	// none.
+	Atlas func(ctx context.Context) (AtlasValues, error)
+}
+
+// AtlasValues are the company's targets the atlas holds, each taken from an
+// integration's own claims.
+type AtlasValues struct {
+	// Repos are GitHub repositories as owner/name.
+	Repos []string
+	// ExpoProjects are Expo project slugs.
+	ExpoProjects []string
+	// Zones are Cloudflare zones.
+	Zones []string
+	// Monitors are Datadog monitor ids.
+	Monitors []string
+	// Addresses are public host names a vendor serves the company at.
+	Addresses []string
+}
+
+// Reads are what one seat's watch reads with.
+type Reads struct {
+	// Probes are the declared probes offered, Probers what runs each
+	// integration's, by its kind.
+	Probes  check.Probes
+	Probers map[string]check.Prober
+	// Bounds are what a check is validated against, Probes among them.
+	Bounds check.Bounds
+}
+
+// For is seat's reads for a registration: every probe offered is one its
+// prober's credential holds. An error is the atlas read failing.
+func For(ctx context.Context, c *config.Company, env *config.Resolver, seat string, d Deps) (Reads, error) {
+	r, err := open(ctx, c, env, seat, d)
+	if err != nil {
+		return Reads{}, err
+	}
+	r.Probes = held(ctx, r.Probers, declared())
+	r.Bounds.Probes = r.Probes
+	return r, nil
+}
+
+// ForRuns is seat's reads for running watches: every probe of an integration
+// with a prober, asking none whether it holds the read.
+func ForRuns(ctx context.Context, c *config.Company, env *config.Resolver, seat string, d Deps) (Reads, error) {
+	r, err := open(ctx, c, env, seat, d)
+	if err != nil {
+		return Reads{}, err
+	}
+	for _, p := range declared() {
+		if r.Probers[p.Integration] != nil {
+			r.Probes = append(r.Probes, p)
+		}
+	}
+	r.Bounds.Probes = r.Probes
+	return r, nil
+}
+
+// open builds the probers and the bounds but the probes.
+func open(ctx context.Context, c *config.Company, env *config.Resolver, seat string, d Deps) (Reads, error) {
+	if c == nil {
+		c = &config.Company{}
+	}
+	var held AtlasValues
+	if d.Atlas != nil {
+		var err error
+		if held, err = d.Atlas(ctx); err != nil {
+			return Reads{}, fmt.Errorf("watch/reads: read the company's targets from the atlas: %w", err)
+		}
+	}
+	return Reads{
+		Probers: probersOf(ctx, c, env, seat, d),
+		Bounds: check.Bounds{
+			Values: valuesOf(c, env, seat, held),
+			Hosts:  check.HostsOf(c, held.Zones, held.Addresses),
+		},
+	}, nil
+}
+
+// declared is every integration's declared probes, an integration's together.
+func declared() check.Probes {
+	var out check.Probes
+	for _, ps := range []check.Probes{github.Probes(), googleplay.Probes(), googlecloud.Probes(), expo.Probes(),
+		cloudflare.Probes(), datadog.Probes()} {
+		out = append(out, ps...)
+	}
+	return out
+}
+
+// held is each of declared whose prober holds its read, integrations asked at
+// once. A failed answer counts as not held, as does each later probe of its
+// integration, which is not asked again: a failure is logged once.
+func held(ctx context.Context, probers map[string]check.Prober, declared check.Probes) check.Probes {
+	byKind := map[string]check.Probes{}
+	var order []string
+	for _, p := range declared {
+		if probers[p.Integration] == nil {
+			continue
+		}
+		if _, seen := byKind[p.Integration]; !seen {
+			order = append(order, p.Integration)
+		}
+		byKind[p.Integration] = append(byKind[p.Integration], p)
+	}
+	kept := make([]check.Probes, len(order))
+	var wg sync.WaitGroup
+	for i, kind := range order {
+		wg.Go(func() {
+			for _, p := range byKind[kind] {
+				ok, err := probers[kind].Holds(ctx, p.Name)
+				if err != nil {
+					log.WarnContext(ctx, "watch_probe_holds_failed", "integration", kind, "probe", p.Name,
+						"error", err.Error())
+					return
+				}
+				if ok {
+					kept[i] = append(kept[i], p)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return slices.Concat(kept...)
+}
+
+// probersOf is each integration's prober the company connects. One that
+// cannot be built is left out and logged; one not connected is left out.
+func probersOf(ctx context.Context, c *config.Company, env *config.Resolver, seat string,
+	d Deps) map[string]check.Prober {
+
+	out := map[string]check.Prober{}
+	add := func(kind integration.Kind, build func() (check.Prober, error)) {
+		pr, err := build()
+		switch {
+		case errors.Is(err, integration.ErrNotConfigured):
+		case err != nil:
+			log.WarnContext(ctx, "watch_prober_unbuilt", "integration", string(kind), "error", err.Error())
+		default:
+			out[string(kind)] = pr
+		}
+	}
+	add(integration.KindGitHub, func() (check.Prober, error) { return github.NewProber(c, env, d.HTTP) })
+	add(integration.KindExpo, func() (check.Prober, error) { return expo.NewProber(c, env, d.HTTP) })
+	add(integration.KindCloudflare, func() (check.Prober, error) { return cloudflare.NewProber(c, env, d.HTTP) })
+	add(integration.KindDatadog, func() (check.Prober, error) { return datadog.NewProber(c, env, d.HTTP) })
+	add(integration.KindGoogleCloud, func() (check.Prober, error) {
+		client, err := googlecloud.ClientFor(c, env, d.HTTP)
+		if err != nil {
+			return nil, err
+		}
+		return googlecloud.NewProber(client, preparedProjects(c, env)), nil
+	})
+	if d.GooglePlay != nil && seat != "" {
+		out[string(integration.KindGooglePlay)] = googleplay.NewProber(d.GooglePlay, googleplay.AsSeat(seat))
+	}
+	return out
+}
+
+// valuesOf is the company's value of each bound parameter, by integration.
+func valuesOf(c *config.Company, env *config.Resolver, seat string, a AtlasValues) map[string]map[string][]string {
+	out := map[string]map[string][]string{}
+	put := func(kind integration.Kind, param string, lists ...[]string) {
+		var all []string
+		for _, list := range lists {
+			for _, v := range list {
+				if v = deref(env, v); v != "" {
+					all = append(all, v)
+				}
+			}
+		}
+		if len(all) == 0 {
+			return
+		}
+		slices.Sort(all)
+		if out[string(kind)] == nil {
+			out[string(kind)] = map[string][]string{}
+		}
+		out[string(kind)][param] = slices.Compact(all)
+	}
+	in := c.Integrations
+	var repos, apps, zones []string
+	if in.GitHub != nil && in.GitHub.Provisioning != nil {
+		repos = in.GitHub.Provisioning.Repos
+	}
+	if in.GooglePlay != nil {
+		apps = in.GooglePlay.Apps
+	}
+	if in.Cloudflare != nil && in.Cloudflare.Provisioning != nil {
+		zones = in.Cloudflare.Provisioning.Zones
+	}
+	put(integration.KindGitHub, "repo", repos, a.Repos)
+	put(integration.KindGooglePlay, "app", apps, seatApps(c, seat))
+	put(integration.KindGoogleCloud, "project", preparedProjects(c, env))
+	put(integration.KindExpo, "project", a.ExpoProjects)
+	put(integration.KindCloudflare, "zone", zones, a.Zones)
+	put(integration.KindDatadog, "monitor", a.Monitors)
+	return out
+}
+
+// seatApps are the Google Play apps seat's own block names, within the
+// company's list where it sets one.
+func seatApps(c *config.Company, seat string) []string {
+	if seat == "" {
+		return nil
+	}
+	for role := range c.EachRole() {
+		if role.Integrations.GooglePlay != nil && role.IdentityKey() == seat {
+			return role.Integrations.GooglePlay.Apps
+		}
+	}
+	return nil
+}
+
+// preparedProjects are the Google Cloud projects the company prepared for
+// Crewlet as config names them: the identity project and every seat's.
+func preparedProjects(c *config.Company, env *config.Resolver) []string {
+	var out []string
+	if g := c.Integrations.GoogleCloud; g != nil && g.Provisioning != nil {
+		out = append(out, g.Provisioning.IdentityProject)
+	}
+	for role := range c.EachRole() {
+		if g := role.Integrations.GoogleCloud; g != nil {
+			out = append(out, g.Projects...)
+		}
+	}
+	kept := out[:0]
+	for _, p := range out {
+		if p = deref(env, p); config.GoogleCloudProjectID(p) && !slices.Contains(kept, p) {
+			kept = append(kept, p)
+		}
+	}
+	slices.Sort(kept)
+	return kept
+}
+
+// deref is v with its `${VAR}` references resolved through env, "" where one
+// does not resolve.
+func deref(env *config.Resolver, v string) string {
+	v = strings.TrimSpace(v)
+	if !envref.Has(v) {
+		return v
+	}
+	if env == nil {
+		return ""
+	}
+	out, unresolved := env.Expand(v)
+	if len(unresolved) > 0 {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}

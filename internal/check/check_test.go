@@ -286,13 +286,33 @@ func TestAProbeReadsItsDeclaredFieldThroughTheIntegrationsProber(t *testing.T) {
 	}
 }
 
-// AN AGENT CHECK IS ITS SEAT'S TO ANSWER, never the engine's to evaluate.
-func TestAnAgentCheckIsNotEvaluatedByTheEngine(t *testing.T) {
+// answers holds items' answers as their seats gave them.
+type answers map[string]check.Answer
+
+func (a answers) Answer(_ context.Context, item string) (check.Answer, bool, error) {
+	got, ok := a[item]
+	return got, ok, nil
+}
+
+// AN AGENT CHECK IS ITS SEAT'S ANSWER on its item: unknown until it is asked
+// and until it answers, then the outcome it gave, never its words.
+func TestAnAgentCheckIsItsSeatsAnswer(t *testing.T) {
 	t.Parallel()
+	e := env(nil)
+	e.Answers = answers{"t-asked": {Outcome: check.OutcomePassed, By: "release", At: at}}
 	s := check.Spec{Kind: check.KindAgent, Seat: "release", Ask: "Verify it"}
-	res, err := check.Evaluate(context.Background(), s, env(nil), nil)
-	if !errors.Is(err, check.ErrNotEvaluated) || res.Outcome != check.OutcomeError {
-		t.Errorf("Evaluate = %+v, %v; want ErrNotEvaluated", res, err)
+	for item, want := range map[string]check.Outcome{"": check.OutcomeUnknown, "t-waiting": check.OutcomeUnknown,
+		"t-asked": check.OutcomePassed} {
+		s.Item = item
+		res, err := check.Evaluate(context.Background(), s, e, nil)
+		if err != nil || res.Outcome != want {
+			t.Errorf("item %q: %+v, %v; want %s", item, res, err, want)
+		}
+	}
+	e.Answers = answers{"t-odd": {Outcome: check.OutcomeError}}
+	s.Item = "t-odd"
+	if _, err := check.Evaluate(context.Background(), s, e, nil); !errors.Is(err, check.ErrInvalid) {
+		t.Errorf("an answer no seat may give = %v, want ErrInvalid", err)
 	}
 }
 

@@ -86,6 +86,8 @@ type Fleet struct {
 	// counter its revisions are drawn from.
 	atlasWakes        map[string]coord.AtlasWake
 	atlasWakeRevision uint64
+	// watchRuns is each running watch's run, by watch id.
+	watchRuns map[string][]byte
 	// conversationHolds is each seat's held conversations, by conversation key.
 	conversationHolds        map[uuid.UUID]map[string]coord.ConversationHold
 	conversationHoldRevision uint64
@@ -258,6 +260,7 @@ func NewFleet() *Fleet {
 		homeBoards:        map[string]homeBoard{},
 		instructions:      map[string]seatInstructions{},
 		atlasWakes:        map[string]coord.AtlasWake{},
+		watchRuns:         map[string][]byte{},
 		conversationHolds: map[uuid.UUID]map[string]coord.ConversationHold{},
 		sessionClaims:     map[string]coord.SessionClaim{},
 		seen:              map[string]seenMark{},

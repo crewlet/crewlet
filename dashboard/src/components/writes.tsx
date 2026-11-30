@@ -357,6 +357,38 @@ export function RestoreButton({
 }
 
 /**
+ * Stop a watch the engine runs for a task: it ends, and the wait it set comes
+ * off the task. The task's assignee, its project's lead or an admin may, as the
+ * engine decides on the task it reads.
+ */
+export function StopWatchButton({
+  item,
+  watch,
+  label,
+}: {
+  /** The task's address ([itemAddress]), for [RestoreButton]'s reason. */
+  item: string;
+  /** The watch's id. */
+  watch: string;
+  /** What the control and its toast call the watch: its words. */
+  label: string;
+}) {
+  const write = useAct("watch_work_item");
+  return (
+    <WriteButton
+      write={write}
+      size="small"
+      variant="ghost"
+      flush
+      aria-label={`Stop ${label}`}
+      onPress={() => void write.run({ item, stop: watch }, { done: `Stopped ${label}` })}
+    >
+      Stop
+    </WriteButton>
+  );
+}
+
+/**
  * Pin a saved view to your own strip, or take it off. A pin is per person:
  * it moves nobody else's sidebar.
  */

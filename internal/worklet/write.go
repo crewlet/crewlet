@@ -638,6 +638,11 @@ func (w *Writer) UpdateTask(ctx context.Context, opID, id, project string,
 	if err := patch.CheckDates(); err != nil {
 		return WriteResult{}, err
 	}
+	if patch.Verified != nil {
+		if err := patch.Verified.Check(); err != nil {
+			return WriteResult{}, err
+		}
+	}
 	return w.updateTask(ctx, opID, id, project, ifMatch, patch, kind, notify, nil)
 }
 
