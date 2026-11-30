@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -92,7 +93,18 @@ func (s *Service) requirementCheck(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	p, _ := iam.From(r.Context())
+	p, how := iam.From(r.Context())
+	switch how {
+	case iam.Resolved:
+	case iam.Unknown:
+		// WHO ASKS COULD NOT BE READ, which is no refusal of them: ask again.
+		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds,
+			httpjson.Detail{"reason": "who is asking could not be read just now"})
+		return
+	default:
+		httpjson.Fail(w, http.StatusForbidden, httpjson.CodeForbidden)
+		return
+	}
 	if refused := s.stepChecks.Take(string(kind)+"/"+field, iam.RecordOwner(p), 1); refused != nil {
 		scope := "person"
 		if refused.Scope == costlimit.ScopeShared {
