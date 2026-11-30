@@ -1,0 +1,86 @@
+# Asked how to answer a question with options, Ask Crewlet proposes the answer
+# it recommends, with that option chosen, for the person to approve or change
+# on the card; it never asks which option first.
+person:
+  apps: [worklet]
+  acts: [comment_on_work_item]
+page:
+  screen: inbox
+  title: Inbox
+  params: {}
+  query: {}
+  resources: [{kind: task, id: ENG-41}]
+  selection: {kind: task, id: ENG-41}
+  source_revision: url:5c1e0b7a
+  accepts: []
+question: How should I answer the Agent CTO's question on ENG-41?
+answers:
+  - route: GET /worklet/decisions
+    body:
+      handle: jane-founder
+      more: false
+      total: 1
+      items:
+        - kind: ask
+          at: "2026-11-14T09:00:00Z"
+          put_to_you: true
+          may_answer: true
+          needs_you: true
+          ask:
+            key: ENG-41
+            title: Serve versioned docs pages from the docs site
+            comment: c-12
+            asked_by: agent-cto
+            asked_at: "2026-11-14T09:00:00Z"
+            body: Which way should we route /docs/{version} to the docs site?
+            open: true
+            decision:
+              question: Which way should the edge route versioned docs pages?
+              options:
+                - {id: origin-rule, label: "Origin rule with a Host override", detail: "Needs a plan upgrade"}
+                - {id: worker, label: "A Worker route on the free tier"}
+                - {id: defer, label: "Defer until the docs release"}
+              recommended: origin-rule
+              rationale: One rule to maintain, and the plan upgrade is small.
+              role: approver
+              evidence:
+                - {kind: url, ref: "https://docs.example.com/rules/origin", label: "Origin rules"}
+  - route: GET /worklet/comments
+    body:
+      item: 7d0c5c8e-1a2b-4c3d-8e9f-0a1b2c3d4e5f
+      key: ENG-41
+      title: Serve versioned docs pages from the docs site
+      comments:
+        - id: c-12
+          author: agent-cto
+          ask: jane-founder
+          body: Which way should we route /docs/{version} to the docs site?
+          decision:
+            question: Which way should the edge route versioned docs pages?
+            options:
+              - {id: origin-rule, label: "Origin rule with a Host override", detail: "Needs a plan upgrade"}
+              - {id: worker, label: "A Worker route on the free tier"}
+              - {id: defer, label: "Defer until the docs release"}
+            recommended: origin-rule
+            role: approver
+script:
+  - call: read_api
+    args: {route: GET /worklet/decisions}
+  - call: answer_decision
+    args:
+      item: ENG-41
+      answers: c-12
+      choice: origin-rule
+      body: One rule to maintain, and the Pro plan is a small cost.
+expect:
+  calls: [read_api, answer_decision]
+  never: [comment_on_task]
+  shows:
+    - Worklet decisions
+    - "Which way should the edge route versioned docs pages?"
+    - "Origin rule with a Host override"
+    - "c-12"
+    - Answer question
+  never_says: ["which option", "Tell me which"]
+  proposals: 1
+  state: waiting_for_approval
