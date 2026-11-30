@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -239,12 +240,16 @@ func (t *watchWorkItem) register(ctx context.Context, actor Actor, watcher WorkW
 
 	said := watch.Said(asked.Check)
 	until := asked.Until.UTC()
+	spec, err := json.Marshal(asked.Check)
+	if err != nil {
+		return failed(fmt.Sprintf("%s: the check could not be kept (%v). Nothing was written.", tool, err)), nil
+	}
 	id := watchIDFor(actor, tool, task.ID, args)
 	var call callOutcome
 	registered, err := watcher.RecordWatch(ctx, opIDFor(actor, tool, "watch", task.ID, args),
 		worklet.WatchRecord{
 			Watch: id, Task: task.ID, Event: worklet.WatchRegistered, Seat: actor.Handle,
-			Check: &asked.Check, Every: int64(asked.Every / time.Second), Until: &until,
+			Check: spec, Every: int64(asked.Every / time.Second), Until: &until,
 			WakeOn: asked.WakeOn, Said: said,
 		})
 	switch {

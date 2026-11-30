@@ -2,8 +2,10 @@ package watch_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math/rand/v2"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -173,7 +175,8 @@ func newDuty(tr *fakeTracker, ev watch.Evaluator, clock *time.Time) *watch.Duty 
 }
 
 func running(wakeOn worklet.WakeOn) worklet.Watch {
-	return worklet.Watch{ID: "w-1", Task: "t-1", Seat: "release", Check: probeSpec(), Every: 300,
+	spec, _ := json.Marshal(probeSpec())
+	return worklet.Watch{ID: "w-1", Task: "t-1", Seat: "release", Check: spec, Every: 300,
 		Until: now.Add(48 * time.Hour), WakeOn: wakeOn}
 }
 
@@ -273,5 +276,31 @@ func TestAWatchEndsWithItsUntilOrItsItemAndBacksOffARateLimit(t *testing.T) {
 	_, _ = d2.Tick(context.Background())
 	if tr2.watches[0].End != worklet.WatchExpired || len(tr2.woken) != 0 {
 		t.Errorf("a watch past its until ended %q with wakes %v, want expired and none", tr2.watches[0].End, tr2.woken)
+	}
+}
+
+// A KEPT RESULT IS A CHECK'S RESULT: worklet keeps check.Result's fields under
+// the same JSON names, so a watch's record and the rail read what the check said.
+func TestAKeptResultIsTheChecksResult(t *testing.T) {
+	t.Parallel()
+	ck, kept := reflect.TypeFor[check.Result](), reflect.TypeFor[worklet.WatchResult]()
+	if ck.NumField() != kept.NumField() {
+		t.Fatalf("check.Result has %d fields and worklet.WatchResult %d", ck.NumField(), kept.NumField())
+	}
+	for i := range ck.NumField() {
+		a, b := ck.Field(i), kept.Field(i)
+		if a.Name != b.Name || a.Tag.Get("json") != b.Tag.Get("json") {
+			t.Errorf("field %d: check.Result %s %q, worklet.WatchResult %s %q", i, a.Name, a.Tag.Get("json"),
+				b.Name, b.Tag.Get("json"))
+		}
+	}
+	r := check.Result{Outcome: check.OutcomePassed, Said: "s", Observed: "200", Digest: "d", At: now}
+	if got := watch.Read(watch.Kept(r)); got == nil || *got != r {
+		t.Errorf("a result kept and read back = %+v, want %+v", got, r)
+	}
+	for _, o := range worklet.VerifiedOutcomes {
+		if !check.Outcome(o).Valid() || check.Outcome(o) == check.OutcomeError {
+			t.Errorf("a seat's answer %q is not one of check's outcomes a seat may give", o)
+		}
 	}
 }

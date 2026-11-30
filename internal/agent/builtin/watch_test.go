@@ -189,8 +189,8 @@ func TestARegistrationRecordsTheWatchThenSetsTheItemAside(t *testing.T) {
 	said := "watching github workflow run of acme/web deploy.yml"
 	if rec.Event != worklet.WatchRegistered || rec.Task != "i1" || rec.Seat != "eng" ||
 		rec.Every != 300 || rec.Until == nil || !rec.Until.Equal(until) ||
-		rec.WakeOn != worklet.WakeOnChange || rec.Said != said || rec.Check == nil ||
-		rec.Check.Target["repo"] != "acme/web" {
+		rec.WakeOn != worklet.WakeOnChange || rec.Said != said ||
+		!strings.Contains(string(rec.Check), `"repo":"acme/web"`) {
 		t.Errorf("the definition is %+v, want eng's watch of i1 every 300s until %s, waking on "+
 			"a change, in the engine's words", rec, until)
 	}
@@ -375,7 +375,7 @@ func TestAVerifiedAnswerIsTheAssigneesTypedResult(t *testing.T) {
 				t.Fatalf("the answer failed or wrote %d patches: %s", len(trk.patched), got.Output)
 			}
 			v := trk.patched[0].Verified
-			if v == nil || v.Outcome != check.OutcomePassed || v.Evidence != "the variable is set" ||
+			if v == nil || v.Outcome != worklet.VerifiedPassed || v.Evidence != "the variable is set" ||
 				v.By != "eng" || !v.At.Equal(watchNow) {
 				t.Errorf("the patch verifies %+v, want passed by eng at %s with its evidence", v, watchNow)
 			}

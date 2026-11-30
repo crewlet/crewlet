@@ -32,6 +32,7 @@
 package watch
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -208,5 +209,29 @@ func Wakes(w worklet.Watch, r check.Result) bool {
 // Changed reports whether r differs from the last result w kept, the one
 // fact a run writes a record for.
 func Changed(w worklet.Watch, r check.Result) bool {
-	return w.Last == nil || w.Last.Digest != r.Digest || w.Last.Outcome != r.Outcome
+	return w.Last == nil || w.Last.Digest != r.Digest || w.Last.Outcome != string(r.Outcome)
+}
+
+// Kept is r as a watch record keeps it.
+func Kept(r check.Result) *worklet.WatchResult {
+	return &worklet.WatchResult{Outcome: string(r.Outcome), Said: r.Said, Observed: r.Observed,
+		Digest: r.Digest, At: r.At}
+}
+
+// Read is a kept result as a check reads it, nil for none.
+func Read(r *worklet.WatchResult) *check.Result {
+	if r == nil {
+		return nil
+	}
+	return &check.Result{Outcome: check.Outcome(r.Outcome), Said: r.Said, Observed: r.Observed,
+		Digest: r.Digest, At: r.At}
+}
+
+// SpecOf is a watch's check, as its registration wrote it.
+func SpecOf(w worklet.Watch) (check.Spec, error) {
+	var s check.Spec
+	if err := json.Unmarshal(w.Check, &s); err != nil {
+		return check.Spec{}, fmt.Errorf("watch %s: its check does not decode: %w", w.ID, err)
+	}
+	return s, nil
 }

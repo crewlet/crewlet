@@ -29,10 +29,7 @@ func (a *Applier) applyWatch(ctx context.Context, tx *sql.Tx, c applyContext) (i
 	var err error
 	switch rec.Event {
 	case WatchRegistered:
-		spec, encErr := json.Marshal(rec.Check)
-		if encErr != nil {
-			return 0, fmt.Errorf("worklet: encode watch %s's check: %w", rec.Watch, encErr)
-		}
+		spec := rec.Check
 		res, err = tx.ExecContext(ctx, `
 			INSERT INTO tracker_watches
 				(id, task_id, seat, spec, every_seconds, until, wake_on, said, created_by,

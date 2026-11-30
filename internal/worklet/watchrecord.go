@@ -9,7 +9,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -89,20 +88,31 @@ type WatchRecord struct {
 	// whose item it wakes, the check, its cadence and its last instant, and
 	// what wakes it. Said is the check in the engine's words, the item's
 	// wait reason ("watching the latest deploy.yml run").
-	Seat   string      `json:"seat,omitempty"`
-	Check  *check.Spec `json:"check,omitempty"`
-	Every  int64       `json:"every_seconds,omitempty"`
-	Until  *time.Time  `json:"until,omitempty"`
-	WakeOn WakeOn      `json:"wake_on,omitempty"`
-	Said   string      `json:"said,omitempty"`
+	Seat   string          `json:"seat,omitempty"`
+	Check  json.RawMessage `json:"check,omitempty"`
+	Every  int64           `json:"every_seconds,omitempty"`
+	Until  *time.Time      `json:"until,omitempty"`
+	WakeOn WakeOn          `json:"wake_on,omitempty"`
+	Said   string          `json:"said,omitempty"`
 
 	// Result is a changed run's result, and an ended watch's last one.
-	Result *check.Result `json:"result,omitempty"`
+	Result *WatchResult `json:"result,omitempty"`
 
 	// End and By say why and by whom an ended watch ended (By empty for
 	// the engine).
 	End WatchEnd `json:"end,omitempty"`
 	By  string   `json:"by,omitempty"`
+}
+
+// WatchResult is a run's result as a watch keeps it: check.Result's fields and
+// wire shape, which internal/watch converts, since this package sits below
+// internal/check.
+type WatchResult struct {
+	Outcome  string    `json:"outcome"`
+	Said     string    `json:"said"`
+	Observed string    `json:"observed,omitempty"`
+	Digest   string    `json:"digest,omitempty"`
+	At       time.Time `json:"at"`
 }
 
 // MaxWatchSaid bounds a watch's words, which become the item's wait reason.
@@ -119,7 +129,7 @@ func (r WatchRecord) check() error {
 	switch r.Event {
 	case WatchRegistered:
 		switch {
-		case r.Seat == "" || r.Check == nil || r.Every <= 0 || r.Until == nil:
+		case r.Seat == "" || !json.Valid(r.Check) || r.Every <= 0 || r.Until == nil:
 			return invalid("watch %s's definition names no seat, check, cadence or until", r.Watch)
 		case !r.WakeOn.Valid():
 			return invalid("watch %s wakes on %q", r.Watch, r.WakeOn)
@@ -127,7 +137,7 @@ func (r WatchRecord) check() error {
 			return invalid("watch %s's words are empty or longer than %d bytes", r.Watch, MaxWatchSaid)
 		}
 	case WatchChanged:
-		if r.Result == nil || !r.Result.Outcome.Valid() {
+		if r.Result == nil || r.Result.Outcome == "" {
 			return invalid("watch %s's change carries no result", r.Watch)
 		}
 	case WatchEnded:
@@ -184,19 +194,19 @@ func (w *Writer) RecordWatch(ctx context.Context, opID string, rec WatchRecord) 
 
 // Watch is one watch as an item's detail and the watch duty read it.
 type Watch struct {
-	ID     string     `json:"id"`
-	Task   string     `json:"task"`
-	Seat   string     `json:"seat"`
-	Check  check.Spec `json:"check"`
-	Every  int64      `json:"every_seconds"`
-	Until  time.Time  `json:"until"`
-	WakeOn WakeOn     `json:"wake_on"`
-	Said   string     `json:"said"`
+	ID     string          `json:"id"`
+	Task   string          `json:"task"`
+	Seat   string          `json:"seat"`
+	Check  json.RawMessage `json:"check"`
+	Every  int64           `json:"every_seconds"`
+	Until  time.Time       `json:"until"`
+	WakeOn WakeOn          `json:"wake_on"`
+	Said   string          `json:"said"`
 
 	// First is the first result kept, the one a change is judged against;
 	// Last the latest kept. Each is nil until a run keeps one.
-	First *check.Result `json:"first"`
-	Last  *check.Result `json:"last"`
+	First *WatchResult `json:"first"`
+	Last  *WatchResult `json:"last"`
 
 	// Ended is nil while the watch runs.
 	Ended   *time.Time `json:"ended"`
@@ -224,17 +234,15 @@ func scanWatch(scan func(...any) error) (Watch, error) {
 		&first, &last, &ended, &w.End, &w.EndedBy, &w.CreatedBy, &created); err != nil {
 		return Watch{}, err
 	}
-	if err := json.Unmarshal([]byte(spec), &w.Check); err != nil {
-		return Watch{}, fmt.Errorf("worklet: watch %s's check does not decode: %w", w.ID, err)
-	}
+	w.Check = json.RawMessage(spec)
 	for _, r := range []struct {
 		col sql.NullString
-		to  **check.Result
+		to  **WatchResult
 	}{{first, &w.First}, {last, &w.Last}} {
 		if !r.col.Valid {
 			continue
 		}
-		var res check.Result
+		var res WatchResult
 		if err := json.Unmarshal([]byte(r.col.String), &res); err != nil {
 			return Watch{}, fmt.Errorf("worklet: watch %s's result does not decode: %w", w.ID, err)
 		}

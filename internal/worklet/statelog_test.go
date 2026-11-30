@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -402,8 +401,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		body, err := json.Marshal(worklet.WatchRecord{Watch: "carrying-watch", Task: "carrying",
 			Event: worklet.WatchRegistered, Seat: "ada", Every: 300, Until: &until,
 			WakeOn: worklet.WakeOnChange, Said: "watching the latest deploy.yml run",
-			Check: &check.Spec{Kind: check.KindPublicURL, URL: &check.URL{Host: "acme.example"},
-				Cond: check.Condition{Op: check.OpEquals, Value: "200"}}})
+			Check: json.RawMessage(`{"kind":"public_url","url":{"host":"acme.example"},"cond":{"op":"equals","value":"200"}}`)})
 		if err != nil {
 			return nil, err
 		}
@@ -413,7 +411,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	case "TaskPatch.Verified":
 		// A SEAT'S ANSWER TO ITS ITEM'S CHECK.
 		patch, err := json.Marshal(worklet.TaskPatch{Verified: &worklet.Verification{
-			Outcome: check.OutcomePassed, Evidence: "the log shows it", By: "ada", At: at}})
+			Outcome: worklet.VerifiedPassed, Evidence: "the log shows it", By: "ada", At: at}})
 		if err != nil {
 			return nil, err
 		}

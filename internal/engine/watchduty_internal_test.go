@@ -158,9 +158,11 @@ func TestATickRunsTheDueWatchesOverTheTracker(t *testing.T) {
 	spec := check.Spec{Kind: check.KindVendorProbe, Integration: "github", Probe: "workflow_run",
 		Target: map[string]string{"repo": "acme/web", "workflow": "deploy.yml"},
 		Cond:   check.Condition{Op: check.OpEquals, Value: "success"}}
-	first := &check.Result{Outcome: check.OutcomeFailed, Digest: "an earlier reading", At: now.Add(-time.Hour)}
+	first := &worklet.WatchResult{Outcome: string(check.OutcomeFailed), Digest: "an earlier reading",
+		At: now.Add(-time.Hour)}
+	specJSON, _ := json.Marshal(spec)
 	watchOn := func(id, item string) worklet.Watch {
-		return worklet.Watch{ID: id, Task: item, Seat: "sre", Check: spec, Every: 300, Until: now.Add(time.Hour),
+		return worklet.Watch{ID: id, Task: item, Seat: "sre", Check: specJSON, Every: 300, Until: now.Add(time.Hour),
 			WakeOn: worklet.WakeOnChange, Said: "watching github workflow run of acme/web", First: first, Last: first}
 	}
 	tracker := &fakeWatchTracker{

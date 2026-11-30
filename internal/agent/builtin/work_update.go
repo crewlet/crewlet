@@ -11,7 +11,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/caveat"
-	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -196,7 +195,7 @@ func readVerified(args map[string]any, actor Actor, before worklet.TaskDetail,
 				"Nothing was written.", UpdateWorkItemTool, clip(name))
 		}
 	}
-	outcome := check.Outcome(strings.TrimSpace(argString(fields, verifiedOutcomeArg)))
+	outcome := worklet.VerifiedOutcome(strings.TrimSpace(argString(fields, verifiedOutcomeArg)))
 	evidence := strings.TrimSpace(argString(fields, "evidence"))
 	switch {
 	case before.Task.Assignee != actor.Handle:

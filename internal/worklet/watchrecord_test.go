@@ -1,11 +1,12 @@
 package worklet_test
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -14,9 +15,8 @@ func watchDefinition(task string) worklet.WatchRecord {
 	until := wednesday.Add(48 * time.Hour)
 	return worklet.WatchRecord{Watch: "w-1", Task: task, Event: worklet.WatchRegistered, Seat: "release",
 		Every: 300, Until: &until, WakeOn: worklet.WakeOnChange, Said: "watching the latest deploy.yml run",
-		Check: &check.Spec{Kind: check.KindVendorProbe, Integration: "github", Probe: "workflow_run",
-			Target: map[string]string{"repo": "acme/web", "workflow": "deploy.yml"},
-			Cond:   check.Condition{Op: check.OpChanged}}}
+		Check: json.RawMessage(`{"kind":"vendor_probe","integration":"github","probe":"workflow_run",` +
+			`"target":{"repo":"acme/web","workflow":"deploy.yml"},"cond":{"op":"changed"}}`)}
 }
 
 func itemWatches(t *testing.T, r *roundTrip, id string) []worklet.Watch {
@@ -44,17 +44,17 @@ func TestAWatchKeepsItsFirstAndLatestResultUntilItEnds(t *testing.T) {
 			t.Fatalf("RecordWatch: %v", err)
 		}
 	}
-	result := func(op string, outcome check.Outcome, observed string, at time.Time) {
+	result := func(op string, outcome, observed string, at time.Time) {
 		t.Helper()
 		if _, err := r.writer.RecordWatch(t.Context(), op, worklet.WatchRecord{Watch: "w-1", Task: "t-w",
-			Event: worklet.WatchChanged, Result: &check.Result{Outcome: outcome, Observed: observed,
+			Event: worklet.WatchChanged, Result: &worklet.WatchResult{Outcome: outcome, Observed: observed,
 				Digest: observed, At: at}}); err != nil {
 			t.Fatalf("RecordWatch %s: %v", op, err)
 		}
 	}
-	result("op-r1", check.OutcomeUnknown, "in_progress", wednesday.Add(time.Minute))
-	result("op-r2", check.OutcomePassed, "success", wednesday.Add(10*time.Minute))
-	result("op-stale", check.OutcomeFailed, "failure", wednesday.Add(5*time.Minute))
+	result("op-r1", "unknown", "in_progress", wednesday.Add(time.Minute))
+	result("op-r2", "passed", "success", wednesday.Add(10*time.Minute))
+	result("op-stale", "failed", "failure", wednesday.Add(5*time.Minute))
 	r.drain()
 
 	watches := itemWatches(t, r, "t-w")
@@ -62,7 +62,7 @@ func TestAWatchKeepsItsFirstAndLatestResultUntilItEnds(t *testing.T) {
 		t.Fatalf("the item has %d watches, want the one registered twice", len(watches))
 	}
 	w := watches[0]
-	if !w.Active() || w.Seat != "release" || w.Every != 300 || w.Check.Probe != "workflow_run" ||
+	if !w.Active() || w.Seat != "release" || w.Every != 300 || !strings.Contains(string(w.Check), `"probe":"workflow_run"`) ||
 		w.First == nil || w.First.Observed != "in_progress" || w.Last == nil || w.Last.Observed != "success" {
 		t.Fatalf("the watch = %+v, want running, its first result kept and its latest the newest", w)
 	}
@@ -71,7 +71,7 @@ func TestAWatchKeepsItsFirstAndLatestResultUntilItEnds(t *testing.T) {
 		Event: worklet.WatchEnded, End: worklet.WatchStopped, By: "ada"}); err != nil {
 		t.Fatalf("end: %v", err)
 	}
-	result("op-late", check.OutcomeFailed, "failure", wednesday.Add(time.Hour))
+	result("op-late", "failed", "failure", wednesday.Add(time.Hour))
 	if _, err := r.writer.RecordWatch(t.Context(), "op-end-again", worklet.WatchRecord{Watch: "w-1",
 		Task: "t-w", Event: worklet.WatchEnded, End: worklet.WatchExpired}); err != nil {
 		t.Fatalf("end again: %v", err)
@@ -146,7 +146,7 @@ func TestASeatsVerifiedAnswerIsKeptOnItsItem(t *testing.T) {
 		t.Fatalf("CreateTask: %v", err)
 	}
 	r.drain()
-	answer := worklet.Verification{Outcome: check.OutcomePassed, Evidence: "the log shows EXPERIMENT_FLAG=variant",
+	answer := worklet.Verification{Outcome: worklet.VerifiedPassed, Evidence: "the log shows EXPERIMENT_FLAG=variant",
 		By: "release", At: wednesday}
 	if _, err := r.writer.UpdateTask(t.Context(), "op-verify", "t-v", "ENG", 0,
 		worklet.TaskPatch{Verified: &answer}, worklet.ChangeFields, nil); err != nil {
@@ -157,9 +157,9 @@ func TestASeatsVerifiedAnswerIsKeptOnItsItem(t *testing.T) {
 		t.Fatalf("the item's answer = %+v, want %+v", got, answer)
 	}
 	for _, bad := range []worklet.Verification{
-		{Outcome: check.OutcomeError, By: "release", At: wednesday},
-		{Outcome: check.OutcomePassed, Evidence: "line one\nline two", By: "release", At: wednesday},
-		{Outcome: check.OutcomePassed},
+		{Outcome: "error", By: "release", At: wednesday},
+		{Outcome: worklet.VerifiedPassed, Evidence: "line one\nline two", By: "release", At: wednesday},
+		{Outcome: worklet.VerifiedPassed},
 	} {
 		if _, err := r.writer.UpdateTask(t.Context(), "op-bad", "t-v", "ENG", 0,
 			worklet.TaskPatch{Verified: &bad}, worklet.ChangeFields, nil); !errors.Is(err, worklet.ErrInvalid) {

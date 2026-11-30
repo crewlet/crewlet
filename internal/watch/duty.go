@@ -117,7 +117,11 @@ func (d *Duty) one(ctx context.Context, w worklet.Watch, t *Tally) error {
 	}
 	t.Run++
 	every := time.Duration(w.Every) * time.Second
-	result, runErr := d.Check.Evaluate(ctx, w.Seat, w.Check, w.First)
+	spec, err := SpecOf(w)
+	if err != nil {
+		return err
+	}
+	result, runErr := d.Check.Evaluate(ctx, w.Seat, spec, Read(w.First))
 	backoff := 1
 	switch {
 	case runErr != nil && d.Limited != nil && d.Limited(runErr):
@@ -137,7 +141,7 @@ func (d *Duty) one(ctx context.Context, w worklet.Watch, t *Tally) error {
 	if Changed(w, result) {
 		t.Changed++
 		if err := d.Watches.RecordWatch(ctx, opID(w.ID, "changed", result.At), worklet.WatchRecord{
-			Watch: w.ID, Task: w.Task, Event: worklet.WatchChanged, Result: &result}); err != nil {
+			Watch: w.ID, Task: w.Task, Event: worklet.WatchChanged, Result: Kept(result)}); err != nil {
 			return err
 		}
 	}
@@ -152,11 +156,11 @@ func (d *Duty) one(ctx context.Context, w worklet.Watch, t *Tally) error {
 	if err := d.Watches.Wake(ctx, opID(w.ID, "wake", now), w.Task, said); err != nil {
 		return err
 	}
-	return d.end(ctx, w, worklet.WatchWoke, &result)
+	return d.end(ctx, w, worklet.WatchWoke, Kept(result))
 }
 
 // end records w's end and drops its instants.
-func (d *Duty) end(ctx context.Context, w worklet.Watch, why worklet.WatchEnd, last *check.Result) error {
+func (d *Duty) end(ctx context.Context, w worklet.Watch, why worklet.WatchEnd, last *worklet.WatchResult) error {
 	if err := d.Watches.RecordWatch(ctx, opID(w.ID, "ended", time.Time{}), worklet.WatchRecord{
 		Watch: w.ID, Task: w.Task, Event: worklet.WatchEnded, End: why, Result: last}); err != nil {
 		return err
