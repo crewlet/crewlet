@@ -553,10 +553,10 @@ export function LiveNow() {
                   ]}
                   what="this activity"
                 />
+                {/* A COUNT STILL BEING READ IS A SKELETON: drawn from no answer,
+                    every cell at the baseline said nothing had happened. */}
                 <div className="live-strip">
-                  {series.error && !series.data ? (
-                    <QueryState error={series.error} refusal={series.refusal} loading={false} />
-                  ) : (
+                  {series.data ? (
                     <ActivityStrip
                       buckets={strip}
                       label={`Events over the last ${windowLabel(range.window)}`}
@@ -564,6 +564,10 @@ export function LiveNow() {
                         `${plural(total, "event")} over ${buckets} buckets, ${peak} in the busiest.`
                       }
                     />
+                  ) : series.error ? (
+                    <QueryState error={series.error} refusal={series.refusal} loading={false} />
+                  ) : (
+                    <Skeleton variant="text" rows={2} label="Counting the events" />
                   )}
                 </div>
                 {seat && seatEvents.error && !seatEvents.data ? (

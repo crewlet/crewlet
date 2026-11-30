@@ -810,6 +810,42 @@ test("the strip asks for its cells' edges, again only as a cell turns", async ()
   }
 });
 
+// THE STRIP IS A SKELETON UNTIL ITS COUNT IS READ. Drawn from no answer, every
+// cell at the baseline said nothing had happened in the window, a claim nobody
+// had made; the count that lands draws it.
+//
+// Mutation: draw the strip whenever no refusal stands, and it is drawn empty
+// while the count is still being read.
+test("the strip is a skeleton, never an empty strip, until its count is read", async () => {
+  let count: (series: unknown) => void = () => {};
+  mount({
+    answers: {
+      event_series: () =>
+        new Promise((resolve) => {
+          count = resolve;
+        }),
+    },
+  });
+  const card = await waitFor(() => {
+    const at = cardOf("Activity");
+    expect(at.textContent).toContain("Counting the events");
+    return at;
+  });
+  expect(within(card).queryByRole("img", { name: /buckets/ })).toBeNull();
+  await act(async () => {
+    count({
+      bucket: "minute",
+      since: ago(3_600_000),
+      until: ago(0),
+      bars: [],
+      total: 0,
+      by_category: {},
+    });
+  });
+  expect(within(card).getByRole("img", { name: /buckets/ })).toBeTruthy();
+  expect(card.textContent).not.toContain("Counting the events");
+});
+
 // A TURN ON NO ITEM SAYS WHAT WOKE IT. The row read "Search Engineer
 // Executing" and stopped, which says the seat is busy and nothing about with
 // what; the trigger rides every phase frame, so it is always there to say.
