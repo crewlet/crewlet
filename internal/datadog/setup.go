@@ -259,12 +259,12 @@ func Guide() setup.Guide {
 		Summary: "Crewlet registers a webhook so alerts reach your agents, and gives each agent its own " +
 			"Datadog account.",
 		Prepare: []setup.Step{
-			{Title: "Sign in to Datadog", Where: "Datadog",
+			{ID: "sign-in-to-datadog", Title: "Sign in to Datadog", Where: "Datadog",
 				Text: vendortext.Plain("Sign in to Datadog as someone who can manage users and roles.")},
-			{Title: "Create the two keys", Where: "Datadog", Text: vendortext.Of(vendortext.W("Create a key on your "),
+			{ID: "create-the-two-keys", Title: "Create the two keys", Where: "Datadog", Text: vendortext.Of(vendortext.W("Create a key on your "),
 				vendortext.W("API keys page").At(apiKeysURL), vendortext.W(" and one on your "),
 				vendortext.W("application keys page").At(appKeysURL), vendortext.W(".")), Yields: "app_key"},
-			{Title: "Paste both keys", Where: setup.Here, Text: vendortext.Plain("Paste both here and test them."),
+			{ID: "paste-both-keys", Title: "Paste both keys", Where: setup.Here, Text: vendortext.Plain("Paste both here and test them."),
 				Asks: []string{"site", "api_key", "app_key"}},
 		},
 	}

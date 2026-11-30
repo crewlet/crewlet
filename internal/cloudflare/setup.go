@@ -91,14 +91,14 @@ func Guide() setup.Guide {
 		Summary: "Crewlet gives each agent its own Cloudflare API token, scoped to your zones, and rolls, " +
 			"narrows and deletes it for you.",
 		Prepare: []setup.Step{
-			{Text: vendortext.Of(vendortext.W("Create an account API token on your "),
+			{ID: "create-an-account-api-token", Text: vendortext.Of(vendortext.W("Create an account API token on your "),
 				vendortext.W("account API tokens page").At(apiTokensURL), vendortext.W(".")), Yields: "api_token"},
-			{Text: vendortext.Plain("Give it these account permissions:"), Grants: account},
-			{Text: vendortext.Plain("And these zone permissions, on all zones:"), Grants: zone},
+			{ID: "give-it-these-account-permissions", Text: vendortext.Plain("Give it these account permissions:"), Grants: account},
+			{ID: "and-these-zone-permissions-on", Text: vendortext.Plain("And these zone permissions, on all zones:"), Grants: zone},
 			// OPTIONAL, AND SAID SO (ADR-0145): a token without them is whole.
-			{Text: vendortext.Plain("Optional, to see " + words.And(atlasShows()) + " in Atlas, also give it these account permissions:"),
+			{ID: "optional-to-see", Text: vendortext.Plain("Optional, to see " + words.And(atlasShows()) + " in Atlas, also give it these account permissions:"),
 				Grants: atlasGrants()},
-			{Text: vendortext.Plain("Paste the token here and test it.")},
+			{ID: "paste-the-token-here-and", Text: vendortext.Plain("Paste the token here and test it.")},
 		},
 		Caution: &setup.Caution{
 			Title: "The token holds every permission an agent can be given",

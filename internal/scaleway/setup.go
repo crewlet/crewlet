@@ -120,15 +120,16 @@ func Guide() setup.Guide {
 		Summary: "Crewlet gives each agent its own Scaleway IAM application and API key, and rotates, " +
 			"narrows and deletes them for you.",
 		Prepare: []setup.Step{
-			{Text: vendortext.Of(vendortext.W("Create an IAM application named crewlet-provisioner on your "),
+			{ID: "create-an-iam-application-named", Text: vendortext.Of(vendortext.W("Create an IAM application named crewlet-provisioner on your "),
 				vendortext.W("IAM applications page").At(ApplicationsURL), vendortext.W("."))},
-			{Text: vendortext.Plain("Attach one policy to it at Organization scope, with:"), Grants: slices.Clone(provisionerSets)},
+			{ID: "attach-one-policy-to-it", Text: vendortext.Plain("Attach one policy to it at Organization scope, with:"), Grants: slices.Clone(provisionerSets)},
 			{
+				ID: "create-an-api-key-for",
 				Text: vendortext.Of(vendortext.W("Create an API key for the application on your "),
 					vendortext.W("API keys page").At(APIKeysURL), vendortext.W(", expiring in 30 days or less.")),
 				Yields: "secret_key",
 			},
-			{Text: vendortext.Plain("Paste the keys here and test them.")},
+			{ID: "paste-the-keys-here-and", Text: vendortext.Plain("Paste the keys here and test them.")},
 		},
 		Caution: &setup.Caution{
 			Title: "This key administers IAM for your whole Organization",

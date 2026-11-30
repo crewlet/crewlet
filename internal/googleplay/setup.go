@@ -43,6 +43,7 @@ func Guide() setup.Guide {
 		Prepare: append(googlegrowth.CloudSteps("Google Play", "the Google Play Android Developer and "+
 			"Developer Reporting APIs"),
 			setup.Step{
+				ID:    "invite-the-company-reader",
 				Title: "Invite the company reader", Where: "Play Console",
 				Text: vendortext.Of(vendortext.W("Invite the company reader below in "),
 					vendortext.UI("Play Console", "Users and permissions").At(usersURL), vendortext.W(" with "),
@@ -50,6 +51,7 @@ func Guide() setup.Guide {
 						"reports bucket ("), vendortext.UI("Download reports", "Copy Cloud Storage URI"), vendortext.W(")."))},
 			googlegrowth.AgentsOn("Google Play", "Apps"),
 			setup.Step{
+				ID:    "invite-each-agents-account",
 				Title: "Invite each agent's account", Where: "Play Console", Optional: true,
 				Text: vendortext.Plain("Invite the account on the agent's row in Play Console with the app " +
 					"permissions its level needs, or press Add it for me once a Play Console admin has signed in " +

@@ -163,7 +163,11 @@ func setupStepPreview(ctx context.Context, read proposal.Read, _ time.Time,
 		return proposal.Preview{}, fmt.Errorf("%w: %s's setup: %w", ErrPreviewRead, kind, bad)
 	}
 	in := PlanInput(kind)
-	in.Setup = s
+	in.Setup, in.State = s, setupplan.StateFrom(ctx)
+	if in.State.Stopped {
+		return proposal.Preview{}, fmt.Errorf("%w: the person stopped the %s plan; propose none of "+
+			"its steps unless they ask to start it again", ErrInvalidArguments, setupplan.Name(kind))
+	}
 	plan := setupplan.Build(in)
 	id := args.String("step")
 	step, ok := setupplan.Step(plan, id)

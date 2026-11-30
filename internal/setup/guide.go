@@ -21,6 +21,10 @@ type Guide struct {
 
 // Step is one thing to do to connect the tool, at the vendor or in Crewlet.
 type Step struct {
+	// ID names the step within its guide for good, so what a person did at
+	// it (a setup plan's check or skip) stays with it when steps move.
+	ID string `json:"id"`
+
 	// Title is the step in a few words, its heading; Where is the place it is
 	// taken, as the person names it ([Here] for Crewlet's own form). A guide
 	// gives both on every step or on none.

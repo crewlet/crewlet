@@ -195,14 +195,15 @@ func Guide() setup.Guide {
 		Summary: "Each agent gets its own service account in your group, so it owns what it builds. " +
 			"The token is kept so the accounts can be removed later.",
 		Prepare: []setup.Step{
-			{Text: vendortext.Of(vendortext.W("Find your "), vendortext.W("top-level group").At(groupsURL),
+			{ID: "find-your-top-level-group", Text: vendortext.Of(vendortext.W("Find your "), vendortext.W("top-level group").At(groupsURL),
 				vendortext.W(".")), Yields: "provisioning.group"},
 			{
+				ID: "as-a-group-owner-create",
 				Text: vendortext.Of(vendortext.W("As a group owner, create a "),
 					vendortext.W("legacy personal access token").At(legacyTokenURL), vendortext.W(" with:")),
 				Grants: []string{scopeAPI}, Yields: "admin_token",
 			},
-			{Text: vendortext.Plain("Paste it here and test it.")},
+			{ID: "paste-it-here-and-test", Text: vendortext.Plain("Paste it here and test it.")},
 		},
 	}
 }

@@ -197,13 +197,14 @@ func Guide() setup.Guide {
 			"creates the apps and you approve each install.",
 		Prepare: []setup.Step{
 			{
+				ID: "create-an-app-configuration-token",
 				Text: vendortext.Of(vendortext.W("Optionally, create an "),
 					vendortext.W("app configuration token").At("https://api.slack.com/reference/manifests#config-tokens"),
 					vendortext.W(" so Crewlet makes each agent's app.")),
 				Yields: "app_config_token",
 			},
-			{Text: vendortext.Plain("Without one, create each agent's app from the manifest in its block below.")},
-			{Text: vendortext.Plain("Install each app, and paste its Bot token and Signing secret."), Yields: "bot_token"},
+			{ID: "without-one-create-each-agents", Text: vendortext.Plain("Without one, create each agent's app from the manifest in its block below.")},
+			{ID: "install-each-app-and-paste", Text: vendortext.Plain("Install each app, and paste its Bot token and Signing secret."), Yields: "bot_token"},
 		},
 	}
 }

@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
-	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -93,16 +93,8 @@ func (s *Service) requirementCheck(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	p, how := iam.From(r.Context())
-	switch how {
-	case iam.Resolved:
-	case iam.Unknown:
-		// WHO ASKS COULD NOT BE READ, which is no refusal of them: ask again.
-		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds,
-			httpjson.Detail{"reason": "who is asking could not be read just now"})
-		return
-	default:
-		httpjson.Fail(w, http.StatusForbidden, httpjson.CodeForbidden)
+	p, ok := auth.Caller(w, r)
+	if !ok {
 		return
 	}
 	if refused := s.stepChecks.Take(string(kind)+"/"+field, iam.RecordOwner(p), 1); refused != nil {
@@ -129,6 +121,10 @@ func (s *Service) judgeRequirement(ctx context.Context, q AccessQuery, req setup
 		return StepUnchecked, "Crewlet cannot read what the vendor has registered; the first sign-in through " +
 			"it proves it."
 	case setup.KindConsent:
+		if req.Resolved == nil {
+			// THE GRANT COULD NOT BE READ, which says nothing of a sign-in.
+			return StepUnchecked, "Crewlet could not read the sign-in just now; check again in a moment."
+		}
 		if req.Present {
 			return StepDone, req.Label + " is signed in."
 		}

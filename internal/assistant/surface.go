@@ -396,6 +396,15 @@ func (s *surface) propose(ctx context.Context, tool catalog.Tool, args map[strin
 		r.ReadLimit = exec.PreviewMaxResponseBytes
 		return s.t.svc.dispatcher.Do(ctx, s.t.read, r)
 	}
+	if tool.Name == catalog.DoSetupStepTool {
+		// THE PLAN AS ITS CARD DRAWS IT: where the person took it.
+		t, terr := s.t.svc.transcripts.Transcript(ctx, s.t.person.ID, s.t.conversation)
+		if terr != nil {
+			s.t.stepEnd(ctx, step, wire.StepFailed, "Not proposed", nil, 0, 0)
+			return toolloop.ToolResult{}, terr
+		}
+		ctx = setupplan.WithState(ctx, setupplan.Latest(t, catalog.Args(args).String("integration")))
+	}
 	preview, err := tool.Preview(ctx, read, s.t.svc.now(), args)
 	if err == nil && !s.t.onSubject(scope, preview) {
 		err = fmt.Errorf("%w: this turn read a web page, so it prepares changes only to "+

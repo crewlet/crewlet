@@ -96,13 +96,15 @@ func Guide() setup.Guide {
 			"attributable to it.",
 		Prepare: []setup.Step{
 			{
+				ID: "find-the-account-or-organization",
 				Text: vendortext.Of(vendortext.W("Find the account or organization name on your "),
 					vendortext.W("Expo dashboard").At(outside.ExpoDashboardURL), vendortext.W(".")),
 				Yields: "account_name",
 			},
-			{Text: vendortext.Plain("Connect, then turn agents on from the Agents tab.")},
-			{Text: vendortext.Plain("Create each agent's robot at Expo when asked. The first robot's token proves the account.")},
+			{ID: "connect-then-turn-agents-on", Text: vendortext.Plain("Connect, then turn agents on from the Agents tab.")},
+			{ID: "create-each-agents-robot-at", Text: vendortext.Plain("Create each agent's robot at Expo when asked. The first robot's token proves the account.")},
 			{
+				ID: "optional-to-see-more-in",
 				Text: vendortext.Of(vendortext.W("Optional, to see more in Atlas: on the "),
 					vendortext.W("access tokens page").At(atlasTokensURL),
 					vendortext.W(", add one more robot named `"+AtlasRobotName+"`, for the atlas alone, with the role:")),

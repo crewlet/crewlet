@@ -61,10 +61,12 @@ func CloudSteps(name, apis string) []setup.Step {
 	w, ui := vendortext.W, vendortext.UI
 	return []setup.Step{
 		{
+			ID:    "connect-google-cloud-first",
 			Title: "Connect Google Cloud first", Where: setup.Here, Needs: integration.KindGoogleCloud,
 			Text: vendortext.Plain("Connect Google Cloud first; no project needs preparing for " + name + "."),
 		},
 		{
+			ID:    "turn-on",
 			Title: "Turn " + name + " on", Where: setup.Here, Asks: []string{"enabled"},
 			Text: vendortext.Of(w("Press "), ui("Connect"), w(" here. Crewlet turns on "+apis+" in the "+
 				"identity project and makes the company reader.")),
@@ -77,6 +79,7 @@ func CloudSteps(name, apis string) []setup.Step {
 func AgentsOn(name, scope string) setup.Step {
 	w, ui := vendortext.W, vendortext.UI
 	return setup.Step{
+		ID:    "turn-agents-on",
 		Title: "Turn agents on", Where: setup.Here,
 		Text: vendortext.Of(w("On the "), ui("Agents"), w(" tab, turn "), ui("On"), w(" each agent that should "+
 			"use "+name+", choose its "), ui("Access"), w(" level and "), ui(scope), w(", then press "),
@@ -98,7 +101,7 @@ func LateAccount(said string) setup.Trouble {
 // ClientStep is the step turning on api where a consent product's sign-in
 // client lives; the client itself is made once, on the Google page.
 func ClientStep(api string) setup.Step {
-	return setup.Step{Text: vendortext.Of(vendortext.W("Turn on the "+api+" in the Google Cloud project of your "+
+	return setup.Step{ID: "turn-on-the-api", Text: vendortext.Of(vendortext.W("Turn on the "+api+" in the Google Cloud project of your "+
 		"Google sign-in client, which is set once on the Google page's Settings tab ("),
 		vendortext.UI("Google Cloud", "Credentials").At(credentialsURL), vendortext.W(" shows its project)."))}
 }

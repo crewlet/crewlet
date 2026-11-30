@@ -33,13 +33,13 @@ func playSetup() exec.Response {
 					"where": []any{map[string]any{"ui": []any{"Users and permissions"}, "url": users}}}},
 		},
 		"prepare": []any{
-			map[string]any{"title": "Connect Google Cloud first", "where": "Crewlet", "needs": "google_cloud",
+			map[string]any{"id": "connect-google-cloud-first", "title": "Connect Google Cloud first", "where": "Crewlet", "needs": "google_cloud",
 				"connected": true, "text": []any{map[string]any{"text": "Connect Google Cloud first."}}},
-			map[string]any{"title": "Turn Google Play on", "where": "Crewlet", "asks": []any{"enabled"},
+			map[string]any{"id": "turn-google-play-on", "title": "Turn Google Play on", "where": "Crewlet", "asks": []any{"enabled"},
 				"text": []any{map[string]any{"text": "Press Connect here."}}},
-			map[string]any{"title": "Invite the company reader", "where": "Play Console",
+			map[string]any{"id": "invite-the-company-reader", "title": "Invite the company reader", "where": "Play Console",
 				"text": []any{map[string]any{"ui": []any{"Users and permissions"}, "url": users}}},
-			map[string]any{"title": "Invite each agent's account", "where": "Play Console", "optional": true,
+			map[string]any{"id": "invite-each-agents-account", "title": "Invite each agent's account", "where": "Play Console", "optional": true,
 				"text": []any{map[string]any{"text": "Invite each agent's account."}}},
 		}})
 }
@@ -129,7 +129,7 @@ func TestAPlanMovesOnlyWithTheSetupOrThePersonAndStaysWithTheConversation(t *tes
 	if _, err := move(assistant.PlanSkipStep, "enabled"); !errors.Is(err, assistant.ErrPlanStep) {
 		t.Errorf("skipping a needed step: %v, want it refused", err)
 	}
-	if _, err := move(assistant.PlanSkipStep, "guide-invite-each-agent-s-account"); err != nil {
+	if _, err := move(assistant.PlanSkipStep, "guide-invite-each-agents-account"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := move(assistant.PlanStop, ""); err != nil {
@@ -137,7 +137,7 @@ func TestAPlanMovesOnlyWithTheSetupOrThePersonAndStaysWithTheConversation(t *tes
 	}
 	reopened, err := f.Svc.Plan(ctx, admin, card, grant, assistant.PlanRead, "", "")
 	if err != nil || !reopened.Stopped || stepOf(reopened, "reader").State != wire.PlanDone ||
-		stepOf(reopened, "guide-invite-each-agent-s-account").State != wire.PlanSkipped {
+		stepOf(reopened, "guide-invite-each-agents-account").State != wire.PlanSkipped {
 		t.Fatalf("the plan read again = %+v, %v, want stopped, the reader done and step 4 skipped", reopened, err)
 	}
 	rig.mu.Lock()

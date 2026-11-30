@@ -42,12 +42,17 @@ function analytics(
   const required = over.required ?? false;
   const prepare: SetupStep[] = [
     {
+      id: "step-1",
       text: [{ text: "Connect Google Cloud first; no project needs preparing." }],
       needs: "google_cloud",
       connected: over.connected ?? false,
       done: false,
     },
-    { text: [{ text: "Add the company reader below to each property." }], done: false },
+    {
+      id: "step-2",
+      text: [{ text: "Add the company reader below to each property." }],
+      done: false,
+    },
   ];
   return {
     key: "google_analytics",

@@ -40,12 +40,14 @@ func Guide() setup.Guide {
 		Prepare: append(googlegrowth.CloudSteps("Search Console", "the Search Console, Site Verification and "+
 			"Indexing APIs"),
 			setup.Step{
+				ID:    "add-the-company-reader",
 				Title: "Add the company reader", Where: "Search Console",
 				Text: vendortext.Of(vendortext.W("Add the company reader below to each property as a "),
 					vendortext.UI("Restricted user"), vendortext.W(".")),
 			},
 			googlegrowth.AgentsOn("Search Console", "Sites"),
 			setup.Step{
+				ID:    "add-each-agents-account",
 				Title: "Add each agent's account", Where: "Search Console",
 				Text: vendortext.Plain("Add the account on the agent's row to each of its properties at the " +
 					"permission its level needs. Crewlet checks each agent's access on every pass."),

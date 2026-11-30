@@ -25,9 +25,9 @@ answers:
            hidden: true, default: "true", present: false, resolved: null,
            config_path: integrations.google_play.enabled}
       prepare:
-        - {title: Connect Google Cloud first, where: Crewlet, needs: google_cloud, connected: true,
+        - {id: connect-google-cloud-first, title: Connect Google Cloud first, where: Crewlet, needs: google_cloud, connected: true,
            done: true, text: [{text: Connect Google Cloud first.}]}
-        - {title: Turn Google Play on, where: Crewlet, asks: [enabled], done: false,
+        - {id: turn-google-play-on, title: Turn Google Play on, where: Crewlet, asks: [enabled], done: false,
            text: [{text: "Press Connect here."}]}
   - route: GET /setup/integrations/{kind}/places
     body: {kind: google_play, values: {}, places: []}
