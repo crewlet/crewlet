@@ -81,8 +81,8 @@ type Deps struct {
 	// one MCP server `crewlet` (ADR-0049): this process's tool-session host.
 	Sessions *toolsession.Host
 
-	// Probes are the vendor probes a plan's check may run; nil offers none.
-	Probes Probes
+	// Checks are what a plan's checks read with; nil binds nothing.
+	Checks CheckReads
 
 	// Now is injectable so a test pins every instant.
 	Now func() time.Time
@@ -93,7 +93,7 @@ type Deps struct {
 type Service struct {
 	node         string
 	company      Company
-	probes       Probes
+	checks       CheckReads
 	acts         func(ctx context.Context, p iam.Principal) ([]string, error)
 	models       Models
 	budget       Budget
@@ -177,7 +177,7 @@ func New(d Deps) (*Service, error) {
 		tap = d.Remote.Publish
 	}
 	s := &Service{
-		node: d.Node, company: d.Company, probes: d.Probes, acts: d.Acts, models: d.Models, budget: d.Budget,
+		node: d.Node, company: d.Company, checks: d.Checks, acts: d.Acts, models: d.Models, budget: d.Budget,
 		catalogue: d.Catalogue, transcripts: d.Transcripts,
 		records: d.Records, dispatcher: d.Dispatcher, revoker: d.Revoker, audit: d.Audit,
 		metrics: d.Metrics, remote: d.Remote, rate: d.Rate, files: d.Files,

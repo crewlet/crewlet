@@ -4,13 +4,15 @@ import (
 	"context"
 	"go/build"
 	"maps"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/check/reads"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/watch/reads"
+	"github.com/crewlet/crewlet/internal/googleplay"
 )
 
 // company is a company whose integrations name values but connect nothing,
@@ -104,8 +106,69 @@ func TestTheReadsImportNoStoreOrEngine(t *testing.T) {
 		for _, banned := range []string{"/internal/store", "/internal/engine", "/internal/coord",
 			"/internal/statelog", "/internal/worklet"} {
 			if strings.HasSuffix(imp, banned) || strings.Contains(imp, banned+"/") {
-				t.Errorf("internal/watch/reads imports %s", imp)
+				t.Errorf("internal/check/reads imports %s", imp)
 			}
 		}
+	}
+}
+
+// reader mints the company reader's token, reaching no vendor.
+type reader struct{}
+
+func (reader) GoogleReaderToken(context.Context, []string, *http.Client) (string, error) {
+	return "reader-token", nil
+}
+
+// playDoc is a company with Google Play on, its reader set up, and a seat
+// whose own Google Play is off.
+const playDoc = `
+name: Acme
+integrations:
+  google_cloud:
+    enabled: true
+    provisioning:
+      identity_project: acme-crewlet-id
+      provider: projects/123456789012/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine
+      federation_key: "${GOOGLE_CLOUD_FEDERATION_KEY}"
+  google_play:
+    enabled: true
+    apps: ["com.acme.app"]
+roles:
+  - name: Support
+    handle: support
+    integrations:
+      google_play: {enabled: false, apps: ["com.acme.app"]}
+`
+
+// THE AUTHORITY PICKS GOOGLE PLAY'S IDENTITY: a person reads as the company
+// reader and a seat as itself. Mutation: build no Play prober for a person,
+// or read a seat as the reader, and this fails.
+func TestTheAuthorityPicksGooglePlaysIdentity(t *testing.T) {
+	t.Parallel()
+	c, err := config.ParseCompanyDocument([]byte(playDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	play := googleplay.New(googleplay.Deps{Company: func() *config.Company { return c },
+		Env: func() *config.Resolver { return config.NewResolver(config.MapSource{}) }, Reader: reader{}})
+	offered := func(seat string) []string {
+		t.Helper()
+		r, err := reads.For(t.Context(), c, nil, seat, reads.Deps{GooglePlay: play})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, p := range r.Probes {
+			if p.Integration == "google_play" {
+				out = append(out, p.Name)
+			}
+		}
+		return out
+	}
+	if got := offered(reads.Person); !slices.Equal(got, []string{"track", "app_reachable"}) {
+		t.Errorf("a person is offered the Play probes %v, want the reader's track and app_reachable", got)
+	}
+	if got := offered("support"); len(got) != 0 {
+		t.Errorf("a seat whose Play is off is offered %v, want none", got)
 	}
 }

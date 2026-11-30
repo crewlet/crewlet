@@ -14,12 +14,13 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/check"
+	"github.com/crewlet/crewlet/internal/integration"
 )
 
-// Probes are the vendor probes the company's credentials hold, each with what
-// runs it as the engine reads that integration; nil offers none, and a plan's
-// vendor probe is refused as held by no credential.
-type Probes func(ctx context.Context) (check.Probes, map[string]check.Prober)
+// CheckReads are what a plan's checks read with as the person, built by the
+// engine as a watch's are (internal/check/reads): the bounds, their probes
+// asked of each prober where held, and the probers. nil binds nothing.
+type CheckReads func(ctx context.Context, held bool) (check.Bounds, map[string]check.Prober, error)
 
 // planCheckGap is the least time between two runs of one step's check by one
 // person: a vendor probe spends the integration's allowance, and a second
@@ -84,39 +85,61 @@ func (b *binder) Check(ctx context.Context, raw map[string]any) (map[string]any,
 	case s.Cond.Op == check.OpChanged:
 		return nil, fmt.Errorf("a change is watched, not checked once; check what it should become")
 	}
-	bounds := b.s.t.svc.checkBounds(ctx, b.s.t.read, s.Integration)
-	values := map[string]map[string][]string{}
-	if s.Integration != "" {
-		values[s.Integration] = b.valuesOf(ctx, s.Integration)
+	kind := s.Integration
+	if s.URL != nil && s.URL.Listing != "" {
+		kind = string(integration.KindGooglePlay) // a listing's app is a Google Play value
 	}
-	bounds.Values = values
+	bounds, err := b.s.t.svc.checkBounds(ctx, b.s.t.read, kind)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.Validate(bounds); err != nil {
 		return nil, err
 	}
 	return canonical(s), nil
 }
 
-// checkBounds are what a plan's check is held to for the person reading
-// through read: kind's requirements, the routes the API documents, the probes
-// held and the company's public hosts. Values are the caller's.
-func (s *Service) checkBounds(ctx context.Context, read exec.Grant, kind string) check.Bounds {
-	b := check.Bounds{Route: s.documentedRead, Requirements: map[string][]string{}}
-	if kind != "" {
-		if resp, err := s.dispatcher.Do(ctx, read, catalog.SetupRead(kind)); err == nil && resp.Status == http.StatusOK {
-			var setup plan.Setup
-			if json.Unmarshal(resp.Body, &setup) == nil {
-				for _, r := range setup.Requirements {
-					b.Requirements[kind] = append(b.Requirements[kind], r.Field)
-				}
-			}
+// checkBounds hold a plan's check for the person reading through read: the
+// documented routes, the company's hosts, and kind's requirements, probes and
+// values where the person may read kind's setup.
+func (s *Service) checkBounds(ctx context.Context, read exec.Grant, kind string) (check.Bounds, error) {
+	b := check.Bounds{Route: s.documentedRead, Requirements: map[string][]string{},
+		Values: map[string]map[string][]string{}}
+	var held check.Bounds
+	if s.checks != nil {
+		var err error
+		if held, _, err = s.checks(ctx, true); err != nil {
+			return check.Bounds{}, err
 		}
 	}
-	if s.probes != nil {
-		b.Probes, _ = s.probes(ctx)
+	b.Hosts = held.Hosts
+	if kind == "" {
+		return b, nil
 	}
-	c, _ := s.company()
-	b.Hosts = check.HostsOf(c, nil, nil)
-	return b
+	// THE PERSON'S OWN SETUP READ gates kind's probes and values, as it gates
+	// the integration's pages ([catalog.PlacesRead]).
+	resp, err := s.dispatcher.Do(ctx, read, catalog.SetupRead(kind))
+	switch {
+	case err != nil:
+		return check.Bounds{}, fmt.Errorf("read %s's setup: %w", kind, err)
+	case resp.Status != http.StatusOK:
+		return b, nil
+	}
+	var setup plan.Setup
+	if json.Unmarshal(resp.Body, &setup) == nil {
+		for _, r := range setup.Requirements {
+			b.Requirements[kind] = append(b.Requirements[kind], r.Field)
+		}
+	}
+	for _, p := range held.Probes {
+		if p.Integration == kind {
+			b.Probes = append(b.Probes, p)
+		}
+	}
+	if v := held.Values[kind]; v != nil {
+		b.Values[kind] = v
+	}
+	return b, nil
 }
 
 // documentedRead reports whether pattern is a GET route of the API's table.
@@ -137,11 +160,13 @@ func (s *Service) runCheck(ctx context.Context, read exec.Grant, step wire.PlanS
 		return wire.PlanCheck{}, err
 	}
 	env := check.Env{Routes: routeReader{dispatcher: s.dispatcher, read: read}, Now: s.now}
-	if s.probes != nil {
-		env.Probes, env.Probers = s.probes(ctx)
+	if s.checks != nil {
+		var held check.Bounds
+		if held, env.Probers, err = s.checks(ctx, false); err != nil {
+			return wire.PlanCheck{}, err
+		}
+		env.Probes, env.Hosts = held.Probes, held.Hosts
 	}
-	c, _ := s.company()
-	env.Hosts = check.HostsOf(c, nil, nil)
 	result, err := check.Evaluate(ctx, spec, env, nil)
 	if err != nil && result.Outcome == "" {
 		return wire.PlanCheck{}, err

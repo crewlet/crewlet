@@ -1,6 +1,8 @@
 package assistant_test
 
 import (
+	"context"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +16,9 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/evals"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/check"
+	"github.com/crewlet/crewlet/internal/datadog"
+	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -181,5 +186,99 @@ func TestAPlansCheckReadsAsThePersonAndDecidesItsStep(t *testing.T) {
 	defer rig.mu.Unlock()
 	if !slices.Contains(rig.seen, "GET /agents/qa") {
 		t.Errorf("the rig saw %v, want the agent read through the person's grant", rig.seen)
+	}
+}
+
+// runProber reads every workflow's latest run as a success, counting its runs.
+type runProber struct {
+	mu   sync.Mutex
+	runs int
+}
+
+func (p *runProber) Holds(context.Context, string) (bool, error) { return true, nil }
+
+func (p *runProber) Run(context.Context, string, map[string]string) (check.Observation, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.runs++
+	return check.Observation{Values: map[string]string{"conclusion": "success"}}, nil
+}
+
+// A PLAN'S CHECK IS BOUND BY THE ENGINE'S CHECK READS, gated by the person's
+// setup read. Mutation: bind a plan's hosts or values from anything but those
+// reads, or skip the person's setup read, and this fails.
+func TestAPlansCheckIsBoundByTheEnginesCheckReadsAsThePerson(t *testing.T) {
+	t.Parallel()
+	prober := &runProber{}
+	reads := func(context.Context, bool) (check.Bounds, map[string]check.Prober, error) {
+		return check.Bounds{Probes: slices.Concat(github.Probes(), datadog.Probes()),
+			Values: map[string]map[string][]string{"github": {"repo": {"acme/web"}},
+				"datadog": {"monitor": {"4242"}}, "google_play": {"app": {"com.acme.mobile"}}},
+			Hosts: check.PublicHosts{Exact: []string{"status.acme-hosted.example"}},
+		}, map[string]check.Prober{"github": prober}, nil
+	}
+	handler := func(r exec.Request) exec.Response {
+		switch r.Method + " " + r.Path {
+		case "GET /setup/integrations/github", "GET /setup/integrations/google_play":
+			return evals.JSON(map[string]any{"key": strings.TrimPrefix(r.Path, "/setup/integrations/"),
+				"requirements": []any{}})
+		case "GET /setup/integrations/datadog":
+			return exec.Response{Status: http.StatusForbidden, Header: http.Header{}, Body: []byte(`{}`)}
+		}
+		return assistanttest.Routes(nil)(r)
+	}
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	f := assistanttest.NewRig(t, evals.RigOptions{
+		Catalogue: &catalog.API{}, Handler: handler, Person: &admin, Checks: reads,
+		Rounds: []evals.Round{
+			evals.Call("c1", catalog.StartPlanTool, map[string]any{"title": "Watch the monitor", "steps": []any{
+				map[string]any{"id": "monitor", "title": "The monitor is OK", "kind": "check",
+					"check": map[string]any{"kind": "vendor_probe", "integration": "datadog", "probe": "monitor",
+						"target": map[string]any{"monitor": "4242"},
+						"cond":   map[string]any{"op": "equals", "value": "OK"}}}}}),
+			evals.Call("c2", catalog.StartPlanTool, map[string]any{"title": "Ship the release", "steps": []any{
+				map[string]any{"id": "deploy", "title": "The deploy ran", "kind": "check",
+					"check": map[string]any{"kind": "vendor_probe", "integration": "github", "probe": "workflow_run",
+						"target": map[string]any{"repo": "acme/web", "workflow": "deploy.yml"},
+						"cond":   map[string]any{"op": "equals", "value": "success"}}},
+				map[string]any{"id": "status", "title": "The status page is up", "kind": "check",
+					"check": map[string]any{"kind": "public_url", "url": map[string]any{
+						"host": "status.acme-hosted.example"}, "cond": map[string]any{"op": "exists"}}},
+				map[string]any{"id": "listing", "title": "The listing is up", "kind": "check",
+					"check": map[string]any{"kind": "public_url", "url": map[string]any{
+						"listing": "com.acme.mobile"}, "cond": map[string]any{"op": "exists"}}}}}),
+			evals.Say("The plan checks the release.")}})
+	accepted, err := f.Ask("plan", "Check the release", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var planCard uuid.UUID
+	plans, refused := 0, 0
+	for _, fr := range f.Follow(accepted.TurnID, 0) {
+		if fr.Kind == wire.EventCard && fr.Card.Card.Type == wire.CardPlan {
+			planCard, plans = fr.Card.CardID, plans+1
+		}
+		if fr.Step != nil && fr.Step.State == wire.StepRefused {
+			refused++
+		}
+	}
+	if plans != 1 || refused != 1 {
+		t.Errorf("%d plans drawn and %d refused, want the probe of a setup the person may not read "+
+			"refused and the one of the probe, the atlas host and the listing the reads hold drawn", plans, refused)
+	}
+	if planCard == uuid.Nil {
+		t.Fatal("no plan was drawn")
+	}
+	ctx := t.Context()
+	card, err := f.Svc.PlanCardOf(ctx, admin, planCard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, "deploy", "key-deploy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := stepOf(got, "deploy"); s.State != wire.PlanDone || prober.runs != 1 {
+		t.Errorf("the deploy check = %+v after %d runs, want done through the reads' prober", s, prober.runs)
 	}
 }

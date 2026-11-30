@@ -7,14 +7,11 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
-	"strings"
-	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
-	"github.com/crewlet/crewlet/internal/atlas"
-	"github.com/crewlet/crewlet/internal/atlas/collect"
 	"github.com/crewlet/crewlet/internal/check"
+	"github.com/crewlet/crewlet/internal/check/reads"
 	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -22,11 +19,8 @@ import (
 	"github.com/crewlet/crewlet/internal/expo"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googleauth"
-	"github.com/crewlet/crewlet/internal/googleplay"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/watch"
-	"github.com/crewlet/crewlet/internal/watch/reads"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -349,82 +343,6 @@ func watchRateLimited(err error) bool {
 	return false
 }
 
-// ---- what a watch reads with -------------------------------------------- //
-
-// watchRunReads is a tick's reads per seat: the company and the secrets as
-// the tick found them, and one atlas read every seat shares.
-func (e *Engine) watchRunReads() func(ctx context.Context, seat string) (reads.Reads, error) {
-	c, env, deps := e.runningConfig(), e.resolver(), e.watchReadDeps()
-	read := deps.Atlas
-	var once sync.Once
-	var held reads.AtlasValues
-	var heldErr error
-	deps.Atlas = func(ctx context.Context) (reads.AtlasValues, error) {
-		once.Do(func() { held, heldErr = read(ctx) })
-		return held, heldErr
-	}
-	return func(ctx context.Context, seat string) (reads.Reads, error) {
-		return reads.ForRuns(ctx, c, env, seat, deps)
-	}
-}
-
-// watchReadDeps is what this node hands a watch's reads.
-func (e *Engine) watchReadDeps() reads.Deps {
-	var play *googleplay.Product
-	for _, p := range e.growthProducts() {
-		if gp, ok := p.(*googleplay.Product); ok {
-			play = gp
-		}
-	}
-	return reads.Deps{GooglePlay: play, Atlas: e.watchAtlas}
-}
-
-// watchAtlas is what this node's atlas copy holds of the company's targets,
-// from each integration's own live claims (an agent's report binds nothing),
-// read stale: a value a pass behind binds nothing new.
-func (e *Engine) watchAtlas(ctx context.Context) (reads.AtlasValues, error) {
-	reader := e.AtlasReader()
-	if reader == nil {
-		return reads.AtlasValues{}, nil
-	}
-	var out reads.AtlasValues
-	for _, src := range collect.Registered() {
-		live, err := reader.LiveOf(ctx, atlas.IntegrationSource(string(src.Kind())), watchStale)
-		if err != nil {
-			return reads.AtlasValues{}, fmt.Errorf("engine: read %s's atlas claims: %w", src.Kind(), err)
-		}
-		for _, c := range live.Claims {
-			if !c.Denied && c.Facet.Kind == atlas.FacetExists {
-				atlasTarget(&out, src.Kind(), c.Subject)
-			}
-		}
-	}
-	return out, nil
-}
-
-// datadogMonitorKey is the key namespace of a Datadog monitor's entry.
-const datadogMonitorKey = string(atlas.VendorDatadog) + "/monitor/"
-
-// atlasTarget adds what one entry an integration holds binds: a GitHub
-// repository, an Expo project, a Cloudflare zone, a Datadog monitor, or a
-// host name any vendor serves the company at.
-func atlasTarget(out *reads.AtlasValues, kind integration.Kind, r atlas.Ref) {
-	switch {
-	case r.Kind == atlas.KindHostname:
-		out.Addresses = append(out.Addresses, r.Key)
-	case kind == integration.KindGitHub && r.Kind == atlas.KindRepository:
-		if _, repo, ok := strings.Cut(r.Key, "/"); ok && strings.Count(repo, "/") == 1 {
-			out.Repos = append(out.Repos, repo)
-		}
-	case kind == integration.KindExpo && r.Kind == atlas.KindService:
-		out.ExpoProjects = append(out.ExpoProjects, r.Key)
-	case kind == integration.KindCloudflare && r.Kind == atlas.KindDomain:
-		out.Zones = append(out.Zones, r.Key)
-	case kind == integration.KindDatadog && r.Kind == atlas.KindMonitor && strings.HasPrefix(r.Key, datadogMonitorKey):
-		out.Monitors = append(out.Monitors, strings.TrimPrefix(r.Key, datadogMonitorKey))
-	}
-}
-
 // ---- watch_work_item's side --------------------------------------------- //
 
 // workWatches is watch_work_item's side per actor, nil where this node holds
@@ -458,8 +376,7 @@ var watchToolRead = statelog.Freshness{Level: statelog.DefaultReadLevel(statelog
 // WatchBounds are the company's values and the probes the engine's
 // credentials hold for the actor's seat.
 func (w workWatcher) WatchBounds(ctx context.Context) (check.Bounds, error) {
-	r, err := reads.For(ctx, w.engine.runningConfig(), w.engine.resolver(), w.actor.Handle,
-		w.engine.watchReadDeps())
+	r, err := w.engine.checkReads()(ctx, w.actor.Handle, true)
 	if err != nil {
 		return check.Bounds{}, err
 	}

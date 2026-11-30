@@ -1,23 +1,31 @@
-// Package reads is what a watch reads with for one seat: the vendor probes
-// the engine's credentials hold, the probers that run them, and the
-// company's values a check is bound to (internal/check's Bounds). The caller
-// hands in what only the engine holds (its HTTP client, its Google Play
-// product, what its atlas read), so this package imports no store and no
-// engine package.
+// Package reads is what a check reads with, built in this one place for both
+// of its callers: a plan's step, read as the person ([Person]), and a watch,
+// read as its seat. It holds the vendor probes the engine's credentials hold,
+// the probers that run them, and the company's values and public hosts a
+// check is bound to (internal/check's Bounds). The caller hands in what only
+// the engine holds (its HTTP client, its Google Play product, what its atlas
+// read), so this package imports no store and no engine package.
+//
+// # The authority is a parameter
+//
+// A seat reads Google Play with its own identity and binds the apps its own
+// block names besides the company's. A person ([Person]) reads Google Play as
+// the company reader and binds no seat's apps. Everything else is the same
+// for both.
 //
 // # Two reads
 //
-// [For] is a registration's: it asks each prober whether its credential
-// holds each probe's read, so a check is offered only where it can run.
-// [ForRuns] is a running watch's, whose check was validated when it was
-// registered: it asks no prober, since each answer is a vendor call or more
-// and a run's own read answers a credential that lost the permission.
+// [For] is a binding's: it asks each prober whether its credential holds
+// each probe's read, so a check is offered only where it can run. [ForRuns]
+// is a run's, whose check was validated when it was bound: it asks no
+// prober, since each answer is a vendor call or more and a run's own read
+// answers a credential that lost the permission.
 //
 // # Values are the company's
 //
 // Every bound value is read from config or from what the caller's atlas
 // read took from an integration's own claims, never a value a model named.
-// An agent check is not watchable, so no seat is a bound value.
+// No seat is a bound value: an agent check names its seat elsewhere.
 package reads
 
 import (
@@ -42,7 +50,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 )
 
-var log = logging.Get("watch.reads")
+var log = logging.Get("check.reads")
 
 // Deps is what the caller hands in.
 type Deps struct {
@@ -70,7 +78,10 @@ type AtlasValues struct {
 	Addresses []string
 }
 
-// Reads are what one seat's watch reads with.
+// Person is the authority of a person's plan: the company's credentials only.
+const Person = ""
+
+// Reads are what one authority's checks read with.
 type Reads struct {
 	// Probes are the declared probes offered, Probers what runs each
 	// integration's, by its kind.
@@ -80,8 +91,9 @@ type Reads struct {
 	Bounds check.Bounds
 }
 
-// For is seat's reads for a registration: every probe offered is one its
-// prober's credential holds. An error is the atlas read failing.
+// For is seat's reads ([Person] for a person) for binding a check: every
+// probe offered is one its prober's credential holds. An error is the atlas
+// read failing.
 func For(ctx context.Context, c *config.Company, env *config.Resolver, seat string, d Deps) (Reads, error) {
 	r, err := open(ctx, c, env, seat, d)
 	if err != nil {
@@ -92,8 +104,9 @@ func For(ctx context.Context, c *config.Company, env *config.Resolver, seat stri
 	return r, nil
 }
 
-// ForRuns is seat's reads for running watches: every probe of an integration
-// with a prober, asking none whether it holds the read.
+// ForRuns is seat's reads ([Person] for a person) for running a bound check:
+// every probe of an integration with a prober, asking none whether it holds
+// the read.
 func ForRuns(ctx context.Context, c *config.Company, env *config.Resolver, seat string, d Deps) (Reads, error) {
 	r, err := open(ctx, c, env, seat, d)
 	if err != nil {
@@ -117,7 +130,7 @@ func open(ctx context.Context, c *config.Company, env *config.Resolver, seat str
 	if d.Atlas != nil {
 		var err error
 		if held, err = d.Atlas(ctx); err != nil {
-			return Reads{}, fmt.Errorf("watch/reads: read the company's targets from the atlas: %w", err)
+			return Reads{}, fmt.Errorf("check/reads: read the company's targets from the atlas: %w", err)
 		}
 	}
 	return Reads{
@@ -161,7 +174,7 @@ func held(ctx context.Context, probers map[string]check.Prober, declared check.P
 			for _, p := range byKind[kind] {
 				ok, err := probers[kind].Holds(ctx, p.Name)
 				if err != nil {
-					log.WarnContext(ctx, "watch_probe_holds_failed", "integration", kind, "probe", p.Name,
+					log.WarnContext(ctx, "check_probe_holds_failed", "integration", kind, "probe", p.Name,
 						"error", err.Error())
 					return
 				}
@@ -186,7 +199,7 @@ func probersOf(ctx context.Context, c *config.Company, env *config.Resolver, sea
 		switch {
 		case errors.Is(err, integration.ErrNotConfigured):
 		case err != nil:
-			log.WarnContext(ctx, "watch_prober_unbuilt", "integration", string(kind), "error", err.Error())
+			log.WarnContext(ctx, "check_prober_unbuilt", "integration", string(kind), "error", err.Error())
 		default:
 			out[string(kind)] = pr
 		}
@@ -202,8 +215,12 @@ func probersOf(ctx context.Context, c *config.Company, env *config.Resolver, sea
 		}
 		return googlecloud.NewProber(client, preparedProjects(c, env)), nil
 	})
-	if d.GooglePlay != nil && seat != "" {
-		out[string(integration.KindGooglePlay)] = googleplay.NewProber(d.GooglePlay, googleplay.AsSeat(seat))
+	if d.GooglePlay != nil {
+		as := googleplay.AsSeat(seat)
+		if seat == Person {
+			as = googleplay.AsReader()
+		}
+		out[string(integration.KindGooglePlay)] = googleplay.NewProber(d.GooglePlay, as)
 	}
 	return out
 }
@@ -252,7 +269,7 @@ func valuesOf(c *config.Company, env *config.Resolver, seat string, a AtlasValue
 // seatApps are the Google Play apps seat's own block names, within the
 // company's list where it sets one.
 func seatApps(c *config.Company, seat string) []string {
-	if seat == "" {
+	if seat == Person {
 		return nil
 	}
 	for role := range c.EachRole() {

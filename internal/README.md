@@ -193,8 +193,8 @@
 | `assistant/wire` | The Dashboard Assistant's protocol vocabulary, a leaf: event kinds, closed sets, frames, cards and route bodies, and the stream's one encoding, held to the dashboard's TypeScript contract both ways |
 | `assistant/catalog` | The Dashboard Assistant's tool catalogue: curated tools with their own schema, card and preview, and the generic API tools that reach any route the person may use, each call a proposal or read. |
 | `check` | The closed set of read-only checks a plan step or a watch makes (an engine route read, a setup requirement, a vendor probe an integration declares, a public URL on the company's hosts, a seat asked to verify), each bound to the company's targets; imports no write path. |
+| `check/reads` | What a check reads with, as a plan's person or a watch's seat: the vendor probes the engine's credentials hold, their probers, and the company's bound values and hosts. |
 | `watch` | Watches: a check run on a work item's behalf with no model turn, waking the item only when the result changes or matches; the caps, the cadence and the duty (ADR-0162). |
-| `watch/reads` | What a watch reads with for one seat: the vendor probes the engine's credentials hold, their probers, and the company's bound values and hosts. |
 | `research` | The web pages Ask Crewlet reads: any public `https` page, `GET` with no credentials, redirects only to public `https` addresses, 2 MiB in 15 s through the guarded dial, text in 12 KiB parts, cached ten minutes per node. |
 | `assistant/exec` | The ordinary request an assistant tool call becomes: `Request`, `Response`, and the `Dispatcher` and `Grant` seams, a leaf `api/auth` implements |
 | `enginedocs` | The engine's own `docs/` and `adr/` pages, embedded (the module root's `Docs`), searched with `textindex`'s BM25 and read by section; `Anchor` is the one GitHub-slug rule the docs gate also uses. |
