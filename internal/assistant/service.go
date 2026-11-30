@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/live"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
@@ -80,6 +81,9 @@ type Deps struct {
 	// one MCP server `crewlet` (ADR-0049): this process's tool-session host.
 	Sessions *toolsession.Host
 
+	// Probes are the vendor probes a plan's check may run; nil offers none.
+	Probes Probes
+
 	// Now is injectable so a test pins every instant.
 	Now func() time.Time
 }
@@ -89,6 +93,7 @@ type Deps struct {
 type Service struct {
 	node         string
 	company      Company
+	probes       Probes
 	acts         func(ctx context.Context, p iam.Principal) ([]string, error)
 	models       Models
 	budget       Budget
@@ -172,7 +177,7 @@ func New(d Deps) (*Service, error) {
 		tap = d.Remote.Publish
 	}
 	s := &Service{
-		node: d.Node, company: d.Company, acts: d.Acts, models: d.Models, budget: d.Budget,
+		node: d.Node, company: d.Company, probes: d.Probes, acts: d.Acts, models: d.Models, budget: d.Budget,
 		catalogue: d.Catalogue, transcripts: d.Transcripts,
 		records: d.Records, dispatcher: d.Dispatcher, revoker: d.Revoker, audit: d.Audit,
 		metrics: d.Metrics, remote: d.Remote, rate: d.Rate, files: d.Files,
@@ -699,6 +704,15 @@ func (s *Service) openStream(t *turn, c assistantdomain.Conversation, resumed bo
 	return after
 }
 
+// proposalStates are t's proposals' states, by id.
+func proposalStates(t assistantdomain.Transcript) map[uuid.UUID]wire.ProposalState {
+	out := make(map[uuid.UUID]wire.ProposalState, len(t.Proposals))
+	for _, p := range t.Proposals {
+		out[p.ID] = p.State
+	}
+	return out
+}
+
 // historyEntries is a conversation's messages as the next turn re-reads them
 // for reader, each answer with its cards' one-line summaries: a message or a
 // card built from an app the reader no longer holds is its notice, so the
@@ -708,11 +722,14 @@ func historyEntries(t assistantdomain.Transcript, reader iam.Principal) []histor
 	apps := map[uuid.UUID][]string{}
 	for _, c := range t.Cards {
 		card, visible := cards.Visible(c.Apps, c.Card, reader)
-		if card.SetupPlan != nil && t.Plans[c.ID].Stopped {
+		if card.Plan != nil {
 			// WHERE THE PERSON TOOK IT, not the card as first drawn.
-			plan := *card.SetupPlan
-			plan.Stopped = true
-			card.SetupPlan = &plan
+			p := *card.Plan
+			p.Stopped = t.Plans[p.PlanID].Stopped
+			if p.Source == wire.PlanFromGoal {
+				p = plan.Evaluate(p, t.Plans[p.PlanID], plan.Facts{Proposals: proposalStates(t)})
+			}
+			card.Plan = &p
 		}
 		summaries[c.Message] = append(summaries[c.Message], cardSummary(card))
 		if visible {

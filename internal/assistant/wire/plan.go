@@ -4,26 +4,74 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// SetupPlanCard is an engine setup a person goes through one step at a time
-// (an integration's connection, ADR-0183): its steps and each
-// one's state are the engine's, built from the setup's own requirements and
-// guide, never from a model's words. The drawer redraws it from the plan
-// route as the setup moves; each change it leads to is the person's approval.
-type SetupPlanCard struct {
-	// Setup names what is set up: "integration" and its kind ("google_play").
-	Setup string `json:"setup"`
-	Kind  string `json:"kind"`
-	// Title is the plan in a few words ("Set up Google Play"), Source what
-	// its steps were read from.
-	Title  string `json:"title"`
-	Source string `json:"source"`
-	// Open is the setup's own page in Crewlet, the form a step fills.
-	Open    Link       `json:"open"`
+// PlanCard is a plan a person goes through one step at a time: an
+// integration's setup, built by the engine from the setup itself (ADR-0183),
+// or a goal Ask Crewlet composed from typed steps the engine bound
+// (ADR-0184). Each step's state is the engine's, computed when the card is
+// read; each change it leads to is one approval of the person's.
+type PlanCard struct {
+	// PlanID is the plan's identity, which every revision of it keeps.
+	PlanID uuid.UUID  `json:"plan_id"`
+	Source PlanSource `json:"source"`
+	// Setup names what a setup plan sets up: "integration" and its kind
+	// ("google_play"); both empty for a goal plan.
+	Setup string `json:"setup,omitempty"`
+	Kind  string `json:"kind,omitempty"`
+	// Title is the plan in a few words ("Set up Google Play"), a goal plan's
+	// the model's, shown as a title only; From is what its steps came from.
+	Title string `json:"title"`
+	From  string `json:"from"`
+	// Revision is 1 for a plan's first card and one more for each revision;
+	// Revised is what this revision changed, nil on the first.
+	Revision int           `json:"revision"`
+	Revised  *PlanRevision `json:"revised,omitempty"`
+	// Open is a setup plan's own page in Crewlet, the form a step fills.
+	Open    *Link      `json:"open,omitempty"`
 	Steps   []PlanStep `json:"steps"`
 	Stopped bool       `json:"stopped"`
+	// Taint is the surface (one of provenance.Sources) whose words the turn
+	// had read before it composed or revised a goal plan, absent for none:
+	// each step that revision wrote says so.
+	Taint provenance.Source `json:"taint,omitempty"`
+}
+
+// PlanSource is where a plan's steps come from.
+type PlanSource string
+
+const (
+	// PlanFromSetup is an integration's own setup, built by the engine.
+	PlanFromSetup PlanSource = "setup"
+	// PlanFromGoal is a goal Ask Crewlet composed from typed steps.
+	PlanFromGoal PlanSource = "goal"
+)
+
+// PlanSources are the two.
+var PlanSources = []PlanSource{PlanFromSetup, PlanFromGoal}
+
+// Valid reports whether s is a source this build knows.
+func (s PlanSource) Valid() bool { return slices.Contains(PlanSources, s) }
+
+// PlanRevision is what one revision of a goal plan changed, and why.
+type PlanRevision struct {
+	// Added and Edited are step ids of the revision's steps.
+	Added  []string `json:"added,omitempty"`
+	Edited []string `json:"edited,omitempty"`
+	// Dropped are the steps it took out, by their ids and titles.
+	Dropped []PlanDropped `json:"dropped,omitempty"`
+	// Reason is the model's one line, shown as "Updated: <reason>".
+	Reason string `json:"reason"`
+}
+
+// PlanDropped is a step a revision took out.
+type PlanDropped struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
 }
 
 // PlanStep is one step of a plan.
@@ -55,13 +103,60 @@ type PlanStep struct {
 	// Open is the page in Crewlet the step is taken on, nil for a step taken
 	// only at the vendor.
 	Open *Link `json:"open,omitempty"`
+	// Change is a change step's proposal: its tool and, once prepared, the
+	// proposal and where it stands.
+	Change *PlanChange `json:"change,omitempty"`
+	// Verify is how a step no check can see will be verified, in one line.
+	Verify string `json:"verify,omitempty"`
+	// CheckSpec is a check step's check, or an outside step's verification,
+	// as internal/check's Spec spells it; its last result is Check.
+	CheckSpec map[string]any `json:"check_spec,omitempty"`
+	// Integration is the integration a setup step sets up.
+	Integration string `json:"integration,omitempty"`
+	// Added is the revision of a goal plan that added the step.
+	Added int `json:"added,omitempty"` //wiregate:absent-is-zero a setup plan's step was added by no revision
+}
+
+// PlanChange is a change step's proposal (ADR-0051): prepared only once the
+// step is next, previewed from the object as it is then.
+type PlanChange struct {
+	// Tool and Args are the write the change is proposed with, as its own
+	// call takes them; Summary the engine's words for the call.
+	Tool    string         `json:"tool"`
+	Args    map[string]any `json:"args,omitempty"`
+	Summary string         `json:"summary"`
+	// Screen is the screen that shows what the change changes.
+	Screen *Link `json:"screen,omitempty"`
+	// ProposalID and ProposalState are the proposal once prepared.
+	ProposalID    *uuid.UUID    `json:"proposal_id,omitempty"`
+	ProposalState ProposalState `json:"proposal_state,omitempty"`
 }
 
 // PlanCopy is one value a person copies.
 type PlanCopy struct {
 	Label string `json:"label"`
 	Value string `json:"value"`
+	// Origin is whose words the value is, absent for a setup's own.
+	Origin PlanCopyOrigin `json:"origin,omitempty"`
 }
+
+// PlanCopyOrigin is whose words a goal plan's value to copy is.
+type PlanCopyOrigin string
+
+const (
+	// CopyFromPerson is in the person's own words in this conversation.
+	CopyFromPerson PlanCopyOrigin = "person"
+	// CopyFromEngine is a value the engine holds for the company.
+	CopyFromEngine PlanCopyOrigin = "engine"
+	// CopyFromAssistant is anything else, drawn with the plan's taint.
+	CopyFromAssistant PlanCopyOrigin = "assistant"
+)
+
+// PlanCopyOrigins are the three.
+var PlanCopyOrigins = []PlanCopyOrigin{CopyFromPerson, CopyFromEngine, CopyFromAssistant}
+
+// Valid reports whether o is an origin this build knows.
+func (o PlanCopyOrigin) Valid() bool { return slices.Contains(PlanCopyOrigins, o) }
 
 // PlanCheck is what a step's check came to, in plain words.
 type PlanCheck struct {
@@ -76,9 +171,9 @@ type PlanStepKind string
 const (
 	// PlanFirst is another setup that comes first (Google Cloud).
 	PlanFirst PlanStepKind = "first"
-	// PlanForm is a setting on Crewlet's form the engine proposes, approved
-	// by the person.
-	PlanForm PlanStepKind = "form"
+	// PlanChangeStep is a change the engine proposes, approved by the
+	// person: a setup's form setting, or a goal plan's write.
+	PlanChangeStep PlanStepKind = "change"
 	// PlanHandOff is a field the person fills and saves themselves: a
 	// credential, or a value only they know. The assistant points at it.
 	PlanHandOff PlanStepKind = "hand_off"
@@ -86,10 +181,17 @@ const (
 	PlanOutside PlanStepKind = "outside"
 	// PlanCrewlet is a step on one of Crewlet's own pages with no field.
 	PlanCrewlet PlanStepKind = "crewlet"
+	// PlanCheckStep is a read-only check of something the plan needs.
+	PlanCheckStep PlanStepKind = "check"
+	// PlanWait sets a check aside until a time.
+	PlanWait PlanStepKind = "wait"
+	// PlanSetup is a whole integration's setup as one step of a goal plan.
+	PlanSetup PlanStepKind = "setup"
 )
 
-// PlanStepKinds are the five.
-var PlanStepKinds = []PlanStepKind{PlanFirst, PlanForm, PlanHandOff, PlanOutside, PlanCrewlet}
+// PlanStepKinds are the eight.
+var PlanStepKinds = []PlanStepKind{PlanFirst, PlanChangeStep, PlanHandOff, PlanOutside, PlanCrewlet,
+	PlanCheckStep, PlanWait, PlanSetup}
 
 // Valid reports whether k is a kind this build knows.
 func (k PlanStepKind) Valid() bool { return slices.Contains(PlanStepKinds, k) }
@@ -106,15 +208,19 @@ const (
 	PlanFailed   PlanStepState = "failed"
 	PlanOptional PlanStepState = "optional"
 	PlanSkipped  PlanStepState = "skipped"
+	// PlanSetAside is a wait before its time; PlanNotNeeded a change whose
+	// preview found nothing to change.
+	PlanSetAside  PlanStepState = "set_aside"
+	PlanNotNeeded PlanStepState = "not_needed"
 	// PlanInProgress and PlanChecking are the drawer's own, while a step's
 	// change waits on approval or its check runs; the engine never sends them.
 	PlanInProgress PlanStepState = "in_progress"
 	PlanChecking   PlanStepState = "checking"
 )
 
-// PlanStepStates are the eight.
+// PlanStepStates are the ten.
 var PlanStepStates = []PlanStepState{PlanDone, PlanNext, PlanWaiting, PlanFailed, PlanOptional,
-	PlanSkipped, PlanInProgress, PlanChecking}
+	PlanSkipped, PlanSetAside, PlanNotNeeded, PlanInProgress, PlanChecking}
 
 // Valid reports whether s is a state this build knows.
 func (s PlanStepState) Valid() bool { return slices.Contains(PlanStepStates, s) }
@@ -139,14 +245,22 @@ var PlanCheckOutcomes = []PlanCheckOutcome{PlanCheckDone, PlanCheckMissing, Plan
 // Valid reports whether o is an outcome this build knows.
 func (o PlanCheckOutcome) Valid() bool { return slices.Contains(PlanCheckOutcomes, o) }
 
-// PlanSetupIntegration is [SetupPlanCard.Setup] for an integration.
+// PlanSetupIntegration is [PlanCard.Setup] for an integration.
 const PlanSetupIntegration = "integration"
 
-// validate holds a plan to its closed sets: unique steps, a form step with a
-// value and no hand-off carrying one.
-func (p *SetupPlanCard) validate() error {
-	if p.Setup != PlanSetupIntegration || p.Kind == "" || p.Title == "" || len(p.Steps) == 0 {
-		return fmt.Errorf("%w: a setup plan names its setup, kind, title and steps", ErrInvalid)
+// validate holds a plan to its closed sets: its source's shape, unique
+// steps, a value only on a setup's change step, and each body valid.
+func (p *PlanCard) validate() error {
+	switch {
+	case p.PlanID == uuid.Nil || !p.Source.Valid() || p.Title == "" || len(p.Steps) == 0 || p.Revision < 1:
+		return fmt.Errorf("%w: a plan names its id, source, title, revision and steps", ErrInvalid)
+	case (p.Source == PlanFromSetup) != (p.Setup == PlanSetupIntegration && p.Kind != ""):
+		return fmt.Errorf("%w: a setup plan, and only one, names its setup and kind", ErrInvalid)
+	case (p.Revision == 1) != (p.Revised == nil):
+		return fmt.Errorf("%w: a plan says what it revised exactly from its second revision", ErrInvalid)
+	case p.Taint != "" && !p.Taint.Valid():
+		return fmt.Errorf("%w: plan taint %q is not one of %s", ErrInvalid, p.Taint,
+			words.Or(provenance.Sources))
 	}
 	seen := map[string]bool{}
 	for _, s := range p.Steps {
@@ -159,11 +273,22 @@ func (p *SetupPlanCard) validate() error {
 		case !s.State.Valid():
 			return fmt.Errorf("%w: plan step state %q is not one of %s", ErrInvalid, s.State,
 				words.Or(PlanStepStates))
-		case (s.Kind == PlanForm) != (s.Value != ""):
-			return fmt.Errorf("%w: a plan step carries a value exactly when it is a form step", ErrInvalid)
+		case (s.Kind == PlanChangeStep) != (s.Change != nil):
+			return fmt.Errorf("%w: a plan step carries a change exactly when it is a change step", ErrInvalid)
+		case s.Value != "" && (s.Kind != PlanChangeStep || p.Source != PlanFromSetup):
+			return fmt.Errorf("%w: only a setup's change step carries a value", ErrInvalid)
+		case s.Change != nil && s.Change.ProposalState != "" && !s.Change.ProposalState.Valid():
+			return fmt.Errorf("%w: plan proposal state %q is not one of %s", ErrInvalid,
+				s.Change.ProposalState, words.Or(ProposalStates))
 		case s.Check != nil && !s.Check.Outcome.Valid():
 			return fmt.Errorf("%w: plan check outcome %q is not one of %s", ErrInvalid,
 				s.Check.Outcome, words.Or(PlanCheckOutcomes))
+		}
+		for _, c := range s.Copy {
+			if (c.Origin != "" || p.Source == PlanFromGoal) && !c.Origin.Valid() {
+				return fmt.Errorf("%w: a goal plan's value to copy says whose it is, one of %s", ErrInvalid,
+					words.Or(PlanCopyOrigins))
+			}
 		}
 		if s.Outside != nil {
 			if err := s.Outside.validate(); err != nil {

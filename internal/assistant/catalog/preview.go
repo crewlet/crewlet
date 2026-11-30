@@ -892,8 +892,8 @@ func prioritiesPreview(t Tool) proposal.Previewer {
 			c = append(c, row)
 		}
 		if len(c) < 2 {
-			return proposal.Preview{}, fmt.Errorf("%w: the order is the one %s already has",
-				ErrInvalidArguments, handle)
+			return proposal.Preview{}, fmt.Errorf("%w: %w: the order is the one %s already has",
+				ErrInvalidArguments, proposal.ErrNoChange, handle)
 		}
 		return proposal.Preview{Title: "Reorder priorities", Target: handle,
 			ApproveLabel: "Approve and reorder", Changes: c.rows(), Request: req,

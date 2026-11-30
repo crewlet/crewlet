@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
@@ -35,6 +37,7 @@ func play() plan.Input {
 			Where: googleplay.Guide().Prepare[2].Text, Level: "company", State: "unknown"}}
 	reqs = slices.Insert(reqs, 1, reader)
 	return plan.Input{
+		ID:     uuid.New(),
 		Setup:  plan.Setup{Kind: "google_play", Requirements: reqs, Prepare: guide.Prepare},
 		Values: outside.Values{},
 		Open: wire.Link{Label: "Google Play setup", Screen: "integration-setup",
@@ -43,7 +46,7 @@ func play() plan.Input {
 }
 
 // states is each step's id and state.
-func states(card wire.SetupPlanCard) string {
+func states(card wire.PlanCard) string {
 	var out []string
 	for _, s := range card.Steps {
 		out = append(out, s.ID+"="+string(s.State))
@@ -59,7 +62,7 @@ func states(card wire.SetupPlanCard) string {
 func TestAPlanIsTheIntegrationsOwnSetupInOrder(t *testing.T) {
 	t.Parallel()
 	card := plan.Build(play())
-	if err := (wire.Card{Type: wire.CardSetupPlan, SetupPlan: &card}).Validate(); err != nil {
+	if err := (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate(); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := states(card), "guide-connect-google-cloud-first=done enabled=next reader=waiting guide-turn-agents-on=waiting "+
@@ -67,7 +70,7 @@ func TestAPlanIsTheIntegrationsOwnSetupInOrder(t *testing.T) {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 	on, _ := plan.Step(card, "enabled")
-	if on.Kind != wire.PlanForm || on.Value != "true" || on.ValueSaid != "On" || on.Title != "Turn Google Play on" {
+	if on.Kind != wire.PlanChangeStep || on.Value != "true" || on.ValueSaid != "On" || on.Title != "Turn Google Play on" {
 		t.Errorf("the switch step = %+v, want a form step proposing On", on)
 	}
 	reader, _ := plan.Step(card, "reader")
@@ -129,7 +132,7 @@ func TestACredentialIsAHandOffAndCarriesNoValue(t *testing.T) {
 	if s, _ := plan.Step(card, "api_key"); s.State != wire.PlanDone {
 		t.Errorf("a saved key is %s, want done", s.State)
 	}
-	if site, _ := plan.Step(card, "site"); site.Kind != wire.PlanForm || site.Value != datadog.DefaultSite {
+	if site, _ := plan.Step(card, "site"); site.Kind != wire.PlanChangeStep || site.Value != datadog.DefaultSite {
 		t.Errorf("the site = %+v, want a form step proposing the default", site)
 	}
 	if strings.Contains(plan.Said(card), "dd-secret-value") {
@@ -203,7 +206,7 @@ func TestAStepThatMakesAValueAtTheVendorIsOutside(t *testing.T) {
 
 // githubPlan is GitHub's plan for a company with the organization and webhook
 // secret set or not, and its agents' own setups.
-func githubPlan(org string, seats []plan.Seat, waiting ...string) wire.SetupPlanCard {
+func githubPlan(org string, seats []plan.Seat, waiting ...string) wire.PlanCard {
 	resolve := func(string) (string, bool) { return "s", true }
 	block := &config.GitHub{Enabled: true, WebhookSecret: "${GH_SIGN}"}
 	if org != "" {
@@ -211,6 +214,7 @@ func githubPlan(org string, seats []plan.Seat, waiting ...string) wire.SetupPlan
 	}
 	reqs := github.Requirements(block, resolve)
 	return plan.Build(plan.Input{
+		ID: uuid.New(),
 		Setup: plan.Setup{Kind: "github", Configured: true, Requirements: reqs,
 			Prepare: github.Guide().Prepare, Satisfied: len(setup.Outstanding(reqs)) == 0,
 			AgentsWaiting: append([]string{}, waiting...), Seats: seats},
@@ -232,7 +236,7 @@ var (
 func TestAConnectedPlanNamesTheAgentWaitingAndNoConnectStep(t *testing.T) {
 	t.Parallel()
 	card := githubPlan("acme", []plan.Seat{reviewer, coder}, "coder")
-	if err := (wire.Card{Type: wire.CardSetupPlan, SetupPlan: &card}).Validate(); err != nil {
+	if err := (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate(); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := states(card), "provisioning.org=done guide-only-for-organization-wide-events=optional "+

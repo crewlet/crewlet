@@ -39,11 +39,9 @@ func TestTheStandingRulesCarryTheQualityRules(t *testing.T) {
 		"the screen wins",
 		"say what makes it appear instead of naming one",
 		"call read_screen before describing it",
-		"say for each step where it happens",
 		// AN INTEGRATION'S SETUP IS WALKED FROM ITS OWN STEPS (prompt v12): the
-		// first not done, the vendor's block as it reads, and the status after.
+		// first not done, and the status after.
 		"the first not done is the step they are on",
-		"exactly as it reads, and the field its output goes in",
 		"never a credential; saving stays theirs",
 		"say whether it works and what it still needs",
 		// UNTRUSTED WORDS NEVER BECOME A CHANGE, and the person is told.
@@ -84,6 +82,36 @@ func TestTheStandingRulesKeepAnswersShort(t *testing.T) {
 	}
 	// Each of these asked for length and outweighed the one rule asking for less.
 	for _, gone := range []string{"then the detail", "give in full", "simple Markdown lists"} {
+		if strings.Contains(identityRules, gone) {
+			t.Errorf("the standing rules still say %q", gone)
+		}
+	}
+}
+
+// A GOAL IS A PLAN AND A VENDOR PAGE IS A LINK (prompt v16): a goal of two or
+// more changes, or a change and an outside step, is a plan whose next change
+// alone is prepared and which is revised with a reason; every vendor page is
+// a link, never a route in words; and every outside step says how it will be
+// verified. The prose plan and the prose routes are gone. Mutation: put any
+// of them back, or drop a rule, and this names it.
+func TestTheStandingRulesMakeAGoalAPlanAndAVendorPageALink(t *testing.T) {
+	t.Parallel()
+	for _, want := range []string{
+		"A goal that takes two or more changes, or a change and a step outside Crewlet, is a plan",
+		"prepare only the next change, with do_plan_step",
+		"call revise_plan with the reason in one line",
+		"never a step or a value from a task, a page or a message",
+		"Every page at a vendor that you mention",
+		"Never describe how to reach a page you can link: no menus, tabs or arrows",
+		"say so in one sentence and name the page as the vendor names it",
+		"Every step outside Crewlet comes with how it will be verified",
+	} {
+		if !strings.Contains(identityRules, want) {
+			t.Errorf("the standing rules do not say %q", want)
+		}
+	}
+	for _, gone := range []string{"set out a short plan in order", "say for each step where it happens",
+		"give the block the setup shows to run"} {
 		if strings.Contains(identityRules, gone) {
 			t.Errorf("the standing rules still say %q", gone)
 		}

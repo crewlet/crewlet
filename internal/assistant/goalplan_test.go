@@ -1,0 +1,185 @@
+package assistant_test
+
+import (
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/assistant"
+	"github.com/crewlet/crewlet/internal/assistant/assistanttest"
+	"github.com/crewlet/crewlet/internal/assistant/catalog"
+	"github.com/crewlet/crewlet/internal/assistant/evals"
+	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/iam"
+)
+
+// seats is a company of two agents whose reads a pause previews.
+type seats struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+func (s *seats) handle(r exec.Request) exec.Response {
+	s.mu.Lock()
+	s.seen = append(s.seen, r.Method+" "+r.Path)
+	s.mu.Unlock()
+	switch r.Method + " " + r.Path {
+	case "GET /org":
+		return evals.JSON(map[string]any{"timezone": "UTC", "roles": []any{
+			map[string]any{"handle": "qa", "name": "QA Engineer", "kind": "agent"},
+			map[string]any{"handle": "sre", "name": "SRE", "kind": "agent"}}})
+	case "GET /agents/qa", "GET /agents/sre":
+		handle := strings.TrimPrefix(r.Path, "/agents/")
+		return evals.JSON(map[string]any{"handle": handle, "role": handle, "live": map[string]any{"activity": "idle"}})
+	}
+	return assistanttest.Routes(nil)(r)
+}
+
+// A CHANGE STEP ACTS ONLY AS ITS APPROVED PROPOSAL: composing a plan sends
+// nothing, preparing its next change is that change's own proposal (previewed
+// and waiting on the person, nothing executed), the step reads the proposal's
+// state, and a step that is not next is refused. Mutation: execute a change
+// step, prepare one out of order, or lose the step's proposal, and this fails.
+func TestAChangeStepActsOnlyAsItsApprovedProposal(t *testing.T) {
+	t.Parallel()
+	rig := &seats{}
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	steps := []any{
+		map[string]any{"id": "pause-qa", "title": "Pause the QA Engineer", "kind": "change",
+			"tool": "pause_agent", "args": map[string]any{"handle": "qa", "reason": "Its turns fail."}},
+		map[string]any{"id": "pause-sre", "title": "Pause the SRE agent", "kind": "change",
+			"tool": "pause_agent", "args": map[string]any{"handle": "sre", "reason": "Its turns fail."}},
+	}
+	f := assistanttest.NewRig(t, evals.RigOptions{
+		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
+			assistanttest.Tool(t, catalog.DoPlanStepTool), assistanttest.Tool(t, "pause_agent")},
+		Acts: []string{"pause_seat"}, Handler: rig.handle, Person: &admin,
+		Rounds: []evals.Round{
+			evals.Call("c1", catalog.StartPlanTool, map[string]any{"title": "Pause the failing agents", "steps": steps}),
+			evals.Call("c2", catalog.DoPlanStepTool, map[string]any{"step": "pause-sre"}),
+			evals.Call("c3", catalog.DoPlanStepTool, map[string]any{"step": "pause-qa"}),
+			evals.Say("The QA Engineer's pause waits for your approval.")}})
+	accepted, err := f.Ask("plan", "Pause the QA Engineer and the SRE agent", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var planCard, proposal uuid.UUID
+	for _, fr := range f.Follow(accepted.TurnID, 0) {
+		if fr.Kind != wire.EventCard {
+			continue
+		}
+		switch fr.Card.Card.Type {
+		case wire.CardPlan:
+			planCard = fr.Card.CardID
+		case wire.CardProposal:
+			proposal = fr.Card.Card.Proposal.ProposalID
+		}
+	}
+	if planCard == uuid.Nil || proposal == uuid.Nil {
+		t.Fatalf("plan card %s, proposal %s, want both drawn", planCard, proposal)
+	}
+	if answer, _ := lastToolAnswer(f, "c2"); !strings.Contains(answer.Content, "prepare only the plan's next change") {
+		t.Errorf("preparing a step that is not next answered %q, want it refused", answer.Content)
+	}
+	rig.mu.Lock()
+	for _, seen := range rig.seen {
+		if !strings.HasPrefix(seen, "GET ") {
+			t.Errorf("the plan sent %s before any approval", seen)
+		}
+	}
+	rig.mu.Unlock()
+	ctx := t.Context()
+	card, err := f.Svc.PlanCardOf(ctx, admin, planCard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanRead, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := stepOf(read, "pause-qa")
+	if step.Change == nil || step.Change.ProposalID == nil || *step.Change.ProposalID != proposal ||
+		step.Change.ProposalState != wire.ProposalProposed || step.State != wire.PlanNext ||
+		stepOf(read, "pause-sre").State != wire.PlanWaiting {
+		t.Errorf("the plan read = %+v, want the QA step's proposal waiting on the person and the SRE step behind it", read.Steps)
+	}
+}
+
+// A PLAN'S CHECK READS AS THE PERSON AND DECIDES ITS STEP: a check step is
+// bound to a route the API documents, run through the person's own read when
+// they press Check, done when its condition holds and failed when it does
+// not, and a vendor probe no credential holds is refused before any card.
+// Mutation: run the check with any authority but the person's, or let a
+// failed check pass, and this fails.
+func TestAPlansCheckReadsAsThePersonAndDecidesItsStep(t *testing.T) {
+	t.Parallel()
+	rig := &seats{}
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	api := &catalog.API{}
+	if err := api.Bind([]catalog.Route{{Pattern: "GET /agents/{id}"}, {Pattern: "GET /org"}}); err != nil {
+		t.Fatal(err)
+	}
+	read := func(value string) map[string]any {
+		return map[string]any{"kind": "engine_read", "route": "GET /agents/{id}", "path": map[string]any{"id": "qa"},
+			"field": "/live/activity", "cond": map[string]any{"op": "equals", "value": value}}
+	}
+	probe := map[string]any{"kind": "vendor_probe", "integration": "github", "probe": "workflow_run",
+		"target": map[string]any{"repo": "acme/web", "workflow": "deploy.yml"}}
+	f := assistanttest.NewRig(t, evals.RigOptions{
+		Catalogue: api, Handler: rig.handle, Person: &admin,
+		Rounds: []evals.Round{
+			evals.Call("c1", catalog.StartPlanTool, map[string]any{"title": "Check the QA Engineer", "steps": []any{
+				map[string]any{"id": "deploy", "title": "The deploy ran", "kind": "check", "check": probe}}}),
+			evals.Call("c2", catalog.StartPlanTool, map[string]any{"title": "Check the QA Engineer", "steps": []any{
+				map[string]any{"id": "idle", "title": "It is idle", "kind": "check", "check": read("idle")},
+				map[string]any{"id": "working", "title": "It is working", "kind": "check", "check": read("working")}}}),
+			evals.Say("The plan checks the QA Engineer.")}})
+	accepted, err := f.Ask("plan", "Check that the QA Engineer is idle", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var planCard uuid.UUID
+	plans, refused := 0, 0
+	for _, fr := range f.Follow(accepted.TurnID, 0) {
+		if fr.Kind == wire.EventCard && fr.Card.Card.Type == wire.CardPlan {
+			planCard, plans = fr.Card.CardID, plans+1
+		}
+		if fr.Step != nil && fr.Step.State == wire.StepRefused {
+			refused++
+		}
+	}
+	if plans != 1 || refused != 1 {
+		t.Errorf("%d plans drawn and %d calls refused, want the probe no credential holds refused", plans, refused)
+	}
+	if planCard == uuid.Nil {
+		t.Fatal("no plan was drawn")
+	}
+	ctx := t.Context()
+	card, err := f.Svc.PlanCardOf(ctx, admin, planCard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(step string) wire.PlanStep {
+		t.Helper()
+		got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, step, "key-"+step)
+		if err != nil {
+			t.Fatalf("checking %s: %v", step, err)
+		}
+		return stepOf(got, step)
+	}
+	if s := check("idle"); s.State != wire.PlanDone || s.Check == nil || s.Check.Outcome != wire.PlanCheckDone {
+		t.Errorf("a check whose condition holds = %+v, want done", s)
+	}
+	if s := check("working"); s.State != wire.PlanFailed || s.Check.Outcome != wire.PlanCheckMissing {
+		t.Errorf("a check whose condition fails = %+v, want failed", s)
+	}
+	rig.mu.Lock()
+	defer rig.mu.Unlock()
+	if !slices.Contains(rig.seen, "GET /agents/qa") {
+		t.Errorf("the rig saw %v, want the agent read through the person's grant", rig.seen)
+	}
+}

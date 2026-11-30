@@ -285,7 +285,7 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 	var brief *wire.BriefCard
 	var taints []provenance.Source
 	var links []*wire.OpenOutsideCard
-	var plans []*wire.SetupPlanCard
+	var plans []*wire.PlanCard
 	for _, f := range frames {
 		switch f.Kind {
 		case wire.EventStep:
@@ -305,7 +305,7 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 			if c := f.Card.Card.OpenOutside; c != nil {
 				links = append(links, c)
 			}
-			if p := f.Card.Card.SetupPlan; p != nil {
+			if p := f.Card.Card.Plan; p != nil {
 				plans = append(plans, p)
 				for _, s := range p.Steps {
 					if s.Outside != nil {

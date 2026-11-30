@@ -106,6 +106,8 @@ var links = sync.OnceValue(func() map[string]screen {
 		"nodes":            {address: "#/settings/nodes", app: iam.GrantAdmin, label: "Nodes"},
 		"backups":          {address: "#/settings/backups", app: iam.GrantAdmin, label: "Backups"},
 		"config":           {address: "#/settings/config/revisions", app: iam.GrantAdmin, label: "Configuration"},
+		"models":           {address: "#/settings/models", app: iam.GrantAdmin, label: "Models"},
+		"mcp-tools":        {address: "#/settings/mcp-tools", app: iam.GrantAdmin, label: "Tool servers"},
 		// THE ATLAS, by the keys its screens read on arrival: an entry's page by
 		// its id, and the map with the frame's peek open on an entry (the
 		// frame's `peek=` key, `app/frame/peekAddress.ts`), lit along its trace

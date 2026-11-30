@@ -1,0 +1,340 @@
+package assistant
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/agent/toolloop"
+	"github.com/crewlet/crewlet/internal/assistant/cards"
+	"github.com/crewlet/crewlet/internal/assistant/catalog"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
+	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/outside"
+	"github.com/crewlet/crewlet/internal/redact"
+)
+
+// plan answers a plan tool's call: a setup plan started, or a goal plan
+// composed, revised or its next change prepared.
+func (s *surface) plan(ctx context.Context, tool catalog.Tool, args map[string]any) (toolloop.ToolResult, error) {
+	switch tool.Name {
+	case catalog.StartPlanTool:
+		return s.composePlan(ctx, tool, args, false)
+	case catalog.RevisePlanTool:
+		return s.composePlan(ctx, tool, args, true)
+	case catalog.DoPlanStepTool:
+		return s.doPlanStep(ctx, tool, args)
+	}
+	return s.startPlan(ctx, tool, args)
+}
+
+// composePlan answers start_plan, or revise_plan where revising: every step
+// bound as the person before any card is drawn, every fault answered at once.
+func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[string]any,
+	revising bool) (toolloop.ToolResult, error) {
+
+	if err := tool.Check(args); err != nil {
+		return s.refuseBefore(ctx, tool, args, "Not planned", err), nil
+	}
+	steps, err := plan.StepsOf(args["steps"])
+	if err != nil {
+		return s.refuseBefore(ctx, tool, args, "Not planned", fmt.Errorf("%w: %w", catalog.ErrInvalidArguments, err)), nil
+	}
+	t, err := s.t.svc.transcripts.Transcript(ctx, s.t.person.ID, s.t.conversation)
+	if err != nil {
+		return toolloop.ToolResult{}, err
+	}
+	step := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
+	goal := plan.Goal{ID: uuid.New(), Title: catalog.Args(args).String("title"), Steps: steps,
+		Said: s.personSaid(t), Taint: s.t.taint(), Binder: &binder{s: s, values: map[string]outside.Values{}}}
+	var card wire.PlanCard
+	var state assistantdomain.PlanState
+	if !revising {
+		card, err = plan.Compose(ctx, goal)
+	} else {
+		named := catalog.Args(args).String("plan")
+		prev := plan.LatestGoal(t, named)
+		if prev.Revision == 0 {
+			err = fmt.Errorf("%w: %q is no goal plan of this conversation; revise one by its id as "+
+				"its result named it", plan.ErrStep, named)
+		} else {
+			goal.ID, goal.Title, state = prev.PlanID, prev.Title, t.Plans[prev.PlanID]
+			if prev, err = s.t.svc.evaluate(ctx, s.t.read, t, prev, state); err == nil {
+				card, err = plan.Revise(ctx, prev, goal, catalog.Args(args).String("reason"))
+			}
+		}
+	}
+	if err == nil {
+		card, err = s.t.svc.evaluate(ctx, s.t.read, t, card, state)
+	}
+	if err == nil {
+		err = (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate()
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			s.t.stepEnd(ctx, step, wire.StepStopped, "Stopped", nil, 0, 0)
+			return toolloop.ToolResult{}, context.Cause(ctx)
+		}
+		message := redact.Secrets(err.Error())
+		s.t.stepEnd(ctx, step, wire.StepRefused, "Not planned", &wire.Refusal{Code: cards.CodeInvalidCall,
+			Message: message}, 0, 0)
+		return failed(mcp.Classify(mcp.RefusalInvalid, err), "Refused, so no plan is shown: "+message+
+			". Correct every fault and call it again."), nil
+	}
+	s.t.stepEnd(ctx, step, wire.StepDone, "Plan ready", nil, 0, 0)
+	s.t.emitCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &card}, nil)
+	return toolloop.ToolResult{Output: "A plan card is shown to the person; the plan's id is " +
+		card.PlanID.String() + ". " + plan.Said(card) + "\nSay in a sentence where it stands and its " +
+		"next step by its title; never list the steps. When the next step is a change, prepare it " +
+		"with do_plan_step; every other step is the person's, and the card shows them how."}, nil
+}
+
+// personSaid is everything the person wrote in the conversation, this
+// question included.
+func (s *surface) personSaid(t assistantdomain.Transcript) []string {
+	out := []string{s.t.question}
+	for _, m := range t.Messages {
+		if m.Role == wire.RoleUser {
+			out = append(out, m.Text)
+		}
+	}
+	return out
+}
+
+// planStepHooks record a change step's proposal, or that it is already so,
+// on the plan it belongs to.
+type planStepHooks struct {
+	prepared  func(ctx context.Context, proposal uuid.UUID) error
+	notNeeded func(ctx context.Context) error
+}
+
+// doPlanStep prepares the proposal of a goal plan's next change step through
+// its own tool, exactly as a call of that tool would, and records it as the
+// step's.
+func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[string]any) (toolloop.ToolResult, error) {
+	if err := tool.Check(args); err != nil {
+		return s.refuseBefore(ctx, tool, args, "Not proposed", err), nil
+	}
+	a := catalog.Args(args)
+	t, err := s.t.svc.transcripts.Transcript(ctx, s.t.person.ID, s.t.conversation)
+	if err != nil {
+		return toolloop.ToolResult{}, err
+	}
+	card := plan.LatestGoal(t, a.String("plan"))
+	refuse := func(format string, v ...any) (toolloop.ToolResult, error) {
+		return s.refuseBefore(ctx, tool, args, "Not proposed",
+			fmt.Errorf("%w: "+format, append([]any{catalog.ErrInvalidArguments}, v...)...)), nil
+	}
+	if card.Revision == 0 {
+		return refuse("%q is no goal plan of this conversation", a.String("plan"))
+	}
+	state := t.Plans[card.PlanID]
+	card, err = s.t.svc.evaluate(ctx, s.t.read, t, card, state)
+	if err != nil {
+		return toolloop.ToolResult{}, err
+	}
+	step, ok := plan.Step(card, a.String("step"))
+	switch {
+	case state.Stopped:
+		return refuse("the person stopped this plan; propose none of its steps unless they ask again")
+	case !ok:
+		return refuse("the plan has no step %q", a.String("step"))
+	case step.Kind != wire.PlanChangeStep:
+		return refuse("%q is the person's own step (%s): the card shows them how", step.Title, step.Kind)
+	case step.State != wire.PlanNext && step.State != wire.PlanFailed:
+		return refuse("%q is %s; prepare only the plan's next change", step.Title, step.State)
+	case step.Change.ProposalState != "" && !step.Change.ProposalState.Settled():
+		return refuse("%q is already proposed and waits on the person", step.Title)
+	}
+	change, offered := s.byName[step.Change.Tool]
+	if !offered {
+		return refuse("%s is not a tool the person may propose with now", step.Change.Tool)
+	}
+	move := func(ctx context.Context, apply func(*assistantdomain.PlanState)) error {
+		return s.t.svc.records.MovePlan(ctx, s.t.write().Step("plan", step.ID), s.t.conversation,
+			card.PlanID, apply)
+	}
+	return s.proposeFor(ctx, change, step.Change.Args, &planStepHooks{
+		prepared: func(ctx context.Context, proposal uuid.UUID) error {
+			return move(ctx, func(st *assistantdomain.PlanState) {
+				if st.Prepared == nil {
+					st.Prepared = map[string]uuid.UUID{}
+				}
+				st.Prepared[step.ID] = proposal
+			})
+		},
+		notNeeded: func(ctx context.Context) error {
+			return move(ctx, func(st *assistantdomain.PlanState) {
+				if !slices.Contains(st.NotNeeded, step.ID) {
+					st.NotNeeded = append(st.NotNeeded, step.ID)
+				}
+			})
+		},
+	})
+}
+
+// alreadySo ends a plan step's preparation whose preview found nothing to
+// change: the step is recorded as already so, and nothing is proposed.
+func (s *surface) alreadySo(ctx context.Context, step stepClock, hooks *planStepHooks,
+	why error) (toolloop.ToolResult, error) {
+
+	if err := hooks.notNeeded(ctx); err != nil {
+		s.t.stepEnd(ctx, step, wire.StepFailed, "Could not be prepared", nil, 0, 0)
+		return toolloop.ToolResult{}, err
+	}
+	s.t.stepEnd(ctx, step, wire.StepDone, "Already so", nil, 0, 0)
+	return toolloop.ToolResult{Output: "Nothing was proposed: " + redact.Secrets(why.Error()) +
+		". The plan now shows the step as already so; go on to its next step."}, nil
+}
+
+// binder binds a goal plan's steps for one turn, as the person.
+type binder struct {
+	s *surface
+	// values are each vendor's company values, read once per call.
+	values map[string]outside.Values
+}
+
+// Change implements [plan.Binder]: a write this person is offered, its
+// arguments checked and its request built, never sent.
+func (b *binder) Change(ctx context.Context, name string, args map[string]any) (*wire.PlanChange, error) {
+	tool, offered := b.s.byName[name]
+	switch {
+	case !offered:
+		return nil, fmt.Errorf("tool: %q is no tool the person may propose with", name)
+	case tool.Kind != catalog.KindWrite:
+		return nil, fmt.Errorf("tool: %s is not a write", name)
+	case name == catalog.DoSetupStepTool:
+		return nil, errors.New("tool: a setup's own step is proposed from its setup plan; name the " +
+			"integration in a setup step")
+	}
+	// A NAME AN EARLIER STEP CREATES resolves only once that step applied: it
+	// is resolved when the step is prepared, and checked as written now.
+	prepared, err := b.s.names.Prepare(ctx, tool, args)
+	if err != nil {
+		prepared = args
+	}
+	if _, err := tool.Request(prepared); err != nil {
+		return nil, fmt.Errorf("args: %w", err)
+	}
+	return &wire.PlanChange{Tool: name, Args: args, Summary: changeSummary(tool, prepared, b.s.cardOptions(ctx)),
+		Screen: catalog.ScreenOf(tool, prepared)}, nil
+}
+
+// changeSummary is what a change does, in the engine's words: its step's
+// sentence without the preparing, or the tool's own phrase.
+func changeSummary(tool catalog.Tool, args map[string]any, o cards.Options) string {
+	label := tool.StepLabel(args, o)
+	if rest, ok := strings.CutPrefix(label, "Preparing "); ok && !strings.HasSuffix(rest, "for your approval") {
+		return strings.ToUpper(rest[:1]) + rest[1:]
+	}
+	return strings.ToUpper(tool.Phrase[:1]) + tool.Phrase[1:]
+}
+
+// Outside implements [plan.Binder]: the page open names, built from the
+// company's values read as the person, refused where the company holds
+// nothing that page takes.
+func (b *binder) Outside(ctx context.Context, open map[string]any) (*wire.OpenOutsideCard, error) {
+	vendor, target, which, err := catalog.OutsideCall(open)
+	if err != nil {
+		return nil, err
+	}
+	values, which, missed := b.s.atlasPick(ctx, vendor, target,
+		outside.Merged(vendor.Values(nil, nil), b.valuesOf(ctx, vendor.Kind)), which)
+	link, fallback, err := catalog.BuildOutside(vendor, target, values, which)
+	switch {
+	case err != nil:
+		return nil, err
+	case missed != "":
+		return nil, fmt.Errorf("that page cannot be opened: %s", missed)
+	case fallback != "" || catalog.FellBack(target, link):
+		return nil, fmt.Errorf("that page cannot be opened: %s", fallback)
+	}
+	card := catalog.OutsideCard(link).OpenOutside
+	return card, nil
+}
+
+// valuesOf are the company's values of kind's vendor, read as the person
+// once per binding; none where the person may not read them.
+func (b *binder) valuesOf(ctx context.Context, kind string) outside.Values {
+	if v, ok := b.values[kind]; ok {
+		return v
+	}
+	values := outside.Values{}
+	if req := catalog.PlacesRead(kind); req != nil {
+		if got, err := b.s.t.svc.dispatcher.Do(ctx, b.s.t.read, *req); err == nil && cards.Permitted(got.Status) {
+			if read, err := catalog.PlacesValues(got.Body); err == nil {
+				values = read
+			}
+		}
+	}
+	b.values[kind] = values
+	return values
+}
+
+// InApp implements [plan.Binder]: open_in_app's link, the record's own read
+// sent as the person where the screen names one.
+func (b *binder) InApp(ctx context.Context, open map[string]any) (*wire.Link, error) {
+	link, probe, err := catalog.Open(open)
+	if err != nil {
+		return nil, err
+	}
+	if probe != nil {
+		got, err := b.s.t.svc.dispatcher.Do(ctx, b.s.t.read, *probe)
+		if err != nil {
+			return nil, err
+		}
+		if !cards.Permitted(got.Status) {
+			return nil, fmt.Errorf("the person may not open %s (%d)", link.Label, got.Status)
+		}
+	}
+	return &link, nil
+}
+
+// Setup implements [plan.Binder]: the integration's setup page, where its
+// setup is one the person may read.
+func (b *binder) Setup(ctx context.Context, kind string) (*wire.Link, error) {
+	if !integration.Kind(kind).Valid() {
+		return nil, fmt.Errorf("%q is no integration", kind)
+	}
+	req := catalog.SetupRead(kind)
+	got, err := b.s.t.svc.dispatcher.Do(ctx, b.s.t.read, req)
+	if err != nil {
+		return nil, err
+	}
+	if got.Status != http.StatusOK {
+		return nil, fmt.Errorf("the person may not read %s's setup (%d)", plan.Name(kind), got.Status)
+	}
+	link := catalog.SetupLink(kind)
+	return &link, nil
+}
+
+// Bound implements [plan.Binder]: value is an address under one of the
+// company's own pages at integration's vendor, not only its home.
+func (b *binder) Bound(ctx context.Context, kind, value string) bool {
+	vendor, ok := outside.VendorOf(kind)
+	if !ok {
+		return false
+	}
+	values := b.valuesOf(ctx, kind)
+	pages := vendor.Built(values)
+	page, ok := vendor.Parse(value, values)
+	return ok && len(pages) > 0 && page.URL != pages[0].URL
+}
+
+// Available implements [plan.Binder]: a wait needs the engine's watches,
+// which this build does not run yet.
+func (b *binder) Available(kind wire.PlanStepKind) error {
+	if kind == wire.PlanWait {
+		return errors.New("not available yet: this build sets no step aside; say when to look " +
+			"again in the step's words")
+	}
+	return nil
+}

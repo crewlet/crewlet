@@ -326,11 +326,11 @@ func (s *Store) SummarizeConversation(_ context.Context, w assistant.Write, id u
 }
 
 // MovePlan implements [assistant.Records].
-func (s *Store) MovePlan(_ context.Context, w assistant.Write, conversation, card uuid.UUID,
+func (s *Store) MovePlan(_ context.Context, w assistant.Write, conversation, plan uuid.UUID,
 	move func(*assistantdomain.PlanState)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.keep(w, "conversation_planned", card); err != nil {
+	if err := s.keep(w, "conversation_planned", plan); err != nil {
 		return err
 	}
 	c, err := s.owned(w.Owner, conversation)
@@ -340,9 +340,9 @@ func (s *Store) MovePlan(_ context.Context, w assistant.Write, conversation, car
 	if c.plans == nil {
 		c.plans = assistantdomain.Plans{}
 	}
-	state := c.plans[card]
+	state := c.plans[plan]
 	move(&state)
-	c.plans[card] = state
+	c.plans[plan] = state
 	return nil
 }
 

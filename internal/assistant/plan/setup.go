@@ -1,5 +1,7 @@
-// Package plan builds a setup plan: an engine setup a person goes through
-// one step at a time with Ask Crewlet (ADR-0183).
+// Package plan builds the plan cards a person goes through one step at a time
+// with Ask Crewlet: an integration's setup plan, built by the engine
+// (ADR-0183), and a goal plan of typed steps the model composes and the
+// engine binds (ADR-0184).
 //
 // # The steps are the engine's
 //
@@ -33,6 +35,14 @@
 // A guide step taken per agent is read from the agents once the connection is
 // done: a step for each agent the setup says is waiting, named, or done once
 // one acts. An agent's step is never offered as connecting the integration.
+//
+// # Goal plans
+//
+// A goal plan's steps are typed (a change, an outside page, a screen, a
+// setup) and each is bound through a [Binder] as the person before the card
+// is drawn, every fault named at once. A change acts only as its own proposal,
+// prepared when it is next. A step's state is computed on every read
+// ([Evaluate]), and a revision keeps every step that happened ([Revise]).
 package plan
 
 import (
@@ -40,6 +50,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
@@ -74,8 +86,13 @@ type Seat struct {
 	Requirements []setup.Requirement `json:"requirements"`
 }
 
-// Input is what a plan is built from.
+// SetupStepTool is the write tool a setup's change step is proposed with.
+const SetupStepTool = "do_setup_step"
+
+// Input is what a setup plan is built from.
 type Input struct {
+	// ID is the plan's id, which every card drawn of it keeps.
+	ID    uuid.UUID
 	Setup Setup
 	// Values are the company's values its vendor pages are built from, as
 	// the places route answers them; nil where it was not read, and then no
@@ -116,7 +133,7 @@ type step struct {
 }
 
 // Build is the plan in.
-func Build(in Input) wire.SetupPlanCard {
+func Build(in Input) wire.PlanCard {
 	kind, name := in.Setup.Kind, Name(in.Setup.Kind)
 	reqs := map[string]setup.Requirement{}
 	for _, r := range in.Setup.Requirements {
@@ -196,8 +213,13 @@ func Build(in Input) wire.SetupPlanCard {
 		}
 		steps = append(steps, fieldStep(in, r, name))
 	}
-	return wire.SetupPlanCard{Setup: wire.PlanSetupIntegration, Kind: kind, Title: "Set up " + name,
-		Source: "From " + name + "'s own setup", Open: in.Open, Steps: decide(steps, in.State),
+	var open *wire.Link
+	if in.Open.Href != "" {
+		open = &in.Open
+	}
+	return wire.PlanCard{PlanID: in.ID, Source: wire.PlanFromSetup, Setup: wire.PlanSetupIntegration,
+		Kind: kind, Title: "Set up " + name, From: "From " + name + "'s own setup", Revision: 1,
+		Open: open, Steps: decide(steps, in.State),
 		Stopped: in.State.Stopped}
 }
 
@@ -275,7 +297,8 @@ func fieldStep(in Input, r setup.Requirement, name string) step {
 		// NOTHING THE ENGINE CAN SEE: an address registered at the vendor.
 		s.Kind, s.live = wire.PlanCrewlet, false
 	case r.Kind != setup.KindSecret && !r.Mintable && valueOf(r) != "":
-		s.Kind, s.Value, s.ValueSaid = wire.PlanForm, valueOf(r), said(r, valueOf(r))
+		s.Kind, s.Value, s.ValueSaid = wire.PlanChangeStep, valueOf(r), said(r, valueOf(r))
+		s.Change = &wire.PlanChange{Tool: SetupStepTool, Summary: r.Label + ": " + s.ValueSaid}
 	default:
 		s.Kind = wire.PlanHandOff
 	}
@@ -421,7 +444,7 @@ func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 }
 
 // Step is the step of plan id names, false for none.
-func Step(plan wire.SetupPlanCard, id string) (wire.PlanStep, bool) {
+func Step(plan wire.PlanCard, id string) (wire.PlanStep, bool) {
 	i := slices.IndexFunc(plan.Steps, func(s wire.PlanStep) bool { return s.ID == id })
 	if i < 0 {
 		return wire.PlanStep{}, false
@@ -430,13 +453,20 @@ func Step(plan wire.SetupPlanCard, id string) (wire.PlanStep, bool) {
 }
 
 // Said is plan as the model reads it: each step's id, title, where and state,
-// never a value to copy or an address.
-func Said(plan wire.SetupPlanCard) string {
+// and a change's proposal, never a value to copy or an address.
+func Said(plan wire.PlanCard) string {
 	var b strings.Builder
-	b.WriteString(plan.Title + ":")
+	b.WriteString(plan.Title)
+	if plan.Revision > 1 {
+		b.WriteString(", revision " + strconv.Itoa(plan.Revision))
+	}
+	b.WriteString(":")
 	for i, s := range plan.Steps {
 		b.WriteString("\n" + strconv.Itoa(i+1) + ". [" + s.ID + "] " + s.Title + " (" + s.Where + ", " +
 			string(s.Kind) + "): " + string(s.State))
+		if s.Change != nil && s.Change.ProposalState != "" {
+			b.WriteString("; its proposal is " + string(s.Change.ProposalState))
+		}
 		if s.Check != nil && s.Check.Said != "" {
 			b.WriteString("; last check: " + s.Check.Said)
 		}
@@ -462,14 +492,54 @@ func StateFrom(ctx context.Context) assistantdomain.PlanState {
 	return state
 }
 
-// Latest is where the person took the conversation's latest plan of kind:
-// the state of the last card drawn for it, the zero state for none.
+// Latest is where the person took the conversation's latest setup plan of
+// kind: the state kept for that plan, the zero state for none.
 func Latest(t assistantdomain.Transcript, kind string) assistantdomain.PlanState {
 	for i := len(t.Cards) - 1; i >= 0; i-- {
-		c := t.Cards[i]
-		if c.Card.Type == wire.CardSetupPlan && c.Card.SetupPlan != nil && c.Card.SetupPlan.Kind == kind {
-			return t.Plans[c.ID]
+		p := t.Cards[i].Card.Plan
+		if p != nil && p.Source == wire.PlanFromSetup && p.Kind == kind {
+			return t.Plans[p.PlanID]
 		}
 	}
 	return assistantdomain.PlanState{}
+}
+
+// LatestCard is the latest revision of plan id drawn in t, the zero card for
+// none.
+func LatestCard(t assistantdomain.Transcript, id uuid.UUID) wire.PlanCard {
+	var latest wire.PlanCard
+	for _, c := range t.Cards {
+		if p := c.Card.Plan; p != nil && p.PlanID == id && p.Revision >= latest.Revision {
+			latest = *p
+		}
+	}
+	return latest
+}
+
+// LatestGoal is the latest revision of id's goal plan drawn in t, or of the
+// latest goal plan drawn where id is ""; the zero card for none.
+func LatestGoal(t assistantdomain.Transcript, id string) wire.PlanCard {
+	if id == "" {
+		for i := len(t.Cards) - 1; i >= 0; i-- {
+			if p := t.Cards[i].Card.Plan; p != nil && p.Source == wire.PlanFromGoal {
+				return LatestCard(t, p.PlanID)
+			}
+		}
+		return wire.PlanCard{}
+	}
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return wire.PlanCard{}
+	}
+	if latest := LatestCard(t, parsed); latest.Source == wire.PlanFromGoal {
+		return latest
+	}
+	return wire.PlanCard{}
+}
+
+// SetupDone reports whether a setup plan has every step it needs done.
+func SetupDone(setup wire.PlanCard) bool {
+	return !slices.ContainsFunc(setup.Steps, func(s wire.PlanStep) bool {
+		return s.State != wire.PlanDone && s.State != wire.PlanOptional && s.State != wire.PlanSkipped
+	})
 }

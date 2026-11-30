@@ -163,8 +163,8 @@ func seatAccessPreview(ctx context.Context, read proposal.Read, _ time.Time,
 		return proposal.Preview{}, err
 	}
 	if after.Enabled == before.Enabled && after.SameAccess(before) {
-		return proposal.Preview{}, fmt.Errorf("%w: that is already %s's %s access",
-			ErrInvalidArguments, seat.Name, title)
+		return proposal.Preview{}, fmt.Errorf("%w: %w: that is already %s's %s access",
+			ErrInvalidArguments, proposal.ErrNoChange, seat.Name, title)
 	}
 
 	req, err := at(accessWriteRoute, path, nil)
