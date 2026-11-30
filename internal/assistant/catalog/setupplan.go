@@ -29,18 +29,6 @@ const (
 // settingsRoute writes an integration's settings that hold no credential.
 const settingsRoute = "POST /setup/integrations/{kind}/settings"
 
-// PlacesOf is the integration's vendor pages, read from the places route's
-// answer; none for a vendor with no pages.
-func PlacesOf(body []byte) []setupplan.Place {
-	var answer struct {
-		Places []setupplan.Place `json:"places"`
-	}
-	if json.Unmarshal(body, &answer) != nil {
-		return nil
-	}
-	return answer.Places
-}
-
 // setupKinds are the integrations a plan can be started for.
 func setupKinds() []string {
 	out := make([]string, 0, len(integration.Kinds))
