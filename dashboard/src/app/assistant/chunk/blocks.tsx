@@ -231,16 +231,20 @@ export function runChipOf(
       // A TURN READ BACK FROM ITS TRANSCRIPT carries no duration; the time
       // since it was asked is not how long it ran, so it says Done alone.
       const done = turn.done ? `Done in ${fmtDuration(turn.done.duration_ms)}` : "Done";
-      // A REFUSED STEP IS SAID ON THE CHIP, never only behind it.
-      const refused = turn.steps.filter((s) => s.state === "refused").length;
-      if (refused > 0) {
+      // A REFUSED STEP IS SAID ON THE CHIP, never only behind it. One refused
+      // for what Ask Crewlet's own call named is the model's to correct or
+      // explain, so a completed turn counts it quietly.
+      const refused = turn.steps.filter((s) => s.state === "refused");
+      if (refused.some((s) => !s.refusal?.own_call)) {
         return {
           state: RUN_STATE.refused,
-          title: `${done}, ${refused === 1 ? "1 step" : `${refused} steps`} refused`,
+          title: `${done}, ${steps(refused.length)} refused`,
           meta: stepMeta(taken),
         };
       }
-      return { state, title: done, meta: stepMeta(taken) };
+      const meta =
+        refused.length > 0 ? `${steps(taken)}, ${refused.length} refused` : stepMeta(taken);
+      return { state, title: done, meta };
     }
     case "stopped":
     case "expired": {
