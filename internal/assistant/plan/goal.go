@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+	"golang.org/x/net/publicsuffix"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
@@ -41,14 +42,36 @@ var ErrStep = errors.New("plan: the steps are not ones the engine can bind")
 // stepID is a goal step's id grammar, compiled at first use.
 var stepID = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9-]{1,40}$`) })
 
-// addressShaped matches a value a person would paste as an address: one with
-// a scheme, `www.` or a path or port after a host, or a host of three or more
-// labels. A bare two-label name reads as a file ("deploy.yml") as often as a
-// host, and is drawn as the assistant's words, with the plan's taint.
-var addressShaped = sync.OnceValue(func() *regexp.Regexp {
+// addressPattern matches a value with a scheme, `www.` or a path or port after
+// a host, or a host of three or more labels.
+var addressPattern = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`(?i)(^|\s)([a-z][a-z0-9+.-]*://|www\.)|` +
 		`^[a-z0-9-]+(\.[a-z0-9-]+)+(:[0-9]+|/)|^[a-z0-9-]+(\.[a-z0-9-]+){2,}$`)
 })
+
+// twoLabels matches a bare two-label name, its last label captured.
+var twoLabels = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z0-9-]+\.([a-z0-9-]+)\.?$`)
+})
+
+// addressShaped reports whether value is one a person would paste as an
+// address: [addressPattern], or a two-label name whose last label is a
+// top-level domain on the public suffix list ("evil.com"). A file name whose
+// extension is none ("deploy.yml") is drawn as the assistant's words.
+func addressShaped(value string) bool {
+	if addressPattern().MatchString(value) {
+		return true
+	}
+	name := strings.ToLower(value)
+	m := twoLabels().FindStringSubmatch(name)
+	if m == nil {
+		return false
+	}
+	// THE NAME'S OWN RULE TOO: a wildcard TLD (*.ck) lists no rule for itself.
+	_, tld := publicsuffix.PublicSuffix(m[1])
+	_, wildcard := publicsuffix.PublicSuffix(strings.TrimSuffix(name, "."))
+	return tld || wildcard
+}
 
 // GoalStep is one step of a goal plan as start_plan or revise_plan names it.
 type GoalStep struct {
@@ -444,7 +467,7 @@ func (g Goal) copyOf(ctx context.Context, integration string, c Copy) (wire.Plan
 		out.Origin = wire.CopyFromPerson
 	case g.Binder.Bound(ctx, integration, value):
 		out.Origin = wire.CopyFromEngine
-	case addressShaped().MatchString(value):
+	case addressShaped(value):
 		faults = append(faults, "copy "+label+": an address is copied only where the person gave it "+
 			"or it is one of the company's own")
 	}

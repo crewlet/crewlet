@@ -78,7 +78,7 @@ What a step read is drawn from the answer's own shape and named for what it read
 | Step | What it is |
 |---|---|
 | Change | A write prepared only once it is the next step, as its own proposal, previewed from the record as it is then: one approval per step, never a batch. **Approve** on the step opens the screen that shows the change. A change the record already holds reads **Already so**. |
-| Outside | A page at the vendor the engine builds from your company's values, the values to copy (each marked when Ask Crewlet wrote it rather than you), and how it will be verified. An address to copy is one you gave or a page of your company's; a credential never is. |
+| Outside | A page at the vendor the engine builds from your company's values, the values to copy (each marked when Ask Crewlet wrote it rather than you), and how it will be verified. An address to copy (a URL, or a bare host such as `example.com` whose last label is a real top-level domain) is one you gave or one of your company's; a credential never is. |
 | In Crewlet | A screen to open, marked done when you say so. |
 | Check | A read-only [check](checks.md) the engine makes as you when you press **Check**: a route you may read, an integration's requirement, a page on your company's own hosts, or a vendor probe your company's credentials hold. Done when it passes, failed when it finds the thing settled and missing, and **Checking** while the thing is still in progress at the vendor (a run still going), with **Check again**. An outside step may name one as how it is verified. |
 | Setup | An integration's whole setup, done when its setup's required steps are. |
