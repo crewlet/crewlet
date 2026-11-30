@@ -209,6 +209,7 @@ const (
 	AssistantBriefRowsDropped   = "crewlet.assistant.brief.rows_dropped"
 	AssistantCardsShownAsNotice = "crewlet.assistant.cards.shown_as_notice"
 	AssistantOutsideUnlinked    = "crewlet.assistant.outside_unlinked"
+	AssistantPlanMissed         = "crewlet.assistant.plan_missed"
 )
 
 // THE CODE SANDBOX'S INSTRUMENTS: the room an engine process's

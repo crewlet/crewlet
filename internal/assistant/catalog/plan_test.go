@@ -3,6 +3,7 @@ package catalog_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
@@ -38,5 +39,22 @@ func TestAStepIsProposedInThePlanItsCardDraws(t *testing.T) {
 	signedIn.Stopped = true
 	if err := preview(signedIn); !errors.Is(err, catalog.ErrInvalidArguments) {
 		t.Errorf("a step of a stopped plan: %v, want it refused", err)
+	}
+}
+
+// START_PLAN SAYS WHEN A GOAL IS A PLAN, with one example: an outside step and
+// its check, a wait, or any two steps, even with one link. Mutation: narrow
+// it to changes again, or drop the example, and this fails.
+func TestStartPlanSaysWhenAGoalIsAPlan(t *testing.T) {
+	t.Parallel()
+	tool, ok := catalog.Lookup(catalog.StartPlanTool)
+	if !ok {
+		t.Fatal("no start_plan")
+	}
+	for _, want := range []string{"a step at a vendor and its check or how it will be verified, a wait, or any two steps",
+		"even when only one link is needed now", "For example, a repository variable"} {
+		if !strings.Contains(tool.Description, want) {
+			t.Errorf("start_plan's description does not say %q", want)
+		}
 	}
 }

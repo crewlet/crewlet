@@ -73,7 +73,7 @@ What a step read is drawn from the answer's own shape and named for what it read
 
 **Ask when the request is open.** A clear request is acted on at once. When what or for whom is open, or it is a matter of taste ("make it friendlier"), it reads what is there, then asks one short question with the options it found.
 
-**Walk a goal as a plan.** A goal that takes two or more changes, or a change and a step outside Crewlet ("cap each of the Marketing team's agents at 2 million tokens a month", "the deploy of acme/web needs EXPERIMENT_FLAG=variant"), is a **plan card** of typed steps the engine binds before the card is drawn ([ADR-0184](../../adr/0184-ask-crewlet-guides-a-goal-as-a-plan-of-typed-steps.md)):
+**Walk a goal as a plan.** A goal that takes a change and anything else, a step at a vendor and its check, a wait, or any two steps, even when only one link is needed now ("cap each of the Marketing team's agents at 2 million tokens a month", "the deploy of acme/web needs EXPERIMENT_FLAG=variant"), is a **plan card** of typed steps the engine binds before the card is drawn ([ADR-0184](../../adr/0184-ask-crewlet-guides-a-goal-as-a-plan-of-typed-steps.md)):
 
 | Step | What it is |
 |---|---|

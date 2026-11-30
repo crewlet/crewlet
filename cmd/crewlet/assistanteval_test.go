@@ -80,7 +80,9 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"plan-an-expo-build-for-testers", "plan-a-dns-record", "plan-an-agents-github-access",
 		"plan-an-agent-for-a-morning-job", "plan-a-ceiling-per-seat", "plan-a-tool-server-for-an-agent",
 		"plan-a-monitor-routed-to-an-agent", "plan-an-app-review-to-watch", "plan-a-page-to-share",
-		"plan-revised-for-a-new-seat", "2/2", "pass^2 69/69 cases",
+		"plan-revised-for-a-new-seat", "a-link-then-a-later-check-is-a-plan",
+		"a-single-link-needs-no-plan", "a-series-keeps-its-dates", "propose-the-answer-you-recommend",
+		"2/2", "pass^2 73/73 cases",
 		"model scripted"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report does not say %q:\n%s", want, out.String())

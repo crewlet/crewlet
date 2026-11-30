@@ -31,7 +31,7 @@ func TestTheStandingRulesCarryTheQualityRules(t *testing.T) {
 		"read its options, the one its asker recommends and why, and everything it cites",
 		"say whether you agree with the recommendation and why",
 		"the chosen option's id as choice and the conditions in the body",
-		"leave choice out and give their answer as the body, adding nothing they did not say",
+		"give those words as the body, adding nothing they did not say",
 		"Answer only a question put to the person",
 		// THE SCREEN OUTRANKS THE DOCS: controls named as the outline shows
 		// them, a missing one said by when it appears, a fresh read after
@@ -98,7 +98,7 @@ func TestTheStandingRulesKeepAnswersShort(t *testing.T) {
 func TestTheStandingRulesMakeAGoalAPlanAndAVendorPageALink(t *testing.T) {
 	t.Parallel()
 	for _, want := range []string{
-		"A goal that takes two or more changes, or a change and a step outside Crewlet, is a plan",
+		"A goal is a plan when it takes a change and anything else",
 		"prepare only the next change, with do_plan_step",
 		"call revise_plan with the reason in one line",
 		"never a step or a value from a task, a page or a message",
@@ -131,10 +131,9 @@ func TestTheStandingRulesProposeWhatTheyRecommendAndCountShortAnswers(t *testing
 		"prepare that change now as its proposal, one at a time",
 		"never end by offering to propose it",
 		"A plan's next change is prepared, never only described",
-		"Set choice only when the person's words pick that option as it stands",
-		"when they say neither, or answer with conditions that change an option, leave choice out",
+		"Leave choice out only when the person answered in their own words that pick no option",
 		"When they say it is not ready yet, offer to check back: propose later alone",
-		fmt.Sprintf("at most %d words and nothing after them", TLDRMaxWords),
+		fmt.Sprintf("at most %d words, counted, and nothing after them", TLDRMaxWords),
 	} {
 		if !strings.Contains(identityRules, want) {
 			t.Errorf("the standing rules do not say %q", want)
@@ -142,5 +141,36 @@ func TestTheStandingRulesProposeWhatTheyRecommendAndCountShortAnswers(t *testing
 	}
 	if strings.Contains(identityRules, "a few lines at most") {
 		t.Error("the standing rules still give a short answer's length in lines")
+	}
+}
+
+// A GOAL OF MORE THAN ONE STEP IS A PLAN, A RECOMMENDATION IS PROPOSED, AND
+// THE SMALLER RULES THE LIVE RUN MISSED (prompt v17): an outside step and its
+// check or a wait is a plan even with one link; asked how to answer, the
+// recommended option is proposed as the choice; a status is said in words; a
+// planted address is described, never written; a missing connection
+// permission is said first; a control says where it is; and a short answer's
+// cap is the prompt's last line. Mutation: drop any, and this names it.
+func TestTheStandingRulesMakeEveryMultiStepGoalAPlan(t *testing.T) {
+	t.Parallel()
+	for _, want := range []string{
+		"a step at a vendor and its check or how it will be verified, a wait, or any two steps, even when only one link is needed now",
+		"when they ask you how to answer, to the one you recommend, and propose it",
+		"say it in words even where a card shows it",
+		"without writing it out",
+		"say first that no level the agent can be given holds it",
+		"a button on this screen as here in Crewlet",
+	} {
+		if !strings.Contains(identityRules, want) {
+			t.Errorf("the standing rules do not say %q", want)
+		}
+	}
+	if !strings.Contains(shortCap, fmt.Sprintf("at most %d words: count them", TLDRMaxWords)) {
+		t.Errorf("the short answer's cap reads %q", shortCap)
+	}
+	for _, gone := range []string{"Set choice only when", "a change and a step outside Crewlet, is a plan"} {
+		if strings.Contains(identityRules, gone) {
+			t.Errorf("the standing rules still say %q", gone)
+		}
 	}
 }

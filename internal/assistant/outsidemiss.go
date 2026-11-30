@@ -105,5 +105,5 @@ func (t *turn) review() func(string) string {
 	if t.briefing() {
 		return nil
 	}
-	return t.reviewOutside
+	return t.reviewAnswer
 }
