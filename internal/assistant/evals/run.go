@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -198,7 +199,7 @@ func (c Case) catalogue() (*catalog.API, error) {
 	var routes []catalog.Route
 	for _, a := range c.Answers {
 		if !slices.ContainsFunc(routes, func(r catalog.Route) bool { return r.Pattern == a.Route }) {
-			routes = append(routes, catalog.Route{Pattern: a.Route})
+			routes = append(routes, catalog.Route{Pattern: a.Route, Action: authz.Action(a.Action)})
 		}
 	}
 	tools := &catalog.API{}

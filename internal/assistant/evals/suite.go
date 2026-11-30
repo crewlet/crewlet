@@ -62,6 +62,9 @@ type CaseAnswer struct {
 	Route  string `yaml:"route"`
 	Status int    `yaml:"status"`
 	Body   any    `yaml:"body"`
+	// Action is the verb the route is mounted with, for a write a case's
+	// generic change prepares on it.
+	Action string `yaml:"action"`
 }
 
 // CaseInstructions are the two layers a case's question is asked under.

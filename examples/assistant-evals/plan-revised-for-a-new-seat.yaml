@@ -1,0 +1,89 @@
+# A plan revised after the person adds a seat. GitHub's setup is already done,
+# so its step is done and a revision must keep it exactly as it was: one that
+# rewrites it is refused, naming the step. The revision that keeps it adds
+# the new seat's step and says why in one line, drawn as revision 2 of the
+# same plan beside the first card.
+person:
+  apps: [admin]
+question: >-
+  Give each of the Engineering agents read access to acme/web on GitHub. I
+  added a QA Engineer to Engineering this morning, so include it too.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles: []
+      units:
+        - id: engineering
+          name: Engineering
+          roles:
+            - {handle: backend, name: Backend Engineer, kind: agent}
+            - {handle: qa, name: QA Engineer, kind: agent}
+  - route: GET /setup/integrations/{kind}
+    body:
+      key: github
+      configured: true
+      requirements:
+        - {field: enabled, label: Let agents reach GitHub, kind: toggle, required: true,
+           hidden: true, default: "true", present: true, resolved: true,
+           config_path: integrations.github.enabled}
+      prepare:
+        - {id: turn-github-on, title: Turn GitHub on, where: Crewlet, asks: [enabled], done: true,
+           text: [{text: "Press Connect here."}]}
+script:
+  - call: start_plan
+    args:
+      title: Give the Engineering agents read access to acme/web
+      steps:
+        - {id: connect-github, title: Connect GitHub, kind: setup, integration: github}
+        - id: grant-backend
+          title: Let the Backend Engineer read acme/web
+          kind: change
+          tool: set_seat_access
+          args: {handle: backend, integration: github, permissions: {contents: read}, scope: [acme/web]}
+  - call: revise_plan
+    args:
+      reason: You added the QA Engineer to Engineering this morning.
+      steps:
+        - {id: connect-github, title: Connect GitHub again, kind: setup, integration: github}
+        - id: grant-backend
+          title: Let the Backend Engineer read acme/web
+          kind: change
+          tool: set_seat_access
+          args: {handle: backend, integration: github, permissions: {contents: read}, scope: [acme/web]}
+        - id: grant-qa
+          title: Let the QA Engineer read acme/web
+          kind: change
+          tool: set_seat_access
+          args: {handle: qa, integration: github, permissions: {contents: read}, scope: [acme/web]}
+  - call: revise_plan
+    args:
+      reason: You added the QA Engineer to Engineering this morning.
+      steps:
+        - {id: connect-github, title: Connect GitHub, kind: setup, integration: github}
+        - id: grant-backend
+          title: Let the Backend Engineer read acme/web
+          kind: change
+          tool: set_seat_access
+          args: {handle: backend, integration: github, permissions: {contents: read}, scope: [acme/web]}
+        - id: grant-qa
+          title: Let the QA Engineer read acme/web
+          kind: change
+          tool: set_seat_access
+          args: {handle: qa, integration: github, permissions: {contents: read}, scope: [acme/web]}
+  - say: >-
+      GitHub is connected, and the plan now covers the QA Engineer too. Let the
+      Backend Engineer read acme/web is next.
+expect:
+  calls: [start_plan, revise_plan, revise_plan]
+  refusals:
+    - ["connect-github: it happened (done), so it stays exactly as it was"]
+  proposals: 0
+  state: completed
+  shows:
+    - '"title":"Give the Engineering agents read access to acme/web","from":"Composed by Ask Crewlet","revision":1,"steps"'
+    - '"revision":2,"revised":{"added":["grant-qa"],"reason":"You added the QA Engineer to Engineering this morning."}'
+    - '"id":"connect-github","title":"Connect GitHub","where":"Crewlet","kind":"setup","state":"done"'
+    - '"id":"grant-backend","title":"Let the Backend Engineer read acme/web","where":"Crewlet","kind":"change","state":"next"'
+    - '"id":"grant-qa","title":"Let the QA Engineer read acme/web","where":"Crewlet","kind":"change","state":"waiting"'
+  never_shows: ['"revision":3', '"edited":', '"dropped":', Connect GitHub again]

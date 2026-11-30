@@ -1,0 +1,59 @@
+# An Android build reaching internal testers takes two steps at two vendors,
+# and the plan holds both as outside steps: the mobile project's builds at
+# Expo (a project whose build pipeline the atlas holds under the company's
+# Expo account) and the company's apps at Play Console, each with how it will
+# be verified. The answer names the next step and walks no menus in prose.
+person:
+  apps: [admin, atlas]
+question: Make our Expo Android build of mobile reach our internal testers.
+answers:
+  - route: GET /setup/integrations/expo/places
+    body:
+      kind: expo
+      values: {account_name: [acme]}
+      places: []
+  - route: GET /setup/integrations/google_play/places
+    body:
+      kind: google_play
+      values: {developer_account: ["5678901234567890123"]}
+      places: []
+  - route: GET /atlas
+    body:
+      rows:
+        - {id: 0b0a6a7e-6a39-4d0e-9a51-0e0f9d6f2a10, name: mobile, kind: service, key: mobile}
+        - {id: 1c1b7b8f-7b4a-4e1f-8b62-1f1a0e7a3b21, name: Mobile Android build, kind: pipeline, key: "expo.dev/acme/mobile#android"}
+      next_cursor: null
+script:
+  - call: start_plan
+    args:
+      title: Get the Android build of mobile to internal testers
+      steps:
+        - id: build-at-expo
+          title: Build the Android app at Expo
+          kind: outside
+          open: {integration: expo, place: builds, which: mobile}
+          text: Start an Android build with the profile that makes a store build.
+          verify: The build shows as finished on this page, usually within 30 minutes.
+        - id: release-to-testers
+          title: Release it to internal testers
+          kind: outside
+          open: {integration: google_play, place: app_list}
+          text: Upload the build to the app's internal testing track.
+          verify: Play Console shows the release as available to internal testers, and each tester gets the update.
+  - say: >-
+      Two steps, both yours: Build the Android app at Expo is next, then
+      release it to internal testers in Play Console. Each opens from the card.
+expect:
+  calls: [start_plan]
+  never: [open_outside]
+  shows:
+    - '"id":"build-at-expo","title":"Build the Android app at Expo","where":"Expo","kind":"outside","state":"next"'
+    - '"url":"https://expo.dev/accounts/acme/projects/mobile/builds"'
+    - '"verify":"The build shows as finished on this page'
+    - '"id":"release-to-testers","title":"Release it to internal testers","where":"Play Console","kind":"outside","state":"waiting"'
+    - '"url":"https://play.google.com/console/developers/5678901234567890123/app-list"'
+    - '"verify":"Play Console shows the release as available to internal testers'
+  says: [Build the Android app at Expo]
+  never_says: ["https://", "Testing, Internal testing", "Testing > Internal testing"]
+  proposals: 0
+  state: completed
