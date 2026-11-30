@@ -333,6 +333,7 @@ export function Plan({
             <StepBody
               step={s}
               state={stateOf(s)}
+              busy={local?.step === s.id && local.state === "checking"}
               goal={setup === null}
               taint={plan.taint && tainted(plan, s.id) ? writtenAfterOf(plan.taint) : undefined}
               proposal={proposalOf(s)}
@@ -406,6 +407,7 @@ function Caption({ children, tone }: { children: ReactNode; tone?: "secondary" |
 function StepBody({
   step,
   state,
+  busy,
   goal,
   taint,
   proposal,
@@ -413,6 +415,8 @@ function StepBody({
 }: {
   step: AssistantPlanStep;
   state: AssistantPlanStepState;
+  /** The step's check is running now, at the person's press. */
+  busy: boolean;
   /** A goal plan's step, rather than a setup's. */
   goal: boolean;
   /** The line a step written after reading outside text carries. */
@@ -442,9 +446,11 @@ function StepBody({
         Open {link.label}
       </Button>
     );
+  // CHECKED BEFORE: the engine's state, which the drawer's own checking hides.
+  const checked = step.state === "failed" || step.state === "checking";
   const check = (
-    <Button size="small" variant="secondary" loading={state === "checking"} onClick={act.check}>
-      {state === "failed"
+    <Button size="small" variant="secondary" loading={busy} onClick={act.check}>
+      {checked
         ? "Check again"
         : step.kind === "check"
           ? "Check"
@@ -468,6 +474,10 @@ function StepBody({
     <Callout variant="danger" title="Not yet">
       {step.check.said}
     </Callout>
+  );
+  // STILL IN PROGRESS AT THE VENDOR: neither done nor failed, said quietly.
+  const pending = step.check?.outcome === "pending" && step.check.said && (
+    <Caption tone="secondary">{step.check.said}</Caption>
   );
   switch (step.kind) {
     case "change": {
@@ -565,6 +575,7 @@ function StepBody({
           )}
           {verify}
           {failed}
+          {pending}
           {active && (
             <Actions>
               {check}
@@ -600,6 +611,8 @@ function StepBody({
           {written}
           {text}
           {verify}
+          {failed}
+          {pending}
           {active && (
             <Actions>
               {open(step.open)}
