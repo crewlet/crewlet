@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/api/configapi"
@@ -54,17 +53,8 @@ type identityRequest struct {
 
 // accessIdentity serves both identity routes.
 func (s *Service) accessIdentity(w http.ResponseWriter, r *http.Request) {
-	kind, ok := accessKind(w, r)
+	kind, handle, lane, ok := accessSeat(w, r)
 	if !ok {
-		return
-	}
-	lane := seataccess.Lane(r.PathValue("lane"))
-	handle := r.PathValue("handle")
-	if !slices.Contains(seataccess.LanesOf(kind), lane) {
-		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSeatAccess, map[string]string{
-			"detail": string(kind) + " grants no lane " + string(lane),
-			"hint":   "one of " + laneList(kind),
-		})
 		return
 	}
 	ids, ok := s.access.(Identities)

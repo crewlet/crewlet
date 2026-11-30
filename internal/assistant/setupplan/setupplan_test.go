@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/datadog"
+	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
@@ -196,5 +197,76 @@ func TestAStepThatMakesAValueAtTheVendorIsOutside(t *testing.T) {
 	s, _ := setupplan.Step(setupplan.Build(in), "guide-create-a-user-api-token")
 	if s.Kind != wire.PlanOutside || s.Outside == nil || s.Outside.Place != "home" {
 		t.Errorf("a token made at the vendor = %+v, want outside with the vendor's home", s)
+	}
+}
+
+// githubPlan is GitHub's plan for a company with the organization and webhook
+// secret set or not, and its agents' own setups.
+func githubPlan(org string, seats []setupplan.Seat, waiting ...string) wire.SetupPlanCard {
+	resolve := func(string) (string, bool) { return "s", true }
+	block := &config.GitHub{Enabled: true, WebhookSecret: "${GH_SIGN}"}
+	if org != "" {
+		block.Provisioning = &config.GitHubProvisioning{Org: org}
+	}
+	reqs := github.Requirements(block, resolve)
+	return setupplan.Build(setupplan.Input{
+		Setup: setupplan.Setup{Kind: "github", Configured: true, Requirements: reqs,
+			Prepare: github.Guide().Prepare, Satisfied: len(setup.Outstanding(reqs)) == 0,
+			AgentsWaiting: append([]string{}, waiting...), Seats: seats},
+		Open: wire.Link{Label: "GitHub setup", Href: "#/company/integrations/github?edit=settings"},
+		Page: wire.Link{Label: "GitHub", Href: "#/company/integrations/github"},
+	})
+}
+
+var (
+	reviewer = setupplan.Seat{Handle: "reviewer", Name: "Reviewer", Satisfied: true, Detail: "acme-reviewer"}
+	coder    = setupplan.Seat{Handle: "coder", Name: "Coder", Step: "create_app",
+		Detail: "no app of its own yet, so this agent acts as nobody on GitHub"}
+)
+
+// A CONNECTED INTEGRATION'S PLAN OFFERS NO CONNECT STEP: its connection is
+// done, and what is left is each waiting agent's own step, named, on the
+// Agents tab. Mutation: read a waiting agent as the connection unfinished, or
+// keep the token only one answer needs as required, and this fails.
+func TestAConnectedPlanNamesTheAgentWaitingAndNoConnectStep(t *testing.T) {
+	t.Parallel()
+	plan := githubPlan("acme", []setupplan.Seat{reviewer, coder}, "coder")
+	if err := (wire.Card{Type: wire.CardSetupPlan, SetupPlan: &plan}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := states(plan), "provisioning.org=done guide-only-for-organization-wide-events=optional "+
+		"seat-coder=next"; got != want {
+		t.Fatalf("steps = %s, want %s", got, want)
+	}
+	s, _ := setupplan.Step(plan, "seat-coder")
+	if s.Title != "Create Coder's app on GitHub" || s.Kind != wire.PlanCrewlet || s.Open == nil ||
+		s.Open.Href != "#/company/integrations/github" {
+		t.Errorf("the agent's step = %+v, want its app created from the Agents tab", s)
+	}
+}
+
+// AND AN UNFINISHED CONNECTION IS STILL THE PLAN'S FIRST STEP, with no agent's.
+func TestAnUnfinishedPlanLeadsWithTheConnection(t *testing.T) {
+	t.Parallel()
+	plan := githubPlan("", []setupplan.Seat{coder}, "coder")
+	if got, want := states(plan), "provisioning.org=next guide-only-for-organization-wide-events=optional "+
+		"guide-connect-then-create-each-agents=waiting"; got != want {
+		t.Fatalf("steps = %s, want %s", got, want)
+	}
+}
+
+// A CONNECTION NO AGENT ACTS ON YET leads with the agents' step; one where an
+// agent acts and none waits is done.
+func TestAConnectedPlanWithNoAgentWaitingReadsTheAgents(t *testing.T) {
+	t.Parallel()
+	if got, want := states(githubPlan("acme", []setupplan.Seat{{Handle: "coder", Name: "Coder", Step: "create_app"}})),
+		"provisioning.org=done guide-only-for-organization-wide-events=optional "+
+			"guide-connect-then-create-each-agents=next"; got != want {
+		t.Errorf("nobody acting: steps = %s, want %s", got, want)
+	}
+	if got, want := states(githubPlan("acme", []setupplan.Seat{reviewer, {Handle: "writer", Step: "create_app"}})),
+		"provisioning.org=done guide-only-for-organization-wide-events=optional "+
+			"guide-connect-then-create-each-agents=done"; got != want {
+		t.Errorf("one acting: steps = %s, want %s", got, want)
 	}
 }

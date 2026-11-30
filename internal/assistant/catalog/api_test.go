@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -145,6 +147,53 @@ func TestAGenericCallNamesARouteOfTheTable(t *testing.T) {
 			t.Errorf("%s was built: %s %s", name, req.Method, req.Path)
 		} else if !errors.Is(err, catalog.ErrInvalidArguments) {
 			t.Errorf("%s was refused with %v, not as invalid arguments", name, err)
+		}
+	}
+}
+
+// A PATH VALUE IS SENT AS ITS TITLE SHOWS IT: trimmed, so the request carries
+// what the card and the step name, and a value holding a character nobody sees
+// (a line break inside it, a zero-width space) is refused before anything is
+// sent, its title showing the character. Mutation: send a value untrimmed, let
+// a format character through, or title it as the plain word, and this fails.
+func TestAPathValueIsSentAsItsTitleShowsIt(t *testing.T) {
+	t.Parallel()
+	_, read, _ := generic(t, admin)
+	const route = "GET /worklet/{id}"
+	for value, want := range map[string]string{
+		" ENG-42\n":        "/worklet/ENG-42",
+		"\tENG-42 ":        "/worklet/ENG-42",
+		"ENG\u00a042":      "/worklet/ENG%C2%A042",
+		"notes and plans ": "/worklet/notes%20and%20plans",
+	} {
+		req, err := read.Request(map[string]any{"route": route, "path": map[string]any{"id": value}})
+		if err != nil {
+			t.Errorf("%q: %v", value, err)
+			continue
+		}
+		u, _ := req.URL()
+		if u.EscapedPath() != want {
+			t.Errorf("%q was sent to %s, want %s", value, u.EscapedPath(), want)
+		}
+		sent, _ := url.PathUnescape(strings.TrimPrefix(u.EscapedPath(), "/worklet/"))
+		if got, shown := catalog.RequestTitle(route, map[string]string{"id": value}),
+			catalog.RequestTitle(route, map[string]string{"id": sent}); got != shown {
+			t.Errorf("%q is titled %q, and the value it sent %q", value, got, shown)
+		}
+	}
+	if got := catalog.RequestTitle(route, map[string]string{"id": "ENG\u00a042"}); !strings.Contains(got, `"ENG\u00a042"`) {
+		t.Errorf("a value with a space nobody tells apart is titled %q, want it spelled out", got)
+	}
+	for _, value := range []string{"ENG-42\u200b", "ENG\n42", "ENG\u202842", "ENG\u00ad42"} {
+		if req, err := read.Request(map[string]any{"route": route,
+			"path": map[string]any{"id": value}}); err == nil {
+			t.Errorf("%q was sent to %s", value, req.Path)
+		} else if !errors.Is(err, catalog.ErrInvalidArguments) || !strings.Contains(err.Error(), "{id}") {
+			t.Errorf("%q was refused with %v, want invalid arguments naming {id}", value, err)
+		}
+		if got := catalog.RequestTitle(route, map[string]string{"id": value}); !strings.Contains(got,
+			strconv.Quote(value)) {
+			t.Errorf("%q is titled %q, which hides what was refused", value, got)
 		}
 	}
 }

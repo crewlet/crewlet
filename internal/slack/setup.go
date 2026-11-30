@@ -203,8 +203,10 @@ func Guide() setup.Guide {
 					vendortext.W(" so Crewlet makes each agent's app.")),
 				Yields: "app_config_token",
 			},
-			{ID: "without-one-create-each-agents", Text: vendortext.Plain("Without one, create each agent's app from the manifest in its block below.")},
-			{ID: "install-each-app-and-paste", Text: vendortext.Plain("Install each app, and paste its Bot token and Signing secret."), Yields: "bot_token"},
+			{ID: "without-one-create-each-agents", Text: vendortext.Plain("Without one, create each agent's app from the manifest in its block below."),
+				PerAgent: true},
+			{ID: "install-each-app-and-paste", Text: vendortext.Plain("Install each app, and paste its Bot token and Signing secret."), Yields: "bot_token",
+				PerAgent: true},
 		},
 	}
 }

@@ -27,6 +27,12 @@
 // or a value only the person knows, is a hand-off: the drawer points at the
 // field and the person saves it with the form's own button. A step at the
 // vendor carries its page and the values to copy.
+//
+// # The agents' own steps
+//
+// A guide step taken per agent is read from the agents once the connection is
+// done: a step for each agent the setup says is waiting, named, or done once
+// one acts. An agent's step is never offered as connecting the integration.
 package setupplan
 
 import (
@@ -51,6 +57,21 @@ type Setup struct {
 	Configured   bool                `json:"configured"`
 	Requirements []setup.Requirement `json:"requirements"`
 	Prepare      []setup.Step        `json:"prepare"`
+	// Satisfied is the connection needing nothing more; AgentsWaiting the
+	// agents with a step of their own left, Seats every agent's own setup.
+	Satisfied     bool     `json:"satisfied"`
+	AgentsWaiting []string `json:"agents_waiting"`
+	Seats         []Seat   `json:"seats"`
+}
+
+// Seat is one agent's own setup, as much of it as a plan reads.
+type Seat struct {
+	Handle       string              `json:"handle"`
+	Name         string              `json:"name"`
+	Satisfied    bool                `json:"satisfied"`
+	Step         string              `json:"step"`
+	Detail       string              `json:"detail"`
+	Requirements []setup.Requirement `json:"requirements"`
 }
 
 // Place is one of the integration's vendor pages, as the places route
@@ -109,8 +130,19 @@ func Build(in Input) wire.SetupPlanCard {
 	guide := slices.Clone(in.Setup.Prepare)
 	setup.MarkDone(guide, in.Setup.Requirements)
 	claimed := map[string]bool{}
+	// THE AGENTS ARE READ ONCE THE CONNECTION IS DONE: a step taken per agent
+	// is then each waiting agent's own, or done once one acts and none waits.
+	agents := in.Setup.Configured && in.Setup.Satisfied && len(in.Setup.Seats) > 0
+	acting := slices.ContainsFunc(in.Setup.Seats, func(s Seat) bool { return s.Satisfied })
+	expanded := false
 	var steps []step
 	for _, g := range guide {
+		if g.PerAgent && agents && len(in.Setup.AgentsWaiting) > 0 {
+			if !expanded {
+				steps, expanded = append(steps, agentSteps(in, name)...), true
+			}
+			continue
+		}
 		if len(g.Asks) > 0 {
 			for _, field := range g.Asks {
 				r, ok := reqs[field]
@@ -127,7 +159,11 @@ func Build(in Input) wire.SetupPlanCard {
 			continue
 		}
 		s := step{PlanStep: wire.PlanStep{ID: guideID(g), Title: titleOf(g), Where: g.Where,
-			Text: g.Text.String()}, required: !g.Optional, guided: true, done: g.Done}
+			Text: g.Text.String()}, required: !g.Optional && !unneeded(g, reqs, in.Setup.Requirements),
+			guided: true, done: g.Done}
+		if g.PerAgent && agents && acting {
+			s.done, s.live = true, true
+		}
 		switch {
 		case g.Needs != "":
 			s.Kind, s.Where, s.guided = wire.PlanFirst, setup.Here, false
@@ -168,6 +204,48 @@ func Build(in Input) wire.SetupPlanCard {
 	return wire.SetupPlanCard{Setup: wire.PlanSetupIntegration, Kind: kind, Title: "Set up " + name,
 		Source: "From " + name + "'s own setup", Open: in.Open, Steps: decide(steps, in.State),
 		Stopped: in.State.Stopped}
+}
+
+// unneeded reports whether g makes a value for a field the setup does not
+// need (a token only one answer asks for), so the setup works without it.
+func unneeded(g setup.Step, reqs map[string]setup.Requirement, all []setup.Requirement) bool {
+	r, ok := reqs[g.Yields]
+	return ok && !r.Kind.AtVendor() && !r.Needed(all)
+}
+
+// agentSteps are a step for each agent the setup says is waiting, taken on its
+// row, or on the form where its own box is unanswered (a pasted token).
+func agentSteps(in Input, name string) []step {
+	seats := map[string]Seat{}
+	for _, s := range in.Setup.Seats {
+		seats[s.Handle] = s
+	}
+	out := make([]step, 0, len(in.Setup.AgentsWaiting))
+	for _, handle := range in.Setup.AgentsWaiting {
+		seat := seats[handle]
+		who := seat.Name
+		if who == "" {
+			who = handle
+		}
+		title := "Finish " + who + "'s setup on " + name
+		switch seat.Step {
+		case "create_app":
+			title = "Create " + who + "'s app on " + name
+		case "install_app":
+			title = "Install " + who + "'s app on " + name
+		}
+		open := in.Page
+		if slices.ContainsFunc(seat.Requirements, func(r setup.Requirement) bool { return r.Required && !held(r) }) {
+			open = in.Open
+		}
+		s := step{PlanStep: wire.PlanStep{ID: "seat-" + handle, Title: title, Where: setup.Here,
+			Kind: wire.PlanCrewlet, Text: seat.Detail}, required: true, live: true}
+		if open.Href != "" {
+			s.Open = &open
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // asked reports whether r is a field a person answers on its own, outside a

@@ -384,6 +384,8 @@ interface AssistantRefusal {
   hint?: string;
   reason?: string;
   grants?: string[];
+  /** A refusal of what Ask Crewlet's own call named or wrote: something not here, or a form the engine does not take. */
+  own_call?: boolean;
 }
 
 /** One card, attached to the assistant message it belongs to. */

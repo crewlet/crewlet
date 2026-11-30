@@ -111,6 +111,7 @@ function tool(key: string, configured = false): SetupToolState {
     enabled: configured,
     satisfied: configured,
     form_complete: configured,
+    agents_waiting: [],
     requirements: [
       {
         field: "admin_token",
@@ -655,6 +656,48 @@ test("an unfinished connection opens on its form, and its Agents tab leads with 
   expect(screen.queryByRole("table")).toBeNull();
 });
 
+/** GitLab connected, with one agent turned on and waiting on a step of its own. */
+const waitingAgent = {
+  ...listing,
+  tools: listing.tools.map((t) =>
+    t.key === "gitlab"
+      ? {
+          ...t,
+          seats_required: true,
+          agents_waiting: ["sre-lead"],
+          seats: [
+            {
+              handle: "sre-lead",
+              name: "SRE Lead",
+              requirements: [],
+              enrolled: true,
+              satisfied: false,
+              step: "create_app",
+              detail: "no app of its own yet",
+            },
+          ],
+        }
+      : t,
+  ),
+} as unknown as SetupListing;
+
+// AN AGENT'S OWN STEP NEVER HIDES THE AGENTS: a working connection lands on
+// its agents, says how many wait, and offers no settings form to finish.
+// Mutation: read a waiting agent as an unfinished connection and the form
+// opens, the callout says "Finish setting up" and the table goes.
+test("a working connection with an agent waiting lists its agents and counts the one waiting", async () => {
+  location.hash = "#/company/integrations/gitlab";
+  mount(ADMIN, ROUTED, BUILT_IN, { status: 200, body: waitingAgent }, undefined, {
+    access: () => datadogAnswer(),
+  });
+  expect(await screen.findByText("1 agent can't act on GitLab yet")).toBeTruthy();
+  expect(screen.getByText(/SRE Lead has a step left, on its row below/)).toBeTruthy();
+  expect(await screen.findByRole("table")).toBeTruthy();
+  expect(screen.queryByText("Finish setting up GitLab")).toBeNull();
+  expect(screen.queryByRole("form", { name: "GitLab settings" })).toBeNull();
+  expect(location.hash).toBe("#/company/integrations/gitlab");
+});
+
 // A HOME WITH NOTHING IN USE says so and points at the list.
 test("a company with nothing in use is told to pick from the list", async () => {
   mount(MEMBER, undefined, { tracker: "none", knowledge: "none", chat: "none", code: "none" });
@@ -1134,6 +1177,7 @@ function appStoreConnected(): SetupToolState {
     enabled: true,
     satisfied: true,
     form_complete: true,
+    agents_waiting: [],
     requirements,
   } as unknown as SetupToolState;
 }

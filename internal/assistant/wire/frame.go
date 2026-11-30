@@ -151,6 +151,13 @@ type Refusal struct {
 	// so.
 	Reason string   `json:"reason,omitempty"`
 	Grants []string `json:"grants,omitempty"`
+	// OwnCall marks a refusal of what the assistant's own call named or wrote:
+	// something not here, or a form the engine does not take. The model has
+	// the detail and carries on, so a turn that completes is not drawn refused.
+	OwnCall bool `json:"own_call,omitempty"` //wiregate:absent-is-false a refusal that says nothing is not of an own call
+	// Integration is the integration the call named, by its own name, for the
+	// sentence of an own call's refusal. Never serialised.
+	Integration string `json:"-"`
 	// Detail is the route's own account of the refusal, for the model only.
 	Detail string `json:"-"`
 	// Said is the route's `detail` where the route marked it as written for a

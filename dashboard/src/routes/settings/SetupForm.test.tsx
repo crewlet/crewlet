@@ -56,6 +56,7 @@ const tool: SetupToolState = {
   enabled: false,
   satisfied: false,
   form_complete: false,
+  agents_waiting: [],
   inbound_path: "/webhooks/datadog",
   public_url: "https://engine.example.com/webhooks/datadog",
   requirements: [
@@ -1715,6 +1716,7 @@ const perSeatTool: SetupToolState = {
   enabled: false,
   satisfied: false,
   form_complete: false,
+  agents_waiting: [],
   seats_required: true,
   can_provision: false,
   requirements: [
@@ -3153,6 +3155,7 @@ function stepsTool(configured: boolean, finished = configured): SetupToolState {
     key: "scaleway",
     configured,
     form_complete: finished,
+    agents_waiting: [],
     prepare: [
       {
         id: "step-1",
@@ -4094,6 +4097,7 @@ const googleCloud: SetupToolState = {
   enabled: false,
   satisfied: false,
   form_complete: false,
+  agents_waiting: [],
   inbound_path: "",
   requirements: [
     req({
