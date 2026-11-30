@@ -57,6 +57,4 @@ expect:
     needs: [qa, ENG-42]
     tones: [danger, warning]
     verdict: 2 things need you
-    # The brief prompt states no order among needs yet.
-    any_order: true
   shows: ["#/worklet/ENG-42", "#/company/org/seats/qa"]
