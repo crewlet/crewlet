@@ -3155,6 +3155,7 @@ function stepsTool(configured: boolean, finished = configured): SetupToolState {
     form_complete: finished,
     prepare: [
       {
+        id: "step-1",
         text: [
           { text: "Create an application on your " },
           { text: "IAM applications page", url: "https://console.example.com/applications" },
@@ -3163,11 +3164,12 @@ function stepsTool(configured: boolean, finished = configured): SetupToolState {
         done: false,
       },
       {
+        id: "step-2",
         text: [{ text: "Attach one policy to it, with:" }],
         grants: ["IAMApplicationManager", "ProjectReadOnly"],
         done: false,
       },
-      { text: [{ text: "Paste the keys here and test them." }], done: false },
+      { id: "step-3", text: [{ text: "Paste the keys here and test them." }], done: false },
     ],
     requirements: [
       req({
