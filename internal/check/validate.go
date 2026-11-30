@@ -235,7 +235,7 @@ func (s Spec) checkURL(b Bounds) []error {
 			fault(ErrNotBound, "url.host %q is not one of the company's public hosts", u.Host)
 		}
 		if err := outside.CheckPath(u.Path); err != nil {
-			fault(ErrInvalid, "url.path: %v", err)
+			fault(ErrInvalid, "url.path: %w", err)
 		}
 	}
 	return faults

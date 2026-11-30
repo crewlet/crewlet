@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/outside"
 )
 
 var at = time.Date(2026, 12, 2, 10, 42, 0, 0, time.UTC)
@@ -330,5 +331,25 @@ func TestEveryDeclarationSaysWhatItReadsWithAndBindsATarget(t *testing.T) {
 	silent.Permission = ""
 	if err := silent.Check(); !errors.Is(err, check.ErrInvalid) {
 		t.Errorf("a probe naming no permission = %v, want refused", err)
+	}
+}
+
+// A PUBLIC URL'S PATH IS THE VENDOR PAGE GRAMMAR ([outside.CheckPath]), its
+// faults that grammar's own. Mutation: give this package a grammar of its own.
+func TestAPublicURLsPathIsTheVendorPagesGrammar(t *testing.T) {
+	t.Parallel()
+	b := check.Bounds{Hosts: check.PublicHosts{Zones: []string{"acme.example"}}}
+	for _, path := range []string{"", "status", "settings/variables/actions/new", "a.b/c~d_e-f", "a/../b",
+		"./a", "a?next=x", "a#top", "a%2Fb", "a/b/c/d/e/f/g/h/i", ".well-known", "a//b",
+		strings.Repeat("a", outside.MaxPathBytes+1), "ghp_" + strings.Repeat("a", 36)} {
+		s := check.Spec{Kind: check.KindPublicURL, URL: &check.URL{Host: "acme.example", Path: path},
+			Cond: check.Condition{Op: check.OpExists}}
+		err := s.Validate(b)
+		switch want := outside.CheckPath(path); {
+		case want == nil && err != nil:
+			t.Errorf("%q: Validate = %v, want it admitted as a vendor page's path is", path, err)
+		case want != nil && (!errors.Is(err, outside.ErrPath) || !errors.Is(err, check.ErrInvalid)):
+			t.Errorf("%q: Validate = %v, want the grammar's own fault %v", path, err, want)
+		}
 	}
 }
