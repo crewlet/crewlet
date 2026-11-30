@@ -40,6 +40,7 @@ var dutyTTLs = map[string]struct {
 	"chatPruneDutyTTL":     {chatPruneDutyTTL, true},
 	"delegatedSweepTTL":    {delegatedSweepTTL, true},
 	"flowDutyTTL":          {flowDutyTTL, true},
+	"watchDutyTTL":         {watchDutyTTL, true},
 	"integrationDutyTTL":   {integrationDutyTTL, true},
 	"atlasCollectDutyTTL":  {atlasCollectDutyTTL, true},
 	"atlasWakeDutyTTL":     {atlasWakeDutyTTL, true},
