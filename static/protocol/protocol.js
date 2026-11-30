@@ -4168,6 +4168,13 @@ var ACTIONS = {
 		refreshes: ["work_search"],
 		scope: "person"
 	},
+	watch_work_item: {
+		args: ["item", "stop"],
+		domain: "tracker",
+		apps: ["worklet"],
+		refreshes: [],
+		scope: "person"
+	},
 	merge_work_item: {
 		args: [
 			"item",

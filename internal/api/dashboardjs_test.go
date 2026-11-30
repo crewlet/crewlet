@@ -1080,10 +1080,10 @@ const (
 	// at 3 MiB over a 2.3 MB baseline and is set so a bundle that doubled the
 	// baseline is still refused; screens fetched only when opened (the rich
 	// editor, the brand and folder screens, the assistant's panel, Gitlet) and
-	// kit releases account for its growth, and the last measure was 7616.6 KiB,
-	// with Ask Crewlet's goal plans on kit 0.196.0. A raise names the measured
-	// size and its cause in its commit.
-	treeBudget = 5<<20 + 2497<<10
+	// kit releases account for its growth, and the last measure was 7618.8 KiB,
+	// with Ask Crewlet's goal plans on kit 0.196.0 and an item's watches on its
+	// rail. A raise names the measured size and its cause in its commit.
+	treeBudget = 5<<20 + 2499<<10
 )
 
 // TestTheDashboardFitsItsBudget holds the built dashboard to the four numbers
