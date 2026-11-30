@@ -32,6 +32,8 @@ export interface SetupStep {
   /** What people hit at this step, each with its fix. */
   trouble?: SetupTrouble[];
   /** The field the step produces a value for. */
+  /** The step's id in its guide, for good. */
+  id: string;
   yields?: string;
   /** The form's fields the step is answered with, each a step of a setup plan. */
   asks?: string[];

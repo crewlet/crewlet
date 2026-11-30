@@ -251,6 +251,7 @@ func Guide() setup.Guide {
 			"a time. No access key is stored.",
 		Prepare: []setup.Step{
 			{
+				ID:    "name-the-stack-and-its-region",
 				Title: "Name the stack and its Region", Where: setup.Here,
 				Text: vendortext.Of(w("Enter a "), ui(slugLabel), w(", choose the "), ui(regionLabel),
 					w(", then press "), ui("Connect"), w(".")),
@@ -259,6 +260,7 @@ func Guide() setup.Guide {
 				Yields: "home_region",
 			},
 			{
+				ID:    "run-the-block-in-cloudshell",
 				Title: "Run the block in CloudShell", Where: shellPlace,
 				Text: vendortext.Of(w("Copy the block whole with that button, sign in to the account agents will "+
 					"work in as an administrator, open "), w("CloudShell in the home Region").At(CloudShellURL),
@@ -280,6 +282,7 @@ func Guide() setup.Guide {
 				},
 			},
 			{
+				ID:    "paste-the-stack-output",
 				Title: "Paste the stack output", Where: setup.Here,
 				Text: vendortext.Of(w("Paste that last line into "), ui(outputLabel), w(", press "),
 					ui("Test connection"), w(", then press "), ui("Save"), w(".")),
@@ -293,6 +296,7 @@ func Guide() setup.Guide {
 				Yields: "connection",
 			},
 			{
+				ID:    "turn-agents-on",
 				Title: "Turn agents on", Where: setup.Here,
 				Text: vendortext.Of(w("On the "), ui("Agents"), w(" tab, turn "), ui("On"), w(" each agent that "+
 					"should use AWS, choose its "), ui("Access"), w(" level, then press "), ui("Review changes"),

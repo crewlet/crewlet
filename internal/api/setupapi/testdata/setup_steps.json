@@ -13,6 +13,7 @@
           "prepare": [
             {
               "done": false,
+              "id": "choose-the-identity-project",
               "result": [
                 {
                   "ui": [
@@ -71,6 +72,7 @@
             },
             {
               "done": false,
+              "id": "run-the-block-in-cloud-shell",
               "result": [
                 {
                   "text": "Its last line is the provider, `projects/\u003cproject number\u003e/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine`, with the project's number, not its ID."
@@ -150,6 +152,7 @@
             },
             {
               "done": false,
+              "id": "paste-the-provider",
               "result": [
                 {
                   "text": "The form closes, and within about a minute the status goes from "
@@ -240,6 +243,7 @@
             },
             {
               "done": false,
+              "id": "prepare-each-project-agents-work-in",
               "result": [
                 {
                   "text": "The test lists the project under "
@@ -284,6 +288,7 @@
             },
             {
               "done": false,
+              "id": "turn-agents-on",
               "result": [
                 {
                   "text": "Crewlet creates each agent's service account in the identity project and grants its level on its projects. An agent you do not turn on has no access."
@@ -656,6 +661,7 @@
           "prepare": [
             {
               "done": true,
+              "id": "choose-the-identity-project",
               "result": [
                 {
                   "ui": [
@@ -714,6 +720,7 @@
             },
             {
               "done": false,
+              "id": "run-the-block-in-cloud-shell",
               "result": [
                 {
                   "text": "Its last line is the provider, `projects/\u003cproject number\u003e/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine`, with the project's number, not its ID."
@@ -793,6 +800,7 @@
             },
             {
               "done": false,
+              "id": "paste-the-provider",
               "result": [
                 {
                   "text": "The form closes, and within about a minute the status goes from "
@@ -883,6 +891,7 @@
             },
             {
               "done": false,
+              "id": "prepare-each-project-agents-work-in",
               "result": [
                 {
                   "text": "The test lists the project under "
@@ -927,6 +936,7 @@
             },
             {
               "done": false,
+              "id": "turn-agents-on",
               "result": [
                 {
                   "text": "Crewlet creates each agent's service account in the identity project and grants its level on its projects. An agent you do not turn on has no access."
@@ -1310,6 +1320,7 @@
           "prepare": [
             {
               "done": true,
+              "id": "choose-the-identity-project",
               "result": [
                 {
                   "ui": [
@@ -1368,6 +1379,7 @@
             },
             {
               "done": true,
+              "id": "run-the-block-in-cloud-shell",
               "result": [
                 {
                   "text": "Its last line is the provider, `projects/\u003cproject number\u003e/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine`, with the project's number, not its ID."
@@ -1447,6 +1459,7 @@
             },
             {
               "done": true,
+              "id": "paste-the-provider",
               "result": [
                 {
                   "text": "The form closes, and within about a minute the status goes from "
@@ -1537,6 +1550,7 @@
             },
             {
               "done": false,
+              "id": "prepare-each-project-agents-work-in",
               "result": [
                 {
                   "text": "The test lists the project under "
@@ -1581,6 +1595,7 @@
             },
             {
               "done": false,
+              "id": "turn-agents-on",
               "result": [
                 {
                   "text": "Crewlet creates each agent's service account in the identity project and grants its level on its projects. An agent you do not turn on has no access."
@@ -1970,6 +1985,7 @@
           "prepare": [
             {
               "done": false,
+              "id": "name-the-stack-and-its-region",
               "result": [
                 {
                   "text": "Crewlet makes its certificate authority, and "
@@ -2026,6 +2042,7 @@
             },
             {
               "done": false,
+              "id": "run-the-block-in-cloudshell",
               "result": [
                 {
                   "text": "It creates the stack crewlet-\u003cname\u003e and prints its output last: five ARNs joined by commas, or seven with the Atlas reader."
@@ -2102,6 +2119,7 @@
             },
             {
               "done": false,
+              "id": "paste-the-stack-output",
               "result": [
                 {
                   "text": "The form closes, and within about a minute the status goes to "
@@ -2164,6 +2182,7 @@
             },
             {
               "done": false,
+              "id": "turn-agents-on",
               "result": [
                 {
                   "text": "Crewlet creates each agent's IAM role, limited by the Crewlet boundary. An agent you do not turn on has no access."
@@ -2560,6 +2579,7 @@
           "prepare": [
             {
               "done": true,
+              "id": "name-the-stack-and-its-region",
               "result": [
                 {
                   "text": "Crewlet makes its certificate authority, and "
@@ -2616,6 +2636,7 @@
             },
             {
               "done": false,
+              "id": "run-the-block-in-cloudshell",
               "result": [
                 {
                   "text": "It creates the stack crewlet-\u003cname\u003e and prints its output last: five ARNs joined by commas, or seven with the Atlas reader."
@@ -2692,6 +2713,7 @@
             },
             {
               "done": false,
+              "id": "paste-the-stack-output",
               "result": [
                 {
                   "text": "The form closes, and within about a minute the status goes to "
@@ -2754,6 +2776,7 @@
             },
             {
               "done": false,
+              "id": "turn-agents-on",
               "result": [
                 {
                   "text": "Crewlet creates each agent's IAM role, limited by the Crewlet boundary. An agent you do not turn on has no access."
@@ -3162,6 +3185,7 @@
           "prepare": [
             {
               "done": true,
+              "id": "name-the-stack-and-its-region",
               "result": [
                 {
                   "text": "Crewlet makes its certificate authority, and "
@@ -3218,6 +3242,7 @@
             },
             {
               "done": true,
+              "id": "run-the-block-in-cloudshell",
               "result": [
                 {
                   "text": "It creates the stack crewlet-\u003cname\u003e and prints its output last: five ARNs joined by commas, or seven with the Atlas reader."
@@ -3294,6 +3319,7 @@
             },
             {
               "done": true,
+              "id": "paste-the-stack-output",
               "result": [
                 {
                   "text": "The form closes, and within about a minute the status goes to "
@@ -3356,6 +3382,7 @@
             },
             {
               "done": false,
+              "id": "turn-agents-on",
               "result": [
                 {
                   "text": "Crewlet creates each agent's IAM role, limited by the Crewlet boundary. An agent you do not turn on has no access."

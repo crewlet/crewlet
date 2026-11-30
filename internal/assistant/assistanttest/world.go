@@ -132,10 +132,10 @@ func World() map[string]any {
 				"kind": "toggle", "config_path": "integrations.google_play.enabled", "required": true,
 				"hidden": true, "default": "true", "present": false, "resolved": nil}},
 			"prepare": []any{
-				map[string]any{"title": "Connect Google Cloud first", "where": "Crewlet",
+				map[string]any{"id": "connect-google-cloud-first", "title": "Connect Google Cloud first", "where": "Crewlet",
 					"text":  []any{map[string]any{"text": "Connect Google Cloud first."}},
 					"needs": "google_cloud", "connected": true, "done": true},
-				map[string]any{"title": "Turn Google Play on", "where": "Crewlet", "asks": []any{"enabled"},
+				map[string]any{"id": "turn-google-play-on", "title": "Turn Google Play on", "where": "Crewlet", "asks": []any{"enabled"},
 					"text": []any{map[string]any{"text": "Press Connect here."}}, "done": false}}}),
 		// DATADOG'S AGENTS TAB: the QA engineer off, and the roles the
 		// organization lists, under the company revision's tag.

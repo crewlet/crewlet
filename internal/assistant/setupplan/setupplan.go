@@ -30,6 +30,7 @@
 package setupplan
 
 import (
+	"context"
 	"slices"
 	"strconv"
 	"strings"
@@ -109,7 +110,7 @@ func Build(in Input) wire.SetupPlanCard {
 	setup.MarkDone(guide, in.Setup.Requirements)
 	claimed := map[string]bool{}
 	var steps []step
-	for i, g := range guide {
+	for _, g := range guide {
 		if len(g.Asks) > 0 {
 			for _, field := range g.Asks {
 				r, ok := reqs[field]
@@ -125,7 +126,7 @@ func Build(in Input) wire.SetupPlanCard {
 			}
 			continue
 		}
-		s := step{PlanStep: wire.PlanStep{ID: guideID(g, i), Title: titleOf(g), Where: g.Where,
+		s := step{PlanStep: wire.PlanStep{ID: guideID(g), Title: titleOf(g), Where: g.Where,
 			Text: g.Text.String()}, required: !g.Optional, guided: true, done: g.Done}
 		switch {
 		case g.Needs != "":
@@ -135,8 +136,7 @@ func Build(in Input) wire.SetupPlanCard {
 				first := in.First(string(g.Needs))
 				s.Open = &first
 			}
-		case g.Where == setup.Here || (g.Where == "" && len(g.Text.URLs()) == 0):
-			// A STEP WITH NO PLACE AND NO VENDOR PAGE is taken on Crewlet's form.
+		case g.Where == setup.Here || (g.Where == "" && !atVendor(g)):
 			s.Kind, s.Where = wire.PlanCrewlet, setup.Here
 			if in.Page.Href != "" {
 				page := in.Page
@@ -285,24 +285,16 @@ func sharesPage(a, b []string) bool {
 	return slices.ContainsFunc(a, func(u string) bool { return slices.Contains(b, u) })
 }
 
-// guideID is a guide step's id: its title's words where it has one, so a
-// person's check or skip stays with the step when the guide's steps move
-// around it; its position only where the guide gives no titles.
-func guideID(g setup.Step, i int) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(g.Title) {
-		switch {
-		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
-			b.WriteRune(r)
-		case b.Len() > 0 && !strings.HasSuffix(b.String(), "-"):
-			b.WriteByte('-')
-		}
-	}
-	if id := strings.TrimSuffix(b.String(), "-"); id != "" {
-		return "guide-" + id
-	}
-	return "step-" + strconv.Itoa(i+1)
+// atVendor reports whether g, a step naming no place, is taken at the vendor:
+// it links a vendor page, or makes the value a field holds there (a token),
+// and asks for nothing on Crewlet's form.
+func atVendor(g setup.Step) bool {
+	return len(g.Asks) == 0 && (len(g.Text.URLs()) > 0 || g.Yields != "")
 }
+
+// guideID is a guide step's id in a plan: the one its guide declares, kept
+// apart from the requirements' field ids.
+func guideID(g setup.Step) string { return "guide-" + g.ID }
 
 // titleOf is a guide step's heading, or its words where the guide gives none.
 func titleOf(g setup.Step) string {
@@ -380,4 +372,31 @@ func Said(plan wire.SetupPlanCard) string {
 		b.WriteString("\nThe person stopped this plan.")
 	}
 	return b.String()
+}
+
+// stateKey carries a plan's state into a step's preview.
+type stateKey struct{}
+
+// WithState is ctx carrying state, where the person took the plan whose step
+// is previewed: the state the plan's card is drawn with.
+func WithState(ctx context.Context, state assistantdomain.PlanState) context.Context {
+	return context.WithValue(ctx, stateKey{}, state)
+}
+
+// StateFrom is the plan state ctx carries, the zero state where none.
+func StateFrom(ctx context.Context) assistantdomain.PlanState {
+	state, _ := ctx.Value(stateKey{}).(assistantdomain.PlanState)
+	return state
+}
+
+// Latest is where the person took the conversation's latest plan of kind:
+// the state of the last card drawn for it, the zero state for none.
+func Latest(t assistantdomain.Transcript, kind string) assistantdomain.PlanState {
+	for i := len(t.Cards) - 1; i >= 0; i-- {
+		c := t.Cards[i]
+		if c.Card.Type == wire.CardSetupPlan && c.Card.SetupPlan != nil && c.Card.SetupPlan.Kind == kind {
+			return t.Plans[c.ID]
+		}
+	}
+	return assistantdomain.PlanState{}
 }

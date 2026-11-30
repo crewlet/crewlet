@@ -61,7 +61,7 @@ func TestAPlanIsTheIntegrationsOwnSetupInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := states(plan), "guide-connect-google-cloud-first=done enabled=next reader=waiting guide-turn-agents-on=waiting "+
-		"guide-invite-each-agent-s-account=optional google_sign_in=optional"; got != want {
+		"guide-invite-each-agents-account=optional google_sign_in=optional"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 	on, _ := setupplan.Step(plan, "enabled")
@@ -86,12 +86,12 @@ func TestAStepMovesOnlyWithTheSetupOrThePerson(t *testing.T) {
 	in.Setup.Requirements = googleplay.Requirements(&config.Company{Integrations: config.Integrations{
 		GooglePlay: &config.GooglePlay{Enabled: true}}})
 	in.Setup.Requirements = slices.Insert(in.Setup.Requirements, 1, play().Setup.Requirements[1])
-	in.State = assistantdomain.PlanState{Skipped: []string{"guide-invite-each-agent-s-account", "enabled"},
+	in.State = assistantdomain.PlanState{Skipped: []string{"guide-invite-each-agents-account", "enabled"},
 		Checks: map[string]wire.PlanCheck{"reader": {Outcome: wire.PlanCheckMissing,
 			Said: "The reader reaches no app yet."}}}
 	plan := setupplan.Build(in)
 	if got, want := states(plan), "guide-connect-google-cloud-first=done enabled=done reader=failed guide-turn-agents-on=waiting "+
-		"guide-invite-each-agent-s-account=skipped google_sign_in=optional"; got != want {
+		"guide-invite-each-agents-account=skipped google_sign_in=optional"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 	in.State.Checks["reader"] = wire.PlanCheck{Outcome: wire.PlanCheckDone, Said: "It reaches 2 apps."}
@@ -99,7 +99,7 @@ func TestAStepMovesOnlyWithTheSetupOrThePerson(t *testing.T) {
 	in.State.Stopped = true
 	plan = setupplan.Build(in)
 	if got, want := states(plan), "guide-connect-google-cloud-first=done enabled=done reader=done guide-turn-agents-on=done "+
-		"guide-invite-each-agent-s-account=skipped google_sign_in=optional"; got != want || !plan.Stopped {
+		"guide-invite-each-agents-account=skipped google_sign_in=optional"; got != want || !plan.Stopped {
 		t.Fatalf("steps = %s stopped %v, want %s and stopped", got, plan.Stopped, want)
 	}
 }
@@ -154,7 +154,7 @@ func TestTheLiveSetupOutranksAStoredCheck(t *testing.T) {
 		"reader": {Outcome: wire.PlanCheckDone}, "guide-turn-agents-on": {Outcome: wire.PlanCheckAttested}}}
 	plan := setupplan.Build(in)
 	if got, want := states(plan), "guide-connect-google-cloud-first=next enabled=done reader=waiting "+
-		"guide-turn-agents-on=done guide-invite-each-agent-s-account=optional google_sign_in=optional"; got != want {
+		"guide-turn-agents-on=done guide-invite-each-agents-account=optional google_sign_in=optional"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 
@@ -173,14 +173,28 @@ func TestTheLiveSetupOutranksAStoredCheck(t *testing.T) {
 func TestAGuideStepKeepsItsIDAndAPlacelessStepIsCrewlets(t *testing.T) {
 	t.Parallel()
 	in := play()
-	in.State = assistantdomain.PlanState{Skipped: []string{"guide-invite-each-agent-s-account"}}
-	in.Setup.Prepare = slices.Insert(in.Setup.Prepare, 0, setup.Step{Title: "Read this first", Where: setup.Here,
-		Text: vendortext.Plain("Read this first.")}, setup.Step{Text: vendortext.Plain("Paste the client's ID and secret below, press Connect.")})
+	in.State = assistantdomain.PlanState{Skipped: []string{"guide-invite-each-agents-account"}}
+	in.Setup.Prepare = slices.Insert(in.Setup.Prepare, 0, setup.Step{ID: "read-this-first", Title: "Read this first", Where: setup.Here,
+		Text: vendortext.Plain("Read this first.")}, setup.Step{ID: "paste-the-client", Text: vendortext.Plain("Paste the client's ID and secret below, press Connect.")})
 	plan := setupplan.Build(in)
-	if s, _ := setupplan.Step(plan, "guide-invite-each-agent-s-account"); s.State != wire.PlanSkipped {
+	if s, _ := setupplan.Step(plan, "guide-invite-each-agents-account"); s.State != wire.PlanSkipped {
 		t.Errorf("a skipped step reads %s once a step was added before it", s.State)
 	}
 	if s := plan.Steps[1]; s.Kind != wire.PlanCrewlet || s.Outside != nil {
 		t.Errorf("a step with no place and no vendor page = %+v, want a Crewlet step", s)
+	}
+}
+
+// A STEP THAT MAKES A VALUE AT THE VENDOR IS THE VENDOR'S, link or none: an
+// API token is created there, so the step is outside with the vendor's home.
+// Mutation: class a placeless step by its links alone, and this fails.
+func TestAStepThatMakesAValueAtTheVendorIsOutside(t *testing.T) {
+	t.Parallel()
+	in := play()
+	in.Setup.Prepare = append(in.Setup.Prepare, setup.Step{ID: "create-a-user-api-token",
+		Text: vendortext.Plain("Create a user API token for the account the sites are reached as."), Yields: "token"})
+	s, _ := setupplan.Step(setupplan.Build(in), "guide-create-a-user-api-token")
+	if s.Kind != wire.PlanOutside || s.Outside == nil || s.Outside.Place != "home" {
+		t.Errorf("a token made at the vendor = %+v, want outside with the vendor's home", s)
 	}
 }

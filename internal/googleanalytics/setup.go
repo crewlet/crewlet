@@ -49,6 +49,7 @@ func Guide() setup.Guide {
 		ui("+"), w(", then "), ui("Add users"))
 	steps = append(steps,
 		setup.Step{
+			ID:    "add-the-company-reader",
 			Title: "Add the company reader", Where: "Google Analytics",
 			Text: append(append(vendortext.Of(w("In ")), add...), w(". Paste the company reader's email "+
 				"shown on this form, untick "), ui("Notify new users by email"), w(", choose "), ui(roleViewerName), w(" and press "),
@@ -58,6 +59,7 @@ func Guide() setup.Guide {
 		},
 		googlegrowth.AgentsOn("Google Analytics", "Properties"),
 		setup.Step{
+			ID:    "add-each-agents-account",
 			Title: "Add each agent's account", Where: "Google Analytics",
 			Text: vendortext.Of(w("When the agent's row reads Needs you, add its account to each property its "+
 				"identity steps list, under "), ui("Property access management"), w(", at the role they name: "),

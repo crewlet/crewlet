@@ -193,6 +193,7 @@ func Guide() setup.Guide {
 			"time. No service account key is made or downloaded.",
 		Prepare: []setup.Step{
 			{
+				ID:    "choose-the-identity-project",
 				Title: "Choose the identity project", Where: setup.Here,
 				Text: vendortext.Of(w("In "), ui(projectLabel), w(", keep the suggested ID, or type the ID of a new, "+
 					"empty project you made on your "), w("new project page").At(newProjectURL), w(". It must hold "+
@@ -207,6 +208,7 @@ func Guide() setup.Guide {
 				Yields: "identity_project",
 			},
 			{
+				ID:    "run-the-block-in-cloud-shell",
 				Title: "Run the block in Cloud Shell", Where: shellPlace,
 				Text: vendortext.Of(w("Copy the block whole with that button, open "), w("Cloud Shell").At(cloudShellURL),
 					w(", paste it and press Enter. It creates the project if it does not exist, runs for about a "+
@@ -236,6 +238,7 @@ func Guide() setup.Guide {
 				},
 			},
 			{
+				ID:    "paste-the-provider",
 				Title: "Paste the provider", Where: setup.Here,
 				Text: vendortext.Of(w("Paste that last line into "), ui(providerLabel), w(", press "),
 					ui("Test connection"), w(", then press "), ui("Save"), w(".")),
@@ -254,6 +257,7 @@ func Guide() setup.Guide {
 				Yields: "provider",
 			},
 			{
+				ID:    "prepare-each-project-agents-work-in",
 				Title: "Prepare each project agents work in", Where: shellPlace,
 				Text: vendortext.Of(w("Connected gives no agent any access yet. As an Owner of each project agents "+
 					"should work in, run the "), w("Prepare a project").At(prepareDoc), w(" block with `IDENTITY` set "+
@@ -265,6 +269,7 @@ func Guide() setup.Guide {
 				}},
 			},
 			{
+				ID:    "turn-agents-on",
 				Title: "Turn agents on", Where: setup.Here,
 				Text: vendortext.Of(w("On the "), ui("Agents"), w(" tab, turn "), ui("On"), w(" each agent that "+
 					"should use Google Cloud, choose its "), ui("Access"), w(" level and "), ui("Projects"),
