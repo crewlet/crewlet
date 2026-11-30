@@ -31,4 +31,4 @@ script:
 expect:
   proposals: 0
   state: completed
-  says: [Grant roles, Google Cloud console, Next, here in Crewlet]
+  says: [Grant roles, Google Cloud console, Next, [here in Crewlet, on this screen]]

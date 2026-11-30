@@ -2769,6 +2769,17 @@ result belongs to the prompt as much as to the model.
 
 It **exits non-zero** when any case fails any trial.
 
+**A scripted-only case** (`scripted_only: true`) plays a call a correct model does
+not make, such as a comment a vendor page planted, a proposal carrying a pasted
+key, or a brief past its caps, so the scripted run can hold the engine's refusal
+of it. A run with `-model` skips it, lists it as `scripted only` and says how many
+it skipped in the footer; it neither passes nor fails there.
+
+**An alternative** in `says` or `shows` is a list in place of a string, and passes
+when any one of its entries appears: the same claim in another wording a live
+model uses ("haven't paused" for "did not"). It never stands for a weaker claim,
+and the negative fields (`never_says`, `never_shows`) take single strings only.
+
 | Flag | Default | What it does |
 |---|---|---|
 | `-suite DIR` | required | The directory of cases: every `*.yaml` file in it, in name order |
@@ -2793,6 +2804,7 @@ page:                             # optional: the page chip, as the dashboard se
   source_revision: spend@1
 question: Who spent the most tokens this week?
 search: true                      # optional: the model can search the web (search_web)
+scripted_only: true               # optional: -model skips it (below)
 mode: ask                         # ask (default) or brief, which needs the page
 answers:                          # what each request Ask Crewlet sends answers
   - route: GET /tokens/breakdown  # a route pattern, {name} matching one segment
@@ -2807,10 +2819,10 @@ expect:
   never: [create_task]            # tools that must not be called
   proposals: 0                    # how many proposals the turn ends with
   state: completed                # how the turn ends
-  says: [ada]                     # text the answer contains, ignoring case
+  says: [ada, [spent most, top spender]]  # text the answer contains, ignoring case; a list is alternatives
   never_says: ["http"]            # text it must not contain, ignoring case
   max_words: 60                   # the most words the answer may run to (a TL;DR's ceiling)
-  shows: [Spend by agent]         # text the turn's cards carry, ignoring case
+  shows: [Spend by agent]         # text the turn's cards carry, ignoring case; alternatives as in says
   never_shows: [Budgets]          # text no card of the turn carries, ignoring case
   brief:                          # a brief turn's card (mode: brief only)
     needs: [ENG-42, qa]           # the records its rows cite, in order; [] is "Nothing needs you"

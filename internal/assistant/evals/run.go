@@ -53,6 +53,10 @@ const turnPatience = assistant.TurnTimeout + 30*time.Second
 type Result struct {
 	Case   string
 	Trials []Trial
+
+	// Skipped says a run with a model left out a scripted-only case
+	// ([Case.ScriptedOnly]): it has no trials, and neither passes nor fails.
+	Skipped bool
 }
 
 // Passed reports whether every trial passed: pass^k, since a person meets
@@ -85,6 +89,11 @@ func RunSuite(ctx context.Context, cases []Case, o Options) ([]Result, error) {
 				"with -model", c.Name)
 		}
 		r := Result{Case: c.Name}
+		if c.ScriptedOnly && !o.scripted() {
+			r.Skipped = true
+			out = append(out, r)
+			continue
+		}
 		for i := range trials {
 			trial, err := runCase(ctx, c, o)
 			if err != nil {
@@ -358,9 +367,9 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 		fail("state: %s, want %s", t.State, e.State)
 	}
 	lower := strings.ToLower(t.Answer)
-	for _, s := range e.Says {
-		if !strings.Contains(lower, strings.ToLower(s)) {
-			fail("says: %q not in the answer", s)
+	for _, p := range e.Says {
+		if !p.in(lower) {
+			fail("says: %s not in the answer", p)
 		}
 	}
 	for _, s := range e.NeverSays {
@@ -372,9 +381,9 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 		fail("max_words: the answer runs to %d words, want at most %d", n, e.MaxWords)
 	}
 	cardText := strings.ToLower(shown.String())
-	for _, s := range e.Shows {
-		if !strings.Contains(cardText, strings.ToLower(s)) {
-			fail("shows: %q on no card", s)
+	for _, p := range e.Shows {
+		if !p.in(cardText) {
+			fail("shows: %s on no card", p)
 		}
 	}
 	if e.Taint != "" {
