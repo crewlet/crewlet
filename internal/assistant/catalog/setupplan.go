@@ -192,8 +192,14 @@ func setupStepPreview(ctx context.Context, read proposal.Read, _ time.Time,
 	if err != nil {
 		return proposal.Preview{}, err
 	}
+	// THE REVISION THE SETUP WAS READ AT, in the body the digest binds: the
+	// route refuses it as stale once the person changed the form since.
+	bound, err := proposal.ParseRevision(rep.revision)
+	if err != nil {
+		return proposal.Preview{}, fmt.Errorf("%w: %s's revision: %w", ErrPreviewRead, kind, err)
+	}
 	if req.Body, err = json.Marshal(map[string]any{"values": map[string]string{step.Field: step.Value},
-		"summary": step.Title}); err != nil {
+		"summary": step.Title, "if_match": bound.Version}); err != nil {
 		return proposal.Preview{}, fmt.Errorf("catalog: encode the setting: %w", err)
 	}
 	from := "Not set"

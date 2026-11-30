@@ -46,7 +46,7 @@ type Step struct {
 	Asks []string `json:"asks,omitempty"`
 
 	// Optional is a step the setup works without.
-	Optional bool `json:"optional,omitempty"`
+	Optional bool `json:"optional,omitempty"` //wiregate:absent-is-false a step is needed unless the guide says otherwise
 
 	// Needs is the integration the step connects first, empty for a step at
 	// the vendor alone; Connected is whether it is connected, which setupapi

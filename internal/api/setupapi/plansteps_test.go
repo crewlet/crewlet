@@ -73,12 +73,12 @@ func TestARequirementIsCheckedInWordsAndBudgeted(t *testing.T) {
 // A SETTING PREPARED AT ONE REVISION IS NOT SAVED OVER A LATER ONE: the setup
 // read answers its revision as an entity tag, and a settings write sent under
 // an older one is refused as stale, writing nothing. Mutation: drop the
-// If-Match from the write, and the later value is overwritten.
+// if_match from the write, and the later value is overwritten.
 func TestASettingPreparedAtOneRevisionIsNotSavedOverALaterOne(t *testing.T) {
 	t.Parallel()
 	s := newSurfaceSeeded(t)
 	read := s.do(t, http.MethodGet, "/setup/integrations/datadog", "", nil)
-	tag := read.Header().Get("ETag")
+	tag := strings.Trim(read.Header().Get("ETag"), `"`)
 	if tag == "" {
 		t.Fatal("the setup read answers no entity tag")
 	}
@@ -87,7 +87,7 @@ func TestASettingPreparedAtOneRevisionIsNotSavedOverALaterOne(t *testing.T) {
 		t.Fatalf("the person's own change = %d %s", res.Code, res.Body)
 	}
 	res := s.do(t, http.MethodPost, "/setup/integrations/datadog/settings",
-		`{"values": {"site": "us3.datadoghq.com"}}`, map[string]string{"If-Match": tag})
+		`{"values": {"site": "us3.datadoghq.com"}, "if_match": "`+tag+`"}`, nil)
 	if res.Code != http.StatusConflict || decode(t, res)["error"] != string(httpjson.CodeRevisionAdvanced) {
 		t.Fatalf("a change prepared before it = %d %s, want 409 revision_advanced", res.Code, res.Body)
 	}

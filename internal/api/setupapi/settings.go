@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -76,11 +75,6 @@ func (s *Service) settings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// THE REVISION THE CHANGE WAS PREPARED AT, as a body field or If-Match.
-	expect := req.IfMatch
-	if expect == "" {
-		expect = strings.Trim(r.Header.Get("If-Match"), `"`)
-	}
-	s.writeInputs(w, r, fc, state, inputsRequest{IfMatch: expect, Summary: req.Summary,
+	s.writeInputs(w, r, fc, state, inputsRequest{IfMatch: req.IfMatch, Summary: req.Summary,
 		Values: req.Values})
 }
