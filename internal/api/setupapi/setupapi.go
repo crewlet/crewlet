@@ -660,7 +660,7 @@ type ToolState struct {
 	CanProvision bool `json:"can_provision"`
 
 	// SeatsRequired is whether an agent acts here only through its own app,
-	// so one turned on or started without it is waiting (Slack, GitHub).
+	// so one turned on without it is waiting (Slack, GitHub).
 	// Elsewhere a seat credential upgrades a working app (Datadog routes alerts
 	// with no agent accounts), so an empty roster is a choice.
 	SeatsRequired bool `json:"seats_required,omitempty"`
