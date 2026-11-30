@@ -260,6 +260,7 @@ func (w Wake) snapshot(leads Leads) Snapshot {
 		// party for a typo fix, and the asker of a long-answered question.
 		snapshot.CommentAsk = w.Thread.Asked
 		snapshot.AnsweredAuthor = w.Thread.AnsweredAuthor
+		snapshot.AnswerDeferred = w.Comment.Deferral != nil
 		snapshot.ThreadParticipants = capHandles(
 			w.Thread.Participants, MaxThreadParticipants)
 		// CAPPED AND DEDUPED BY THE READ ([Reader.Thread]); Validate refuses more.

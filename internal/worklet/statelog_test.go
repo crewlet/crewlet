@@ -191,6 +191,10 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		record.Actor, record.ActorKind = "ada", worklet.AuthorAgent
 		record.Notify = &worklet.Notify{Kind: worklet.ChangeCreated,
 			Snapshot: worklet.Snapshot{Assignee: "ada", ProjectLead: "lead", ByOwner: true}}
+	case "Snapshot.AnswerDeferred":
+		// A "NOT YET" TO AN ASK, whose asker a build before the rule wakes now.
+		record.Notify = &worklet.Notify{Kind: worklet.ChangeComment,
+			Snapshot: worklet.Snapshot{Assignee: "ada", AnsweredAuthor: "ada", AnswerDeferred: true}}
 	case "Snapshot.LeftUnassigned":
 		// A TASK LEFT UNASSIGNED, whose lead a build before the rule is never
 		// offered.

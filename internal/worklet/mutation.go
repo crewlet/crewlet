@@ -102,6 +102,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: "Snapshot.DepartureLead", Since: OwnershipVersion,
 		Path: []string{"notify", "snapshot", "departure_lead"}},
 	{Name: "Comment.Deferral", Since: 23, Op: string(OpPatch), Path: []string{"mutation", "comment", "deferral"}},
+	{Name: "Snapshot.AnswerDeferred", Since: 23, Path: []string{"notify", "snapshot", "answer_deferred"}},
 }
 
 // FlowRecordVersion is the version from which a record carries an item's flow
@@ -1259,6 +1260,10 @@ type Snapshot struct {
 	// would wake the seat that just answered and leave the person who
 	// asked unwoken.
 	AnsweredAuthor string `json:"answered_author,omitempty"`
+
+	// AnswerDeferred says the answer put its ask off ([Deferral]): its asker
+	// is told and not woken, since the start it set hands the item back.
+	AnswerDeferred bool `json:"answer_deferred,omitempty"`
 
 	// ThreadParticipants are the people already in a comment thread, set
 	// only on a reply.

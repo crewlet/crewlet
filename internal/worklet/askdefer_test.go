@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/routing"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -27,7 +28,8 @@ func deferOn(r *roundTrip, opID, task, id, by, ask string, until time.Time,
 	held := r.task(r.t, task).Task
 	_, err := r.writer.As(by, worklet.AuthorHuman, worklet.Provenance{}).UpdateTask(r.t.Context(),
 		opID, task, "ENG", worklet.NoIfMatch, worklet.TaskPatch{Comment: &c}, worklet.ChangeComment,
-		worklet.Wake{Kind: worklet.ChangeComment, Before: held, After: held, Comment: &c}.Notify(nil))
+		worklet.Wake{Kind: worklet.ChangeComment, Before: held, After: held, Comment: &c,
+			Thread: worklet.ThreadParties{AnsweredAuthor: "dev"}}.Notify(nil))
 	r.drain()
 	return err
 }
@@ -89,6 +91,13 @@ func TestADeferredAskWaitsAndComesBackOnce(t *testing.T) {
 		t.Fatalf("defer: %v", err)
 	}
 
+	// ITS ASKER IS TOLD, NOT WOKEN: the start it set hands the item back.
+	wakes := r.wakes(t)
+	told := worklet.Candidates(wakes[len(wakes)-1])
+	if i := slices.IndexFunc(told, func(c routing.Candidate[worklet.Reason]) bool { return c.Handle == "dev" }); i < 0 ||
+		!told[i].InboxOnly || told[i].Reason != worklet.ReasonAnswered {
+		t.Errorf("the deferral offers dev %+v, want an answered notice that wakes nobody", told)
+	}
 	got := r.task(t, "verify").Task
 	if got.StartAt == nil || !got.StartAt.Equal(until) || got.WaitReason != reason {
 		t.Fatalf("the deferred item starts %v waiting %q, want %s waiting %q", got.StartAt,
