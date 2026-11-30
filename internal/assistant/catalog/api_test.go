@@ -1000,3 +1000,18 @@ func TestASetupSettingIsNeverAGenericChange(t *testing.T) {
 		t.Fatalf("a generic settings change = %v, want it sent to %s", err, catalog.DoSetupStepTool)
 	}
 }
+
+// A FILLED-IN ADDRESS IS TOLD THE ROUTE IT MEANS: a generic change naming the
+// act route's address with the tool written in is refused with the route's
+// pattern and the path value to send, so the call can be made again rather
+// than given up. Mutation: answer only that it is no route, and this fails.
+func TestAFilledInAddressIsToldTheRouteItMeans(t *testing.T) {
+	t.Parallel()
+	_, _, change := generic(t, admin, "save_assistant_instructions")
+	_, err := change.Request(map[string]any{"route": "POST /operator/act/save_assistant_instructions",
+		"body": map[string]any{"revision": 1}})
+	if err == nil || !strings.Contains(err.Error(), "POST /operator/act/{tool}") ||
+		!strings.Contains(err.Error(), "{tool: save_assistant_instructions}") {
+		t.Errorf("a filled-in address: %v, want the route and its path named", err)
+	}
+}
