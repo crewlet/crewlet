@@ -240,7 +240,7 @@ func (w Writer) Write(ctx context.Context, reqs []Requirement, in Submission) (R
 				in.Kind, field, strings.Join(fields(reqs), ", "))
 		}
 		if r.Kind != KindSecret {
-			if err := setPath(patch, r.ConfigPath, typed(r.Kind, value)); err != nil {
+			if err := setPath(patch, r.ConfigPath, typed(r, value)); err != nil {
 				return Result{}, err
 			}
 			continue
@@ -379,7 +379,7 @@ func (w Writer) writeSeat(ctx context.Context, reqs []Requirement, in Submission
 		}
 		if r.Kind != KindSecret {
 			//nolint:govet // shadow: scoped to this block; see .golangci.yml
-			if err := setPath(seat, r.ConfigPath, typed(r.Kind, value)); err != nil {
+			if err := setPath(seat, r.ConfigPath, typed(r, value)); err != nil {
 				return Result{}, err
 			}
 			changed = true
@@ -570,9 +570,9 @@ func (r Requirement) Refusal(value string) *ValueError {
 // Every kind but one is a string in the document. A toggle is a boolean, and
 // the strict reader refuses "true" for a bool field, so a patch carrying the
 // string would be rejected on every submission.
-func typed(kind Kind, value string) any {
-	if kind != KindToggle {
-		return value
+func typed(r Requirement, value string) any {
+	if r.Kind != KindToggle {
+		return r.Shape.Value(value)
 	}
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "true", "yes", "on", "1":

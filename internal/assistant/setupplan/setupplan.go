@@ -74,18 +74,13 @@ type Seat struct {
 	Requirements []setup.Requirement `json:"requirements"`
 }
 
-// Place is one of the integration's vendor pages, as the places route
-// answers it.
-type Place struct {
-	Place string   `json:"place"`
-	Label []string `json:"label"`
-	URL   string   `json:"url"`
-}
-
 // Input is what a plan is built from.
 type Input struct {
-	Setup  Setup
-	Places []Place
+	Setup Setup
+	// Values are the company's values its vendor pages are built from, as
+	// the places route answers them; nil where it was not read, and then no
+	// step carries a page.
+	Values outside.Values
 	State  assistantdomain.PlanState
 	// Open is the integration's setup form in Crewlet, Page its page, where a
 	// setting the form does not ask (a product's switch) is turned on.
@@ -326,36 +321,36 @@ func identityCopy(id *setup.IdentityStep) []wire.PlanCopy {
 	return out
 }
 
-// pageOf is the vendor page among urls the company's places build, or the
-// vendor's home where none of them is one; nil for a vendor with no pages.
+// pageOf is the company's vendor page the first of urls that names one opens
+// ([outside.Vendor.Parse]), else the vendor's home; nil where the vendor has
+// no pages or the company's values were not read.
 func pageOf(in Input, kind string, urls []string) *wire.OpenOutsideCard {
-	var home *Place
-	for i, p := range in.Places {
-		if i == 0 {
-			home = &in.Places[i]
-		}
-		if slices.Contains(urls, p.URL) {
-			return card(kind, p)
-		}
-	}
-	if home == nil {
+	v, ok := outside.VendorOf(kind)
+	if !ok || in.Values == nil {
 		return nil
 	}
-	return card(kind, *home)
+	pages := v.Built(in.Values)
+	if len(pages) == 0 {
+		return nil
+	}
+	page := pages[0]
+	for _, u := range urls {
+		if l, ok := v.Parse(u, in.Values); ok && l.URL != pages[0].URL {
+			page = l
+			break
+		}
+	}
+	return card(page, in.Values)
 }
 
-// card is p as the vendor page card draws it, nil for an address the vendor
-// does not serve.
-func card(kind string, p Place) *wire.OpenOutsideCard {
-	if !outside.Allowed(kind, p.URL) {
+// card is link as the vendor page card draws it, nil for an address the
+// vendor does not serve or the company's values do not configure.
+func card(link outside.Link, values outside.Values) *wire.OpenOutsideCard {
+	if !outside.AllowedFor(link.Kind, link.URL, values) {
 		return nil
 	}
-	host := strings.TrimPrefix(p.URL, "https://")
-	if i := strings.IndexAny(host, "/?#"); i >= 0 {
-		host = host[:i]
-	}
-	return &wire.OpenOutsideCard{Integration: kind, Place: p.Place, Label: slices.Clone(p.Label), URL: p.URL,
-		Host: host}
+	return &wire.OpenOutsideCard{Integration: link.Kind, Place: link.Place, Root: link.Root, Path: link.Path,
+		Declared: link.Declared, Label: slices.Clone(link.Label), URL: link.URL, Host: link.Host}
 }
 
 // sharesPage reports whether two texts link one page.

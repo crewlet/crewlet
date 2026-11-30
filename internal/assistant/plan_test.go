@@ -17,12 +17,15 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-const readerEmail = "reader@acme-id.iam.gserviceaccount.com"
+const (
+	readerEmail = "reader@acme-id.iam.gserviceaccount.com"
+	usersURL    = "https://play.google.com/console/developers/users-and-permissions"
+)
 
 // playSetup is Google Play's setup answer: Google Cloud connected, the switch
 // off, the company reader not yet seen at Play Console.
 func playSetup() exec.Response {
-	users := "https://play.google.com/console/developers/users-and-permissions"
+	users := usersURL
 	return evals.JSON(map[string]any{"key": "google_play", "configured": false,
 		"requirements": []any{
 			map[string]any{"field": "enabled", "label": "Let agents reach Google Play", "kind": "toggle",
@@ -95,6 +98,9 @@ func TestAPlanMovesOnlyWithTheSetupOrThePersonAndStaysWithTheConversation(t *tes
 			cardID = fr.Card.CardID
 			if got := fr.Card.Card.SetupPlan.Steps[1]; got.ID != "enabled" || got.State != wire.PlanNext {
 				t.Errorf("the drawn plan's second step = %+v, want the switch next", got)
+			}
+			if got := stepOf(*fr.Card.Card.SetupPlan, "reader").Outside; got == nil || got.URL != usersURL {
+				t.Errorf("the reader step's page = %+v, want %s built from the places answer", got, usersURL)
 			}
 		}
 	}

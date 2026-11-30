@@ -9,26 +9,28 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// Places is an integration's pages at its vendor, built for this company
-// (`GET /setup/integrations/{kind}/places`).
+// Places is an integration's home and shortcuts at its vendor, built for this
+// company (`GET /setup/integrations/{kind}/places`).
 type Places struct {
 	Kind string `json:"kind"`
-	// Values are the company's values each place is built from, which a
-	// caller builds a place of its own from through [outside.Vendor.Build].
+	// Values are the company's values each page is built from, which a
+	// caller builds a page of its own from through [outside.Vendor.Resolve].
 	Values outside.Values `json:"values"`
 	Places []Place        `json:"places"`
 }
 
-// Place is one of them: the place's id, its words, and the value it takes
-// where the company holds several. NEVER ITS ADDRESS: Ask Crewlet's model may
-// read this route, and an address is built only into a card ([outside]).
+// Place is one of them: the shortcut's id ("" for the home), its root, its
+// words, and the value it takes where the company holds several. NEVER ITS
+// ADDRESS: Ask Crewlet's model may read this route, and an address is built
+// only into a card ([outside]).
 type Place struct {
-	Place string   `json:"place"`
+	Place string   `json:"place,omitempty"`
+	Root  string   `json:"root"`
 	Label []string `json:"label"`
 	Which string   `json:"which,omitempty"`
 }
 
-// places answers the company's outside places of one integration, every
+// places answers the company's outside pages of one integration, every
 // value read from its config by [outside.Vendor.Values] and resolved as a
 // form's link is, never a credential.
 func (s *Service) places(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +56,7 @@ func (s *Service) places(w http.ResponseWriter, r *http.Request) {
 	}
 	out := Places{Kind: kind, Values: values, Places: []Place{}}
 	for _, l := range vendor.Built(values) {
-		out.Places = append(out.Places, Place{Place: l.Place, Label: l.Label, Which: l.Which})
+		out.Places = append(out.Places, Place{Place: l.Place, Root: l.Root, Label: l.Label, Which: l.Which})
 	}
 	httpjson.Write(w, http.StatusOK, out)
 }

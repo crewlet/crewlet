@@ -284,6 +284,8 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 	var answer, shown strings.Builder
 	var brief *wire.BriefCard
 	var taints []provenance.Source
+	var links []*wire.OpenOutsideCard
+	var plans []*wire.SetupPlanCard
 	for _, f := range frames {
 		switch f.Kind {
 		case wire.EventStep:
@@ -299,6 +301,17 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 			}
 			if f.Card.Card.Brief != nil {
 				brief = f.Card.Card.Brief
+			}
+			if c := f.Card.Card.OpenOutside; c != nil {
+				links = append(links, c)
+			}
+			if p := f.Card.Card.SetupPlan; p != nil {
+				plans = append(plans, p)
+				for _, s := range p.Steps {
+					if s.Outside != nil {
+						links = append(links, s.Outside)
+					}
+				}
 			}
 			// THE CARD AS ITS WIRE CARRIES IT, every title, cell, row and
 			// note, which is what the person was shown.
@@ -375,6 +388,7 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 	if e.Brief != nil {
 		judgeBrief(*e.Brief, brief, fail)
 	}
+	judgeStructure(e, t.Answer, links, plans, fail)
 	if heard {
 		judgeRefusals(e.Refusals, refusals, fail)
 	}

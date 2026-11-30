@@ -150,7 +150,7 @@ func (s *Service) buildPlan(ctx context.Context, read exec.Grant, kind string,
 	}
 	if places := catalog.PlacesRead(kind); places != nil {
 		if got, err := s.dispatcher.Do(ctx, read, *places); err == nil && cards.Permitted(got.Status) {
-			in.Places = catalog.PlacesOf(got.Body)
+			in.Values, _ = catalog.PlacesValues(got.Body)
 		}
 	}
 	return setupplan.Build(in), nil

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -25,6 +26,10 @@ type GooglePlay struct {
 	// DeveloperAccounts are the Play developer accounts whose users and
 	// grants an agent may ask an administrator to change.
 	DeveloperAccounts []string `yaml:"developer_accounts,omitempty" json:"developer_accounts,omitempty" desc:"Google Play developer account IDs (the digits after /developers/ in a Play Console address), at most 20, whose users and permissions an administer agent may ask to change. Optional."`
+
+	// ConsoleApps are each app's Play Console id, which Play's API never
+	// returns and every app page in Play Console is addressed by.
+	ConsoleApps map[string]string `yaml:"console_apps,omitempty" json:"console_apps,omitempty" desc:"Each app's Play Console address as the two numbers in it, by package name: com.acme.mobile: <developer account ID>/<app ID>, the digits after /developers/ and /app/. The developer account must be one of developer_accounts. Lets Ask Crewlet link the app's own console pages. Optional."`
 
 	// ReportsBuckets are the monthly reports buckets the company's reader
 	// reads installs, ratings, reviews and financial reports from.
@@ -150,7 +155,33 @@ func (g *GooglePlay) validate(in *Integrations, path Path) error {
 	checkGooglePlayIDs(&p, at(path, "reports_buckets"), g.ReportsBuckets, googlePlayMaxAccounts,
 		googlePlayBucket().MatchString, "a monthly reports bucket: pubsite_prod_rev_ followed by digits, as Play "+
 			"Console's Download reports page copies it without gs://")
+	g.checkConsoleApps(&p, at(path, "console_apps"))
 	return p.err()
+}
+
+// checkConsoleApps holds each console app to a package the company names and
+// "<developer account>/<app id>" under one of its developer accounts.
+func (g *GooglePlay) checkConsoleApps(p *problems, here Path) {
+	if len(g.ConsoleApps) > googlePlayMaxApps {
+		p.add(here, ErrOutOfRange, "%d entries is more than %d", len(g.ConsoleApps), googlePlayMaxApps)
+	}
+	for _, pkg := range slices.Sorted(maps.Keys(g.ConsoleApps)) {
+		ids, at := g.ConsoleApps[pkg], at(here, pkg)
+		dev, app, ok := strings.Cut(ids, "/")
+		switch {
+		case !GooglePlayPackage(pkg):
+			p.add(at, ErrUnknownValue, "%q is not %s; key each console app by its package name", pkg, packageShape)
+		case !g.Reaches(pkg):
+			p.add(at, ErrUnknownValue, "app %q is not in integrations.google_play.apps; add it there, or take "+
+				"it off console_apps", pkg)
+		case !ok || !googlePlayDeveloper().MatchString(dev) || !googlePlayDeveloper().MatchString(app):
+			p.add(at, ErrUnknownValue, "%q is not <developer account ID>/<app ID>: the digits after /developers/ "+
+				"and /app/ in the app's Play Console address", ids)
+		case !slices.Contains(g.DeveloperAccounts, dev):
+			p.add(at, ErrUnknownValue, "developer account %s is not in integrations.google_play.developer_accounts; "+
+				"add it there", dev)
+		}
+	}
 }
 
 // packageShape says what a package name looks like.

@@ -7339,6 +7339,30 @@ ul.md-tasks > li > input[type="checkbox"] {
   gap: 6px;
   max-width: 100%;
 }
+/* "Not yet" (AskLater.tsx): the menu's head and the dialog's month picker. */
+.ask-later-head {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+.ask-later-date {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  width: max-content;
+  max-width: 100%;
+  margin: 0 auto;
+}
+.ask-later-date-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ask-later-date-month {
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
 .decision-answered {
   display: flex;
   align-items: center;
@@ -10810,4 +10834,21 @@ ul.md-tasks > li > input[type="checkbox"] {
 .outside-card-open {
   display: flex;
   padding-top: var(--spacing-2);
+}
+.outside-card-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1) var(--spacing-2);
+  min-width: 0;
+}
+/* A long path wraps at any character rather than widening the card. */
+.outside-card-address {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* A segment moves to the next line whole; it breaks inside only where it alone overflows. */
+.outside-card-segment {
+  display: inline-block;
+  max-width: 100%;
 }

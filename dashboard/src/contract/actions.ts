@@ -280,7 +280,9 @@ export const ACTIONS = {
     //
     // AND AN ASK FROM THE TASK PAGE: a question put to one seat (`ask`),
     // optionally with the options it is to choose between (`decision`).
-    args: ["item", "answers", "choice", "body", "reply_to", "ask", "decision"],
+    //
+    // AND "NOT YET" (`later`): the ask closes as put off until a date.
+    args: ["item", "answers", "choice", "body", "reply_to", "ask", "decision", "later"],
     domain: "tracker",
     apps: ["worklet"],
     refreshes: [],

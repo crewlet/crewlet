@@ -102,6 +102,8 @@ type turn struct {
 	// the company cannot vouch for wrote, named on any proposal it makes
 	// after (D25).
 	outside provenance.Source
+	// linked are the integrations this segment's cards link ([turn.linkedByLocked]).
+	linked map[string]bool
 	// calls counts this segment's calls of each tool a turn bounds (Tool.PerTurn).
 	calls map[string]int
 	// subjects are the records the person asked about: the page's selection and
@@ -349,6 +351,7 @@ func (t *turn) emitCard(ctx context.Context, card wire.Card, apps []string) {
 	t.mu.Lock()
 	t.cards++
 	n := t.cards
+	t.linkedByLocked(card)
 	message, opened := t.anchor, false
 	if message == uuid.Nil {
 		t.messages++
@@ -628,8 +631,8 @@ func (t *turn) run(r loopRun) {
 		Images: r.images,
 		Host:   t.svc.sessions, ServerTitle: "Ask Crewlet",
 		MaxRounds: r.maxRounds(), AllowSuspend: true, Budget: r.meter,
-		TerminateAfter: r.terminate,
-		Fence:          t.fence, OnProgress: t.onProgress, Progress: progress,
+		TerminateAfter: r.terminate, Review: t.review(),
+		Fence: t.fence, OnProgress: t.onProgress, Progress: progress,
 		// STREAMED, so a round's prose reaches the drawer while it is
 		// written, through the harness's token stream where it has one. A harness
 		// that cannot stream never sends a fragment, and its round arrives
@@ -909,6 +912,7 @@ func (t *turn) publishAudit(ctx context.Context, state wire.TurnState, code stri
 		ConversationID: t.conversation.String(), TurnID: t.id.String(), State: string(state),
 		ErrorCode: code, PromptVersion: t.promptVersion(), Model: model, ProviderKey: provider,
 		FleetDecision: decision, DurationMS: duration.Milliseconds(), Steps: steps,
+		OutsideUnlinked: t.outsideUnlinked(state),
 	})
 	ev := events.NewFrom(data, tracing.TraceOf(ctx))
 	ev.Source = types.OperatorSource

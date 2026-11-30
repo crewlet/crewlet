@@ -53,6 +53,7 @@ import { isAccessOption, requestOption } from "~/lib/grants.ts";
 import { RequestGrantDialog } from "./requestGrant.tsx";
 import { AccessGrantDialog } from "~/components/advisorFix.tsx";
 import { AnswerChoices } from "./AnswerChoices.tsx";
+import { NotYet, type Later } from "./AskLater.tsx";
 import { Recommendation } from "./Recommendation.tsx";
 import { projectEditHold, useAnswerHold } from "~/lib/useWriteAccess.ts";
 import { useSeatMessage } from "~/lib/seatMessage.ts";
@@ -71,7 +72,7 @@ import {
   STUCK_AFTER_HOURS_MIN,
   VIEW_NAME_MAX_BYTES,
 } from "~/contract/work.ts";
-import { plural, possessive, textBudget } from "~/lib/format.ts";
+import { fmtCivilDay, plural, possessive, textBudget } from "~/lib/format.ts";
 import { CHECKED_WORDS, renderMarkdown, renderTokens } from "~/lib/markdown.ts";
 import { RUNS_POLL_MS, runAskTexts, unanswerable } from "~/lib/runs.ts";
 import { RunQuestion } from "./RunQuestion.tsx";
@@ -1046,7 +1047,8 @@ function SaveViewDialog({
  */
 export type AskAnswer =
   | { kind: "choice"; id: string; label: string; recommended: boolean }
-  | { kind: "reply"; text: string };
+  | { kind: "reply"; text: string }
+  | { kind: "later"; until: string; reason: string };
 
 /** The value the "Something else" choice carries in the list of options. */
 const OTHER = "\u0000other";
@@ -1229,6 +1231,18 @@ function AskAnswer({
     return true;
   };
 
+  // "NOT YET" IS AN ANSWER OF ITS OWN, through the same write (ADR-0122).
+  const putOff = async (later: Later): Promise<boolean> => {
+    const result = await write.run(
+      { item, answers: comment, later },
+      { done: `Put off ${named} until ${fmtCivilDay(later.until)}` },
+    );
+    if (!result || (result.kind !== "applied" && result.kind !== "pending")) return false;
+    onAnswered({ kind: "later", until: later.until, reason: later.reason });
+    return true;
+  };
+  const notYet = <NotYet asker={asker} write={write} onSend={putOff} />;
+
   const other = chosen === OTHER;
   const blocked = other
     ? text.trim()
@@ -1298,6 +1312,7 @@ function AskAnswer({
               dictation={dictation}
               actions={
                 <>
+                  {words && notYet}
                   {!words && (
                     <Button size="small" variant="ghost" onClick={close} disabled={write.busy}>
                       Cancel
@@ -1334,6 +1349,7 @@ function AskAnswer({
             setChosen(OTHER);
             onOpenChange(true);
           }}
+          beside={notYet}
         />
       );
     }
@@ -1369,6 +1385,7 @@ function AskAnswer({
                   one card did two different things. */}
               {rec ? "Change" : "Answer"}
             </WriteButton>
+            {notYet}
           </span>
           <RefusalNote write={write} />
         </div>

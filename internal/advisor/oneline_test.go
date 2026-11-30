@@ -102,7 +102,8 @@ func TestEveryFindingLeadsWithOneShortLine(t *testing.T) {
 	}
 	ev := Evidence{Until: now, Backup: Backup{Standing: true, Logs: 3}, Paused: paused,
 		Runs: []EndedRun{oom, oom}, Fires: fires,
-		Skips: []ScheduleSkip{{Seat: "pm", Name: "standup", Target: "pm"}, {Seat: "pm", Name: "standup", Target: "pm"}},
+		Skips:    []ScheduleSkip{{Seat: "pm", Name: "standup", Target: "pm"}, {Seat: "pm", Name: "standup", Target: "pm"}},
+		Unlinked: []OutsideUnlinked{{"github"}, {"github"}, {"github"}},
 		Work: worklet.WorkPatterns{
 			Decisions: []worklet.DecisionTally{{Person: "owner", Asker: "app", Decided: minDecided, Recommended: minDecided}},
 			Settled:   []worklet.ChangeSettles{{Source: worklet.SettledByPoll, Count: 2, Newest: now}}}}
@@ -112,6 +113,7 @@ func TestEveryFindingLeadsWithOneShortLine(t *testing.T) {
 	fs = append(fs, inboundSilent(ev, nil)...)
 	fs = append(fs, pausedSeats(ev)...)
 	fs = append(fs, scheduleOverdue(c, ev)...)
+	fs = append(fs, outsideUnlinked(ev, nil)...)
 	fs = append(fs, scheduleEvidence(c, ev, nil)...)
 
 	checked := map[Class]bool{}
