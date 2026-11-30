@@ -182,6 +182,10 @@ type TaskDetail struct {
 	// records, so its log position orders nothing.
 	FlowHistory []FlowEntry `json:"flow_history,omitempty"`
 
+	// Watches are the checks the engine runs on the item's behalf, running
+	// ones first, then the latest ended (ADR-0162).
+	Watches []Watch `json:"watches,omitempty"`
+
 	// Keys names the tasks this answer's HISTORY points at, id to item key:
 	// the map [ActivityAnswer.Keys] carries, resolved by the same walk so
 	// the two reads name one delta alike. A delta names a relation's other
@@ -491,6 +495,9 @@ func (r *Reader) Task(ctx context.Context, idOrKey string, want DetailWants,
 				r.db.Caps().MaxVariables); err != nil {
 				return err
 			}
+		}
+		if out.Watches, err = readItemWatches(ctx, tx, id); err != nil {
+			return err
 		}
 		if want.Links {
 			if out.Links, err = readLinks(ctx, tx, id); err != nil {

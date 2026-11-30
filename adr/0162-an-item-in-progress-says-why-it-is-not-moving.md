@@ -28,6 +28,9 @@
   - `internal/worklet.TestTheDashboardDrawsEveryFlowStateAndCause`
   - `internal/worklet.TestTheBackfillLeavesTheStateTheDutyFirstReadToTheDuty`
   - `internal/worklet.TestADepartureTellsEachLeadOnceOfItsUnownedWork`
+  - `internal/watch.TestAWatchWakesItsItemOnlyOnAChange`
+  - `internal/watch.TestAWatchRunsNoModelTurn`
+  - `internal/watch.TestTheWatchCapsHold`
 - **Measured:** on a company running this engine, one agent seat's background mailbox held more than 300 Worklet wakes for hours and drained at about one a minute, a model turn each; many named a dependent that had already finished, and several queued wakes about one item each cost a turn of their own. An item its agent parked for a day until a release's health check (`start_at` and `wait_reason` set) read `in_progress` on every list and counted as load on Workload; when the start passed while the seat was busy, the check ran hours late and nothing showed it or told anybody. An urgent item assigned to a seat out of its model limit read a bare `in_progress`. Items assigned to an agent seat removed from the chart kept its handle with nobody to work them.
 - **Cost-when-tried:** the two shapes this replaces ran here. A passed start was handed only to an idle seat with both mailboxes empty ([ADR-0112](0112-an-idle-seat-is-handed-its-next-ready-item-once-per-item-version.md)), so a seat with a backlog never reached it. A Worklet notice about work a seat holds was an obligation [ADR-0120](0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md) never absorbs, so every queued `assignee` and `blocking` notice on an item cost a turn after a turn on that item had read past it.
 - **Tag-status:** unreleased
@@ -115,3 +118,10 @@ It changes no status except a removed seat's re-homing, which is a write with a 
 ## Amendment: a departure tells each lead once of the work it left without an owner
 
 Work left without an owner reaches its lead, and a seat's departure must not wake that lead once an item. The re-homing writes name no lead to fall back on. For each lead (the project's, else the routing unit's) of the items a departure leaves unassigned, the last such item's record names that lead as an ordinary `lead_fallback` candidate, and its history note lists the items. A seat leaving with many items wakes each lead once. Items handed to a lead still reach it as their assignee, as before.
+
+## Amendment: a watch is a wait the engine checks
+
+A watch is a wait on an item whose start the engine moves to now when a check's result changes, or passes or fails as the watch asks. An agent registers one on its own item with `watch_work_item`, and a plan's wait step on its follow-up item: registration sets the item's start to the watch's end and its wait reason to the watch's words, so the item reads `waiting` and stays out of the ready set. A duty, a fleet singleton every minute held where the flow duty is, runs each watch at its cadence with no model turn, and only where work pickup runs, since the pickup is what hands a woken item to its assignee once.
+
+Who has to agree: the watch's definition, each change of its result and its end are `watch` records on the item's own watch subject, applied into `tracker_watches`; a run's instants are the coordination store's current value, so a run that finds nothing new writes nothing to the log. A watch runs a vendor probe or a public URL check (`internal/check`), never an engine route read or a setup requirement, which read as a person, and never an agent check, which costs a model turn a run. Its cadence is at least five minutes, it lasts at most fourteen days, a seat runs at most ten and the company two hundred, and a vendor's rate limit doubles its cadence up to four times. It ends when it wakes, when its end passes, when the item leaves `in_progress`, or when the assignee, the project's lead or an administrator stops it.
+

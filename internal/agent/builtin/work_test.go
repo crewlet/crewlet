@@ -658,7 +658,8 @@ func callWorkAs(ctx context.Context, t *testing.T, reg *tools.Registry,
 func TestTheTrackerWritesCountAsDeliveries(t *testing.T) {
 	t.Parallel()
 	trk := newFakeTracker()
-	reg := workRegistry(t, builtin.WorkDeps{Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves})
+	reg := workRegistry(t, builtin.WorkDeps{Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves,
+		Watches: newFakeWatcher().as})
 
 	deliveries := reg.Deliveries()
 	for _, name := range builtin.WorkWrites() {
@@ -806,6 +807,7 @@ func TestTheTrackerToolsRefuseOutsideATurn(t *testing.T) {
 	files := newFakeFiles()
 	reg := workRegistry(t, builtin.WorkDeps{
 		Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves, Search: trk,
+		Watches:       newFakeWatcher().as,
 		ProjectWriter: func(builtin.Actor) builtin.ProjectWriter { return trk },
 		Files:         files, FileWriter: files.as, Objects: newFakeObjects(),
 	})
@@ -1377,7 +1379,8 @@ func TestAStaleVersionSaysToReadItAgain(t *testing.T) {
 func TestTheTrackerWritesAreClassifiedAsSharedWrites(t *testing.T) {
 	t.Parallel()
 	trk := newFakeTracker()
-	reg := workRegistry(t, builtin.WorkDeps{Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves})
+	reg := workRegistry(t, builtin.WorkDeps{Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves,
+		Watches: newFakeWatcher().as})
 
 	for _, name := range builtin.WorkWrites() {
 		entry, ok := reg.Lookup(name)
@@ -1476,6 +1479,7 @@ func TestNoSeatHoldsAnOperatorOnlyTool(t *testing.T) {
 	// because its dependency was nil.
 	reg := workRegistry(t, builtin.WorkDeps{
 		Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves, Search: trk,
+		Watches:         newFakeWatcher().as,
 		ViewWriter:      func(builtin.Actor) builtin.ViewWriter { return nil },
 		CatalogueWriter: func(builtin.Actor) builtin.CatalogueWriter { return nil },
 		PersonWriter:    func(builtin.Actor) builtin.PersonWriter { return nil },
@@ -1496,6 +1500,7 @@ func TestNoSeatHoldsAnOperatorOnlyTool(t *testing.T) {
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 		Work: builtin.WorkDeps{
 			Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves, Search: trk,
+			Watches:         newFakeWatcher().as,
 			ViewWriter:      func(builtin.Actor) builtin.ViewWriter { return nil },
 			CatalogueWriter: func(builtin.Actor) builtin.CatalogueWriter { return nil },
 			PersonWriter:    func(builtin.Actor) builtin.PersonWriter { return nil },

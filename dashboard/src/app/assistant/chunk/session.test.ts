@@ -65,8 +65,15 @@ vi.mock("./pageActions.ts", async (importOriginal) => ({
   takeAction: vi.fn(async () => true),
 }));
 
-const { approve, deleteRefusal, decisionFailure, send, sendRefusalOf, resetSessionForTest } =
-  await import("./session.ts");
+const {
+  approve,
+  deleteRefusal,
+  decisionFailure,
+  onTurnDone,
+  send,
+  sendRefusalOf,
+  resetSessionForTest,
+} = await import("./session.ts");
 const { RestError } = await import("~/protocol/rest.ts");
 
 afterEach(() => {
@@ -103,6 +110,33 @@ test("after a page action this tab applied, the turn is read again from its last
   await eventually(() => expect(streams).toHaveLength(2));
   expect(streams[1]!.url).toBe("/assistant/conversations/c1/stream?turn=t1");
   expect(streams[1]!.lastEventId).toMatch(/^t1/);
+});
+
+// A PLAN READS ITSELF AGAIN WHEN A TURN ENDS: the turn may have found a step's
+// change already so. Mutation: tell the listeners on any frame, or on none.
+test("a turn that ends tells a plan to read itself again, and no other frame does", async () => {
+  await send("Set EXPERIMENT_FLAG for acme/web's deploy", null);
+  const heard = vi.fn();
+  const stop = onTurnDone(heard);
+  const frame = { v: 1, conversation_id: "c1", turn_id: "t1", at: "2026-10-25T09:00:42Z" };
+  try {
+    streams[0]!.frame({
+      ...frame,
+      seq: 1,
+      kind: "status",
+      status: { state: "working", steps_done: 0 },
+    });
+    expect(heard).not.toHaveBeenCalled();
+    streams[0]!.frame({
+      ...frame,
+      seq: 2,
+      kind: "done",
+      done: { state: "completed", duration_ms: 10, steps: 1 },
+    });
+  } finally {
+    stop();
+  }
+  expect(heard).toHaveBeenCalledOnce();
 });
 
 test("a stale approval reads the turn again, which the engine resumed with that result", async () => {

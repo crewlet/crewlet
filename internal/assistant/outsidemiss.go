@@ -20,7 +20,7 @@ func (t *turn) linkedByLocked(card wire.Card) {
 	if o := card.OpenOutside; o != nil {
 		t.linked[o.Integration] = true
 	}
-	if p := card.SetupPlan; p != nil {
+	if p := card.Plan; p != nil {
 		for _, s := range p.Steps {
 			if s.Outside != nil {
 				t.linked[s.Outside.Integration] = true

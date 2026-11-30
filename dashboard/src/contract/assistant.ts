@@ -143,7 +143,7 @@ export type AssistantCardKind =
   | "proposal"
   | "open_in_app"
   | "open_outside"
-  | "setup_plan"
+  | "plan"
   | "error"
   | "notice"
   | "oversize"
@@ -449,7 +449,7 @@ export interface AssistantCard {
   proposal?: AssistantProposalCard;
   open_in_app?: AssistantOpenInAppCard;
   open_outside?: AssistantOpenOutsideCard;
-  setup_plan?: AssistantSetupPlanCard;
+  plan?: AssistantPlanCard;
   error?: AssistantErrorCard;
   notice?: AssistantNoticeCard;
   oversize?: AssistantOversizeCard;
@@ -693,31 +693,82 @@ export interface AssistantOpenOutsideCard {
   host: string;
 }
 
-/** How a setup plan's step is taken. */
-type AssistantPlanStepKind = "first" | "form" | "hand_off" | "outside" | "crewlet";
+/** How a plan's step is taken. */
+type AssistantPlanStepKind =
+  "first" | "change" | "hand_off" | "outside" | "crewlet" | "check" | "wait" | "setup";
 
-/** Where a setup plan's step stands; `in_progress` and `checking` are the drawer's own. */
+/** Where a plan's step stands; `in_progress` and `checking` are the drawer's own. */
 export type AssistantPlanStepState =
-  "done" | "next" | "waiting" | "failed" | "optional" | "skipped" | "in_progress" | "checking";
+  | "done"
+  | "next"
+  | "waiting"
+  | "failed"
+  | "optional"
+  | "skipped"
+  | "set_aside"
+  | "not_needed"
+  | "in_progress"
+  | "checking";
 
 /** What a step's check came to. */
 type AssistantPlanCheckOutcome = "done" | "missing" | "unchecked" | "attested";
 
+/** Where a plan's steps come from: an integration's own setup, or a goal Ask Crewlet composed. */
+type AssistantPlanSource = "setup" | "goal";
+
+/** Whose words a goal plan's value to copy is. */
+type AssistantPlanCopyOrigin = "person" | "engine" | "assistant";
+
 /**
- * An engine setup taken one step at a time: its steps and their states are the
- * engine's, built from the setup itself, and redrawn from the plan route.
+ * A plan taken one step at a time: an integration's setup, built by the
+ * engine, or a goal composed from steps the engine bound. Each step's state is
+ * the engine's, redrawn from the plan route.
  */
-export interface AssistantSetupPlanCard {
-  setup: string;
-  kind: string;
+export interface AssistantPlanCard {
+  /** The plan's identity, which every revision keeps. */
+  plan_id: string;
+  source: AssistantPlanSource;
+  setup?: string;
+  kind?: string;
   title: string;
-  source: string;
-  open: AssistantLink;
+  /** What the steps came from ("From Google Play's own setup"). */
+  from: string;
+  /** 1 for the first card, one more for each revision. */
+  revision: number;
+  revised?: AssistantPlanRevision;
+  open?: AssistantLink;
   steps: AssistantPlanStep[];
   stopped: boolean;
+  /** The surface whose words the turn had read before it wrote these steps. */
+  taint?: AssistantTaintSource;
 }
 
-/** One step of a setup plan. */
+/** What one revision of a goal plan changed, and why. */
+interface AssistantPlanRevision {
+  added?: string[];
+  edited?: string[];
+  dropped?: AssistantPlanDropped[];
+  reason: string;
+}
+
+/** A step a revision took out. */
+interface AssistantPlanDropped {
+  id: string;
+  title: string;
+}
+
+/** A change step's proposal, prepared once the step is next. */
+interface AssistantPlanChange {
+  tool: string;
+  args?: Record<string, unknown>;
+  summary: string;
+  /** The screen that shows what the change changes. */
+  screen?: AssistantLink;
+  proposal_id?: string;
+  proposal_state?: AssistantProposalState;
+}
+
+/** One step of a plan. */
 export interface AssistantPlanStep {
   id: string;
   title: string;
@@ -727,7 +778,7 @@ export interface AssistantPlanStep {
   text?: string;
   field?: string;
   label?: string;
-  /** What a form step proposes, never a credential. */
+  /** What a setup's change step proposes, never a credential. */
   value?: string;
   value_said?: string;
   outside?: AssistantOpenOutsideCard;
@@ -735,12 +786,22 @@ export interface AssistantPlanStep {
   check?: AssistantPlanCheck;
   /** The page in Crewlet the step is taken on. */
   open?: AssistantLink;
+  change?: AssistantPlanChange;
+  /** How a step no check sees will be verified. */
+  verify?: string;
+  /** A check step's check, or an outside step's verification, as the engine spells it. */
+  check_spec?: Record<string, unknown>;
+  /** The integration a setup step sets up. */
+  integration?: string;
+  /** The revision that added the step. */
+  added?: number;
 }
 
 /** A value the person copies to the vendor. */
 interface AssistantPlanCopy {
   label: string;
   value: string;
+  origin?: AssistantPlanCopyOrigin;
 }
 
 /** A step's last check, in plain words. */

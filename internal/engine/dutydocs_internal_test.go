@@ -37,6 +37,7 @@ var dutyNames = map[string][]string{
 	"chatPruneDutyName":     {chatPruneDutyName},
 	"delegatedSweepName":    {delegatedSweepName},
 	"flowDutyName":          {flowDutyName},
+	"watchDutyName":         {watchDutyName},
 	"codeRetentionDutyName": {codeRetentionDutyName},
 	"name":                  identityDutyNames(),
 }
@@ -44,7 +45,7 @@ var dutyNames = map[string][]string{
 // liveDuties are the duties claimed through liveDuty: held where the live
 // projection is seeded rather than by the workers role (ADR-0162), so the
 // pages' duty tables name them and the workers role's lists do not.
-var liveDuties = []string{flowDutyName}
+var liveDuties = []string{flowDutyName, watchDutyName}
 
 // dutyPhrases is how the pages name each duty in prose, lower-cased. A duty
 // dutyNames lists with no phrase here fails TestEveryDutyListNamesEveryDuty.
@@ -63,6 +64,7 @@ var dutyPhrases = map[string][]string{
 	chatPruneDutyName:     {"message horizon", "chat prune"},
 	delegatedSweepName:    {"delegated decisions sweep", "delegated-decisions"},
 	flowDutyName:          {"flow duty", "tracker-flow"},
+	watchDutyName:         {"watch duty", "tracker-watch"},
 	codeRetentionDutyName: {"code retention", "code-retention"},
 	identitySweepDuty:     {"identity sweep"},
 }

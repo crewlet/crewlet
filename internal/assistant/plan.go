@@ -16,13 +16,13 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
-	"github.com/crewlet/crewlet/internal/assistant/setupplan"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// PlanMove is what the person does to a setup plan from its card.
+// PlanMove is what the person does to a plan from its card.
 type PlanMove string
 
 const (
@@ -64,35 +64,36 @@ func (s *Service) PlanCardOf(ctx context.Context, p iam.Principal, id uuid.UUID)
 	if err != nil {
 		return assistantdomain.Card{}, s.readFailure(err)
 	}
-	if c.Card.Type != wire.CardSetupPlan || c.Card.SetupPlan == nil {
+	if c.Card.Type != wire.CardPlan || c.Card.Plan == nil {
 		return assistantdomain.Card{}, ErrNotFound
 	}
 	return c, nil
 }
 
-// Plan makes move on step of the plan drawn as card and answers the plan as
-// it then stands, rebuilt from the setup read as the person through read: the
-// steps are never what the card first drew, only where they stand now.
+// Plan makes move on step of the plan card belongs to and answers the plan's
+// latest revision as it then stands, its state computed now as the person
+// through read: a setup plan rebuilt from the setup, a goal plan's steps
+// as last drawn with each one's state read again.
 func (s *Service) Plan(ctx context.Context, p iam.Principal, card assistantdomain.Card, read exec.Grant,
-	move PlanMove, step, key string) (wire.SetupPlanCard, error) {
+	move PlanMove, step, key string) (wire.PlanCard, error) {
 
-	kind := card.Card.SetupPlan.Kind
 	t, err := s.transcripts.Transcript(ctx, p.ID, card.Conversation)
 	if err != nil {
-		return wire.SetupPlanCard{}, s.readFailure(err)
+		return wire.PlanCard{}, s.readFailure(err)
 	}
-	state := t.Plans[card.ID]
-	plan, err := s.buildPlan(ctx, read, kind, state)
+	latest := plan.LatestCard(t, card.Card.Plan.PlanID)
+	state := t.Plans[latest.PlanID]
+	built, err := s.evaluate(ctx, read, t, latest, state)
 	if err != nil || move == PlanRead {
-		return plan, err
+		return built, err
 	}
-	at := plan.Steps
+	at := built.Steps
 	i := slices.IndexFunc(at, func(x wire.PlanStep) bool { return x.ID == step })
 	if state.Stopped {
-		return wire.SetupPlanCard{}, fmt.Errorf("%w: the plan is stopped; ask again to start it anew", ErrPlanStep)
+		return wire.PlanCard{}, fmt.Errorf("%w: the plan is stopped; ask again to start it anew", ErrPlanStep)
 	}
 	if move != PlanStop && i < 0 {
-		return wire.SetupPlanCard{}, fmt.Errorf("%w: the plan has no step %q", ErrPlanStep, step)
+		return wire.PlanCard{}, fmt.Errorf("%w: the plan has no step %q", ErrPlanStep, step)
 	}
 	var apply func(*assistantdomain.PlanState)
 	switch move {
@@ -100,7 +101,7 @@ func (s *Service) Plan(ctx context.Context, p iam.Principal, card assistantdomai
 		apply = func(st *assistantdomain.PlanState) { st.Stopped = true }
 	case PlanSkipStep:
 		if at[i].State != wire.PlanOptional {
-			return wire.SetupPlanCard{}, fmt.Errorf("%w: %q is needed, so it cannot be skipped",
+			return wire.PlanCard{}, fmt.Errorf("%w: %q is needed, so it cannot be skipped",
 				ErrPlanStep, at[i].Title)
 		}
 		apply = func(st *assistantdomain.PlanState) {
@@ -109,9 +110,9 @@ func (s *Service) Plan(ctx context.Context, p iam.Principal, card assistantdomai
 			}
 		}
 	case PlanCheckStep:
-		check, err := s.checkStep(ctx, read, kind, at[i])
+		check, err := s.checkStep(ctx, read, latest, at[i])
 		if err != nil {
-			return wire.SetupPlanCard{}, err
+			return wire.PlanCard{}, err
 		}
 		apply = func(st *assistantdomain.PlanState) {
 			if st.Checks == nil {
@@ -120,49 +121,86 @@ func (s *Service) Plan(ctx context.Context, p iam.Principal, card assistantdomai
 			st.Checks[step] = check
 		}
 	default:
-		return wire.SetupPlanCard{}, fmt.Errorf("%w: %q is no move", ErrPlanStep, move)
+		return wire.PlanCard{}, fmt.Errorf("%w: %q is no move", ErrPlanStep, move)
 	}
 	if err := s.records.MovePlan(ctx, Write{Owner: p.ID, By: iam.ActorFor(p), Key: key,
-		Steps: []string{"plan", string(move), step}}, card.Conversation, card.ID, apply); err != nil {
-		return wire.SetupPlanCard{}, s.writeFailure(err)
+		Steps: []string{"plan", string(move), step}}, card.Conversation, latest.PlanID, apply); err != nil {
+		return wire.PlanCard{}, s.writeFailure(err)
 	}
 	apply(&state)
-	return s.buildPlan(ctx, read, kind, state)
+	return s.evaluate(ctx, read, t, latest, state)
+}
+
+// evaluate is card's plan at state, each step's state computed now as the
+// person through read.
+func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdomain.Transcript,
+	card wire.PlanCard, state assistantdomain.PlanState) (wire.PlanCard, error) {
+
+	if card.Source == wire.PlanFromSetup {
+		return s.buildPlan(ctx, read, card.PlanID, card.Kind, state)
+	}
+	facts := plan.Facts{Proposals: proposalStates(t), Setups: map[string]bool{}}
+	for _, step := range card.Steps {
+		if step.Kind != wire.PlanSetup || step.Integration == "" {
+			continue
+		}
+		setup, err := s.buildPlan(ctx, read, uuid.Nil, step.Integration, assistantdomain.PlanState{})
+		if err != nil {
+			var refused *PlanRefused
+			if errors.As(err, &refused) {
+				continue
+			}
+			return wire.PlanCard{}, err
+		}
+		facts.Setups[step.Integration] = plan.SetupDone(setup)
+	}
+	return plan.Evaluate(card, state, facts), nil
 }
 
 // buildPlan reads kind's setup and vendor pages through read and builds its
-// plan at state.
-func (s *Service) buildPlan(ctx context.Context, read exec.Grant, kind string,
-	state assistantdomain.PlanState) (wire.SetupPlanCard, error) {
+// plan id at state.
+func (s *Service) buildPlan(ctx context.Context, read exec.Grant, id uuid.UUID, kind string,
+	state assistantdomain.PlanState) (wire.PlanCard, error) {
 
 	req := exec.Request{Method: http.MethodGet, Path: "/setup/integrations/" + kind}
 	resp, err := s.dispatcher.Do(ctx, read, req)
 	if err != nil {
-		return wire.SetupPlanCard{}, err
+		return wire.PlanCard{}, err
 	}
 	if !cards.Permitted(resp.Status) {
-		return wire.SetupPlanCard{}, &PlanRefused{Status: resp.Status, Body: resp.Body}
+		return wire.PlanCard{}, &PlanRefused{Status: resp.Status, Body: resp.Body}
 	}
 	in := catalog.PlanInput(kind)
-	in.State = state
+	in.ID, in.State = id, state
 	if err := json.Unmarshal(resp.Body, &in.Setup); err != nil {
-		return wire.SetupPlanCard{}, fmt.Errorf("assistant: %s's setup: %w", kind, err)
+		return wire.PlanCard{}, fmt.Errorf("assistant: %s's setup: %w", kind, err)
 	}
 	if places := catalog.PlacesRead(kind); places != nil {
 		if got, err := s.dispatcher.Do(ctx, read, *places); err == nil && cards.Permitted(got.Status) {
 			in.Values, _ = catalog.PlacesValues(got.Body)
 		}
 	}
-	return setupplan.Build(in), nil
+	return plan.Build(in), nil
 }
 
 // checkStep checks step as the person: its requirement through the setup's
 // own check, or, for a step with nothing to check, the person's word.
-func (s *Service) checkStep(ctx context.Context, read exec.Grant, kind string, step wire.PlanStep) (wire.PlanCheck, error) {
+func (s *Service) checkStep(ctx context.Context, read exec.Grant, card wire.PlanCard,
+	step wire.PlanStep) (wire.PlanCheck, error) {
+
 	now := s.now().UTC().Format(time.RFC3339)
+	kind := card.Kind
+	if step.CheckSpec != nil {
+		if last := step.Check; last != nil && last.Outcome != wire.PlanCheckAttested {
+			if at, err := time.Parse(time.RFC3339, last.At); err == nil && s.now().Sub(at) < planCheckGap {
+				return wire.PlanCheck{}, &PlanThrottled{RetryAfter: planCheckGap - s.now().Sub(at)}
+			}
+		}
+		return s.runCheck(ctx, read, step)
+	}
 	if step.Field == "" && step.Kind != wire.PlanCrewlet && step.Kind != wire.PlanOutside {
-		return wire.PlanCheck{}, fmt.Errorf("%w: %q is read from the setup, never said done", ErrPlanStep,
-			step.Title)
+		return wire.PlanCheck{}, fmt.Errorf("%w: %q is read from what it changes, never said done",
+			ErrPlanStep, step.Title)
 	}
 	if step.Field == "" {
 		return wire.PlanCheck{Outcome: wire.PlanCheckAttested, Said: "You said this is done.", At: now}, nil

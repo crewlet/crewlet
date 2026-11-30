@@ -193,12 +193,14 @@
 | `assistant/wire` | The Dashboard Assistant's protocol vocabulary, a leaf: event kinds, closed sets, frames, cards and route bodies, and the stream's one encoding, held to the dashboard's TypeScript contract both ways |
 | `assistant/catalog` | The Dashboard Assistant's tool catalogue: curated tools with their own schema, card and preview, and the generic API tools that reach any route the person may use, each call a proposal or read. |
 | `check` | The closed set of read-only checks a plan step or a watch makes (an engine route read, a setup requirement, a vendor probe an integration declares, a public URL on the company's hosts, a seat asked to verify), each bound to the company's targets; imports no write path. |
+| `check/reads` | What a check reads with, as a plan's person or a watch's seat: the vendor probes the engine's credentials hold, their probers, and the company's bound values and hosts. |
+| `watch` | Watches: a check run on a work item's behalf with no model turn, waking the item only when the result changes or matches; the caps, the cadence and the duty (ADR-0162). |
 | `research` | The web pages Ask Crewlet reads: any public `https` page, `GET` with no credentials, redirects only to public `https` addresses, 2 MiB in 15 s through the guarded dial, text in 12 KiB parts, cached ten minutes per node. |
 | `assistant/exec` | The ordinary request an assistant tool call becomes: `Request`, `Response`, and the `Dispatcher` and `Grant` seams, a leaf `api/auth` implements |
 | `enginedocs` | The engine's own `docs/` and `adr/` pages, embedded (the module root's `Docs`), searched with `textindex`'s BM25 and read by section; `Anchor` is the one GitHub-slug rule the docs gate also uses. |
 | `assistant/cards` | Turns a tool's answer into the engine-built cards the Dashboard Assistant shows (table, entity, open in app, error, notice), never authored by the model |
 | `assistant/proposal` | The pure logic of a Dashboard Assistant proposal: the digest binding an approval to the previewed request, the legal state moves, expiry, and the card's rows drawn from the server's preview. No I/O (ADR-0051) |
-| `assistant/setupplan` | Builds a setup plan card from an integration's own setup read as the person and where the person took it; the model only starts one and names a step (ADR-0183) |
+| `assistant/plan` | Builds plan cards: an integration's setup from its own setup, and a goal's typed steps bound as the person, each step's state read anew (ADR-0183, ADR-0184) |
 | `assistant/proposal/approval` | Carries a person's decision on a Dashboard Assistant proposal out: approve, decline, Stop on a parked turn, and a page action's claim and report (ADR-0051) |
 | `assistant/live` | A Dashboard Assistant turn's live stream: a bounded in-memory frame log on the running node, and the fleet half that lets another node follow it and stop it |
 | `assistant/assistanttest` | The Dashboard Assistant's test-only support: golden files, a turn-frame builder, example args, a sample company and the suite rig over `assistant/evals` |

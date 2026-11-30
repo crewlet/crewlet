@@ -5806,6 +5806,24 @@ span.list-position-step {
   gap: var(--spacing-2);
   min-height: var(--size-control-sm);
 }
+/* A watch's words shrink and wrap, even a long repository name, so its Stop
+   keeps its place inside the rail; two watches stand apart. */
+.task-watch + .task-watch {
+  margin-top: var(--spacing-3);
+}
+.task-watch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+}
+.task-watch-row > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.task-watch-row > :last-child {
+  flex: none;
+}
 .task-peek .task-rail-body {
   padding-bottom: var(--spacing-2);
 }
@@ -10797,32 +10815,38 @@ ul.md-tasks > li > input[type="checkbox"] {
   min-width: 0;
 }
 
-/* A setup plan in Ask Crewlet's answer (`app/assistant/chunk/plan.tsx`). */
-.setup-plan {
+/* A plan in Ask Crewlet's answer (`app/assistant/chunk/plan.tsx`). */
+.plan-card {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-3);
   min-width: 0;
 }
-.setup-plan-head,
-.setup-plan-task,
-.setup-plan-copy,
-.setup-plan-copy-row {
+.plan-card-head,
+.plan-card-task,
+.plan-card-copy,
+.plan-card-copy-row {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-2);
   min-width: 0;
 }
-.setup-plan-head,
-.setup-plan-copy-row {
+.plan-card-head,
+.plan-card-copy-row {
   gap: var(--spacing-1);
 }
-.setup-plan-actions {
+.plan-card-actions,
+.plan-card-copy-head,
+.plan-card-updated {
   display: flex;
   flex-wrap: wrap;
   gap: var(--spacing-2);
 }
-.setup-plan-foot {
+.plan-card-copy-head,
+.plan-card-updated {
+  align-items: baseline;
+}
+.plan-card-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;

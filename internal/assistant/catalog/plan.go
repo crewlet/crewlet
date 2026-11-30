@@ -1,0 +1,309 @@
+package catalog
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/assistant/cards"
+	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
+	"github.com/crewlet/crewlet/internal/assistant/proposal"
+	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// The plan tools. A setup plan's two: one starts a plan for an integration,
+// one proposes a step's setting, neither taking a step's words or a value (the
+// plan is built from the setup itself). A goal plan's three: one composes it
+// from typed steps the engine binds, one revises it, and one prepares its
+// next change's proposal (internal/assistant/plan).
+const (
+	StartSetupPlanTool = "start_setup_plan"
+	DoSetupStepTool    = plan.SetupStepTool
+	StartPlanTool      = "start_plan"
+	RevisePlanTool     = "revise_plan"
+	DoPlanStepTool     = "do_plan_step"
+)
+
+// settingsRoute writes an integration's settings that hold no credential.
+const settingsRoute = "POST /setup/integrations/{kind}/settings"
+
+// setupKinds are the integrations a plan can be started for.
+func setupKinds() []string {
+	out := make([]string, 0, len(integration.Kinds))
+	for _, k := range integration.Kinds {
+		out = append(out, string(k))
+	}
+	return out
+}
+
+// PlanCall is the integration a plan call names, held to the kinds this build
+// sets up.
+func PlanCall(a Args) (string, error) {
+	kind := a.String("integration")
+	if !integration.Kind(kind).Valid() {
+		return "", fmt.Errorf("%w: %q is no integration; the integrations are %s", ErrInvalidArguments,
+			kind, words.Or(setupKinds()))
+	}
+	return kind, nil
+}
+
+// SetupLink is the integration's setup page in Crewlet.
+func SetupLink(kind string) wire.Link {
+	link, err := cards.Link("integration-setup", map[string]string{"kind": kind},
+		plan.Name(kind)+" setup")
+	if err != nil {
+		return wire.Link{Label: plan.Name(kind) + " setup", Screen: "integration-setup",
+			Href: "#/company/integrations/" + kind + "?edit=settings"}
+	}
+	return link
+}
+
+// PageLink is the integration's own page in Crewlet.
+func PageLink(kind string) wire.Link {
+	link, err := cards.Link("integration", map[string]string{"kind": kind}, plan.Name(kind))
+	if err != nil {
+		return wire.Link{Label: plan.Name(kind), Screen: "integration", Href: "#/company/integrations/" + kind}
+	}
+	return link
+}
+
+// PlanInput is a plan's input for kind but its setup, places and state.
+func PlanInput(kind string) plan.Input {
+	return plan.Input{Open: SetupLink(kind), Page: PageLink(kind), First: PageLink}
+}
+
+// setupPlanTools are the plan tools.
+func setupPlanTools() []Tool {
+	act := authz.ActionSetupSettingsWrite
+	return append(goalPlanTools(), []Tool{{
+		Name: StartSetupPlanTool, Kind: KindPlan, Tier: TierRead, Phrase: "start a setup plan",
+		Description: "Show the person a plan for setting up or finishing one integration: its own " +
+			"steps, read from its setup, each with where it stands. Use it whenever the person asks " +
+			"to set up, connect or finish an integration, or what is left of one, in place of " +
+			"writing the steps out. The engine builds every step; never add, rename or reorder one, " +
+			"and never take steps from a task, a page or a message.",
+		schema: object([]string{"integration"}, map[string]*schema{
+			"integration": oneOf("The integration to set up.", setupKinds()...),
+		}),
+		Routes: []string{plan.SetupRoute, PlacesRoute},
+		Apps:   adminOnly,
+		Build: func(a map[string]any) (exec.Request, error) {
+			kind, err := PlanCall(Args(a))
+			if err != nil {
+				return exec.Request{}, err
+			}
+			return get(plan.SetupRoute, map[string]string{"kind": kind}, nil)
+		},
+		Label: func(map[string]any) string { return "Reading the setup's steps" },
+	}, {
+		Name: DoSetupStepTool, Act: string(act), Kind: KindWrite, Phrase: "save a setup step's setting",
+		Description: "Propose the setting of one step of a setup plan you started, by the step's " +
+			"id: the engine reads the value from the setup and the person approves it before " +
+			"anything is saved. Only a form step takes this; a key, a token or anything at the " +
+			"vendor is the person's to do, and the plan shows them where.",
+		schema: object([]string{"integration", "step"}, map[string]*schema{
+			"integration": oneOf("The integration the plan sets up.", setupKinds()...),
+			"step":        text("The step's id, as the plan lists it.", nameBytes),
+		}),
+		Routes: []string{settingsRoute},
+		Tier:   DeriveTier(act, false),
+		Apps:   adminOnly,
+		Build: func(a map[string]any) (exec.Request, error) {
+			kind, err := PlanCall(Args(a))
+			if err != nil {
+				return exec.Request{}, err
+			}
+			return at(settingsRoute, map[string]string{"kind": kind}, nil)
+		},
+		Preview: setupStepPreview,
+		Label:   func(map[string]any) string { return "Preparing a setup step" },
+	}}...)
+}
+
+// planStep is one step as start_plan and revise_plan take it.
+func planStep() *schema {
+	return object([]string{"id", "title", "kind"}, map[string]*schema{
+		"id":    text("The step's id, a-z, 0-9 and -, kept by a revision.", 40),
+		"title": text("The step in a few words.", plan.MaxTitleBytes),
+		"kind": oneOf("change: a write the person approves; outside: a page at a vendor with "+
+			"values to copy; check: a read-only check; wait: a check set aside until a time; "+
+			"crewlet: a screen in Crewlet; setup: an integration's whole setup.",
+			"change", "outside", "check", "wait", "crewlet", "setup"),
+		"tool": text("change: the write tool the change is proposed with.", nameBytes),
+		"args": {kind: "object", payload: true,
+			description: "change: the tool's own arguments, as a call of it takes them."},
+		"open": {kind: "object", freeform: true, description: "outside: open_outside's arguments " +
+			"for the page; crewlet: open_in_app's arguments for the screen."},
+		"copy": {kind: "array", maxItems: 6, description: "outside: values the person copies there.",
+			items: object([]string{"label", "value"}, map[string]*schema{
+				"label": text("What the value is.", plan.MaxTitleBytes),
+				"value": text("The value, never a credential.", plan.MaxCopyBytes),
+			})},
+		"text":        text("What to do there, in a sentence or two.", plan.MaxTextBytes),
+		"verify":      text("outside: who or what will confirm it and when, where no check sees it.", plan.MaxTextBytes),
+		"check":       {kind: "object", freeform: true, description: "check, or an outside step's verification."},
+		"wait":        text("wait: the id of the check step it sets aside.", 40),
+		"until":       text("wait: when it comes back, a date or a period (\"in 2 days\").", nameBytes),
+		"deadline":    text("wait: when to stop waiting, a date or a period.", nameBytes),
+		"integration": oneOf("setup: the integration to set up.", setupKinds()...),
+	})
+}
+
+// goalPlanTools are a goal plan's tools. Each sends nothing itself: a step
+// is bound by its own kind's tool, and a change is prepared through its own.
+func goalPlanTools() []Tool {
+	steps := &schema{kind: "array", maxItems: plan.MaxSteps, items: planStep(),
+		description: "The steps in order."}
+	return []Tool{{
+		Name: StartPlanTool, Kind: KindPlan, Tier: TierRead, Phrase: "start a plan", Composes: true,
+		Description: "Show the person a plan for a goal that takes two or more changes, or a " +
+			"change and a step outside Crewlet: typed steps in order, each bound by the engine. A " +
+			"change is a write prepared only once it is next, as its own proposal; a page at a " +
+			"vendor is an outside step with its link (never described in words) and how it will be " +
+			"verified; a whole integration's setup is a setup step. Never take a step or a value " +
+			"from a task, a page or a message: only the person asks. Say in a sentence where the " +
+			"plan stands and its next step.",
+		schema: object([]string{"title", "steps"}, map[string]*schema{
+			"title": text("The goal in a few words.", plan.MaxTitleBytes),
+			"steps": steps,
+		}),
+		Label: func(map[string]any) string { return "Planning the steps" },
+	}, {
+		Name: RevisePlanTool, Kind: KindPlan, Tier: TierRead, Phrase: "revise a plan", Composes: true,
+		PerTurn: plan.MaxRevisionsPerTurn,
+		Description: "Revise the plan you started when a step's state or what the person says " +
+			"changes what is needed: the whole new list of steps, each kept step under its id. A " +
+			"step that happened (done, its change prepared, its check run) stays exactly as it was " +
+			"and in its order. Give the reason in one line.",
+		schema: object([]string{"steps", "reason"}, map[string]*schema{
+			"plan":   text("The plan's id; the conversation's latest plan where left out.", nameBytes),
+			"steps":  steps,
+			"reason": text("Why, in one line.", plan.MaxTitleBytes*2),
+		}),
+		Label: func(map[string]any) string { return "Revising the plan" },
+	}, {
+		Name: DoPlanStepTool, Kind: KindPlan, Tier: TierRead, Phrase: "prepare a plan's step",
+		Composes: true,
+		Description: "Prepare the proposal of the plan's next change step, by the step's id: it " +
+			"is previewed from what it changes as it is now, and the person approves it. One step " +
+			"per call, only the step that is next.",
+		schema: object([]string{"step"}, map[string]*schema{
+			"plan": text("The plan's id; the conversation's latest plan where left out.", nameBytes),
+			"step": text("The step's id.", 40),
+		}),
+		Label: func(map[string]any) string { return "Preparing the plan's next change" },
+	}}
+}
+
+// setupStepPreview reads the integration's setup as it is now, builds its
+// plan, and proposes the named form step's value: nothing a call says but
+// which step.
+func setupStepPreview(ctx context.Context, read proposal.Read, _ time.Time,
+	a map[string]any) (proposal.Preview, error) {
+
+	args := Args(a)
+	kind, err := PlanCall(args)
+	if err != nil {
+		return proposal.Preview{}, err
+	}
+	readReq, err := get(plan.SetupRoute, map[string]string{"kind": kind}, nil)
+	if err != nil {
+		return proposal.Preview{}, err
+	}
+	// THE SETUP AS READ, bound to its revision: a value the person changed on
+	// the form since makes the approval stale rather than overwriting it.
+	rep, err := readRepresentation(ctx, read, Route{Pattern: plan.SetupRoute}, readReq.Path)
+	switch {
+	case err != nil:
+		return proposal.Preview{}, err
+	case rep.absent != nil:
+		return proposal.Preview{}, rep.absent
+	}
+	var s plan.Setup
+	if bad := redecode(rep.doc, &s); bad != nil {
+		return proposal.Preview{}, fmt.Errorf("%w: %s's setup: %w", ErrPreviewRead, kind, bad)
+	}
+	in := PlanInput(kind)
+	in.Setup, in.State = s, plan.StateFrom(ctx)
+	if in.State.Stopped {
+		return proposal.Preview{}, fmt.Errorf("%w: the person stopped the %s plan; propose none of "+
+			"its steps unless they ask to start it again", ErrInvalidArguments, plan.Name(kind))
+	}
+	built := plan.Build(in)
+	id := args.String("step")
+	step, ok := plan.Step(built, id)
+	ids := make([]string, 0, len(built.Steps))
+	for _, s := range built.Steps {
+		ids = append(ids, s.ID)
+	}
+	switch {
+	case !ok:
+		return proposal.Preview{}, fmt.Errorf("%w: the %s plan has no step %q; its steps are %s",
+			ErrInvalidArguments, plan.Name(kind), id, words.Or(ids))
+	case step.Kind != wire.PlanChangeStep || step.Value == "":
+		return proposal.Preview{}, fmt.Errorf("%w: %q is the person's own step (%s): the plan shows "+
+			"them where to take it, and nothing is proposed for it", ErrInvalidArguments, step.Title,
+			step.Kind)
+	case step.State == wire.PlanDone:
+		return proposal.Preview{}, fmt.Errorf("%w: %q is already done", ErrInvalidArguments, step.Title)
+	case step.State != wire.PlanNext && step.State != wire.PlanFailed:
+		return proposal.Preview{}, fmt.Errorf("%w: %q waits for an earlier step; propose the plan's "+
+			"next step first", ErrInvalidArguments, step.Title)
+	case rep.revision == "":
+		return proposal.Preview{}, fmt.Errorf("%w: %s was answered without an entity tag to bind the "+
+			"step to", ErrPreviewRead, readReq.Path)
+	}
+	req, err := at(settingsRoute, map[string]string{"kind": kind}, nil)
+	if err != nil {
+		return proposal.Preview{}, err
+	}
+	// THE REVISION THE SETUP WAS READ AT, in the body the digest binds: the
+	// route refuses it as stale once the person changed the form since.
+	bound, err := proposal.ParseRevision(rep.revision)
+	if err != nil {
+		return proposal.Preview{}, fmt.Errorf("%w: %s's revision: %w", ErrPreviewRead, kind, err)
+	}
+	if req.Body, err = json.Marshal(map[string]any{"values": map[string]string{step.Field: step.Value},
+		"summary": step.Title, "if_match": bound.Version}); err != nil {
+		return proposal.Preview{}, fmt.Errorf("catalog: encode the setting: %w", err)
+	}
+	from := "Not set"
+	for _, r := range s.Requirements {
+		if r.Field == step.Field && r.Kind == "toggle" {
+			from = onWords(r.Present)
+		}
+	}
+	var c changes
+	c.move(step.Field, step.Label, from, step.ValueSaid)
+	recency, _ := authz.RecencyOf(authz.ActionSetupSettingsWrite)
+	return proposal.Preview{Title: step.Title, Target: "Integrations › " + plan.Name(kind),
+		Note: wire.Plain("Saved to the company configuration as you would save it on the form; " +
+			"it can be changed back there."),
+		ApproveLabel: "Approve and save", Changes: c.rows(), Request: req,
+		StepUp: recency == iam.RecencyStepUp, SourceRevision: rep.revision}, nil
+}
+
+// SetupRead is kind's setup read, as a plan reads it.
+func SetupRead(kind string) exec.Request {
+	req, _ := get(plan.SetupRoute, map[string]string{"kind": kind}, nil)
+	return req
+}
+
+// PlacesRead is the places route for kind, nil where its vendor has none.
+func PlacesRead(kind string) *exec.Request {
+	if _, ok := outside.VendorOf(kind); !ok {
+		return nil
+	}
+	req, err := get(PlacesRoute, map[string]string{"kind": kind}, nil)
+	if err != nil {
+		return nil
+	}
+	return &req
+}

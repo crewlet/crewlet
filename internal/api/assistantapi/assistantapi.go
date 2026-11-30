@@ -96,7 +96,7 @@ type Service interface {
 	Table(ctx context.Context, p iam.Principal, card uuid.UUID) (wire.TableCard, error)
 	PlanCardOf(ctx context.Context, p iam.Principal, card uuid.UUID) (assistantdomain.Card, error)
 	Plan(ctx context.Context, p iam.Principal, card assistantdomain.Card, read exec.Grant,
-		move assistant.PlanMove, step, key string) (wire.SetupPlanCard, error)
+		move assistant.PlanMove, step, key string) (wire.PlanCard, error)
 }
 
 var _ Service = (*assistant.Service)(nil)

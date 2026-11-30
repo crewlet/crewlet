@@ -111,8 +111,8 @@ func mustTool(t *testing.T, name string) catalog.Tool {
 func TestEveryToolSendsOnlyItsOwnRoutes(t *testing.T) {
 	t.Parallel()
 	for _, tool := range catalog.Tools() {
-		// A LINK AND THE ENGINE'S OWN DOCUMENTATION SEND NOTHING.
-		if tool.Kind == catalog.KindNavigate || tool.Kind == catalog.KindDocs {
+		// A LINK, THE ENGINE'S OWN DOCUMENTATION AND A COMPOSED PLAN SEND NOTHING.
+		if tool.Kind == catalog.KindNavigate || tool.Kind == catalog.KindDocs || tool.Composes {
 			continue
 		}
 		req, err := tool.Request(assistanttest.ExampleArgs(t, tool.Parameters))

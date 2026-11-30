@@ -1,11 +1,11 @@
 /**
- * A setup plan, as Ask Crewlet answers "help me finish the Google Play setup":
- * the engine's steps and where each stands, redrawn from the plan route, and
- * each step taken its own way. A setting the engine knows is filled on the
- * integration's page beside the panel and asked as one approval; a key is the
- * person's to paste on the form, which Ask Crewlet only points at; a step at
- * the vendor shows its page, the values to copy and a check. Nothing here
- * decides a step: the drawer only asks, and draws what the engine answers.
+ * A plan, as Ask Crewlet answers "help me finish the Google Play setup" or a
+ * goal it composed: the engine's steps and where each stands, redrawn from the
+ * plan route. A setup's setting is filled on its page and asked as one
+ * approval, a key is pointed at for the person to paste, a goal's change is
+ * prepared then approved from its step with its screen open, and a step at the
+ * vendor shows its page, the values to copy and how it is checked. Nothing
+ * here decides a step: the drawer only asks, and draws what the engine answers.
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -17,12 +17,14 @@ import {
   Stepper,
   Text,
   useMediaMatch,
+  type StepperPlanMark,
   type StepperPlanState,
 } from "@crewlethq/ui";
 import type {
+  AssistantPlanCard,
   AssistantPlanStep,
   AssistantPlanStepState,
-  AssistantSetupPlanCard,
+  AssistantProposalCard,
 } from "~/contract/assistant.ts";
 import { PHONE_QUERY } from "~/app/layout.ts";
 import { newActOpID } from "~/protocol/act.ts";
@@ -34,10 +36,19 @@ import { draftPaths, fillDraft } from "../context.ts";
 import { clearSpotlight, spotlight } from "../spotlight.ts";
 import { setupPath } from "~/lib/setupPath.ts";
 import type { CardHandlers } from "./blocks.tsx";
-import { openInApp } from "./openInApp.ts";
+import { openInApp, type InAppTarget } from "./openInApp.ts";
 import { OutsideCard } from "./outside.tsx";
-import { onWritten } from "./session.ts";
-import { beginFill, filled, onFillSettled, pendingFill, stopFill } from "./planFill.ts";
+import { onTurnDone, onWritten } from "./session.ts";
+import { writtenAfterOf } from "./taint.ts";
+import {
+  beginFill,
+  filled,
+  onFillSettled,
+  pendingFill,
+  ringWhenApplied,
+  stopFill,
+  stopRing,
+} from "./planFill.ts";
 
 /** The kit's words for a state the wire spells with an underscore. */
 const STATE: Record<AssistantPlanStepState, StepperPlanState> = {
@@ -47,12 +58,26 @@ const STATE: Record<AssistantPlanStepState, StepperPlanState> = {
   failed: "failed",
   optional: "optional",
   skipped: "skipped",
+  set_aside: "set-aside",
+  not_needed: "not-needed",
   in_progress: "in-progress",
   checking: "checking",
 };
 
 /** How long a filled field stays in view on a phone before the panel comes back. */
 const FILL_SHOWN_MS = 1800;
+
+/** A change step's proposal states that went nowhere, so the step is prepared again. */
+const PREPARE_AGAIN: ReadonlySet<string> = new Set([
+  "declined",
+  "expired",
+  "stale",
+  "failed",
+  "unknown",
+]);
+
+/** The proposal states whose approval is on its way. */
+const APPLYING: ReadonlySet<string> = new Set(["approved", "executing", "applying"]);
 
 /** What the person is doing to one step, before the engine answers. */
 type Local = { step: string; state: "in_progress" | "checking" } | null;
@@ -66,20 +91,56 @@ const MOVE_ROUTE = {
   stop: "POST /assistant/cards/{id}/plan/stop",
 } as const;
 
-/** The draft path a form step's field is held under on its setup form. */
+type Link = NonNullable<AssistantPlanStep["open"]>;
+
+const NO_PROPOSALS: ReadonlyMap<string, AssistantProposalCard> = new Map();
+
+/** The draft path a setup step's field is held under on its setup form. */
 function pathOf(kind: string, field: string): string | undefined {
   const paths = draftPaths();
   return [setupPath(`${kind}:${field}`), setupPath(field)].find((p) => paths.includes(p));
 }
 
-export function SetupPlan({
+/** What the latest revision did to a step, as the kit's mark. */
+function markOf(plan: AssistantPlanCard, id: string): StepperPlanMark | undefined {
+  if (plan.revised?.added?.includes(id)) return "new";
+  if (plan.revised?.edited?.includes(id)) return "edited";
+  return undefined;
+}
+
+/**
+ * Whether a step was written after reading outside text: every step of a
+ * first revision, and a later revision's new and edited ones.
+ */
+function tainted(plan: AssistantPlanCard, id: string): boolean {
+  return plan.taint !== undefined && (plan.revision === 1 || markOf(plan, id) !== undefined);
+}
+
+/** An earlier revision of a plan the thread also holds a later one of. */
+export function PlanUpdated({ title }: { title: string }) {
+  return (
+    <span className="plan-card-updated">
+      <Text variant="caption" as="span">
+        {title}
+      </Text>
+      <Text variant="caption" tone="secondary" as="span">
+        Updated below
+      </Text>
+    </span>
+  );
+}
+
+export function Plan({
   cardId,
   card,
   on,
+  proposals = NO_PROPOSALS,
 }: {
   cardId: string;
-  card: AssistantSetupPlanCard;
+  card: AssistantPlanCard;
   on: CardHandlers;
+  /** The proposals the thread holds, by id: a goal step's change is approved through its own. */
+  proposals?: ReadonlyMap<string, AssistantProposalCard>;
 }) {
   const [plan, setPlan] = useState(card);
   const [local, setLocal] = useState<Local>(null);
@@ -90,6 +151,8 @@ export function SetupPlan({
   const panelOpen = useRef(control.open);
   panelOpen.current = control.open;
   const alive = useRef(true);
+  // The integration a setup plan sets up; null for a goal plan.
+  const setup = plan.source === "setup" ? (plan.kind ?? "") : null;
 
   const reload = useCallback(async () => {
     try {
@@ -104,10 +167,11 @@ export function SetupPlan({
   useEffect(() => {
     alive.current = true;
     void reload();
-    // A SAVE LANDED (the screen's or an approved change) OR THE PERSON CAME
-    // BACK from the vendor's tab: read again.
+    // A SAVE LANDED (the screen's or an approved change), A TURN ENDED (it may
+    // have found a change already so), OR THE PERSON CAME BACK: read again.
     const off = onBus("assistant.context.invalidate", () => void reload());
     const offWritten = onWritten(() => void reload());
+    const offDone = onTurnDone(() => void reload());
     // A STEP'S FILL SETTLED (applied, or put back on any other outcome).
     const offFill = onFillSettled(() => {
       if (!alive.current) return;
@@ -120,6 +184,7 @@ export function SetupPlan({
       alive.current = false;
       off();
       offWritten();
+      offDone();
       offFill();
       window.removeEventListener("focus", focus);
     };
@@ -128,19 +193,22 @@ export function SetupPlan({
   // A STEP THE ENGINE NOW SAYS IS DONE ends what the drawer was doing to it,
   // and takes the ring off its field.
   useEffect(() => {
-    for (const s of plan.steps)
-      if (s.state === "done" && s.field) clearSpotlight(plan.kind, s.field);
+    if (setup !== null) {
+      for (const s of plan.steps) if (s.state === "done" && s.field) clearSpotlight(setup, s.field);
+    }
     if (local !== null && plan.steps.find((s) => s.id === local.step)?.state === "done")
       setLocal(null);
-  }, [plan, local]);
+  }, [plan, local, setup]);
 
   async function move(m: Move, step = "") {
     setRefused("");
     if (m === "check") setLocal({ step, state: "checking" });
     // A STOPPED PLAN POINTS AT NOTHING.
-    if (m === "stop") {
-      stopFill(plan.kind);
-      clearSpotlight(plan.kind);
+    if (m === "stop" && setup !== null) {
+      stopFill(setup);
+      clearSpotlight(setup);
+    } else if (m === "stop") {
+      stopRing();
     }
     try {
       const next = await call(
@@ -157,22 +225,22 @@ export function SetupPlan({
     }
   }
 
-  /** Go to the step's page beside the panel, stepping aside on a phone. */
-  function goTo(step: AssistantPlanStep): boolean {
-    const target = step.open ? openInApp(step.open.href) : null;
-    if (!target) return false;
+  /** Go to a page beside the panel, stepping aside on a phone. */
+  function goTo(link: Link | undefined): InAppTarget | null {
+    const target = link ? openInApp(link.href) : null;
+    if (!target) return null;
     if (phone && control.open) control.toggle();
     on.openHere(target, cardId);
-    return true;
+    return target;
   }
 
   function doIt(step: AssistantPlanStep) {
-    if (!step.field || !step.value) return;
+    if (setup === null || !step.field || !step.value) return;
     setLocal({ step: step.id, state: "in_progress" });
-    beginFill(plan.kind, step.field);
-    goTo(step);
+    beginFill(setup, step.field);
+    goTo(step.open);
     spotlight({
-      kind: plan.kind,
+      kind: setup,
       field: step.field,
       label: "Filled by Ask Crewlet",
       tone: "accent",
@@ -185,7 +253,7 @@ export function SetupPlan({
     const value = step.value;
     let tries = 0;
     const fill = () => {
-      const path = pathOf(plan.kind, field);
+      const path = pathOf(setup, field);
       if (path) {
         const fill = fillDraft({ [path]: value });
         if ("undo" in fill) filled(fill.undo);
@@ -199,10 +267,10 @@ export function SetupPlan({
   }
 
   function showField(step: AssistantPlanStep) {
-    if (!step.field) return;
-    goTo(step);
+    if (setup === null || !step.field) return;
+    goTo(step.open);
     spotlight({
-      kind: plan.kind,
+      kind: setup,
       field: step.field,
       label: "Ask Crewlet: paste your key here",
       tone: "accent",
@@ -211,50 +279,72 @@ export function SetupPlan({
     });
   }
 
+  /** Approve a goal step's change with its screen open, ringing what it changed once applied. */
+  function approve(proposal: AssistantProposalCard, step: AssistantPlanStep) {
+    const target = goTo(step.change?.screen);
+    if (target) ringWhenApplied(proposal, target.path);
+    on.approve(proposal);
+  }
+
   // A FILL WAITING ON ITS APPROVAL is the drawer's, so a card drawn again
   // (a phone's panel coming back) still shows its step in progress.
   const waiting = pendingFill();
+  const proposalOf = (s: AssistantPlanStep) =>
+    s.change?.proposal_id ? proposals.get(s.change.proposal_id) : undefined;
   const stateOf = (s: AssistantPlanStep): AssistantPlanStepState => {
-    if (s.state === "done") return s.state;
+    if (s.state === "done" || s.state === "not_needed") return s.state;
     if (local?.step === s.id) return local.state;
-    return waiting?.kind === plan.kind && waiting.field === s.field ? "in_progress" : s.state;
+    if (APPLYING.has(proposalOf(s)?.state ?? "")) return "in_progress";
+    return setup !== null && waiting?.kind === setup && waiting.field === s.field
+      ? "in_progress"
+      : s.state;
   };
   const required = plan.steps.filter((s) => s.state !== "optional" && s.state !== "skipped");
-  const done = required.filter((s) => s.state === "done").length;
+  const done = required.filter((s) => s.state === "done" || s.state === "not_needed").length;
   const complete = done === required.length;
   const current = plan.steps.find((s) =>
     ["next", "failed", "in_progress", "checking"].includes(stateOf(s)),
   );
 
   return (
-    <Card as="article" padding="md" className="setup-plan" aria-label={plan.title}>
-      <div className="setup-plan-head">
+    <Card as="article" padding="md" className="plan-card" aria-label={plan.title}>
+      <div className="plan-card-head">
         <Text variant="heading" as="h3">
           {plan.title}
         </Text>
         <Text variant="caption" tone="secondary">
-          {done} of {required.length} steps done · {plan.source}
+          {done} of {required.length} steps done · {plan.from}
         </Text>
       </div>
+      {plan.revised && <Text as="p">Updated: {plan.revised.reason}</Text>}
       <Stepper
         variant="plan"
         label={plan.title}
         current={current?.id ?? null}
         collapseDone
+        removed={plan.revised?.dropped?.map((d) => ({ id: d.id, label: d.title }))}
         steps={plan.steps.map((s) => ({
           id: s.id,
           label: s.title,
           state: STATE[stateOf(s)],
+          mark: markOf(plan, s.id),
           description: s.where === "Crewlet" ? "In Crewlet" : `Outside · ${s.where}`,
           body: plan.stopped ? undefined : (
             <StepBody
               step={s}
               state={stateOf(s)}
-              onDo={() => doIt(s)}
-              onShow={() => showField(s)}
-              onOpen={() => goTo(s)}
-              onCheck={() => void move("check", s.id)}
-              onSkip={() => void move("skip", s.id)}
+              goal={setup === null}
+              taint={plan.taint && tainted(plan, s.id) ? writtenAfterOf(plan.taint) : undefined}
+              proposal={proposalOf(s)}
+              act={{
+                do: () => doIt(s),
+                show: () => showField(s),
+                open: (link) => void goTo(link),
+                check: () => void move("check", s.id),
+                skip: () => void move("skip", s.id),
+                prepare: () => on.ask(`Prepare the "${s.title}" step of the plan "${plan.title}".`),
+                approve: (proposal) => approve(proposal, s),
+              }}
             />
           ),
         }))}
@@ -271,10 +361,12 @@ export function SetupPlan({
         </Callout>
       ) : complete ? (
         <Callout variant="success" title="Every step is done">
-          {plan.title.replace(/^Set up /, "")} is set up. Ask what your agents can do with it now.
+          {setup !== null
+            ? `${plan.title.replace(/^Set up /, "")} is set up. Ask what your agents can do with it now.`
+            : "Nothing is left to do for this plan."}
         </Callout>
       ) : (
-        <div className="setup-plan-foot">
+        <div className="plan-card-foot">
           <Text variant="caption" tone="tertiary">
             One approval per step. Nothing runs without you.
           </Text>
@@ -287,49 +379,88 @@ export function SetupPlan({
   );
 }
 
+/** What a step's controls do. */
+interface StepActs {
+  do: () => void;
+  show: () => void;
+  open: (link: Link) => void;
+  check: () => void;
+  skip: () => void;
+  prepare: () => void;
+  approve: (proposal: AssistantProposalCard) => void;
+}
+
 function Actions({ children }: { children: ReactNode }) {
-  return <span className="setup-plan-actions">{children}</span>;
+  return <span className="plan-card-actions">{children}</span>;
+}
+
+function Caption({ children, tone }: { children: ReactNode; tone?: "secondary" | "tertiary" }) {
+  return (
+    <Text variant="caption" tone={tone} as="span">
+      {children}
+    </Text>
+  );
 }
 
 /** One step's own content: what to do there, and its controls. */
 function StepBody({
   step,
   state,
-  onDo,
-  onShow,
-  onOpen,
-  onCheck,
-  onSkip,
+  goal,
+  taint,
+  proposal,
+  act,
 }: {
   step: AssistantPlanStep;
   state: AssistantPlanStepState;
-  onDo: () => void;
-  onShow: () => void;
-  onOpen: () => void;
-  onCheck: () => void;
-  onSkip: () => void;
+  /** A goal plan's step, rather than a setup's. */
+  goal: boolean;
+  /** The line a step written after reading outside text carries. */
+  taint: string | undefined;
+  /** The thread's card for the step's prepared change. */
+  proposal: AssistantProposalCard | undefined;
+  act: StepActs;
 }): ReactNode {
-  if (state === "done" || state === "skipped") {
-    return step.check?.said ? (
-      <Text variant="caption" tone="secondary" as="span">
-        {step.check.said}
-      </Text>
+  const written = taint && <Caption tone="secondary">{taint}</Caption>;
+  if (state === "done" || state === "skipped" || state === "not_needed") {
+    const said = step.check?.said && <Caption tone="secondary">{step.check.said}</Caption>;
+    return written || said ? (
+      <span className="plan-card-task">
+        {written}
+        {said}
+      </span>
     ) : null;
   }
   const active = state !== "waiting";
+  const text = step.text && <Caption>{step.text}</Caption>;
+  const verify = step.verify && (
+    <Caption tone="secondary">How it is checked: {step.verify}</Caption>
+  );
+  const open = (link: Link | undefined) =>
+    link && (
+      <Button size="small" variant="secondary" onClick={() => act.open(link)}>
+        Open {link.label}
+      </Button>
+    );
   const check = (
-    <Button size="small" variant="secondary" loading={state === "checking"} onClick={onCheck}>
+    <Button size="small" variant="secondary" loading={state === "checking"} onClick={act.check}>
       {state === "failed"
         ? "Check again"
-        : step.kind === "outside"
-          ? "I've done it, check"
-          : step.field
-            ? "Check"
-            : "I've done it"}
+        : step.kind === "check"
+          ? "Check"
+          : goal && step.check_spec
+            ? "I've done it, check"
+            : goal
+              ? "I've done it"
+              : step.kind === "outside"
+                ? "I've done it, check"
+                : step.field
+                  ? "Check"
+                  : "I've done it"}
     </Button>
   );
   const skip = state === "optional" && (
-    <Button size="small" variant="ghost" onClick={onSkip}>
+    <Button size="small" variant="ghost" onClick={act.skip}>
       Skip
     </Button>
   );
@@ -339,40 +470,70 @@ function StepBody({
     </Callout>
   );
   switch (step.kind) {
-    case "form":
+    case "change": {
+      if (!goal) {
+        return (
+          <span className="plan-card-task">
+            {text}
+            {active && (
+              <Actions>
+                <Button
+                  size="small"
+                  variant="primary"
+                  loading={state === "in_progress"}
+                  onClick={act.do}
+                >
+                  Do it
+                </Button>
+                {skip}
+              </Actions>
+            )}
+          </span>
+        );
+      }
+      const change = step.change;
+      const prepared = change?.proposal_state;
+      const decide =
+        prepared === undefined || PREPARE_AGAIN.has(prepared) ? (
+          <Button size="small" variant="primary" onClick={act.prepare}>
+            Prepare
+          </Button>
+        ) : prepared === "proposed" || APPLYING.has(prepared) ? (
+          <Button
+            size="small"
+            variant="primary"
+            loading={state === "in_progress" || APPLYING.has(prepared)}
+            disabledReason={proposal ? undefined : "Its change is not in this conversation"}
+            onClick={() => proposal && act.approve(proposal)}
+          >
+            Approve
+          </Button>
+        ) : null;
       return (
-        <span className="setup-plan-task">
-          {step.text && (
-            <Text variant="caption" as="span">
-              {step.text}
-            </Text>
-          )}
+        <span className="plan-card-task">
+          {written}
+          {change?.summary && <Caption>{change.summary}</Caption>}
           {active && (
             <Actions>
-              <Button
-                size="small"
-                variant="primary"
-                loading={state === "in_progress"}
-                onClick={onDo}
-              >
-                Do it
-              </Button>
+              {decide}
+              {open(change?.screen)}
               {skip}
             </Actions>
           )}
         </span>
       );
+    }
     case "hand_off":
       return (
-        <span className="setup-plan-task">
-          <Text variant="caption" as="span">
+        <span className="plan-card-task">
+          <Caption>
             {step.text || `Paste ${step.label ?? step.title} on the form and save it there.`} Ask
             Crewlet never sees the value.
-          </Text>
+          </Caption>
           {failed}
           {active && (
             <Actions>
-              <Button size="small" variant="primary" onClick={onShow}>
+              <Button size="small" variant="primary" onClick={act.show}>
                 Show me the field
               </Button>
               {check}
@@ -383,20 +544,26 @@ function StepBody({
       );
     case "outside":
       return (
-        <span className="setup-plan-task">
+        <span className="plan-card-task">
+          {written}
           {step.outside && <OutsideCard card={step.outside} />}
+          {text}
           {step.copy && step.copy.length > 0 && (
-            <span className="setup-plan-copy">
+            <span className="plan-card-copy">
               {step.copy.map((c) => (
-                <span key={c.label} className="setup-plan-copy-row">
-                  <Text variant="caption" tone="secondary" as="span">
-                    {c.label}
-                  </Text>
+                <span key={c.label} className="plan-card-copy-row">
+                  <span className="plan-card-copy-head">
+                    <Caption tone="secondary">{c.label}</Caption>
+                    {c.origin === "assistant" && (
+                      <Caption tone="tertiary">Written by Ask Crewlet</Caption>
+                    )}
+                  </span>
                   <Copyable value={c.value} variant="block" copiedMessage={`${c.label} copied`} />
                 </span>
               ))}
             </span>
           )}
+          {verify}
           {failed}
           {active && (
             <Actions>
@@ -406,21 +573,36 @@ function StepBody({
           )}
         </span>
       );
+    case "check":
+      return (
+        <span className="plan-card-task">
+          {written}
+          {text}
+          {state !== "failed" && step.check?.said && (
+            <Caption tone="secondary">{step.check.said}</Caption>
+          )}
+          {failed}
+          {active && <Actions>{check}</Actions>}
+        </span>
+      );
+    case "wait":
+      return written || text || verify || failed ? (
+        <span className="plan-card-task">
+          {written}
+          {text}
+          {verify}
+          {failed}
+        </span>
+      ) : null;
     default:
       return (
-        <span className="setup-plan-task">
-          {step.text && (
-            <Text variant="caption" as="span">
-              {step.text}
-            </Text>
-          )}
+        <span className="plan-card-task">
+          {written}
+          {text}
+          {verify}
           {active && (
             <Actions>
-              {step.open && (
-                <Button size="small" variant="secondary" onClick={onOpen}>
-                  Open {step.open.label}
-                </Button>
-              )}
+              {open(step.open)}
               {step.kind === "crewlet" && check}
               {skip}
             </Actions>

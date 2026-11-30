@@ -58,7 +58,7 @@ import type {
   AssistantOversizeCard,
   AssistantOpenInAppCard,
   AssistantOpenOutsideCard,
-  AssistantSetupPlanCard,
+  AssistantPlanCard,
   AssistantPageContext,
   AssistantPageContextEvent,
   AssistantProposalAnswer,
@@ -111,7 +111,7 @@ export interface AssistantCardBodies {
   proposal: AssistantProposalCard;
   open_in_app: AssistantOpenInAppCard;
   open_outside: AssistantOpenOutsideCard;
-  setup_plan: AssistantSetupPlanCard;
+  plan: AssistantPlanCard;
   error: AssistantErrorCard;
   notice: AssistantNoticeCard;
   oversize: AssistantOversizeCard;
@@ -154,7 +154,7 @@ const CARD_KINDS: Record<AssistantCardKind, true> = {
   proposal: true,
   open_in_app: true,
   open_outside: true,
-  setup_plan: true,
+  plan: true,
   error: true,
   notice: true,
   oversize: true,
@@ -472,20 +472,20 @@ export interface AssistantRoutes {
     answer: AssistantProposalAnswer;
   };
   "PUT /assistant/actions/{id}": { body: AssistantActionReport; answer: AssistantActionAnswer };
-  /** A setup plan where it stands, rebuilt from the setup read as the person. */
-  "GET /assistant/cards/{id}/plan": { body: null; answer: AssistantSetupPlanCard };
+  /** A plan's latest revision where it stands, each step's state read as the person. */
+  "GET /assistant/cards/{id}/plan": { body: null; answer: AssistantPlanCard };
   /** A step checked as the person, an optional step skipped, or the plan stopped. */
   "POST /assistant/cards/{id}/plan/check": {
     body: AssistantPlanMove;
-    answer: AssistantSetupPlanCard;
+    answer: AssistantPlanCard;
   };
   "POST /assistant/cards/{id}/plan/skip": {
     body: AssistantPlanMove;
-    answer: AssistantSetupPlanCard;
+    answer: AssistantPlanCard;
   };
   "POST /assistant/cards/{id}/plan/stop": {
     body: AssistantPlanMove;
-    answer: AssistantSetupPlanCard;
+    answer: AssistantPlanCard;
   };
   "POST /assistant/audit/conversations/{id}/read": {
     body: AssistantAuditReadRequest;

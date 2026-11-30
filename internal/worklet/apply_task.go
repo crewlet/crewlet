@@ -402,6 +402,9 @@ func applyPatch(task Task, patch TaskPatch) Task {
 	if patch.WaitReason != nil {
 		task.WaitReason = *patch.WaitReason
 	}
+	if patch.Verified != nil {
+		task.Verified = patch.Verified
+	}
 	if s := patch.ChangeSettled; s != nil && s.Ref != "" {
 		task.Changes = maps.Clone(task.Changes)
 		if task.Changes == nil {
@@ -1314,6 +1317,9 @@ func (a *Applier) forgetRecords(ctx context.Context, tx *sql.Tx, c applyContext,
 		}
 	}
 	if err := exec(`DELETE FROM tracker_turns WHERE task_id = ?`, id); err != nil {
+		return 0, err
+	}
+	if err := exec(`DELETE FROM tracker_watches WHERE task_id = ?`, id); err != nil {
 		return 0, err
 	}
 	if err := exec(`DELETE FROM tracker_flow WHERE task_id = ?`, id); err != nil {

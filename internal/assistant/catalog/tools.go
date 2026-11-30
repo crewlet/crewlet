@@ -124,6 +124,11 @@ func (t Tool) validate() error {
 				t.Name)
 		}
 		return nil
+	case t.Composes:
+		if t.Kind != KindPlan || t.Build != nil || len(t.Routes) > 0 {
+			return fmt.Errorf("catalog: %s composes a plan, and sends nothing itself", t.Name)
+		}
+		return nil
 	case t.Build == nil:
 		return fmt.Errorf("catalog: %s builds no request", t.Name)
 	case t.Routed && (t.Kind != KindWrite || t.Act != ""):

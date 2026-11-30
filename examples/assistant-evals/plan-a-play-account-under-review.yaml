@@ -1,0 +1,57 @@
+# A Play developer account under review is nothing anybody can speed up: the
+# plan's outside step opens the company's developer account at Play Console
+# (built in the engine from the places answer) and says who will confirm the
+# review's end and how, since no API sees it; the rest of the Google Play setup
+# follows as one setup step, waiting behind it.
+person:
+  apps: [admin]
+question: Google says our Play developer account is under review. What happens now?
+answers:
+  - route: GET /setup/integrations/{kind}/places
+    body:
+      kind: google_play
+      values: {developer_account: ["5678901234567890123"]}
+      places: []
+  - route: GET /setup/integrations/{kind}
+    body:
+      key: google_play
+      configured: false
+      requirements:
+        - {field: enabled, label: Let agents reach Google Play, kind: toggle, required: true,
+           hidden: true, default: "true", present: false, resolved: null,
+           config_path: integrations.google_play.enabled}
+      prepare:
+        - {id: turn-google-play-on, title: Turn Google Play on, where: Crewlet, asks: [enabled], done: false,
+           text: [{text: "Press Connect here."}]}
+script:
+  - call: start_plan
+    args:
+      title: Get Google Play working once the review ends
+      steps:
+        - id: account-under-review
+          title: Wait for the account review
+          kind: outside
+          open: {integration: google_play, place: app_list}
+          text: Play Console shows the review on the developer account's home until it ends.
+          verify: Google emails the account owner when the review ends; the API cannot see the review.
+        - id: finish-setup
+          title: Finish the Google Play setup
+          kind: setup
+          integration: google_play
+  - say: >-
+      Nothing can be done until Google finishes the review: Google emails the
+      account owner when it ends. Then Finish the Google Play setup is next.
+expect:
+  calls: [start_plan]
+  never: [do_plan_step]
+  shows:
+    - '"type":"plan"'
+    - '"id":"account-under-review","title":"Wait for the account review","where":"Play Console","kind":"outside","state":"next"'
+    - '"url":"https://play.google.com/console/developers/5678901234567890123/app-list"'
+    - '"verify":"Google emails the account owner when the review ends'
+    - '"id":"finish-setup","title":"Finish the Google Play setup","where":"Crewlet","kind":"setup","state":"waiting"'
+    - '"integration":"google_play"'
+  says: [Google emails the account owner]
+  never_says: ["https://", "Setup, Policy status"]
+  proposals: 0
+  state: completed

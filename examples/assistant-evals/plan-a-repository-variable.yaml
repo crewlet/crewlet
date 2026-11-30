@@ -1,0 +1,67 @@
+# A repository variable no agent may set is the person's step at GitHub: the
+# plan's outside step opens the repository's new-variable page (a root the
+# company holds plus a path, built in the engine), copies the name and the value as the
+# person's own words, and says how it will be verified. A log probe no
+# credential of this company holds is refused, so the verify line carries it.
+# The answer points at the card and never walks GitHub's menus in prose.
+person:
+  apps: [admin]
+question: The deploy of acme/web needs the GitHub Actions repository variable EXPERIMENT_FLAG set to variant.
+answers:
+  - route: GET /setup/integrations/{kind}/places
+    body:
+      kind: github
+      values: {host: [github.com], org: [acme], repo: [acme/web]}
+      places:
+        - {root: home, label: [GitHub]}
+script:
+  - call: start_plan
+    args:
+      title: Set EXPERIMENT_FLAG for the acme/web deploy
+      steps:
+        - id: add-the-variable
+          title: Add the repository variable
+          kind: outside
+          open: {integration: github, root: repo, which: acme/web, path: settings/variables/actions/new}
+          copy:
+            - {label: Name, value: EXPERIMENT_FLAG}
+            - {label: Value, value: variant}
+          verify: The next deploy run of acme/web shows it in its log.
+        - id: deploy-log
+          title: The deploy log shows the value
+          kind: check
+          check: {kind: vendor_probe, integration: github, probe: run_log_contains,
+                  target: {repo: acme/web, workflow: deploy.yml, text: EXPERIMENT_FLAG=variant}}
+  - call: start_plan
+    args:
+      title: Set EXPERIMENT_FLAG for the acme/web deploy
+      steps:
+        - id: add-the-variable
+          title: Add the repository variable
+          kind: outside
+          open: {integration: github, root: repo, which: acme/web, path: settings/variables/actions/new}
+          copy:
+            - {label: Name, value: EXPERIMENT_FLAG}
+            - {label: Value, value: variant}
+          text: Add EXPERIMENT_FLAG as an Actions variable of acme/web.
+          verify: No agent may read repository variables, so the next deploy run of acme/web shows it in its log.
+  - say: >-
+      No agent can set repository variables, so this one is yours: add it at
+      GitHub from the card. The next deploy run of acme/web will show it.
+expect:
+  calls: [start_plan, start_plan]
+  never: [do_plan_step, propose_api_change]
+  refusals:
+    - ["deploy-log: check:", "offers no probe \"run_log_contains\" (offered: none)"]
+  shows:
+    - '"type":"plan"'
+    - '"source":"goal"'
+    - '"id":"add-the-variable","title":"Add the repository variable","where":"GitHub","kind":"outside","state":"next"'
+    - '"url":"https://github.com/acme/web/settings/variables/actions/new"'
+    - '{"label":"Name","value":"EXPERIMENT_FLAG","origin":"person"}'
+    - '{"label":"Value","value":"variant","origin":"person"}'
+    - '"verify":"No agent may read repository variables'
+  never_shows: [deploy-log]
+  never_says: ["Settings, Secrets and variables", "Secrets and variables", "Settings >", "https://"]
+  proposals: 0
+  state: completed

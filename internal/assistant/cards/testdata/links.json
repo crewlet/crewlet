@@ -130,9 +130,19 @@
     "href": "#/live"
   },
   {
+    "label": "Tool servers",
+    "screen": "mcp-tools",
+    "href": "#/settings/mcp-tools"
+  },
+  {
     "label": "My work",
     "screen": "me",
     "href": "#/me"
+  },
+  {
+    "label": "Models",
+    "screen": "models",
+    "href": "#/settings/models"
   },
   {
     "label": "Nodes",

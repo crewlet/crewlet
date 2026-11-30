@@ -331,13 +331,22 @@ function invalidated(frame: AssistantNarrowFrame): void {
   for (const l of writtenListeners) l();
 }
 
-/** Who hears that a write the engine made for this person landed: a setup plan, which reads again. */
+/** Who hears that a write the engine made for this person landed: a plan, which reads again. */
 const writtenListeners = new Set<() => void>();
 
 /** Hear every write that lands; the answer stops hearing. */
 export function onWritten(listener: () => void): () => void {
   writtenListeners.add(listener);
   return () => writtenListeners.delete(listener);
+}
+
+/** Who hears that a turn of this conversation ended: a plan, whose steps the turn may have moved. */
+const doneListeners = new Set<() => void>();
+
+/** Hear every turn of the open conversation end; the answer stops hearing. */
+export function onTurnDone(listener: () => void): () => void {
+  doneListeners.add(listener);
+  return () => doneListeners.delete(listener);
 }
 
 /** The turns this tab asked, so a page action answering one of them is this tab's to apply. */
@@ -465,6 +474,7 @@ function read(
         pageAction(frame);
         openAsked(frame);
         modelFailed(frame);
+        if (frame.kind === "done") for (const l of doneListeners) l();
         if (own && (frame.kind === "done" || frame.kind === "error")) {
           tell({ kind: "moved", conversation: frame.conversation_id, turn: frame.turn_id });
         }

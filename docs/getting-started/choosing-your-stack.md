@@ -67,8 +67,8 @@ knowledge:
   backend: doclet      # the default
 ```
 
-That is the whole setup. Items and pages live in the fleet's store, the dashboard has a board and a page browser, seats get twenty-four tools for
-them (nineteen over the tracker and five over the pages), and your own AI assistant reaches them over
+That is the whole setup. Items and pages live in the fleet's store, the dashboard has a board and a page browser, seats get twenty-five tools for
+them (twenty over the tracker and five over the pages), and your own AI assistant reaches them over
 [`/operator/mcp`](../reference/api-endpoints.md#operatormcp--your-own-assistant). No provisioning, per-seat accounts or webhook.
 
 ### Which to choose

@@ -94,12 +94,12 @@ func TestAPlanMovesOnlyWithTheSetupOrThePersonAndStaysWithTheConversation(t *tes
 	}
 	var cardID uuid.UUID
 	for _, fr := range f.Follow(accepted.TurnID, 0) {
-		if fr.Kind == wire.EventCard && fr.Card.Card.Type == wire.CardSetupPlan {
+		if fr.Kind == wire.EventCard && fr.Card.Card.Type == wire.CardPlan {
 			cardID = fr.Card.CardID
-			if got := fr.Card.Card.SetupPlan.Steps[1]; got.ID != "enabled" || got.State != wire.PlanNext {
+			if got := fr.Card.Card.Plan.Steps[1]; got.ID != "enabled" || got.State != wire.PlanNext {
 				t.Errorf("the drawn plan's second step = %+v, want the switch next", got)
 			}
-			if got := stepOf(*fr.Card.Card.SetupPlan, "reader").Outside; got == nil || got.URL != usersURL {
+			if got := stepOf(*fr.Card.Card.Plan, "reader").Outside; got == nil || got.URL != usersURL {
 				t.Errorf("the reader step's page = %+v, want %s built from the places answer", got, usersURL)
 			}
 		}
@@ -118,7 +118,7 @@ func TestAPlanMovesOnlyWithTheSetupOrThePersonAndStaysWithTheConversation(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	move := func(m assistant.PlanMove, step string) (wire.SetupPlanCard, error) {
+	move := func(m assistant.PlanMove, step string) (wire.PlanCard, error) {
 		return f.Svc.Plan(ctx, admin, card, grant, m, step, "key-"+string(m)+step+rig.check)
 	}
 	plan, err := move(assistant.PlanCheckStep, "reader")
@@ -153,7 +153,7 @@ func TestAPlanMovesOnlyWithTheSetupOrThePersonAndStaysWithTheConversation(t *tes
 	}
 }
 
-func stepOf(plan wire.SetupPlanCard, id string) wire.PlanStep {
+func stepOf(plan wire.PlanCard, id string) wire.PlanStep {
 	for _, s := range plan.Steps {
 		if s.ID == id {
 			return s

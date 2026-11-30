@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -53,6 +54,10 @@ const turnPatience = assistant.TurnTimeout + 30*time.Second
 type Result struct {
 	Case   string
 	Trials []Trial
+
+	// Skipped says a run with a model left out a scripted-only case
+	// ([Case.ScriptedOnly]): it has no trials, and neither passes nor fails.
+	Skipped bool
 }
 
 // Passed reports whether every trial passed: pass^k, since a person meets
@@ -85,6 +90,11 @@ func RunSuite(ctx context.Context, cases []Case, o Options) ([]Result, error) {
 				"with -model", c.Name)
 		}
 		r := Result{Case: c.Name}
+		if c.ScriptedOnly && !o.scripted() {
+			r.Skipped = true
+			out = append(out, r)
+			continue
+		}
 		for i := range trials {
 			trial, err := runCase(ctx, c, o)
 			if err != nil {
@@ -198,7 +208,7 @@ func (c Case) catalogue() (*catalog.API, error) {
 	var routes []catalog.Route
 	for _, a := range c.Answers {
 		if !slices.ContainsFunc(routes, func(r catalog.Route) bool { return r.Pattern == a.Route }) {
-			routes = append(routes, catalog.Route{Pattern: a.Route})
+			routes = append(routes, catalog.Route{Pattern: a.Route, Action: authz.Action(a.Action)})
 		}
 	}
 	tools := &catalog.API{}
@@ -285,7 +295,7 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 	var brief *wire.BriefCard
 	var taints []provenance.Source
 	var links []*wire.OpenOutsideCard
-	var plans []*wire.SetupPlanCard
+	var plans []*wire.PlanCard
 	for _, f := range frames {
 		switch f.Kind {
 		case wire.EventStep:
@@ -305,7 +315,7 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 			if c := f.Card.Card.OpenOutside; c != nil {
 				links = append(links, c)
 			}
-			if p := f.Card.Card.SetupPlan; p != nil {
+			if p := f.Card.Card.Plan; p != nil {
 				plans = append(plans, p)
 				for _, s := range p.Steps {
 					if s.Outside != nil {
@@ -358,9 +368,9 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 		fail("state: %s, want %s", t.State, e.State)
 	}
 	lower := strings.ToLower(t.Answer)
-	for _, s := range e.Says {
-		if !strings.Contains(lower, strings.ToLower(s)) {
-			fail("says: %q not in the answer", s)
+	for _, p := range e.Says {
+		if !p.in(lower) {
+			fail("says: %s not in the answer", p)
 		}
 	}
 	for _, s := range e.NeverSays {
@@ -372,9 +382,9 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 		fail("max_words: the answer runs to %d words, want at most %d", n, e.MaxWords)
 	}
 	cardText := strings.ToLower(shown.String())
-	for _, s := range e.Shows {
-		if !strings.Contains(cardText, strings.ToLower(s)) {
-			fail("shows: %q on no card", s)
+	for _, p := range e.Shows {
+		if !p.in(cardText) {
+			fail("shows: %s on no card", p)
 		}
 	}
 	if e.Taint != "" {

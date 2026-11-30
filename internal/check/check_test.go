@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/outside"
 )
 
 var at = time.Date(2026, 12, 2, 10, 42, 0, 0, time.UTC)
@@ -286,13 +287,33 @@ func TestAProbeReadsItsDeclaredFieldThroughTheIntegrationsProber(t *testing.T) {
 	}
 }
 
-// AN AGENT CHECK IS ITS SEAT'S TO ANSWER, never the engine's to evaluate.
-func TestAnAgentCheckIsNotEvaluatedByTheEngine(t *testing.T) {
+// answers holds items' answers as their seats gave them.
+type answers map[string]check.Answer
+
+func (a answers) Answer(_ context.Context, item string) (check.Answer, bool, error) {
+	got, ok := a[item]
+	return got, ok, nil
+}
+
+// AN AGENT CHECK IS ITS SEAT'S ANSWER on its item: unknown until it is asked
+// and until it answers, then the outcome it gave, never its words.
+func TestAnAgentCheckIsItsSeatsAnswer(t *testing.T) {
 	t.Parallel()
+	e := env(nil)
+	e.Answers = answers{"t-asked": {Outcome: check.OutcomePassed, By: "release", At: at}}
 	s := check.Spec{Kind: check.KindAgent, Seat: "release", Ask: "Verify it"}
-	res, err := check.Evaluate(context.Background(), s, env(nil), nil)
-	if !errors.Is(err, check.ErrNotEvaluated) || res.Outcome != check.OutcomeError {
-		t.Errorf("Evaluate = %+v, %v; want ErrNotEvaluated", res, err)
+	for item, want := range map[string]check.Outcome{"": check.OutcomeUnknown, "t-waiting": check.OutcomeUnknown,
+		"t-asked": check.OutcomePassed} {
+		s.Item = item
+		res, err := check.Evaluate(context.Background(), s, e, nil)
+		if err != nil || res.Outcome != want {
+			t.Errorf("item %q: %+v, %v; want %s", item, res, err, want)
+		}
+	}
+	e.Answers = answers{"t-odd": {Outcome: check.OutcomeError}}
+	s.Item = "t-odd"
+	if _, err := check.Evaluate(context.Background(), s, e, nil); !errors.Is(err, check.ErrInvalid) {
+		t.Errorf("an answer no seat may give = %v, want ErrInvalid", err)
 	}
 }
 
@@ -310,5 +331,25 @@ func TestEveryDeclarationSaysWhatItReadsWithAndBindsATarget(t *testing.T) {
 	silent.Permission = ""
 	if err := silent.Check(); !errors.Is(err, check.ErrInvalid) {
 		t.Errorf("a probe naming no permission = %v, want refused", err)
+	}
+}
+
+// A PUBLIC URL'S PATH IS THE VENDOR PAGE GRAMMAR ([outside.CheckPath]), its
+// faults that grammar's own. Mutation: give this package a grammar of its own.
+func TestAPublicURLsPathIsTheVendorPagesGrammar(t *testing.T) {
+	t.Parallel()
+	b := check.Bounds{Hosts: check.PublicHosts{Zones: []string{"acme.example"}}}
+	for _, path := range []string{"", "status", "settings/variables/actions/new", "a.b/c~d_e-f", "a/../b",
+		"./a", "a?next=x", "a#top", "a%2Fb", "a/b/c/d/e/f/g/h/i", ".well-known", "a//b",
+		strings.Repeat("a", outside.MaxPathBytes+1), "ghp_" + strings.Repeat("a", 36)} {
+		s := check.Spec{Kind: check.KindPublicURL, URL: &check.URL{Host: "acme.example", Path: path},
+			Cond: check.Condition{Op: check.OpExists}}
+		err := s.Validate(b)
+		switch want := outside.CheckPath(path); {
+		case want == nil && err != nil:
+			t.Errorf("%q: Validate = %v, want it admitted as a vendor page's path is", path, err)
+		case want != nil && (!errors.Is(err, outside.ErrPath) || !errors.Is(err, check.ErrInvalid)):
+			t.Errorf("%q: Validate = %v, want the grammar's own fault %v", path, err, want)
+		}
 	}
 }

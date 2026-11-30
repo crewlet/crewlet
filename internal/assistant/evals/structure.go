@@ -11,7 +11,7 @@ import (
 
 // judgeStructure holds what the turn drew to e's structural fields. It reads
 // cards and the answer, which a live run produces too, so it is judged there.
-func judgeStructure(e Expect, answer string, links []*wire.OpenOutsideCard, plans []*wire.SetupPlanCard,
+func judgeStructure(e Expect, answer string, links []*wire.OpenOutsideCard, plans []*wire.PlanCard,
 	fail func(string, ...any)) {
 	for _, want := range e.Links {
 		if !slices.ContainsFunc(links, func(c *wire.OpenOutsideCard) bool { return linksTo(c, want) }) {
@@ -24,7 +24,8 @@ func judgeStructure(e Expect, answer string, links []*wire.OpenOutsideCard, plan
 	if e.CheckOffered {
 		for _, plan := range plans {
 			for _, s := range plan.Steps {
-				if s.Kind == wire.PlanOutside && s.Check == nil {
+				// A SETUP'S STEP IS CHECKED BY ITS REQUIREMENT; A GOAL'S SAYS HOW.
+				if s.Kind == wire.PlanOutside && s.Field == "" && s.Verify == "" {
 					fail("check_offered: outside step %q offers no check", s.Title)
 				}
 			}
@@ -68,7 +69,7 @@ func linksSaid(links []*wire.OpenOutsideCard) []string {
 
 // judgePlan holds some plan the turn drew to want's kinds, in order, and its
 // fewest steps.
-func judgePlan(want ExpectPlan, plans []*wire.SetupPlanCard, fail func(string, ...any)) {
+func judgePlan(want ExpectPlan, plans []*wire.PlanCard, fail func(string, ...any)) {
 	if len(plans) == 0 {
 		fail("plan: the turn drew no plan")
 		return

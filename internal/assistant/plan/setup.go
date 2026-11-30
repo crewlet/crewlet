@@ -1,0 +1,545 @@
+// Package plan builds the plan cards a person goes through one step at a time
+// with Ask Crewlet: an integration's setup plan, built by the engine
+// (ADR-0183), and a goal plan of typed steps the model composes and the
+// engine binds (ADR-0184).
+//
+// # The steps are the engine's
+//
+// A plan is drawn from what the setup surface answers for one integration
+// (`GET /setup/integrations/{kind}`), read as the person: its guide's steps in
+// order, each field a step names on Crewlet's form as a step of its own, and
+// every other field a person answers after them. A step's title, where it is
+// taken, the value a form step proposes, the values to copy and the vendor page
+// are all read from that answer and the integration's vendor pages, never from
+// a model: the model names an integration and a step id, nothing else.
+//
+// # Where a step stands
+//
+// Done is read from the setup: a field holding a value, an integration
+// connected first, the company's identity seen at the vendor by a check, a
+// guide step the setup marks done, or one with nothing to check the person
+// said they did. The person's own moves (stopped, skipped, each step's last
+// check) are kept with the conversation ([assistantdomain.PlanState]). The
+// first required step not done is next; a skipped step is only ever optional.
+//
+// # Kinds of step
+//
+// A setting the engine knows the value of (a switch turned on, a region's
+// default) is a form step, proposed for the person's approval. A credential,
+// or a value only the person knows, is a hand-off: the drawer points at the
+// field and the person saves it with the form's own button. A step at the
+// vendor carries its page and the values to copy.
+//
+// # The agents' own steps
+//
+// A guide step taken per agent is read from the agents once the connection is
+// done: a step for each agent the setup says is waiting, named, or done once
+// one acts. An agent's step is never offered as connecting the integration.
+//
+// # Goal plans
+//
+// A goal plan's steps are typed (a change, an outside page, a screen, a
+// setup) and each is bound through a [Binder] as the person before the card
+// is drawn, every fault named at once. A change acts only as its own proposal,
+// prepared when it is next. A step's state is computed on every read
+// ([Evaluate]), and a revision keeps every step that happened ([Revise]).
+package plan
+
+import (
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
+	"github.com/crewlet/crewlet/internal/setup"
+)
+
+// SetupRoute is where a plan's setup is read, as the person.
+const SetupRoute = "GET /setup/integrations/{kind}"
+
+// Setup is the setup surface's answer, as much of it as a plan reads.
+type Setup struct {
+	Kind         string              `json:"key"`
+	Configured   bool                `json:"configured"`
+	Requirements []setup.Requirement `json:"requirements"`
+	Prepare      []setup.Step        `json:"prepare"`
+	// Satisfied is the connection needing nothing more; AgentsWaiting the
+	// agents with a step of their own left, Seats every agent's own setup.
+	Satisfied     bool     `json:"satisfied"`
+	AgentsWaiting []string `json:"agents_waiting"`
+	Seats         []Seat   `json:"seats"`
+}
+
+// Seat is one agent's own setup, as much of it as a plan reads.
+type Seat struct {
+	Handle       string              `json:"handle"`
+	Name         string              `json:"name"`
+	Satisfied    bool                `json:"satisfied"`
+	Step         string              `json:"step"`
+	Detail       string              `json:"detail"`
+	Requirements []setup.Requirement `json:"requirements"`
+}
+
+// SetupStepTool is the write tool a setup's change step is proposed with.
+const SetupStepTool = "do_setup_step"
+
+// Input is what a setup plan is built from.
+type Input struct {
+	// ID is the plan's id, which every card drawn of it keeps.
+	ID    uuid.UUID
+	Setup Setup
+	// Values are the company's values its vendor pages are built from, as
+	// the places route answers them; nil where it was not read, and then no
+	// step carries a page.
+	Values outside.Values
+	State  assistantdomain.PlanState
+	// Open is the integration's setup form in Crewlet, Page its page, where a
+	// setting the form does not ask (a product's switch) is turned on.
+	Open, Page wire.Link
+	// First is the page of an integration a step connects first.
+	First func(kind string) wire.Link
+}
+
+// Name is the integration's name as people say it, its kind where no tool
+// names it.
+func Name(kind string) string {
+	for _, tool := range integration.Tools {
+		for _, s := range tool.Surfaces {
+			if s.Key == kind {
+				return s.Name
+			}
+		}
+	}
+	return kind
+}
+
+// step is one plan step before its state is decided.
+type step struct {
+	wire.PlanStep
+	required bool
+	done     bool
+	// live is a step whose done the engine reads from the setup itself (a
+	// value held, an identity seen, a sign-in held, a connection), which no
+	// stored check outranks.
+	live bool
+	// guided is a guide step with no field, whose done the guide answers.
+	guided bool
+}
+
+// Build is the plan in.
+func Build(in Input) wire.PlanCard {
+	kind, name := in.Setup.Kind, Name(in.Setup.Kind)
+	reqs := map[string]setup.Requirement{}
+	for _, r := range in.Setup.Requirements {
+		reqs[r.Field] = r
+	}
+	guide := slices.Clone(in.Setup.Prepare)
+	setup.MarkDone(guide, in.Setup.Requirements)
+	claimed := map[string]bool{}
+	// THE AGENTS ARE READ ONCE THE CONNECTION IS DONE: a step taken per agent
+	// is then each waiting agent's own, or done once one acts and none waits.
+	agents := in.Setup.Configured && in.Setup.Satisfied && len(in.Setup.Seats) > 0
+	acting := slices.ContainsFunc(in.Setup.Seats, func(s Seat) bool { return s.Satisfied })
+	expanded := false
+	var steps []step
+	for _, g := range guide {
+		if g.PerAgent && agents && len(in.Setup.AgentsWaiting) > 0 {
+			if !expanded {
+				steps, expanded = append(steps, agentSteps(in, name)...), true
+			}
+			continue
+		}
+		if len(g.Asks) > 0 {
+			for _, field := range g.Asks {
+				r, ok := reqs[field]
+				if !ok || claimed[field] {
+					continue
+				}
+				claimed[field] = true
+				s := fieldStep(in, r, name)
+				if len(g.Asks) == 1 && g.Title != "" {
+					s.Title, s.Text = g.Title, g.Text.String()
+				}
+				steps = append(steps, s)
+			}
+			continue
+		}
+		s := step{PlanStep: wire.PlanStep{ID: guideID(g), Title: titleOf(g), Where: g.Where,
+			Text: g.Text.String()}, required: !g.Optional && !unneeded(g, reqs, in.Setup.Requirements),
+			guided: true, done: g.Done}
+		if g.PerAgent && agents && acting {
+			s.done, s.live = true, true
+		}
+		switch {
+		case g.Needs != "":
+			s.Kind, s.Where, s.guided = wire.PlanFirst, setup.Here, false
+			s.done, s.live = g.Connected != nil && *g.Connected, g.Connected != nil
+			if in.First != nil {
+				first := in.First(string(g.Needs))
+				s.Open = &first
+			}
+		case g.Where == setup.Here || (g.Where == "" && !atVendor(g)):
+			s.Kind, s.Where = wire.PlanCrewlet, setup.Here
+			if in.Page.Href != "" {
+				page := in.Page
+				s.Open = &page
+			}
+		default:
+			s.Kind = wire.PlanOutside
+			s.Outside = pageOf(in, kind, g.Text.URLs())
+			// The company's identity this step adds at the vendor, found by
+			// the page both name.
+			for _, r := range in.Setup.Requirements {
+				if r.Kind == setup.KindAddIdentity && r.Identity != nil && !claimed[r.Field] &&
+					sharesPage(r.Identity.Where.URLs(), g.Text.URLs()) {
+					claimed[r.Field] = true
+					s.ID, s.Field, s.Label, s.guided = r.Field, r.Field, r.Label, false
+					s.Copy = identityCopy(r.Identity)
+					s.done, s.live = r.Identity.State == "present", r.Identity.State != "unknown"
+				}
+			}
+		}
+		steps = append(steps, s)
+	}
+	for _, r := range in.Setup.Requirements {
+		if claimed[r.Field] || !asked(r) {
+			continue
+		}
+		steps = append(steps, fieldStep(in, r, name))
+	}
+	var open *wire.Link
+	if in.Open.Href != "" {
+		open = &in.Open
+	}
+	return wire.PlanCard{PlanID: in.ID, Source: wire.PlanFromSetup, Setup: wire.PlanSetupIntegration,
+		Kind: kind, Title: "Set up " + name, From: "From " + name + "'s own setup", Revision: 1,
+		Open: open, Steps: decide(steps, in.State),
+		Stopped: in.State.Stopped}
+}
+
+// unneeded reports whether g makes a value for a field the setup does not
+// need (a token only one answer asks for), so the setup works without it.
+func unneeded(g setup.Step, reqs map[string]setup.Requirement, all []setup.Requirement) bool {
+	r, ok := reqs[g.Yields]
+	return ok && !r.Kind.AtVendor() && !r.Needed(all)
+}
+
+// agentSteps are a step for each agent the setup says is waiting, taken on its
+// row, or on the form where its own box is unanswered (a pasted token).
+func agentSteps(in Input, name string) []step {
+	seats := map[string]Seat{}
+	for _, s := range in.Setup.Seats {
+		seats[s.Handle] = s
+	}
+	out := make([]step, 0, len(in.Setup.AgentsWaiting))
+	for _, handle := range in.Setup.AgentsWaiting {
+		seat := seats[handle]
+		who := seat.Name
+		if who == "" {
+			who = handle
+		}
+		title := "Finish " + who + "'s setup on " + name
+		switch seat.Step {
+		case "create_app":
+			title = "Create " + who + "'s app on " + name
+		case "install_app":
+			title = "Install " + who + "'s app on " + name
+		}
+		open := in.Page
+		if slices.ContainsFunc(seat.Requirements, func(r setup.Requirement) bool { return r.Required && !held(r) }) {
+			open = in.Open
+		}
+		s := step{PlanStep: wire.PlanStep{ID: "seat-" + handle, Title: title, Where: setup.Here,
+			Kind: wire.PlanCrewlet, Text: seat.Detail}, required: true, live: true}
+		if open.Href != "" {
+			s.Open = &open
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// asked reports whether r is a field a person answers on its own, outside a
+// guide step: shown on the form, or a sign-in or address at the vendor.
+func asked(r setup.Requirement) bool {
+	return !r.Hidden && !r.Mintable && r.PrintedBy == "" && r.Group == "" && (r.Required || r.Connect ||
+		r.Kind.AtVendor())
+}
+
+// fieldStep is r's own step.
+func fieldStep(in Input, r setup.Requirement, name string) step {
+	s := step{PlanStep: wire.PlanStep{ID: r.Field, Title: r.Label, Where: setup.Here, Field: r.Field,
+		Label: r.Label, Text: r.Hint.String()}, required: r.Required || r.Connect, done: held(r), live: true}
+	open := in.Open
+	if r.Hidden {
+		open = in.Page
+	}
+	if open.Href != "" {
+		s.Open = &open
+	}
+	switch {
+	case r.Kind == setup.KindAddIdentity:
+		s.Kind, s.Where, s.Open = wire.PlanOutside, name, nil
+		if r.Identity != nil {
+			s.Copy = identityCopy(r.Identity)
+			s.Outside = pageOf(in, in.Setup.Kind, r.Identity.Where.URLs())
+			s.done, s.live = r.Identity.State == "present", r.Identity.State != "unknown"
+		}
+	case r.Kind == setup.KindConsent:
+		s.Kind, s.live = wire.PlanCrewlet, r.Resolved != nil
+	case r.Kind == setup.KindRedirect:
+		// NOTHING THE ENGINE CAN SEE: an address registered at the vendor.
+		s.Kind, s.live = wire.PlanCrewlet, false
+	case r.Kind != setup.KindSecret && !r.Mintable && valueOf(r) != "":
+		s.Kind, s.Value, s.ValueSaid = wire.PlanChangeStep, valueOf(r), said(r, valueOf(r))
+		s.Change = &wire.PlanChange{Tool: SetupStepTool, Summary: r.Label + ": " + s.ValueSaid}
+	default:
+		s.Kind = wire.PlanHandOff
+	}
+	return s
+}
+
+// valueOf is the value the engine proposes for r: on for a switch, else the
+// setting's own default; "" where only the person knows it.
+func valueOf(r setup.Requirement) string {
+	if r.Kind == setup.KindToggle {
+		return "true"
+	}
+	return r.Default
+}
+
+// said is value in the form's words.
+func said(r setup.Requirement, value string) string {
+	if r.Kind == setup.KindToggle {
+		if value == "true" {
+			return "On"
+		}
+		return "Off"
+	}
+	for _, c := range r.Choices {
+		if c.Value == value {
+			return c.Label
+		}
+	}
+	return value
+}
+
+// held reports whether r holds a value this engine can read.
+func held(r setup.Requirement) bool {
+	return r.Present && (r.Resolved == nil || *r.Resolved)
+}
+
+// identityCopy are the values a person copies to add an identity.
+func identityCopy(id *setup.IdentityStep) []wire.PlanCopy {
+	out := []wire.PlanCopy{{Label: "Email to invite", Value: id.Email}}
+	if id.Role.Name != "" {
+		out = append(out, wire.PlanCopy{Label: "Permission to give", Value: id.Role.Name})
+	}
+	return out
+}
+
+// pageOf is the company's vendor page the first of urls that names one opens
+// ([outside.Vendor.Parse]), else the vendor's home; nil where the vendor has
+// no pages or the company's values were not read.
+func pageOf(in Input, kind string, urls []string) *wire.OpenOutsideCard {
+	v, ok := outside.VendorOf(kind)
+	if !ok || in.Values == nil {
+		return nil
+	}
+	pages := v.Built(in.Values)
+	if len(pages) == 0 {
+		return nil
+	}
+	page := pages[0]
+	for _, u := range urls {
+		if l, ok := v.Parse(u, in.Values); ok && l.URL != pages[0].URL {
+			page = l
+			break
+		}
+	}
+	return card(page, in.Values)
+}
+
+// card is link as the vendor page card draws it, nil for an address the
+// vendor does not serve or the company's values do not configure.
+func card(link outside.Link, values outside.Values) *wire.OpenOutsideCard {
+	if !outside.AllowedFor(link.Kind, link.URL, values) {
+		return nil
+	}
+	return &wire.OpenOutsideCard{Integration: link.Kind, Place: link.Place, Root: link.Root, Path: link.Path,
+		Declared: link.Declared, Label: slices.Clone(link.Label), URL: link.URL, Host: link.Host}
+}
+
+// sharesPage reports whether two texts link one page.
+func sharesPage(a, b []string) bool {
+	return slices.ContainsFunc(a, func(u string) bool { return slices.Contains(b, u) })
+}
+
+// atVendor reports whether g, a step naming no place, is taken at the vendor:
+// it links a vendor page, or makes the value a field holds there (a token),
+// and asks for nothing on Crewlet's form.
+func atVendor(g setup.Step) bool {
+	return len(g.Asks) == 0 && (len(g.Text.URLs()) > 0 || g.Yields != "")
+}
+
+// guideID is a guide step's id in a plan: the one its guide declares, kept
+// apart from the requirements' field ids.
+func guideID(g setup.Step) string { return "guide-" + g.ID }
+
+// titleOf is a guide step's heading, or its words where the guide gives none.
+func titleOf(g setup.Step) string {
+	if g.Title != "" {
+		return g.Title
+	}
+	return g.Text.String()
+}
+
+// decide gives each step its state, in order, from the setup and the
+// person's moves.
+func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
+	// A GUIDE STEP IS DONE ONCE A STEP AFTER IT IS: the steps run in order.
+	// THE LIVE SETUP WINS: a stored check decides only a step the engine
+	// cannot see (an identity not yet looked at, a guide step with no field).
+	later := false
+	for i := len(steps) - 1; i >= 0; i-- {
+		s := &steps[i]
+		if c, ok := state.Checks[s.ID]; ok && !s.live && ((s.Field != "" && c.Outcome == wire.PlanCheckDone) ||
+			(s.Field == "" && c.Outcome == wire.PlanCheckAttested)) {
+			s.done = true
+		}
+		if s.guided && s.required && later {
+			s.done = true
+		}
+		later = later || (s.done && s.required)
+	}
+	out := make([]wire.PlanStep, 0, len(steps))
+	next := false
+	for _, s := range steps {
+		if c, ok := state.Checks[s.ID]; ok {
+			s.Check = &c
+		}
+		switch {
+		case s.done:
+			s.State = wire.PlanDone
+		case !s.required && state.Skips(s.ID):
+			s.State = wire.PlanSkipped
+		case !s.required:
+			s.State = wire.PlanOptional
+		case s.Check != nil && s.Check.Outcome == wire.PlanCheckMissing:
+			s.State, next = wire.PlanFailed, true
+		case !next:
+			s.State, next = wire.PlanNext, true
+		default:
+			s.State = wire.PlanWaiting
+		}
+		out = append(out, s.PlanStep)
+	}
+	return out
+}
+
+// Step is the step of plan id names, false for none.
+func Step(plan wire.PlanCard, id string) (wire.PlanStep, bool) {
+	i := slices.IndexFunc(plan.Steps, func(s wire.PlanStep) bool { return s.ID == id })
+	if i < 0 {
+		return wire.PlanStep{}, false
+	}
+	return plan.Steps[i], true
+}
+
+// Said is plan as the model reads it: each step's id, title, where and state,
+// and a change's proposal, never a value to copy or an address.
+func Said(plan wire.PlanCard) string {
+	var b strings.Builder
+	b.WriteString(plan.Title)
+	if plan.Revision > 1 {
+		b.WriteString(", revision " + strconv.Itoa(plan.Revision))
+	}
+	b.WriteString(":")
+	for i, s := range plan.Steps {
+		b.WriteString("\n" + strconv.Itoa(i+1) + ". [" + s.ID + "] " + s.Title + " (" + s.Where + ", " +
+			string(s.Kind) + "): " + string(s.State))
+		if s.Change != nil && s.Change.ProposalState != "" {
+			b.WriteString("; its proposal is " + string(s.Change.ProposalState))
+		}
+		if s.Check != nil && s.Check.Said != "" {
+			b.WriteString("; last check: " + s.Check.Said)
+		}
+	}
+	if plan.Stopped {
+		b.WriteString("\nThe person stopped this plan.")
+	}
+	return b.String()
+}
+
+// stateKey carries a plan's state into a step's preview.
+type stateKey struct{}
+
+// WithState is ctx carrying state, where the person took the plan whose step
+// is previewed: the state the plan's card is drawn with.
+func WithState(ctx context.Context, state assistantdomain.PlanState) context.Context {
+	return context.WithValue(ctx, stateKey{}, state)
+}
+
+// StateFrom is the plan state ctx carries, the zero state where none.
+func StateFrom(ctx context.Context) assistantdomain.PlanState {
+	state, _ := ctx.Value(stateKey{}).(assistantdomain.PlanState)
+	return state
+}
+
+// Latest is where the person took the conversation's latest setup plan of
+// kind: the state kept for that plan, the zero state for none.
+func Latest(t assistantdomain.Transcript, kind string) assistantdomain.PlanState {
+	for i := len(t.Cards) - 1; i >= 0; i-- {
+		p := t.Cards[i].Card.Plan
+		if p != nil && p.Source == wire.PlanFromSetup && p.Kind == kind {
+			return t.Plans[p.PlanID]
+		}
+	}
+	return assistantdomain.PlanState{}
+}
+
+// LatestCard is the latest revision of plan id drawn in t, the zero card for
+// none.
+func LatestCard(t assistantdomain.Transcript, id uuid.UUID) wire.PlanCard {
+	var latest wire.PlanCard
+	for _, c := range t.Cards {
+		if p := c.Card.Plan; p != nil && p.PlanID == id && p.Revision >= latest.Revision {
+			latest = *p
+		}
+	}
+	return latest
+}
+
+// LatestGoal is the latest revision of id's goal plan drawn in t, or of the
+// latest goal plan drawn where id is ""; the zero card for none.
+func LatestGoal(t assistantdomain.Transcript, id string) wire.PlanCard {
+	if id == "" {
+		for i := len(t.Cards) - 1; i >= 0; i-- {
+			if p := t.Cards[i].Card.Plan; p != nil && p.Source == wire.PlanFromGoal {
+				return LatestCard(t, p.PlanID)
+			}
+		}
+		return wire.PlanCard{}
+	}
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return wire.PlanCard{}
+	}
+	if latest := LatestCard(t, parsed); latest.Source == wire.PlanFromGoal {
+		return latest
+	}
+	return wire.PlanCard{}
+}
+
+// SetupDone reports whether a setup plan has every step it needs done.
+func SetupDone(setup wire.PlanCard) bool {
+	return !slices.ContainsFunc(setup.Steps, func(s wire.PlanStep) bool {
+		return s.State != wire.PlanDone && s.State != wire.PlanOptional && s.State != wire.PlanSkipped
+	})
+}

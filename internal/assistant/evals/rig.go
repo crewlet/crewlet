@@ -77,6 +77,8 @@ type RigOptions struct {
 	Files assistant.Files
 	// Instructions are the person's own instructions; nil keeps none.
 	Instructions assistant.Instructions
+	// Checks are what a plan's checks read with; nil binds nothing.
+	Checks assistant.CheckReads
 	// Images is whether the rig's own model takes images.
 	Images bool
 	// Search is a model whose harness has a search-only run, so search_web
@@ -136,9 +138,9 @@ func Assemble(o RigOptions) (*Rig, error) {
 	svc, err := assistant.New(assistant.Deps{
 		Sessions: sessions,
 		Node:     node, Company: o.Company, Remote: o.Remote, Rate: o.Rate, Files: files,
-		Instructions: o.Instructions,
-		Acts:         func(context.Context, iam.Principal) ([]string, error) { return o.Acts, nil },
-		Models:       models, Budget: o.Budget, Catalogue: offered,
+		Instructions: o.Instructions, Checks: o.Checks,
+		Acts:   func(context.Context, iam.Principal) ([]string, error) { return o.Acts, nil },
+		Models: models, Budget: o.Budget, Catalogue: offered,
 		Transcripts: r.Store, Records: r.Store, Dispatcher: dispatcher, Revoker: revoker,
 		Audit: r.Audit, Metrics: Metrics{}, Now: clock.Now,
 	})

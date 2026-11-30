@@ -66,6 +66,9 @@ const (
 	ActionPageComment  Action = "comment_on_page"
 	// Keeping a file in a project is ordinary work, as filing an item is.
 	ActionFileWrite Action = "write_project_file"
+	// A WATCH IS AN ITEM'S OWN WAIT: the tool takes the app, and registering
+	// one is the item's assignee's, which the tool checks on the item it read.
+	ActionWorkWatch Action = "watch_work_item"
 
 	// ActionWorkThread admits a post on a work item's THREAD over HTTP and
 	// decides nothing else: who may post is [ActionWorkComment]'s decision,
@@ -245,6 +248,10 @@ const (
 	ActionWorkRoute      Action = "work.route"
 	ActionProjectPolicy  Action = "work.project.policy"
 	ActionProjectArchive Action = "work.project.archive"
+	// ActionWorkWatchStop is stopping a watch on somebody else's item, asked
+	// from inside `watch_work_item` once it has read the item's project; the
+	// item's assignee stops their own without it.
+	ActionWorkWatchStop Action = "work.watch.stop"
 
 	// --- a person's arrangement of a board --------------------------- //
 	//
@@ -1039,6 +1046,8 @@ var rules = map[Action]rule{
 		assist: AssistApprove},
 	ActionWorkMerge: {class: ClassApp, app: iam.GrantWorklet, recency: iam.RecencyAny,
 		assist: AssistApprove},
+	ActionWorkWatch: {class: ClassApp, app: iam.GrantWorklet, recency: iam.RecencyAny,
+		assist: AssistApprove},
 	// A PLACE IS THE APP ON THE TASK, although the record arbitrates on the
 	// project's ORDER, an object nobody owns, so no relation is asked. A
 	// person's gesture ([ActionWorkPlace]).
@@ -1290,6 +1299,10 @@ var rules = map[Action]rule{
 	// decides which team hears about the work, and the project comes out of
 	// the stored row, not the arguments.
 	ActionWorkRoute: {class: ClassContainer, app: iam.GrantWorklet, recency: iam.RecencyAny,
+		assist: AssistApprove},
+	// AND SO IS STOPPING A WATCH ON AN ITEM THAT IS NOT YOURS: the lead of
+	// its project, or admin, decides what the work there waits on.
+	ActionWorkWatchStop: {class: ClassContainer, app: iam.GrantWorklet, recency: iam.RecencyAny,
 		assist: AssistApprove},
 	// ARCHIVING A PROJECT TAKES IT OUT OF CIRCULATION for everybody: the lead's
 	// like the rest of the policy, and never an agent's (a company decision).

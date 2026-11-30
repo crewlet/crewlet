@@ -77,6 +77,7 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 		Files:        engine.AssistantFiles(e),
 		Instructions: engine.AssistantInstructions(e),
 		Sessions:     engine.AssistantToolSessions(e),
+		Checks:       engine.AssistantCheckReads(e),
 	})
 	if err != nil {
 		return nil, err

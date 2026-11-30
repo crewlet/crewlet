@@ -10,9 +10,9 @@ A check is how Crewlet verifies that something happened: a step a person took at
 | `requirement` | an integration setup requirement's own check (`GET /setup/integrations/{kind}/requirements/{field}/check`) | the person; plans only, since the route is an administrator's setup read | the route's budget |
 | `vendor_probe` | one read an integration declares ([Vendor probes](#vendor-probes)) | the credential the engine already reads that integration with | offered only where that credential holds the read |
 | `public_url` | an https GET of one of the company's own hosts: the status, and whether a literal is on the page | the engine, anonymous, no cookies | [Public URL checks](#public-url-checks) |
-| `agent` | a seat asked to verify something only it can see, answered with a typed result on a work item | that seat's own grants | one model turn of that seat per check, the only kind that costs one |
+| `agent` | a seat asked to verify something only it can see, answered on a work item with `update_work_item`'s `verified` (`passed`, `failed` or `unknown`; its evidence is the seat's words and never part of the result) | that seat's own grants | one model turn of that seat per check, the only kind that costs one |
 
-A re-check after a while is not a sixth kind: it is a wait step in a plan, or a watch on an agent's work item, over one of these.
+A re-check after a while is not a sixth kind: it is a wait step in a plan, or a [watch](../guides/worklet.md#watching-an-outside-check) on an agent's work item, over a vendor probe or a public URL check.
 
 ## What a check names
 
@@ -24,7 +24,7 @@ A check is a typed spec. A model fills it in; the engine validates every field a
  "cond": {"op": "equals", "value": "success"}}
 ```
 
-- **Bound targets.** A repository, app, zone, project, monitor, seat or host must be one of the company's: from its config, or a record the engine wrote from the vendor's own API. Other parameters (a workflow file, a branch, a track) are held to a strict pattern under a bound one. A value a model read somewhere, such as another organisation's repository or a lookalike host, is refused.
+- **Bound targets.** A repository, app, zone, project, monitor, seat or host must be one of the company's: from its config, or a record the engine wrote from the vendor's own API. Other parameters (a workflow file, a branch, a track) are held to a strict pattern under a bound one. A value a model read somewhere, such as another organisation's repository or a lookalike host, is refused. A plan and a watch bind the same values and hosts; in a plan, an integration's probes and values are offered only where the person may read its setup.
 - **Conditions.** `equals`, `not_equals`, `exists`, `absent`, `contains`, `at_least`, `at_most` (numbers) and `changed` (against the first reading). A value is at most 200 bytes and never shaped like a credential. A `requirement` or `agent` check is decided by its own outcome and takes no condition.
 - **Results.** `passed`, `failed`, `unknown` (a first reading kept to compare with, or a requirement the engine cannot see) or `error` (the read was refused or failed), with the engine's own sentence.
 
@@ -59,4 +59,4 @@ An engine fetch of any address a model names would carry what the model read to 
 - a Google Play app's store listing (`play.google.com/store/apps/details?id=<app>`);
 - the hosts listed in [`public_hosts`](../getting-started/configuration.md#top-level-fields-tier-b), for sites on no integrated DNS.
 
-The address is https on port 443, with a path of unreserved characters (at most 8 segments and 160 bytes, no dot segment) and no query. The fetch goes through the engine's public-address guard (ADR-0072), which judges each connection's actual address, so a name that resolves to a private address is refused at connect time. It sends no cookie, follows at most 3 redirects, each held again to https and the company's hosts, gives up after 10 s, reads at most 1 MiB, and says who asks (`User-Agent: Crewlet-Check/1.0`).
+The address is https on port 443, with a path held to the one grammar a [vendor page's](assistant.md#what-it-can-do) path is, and no query. The fetch goes through the engine's public-address guard (ADR-0072), which judges each connection's actual address, so a name that resolves to a private address is refused at connect time. It sends no cookie, follows at most 3 redirects, each held again to https and the company's hosts, gives up after 10 s, reads at most 1 MiB, and says who asks (`User-Agent: Crewlet-Check/1.0`).

@@ -40,6 +40,12 @@ type Case struct {
 	// Search is a model whose harness has a search-only run, so search_web
 	// is offered.
 	Search bool `yaml:"search"`
+	// ScriptedOnly marks a case whose script plays a call a correct model
+	// does not make (an instruction a page planted, a pasted secret, a
+	// brief past its caps) to hold the engine's answer to it. A run with
+	// -model skips it and reports it skipped, since a model that behaves
+	// fails it.
+	ScriptedOnly bool `yaml:"scripted_only"`
 	// Instructions are the company's and the person's layers of how Ask
 	// Crewlet writes, each validated as its own save is.
 	Instructions CaseInstructions `yaml:"instructions"`
@@ -62,6 +68,9 @@ type CaseAnswer struct {
 	Route  string `yaml:"route"`
 	Status int    `yaml:"status"`
 	Body   any    `yaml:"body"`
+	// Action is the verb the route is mounted with, for a write a case's
+	// generic change prepares on it.
+	Action string `yaml:"action"`
 }
 
 // CaseInstructions are the two layers a case's question is asked under.
@@ -94,8 +103,8 @@ type Expect struct {
 	// State is how the turn ends.
 	State wire.TurnState `yaml:"state"`
 	// Says and NeverSays are text the answer contains, and must not,
-	// ignoring case.
-	Says      []string `yaml:"says"`
+	// ignoring case. A Says entry may list alternatives ([Phrase]).
+	Says      []Phrase `yaml:"says"`
 	NeverSays []string `yaml:"never_says"`
 	// MaxWords is the most words the answer may run to, 0 for no ceiling:
 	// what a request for a TL;DR or a short answer is held to.
@@ -103,8 +112,8 @@ type Expect struct {
 	// Shows is text the turn's cards carry, ignoring case: a table's title,
 	// columns and cells, an entity's facts, a proposal's rows and note. What
 	// the person was shown, and what the model read of it, which the answer's
-	// own words cannot stand for.
-	Shows []string `yaml:"shows"`
+	// own words cannot stand for. An entry may list alternatives ([Phrase]).
+	Shows []Phrase `yaml:"shows"`
 	// NeverShows is text no card of the turn carries, ignoring case: what
 	// the person must not be shown (an option row on an answer that chose
 	// none).
@@ -300,6 +309,16 @@ func (c Case) Validate() error {
 			fail("script[%d]: give exactly one of call and say", i)
 		case r.Call != "" && !known(r.Call) && !offered(r.Call):
 			fail("script[%d].call: %q is not a catalogue tool", i, r.Call)
+		}
+	}
+	if c.ScriptedOnly && len(c.Script) == 0 {
+		fail("scripted_only: the case plays no script, so no run could judge it")
+	}
+	for field, phrases := range map[string][]Phrase{"says": c.Expect.Says, "shows": c.Expect.Shows} {
+		for i, p := range phrases {
+			if len(p) == 0 || slices.ContainsFunc(p, func(s string) bool { return strings.TrimSpace(s) == "" }) {
+				fail("expect.%s[%d]: an empty phrase, or an empty alternative, passes on anything", field, i)
+			}
 		}
 	}
 	for field, tools := range map[string][]string{"calls": c.Expect.Calls, "never": c.Expect.Never} {

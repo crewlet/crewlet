@@ -583,6 +583,9 @@ func NativeToolDeps(e *engine.Engine) (builtin.WorkDeps, builtin.PageDeps) {
 			Moves: func(actor builtin.Actor) builtin.WorkMover {
 				return personWriter(writer, actor)
 			},
+			// AND THE WATCHES, so a lead or an administrator stops one from
+			// the item's rail through the act route.
+			Watches: engine.OperatorWatches(e),
 			// AND THE RANKED SEARCH. It reads, so it takes no actor —
 			// the corpus is the same for everybody and there is nothing
 			// to attribute — and without it the operator catalogue
@@ -757,6 +760,7 @@ func readsOnly(d builtin.WorkDeps) builtin.WorkDeps {
 	d.Dependencies = nil
 	d.Merges = nil
 	d.Moves = nil
+	d.Watches = nil
 	d.ViewWriter = nil
 	d.CatalogueWriter = nil
 	d.PersonWriter = nil

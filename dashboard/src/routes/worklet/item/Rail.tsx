@@ -58,7 +58,7 @@ import { PropertiesRail, type Property, type PropertyGroup } from "~/app/frame/P
 import type { SetBy } from "~/app/frame/ObjectHeader.tsx";
 import { pathOf } from "~/app/frame/objects.ts";
 import { SeatChip } from "~/components/common.tsx";
-import { AssignButton } from "~/components/writes.tsx";
+import { AssignButton, StopWatchButton } from "~/components/writes.tsx";
 import { FlowTag, PriorityMark, StatusMark, TypeIcon, type RowChrome } from "~/components/work.tsx";
 import { badgedFlow, flowBadgeText, flowWhy } from "~/lib/flow.ts";
 import { seatPath } from "~/lib/seats.ts";
@@ -110,6 +110,7 @@ import type {
   WorkLink,
   WorkProjectDetail,
   WorkUnitRef,
+  WorkWatch,
 } from "~/protocol/index.ts";
 import { RAIL_FIELD, useInlineEdit, useItemEdits } from "./edit.tsx";
 
@@ -596,6 +597,7 @@ export function ItemRail({
       <PageLinks links={(detail.links ?? []).filter((l) => l.kind === "page")} />
       <EntryLinks detail={detail} />
       <ArtifactLinks item={detail.task.key} />
+      <Watches detail={detail} />
       {!compact && <Cost detail={detail} />}
       <Watching detail={detail} chrome={chrome} />
       {record.length > 0 && (
@@ -1476,6 +1478,96 @@ export function Cost({ detail }: { detail: WorkItemDetail }) {
         )}
       </p>
     </section>
+  );
+}
+
+/** A watch's last outcome as its tag draws it: the state it names. */
+const WATCH_OUTCOME_TONE: Record<string, "success" | "danger" | "warning" | "neutral"> = {
+  passed: "success",
+  failed: "danger",
+  error: "warning",
+};
+
+/** How an ended watch ended, in a word (`worklet.WatchEnd`). */
+const WATCH_END_WORDS: Record<string, string> = {
+  woke: "Woke the item",
+  expired: "Expired",
+  left: "Item left In progress",
+  stopped: "Stopped",
+};
+
+/** A watch's cadence as the rail says it: "every 5 min". */
+export function watchCadence(seconds: number): string {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return minutes % 60 === 0 ? `every ${minutes / 60} h` : `every ${minutes} min`;
+}
+
+/**
+ * The checks the engine watches for the task (ADR-0162): each running one, and
+ * the latest that ended, saying how. Each reads "Watching ..." in the engine's
+ * own words, its cadence and its end, and its last result as the outcome and
+ * the typed value read; the result's sentence and the next run are not drawn.
+ * A running watch offers Stop, which the engine decides.
+ */
+function Watches({ detail }: { detail: WorkItemDetail }) {
+  const all = detail.watches ?? [];
+  const latestEnded = all.find((w) => w.ended);
+  const shown = [...all.filter((w) => !w.ended), ...(latestEnded ? [latestEnded] : [])];
+  const zone = useCompanyZone();
+  const now = useNow();
+  if (shown.length === 0) return null;
+  const address = itemAddress(detailItem(detail));
+  return (
+    <section className="task-rail-section" aria-label="Watches">
+      <span className="task-lbl">Watches</span>
+      {shown.map((watch) => (
+        <WatchRow key={watch.id} watch={watch} item={address} zone={zone} now={now} />
+      ))}
+    </section>
+  );
+}
+
+function WatchRow({
+  watch,
+  item,
+  zone,
+  now,
+}: {
+  watch: WorkWatch;
+  item: string;
+  zone: string;
+  now: number;
+}) {
+  const said = watch.said.charAt(0).toUpperCase() + watch.said.slice(1);
+  const last = watch.last;
+  return (
+    <div className="task-watch">
+      <div className="task-watch-row">
+        <Text variant="cell">{said}</Text>
+        {watch.ended ? (
+          <Tag appearance="outline" size="xs">
+            {WATCH_END_WORDS[watch.end] ?? humanize(watch.end)}
+          </Tag>
+        ) : (
+          <StopWatchButton item={item} watch={watch.id} label={watch.said} />
+        )}
+      </div>
+      <Text variant="caption" as="div">
+        {`${watchCadence(watch.every_seconds)} · until ${fmtCompanyDay(watch.until, zone, now)}`}
+      </Text>
+      {last && (
+        <div className="task-handoffs">
+          <Tag variant={WATCH_OUTCOME_TONE[last.outcome] ?? "neutral"} size="xs">
+            {humanize(last.outcome)}
+          </Tag>
+          {last.observed && (
+            <Text variant="caption" mono>
+              {last.observed}
+            </Text>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

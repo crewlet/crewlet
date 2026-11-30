@@ -394,6 +394,29 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		record.Op, record.Mutation = worklet.OpFlow, body
 		record.Subject = worklet.FlowSubject("carrying")
 		record.Scope = worklet.ScopeSet{Subject: true, Container: "CARRYING"}
+	case "Subject.Kind watch":
+		// A WATCH REGISTERED ON AN ITEM, which a build that knows no watch
+		// would file under no table.
+		until := at.Add(48 * time.Hour)
+		body, err := json.Marshal(worklet.WatchRecord{Watch: "carrying-watch", Task: "carrying",
+			Event: worklet.WatchRegistered, Seat: "ada", Every: 300, Until: &until,
+			WakeOn: worklet.WakeOnChange, Said: "watching the latest deploy.yml run",
+			Check: json.RawMessage(`{"kind":"public_url","url":{"host":"acme.example"},"cond":{"op":"equals","value":"200"}}`)})
+		if err != nil {
+			return nil, err
+		}
+		record.Op, record.Mutation = worklet.OpWatch, body
+		record.Subject = worklet.WatchSubject("carrying")
+		record.Scope = worklet.ScopeSet{Subject: true, Container: "CARRYING"}
+	case "TaskPatch.Verified":
+		// A SEAT'S ANSWER TO ITS ITEM'S CHECK.
+		patch, err := json.Marshal(worklet.TaskPatch{Verified: &worklet.Verification{
+			Outcome: worklet.VerifiedPassed, Evidence: "the log shows it", By: "ada", At: at}})
+		if err != nil {
+			return nil, err
+		}
+		record.Op, record.Expect, record.Mutation = worklet.OpPatch, 1, patch
+		record.Subject = worklet.Subject{Kind: worklet.KindTask, ID: "carrying"}
 	case "TaskPatch.ClearStart", "TaskPatch.ClearDue":
 		// A TASK PATCH TAKING A DATE OFF by its flag, which a build that
 		// decodes no flag would apply as a patch naming no date.

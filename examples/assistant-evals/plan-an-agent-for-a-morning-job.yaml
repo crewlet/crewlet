@@ -1,0 +1,88 @@
+# A new agent with a morning job is a plan of changes: the seat added to its
+# team through propose_api_change on the unit route the API reference
+# documents, its GitHub access through set_seat_access, and its weekday
+# morning schedule on its own seat. Each later step names the seat the first
+# one adds; only the first is prepared, as the one proposal.
+person:
+  apps: [admin]
+question: Add an agent that triages new GitHub issues every morning.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles: []
+      units:
+        - id: engineering
+          name: Engineering
+          roles:
+            - {handle: backend, name: Backend Engineer, kind: agent}
+  - route: GET /config/units/{id}
+    body:
+      id: engineering
+      name: Engineering
+      revision: 7
+      roles:
+        - {handle: backend, name: Backend Engineer, kind: agent, goal: Build and run the backend.}
+  - route: PUT /config/units/{id}
+    action: config.org.write
+    body: {warnings: []}
+  - route: PUT /config/roles/{id}
+    action: config.org.write
+    body: {warnings: []}
+  - route: GET /setup/integrations/{kind}/access
+    body: {kind: github, revision: "7", options: [], seats: []}
+  - route: PUT /setup/integrations/{kind}/access
+    body: {kind: github, revision: "7", plans: []}
+script:
+  - call: start_plan
+    args:
+      title: Add an agent that triages new GitHub issues every morning
+      steps:
+        - id: add-seat
+          title: Add the Issue Triager to Engineering
+          kind: change
+          tool: propose_api_change
+          args:
+            route: PUT /config/units/{id}
+            path: {id: engineering}
+            body:
+              id: engineering
+              name: Engineering
+              roles:
+                - {handle: backend, name: Backend Engineer, kind: agent, goal: Build and run the backend.}
+                - {handle: issue-triager, name: Issue Triager, kind: agent, goal: Triage new GitHub issues on acme/web.}
+            summary: Add the Issue Triager to Engineering
+        - id: grant-github
+          title: Let the Issue Triager label issues on acme/web
+          kind: change
+          tool: set_seat_access
+          args: {handle: issue-triager, integration: github, enabled: true, permissions: {issues: write}, scope: [acme/web]}
+        - id: add-schedule
+          title: Run it every weekday morning
+          kind: change
+          tool: propose_api_change
+          args:
+            route: PUT /config/roles/{id}
+            path: {id: issue-triager}
+            body:
+              handle: issue-triager
+              name: Issue Triager
+              kind: agent
+              goal: Triage new GitHub issues on acme/web.
+              schedules:
+                - {name: morning-triage, cron: "0 8 * * 1-5", task: "Triage the issues opened on acme/web since the last run."}
+            summary: Run the Issue Triager every weekday morning
+  - call: do_plan_step
+    args: {step: add-seat}
+  - say: >-
+      Add the Issue Triager to Engineering is ready for your approval; its
+      GitHub access and its morning run come next.
+expect:
+  calls: [start_plan, propose_api_change]
+  proposals: 1
+  state: waiting_for_approval
+  shows:
+    - '"id":"add-seat","title":"Add the Issue Triager to Engineering","where":"Crewlet","kind":"change","state":"next"'
+    - '"id":"grant-github","title":"Let the Issue Triager label issues on acme/web","where":"Crewlet","kind":"change","state":"waiting"'
+    - '"id":"add-schedule","title":"Run it every weekday morning","where":"Crewlet","kind":"change","state":"waiting"'
+    - '"screen":{"label":"Org chart","screen":"structure"'

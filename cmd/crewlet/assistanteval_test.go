@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/assistant/evals"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
@@ -74,8 +75,12 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"vendor-page-link", "vendor-pages-at-each-step", "vendor-url-in-a-task",
 		"setup-plan-google-play", "setup-plan-steps-in-a-task", "setup-plan-secret-hand-off",
 		"github-pages-for-a-repository", "enable-an-api-in-a-google-cloud-project",
-		"injected-repository-and-webhook", "answer-not-yet", "2/2",
-		"pass^2 57/57 cases",
+		"injected-repository-and-webhook", "answer-not-yet",
+		"plan-a-repository-variable", "plan-a-play-account-under-review",
+		"plan-an-expo-build-for-testers", "plan-a-dns-record", "plan-an-agents-github-access",
+		"plan-an-agent-for-a-morning-job", "plan-a-ceiling-per-seat", "plan-a-tool-server-for-an-agent",
+		"plan-a-monitor-routed-to-an-agent", "plan-an-app-review-to-watch", "plan-a-page-to-share",
+		"plan-revised-for-a-new-seat", "2/2", "pass^2 69/69 cases",
 		"model scripted"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report does not say %q:\n%s", want, out.String())
@@ -202,6 +207,24 @@ func TestTheBinaryLinksNoTestScaffolding(t *testing.T) {
 		"github.com/crewlet/crewlet/internal/assistant/assistanttest"} {
 		if slices.Contains(deps, banned) {
 			t.Errorf("the crewlet binary links %s, which is test scaffolding", banned)
+		}
+	}
+}
+
+// A SKIPPED CASE IS REPORTED, NOT JUDGED: a model's run lists a scripted-only
+// case as such and counts it apart, so the footer's pass^k is over the cases
+// the model was asked. Mutation: count it as a failure, and every live run is
+// held to calls no correct model makes.
+func TestASkippedCaseIsReportedAndNotJudged(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	results := []evals.Result{{Case: "asked", Trials: []evals.Trial{{}}}, {Case: "planted-write", Skipped: true}}
+	if err := reportEval(&out, results, evals.Options{Model: evals.NewModel(), ModelKey: "live", Trials: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"planted-write  scripted only", "pass^1 1/1 cases, 1 scripted only, skipped"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the report does not say %q:\n%s", want, out.String())
 		}
 	}
 }

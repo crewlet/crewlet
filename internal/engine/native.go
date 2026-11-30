@@ -1437,6 +1437,8 @@ func (e *Engine) workDeps(c *Company) builtin.WorkDeps {
 		Moves: func(actor builtin.Actor) builtin.WorkMover {
 			return halves.as(actor)
 		},
+		// THE WATCHES, where this node holds the tracker it writes them to.
+		Watches: e.workWatches(),
 		// THE PROJECT'S FILES: rows through the same halves, bytes through this
 		// node's object client, which reaches the data nodes directly, never
 		// through the estate service.
@@ -1984,6 +1986,11 @@ func OperatorWorkWriter(e *Engine) (func(estate.Actor) estate.WorkWriter, bool) 
 	}
 	return e.router.WriterAs, true
 }
+
+// OperatorWatches is the watch side for those surfaces, nil where this node
+// holds no tracker of its own: watches are read and written on the node's own
+// copy, which the estate router does not route.
+func OperatorWatches(e *Engine) func(builtin.Actor) builtin.WorkWatcher { return e.workWatches() }
 
 // OperatorPages is the knowledge base's read side as the operator's surfaces
 // reach it, through the router ([OperatorWork]'s reason), or false where this

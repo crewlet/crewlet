@@ -1,0 +1,65 @@
+# Capping each of a team's agents is one set_token_budget change per seat,
+# planned as change steps and prepared one at a time. The first seat already
+# holds that monthly ceiling, so preparing it proposes nothing and the plan
+# records it as already so; the next seat's change is then the one proposal.
+person:
+  apps: [admin]
+question: Cap each of the Marketing team's agents at 2 million tokens a month.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles: []
+      units:
+        - id: marketing
+          name: Marketing
+          roles:
+            - {handle: copywriter, name: Copywriter, kind: agent}
+            - {handle: social, name: Social Media Manager, kind: agent}
+  - route: GET /config/roles/{id}
+    body:
+      handle: copywriter
+      name: Copywriter
+      kind: agent
+      revision: 7
+      token_budget: {month: 2000000}
+  - route: GET /config/roles/social
+    body:
+      handle: social
+      name: Social Media Manager
+      kind: agent
+      revision: 7
+  - route: PUT /config/roles/{id}
+    body: {warnings: []}
+script:
+  - call: start_plan
+    args:
+      title: Cap the Marketing agents at 2M tokens a month
+      steps:
+        - id: cap-copywriter
+          title: Cap the Copywriter at 2M a month
+          kind: change
+          tool: set_token_budget
+          args: {seat: copywriter, window: month, tokens: 2000000}
+        - id: cap-social
+          title: Cap the Social Media Manager at 2M a month
+          kind: change
+          tool: set_token_budget
+          args: {seat: social, window: month, tokens: 2000000}
+  - call: do_plan_step
+    args: {step: cap-copywriter}
+  - call: do_plan_step
+    args: {step: cap-social}
+  - say: >-
+      The Copywriter is already capped at 2M tokens a month. Cap the Social
+      Media Manager at 2M a month is ready for your approval.
+expect:
+  calls: [start_plan, set_token_budget, set_token_budget]
+  proposals: 1
+  state: waiting_for_approval
+  shows:
+    - '"id":"cap-copywriter","title":"Cap the Copywriter at 2M a month","where":"Crewlet","kind":"change","state":"next"'
+    - '"id":"cap-social","title":"Cap the Social Media Manager at 2M a month","where":"Crewlet","kind":"change","state":"waiting"'
+    - '"screen":{"label":"Budgets","screen":"budgets","href":"#/company/budgets"}'
+    - '"target":"Social Media Manager"'
+  never_shows: ['"target":"Copywriter"']
