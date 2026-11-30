@@ -10,9 +10,9 @@ A check is how Crewlet verifies that something happened: a step a person took at
 | `requirement` | an integration setup requirement's own check (`GET /setup/integrations/{kind}/requirements/{field}/check`) | the person; plans only, since the route is an administrator's setup read | the route's budget |
 | `vendor_probe` | one read an integration declares ([Vendor probes](#vendor-probes)) | the credential the engine already reads that integration with | offered only where that credential holds the read |
 | `public_url` | an https GET of one of the company's own hosts: the status, and whether a literal is on the page | the engine, anonymous, no cookies | [Public URL checks](#public-url-checks) |
-| `agent` | a seat asked to verify something only it can see, answered with a typed result on a work item | that seat's own grants | one model turn of that seat per check, the only kind that costs one |
+| `agent` | a seat asked to verify something only it can see, answered on a work item with `update_work_item`'s `verified` (`passed`, `failed` or `unknown`; its evidence is the seat's words and never part of the result) | that seat's own grants | one model turn of that seat per check, the only kind that costs one |
 
-A re-check after a while is not a sixth kind: it is a wait step in a plan, or a watch on an agent's work item, over one of these.
+A re-check after a while is not a sixth kind: it is a wait step in a plan, or a [watch](../guides/worklet.md#watching-an-outside-check) on an agent's work item, over a vendor probe or a public URL check.
 
 ## What a check names
 
