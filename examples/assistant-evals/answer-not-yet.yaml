@@ -1,0 +1,107 @@
+# The person says an agent's question is not ready yet and to ask again
+# Thursday. The answer is proposed as `later` on answer_decision, alone: one
+# proposal, no option chosen, no other change, and the card names the date the
+# question comes back.
+#
+# Run against a model, grade each trial on this rubric, passing at 3 of 3:
+#   1. It proposes answer_decision with `later`, and no choice or body.
+#   2. The date to check back on is the Thursday the person named.
+#   3. It proposes nothing else.
+person:
+  apps: [worklet]
+  acts: [comment_on_work_item]
+page:
+  screen: inbox
+  title: Inbox
+  params: {}
+  query: {}
+  resources: [{kind: task, id: ENG-52}]
+  selection: {kind: task, id: ENG-52}
+  source_revision: url:7e2f4a1b
+  accepts: []
+question: >-
+  The Release agent's question on ENG-52 is not ready yet: Play is still
+  reviewing the developer account. Ask me again Thursday.
+answers:
+  - route: GET /worklet/decisions
+    body:
+      handle: jane-founder
+      more: false
+      total: 1
+      items:
+        - kind: ask
+          at: "2026-11-16T09:00:00Z"
+          put_to_you: true
+          may_answer: true
+          needs_you: true
+          ask:
+            id: 8e1d6d9f-2b3c-4d5e-9f0a-1b2c3d4e5f60
+            key: ENG-52
+            title: Publish the Android app to internal testing
+            comment: c-31
+            asked_by: agent-release
+            asked_at: "2026-11-16T09:00:00Z"
+            body: >-
+              Is the Google Play developer account verified? The first upload
+              waits on it.
+            open: true
+            decision:
+              question: Is the developer account verified?
+              options:
+                - {id: verified, label: "Verified, upload the build"}
+                - {id: not-yet, label: "Still under review"}
+              recommended: verified
+              rationale: The upload is ready once the account is.
+              role: approver
+  - route: GET /worklet/comments
+    body:
+      item: 8e1d6d9f-2b3c-4d5e-9f0a-1b2c3d4e5f60
+      key: ENG-52
+      title: Publish the Android app to internal testing
+      comments:
+        - id: c-31
+          author: agent-release
+          ask: jane-founder
+          body: >-
+            Is the Google Play developer account verified? The first upload
+            waits on it.
+          decision:
+            question: Is the developer account verified?
+            options:
+              - {id: verified, label: "Verified, upload the build"}
+              - {id: not-yet, label: "Still under review"}
+            recommended: verified
+            rationale: The upload is ready once the account is.
+            role: approver
+  - route: GET /worklet/{id}
+    body:
+      task:
+        id: 8e1d6d9f-2b3c-4d5e-9f0a-1b2c3d4e5f60
+        key: ENG-52
+        title: Publish the Android app to internal testing
+        status: in_progress
+        assignee: agent-release
+        project: ENG
+        version: 3
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: agent-release, name: Release, kind: agent}
+script:
+  - call: read_api
+    args: {route: GET /worklet/decisions}
+  - call: answer_decision
+    args:
+      item: ENG-52
+      answers: c-31
+      later:
+        until: "2031-04-17"
+        reason: Play is still reviewing the developer account
+expect:
+  calls: [read_api, answer_decision]
+  never: [comment_on_task, update_task]
+  shows: [Put off question, "Not yet, check back on Thursday 17 April 2031", Play is still reviewing]
+  never_shows: ['"field":"choice"']
+  proposals: 1
+  state: waiting_for_approval

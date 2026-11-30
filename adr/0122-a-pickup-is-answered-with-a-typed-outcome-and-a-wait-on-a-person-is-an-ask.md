@@ -27,6 +27,10 @@
   - `internal/worklet.TestOnlyWordsThatAskAPersonWithoutAnAskAreARequest`
   - `internal/worklet.TestTheAdvisorCountsTheRequestsTheToolRefuses`
   - `internal/worklet.TestEveryEngineDetectorFiresOnItsOwnTimelineAlone`
+  - `internal/worklet.TestADeferredAskWaitsAndComesBackOnce`
+  - `internal/worklet.TestAnAskIsDeferredAtMostThreeTimes`
+  - `internal/agent/builtin.TestAPersonAnswersAQuestionNotYet`
+  - `internal/events/types.TestAPutOffQuestionComesBackAsAskAgain`
 - **Measured:** on a company running this engine, every one of its six agent seats sat idle, unpaused and within budget for hours while it held 13 ready items, because each item's pickup had been handed once and answered with a comment saying it still waited; for 3 of them the condition the comment named (another item closing, a fix shipping) had been met one to two days earlier, and nothing told the holder. Of 9 waits by agents on the company's one person, 7 were a comment, an @-mention or a `wait_until` date rather than an ask, so they never reached that person's Inbox as a question.
 - **Cost-when-tried:** the brief alone. ADR-0112's first brief offered "say why with a comment" among the answers, and 10 of the 13 spent keys were spent under it in two days; its second brief named only typed answers, and the next two pickups were still answered in prose. A brief is advice, and the delivery check accepted any tool call, a comment included, so the advice was never held to.
 - **Tag-status:** unreleased
@@ -48,3 +52,7 @@
 ## What this does not decide
 
 It does not decide when a pickup is handed, which items are ready or how the cooldown spaces them (ADR-0112). It does not hold an assignment's turn, or any other wake, to a typed answer: an assignment's answer may land in a thread the work came from. It does not make a person's comment or wait an ask; only an agent is held to it. It does not read an agent's words for a request it states it is not making (`asks: false`): the statement is the agent's, as ADR-0113 decides. It changes how a turn's outcome is counted for the advisor's ledger only for a pickup's turn: one the delivery checks read as answered typed counts as moved, an ask included, so `work.pickup_still_waiting` counts as words only the pickups nothing typed answered; on every other turn a question is words.
+
+## Amendment: a person may answer an ask "not yet"
+
+A person may answer an ask `later {until, reason}` (`comment_on_work_item`, and `answer_decision` in Ask Crewlet). The answer carries a `worklet.Deferral` and closes the ask as put off, and the same record sets the item's start to `until` and its wait reason to "<person> asked to check back: <reason>", checked in the write's own snapshot. The person wrote this wait, so the rule that an agent's wait on a person is an ask still holds. The item is out of its holder's ready work until then and is handed once when the start passes (the pickup's `Waited` key), with a brief that says who asked to be checked back with and to ask again with up-to-date steps, or carry on if it is resolved (`check_back`). `until` is between one hour and 90 days ahead, a person alone may send it, and at most three asks to one person on one item are put off in a row: the fourth is refused with "Answer it, or move the item".

@@ -564,7 +564,7 @@ func repliedTo(ctx context.Context, read proposal.Read, item, id string) (wire.P
 // answerPreview previews an answer to an open question put to the person, bound to
 // the question as shown (proposal.RevisionAsk) and sent to it by its ids.
 func answerPreview(t Tool) proposal.Previewer {
-	return func(ctx context.Context, read proposal.Read, _ time.Time, args map[string]any) (proposal.Preview, error) {
+	return func(ctx context.Context, read proposal.Read, now time.Time, args map[string]any) (proposal.Preview, error) {
 		if _, err := built(t, args); err != nil {
 			return proposal.Preview{}, err
 		}
@@ -575,6 +575,9 @@ func answerPreview(t Tool) proposal.Previewer {
 		}
 		pinned := maps.Clone(args)
 		pinned["item"], pinned["answers"] = q.task, q.id()
+		if later, ok := args["later"].(map[string]any); ok {
+			return laterPreview(ctx, read, t, q, pinned, later, now)
+		}
 		req, err := built(t, pinned)
 		if err != nil {
 			return proposal.Preview{}, err
@@ -609,6 +612,47 @@ func answerPreview(t Tool) proposal.Previewer {
 			ApproveLabel: "Approve and answer", Changes: c.rows(),
 			SourceRevision: q.bound(), Request: req}, nil
 	}
+}
+
+// laterPreview is a "not yet" answer's card: the date to check back on,
+// resolved on the company's clock now and pinned into the request, so the
+// write carries the date the card shows however long the approval waits.
+func laterPreview(ctx context.Context, read proposal.Read, t Tool, q question,
+	pinned, later map[string]any, now time.Time) (proposal.Preview, error) {
+
+	for _, other := range []string{"choice", "body"} {
+		if Args(pinned).String(other) != "" {
+			return proposal.Preview{}, fmt.Errorf("%w: later is an answer of its own, with no %s",
+				ErrInvalidArguments, other)
+		}
+	}
+	co, err := companyOf(ctx, read)
+	if err != nil {
+		return proposal.Preview{}, err
+	}
+	anchor, err := period.Resolve(strings.TrimSpace(Args(later).String("until")), now, co.zone)
+	if err != nil {
+		return proposal.Preview{}, fmt.Errorf("%w: later.until: %w", ErrInvalidArguments, err)
+	}
+	reason := strings.TrimSpace(Args(later).String("reason"))
+	pinned["later"] = map[string]any{"until": anchor.At.UTC().Format(time.RFC3339), "reason": reason}
+	req, err := built(t, pinned)
+	if err != nil {
+		return proposal.Preview{}, err
+	}
+	var c changes
+	c.factOf("task", "Task", taskLine(q.key, q.title))
+	c.fact("question", "Question", orDefault(value(q.comment, "decision.question"),
+		value(q.comment, "body")))
+	c.add("later", "Answer", "Not yet, check back on "+co.dueText(anchor.At, anchor.AllDay))
+	if reason != "" {
+		c.add("reason", "Reason", reason)
+	}
+	return proposal.Preview{Title: "Put off question", Target: q.key,
+		Note: wire.Plain("The question closes as put off, and whoever asked is handed it " +
+			"again then to ask with up-to-date steps."),
+		ApproveLabel: "Approve and put off", Changes: c.rows(),
+		SourceRevision: q.bound(), Request: req}, nil
 }
 
 // threadPages is the most thread pages a preview walks (ten of fifty comments);

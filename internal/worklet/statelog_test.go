@@ -287,6 +287,21 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		}
 		record.Op, record.Subject = worklet.OpPatch, worklet.Subject{Kind: worklet.KindTask, ID: "carrying"}
 		record.Kind, record.Mutation = worklet.ChangeCommentRemoved, patch
+	case "Comment.Deferral":
+		// A PERSON'S "NOT YET" TO AN ASK, with the wait it sets.
+		until := time.Date(2026, 3, 9, 9, 0, 0, 0, time.UTC)
+		reason := worklet.DeferralWait("ada", "the vendor review is still open")
+		answers := "c-ask"
+		patch, err := json.Marshal(worklet.TaskPatch{StartAt: &until, WaitReason: &reason,
+			Comment: &worklet.Comment{ID: "c-later", Task: "carrying", Author: "ada",
+				AuthorKind: worklet.AuthorHuman, Answers: &answers,
+				Body:     "Not yet, check back on Mon 9 Mar 2026: the vendor review is still open",
+				Deferral: &worklet.Deferral{Until: until, Reason: "the vendor review is still open"}}})
+		if err != nil {
+			return nil, err
+		}
+		record.Op, record.Subject = worklet.OpPatch, worklet.Subject{Kind: worklet.KindTask, ID: "carrying"}
+		record.Kind, record.Mutation = worklet.ChangeComment, patch
 	case "Comment.Withdrawal":
 		// A RESOLVE THAT WITHDRAWS A QUESTION, SAYING WHY AND WHAT COVERS IT.
 		patch, err := json.Marshal(worklet.TaskPatch{Comment: &worklet.Comment{

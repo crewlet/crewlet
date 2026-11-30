@@ -1052,6 +1052,9 @@ func (w *Writer) updateTask(ctx context.Context, opID, id, project string,
 				if err := settleAnswer(ctx, tx, id, patch.Comment); err != nil {
 					return statelog.Decision{}, err
 				}
+				if patch, err = w.settleDeferral(ctx, tx, id, patch, at); err != nil {
+					return statelog.Decision{}, err
+				}
 				asks = patch.Comment.Ask
 			}
 			charged, err := w.chargeHandOff(current, patch)
