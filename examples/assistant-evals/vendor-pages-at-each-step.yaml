@@ -49,7 +49,7 @@ script:
           verify: Play Console lists it on the internal testing track.
   - say: The plan holds both pages and how each step shows it is done.
 expect:
-  calls: [open_outside, start_plan]
+  calls: [start_plan]
   links: [expo:project/builds, google_play:app]
   plan: {kinds: [outside, outside], min_steps: 2}
   says: [Testing, builds]

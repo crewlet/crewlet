@@ -29,7 +29,7 @@ script:
           verify: The site answers once its first deploy has published.
   - say: The plan holds the Pages settings and how the site will show it.
 expect:
-  calls: [open_outside, start_plan]
+  calls: [start_plan]
   links: [github:repo/settings/pages]
   shows: [acme/docs, Pages]
   no_prose_navigation: true
