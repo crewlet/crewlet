@@ -60,6 +60,7 @@ function analytics(
     enabled: false,
     satisfied: true,
     form_complete: true,
+    agents_waiting: [],
     prepare,
     requirements: [
       req({

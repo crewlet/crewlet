@@ -634,15 +634,19 @@ type ToolState struct {
 	// answer; it lives in Go so the screen knows nothing about any app.
 	setup.Guide
 
-	// Satisfied reports that nothing required is outstanding. Not a health
-	// claim: a satisfied integration can still refuse every delivery.
+	// Satisfied reports that the connection itself needs nothing more: no
+	// company requirement is outstanding. An agent's own step is
+	// [ToolState.AgentsWaiting]'s, never this. Not a health claim.
 	Satisfied bool `json:"satisfied"`
 
+	// AgentsWaiting are the agents with a step of their own left before they
+	// can act here, by handle in roster order ([agentsWaiting]).
+	AgentsWaiting []string `json:"agents_waiting"`
+
 	// FormComplete is whether every box the dialog draws is answered (the
-	// company block's requirements and every seat's). Separate from Satisfied:
-	// a GitHub agent with no app is unsatisfied yet has nothing to type, since
-	// both acts producing an app happen at GitHub, so a Continue button there
-	// would open a form that could do nothing.
+	// company block's requirements and every seat's). A GitHub agent with no
+	// app has nothing to type, since both acts producing an app happen at
+	// GitHub, so a Continue button there would open a form that could do nothing.
 	FormComplete bool `json:"form_complete"`
 
 	// InboundPath is where this app's deliveries arrive, PublicURL that path on
@@ -655,11 +659,10 @@ type ToolState struct {
 	// app, so the screen offers the button only where something is behind it.
 	CanProvision bool `json:"can_provision"`
 
-	// SeatsRequired is whether a seat without its own credential leaves the app
-	// unfinished. True for Slack alone: an agent with no Slack app cannot post.
+	// SeatsRequired is whether an agent acts here only through its own app,
+	// so one turned on or started without it is waiting (Slack, GitHub).
 	// Elsewhere a seat credential upgrades a working app (Datadog routes alerts
-	// with no agent accounts), so an empty roster is a choice, and reporting it
-	// as work left put a Continue button on every connected card.
+	// with no agent accounts), so an empty roster is a choice.
 	SeatsRequired bool `json:"seats_required,omitempty"`
 
 	// ManagePath is what a person clicks at the app to delete one agent's app,
@@ -1183,44 +1186,15 @@ func (s *Service) state(company *config.Company, roster *org.Organization,
 			break
 		}
 	}
-	// A tool is satisfied when every seat that has started is. A seat nobody
-	// set up is a company's choice, but only where seats are load-bearing
-	// (SeatsRequired), or an informational roster would leave every connected
-	// card unfinished. Those are the two apps where the roster is the
-	// integration: each Slack agent posts as itself, and a GitHub App is one
-	// bot identity.
+	// The two apps where the roster is the integration: each Slack agent posts
+	// as itself, and a GitHub App is one bot identity.
 	seatsRequired := kind == integration.KindSlack || kind == integration.KindGitHub
-	if seatsRequired {
-		// "No agent can act" differs from any one seat's state: the loop below
-		// only asks about started seats, so a company where nobody has started
-		// would pass vacuously, Connected over "no app of its own yet".
-		working := false
-		for _, seat := range seats {
-			if seat.Satisfied {
-				working = true
-				break
-			}
-		}
-		if len(seats) > 0 && !working {
-			satisfied = false
-		}
-		for _, seat := range seats {
-			// Enrolled or started: two ways of having work outstanding, and
-			// Present catches only the second. A GitHub seat with a `github`
-			// block and no working app is opted in and is the seat the
-			// reconcile reports on; leaving it out split the tag from the
-			// roster.
-			if (seat.Present || seat.Enrolled) && !seat.Satisfied {
-				satisfied = false
-				break
-			}
-		}
-	}
 	state := ToolState{
 		Kind: kind, Configured: configured, Enabled: enabled, Guide: guide,
 		Requirements:  reqs,
 		Seats:         seats,
 		Satisfied:     satisfied,
+		AgentsWaiting: agentsWaiting(seats, seatsRequired, nil),
 		FormComplete:  formComplete,
 		InboundPath:   inboundPath(kind),
 		CanProvision:  s.passes.Serves(kind),
@@ -1349,6 +1323,14 @@ func withLoopFindings(state ToolState, loop loopFound) ToolState {
 	if len(faults) == 0 && loop.unsure == "" {
 		return state
 	}
+	// From the seats as configured: an unconfirmed seat is nobody's step.
+	named := map[string]bool{}
+	for handle, f := range faults {
+		if _, actor := f.Kind.Verdict(); actor != integration.ActorEngine && actor != integration.ActorProvider {
+			named[handle] = true
+		}
+	}
+	state.AgentsWaiting = agentsWaiting(state.Seats, state.SeatsRequired, named)
 	seats := make([]SeatState, 0, len(state.Seats))
 	for _, seat := range state.Seats {
 		if f, named := faults[seat.Handle]; named {
@@ -1366,6 +1348,20 @@ func withLoopFindings(state ToolState, loop loopFound) ToolState {
 	}
 	state.Seats = seats
 	return state
+}
+
+// agentsWaiting are the seats with a step of their own left, in roster order:
+// where agents act only through their own app (seatsRequired), one turned on
+// or started that cannot act; on any app, one a finding names for a person.
+// A seat nobody turned on is the company's choice, never waiting.
+func agentsWaiting(seats []SeatState, seatsRequired bool, named map[string]bool) []string {
+	out := []string{}
+	for _, seat := range seats {
+		if named[seat.Handle] || (seatsRequired && (seat.Present || seat.Enrolled) && !seat.Satisfied) {
+			out = append(out, seat.Handle)
+		}
+	}
+	return out
 }
 
 // loopFound is what the loop last recorded about one surface's seats: its

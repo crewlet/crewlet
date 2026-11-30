@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -177,27 +178,23 @@ func TestASeatWhoseAppKeyDoesNotResolveIsNotSatisfied(t *testing.T) {
 	}
 }
 
-// AN UNFINISHED ROSTER DOES NOT MAKE THE CARD UNFINISHED.
+// AN AGENT WITHOUT ITS OWN APP IS WAITING, AND THE CONNECTION IS NOT.
 //
-// AN AGENT WITHOUT ITS OWN APP ACTS AS NOBODY, so the card must not read
-// Connected over it.
-//
-// This asserted the opposite for one commit, on the reasoning that seats are
-// informational everywhere but Slack. That is true where a seat credential is
-// an upgrade on a working app, and false here: one GitHub App is one bot
-// identity, so an agent with no app of its own has no way to act at all. An
-// operator saw Connected on a card whose only agent could do nothing, and had
-// to open the roster to find out.
-func TestAGitHubSeatWithWorkOutstandingHoldsTheCardOpen(t *testing.T) {
+// One GitHub App is one bot identity, so an agent without its own acts as
+// nobody, and says so in `agents_waiting`. Read as the connection being
+// unfinished, it hid every agent behind a form with nothing left to answer.
+func TestAGitHubSeatWithWorkOutstandingIsWaiting(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seedGitHubApps(t)
 	s.seedGitHub(t)
 
 	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/github", "", nil))
-	if state["satisfied"] != false {
-		t.Fatalf("a GitHub whose agents still have apps to create reports "+
-			"satisfied=%v", state["satisfied"])
+	if state["satisfied"] != true {
+		t.Errorf("satisfied = %v over a connection with every answer", state["satisfied"])
+	}
+	if got := agentsWaiting(t, state); !slices.Equal(got, []string{"builder", "stray"}) {
+		t.Errorf("agents_waiting = %v, want the two started agents that cannot act", got)
 	}
 	if state["seats_required"] != true {
 		t.Errorf("seats_required = %v: an agent without its own app acts as nobody",
@@ -470,15 +467,13 @@ func TestASeatWithNoWebhookSecretHoldsNoPointerToOne(t *testing.T) {
 	}
 }
 
-// A BLOCK IS THE OPT-IN, AND AN OPTED-IN SEAT WITH NO APP IS UNFINISHED.
+// A BLOCK IS THE OPT-IN, AND AN OPTED-IN SEAT WITH NO APP IS WAITING.
 //
-// The two acts that build an agent's app are days apart, and before the first
-// there is nothing on the seat but the tier it will run at. Read as a
-// company's choice not to give this agent GitHub, that state left the card
-// reporting the integration finished over an agent that acts as nobody, while
-// the reconcile, which reports on exactly the seats that have a block, said
-// action was needed. Two surfaces, two answers, one seat.
-func TestASeatEnrolledInGitHubWithNoAppHoldsTheCardOpen(t *testing.T) {
+// Before its first act there is nothing on the seat but the block. Read as a
+// company's choice not to give this agent GitHub, the setup said nobody was
+// waiting while the reconcile, which reports on the seats with a block, said
+// action was needed.
+func TestASeatEnrolledInGitHubWithNoAppIsWaiting(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seedDocument(t, `{
@@ -494,9 +489,8 @@ func TestASeatEnrolledInGitHubWithNoAppHoldsTheCardOpen(t *testing.T) {
 	}`)
 
 	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/github", "", nil))
-	if state["satisfied"] != false {
-		t.Fatalf("a GitHub whose enrolled agent has no app reports satisfied=%v",
-			state["satisfied"])
+	if got := agentsWaiting(t, state); !slices.Equal(got, []string{"coder"}) {
+		t.Fatalf("agents_waiting = %v, want the enrolled agent alone", got)
 	}
 
 	seats := githubSeats(t, s)
@@ -538,8 +532,8 @@ func TestAGitHubCardWithOnlySeatWorkHasNoBoxLeftToFill(t *testing.T) {
 	s.seedGitHub(t)
 
 	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/github", "", nil))
-	if state["satisfied"] != false {
-		t.Fatalf("satisfied = %v, and agents still have apps to create", state["satisfied"])
+	if len(agentsWaiting(t, state)) == 0 {
+		t.Fatal("the premise is wrong: no agent has an app to create")
 	}
 	if state["form_complete"] != true {
 		t.Errorf("form_complete = %v: every box this dialog draws is answered, "+
@@ -603,52 +597,11 @@ func TestAFinishedGitHubSeatNamesItsLogin(t *testing.T) {
 	}
 }
 
-// A GITHUB CARD IS NOT SATISFIED WHILE NO AGENT CAN ACT.
+// AND AN AGENT NOBODY TURNED ON IS NOT WAITING.
 //
-// One GitHub App is one bot identity, so an agent without its own app acts as
-// nobody there. The satisfaction check asked only about seats that had
-// STARTED — which is what lets a company running GitHub for three of its ten
-// agents be finished when those three are — and a company where NOBODY had
-// started passed it vacuously.
-//
-// Measured on a live connect: one agent seat with no app, `satisfied: true`
-// and `seats_required: true` on the same answer, the card reading Connected,
-// and the seat's own row saying "no app of its own yet, so this agent acts as
-// nobody on GitHub".
-func TestAGitHubToolWithNoWorkingAgentIsNotSatisfied(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	// A COMPANY WHERE NOBODY HAS STARTED: the org block is complete and no
-	// seat has an app.
-	s.seedDocument(t, `{
-	  "name": "Acme",
-	  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-	  "integrations": {
-		    "github": {"enabled": true, "webhook_secret": "${GH_SIGN}",
-	               "provisioning": {"org": "crewbed"}}
-	  },
-	  "roles": [{"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu"}]
-	}`)
-	if err := s.vault.Set(t.Context(), "GH_SIGN", "s", testAuthor, secrets.SourceAPI, pinned); err != nil {
-		t.Fatal(err)
-	}
-
-	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/github", "", nil))
-	if state["seats_required"] != true {
-		t.Fatalf("the premise is wrong: seats_required = %v", state["seats_required"])
-	}
-	if state["satisfied"] == true {
-		t.Error("a GitHub card with no agent able to act reported satisfied, " +
-			"which is what a person reads as done")
-	}
-}
-
-// AND A COMPANY RUNNING GITHUB FOR SOME OF ITS AGENTS IS STILL FINISHED.
-//
-// The clause above must not turn the opt-in model into a permanent block: a
-// company whose three enrolled agents are done is done, whatever the other
-// seven chose.
-func TestAGitHubToolWithOneWorkingAgentIsSatisfied(t *testing.T) {
+// The opt-in must not become a permanent block: a company running GitHub for
+// three of its agents is done when those three are, whatever the others chose.
+func TestAGitHubAgentNobodyTurnedOnIsNotWaiting(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seedGitHubApps(t)
@@ -673,10 +626,8 @@ func TestAGitHubToolWithOneWorkingAgentIsSatisfied(t *testing.T) {
 		t.Fatalf("the premise is wrong: sre-lead = %v", seats["sre-lead"])
 	}
 	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/github", "", nil))
-	// NOT satisfied, because `builder` and `stray` are ENROLLED and
-	// unfinished — which is the pre-existing clause, still working.
-	if state["satisfied"] == true {
-		t.Error("a company with enrolled unfinished agents reported satisfied")
+	if got := agentsWaiting(t, state); slices.Contains(got, "sre-lead") || len(got) != 2 {
+		t.Errorf("agents_waiting = %v, want the two started agents and not sre-lead", got)
 	}
 }
 

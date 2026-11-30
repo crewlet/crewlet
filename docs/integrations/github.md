@@ -677,7 +677,7 @@ and corrects the document from what it finds.
 
 **An agent with no app at all is reported too** (it used to give `phase: ready`, `findings: []`), as **one** `approval_required` naming the count and up to three handles, with the whole list beside the sentence (creating an app is the same act for every one). It is not `identity_missing`: the engine can never create an app (a form POST from a page carrying your own GitHub session), so a card reading *Setting up agents* would wait for an act nobody performs.
 
-**The card is not Connected while no agent can act**: one GitHub App is one bot identity. The satisfaction check asks only about seats that have *started* (a company running GitHub for three of ten agents is finished when those three are), but `satisfied: true` with `seats_required: true` is no longer possible when nobody has started.
+**An agent without its app is that agent's step, not the connection's**: one GitHub App is one bot identity, so an agent turned on with no working app is listed in the setup's `agents_waiting`, and the Agents tab says how many wait and draws each one's step on its row. The connection (`satisfied`) is finished once the organization and the webhook secret are answered, so the page lands on the agents rather than a settings form with nothing left to answer.
 
 Every one of these reads as **Action needed**, waiting on a person at GitHub:
 the engine cannot create or install an app for anybody, both being acts in a
