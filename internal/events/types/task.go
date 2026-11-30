@@ -137,7 +137,7 @@ type WorkPickup struct {
 
 	// CheckBack says the wait was a person's "not yet" to the seat's question
 	// on the item: the brief asks for the question again.
-	CheckBack bool `json:"check_back,omitempty"`
+	CheckBack bool `json:"check_back,omitempty"` //wiregate:absent-is-false a brief line drawn only when set
 }
 
 // DeadChange is a change (a pull request) a work item waits on that nothing
