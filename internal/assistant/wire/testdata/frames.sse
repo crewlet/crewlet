@@ -40,7 +40,7 @@ data: {"v":3,"conversation_id":"403212ed-5a4a-586d-8af6-c62411a17c2f","turn_id":
 
 id: 3db96f52-a891-5953-9735-0ae522cf6347.11
 event: card
-data: {"v":3,"conversation_id":"403212ed-5a4a-586d-8af6-c62411a17c2f","turn_id":"3db96f52-a891-5953-9735-0ae522cf6347","seq":11,"at":"2026-10-24T09:41:01.1Z","kind":"card","card":{"card_id":"43bb26d3-527b-5359-a571-e236e4a3f77d","message_id":"78addea6-fc63-505c-827c-0fd10ce55d12","card":{"type":"open_outside","open_outside":{"integration":"google_play","place":"users","label":["Play Console","Users and permissions"],"url":"https://play.google.com/console/developers/users-and-permissions","host":"play.google.com"}}}}
+data: {"v":3,"conversation_id":"403212ed-5a4a-586d-8af6-c62411a17c2f","turn_id":"3db96f52-a891-5953-9735-0ae522cf6347","seq":11,"at":"2026-10-24T09:41:01.1Z","kind":"card","card":{"card_id":"43bb26d3-527b-5359-a571-e236e4a3f77d","message_id":"78addea6-fc63-505c-827c-0fd10ce55d12","card":{"type":"open_outside","open_outside":{"integration":"google_play","place":"users","root":"home","path":"developers/users-and-permissions","declared":true,"label":["Play Console","Users and permissions"],"url":"https://play.google.com/console/developers/users-and-permissions","host":"play.google.com"}}}}
 
 id: 3db96f52-a891-5953-9735-0ae522cf6347.12
 event: card

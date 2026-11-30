@@ -1,10 +1,12 @@
 /**
  * A page at an integration's vendor, as an answer offers it: the vendor's
- * mark, the page in the vendor's words, its host, and Open in new tab. Never
- * opened in place: the page is the vendor's, not this dashboard's.
+ * mark, the page in the vendor's words, its host and path, and Open in new
+ * tab. A page composed from a root and a path is marked apart from a declared
+ * shortcut. Never opened in place: the page is the vendor's.
  */
 
-import { ButtonLink, Card, IconTile, RefusalCard, Text, externalUrl } from "@crewlethq/ui";
+import { Fragment } from "react";
+import { ButtonLink, Card, IconTile, RefusalCard, Tag, Text, externalUrl } from "@crewlethq/ui";
 import { VendorMark } from "@crewlethq/icons";
 import { ExternalLinkGlyph, GlobeGlyph } from "@crewlethq/icons/glyphs";
 import type { AssistantOpenOutsideCard } from "~/contract/assistant.ts";
@@ -18,14 +20,22 @@ function mark(integration: string) {
   return vendor ? <VendorMark vendor={vendor} size="md" /> : <GlobeGlyph size="md" />;
 }
 
-/** `stacked` puts Open in new tab under the title, for a column too narrow to hold both. */
-export function OutsideCard({
-  card,
-  stacked = false,
-}: {
-  card: AssistantOpenOutsideCard;
-  stacked?: boolean;
-}) {
+/** An address that breaks after a `/`, each segment kept whole unless it alone is wider than the line. */
+function breakable(address: string) {
+  return address.split("/").map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && (
+        <>
+          /<wbr />
+        </>
+      )}
+      <span className="outside-card-segment">{part}</span>
+    </Fragment>
+  ));
+}
+
+/** Open in new tab sits under the address, so a long label wraps in full rather than clipping. */
+export function OutsideCard({ card }: { card: AssistantOpenOutsideCard }) {
   const label = card.label.join(" › ");
   // THE ENGINE'S ADDRESS, CHECKED AGAIN: https, no user name, at the host shown.
   const url = externalUrl(card.url);
@@ -57,16 +67,23 @@ export function OutsideCard({
           </IconTile>
         }
         subtitle={
-          <Text variant="caption" tone="secondary" mono>
-            {card.host}
-          </Text>
+          <span className="outside-card-where">
+            {!card.declared && (
+              <Tag size="xs" appearance="quiet">
+                Page at {card.host}
+              </Tag>
+            )}
+            {/* THE HOST AND PATH, never the query: a declared query is the engine's, not a place. */}
+            <Text variant="caption" tone="secondary" mono className="outside-card-address">
+              {breakable(url.host + url.pathname.replace(/\/$/, ""))}
+            </Text>
+          </span>
         }
         subtitlePlacement="below"
-        actions={stacked ? undefined : open}
       >
         <Card.Title>{label}</Card.Title>
       </Card.Header>
-      {stacked && <div className="outside-card-open">{open}</div>}
+      <div className="outside-card-open">{open}</div>
     </Card>
   );
 }

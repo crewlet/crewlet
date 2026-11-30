@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -642,7 +643,7 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 	var request *wire.StepRequest
 	pattern := ""
 	var probe *exec.Request
-	if catalog.TakesValues(place) {
+	if catalog.TakesValues(vendor, place) {
 		req, reqErr := tool.Request(args)
 		if reqErr != nil {
 			return s.refuseBefore(ctx, tool, args, "Not opened", reqErr), nil
@@ -672,19 +673,24 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 			why = "the person may not read this integration's settings"
 		}
 	}
-	// A VALUE THE ATLAS HOLDS, as its entry spells it: a project with no
-	// pipeline the person's atlas search answers opens the vendor's home.
-	if param := catalog.AtlasParam(vendor, place); param != "" {
+	// A VALUE THE ATLAS HOLDS, as its entry spells it, joins the config's. A
+	// pick neither holds is refused where the company holds others, and opens
+	// the vendor's home where it holds none.
+	if param := catalog.AtlasParam(vendor, place); param != "" && !slices.ContainsFunc(values[param],
+		func(v string) bool { return strings.EqualFold(v, which) }) {
 		held := ""
-		for _, key := range s.names.AtlasKeys(ctx, which, atlas.KindPipeline) {
+		for _, key := range s.names.AtlasKeys(ctx, which, atlas.Kind(vendor.Params[param].AtlasKind)) {
 			if v, ok := vendor.AtlasValue(param, values, key); ok && which != "" && strings.EqualFold(v, which) {
 				held = v
 			}
 		}
-		if held != "" {
-			values[param], which = []string{held}, held
-		} else if which = ""; why == "" {
-			why = "the atlas holds no entry for that " + param
+		switch {
+		case held != "":
+			values[param], which = append(values[param], held), held
+		case len(values[param]) == 0:
+			if which = ""; why == "" {
+				why = "the atlas holds no entry for that " + param
+			}
 		}
 	}
 	link, fallback, err := catalog.BuildOutside(vendor, place, values, which)
@@ -699,12 +705,12 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 	s.t.stepEnd(ctx, step, wire.StepDone, "Ready to open", nil, status, size)
 	s.t.emitCard(ctx, catalog.OutsideCard(link), nil)
 	said := "A card opening " + catalog.OutsideSaid(link) + " in a new tab is shown to the person"
-	if link.Place != place.ID {
+	if catalog.FellBack(place, link) {
 		said += ", in place of the page you asked for, because " + why +
-			"; say so and what to open there"
+			"; say in one sentence that this page has no link, and name it as the vendor does"
 	}
-	return toolloop.ToolResult{Output: said + ". Never write its address. It does not answer " +
-		"their question: still state in your reply the facts and steps they asked for."}, nil
+	return toolloop.ToolResult{Output: said + ". Never write its address or the way to it (menus, " +
+		"tabs, clicks). Say in your reply what to do on that page."}, nil
 }
 
 // startPlan answers a start_setup_plan call: the integration's setup and its

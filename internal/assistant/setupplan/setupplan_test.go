@@ -196,7 +196,7 @@ func TestAStepThatMakesAValueAtTheVendorIsOutside(t *testing.T) {
 	in.Setup.Prepare = append(in.Setup.Prepare, setup.Step{ID: "create-a-user-api-token",
 		Text: vendortext.Plain("Create a user API token for the account the sites are reached as."), Yields: "token"})
 	s, _ := setupplan.Step(setupplan.Build(in), "guide-create-a-user-api-token")
-	if s.Kind != wire.PlanOutside || s.Outside == nil || s.Outside.Place != "home" {
+	if s.Kind != wire.PlanOutside || s.Outside == nil || s.Outside.Root != "home" {
 		t.Errorf("a token made at the vendor = %+v, want outside with the vendor's home", s)
 	}
 }
@@ -287,9 +287,9 @@ func TestEveryVendorStepOfAPlanOpensTheCompanysOwnPage(t *testing.T) {
 	}{
 		{"datadog", datadog.Guide().Prepare, outside.Values{"site": {"us5.datadoghq.com"}},
 			"https://us5.datadoghq.com/organization-settings/api-keys"},
-		{"gitlab", gitlab.Guide().Prepare, outside.Values{}, outside.GitLabTokensURL},
+		{"gitlab", gitlab.Guide().Prepare, outside.Values{}, outside.GitLabLegacyToken},
 		{"digitalocean", digitalocean.Guide().Prepare, outside.Values{},
-			"https://cloud.digitalocean.com/account/api/tokens"},
+			"https://cloud.digitalocean.com/account/api/tokens/new"},
 		{"expo", expo.Guide().Prepare, outside.Values{"account_name": {"acme"}},
 			"https://expo.dev/accounts/acme/settings/access-tokens"},
 	}

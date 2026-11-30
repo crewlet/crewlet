@@ -2751,6 +2751,15 @@
             "null"
           ],
           "x-crewlet-secret": true
+        },
+        "project": {
+          "description": "The Google Cloud project ID the client was made in, such as acme-signin. Lets Ask Crewlet link the client's Credentials and Audience pages and that project's API pages. Optional.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
         }
       },
       "type": [
@@ -2788,6 +2797,21 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "console_apps": {
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "description": "Each app's Play Console address as the two numbers in it, by package name: com.acme.mobile: <developer account ID>/<app ID>, the digits after /developers/ and /app/. The developer account must be one of developer_accounts. Lets Ask Crewlet link the app's own console pages. Optional.",
+          "type": [
+            "object",
             "null"
           ]
         },

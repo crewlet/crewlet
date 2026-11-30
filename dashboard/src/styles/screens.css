@@ -10811,3 +10811,20 @@ ul.md-tasks > li > input[type="checkbox"] {
   display: flex;
   padding-top: var(--spacing-2);
 }
+.outside-card-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1) var(--spacing-2);
+  min-width: 0;
+}
+/* A long path wraps at any character rather than widening the card. */
+.outside-card-address {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* A segment moves to the next line whole; it breaks inside only where it alone overflows. */
+.outside-card-segment {
+  display: inline-block;
+  max-width: 100%;
+}

@@ -65,6 +65,9 @@ const plan: AssistantSetupPlanCard = {
       outside: {
         integration: "google_play",
         place: "users",
+        root: "home",
+        path: "developers/users-and-permissions",
+        declared: true,
         label: ["Play Console", "Users and permissions"],
         url: users,
         host: "play.google.com",

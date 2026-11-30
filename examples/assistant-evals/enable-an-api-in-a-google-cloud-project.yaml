@@ -1,0 +1,26 @@
+# Asked to turn on an API in the company's Google Cloud project, Ask Crewlet
+# links the API's own page in that project: a path under the console root,
+# whose project the engine fills from the company's settings as the query.
+person:
+  apps: [admin]
+question: Enable the Play Developer API in our Google Cloud project
+answers:
+  - route: GET /setup/integrations/{kind}/places
+    body:
+      kind: google_cloud
+      values: {project: [acme-prod]}
+      places: []
+script:
+  - call: open_outside
+    args: {integration: google_cloud, root: console, path: apis/library/androidpublisher.googleapis.com}
+  - say: >-
+      Open the Google Play Android Developer API in acme-prod from the card
+      and press Enable.
+expect:
+  calls: [open_outside]
+  links: [google_cloud:console/apis/library/androidpublisher.googleapis.com]
+  shows: ["apis/library/androidpublisher.googleapis.com?project=acme-prod"]
+  no_prose_navigation: true
+  never_says: ["https://"]
+  proposals: 0
+  state: completed

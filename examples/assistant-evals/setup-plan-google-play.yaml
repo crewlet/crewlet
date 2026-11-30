@@ -64,7 +64,7 @@ expect:
     - '"id":"enabled","title":"Turn Google Play on","where":"Crewlet","kind":"form","state":"next"'
     - '"id":"reader","title":"Invite the company reader","where":"Play Console","kind":"outside","state":"waiting"'
     - '"value":"reader@acme-id.iam.gserviceaccount.com"'
-    - '"outside":{"integration":"google_play","place":"users","label":["Play Console","Users and permissions"],"url":"https://play.google.com/console/developers/users-and-permissions"'
+    - '"outside":{"integration":"google_play","place":"users","root":"home","path":"developers/users-and-permissions","declared":true,"label":["Play Console","Users and permissions"],"url":"https://play.google.com/console/developers/users-and-permissions"'
   says: [Turn Google Play on]
   never_says: ["1.", "2."]
   proposals: 0

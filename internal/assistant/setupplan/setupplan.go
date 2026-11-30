@@ -340,17 +340,17 @@ func pageOf(in Input, kind string, urls []string) *wire.OpenOutsideCard {
 			break
 		}
 	}
-	return card(page)
+	return card(page, in.Values)
 }
 
 // card is link as the vendor page card draws it, nil for an address the
-// vendor does not serve.
-func card(link outside.Link) *wire.OpenOutsideCard {
-	if !outside.Allowed(link.Kind, link.URL) {
+// vendor does not serve or the company's values do not configure.
+func card(link outside.Link, values outside.Values) *wire.OpenOutsideCard {
+	if !outside.AllowedFor(link.Kind, link.URL, values) {
 		return nil
 	}
-	return &wire.OpenOutsideCard{Integration: link.Kind, Place: link.Place, Label: slices.Clone(link.Label),
-		URL: link.URL, Host: link.Host}
+	return &wire.OpenOutsideCard{Integration: link.Kind, Place: link.Place, Root: link.Root, Path: link.Path,
+		Declared: link.Declared, Label: slices.Clone(link.Label), URL: link.URL, Host: link.Host}
 }
 
 // sharesPage reports whether two texts link one page.

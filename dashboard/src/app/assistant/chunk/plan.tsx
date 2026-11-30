@@ -384,7 +384,7 @@ function StepBody({
     case "outside":
       return (
         <span className="setup-plan-task">
-          {step.outside && <OutsideCard card={step.outside} stacked />}
+          {step.outside && <OutsideCard card={step.outside} />}
           {step.copy && step.copy.length > 0 && (
             <span className="setup-plan-copy">
               {step.copy.map((c) => (

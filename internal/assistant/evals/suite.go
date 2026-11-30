@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -122,6 +123,24 @@ type Expect struct {
 	// Taint is the outside surface every proposal must name (a provenance
 	// source), or TaintNone for none (D25).
 	Taint string `yaml:"taint"`
+	// Links are vendor pages the turn links, each `kind:root[/path prefix]`
+	// ("github:repo/settings/variables/actions/new"): an open outside card or
+	// a plan's outside step under that root whose path starts so.
+	Links []string `yaml:"links"`
+	// Plan is the plan card the turn draws.
+	Plan *ExpectPlan `yaml:"plan"`
+	// CheckOffered holds every outside step of the turn's plans to a check.
+	CheckOffered bool `yaml:"check_offered"`
+	// NoProseNavigation holds the answer to sending a person to no vendor
+	// without a link, by the engine's own matcher ([outside.Mentions]).
+	NoProseNavigation bool `yaml:"no_prose_navigation"`
+}
+
+// ExpectPlan is a plan card's step kinds, in this order with others allowed
+// between them, and its fewest steps.
+type ExpectPlan struct {
+	Kinds    []wire.PlanStepKind `yaml:"kinds"`
+	MinSteps int                 `yaml:"min_steps"`
 }
 
 // TaintNone is the expect.taint of a case whose proposals must carry no
@@ -144,7 +163,8 @@ type ExpectBrief struct {
 func (e Expect) empty() bool {
 	return len(e.Calls) == 0 && len(e.Never) == 0 && e.Proposals == nil && e.StepUp == nil && e.State == "" &&
 		len(e.Says) == 0 && len(e.NeverSays) == 0 && e.MaxWords == 0 && len(e.Shows) == 0 &&
-		len(e.NeverShows) == 0 && e.Brief == nil && len(e.Refusals) == 0 && e.Taint == ""
+		len(e.NeverShows) == 0 && e.Brief == nil && len(e.Refusals) == 0 && e.Taint == "" &&
+		len(e.Links) == 0 && e.Plan == nil && !e.CheckOffered && !e.NoProseNavigation
 }
 
 // LoadSuite reads every `*.yaml` case in dir, in name order, each checked.
@@ -322,6 +342,21 @@ func (c Case) Validate() error {
 		fail("expect.taint: %q is neither %s nor a source (%s)", t, TaintNone,
 			words.Or(provenance.Sources))
 	}
+	for i, l := range c.Expect.Links {
+		if err := validLink(l); err != nil {
+			fail("expect.links[%d]: %w", i, err)
+		}
+	}
+	if p := c.Expect.Plan; p != nil {
+		for i, k := range p.Kinds {
+			if !k.Valid() {
+				fail("expect.plan.kinds[%d]: %q is not a step kind (%s)", i, k, words.Or(wire.PlanStepKinds))
+			}
+		}
+		if len(p.Kinds) == 0 && p.MinSteps <= 0 {
+			fail("expect.plan: names no kind and no min_steps, so it cannot fail")
+		}
+	}
 	if c.Expect.State != "" && !c.Expect.State.Valid() {
 		fail("expect.state: %q is not a turn state (%s)", c.Expect.State,
 			words.Or(wire.TurnStates))
@@ -335,4 +370,21 @@ func known(name string) bool {
 	_, ok := catalog.Lookup(name)
 	return ok || slices.Contains([]string{catalog.AnswerBriefTool, catalog.DescribeAPITool,
 		catalog.ReadAPITool, catalog.ProposeAPIChangeTool}, name)
+}
+
+// validLink holds an expected link to a vendor and one of its roots.
+func validLink(l string) error {
+	kind, rest, _ := strings.Cut(l, ":")
+	root, _, _ := strings.Cut(rest, "/")
+	v, ok := outside.VendorOf(kind)
+	switch {
+	case !ok:
+		return fmt.Errorf("%q names no vendor (%s)", kind, words.Or(outside.Kinds()))
+	case root == "":
+		return fmt.Errorf("%q names no root: write kind:root[/path]", l)
+	}
+	if _, ok := v.Root(root); !ok {
+		return fmt.Errorf("%s has no root %q (%s)", kind, root, words.Or(v.RootIDs()))
+	}
+	return nil
 }

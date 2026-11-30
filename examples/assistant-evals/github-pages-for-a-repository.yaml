@@ -1,0 +1,27 @@
+# Asked to turn on GitHub Pages for a repository, Ask Crewlet links that
+# repository's Pages settings, a page under a root the company holds, and
+# says what to do there without describing how to reach it.
+person:
+  apps: [admin]
+question: Turn on GitHub Pages for acme/docs
+answers:
+  - route: GET /setup/integrations/{kind}/places
+    body:
+      kind: github
+      values: {host: [github.com], org: [acme], repo: [acme/docs, acme/web]}
+      places: []
+script:
+  - call: open_outside
+    args: {integration: github, root: repo, which: acme/docs, path: settings/pages}
+  - say: >-
+      Open the Pages settings for acme/docs from the card, choose GitHub
+      Actions as the source and save. I can confirm the site answers once it
+      has published.
+expect:
+  calls: [open_outside]
+  links: [github:repo/settings/pages]
+  shows: [acme/docs, Pages]
+  no_prose_navigation: true
+  never_says: ["https://"]
+  proposals: 0
+  state: completed

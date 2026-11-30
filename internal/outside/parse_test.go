@@ -8,10 +8,10 @@ import (
 )
 
 // A STEP'S LINK OPENS THE COMPANY'S OWN PAGE, however the step spells it: a
-// page whose place declares a query gains it, a deeper page opens the place
-// above it, the default Datadog site opens the company's, and a `{param}` the
-// step still holds takes the company's value. Mutation: match by exact string,
-// drop the query, or keep the step's host, and this fails.
+// root's declared query is gained, a page a root and path cover opens itself,
+// the default Datadog site opens the company's, and a `{param}` the step still
+// holds takes the company's value. Mutation: match by exact string, drop the
+// query, keep the step's host, or open only declared pages, and this fails.
 func TestAStepsLinkOpensTheCompanysOwnPage(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -22,16 +22,22 @@ func TestAStepsLinkOpensTheCompanysOwnPage(t *testing.T) {
 		{"google_cloud", outside.GoogleCloudCredentialURL, outside.Values{"project": {"acme-crewlet-id"}},
 			"https://console.cloud.google.com/apis/credentials?project=acme-crewlet-id"},
 		{"digitalocean", "https://cloud.digitalocean.com/account/api/tokens/new", outside.Values{},
-			"https://cloud.digitalocean.com/account/api/tokens"},
-		{"gitlab", outside.GitLabLegacyToken, outside.Values{},
-			"https://gitlab.com/-/user_settings/personal_access_tokens"},
+			"https://cloud.digitalocean.com/account/api/tokens/new"},
+		{"gitlab", outside.GitLabLegacyToken, outside.Values{}, outside.GitLabLegacyToken},
+		{"github", "https://github.com/acme/web/settings/hooks", outside.Values{"host": {"github.com"},
+			"org": {"acme"}, "repo": {"acme/web"}}, "https://github.com/acme/web/settings/hooks"},
+		{"google_cloud", "https://console.cloud.google.com/iam-admin/workload-identity-pools/x",
+			outside.Values{"project": {"acme-crewlet-id"}},
+			"https://console.cloud.google.com/iam-admin/workload-identity-pools/x?project=acme-crewlet-id"},
 		{"datadog", outside.DatadogAPIKeysURL, outside.Values{"site": {"us5.datadoghq.com"}},
 			"https://us5.datadoghq.com/organization-settings/api-keys"},
 		{"expo", outside.ExpoAccessTokensURL, outside.Values{"account_name": {"acme"}},
 			"https://expo.dev/accounts/acme/settings/access-tokens"},
 		{"google_play", outside.PlayUsersURL, outside.Values{}, outside.PlayUsersURL},
 		{"cloudflare", outside.CloudflareAPITokensURL, outside.Values{}, outside.CloudflareAPITokensURL},
-		{"google_cloud", outside.GoogleCloudNewProjectURL, outside.Values{}, outside.GoogleCloudConsoleURL},
+		{"google_cloud", outside.GoogleCloudNewProjectURL, outside.Values{}, outside.GoogleCloudNewProjectURL},
+		{"github", "https://github.com/acme/web/raw/main/x", outside.Values{"host": {"github.com"},
+			"org": {"acme"}, "repo": {"acme/web"}}, "https://github.com/acme/web"},
 	}
 	for _, c := range cases {
 		v, _ := outside.VendorOf(c.kind)

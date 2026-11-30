@@ -32,7 +32,23 @@ func Requirements(c *config.Company) []setup.Requirement {
 			Name: "View app information and download bulk reports (read-only)"},
 			vendortext.Of(vendortext.UI("Users and permissions", "Invite new users", "Account permissions").At(usersURL)),
 			vendortext.Plain("enough to read every app, vitals and the monthly reports bucket; it changes nothing."))...)
+	out = append(out, consoleApp(c))
 	return append(out, googlegrowth.AdminSignIn(string(Kind), "a Play Console admin")...)
+}
+
+// consoleApp asks for an app's Play Console address, whose two numbers every
+// app page in Play Console is addressed by and Play's API never returns.
+func consoleApp(c *config.Company) setup.Requirement {
+	r := setup.Requirement{Field: "console_app", Label: "An app's Play Console address", Kind: setup.KindText,
+		ConfigPath: "integrations.google_play.console_apps", Shape: setup.ShapePlayConsoleApp,
+		Format: "com.acme.mobile https://play.google.com/console/u/0/developers/…/app/…/app-dashboard",
+		Hint:   vendortext.Plain("The package name, a space, then the app's address in Play Console."),
+		More: vendortext.Plain("Optional, one app at a time. Crewlet keeps the two numbers in the address, so " +
+			"Ask Crewlet can link the app's own pages.")}
+	if c != nil && c.Integrations.GooglePlay != nil && len(c.Integrations.GooglePlay.ConsoleApps) > 0 {
+		r.Present = true
+	}
+	return r
 }
 
 // Guide is what the connect form says around its fields.

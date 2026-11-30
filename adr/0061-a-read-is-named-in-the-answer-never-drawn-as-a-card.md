@@ -17,8 +17,8 @@
   - `Thread.test.tsx`
   - `inert.test.tsx`
   - `components/InlineToken.test.tsx` (`checked links`), `lib/markdown.test.tsx` (`prose`), `routes/chatlet/Room.test.tsx` (`a message's links`) and `routes/live/Executors.test.tsx` (`a parked run's question opens only what the dashboard built`)
-  - for the amendment below, `internal/outside.TestEveryPlaceIsAClosedAddressOnTheVendorsHosts`
-  - `internal/outside.TestAPlacesValuesAreOnlyTheCompanys`
+  - for the amendment below, `internal/outside.TestEveryRootAndShortcutIsAClosedAddress`
+  - `internal/outside.TestAPagesValuesAreOnlyTheCompanys`
   - `internal/outside.TestAnAddressOffTheVendorsHostsIsRefused`
   - `internal/outside.TestAnAtlasValueIsReadUnderTheCompanysAccount`
   - `internal/api/setupapi.TestAnIntegrationsVendorPagesAreTheCompanysOwn`
@@ -27,8 +27,17 @@
   - `internal/assistant.TestAPlaceOutsideTheClosedSetIsRefused`
   - the dashboard's `outsideCard.test.tsx`
   - `internal/assistant.TestAPlaceWithADefaultReadsTheCompanysValue`
-  - `internal/outside.TestADatadogPlaceOpensOnlyAtTheCompanysSite`
+  - `internal/outside.TestADatadogPageOpensOnlyAtTheCompanysSite`
   - `internal/assistant.TestAnExpoProjectsBuildsAreTheAtlasEntrysOwn`
+  - for the second amendment, `internal/outside.TestAPathCannotLeaveTheCompanysRoot`
+  - `internal/outside.TestEveryVendorRefusesItsSignInAndDownloadPaths`
+  - `internal/outside.TestADocsPageEveryIntegrationLinksIsAShortcut`
+  - `internal/outside.TestAModelNeverSuppliesAQuery`
+  - `internal/outside.TestAComposedPageIsLabelledFromItsRootAndPath`
+  - `internal/outside.TestASelfHostedCodeHostOpensAtItsOwnHost`
+  - `internal/outside.TestAPlayConsoleAppIsItsPackageBesideItsNumbers`
+  - `internal/assistant.TestARepositoryPageOpensFromItsRootAndAPath`
+  - `internal/assistant.TestAnInjectedRepositoryOrPathIsRefused`
 - **Cost-when-tried:** the drawer drew a folded card for every read a turn made. An answer on the Inbox that read two tasks, a table and an agent, and then both tasks again, stood six cards of about 140px each between the reader and the answer in a 560px drawer, each saying its key twice (in its summary and as its link's label), and the same record twice. An answer on Company › Brand added a blue notice per read and table cards whose CSV, XLSX and link wrapped onto a second line or not depending on the length of the title.
 - **Tag-status:** unreleased
 
@@ -289,3 +298,28 @@ host with the company's words in its query. A host list alone does not
 stop the second; a closed set of addresses filled only from the company's
 own values does.
 
+## Amendment: an outside page is a root the company holds plus a path
+
+The closed set of places becomes a closed set of **roots**: an https host
+the vendor declares and leading segments filled only from the company's
+values (config, or a record the engine wrote from the vendor's API: a
+repository under the configured organization, a seat's GitHub App, a Play
+Console app's id). A model may extend a root with a path held to one grammar
+(unreserved characters, never a leading dot, at most 8 segments and 160
+bytes, no credential shape), never a host, a bound segment, a query or a fragment. A
+root's declared query is filled from bound values only (the Google Cloud
+console's `?project=`). Each vendor declares the tails it refuses: sign-in,
+consent, install, download and off-host redirects, refused wherever such a
+run of segments reaches into the path. A host the company configures (a
+self-hosted code host, a Jira or Confluence site, a Mattermost server, the
+AWS home region's console) joins that vendor's hosts for that company alone. Places stay as shortcuts
+that give a path its vendor's words. The model reads the label, the host and
+its own path; the label is built only from the root's words, the bound values
+and the path, and the card marks a composed page "Page at <host>" so it reads
+apart from a declared one.
+
+**Why not a host allowlist with any path and query.** The query is where
+prefill, consent and redirect targets live. **Why not more places.** Every
+docs page is then a code change, and the next page is unreachable until
+someone lists it. The grammar makes any page under the company's own space
+reachable, and the binding keeps every page the company's.
