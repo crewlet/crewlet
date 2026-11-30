@@ -199,9 +199,12 @@ export function ArtifactPage({ id, standalone = false }: { id: string; standalon
   // THE STAR IS IN THIS PAGE'S MORE MENU, beside Pin, so the frame draws none.
   useOwnStar();
 
-  // THE SHEET AND THE DATA PANEL write as the dashboard; a page's bridge
-  // writes as the page's version, through a store of its own (ViewTab).
-  const store = useDataStore(id, { via: "dashboard" }, live === true && keepsData(head!));
+  // THE SHEET AND THE DATA PANEL write as the dashboard, and each offers a
+  // Retry of a write nobody could confirm; a page's bridge writes as the
+  // page's version, through a store of its own (ViewTab).
+  const store = useDataStore(id, { via: "dashboard" }, live === true && keepsData(head!), {
+    offersRetry: true,
+  });
   const bridgeStores = useRef(new Set<ArtifactDataStore>());
   // WHO ASKS AGAIN WHEN A COMMENT MOVES: the page's comments, while it is drawn.
   const commentsMoved = useRef(new Set<() => void>());

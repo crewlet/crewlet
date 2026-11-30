@@ -98,6 +98,7 @@ function draw(
     clientID: "client-1",
     newKey: () => "key",
     write,
+    offersRetry: true,
   });
   render(
     <SheetView

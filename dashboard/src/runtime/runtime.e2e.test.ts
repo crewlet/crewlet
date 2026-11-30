@@ -7,6 +7,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { eventually } from "~/test/settle.ts";
 import {
   MemoryEngine,
   openPage,
@@ -73,23 +74,36 @@ beforeAll(async () => {
 });
 afterAll(() => page.close());
 
-/** The next delivery a subscription makes that satisfies `ready`. */
-function delivered(
+/**
+ * The first delivery a new subscription makes that satisfies `ready`, within
+ * the suite's wait bound (`eventually`): one that never comes fails the case
+ * with what was delivered, not at the runner's case timeout.
+ */
+async function delivered(
   collection: string,
   ready: (docs: { id: string; data: Record<string, unknown> }[]) => boolean,
 ): Promise<{ id: string; data: Record<string, unknown> }[]> {
-  return new Promise((resolve, reject) => {
-    const stop = pageRuntime()
-      .data.collection(collection)
-      .subscribe(
-        (docs) => {
-          if (!ready(docs)) return;
-          queueMicrotask(() => stop());
-          resolve(docs);
-        },
-        (err) => reject(err),
-      );
-  });
+  const seen: { id: string; data: Record<string, unknown> }[][] = [];
+  let refused: unknown = null;
+  const stop = pageRuntime()
+    .data.collection(collection)
+    .subscribe(
+      (docs) => seen.push(docs),
+      (err) => (refused = err),
+    );
+  try {
+    return await eventually(() => {
+      if (refused !== null) throw refused;
+      const found = seen.find(ready);
+      expect(
+        found,
+        `a delivery of ${collection} the case waits for, among ${seen.length}`,
+      ).toBeDefined();
+      return found!;
+    });
+  } finally {
+    stop();
+  }
 }
 
 describe("a page", () => {
@@ -160,5 +174,39 @@ describe("a page", () => {
 
   test("reads the schema the collections were declared with", async () => {
     expect((await pageRuntime().data.schema()).map((c) => c.name)).toEqual(["vendors", "payroll"]);
+  });
+
+  // A WRITE NOBODY COULD CONFIRM MAY HAVE LANDED, and a page cannot send it
+  // again under its key: the host reads what it names at once, so a
+  // subscription shows what the engine holds rather than the page's value
+  // pending for good, and the page is told that sent again it would be new.
+  test("is shown what landed of a write nobody could confirm, and told a resend is new", async () => {
+    const collection = pageRuntime().data.collection("vendors");
+    const seen: { score: unknown; pending: boolean }[] = [];
+    const stop = collection.subscribe((docs) => {
+      const v1 = docs.find((d) => d.id === "v1");
+      if (v1) seen.push({ score: v1.data["score"], pending: v1.pending });
+    });
+    // EACH WAIT IS THE SUITE'S BOUNDED ONE (`eventually`): a delivery that
+    // never comes fails with what was seen, not at the runner's case timeout.
+    await eventually(() => expect(seen.length).toBeGreaterThan(0));
+    const held = seen[0]!.score as number;
+    engine.lostAnswers = 1;
+    const refusal = await collection.merge("v1", { score: held + 1 }).then(
+      () => null,
+      (err: PageError) => err,
+    );
+    expect(refusal).toMatchObject({
+      code: "unavailable",
+      message: "This change could not be confirmed. Sending it again makes a new one.",
+    });
+    await eventually(() =>
+      expect(seen).toEqual([
+        { score: held, pending: false },
+        { score: held + 1, pending: true },
+        { score: held, pending: false },
+      ]),
+    );
+    stop();
   });
 });

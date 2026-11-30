@@ -1,17 +1,30 @@
 /**
  * A page artifact before it has a frame: while its ticket is minted it shows
  * the frame's own placeholder, and a refused ticket is said as the frame says
- * a page that failed to start, in the one box the page will fill.
+ * a page that failed to start, in the one box the page will fill. Once it has
+ * one, its host is told the frame's grant, and the store it holds for the page
+ * keeps no write for a Retry.
  */
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { RestError, type ArtifactDetail } from "~/protocol/index.ts";
+import { RestError, type ArtifactDetail, type ArtifactFrame } from "~/protocol/index.ts";
 import { mintFrame } from "~/lib/artifacts/api.ts";
+import type { ArtifactDataStore } from "~/lib/artifacts/datastore.ts";
+import type { KeyedRequest } from "~/lib/keyedWrite.ts";
 import { FrameView } from "./FrameView.tsx";
 
-vi.mock("~/lib/artifacts/api.ts", () => ({ mintFrame: vi.fn(), reportReady: vi.fn() }));
+vi.mock("~/lib/artifacts/api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/lib/artifacts/api.ts")>()),
+  mintFrame: vi.fn(),
+  reportReady: vi.fn(),
+}));
+// NOBODY CAN CONFIRM A WRITE here, as when its answer was lost on the way back.
+vi.mock("~/lib/keyedWrite.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/lib/keyedWrite.ts")>()),
+  keyedWrite: async (req: KeyedRequest) => ({ kind: "unknown", key: req.key ?? "", text: "Lost." }),
+}));
 // The frame itself is the design system's: what matters here is what this
 // view hands it, so the minted page's frame is caught rather than loaded.
 const framed: { props: Record<string, unknown> | null } = { props: null };
@@ -56,6 +69,20 @@ const room = {
   state: { kind: "joined", role: "owner", session: "s-reader" },
   roster: { members: new Map(), counts: null, truncated: false },
 } as never;
+
+/** A frame the engine minted for version 2, granting what a case says. */
+const MINTED: ArtifactFrame = {
+  frame_url: "https://a3.artifacts.example.net/t/x/index.html#n=abc",
+  origin: "https://a3.artifacts.example.net",
+  version: 2,
+  expires_at: "2026-10-20T12:00:00Z",
+  sandbox: "allow-scripts",
+  allow: "",
+  mode: "per_artifact",
+  nonce: "abc",
+  document: "index.html",
+  capabilities: [],
+};
 
 function mount(className?: string) {
   return render(
@@ -133,18 +160,7 @@ test("an engine nobody heard from is said in the reader's words, not the transpo
 // are told the same.
 test("the page's host tells it the frame's grant, not the head's declaration", async () => {
   framed.props = null;
-  vi.mocked(mintFrame).mockResolvedValue({
-    frame_url: "https://a3.artifacts.example.net/t/x/index.html#n=abc",
-    origin: "https://a3.artifacts.example.net",
-    version: 2,
-    expires_at: "2026-10-20T12:00:00Z",
-    sandbox: "allow-scripts",
-    allow: "",
-    mode: "per_artifact",
-    nonce: "abc",
-    document: "index.html",
-    capabilities: ["assets", "identity"],
-  });
+  vi.mocked(mintFrame).mockResolvedValue({ ...MINTED, capabilities: ["assets", "identity"] });
   mount();
   await waitFor(() => expect(framed.props).not.toBeNull());
   const sent: Record<string, unknown>[] = [];
@@ -153,4 +169,25 @@ test("the page's host tells it the frame's grant, not the head's declaration", a
   } as unknown as MessagePort;
   (framed.props!["onReady"] as (port: MessagePort) => void)(port);
   expect(sent[0]).toMatchObject({ type: "bridge.init", capabilities: ["assets", "identity"] });
+});
+
+// A PAGE IS OFFERED NO RETRY (its host mints a key for every call), so the
+// store its frame holds keeps no write for one.
+test("the page's store keeps no write for a Retry the page is never offered", async () => {
+  vi.mocked(mintFrame).mockResolvedValue({ ...MINTED, capabilities: ["db"] });
+  const stores = new Set<ArtifactDataStore>();
+  render(
+    <FrameView
+      detail={detail}
+      version={2}
+      room={room}
+      presence={{ at: () => {} }}
+      bridgeStores={stores}
+    />,
+  );
+  await waitFor(() => expect(stores.size).toBe(1));
+  const [store] = [...stores];
+  const ops = [{ op: "merge", collection: "rows", doc: "r1", fields: { name: "New" } } as const];
+  expect(await store!.write([...ops])).toMatchObject({ verdict: "unknown" });
+  expect(store!.unsettledCount).toBe(0);
 });

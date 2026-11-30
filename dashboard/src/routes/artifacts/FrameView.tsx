@@ -153,7 +153,12 @@ export function FrameView({
   const minted = frame.data;
   const capabilities = useMemo(() => minted?.capabilities ?? [], [minted]);
   const needsData = capabilities.includes("db") || capabilities.includes("state");
-  const store = useDataStore(detail.id, { via: "bridge", version }, needsData);
+  // A PAGE IS OFFERED NO RETRY: its host mints a key for every call, so the
+  // same ops sent again are a new write, and a write kept for a Retry would
+  // be kept for nobody.
+  const store = useDataStore(detail.id, { via: "bridge", version }, needsData, {
+    offersRetry: false,
+  });
   // THE PAGE'S STORE HEARS THE ROOM the viewer joined: the page's own store
   // writes as its version, and reads the same pushes as the sheet's.
   useEffect(() => {

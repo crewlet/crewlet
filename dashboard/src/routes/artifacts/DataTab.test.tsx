@@ -75,6 +75,7 @@ function draw(answers: KeyedAnswer[]) {
     clientID: "client-1",
     newKey: () => "key",
     write: async () => answers.shift()!,
+    offersRetry: true,
   });
   render(
     <DataTab

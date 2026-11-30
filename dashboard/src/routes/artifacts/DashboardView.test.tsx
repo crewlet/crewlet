@@ -234,6 +234,7 @@ function dataStore(): ArtifactDataStore {
     write: async () => {
       throw new Error("a board writes nothing");
     },
+    offersRetry: true,
   });
 }
 

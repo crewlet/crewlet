@@ -37,14 +37,20 @@
  * settles it or the engine's body for those documents is next read (a push
  * carrying one, or a read this store makes), which then takes its place. It
  * is kept, with its operation key, for a Retry that draws it again and sends
- * exactly it again, which the engine applies once. A refusal of that Retry
- * settles nothing either, as the design reference's retry rule holds of every
- * refusal of a key sent again: the engine checks access and takes the write
- * budget before it looks the key up, so such a refusal says nothing of an
- * earlier sending. A spent budget keeps the write for Retry, which can be
- * answered once the budget refills; any other refusal (access, a trashed or
- * deleted artifact, the applier's verdict) lets it go, since sending it again
- * cannot change that answer, and the store reads its documents at once.
+ * exactly it again, which the engine applies once, where the store's holder
+ * offers one ([DataStoreOptions.offersRetry]: the sheet and the Data panel
+ * do). A page's bridge offers none, as it mints a key for every call a page
+ * makes, so nothing is kept there: the store reads the write's documents at
+ * once, and the page is told that sending it again makes a new write.
+ *
+ * A refusal of a Retry settles nothing either, as the design reference's
+ * retry rule holds of every refusal of a key sent again: the engine checks
+ * access and takes the write budget before it looks the key up, so such a
+ * refusal says nothing of an earlier sending. A spent budget keeps the write
+ * for Retry, which can be answered once the budget refills; any other refusal
+ * (access, a trashed or deleted artifact, the applier's verdict) lets it go,
+ * since sending it again cannot change that answer, and the store reads its
+ * documents at once.
  *
  * # A new row is not written until the engine can take it
  *
@@ -119,7 +125,9 @@ export type WriteResult =
    */
   | { verdict: "rate_limited"; reason: string; retryAfterMs?: number }
   /**
-   * Nobody could establish whether it landed; Retry sends exactly it again.
+   * Nobody could establish whether it landed. A Retry sends exactly it again
+   * where the store's holder offers one; where it offers none, the store reads
+   * its documents at once and `reason` says that sent again it is a new write.
    * `retryAfterMs` is the wait the engine named before it may be sent again
    * (the unknown answer's), absent where it named none, when nothing may send
    * it again on a timer.
@@ -206,6 +214,17 @@ export interface DataStoreOptions {
   write?: (req: KeyedRequest) => Promise<KeyedAnswer>;
   /** Mints an operation key for a new write. */
   newKey: () => string;
+  /**
+   * Whether the screens the store is held for offer the reader a Retry of a
+   * write nobody could confirm, sending it again under its own key (the
+   * sheet's and the Data panel's strips do). Where none is offered (a page's
+   * bridge, which mints a key for every call), no write is kept for one: its
+   * documents are read at once instead. Nor is a mark kept on a cell of a
+   * write that failed, which only those strips draw and dismiss: a page hears
+   * a write's end from its answer, and a mark nothing reads would stand per
+   * failed cell for as long as the store does.
+   */
+  offersRetry: boolean;
 }
 
 const cellKey = (collection: string, doc: string, field: string) =>
@@ -232,6 +251,7 @@ export class ArtifactDataStore {
   private readonly clientID: string;
   private readonly send: (req: KeyedRequest) => Promise<KeyedAnswer>;
   private readonly newKey: () => string;
+  private readonly offersRetry: boolean;
 
   private schemaAnswer: DataSchemaAnswer | null = null;
   private schemaError: QueryError | null = null;
@@ -257,7 +277,7 @@ export class ArtifactDataStore {
    * refused it, or that nobody could confirm it.
    */
   private addNoticeText: string | null = null;
-  /** Writes nobody could confirm, kept for a Retry. */
+  /** Writes nobody could confirm, kept for a Retry: none where the holder offers none. */
   private readonly unsettled: Write[] = [];
   /**
    * Cells marked as changes nobody could confirm and no Retry will send, by
@@ -283,6 +303,7 @@ export class ArtifactDataStore {
     this.clientID = options.clientID;
     this.send = options.write ?? keyedWrite;
     this.newKey = options.newKey;
+    this.offersRetry = options.offersRetry;
     this.pending.subscribe(() => {
       // A MARK DISMISSED, OR CLEARED BY AN EDIT OF ITS CELL, is no longer counted.
       for (const [key, mark] of this.unconfirmedMarks)
@@ -612,10 +633,12 @@ export class ArtifactDataStore {
   }
 
   private applyDoc(collection: string, doc: DataDoc): void {
+    // READ, NEWER OR NOT: what the store holds of it is the engine's body,
+    // and in a collection it holds none of (a page that writes rows it never
+    // subscribed to) what the write drew is drawn by nobody.
+    this.gaveWay(collection, doc.id);
     const c = this.collections.get(collection);
     if (!c) return;
-    // READ, NEWER OR NOT: what the store holds of it is the engine's body.
-    this.gaveWay(collection, doc.id);
     if ((c.versions.get(doc.id) ?? -1) >= doc.version) return;
     c.versions.set(doc.id, doc.version);
     if (doc.deleted) c.docs.delete(doc.id);
@@ -818,6 +841,7 @@ export class ArtifactDataStore {
     const answer = await this.send(write.request);
     const result = resultOf(answer);
     if (this.stopped) return result;
+    let said = result;
     switch (result.verdict) {
       case "applied":
         this.confirmed(write, result.position);
@@ -840,25 +864,28 @@ export class ArtifactDataStore {
         break;
       case "unknown":
         // KEPT, VALUES AND ALL, for a Retry under the same key, which the
-        // engine applies once whether or not the first attempt landed.
-        this.unconfirmed(write, settles, result.reason);
-        this.unsettled.push(write);
+        // engine applies once whether or not the first attempt landed. Where
+        // none is offered, the answer's own "Try again" would promise that
+        // Retry, and sent again the write would be a new one.
+        said = this.offersRetry ? result : { ...result, reason: NEW_IF_SENT_AGAIN };
+        this.unconfirmed(write, settles, said.reason);
+        this.keepForRetry(write);
         break;
       default:
         if (!again) {
           this.reverted(write);
-          for (const settle of settles) settle({ ok: false, message: result.reason });
+          this.failed(write, settles, result.reason);
           break;
         }
         // THE KEY SENT AGAIN WAS REFUSED, which says nothing of an earlier
         // sending: kept for a Retry only past a spent budget, whose wait can
         // change the answer.
         this.unconfirmed(write, settles, retryRefused("This change", result));
-        if (result.verdict === "rate_limited") this.unsettled.push(write);
+        if (result.verdict === "rate_limited") this.keepForRetry(write);
         else this.letGo(write, retryRefused("A new row", result));
     }
     this.emit();
-    return result;
+    return said;
   }
 
   /** Draws a write as out: its cells' values and the rows it adds, each an entry of its own. */
@@ -904,14 +931,26 @@ export class ArtifactDataStore {
   ): void {
     for (const entry of [...write.drawn.cells.values(), ...write.drawn.rows.values()])
       entry.unconfirmed = true;
-    for (const settle of settles) settle({ ok: false, message });
+    this.failed(write, settles, message);
   }
 
   /**
-   * An unconfirmed write no Retry can answer: its cells count as not
-   * confirmed while their marks stand, a new row with no cell is said on the
-   * strip as `rowNotice`, and its documents are read now, so the engine's body
-   * takes the place of what it drew.
+   * A write's cells settled as not saved, or not confirmed, each marked with
+   * `message` where the holder draws marks ([DataStoreOptions.offersRetry]),
+   * and left unmarked where it draws none.
+   */
+  private failed(write: Write, settles: ((outcome: SheetSettle) => void)[], message: string): void {
+    for (const settle of settles) settle({ ok: false, message });
+    if (!this.offersRetry)
+      for (const { doc, field } of write.cells) this.pending.dismiss(doc, field);
+  }
+
+  /**
+   * An unconfirmed write whose Retry the engine refused for good: its cells
+   * count on the strip that offered the Retry as not confirmed while their
+   * marks stand, a new row with no cell is said there as `rowNotice`, and its
+   * documents are read now, so the engine's body takes the place of what it
+   * drew.
    */
   private letGo(write: Write, rowNotice: string): void {
     for (const { doc, field } of write.cells) {
@@ -922,6 +961,22 @@ export class ArtifactDataStore {
     const said = (row: DocRef) =>
       write.cells.some((c) => c.collection === row.collection && c.doc === row.doc);
     if (!write.rows.every(said)) this.addNoticeText = rowNotice;
+    this.readBack(write);
+  }
+
+  /**
+   * An unconfirmed write a Retry could settle: kept for one where the holder
+   * offers it, else read back at once, since nothing will send it again under
+   * its key and only the engine's body can settle what it drew. A holder with
+   * no Retry draws no strip either, so nothing is counted for one.
+   */
+  private keepForRetry(write: Write): void {
+    if (this.offersRetry) this.unsettled.push(write);
+    else this.readBack(write);
+  }
+
+  /** Reads each document a write names, so the engine's body takes the place of what it drew. */
+  private readBack(write: Write): void {
     for (const { collection, doc } of eachDoc([...write.cells, ...write.rows, ...write.deleted]))
       void this.refreshDoc(collection, doc);
   }
@@ -965,8 +1020,8 @@ export class ArtifactDataStore {
         entry = page.entries.find((e) => e.op_id === opID);
       } catch (err) {
         // THE HISTORY COULD NOT BE READ THIS TIME, and when it is asked again
-        // is the engine's ([historyAgainAfter]); one no wait clears offers the
-        // write for a Retry now, as the last attempt does.
+        // is the engine's ([historyAgainAfter]); one no wait clears ends the
+        // looking now, as the last attempt does.
         const again = historyAgainAfter(err);
         if (again === null) break;
         wait = again;
@@ -984,17 +1039,21 @@ export class ArtifactDataStore {
           void this.refreshDoc(collection, doc);
       } else {
         this.reverted(write);
-        for (const settle of settles)
-          settle({ ok: false, message: dataRefusalText(entry.verdict) });
+        this.failed(write, settles, dataRefusalText(entry.verdict));
       }
       this.emit();
       return;
     }
     if (this.stopped) return;
     // NO VERDICT CAME BACK in the time this tab waits: the write is kept for
-    // a Retry, which the engine collapses onto the first if it landed.
-    this.unconfirmed(write, settles, "This change could not be confirmed. Retry it.");
-    this.unsettled.push(write);
+    // a Retry where one is offered, which the engine collapses onto the first
+    // if it landed, and read back where none is.
+    this.unconfirmed(
+      write,
+      settles,
+      this.offersRetry ? "This change could not be confirmed. Retry it." : NEW_IF_SENT_AGAIN,
+    );
+    this.keepForRetry(write);
     this.emit();
   }
 
@@ -1085,8 +1144,15 @@ function undecided(result: WriteResult): boolean {
 /** How long a confirmed write waits for its push before reading what it wrote. */
 const CONFIRM_WAIT_MS = 3_000;
 
-/** How many times a pending write's verdict is looked for in the history before Retry is offered. */
+/** How many times a pending write's verdict is looked for in the history before it is unconfirmed. */
 const VERDICT_ATTEMPTS = 5;
+
+/**
+ * What a write nobody could confirm says where no Retry is offered: the same
+ * ops sent again are a new write, which the engine applies again if the first
+ * landed, never the Retry under the same key that it applies once.
+ */
+const NEW_IF_SENT_AGAIN = "This change could not be confirmed. Sending it again makes a new one.";
 
 /**
  * How soon a history read that failed is asked again, or null for not at all.

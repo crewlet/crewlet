@@ -16,7 +16,13 @@ import {
 import { RETRY_AFTER_MAX_MS, UNAVAILABLE_RETRY_MS } from "~/contract/retry.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 import type { KeyedAnswer, KeyedRequest } from "../keyedWrite.ts";
-import { ArtifactDataStore, packedPosition, resultOf, stepRefusal } from "./datastore.ts";
+import {
+  ArtifactDataStore,
+  packedPosition,
+  resultOf,
+  stepRefusal,
+  type DataStoreOptions,
+} from "./datastore.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -54,7 +60,9 @@ function page(docs: DataDoc[], through: number): DataDocPage {
 
 /**
  * A store over a socket whose collection read answers `read`, a one-document
- * read `readDoc`, and a write the suite decides.
+ * read `readDoc`, a history that holds no verdict, and a write the suite
+ * decides; held, unless `holder` says otherwise, as a sheet holds it, offering
+ * a Retry.
  */
 function store(
   read: () => Promise<DataDocPage>,
@@ -63,11 +71,13 @@ function store(
   readDoc: (id: string) => Promise<DataDoc> = async () => {
     throw new Error("not asked in this suite");
   },
+  holder: Pick<DataStoreOptions, "offersRetry"> = { offersRetry: true },
 ) {
   const query = vi.fn(async (kind: string, params?: { doc?: string }) => {
     if (kind === "artifact_data") return read();
     if (kind === "artifact_data_schema") return schema;
     if (kind === "artifact_data_doc") return readDoc(params?.doc ?? "");
+    if (kind === "artifact_data_history") return { entries: [] };
     return {};
   });
   const sent: KeyedRequest[] = [];
@@ -82,9 +92,14 @@ function store(
       sent.push(req);
       return write(req);
     },
+    ...holder,
   });
   return { s, sent, query };
 }
+
+/** The documents a store read one by one, in the order it asked. */
+const docReads = (query: ReturnType<typeof store>["query"]) =>
+  query.mock.calls.filter(([kind]) => kind === "artifact_data_doc").map(([, p]) => p?.doc);
 
 const applied = (seq: number, position: number): KeyedAnswer => ({
   kind: "done",
@@ -292,6 +307,7 @@ describe("reading", () => {
       clientID: "client-1",
       newKey: () => "key",
       write: async () => applied(1, 1),
+      offersRetry: true,
     });
     await s.load("rows");
     await s.catchUp("rows");
@@ -341,7 +357,10 @@ describe("a pending write's verdict", () => {
   const LOOK_MS = 3_000;
   const landed = { op_id: "key-1", verdict: "applied", seq: 12 };
 
-  /** A store whose write comes back pending, and whose nth history read answers `history(n)`. */
+  /**
+   * A store whose write comes back pending, and whose nth history read
+   * answers `history(n)`; held as a sheet holds it, offering a Retry.
+   */
   function pendingStore(history: (n: number) => unknown) {
     let reads = 0;
     const query = vi.fn(async (kind: string) => {
@@ -364,6 +383,7 @@ describe("a pending write's verdict", () => {
         pending: true,
         body: { position: { generation: 0, seq: 9 } },
       }),
+      offersRetry: true,
     });
     return { s, reads: () => reads };
   }
@@ -588,6 +608,193 @@ describe("an edit", () => {
     expect(sent[1]).toBe(sent[0]);
     s.stop();
   });
+});
+
+// A WRITE IS KEPT FOR A RETRY ONLY WHERE ITS HOLDER OFFERS ONE. A page's
+// bridge offers none (its host mints a key for every call), so a page's write
+// nobody could confirm is kept for nobody: its documents are read at once,
+// and the page is told that sent again it would be a new write.
+describe("a write nobody could confirm", () => {
+  const lost: KeyedAnswer = {
+    kind: "unknown",
+    key: "k",
+    text: "Try again. It won’t happen twice.",
+  };
+  const NEW_IF_SENT_AGAIN = "This change could not be confirmed. Sending it again makes a new one.";
+  const edit = { op: "merge", collection: "rows", doc: "r1", fields: { name: "New" } } as const;
+
+  // Mutation: read it back whoever holds the store, and the sheet's drawn
+  // value is read away under the Retry it offers.
+  test("where its holder offers a Retry, is kept for it, drawn, and read back by nothing", async () => {
+    const answers = [lost];
+    const { s, sent, query } = store(
+      async () => page([doc("r1", 3, { name: "Old" })], 3),
+      async () => answers.shift() ?? applied(12, 10),
+      {},
+      async () => doc("r1", 3, { name: "Old" }),
+    );
+    await s.load("rows");
+    vi.useFakeTimers();
+    expect(await s.write([{ ...edit }])).toEqual({ verdict: "unknown", reason: lost.text });
+    expect(s.pending.refusal("r1", "name")).toBe(lost.text);
+    expect(s.unsettledCount).toBe(1);
+    await afterMicrotasks();
+    expect(docReads(query)).toEqual([]);
+    expect(fieldsOf(s, "r1")).toMatchObject({ fields: { name: "New" }, pending: true });
+    await s.retry();
+    expect(sent.map((r) => r.key)).toEqual(["key-1", "key-1"]);
+    expect(s.unsettledCount).toBe(0);
+    expect(fieldsOf(s, "r1")).toMatchObject({ fields: { name: "New" }, pending: false });
+    s.stop();
+  });
+
+  // Mutation: keep it for a Retry whoever holds the store, and a page's write
+  // waits on one forever, its drawn value pending over the engine's "Old";
+  // or pass the answer's own words on, and the page is told to try again as
+  // if that were the same write.
+  test("where its holder offers none, is kept for nobody: read at once, and said new if sent again", async () => {
+    const reads = new Map<string, (found: DataDoc) => void>();
+    const { s, sent } = store(
+      async () => page([doc("r1", 3, { name: "Old" })], 3),
+      async () => lost,
+      {},
+      (id) => new Promise((resolve) => reads.set(id, resolve)),
+      { offersRetry: false },
+    );
+    await s.load("rows");
+    vi.useFakeTimers();
+    const said = { verdict: "unknown", reason: NEW_IF_SENT_AGAIN };
+    expect(await s.write([{ ...edit }])).toEqual(said);
+    const added = { op: "set", collection: "rows", doc: "r2", fields: { name: "Two" } } as const;
+    expect(await s.write([{ ...added }])).toEqual(said);
+    expect(s.unsettledCount).toBe(0);
+    expect(s.unconfirmedCount).toBe(0);
+    expect(s.addNotice).toBeNull();
+    expect(s.pending.refusal("r1", "name")).toBeUndefined();
+    // NEVER REVERTED: what each drew stands, pending, until its read lands.
+    expect(fieldsOf(s, "r1")).toMatchObject({ fields: { name: "New" }, pending: true });
+    expect(fieldsOf(s, "r2")).toMatchObject({ fields: { name: "Two" }, pending: true });
+    expect([...reads.keys()]).toEqual(["r1", "r2"]);
+    // THE EDIT DID NOT LAND AND THE ROW DID: each is drawn as the engine holds it.
+    reads.get("r1")?.(doc("r1", 3, { name: "Old" }));
+    reads.get("r2")?.(doc("r2", 5, { name: "Two" }));
+    await afterMicrotasks();
+    expect(fieldsOf(s, "r1")).toMatchObject({ fields: { name: "Old" }, pending: false });
+    expect(fieldsOf(s, "r2")).toMatchObject({ doc: { version: 5 }, pending: false });
+    await s.retry();
+    expect(sent).toHaveLength(2);
+    s.stop();
+  });
+
+  // A MARK IS KEPT ONLY FOR A HOLDER THAT DRAWS ONE: the sheet and the Data
+  // panel say a failed cell's reason beside the Retry they offer, until the
+  // reader dismisses it. A page draws no mark and dismisses none, so one kept
+  // for it would stand per failed cell for as long as the frame does.
+  // Mutation: mark the cells whoever holds the store, and the page's store
+  // holds a refusal for each.
+  test("where its holder offers none, keeps no mark of a write that failed", async () => {
+    const noAccess: KeyedAnswer = {
+      kind: "refused",
+      text: "Refused.",
+      stale: false,
+      error: new RestError(403, { error: "forbidden" }),
+    };
+    const answers = [noAccess, lost];
+    const { s } = store(
+      async () => page([doc("r1", 3, { name: "Old" })], 3),
+      async () => answers.shift()!,
+      {},
+      async () => doc("r1", 3, { name: "Old" }),
+      { offersRetry: false },
+    );
+    await s.load("rows");
+    vi.useFakeTimers();
+    expect((await s.write([{ ...edit }])).verdict).not.toBe("applied");
+    const other = { op: "merge", collection: "rows", doc: "r1", fields: { owner: "ada" } } as const;
+    expect(await s.write([{ ...other }])).toEqual({
+      verdict: "unknown",
+      reason: NEW_IF_SENT_AGAIN,
+    });
+    expect(s.pending.refusal("r1", "name")).toBeUndefined();
+    expect(s.pending.refusal("r1", "owner")).toBeUndefined();
+    expect(s.pending.sync().refused).toBe(0);
+    s.stop();
+  });
+
+  // A PAGE MAY WRITE ROWS IT NEVER SUBSCRIBED TO, so the store holds none of
+  // their collection: what the write drew there gives way once read back all
+  // the same, rather than standing until a read nobody makes.
+  // Mutation: give way only in a collection the store holds, and a read
+  // started later draws the row the write added while that read is out.
+  test("where its holder offers none, gives way once read back in a collection it holds none of", async () => {
+    let first: (found: DataDocPage) => void = () => {};
+    const { s } = store(
+      () => new Promise((resolve) => (first = resolve)),
+      async () => lost,
+      {},
+      async (id) => doc(id, 5, { name: "Two" }),
+      { offersRetry: false },
+    );
+    vi.useFakeTimers();
+    await s.write([{ op: "set", collection: "rows", doc: "r2", fields: { name: "Two" } }]);
+    await afterMicrotasks();
+    const loading = s.load("rows");
+    expect(s.docsOf("rows")).toEqual([]);
+    first(page([doc("r2", 5, { name: "Two" })], 5));
+    await loading;
+    expect(fieldsOf(s, "r2")).toMatchObject({ doc: { version: 5 }, pending: false });
+    s.stop();
+  });
+
+  // Mutation: keep it, or read it back, whoever holds the store, and the
+  // other holder's case turns red.
+  test.each([
+    {
+      holder: "a sheet",
+      offersRetry: true,
+      kept: 1,
+      says: "This change could not be confirmed. Retry it.",
+      reads: [],
+      drawn: { fields: { name: "New" }, pending: true },
+    },
+    {
+      holder: "a page",
+      offersRetry: false,
+      kept: 0,
+      // NO MARK: a page draws none (see "keeps no mark of a write that failed").
+      says: undefined,
+      reads: ["r1"],
+      drawn: { fields: { name: "Old" }, pending: false },
+    },
+  ])(
+    "whose verdict the history never shows, held by $holder, is kept for a Retry only where one is offered",
+    async ({ offersRetry, kept, says, reads, drawn }) => {
+      const accepted: KeyedAnswer = {
+        kind: "done",
+        pending: true,
+        body: { position: { generation: 0, seq: 9 } },
+      };
+      const { s, query } = store(
+        async () => page([doc("r1", 3, { name: "Old" })], 3),
+        async () => accepted,
+        {},
+        async () => doc("r1", 3, { name: "Old" }),
+        { offersRetry },
+      );
+      await s.load("rows");
+      vi.useFakeTimers();
+      expect(await s.write([{ ...edit }])).toEqual({ verdict: "pending", position: 9 });
+      // EVERY ATTEMPT THE TAB MAKES, on the clock it waits by.
+      await vi.advanceTimersByTimeAsync(5 * 3_000);
+      await afterMicrotasks();
+      expect(query.mock.calls.filter(([kind]) => kind === "artifact_data_history")).toHaveLength(5);
+      expect(s.unsettledCount).toBe(kept);
+      expect(s.pending.refusal("r1", "name")).toBe(says);
+      expect(docReads(query)).toEqual(reads);
+      expect(fieldsOf(s, "r1")).toMatchObject(drawn);
+      s.stop();
+    },
+  );
 });
 
 describe("a Retry", () => {

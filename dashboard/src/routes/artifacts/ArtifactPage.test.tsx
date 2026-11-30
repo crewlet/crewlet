@@ -408,6 +408,14 @@ test("Data is a control and a key only where the artifact keeps data", () => {
   expect(location.hash).toBe(`#/artifacts/${ID}?panel=data&expand=1`);
 });
 
+// THE SHEET AND THE DATA PANEL OFFER A RETRY of a write nobody could confirm,
+// so the store they draw keeps such a write for it.
+test("the store the sheet and the Data panel draw offers their Retry", () => {
+  detail = { ...detail, kind: "sheet" } as ArtifactDetail;
+  mount(`#/artifacts/${ID}`);
+  expect(useDataStore).toHaveBeenCalledWith(ID, { via: "dashboard" }, true, { offersRetry: true });
+});
+
 test("a sheet's version names nothing a reader sees change, so it draws no chip", () => {
   detail = { ...detail, kind: "sheet" } as ArtifactDetail;
   mount(`#/artifacts/${ID}`);
