@@ -16,6 +16,7 @@ import { SESSION_KEEPALIVE_MS, SessionKeepAlive } from "./keepalive.ts";
 import { rest } from "./rest.ts";
 import { READER_HEADER } from "../contract/identity.ts";
 import { currentSessionNeed, sessionRestored, setTabReader } from "./signin.ts";
+import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 
 /** Every path the engine was asked, in order. */
 let asked: string[] = [];
@@ -141,21 +142,30 @@ test("ticks once per re-issue interval while started, and not after stop", () =>
 });
 
 // A SESSION THAT ENDED WHILE THE TAB ONLY LISTENED is learned here first, and
-// noted where every refusal is, so the person is sent to sign in.
-test("a keepalive answered 401 notes that the session needs a sign-in", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
-      async () =>
-        new Response(JSON.stringify({ error: "unauthenticated" }), {
-          status: 401,
-          headers: { "Content-Type": "application/json" },
-        }),
-    ),
-  );
+// noted where every refusal is, so the person is sent to sign in: the
+// engine's 401 alone, since a proxy's says nothing of the engine's session.
+// Mutation: note a 401 whoever wrote it, and the proxy's sends the tab to sign
+// in.
+test("a keepalive the engine answered 401 notes that the session needs a sign-in", async () => {
+  const answering = (marked: boolean) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ error: "invalid_token" }), {
+            status: 401,
+            headers: { "Content-Type": "application/json", ...(marked ? ENGINE_HEADERS : {}) },
+          }),
+      ),
+    );
+  answering(false);
   new SessionKeepAlive({ connected: true }).tick(later());
   await settle();
-  expect(currentSessionNeed()).toBe("sign_in");
+  expect(currentSessionNeed(), "a proxy's 401").toBeNull();
+  answering(true);
+  new SessionKeepAlive({ connected: true }).tick(later());
+  await settle();
+  expect(currentSessionNeed(), "the engine's 401").toBe("sign_in");
 });
 
 // A TAB THAT ONLY LISTENS LEARNS THE BROWSER CHANGED HANDS HERE. Somebody
@@ -175,7 +185,7 @@ test("a keepalive names the tab's reader, and a refusal for it hands the tab ove
       named.push(new Headers(init?.headers).get(READER_HEADER));
       return new Response(JSON.stringify({ error: "reader_changed" }), {
         status: 409,
-        headers: { "Content-Type": "application/json" },
+        headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
       });
     }),
   );

@@ -34,6 +34,12 @@ export interface ConfigAnswer {
    */
   readonly fromEngine: boolean;
   /**
+   * Whether the READER could not read the answer ([RestError.unread]): its
+   * body then names no code and its `detail` is the reader's own sentence,
+   * never a gateway's. Absent for an answer it read.
+   */
+  readonly unread?: boolean;
+  /**
    * When the ENGINE said to ask again ([RestError.retryHint]): its `503`'s
    * `Retry-After` in whole seconds, ZERO where it named none (waiting will not
    * clear the cause), and null or absent for every other answer.
@@ -160,11 +166,19 @@ export interface ConfigUnsettled {
    * Whether the ENGINE answered ([answeredByEngine]). False where nothing did
    * (a dropped connection, the client's own deadline) or something in front
    * of it did (a gateway's 504 page, a proxy's 403 or 413), whatever the
-   * status: its answer never reached this screen. True where it answered a
-   * 5xx of its own, which is an engine that FAILED, possibly after it stored
-   * the revision.
+   * status: its answer never reached this screen; and where what came back
+   * under its mark could not be read ([unreadUnderMark]). True where it
+   * answered a 5xx of its own, which is an engine that FAILED, possibly after
+   * it stored the revision.
    */
   readonly answered: boolean;
+  /**
+   * Whether what came back carried the engine's mark and could not be read
+   * ([ConfigAnswer.unread]): nothing here knows what it said, so it is said in
+   * `detail`, the reader's own sentence, never as an engine that did not
+   * answer ([unsettledSentence]). Absent for every other answer.
+   */
+  readonly unreadUnderMark?: boolean;
   /** The status that came back; 0 where nothing did. */
   readonly status: number;
   /** The engine's own sentence where it answered, else what the transport knows. */
@@ -193,9 +207,15 @@ export interface ConfigUnsettled {
  * "DID NOT ANSWER" ONLY WHERE THE ENGINE'S ANSWER NEVER ARRIVED. A 5xx the
  * engine wrote was read as "the engine did not answer" while its log showed
  * it answering, which sent the reader to their network for an engine that had
- * failed and said why.
+ * failed and said why. Nor where what came back carried its mark and could
+ * not be read ([ConfigUnsettled.unreadUnderMark]): the reader's sentence says
+ * it came back and that nothing here knows what it said.
  */
 export function unsettledSentence(refusal: ConfigUnsettled): string {
+  if (refusal.unreadUnderMark) {
+    const said = refusal.detail.trim();
+    return `${said.charAt(0).toUpperCase()}${said.slice(1)}${/[.!?]$/.test(said) ? "" : "."}`;
+  }
   if (!refusal.answered) return "The engine did not answer.";
   const detail = refusal.detail.trim();
   if (detail === "") return `The engine failed with status ${refusal.status}.`;
@@ -231,6 +251,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
 /**
+ * Whether the engine wrote `answer` ([answeredByEngine]): the one test a
+ * reader asks before it reads a status or a body as the engine's, a 404 as no
+ * document among them.
+ */
+export function engineWrote(answer: ConfigAnswer): boolean {
+  const body = isRecord(answer.body) ? answer.body : {};
+  return answeredByEngine(answer.status, text(body.error), answer.fromEngine);
+}
+
+/**
  * What a non-2xx answer from `/config` means.
  *
  * A 2xx is the caller's to read, because what a success says differs by what
@@ -251,9 +281,19 @@ export function classifyConfigRefusal(answer: ConfigAnswer): ConfigRefusal {
       kind: "unsettled",
       answered: false,
       status: answer.status,
-      detail: text(body.detail) || code,
+      // THE READER'S OWN WORDS, where nothing came back or it could not read
+      // the body ([ConfigAnswer.unread]), never a gateway's.
+      detail: answer.status === 0 || answer.unread === true ? text(body.detail) : "",
+      ...(answer.unread === true && answer.fromEngine ? { unreadUnderMark: true } : {}),
     };
   }
+  // THE ENGINE'S WORDS FOR WHAT HAPPENED, never its bare code: its detail, a
+  // 5xx's `reason` (a 503 `unavailable` says why there), else its sentence for
+  // the code, which every code it writes carries. Read as the bare code, an
+  // internal failure was "The engine failed: internal_error."
+  const said =
+    text(body.detail) || (answer.status >= 500 ? text(body.reason) : "") || text(body.message);
+  const refusedWithStatus = `The engine refused the change with status ${answer.status}.`;
   // A MANAGED DOCUMENT'S REFUSAL IS NOT ABOUT THE CREDENTIAL, which the
   // engine accepted: it is about where the company is written (ADR-0030), so
   // it is its own answer rather than a grant to ask for. FIRST, because it is
@@ -293,7 +333,7 @@ export function classifyConfigRefusal(answer: ConfigAnswer): ConfigRefusal {
   if (answer.status === 409 && code === "seat_held") {
     return {
       kind: "problems",
-      problems: heldSeatProblems(body.held, text(body.detail) || code),
+      problems: heldSeatProblems(body.held, said || refusedWithStatus),
       derived: null,
       code,
       hint: text(body.hint),
@@ -310,7 +350,6 @@ export function classifyConfigRefusal(answer: ConfigAnswer): ConfigRefusal {
   // each seat the write removes, in the engine's own words for what clears
   // it, and it stays until the draft or the node changes.
   if (answer.status === 503 && code === "seat_holders_unavailable") {
-    const said = text(body.detail) || code;
     if ((answer.retryHint ?? 0) > 0) return { kind: "unavailable", detail: said };
     const seats = Array.isArray(body.seats)
       ? body.seats.filter((seat): seat is string => typeof seat === "string")
@@ -324,9 +363,16 @@ export function classifyConfigRefusal(answer: ConfigAnswer): ConfigRefusal {
               segments: null,
               kind: "seat_holders_unavailable",
               seat,
-              message: said,
+              message: said || refusedWithStatus,
             }))
-          : [{ path: "", segments: null, kind: "seat_holders_unavailable", message: said }],
+          : [
+              {
+                path: "",
+                segments: null,
+                kind: "seat_holders_unavailable",
+                message: said || refusedWithStatus,
+              },
+            ],
       derived: null,
       code,
       hint: text(body.hint),
@@ -338,7 +384,7 @@ export function classifyConfigRefusal(answer: ConfigAnswer): ConfigRefusal {
     const revisionId = text(body.revision_id);
     return {
       kind: "problems",
-      problems: [{ path: "", segments: null, kind: code, message: text(body.detail) || code }],
+      problems: [{ path: "", segments: null, kind: code, message: said || refusedWithStatus }],
       derived: null,
       code,
       hint: text(body.hint),
@@ -360,7 +406,7 @@ export function classifyConfigRefusal(answer: ConfigAnswer): ConfigRefusal {
       currentRevisionId: text(body.current_revision_id) || null,
     };
   }
-  const detail = text(body.detail) || code;
+  const detail = said;
   // THE TWO CERTAIN 5xx, each refused before the handler ran: a draining
   // node's gate, and a starting node's listener, which answers every route
   // `503 starting` until the node hands it its own surface. Read as
@@ -384,7 +430,7 @@ export function classifyConfigRefusal(answer: ConfigAnswer): ConfigRefusal {
   // Every other refusal is about the document or the request that carried it:
   // a validation error, a patch the engine could not apply, a body too large.
   const problems = Array.isArray(body.problems) ? (body.problems as ConfigProblem[]) : [];
-  const message = detail || `The engine refused the change with status ${answer.status}.`;
+  const message = detail || refusedWithStatus;
   return {
     kind: "problems",
     problems:

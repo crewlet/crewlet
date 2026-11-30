@@ -73,7 +73,7 @@ import { useOrg } from "~/lib/store-hooks.ts";
 import { indexOrg, seatLookup } from "~/lib/seats.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import { ADMIN, needsWords } from "~/lib/access.ts";
-import { authorityWords } from "~/lib/refusal.ts";
+import { authorityWords, refusalText } from "~/lib/refusal.ts";
 import { useRest } from "~/lib/useRest.ts";
 import type { EventRecord, SetupRun } from "~/protocol/types.ts";
 import {
@@ -1202,11 +1202,7 @@ export function SeatStep({
       })) as AppManifest;
       postManifest(answer);
     } catch (err) {
-      setRefused(
-        err instanceof RestError
-          ? err.detail || err.hint || err.code || "The engine refused that."
-          : String(err),
-      );
+      setRefused(refusalText(err));
     } finally {
       setBusy(false);
     }
@@ -1779,7 +1775,8 @@ const EMPTY_RUNS: SetupRun[] = [];
  * still going, which is what makes a running pass readable WHILE it runs
  * rather than by fetching every other pass's findings again beside it.
  *
- * `missing` is the engine's own 404 and is NOT an error to draw in red: a run
+ * `missing` is the engine's own 404 ([RestError.unanswered]: a gateway's says
+ * nothing of the run) and is NOT an error to draw in red: a run
  * is remembered by the node that executed it and only for its last few passes,
  * so ageing out is the ordinary end of one's life. What it concluded is folded
  * into the surface's state either way.
@@ -1812,7 +1809,7 @@ function useSetupRun(
 
   return {
     run,
-    missing: answer.error?.status === 404,
+    missing: answer.error?.status === 404 && !answer.error.unanswered,
     guarded: answer.error?.unauthorized ?? false,
     refused: answer.error?.unauthorized ? answer.error : null,
     loading: answer.loading,

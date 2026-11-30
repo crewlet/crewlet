@@ -58,10 +58,11 @@
  * as though they had never been signed in. The engine answers every refused
  * credential with one `401`, so the sentence names what can end a session
  * rather than guessing which one did; the person's own Account page lists
- * each session with what ended it. ONLY a `401` says so: a node behind on the
- * identity log answers `503` precisely so a browser is never told its session
- * ended when it may not have, and a throttle or a dropped connection says
- * nothing either way.
+ * each session with what ended it. ONLY the engine's `401` says so: a node
+ * behind on the identity log answers `503` precisely so a browser is never
+ * told its session ended when it may not have, a proxy's `401` is no session
+ * the engine refused, and a throttle or a dropped connection says nothing
+ * either way.
  *
  * # Already signed in is said, not assumed
  *
@@ -71,8 +72,8 @@
  * it does not send them on unasked, because "sign in as somebody else" is a
  * thing people mean.
  *
- * AND NOT ASKED TWICE: a reader the app routed here because a request was
- * just answered `401` (the `sign_in` need, `protocol/signin.ts`) holds no
+ * AND NOT ASKED TWICE: a reader the app routed here because the engine just
+ * answered a request `401` (the `sign_in` need, `protocol/signin.ts`) holds no
  * session, which the engine has already said — asking `GET /auth/session`
  * again was one more refused request on every way a session ends.
  *
@@ -114,7 +115,8 @@ export function SignIn() {
   // UNDEFINED UNTIL `/auth/session` HAS ANSWERED, and null once it answered
   // nobody: a tab holding a good session must not flash "you were signed out"
   // for the round trip it takes to say so, nor on an answer that was no answer.
-  // NULL AT ONCE where a `401` routed the reader here — see the package doc.
+  // NULL AT ONCE where the engine's `401` routed the reader here — see the
+  // package doc.
   const [routed] = useState(() => currentSessionNeed() === "sign_in");
   const [current, setCurrent] = useState<SessionAnswer | null | undefined>(
     routed ? null : undefined,
@@ -132,12 +134,13 @@ export function SignIn() {
     if (!routed) {
       auth.session().then(
         (session) => live && setCurrent(session),
-        // NOBODY SIGNED IN is a 401, which is why this screen is usually open.
-        // Anything else — a node behind on the identity log (503), a throttle,
-        // the network — says nothing about this browser's session, so it
-        // stays unanswered and the page claims nothing.
+        // NOBODY SIGNED IN is the engine's 401, which is why this screen is
+        // usually open. Anything else — a node behind on the identity log
+        // (503), a proxy's 401, a throttle, the network — says nothing about
+        // this browser's session, so it stays unanswered and the page claims
+        // nothing.
         (err: unknown) => {
-          if (live && err instanceof RestError && err.status === 401) setCurrent(null);
+          if (live && err instanceof RestError && err.needsSignIn) setCurrent(null);
         },
       );
     }
@@ -275,7 +278,9 @@ function PasswordForm({
       });
       onSignedIn(answer);
     } catch (err) {
-      if (err instanceof RestError && err.code === "second_factor_required") {
+      // THE ENGINE'S ASK ALONE: a gateway's JSON naming the code asks for no
+      // second factor ([RestError.unanswered]).
+      if (err instanceof RestError && !err.unanswered && err.code === "second_factor_required") {
         setAsked(true);
         return;
       }

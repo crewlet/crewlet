@@ -5,6 +5,7 @@
 
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { ToastProvider } from "@crewlethq/ui";
 import type { KeyedAnswer } from "~/lib/keyedWrite.ts";
 import {
   QueryError,
@@ -23,7 +24,10 @@ vi.mock("~/app/router.tsx", () => ({
 }));
 vi.mock("~/lib/artifacts/people.ts", () => ({ useArtifactPeople: () => ({ sheetPeople: [] }) }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const SCHEMA = {
   role: "editor",
@@ -78,13 +82,38 @@ function draw(answers: KeyedAnswer[]) {
     offersRetry: true,
   });
   render(
-    <DataTab
-      detail={{ id: "a1", title: "Tracker", role: "editor" } as unknown as ArtifactDetail}
-      store={store}
-    />,
+    <ToastProvider>
+      <DataTab
+        detail={{ id: "a1", title: "Tracker", role: "editor" } as unknown as ArtifactDetail}
+        store={store}
+      />
+    </ToastProvider>,
   );
   return store;
 }
+
+describe("the Data panel's export", () => {
+  // AN EXPORT REFUSED IS SAID BY WHO ANSWERED: a gateway's words are not the
+  // engine's, so the toast says who answered, never the gateway's detail
+  // (`refusalText`).
+  // Mutation: toast the read's `message`, and the gateway's detail is said.
+  test("an export a gateway refused says who answered", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ error: "bad_gateway", detail: "Upstream failed" }), {
+            status: 502,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    );
+    draw([]);
+    fireEvent.click(await screen.findByRole("button", { name: "Export CSV" }));
+    expect(await screen.findByText("Something in front of the engine answered 502.")).toBeTruthy();
+    expect(screen.queryByText(/Upstream failed/)).toBeNull();
+  });
+});
 
 describe("the Data panel's rows", () => {
   // A CHANGE THAT MAY HAVE LANDED IS NEVER SAID NOT SAVED: Retry is offered

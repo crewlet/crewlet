@@ -219,6 +219,33 @@ test("a setup's change step fills its form, and offers no Prepare or Approve", a
   expect(screen.queryByRole("button", { name: /Prepare|Approve/ })).toBeNull();
 });
 
+// A MOVE THE ENGINE REFUSED IS SAID IN ITS WORDS, AND ONE IT DID NOT ANSWER BY
+// WHO ANSWERED (`refusalText`): a gateway's JSON carries a detail of its own,
+// and the engine's refusal naming no detail says its sentence, never its code.
+// Mutation: say the refusal's `message`, and the gateway's detail and the
+// engine's bare code are drawn.
+test("a refused move says the engine's words, or who answered where it did not", async () => {
+  const { RestError } = await import("~/protocol/rest.ts");
+  let refusal = new RestError(502, { error: "bad_gateway", detail: "Upstream timed out" });
+  call.mockImplementation(async (route: string) => {
+    if (route === "GET /assistant/cards/{id}/plan") return plan;
+    throw refusal;
+  });
+  draw();
+  fireEvent.click(await screen.findByRole("button", { name: "Stop plan" }));
+  expect(await screen.findByText("Something in front of the engine answered 502.")).toBeTruthy();
+  expect(screen.queryByText(/Upstream timed out/)).toBeNull();
+  refusal = new RestError(
+    404,
+    { error: "not_found", message: "There is no such record here." },
+    null,
+    true,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Stop plan" }));
+  expect(await screen.findByText("There is no such record here.")).toBeTruthy();
+  expect(screen.queryByText("not_found")).toBeNull();
+});
+
 test("a stopped plan says so and offers no step", async () => {
   call.mockResolvedValue({ ...plan, stopped: true });
   draw();

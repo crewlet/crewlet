@@ -144,10 +144,14 @@ function answerWords(answer: BrowserAnswer, framed: boolean): string {
 
 /**
  * Whether a refusal is one a press can change: a `503`, or a request's
- * refusal other than on authority, a malformed request or a missing job.
+ * refusal other than on authority, a malformed request or a missing job. An
+ * answer the engine did not write ([RestError.unanswered]) says none of
+ * those, its 401 included, which is no session the engine refused
+ * ([RestError.needsSignIn]), so a press may change it.
  */
 function retries(err: RestError): boolean {
   if (err.status === 503) return true;
+  if (err.unanswered) return true;
   return (
     err.status >= 400 &&
     err.status < 500 &&

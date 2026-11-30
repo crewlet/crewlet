@@ -1340,6 +1340,42 @@ test("an unclaimed node running no company says to create the company first", as
   expect(screen.queryByText(/the engine failed to answer/)).toBeNull();
 });
 
+// A GATEWAY'S JSON NAMING THE CODE IS NO COMPANY MISSING: its body is not the
+// engine's (`RestError.unanswered`), so the callout sends nobody to create a
+// company over a read that did not land.
+// Mutation: read the code whoever wrote the answer, and the gateway's JSON
+// says no company yet.
+test("a gateway's answer naming no company is no company missing", async () => {
+  invitations = { invitations: [], next: "" };
+  seatsAnswer = new Response(JSON.stringify({ error: "no_active_revision" }), { status: 409 });
+  engine();
+  mount(ADMIN, "unclaimed");
+  await screen.findByText("Bo Lang");
+  await settle();
+  expect(screen.queryByText("No company yet. Create one in Structure.")).toBeNull();
+});
+
+// THE SEATS A DIALOG OFFERS, UNREAD, ARE SAID UNREAD BY WHO ANSWERED: a
+// gateway's words are not the engine's, and the engine's refusal naming
+// nothing more is its sentence, never its bare code (`refusalText`).
+// Mutation: say the refusal's `message`, and the gateway's detail is drawn.
+test("the open seats a dialog could not read are said by who answered", async () => {
+  seatsAnswer = new Response(
+    JSON.stringify({ error: "unavailable", detail: "Upstream overloaded" }),
+    { status: 503 },
+  );
+  engine();
+  mount(ADMIN, "ready", ServiceAccounts);
+  fireEvent.click(await screen.findByRole("button", { name: "Add service account" }));
+  const create = await screen.findByRole("dialog", { name: "Add service account" });
+  expect(
+    await within(create).findByText(
+      "The seats nothing holds could not be read. Something in front of the engine answered 503.",
+    ),
+  ).toBeTruthy();
+  expect(within(create).queryByText(/Upstream overloaded/)).toBeNull();
+});
+
 // A SEAT LISTING STILL ON ITS WAY DECIDES NOTHING: drawn once the
 // invitations alone had answered, the callout said "Open Structure"
 // while the seats were in flight and "Add a human seat" once they answered

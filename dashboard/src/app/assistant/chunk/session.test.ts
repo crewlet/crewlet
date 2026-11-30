@@ -17,9 +17,15 @@ import {
 } from "~/protocol/assistantWire.ts";
 import { EVERY_QUESTION, session as floors } from "~/protocol/session.ts";
 import { repoRoot } from "~/test/engineFiles.ts";
+import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 
 const { call, openTurnStream, streams, refuseApproval } = vi.hoisted(() => {
-  const streams: { url: string; lastEventId?: string; frame: (f: unknown) => void }[] = [];
+  const streams: {
+    url: string;
+    lastEventId?: string;
+    frame: (f: unknown) => void;
+    stop: (r: unknown) => void;
+  }[] = [];
   const refuseApproval: { error: Error | null } = { error: null };
   return {
     streams,
@@ -44,10 +50,15 @@ const { call, openTurnStream, streams, refuseApproval } = vi.hoisted(() => {
     openTurnStream: vi.fn(
       (
         url: string,
-        handlers: { frame: (f: unknown) => void },
+        handlers: { frame: (f: unknown) => void; stop: (r: unknown) => void },
         options: { lastEventId?: string } = {},
       ) => {
-        streams.push({ url, lastEventId: options.lastEventId, frame: handlers.frame });
+        streams.push({
+          url,
+          lastEventId: options.lastEventId,
+          frame: handlers.frame,
+          stop: handlers.stop,
+        });
         return { close: () => {} };
       },
     ),
@@ -67,14 +78,16 @@ vi.mock("./pageActions.ts", async (importOriginal) => ({
 
 const {
   approve,
+  conversation,
   deleteRefusal,
   decisionFailure,
   onTurnDone,
+  openFailure,
   send,
   sendRefusalOf,
   resetSessionForTest,
 } = await import("./session.ts");
-const { RestError } = await import("~/protocol/rest.ts");
+const { readRefusal, RestError } = await import("~/protocol/rest.ts");
 
 afterEach(() => {
   call.mockClear();
@@ -142,7 +155,7 @@ test("a turn that ends tells a plan to read itself again, and no other frame doe
 test("a stale approval reads the turn again, which the engine resumed with that result", async () => {
   await send("Move FAIR-3 to in progress", null);
   expect(streams).toHaveLength(1);
-  refuseApproval.error = new RestError(409, { error: "proposal_stale" });
+  refuseApproval.error = new RestError(409, { error: "proposal_stale" }, null, true);
   try {
     await approve(proposal);
   } finally {
@@ -150,6 +163,41 @@ test("a stale approval reads the turn again, which the engine resumed with that 
   }
   expect(streams).toHaveLength(2);
   expect(streams[1]!.url).toBe("/assistant/conversations/c1/stream?turn=t1");
+});
+
+// A GATEWAY'S REFUSAL OF AN APPROVAL NAMES NO STATE OF THE CARD'S: its body's
+// code is not the engine's (`RestError.unanswered`), so the card keeps its state
+// and the approval is said unconfirmed, as one nobody answered is.
+// Mutation: read the code whoever wrote the answer, and the card is expired.
+test("a gateway's refusal of an approval leaves the card's state, and says it unconfirmed", async () => {
+  await send("Rename the task", null);
+  streams[0]!.frame({
+    v: 1,
+    conversation_id: "c1",
+    turn_id: "t1",
+    seq: 1,
+    at: "2026-10-25T09:00:41Z",
+    kind: "card",
+    card: {
+      card_id: "card-1",
+      message_id: "m1",
+      card: { type: "proposal", proposal: { ...proposal, state: "pending", changes: [] } },
+    },
+  } as unknown as AssistantNarrowFrame);
+  refuseApproval.error = new RestError(409, { error: "proposal_expired" });
+  try {
+    await approve(proposal);
+  } finally {
+    refuseApproval.error = null;
+  }
+  const turn = conversation().turns.at(-1)!;
+  const card = turn.cards.find((c) => c.card.type === "proposal")!.card as {
+    proposal: AssistantProposalCard;
+  };
+  expect(card.proposal.state).toBe("pending");
+  expect(turn.proposals["p1"]?.refusal?.sentence).toBe(
+    "Could not confirm the approval. It may have landed.",
+  );
 });
 
 test("an approval carries the screen it was made from, which the resumed turn runs on", async () => {
@@ -257,6 +305,68 @@ test("a refused question is said in the engine's words wherever a fixed one coul
   ).toBe("Can't answer right now. Try again in a moment, or ask another node.");
 });
 
+// WHAT CAME BACK UNDER THE ENGINE'S MARK AND COULD NOT BE READ reached it: a
+// conversation it could not open is said in the reader's own sentence, never
+// as Crewlet unreached, and one without the mark still as unreached.
+// Mutation: say every answer the engine did not write as unreached, and the
+// marked one reads "Crewlet could not be reached."
+test("a conversation read cut short under the engine's mark is said as unread", async () => {
+  const cut = (headers: Record<string, string>) =>
+    readRefusal(
+      new Response('{"error":"not_fou', {
+        status: 404,
+        headers: { ...headers, "Content-Type": "application/json" },
+      }),
+    );
+  expect(openFailure(await cut(ENGINE_HEADERS))).toEqual({
+    missing: false,
+    sentence: "A 404 came back but could not be read, so nothing here knows what it said.",
+  });
+  expect(openFailure(await cut({}))).toEqual({
+    missing: false,
+    sentence: "Crewlet could not be reached. Check your connection.",
+  });
+});
+
+// AN ANSWER THE ENGINE DID NOT WRITE IS NO WORD OF ITS (`RestError.unanswered`):
+// a gateway's JSON and headers name no code, wait, hint or remedy of the
+// engine's, so nothing counts a gateway's month down, holds the box, asks for
+// access or says a conversation is gone on them.
+// Mutations: read the wait, or the code, whoever wrote the answer, and the
+// gateway's month is "30d" on a question limit; read a 404 as the engine's
+// whoever wrote it, and the conversation is said gone, or missing.
+test("a gateway's answer to a question names no wait, code or conversation gone", async () => {
+  const month = 30 * 24 * 60 * 60;
+  expect(
+    sendRefusalOf(new RestError(429, { error: "assistant_busy", message: "Slow down." }, month)),
+  ).toEqual({
+    code: "",
+    sentence: "The question could not be sent. Check your connection and try again.",
+    hint: null,
+    retryAfterSeconds: null,
+    remedy: null,
+  });
+  expect(sendRefusalOf(new RestError(429, { error: "assistant_busy" }, 30, true))).toMatchObject({
+    code: "assistant_busy",
+    retryAfterSeconds: 30,
+  });
+  expect(openFailure(new RestError(404, { error: "not_found" }))).toEqual({
+    missing: false,
+    sentence: "Crewlet could not be reached. Check your connection.",
+  });
+  expect(openFailure(new RestError(404, { error: "not_found" }, null, true)).missing).toBe(true);
+
+  await send("Who spent most this week?", null);
+  call.mockImplementationOnce(async () => {
+    throw new RestError(404, { error: "not_found" });
+  });
+  await send("And last week?", null);
+  expect(conversation().deleted).toBe(false);
+  expect(conversation().turns.at(-1)?.refusal?.sentence).toBe(
+    "The question could not be sent. Check your connection and try again.",
+  );
+});
+
 test("a decision a condition of the node refused is said in the engine's words for it", () => {
   // THE CONDITION'S OWN WORDS on the card, which say who clears it: the code's
   // fixed sentence asked for a wait whatever the condition was.
@@ -317,6 +427,33 @@ test("a Delete a condition of the node refused is said in the engine's words for
   expect(deleteRefusal(new Error("offline"))).toBe(
     "The conversation could not be deleted. Try again from Conversations.",
   );
+});
+
+// A GATEWAY'S 503 IS NO CONDITION OF THE NODE: its JSON names a code and a
+// detail of its own (`RestError.unanswered`), so a refused Delete says where
+// to try again, never the gateway's words as the node's.
+// Mutation: read a condition off any answer, and the gateway's detail is said.
+test("a Delete a gateway answered is not said in the gateway's words", () => {
+  expect(
+    deleteRefusal(
+      new RestError(503, { error: "unavailable", detail: "Upstream overloaded, retry later" }),
+    ),
+  ).toBe("The conversation could not be deleted. Try again from Conversations.");
+});
+
+// A STREAM THE PROTOCOL MOVED PAST IS THE ENGINE'S WORD ALONE: a gateway's JSON
+// naming the code is a refused stream, and the drawer offers no reload over it.
+// Mutation: read the code whoever wrote the answer, and the gateway's JSON asks
+// for a reload.
+test("a gateway's stream refusal naming the protocol's code is no protocol mismatch", async () => {
+  await send("What changed today?", null);
+  const named = { error: "assistant_protocol_mismatch", detail: "upgrade" };
+  streams[0]!.stop({ code: "refused", error: new RestError(426, named) });
+  expect(conversation().fault).toBe("refused");
+  resetSessionForTest();
+  await send("What changed today?", null);
+  streams[1]!.stop({ code: "refused", error: new RestError(426, named, null, true) });
+  expect(conversation().fault).toBe("protocol_mismatch");
 });
 
 /** The frames of a stream the engine's own route wrote, as the client parses them. */

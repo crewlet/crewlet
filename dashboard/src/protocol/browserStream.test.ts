@@ -370,6 +370,20 @@ describe("the loop", () => {
     expect(refused.stops).toEqual([{ code: "unlearned" }]);
   });
 
+  // A GATEWAY'S 403 NAMING THE CODE IS NO READER CLEARED: its JSON is not the
+  // engine's (`RestError.unanswered`), so it is the refused stream it is, never
+  // a page to reload for a reader. Mutation: read the code whoever wrote the
+  // answer, and the gateway's 403 asks for a reload.
+  test("a gateway's 403 naming csrf_origin is a refused stream, not a reader cleared", async () => {
+    const sent = serve(
+      () => new Response(JSON.stringify({ error: "csrf_origin" }), { status: 403 }),
+    );
+    const refused = watch();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sent).toHaveLength(1);
+    expect(refused.stops.map((stop) => stop.code)).toEqual(["refused"]);
+  });
+
   // A PROXY'S PAGE IS NOT THE STREAM, whatever it says. Mutation: read it,
   // and its bytes stop the stream as malformed.
   test("an answer of another type is not the engine's, and is redialled", async () => {

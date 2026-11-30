@@ -445,6 +445,44 @@ test("a refusal is drawn by QueryState with the panel's own Watch again, never t
   expect(bodies).toHaveLength(1);
 });
 
+// A REFUSAL SOMETHING IN FRONT OF THE ENGINE WROTE IS NO MISSING JOB, NO
+// MALFORMED REQUEST AND NO SESSION THE ENGINE REFUSED: its status says nothing
+// of any (`RestError.unanswered`), so the panel offers its Watch again beside
+// it, as it does not beside the engine's.
+// Mutation: read the status alone, and a gateway's 404, 400 or 401 offers no
+// press.
+test("a gateway's 404, 400 or 401 to the stream offers Watch again, and the engine's 404 does not", async () => {
+  for (const [what, answer, offered] of [
+    [
+      "a gateway's 404",
+      () => new Response(JSON.stringify({ error: "not_found" }), { status: 404 }),
+      true,
+    ],
+    [
+      "a gateway's 400",
+      () => new Response(JSON.stringify({ error: "bad_request" }), { status: 400 }),
+      true,
+    ],
+    [
+      "an auth proxy's 401",
+      () => new Response("<html>Sign in to the proxy</html>", { status: 401 }),
+      true,
+    ],
+    [
+      "the engine's 404",
+      () => engineJson({ error: "not_found", message: "No such job." }, 404),
+      false,
+    ],
+  ] as const) {
+    refuse = answer;
+    mount([status()]);
+    await settle();
+    expect(panel().querySelector(".crewlet-callout"), what).toBeTruthy();
+    expect(button("Watch again") !== null, what).toBe(offered);
+    cleanup();
+  }
+});
+
 // NO INSTANT IS WORDED: the holder heard the relay by its own clock, which the
 // viewer's is never compared with, so "just now" would contradict the dim.
 //

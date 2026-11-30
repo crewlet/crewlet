@@ -74,6 +74,7 @@ import type {
   QueryRefusal,
 } from "~/protocol/index.ts";
 import { fmtDuration } from "~/lib/format.ts";
+import { engineWords } from "~/lib/refusal.ts";
 import { ROLE_LABELS } from "~/lib/listNouns.ts";
 
 /** One row of the panel: a live node, a voter no live node is, or both. */
@@ -395,12 +396,16 @@ async function remove(node: string, peer: string, force: boolean): Promise<Heard
       return {
         kind: "unanswered",
         why:
-          err.status === 0 || err.code === "unreadable_body"
+          err.status === 0 || err.unread
             ? err.message
             : `a ${err.status} came back with no engine error code, so something in front of the node answered`,
       };
     }
-    if (err instanceof RestError) return { kind: "refused", detail: err.message, hint: err.hint };
+    // THE ENGINE'S WORDS: its sentence for the code where it named nothing more,
+    // never the bare code `message` falls back to ([engineWords]).
+    if (err instanceof RestError) {
+      return { kind: "refused", detail: engineWords(err), hint: err.hint };
+    }
     return { kind: "refused", detail: String(err), hint: "" };
   }
 }

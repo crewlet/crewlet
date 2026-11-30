@@ -17,7 +17,7 @@ import {
   retryAfterSeconds,
   sessionRestored,
 } from "./index.ts";
-import { openStream, retryHintOf } from "./rest.ts";
+import { DOWNLOAD_TIMEOUT_MS, openStream, retryHintOf, streamRefusal } from "./rest.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 
 afterEach(() => {
@@ -261,8 +261,8 @@ describe("the whole answer", () => {
 
 describe("a text answer", () => {
   // A FILE IS NOT A DOCUMENT. `GET /config?format=yaml` answers the company
-  // as YAML, and parsing it as JSON turned the export into an
-  // `unreadable_body` refusal.
+  // as YAML, and parsing it as JSON turned the export into an answer the
+  // reader could not read.
   test("a success is handed over as the text the engine sent", async () => {
     stub(
       () =>
@@ -454,7 +454,6 @@ describe("a body that never arrives whole", () => {
       .catch((e: unknown) => e as unknown);
     expect(err).toBeInstanceOf(RestError);
     expect((err as RestError).status).toBe(0);
-    expect((err as RestError).code).toBe("unreachable");
   });
 
   test("the caller's abort still ends a request whose body is slow", async () => {
@@ -507,7 +506,7 @@ describe("Retry-After", () => {
   test("a proxy's HTML 503 still carries its wait", async () => {
     stub(() => new Response("<html>down</html>", { status: 503, headers: { "Retry-After": "3" } }));
     const err = await rest.get("/secrets").catch((e: unknown) => e);
-    expect((err as RestError).code).toBe("unreadable_body");
+    expect((err as RestError).unread).toBe(true);
     expect((err as RestError).retryAfterSeconds).toBe(3);
   });
 
@@ -531,9 +530,38 @@ describe("Retry-After", () => {
 // a proxy's JSON spelled like the engine's but unmarked, or a 200 cut off part
 // way through is something else, and a write's caller reading one as a refusal
 // dropped the operation id of a gesture the engine went on to finish.
+//
+// WHATEVER THE CODE, its `400 unreadable_body` (a body that did not reach it
+// whole) among them; a body the READER could not read is nobody's answer
+// under the mark too ([RestError.unread]). Mutations: read that code as the
+// reader's own state, or name the reader's state with it, and a row goes red.
 describe("whether an answer is the engine's own", () => {
+  /** An answer under the engine's mark whose body stops part way through. */
+  const cutShort = (status: number, body: string) => () =>
+    new Response(body, {
+      status,
+      headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+    });
   const cases: [string, () => Response, boolean][] = [
     ["an engine refusal", () => json({ error: "eviction_refused", detail: "live" }, 409), false],
+    [
+      "the engine's own 400 unreadable_body",
+      () =>
+        json(
+          {
+            error: "unreadable_body",
+            message: "The request body did not arrive in full. Send it again.",
+          },
+          400,
+        ),
+      false,
+    ],
+    ["a refusal cut short under the engine's mark", cutShort(409, '{"error":"eviction_ref'), true],
+    [
+      "a 200 cut short under the engine's mark",
+      cutShort(200, '{"node":"node-4","op_id":"01a0'),
+      true,
+    ],
     ["the guard's own 401", () => json({ error: "invalid_token" }, 401), false],
     [
       "the router's own 404 for a route this node does not serve",
@@ -691,7 +719,11 @@ describe("an opened stream", () => {
     expect(done, "a refusal's body read past the deadline").toBe(true);
     const err = (await settled) as RestError;
     expect(err).toBeInstanceOf(RestError);
-    expect([err.status, err.detail]).toEqual([0, "the engine did not answer within 30 seconds"]);
+    expect([err.status, err.code, err.detail]).toEqual([
+      0,
+      "",
+      "the engine did not answer within 30 seconds",
+    ]);
   });
 
   // A 204 IS AN ANSWER, the event-stream one that says nothing follows: read
@@ -712,9 +744,11 @@ describe("an opened stream", () => {
 // read a refusal in a copy of their own, three ways between them: a proxy's
 // HTML 401 sent the tab to sign in from a stream, a download and the snapshot
 // but not from a request, and an empty body was a refusal with no code on one
-// path and an unreadable one on another. Mutations: throw a request's
-// unreadable refusal before the session rule, and its HTML 401 leaves the
-// session alone; give the download a reader of its own that drops the
+// path and an unreadable one on another. The engine's 401 is the one a
+// session needs a sign-in for, on every path. Mutations: throw a request's
+// refusal before the session rule, and the engine's 401 leaves the session
+// alone; note a 401 whoever wrote it, and the proxy's sends every path to
+// sign in; give the download a reader of its own that drops the
 // `Retry-After`, and its engine 503 names no wait.
 describe("every refused answer is read one way, whichever path met it", () => {
   afterEach(() => sessionRestored());
@@ -728,7 +762,9 @@ describe("every refused answer is read one way, whichever path met it", () => {
     body: err.body,
     retryAfterSeconds: err.retryAfterSeconds,
     marked: err.marked,
+    unread: err.unread,
     unanswered: err.unanswered,
+    needsSignIn: err.needsSignIn,
     retryHint: err.retryHint,
     refusal: err.refusal,
   });
@@ -762,18 +798,82 @@ describe("every refused answer is read one way, whichever path met it", () => {
       (read) => expect([read.unanswered, read.retryHint]).toEqual([true, null]),
     ],
     [
+      "the engine's 401",
+      () => json({ error: "invalid_token" }, 401),
+      (read) => expect([read.status, read.needsSignIn]).toEqual([401, true]),
+    ],
+    [
       "a proxy's HTML 401",
       () =>
         new Response("<html>sign in</html>", {
           status: 401,
           headers: { "Content-Type": "text/html" },
         }),
-      (read) => expect([read.status, read.code]).toEqual([401, "unreadable_body"]),
+      (read) =>
+        expect([read.status, read.code, read.unread, read.needsSignIn, read.detail]).toEqual([
+          401,
+          "",
+          true,
+          false,
+          "a 401 came back without the engine's JSON, so something in front of it answered",
+        ]),
     ],
     [
       "an empty refusal",
       () => new Response(null, { status: 500 }),
-      (read) => expect([read.code, read.unanswered]).toEqual(["unreadable_body", true]),
+      (read) => expect([read.code, read.unread, read.unanswered]).toEqual(["", true, true]),
+    ],
+    // THE ENGINE'S OWN `unreadable_body` is its refusal, in its sentence, and
+    // the engine's 401 cut short is a body the reader could not read: no
+    // sign-in, since nothing in it says the engine refused a session.
+    [
+      "the engine's 400 unreadable_body",
+      () =>
+        json(
+          {
+            error: "unreadable_body",
+            message: "The request body did not arrive in full. Send it again.",
+          },
+          400,
+        ),
+      (read) =>
+        expect([read.code, read.unread, read.unanswered, read.sentence]).toEqual([
+          "unreadable_body",
+          false,
+          false,
+          "The request body did not arrive in full. Send it again.",
+        ]),
+    ],
+    // UNDER THE ENGINE'S MARK, what could not be read claims nobody answered
+    // in front of it: a refusal of the engine's cut short on the way, or JSON
+    // naming no code, came back, and nothing here knows what it said.
+    [
+      "the engine's 401 cut short",
+      () =>
+        new Response('{"error":"invalid_tok', {
+          status: 401,
+          headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+        }),
+      (read) =>
+        expect([read.code, read.unread, read.unanswered, read.needsSignIn, read.detail]).toEqual([
+          "",
+          true,
+          true,
+          false,
+          "a 401 came back but could not be read, so nothing here knows what it said",
+        ]),
+    ],
+    [
+      "JSON naming no code under the engine's mark",
+      () => json({ status: "starting" }, 503, { "Retry-After": "5" }),
+      (read) =>
+        expect([read.code, read.unread, read.retryHint, read.body, read.detail]).toEqual([
+          "",
+          true,
+          null,
+          { detail: "a 503 came back but could not be read, so nothing here knows what it said" },
+          "a 503 came back but could not be read, so nothing here knows what it said",
+        ]),
     ],
   ];
 
@@ -795,16 +895,16 @@ describe("every refused answer is read one way, whichever path met it", () => {
       stub(answer);
       sessionRestored();
       expect(await api.snapshot()).toEqual(
-        reads[0]!.status === 401
+        reads[0]!.needsSignIn
           ? { state: "nobody" }
           : { state: "unread", retryAfter: reads[0]!.retryHint },
       );
       needs["the snapshot"] = currentSessionNeed();
       expect(await retryHintOf(answer())).toBe(reads[0]!.retryHint);
 
-      // A 401 IS NOBODY SIGNED IN, whoever wrote it and whatever its body,
-      // on every path that notes a session; nothing else asks for one.
-      const need = reads[0]!.status === 401 ? "sign_in" : null;
+      // THE ENGINE'S 401 IS NOBODY SIGNED IN, on every path that notes a
+      // session; nothing else asks for one, a proxy's 401 included.
+      const need = reads[0]!.needsSignIn ? "sign_in" : null;
       expect(needs).toEqual({
         "a request": need,
         "a download": need,
@@ -815,11 +915,152 @@ describe("every refused answer is read one way, whichever path met it", () => {
   }
 });
 
+// A STREAM'S REFUSAL IS READ AS THE SAME REFUSAL BEFORE THE STREAM WOULD BE
+// ([readRefusal]): its envelope is the engine's where it names a code, and one
+// naming none came back under the engine's mark and could not be read, said
+// so, never as something in front of the engine answering inside its stream.
+// Mutation: read the stream's envelope as a refusal whatever it names, as
+// `streamRefusal` did, and the one naming no code says something in front of
+// the engine answered.
+test("a stream's refusal naming no code is one the reader could not read", () => {
+  const coded = streamRefusal(409, { error: "conflict", message: "It moved." });
+  expect([coded.unanswered, coded.sentence]).toEqual([false, "It moved."]);
+  const uncoded = streamRefusal(409, { message: "It moved." });
+  expect([uncoded.unread, uncoded.marked, uncoded.detail]).toEqual([
+    true,
+    true,
+    "a 409 came back but could not be read, so nothing here knows what it said",
+  ]);
+});
+
+// A SUCCESS THE READER COULD NOT READ KEEPS THE MARK IT CAME UNDER
+// ([readRefusal]), as a refusal does: only the engine sets it, so one cut
+// short under it reached the engine and is said as an answer that could not
+// be read, never as an engine that did not answer or could not be reached,
+// and one without it reached something in front of the engine. Mutation:
+// read every success that could not be read as unmarked, and the first row
+// goes red.
+test.each([
+  ["under the engine's mark", true],
+  ["without it", false],
+] as const)("a success cut short %s carries the mark it came under", async (_, marked) => {
+  stub(
+    () =>
+      new Response('{"revision_id":"01J', {
+        status: 200,
+        headers: { ...(marked ? ENGINE_HEADERS : {}), "Content-Type": "application/json" },
+      }),
+  );
+  const err = (await rest.get("/config").catch((e: unknown) => e)) as RestError;
+  expect(err).toBeInstanceOf(RestError);
+  expect([err.status, err.unread, err.marked, err.unanswered, err.detail]).toEqual([
+    502,
+    true,
+    marked,
+    true,
+    "the answer was cut short, or is not the engine's JSON",
+  ]);
+});
+
+// THE READER'S OWN STATES NAME NO CODE. Nothing coming back (status 0) and a
+// body it could not read ([RestError.unread]) are its own facts, carried by
+// the status and by `unread`: every code is the engine's to write, so a name
+// given to either is one an engine answer can carry too, as its `400
+// unreadable_body` does, read as nobody's. Named by none, neither can be
+// taken for a code the engine writes now or later.
+// Mutation: name either state with a code again (`unreachable`,
+// `unreadable_body`), and its row goes red.
+describe("the reader's own states name no code", () => {
+  /** A fetch that answers nothing until its request is aborted. */
+  const never = (_url: string, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) =>
+      init?.signal?.addEventListener("abort", () =>
+        reject(new DOMException("aborted", "AbortError")),
+      ),
+    );
+  const states: [
+    string,
+    (url: string, init?: RequestInit) => Promise<Response>,
+    () => Promise<unknown>,
+    number,
+    { status: number; unread: boolean },
+  ][] = [
+    [
+      "nothing answered",
+      async () => {
+        throw new TypeError("Failed to fetch");
+      },
+      () => rest.get("/config"),
+      0,
+      { status: 0, unread: false },
+    ],
+    [
+      "a request past its deadline",
+      never,
+      () => rest.get("/config"),
+      REQUEST_TIMEOUT_MS + 1,
+      { status: 0, unread: false },
+    ],
+    [
+      "a download past its deadline",
+      never,
+      () => rest.blob("/worklet/files/ENG/report.md"),
+      DOWNLOAD_TIMEOUT_MS + 1,
+      { status: 0, unread: false },
+    ],
+    [
+      "a body that broke part way through",
+      async () =>
+        new Response(
+          new ReadableStream({ start: (body) => body.error(new TypeError("network error")) }),
+          { status: 201, headers: ENGINE_HEADERS },
+        ),
+      () => rest.request("PUT", "/config", { body: {} }),
+      0,
+      { status: 0, unread: false },
+    ],
+    [
+      "a refusal that is a page",
+      async () => new Response("<html>bad gateway</html>", { status: 502 }),
+      () => rest.get("/config"),
+      0,
+      { status: 502, unread: true },
+    ],
+    [
+      "a success cut short under the engine's mark",
+      async () =>
+        new Response('{"revision_id":"01J', {
+          status: 200,
+          headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+        }),
+      () => rest.get("/config"),
+      0,
+      { status: 502, unread: true },
+    ],
+  ];
+  for (const [what, respond, call, after, want] of states) {
+    test(what, async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      vi.stubGlobal("fetch", vi.fn(respond));
+      const settled = call().catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(after);
+      const err = (await settled) as RestError;
+      expect(err).toBeInstanceOf(RestError);
+      expect({ status: err.status, code: err.code, unread: err.unread }).toEqual({
+        ...want,
+        code: "",
+      });
+      // ITS OWN SENTENCE SAYS WHAT HAPPENED, and nothing in it is the engine's.
+      expect([err.detail === "", err.unanswered]).toEqual([false, true]);
+    });
+  }
+});
+
 // A REFUSAL ON AUTHORITY IS THE RULE'S, and only `unauthorized` is one. The
 // socket reads its error frame on the same terms, so the two transports say
 // the same thing about the same refusal.
 describe("what a 403 tells a screen", () => {
-  const refusalOf = (body: Record<string, unknown>) => new RestError(403, body).refusal;
+  const refusalOf = (body: Record<string, unknown>) => new RestError(403, body, null, true).refusal;
 
   test("a rule's refusal carries its reason and the grants that would admit", () => {
     expect(refusalOf({ error: "unauthorized", reason: "no_grant", grants: ["admin"] })).toEqual({
@@ -831,6 +1072,14 @@ describe("what a 403 tells a screen", () => {
   // NOT A RULE: a seat the chart no longer holds, a write from another site.
   // Read as one, its banner said no access would change it, of a rule that
   // never decided — true of neither.
+  // NOR IS A GATEWAY'S 403 NAMING THE CODE AND A REASON: no rule decided it
+  // ([RestError.unauthorized]). Mutation: read the rule off any 403, and the
+  // gateway's names a grant to ask for.
+  test("a 403 the engine did not write is no rule's refusal", () => {
+    const named = { error: "unauthorized", reason: "no_grant", grants: ["admin"] };
+    expect(new RestError(403, named).refusal).toBeNull();
+  });
+
   test("any other 403 is no rule's refusal", () => {
     expect(refusalOf({ error: "seat_unavailable", detail: "ana" })).toBeNull();
     expect(refusalOf({ error: "csrf_origin" })).toBeNull();

@@ -16,6 +16,7 @@ import { FrameReadings } from "~/app/Shell.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { withDerived } from "~/test/org.ts";
+import { afterMicrotasks } from "~/test/settle.ts";
 import { resetPageContextForTest, setFramePage } from "../context.ts";
 import { useAskReading, type AskReading } from "../place.ts";
 import { AskPage } from "./AskPage.tsx";
@@ -571,6 +572,31 @@ test("a question asked in another tab is read into this one", async () => {
   otherTab({ kind: "erase", conversation: PAYROLL });
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(reads()).toBe(before + 1);
+});
+
+// A GATEWAY'S 404 IS NO WORD ABOUT THE CONVERSATION (`RestError.unanswered`):
+// the re-read another tab's move asks for is left as a read that failed, and
+// the conversation stays open. Mutation: read a 404 as gone whoever wrote it,
+// and the page says the conversation was deleted.
+test("a gateway's 404 to a re-read leaves the conversation open", async () => {
+  const sent = engine([summary(PAYROLL, "Payroll", 60_000)]);
+  mount(`#/ask/${PAYROLL}`);
+  await screen.findByText("About Payroll");
+  vi.mocked(fetch).mockImplementation(async (input: string | URL | Request, init?: RequestInit) => {
+    sent.push({ url: new URL(String(input)), init: init ?? {} });
+    return new Response(JSON.stringify({ error: "not_found", message: "No route." }), {
+      status: 404,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+  const reads = () =>
+    sent.filter((r) => r.url.pathname === `/assistant/conversations/${PAYROLL}`).length;
+  const before = reads();
+  otherTab({ kind: "moved", conversation: PAYROLL, turn: "t2" });
+  await waitFor(() => expect(reads()).toBe(before + 1));
+  await afterMicrotasks();
+  expect(conversation().deleted).toBe(false);
+  expect(screen.queryByText("This conversation was deleted")).toBeNull();
 });
 
 test("a conversation deleted in another tab says so, and takes no more questions", async () => {

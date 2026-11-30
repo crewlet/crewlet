@@ -113,12 +113,14 @@ export type CheckStatus =
 
 /**
  * Why a check was left unchecked, which is what the toolbar says: the
- * engine's answer never arrived, the engine failed, the node refused it
- * while draining or starting, or it could not read, for now, something the
- * check needs (`unavailable`: who holds the seats the draft removes). Every
- * one lets a save through ([checkRetry] says when each is asked again).
+ * engine's answer never arrived, what came back under its mark could not be
+ * read (`unread`), the engine failed, the node refused it while draining or
+ * starting, or it could not read, for now, something the check needs
+ * (`unavailable`: who holds the seats the draft removes). Every one lets a
+ * save through ([checkRetry] says when each is asked again).
  */
-export type UncheckedWhy = "unanswered" | "failed" | "draining" | "starting" | "unavailable";
+export type UncheckedWhy =
+  "unanswered" | "unread" | "failed" | "draining" | "starting" | "unavailable";
 
 /**
  * Why the engine holds a revision the draft was not built on: every reason
@@ -175,10 +177,12 @@ export function uncheckedSentence(outcome: Extract<CheckOutcome, { status: "unch
     case "unavailable":
       return outcome.detail;
     case "unanswered":
+    case "unread":
     case "failed":
       return unsettledSentence({
         kind: "unsettled",
         answered: outcome.why === "failed",
+        ...(outcome.why === "unread" ? { unreadUnderMark: true } : {}),
         status: outcome.answerStatus,
         detail: outcome.detail,
       });
@@ -286,7 +290,7 @@ export function classifyCheck(
     case "unsettled":
       return {
         status: "unchecked",
-        why: refusal.answered ? "failed" : "unanswered",
+        why: refusal.answered ? "failed" : refusal.unreadUnderMark ? "unread" : "unanswered",
         answerStatus: refusal.status,
         detail: refusal.detail,
       };
@@ -311,10 +315,15 @@ export type CheckRetry = number | null | "backoff";
  * When the check that `answer` left `outcome` is asked again. The engine's
  * answer is asked again on the wait it named ([HttpAnswer.retryHint], read by
  * `retryAfterMs`: bounded, and a zero or none is never on a timer); only one it
- * never gave backs off.
+ * never gave, or one that came back and could not be read, backs off.
  */
 export function checkRetry(answer: HttpAnswer, outcome: CheckOutcome): CheckRetry {
-  if (outcome.status === "unchecked" && outcome.why === "unanswered") return "backoff";
+  if (
+    outcome.status === "unchecked" &&
+    (outcome.why === "unanswered" || outcome.why === "unread")
+  ) {
+    return "backoff";
+  }
   const hint = answer.retryHint ?? null;
   return hint === null ? null : retryAfterMs(hint);
 }

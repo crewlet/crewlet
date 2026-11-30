@@ -38,10 +38,12 @@ export type CheckState =
 
 /**
  * An engine older than the check route: the path is answered as an
- * artifact's own (`/artifacts/{id}`), which takes no POST, or not at all.
+ * artifact's own (`/artifacts/{id}`), which takes no POST, or not at all. The
+ * engine's answer alone: a gateway's 404 or 405 says nothing of what the
+ * engine serves ([RestError.unanswered]).
  */
 function notServed(err: unknown): boolean {
-  return err instanceof RestError && (err.status === 404 || err.status === 405);
+  return err instanceof RestError && !err.unanswered && (err.status === 404 || err.status === 405);
 }
 
 /** Why a check could not be answered, in the reader's words. */

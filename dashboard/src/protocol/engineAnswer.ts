@@ -10,9 +10,11 @@
  *    every answer its API writes and no proxy sets. The error envelope alone
  *    could be forged by anything in front of the engine: a gateway answering
  *    JSON with an `error` field read as the engine refusing;
- *  - it carries an error code, and the code is not `unreadable_body`, which
- *    `rest.ts` gives a body that was not the engine's JSON (a 200 cut off part
- *    way through).
+ *  - it names an error code, WHATEVER THE CODE: every one is the engine's to
+ *    write, its `400 unreadable_body` (a request body that did not reach it
+ *    whole) among them. A body the dashboard could not read names none, since
+ *    `rest.ts` gives that state of its own no code ([RestError.unread]), so no
+ *    code the engine writes, now or later, is read as it.
  *
  * WHY IT MATTERS: an answer the engine wrote says what it did, and one it did
  * not write says nothing about it. A 504 from a proxy that gave up waiting is
@@ -39,5 +41,5 @@ export function markedByEngine(headers: { get(name: string): string | null }): b
  * ([markedByEngine]).
  */
 export function answeredByEngine(status: number, code: string, marked: boolean): boolean {
-  return status !== 0 && marked && code !== "" && code !== "unreadable_body";
+  return status !== 0 && marked && code !== "";
 }

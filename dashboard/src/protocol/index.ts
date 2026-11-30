@@ -31,8 +31,10 @@ export {
   REQUEST_TIMEOUT_MS,
   isAbort,
   lastAnsweredAt,
+  readFault,
   refusedGrants,
   retryAfterSeconds,
+  unreadAnswer,
   whenRequestsSettle,
 } from "./rest.ts";
 export { keepsOperation, layoutOpID, newGateOpID } from "./gate.ts";

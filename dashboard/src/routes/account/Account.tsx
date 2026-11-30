@@ -645,7 +645,9 @@ function ChangePasswordDialog({
       setCode("");
       setTried(false);
       setRefused(changeRefusal(err, sent !== ""));
-      if (err instanceof RestError && err.code === "second_factor_required") setAsked(true);
+      if (err instanceof RestError && !err.unanswered && err.code === "second_factor_required") {
+        setAsked(true);
+      }
     } finally {
       setBusy(false);
     }
@@ -708,18 +710,20 @@ function ChangePasswordDialog({
  * password — which it then says itself.
  */
 function changeRefusal(err: unknown, coded: boolean): string {
-  if (err instanceof RestError) {
+  // THE ENGINE'S CODES ALONE: a gateway's JSON naming one is no answer about
+  // what was typed ([RestError.unanswered]).
+  if (err instanceof RestError && !err.unanswered) {
     if (err.code === "second_factor_required") {
       return "Enter a code from your app or a recovery code too.";
     }
     if (err.code === "sign_in_refused" && coded && err.body.field !== "current_password") {
       return "Wrong password or code. Try again.";
     }
-    // NOBODY KNOWS whether a change nothing confirmed landed: the next
-    // sign-in with the new password is what says.
-    if (err.unanswered || err.status === 503) {
-      return `${refusalText(err)} Couldn’t confirm the change. Try your new password.`;
-    }
+  }
+  // NOBODY KNOWS whether a change nothing confirmed landed: the next sign-in
+  // with the new password is what says.
+  if (err instanceof RestError && (err.unanswered || err.status === 503)) {
+    return `${refusalText(err)} Couldn’t confirm the change. Try your new password.`;
   }
   return refusalText(err);
 }

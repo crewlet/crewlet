@@ -163,10 +163,14 @@ function refusalOf(
   }
   // WHAT A SEQUENCE HAD ALREADY CHANGED when a later step was refused or went
   // unconfirmed, said either way, or a half-landed write reads as one that
-  // changed nothing.
-  const landed = Array.isArray(err.body.landed)
-    ? err.body.landed.filter((s): s is string => typeof s === "string")
-    : [];
+  // changed nothing. The engine's word alone: a body it did not write
+  // ([RestError.unanswered]) names no step of its, nor an outcome, a key or a
+  // sentence below.
+  const own = !err.unanswered;
+  const landed =
+    own && Array.isArray(err.body.landed)
+      ? err.body.landed.filter((s): s is string => typeof s === "string")
+      : [];
   const changed =
     landed.length > 0
       ? ` What did change: ${landed.map((s) => landedWords[s] ?? s).join(" and ")}.`
@@ -180,7 +184,7 @@ function refusalOf(
   const hint = err.retryHint === null ? null : retryAfterMs(err.retryHint);
   const wait = hint === null ? {} : { retryAfterMs: hint };
   const unread =
-    err.status === 503 && (err.body.outcome === "applied" || err.body.outcome === "pending");
+    own && err.status === 503 && (err.body.outcome === "applied" || err.body.outcome === "pending");
   if (unread && sent) {
     const key = typeof err.body.op_id === "string" ? err.body.op_id : sent;
     return {
@@ -192,7 +196,7 @@ function refusalOf(
   }
   const unknown = err.unanswered || (err.status === 503 && err.body.outcome === "unknown");
   if (unknown) {
-    const key = sent ? (typeof err.body.op_id === "string" ? err.body.op_id : sent) : "";
+    const key = sent ? (own && typeof err.body.op_id === "string" ? err.body.op_id : sent) : "";
     // KEYED, A RETRY IS THE SAME OPERATION, which the engine applies once:
     // that promise is the whole of what the reader needs.
     if (key) {
@@ -207,7 +211,7 @@ function refusalOf(
     const said = err.unanswered
       ? "No answer came back, so nothing here knows whether this landed."
       : "The engine could not confirm whether this landed.";
-    const next = openSentence(err.detail) || "Try again: this makes a new one.";
+    const next = (own && openSentence(err.detail)) || "Try again: this makes a new one.";
     return { kind: "unknown", key, text: `${said}${changed} ${next}` };
   }
   // A CONFIRMATION THE PERSON CANCELLED is no refusal of theirs: the engine's

@@ -237,7 +237,7 @@ export async function takeAction(
       wait,
     );
   } catch (err) {
-    if (err instanceof RestError && err.code === "action_already_claimed") {
+    if (err instanceof RestError && !err.unanswered && err.code === "action_already_claimed") {
       deps.settle({
         state: "elsewhere",
         words: "Applied in another tab of Crewlet.",

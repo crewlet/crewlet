@@ -521,13 +521,13 @@ export function FrameReadings({ children }: { children: ReactNode }) {
  * frame dials for the session it reads.
  *
  * AND ONLY FOR SOMEBODY. The frame asks `GET /auth/session` first
- * (`lib/frameSession.ts`): a `401` is nobody, which `rest.ts` turns into the
- * sign-in the app follows, and nothing is dialled; any session is dialled,
- * whatever access it holds, because the socket serves everybody the overview
- * and decides each push by the reader's access; any other failure says
- * nothing about a session, and the socket — which holds a dial for a tab that
- * has recorded no reader behind a session read of its own (`learnReader` in
- * `protocol/socket.ts`) — decides.
+ * (`lib/frameSession.ts`): the engine's `401` is nobody, which `rest.ts` turns
+ * into the sign-in the app follows, and nothing is dialled; any session is
+ * dialled, whatever access it holds, because the socket serves everybody the
+ * overview and decides each push by the reader's access; any other failure
+ * says nothing about a session, and the socket — which holds a dial for a tab
+ * that has recorded no reader behind a session read of its own (`learnReader`
+ * in `protocol/socket.ts`) — decides.
  */
 export function Shell({
   children,
@@ -567,11 +567,10 @@ function Frame({ children, standalone }: { children: ReactNode; standalone: bool
   const held = useHeldGrants();
 
   // DIAL FOR SOMEBODY — see [Shell] — when the session is first read. A read
-  // that failed on anything but a `401` says nothing about the session, and
-  // the socket reads it again itself before it dials.
+  // that failed on anything but the engine's `401` says nothing about the
+  // session, and the socket reads it again itself before it dials.
   const serves = session.answer !== null;
-  const undecided =
-    session.answer === null && session.error !== null && session.error.status !== 401;
+  const undecided = session.answer === null && session.error !== null && !session.error.needsSignIn;
   useEffect(() => {
     if (serves || undecided) socket.start();
   }, [serves, undecided, socket]);

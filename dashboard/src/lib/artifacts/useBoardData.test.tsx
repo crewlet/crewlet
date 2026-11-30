@@ -115,6 +115,34 @@ test("a dataset refused with a wait is read again when the engine said", async (
   expect(state()?.answer?.status).toBe("ready");
 });
 
+// A GATEWAY'S 429 NAMING THE CODE IS NO BUDGET OF THE ENGINE'S that refills
+// ([RestError.unanswered]): the dataset is said unread rather than held and
+// asked again on the gateway's word, and the CONTROL, the engine's, is asked
+// again after its wait. Mutation: read the code without the mark, and the
+// gateway's 429 is asked again in three seconds.
+test("only the engine's 429 naming the read budget is asked again when it refills", async () => {
+  for (const [what, budget, asked] of [
+    [
+      "a gateway's",
+      new Response(JSON.stringify({ error: "read_budget" }), {
+        status: 429,
+        headers: { "Retry-After": "3" },
+      }),
+      1,
+    ],
+    ["the engine's", engineJson({ error: "read_budget" }, 429, { "Retry-After": "3" }), 2],
+  ] as const) {
+    reads = 0;
+    answer = (n) => (n === 0 ? budget : rows());
+    const { view, state } = mount();
+    await afterMicrotasks();
+    await advance(3_000);
+    expect(reads, what).toBe(asked);
+    expect(state()?.failure !== null, what).toBe(asked === 1);
+    view.unmount();
+  }
+});
+
 // AN INTERVAL NEVER ASKS INSIDE THE ENGINE'S WAIT: the reader's refresh at
 // fifty seconds is refused for twenty, across the interval's tick at sixty.
 // Mutation: let the interval through and it asks at sixty.

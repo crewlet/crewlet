@@ -104,7 +104,7 @@ vi.mock("./api.ts", async (actual) => {
         calls.plan.push({ kind, seats });
         if (calls.planRefusal) {
           const { RestError } = await import("~/protocol/rest.ts");
-          throw new RestError(400, calls.planRefusal);
+          throw new RestError(400, calls.planRefusal, null, true);
         }
         return {
           kind,
@@ -139,7 +139,7 @@ vi.mock("./api.ts", async (actual) => {
         if (calls.stale) {
           calls.stale = false;
           const { RestError } = await import("~/protocol/rest.ts");
-          throw new RestError(409, { error: "revision_advanced" });
+          throw new RestError(409, { error: "revision_advanced" }, null, true);
         }
         return datadogAnswer();
       }),

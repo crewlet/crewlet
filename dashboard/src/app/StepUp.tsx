@@ -149,7 +149,7 @@ function StepUpDialog({ onDone }: { onDone: (confirmed: boolean) => void }) {
       // on. Said here as the confirmation it was — still one sentence for
       // either, since which of the two was wrong is not the engine's to say.
       setRefusal(
-        err instanceof RestError && err.code === "sign_in_refused"
+        err instanceof RestError && !err.unanswered && err.code === "sign_in_refused"
           ? withCode || needsCode
             ? "Wrong password or code. Try again."
             : "Wrong password. Try again."

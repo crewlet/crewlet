@@ -18,7 +18,7 @@ import {
   useSavedRevision,
   type SavedRevision,
 } from "./savedRevision.ts";
-import { company, EDITOR, Engine, InertWebSocket, mountBuilder } from "./testkit.tsx";
+import { company, EDITOR, Engine, InertWebSocket, json, mountBuilder } from "./testkit.tsx";
 import { toastText } from "~/testing.tsx";
 import { healthFrame } from "~/test/health.ts";
 
@@ -925,6 +925,30 @@ describe("in the builder", () => {
     expect(dialog.querySelector(".crewlet-codeblock__tok--key")?.textContent).toBe("name");
     expect(within(dialog).getByRole("button", { name: "Copy" })).toBeDefined();
     expect(within(dialog).getByText("Credentials are hidden.")).toBeDefined();
+  });
+
+  // A READ SOMETHING IN FRONT OF THE ENGINE ANSWERED says who answered
+  // ([RestError.unanswered]), never "the engine answered", and the engine's
+  // own refusal is its sentence. Mutation: word it from the body alone, as the
+  // dialog did, and the gateway's 502 reads as the engine's answer.
+  test.each([
+    [
+      "a gateway's",
+      () => new Response(JSON.stringify({ message: "Bad gateway" }), { status: 502 }),
+      "Something in front of the engine answered 502.",
+    ],
+    [
+      "the engine's",
+      () => json({ error: "unavailable", message: "Can't answer right now." }, 503),
+      "Can't answer right now.",
+    ],
+  ])("Copy as YAML refused by %s answer says who answered", async (_whose, answer, said) => {
+    const engine = new Engine(company());
+    engine.script = (r) => (r.query.get("format") === "yaml" ? answer() : null);
+    await save(engine, () => null);
+    fireEvent.click(await screen.findByRole("button", { name: "Copy as YAML" }));
+    const dialog = await screen.findByRole("dialog", { name: "The company as YAML" });
+    expect(await within(dialog).findByText(said)).toBeDefined();
   });
 
   test("Copy as YAML says when what it read is a later revision", async () => {

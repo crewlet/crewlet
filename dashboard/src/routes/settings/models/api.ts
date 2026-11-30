@@ -48,6 +48,7 @@ import type {
   ModelRepoint,
   RetryAnswer,
 } from "~/protocol/models.ts";
+import { refusalText } from "~/lib/refusal.ts";
 
 /** What one model route answered: its body, or the engine's refusal. */
 export type ModelAnswer<T> =
@@ -55,13 +56,19 @@ export type ModelAnswer<T> =
   | {
       kind: "refused";
       status: number;
-      /** The engine's code: `credential_rejected`, `already_exists`, `unreachable`, ... */
+      /**
+       * The engine's code: `credential_rejected`, `already_exists`, ...; ""
+       * where it did not answer.
+       */
       code: string;
-      /** The engine's sentence for it, what a person is shown by default. */
+      /** The engine's sentence for it, or who answered where it did not: shown by default. */
       sentence: string;
       detail: string;
       hint: string;
-      /** Every field the refusal carried (`problems`, `check`, `names`, `running`, `references`). */
+      /**
+       * Every field the refusal carried (`problems`, `check`, `names`,
+       * `running`, `references`); none where the engine did not write it.
+       */
       body: Record<string, unknown>;
     };
 
@@ -77,20 +84,24 @@ async function settle<T>(request: Promise<RestResponse>): Promise<ModelAnswer<T>
   } catch (err) {
     if (isAbort(err)) throw err;
     if (err instanceof RestError) {
+      // WHO ANSWERED, where the engine did not ([RestError.unanswered]): a
+      // body it did not write names no code, words or fields of its, so a
+      // flow reads none of them as the engine's refusal.
+      const own = !err.unanswered;
       return {
         kind: "refused",
         status: err.status,
-        code: err.code,
-        sentence: err.sentence || err.detail,
-        detail: err.detail,
-        hint: err.hint,
-        body: err.body,
+        code: own ? err.code : "",
+        sentence: own ? err.sentence || err.detail : refusalText(err),
+        detail: own ? err.detail : "",
+        hint: own ? err.hint : "",
+        body: own ? err.body : {},
       };
     }
     return {
       kind: "refused",
       status: 0,
-      code: "unreachable",
+      code: "",
       sentence: "The engine could not be reached.",
       detail: err instanceof Error ? err.message : "",
       hint: "",

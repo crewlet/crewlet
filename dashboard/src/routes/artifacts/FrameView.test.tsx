@@ -9,7 +9,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { RestError, type ArtifactDetail, type ArtifactFrame } from "~/protocol/index.ts";
+import {
+  RestError,
+  unreadAnswer,
+  type ArtifactDetail,
+  type ArtifactFrame,
+} from "~/protocol/index.ts";
 import { mintFrame } from "~/lib/artifacts/api.ts";
 import type { ArtifactDataStore } from "~/lib/artifacts/datastore.ts";
 import type { KeyedRequest } from "~/lib/keyedWrite.ts";
@@ -115,7 +120,7 @@ test("shows the frame's own placeholder, named for the page, while its ticket is
 
 test("says a refused ticket as the frame says a failed page, and tries again", async () => {
   vi.mocked(mintFrame)
-    .mockRejectedValueOnce(new RestError(500, { error: "internal", detail: "" }))
+    .mockRejectedValueOnce(new RestError(500, { error: "internal", detail: "" }, null, true))
     .mockReturnValue(new Promise(() => {}));
   const { container } = mount("design-board-frame");
   expect(await screen.findByText("This page could not be opened")).toBeDefined();
@@ -130,19 +135,63 @@ test("says a refused ticket as the frame says a failed page, and tries again", a
 
 test("a refusal asking again cannot change offers no Try again", async () => {
   vi.mocked(mintFrame).mockRejectedValue(
-    new RestError(503, { error: "artifact_origin_unset", detail: "" }),
+    new RestError(503, { error: "artifact_origin_unset", detail: "" }, null, true),
   );
   mount();
   expect(await screen.findByText(/not set up to show pages yet/)).toBeDefined();
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
+// A TICKET SOMETHING IN FRONT OF THE ENGINE REFUSED says who answered
+// ([RestError.unanswered]), never that the engine could not open the page, nor
+// the gateway's own words. Mutation: word it from the body alone, as the
+// frame did, and the gateway's 502 reads as the engine failing.
+test("a ticket a gateway refused says who answered", async () => {
+  vi.mocked(mintFrame).mockRejectedValue(
+    new RestError(502, { error: "bad_gateway", detail: "upstream connect error" }),
+  );
+  mount();
+  expect(await screen.findByText("Something in front of the engine answered 502.")).toBeDefined();
+  expect(screen.queryByText(/could not open this page|upstream connect error/)).toBeNull();
+});
+
+// AND ASKING AGAIN MAY OPEN THE PAGE: a gateway's answer says nothing of the
+// page, whatever code its body names or its status, so Try again is offered
+// beside it, as it is not beside the engine's settled refusal of the same
+// code. Mutation: read the settled code or the 4xx without the mark, and the
+// gateway's answer offers no Try again.
+test("a ticket a gateway refused, naming a settled code or a 4xx, may be asked again", async () => {
+  for (const [what, err, offered] of [
+    [
+      "a gateway's 404 naming a settled code",
+      new RestError(404, { error: "artifact_not_framed" }),
+      true,
+    ],
+    [
+      "an auth proxy's 401",
+      unreadAnswer(
+        401,
+        "a 401 came back without the engine's JSON, so something in front of it answered",
+      ),
+      true,
+    ],
+    [
+      "the engine's settled refusal",
+      new RestError(404, { error: "artifact_not_framed" }, null, true),
+      false,
+    ],
+  ] as const) {
+    vi.mocked(mintFrame).mockRejectedValue(err);
+    mount();
+    expect(await screen.findByText("This page could not be opened"), what).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Try again" }) !== null, what).toBe(offered);
+    cleanup();
+  }
+});
+
 test("an engine nobody heard from is said in the reader's words, not the transport's", async () => {
   vi.mocked(mintFrame).mockRejectedValue(
-    new RestError(0, {
-      error: "unreachable",
-      detail: "the engine did not answer within 30 seconds",
-    }),
+    new RestError(0, { detail: "the engine did not answer within 30 seconds" }),
   );
   mount();
   expect(

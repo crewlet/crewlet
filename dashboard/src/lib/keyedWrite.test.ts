@@ -94,6 +94,68 @@ test("an unknown answer to a write sent with no key carries no wait, since sent 
   });
 });
 
+// A GATEWAY'S JSON NAMES NOTHING OF THE ENGINE'S: no step that landed, no
+// outcome, no operation key and no sentence (`RestError.unanswered`), so a
+// write it answered is said unconfirmed in the reader's words and, keyed, sent
+// again under the key the press made.
+// Mutation: read the body whoever wrote it, and the gateway's detail replaces
+// the next step, its steps are said changed, its outcome reads as a landed
+// write and its key replaces the press's.
+test("a write a gateway answered names no step, outcome, key or sentence of the engine's", async () => {
+  const gateway = (body: Record<string, unknown>) =>
+    vi.fn(async () => new Response(JSON.stringify(body), { status: 503 }));
+  vi.stubGlobal(
+    "fetch",
+    gateway({ error: "unavailable", detail: "Upstream overloaded", landed: ["move"] }),
+  );
+  expect(await keyedWrite({ method: "POST", path: "/a/route/reading/no/key" })).toEqual({
+    kind: "unknown",
+    key: "",
+    text: "No answer came back, so nothing here knows whether this landed. Try again: this makes a new one.",
+  });
+  vi.stubGlobal(
+    "fetch",
+    gateway({ error: "unavailable", outcome: "applied", op_id: "theirs", detail: "Made it" }),
+  );
+  expect(await keyedWrite({ method: "POST", path: "/artifacts/a/data/writes", key: "k" })).toEqual({
+    kind: "unknown",
+    key: "k",
+    text: "Try again. It won’t happen twice.",
+  });
+});
+
+// THE ENGINE'S `unreadable_body` REFUSED THE WRITE: its body did not reach the
+// engine whole, so nothing was stored, and the person is told so in the
+// engine's words, never left with a write nobody could confirm. A body the
+// reader could not read stays one, under the engine's mark or not
+// ([RestError.unread]).
+// Mutations: read that code as the reader's own state, and the engine's
+// refusal is a write sent again under its key; name the reader's state with
+// it, and an answer cut short is a refusal.
+test("the engine's unreadable_body refused the write; a body nobody could read is unknown", async () => {
+  answer(400, {
+    error: "unreadable_body",
+    message: "The request body did not arrive in full. Send it again.",
+    detail: "The upload didn't arrive in full, so nothing was stored. Send it again.",
+  });
+  const write = { method: "PUT", path: "/worklet/files/ENG/report.md", key: "k" } as const;
+  expect(await keyedWrite(write)).toMatchObject({
+    kind: "refused",
+    text: "The upload didn't arrive in full, so nothing was stored. Send it again.",
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () => new Response('{"error":"unreadable_bo', { status: 400, headers: ENGINE_HEADERS }),
+    ),
+  );
+  expect(await keyedWrite(write)).toEqual({
+    kind: "unknown",
+    key: "k",
+    text: "Try again. It won’t happen twice.",
+  });
+});
+
 /** The engine's 503 for a write it could not decide, with what extra says and these headers. */
 async function undecided(extra: Record<string, unknown>, headers: Record<string, string>) {
   return new Response(

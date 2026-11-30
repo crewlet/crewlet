@@ -120,6 +120,9 @@ function engine(doc: BrandDocument | null) {
       const method = init.method ?? "GET";
       sent.push({ method, url, body: typeof init.body === "string" ? init.body : "" });
       const at = `${method} ${url}`;
+      // THE FRAME'S SESSION READ STAYS OUT, as the code screens' kit holds it:
+      // answered with nothing, it was a session read that threw on a null.
+      if (/^GET .*\/auth\/session$/.test(at)) return new Promise<Response>(() => {});
       if (doc && /^GET .*\/artifacts\/01DRAFT\/versions\/2\/files\/brand\.json$/.test(at)) {
         return json(doc);
       }
@@ -368,6 +371,81 @@ test("a change made on the way to Review is saved as a version of the draft, and
     kit: KIT,
     version: 3,
   });
+});
+
+// A SAVE WHOSE FILES COULD NOT BE READ IS SAID BY WHO ANSWERED: a setup that
+// starts from the adopted brand reads its files into the first draft, and a
+// gateway's words are not the engine's, so the setup says who answered, never
+// the gateway's detail (`refusalText`).
+// Mutation: say the read's `message`, and the gateway's detail is drawn.
+test("a save whose files a gateway would not hand over says who answered", async () => {
+  engine(null);
+  const served = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      /\/brand\/files\//.test(String(input))
+        ? json({ error: "bad_gateway", detail: "Upstream failed" }, 502)
+        : served(input, init),
+    ),
+  );
+  mount(["admin"], [], {
+    kit: "01ADOPTED",
+    kit_version: 4,
+    document: whole(),
+    css_sha: "c".repeat(64),
+    files: [
+      { slot: "css", content_type: "text/css", object: { hash: "c".repeat(64), size: 10 } },
+      {
+        slot: "logo.primary",
+        content_type: "image/svg+xml",
+        object: { hash: "a".repeat(64), size: 10 },
+      },
+    ],
+    adopted_by: { name: "maya", kind: "human" },
+    adopted_at: "2026-10-24T09:00:00Z",
+  });
+  expect(await stepHeading("Review")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Edit Voice" }));
+  expect(await stepHeading("Voice")).toBeTruthy();
+  fireEvent.change(screen.getByDisplayValue("Plain, warm and exact."), {
+    target: { value: "Plain and exact." },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(
+    (await screen.findAllByText("Something in front of the engine answered 502.")).length,
+  ).toBeGreaterThan(0);
+  expect(screen.queryByText(/Upstream failed/)).toBeNull();
+});
+
+// A SAVE WHOSE DOCUMENT NAMES A FILE NOTHING HOLDS says which, in its own
+// sentence, and sends nothing ([MissingFile]): the page's word for a fault of
+// its own is for a failure that carries no sentence.
+// Mutation: say every failure of the save's files as `refusalText` says one,
+// and it reads "This could not be done."
+test("a save naming a file nothing holds says which, and sends nothing", async () => {
+  const sent = engine(null);
+  mount(["admin"], [], {
+    kit: "01ADOPTED",
+    kit_version: 4,
+    document: whole(),
+    css_sha: "c".repeat(64),
+    files: [{ slot: "css", content_type: "text/css", object: { hash: "c".repeat(64), size: 10 } }],
+    adopted_by: { name: "maya", kind: "human" },
+    adopted_at: "2026-10-24T09:00:00Z",
+  });
+  expect(await stepHeading("Review")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Edit Voice" }));
+  expect(await stepHeading("Voice")).toBeTruthy();
+  fireEvent.change(screen.getByDisplayValue("Plain, warm and exact."), {
+    target: { value: "Plain and exact." },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(
+    (await screen.findAllByText("The brand names logos/primary.svg, and no file for it is here."))
+      .length,
+  ).toBeGreaterThan(0);
+  expect(sent.filter((r) => r.method !== "GET")).toEqual([]);
 });
 
 test("the rail says the current step is optional, or needs attention, as well as current", async () => {

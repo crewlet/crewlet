@@ -73,3 +73,36 @@ test("a spent budget is waited out for the wait it named, a second at least and 
     unmount();
   }
 });
+
+// AN ENGINE OLDER THAN THE CHECK ROUTE IS THE ENGINE'S 404 OR 405 ALONE: a
+// gateway's says nothing of what the engine serves (`RestError.unanswered`),
+// so the page is said unchecked by who answered and checked again on the next
+// edit, never told the engine does not check pages.
+// Mutation: read any 404 or 405 as no check route, and the gateway's page says
+// the engine does not check pages.
+test("a gateway's 404 or 405 to a check is no engine that does not check", async () => {
+  for (const [answer, said] of [
+    [
+      () => new Response(JSON.stringify({ error: "not_found" }), { status: 404 }),
+      "Something in front of the engine answered 404.",
+    ],
+    [
+      () => new Response(JSON.stringify({ error: "method_not_allowed" }), { status: 405 }),
+      "Something in front of the engine answered 405.",
+    ],
+    [
+      () => engineJson({ error: "method_not_allowed" }, 405),
+      "This engine does not check pages as you write. Previewing checks it.",
+    ],
+  ] as const) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => answer()),
+    );
+    const { result, unmount } = renderHook(() => useChecks(FILES, "index.html", true));
+    await act(() => vi.advanceTimersByTimeAsync(CHECK_PAUSE_MS));
+    await settled();
+    expect(result.current).toMatchObject({ kind: "unavailable", text: said });
+    unmount();
+  }
+});

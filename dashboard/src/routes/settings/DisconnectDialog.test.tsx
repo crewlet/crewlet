@@ -516,25 +516,27 @@ test("a busy surface naming a minute is asked again at thirty seconds", async ()
 
 // NO WAIT NAMED IS NO WAIT TO SIT OUT: a `surface_busy` the engine sent with
 // no `Retry-After`, or one something in front of it wrote, is said at once and
-// asked again only when the operator presses. Mutation: give a missing header
-// a wait of its own, or read a proxy's, and these send a second DELETE.
+// asked again only when the operator presses, the proxy's as who answered.
+// Mutation: give a missing header a wait of its own, or read a proxy's, and
+// these send a second DELETE.
 test.each([
-  ["the engine naming no wait", busy(null)],
+  ["the engine naming no wait", busy(null), "Try again in a moment."],
   [
     "a proxy's answer",
     new Response(JSON.stringify({ error: "surface_busy", detail: "try again in a moment" }), {
       status: 503,
       headers: { "Retry-After": "3" },
     }),
+    "Something in front of the engine answered 503.",
   ],
-])("a busy surface from %s is not waited out", async (_what, answer) => {
+])("a busy surface from %s is not waited out", async (_what, answer, said) => {
   vi.useFakeTimers();
   const sent: Sent[] = [];
   stubSurfaces(sent, (_kind, nth) => (nth === 0 ? answer : null));
   render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
   await settled(() => sent.length);
-  expect(screen.getByRole("alert").textContent).toContain("try again in a moment");
+  expect(screen.getByRole("alert").textContent).toContain(said);
 
   await act(() => vi.advanceTimersByTimeAsync(WAIT_WINDOW_MS));
   await settled(() => sent.length);
@@ -563,7 +565,7 @@ test("a surface still busy past the window is said, and the rest are not taken",
   await act(() => vi.advanceTimersByTimeAsync(WAIT_WINDOW_MS + 3_000));
   await settled(() => sent.length);
 
-  expect(screen.getByRole("alert").textContent).toContain("try again in a moment");
+  expect(screen.getByRole("alert").textContent).toContain("Try again in a moment.");
   const asked = deletes(sent);
   expect(asked.every((kind) => kind === "jira")).toBe(true);
   // Every ask the engine's three seconds apart, and none after the window.
@@ -792,6 +794,43 @@ test.each([
 );
 
 /**
+ * THE BANNER IS IN A PERSON'S WORDS, never a code: the engine's sentence where
+ * its refusal named nothing more (a lost race answers no detail), and who
+ * answered where the engine did not, whose `validation_error` is no refusal
+ * of the company's settings. Mutation: say `err.message` as the banner did,
+ * or read the settings' refusal by its code alone, and the code, the
+ * gateway's words or its settings banner come back.
+ */
+test.each([
+  [
+    "the engine's sentence for a refusal naming nothing more",
+    () =>
+      engineJson(
+        { error: "revision_advanced", message: "Somebody changed the configuration first." },
+        409,
+      ),
+    "Somebody changed the configuration first.",
+  ],
+  [
+    "who answered, for a gateway's settings refusal",
+    () =>
+      new Response(
+        JSON.stringify({ error: "validation_error", detail: "roles[0].enabled: blocked" }),
+        { status: 400 },
+      ),
+    "Something in front of the engine answered 400.",
+  ],
+])("a refused disconnect says %s", async (_what, answer, said) => {
+  const sent: Sent[] = [];
+  stubSurfaces(sent, () => answer());
+  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  await settled(() => sent.length);
+  expect(screen.getByRole("alert").textContent).toContain(said);
+  expect(screen.queryByText(/revision_advanced|roles\[0\]|settings refused it/)).toBeNull();
+});
+
+/**
  * AND A REFUSAL THAT IS NOT A RACE IS STILL TERMINAL.
  *
  * Retrying a status row the node could not write is a loop the fault does not
@@ -807,12 +846,9 @@ test("a refusal that is not a race stops and offers the force", async () => {
         path: new URL(String(input), "http://engine.test").pathname,
         body: init?.body ? JSON.parse(String(init.body)) : null,
       });
-      return new Response(
-        JSON.stringify({
-          error: "internal_error",
-          detail: "the fleet status row could not be written",
-        }),
-        { status: 503 },
+      return engineJson(
+        { error: "internal_error", detail: "the fleet status row could not be written" },
+        503,
       );
     }),
   );

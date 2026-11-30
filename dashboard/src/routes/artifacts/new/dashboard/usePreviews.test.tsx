@@ -22,20 +22,22 @@ const DATASET: DraftDataset = { key: SOURCE.name, source: SOURCE, args: {}, titl
 let asked: number;
 /** The `Retry-After` the budget's refusal of the first read names, or null for none. */
 let named: string | null;
+/** Whether the engine wrote the first read's refusal, or a gateway did. */
+let marked: boolean;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   asked = 0;
+  marked = true;
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => {
       asked++;
       if (asked === 1) {
-        return engineJson(
-          { error: "read_budget", detail: "slow down" },
-          429,
-          named === null ? {} : { "Retry-After": named },
-        );
+        const headers: Record<string, string> = named === null ? {} : { "Retry-After": named };
+        return marked
+          ? engineJson({ error: "read_budget", detail: "slow down" }, 429, headers)
+          : new Response(JSON.stringify({ error: "read_budget" }), { status: 429, headers });
       }
       return engineJson(
         {
@@ -84,4 +86,20 @@ test("a read the budget turned away is asked again after the wait it named, a se
     expect(result.current.states.get(DATASET.key)?.answer?.status, said).toBe("ready");
     unmount();
   }
+});
+
+// A GATEWAY'S 429 NAMING THE CODE IS NO BUDGET OF THE ENGINE'S that refills
+// ([RestError.unanswered]): the read is said unread, not held and asked again
+// on the gateway's word. Mutation: read the code without the mark, and the
+// gateway's 429 is asked again.
+test("a gateway's 429 naming the read budget is a read that did not load, not a budget that refills", async () => {
+  marked = false;
+  named = "3";
+  const { result, unmount } = renderHook(() => usePreviews([DATASET]));
+  await settled(() => asked);
+  await act(() => vi.advanceTimersByTimeAsync(RETRY_AFTER_MAX_MS));
+  await settled(() => asked);
+  expect(asked).toBe(1);
+  expect(result.current.states.get(DATASET.key)?.failure).not.toBeNull();
+  unmount();
 });

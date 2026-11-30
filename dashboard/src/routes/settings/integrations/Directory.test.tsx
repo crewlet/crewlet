@@ -26,6 +26,7 @@ import { Integrations } from "./Directory.tsx";
 import { installWindow } from "~/testing.tsx";
 import { settled } from "~/test/settle.ts";
 import { CONNECT_HINT } from "./home.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -207,6 +208,8 @@ function mount(
     limits?: unknown;
     /** The `settings` answer, the engine's rows of the settings that are not numbers. */
     settings?: unknown;
+    /** What a press of Check now is answered with; `{}` otherwise. */
+    check?: () => Response;
   } = {},
 ): Mounted {
   const fetched: string[] = [];
@@ -216,9 +219,7 @@ function mount(
       const path = new URL(String(input), "http://engine.test").pathname;
       const method = (init?.method ?? "GET").toUpperCase();
       fetched.push(method === "GET" ? path : `${method} ${path}`);
-      if (path === "/setup/integrations") {
-        return new Response(JSON.stringify(setup.body), { status: setup.status });
-      }
+      if (path === "/setup/integrations") return engineJson(setup.body, setup.status);
       // AN APP'S AGENTS, as the access route answers them: nobody on it yet.
       const access = /^\/setup\/integrations\/([^/]+)\/access$/.exec(path);
       if (access && method === "GET") {
@@ -235,6 +236,7 @@ function mount(
           { status: 200 },
         );
       }
+      if (extra.check && method === "POST" && path.endsWith("/check")) return extra.check();
       return new Response(JSON.stringify({}), { status: 200 });
     }),
   );
@@ -739,6 +741,28 @@ test("Check now sits beside the tabs on every tab, and asks the loop to look", a
     ),
   );
   expect(screen.queryByText("Crewlet is looking now.")).toBeNull();
+});
+
+// CHECK NOW REFUSED IS SAID BY WHOEVER ANSWERED IT: the engine's words where
+// it wrote the refusal, and who answered where something in front of it did
+// ([RestError.unanswered]). Mutation: word it from the body alone, as the
+// check did, and the gateway's JSON with no detail reads "Refused.".
+test.each([
+  [
+    "a gateway's",
+    () => new Response(JSON.stringify({ message: "Service Unavailable" }), { status: 503 }),
+    "Something in front of the engine answered 503.",
+  ],
+  [
+    "the engine's",
+    () => engineJson({ error: "pass_in_flight", detail: "a pass is running" }, 409),
+    "a pass is running",
+  ],
+])("Check now %s answer refused says who refused it", async (_whose, check, said) => {
+  mount(ADMIN, "gitlab", BUILT_IN, undefined, undefined, { check });
+  fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+  expect(await screen.findByText(said)).toBeTruthy();
+  expect(screen.queryByText(/^Refused\.$|Service Unavailable/)).toBeNull();
 });
 
 // THE AGENTS TAB COUNTS THE AGENTS THAT ARE ON, once the access answer has

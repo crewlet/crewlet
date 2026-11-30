@@ -29,6 +29,7 @@ import {
   refusal,
 } from "./testkit.tsx";
 import { withDerived } from "~/test/org.ts";
+import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 import { CHECK_BACKOFF_BASE_MS, CHECK_DEBOUNCE_MS } from "./model/scheduler.ts";
 import { settled } from "~/test/settle.ts";
 import {
@@ -260,11 +261,22 @@ describe("the posture table", () => {
     expect(await screen.findByText("This process does not serve the configuration")).toBeDefined();
   });
 
-  test("a body that is not JSON is a process that does not serve the configuration", async () => {
+  // A SUCCESS THAT IS NOT THE ENGINE'S JSON says nothing of what is served
+  // there: a sign-in page a proxy redirected the read to, an answer cut short,
+  // a host's own page. It says what came back, with Retry, and never sends the
+  // reader to another node. Mutation: read a body that could not be read as a
+  // process that does not serve the configuration.
+  test("a page answered as a success says what came back, with Retry", async () => {
     const engine = new Engine(company());
     engine.script = () => new Response("<html></html>", { status: 200 });
     mountBuilder({ engine });
-    expect(await screen.findByText("This process does not serve the configuration")).toBeDefined();
+    await settled(() => engine.requests.length);
+    expect(screen.queryByText("This process does not serve the configuration")).toBeNull();
+    expect(screen.getByText("The engine could not be reached")).toBeDefined();
+    expect(
+      screen.getByText("The answer was cut short, or is not the engine's JSON."),
+    ).toBeDefined();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
   });
 
   // GET /config ANSWERS THE FLEET'S POINTER, so a coordination store between
@@ -284,6 +296,99 @@ describe("the posture table", () => {
     expect(await screen.findByText("The engine could not serve the configuration")).toBeDefined();
     expect(
       screen.getByText("the fleet's activation could not be read from the coordination store"),
+    ).toBeDefined();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+  });
+
+  // AN ANSWER SOMETHING IN FRONT OF THE ENGINE WROTE is no refusal and no
+  // failure of the engine's ([answeredByEngine]), whatever its body: a
+  // gateway's 401 or 403 is not the guarded screen asking for a sign-in, an
+  // auth proxy's sign-in page or empty 401 is no process that does not serve
+  // the configuration, and a 504 says who answered, never "The engine answered
+  // with status 504." or the gateway's own sentence. Mutation: read the status
+  // or the body before asking whose answer it is.
+  test.each(
+    [401, 403, 502, 504].flatMap((status) => {
+      const page = `A ${status} came back without the engine's JSON, so something in front of it answered.`;
+      return [
+        [status, "its own JSON", `Something in front of the engine answered ${status}.`],
+        [status, "a page", page],
+        [status, "nothing", page],
+      ] as const;
+    }),
+  )(
+    "a gateway's %i with %s to the configuration read says who answered",
+    async (status, body, said) => {
+      const engine = new Engine(company());
+      engine.script = () =>
+        body === "its own JSON"
+          ? new Response(JSON.stringify({ error: "denied", message: "Blocked by the gateway." }), {
+              status,
+            })
+          : body === "a page"
+            ? new Response("<html><p>Blocked by the gateway. Sign in to continue.</p></html>", {
+                status,
+                headers: { "Content-Type": "text/html" },
+              })
+            : new Response(null, { status });
+      mountBuilder({ engine });
+      // THE POSTURE THE ANSWER LEAVES, read once nothing is out: a wrong one
+      // fails here at once rather than by a wait running out.
+      await settled(() => engine.requests.length);
+      expect(
+        screen.queryByText(/Blocked by the gateway|needs Admin access|sign in|does not serve/),
+      ).toBeNull();
+      expect(screen.getByText("The engine could not be reached")).toBeDefined();
+      expect(screen.getByText(said)).toBeDefined();
+    },
+  );
+
+  // WHAT CAME BACK UNDER THE ENGINE'S MARK AND COULD NOT BE READ claims no
+  // one answered: only the engine sets the mark, so it is neither an engine
+  // that could not be reached nor, at a 404, a process that does not serve the
+  // configuration. Nothing here knows what it said, and Retry asks again.
+  // Mutation: read it as any answer the engine did not write, and it is said
+  // as an unreachable engine, or at 404 as a process serving no configuration.
+  test.each([404, 502])(
+    "the engine's %i cut short on the way says it could not be read",
+    async (status) => {
+      const engine = new Engine(company());
+      engine.script = () =>
+        new Response('{"error":"no_active_rev', {
+          status,
+          headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+        });
+      mountBuilder({ engine });
+      await settled(() => engine.requests.length);
+      expect(screen.queryByText(/could not be reached|does not serve/)).toBeNull();
+      expect(screen.getByText("The configuration could not be read")).toBeDefined();
+      expect(
+        screen.getByText(
+          `A ${status} came back but could not be read, so nothing here knows what it said.`,
+        ),
+      ).toBeDefined();
+      expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+    },
+  );
+
+  // A SUCCESS CUT SHORT UNDER THE ENGINE'S MARK reached it as a refusal cut
+  // short does: the transport keeps the mark it came under, so the
+  // configuration could not be read, in the reader's sentence for it, never an
+  // engine that could not be reached. Mutation: read a success that could not
+  // be read as unmarked, and it is said as an unreachable engine.
+  test("the engine's success cut short on the way says it could not be read", async () => {
+    const engine = new Engine(company());
+    engine.script = () =>
+      new Response('{"name":"Acme","rol', {
+        status: 200,
+        headers: { ...ENGINE_HEADERS, "Content-Type": "application/json", ETag: '"r1"' },
+      });
+    mountBuilder({ engine });
+    await settled(() => engine.requests.length);
+    expect(screen.queryByText(/could not be reached|does not serve/)).toBeNull();
+    expect(screen.getByText("The configuration could not be read")).toBeDefined();
+    expect(
+      screen.getByText("The answer was cut short, or is not the engine's JSON."),
     ).toBeDefined();
     expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
   });
@@ -1109,6 +1214,16 @@ describe("the selection in the URL", () => {
       () => json({ error: "internal", detail: "store: disk full" }, 500),
       "The engine failed to check",
     ],
+    // UNDER THE ENGINE'S MARK, what could not be read did reach it.
+    [
+      "the engine's 500 cut short on the way",
+      () =>
+        new Response('{"error":"inter', {
+          status: 500,
+          headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+        }),
+      "Not checked: its answer could not be read",
+    ],
     [
       "a draining node",
       () => json({ error: "draining", detail: "shutting down" }, 503),
@@ -1298,6 +1413,44 @@ describe("somebody else signing in mid-edit", () => {
     );
     // The seats are still drawn from the draft, not replaced by a refusal.
     expect(within(screen.getByRole("list", { name: "Seats" })).getByText("CEO")).toBeDefined();
+  });
+
+  // A RE-READ UNDER AN OPEN DRAFT THAT COMES BACK UNDER THE ENGINE'S MARK AND
+  // CANNOT BE READ keeps the draft and says the refresh failed, with Retry:
+  // the engine was reached, so never that it could not be. Mutation: draw no
+  // banner for an answer that could not be read, and the draft is edited over
+  // a refresh that failed with nothing said.
+  test("a re-read cut short under the engine's mark keeps the draft and says the refresh failed", async () => {
+    let who: unknown = EDITOR;
+    const engine = new Engine(company());
+    const { store, checkChange } = mountBuilder({ engine, viewer: () => who });
+    await screen.findByText("Configuration OK");
+    fireEvent.click(screen.getByRole("button", { name: "Edit CEO" }));
+    await checkChange();
+    await waitFor(() => expect(engine.checks()).toHaveLength(2));
+    const reads = engine.sent("GET").length;
+
+    engine.script = (r) =>
+      r.method === "GET" && r.path === "/config"
+        ? new Response('{"error":"inter', {
+            status: 502,
+            headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+          })
+        : null;
+    who = { ...EDITOR, login: "second", owner: "second" };
+    reconnect(store);
+    const refresh = "Couldn’t refresh the configuration. Editing the version you started from.";
+    expect(await screen.findByText(refresh)).toBeDefined();
+    expect(screen.queryByText("Can’t reach the engine. Your draft is kept.")).toBeNull();
+    expect(engine.sent("GET")).toHaveLength(reads + 1);
+    // The edit is kept: it is in the check sent for the new reader.
+    await waitFor(() => expect(engine.checks()).toHaveLength(3));
+    expect(JSON.stringify(engine.checks()[2]!.body)).toContain("Lead and more");
+
+    engine.script = () => null;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText(refresh)).toBeNull());
+    expect(engine.sent("GET")).toHaveLength(reads + 2);
   });
 });
 

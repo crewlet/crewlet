@@ -17,6 +17,7 @@ import {
   CATALOG,
   IN_FLIGHT,
   FindingSubjects,
+  SetupPasses,
   disconnectOrder,
   docHref,
   entryState,
@@ -31,6 +32,8 @@ import {
   type IntegrationToolState,
 } from "~/contract/integrations.ts";
 import { headingAnchors, repoRoot } from "~/test/engineFiles.ts";
+import { settled } from "~/test/settle.ts";
+import { Router } from "~/app/router.tsx";
 import { LANE_WORDS } from "./access/words.ts";
 import { STORIES } from "./model.ts";
 
@@ -765,6 +768,7 @@ test("disconnect skips a surface this company never configured", () => {
 import { waitFor } from "@testing-library/react";
 import { vi } from "vitest";
 import type { SetupSeatState } from "~/protocol/types.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 import { SeatStep } from "./catalogue.tsx";
 
 const github = CATALOG.find((e) => e.key === "github")!;
@@ -926,13 +930,40 @@ test("a step this build cannot perform draws no control", () => {
 // reasons an operator can fix (no public address is set, so an app created
 // now would carry a delivery address that cannot be changed afterwards), and
 // a button that quietly did nothing would leave them pressing it again.
+const NO_ADDRESS = {
+  error: "no_external_url",
+  message:
+    "No external address is set. Set `api.external_url` in this node's config file and restart.",
+  hint: "set api.external_url first",
+};
+
 test("the engine's refusal is reported beside the agent it was refused for", async () => {
-  const sent: Sent[] = [];
-  stubFetch(sent, { error: "no_external_url", hint: "set api.external_url first" }, 409);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => engineJson(NO_ADDRESS, 409)),
+  );
   roster(seatOf({ step: "create_app" }));
 
   fireEvent.click(screen.getByRole("button", { name: "Create app on GitHub" }));
-  expect(await screen.findByText("set api.external_url first")).toBeTruthy();
+  expect(
+    await screen.findByText(
+      "No external address is set. Set `api.external_url` in this node's config file and restart. Set api.external_url first.",
+    ),
+  ).toBeTruthy();
+});
+
+// AND ONLY THE ENGINE'S IS ITS REFUSAL ([RestError.unanswered]): the same
+// body from something in front of it says who answered, never the engine's
+// words. Mutation: word it from the body alone, as the row did, and the
+// gateway's hint is drawn as the engine's.
+test("a refusal something in front of the engine wrote says who answered", async () => {
+  const sent: Sent[] = [];
+  stubFetch(sent, NO_ADDRESS, 409);
+  roster(seatOf({ step: "create_app" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "Create app on GitHub" }));
+  expect(await screen.findByText("Something in front of the engine answered 409.")).toBeTruthy();
+  expect(screen.queryByText(/external_url/)).toBeNull();
 });
 
 // --- the listing, and when it is worth reading again ---------------------- //
@@ -1211,4 +1242,65 @@ test("an empty list of findings this node could not read never reads as nothing 
   expect(findingsNotShown(unread, 0)).toBeNull();
   expect(findingsSilence(at({ phase: "ready" }))).toBe("The last pass found nothing outstanding.");
   expect(findingsSilence(at(null))).toBe("No status reported yet.");
+});
+
+// A PASS NO LONGER KEPT IS THE ENGINE'S 404 ALONE: one something in front of
+// it wrote says nothing of the run (`RestError.unanswered`), so the row says
+// nothing it cannot know rather than that the pass aged out.
+// Mutation: read any 404 as the pass gone, and the gateway's reads as no
+// longer kept.
+test("a pass's read a gateway answered 404 is no pass aged out", async () => {
+  const entry: Entry = {
+    key: "github",
+    name: "GitHub",
+    description: "Code and pull requests",
+    vendor: "github",
+    surfaces: [{ key: "github", name: "GitHub" }],
+    doc: "github",
+  };
+  for (const [one, kept] of [
+    [() => new Response(JSON.stringify({ error: "not_found" }), { status: 404 }), false],
+    [() => engineJson({ error: "not_found" }, 404), true],
+  ] as const) {
+    const asked: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://engine.test").pathname;
+        asked.push(path);
+        if (path === "/setup/integrations/github/runs") {
+          return engineJson(
+            {
+              scope: "node-1",
+              runs: [
+                {
+                  run_id: "run-1",
+                  key: "github",
+                  state: "succeeded",
+                  started_at: "2026-11-30T10:00:00Z",
+                  ended_at: "2026-11-30T10:00:05Z",
+                  findings: [],
+                },
+              ],
+            },
+            200,
+          );
+        }
+        return one();
+      }),
+    );
+    render(
+      <Router>
+        <SetupPasses entry={entry} kinds={["github"]} />
+      </Router>,
+    );
+    await settled(() => asked.length);
+    fireEvent.keyDown(window, { key: "j" });
+    fireEvent.keyDown(window, { key: "Enter" });
+    await settled(() => asked.length);
+    expect(asked).toContain("/setup/integrations/github/runs/run-1");
+    expect(screen.queryByText("This pass is no longer kept.") !== null).toBe(kept);
+    cleanup();
+    vi.unstubAllGlobals();
+  }
 });

@@ -22,6 +22,7 @@ import { RETRY_AFTER_MAX_MS } from "~/contract/retry.ts";
 const OTHER_VERSION = ASSISTANT_PROTOCOL_VERSION + 1;
 import {
   call,
+  conversationFile,
   exportFile,
   isAssistantPath,
   openTurnStream,
@@ -491,8 +492,20 @@ describe("the assistant's own paths", () => {
     const sent = serve(() => new Response("a,b\n", { status: 200 }));
     await exportFile("/assistant/cards/c1/export.csv");
     expect(sent[0]!.url.endsWith("/assistant/cards/c1/export.csv")).toBe(true);
+    // REFUSED HERE, before any request: status 0, and no code, which is the
+    // engine's to write. Mutation: name it `invalid_body`, the engine's own
+    // code for a body it refused, and this refusal carries it.
     await expect(exportFile("/operator/act/x")).rejects.toBeInstanceOf(RestError);
+    await expect(exportFile("/operator/act/x")).rejects.toMatchObject({ status: 0, code: "" });
     expect(sent).toHaveLength(1);
+  });
+
+  test("a conversation file whose reference is no id is refused before any request, naming no code", async () => {
+    const sent = serve(() => new Response("bytes", { status: 200 }));
+    await expect(conversationFile({ conversation_id: "../x", file_id: "y" })).rejects.toMatchObject(
+      { status: 0, code: "" },
+    );
+    expect(sent).toHaveLength(0);
   });
 });
 

@@ -37,6 +37,7 @@ import { ACT_ERRORS } from "~/contract/errors.ts";
 import { useAgents, useClient, useConnection, useEngineHealth, useOrg } from "~/lib/store-hooks.ts";
 import { QueryError, type QueryName } from "~/protocol/index.ts";
 import { withDerived } from "~/test/org.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 
 vi.mock("~/lib/store-hooks.ts", async () => {
   const actual =
@@ -51,11 +52,8 @@ vi.mock("~/lib/store-hooks.ts", async () => {
   };
 });
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+/** An answer as the engine writes one, under its mark (`test/engineAnswer.ts`). */
+const json = (body: unknown, status = 200) => engineJson(body, status);
 
 /**
  * The engine's two REST reads this screen makes — the credential listing and

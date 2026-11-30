@@ -143,7 +143,13 @@ export function useBoardData(
           // THE BUDGET REFILLS, OR THE NODE SAID WHEN: keep what is drawn and
           // ask again by the wait the engine named.
           const refusal = err instanceof RestError ? err : null;
-          const budget = refusal?.status === 429 && refusal.code === "read_budget";
+          // THE ENGINE'S BUDGET ALONE ([RestError.unanswered]): a gateway's 429
+          // naming the code is no budget of the engine's that refills.
+          const budget =
+            refusal !== null &&
+            !refusal.unanswered &&
+            refusal.status === 429 &&
+            refusal.code === "read_budget";
           const hint = refusal?.retryHint ?? null;
           const wait = budget
             ? Math.max(throttledWaitMs(refusal.retryAfterSeconds) ?? 0, 1_000)

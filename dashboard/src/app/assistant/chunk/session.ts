@@ -54,6 +54,7 @@ import { newActOpID } from "~/protocol/act.ts";
 import { askedIn, planCards, planFrame, proposalMoved } from "./planFill.ts";
 import { isAbort, pathSegment, RestError } from "~/protocol/rest.ts";
 import { rereadViewer } from "~/lib/viewer.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { EVERY_QUESTION, session as floors, type SessionDomain } from "~/protocol/session.ts";
 import { writeFailed } from "~/protocol/writeOutcome.ts";
 import { setAssistantActivity } from "../status.ts";
@@ -204,7 +205,9 @@ async function reread(id: string): Promise<void> {
     const transcript = await call("GET /assistant/conversations/{id}", null, { id });
     if (mine === generation) shown(transcript);
   } catch (err) {
-    if (mine === generation && err instanceof RestError && err.status === 404) {
+    // GONE ONLY WHERE THE ENGINE SAYS SO: a gateway's 404 is no word about the
+    // conversation ([RestError.unanswered]).
+    if (mine === generation && err instanceof RestError && err.status === 404 && !err.unanswered) {
       dispatch({ type: "deleted", id });
     }
   }
@@ -237,6 +240,18 @@ export function useConversation(): ConversationView {
 
 /** What a refusal of a question says to the person, from the engine's answer. */
 export function sendRefusalOf(err: RestError): SendRefusal {
+  // NOT THE ENGINE'S ANSWER ([RestError.unanswered]): a gateway's body and
+  // headers are not its word, so they name no code, wait, hint or remedy of
+  // its, and nothing holds the box or asks for access on them.
+  if (err.unanswered) {
+    return {
+      code: "",
+      sentence: refusalWords(err),
+      hint: null,
+      retryAfterSeconds: null,
+      remedy: null,
+    };
+  }
   // THE WAIT THE ENGINE NAMED, on a 429 (the person's question limit) or a
   // 503 (no model answering, or a condition of the node a wait clears): a
   // countdown the person can read, never a guess.
@@ -257,16 +272,22 @@ export function sendRefusalOf(err: RestError): SendRefusal {
  * `Retry-After` (a log at its byte ceiling says who makes room, and asks for
  * no wait). The code's own sentence beside it says only whether waiting
  * helps. A write whose outcome is unknown is no condition: its `detail` is
- * written for a program, which sends the same key again.
+ * written for a program, which sends the same key again. Nor is an answer the
+ * engine did not write ([RestError.unanswered]): a gateway's JSON names a code
+ * and a detail of its own, which say nothing of the node.
  */
 export function conditionWords(err: RestError): string | null {
-  return err.code === "unavailable" && err.body.outcome !== "unknown" && err.detail !== ""
+  return !err.unanswered &&
+    err.code === "unavailable" &&
+    err.body.outcome !== "unknown" &&
+    err.detail !== ""
     ? err.detail
     : null;
 }
 
 /** The sentence for a question the engine would not take. */
 function refusalWords(err: RestError): string {
+  if (err.unanswered) return "The question could not be sent. Check your connection and try again.";
   switch (err.code) {
     case "assistant_busy":
       return "Question limit reached.";
@@ -292,8 +313,6 @@ function refusalWords(err: RestError): string {
         ? "Your own Ask Crewlet budget for this window is spent."
         : "The company's token budget for this window is spent.";
     default:
-      if (err.unanswered)
-        return "The question could not be sent. Check your connection and try again.";
       return (
         conditionWords(err) ?? (err.sentence || err.detail || "The engine refused the question.")
       );
@@ -420,7 +439,11 @@ function pageAction(frame: AssistantNarrowFrame): void {
   });
 }
 
-/** The stream stopped for good: what the drawer says about it. */
+/**
+ * The stream stopped for good: what the drawer says about it. A refusal is the
+ * protocol's moving on only where the engine said so: a gateway's JSON naming
+ * the code is no word of the engine's ([RestError.unanswered]).
+ */
 function stopped(reason: StreamStop): TurnEvent {
   switch (reason.code) {
     case "protocol_mismatch":
@@ -429,7 +452,9 @@ function stopped(reason: StreamStop): TurnEvent {
       return {
         type: "fault",
         fault:
-          reason.error.code === "assistant_protocol_mismatch" ? "protocol_mismatch" : "refused",
+          !reason.error.unanswered && reason.error.code === "assistant_protocol_mismatch"
+            ? "protocol_mismatch"
+            : "refused",
       };
     default:
       return { type: "fault", fault: "malformed" };
@@ -603,7 +628,7 @@ export async function send(
     if (mine !== generation || isAbort(err)) return;
     // THE CONVERSATION IS GONE (deleted in another tab or on another device):
     // said as that, and the conversation takes no more questions.
-    if (err instanceof RestError && err.status === 404 && view.id !== null) {
+    if (err instanceof RestError && err.status === 404 && !err.unanswered && view.id !== null) {
       const id = view.id;
       dispatch({ type: "refused", key, refusal: DELETED_REFUSAL });
       dispatch({ type: "deleted", id });
@@ -683,13 +708,19 @@ function shown(transcript: AssistantTranscript): void {
   }
 }
 
-/** Why a conversation could not be opened: missing on a 404, else the engine's words or that it was unreached. */
+/**
+ * Why a conversation could not be opened: missing on a 404, else the engine's
+ * words or that it was unreached. What came back under the engine's mark and
+ * could not be read did reach it, and is said in the reader's own sentence
+ * ([refusalText]), which says nothing here knows what it said.
+ */
 export function openFailure(err: unknown): { missing: boolean; sentence: string | null } {
   if (!(err instanceof RestError)) return { missing: false, sentence: null };
-  if (err.status === 404) return { missing: true, sentence: null };
+  if (err.unread && err.marked) return { missing: false, sentence: refusalText(err) };
   if (err.unanswered) {
     return { missing: false, sentence: "Crewlet could not be reached. Check your connection." };
   }
+  if (err.status === 404) return { missing: true, sentence: null };
   return { missing: false, sentence: conditionWords(err) ?? (err.sentence || null) };
 }
 
@@ -821,7 +852,7 @@ function undecided(proposal: AssistantProposalCard, err: unknown): void {
   if (err instanceof RestError) {
     // THE ENGINE SAYS THE CARD IS AT ANOTHER STATE NOW: it expired, or the
     // record it was prepared against moved. The card says so in its own words.
-    if (err.code === "proposal_expired" || err.code === "proposal_stale") {
+    if (!err.unanswered && (err.code === "proposal_expired" || err.code === "proposal_stale")) {
       const state = err.code === "proposal_expired" ? "expired" : "stale";
       dispatch({ type: "approval_settled", proposalId, state });
       proposalMoved(proposal, state);

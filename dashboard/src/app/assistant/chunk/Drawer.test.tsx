@@ -19,6 +19,7 @@ import { LayerHost, ToastProvider } from "@crewlethq/ui";
 import { relTime } from "~/lib/format.ts";
 import { repoRoot } from "~/test/engineFiles.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
+import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { FrameReadings } from "~/app/Shell.tsx";
@@ -78,7 +79,10 @@ afterEach(() => {
 });
 
 const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", ...ENGINE_HEADERS },
+  });
 
 /**
  * The engine, as the drawer meets it: each request recorded and answered.
@@ -1235,7 +1239,7 @@ test.each([
     () =>
       new Response(JSON.stringify(c.answer), {
         status: 429,
-        headers: { "Content-Type": "application/json", "Retry-After": c.wait },
+        headers: { "Content-Type": "application/json", "Retry-After": c.wait, ...ENGINE_HEADERS },
       }),
   );
   mount();
@@ -1287,7 +1291,10 @@ test("a restored question the reader deleted stays deleted when the drawer opens
     () =>
       new Response(
         JSON.stringify({ error: "budget_exhausted", remedy: { setting: "company_token_budget" } }),
-        { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "60" } },
+        {
+          status: 429,
+          headers: { "Content-Type": "application/json", "Retry-After": "60", ...ENGINE_HEADERS },
+        },
       ),
   );
   const first = mount();

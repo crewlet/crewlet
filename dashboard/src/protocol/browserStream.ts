@@ -411,7 +411,9 @@ function answerTo(err: RestError): BrowserStreamStop | number {
   }
   // THE READER CLEARED BETWEEN THE CHECK AND THE REQUEST: the engine refused
   // a request naming nobody, which is no lack of access.
-  if (err.status === 403 && err.code === "csrf_origin") return { code: "unlearned" };
+  if (err.status === 403 && !err.unanswered && err.code === "csrf_origin") {
+    return { code: "unlearned" };
+  }
   if (err.retryHint !== null) {
     const wait = retryAfterMs(err.retryHint);
     return wait === null ? { code: "refused", error: err } : wait;

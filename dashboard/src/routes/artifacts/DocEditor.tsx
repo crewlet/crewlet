@@ -46,6 +46,7 @@ import type { ArtifactDetail, ArtifactDoc } from "~/protocol/index.ts";
 import { newActOpID } from "~/protocol/index.ts";
 import { ARTIFACT_LABEL_MAX_BYTES, DOC_INDEX_PATH } from "~/contract/artifactsworkspace.ts";
 import { plural, textBudget } from "~/lib/format.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { useKeyedGesture } from "~/lib/keyedWrite.ts";
 import { clashesOf } from "~/lib/merge.ts";
 import { useQuery } from "~/lib/useQuery.ts";
@@ -263,10 +264,12 @@ export function DocEditor({
         toast.show({ variant: "danger", title: "Could not save the doc", message: answer.text });
       }
     } catch (err) {
+      // THE ENGINE'S WORDS, OR WHO ANSWERED ([refusalText]): a read's
+      // `message` was a gateway's detail or the engine's bare code.
       toast.show({
         variant: "danger",
         title: "Could not save the doc",
-        message: err instanceof Error ? err.message : "The engine did not answer.",
+        message: refusalText(err),
       });
     } finally {
       setSaving(false);

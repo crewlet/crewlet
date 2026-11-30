@@ -135,7 +135,7 @@ export function useSecondFactorSetup(
     try {
       onEnrolled(await auth.enrolSecondFactor(seed.secret, code.trim()));
     } catch (err) {
-      setHeld(err instanceof RestError && err.code === "second_factor_required");
+      setHeld(err instanceof RestError && !err.unanswered && err.code === "second_factor_required");
       setCode("");
       setRefusal(refusalText(err));
     } finally {
@@ -504,7 +504,9 @@ export function RecoveryCodesDialog({ held, onClose }: { held: boolean; onClose:
       // answer at all — may have stored a set this page will never see, which
       // would have retired the one held. Saying "still works" there is the
       // claim a person would find out was false on the day they need it.
-      const unknown = err instanceof RestError && (err.status === 503 || err.status === 0);
+      // AN ANSWER THE ENGINE DID NOT WRITE ([RestError.unanswered]) is no
+      // refusal either: a gateway's 504 may hide a set the engine stored.
+      const unknown = err instanceof RestError && (err.unanswered || err.status === 503);
       const aftermath = unknown
         ? "Couldn’t confirm new codes were saved. Create a new set."
         : held

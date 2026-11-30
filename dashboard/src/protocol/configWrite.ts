@@ -32,7 +32,12 @@
  * saves (`routes/org/builder/model/`).
  */
 
-import { classifyConfigRefusal, type ConfigAnswer, type ConfigRefusal } from "./configAnswer.ts";
+import {
+  classifyConfigRefusal,
+  engineWrote,
+  type ConfigAnswer,
+  type ConfigRefusal,
+} from "./configAnswer.ts";
 import {
   isAbort,
   pathSegment,
@@ -59,15 +64,14 @@ export async function answerOf(call: Promise<RestResponse>): Promise<ConfigAnswe
         body: err.body,
         etag: null,
         fromEngine: err.marked,
+        unread: err.unread,
         retryHint: err.retryHint,
       };
     }
+    // NOTHING CAME BACK, which status 0 says: no code, the engine's to write.
     return {
       status: 0,
-      body: {
-        error: "unreachable",
-        detail: err instanceof Error ? err.message : "The engine could not be reached.",
-      },
+      body: { detail: err instanceof Error ? err.message : "The engine could not be reached." },
       etag: null,
       fromEngine: false,
     };
@@ -173,7 +177,7 @@ export async function getConfig(signal?: AbortSignal): Promise<ConfigRead> {
       etag: answer.etag,
     };
   }
-  if (answer.status === 404) return { kind: "none" };
+  if (answer.status === 404 && engineWrote(answer)) return { kind: "none" };
   if (answer.status >= 200 && answer.status < 300) {
     // A SUCCESS WITH NO TAG is one no write can be conditional on, and a
     // write that is not conditional is an overwrite of whatever landed
@@ -278,7 +282,7 @@ export async function getEntity(
   if (answer.status === 200 && isRecord(answer.body) && answer.etag) {
     return { kind: "entity", entity: answer.body, etag: answer.etag };
   }
-  if (answer.status === 404) return { kind: "missing" };
+  if (answer.status === 404 && engineWrote(answer)) return { kind: "missing" };
   if (answer.status >= 200 && answer.status < 300) {
     // The same reading as [getConfig]'s: a success no write can be
     // conditional on is refused rather than taken as the entity.
@@ -478,7 +482,7 @@ export async function getConfigText(signal: AbortSignal): Promise<ConfigTextRead
   if (answer.status === 200 && typeof answer.body === "string" && answer.etag) {
     return { kind: "text", text: answer.body, etag: answer.etag };
   }
-  if (answer.status === 404) return { kind: "none" };
+  if (answer.status === 404 && engineWrote(answer)) return { kind: "none" };
   if (answer.status >= 200 && answer.status < 300) {
     // [getConfig]'s reading: a success no write can be conditional on.
     return {

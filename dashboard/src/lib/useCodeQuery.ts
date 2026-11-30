@@ -87,6 +87,7 @@ import {
   pathSegment,
   RestError,
   rest,
+  unreadAnswer,
   type CodeChangeSummary,
   type CodeChangesAnswer,
   type CodeQueryMap,
@@ -274,9 +275,14 @@ function questionError(err: unknown): unknown {
   return new QueryError(code, err.refusal, sentenceOf(err));
 }
 
-/** The engine's sentence where a reader acts on it: a `bad_params` or a `not_found` refusal. */
+/**
+ * The engine's sentence where a reader acts on it: a `bad_params` or a
+ * `not_found` refusal. Never a body the engine did not write
+ * ([RestError.unanswered]): a gateway's 400 or 404 names a detail of its own,
+ * which is no word of the engine's on the request.
+ */
 function sentenceOf(err: RestError | null): string | null {
-  if (!err || (err.status !== 400 && err.status !== 404)) return null;
+  if (!err || err.unanswered || (err.status !== 400 && err.status !== 404)) return null;
   return err.detail || null;
 }
 
@@ -492,10 +498,7 @@ export function useCodeQuery<K extends CodeQueryName>(
         if (answer.immutable) keep(sentKey, held.body);
         return { body: held.body, edges: at };
       }
-      throw new RestError(502, {
-        error: "unreadable_body",
-        detail: "the engine answered 304 to a read that named no tag",
-      });
+      throw unreadAnswer(502, "the engine answered 304 to a read that named no tag");
     }
     const body = answer.body as CodeQueryMap[K];
     if (answer.immutable) keep(sentKey, body);

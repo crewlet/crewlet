@@ -48,8 +48,10 @@ what the engine answers, never whether somebody is signed in:
 | `503 unavailable`: the node could not read the fleet's activation from the coordination store | "The engine could not serve the configuration", with **Retry**. A coordination store electing a leader is out for a few seconds |
 | `401` or `403`, to somebody signed in | the organization from the org projection, read-only, every edit and control held with its reason in its tooltip. Where the projection names no company yet, "Reading the configuration needs Admin access.", with **Sign in as somebody else** |
 | `401` or `403`, to nobody signed in | "Editing the organization needs you to sign in.", with **Sign in**, which comes back to the builder |
-| a plain `404`, or an answer that is not JSON | "This process does not serve the configuration." It has no configuration store; open the dashboard on a node running the engine |
-| nothing | the engine could not be reached, with **Retry** |
+| any other `404`, the engine's or one something in front of it wrote | "This process does not serve the configuration." It has no configuration store; open the dashboard on a node running the engine |
+| any other answer the engine wrote: a `500 internal_error`, or a `409` for a revision this node cannot open | "The engine could not serve the configuration", in the engine's words, with **Retry** |
+| nothing, or any other answer something in front of the engine wrote, whatever its body (a proxy's `401` or its sign-in page, a page served in the configuration's place) | the engine could not be reached, and who answered, with **Retry** |
+| an answer under the engine's mark that could not be read (one cut short on the way, or naming no error code), whatever its status | "The configuration could not be read": what came back, and that nothing here knows what it said, with **Retry** |
 
 A node that has not applied the fleet's revision yet (just joined, or it refused
 it) still answers `GET /config` with the fleet's revision, so the builder edits
@@ -574,6 +576,7 @@ The toolbar's check status says what the engine made of the current draft. It is
 | Configuration OK | the engine would accept the draft |
 | *N* configuration problems | the engine would refuse it; each problem is marked on the unit or seat it names, and whole-document problems are listed above the chart |
 | Could not reach the engine to check | the dry run got no answer; the builder retries with an increasing wait |
+| Not checked: its answer could not be read | what came back under the engine's mark could not be read; the builder retries with an increasing wait |
 | The configuration changed | another revision was activated after this draft was started |
 | Needs Admin access | the session was accepted and does not carry `admin`; sign in as somebody who holds it |
 | Needs confirmation | the write asks to confirm your password first and you declined; **Check again** asks again |

@@ -116,30 +116,17 @@ function waitWords(name: string, refusal: RestError): string {
  * the block and got no answer to its activation
  * (`configapi.RefuseActivationUnknown`), said as every config write says it,
  * with the active revision as where to look; one the engine did not write
- * ([RestError.unanswered]) says who answered ([whoAnswered]). Neither is a
+ * ([RestError.unanswered]) says who answered ([refusalText]). Neither is a
  * refusal.
  */
 function unconfirmedWords(err: unknown): string | null {
   if (!(err instanceof RestError)) return null;
   const unsure = "The change may or may not have landed. Open Configuration before trying again.";
-  if (err.unanswered) return `${whoAnswered(err)} ${unsure}`;
+  if (err.unanswered) return `${refusalText(err)} ${unsure}`;
   if (err.body.outcome !== "unknown") return null;
   const stored = typeof err.body.stored_revision_id === "string" ? err.body.stored_revision_id : "";
   const node = typeof err.body.node === "string" ? err.body.node : "";
   return stored ? storedUnconfirmedSentence(stored, node, "Open Configuration") : unsure;
-}
-
-/**
- * Who answered a request the engine did not ([RestError.unanswered]): nothing,
- * or a body that was not the engine's JSON, in [refusalText]'s words for them,
- * and otherwise its status alone. NEVER THE BODY'S WORDS: a gateway answers
- * JSON with an error and a message of its own, which say nothing of what the
- * engine did.
- */
-function whoAnswered(err: RestError): string {
-  return err.status === 0 || err.code === "unreadable_body"
-    ? refusalText(err)
-    : `Something in front of the engine answered ${err.status}.`;
 }
 
 export function DisconnectDialog({
@@ -292,12 +279,14 @@ export function DisconnectDialog({
         setUnconfirmed(unsure);
         return;
       }
-      // `message` rather than `detail || code`: those two are both empty on
-      // a refusal that carried neither, and an empty string is falsy, so the
-      // banner never rendered and the button looked like it did nothing.
-      // RestError.message already falls back to the status itself.
-      setError(err instanceof RestError ? err.message : String(err));
-      setBySettings(err instanceof RestError && err.code === "validation_error");
+      // IN A PERSON'S WORDS, NEVER EMPTY AND NEVER A CODE (`message` fell back
+      // to one): the engine's, or who answered where it did not
+      // ([refusalText]). The settings' refusal is the engine's alone, and keeps
+      // its detail whole, whose paths the banner marks.
+      const held =
+        err instanceof RestError && !err.unanswered && err.code === "validation_error" ? err : null;
+      setError(held?.detail || refusalText(err));
+      setBySettings(held !== null);
     } finally {
       setWaitingOn(null);
       setBusy(false);

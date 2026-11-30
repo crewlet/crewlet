@@ -31,6 +31,7 @@ import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { QueryState, Section } from "~/components/common.tsx";
 import { ledgerColumns } from "~/components/ledgerGrid.tsx";
 import { useNow } from "~/lib/clock.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { fmtBytes, openSentence, plural } from "~/lib/format.ts";
 import { useClient } from "~/lib/store-hooks.ts";
 import { usePaged } from "~/lib/usePaged.ts";
@@ -159,10 +160,12 @@ function ExportButton({
       if (!started)
         toast.show({ variant: "warning", title: "The browser did not take the download" });
     } catch (err) {
+      // THE ENGINE'S WORDS, OR WHO ANSWERED ([refusalText]): a read's
+      // `message` was a gateway's detail or the engine's bare code.
       toast.show({
         variant: "danger",
         title: "Could not export it",
-        message: err instanceof Error ? err.message : "The engine did not answer.",
+        message: refusalText(err),
       });
     } finally {
       setExporting(false);

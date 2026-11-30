@@ -44,6 +44,12 @@ import {
 } from "./transport.ts";
 import { fixtureCompany, fixtureDerived } from "./testkit.ts";
 
+/** The reader's own sentences for an answer it could not read ([RestError.unread]). */
+const MARKED_502 = "a 502 came back but could not be read, so nothing here knows what it said";
+const MARKED_403 = "a 403 came back but could not be read, so nothing here knows what it said";
+const PROXY_502 = "a 502 came back without the engine's JSON, so something in front of it answered";
+const PROXY_504 = "a 504 came back without the engine's JSON, so something in front of it answered";
+
 describe("requests", () => {
   const base = fixtureCompany();
   const draftDoc = (): IndexedDocument => {
@@ -183,17 +189,19 @@ describe("classifyCheck", () => {
         { status: "guarded", code: "unauthorized" },
       ],
       [
-        { status: 403, body: {}, fromEngine: true },
+        // NO CODE UNDER THE ENGINE'S MARK, as the reader reads it: unread.
+        { status: 403, body: { detail: MARKED_403 }, fromEngine: true, unread: true },
+        { status: "unchecked", why: "unread", answerStatus: 403, detail: MARKED_403 },
+      ],
+      [
+        // A PROXY'S 403 in the engine's shape, without the engine's mark: no
+        // grant of anybody's, and its code no word of the engine's.
+        { status: 403, body: { error: "unauthorized" }, fromEngine: false },
         { status: "unchecked", why: "unanswered", answerStatus: 403, detail: "" },
       ],
       [
-        // A PROXY'S 403 in the engine's shape, without the engine's mark: no grant of anybody's.
-        { status: 403, body: { error: "unauthorized" }, fromEngine: false },
-        { status: "unchecked", why: "unanswered", answerStatus: 403, detail: "unauthorized" },
-      ],
-      [
         { status: 413, body: { error: "body_too_large" }, fromEngine: false },
-        { status: "unchecked", why: "unanswered", answerStatus: 413, detail: "body_too_large" },
+        { status: "unchecked", why: "unanswered", answerStatus: 413, detail: "" },
       ],
       // A seat-holder read waiting clears is asked about again, never a
       // problem that keeps Save off until the draft changes.
@@ -214,13 +222,20 @@ describe("classifyCheck", () => {
         { status: 503, body: { error: "starting", detail: "recovering" }, fromEngine: true },
         { status: "unchecked", why: "starting", answerStatus: 503, detail: "recovering" },
       ],
+      // NOTHING THE ENGINE WROTE: the reader's own words where it has any,
+      // never a code standing in for them. What came back under its mark and
+      // could not be read is its own why, never an engine that did not answer.
       [
-        { status: 0, body: { error: "unreachable" }, fromEngine: false },
-        { status: "unchecked", why: "unanswered", answerStatus: 0, detail: "unreachable" },
+        { status: 0, body: {}, fromEngine: false },
+        { status: "unchecked", why: "unanswered", answerStatus: 0, detail: "" },
       ],
       [
-        { status: 502, body: { error: "unreadable_body" }, fromEngine: true },
-        { status: "unchecked", why: "unanswered", answerStatus: 502, detail: "unreadable_body" },
+        { status: 502, body: { detail: PROXY_502 }, fromEngine: false, unread: true },
+        { status: "unchecked", why: "unanswered", answerStatus: 502, detail: PROXY_502 },
+      ],
+      [
+        { status: 502, body: { detail: MARKED_502 }, fromEngine: true, unread: true },
+        { status: "unchecked", why: "unread", answerStatus: 502, detail: MARKED_502 },
       ],
       [
         {
@@ -398,7 +413,12 @@ test.each([
     { status: 500, body: { error: "internal_error" }, fromEngine: true, retryHint: null },
     null,
   ],
-  ["no answer", { status: 0, body: { error: "unreachable" }, fromEngine: false }, "backoff"],
+  ["no answer", { status: 0, body: {}, fromEngine: false }, "backoff"],
+  [
+    "an answer under the engine's mark it could not read",
+    { status: 502, body: { detail: MARKED_502 }, fromEngine: true, unread: true },
+    "backoff",
+  ],
   [
     "a gateway's 503 naming a wait",
     { status: 503, body: { error: "unavailable" }, fromEngine: false, retryHint: null },
@@ -797,7 +817,7 @@ describe("CheckRunner", () => {
   test("an engine that did not answer is retried after the backoff, not at the next change", async () => {
     const { clock, transport, runner, change, reset } = harness();
     reset();
-    transport.pending[0]!.resolve({ status: 0, body: { error: "unreachable" }, fromEngine: false });
+    transport.pending[0]!.resolve({ status: 0, body: {}, fromEngine: false });
     await flush();
     expect(runner.state.status).toBe("unchecked");
     change();
@@ -874,10 +894,20 @@ describe("CheckRunner", () => {
 });
 
 // WHAT A SAVE'S SETTLING READ SAYS when it could not read: "did not answer"
-// only where the engine's answer never arrived.
+// only where the engine's answer never arrived, and what came back under its
+// mark and could not be read in the reader's own sentence, which claims no
+// engine that did not answer.
+// Mutation: say an unread answer as one that never arrived, and its row reads
+// "The engine did not answer."
 test.each([
   ["unanswered", 0, "Failed to fetch", "The engine did not answer."],
-  ["unanswered", 504, "a 504 came back without the engine's JSON", "The engine did not answer."],
+  ["unanswered", 504, PROXY_504, "The engine did not answer."],
+  [
+    "unread",
+    502,
+    MARKED_502,
+    "A 502 came back but could not be read, so nothing here knows what it said.",
+  ],
   ["failed", 500, "store: disk full", "The engine failed: store: disk full."],
   ["failed", 500, "", "The engine failed with status 500."],
   ["draining", 503, "shutting down", "This node is draining."],

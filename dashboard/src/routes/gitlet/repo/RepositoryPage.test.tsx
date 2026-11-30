@@ -115,11 +115,8 @@ function detail(extra: Record<string, unknown> = {}) {
 /** The address the engine answers a repository is cloned from, on the deployment's own address. */
 const CLONE_URL = "https://crewlet.example.com/git/web.git";
 
-const json = (payload: unknown, status = 200) =>
-  new Response(JSON.stringify(payload), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+/** An answer as the engine writes one, under its mark (`test/engineAnswer.ts`). */
+const json = (payload: unknown, status = 200) => engineJson(payload, status);
 
 /** A revision as the engine resolves it: a whole ref as it is, a bare name as a branch. */
 const wholeRef = (rev: string) => (rev.startsWith("refs/") ? rev : `refs/heads/${rev}`);

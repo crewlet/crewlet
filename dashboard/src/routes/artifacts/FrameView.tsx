@@ -53,6 +53,7 @@ import { PagePins } from "./comments/PagePins.tsx";
 import { useComments } from "./comments/state.tsx";
 import { pageRoster, pageSelf, pageViewer } from "./pageIdentity.ts";
 import type { PresenceReport } from "./presence.ts";
+import { refusalText } from "~/lib/refusal.ts";
 
 /** Why a frame could not be minted, in the reader's words, from the engine's code. */
 function mintRefusal(err: RestError, admin: boolean): string {
@@ -60,6 +61,9 @@ function mintRefusal(err: RestError, admin: boolean): string {
   // connection describe the transport, not the page.
   if (err.status === 0)
     return "The engine could not be reached. Check your connection, then try again.";
+  // WHO ANSWERED, where the engine did not ([RestError.unanswered]): never
+  // "the engine could not open this page" of a gateway's answer.
+  if (err.unanswered) return refusalText(err);
   switch (err.code) {
     case "artifact_origin_unset":
       return noPagesWords(admin);
@@ -75,14 +79,18 @@ function mintRefusal(err: RestError, admin: boolean): string {
 }
 
 /**
- * Whether asking again can open the page: a request nothing answered, a
- * budget spent for now, or an engine that failed on its side. A version with
- * no page, a trashed artifact, a deployment with no artifact origin and a
- * refused share answer the same however often.
+ * Whether asking again can open the page: a request nothing answered, an
+ * answer something in front of the engine wrote, a budget spent for now, or
+ * an engine that failed on its side. A version with no page, a trashed
+ * artifact, a deployment with no artifact origin and a refused share answer
+ * the same however often — where the ENGINE says so ([RestError.unanswered]):
+ * a gateway's body naming one of those codes, or its 4xx, says nothing of the
+ * page, and asking again may open it.
  */
 function mintRetryable(err: RestError): boolean {
+  if (err.unanswered) return true;
   if (SETTLED_REFUSALS.has(err.code)) return false;
-  return err.status === 0 || err.status === 429 || err.status >= 500;
+  return err.status === 429 || err.status >= 500;
 }
 
 /** The refusals a second ask answers the same. */

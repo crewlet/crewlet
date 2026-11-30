@@ -12,7 +12,15 @@ import type { DelegatedAct } from "~/contract/delegated.ts";
 import type { GrowthCard } from "~/contract/growth.ts";
 import { HeldCallButtons } from "~/components/HeldCallButtons.tsx";
 import { answerHeldCall, readHeldCall } from "~/lib/heldCall.ts";
+import { RestError } from "~/protocol/index.ts";
 import { GrowthDecision, GrowthDecisionReview } from "./GrowthDecisionReview.tsx";
+
+/**
+ * The engine's refusal, under its mark, as the held call's REST routes reject
+ * with it: its words in `detail`.
+ */
+const refused = (status: number, code: string, detail: string) =>
+  new RestError(status, { error: code, detail }, null, true);
 
 const CARD: GrowthCard = {
   act: "ad_spend",
@@ -109,7 +117,7 @@ test("deny names no digest and still carries the note", async () => {
 
 test("a refused answer is said on the card, which still waits", async () => {
   vi.mocked(answerHeldCall).mockRejectedValueOnce(
-    new Error("The budget moved since this was asked."),
+    refused(409, "conflict", "The budget moved since this was asked."),
   );
   const onClose = vi.fn();
   render(<GrowthDecisionReview id="h1" onClose={onClose} onAnswered={() => {}} />);
@@ -169,7 +177,7 @@ test("a denial on its way holds Allow once with what is happening, never Applyin
 });
 
 test("a refused answer reads the call again, so the card says where it stands", async () => {
-  vi.mocked(answerHeldCall).mockRejectedValueOnce(new Error("The call moved."));
+  vi.mocked(answerHeldCall).mockRejectedValueOnce(refused(409, "conflict", "The call moved."));
   vi.mocked(readHeldCall)
     .mockResolvedValueOnce(WHOLE)
     .mockResolvedValueOnce({ ...WHOLE, card: { ...CARD, moved: true } });
@@ -187,10 +195,10 @@ test("a refused answer reads the call again, so the card says where it stands", 
 });
 
 test("a call that cannot be read again after a refusal keeps its card, and says both", async () => {
-  vi.mocked(answerHeldCall).mockRejectedValueOnce(new Error("The call moved."));
+  vi.mocked(answerHeldCall).mockRejectedValueOnce(refused(409, "conflict", "The call moved."));
   vi.mocked(readHeldCall)
     .mockResolvedValueOnce(WHOLE)
-    .mockRejectedValueOnce(new Error("The runs could not be read; try again."));
+    .mockRejectedValueOnce(refused(503, "unavailable", "The runs could not be read; try again."));
   render(<GrowthDecision id="h1" onAnswered={() => {}} />);
   await screen.findByText("Raise the daily budget of Spring sale?");
   fireEvent.click(screen.getByRole("button", { name: "Deny" }));

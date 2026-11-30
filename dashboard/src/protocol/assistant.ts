@@ -3,8 +3,8 @@
  *
  * EVERY REQUEST GOES THROUGH `rest.ts`, the stream included (`rest.stream`):
  * the session cookie and nothing else, no browser cache in front of a guarded
- * answer, a refusal read as the engine's JSON, a `401` sending the reader to
- * sign in and a `403 step_up_required` confirmed and replayed. Nothing here
+ * answer, a refusal read as the engine's JSON, the engine's `401` sending the
+ * reader to sign in and a `403 step_up_required` confirmed and replayed. Nothing here
  * holds a credential, and the assistant's own grants never reach the browser:
  * the engine derives them per request from this session (ADR-0050).
  *
@@ -151,10 +151,7 @@ export function isAssistantPath(path: string): boolean {
  */
 export async function exportFile(path: string, signal?: AbortSignal): Promise<Blob> {
   if (!isAssistantPath(path)) {
-    throw new RestError(0, {
-      error: "invalid_body",
-      detail: "the export path is not Ask Crewlet's",
-    });
+    throw new RestError(0, { detail: "the export path is not Ask Crewlet's" });
   }
   return rest.blob(`/assistant/${path.slice(ASSISTANT_PREFIX.length)}`, signal);
 }
@@ -174,7 +171,7 @@ export async function conversationFile(
   signal?: AbortSignal,
 ): Promise<Blob> {
   if (!UUID.test(ref.conversation_id) || !UUID.test(ref.file_id)) {
-    throw new RestError(0, { error: "invalid_body", detail: "the file reference is not one" });
+    throw new RestError(0, { detail: "the file reference is not one" });
   }
   return rest.blob(
     `/assistant/conversations/${pathSegment(ref.conversation_id)}/files/${pathSegment(ref.file_id)}`,

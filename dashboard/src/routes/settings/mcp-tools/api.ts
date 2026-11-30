@@ -44,6 +44,7 @@ import { answerOf, getEntity, outcomeOf, putEntity } from "~/protocol/configWrit
 import type { ConfigWriteOutcome } from "~/protocol/configWrite.ts";
 import { isAbort, pathSegment, rest, RestError, type RestResponse } from "~/protocol/rest.ts";
 import { accessEntity, type Access } from "./GrantPicker.tsx";
+import { refusalText } from "~/lib/refusal.ts";
 
 /**
  * The key an OAuth client's secret is stored under on
@@ -60,11 +61,14 @@ export type McpAnswer<T> =
   | {
       kind: "refused";
       status: number;
-      /** The engine's code: `not_found`, `conflict`, `no_such_seat`, ... */
+      /** The engine's code: `not_found`, `conflict`, `no_such_seat`, ...; "" where it did not answer. */
       code: string;
-      /** The engine's sentence for it, what a person is shown. */
+      /** The engine's sentence for it, or who answered where it did not: what a person is shown. */
       sentence: string;
-      /** The refusal's body whole, for a field a flow reads (a failed test, the problems). */
+      /**
+       * The refusal's body whole, for a field a flow reads (a failed test, the
+       * problems); empty where the engine did not write it.
+       */
       body: Record<string, unknown>;
     };
 
@@ -75,18 +79,22 @@ async function settle<T>(request: Promise<RestResponse>): Promise<McpAnswer<T>> 
   } catch (err) {
     if (isAbort(err)) throw err;
     if (err instanceof RestError) {
+      // WHO ANSWERED, where the engine did not ([RestError.unanswered]): a
+      // body it did not write names no code, words or fields of its, so a
+      // flow reads none of them as the engine's refusal.
+      const own = !err.unanswered;
       return {
         kind: "refused",
         status: err.status,
-        code: err.code,
-        sentence: err.sentence || err.detail,
-        body: err.body,
+        code: own ? err.code : "",
+        sentence: own ? err.sentence || err.detail : refusalText(err),
+        body: own ? err.body : {},
       };
     }
     return {
       kind: "refused",
       status: 0,
-      code: "unreachable",
+      code: "",
       sentence: "The engine could not be reached.",
       body: {},
     };

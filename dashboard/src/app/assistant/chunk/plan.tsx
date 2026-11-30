@@ -29,7 +29,7 @@ import type {
 import { PHONE_QUERY } from "~/app/layout.ts";
 import { newActOpID } from "~/protocol/act.ts";
 import { call, versioned } from "~/protocol/assistant.ts";
-import { RestError } from "~/protocol/rest.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { on as onBus } from "../bus.ts";
 import { useAssistantControl } from "../control.ts";
 import { draftPaths, fillDraft } from "../context.ts";
@@ -218,8 +218,10 @@ export function Plan({
       );
       if (alive.current) setPlan(next);
     } catch (err) {
-      if (alive.current)
-        setRefused(err instanceof RestError ? err.message : "This could not be done.");
+      // THE ENGINE'S WORDS, OR WHO ANSWERED ([refusalText]): `message` said a
+      // gateway's detail as the engine's, and the engine's bare code where its
+      // refusal named nothing more. A fault of the page's own is said as one.
+      if (alive.current) setRefused(refusalText(err));
     } finally {
       if (alive.current && m === "check") setLocal(null);
     }

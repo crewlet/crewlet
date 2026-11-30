@@ -35,8 +35,8 @@ import type { Snapshot } from "./types.ts";
 export type SnapshotRead =
   | { readonly state: "read"; readonly snapshot: Snapshot }
   /**
-   * A `401`: nobody is signed in, and no later read answers otherwise until
-   * somebody is — which the socket's own dial notices.
+   * The engine's `401`: nobody is signed in, and no later read answers
+   * otherwise until somebody is — which the socket's own dial notices.
    */
   | { readonly state: "nobody" }
   | {
@@ -63,12 +63,12 @@ export const api = {
         headers: readerHeaders(),
       });
       if (!response.ok) {
-        // READ AS EVERY REFUSED ANSWER IS (`rest.ts`'s `refused`): a 401 is
-        // nobody signed in, which the sign-in screen repairs, a 409
-        // `reader_changed` hands the tab to whoever holds the browser now, and
-        // only a 503 the engine wrote carries its hint.
+        // READ AS EVERY REFUSED ANSWER IS (`rest.ts`'s `refused`): the
+        // engine's 401 is nobody signed in, which the sign-in screen repairs,
+        // a 409 `reader_changed` hands the tab to whoever holds the browser
+        // now, and only a 503 the engine wrote carries its hint.
         const refusal = await refused(response);
-        return refusal.status === 401
+        return refusal.needsSignIn
           ? { state: "nobody" }
           : { state: "unread", retryAfter: refusal.retryHint };
       }

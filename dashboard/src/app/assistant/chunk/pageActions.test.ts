@@ -188,6 +188,21 @@ describe("a page action", () => {
     expect(settled[0]?.state).toBe("elsewhere");
   });
 
+  // A GATEWAY'S 409 IS NO CLAIM OF ANOTHER TAB'S: its body's code is not the
+  // engine's (`RestError.unanswered`), so the claim is unconfirmed, never said
+  // applied elsewhere. Mutation: read the code whoever wrote the answer, and
+  // the card says "Applied in another tab of Crewlet."
+  test("a gateway naming the claim taken is no other tab's claim: nothing is applied here", async () => {
+    const { settled, deps } = harness([
+      () => {
+        throw new RestError(409, { error: "action_already_claimed" });
+      },
+    ]);
+    await takeAction(action(), true, deps, noWait);
+    expect(applied).toEqual([]);
+    expect(settled[0]?.state).toBe("unconfirmed");
+  });
+
   // NO ANSWER NAMES NO WAIT, and nothing asks again on one of its own: a lost
   // answer, an unvouched outcome (which carries no Retry-After) and a zero
   // each leave the claim unconfirmed after one request, and a claim the engine
@@ -196,7 +211,7 @@ describe("a page action", () => {
   // own, and it goes out more than once.
   test("a claim nobody answered, or the engine never decided, is not a claim: nothing is applied and nothing reported", async () => {
     const unanswered = () => {
-      throw new RestError(0, { error: "unreachable" });
+      throw new RestError(0, {});
     };
     for (const [what, answers, sent] of [
       ["no answer", [unanswered], 1],
@@ -315,7 +330,7 @@ describe("a page action", () => {
 
   test("an outcome report the engine could not decide is sent again after its wait, and one nobody answered, or the engine refused, is not", async () => {
     const unanswered = () => {
-      throw new RestError(0, { error: "unreachable" });
+      throw new RestError(0, {});
     };
     const first = harness([(b) => ({ state: b.state }), undecided(3), undecided(3)]);
     const { asked, wait } = waits();

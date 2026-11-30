@@ -73,6 +73,7 @@ import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { SetupConsentSignIn } from "~/contract/setup.ts";
 import { isWholeReference } from "~/lib/references.ts";
 import { asSentence, listed } from "~/lib/format.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { useSecretNames } from "~/lib/useSecretNames.ts";
 import type {
   SetupCaution,
@@ -1274,6 +1275,12 @@ export function SetupForm({
         setError(String(err));
         return;
       }
+      // AN ANSWER THE ENGINE DID NOT WRITE ([RestError.unanswered]) names no
+      // field and refuses nothing: it is said as the answer it is.
+      if (err.unanswered) {
+        setError(refusalText(err));
+        return;
+      }
       // The engine's refusals are specific, and the specific ones belong
       // beside the field rather than in a banner nobody connects to an
       // input.
@@ -1310,7 +1317,7 @@ export function SetupForm({
         return;
       }
       {
-        const said = err.detail || err.hint || err.code || "The engine refused that.";
+        const said = err.detail || err.hint || err.sentence || "The engine refused that.";
         // A LINE NAMING A FIELD ON THE FORM GOES UNDER THAT FIELD, in the
         // form's words where the engine says it is missing; the rest stays
         // in the banner, where a reader still sees every problem.
@@ -1980,16 +1987,17 @@ export function SetupForm({
       // THE CHECK DID NOT RUN, which is not the app refusing the key: a
       // request the engine turned away (a ${NAME} that names no secret, a
       // field the check needs left empty) says why and claims nothing, and
-      // what to do where the engine says.
-      const action = err instanceof RestError && err.detail ? err.hint : undefined;
+      // what to do where the engine says. An answer it did not write says who
+      // answered ([RestError.unanswered]).
+      const turned = err instanceof RestError && !err.unanswered ? err : null;
+      const action = turned?.detail ? turned.hint : undefined;
       setVerdicts((was) => ({
         ...was,
         [key]: {
           outcome: "unchecked",
-          summary:
-            err instanceof RestError
-              ? err.detail || err.hint || err.code || "The engine refused the check."
-              : String(err),
+          summary: turned
+            ? turned.detail || turned.hint || turned.sentence || "The engine refused the check."
+            : refusalText(err),
           ...(action ? { warnings: [{ action: asSentence(action) }] } : {}),
         },
       }));
@@ -2078,7 +2086,9 @@ export function ConsentSignIn({
       )) as SetupConsentSignIn;
       window.location.assign(answer.authorize_url ?? "");
     } catch (err) {
-      setRefused(err instanceof RestError ? err.message : String(err));
+      // THE ENGINE'S WORDS, OR WHO ANSWERED ([refusalText]), never a body's
+      // words or its bare code.
+      setRefused(refusalText(err));
       setBusy(false);
     }
   }

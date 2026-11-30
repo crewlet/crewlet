@@ -24,6 +24,7 @@ import type {
   DashboardDatasetAnswer,
   LiveSocket,
 } from "~/protocol/index.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 import { settled } from "~/test/settle.ts";
 
 // THE BOARD'S BRAND REGION reads the company's brand over the socket, which
@@ -202,18 +203,14 @@ beforeEach(() => {
     value: vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), "http://engine.test").pathname;
       if (path === `/artifacts/${ID}/versions/1/dashboard`) {
-        return new Response(JSON.stringify(board), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
+        return engineJson(board, 200);
       }
       const dataset = /\/sources\/([a-z_]+)$/.exec(path)?.[1] ?? "";
       reads[dataset] = (reads[dataset] ?? 0) + 1;
       const got = answer(dataset);
-      return new Response(JSON.stringify(got.body), {
-        status: got.status,
-        headers: { "Content-Type": "application/json", ...(got.headers ?? {}) },
-      });
+      // THE ENGINE'S ANSWERS, under its mark (`test/engineAnswer.ts`): its
+      // read budget is a refusal only the engine writes.
+      return engineJson(got.body, got.status, got.headers ?? {});
     }),
   });
 });

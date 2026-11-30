@@ -82,7 +82,14 @@ export function usePreviews(needed: readonly DraftDataset[]): Previews {
         },
         (err: unknown) => {
           if (controller.signal.aborted) return;
-          if (err instanceof RestError && err.status === 429 && err.code === "read_budget") {
+          // THE ENGINE'S BUDGET ALONE ([RestError.unanswered]): a gateway's 429
+          // naming the code is no budget of the engine's that refills.
+          if (
+            err instanceof RestError &&
+            !err.unanswered &&
+            err.status === 429 &&
+            err.code === "read_budget"
+          ) {
             // THE BUDGET REFILLS: keep what is drawn and ask again once it has.
             const wait = Math.max(throttledWaitMs(err.retryAfterSeconds) ?? 0, 1_000);
             retries.current.set(

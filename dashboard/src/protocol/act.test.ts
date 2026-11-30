@@ -379,6 +379,42 @@ describe("what a change came to", () => {
     );
   });
 
+  // THE ENGINE'S `unreadable_body` REFUSED THE CHANGE: its body did not reach
+  // the engine whole, so nothing was done, and the press is told in the
+  // sentence for that code, never that the answer was lost. A body the
+  // dashboard could not read is unknown, under the engine's mark or not
+  // ([RestError.unread]).
+  // Mutations: read that code as the reader's own state, and the refusal is
+  // unknown; name the reader's state with it, and an answer cut short is a
+  // refusal.
+  test("the engine's own unreadable_body refused the change; a body nobody could read is unknown", async () => {
+    stub(async () =>
+      json(
+        {
+          error: "unreadable_body",
+          tool: "set_pins",
+          message: "The request body did not arrive in full. Send it again.",
+        },
+        400,
+      ),
+    );
+    expect(await settled(act("set_pins", {}, { floors: new SessionFloors() }))).toMatchObject({
+      kind: "refused",
+      code: "unreadable_body",
+      sentence: ACT_ERRORS.unreadable_body,
+    });
+    stub(
+      async () =>
+        new Response('{"error":"unreadable_bo', {
+          status: 400,
+          headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+        }),
+    );
+    expect((await settled(act("set_pins", {}, { floors: new SessionFloors() }))).kind).toBe(
+      "unknown",
+    );
+  });
+
   // THE ENGINE'S UNKNOWN IS TOLD IN A PERSON'S WORDS: its `detail` is the
   // operation key's retry rule for a client sending the header, which a
   // person never sees (ADR-0060).
