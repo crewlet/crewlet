@@ -39,6 +39,8 @@ export interface SetupStep {
   asks?: string[];
   /** A step the setup works without. */
   optional?: boolean;
+  /** Taken once for each agent, on its own row or block; a setup plan reads it from the agents. */
+  per_agent?: boolean;
   /** The integration this step connects first. */
   needs?: string;
   /** Whether `needs` is connected: on, with nothing it requires outstanding. */
@@ -237,14 +239,16 @@ export interface SetupToolState {
   /** What to do at the app, in order. */
   prepare?: SetupStep[];
   caution?: SetupCaution;
-  /** Nothing required is outstanding; not a health claim. */
+  /** The connection itself needs nothing more; an agent's own step is `agents_waiting`'s. Not a health claim. */
   satisfied: boolean;
+  /** The agents with a step of their own left before they can act here, by handle. */
+  agents_waiting: string[];
   /** Every box the dialog draws is answered, the seats' included. */
   form_complete: boolean;
   inbound_path?: string;
   public_url?: string;
   can_provision?: boolean;
-  /** An agent without its own credential leaves the app unfinished (Slack, GitHub). */
+  /** An agent acts here only through its own app, so one turned on without it is waiting (Slack, GitHub). */
   seats_required?: boolean;
   /** What a person clicks at the app to delete one agent's app. */
   manage_path?: string;

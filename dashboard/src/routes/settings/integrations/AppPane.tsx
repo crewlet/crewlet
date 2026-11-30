@@ -28,6 +28,7 @@ import { ObjectHeader, type Fact } from "~/app/frame/ObjectHeader.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { SetupForm, heldReason } from "../SetupForm.tsx";
 import { asSentence, listed } from "~/lib/format.ts";
+import { andList } from "~/lib/words.ts";
 import { href, useNavigator, useRoute } from "~/app/router.tsx";
 import type { IntegrationTab } from "~/app/routes.ts";
 import { GOOGLE, formOf, isGoogleProduct, tabOf, type IntegrationForm } from "./address.ts";
@@ -41,7 +42,14 @@ import {
   integrationFacts,
   seatStepFor,
 } from "./catalogue.tsx";
-import { connectionUnfinished, type Intent, type Model, type Tool } from "./model.ts";
+import {
+  agentsWaiting,
+  connectionUnfinished,
+  type Intent,
+  type Model,
+  type Tool,
+  type WaitingAgent,
+} from "./model.ts";
 import {
   actionName,
   BeforeYouStart,
@@ -117,6 +125,59 @@ function HeldNotice({ tool }: { tool: Tool }) {
   );
 }
 
+/** The most agents a summary names before it counts the rest. */
+const NAMED = 3;
+
+/** Names, the first few and a count of the rest. */
+function namesOf(agents: WaitingAgent[]): string {
+  const names = agents.map((a) => a.name);
+  if (names.length <= NAMED + 1) return andList(names);
+  return andList([...names.slice(0, NAMED), `${names.length - NAMED} more`]);
+}
+
+/**
+ * How many agents cannot act yet on a working connection, and where each
+ * one's step is: its row below, or a box on the settings form.
+ */
+function WaitingCallout({
+  app,
+  waiting,
+  held,
+  onSettings,
+}: {
+  app: string;
+  waiting: WaitingAgent[];
+  held: string | undefined;
+  onSettings: () => void;
+}) {
+  const onRows = waiting.filter((a) => !a.inForm);
+  const inForm = waiting.filter((a) => a.inForm);
+  const one = waiting.length === 1;
+  return (
+    <Callout
+      variant="warning"
+      title={`${one ? "1 agent" : `${waiting.length} agents`} can't act on ${app} yet`}
+      action={
+        inForm.length > 0 ? (
+          <Button
+            size="small"
+            variant="primary"
+            disabledReason={held}
+            onClick={() => !held && onSettings()}
+          >
+            Open settings
+          </Button>
+        ) : undefined
+      }
+    >
+      {onRows.length > 0 &&
+        `${namesOf(onRows)} ${onRows.length === 1 ? "has a step left, on its row" : "each have a step left, on their rows"} below. `}
+      {inForm.length > 0 &&
+        `${namesOf(inForm)} ${inForm.length === 1 ? "needs its" : "each need their"} ${app} credentials, in the settings.`}
+    </Callout>
+  );
+}
+
 export function AppPane({
   tool,
   model,
@@ -145,6 +206,7 @@ export function AppPane({
       });
   }, [googleRow, askedForm, nav]);
   const unfinished = connectionUnfinished(tool) && !googleRow;
+  const waiting = useMemo(() => (unfinished ? [] : agentsWaiting(tool)), [unfinished, tool]);
   // ONLY WHERE THE FORM CAN OPEN: one a document holds (a block, a managed
   // document but for Replace key) lands on the page, which says why.
   const holds = (form: IntegrationForm) =>
@@ -379,7 +441,10 @@ export function AppPane({
               label: "Agents",
               // THE AGENTS THAT ARE ON, said once the access answer has.
               ...(counts ? { count: counts.on } : {}),
-              ...(tool.issues.length > 0 || (counts?.waiting ?? 0) > 0 || data?.notice
+              ...(tool.issues.length > 0 ||
+              (counts?.waiting ?? 0) > 0 ||
+              waiting.length > 0 ||
+              data?.notice
                 ? { marker: { tone: "warning" as const, label: "Needs attention" } }
                 : {}),
             },
@@ -440,6 +505,14 @@ export function AppPane({
                 >
                   Agents get access here once {tool.entry.name} is connected.
                 </Callout>
+              )}
+              {waiting.length > 0 && (
+                <WaitingCallout
+                  app={tool.entry.name}
+                  waiting={waiting}
+                  held={holds("settings")}
+                  onSettings={() => setOpen("continue")}
+                />
               )}
               {googleRow && place && <GoogleStepCallout row={googleRow} place={place} />}
               {issues.length > 0 && (

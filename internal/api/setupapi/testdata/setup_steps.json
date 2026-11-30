@@ -5,6 +5,7 @@
       {
         "name": "nothing saved",
         "tool": {
+          "agents_waiting": [],
           "can_provision": false,
           "configured": false,
           "enabled": false,
@@ -653,6 +654,7 @@
       {
         "name": "the identity project saved",
         "tool": {
+          "agents_waiting": [],
           "can_provision": false,
           "configured": true,
           "enabled": true,
@@ -1312,6 +1314,7 @@
       {
         "name": "the provider saved",
         "tool": {
+          "agents_waiting": [],
           "can_provision": false,
           "configured": true,
           "enabled": true,
@@ -1977,6 +1980,7 @@
       {
         "name": "nothing saved",
         "tool": {
+          "agents_waiting": [],
           "can_provision": false,
           "configured": false,
           "enabled": false,
@@ -2571,6 +2575,7 @@
       {
         "name": "the short name and Region saved",
         "tool": {
+          "agents_waiting": [],
           "can_provision": false,
           "configured": true,
           "enabled": true,
@@ -3177,6 +3182,7 @@
       {
         "name": "the stack output saved",
         "tool": {
+          "agents_waiting": [],
           "can_provision": false,
           "configured": true,
           "enabled": true,

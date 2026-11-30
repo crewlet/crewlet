@@ -258,6 +258,7 @@ function toolState(over: Partial<SetupToolState>): SetupToolState {
     enabled: true,
     satisfied: true,
     form_complete: true,
+    agents_waiting: [],
     requirements: [],
     ...over,
   };
@@ -546,6 +547,7 @@ test("a per-seat app leaves the work to the agent's own row", () => {
         configured: true,
         satisfied: false,
         form_complete: true,
+        agents_waiting: [],
         seats_required: true,
         seats: [{ handle: "cto", requirements: [], satisfied: false, enrolled: true }],
       }),
@@ -568,6 +570,7 @@ test("a per-seat app leaves the work to the agent's own row", () => {
         configured: true,
         satisfied: false,
         form_complete: false,
+        agents_waiting: [],
         seats_required: true,
         seats: [{ handle: "cto", requirements: [], satisfied: false }],
       }),
@@ -994,6 +997,7 @@ test("the disconnect roster lists each agent once", () => {
     enabled: true,
     satisfied: true,
     form_complete: true,
+    agents_waiting: [],
     seats_required: true,
     manage_path: "Delete GitHub App",
     // A COMPANY BLOCK AS WELL AS SEATS, which is GitHub's real shape and

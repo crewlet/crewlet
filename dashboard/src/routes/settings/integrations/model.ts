@@ -454,6 +454,34 @@ export function connectionUnfinished(tool: Tool): boolean {
   return tool.sections.some((s) => !s.seat && s.tool.configured && !s.tool.satisfied);
 }
 
+/** An agent with a step of its own left before it can act on a tool. */
+export interface WaitingAgent {
+  handle: string;
+  name: string;
+  /** Its step is a box on the settings form (a pasted token), not a control on its row. */
+  inForm: boolean;
+}
+
+/** The agents the engine says are waiting (`agents_waiting`), once each across the tool's surfaces. */
+export function agentsWaiting(tool: Tool): WaitingAgent[] {
+  const out = new Map<string, WaitingAgent>();
+  for (const t of toolsOf(tool.sections)) {
+    for (const handle of t.agents_waiting) {
+      const seat = t.seats?.find((s) => s.handle === handle);
+      const inForm = (seat?.requirements ?? []).some(
+        (r) => r.required && !(r.present && r.resolved !== false),
+      );
+      const was = out.get(handle);
+      out.set(handle, {
+        handle,
+        name: seat?.name || handle,
+        inForm: (was?.inForm ?? false) || inForm,
+      });
+    }
+  }
+  return [...out.values()];
+}
+
 export interface Tool {
   entry: Entry;
   story: ToolStory;
