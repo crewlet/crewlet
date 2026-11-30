@@ -223,7 +223,7 @@ type accessCheck struct {
 // agent both products grant, so the two are named there rather than answered
 // twice.
 func accessKind(w http.ResponseWriter, r *http.Request) (integration.Kind, bool) {
-	kind := integration.Kind(r.PathValue("kind"))
+	kind := integration.Kind(strings.TrimSpace(r.PathValue("kind")))
 	if slices.Contains(seataccess.Kinds(), kind) {
 		return kind, true
 	}
@@ -234,6 +234,33 @@ func accessKind(w http.ResponseWriter, r *http.Request) (integration.Kind, bool)
 	}
 	httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSeatAccess, detail)
 	return "", false
+}
+
+// seatPath is the seat handle and lane an access seat route's path names. EVERY
+// SEAT ROUTE READS THEM HERE, trimmed, so a seat one route finds is found by the
+// next.
+func seatPath(r *http.Request) (string, seataccess.Lane) {
+	return strings.TrimSpace(r.PathValue("handle")),
+		seataccess.Lane(strings.TrimSpace(r.PathValue("lane")))
+}
+
+// accessSeat is the kind, seat handle and lane an access seat route names,
+// answering the refusal itself for a kind or a lane the integration does not
+// grant; ok is false when it answered.
+func accessSeat(w http.ResponseWriter, r *http.Request) (integration.Kind, string, seataccess.Lane, bool) {
+	kind, ok := accessKind(w, r)
+	if !ok {
+		return "", "", "", false
+	}
+	handle, lane := seatPath(r)
+	if !slices.Contains(seataccess.LanesOf(kind), lane) {
+		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSeatAccess, map[string]string{
+			"detail": string(kind) + " grants no lane " + string(lane),
+			"hint":   "one of " + laneList(kind),
+		})
+		return "", "", "", false
+	}
+	return kind, handle, lane, true
 }
 
 // accessQuery is the fleet's company for a request, as an [AccessQuery].
@@ -495,8 +522,7 @@ func (s *Service) writeSaved(w http.ResponseWriter, r *http.Request,
 // A deployment whose document the operator writes still mints one: the link
 // writes nothing to the document.
 func (s *Service) accessInstall(w http.ResponseWriter, r *http.Request) {
-	lane := seataccess.Lane(r.PathValue("lane"))
-	handle := r.PathValue("handle")
+	handle, lane := seatPath(r)
 	if lane != seataccess.LaneSlack {
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSeatAccess, map[string]string{
 			"detail": "slack grants no lane " + string(lane),
@@ -556,17 +582,8 @@ func (s *Service) accessInstall(w http.ResponseWriter, r *http.Request) {
 // credential a person created at the vendor for one agent, checked there and
 // then sealed by the seat's sync. The value is never logged or echoed.
 func (s *Service) accessCredential(w http.ResponseWriter, r *http.Request) {
-	kind, ok := accessKind(w, r)
+	kind, handle, lane, ok := accessSeat(w, r)
 	if !ok {
-		return
-	}
-	lane := seataccess.Lane(r.PathValue("lane"))
-	handle := r.PathValue("handle")
-	if !slices.Contains(seataccess.LanesOf(kind), lane) {
-		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSeatAccess, map[string]string{
-			"detail": string(kind) + " grants no lane " + string(lane),
-			"hint":   "one of " + laneList(kind),
-		})
 		return
 	}
 	// A PASTE SEALS A CREDENTIAL, so it is the credential write a rotate is.
@@ -688,24 +705,15 @@ const accessElsewhere = "an agent's access is set on an integration that manages
 // after a person's step at the vendor, and a person keeping an account there. `keep` writes the vendor's state
 // into the document as a revision, so nothing is restored.
 func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
-	kind, ok := accessKind(w, r)
+	kind, handle, lane, ok := accessSeat(w, r)
 	if !ok {
 		return
 	}
-	action := seataccess.SeatAction(r.PathValue("action"))
-	lane := seataccess.Lane(r.PathValue("lane"))
-	handle := r.PathValue("handle")
-	switch {
-	case !action.Valid():
+	action := seataccess.SeatAction(strings.TrimSpace(r.PathValue("action")))
+	if !action.Valid() {
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNotFound, map[string]string{
 			"detail": "no seat action " + string(action),
 			"hint":   "one of rotate, remove, keep, restore, retry, done, release",
-		})
-		return
-	case !slices.Contains(seataccess.LanesOf(kind), lane):
-		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSeatAccess, map[string]string{
-			"detail": string(kind) + " grants no lane " + string(lane),
-			"hint":   "one of " + laneList(kind),
 		})
 		return
 	}
