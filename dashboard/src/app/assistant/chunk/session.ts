@@ -51,7 +51,7 @@ import {
   type AssistantNarrowFrame,
 } from "~/protocol/assistantWire.ts";
 import { newActOpID } from "~/protocol/act.ts";
-import { askedIn, planFrame, proposalMoved } from "./planFill.ts";
+import { askedIn, planCards, planFrame, proposalMoved } from "./planFill.ts";
 import { isAbort, pathSegment, RestError } from "~/protocol/rest.ts";
 import { rereadViewer } from "~/lib/viewer.ts";
 import { EVERY_QUESTION, session as floors, type SessionDomain } from "~/protocol/session.ts";
@@ -662,6 +662,7 @@ export async function openConversation(id: string): Promise<void> {
 /** A transcript read from the engine, drawn as the conversation, its running turn followed. */
 function shown(transcript: AssistantTranscript): void {
   dispatch({ type: "transcript", transcript });
+  planCards(transcript.cards);
   writeTab({ conversation: transcript.conversation.id });
   const open = transcript.open_turn;
   if (open) {
@@ -811,11 +812,9 @@ function undecided(proposal: AssistantProposalCard, err: unknown): void {
     // THE ENGINE SAYS THE CARD IS AT ANOTHER STATE NOW: it expired, or the
     // record it was prepared against moved. The card says so in its own words.
     if (err.code === "proposal_expired" || err.code === "proposal_stale") {
-      dispatch({
-        type: "approval_settled",
-        proposalId,
-        state: err.code === "proposal_expired" ? "expired" : "stale",
-      });
+      const state = err.code === "proposal_expired" ? "expired" : "stale";
+      dispatch({ type: "approval_settled", proposalId, state });
+      proposalMoved(proposal, state);
     } else {
       dispatch({ type: "approval_failed", proposalId, ...decisionFailure(err) });
     }

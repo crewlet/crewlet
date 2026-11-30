@@ -8,7 +8,7 @@
  */
 
 import type { AssistantNarrowFrame } from "~/protocol/assistantWire.ts";
-import type { AssistantProposalCard } from "~/contract/assistant.ts";
+import type { AssistantCardEvent, AssistantProposalCard } from "~/contract/assistant.ts";
 import { clearSpotlight } from "../spotlight.ts";
 
 /** The catalogue's tool a plan's form step is proposed with. */
@@ -25,6 +25,10 @@ interface Pending {
   /** Whether that turn drew the step's proposal. */
   proposed: boolean;
   undo?: () => boolean;
+  /** The step's own proposal, once a frame of the asking turn or a decision names it. */
+  proposal?: string;
+  /** Settles the fill once its proposal's expiry passes. */
+  expiry?: ReturnType<typeof setTimeout>;
 }
 
 let pending: Pending | null = null;
@@ -61,6 +65,7 @@ function settle(applied: boolean): void {
   const was = pending;
   pending = null;
   if (was === null) return;
+  if (was.expiry !== undefined) clearTimeout(was.expiry);
   if (!applied) {
     was.undo?.();
     clearSpotlight(was.kind, was.field);
@@ -68,18 +73,65 @@ function settle(applied: boolean): void {
   for (const l of listeners) l();
 }
 
-/** A step's proposal reached `state`. */
-export function proposalMoved(proposal: AssistantProposalCard, state: string): void {
+/**
+ * A step's proposal reached `state`: from a frame of turn `turn`, a decision
+ * on its card (`turn` left out), or cards read again (`bound` only, never an
+ * older proposal of the same field).
+ */
+export function proposalMoved(
+  proposal: AssistantProposalCard,
+  state: string,
+  turn?: string,
+  boundOnly = false,
+): void {
   if (pending === null || proposal.tool !== STEP_TOOL) return;
+  if (pending.proposal === undefined) {
+    const ours =
+      !boundOnly &&
+      (turn !== undefined
+        ? turn === pending.turn
+        : proposal.changes.some((c) => c.field === pending?.field));
+    if (!ours) return;
+    pending.proposal = proposal.proposal_id;
+  } else if (pending.proposal !== proposal.proposal_id) {
+    return;
+  }
   pending.proposed = true;
-  if (SETTLED.has(state)) settle(state === "applied");
+  if (SETTLED.has(state)) {
+    settle(state === "applied");
+    return;
+  }
+  // AN EXPIRY THE ENGINE MAY SEND NO FRAME FOR (its reaper), so the drawer
+  // keeps its own: a proposal still pending at its expiry was not applied.
+  const left = Date.parse(proposal.expires_at) - Date.now();
+  if (state === "proposed" && Number.isFinite(left) && pending.expiry === undefined) {
+    pending.expiry = setTimeout(() => settle(false), Math.max(left, 0));
+  }
+}
+
+/** Stop the waiting fill of `kind`'s plan: nothing it filled was approved. */
+export function stopFill(kind: string): void {
+  if (pending?.kind === kind) settle(false);
+}
+
+/** Cards read again (a transcript, a snapshot): a step's proposal at its state there. */
+export function planCards(cards: readonly AssistantCardEvent[]): void {
+  for (const c of cards) {
+    if (c.card.type === "proposal" && c.card.proposal) {
+      proposalMoved(c.card.proposal, c.card.proposal.state, undefined, true);
+    }
+  }
 }
 
 /** A frame of a turn: a step's proposal moving, or the asking turn ending with none. */
 export function planFrame(frame: AssistantNarrowFrame): void {
   if (pending === null) return;
   if (frame.kind === "card" && frame.card.card.type === "proposal" && frame.card.card.proposal) {
-    proposalMoved(frame.card.card.proposal, frame.card.card.proposal.state);
+    proposalMoved(frame.card.card.proposal, frame.card.card.proposal.state, frame.turn_id);
+    return;
+  }
+  if (frame.kind === "snapshot") {
+    planCards(frame.snapshot.cards);
     return;
   }
   if (

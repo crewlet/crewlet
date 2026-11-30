@@ -37,7 +37,7 @@ import type { CardHandlers } from "./blocks.tsx";
 import { openInApp } from "./openInApp.ts";
 import { OutsideCard } from "./outside.tsx";
 import { onWritten } from "./session.ts";
-import { beginFill, filled, onFillSettled, pendingFill } from "./planFill.ts";
+import { beginFill, filled, onFillSettled, pendingFill, stopFill } from "./planFill.ts";
 
 /** The kit's words for a state the wire spells with an underscore. */
 const STATE: Record<AssistantPlanStepState, StepperPlanState> = {
@@ -138,7 +138,10 @@ export function SetupPlan({
     setRefused("");
     if (m === "check") setLocal({ step, state: "checking" });
     // A STOPPED PLAN POINTS AT NOTHING.
-    if (m === "stop") clearSpotlight(plan.kind);
+    if (m === "stop") {
+      stopFill(plan.kind);
+      clearSpotlight(plan.kind);
+    }
     try {
       const next = await call(
         MOVE_ROUTE[m],
