@@ -16,8 +16,8 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
-	"github.com/crewlet/crewlet/internal/assistant/setupplan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/atlas"
@@ -404,7 +404,7 @@ func (s *surface) propose(ctx context.Context, tool catalog.Tool, args map[strin
 			s.t.stepEnd(ctx, step, wire.StepFailed, "Not proposed", nil, 0, 0)
 			return toolloop.ToolResult{}, terr
 		}
-		ctx = setupplan.WithState(ctx, setupplan.Latest(t, catalog.Args(args).String("integration")))
+		ctx = plan.WithState(ctx, plan.Latest(t, catalog.Args(args).String("integration")))
 	}
 	preview, err := tool.Preview(ctx, read, s.t.svc.now(), args)
 	if err == nil && !s.t.onSubject(scope, preview) {
@@ -742,9 +742,9 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 		}
 		s.t.stepEnd(ctx, step, wire.StepRefused, "Not started", refusal, status, 0)
 		return failed(mcp.RefusalForbidden, "Refused: the person may not read "+
-			setupplan.Name(kind)+"'s setup, so no plan is shown; say so."), nil
+			plan.Name(kind)+"'s setup, so no plan is shown; say so."), nil
 	}
-	var setup setupplan.Setup
+	var setup plan.Setup
 	if err := json.Unmarshal(resp.Body, &setup); err != nil {
 		s.t.stepEnd(ctx, step, wire.StepFailed, "Not started", nil, resp.Status, len(resp.Body))
 		return failed(mcp.Classify(mcp.RefusalInvalid, err), "Refused: the setup answered "+
@@ -757,10 +757,10 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 			in.Values, _ = catalog.PlacesValues(got.Body)
 		}
 	}
-	plan := setupplan.Build(in)
+	built := plan.Build(in)
 	s.t.stepEnd(ctx, step, wire.StepDone, "Plan ready", nil, resp.Status, len(resp.Body))
-	s.t.emitCard(ctx, wire.Card{Type: wire.CardSetupPlan, SetupPlan: &plan}, nil)
-	return toolloop.ToolResult{Output: "A plan card is shown to the person. " + setupplan.Said(plan) +
+	s.t.emitCard(ctx, wire.Card{Type: wire.CardSetupPlan, SetupPlan: &built}, nil)
+	return toolloop.ToolResult{Output: "A plan card is shown to the person. " + plan.Said(built) +
 		"\nSay in a sentence or two where the setup stands and what the next step is, by its " +
 		"title. Never list the steps again, add one or change one. A form step's setting you may " +
 		"propose with do_setup_step when the person asks for it; every other step is theirs, and " +

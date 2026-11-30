@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
-	"github.com/crewlet/crewlet/internal/assistant/setupplan"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/datadog"
@@ -18,12 +18,12 @@ import (
 // stop, and this fails.
 func TestAStepIsProposedInThePlanItsCardDraws(t *testing.T) {
 	t.Parallel()
-	read := resource("/setup/integrations/datadog", `"rev-9"`, setupplan.Setup{Kind: "datadog",
+	read := resource("/setup/integrations/datadog", `"rev-9"`, plan.Setup{Kind: "datadog",
 		Requirements: datadog.Requirements(nil, nil), Prepare: datadog.Guide().Prepare})
 	tool, _ := catalog.Lookup(catalog.DoSetupStepTool)
 	args := map[string]any{"integration": "datadog", "step": "site"}
 	preview := func(state assistantdomain.PlanState) error {
-		_, err := tool.Preview(setupplan.WithState(context.Background(), state), read, wednesday, args)
+		_, err := tool.Preview(plan.WithState(context.Background(), state), read, wednesday, args)
 		return err
 	}
 	signedIn := assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{

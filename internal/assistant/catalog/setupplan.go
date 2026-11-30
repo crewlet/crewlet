@@ -8,8 +8,8 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
-	"github.com/crewlet/crewlet/internal/assistant/setupplan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -20,7 +20,7 @@ import (
 
 // The setup plan's two tools: one starts a plan for an integration, one
 // proposes a step's setting. Neither takes a step's words or a value: the
-// plan is built from the setup itself (internal/assistant/setupplan).
+// plan is built from the setup itself (internal/assistant/plan).
 const (
 	StartSetupPlanTool = "start_setup_plan"
 	DoSetupStepTool    = "do_setup_step"
@@ -52,9 +52,9 @@ func PlanCall(a Args) (string, error) {
 // SetupLink is the integration's setup page in Crewlet.
 func SetupLink(kind string) wire.Link {
 	link, err := cards.Link("integration-setup", map[string]string{"kind": kind},
-		setupplan.Name(kind)+" setup")
+		plan.Name(kind)+" setup")
 	if err != nil {
-		return wire.Link{Label: setupplan.Name(kind) + " setup", Screen: "integration-setup",
+		return wire.Link{Label: plan.Name(kind) + " setup", Screen: "integration-setup",
 			Href: "#/company/integrations/" + kind + "?edit=settings"}
 	}
 	return link
@@ -62,16 +62,16 @@ func SetupLink(kind string) wire.Link {
 
 // PageLink is the integration's own page in Crewlet.
 func PageLink(kind string) wire.Link {
-	link, err := cards.Link("integration", map[string]string{"kind": kind}, setupplan.Name(kind))
+	link, err := cards.Link("integration", map[string]string{"kind": kind}, plan.Name(kind))
 	if err != nil {
-		return wire.Link{Label: setupplan.Name(kind), Screen: "integration", Href: "#/company/integrations/" + kind}
+		return wire.Link{Label: plan.Name(kind), Screen: "integration", Href: "#/company/integrations/" + kind}
 	}
 	return link
 }
 
 // PlanInput is a plan's input for kind but its setup, places and state.
-func PlanInput(kind string) setupplan.Input {
-	return setupplan.Input{Open: SetupLink(kind), Page: PageLink(kind), First: PageLink}
+func PlanInput(kind string) plan.Input {
+	return plan.Input{Open: SetupLink(kind), Page: PageLink(kind), First: PageLink}
 }
 
 // setupPlanTools are the plan tools.
@@ -87,14 +87,14 @@ func setupPlanTools() []Tool {
 		schema: object([]string{"integration"}, map[string]*schema{
 			"integration": oneOf("The integration to set up.", setupKinds()...),
 		}),
-		Routes: []string{setupplan.SetupRoute, PlacesRoute},
+		Routes: []string{plan.SetupRoute, PlacesRoute},
 		Apps:   adminOnly,
 		Build: func(a map[string]any) (exec.Request, error) {
 			kind, err := PlanCall(Args(a))
 			if err != nil {
 				return exec.Request{}, err
 			}
-			return get(setupplan.SetupRoute, map[string]string{"kind": kind}, nil)
+			return get(plan.SetupRoute, map[string]string{"kind": kind}, nil)
 		},
 		Label: func(map[string]any) string { return "Reading the setup's steps" },
 	}, {
@@ -133,40 +133,40 @@ func setupStepPreview(ctx context.Context, read proposal.Read, _ time.Time,
 	if err != nil {
 		return proposal.Preview{}, err
 	}
-	readReq, err := get(setupplan.SetupRoute, map[string]string{"kind": kind}, nil)
+	readReq, err := get(plan.SetupRoute, map[string]string{"kind": kind}, nil)
 	if err != nil {
 		return proposal.Preview{}, err
 	}
 	// THE SETUP AS READ, bound to its revision: a value the person changed on
 	// the form since makes the approval stale rather than overwriting it.
-	rep, err := readRepresentation(ctx, read, Route{Pattern: setupplan.SetupRoute}, readReq.Path)
+	rep, err := readRepresentation(ctx, read, Route{Pattern: plan.SetupRoute}, readReq.Path)
 	switch {
 	case err != nil:
 		return proposal.Preview{}, err
 	case rep.absent != nil:
 		return proposal.Preview{}, rep.absent
 	}
-	var s setupplan.Setup
+	var s plan.Setup
 	if bad := redecode(rep.doc, &s); bad != nil {
 		return proposal.Preview{}, fmt.Errorf("%w: %s's setup: %w", ErrPreviewRead, kind, bad)
 	}
 	in := PlanInput(kind)
-	in.Setup, in.State = s, setupplan.StateFrom(ctx)
+	in.Setup, in.State = s, plan.StateFrom(ctx)
 	if in.State.Stopped {
 		return proposal.Preview{}, fmt.Errorf("%w: the person stopped the %s plan; propose none of "+
-			"its steps unless they ask to start it again", ErrInvalidArguments, setupplan.Name(kind))
+			"its steps unless they ask to start it again", ErrInvalidArguments, plan.Name(kind))
 	}
-	plan := setupplan.Build(in)
+	built := plan.Build(in)
 	id := args.String("step")
-	step, ok := setupplan.Step(plan, id)
-	ids := make([]string, 0, len(plan.Steps))
-	for _, s := range plan.Steps {
+	step, ok := plan.Step(built, id)
+	ids := make([]string, 0, len(built.Steps))
+	for _, s := range built.Steps {
 		ids = append(ids, s.ID)
 	}
 	switch {
 	case !ok:
 		return proposal.Preview{}, fmt.Errorf("%w: the %s plan has no step %q; its steps are %s",
-			ErrInvalidArguments, setupplan.Name(kind), id, words.Or(ids))
+			ErrInvalidArguments, plan.Name(kind), id, words.Or(ids))
 	case step.Kind != wire.PlanForm:
 		return proposal.Preview{}, fmt.Errorf("%w: %q is the person's own step (%s): the plan shows "+
 			"them where to take it, and nothing is proposed for it", ErrInvalidArguments, step.Title,
@@ -203,7 +203,7 @@ func setupStepPreview(ctx context.Context, read proposal.Read, _ time.Time,
 	var c changes
 	c.move(step.Field, step.Label, from, step.ValueSaid)
 	recency, _ := authz.RecencyOf(authz.ActionSetupSettingsWrite)
-	return proposal.Preview{Title: step.Title, Target: "Integrations › " + setupplan.Name(kind),
+	return proposal.Preview{Title: step.Title, Target: "Integrations › " + plan.Name(kind),
 		Note: wire.Plain("Saved to the company configuration as you would save it on the form; " +
 			"it can be changed back there."),
 		ApproveLabel: "Approve and save", Changes: c.rows(), Request: req,

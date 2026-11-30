@@ -16,7 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
-	"github.com/crewlet/crewlet/internal/assistant/setupplan"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -153,7 +153,7 @@ func (s *Service) buildPlan(ctx context.Context, read exec.Grant, kind string,
 			in.Values, _ = catalog.PlacesValues(got.Body)
 		}
 	}
-	return setupplan.Build(in), nil
+	return plan.Build(in), nil
 }
 
 // checkStep checks step as the person: its requirement through the setup's

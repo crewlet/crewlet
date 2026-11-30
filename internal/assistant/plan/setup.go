@@ -1,4 +1,4 @@
-// Package setupplan builds a setup plan: an engine setup a person goes through
+// Package plan builds a setup plan: an engine setup a person goes through
 // one step at a time with Ask Crewlet (ADR-0183).
 //
 // # The steps are the engine's
@@ -33,7 +33,7 @@
 // A guide step taken per agent is read from the agents once the connection is
 // done: a step for each agent the setup says is waiting, named, or done once
 // one acts. An agent's step is never offered as connecting the integration.
-package setupplan
+package plan
 
 import (
 	"context"

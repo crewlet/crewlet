@@ -1,11 +1,11 @@
-package setupplan_test
+package plan_test
 
 import (
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/assistant/setupplan"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/config"
@@ -24,7 +24,7 @@ const usersURL = "https://play.google.com/console/developers/users-and-permissio
 
 // play is Google Play's setup as the surface answers it for a company whose
 // Google Cloud is connected and whose Play switch is off.
-func play() setupplan.Input {
+func play() plan.Input {
 	connected := true
 	guide := googleplay.Guide()
 	guide.Prepare[0].Connected = &connected
@@ -34,8 +34,8 @@ func play() setupplan.Input {
 			Role:  setup.IdentityRole{ID: "VIEW", Name: "View app information"},
 			Where: googleplay.Guide().Prepare[2].Text, Level: "company", State: "unknown"}}
 	reqs = slices.Insert(reqs, 1, reader)
-	return setupplan.Input{
-		Setup:  setupplan.Setup{Kind: "google_play", Requirements: reqs, Prepare: guide.Prepare},
+	return plan.Input{
+		Setup:  plan.Setup{Kind: "google_play", Requirements: reqs, Prepare: guide.Prepare},
 		Values: outside.Values{},
 		Open: wire.Link{Label: "Google Play setup", Screen: "integration-setup",
 			Href: "#/company/integrations/google_play?edit=settings"},
@@ -43,9 +43,9 @@ func play() setupplan.Input {
 }
 
 // states is each step's id and state.
-func states(plan wire.SetupPlanCard) string {
+func states(card wire.SetupPlanCard) string {
 	var out []string
-	for _, s := range plan.Steps {
+	for _, s := range card.Steps {
 		out = append(out, s.ID+"="+string(s.State))
 	}
 	return strings.Join(out, " ")
@@ -58,19 +58,19 @@ func states(plan wire.SetupPlanCard) string {
 // answer, or lose the guide's order, and this fails.
 func TestAPlanIsTheIntegrationsOwnSetupInOrder(t *testing.T) {
 	t.Parallel()
-	plan := setupplan.Build(play())
-	if err := (wire.Card{Type: wire.CardSetupPlan, SetupPlan: &plan}).Validate(); err != nil {
+	card := plan.Build(play())
+	if err := (wire.Card{Type: wire.CardSetupPlan, SetupPlan: &card}).Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := states(plan), "guide-connect-google-cloud-first=done enabled=next reader=waiting guide-turn-agents-on=waiting "+
+	if got, want := states(card), "guide-connect-google-cloud-first=done enabled=next reader=waiting guide-turn-agents-on=waiting "+
 		"guide-invite-each-agents-account=optional google_sign_in=optional"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
-	on, _ := setupplan.Step(plan, "enabled")
+	on, _ := plan.Step(card, "enabled")
 	if on.Kind != wire.PlanForm || on.Value != "true" || on.ValueSaid != "On" || on.Title != "Turn Google Play on" {
 		t.Errorf("the switch step = %+v, want a form step proposing On", on)
 	}
-	reader, _ := setupplan.Step(plan, "reader")
+	reader, _ := plan.Step(card, "reader")
 	if reader.Kind != wire.PlanOutside || reader.Outside == nil || reader.Outside.URL != usersURL ||
 		len(reader.Copy) != 2 || reader.Copy[0].Value != "reader@acme-id.iam.gserviceaccount.com" {
 		t.Errorf("the reader step = %+v, want Users and permissions and the email and role to copy", reader)
@@ -91,18 +91,18 @@ func TestAStepMovesOnlyWithTheSetupOrThePerson(t *testing.T) {
 	in.State = assistantdomain.PlanState{Skipped: []string{"guide-invite-each-agents-account", "enabled"},
 		Checks: map[string]wire.PlanCheck{"reader": {Outcome: wire.PlanCheckMissing,
 			Said: "The reader reaches no app yet."}}}
-	plan := setupplan.Build(in)
-	if got, want := states(plan), "guide-connect-google-cloud-first=done enabled=done reader=failed guide-turn-agents-on=waiting "+
+	card := plan.Build(in)
+	if got, want := states(card), "guide-connect-google-cloud-first=done enabled=done reader=failed guide-turn-agents-on=waiting "+
 		"guide-invite-each-agents-account=skipped google_sign_in=optional"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 	in.State.Checks["reader"] = wire.PlanCheck{Outcome: wire.PlanCheckDone, Said: "It reaches 2 apps."}
 	in.State.Checks["guide-turn-agents-on"] = wire.PlanCheck{Outcome: wire.PlanCheckAttested}
 	in.State.Stopped = true
-	plan = setupplan.Build(in)
-	if got, want := states(plan), "guide-connect-google-cloud-first=done enabled=done reader=done guide-turn-agents-on=done "+
-		"guide-invite-each-agents-account=skipped google_sign_in=optional"; got != want || !plan.Stopped {
-		t.Fatalf("steps = %s stopped %v, want %s and stopped", got, plan.Stopped, want)
+	card = plan.Build(in)
+	if got, want := states(card), "guide-connect-google-cloud-first=done enabled=done reader=done guide-turn-agents-on=done "+
+		"guide-invite-each-agents-account=skipped google_sign_in=optional"; got != want || !card.Stopped {
+		t.Fatalf("steps = %s stopped %v, want %s and stopped", got, card.Stopped, want)
 	}
 }
 
@@ -118,21 +118,21 @@ func TestACredentialIsAHandOffAndCarriesNoValue(t *testing.T) {
 			reqs[i].Present, reqs[i].Stored = true, "dd-secret-value"
 		}
 	}
-	plan := setupplan.Build(setupplan.Input{Setup: setupplan.Setup{Kind: "datadog", Requirements: reqs,
+	card := plan.Build(plan.Input{Setup: plan.Setup{Kind: "datadog", Requirements: reqs,
 		Prepare: datadog.Guide().Prepare}})
 	for _, id := range []string{"api_key", "app_key"} {
-		s, ok := setupplan.Step(plan, id)
+		s, ok := plan.Step(card, id)
 		if !ok || s.Kind != wire.PlanHandOff || s.Value != "" || len(s.Copy) != 0 {
 			t.Errorf("%s = %+v, want a hand-off with no value", id, s)
 		}
 	}
-	if s, _ := setupplan.Step(plan, "api_key"); s.State != wire.PlanDone {
+	if s, _ := plan.Step(card, "api_key"); s.State != wire.PlanDone {
 		t.Errorf("a saved key is %s, want done", s.State)
 	}
-	if site, _ := setupplan.Step(plan, "site"); site.Kind != wire.PlanForm || site.Value != datadog.DefaultSite {
+	if site, _ := plan.Step(card, "site"); site.Kind != wire.PlanForm || site.Value != datadog.DefaultSite {
 		t.Errorf("the site = %+v, want a form step proposing the default", site)
 	}
-	if strings.Contains(setupplan.Said(plan), "dd-secret-value") {
+	if strings.Contains(plan.Said(card), "dd-secret-value") {
 		t.Error("the model's words carry the credential")
 	}
 }
@@ -154,17 +154,17 @@ func TestTheLiveSetupOutranksAStoredCheck(t *testing.T) {
 	in.Setup.Requirements[1].Identity.State = "missing"
 	in.State = assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
 		"reader": {Outcome: wire.PlanCheckDone}, "guide-turn-agents-on": {Outcome: wire.PlanCheckAttested}}}
-	plan := setupplan.Build(in)
-	if got, want := states(plan), "guide-connect-google-cloud-first=next enabled=done reader=waiting "+
+	card := plan.Build(in)
+	if got, want := states(card), "guide-connect-google-cloud-first=next enabled=done reader=waiting "+
 		"guide-turn-agents-on=done guide-invite-each-agents-account=optional google_sign_in=optional"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 
 	dd := datadog.Requirements(nil, nil)
-	ddPlan := setupplan.Build(setupplan.Input{Setup: setupplan.Setup{Kind: "datadog", Requirements: dd,
+	ddPlan := plan.Build(plan.Input{Setup: plan.Setup{Kind: "datadog", Requirements: dd,
 		Prepare: datadog.Guide().Prepare}, State: assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
 		"api_key": {Outcome: wire.PlanCheckDone}}}})
-	if s, _ := setupplan.Step(ddPlan, "api_key"); s.State == wire.PlanDone {
+	if s, _ := plan.Step(ddPlan, "api_key"); s.State == wire.PlanDone {
 		t.Error("a key checked done and since removed reads done")
 	}
 }
@@ -178,11 +178,11 @@ func TestAGuideStepKeepsItsIDAndAPlacelessStepIsCrewlets(t *testing.T) {
 	in.State = assistantdomain.PlanState{Skipped: []string{"guide-invite-each-agents-account"}}
 	in.Setup.Prepare = slices.Insert(in.Setup.Prepare, 0, setup.Step{ID: "read-this-first", Title: "Read this first", Where: setup.Here,
 		Text: vendortext.Plain("Read this first.")}, setup.Step{ID: "paste-the-client", Text: vendortext.Plain("Paste the client's ID and secret below, press Connect.")})
-	plan := setupplan.Build(in)
-	if s, _ := setupplan.Step(plan, "guide-invite-each-agents-account"); s.State != wire.PlanSkipped {
+	card := plan.Build(in)
+	if s, _ := plan.Step(card, "guide-invite-each-agents-account"); s.State != wire.PlanSkipped {
 		t.Errorf("a skipped step reads %s once a step was added before it", s.State)
 	}
-	if s := plan.Steps[1]; s.Kind != wire.PlanCrewlet || s.Outside != nil {
+	if s := card.Steps[1]; s.Kind != wire.PlanCrewlet || s.Outside != nil {
 		t.Errorf("a step with no place and no vendor page = %+v, want a Crewlet step", s)
 	}
 }
@@ -195,7 +195,7 @@ func TestAStepThatMakesAValueAtTheVendorIsOutside(t *testing.T) {
 	in := play()
 	in.Setup.Prepare = append(in.Setup.Prepare, setup.Step{ID: "create-a-user-api-token",
 		Text: vendortext.Plain("Create a user API token for the account the sites are reached as."), Yields: "token"})
-	s, _ := setupplan.Step(setupplan.Build(in), "guide-create-a-user-api-token")
+	s, _ := plan.Step(plan.Build(in), "guide-create-a-user-api-token")
 	if s.Kind != wire.PlanOutside || s.Outside == nil || s.Outside.Root != "home" {
 		t.Errorf("a token made at the vendor = %+v, want outside with the vendor's home", s)
 	}
@@ -203,15 +203,15 @@ func TestAStepThatMakesAValueAtTheVendorIsOutside(t *testing.T) {
 
 // githubPlan is GitHub's plan for a company with the organization and webhook
 // secret set or not, and its agents' own setups.
-func githubPlan(org string, seats []setupplan.Seat, waiting ...string) wire.SetupPlanCard {
+func githubPlan(org string, seats []plan.Seat, waiting ...string) wire.SetupPlanCard {
 	resolve := func(string) (string, bool) { return "s", true }
 	block := &config.GitHub{Enabled: true, WebhookSecret: "${GH_SIGN}"}
 	if org != "" {
 		block.Provisioning = &config.GitHubProvisioning{Org: org}
 	}
 	reqs := github.Requirements(block, resolve)
-	return setupplan.Build(setupplan.Input{
-		Setup: setupplan.Setup{Kind: "github", Configured: true, Requirements: reqs,
+	return plan.Build(plan.Input{
+		Setup: plan.Setup{Kind: "github", Configured: true, Requirements: reqs,
 			Prepare: github.Guide().Prepare, Satisfied: len(setup.Outstanding(reqs)) == 0,
 			AgentsWaiting: append([]string{}, waiting...), Seats: seats},
 		Open: wire.Link{Label: "GitHub setup", Href: "#/company/integrations/github?edit=settings"},
@@ -220,8 +220,8 @@ func githubPlan(org string, seats []setupplan.Seat, waiting ...string) wire.Setu
 }
 
 var (
-	reviewer = setupplan.Seat{Handle: "reviewer", Name: "Reviewer", Satisfied: true, Detail: "acme-reviewer"}
-	coder    = setupplan.Seat{Handle: "coder", Name: "Coder", Step: "create_app",
+	reviewer = plan.Seat{Handle: "reviewer", Name: "Reviewer", Satisfied: true, Detail: "acme-reviewer"}
+	coder    = plan.Seat{Handle: "coder", Name: "Coder", Step: "create_app",
 		Detail: "no app of its own yet, so this agent acts as nobody on GitHub"}
 )
 
@@ -231,15 +231,15 @@ var (
 // keep the token only one answer needs as required, and this fails.
 func TestAConnectedPlanNamesTheAgentWaitingAndNoConnectStep(t *testing.T) {
 	t.Parallel()
-	plan := githubPlan("acme", []setupplan.Seat{reviewer, coder}, "coder")
-	if err := (wire.Card{Type: wire.CardSetupPlan, SetupPlan: &plan}).Validate(); err != nil {
+	card := githubPlan("acme", []plan.Seat{reviewer, coder}, "coder")
+	if err := (wire.Card{Type: wire.CardSetupPlan, SetupPlan: &card}).Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := states(plan), "provisioning.org=done guide-only-for-organization-wide-events=optional "+
+	if got, want := states(card), "provisioning.org=done guide-only-for-organization-wide-events=optional "+
 		"seat-coder=next"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
-	s, _ := setupplan.Step(plan, "seat-coder")
+	s, _ := plan.Step(card, "seat-coder")
 	if s.Title != "Create Coder's app on GitHub" || s.Kind != wire.PlanCrewlet || s.Open == nil ||
 		s.Open.Href != "#/company/integrations/github" {
 		t.Errorf("the agent's step = %+v, want its app created from the Agents tab", s)
@@ -249,8 +249,8 @@ func TestAConnectedPlanNamesTheAgentWaitingAndNoConnectStep(t *testing.T) {
 // AND AN UNFINISHED CONNECTION IS STILL THE PLAN'S FIRST STEP, with no agent's.
 func TestAnUnfinishedPlanLeadsWithTheConnection(t *testing.T) {
 	t.Parallel()
-	plan := githubPlan("", []setupplan.Seat{coder}, "coder")
-	if got, want := states(plan), "provisioning.org=next guide-only-for-organization-wide-events=optional "+
+	card := githubPlan("", []plan.Seat{coder}, "coder")
+	if got, want := states(card), "provisioning.org=next guide-only-for-organization-wide-events=optional "+
 		"guide-connect-then-create-each-agents=waiting"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
@@ -260,12 +260,12 @@ func TestAnUnfinishedPlanLeadsWithTheConnection(t *testing.T) {
 // agent acts and none waits is done.
 func TestAConnectedPlanWithNoAgentWaitingReadsTheAgents(t *testing.T) {
 	t.Parallel()
-	if got, want := states(githubPlan("acme", []setupplan.Seat{{Handle: "coder", Name: "Coder", Step: "create_app"}})),
+	if got, want := states(githubPlan("acme", []plan.Seat{{Handle: "coder", Name: "Coder", Step: "create_app"}})),
 		"provisioning.org=done guide-only-for-organization-wide-events=optional "+
 			"guide-connect-then-create-each-agents=next"; got != want {
 		t.Errorf("nobody acting: steps = %s, want %s", got, want)
 	}
-	if got, want := states(githubPlan("acme", []setupplan.Seat{reviewer, {Handle: "writer", Step: "create_app"}})),
+	if got, want := states(githubPlan("acme", []plan.Seat{reviewer, {Handle: "writer", Step: "create_app"}})),
 		"provisioning.org=done guide-only-for-organization-wide-events=optional "+
 			"guide-connect-then-create-each-agents=done"; got != want {
 		t.Errorf("one acting: steps = %s, want %s", got, want)
@@ -294,9 +294,9 @@ func TestEveryVendorStepOfAPlanOpensTheCompanysOwnPage(t *testing.T) {
 			"https://expo.dev/accounts/acme/settings/access-tokens"},
 	}
 	for _, c := range cases {
-		in := setupplan.Input{Setup: setupplan.Setup{Kind: c.kind, Prepare: c.guide}, Values: c.values}
+		in := plan.Input{Setup: plan.Setup{Kind: c.kind, Prepare: c.guide}, Values: c.values}
 		var pages []string
-		for _, s := range setupplan.Build(in).Steps {
+		for _, s := range plan.Build(in).Steps {
 			if s.Kind != wire.PlanOutside {
 				continue
 			}
@@ -310,7 +310,7 @@ func TestEveryVendorStepOfAPlanOpensTheCompanysOwnPage(t *testing.T) {
 			t.Errorf("%s's vendor steps open %v, want %s among them", c.kind, pages, c.want)
 		}
 		in.Values = nil
-		for _, s := range setupplan.Build(in).Steps {
+		for _, s := range plan.Build(in).Steps {
 			if s.Outside != nil {
 				t.Errorf("%s step %s opens %s with no values read", c.kind, s.ID, s.Outside.URL)
 			}
