@@ -13,6 +13,7 @@ import {
   type DataDocPage,
   type LiveSocket,
 } from "~/protocol/index.ts";
+import { RETRY_AFTER_MAX_MS, UNAVAILABLE_RETRY_MS } from "~/contract/retry.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 import type { KeyedAnswer, KeyedRequest } from "../keyedWrite.ts";
 import { ArtifactDataStore, packedPosition, resultOf, stepRefusal } from "./datastore.ts";
@@ -324,6 +325,111 @@ describe("reading", () => {
   test("the packed position is the generation above the sequence", () => {
     expect(packedPosition({ stream: "data", generation: 2, seq: 7 })).toBe(2 * 2 ** 40 + 7);
     expect(packedPosition(undefined)).toBe(0);
+  });
+});
+
+/**
+ * WHERE A PENDING WRITE'S VERDICT IS LOOKED FOR: a write the engine took and
+ * has not applied where it answered settles on the store's history, read
+ * every three seconds, five times. A read the node refused is asked again on
+ * the engine's wait, never the cadence: one it could not answer yet after the
+ * wait its frame named, and a refusal no wait clears not at all, the write
+ * then offered for a Retry. One nobody answered keeps the cadence.
+ */
+describe("a pending write's verdict", () => {
+  /** Every three seconds, the store's cadence between looks. */
+  const LOOK_MS = 3_000;
+  const landed = { op_id: "key-1", verdict: "applied", seq: 12 };
+
+  /** A store whose write comes back pending, and whose nth history read answers `history(n)`. */
+  function pendingStore(history: (n: number) => unknown) {
+    let reads = 0;
+    const query = vi.fn(async (kind: string) => {
+      if (kind === "artifact_data") return page([doc("r1", 3, { name: "Old" })], 3);
+      if (kind === "artifact_data_history") {
+        const answer = history(reads++);
+        if (answer instanceof Error) throw answer;
+        return { entries: [answer], floor: 0, position: { generation: 0, seq: 12 } };
+      }
+      return {};
+    });
+    const s = new ArtifactDataStore({
+      artifact: "a1",
+      socket: { query } as unknown as LiveSocket,
+      via: { via: "dashboard" },
+      clientID: "client-1",
+      newKey: () => "key-1",
+      write: async () => ({
+        kind: "done",
+        pending: true,
+        body: { position: { generation: 0, seq: 9 } },
+      }),
+    });
+    return { s, reads: () => reads };
+  }
+
+  /** The node's `unavailable`, naming `retryAfter` seconds as its frame does, or nothing. */
+  const notYet = (retryAfter: number | null) =>
+    new QueryError(
+      "unavailable",
+      retryAfter === null ? null : { code: null, detail: null, retryAfter },
+    );
+
+  /** Writes a cell that comes back pending, and runs the time given. */
+  async function writePending(s: ArtifactDataStore, ms: number) {
+    await s.load("rows");
+    await s.edit("rows", [{ rowId: "r1", field: "name", value: "New" }]);
+    await vi.advanceTimersByTimeAsync(ms);
+  }
+
+  // THE NODE'S WAIT, NOT THE CADENCE. Mutation: look again on the three
+  // seconds after an `unavailable` and the second read goes early.
+  test.each([
+    ["seven seconds named", notYet(7), 7_000],
+    ["a backlog's two minutes, bounded", notYet(120), RETRY_AFTER_MAX_MS],
+    ["no wait named at all", notYet(null), UNAVAILABLE_RETRY_MS],
+  ])("is looked for again after %s", async (_what, refused, wait) => {
+    vi.useFakeTimers();
+    const { s, reads } = pendingStore((n) => (n === 0 ? refused : landed));
+    await writePending(s, LOOK_MS);
+    expect(reads()).toBe(1);
+    await vi.advanceTimersByTimeAsync(wait - 1);
+    expect(reads()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reads()).toBe(2);
+    await afterMicrotasks();
+    expect(fieldsOf(s, "r1")).toMatchObject({ fields: { name: "New" }, pending: false });
+    s.stop();
+  });
+
+  // A REFUSAL NO WAIT CLEARS IS NOT ASKED AGAIN: a zero, or a decision such
+  // as a grant taken away, offers the write for a Retry at once. Mutation:
+  // read every failed read as the cadence and four more reads go out.
+  test.each([
+    ["the node saying no wait will help", notYet(0)],
+    ["a refusal on authority", new QueryError("unauthorized")],
+  ])("is offered for a Retry at once on %s", async (_what, refused) => {
+    vi.useFakeTimers();
+    const { s, reads } = pendingStore(() => refused);
+    await writePending(s, LOOK_MS);
+    await vi.advanceTimersByTimeAsync(10 * LOOK_MS);
+    expect(reads()).toBe(1);
+    expect(s.unsettledCount).toBe(1);
+    expect(s.pending.refusal("r1", "name")).toBe("This change could not be confirmed. Retry it.");
+    s.stop();
+  });
+
+  // ONE NOBODY ANSWERED keeps the cadence: the socket's own deadline says
+  // nothing of the node. Mutation: stop on it and the second read never goes.
+  test("is looked for again on the cadence after a read nobody answered", async () => {
+    vi.useFakeTimers();
+    const { s, reads } = pendingStore((n) => (n === 0 ? new QueryError("timeout") : landed));
+    await writePending(s, LOOK_MS);
+    await vi.advanceTimersByTimeAsync(LOOK_MS - 1);
+    expect(reads()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reads()).toBe(2);
+    s.stop();
   });
 });
 

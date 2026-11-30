@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { RETRY_AFTER_MAX_MS, UNAVAILABLE_RETRY_MS } from "~/contract/retry.ts";
 import { QueryError } from "~/protocol/index.ts";
 import type { ModelCheck } from "~/protocol/models.ts";
 import {
@@ -169,12 +170,16 @@ describe("a model's test", () => {
     vi.useRealTimers();
   });
 
+  /** The node's `unavailable`, naming `retryAfter` seconds as its frame does, or nothing. */
+  const notYet = (retryAfter: number | null, detail: string | null = null) =>
+    new QueryError("unavailable", retryAfter === null ? null : { code: null, detail, retryAfter });
+
   it("asks until the test ends and answers what it found", async () => {
     vi.useFakeTimers();
     const sent = route(running);
     const { ask, asked } = asking([
       running,
-      new QueryError("unavailable"),
+      new QueryError("timeout"),
       { ...running, state: "ended", ended_at: found.at, check: found },
     ]);
     const answer = checkModel("opus", { smoke: true }, ask);
@@ -182,6 +187,58 @@ describe("a model's test", () => {
     expect(await answer).toEqual({ kind: "ok", status: 202, value: found });
     expect(sent).toEqual(["POST /llm/providers/opus/check"]);
     expect(asked).toEqual(["opus", "opus", "opus"]);
+  });
+
+  // THE NODE SAYS WHEN IT CAN ANSWER: a question it could not answer yet is
+  // asked again after the wait its frame named, never on the poll's two
+  // seconds, and a frame naming none waits the engine's health tick.
+  // Mutation: keep the poll's cadence for `unavailable` and the second ask
+  // lands two seconds after the first.
+  it.each([
+    ["seven seconds named", notYet(7), 7_000],
+    ["a backlog's two minutes, bounded", notYet(120), RETRY_AFTER_MAX_MS],
+    ["no wait named at all", notYet(null), UNAVAILABLE_RETRY_MS],
+  ])(
+    "asks a question the node could not answer yet again after %s",
+    async (_what, refused, wait) => {
+      vi.useFakeTimers();
+      route(running);
+      const { ask, asked } = asking([
+        refused,
+        { ...running, state: "ended", ended_at: found.at, check: found },
+      ]);
+      const answer = checkModel("opus", { smoke: true }, ask);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(asked).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      expect(asked).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(asked).toHaveLength(2);
+      expect(await answer).toEqual({ kind: "ok", status: 202, value: found });
+    },
+  );
+
+  // A ZERO IS THE NODE SAYING WAITING WILL NOT CHANGE IT: the poll ends in
+  // the engine's words rather than asking every two seconds while the dialog
+  // spins. Mutation: ask a zero again and the second question is asked.
+  it("ends on a question the node says no wait will answer, in its words", async () => {
+    vi.useFakeTimers();
+    route(running);
+    const full = "The coordination log is full. An administrator needs to make room.";
+    for (const [refused, sentence] of [
+      [notYet(0, full), full],
+      [notYet(0), "The test's outcome can't be read here, and waiting won't change that."],
+    ] as const) {
+      const { ask, asked } = asking([refused, running, running]);
+      let got: unknown = null;
+      void checkModel("opus", { smoke: true }, ask).then(
+        (answer) => (got = answer),
+        (err: unknown) => (got = err),
+      );
+      await vi.advanceTimersByTimeAsync(2000 + 60_000);
+      expect(asked).toHaveLength(1);
+      expect(got).toMatchObject({ kind: "refused", code: "unavailable", sentence });
+    }
   });
 
   it("answers a test that found nothing, was lost, or went, as a refusal saying why", async () => {

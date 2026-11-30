@@ -430,8 +430,24 @@ describe("what a change came to", () => {
       kind: "refused",
       code: "unavailable",
       retryable: true,
+      retryAfterMs: 2_000,
       detail: "sealed",
     });
+  });
+
+  // THE WAIT TRAVELS WITH THE REFUSAL, read by `retryAfterMs`, for whatever
+  // sends the press again on its own (a pending chat post, a read cursor).
+  // Mutation: carry the header unbounded and the minute's wait is a minute.
+  test("a refusal for now carries the engine's wait, bounded", async () => {
+    stub(
+      async () =>
+        new Response(JSON.stringify({ error: "draining", detail: "restarting" }), {
+          status: 503,
+          headers: { ...ENGINE_HEADERS, "Content-Type": "application/json", "Retry-After": "60" },
+        }),
+    );
+    const result = await act("set_pins", {}, { floors: new SessionFloors() });
+    expect(result).toMatchObject({ kind: "refused", retryable: true, retryAfterMs: 30_000 });
   });
 
   test("an unavailable the engine says no wait clears is not worth retrying", async () => {
@@ -448,6 +464,7 @@ describe("what a change came to", () => {
     );
     const result = await act("set_pins", {}, { floors: new SessionFloors() });
     expect(result).toMatchObject({ kind: "refused", code: "unavailable", retryable: false });
+    expect(result).not.toHaveProperty("retryAfterMs");
   });
 
   // A FIXED SENTENCE IS SHOWN ONLY WHERE THE ENGINE'S ANSWER CANNOT CONTRADICT

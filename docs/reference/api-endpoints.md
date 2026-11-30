@@ -2844,15 +2844,28 @@ list rather than closing.
 > the only place either value is mentioned.
 
 Refusals: `503 surface_busy` when a reconcile tick or an operator's own pass is
-writing at this surface right now. It is the one refusal here that clears on
-its own, so it carries its own code: a caller that cannot tell a race from a
-fault treats both as terminal (never `internal_error`). The request first waits a busy surface out for
-a few seconds, then names it; repeating the request is correct, because every
-step of a disconnect is idempotent. A busy surface is waited out rather than
-skipped because the order matters: the organization's credential is what
-removes the accounts. The `Retry-After` it carries (three seconds) is the
-whole of how long the dashboard waits between attempts, for at most 45 seconds
-in all; a `surface_busy` with no `Retry-After` is not waited out.
+writing at this surface right now, under its own code because it is a race:
+a caller that cannot tell a race from a fault treats both as terminal (never
+`internal_error`). The request first waits a busy surface out for a few
+seconds, then names it, with a `Retry-After` of three seconds. A disconnect
+the node could not record for a condition of its own is `503 unavailable` in
+the condition's sentence, carrying a `Retry-After` where waiting clears it (a
+store too busy, a fleet it lost touch with) and none where it does not (a log
+at its ceiling, nodes on two builds), the sentence then naming who acts; a
+fault no condition claims is `500 internal_error`. Repeating the request after
+either `503` is correct, because every step of a disconnect is idempotent; a
+forced one answered `"outcome": "unknown"` (the revision dropping the block
+stored, its activation unanswered) is no refusal, and is not sent again. The
+dashboard sits out every `503` refusal naming a `Retry-After`, waiting what it
+names between attempts and at most 45 seconds in all, rather than skipping
+the surface, because the order matters: the organization's credential is what
+removes the accounts. A `503` with no `Retry-After`, or one something in front
+of the engine wrote, is not waited out. A forced disconnect answered
+`"outcome": "unknown"`, or answered by something in front of the engine or by
+nothing, is said unconfirmed rather than failed: the revision and its node
+where the answer named them, with Settings › Configuration, where the active
+revision and its history are, as where to look, and no second force, which
+would store another revision.
 
 Refusals worth knowing: `409 requirements_outstanding` names the fields still
 missing (a pass writes at the third-party app and must not run against a

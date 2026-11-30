@@ -5335,7 +5335,8 @@ function writeFailed(err) {
 		kind: "unknown",
 		reason: err.status === 0 ? CONNECTION_DROPPED : `The answer was lost (status ${err.status}).`
 	};
-	const retryable = err.retryHint !== null && retryAfterMs(err.retryHint) !== null;
+	const wait = err.retryHint === null ? null : retryAfterMs(err.retryHint);
+	const retryable = wait !== null;
 	const detail = code !== "" && WORDED_FOR_A_PERSON.has(code) ? err.detail : "";
 	return {
 		kind: "refused",
@@ -5348,6 +5349,7 @@ function writeFailed(err) {
 		grants: err.grants,
 		reason: err.reason,
 		retryable,
+		...wait === null ? {} : { retryAfterMs: wait },
 		remedy: err.remedy,
 		lookAgain: LOOK_AGAIN.has(code)
 	};

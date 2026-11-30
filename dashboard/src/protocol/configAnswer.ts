@@ -34,11 +34,11 @@ export interface ConfigAnswer {
    */
   readonly fromEngine: boolean;
   /**
-   * The answer's `Retry-After` in whole seconds, null or absent where it
-   * named no wait: a `503` the engine wrote carries one exactly where waiting
-   * clears its cause.
+   * When the ENGINE said to ask again ([RestError.retryHint]): its `503`'s
+   * `Retry-After` in whole seconds, ZERO where it named none (waiting will not
+   * clear the cause), and null or absent for every other answer.
    */
-  readonly retryAfter?: number | null;
+  readonly retryHint?: number | null;
 }
 
 /** Why the engine holds a revision the write was not built on. */
@@ -311,7 +311,7 @@ export function classifyConfigRefusal(answer: ConfigAnswer): ConfigRefusal {
   // it, and it stays until the draft or the node changes.
   if (answer.status === 503 && code === "seat_holders_unavailable") {
     const said = text(body.detail) || code;
-    if ((answer.retryAfter ?? 0) > 0) return { kind: "unavailable", detail: said };
+    if ((answer.retryHint ?? 0) > 0) return { kind: "unavailable", detail: said };
     const seats = Array.isArray(body.seats)
       ? body.seats.filter((seat): seat is string => typeof seat === "string")
       : [];

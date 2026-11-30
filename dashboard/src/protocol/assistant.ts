@@ -34,17 +34,18 @@
  *    when one is merely answered: a connection answered and closed with
  *    nothing new is the same outage, and redialling it at the first step of
  *    the backoff every time is a loop on the engine;
- *  - a `503` the engine wrote is dialled again no sooner than its
- *    `Retry-After` says, read by `retryAfterMs` (`retry.ts`): bounded, and a
- *    hint of zero, the engine saying waiting will not change the answer,
- *    stops the stream with its refusal. A `503` without the engine's mark is
- *    a proxy's, whose header is not the engine's word, and keeps the backoff;
- *    a `429` waits no less than the `Retry-After` it names, bounded at
- *    `RETRY_AFTER_MAX_MS`. Either waits the backoff instead where a run of
- *    drops has grown it longer;
+ *  - a `503` the engine wrote is dialled again when its `Retry-After` says,
+ *    read by `retryAfterMs` (`retry.ts`): bounded, and a hint of zero, the
+ *    engine saying waiting will not change the answer, stops the stream with
+ *    its refusal. A `503` without the engine's mark is a proxy's, whose
+ *    header is not the engine's word, and keeps the backoff, as a `408`
+ *    does; a `429` waits the `Retry-After` it names, bounded at
+ *    `RETRY_AFTER_MAX_MS`;
  *  - a frame of another protocol version stops the stream for good with
  *    `protocol_mismatch`, which the drawer answers by asking for a reload,
- *    and a refusal (a 4xx) stops it with the refusal;
+ *    and any other 4xx, a gateway's as the engine's, stops it with that
+ *    refusal: no wait repairs a route, an auth wall or a refusal something
+ *    in front of the engine wrote;
  *  - the stream ends when the engine closes it after the turn's `done`, or
  *    answers `204 No Content`: the segment has ended and the caller already
  *    holds all of it (a turn parked on an approval, resumed at its last
@@ -371,7 +372,9 @@ export function openTurnStream(
       if (done || outer.signal.aborted || stopped) break;
       outageSince ??= now();
       setState("reconnecting");
-      await sleep(Math.max(wait, told));
+      // THE ENGINE'S WAIT WHERE IT NAMED ONE, in place of the backoff, which
+      // a run of drops had grown past it; a 429's zero or none, the backoff.
+      await sleep(told > 0 ? told : wait);
       told = 0;
       wait = Math.min(maxBackoffMs, wait * 2);
       if (outer.signal.aborted) break;

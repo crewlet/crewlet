@@ -59,7 +59,7 @@ export async function answerOf(call: Promise<RestResponse>): Promise<ConfigAnswe
         body: err.body,
         etag: null,
         fromEngine: err.marked,
-        retryAfter: err.retryAfterSeconds,
+        retryHint: err.retryHint,
       };
     }
     return {

@@ -31,7 +31,8 @@
  *   `RETRY_AFTER_MAX_MS`, so a derived backlog estimate of minutes does not
  *   park the screen. One without it is not read again on its own, because a
  *   503 with no hint is a node that no wait repairs (no keyring, a full log)
- *   and re-asking it only repeats it.
+ *   and re-asking it only repeats it. A poll's ticks ask nothing in either
+ *   case, until a read answers again.
  * - **A socket that came back is a company that moved.** Where the shell's
  *   client is present, a reconnect re-reads quietly, for the reason
  *   `useQuery` re-asks on one — and it is what makes the `closed` sentence a
@@ -58,7 +59,8 @@ export interface RestOptions {
   /**
    * Re-read every N ms, quietly. For an answer something else moves while the
    * screen is open — a pass that is running — and for nothing a person
-   * changes from this screen, which re-reads by `reload` instead.
+   * changes from this screen, which re-reads by `reload` instead. A tick asks
+   * nothing while the engine's last `503` holds the read (the file's doc).
    */
   pollMs?: number;
   /**
@@ -198,6 +200,9 @@ export function useRest<T>(
   const retry = useRef<ReturnType<typeof setTimeout> | 0>(0);
   // Whether the latest read ended without reaching the engine (status 0).
   const unreached = useRef(false);
+  // Whether the engine's last answer holds the poll: a `503` it wrote, naming
+  // a wait (its retry is armed) or none (nothing repairs it by waiting).
+  const held = useRef(false);
 
   const run = useCallback(async (quiet: boolean): Promise<void> => {
     const mine = ++generation.current;
@@ -223,11 +228,13 @@ export function useRest<T>(
       const data = await readRef.current(abort.signal);
       if (generation.current !== mine) return;
       unreached.current = false;
+      held.current = false;
       setState({ key: current, data, error: null, loading: false });
     } catch (err) {
       if (generation.current !== mine || isAbort(err)) return;
       const error = asRestError(err);
       unreached.current = error.status === 0;
+      held.current = error.retryHint !== null;
       setState((prev) => ({
         key: current,
         // A REFUSAL REPLACES; A REQUEST THAT NEVER ARRIVED KEEPS.
@@ -266,7 +273,9 @@ export function useRest<T>(
 
   useEffect(() => {
     if (key === null || !pollMs) return;
-    const timer = setInterval(() => void run(true), pollMs);
+    const timer = setInterval(() => {
+      if (!held.current) void run(true);
+    }, pollMs);
     return () => clearInterval(timer);
   }, [key, pollMs, run]);
 

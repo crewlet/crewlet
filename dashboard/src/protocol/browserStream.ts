@@ -398,9 +398,8 @@ function endOf(head: BrowserStreamEndHead): BrowserStreamStop | null {
 }
 
 /**
- * What a refusal before the stream does: the stop it makes, or the least wait
- * before dialling again, in ms, the backoff's where that is longer (0 for the
- * backoff alone).
+ * What a refusal before the stream does: the stop it makes, or how long to
+ * wait before dialling again, in ms (0 for the backoff alone).
  */
 function answerTo(err: RestError): BrowserStreamStop | number {
   if (
@@ -491,8 +490,8 @@ export function openBrowserStream(
     });
 
   /**
-   * One connection: the stop it ends in, or the least wait before the next,
-   * in ms, the backoff's where that is longer (0 for the backoff alone).
+   * One connection: the stop it ends in, or how long to wait before the next,
+   * in ms (0 for the backoff alone).
    */
   async function attempt(): Promise<BrowserStreamStop | number> {
     // CHECKED BY WHAT THE REQUEST WILL SEND, so the check and the request
@@ -573,7 +572,9 @@ export function openBrowserStream(
         return;
       }
       setState("reconnecting");
-      await sleep(Math.max(wait, answer));
+      // THE ENGINE'S WAIT WHERE IT NAMED ONE, in place of the backoff, which
+      // a run of drops had grown past it; 0, the backoff.
+      await sleep(answer > 0 ? answer : wait);
       wait = Math.min(maxBackoffMs, wait * 2);
       if (outer.signal.aborted) break;
     }

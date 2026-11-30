@@ -160,6 +160,12 @@ export type ActResult =
        * retry sends the same operation.
        */
       retryable: boolean;
+      /**
+       * The wait the engine named before the same press may land, in ms
+       * (`retryAfterMs`); present exactly where [retryable] is, and what a
+       * press sent again on its own waits.
+       */
+      retryAfterMs?: number;
       /** Where the limit that caused it is changed, for a refusal a limit caused (a spent budget, a model at its usage limit). */
       remedy: Remedy | null;
     };

@@ -1136,11 +1136,13 @@ describe("the selection in the URL", () => {
     const engine = new Engine(company());
     const { advance, checkChange } = mountBuilder({ engine });
     await screen.findByText("Configuration OK");
-    // First with no answer about the new seat, so no handle is known for it.
-    engine.script = (r) => (r.query.get("dry_run") === "true" ? json({ error: "bad" }, 502) : null);
+    // First with no answer about the new seat, so no handle is known for it:
+    // a gateway's page, which the check backs off from.
+    engine.script = (r) =>
+      r.query.get("dry_run") === "true" ? new Response("<html>502</html>", { status: 502 }) : null;
     fireEvent.click(screen.getByRole("button", { name: "Add an analyst" }));
     await checkChange();
-    await screen.findByText("The engine failed to check");
+    await screen.findByText("Could not reach the engine to check");
     fireEvent.click(screen.getByRole("button", { name: "Select Analyst" }));
     const actionsFor = async () => {
       fireEvent.click(await screen.findByRole("button", { name: "Actions for Analyst, selected" }));
@@ -1153,8 +1155,8 @@ describe("the selection in the URL", () => {
     fireEvent.keyDown(menu, { key: "Escape" });
 
     // Then once a check has derived its handle: the URL names it, and there
-    // is still no screen to open. The refused check is asked again after the
-    // backoff's first wait.
+    // is still no screen to open. The check nobody answered is asked again
+    // after the backoff's first wait.
     engine.script = () => null;
     advance(CHECK_BACKOFF_BASE_MS);
     expect(await screen.findByText("Configuration OK")).toBeDefined();

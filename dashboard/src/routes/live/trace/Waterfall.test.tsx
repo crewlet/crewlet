@@ -291,15 +291,17 @@ describe("an executor's live output from its box", () => {
   // A REFUSAL NO WAIT CLEARS ENDS THE POLL: its zero `retry_after` is the
   // engine saying nothing should ask again on a timer, and asked every three
   // seconds it was answered the same each time and logged at warn on the
-  // box's host each time. One a wait clears keeps asking.
+  // box's host each time. One a wait clears keeps asking, on that wait in
+  // place of the three seconds: at nought, five and ten seconds.
   //
   // Mutation: keep polling on a refusal with no wait, and the first row goes
-  // red; stop on every refusal, and the second does.
+  // red; stop on every refusal, or ask on the poll's three seconds, and the
+  // second does.
   test("a refusal no wait clears stops the poll, and one a wait clears does not", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ["setTimeout", "clearTimeout"] });
     for (const [retryAfter, asks] of [
       [0, 1],
-      [5, 4],
+      [5, 3],
     ] as const) {
       const { asked } = mount(
         PARKED,
@@ -312,7 +314,7 @@ describe("an executor's live output from its box", () => {
       );
       await flush();
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(EXECUTOR_TAIL_POLL_MS * 3);
+        await vi.advanceTimersByTimeAsync(10_000);
       });
       expect(asked).toHaveLength(asks);
       cleanup();

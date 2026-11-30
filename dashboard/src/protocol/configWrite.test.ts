@@ -538,7 +538,7 @@ describe("one reading of a /config refusal", () => {
       classifyConfigRefusal({
         status: 503,
         body: { error: "seat_holders_unavailable", detail: said, seats: ["sre"] },
-        retryAfter: 2,
+        retryHint: 2,
         fromEngine: true,
       }),
     ).toEqual({ kind: "unavailable", detail: said });

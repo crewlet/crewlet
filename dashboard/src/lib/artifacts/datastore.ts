@@ -66,7 +66,13 @@ import type {
   LiveSocket,
   LogPosition,
 } from "~/protocol/index.ts";
-import { QueryError, RestError, throttledWaitMs } from "~/protocol/index.ts";
+import {
+  QueryError,
+  queryErrorCode,
+  RestError,
+  throttledWaitMs,
+  unavailableRetryMs,
+} from "~/protocol/index.ts";
 import { DATA_BATCH_MAX_OPS, DATA_QUERY_MAX_ROWS } from "~/contract/artifactsworkspace.ts";
 import { keyedWrite, type KeyedAnswer, type KeyedRequest } from "../keyedWrite.ts";
 import { undoData, writeData, type DataVia } from "./api.ts";
@@ -944,8 +950,10 @@ export class ArtifactDataStore {
   ): Promise<void> {
     const opID = write.request.key ?? "";
     const first = write.cells[0] ?? write.rows[0];
+    let wait = CONFIRM_WAIT_MS;
     for (let attempt = 0; attempt < VERDICT_ATTEMPTS && !this.stopped; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, CONFIRM_WAIT_MS));
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      wait = CONFIRM_WAIT_MS;
       if (this.stopped) return;
       let entry: DataHistoryEntry | undefined;
       try {
@@ -955,9 +963,13 @@ export class ArtifactDataStore {
           limit: 50,
         });
         entry = page.entries.find((e) => e.op_id === opID);
-      } catch {
-        // THE HISTORY COULD NOT BE READ THIS TIME: the next attempt asks
-        // again, and after the last the write is offered for a Retry.
+      } catch (err) {
+        // THE HISTORY COULD NOT BE READ THIS TIME, and when it is asked again
+        // is the engine's ([historyAgainAfter]); one no wait clears offers the
+        // write for a Retry now, as the last attempt does.
+        const again = historyAgainAfter(err);
+        if (again === null) break;
+        wait = again;
         continue;
       }
       if (!entry) continue;
@@ -1075,6 +1087,20 @@ const CONFIRM_WAIT_MS = 3_000;
 
 /** How many times a pending write's verdict is looked for in the history before Retry is offered. */
 const VERDICT_ATTEMPTS = 5;
+
+/**
+ * How soon a history read that failed is asked again, or null for not at all.
+ * One nobody answered, or an answer this tab could not read, keeps the
+ * attempts' cadence; an `unavailable` waits what its frame named
+ * (`unavailableRetryMs`, null for a zero); any other refusal is the engine's
+ * decision, which asking again only repeats.
+ */
+function historyAgainAfter(err: unknown): number | null {
+  if (!(err instanceof QueryError)) return CONFIRM_WAIT_MS;
+  const code = queryErrorCode(err.message);
+  if (code === "unavailable") return unavailableRetryMs(err.refusal);
+  return code === "timeout" || code === "closed" ? CONFIRM_WAIT_MS : null;
+}
 
 /** The cells a batch of ops writes, with the value each draws until the engine answers. */
 function cellsOf(ops: readonly DataOp[]): Cell[] {

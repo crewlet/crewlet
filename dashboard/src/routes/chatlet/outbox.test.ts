@@ -46,7 +46,8 @@ const answered = (kind: "applied" | "pending"): ActResult => ({
   caveats: [],
 });
 
-const refusal = (code: "conflict" | "unavailable", retryable: boolean): ActResult => ({
+/** A refusal, naming the engine's wait in ms where waiting can change it, as `act` reads one. */
+const refusal = (code: "conflict" | "unavailable", wait: number | null): ActResult => ({
   ...base,
   kind: "refused",
   code,
@@ -57,7 +58,8 @@ const refusal = (code: "conflict" | "unavailable", retryable: boolean): ActResul
   fields: [],
   grants: [],
   reason: "",
-  retryable,
+  retryable: wait !== null,
+  ...(wait === null ? {} : { retryAfterMs: wait }),
   remedy: null,
 });
 
@@ -72,7 +74,7 @@ describe("the wait before asking again", () => {
 
 describe("what asking again does to a pending row", () => {
   test("a refusal the applier decided is drawn, and nothing is asked again", () => {
-    const row = applyReask(waiting, refusal("conflict", false), NOW);
+    const row = applyReask(waiting, refusal("conflict", null), NOW);
     expect(row.state).toBe("refused");
     expect(row.detail).toBe("The room is archived.");
     expect(row.messageID).toBe("");
@@ -89,16 +91,39 @@ describe("what asking again does to a pending row", () => {
   });
 
   test("anything that is no decision leaves it accepted and asks later", () => {
-    // STILL PENDING, A NODE THAT REFUSED FOR NOW, AN ANSWER NOBODY CAN VOUCH
-    // FOR and A BROWSER THAT COULD NOT SEND: none of them says anything about
-    // the message, which the first answer said is durable.
+    // STILL PENDING, AN ANSWER NOBODY CAN VOUCH FOR and A BROWSER THAT COULD
+    // NOT SEND: none of them says anything about the message, which the first
+    // answer said is durable, and none names a wait, so the doubling spaces it.
     const unknown: ActResult = { ...base, kind: "unknown", reason: "the answer was lost" };
-    for (const result of [answered("pending"), refusal("unavailable", true), unknown, null]) {
+    for (const result of [answered("pending"), unknown, null]) {
       const row = applyReask(waiting, result, NOW);
       expect(row.state).toBe("accepted");
       expect(row.answer).toBe("pending");
       expect(row.reasks).toBe(1);
       expect(row.reaskAt).toBe(NOW + reaskDelay(1));
+    }
+  });
+
+  // A NODE THAT REFUSED FOR NOW SAID WHEN: a drain's thirty seconds, or the
+  // two an undecided write names, is when the row is asked again, never the
+  // doubling's four. Mutation: space every answer by the doubling and the
+  // drain's row is asked again at four seconds.
+  test("an answer naming the engine's wait is asked again after exactly that wait", () => {
+    const undecided: ActResult = {
+      ...base,
+      kind: "unknown",
+      reason: "the node could not decide",
+      retryAfterMs: 2_000,
+    };
+    for (const [result, wait] of [
+      [refusal("unavailable", 30_000), 30_000],
+      [undecided, 2_000],
+    ] as const) {
+      const row = applyReask(waiting, result, NOW);
+      expect(row.state).toBe("accepted");
+      expect(row.answer).toBe("pending");
+      expect(row.reasks).toBe(1);
+      expect(row.reaskAt).toBe(NOW + wait);
     }
   });
 });

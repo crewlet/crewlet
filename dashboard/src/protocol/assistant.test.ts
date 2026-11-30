@@ -337,6 +337,32 @@ describe("a turn's stream", () => {
       expect(w.frames).toHaveLength(FIRST.length);
     });
 
+    // THE ENGINE'S WAIT IS THE DIAL, whatever the backoff has grown to: a
+    // drop grew it to fifteen seconds, and the stream waited that for a node
+    // that said two. Mutation: wait the larger of the two and the third dial
+    // lands thirteen seconds late.
+    test("the engine's wait is dialled exactly, not the backoff a drop grew", async () => {
+      vi.useFakeTimers();
+      const sent = serve(
+        () => {
+          throw new TypeError("Failed to fetch");
+        },
+        engines({ "Retry-After": "2" }),
+        () => sse(body(FIRST)),
+      );
+      openTurnStream(
+        URL_,
+        { frame: () => {}, state: () => {}, stop: () => {} },
+        { backoffMs: 8_000, maxBackoffMs: 15_000 },
+      );
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(sent).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(2_000 - 1);
+      expect(sent).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent).toHaveLength(3);
+    });
+
     test("a proxy's keeps the backoff, whatever wait it names", async () => {
       vi.useFakeTimers();
       const sent = serve(

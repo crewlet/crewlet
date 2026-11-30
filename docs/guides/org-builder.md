@@ -58,9 +58,11 @@ nor on a node whose engine runs one while it answers that there is none: a
 create would replace it.
 
 A draining node refuses every check and save with `503 draining`, a starting one
-with `503 starting`. The builder treats either as unreachable: the draft is kept
-and the check retries until a peer or the node answers. A refused write writes
-nothing.
+with `503 starting`. The builder leaves the draft unchecked and keeps it, and the
+check asks again after the wait the node names (thirty seconds for a drain),
+until a peer or the node answers. A refusal naming no wait is asked again at
+your next change, and a check nobody answered backs off, from one second to
+thirty. A refused write writes nothing.
 
 Signing in as somebody else (in another tab, since the session cookie is the
 browser's) while a draft is open keeps the draft on screen. The builder reads

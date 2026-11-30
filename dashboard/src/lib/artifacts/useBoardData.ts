@@ -23,11 +23,15 @@
  *
  * A read the engine's budget turned away (`429 read_budget`) is asked again
  * once the wait it named is over, a second at least and thirty seconds at
- * most (`throttledWaitMs`), keeping the rows already drawn.
+ * most (`throttledWaitMs`), keeping the rows already drawn; so is one its
+ * `503` named a wait for (`retryAfterMs`). A `503` naming none is a node no
+ * wait repairs: its dataset leaves its interval until a read answers it (a
+ * push, a filter, the reader's refresh), and no interval asks a dataset
+ * inside a wait the engine named.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RestError, throttledWaitMs } from "~/protocol/index.ts";
+import { RestError, retryAfterMs, throttledWaitMs } from "~/protocol/index.ts";
 import type { DashboardBoardAnswer, DashboardBoardDataset } from "~/protocol/index.ts";
 import { useRest, type RestResult } from "~/lib/useRest.ts";
 import { useAgents, useTokens } from "~/lib/store-hooks.ts";
@@ -96,6 +100,8 @@ export function useBoardData(
   const generation = useRef(new Map<string, number>());
   const controllers = useRef(new Map<string, AbortController>());
   const retries = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  // The datasets whose last read the engine refused with a `503` naming no wait.
+  const held = useRef(new Set<string>());
   const live = useRef({ id, version, params });
   live.current = { id, version, params };
 
@@ -116,6 +122,7 @@ export function useBoardData(
       generation.current.set(dataset, mine);
       controllers.current.get(dataset)?.abort();
       clearTimeout(retries.current.get(dataset));
+      retries.current.delete(dataset);
       const controller = new AbortController();
       controllers.current.set(dataset, controller);
       patch(dataset, (s) => ({ ...s, loading: true }));
@@ -123,6 +130,7 @@ export function useBoardData(
       readDataset(artifact, n, dataset, sent, controller.signal).then(
         (got) => {
           if (generation.current.get(dataset) !== mine) return;
+          held.current.delete(dataset);
           patch(dataset, () => ({
             answer: got,
             loading: false,
@@ -132,17 +140,26 @@ export function useBoardData(
         },
         (err: unknown) => {
           if (generation.current.get(dataset) !== mine || controller.signal.aborted) return;
-          if (err instanceof RestError && err.status === 429 && err.code === "read_budget") {
-            // THE BUDGET REFILLS: keep what is drawn and ask again once it
-            // has, by the wait the engine named.
-            const wait = Math.max(throttledWaitMs(err.retryAfterSeconds) ?? 0, 1_000);
-            retries.current.set(
-              dataset,
-              setTimeout(() => readOne(dataset), wait),
-            );
+          // THE BUDGET REFILLS, OR THE NODE SAID WHEN: keep what is drawn and
+          // ask again by the wait the engine named.
+          const refusal = err instanceof RestError ? err : null;
+          const budget = refusal?.status === 429 && refusal.code === "read_budget";
+          const hint = refusal?.retryHint ?? null;
+          const wait = budget
+            ? Math.max(throttledWaitMs(refusal.retryAfterSeconds) ?? 0, 1_000)
+            : hint === null
+              ? null
+              : retryAfterMs(hint);
+          if (wait !== null) {
+            const timer = setTimeout(() => {
+              retries.current.delete(dataset);
+              readOne(dataset);
+            }, wait);
+            retries.current.set(dataset, timer);
             patch(dataset, (s) => ({ ...s, loading: false }));
             return;
           }
+          if (hint !== null) held.current.add(dataset);
           patch(dataset, (s) => ({ ...s, loading: false, failure: ROWS_UNREAD }));
         },
       );
@@ -196,11 +213,15 @@ export function useBoardData(
   useSignal("agents", agents, datasets, refresh, signalMs);
   useSignal("tokens", tokens, datasets, refresh, signalMs);
 
-  // INTERVALS, each its own.
+  // INTERVALS, each its own, and none asking a dataset the engine holds.
   useEffect(() => {
     const timers = datasets
       .filter((d) => intervalMs(d.freshness) > 0)
-      .map((d) => setInterval(() => refresh([d.id]), intervalMs(d.freshness)));
+      .map((d) =>
+        setInterval(() => {
+          if (!held.current.has(d.id) && !retries.current.has(d.id)) refresh([d.id]);
+        }, intervalMs(d.freshness)),
+      );
     return () => timers.forEach(clearInterval);
   }, [datasets, refresh]);
 

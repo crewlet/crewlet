@@ -215,7 +215,9 @@ function refusedRow(row: Outgoing, result: Extract<ActResult, { kind: "refused" 
  * answer nobody can vouch for, a node that refused for now, a browser that
  * could not send — leaves it accepted and asks again later, because none of
  * them says anything about the message, and drawing one as "it may not have
- * been said" would take back what the first answer established.
+ * been said" would take back what the first answer established. LATER IS THE
+ * ENGINE'S where its answer named a wait (a refusal for now, an outcome it
+ * could not decide), and [reaskDelay] only where it named none.
  */
 export function applyReask(row: Outgoing, result: ActResult | null, now: number): Outgoing {
   if (result?.kind === "applied") {
@@ -228,7 +230,10 @@ export function applyReask(row: Outgoing, result: ActResult | null, now: number)
     };
   }
   if (result?.kind === "refused" && !result.retryable) return refusedRow(row, result);
-  return reaskLater(row, row.reasks + 1, now);
+  const told =
+    result?.kind === "refused" || result?.kind === "unknown" ? result.retryAfterMs : undefined;
+  if (told === undefined) return reaskLater(row, row.reasks + 1, now);
+  return { ...row, reasks: row.reasks + 1, reaskAt: now + told };
 }
 
 /** What a composer hands over. */

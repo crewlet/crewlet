@@ -33,6 +33,7 @@
  * reaches it once it does. And so is a `503 seat_holders_unavailable` that
  * names a wait: the node could not read just now who holds the seats the
  * draft removes, so it stored nothing, and the retry asks again once it can.
+ * Each of those names its wait, and the retry waits exactly that.
  *
  * TWO OF THEM HALT. `conflict` and `guarded` do not change by asking again
  * on their own: the answer to the next check is the same refusal. So a change
@@ -43,11 +44,15 @@
  * check is sent again, which is theirs to ask for, never a timer's — a
  * dialog that reopened at every keystroke would be one they could not leave.
  *
- * `unchecked` BACKS OFF. Asking again at every keystroke would hammer an
- * engine that is restarting, or a network that is down, with requests that
- * each wait out the transport's deadline. After a failure the next check waits
- * [backoffDelay], doubling per consecutive failure up to a cap, and changes
- * made meanwhile ride that retry instead of scheduling their own.
+ * `unchecked` IS ASKED AGAIN WHEN THE ENGINE SAYS, never sooner on a wait of
+ * the builder's own. An answer the engine gave names its wait in its `503`'s
+ * `Retry-After` (a drain's thirty seconds), read by `retryAfterMs`; one naming
+ * none (a `503` without it, a `500`) is a node no wait repairs, so nothing asks
+ * again on a timer and the next change is a fresh question. Only a check the
+ * engine never answered (no connection, or something in front of it) backs
+ * off: [backoffDelay], doubling per consecutive one up to a cap, so a network
+ * that is down is not hammered with requests that each wait out the deadline.
+ * Changes made while a retry is due ride it instead of scheduling their own.
  */
 
 import type { ConfigProblem, ConfigWarning, Derived, DryRunResult } from "~/protocol/index.ts";
@@ -56,6 +61,7 @@ import {
   unsettledSentence,
   type ConfigConflictReason,
 } from "~/protocol/configAnswer.ts";
+import { retryAfterMs } from "~/protocol/retry.ts";
 import type { IndexedDocument } from "./document.ts";
 import { isRecord } from "./json.ts";
 import type {
@@ -83,7 +89,7 @@ import type {
 export const CHECK_DEBOUNCE_MS = 300;
 
 /**
- * The wait before the first retry after an unanswered or failed check. One
+ * The wait before the first retry after a check the engine never answered. One
  * second is long enough not to spin against a refused connection and short
  * enough to recover as soon as a restarting engine accepts one.
  */
@@ -110,7 +116,7 @@ export type CheckStatus =
  * engine's answer never arrived, the engine failed, the node refused it
  * while draining or starting, or it could not read, for now, something the
  * check needs (`unavailable`: who holds the seats the draft removes). Every
- * one backs off and lets a save through.
+ * one lets a save through ([checkRetry] says when each is asked again).
  */
 export type UncheckedWhy = "unanswered" | "failed" | "draining" | "starting" | "unavailable";
 
@@ -295,6 +301,24 @@ export function classifyCheck(
   }
 }
 
+/**
+ * When an `unchecked` check is asked again: after the engine's own wait in ms,
+ * never on a timer (null), or on the [backoffDelay] (`"backoff"`).
+ */
+export type CheckRetry = number | null | "backoff";
+
+/**
+ * When the check that `answer` left `outcome` is asked again. The engine's
+ * answer is asked again on the wait it named ([HttpAnswer.retryHint], read by
+ * `retryAfterMs`: bounded, and a zero or none is never on a timer); only one it
+ * never gave backs off.
+ */
+export function checkRetry(answer: HttpAnswer, outcome: CheckOutcome): CheckRetry {
+  if (outcome.status === "unchecked" && outcome.why === "unanswered") return "backoff";
+  const hint = answer.retryHint ?? null;
+  return hint === null ? null : retryAfterMs(hint);
+}
+
 // ---------------------------------------------------------------------------
 // The state machine
 // ---------------------------------------------------------------------------
@@ -320,7 +344,10 @@ export interface CheckState {
   readonly requests: number;
   /** When the next request is due, if one is scheduled. */
   readonly dueAt: number | null;
-  /** Consecutive unanswered or failed checks. */
+  /**
+   * Consecutive checks the engine never answered: the backoff's count. An
+   * answer of the engine's resets it, since its own wait times the next.
+   */
   readonly failures: number;
   /** A halting status holds: changes send nothing until a reset. */
   readonly halted: boolean;
@@ -341,8 +368,16 @@ export type CheckEvent =
   | {
       readonly type: "settled";
       readonly request: number;
-      readonly status: Exclude<CheckStatus, "checking">;
+      readonly status: Exclude<CheckStatus, "checking" | "unchecked">;
       readonly now: number;
+    }
+  /** A request settled unchecked, and when it is asked again ([checkRetry]). */
+  | {
+      readonly type: "settled";
+      readonly request: number;
+      readonly status: "unchecked";
+      readonly now: number;
+      readonly retry: CheckRetry;
     };
 
 export type CheckEffect =
@@ -403,10 +438,13 @@ export function transition(state: CheckState, event: CheckEvent): Transition {
       const inFlight = abort((f) => f.generation === event.generation);
       const base = { ...state, generation: event.generation, inFlight };
       if (state.halted) return { state: base, effects };
+      // Ride the retry that is already due, the engine's wait or the backoff.
+      const retryDue = state.status === "unchecked" || state.failures > 0;
+      if (retryDue && state.dueAt !== null) return { state: base, effects };
       if (state.failures > 0) {
-        // Ride the retry that is already scheduled.
-        const dueAt = state.dueAt ?? event.now + backoffDelay(state.failures);
-        if (state.dueAt === null) effects.push({ type: "wake", at: dueAt });
+        // The backoff's retry was out, and this change aborted it.
+        const dueAt = event.now + backoffDelay(state.failures);
+        effects.push({ type: "wake", at: dueAt });
         return { state: { ...base, dueAt }, effects };
       }
       const dueAt = event.now + CHECK_DEBOUNCE_MS;
@@ -432,9 +470,12 @@ export function transition(state: CheckState, event: CheckEvent): Transition {
         return { state: { ...state, inFlight: null }, effects };
       }
       if (event.status === "unchecked") {
-        const failures = state.failures + 1;
-        const dueAt = event.now + backoffDelay(failures);
-        effects.push({ type: "wake", at: dueAt });
+        const { retry } = event;
+        const failures = retry === "backoff" ? state.failures + 1 : 0;
+        const wait = retry === "backoff" ? backoffDelay(failures) : retry;
+        // NO WAIT NAMED IS NONE DUE: the next change asks afresh.
+        const dueAt = wait === null ? null : event.now + wait;
+        if (dueAt !== null) effects.push({ type: "wake", at: dueAt });
         return {
           state: {
             ...state,
@@ -649,16 +690,16 @@ export class CheckRunner {
     }
     const controller = new AbortController();
     this.inFlight = { request, controller };
-    const settle = (outcome: CheckOutcome) => {
+    const settle = (outcome: CheckOutcome, retry: CheckRetry) => {
       if (this.inFlight?.request === request) this.inFlight = null;
       if (controller.signal.aborted || this.disposed) return;
       const current = isCurrentAnswer(this.current, request);
-      this.dispatch({
-        type: "settled",
-        request,
-        status: outcome.status,
-        now: this.options.clock.now(),
-      });
+      const now = this.options.clock.now();
+      this.dispatch(
+        outcome.status === "unchecked"
+          ? { type: "settled", request, status: "unchecked", now, retry }
+          : { type: "settled", request, status: outcome.status, now },
+      );
       if (current) {
         this.options.onSettled({
           generation,
@@ -669,19 +710,24 @@ export class CheckRunner {
       }
     };
     this.options.transport.send(prepared.request, controller.signal).then(
-      (answer) =>
-        settle(classifyCheck(answer, prepared.mode, prepared.baseRevision, prepared.scope)),
+      (answer) => {
+        const outcome = classifyCheck(answer, prepared.mode, prepared.baseRevision, prepared.scope);
+        settle(outcome, checkRetry(answer, outcome));
+      },
       // An aborted check is superseded, not unchecked, and `settle` drops
       // it. A transport that rejects for any other reason broke its contract,
       // and the check is reported as unanswered rather than left in flight for
       // ever, which would stop every later check.
       (err: unknown) =>
-        settle({
-          status: "unchecked",
-          why: "unanswered",
-          answerStatus: 0,
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        settle(
+          {
+            status: "unchecked",
+            why: "unanswered",
+            answerStatus: 0,
+            detail: err instanceof Error ? err.message : String(err),
+          },
+          "backoff",
+        ),
     );
   }
 }

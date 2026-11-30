@@ -169,6 +169,51 @@ describe("a retry is the engine's to schedule", () => {
     expect(result.current.refusal).toMatchObject({ retryAfter: 0 });
   });
 
+  // A POLL IS NO WAY ROUND THE ENGINE'S WAIT: a tick of its own asks a node
+  // that said ten seconds at four and eight, and asks one no wait repairs for
+  // as long as the screen is open. It asks again once a read answers.
+  // Mutations: let a tick through while the wait runs, or after a zero.
+  test("a poll asks nothing while the engine's wait runs, and is held by one naming none", async () => {
+    vi.useFakeTimers();
+    const { read, calls } = scripted<string>();
+    const { result } = renderHook(() => useRest("/runs", read, { pollMs: 4_000 }));
+    await act(async () => calls[0]!.reject(refused(503, 10)));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(9_999);
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+
+    await act(async () => calls[1]!.reject(refused(503)));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+
+    void act(() => void result.current.reload());
+    await act(async () => calls[2]!.resolve("rows"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_000);
+    });
+    expect(read).toHaveBeenCalledTimes(4);
+  });
+
+  // A 503 SOMETHING IN FRONT OF THE ENGINE WROTE names nobody's wait, so the
+  // poll keeps its cadence through it. Mutation: hold the poll on any 503.
+  test("a poll keeps its cadence through a 503 the engine did not write", async () => {
+    vi.useFakeTimers();
+    const { read, calls } = scripted<string>();
+    renderHook(() => useRest("/runs", read, { pollMs: 4_000 }));
+    await act(async () => calls[0]!.reject(new RestError(503, { error: "x" }, 10, false)));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_000);
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   test("a newer read cancels the older read's retry", async () => {
     vi.useFakeTimers();
     const { read, calls } = scripted<string>();

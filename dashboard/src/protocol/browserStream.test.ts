@@ -701,6 +701,29 @@ describe("the loop", () => {
     proxy.stream.close();
   });
 
+  // THE ENGINE'S WAIT IS THE DIAL, whatever the backoff has grown to: after
+  // three gateway pages the backoff is eight seconds, and the loop waited
+  // that for a node that said two. Mutation: wait the larger of the two and
+  // the fifth dial lands at fifteen seconds.
+  test("a 503's wait is dialled exactly, not the backoff a run of drops grew", async () => {
+    const gateway = () => new Response("<html>Bad gateway</html>", { status: 502 });
+    const sent = serve(
+      gateway,
+      gateway,
+      gateway,
+      () => engineJson({ error: "unavailable" }, 503, { "Retry-After": "2" }),
+      () => streamAnswer(fedBody().stream),
+    );
+    const w = watch();
+    await vi.advanceTimersByTimeAsync(1_000 + 2_000 + 4_000);
+    expect(sent).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(2_000 - 1);
+    expect(sent).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent).toHaveLength(5);
+    w.stream.close();
+  });
+
   // Mutation: stop on it, and a later engine's end ends the watch for good.
   test("an end this build does not name is read as a closed body, and redialled", async () => {
     const sent = serve(

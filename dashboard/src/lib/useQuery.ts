@@ -76,7 +76,8 @@ export interface QueryOptions {
   enabled?: boolean;
   /**
    * Re-ask every N ms. Only for answers with NO push behind them; anything the
-   * projection pushes must not be polled on top of it.
+   * projection pushes must not be polled on top of it. An `unavailable`
+   * answer's wait replaces the next tick ([retryDelayMs]).
    */
   pollMs?: number;
   /** Ask again when the socket reconnects, and when this node applies a revision. Default true. */
@@ -120,9 +121,14 @@ export interface QueryOptions {
  * ONLY `unavailable` IS ASKED AGAIN, AND WHEN THE ENGINE SAID: its error
  * frame carries `retry_after`, read through `unavailableRetryMs` — exactly,
  * bounded, and ZERO meaning waiting will not change the answer (a full log, a
- * record this node cannot decode), so nothing re-asks on a timer. Every other
- * refusal is a fact about the request or the reader that waiting does not
- * change; the poll, a reconnect or the reader asks again.
+ * record this node cannot decode). The wait replaces the poll's next tick,
+ * sooner or later, and a zero holds it: nothing re-asks on a timer until
+ * something else asks, which asks at once and starts the poll again — a
+ * reconnect, a write, a frame for the watched seat's inbox
+ * ([QueryOptions.refetchOnInboxOf]), the tab coming back
+ * ([QueryOptions.refetchOnFocus]) or the reader. Every other refusal is a fact
+ * about the request or the reader that names no wait: the poll asks again, as
+ * does any of those.
  */
 export function retryDelayMs(code: QueryErrorCode, err: unknown): number | null {
   if (code !== "unavailable") return null;
@@ -221,7 +227,9 @@ export function useQuery<K extends QueryName>(
     const asking = new AbortController();
 
     const run = async (): Promise<void> => {
-      let retryMs: number | null = null;
+      // When this question is asked again: the screen's poll, unless the
+      // engine said when ([retryDelayMs]).
+      let next: number | null | undefined = pollMs;
       try {
         // A WAIT OF ITS OWN ONLY WHERE THE SCREEN NAMED ONE: every other
         // question waits the socket's (`waitMs` undefined).
@@ -233,7 +241,7 @@ export function useQuery<K extends QueryName>(
         // A socket rejection always carries a code; anything else that
         // threw is a failure nobody explained, which is `query_failed`.
         const code = queryErrorCode(err instanceof Error ? err.message : null) ?? "query_failed";
-        retryMs = retryDelayMs(code, err);
+        if (code === "unavailable") next = retryDelayMs(code, err);
         const detail = err instanceof QueryError && err.detail ? err.detail : undefined;
         const refusal = err instanceof QueryError ? err.refusal : null;
         setState((prev) => ({
@@ -254,11 +262,10 @@ export function useQuery<K extends QueryName>(
           sent: true,
         }));
       } finally {
-        // THE SOONER OF THE TWO. A poll keeps its own cadence; a refusal
-        // the engine named a wait for comes back after that wait whether or
-        // not anything polls, because a minute-long poll would leave a
-        // recovered node looking broken for most of that minute.
-        const next = retryMs !== null ? Math.min(pollMs ?? retryMs, retryMs) : pollMs;
+        // THE ENGINE'S WAIT REPLACES THE POLL'S TICK, sooner or later: a
+        // minute-long poll leaves a recovered node looking broken for most of
+        // that minute, and a five-second one asks a node that said thirty
+        // before anything could have changed. A zero stops it.
         if (generation.current === mine && next) {
           timer = setTimeout(() => void run(), next);
         }

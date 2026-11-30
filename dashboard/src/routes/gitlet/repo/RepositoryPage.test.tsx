@@ -3531,6 +3531,23 @@ test("refused checks and drift are said once, the rows drawn without them", asyn
   expect(within(active).getByRole("link", { name: "feature" })).toBeTruthy();
 });
 
+// A REFUSAL NAMING NO SENTENCE IS SAID WITHOUT ONE, never as its code: the
+// line read "unavailable: not_found." and "unavailable: query_failed.", a
+// code as a person's words. Mutation: fall back to the refusal's code, and
+// the line names it.
+test("refused checks and drift naming no sentence are said without the code", async () => {
+  const asked = stubEngine();
+  stubQuery(asked, "code_commit_marks", () => engineJson({ error: "not_found" }, 404));
+  stubQuery(asked, "code_tips", () => engineJson({ error: "internal_error" }, 500));
+  mount("#/gitlet/repos/web?tab=branches");
+  // THE LINE DRAWN, in whatever words: a wrong one fails below at once.
+  const line = await screen.findAllByText(/^Checks and how far each branch is from main/);
+  expect(line.map((l) => l.textContent)).toEqual([
+    "Checks and how far each branch is from main are unavailable.",
+  ]);
+  expect(screen.queryByText(/not_found|query_failed|internal_error/)).toBeNull();
+});
+
 // A FILE EDITED IN THE BROWSER IS ONE COMMIT ON THE BRANCH ON SCREEN, at the
 // commit the page's read resolved, carrying the whole file. Mutation: commit
 // at the address's spelling rather than the resolution, or drop the head, and

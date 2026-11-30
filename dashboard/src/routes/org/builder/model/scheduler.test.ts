@@ -6,12 +6,14 @@
  * What these protect: a check sends exactly the write a save would, without a
  * summary; only the answer for the current generation is used; a superseded
  * request is aborted and its late answer dropped; a burst of changes sends one
- * check; an unchecked draft is retried with growing delays that changes do
- * not shortcut; a conflict, a refused token and a read-only process stop
+ * check; an unchecked draft is asked again on the engine's own wait, or with
+ * growing delays where the engine never answered, which changes do not
+ * shortcut; a conflict, a refused token and a read-only process stop
  * checking until a reset; and saving is refused, held or allowed per status.
  */
 
 import { describe, expect, test } from "vitest";
+import { RETRY_AFTER_MAX_MS } from "~/contract/retry.ts";
 import type { CompanyDocument } from "~/protocol/index.ts";
 import { fromDocument, toDocument, type IndexedDocument } from "./document.ts";
 import { ManualClock } from "./testkit.ts";
@@ -22,6 +24,7 @@ import {
   CheckRunner,
   INITIAL_CHECK,
   backoffDelay,
+  checkRetry,
   classifyCheck,
   isCurrentAnswer,
   saveRules,
@@ -198,7 +201,7 @@ describe("classifyCheck", () => {
         {
           status: 503,
           body: { error: "seat_holders_unavailable", detail: "try again", seats: ["sre"] },
-          retryAfter: 2,
+          retryHint: 2,
           fromEngine: true,
         },
         { status: "unchecked", why: "unavailable", answerStatus: 503, detail: "try again" },
@@ -355,6 +358,61 @@ describe("classifyCheck", () => {
   });
 });
 
+// WHEN A CHECK IS ASKED AGAIN, read off the answer: the engine's own wait for
+// one it gave, bounded and never for a zero or none, and the backoff only for
+// one it never gave. Mutations: read every unchecked answer as the backoff, or
+// drop the bound, or give a zero a wait.
+test.each([
+  [
+    "a draining node's thirty seconds",
+    { status: 503, body: { error: "draining" }, fromEngine: true, retryHint: 30 },
+    30_000,
+  ],
+  [
+    "a starting node's two seconds",
+    { status: 503, body: { error: "starting" }, fromEngine: true, retryHint: 2 },
+    2_000,
+  ],
+  [
+    "a seat-holder read's wait",
+    {
+      status: 503,
+      body: { error: "seat_holders_unavailable", detail: "try again" },
+      fromEngine: true,
+      retryHint: 4,
+    },
+    4_000,
+  ],
+  [
+    "a backlog's two minutes, bounded",
+    { status: 503, body: { error: "unavailable" }, fromEngine: true, retryHint: 120 },
+    RETRY_AFTER_MAX_MS,
+  ],
+  [
+    "a 503 naming no wait",
+    { status: 503, body: { error: "unavailable" }, fromEngine: true, retryHint: 0 },
+    null,
+  ],
+  [
+    "the engine's own 500",
+    { status: 500, body: { error: "internal_error" }, fromEngine: true, retryHint: null },
+    null,
+  ],
+  ["no answer", { status: 0, body: { error: "unreachable" }, fromEngine: false }, "backoff"],
+  [
+    "a gateway's 503 naming a wait",
+    { status: 503, body: { error: "unavailable" }, fromEngine: false, retryHint: null },
+    "backoff",
+  ],
+] as const)(
+  "a check met by %s is asked again on the wait its answer earns",
+  (_what, answer, retry) => {
+    const outcome = classifyCheck(answer, "edit", "r1", null);
+    expect(outcome.status).toBe("unchecked");
+    expect(checkRetry(answer, outcome)).toBe(retry);
+  },
+);
+
 describe("transition", () => {
   const T0 = 1_000;
   const loaded = transition(INITIAL_CHECK, { type: "reset", generation: 1, now: T0 });
@@ -427,7 +485,7 @@ describe("transition", () => {
     expect(settled.effects).toEqual([]);
   });
 
-  test("an unchecked draft is retried with doubling delays up to the cap, and changes ride the retry", () => {
+  test("a check the engine never answered is retried with doubling delays up to the cap, and changes ride the retry", () => {
     let state: CheckState = loaded.state;
     let now = T0;
     const delays: number[] = [];
@@ -437,6 +495,7 @@ describe("transition", () => {
         request: state.inFlight!.request,
         status: "unchecked",
         now,
+        retry: "backoff",
       });
       const wake = settled.effects.find((e) => e.type === "wake");
       if (wake?.type !== "wake") throw new Error("no retry scheduled");
@@ -469,6 +528,105 @@ describe("transition", () => {
       now,
     });
     expect(recovered.state.failures).toBe(0);
+  });
+
+  // THE ENGINE'S WAIT, NOT THE BACKOFF: a drain names thirty seconds, and the
+  // check asked a draining node at one, two and four first. Changes ride it.
+  // Mutation: back off on every unchecked answer and the wake lands at one
+  // second.
+  test("an answer of the engine's is asked again after the wait it named, and changes ride it", () => {
+    const settled = transition(loaded.state, {
+      type: "settled",
+      request: 1,
+      status: "unchecked",
+      now: T0,
+      retry: 30_000,
+    });
+    expect(settled.effects).toEqual([{ type: "wake", at: T0 + 30_000 }]);
+    expect(settled.state).toMatchObject({ status: "unchecked", failures: 0, dueAt: T0 + 30_000 });
+    const changed = transition(settled.state, { type: "changed", generation: 2, now: T0 + 5 });
+    expect(changed.effects).toEqual([]);
+    expect(changed.state.dueAt).toBe(T0 + 30_000);
+    expect(transition(changed.state, { type: "timer", now: T0 + 29_999 }).effects).toEqual([
+      { type: "wake", at: T0 + 30_000 },
+    ]);
+    expect(transition(changed.state, { type: "timer", now: T0 + 30_000 }).effects).toEqual([
+      { type: "send", generation: 2, request: 2 },
+    ]);
+  });
+
+  // NO WAIT NAMED IS NO TIMER: a `503` with no `Retry-After`, or a `500`, is a
+  // node no wait repairs, and the next change is a fresh question. Mutation:
+  // give a null a wait of its own and a wake appears.
+  test("an answer of the engine's naming no wait arms nothing, and the next change asks afresh", () => {
+    const settled = transition(loaded.state, {
+      type: "settled",
+      request: 1,
+      status: "unchecked",
+      now: T0,
+      retry: null,
+    });
+    expect(settled.effects).toEqual([]);
+    expect(settled.state).toMatchObject({ status: "unchecked", failures: 0, dueAt: null });
+    const changed = transition(settled.state, { type: "changed", generation: 2, now: T0 + 5 });
+    expect(changed.effects).toEqual([{ type: "wake", at: T0 + 5 + CHECK_DEBOUNCE_MS }]);
+    expect(changed.state.status).toBe("checking");
+  });
+
+  // AN ANSWER ENDS THE BACKOFF'S COUNT: the engine was reached, so its wait,
+  // not the count of drops before it, times the next. Mutation: keep the count
+  // and the next drop waits two seconds rather than one.
+  test("an answer of the engine's ends the backoff's count", () => {
+    const dropped = transition(loaded.state, {
+      type: "settled",
+      request: 1,
+      status: "unchecked",
+      now: T0,
+      retry: "backoff",
+    });
+    const retried = transition(dropped.state, { type: "timer", now: T0 + CHECK_BACKOFF_BASE_MS });
+    const answered = transition(retried.state, {
+      type: "settled",
+      request: 2,
+      status: "unchecked",
+      now: T0 + 2_000,
+      retry: 3_000,
+    });
+    expect(answered.state.failures).toBe(0);
+    const again = transition(answered.state, { type: "timer", now: T0 + 5_000 });
+    const droppedAgain = transition(again.state, {
+      type: "settled",
+      request: 3,
+      status: "unchecked",
+      now: T0 + 6_000,
+      retry: "backoff",
+    });
+    expect(droppedAgain.effects).toEqual([
+      { type: "wake", at: T0 + 6_000 + CHECK_BACKOFF_BASE_MS },
+    ]);
+  });
+
+  // A RETRY ONCE DUE IS RIDDEN, the backoff's as the engine's: a change that
+  // aborted the backoff's retry in flight schedules the next, and a later
+  // change rides it rather than pushing it back. Mutation: ride only while
+  // unchecked and the second change moves the retry later.
+  test("a second change rides the backoff's retry the first one scheduled", () => {
+    const dropped = transition(loaded.state, {
+      type: "settled",
+      request: 1,
+      status: "unchecked",
+      now: T0,
+      retry: "backoff",
+    });
+    const retried = transition(dropped.state, { type: "timer", now: T0 + CHECK_BACKOFF_BASE_MS });
+    const first = transition(retried.state, { type: "changed", generation: 2, now: T0 + 1_500 });
+    expect(first.effects).toEqual([
+      { type: "abort", request: 2 },
+      { type: "wake", at: T0 + 1_500 + CHECK_BACKOFF_BASE_MS },
+    ]);
+    const second = transition(first.state, { type: "changed", generation: 3, now: T0 + 2_000 });
+    expect(second.effects).toEqual([]);
+    expect(second.state.dueAt).toBe(T0 + 1_500 + CHECK_BACKOFF_BASE_MS);
   });
 
   test("a conflict and a refused token halt checking until a reset", () => {
@@ -648,6 +806,44 @@ describe("CheckRunner", () => {
     clock.advance(1);
     expect(transport.pending).toHaveLength(2);
     expect(transport.pending[1]!.request.body).toEqual({ name: "generation 2" });
+  });
+
+  // A DRAINING NODE IS ASKED AGAIN AT THE THIRTY SECONDS IT NAMES, not the
+  // backoff's one. Mutation: drop the hint from the event and the second
+  // request goes at one second.
+  test("a draining node is asked again after the wait it named, and not before", async () => {
+    const { clock, transport, runner, reset } = harness();
+    reset();
+    transport.pending[0]!.resolve({
+      status: 503,
+      body: { error: "draining", detail: "shutting down" },
+      fromEngine: true,
+      retryHint: 30,
+    });
+    await flush();
+    expect(runner.state.status).toBe("unchecked");
+    clock.advance(30_000 - 1);
+    expect(transport.pending).toHaveLength(1);
+    clock.advance(1);
+    expect(transport.pending).toHaveLength(2);
+  });
+
+  // A NODE NO WAIT REPAIRS IS NOT ASKED AGAIN ON A TIMER; the next change is.
+  test("an answer naming no wait is asked again at the next change, never on a timer", async () => {
+    const { clock, transport, change, reset } = harness();
+    reset();
+    transport.pending[0]!.resolve({
+      status: 503,
+      body: { error: "unavailable", detail: "the log is full" },
+      fromEngine: true,
+      retryHint: 0,
+    });
+    await flush();
+    clock.advance(10 * CHECK_BACKOFF_MAX_MS);
+    expect(transport.pending).toHaveLength(1);
+    change();
+    clock.advance(CHECK_DEBOUNCE_MS);
+    expect(transport.pending).toHaveLength(2);
   });
 
   test("a reset of the same generation, as a token change sends, never delivers the replaced answer", async () => {

@@ -23,7 +23,15 @@ import { href, samePath } from "~/app/router.tsx";
 import { currentReader, noteReader } from "~/lib/reader.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
 import { QueryError, type QueryName } from "~/protocol/index.ts";
-import { ADA, ADA_SESSION, actEngine, applied, mountChat, unknown } from "~/test/chat.tsx";
+import {
+  ADA,
+  ADA_SESSION,
+  actEngine,
+  applied,
+  mountChat,
+  refusedForNow,
+  unknown,
+} from "~/test/chat.tsx";
 import { fakeTransition } from "~/test/motion.ts";
 
 import { READ_FLUSH_MS, useReadCursors, type ReadCursors } from "./cursor.ts";
@@ -1070,6 +1078,44 @@ describe("a tab handed to another reader, or a seat that moves", () => {
       await vi.advanceTimersByTimeAsync(READ_FLUSH_MS * 2);
     });
     expect(marks(presses)).toEqual([]);
+  });
+
+  // A READ CURSOR THE NODE REFUSED FOR NOW IS WRITTEN AGAIN WHEN IT SAID: the
+  // refusal's `Retry-After` reaches the writer, which put it back for the
+  // fifteen-second interval whatever it named. Mutation: drop the wait from
+  // the writer's put-back and the second write lands at the interval.
+  test("a read cursor refused for now is written again on the engine's wait", async () => {
+    const reader = ADA_SESSION.person;
+    vi.useFakeTimers();
+    noteReader(reader);
+    let refuse = true;
+    const presses = actEngine((tool) =>
+      tool === "mark_chat_read" && refuse
+        ? refusedForNow(tool, "This node is draining.", 30)
+        : applied(tool),
+    );
+    let cursors: ReadCursors | null = null;
+    mountChat(<Reader seat={{ current: "ada" }} onReader={(held) => (cursors = held)} />);
+    await flush(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    cursors!.see("room-1", 900);
+    await flush(async () => {
+      await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
+    });
+    expect(marks(presses)).toHaveLength(1);
+    refuse = false;
+    await flush(async () => {
+      await vi.advanceTimersByTimeAsync(30_000 - 1);
+    });
+    expect(marks(presses)).toHaveLength(1);
+    await flush(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(marks(presses)).toEqual([
+      { cursors: { "room-1": 900 } },
+      { cursors: { "room-1": 900 } },
+    ]);
   });
 
   test("under StrictMode the writer set up again still takes what is read", async () => {
