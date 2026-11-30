@@ -238,7 +238,7 @@ func agentSteps(in Input, name string) []step {
 		if slices.ContainsFunc(seat.Requirements, func(r setup.Requirement) bool { return r.Required && !held(r) }) {
 			open = in.Open
 		}
-		s := step{PlanStep: wire.PlanStep{ID: "agent-" + handle, Title: title, Where: setup.Here,
+		s := step{PlanStep: wire.PlanStep{ID: "seat-" + handle, Title: title, Where: setup.Here,
 			Kind: wire.PlanCrewlet, Text: seat.Detail}, required: true, live: true}
 		if open.Href != "" {
 			s.Open = &open

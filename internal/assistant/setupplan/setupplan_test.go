@@ -235,10 +235,10 @@ func TestAConnectedPlanNamesTheAgentWaitingAndNoConnectStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := states(plan), "provisioning.org=done guide-only-for-organization-wide-events=optional "+
-		"agent-coder=next"; got != want {
+		"seat-coder=next"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
-	s, _ := setupplan.Step(plan, "agent-coder")
+	s, _ := setupplan.Step(plan, "seat-coder")
 	if s.Title != "Create Coder's app on GitHub" || s.Kind != wire.PlanCrewlet || s.Open == nil ||
 		s.Open.Href != "#/company/integrations/github" {
 		t.Errorf("the agent's step = %+v, want its app created from the Agents tab", s)
