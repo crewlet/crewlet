@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -73,7 +74,7 @@ func TestTheStandingRulesKeepAnswersShort(t *testing.T) {
 		"a heading only to separate the parts of a long answer, never to dress up a short one",
 		"give each step one line",
 		// A STANDING CHANGE IS THE PERSON'S OWN, proposed for approval.
-		"propose saving their own with propose_api_change on POST /operator/act/save_assistant_instructions",
+		"propose saving their own with propose_api_change on the route POST /operator/act/{tool} with path tool save_assistant_instructions",
 		"Never propose a change to the company's instructions for it",
 	} {
 		if !strings.Contains(identityRules, want) {
@@ -115,5 +116,31 @@ func TestTheStandingRulesMakeAGoalAPlanAndAVendorPageALink(t *testing.T) {
 		if strings.Contains(identityRules, gone) {
 			t.Errorf("the standing rules still say %q", gone)
 		}
+	}
+}
+
+// A RECOMMENDED CHANGE IS PROPOSED, AN OWN-WORDS ANSWER CHOOSES NOTHING, AND A
+// SHORT ANSWER HAS A NUMBER (prompt v16, from the real-model run): the next
+// change of an outcome the person asked for is prepared rather than offered,
+// choice is set only when the person's words pick the option as it stands,
+// and a TL;DR is held to [TLDRMaxWords]. Mutation: drop any of them, or state
+// a word cap other than the constant, and this names it.
+func TestTheStandingRulesProposeWhatTheyRecommendAndCountShortAnswers(t *testing.T) {
+	t.Parallel()
+	for _, want := range []string{
+		"prepare that change now as its proposal, one at a time",
+		"never end by offering to propose it",
+		"A plan's next change is prepared, never only described",
+		"Set choice only when the person's words pick that option as it stands",
+		"when they say neither, or answer with conditions that change an option, leave choice out",
+		"When they say it is not ready yet, offer to check back: propose later alone",
+		fmt.Sprintf("at most %d words and nothing after them", TLDRMaxWords),
+	} {
+		if !strings.Contains(identityRules, want) {
+			t.Errorf("the standing rules do not say %q", want)
+		}
+	}
+	if strings.Contains(identityRules, "a few lines at most") {
+		t.Error("the standing rules still give a short answer's length in lines")
 	}
 }

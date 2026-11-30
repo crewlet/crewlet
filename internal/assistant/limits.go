@@ -25,6 +25,11 @@ const (
 	// ([exec.ReadLifetime]), which no turn may outlive. Stop ends one sooner.
 	TurnTimeout = exec.ReadLifetime
 
+	// TLDRMaxWords is the most words a TL;DR or short answer runs to, the
+	// number the standing rules state: about four lines of the drawer, read
+	// without scrolling.
+	TLDRMaxWords = 60
+
 	// PromptVersion names the system prompt's text, stamped on every turn
 	// row and audit record, so a change in behaviour can be read against a
 	// change in the prompt. A reworded section is a new version.
