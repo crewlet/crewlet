@@ -10,8 +10,12 @@ import (
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/datadog"
+	"github.com/crewlet/crewlet/internal/digitalocean"
+	"github.com/crewlet/crewlet/internal/expo"
 	"github.com/crewlet/crewlet/internal/github"
+	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleplay"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -31,11 +35,8 @@ func play() setupplan.Input {
 			Where: googleplay.Guide().Prepare[2].Text, Level: "company", State: "unknown"}}
 	reqs = slices.Insert(reqs, 1, reader)
 	return setupplan.Input{
-		Setup: setupplan.Setup{Kind: "google_play", Requirements: reqs, Prepare: guide.Prepare},
-		Places: []setupplan.Place{
-			{Place: "home", Label: []string{"Play Console"}, URL: "https://play.google.com/console"},
-			{Place: "users", Label: []string{"Play Console", "Users and permissions"}, URL: usersURL},
-		},
+		Setup:  setupplan.Setup{Kind: "google_play", Requirements: reqs, Prepare: guide.Prepare},
+		Values: outside.Values{},
 		Open: wire.Link{Label: "Google Play setup", Screen: "integration-setup",
 			Href: "#/company/integrations/google_play?edit=settings"},
 	}
@@ -268,5 +269,51 @@ func TestAConnectedPlanWithNoAgentWaitingReadsTheAgents(t *testing.T) {
 		"provisioning.org=done guide-only-for-organization-wide-events=optional "+
 			"guide-connect-then-create-each-agents=done"; got != want {
 		t.Errorf("one acting: steps = %s, want %s", got, want)
+	}
+}
+
+// EVERY VENDOR STEP OF A PLAN OPENS THE COMPANY'S OWN PAGE, built in the engine
+// from the values the places route answers (it never sends an address): the
+// page the step links where the company holds it, else the vendor's home, and
+// none where the values were not read. Mutation: read a page's address from
+// the places answer, or match a step's link by exact string, and this fails.
+func TestEveryVendorStepOfAPlanOpensTheCompanysOwnPage(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		kind   string
+		guide  []setup.Step
+		values outside.Values
+		want   string
+	}{
+		{"datadog", datadog.Guide().Prepare, outside.Values{"site": {"us5.datadoghq.com"}},
+			"https://us5.datadoghq.com/organization-settings/api-keys"},
+		{"gitlab", gitlab.Guide().Prepare, outside.Values{}, outside.GitLabTokensURL},
+		{"digitalocean", digitalocean.Guide().Prepare, outside.Values{},
+			"https://cloud.digitalocean.com/account/api/tokens"},
+		{"expo", expo.Guide().Prepare, outside.Values{"account_name": {"acme"}},
+			"https://expo.dev/accounts/acme/settings/access-tokens"},
+	}
+	for _, c := range cases {
+		in := setupplan.Input{Setup: setupplan.Setup{Kind: c.kind, Prepare: c.guide}, Values: c.values}
+		var pages []string
+		for _, s := range setupplan.Build(in).Steps {
+			if s.Kind != wire.PlanOutside {
+				continue
+			}
+			if s.Outside == nil {
+				t.Errorf("%s step %s opens no page", c.kind, s.ID)
+				continue
+			}
+			pages = append(pages, s.Outside.URL)
+		}
+		if !slices.Contains(pages, c.want) {
+			t.Errorf("%s's vendor steps open %v, want %s among them", c.kind, pages, c.want)
+		}
+		in.Values = nil
+		for _, s := range setupplan.Build(in).Steps {
+			if s.Outside != nil {
+				t.Errorf("%s step %s opens %s with no values read", c.kind, s.ID, s.Outside.URL)
+			}
+		}
 	}
 }
