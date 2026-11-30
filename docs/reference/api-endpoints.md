@@ -4678,7 +4678,7 @@ Point any MCP client at it:
 
 The **same tools a seat holds**, not a parallel implementation: `list_work_items`,
 `get_work_item`, `create_work_item`, `update_work_item`, `comment_on_work_item`,
-`merge_work_item`, `move_work_item`, `search_work_items`, `get_work_catalogue`, `list_projects`, `describe_project`, `write_project`,
+`merge_work_item`, `move_work_item`, `watch_work_item`, `search_work_items`, `get_work_catalogue`, `list_projects`, `describe_project`, `write_project`,
 `list_project_files`, `read_project_file`, `write_project_file`, `remove_project_file`,
 `task_activity`, `my_work`,
 `list_pages`, `get_page`, `write_page`, `save_page`, `comment_on_page`,
@@ -4779,8 +4779,8 @@ answered from the ledger where it landed and finished where it did not. A call
 without one is a new operation: repeated, a create files a second item. The
 argument is offered by the tracker's writes — `create_work_item`,
 `update_work_item`, `comment_on_work_item`, `merge_work_item`,
-`move_work_item`, `place_work_item`, `remove_work_item`, `restore_work_item`,
-`set_priorities`, `set_pins`, `mark_inbox`, `save_work_view`,
+`move_work_item`, `watch_work_item`, `place_work_item`, `remove_work_item`,
+`restore_work_item`, `set_priorities`, `set_pins`, `mark_inbox`, `save_work_view`,
 `delete_work_view`, `write_project_file` and `remove_project_file` — and by the artifacts' and the
 datastore's — `create_artifact`, `publish_artifact`, `update_artifact`,
 `share_artifact`, `unshare_artifact`, `upload_artifact_asset`,

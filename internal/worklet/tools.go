@@ -36,6 +36,12 @@ const (
 	// subtask filed in another project than its root.
 	MoveWorkItemTool = "move_work_item"
 
+	// WatchWorkItemTool sets an item its assignee is working aside while the
+	// engine watches an outside check for it, and stops such a watch: a
+	// wait the engine checks, which hands the item back when the result
+	// changes (ADR-0162).
+	WatchWorkItemTool = "watch_work_item"
+
 	// SearchWorkItemsTool finds an item by what it SAYS, ranked over every
 	// item's title and description. Its own verb beside
 	// [ListWorkItemsTool]: a board narrows a list and keeps the board's
@@ -151,20 +157,20 @@ func OperatorOnlyTools() []string {
 func Tools() []string {
 	return []string{ListWorkItemsTool, GetWorkItemTool, CreateWorkItemTool,
 		UpdateWorkItemTool, CommentOnWorkTool, MergeWorkItemTool, MoveWorkItemTool,
-		SearchWorkItemsTool, GetWorkCatalogueTool, ListProjectsTool, DescribeProjectTool,
+		WatchWorkItemTool, SearchWorkItemsTool, GetWorkCatalogueTool, ListProjectsTool, DescribeProjectTool,
 		WriteProjectTool,
 		TaskActivityTool, MyWorkTool,
 		ListProjectFilesTool, ReadProjectFileTool, WriteProjectFileTool,
 		RemoveProjectFileTool}
 }
 
-// WriteTools are the five that count as a DELIVERY: a turn woken by an
+// WriteTools are the six that count as a DELIVERY: a turn woken by an
 // assignment answers by updating, commenting, filing follow-up work, merging a
-// duplicate or moving a misfiled item (whose root's move wakes the people on
-// it), and the delivery gate must know that or it loops such a turn for having
-// "done nothing". Get and list are absent: a turn that only read is the one the
-// gate exists to catch.
+// duplicate, moving a misfiled item (whose root's move wakes the people on it)
+// or setting the item aside to watch what it waits on, and the delivery gate
+// must know that or it loops such a turn for having "done nothing". Get and
+// list are absent: a turn that only read is the one the gate exists to catch.
 func WriteTools() []string {
 	return []string{CreateWorkItemTool, UpdateWorkItemTool, CommentOnWorkTool,
-		MergeWorkItemTool, MoveWorkItemTool}
+		MergeWorkItemTool, MoveWorkItemTool, WatchWorkItemTool}
 }

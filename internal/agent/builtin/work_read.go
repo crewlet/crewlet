@@ -622,4 +622,8 @@ func fenceTask(read *foreignRead, at fieldPath, d worklet.TaskDetail) {
 	if d.Task.Title != "" {
 		namesBy(read)
 	}
+	// A verified answer's evidence is one line of the answering seat's words.
+	if v := d.Task.Verified; v != nil && v.Evidence != "" {
+		read.attribute([]provenance.Author{read.writer(v.By, "")}, false)
+	}
 }

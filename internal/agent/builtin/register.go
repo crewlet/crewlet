@@ -278,6 +278,8 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 		// See workmove.go.
 		{&moveWorkItem{deps: deps.Work},
 			deps.Work.Moves != nil && deps.Work.Reader != nil},
+		// AND THE WATCH, the assignee's wait the engine checks. See watch.go.
+		{&watchWorkItem{deps: deps.Work}, watches(deps.Work)},
 		// AND THE RANKED SEARCH, which is the only way to reach what an
 		// item's DESCRIPTION says — see worksearch.go.
 		{&searchWorkItems{deps: deps.Work}, deps.Work.Search != nil},
@@ -521,6 +523,13 @@ func annotationsFor(name string) tools.Annotations {
 		// Not idempotent: a second removal is refused, the file being gone.
 		return tools.Annotations{
 			ReadOnly: mcp.No, Destructive: mcp.Yes, OpenWorld: mcp.Yes,
+		}
+	case worklet.WatchWorkItemTool:
+		// SHARED: the item reads `waiting` on every board. Not destructive: a
+		// stop ends the watch and takes the wait off. Not idempotent: another
+		// registration is another watch.
+		return tools.Annotations{
+			ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.Yes,
 		}
 	case worklet.MoveWorkItemTool:
 		// SHARED: an item and its subtree change boards and every key changes.

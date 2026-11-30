@@ -425,7 +425,7 @@ func TestTheOperatorCatalogueIsDrawnFromTheSeatOne(t *testing.T) {
 	s := newSurface(t, operator.Options{Halves: fixed(operator.Halves{
 		Work: builtin.WorkDeps{
 			Reader: stubWorkReader{}, Writer: stubWorkWriter,
-			Merges: stubWorkMerger, Moves: stubWorkMover,
+			Merges: stubWorkMerger, Moves: stubWorkMover, Watches: stubWorkWatcher,
 		},
 		Pages: builtin.PageDeps{Reader: stubPageReader{}, Writer: stubPageWriter{}},
 	})})
@@ -456,7 +456,7 @@ func TestEveryToolAnOperatorIsOfferedCarriesItsHints(t *testing.T) {
 	s := newSurface(t, operator.Options{Halves: fixed(operator.Halves{
 		Work: builtin.WorkDeps{
 			Reader: stubWorkReader{}, Writer: stubWorkWriter,
-			Merges: stubWorkMerger, Moves: stubWorkMover,
+			Merges: stubWorkMerger, Moves: stubWorkMover, Watches: stubWorkWatcher,
 		},
 		Pages: builtin.PageDeps{Reader: stubPageReader{}, Writer: stubPageWriter{}},
 	})})
@@ -559,6 +559,9 @@ func (stubWorkWriterT) CreateTaskAsking(context.Context, string, worklet.Task,
 
 // stubWorkMover is its third shape, for the cross-project move.
 func stubWorkMover(builtin.Actor) builtin.WorkMover { return stubWorkWriterT{} }
+
+// stubWorkWatcher is the watch side, which the catalogue walks only name.
+func stubWorkWatcher(builtin.Actor) builtin.WorkWatcher { return nil }
 
 func (stubWorkWriterT) MoveTaskToProject(context.Context, string, string, string,
 	*worklet.Notify) (worklet.WriteResult, error) {
