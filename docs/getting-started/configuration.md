@@ -86,6 +86,11 @@ access_history:                         # optional: what each agent was told abo
                                         #   and growth step, kept this long
                                         #   (default 400, 90..3650); each agent's newest told
                                         #   record stays while the agent exists.
+public_hosts:                           # optional: the company's own sites on no integrated DNS,
+  - www.acme.example                    #   which a public URL check may read (anonymous https GET).
+                                        #   Its Cloudflare zones and the atlas's public addresses
+                                        #   need no entry. Host names only, at most 64; see
+                                        #   concepts/checks.md.
 atlas:                                  # optional: the atlas, the map of what the company runs on
   retention_days: 400                   #   how long its history is kept: a value somebody replaced,
                                         #   and an entry a person retired that nothing has reported

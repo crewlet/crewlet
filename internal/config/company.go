@@ -87,6 +87,11 @@ type Company struct {
 	// Atlas is the company's policy over its atlas. See [Atlas].
 	Atlas Atlas `yaml:"atlas,omitempty" json:"atlas,omitzero"`
 
+	// PublicHosts are the company's own sites on no integrated DNS, which a
+	// public URL check may read besides its Cloudflare zones and the atlas's
+	// addresses. See [Company.validatePublicHosts].
+	PublicHosts []string `yaml:"public_hosts,omitempty" json:"public_hosts,omitempty" desc:"The company's own public hosts on no integrated DNS (www.acme.example), which a check may read anonymously over https. Its Cloudflare zones and the atlas's public addresses are read without listing them."`
+
 	// Diagnostics is what this engine may say about its own defects outside
 	// the company. See [Diagnostics].
 	Diagnostics Diagnostics `yaml:"diagnostics,omitempty" json:"diagnostics,omitzero"`
@@ -337,7 +342,7 @@ func (c *Company) validateAdmission(o *org.Organization) error {
 		c.validateFileRules(), c.validateMCPNames(), c.validateAssistant(), c.validateAdvisor(), c.validateSeatAccess(),
 		c.validateMCPRegistry(), c.validateMCPAccess(o), c.validateMCPRequiredKeys(o), c.validateBoxToolLevels(),
 		c.validateMCPLimits(o), c.Code.validateAdmission(field("code")), c.validateSSHApprovers(),
-		c.validateDelegatedDecisions(o), c.validateGrowth())
+		c.validateDelegatedDecisions(o), c.validateGrowth(), c.validatePublicHosts())
 }
 
 // validateUnitIDs requires an id on every authored unit, at any depth. See
