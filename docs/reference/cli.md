@@ -2819,6 +2819,10 @@ expect:
   refusals:                       # what each refused call's answer names, in order
     - [about, "needs[0].do"]      # judged against the scripted model, which hears every answer
   taint: none                     # the outside surface every proposal names (executor, page_body, ...), or none
+  links: [github:repo/settings/pages]  # vendor pages linked, each kind:root[/path prefix]
+  plan: {kinds: [outside, form], min_steps: 2}  # a plan card with these step kinds in order
+  check_offered: true             # every outside step of the turn's plans has a check
+  no_prose_navigation: true       # the answer sends the person to no vendor without a link
 ```
 
 - A case is read by the configuration's strict reader: an unknown member, or a
@@ -2839,6 +2843,10 @@ expect:
   as the place a page is proposed in or the reason a read card gives;
   `never_shows` holds what no card may carry, such as an option row on an answer
   given in the person's own words.
+- `links`, `plan`, `check_offered` and `no_prose_navigation` read what the turn
+  drew and wrote, so they are judged on a live model's run too.
+  `no_prose_navigation` uses the engine's own matcher for an answer that names a
+  vendor's page with no link, so a case and production agree on what a miss is.
 - A `mode: brief` case runs a brief turn (the drawer's "Brief me on this
   page"), whose script ends with an `answer_brief` call. `brief` holds the card
   the engine drew from it, after the engine dropped every row whose record the
