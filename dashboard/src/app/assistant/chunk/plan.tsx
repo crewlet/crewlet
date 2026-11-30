@@ -37,6 +37,7 @@ import type { CardHandlers } from "./blocks.tsx";
 import { openInApp } from "./openInApp.ts";
 import { OutsideCard } from "./outside.tsx";
 import { onWritten } from "./session.ts";
+import { beginFill, filled, onFillSettled, pendingFill } from "./planFill.ts";
 
 /** The kit's words for a state the wire spells with an underscore. */
 const STATE: Record<AssistantPlanStepState, StepperPlanState> = {
@@ -85,6 +86,9 @@ export function SetupPlan({
   const [refused, setRefused] = useState("");
   const phone = useMediaMatch(PHONE_QUERY);
   const control = useAssistantControl();
+  // READ LIVE in a timer: the click's closure holds the panel as it was then.
+  const panelOpen = useRef(control.open);
+  panelOpen.current = control.open;
   const alive = useRef(true);
 
   const reload = useCallback(async () => {
@@ -104,12 +108,19 @@ export function SetupPlan({
     // BACK from the vendor's tab: read again.
     const off = onBus("assistant.context.invalidate", () => void reload());
     const offWritten = onWritten(() => void reload());
+    // A STEP'S FILL SETTLED (applied, or put back on any other outcome).
+    const offFill = onFillSettled(() => {
+      if (!alive.current) return;
+      setLocal((was) => (was?.state === "in_progress" ? null : was));
+      void reload();
+    });
     const focus = () => void reload();
     window.addEventListener("focus", focus);
     return () => {
       alive.current = false;
       off();
       offWritten();
+      offFill();
       window.removeEventListener("focus", focus);
     };
   }, [reload]);
@@ -117,7 +128,8 @@ export function SetupPlan({
   // A STEP THE ENGINE NOW SAYS IS DONE ends what the drawer was doing to it,
   // and takes the ring off its field.
   useEffect(() => {
-    for (const s of plan.steps) if (s.state === "done" && s.field) clearSpotlight(s.field);
+    for (const s of plan.steps)
+      if (s.state === "done" && s.field) clearSpotlight(plan.kind, s.field);
     if (local !== null && plan.steps.find((s) => s.id === local.step)?.state === "done")
       setLocal(null);
   }, [plan, local]);
@@ -125,6 +137,8 @@ export function SetupPlan({
   async function move(m: Move, step = "") {
     setRefused("");
     if (m === "check") setLocal({ step, state: "checking" });
+    // A STOPPED PLAN POINTS AT NOTHING.
+    if (m === "stop") clearSpotlight(plan.kind);
     try {
       const next = await call(
         MOVE_ROUTE[m],
@@ -152,6 +166,7 @@ export function SetupPlan({
   function doIt(step: AssistantPlanStep) {
     if (!step.field || !step.value) return;
     setLocal({ step: step.id, state: "in_progress" });
+    beginFill(plan.kind, step.field);
     goTo(step);
     spotlight({
       kind: plan.kind,
@@ -169,14 +184,15 @@ export function SetupPlan({
     const fill = () => {
       const path = pathOf(plan.kind, field);
       if (path) {
-        fillDraft({ [path]: value });
+        const fill = fillDraft({ [path]: value });
+        if ("undo" in fill) filled(fill.undo);
       } else if (++tries < 20) {
         window.setTimeout(fill, 100);
       }
     };
     fill();
     on.ask(`Do the "${step.title}" step of the ${plan.title.replace(/^Set up /, "")} setup plan.`);
-    if (phone) window.setTimeout(() => !control.open && control.toggle(), FILL_SHOWN_MS);
+    if (phone) window.setTimeout(() => !panelOpen.current && control.toggle(), FILL_SHOWN_MS);
   }
 
   function showField(step: AssistantPlanStep) {
@@ -192,8 +208,14 @@ export function SetupPlan({
     });
   }
 
-  const stateOf = (s: AssistantPlanStep): AssistantPlanStepState =>
-    local?.step === s.id && s.state !== "done" ? local.state : s.state;
+  // A FILL WAITING ON ITS APPROVAL is the drawer's, so a card drawn again
+  // (a phone's panel coming back) still shows its step in progress.
+  const waiting = pendingFill();
+  const stateOf = (s: AssistantPlanStep): AssistantPlanStepState => {
+    if (s.state === "done") return s.state;
+    if (local?.step === s.id) return local.state;
+    return waiting?.kind === plan.kind && waiting.field === s.field ? "in_progress" : s.state;
+  };
   const required = plan.steps.filter((s) => s.state !== "optional" && s.state !== "skipped");
   const done = required.filter((s) => s.state === "done").length;
   const complete = done === required.length;

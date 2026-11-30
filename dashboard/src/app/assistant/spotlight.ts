@@ -40,9 +40,14 @@ export function spotlight(s: Omit<Spotlight, "seq">): void {
   changed();
 }
 
-/** Take the ring off, or only `field`'s where named. */
-export function clearSpotlight(field?: string): void {
-  if (current === null || (field !== undefined && current.field !== field)) return;
+/** Take the ring off: every ring, `kind`'s alone, or only `kind`'s `field`. */
+export function clearSpotlight(kind?: string, field?: string): void {
+  if (
+    current === null ||
+    (kind !== undefined && current.kind !== kind) ||
+    (field !== undefined && current.field !== field)
+  )
+    return;
   current = null;
   changed();
 }

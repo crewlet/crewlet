@@ -51,6 +51,7 @@ import {
   type AssistantNarrowFrame,
 } from "~/protocol/assistantWire.ts";
 import { newActOpID } from "~/protocol/act.ts";
+import { askedIn, planFrame, proposalMoved } from "./planFill.ts";
 import { isAbort, pathSegment, RestError } from "~/protocol/rest.ts";
 import { rereadViewer } from "~/lib/viewer.ts";
 import { EVERY_QUESTION, session as floors, type SessionDomain } from "~/protocol/session.ts";
@@ -459,6 +460,7 @@ function read(
       frame: (frame) => {
         if (mine !== generation) return;
         invalidated(frame);
+        planFrame(frame);
         dispatch({ type: "frame", frame });
         pageAction(frame);
         openAsked(frame);
@@ -580,6 +582,7 @@ export async function send(
     );
     if (mine !== generation) return;
     asked.add(accepted.turn_id);
+    askedIn(accepted.turn_id);
     dispatch({ type: "accepted", key, turnId: accepted.turn_id, afterSeq: accepted.after_seq });
     tell({ kind: "moved", conversation: id, turn: accepted.turn_id });
     follow(
@@ -781,6 +784,7 @@ function decisionKey(keys: Map<string, string>, id: string): string {
 
 /** A decision's answer: the proposal at its state now, and the resumed turn's stream. */
 function decided(proposal: AssistantProposalCard, answer: AssistantProposalAnswer): void {
+  proposalMoved(proposal, answer.proposal.state);
   if (view.id !== null) tell({ kind: "moved", conversation: view.id, turn: answer.turn_id });
   dispatch({
     type: "approval_settled",
