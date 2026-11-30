@@ -2,10 +2,10 @@
  * How the live socket holds an artifact's room: one join however many screens
  * listen, a rejoin on every open that names the `through` the tab last held, a
  * refusal and a withdrawal said to every listener, an undecided join asked
- * again on the engine's own clock, the pushes routed by the artifact their
- * payload names, and presence said only into a room the engine put this
- * socket in — each `presence` frame naming its room's kind, a chat room's
- * joining the room it names.
+ * again on the engine's own clock, each listener told whether it will be, the
+ * pushes routed by the artifact their payload names, and presence said only
+ * into a room the engine put this socket in — each `presence` frame naming its
+ * room's kind, a chat room's joining the room it names.
  */
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -164,6 +164,7 @@ describe("joining", () => {
     expect(sock.frames("artifact_join")).toHaveLength(MAX_ARTIFACT_ROOMS);
     expect(ninth.refused).toHaveBeenCalledTimes(1);
     expect((ninth.refused.mock.calls[0]![0] as QueryError).message).toBe("bad_params");
+    expect(ninth.refused.mock.calls[0]![1]).toBe(false);
   });
 });
 
@@ -182,6 +183,8 @@ describe("refusals", () => {
     });
     expect(one.refused).toHaveBeenCalledTimes(1);
     expect((one.refused.mock.calls[0]![0] as QueryError).message).toBe("not_found");
+    // A DECISION IS NOT ASKED AGAIN, and the listener is told so.
+    expect(one.refused.mock.calls[0]![1]).toBe(false);
     sock.push({ kind: "artifact_changed", data: { artifact: A, what: "version", head: 3 } });
     expect(one.changed).not.toHaveBeenCalled();
   });
@@ -197,9 +200,12 @@ describe("refusals", () => {
     expect(one.data).not.toHaveBeenCalled();
   });
 
+  // AND THE LISTENER IS TOLD IT IS, which is all a screen reads to say the
+  // room is still being joined: the rule stays the socket's.
   test("an undecided join is asked again on the engine's clock, and only then", () => {
     const { socket, sock } = opened();
-    socket.room(A, listener());
+    const one = listener();
+    socket.room(A, one);
     const [join] = sock.frames("artifact_join");
     sock.push({
       kind: "error",
@@ -209,15 +215,20 @@ describe("refusals", () => {
       artifact: A,
       retry_after: 4,
     });
+    expect(one.refused.mock.calls[0]![1]).toBe(true);
     vi.advanceTimersByTime(3_900);
     expect(sock.frames("artifact_join")).toHaveLength(1);
     vi.advanceTimersByTime(200);
     expect(sock.frames("artifact_join")).toHaveLength(2);
   });
 
+  // A ZERO ARMS NOTHING, and the listener is told so rather than left to
+  // think the socket will ask. Mutation: say a retry is coming for every
+  // `unavailable` and this listener waits on one that never comes.
   test("an undecided join whose engine says waiting will not help is not asked again", () => {
     const { socket, sock } = opened();
-    socket.room(A, listener());
+    const one = listener();
+    socket.room(A, one);
     const [join] = sock.frames("artifact_join");
     sock.push({
       kind: "error",
@@ -227,6 +238,7 @@ describe("refusals", () => {
       artifact: A,
       retry_after: 0,
     });
+    expect(one.refused.mock.calls[0]![1]).toBe(false);
     vi.advanceTimersByTime(120_000);
     expect(sock.frames("artifact_join")).toHaveLength(1);
   });

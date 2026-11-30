@@ -121,7 +121,7 @@ import {
   useArtifactPeople,
   type PresencePlace,
 } from "~/lib/artifacts/people.ts";
-import { useArtifactRoom } from "~/lib/artifacts/room.ts";
+import { useArtifactRoom, type RoomState } from "~/lib/artifacts/room.ts";
 import { useDataStore } from "~/lib/artifacts/useDataStore.ts";
 import type { ArtifactDataStore } from "~/lib/artifacts/datastore.ts";
 import { contentIsData, keepsData } from "~/lib/artifacts/kinds.ts";
@@ -928,8 +928,7 @@ function Loaded({
   if (room.state.kind === "refused" && room.state.code !== "not_found")
     notices.push(
       <Callout key="room" layout="banner" variant="warning" title="Live changes are paused">
-        This page could not join the artifact's room, so others' changes and who is here are not
-        shown live.
+        {pausedWords(room.state)}
       </Callout>,
     );
   if (!connection.connected)
@@ -1118,6 +1117,20 @@ function Loaded({
       </div>
     </CommentsScope>
   );
+}
+
+/**
+ * Why live changes are paused, for a join the engine refused and nothing asks
+ * again: a node no wait clears says so as the design reference's zero rule
+ * asks, in the engine's words for what does, or that waiting won't, where it
+ * wrote none. A join still being asked again is no pause at all.
+ */
+function pausedWords(state: Extract<RoomState, { kind: "refused" }>): string {
+  const paused =
+    "This page could not join the artifact's room, so others' changes and who is here are not shown live.";
+  return state.code === "unavailable"
+    ? `${paused} ${state.detail ?? "Waiting won't change that."}`
+    : paused;
 }
 
 /** What Comment mode asks of the reader, by the kind being commented on. */

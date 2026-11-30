@@ -41,9 +41,11 @@ let threads: unknown = null;
 vi.mock("~/lib/useQuery.ts", () => ({ useQuery: vi.fn() }));
 vi.mock("~/lib/artifacts/useDataStore.ts", () => ({ useDataStore: vi.fn(() => null) }));
 const roomOthers = vi.hoisted(() => [] as unknown[]);
+/** Where the page stands in the artifact's room. */
+const room = vi.hoisted(() => ({ state: { kind: "joined" } as Record<string, unknown> }));
 vi.mock("~/lib/artifacts/room.ts", () => ({
   useArtifactRoom: () => ({
-    state: { kind: "joined" },
+    state: room.state,
     others: roomOthers,
     roster: { members: [] },
   }),
@@ -224,6 +226,7 @@ beforeEach(() => {
   reader.login = "";
   reader.owner = "";
   roomOthers.length = 0;
+  room.state = { kind: "joined" };
   folders = [];
   threads = null;
   laterThreads.length = 0;
@@ -246,6 +249,42 @@ test("draws one bar over the artifact: the title as the heading, and no tab stri
   expect(screen.queryByRole("tablist")).toBeNull();
   expect(screen.getByText("The artifact itself")).toBeTruthy();
   expect(screen.queryByRole("complementary")).toBeNull();
+});
+
+// A ROOM NOTHING ASKS AGAIN IS A PAUSE, SAID AS THE ZERO RULE ASKS: a node no
+// wait clears in its words for what does, or that waiting won't where it wrote
+// none; any other refusal says the pause alone, and a join still being asked
+// again is no pause at all. Mutation: leave the refusal's words out and the
+// first two rows lose their sentence.
+test.each([
+  [
+    "a node no wait clears, in its words",
+    {
+      kind: "refused",
+      code: "unavailable",
+      detail: "This node is shutting down. Ask another node.",
+    },
+    "This node is shutting down. Ask another node.",
+  ],
+  [
+    "a node no wait clears, naming nothing",
+    { kind: "refused", code: "unavailable", detail: null },
+    "Waiting won't change that.",
+  ],
+  ["a tab in too many rooms", { kind: "refused", code: "bad_params", detail: null }, null],
+])("a room refused by %s pauses live changes, saying so", (_what, state, said) => {
+  room.state = state;
+  mount(`#/artifacts/${ID}`);
+  expect(screen.getByText("Live changes are paused")).toBeTruthy();
+  const words =
+    "This page could not join the artifact's room, so others' changes and who is here are not shown live.";
+  expect(screen.getByText(said === null ? words : `${words} ${said}`)).toBeTruthy();
+});
+
+test("a room still being joined pauses nothing", () => {
+  room.state = { kind: "joining" };
+  mount(`#/artifacts/${ID}`);
+  expect(screen.queryByText("Live changes are paused")).toBeNull();
 });
 
 test("a control opens its panel beside the artifact, in the address, and pressing it again closes it", () => {

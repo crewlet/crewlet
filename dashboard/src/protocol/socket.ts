@@ -121,10 +121,14 @@ const ARTIFACT_JOIN_WHAT = "artifact_join";
  * (`not_found` for both, in the words an artifact nobody holds is answered
  * with, or `artifact_trashed` for an artifact disclosed to the reader and in
  * the trash), after which no push arrives until the listener joins again.
+ * `retrying` is the socket's own word on whether it asks again: true only for
+ * an `unavailable` whose wait it has armed, the join still being made; false
+ * for a decision and for an `unavailable` no wait clears, which nothing asks
+ * again until the socket next opens.
  */
 export interface RoomListener {
   joined?: (answer: ArtifactJoined) => void;
-  refused?: (error: QueryError) => void;
+  refused?: (error: QueryError, retrying: boolean) => void;
   changed?: (push: ArtifactChangedPush) => void;
   data?: (push: ArtifactDataPush) => void;
   presence?: (push: ArtifactPresencePush) => void;
@@ -758,6 +762,7 @@ export class LiveSocket {
             null,
             `a tab is in at most ${MAX_ARTIFACT_ROOMS} artifact rooms at once`,
           ),
+          false,
         );
         return () => {};
       }
@@ -841,9 +846,10 @@ export class LiveSocket {
   /**
    * A join the engine refused, or a room it withdrew (no id). `unavailable` is
    * a node that could not decide, asked again on the frame's `retry_after`
-   * (`unavailableRetryMs`); every other code is a decision, said to the
-   * listeners, which stay registered so a later open of the socket (after a
-   * share is put right) asks again.
+   * (`unavailableRetryMs`) unless that is zero; every other code is a
+   * decision. Either is said to the listeners with whether a retry is armed,
+   * and they stay registered so a later open of the socket (after a share is
+   * put right) asks again.
    */
   private joinRefused(msg: Frame): void {
     let artifact = msg.artifact ?? "";
@@ -859,17 +865,15 @@ export class LiveSocket {
     room.joined = false;
     const code = msg.error || "query_failed";
     const refusal = refusalOf(msg);
-    if (code === "unavailable") {
-      const wait = unavailableRetryMs(refusal);
-      if (wait !== null) {
-        room.retry = setTimeout(() => {
-          room.retry = 0;
-          this.sendJoin(artifact);
-        }, wait);
-      }
+    const wait = code === "unavailable" ? unavailableRetryMs(refusal) : null;
+    if (wait !== null) {
+      room.retry = setTimeout(() => {
+        room.retry = 0;
+        this.sendJoin(artifact);
+      }, wait);
     }
     const error = new QueryError(code, refusal, framedDetail(msg));
-    for (const listener of [...room.listeners]) listener.refused?.(error);
+    for (const listener of [...room.listeners]) listener.refused?.(error, wait !== null);
   }
 
   /** Hands a room's push to its listeners, reading the room off the payload's own `artifact`. */

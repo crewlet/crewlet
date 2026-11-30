@@ -3133,7 +3133,7 @@ var LiveSocket = class {
 		let room = this.rooms.get(id);
 		if (!room) {
 			if (this.rooms.size >= 8) {
-				listener.refused?.(new QueryError("bad_params", null, `a tab is in at most 8 artifact rooms at once`));
+				listener.refused?.(new QueryError("bad_params", null, `a tab is in at most 8 artifact rooms at once`), false);
 				return () => {};
 			}
 			room = {
@@ -3216,9 +3216,10 @@ var LiveSocket = class {
 	/**
 	* A join the engine refused, or a room it withdrew (no id). `unavailable` is
 	* a node that could not decide, asked again on the frame's `retry_after`
-	* (`unavailableRetryMs`); every other code is a decision, said to the
-	* listeners, which stay registered so a later open of the socket (after a
-	* share is put right) asks again.
+	* (`unavailableRetryMs`) unless that is zero; every other code is a
+	* decision. Either is said to the listeners with whether a retry is armed,
+	* and they stay registered so a later open of the socket (after a share is
+	* put right) asks again.
 	*/
 	joinRefused(msg) {
 		let artifact = msg.artifact ?? "";
@@ -3234,15 +3235,13 @@ var LiveSocket = class {
 		room.joined = false;
 		const code = msg.error || "query_failed";
 		const refusal = refusalOf$1(msg);
-		if (code === "unavailable") {
-			const wait = unavailableRetryMs(refusal);
-			if (wait !== null) room.retry = setTimeout(() => {
-				room.retry = 0;
-				this.sendJoin(artifact);
-			}, wait);
-		}
+		const wait = code === "unavailable" ? unavailableRetryMs(refusal) : null;
+		if (wait !== null) room.retry = setTimeout(() => {
+			room.retry = 0;
+			this.sendJoin(artifact);
+		}, wait);
 		const error = new QueryError(code, refusal, framedDetail(msg));
-		for (const listener of [...room.listeners]) listener.refused?.(error);
+		for (const listener of [...room.listeners]) listener.refused?.(error, wait !== null);
 	}
 	/** Hands a room's push to its listeners, reading the room off the payload's own `artifact`. */
 	roomPush(kind, data) {
