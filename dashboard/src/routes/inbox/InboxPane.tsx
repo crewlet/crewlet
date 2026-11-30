@@ -91,7 +91,7 @@ import { RUNS_POLL_MS, runAskTexts, unanswerable } from "~/lib/runs.ts";
 import { useFocusLanding } from "~/lib/focusLanding.ts";
 import { RunQuestion } from "~/components/RunQuestion.tsx";
 import { answerFate, closedAt, type GivenAnswer } from "./answerFate.ts";
-import { fmtAt, plural, possessive } from "~/lib/format.ts";
+import { fmtAt, fmtCivilDay, plural, possessive } from "~/lib/format.ts";
 import { addressMark, InertAddress, TokenScope } from "~/components/InlineToken.tsx";
 import {
   CHECKED_WORDS,
@@ -677,6 +677,17 @@ function writtenOutcome(text: string): Outcome {
  * were: an ask's, or an executor's once it took the answer.
  */
 function answeredWith(answer: AskAnswer): Outcome {
+  if (answer.kind === "later") {
+    return {
+      line: (
+        <>
+          Put off until <strong>{fmtCivilDay(answer.until)}</strong>
+          {answer.reason && `: ${answer.reason}`}
+        </>
+      ),
+      under: null,
+    };
+  }
   if (answer.kind === "choice") {
     return {
       line: (

@@ -3781,6 +3781,8 @@ export interface WorkComment {
   decision?: WorkDecision;
   /** The option an answer chose, by id — one of the answered ask's own. */
   choice?: string;
+  /** A person's "not yet" on the answer that put an ask off. */
+  deferral?: WorkDeferral;
   mentions?: string[];
   resolved?: boolean;
   resolved_by?: string;
@@ -6365,6 +6367,15 @@ export interface WorkAskView {
   decision?: WorkDecision;
   /** Why its asker withdrew it, where the withdrawal recorded it. */
   withdrawn?: WorkWithdrawn;
+  /** The person's "not yet" that closed it, where it was put off. */
+  deferral?: WorkDeferral;
+}
+
+/** A person's "not yet, check back on ..." to an ask (`worklet.Deferral`). */
+export interface WorkDeferral {
+  /** When the asker is handed the item again. */
+  until: string;
+  reason: string;
 }
 
 /** Why an asker withdrew their question (`worklet.Withdrawn`), and what now
@@ -7020,6 +7031,8 @@ export interface WorkAskAnswer {
   resolved?: boolean;
   /** Why the asker withdrew it, where the withdrawal recorded it. */
   withdrawn?: WorkWithdrawn;
+  /** The person's "not yet", where the answer put the ask off. */
+  deferral?: WorkDeferral;
 }
 
 /** The asker's first record on the task after the ask closed
