@@ -191,9 +191,11 @@ func Next(last time.Time, every time.Duration, backoff int, rnd *rand.Rand) time
 
 // Wakes reports whether r wakes w's item: a result that differs from the
 // first kept for change, a passed or failed one for pass or fail. An error,
-// or an unknown reading, wakes nothing.
+// an unknown reading or a pending one (the vendor not settled yet) wakes
+// nothing.
 func Wakes(w worklet.Watch, r check.Result) bool {
-	if r.Outcome == check.OutcomeError {
+	switch r.Outcome {
+	case check.OutcomeError, check.OutcomeUnknown, check.OutcomePending:
 		return false
 	}
 	switch w.WakeOn {

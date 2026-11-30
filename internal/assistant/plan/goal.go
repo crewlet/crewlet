@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+	"golang.org/x/net/publicsuffix"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
@@ -41,14 +42,36 @@ var ErrStep = errors.New("plan: the steps are not ones the engine can bind")
 // stepID is a goal step's id grammar, compiled at first use.
 var stepID = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9-]{1,40}$`) })
 
-// addressShaped matches a value a person would paste as an address: one with
-// a scheme, `www.` or a path or port after a host, or a host of three or more
-// labels. A bare two-label name reads as a file ("deploy.yml") as often as a
-// host, and is drawn as the assistant's words, with the plan's taint.
-var addressShaped = sync.OnceValue(func() *regexp.Regexp {
+// addressPattern matches a value with a scheme, `www.` or a path or port after
+// a host, or a host of three or more labels.
+var addressPattern = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`(?i)(^|\s)([a-z][a-z0-9+.-]*://|www\.)|` +
 		`^[a-z0-9-]+(\.[a-z0-9-]+)+(:[0-9]+|/)|^[a-z0-9-]+(\.[a-z0-9-]+){2,}$`)
 })
+
+// twoLabels matches a bare two-label name, its last label captured.
+var twoLabels = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z0-9-]+\.([a-z0-9-]+)\.?$`)
+})
+
+// addressShaped reports whether value is one a person would paste as an
+// address: [addressPattern], or a two-label name whose last label is a
+// top-level domain on the public suffix list ("evil.com"). A file name whose
+// extension is none ("deploy.yml") is drawn as the assistant's words.
+func addressShaped(value string) bool {
+	if addressPattern().MatchString(value) {
+		return true
+	}
+	name := strings.ToLower(value)
+	m := twoLabels().FindStringSubmatch(name)
+	if m == nil {
+		return false
+	}
+	// THE NAME'S OWN RULE TOO: a wildcard TLD (*.ck) lists no rule for itself.
+	_, tld := publicsuffix.PublicSuffix(m[1])
+	_, wildcard := publicsuffix.PublicSuffix(strings.TrimSuffix(name, "."))
+	return tld || wildcard
+}
 
 // GoalStep is one step of a goal plan as start_plan or revise_plan names it.
 type GoalStep struct {
@@ -444,7 +467,7 @@ func (g Goal) copyOf(ctx context.Context, integration string, c Copy) (wire.Plan
 		out.Origin = wire.CopyFromPerson
 	case g.Binder.Bound(ctx, integration, value):
 		out.Origin = wire.CopyFromEngine
-	case addressShaped().MatchString(value):
+	case addressShaped(value):
 		faults = append(faults, "copy "+label+": an address is copied only where the person gave it "+
 			"or it is one of the company's own")
 	}
@@ -462,8 +485,8 @@ type Facts struct {
 // Evaluate is a goal plan's card with each step's state computed from where
 // the person took it and from facts read now. A change is done once its
 // proposal applied and failed when it failed; one declined, expired or
-// stale is next again. The first step not done, skipped or already so is
-// next.
+// stale is next again. A check still in progress at the vendor is checking.
+// The first step not done, skipped or already so is next.
 func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire.PlanCard {
 	out := card
 	out.Stopped = state.Stopped
@@ -475,7 +498,7 @@ func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire
 		if c, ok := state.Checks[s.ID]; ok {
 			s.Check = &c
 		}
-		done, failed := false, false
+		done, failed, pending := false, false, false
 		switch s.Kind {
 		case wire.PlanChangeStep:
 			change := *s.Change
@@ -487,13 +510,11 @@ func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire
 			}
 			s.Change = &change
 		case wire.PlanCheckStep:
-			done = s.Check != nil && s.Check.Outcome == wire.PlanCheckDone
-			failed = s.Check != nil && s.Check.Outcome == wire.PlanCheckMissing
+			done, failed, pending = checked(s.Check)
 		case wire.PlanOutside, wire.PlanCrewlet:
 			// A STEP WITH A CHECK IS DONE BY IT; one with none by the person's word.
 			if s.CheckSpec != nil {
-				done = s.Check != nil && s.Check.Outcome == wire.PlanCheckDone
-				failed = s.Check != nil && s.Check.Outcome == wire.PlanCheckMissing
+				done, failed, pending = checked(s.Check)
 			} else {
 				done = s.Check != nil && s.Check.Outcome == wire.PlanCheckAttested
 			}
@@ -507,6 +528,8 @@ func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire
 			s.State = wire.PlanNotNeeded
 		case failed:
 			s.State, next = wire.PlanFailed, true
+		case pending:
+			s.State, next = wire.PlanChecking, true
 		case !next:
 			s.State, next = wire.PlanNext, true
 		default:
@@ -514,4 +537,13 @@ func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire
 		}
 	}
 	return out
+}
+
+// checked is what a step's last check says of it: met, a settled miss, or
+// still in progress at the vendor, which is neither.
+func checked(c *wire.PlanCheck) (done, failed, pending bool) {
+	if c == nil {
+		return false, false, false
+	}
+	return c.Outcome == wire.PlanCheckDone, c.Outcome == wire.PlanCheckMissing, c.Outcome == wire.PlanCheckPending
 }

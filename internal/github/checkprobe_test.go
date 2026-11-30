@@ -323,6 +323,77 @@ var probeCases = []struct {
 		map[string]string{"repo": "acme/web", "environment": "eu west"}, map[string]string{}, "deployments"},
 }
 
+// A READING OF SOMETHING STILL IN PROGRESS IS PENDING, AND ONLY THAT: a run
+// queued or running, a log search that missed while a newer run is still
+// going, check runs not all finished with none failed, and a deployment whose
+// newest status is queued, in progress or not reported yet; a settled reading
+// never is. Mutation: drop Pending from any probe, or set it on a settled
+// reading, and this fails.
+func TestAProbeOfSomethingStillInProgressIsPending(t *testing.T) {
+	t.Parallel()
+	settled := func(f *probeForge) { f.runs = f.runs[1:] }
+	checkRunning := func(f *probeForge) {
+		f.checkRuns = append(f.checkRuns, map[string]any{"id": 4, "name": "e2e", "head_sha": headSHA,
+			"status": "in_progress", "app": map[string]any{"id": 900}})
+	}
+	checkFailed := func(f *probeForge) {
+		checkRunning(f)
+		f.checkRuns = append(f.checkRuns, map[string]any{"id": 5, "name": "unit", "head_sha": headSHA,
+			"status": "completed", "conclusion": "failure", "app": map[string]any{"id": 900}})
+	}
+	firstRun := func(f *probeForge) { f.runs = f.runs[:1] }
+	deploying := func(f *probeForge) {
+		f.statuses[30] = append([]map[string]any{{"state": "queued", "updated_at": "2026-11-12T06:50:00Z"}},
+			f.statuses[30]...)
+	}
+	logs := func(text string) map[string]string {
+		return map[string]string{"repo": "acme/web", "workflow": "deploy.yml", "text": text}
+	}
+	for _, c := range []struct {
+		name, probe string
+		target      map[string]string
+		edit        func(*probeForge)
+		pending     bool
+	}{
+		{"a run still going", "workflow_run", map[string]string{"repo": "acme/web", "workflow": "deploy.yml"},
+			nil, true},
+		{"a run that finished", "workflow_run",
+			map[string]string{"repo": "acme/web", "workflow": "deploy.yml", "branch": "main"}, nil, false},
+		{"a literal found while a newer run goes", "run_log_contains", logs("Deployed to production"), nil, false},
+		{"a literal missed while a newer run goes", "run_log_contains", logs("Rolled back"), nil, true},
+		{"a literal missed with no run going", "run_log_contains", logs("Rolled back"), settled, false},
+		{"no run finished yet", "run_log_contains", logs("Rolled back"), firstRun, true},
+		{"check runs that all finished", "checks", map[string]string{"repo": "acme/web", "ref": "main"}, nil,
+			false},
+		{"a check run still going", "checks", map[string]string{"repo": "acme/web", "ref": "main"}, checkRunning,
+			true},
+		{"a check run failed while another goes", "checks", map[string]string{"repo": "acme/web", "ref": "main"},
+			checkFailed, false},
+		{"a deployment that succeeded", "deployment",
+			map[string]string{"repo": "acme/web", "environment": "production"}, nil, false},
+		{"a deployment queued", "deployment",
+			map[string]string{"repo": "acme/web", "environment": "production"}, deploying, true},
+		{"a deployment nothing reported on yet", "deployment",
+			map[string]string{"repo": "acme/web", "environment": "staging"}, nil, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := acmeWeb(t)
+			if c.edit != nil {
+				c.edit(f)
+			}
+			p, _ := f.prober(t)
+			obs, err := p.Run(t.Context(), c.probe, c.target)
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if obs.Pending != c.pending || obs.Said == "" {
+				t.Errorf("Pending = %v (%q), want %v with a sentence", obs.Pending, obs.Said, c.pending)
+			}
+		})
+	}
+}
+
 func TestEveryGitHubProbeIsAValidDeclarationOfThisIntegration(t *testing.T) {
 	t.Parallel()
 	want := map[string]string{"checks": "Checks (Read-only)", "deployment": "Deployments (Read-only)",

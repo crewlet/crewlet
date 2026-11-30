@@ -697,7 +697,11 @@ export interface AssistantOpenOutsideCard {
 type AssistantPlanStepKind =
   "first" | "change" | "hand_off" | "outside" | "crewlet" | "check" | "wait" | "setup";
 
-/** Where a plan's step stands; `in_progress` and `checking` are the drawer's own. */
+/**
+ * Where a plan's step stands. `in_progress` is the drawer's own; `checking` is
+ * the drawer's while a check runs, and the engine's while the thing checked is
+ * still in progress at the vendor.
+ */
 export type AssistantPlanStepState =
   | "done"
   | "next"
@@ -710,8 +714,8 @@ export type AssistantPlanStepState =
   | "in_progress"
   | "checking";
 
-/** What a step's check came to. */
-type AssistantPlanCheckOutcome = "done" | "missing" | "unchecked" | "attested";
+/** What a step's check came to; `pending` is a thing still in progress at the vendor. */
+type AssistantPlanCheckOutcome = "done" | "missing" | "unchecked" | "pending" | "attested";
 
 /** Where a plan's steps come from: an integration's own setup, or a goal Ask Crewlet composed. */
 type AssistantPlanSource = "setup" | "goal";

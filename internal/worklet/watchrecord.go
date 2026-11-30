@@ -115,6 +115,10 @@ type WatchResult struct {
 	At       time.Time `json:"at"`
 }
 
+// WatchRunErrored is check.OutcomeError: a run that read nothing, so it is
+// never the first result a change is judged against.
+const WatchRunErrored = "error"
+
 // MaxWatchSaid bounds a watch's words, which become the item's wait reason.
 const MaxWatchSaid = MaxWaitReason
 
@@ -203,8 +207,9 @@ type Watch struct {
 	WakeOn WakeOn          `json:"wake_on"`
 	Said   string          `json:"said"`
 
-	// First is the first result kept, the one a change is judged against;
-	// Last the latest kept. Each is nil until a run keeps one.
+	// First is the first result kept that is not an error, the one a change
+	// is judged against; Last the latest kept. Each is nil until a run keeps
+	// one.
 	First *WatchResult `json:"first"`
 	Last  *WatchResult `json:"last"`
 

@@ -44,12 +44,17 @@ func (a *Applier) applyWatch(ctx context.Context, tx *sql.Tx, c applyContext) (i
 		if encErr != nil {
 			return 0, fmt.Errorf("worklet: encode watch %s's result: %w", rec.Watch, encErr)
 		}
+		// AN ERRORED RUN IS NO BASELINE: the first reading after it is.
+		var first any = string(result)
+		if rec.Result.Outcome == WatchRunErrored {
+			first = nil
+		}
 		res, err = tx.ExecContext(ctx, `
 			UPDATE tracker_watches
 			SET first_result = COALESCE(first_result, ?), last_result = ?, last_at = ?,
 			    log_seq = ?, log_stream = ?, log_generation = ?
 			WHERE id = ? AND task_id = ? AND ended_at IS NULL AND (last_at IS NULL OR last_at < ?)`,
-			string(result), string(result), store.EncodeTime(rec.Result.At),
+			first, string(result), store.EncodeTime(rec.Result.At),
 			c.packed, c.position.Stream, c.position.Generation,
 			rec.Watch, rec.Task, store.EncodeTime(rec.Result.At))
 	case WatchEnded:

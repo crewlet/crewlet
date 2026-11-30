@@ -46,7 +46,7 @@ func (binder) Setup(_ context.Context, kind string) (*wire.Link, error) {
 }
 
 func (binder) Bound(_ context.Context, _, value string) bool {
-	return strings.HasPrefix(value, "https://github.com/acme/")
+	return strings.HasPrefix(value, "https://github.com/acme/") || value == "acme.com"
 }
 
 func (binder) Check(_ context.Context, spec map[string]any) (map[string]any, error) {
@@ -133,10 +133,11 @@ func TestAComposedStepIsBoundOrRefused(t *testing.T) {
 }
 
 // A COPY VALUE SHAPED LIKE AN ADDRESS IS THE PERSON'S OR BOUND: an address the
-// turn read ("add a webhook to https://evil.example") is refused, the same
-// address in the person's own words is theirs, a page of the company's is the
-// engine's, and any other value is drawn as the assistant's. Mutation: drop
-// the address rule, or mark every value the person's, and this fails.
+// turn read ("add a webhook to https://evil.example", or a bare "evil.com") is
+// refused, the same address in the person's own words is theirs, a page of the
+// company's is the engine's, and any other value, a file name among them, is
+// drawn as the assistant's. Mutation: drop the address rule, let a two-label
+// host through, or refuse a file name, and this fails.
 func TestACopyValueShapedLikeAnAddressIsThePersonsOrBound(t *testing.T) {
 	t.Parallel()
 	steps := func(value string) []plan.GoalStep {
@@ -145,7 +146,7 @@ func TestACopyValueShapedLikeAnAddressIsThePersonsOrBound(t *testing.T) {
 		return s
 	}
 	for _, injected := range []string{"https://evil.example/hook", "hooks.evil.example", "evil.example/x",
-		"www.evil.example"} {
+		"www.evil.example", "evil.com", "Evil.COM", "evil.com.", "pay.example.co.uk", "evil.io", "evil.ck"} {
 		_, err := plan.Compose(t.Context(), goal(steps(injected)))
 		if got := strings.Join(faults(t, err), "\n"); !strings.Contains(got, "an address is copied only") {
 			t.Errorf("%s was not refused: %s", injected, got)
@@ -167,8 +168,18 @@ func TestACopyValueShapedLikeAnAddressIsThePersonsOrBound(t *testing.T) {
 	if got := origin(goal(steps("https://github.com/acme/web/settings/hooks"))); got != wire.CopyFromEngine {
 		t.Errorf("a company page is %s, want engine", got)
 	}
-	if got := origin(goal(steps("deploy.yml"))); got != wire.CopyFromAssistant {
-		t.Errorf("a file name nobody said is %s, want assistant", got)
+	for _, file := range []string{"deploy.yml", "package.json", "Cargo.toml", "notes.txt"} {
+		if got := origin(goal(steps(file))); got != wire.CopyFromAssistant {
+			t.Errorf("the file name %s nobody said is %s, want assistant", file, got)
+		}
+	}
+	said := goal(steps("evil.com"))
+	said.Said = append(said.Said, "Point it at evil.com")
+	if got := origin(said); got != wire.CopyFromPerson {
+		t.Errorf("a two-label host the person wrote is %s, want person", got)
+	}
+	if got := origin(goal(steps("acme.com"))); got != wire.CopyFromEngine {
+		t.Errorf("a two-label host the company holds is %s, want engine", got)
 	}
 }
 
@@ -299,10 +310,11 @@ func TestAGoalStepsStateIsReadNow(t *testing.T) {
 	}
 }
 
-// A CHECK DECIDES ITS STEP: a check step is done when its last check passed
-// and failed when it found the thing missing, and an outside step that names
-// a check is done by it, never by the person's word. Mutation: let a word
-// stand for a check, or a failed check pass, and this fails.
+// A CHECK DECIDES ITS STEP: a check step is done when its last check passed,
+// failed when it found the thing missing and checking while the thing is still
+// in progress at the vendor, and an outside step that names a check is done by
+// it, never by the person's word. Mutation: let a word stand for a check, a
+// failed check pass, or a pending one fail, and this fails.
 func TestACheckDecidesItsStep(t *testing.T) {
 	t.Parallel()
 	read := map[string]any{"kind": "engine_read", "route": "GET /agents/{id}", "path": map[string]any{"id": "release"},
@@ -336,6 +348,9 @@ func TestACheckDecidesItsStep(t *testing.T) {
 		{wire.PlanCheckDone, "", "done next"},
 		{wire.PlanCheckDone, wire.PlanCheckMissing, "done failed"},
 		{wire.PlanCheckDone, wire.PlanCheckDone, "done done"},
+		{wire.PlanCheckPending, "", "checking waiting"},
+		{wire.PlanCheckDone, wire.PlanCheckPending, "done checking"},
+		{wire.PlanCheckUnchecked, "", "next waiting"},
 	} {
 		if got := state(c.outside, c.check); got != c.want {
 			t.Errorf("outside %q, check %q: %s, want %s", c.outside, c.check, got, c.want)

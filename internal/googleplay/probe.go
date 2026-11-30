@@ -30,6 +30,10 @@ const opTierConfigsList = "androidpublisher.applications.deviceTierConfigs.list"
 // refuses a comma.
 const codeJoin = "+"
 
+// releaseRollingOut is a release Play is still rolling out to a fraction of
+// users: not settled, as draft, halted and completed are.
+const releaseRollingOut = "inProgress"
+
 // app_reachable's reasons.
 const (
 	reasonOK       = "ok"
@@ -208,7 +212,8 @@ func (pr *Prober) track(ctx context.Context, target map[string]string) (check.Ob
 		return check.Observation{Said: fmt.Sprintf("Google Play lists no %s track for %s.", track, app)}, nil
 	}
 	values, said := newestRelease(answer.Tracks[i])
-	return check.Observation{Values: values, Said: fmt.Sprintf("The %s track of %s %s", track, app, said)}, nil
+	return check.Observation{Values: values, Said: fmt.Sprintf("The %s track of %s %s", track, app, said),
+		Pending: values["status"] == releaseRollingOut}, nil
 }
 
 // newestRelease is the typed values of t's release with the highest version

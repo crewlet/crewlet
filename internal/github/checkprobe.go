@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/config"
@@ -23,6 +24,9 @@ import (
 // run with Read-only of that one permission (and Metadata, which every token
 // carries), narrowed to the repository and revoked when the run ends: the
 // atlas's way of reading (atlas.go), never an agent's own token.
+
+// runCompleted is the one status of a run that has finished.
+const runCompleted = "completed"
 
 // The probes' names.
 const (
@@ -83,9 +87,10 @@ var Probes = sync.OnceValue(func() check.Probes {
 				{Name: "text", Pattern: logLiteral()},
 			},
 			Fields:     []string{"found", "run_id"},
-			Credential: probeCredential, Permission: readOnly(PermissionActions), Calls: 6,
+			Credential: probeCredential, Permission: readOnly(PermissionActions), Calls: 7,
 			Said: "Whether the logs of a workflow's latest completed run contain a literal, searched in the " +
-				"engine up to an 8 MiB archive; the logs are never shown.",
+				"engine up to an 8 MiB archive; the logs are never shown. A miss while a newer run is still " +
+				"going is pending.",
 		},
 		{
 			Integration: string(integration.KindGitHub), Name: probeChecks,
@@ -301,7 +306,7 @@ func (r probeRun) workflowRun(ctx context.Context) (check.Observation, error) {
 		state = run.Conclusion
 	}
 	return check.Observation{Values: v, Said: "The latest run of " + file + on + " in " + r.repo + " " +
-		verb(state) + "."}, nil
+		verb(state) + ".", Pending: run.Status != runCompleted}, nil
 }
 
 func (r probeRun) runLogContains(ctx context.Context) (check.Observation, error) {
@@ -311,7 +316,15 @@ func (r probeRun) runLogContains(ctx context.Context) (check.Observation, error)
 		return check.Observation{}, fmt.Errorf("github: read the runs of %s in %s: %w", file, r.repo, err)
 	}
 	v := values{}
+	unfinished := "The latest run of " + file + " in " + r.repo + " has not finished yet"
 	if !ok {
+		var running bool
+		if running, err = r.newerRunning(ctx, file, 0); err != nil {
+			return check.Observation{}, err
+		}
+		if running {
+			return check.Observation{Values: v, Said: unfinished + ".", Pending: true}, nil
+		}
 		return check.Observation{Values: v, Said: file + " in " + r.repo + " has no completed run."}, nil
 	}
 	fetch := r.fetch
@@ -331,12 +344,32 @@ func (r probeRun) runLogContains(ctx context.Context) (check.Observation, error)
 	}
 	v.set("found", strconv.FormatBool(found))
 	v.set("run_id", id)
-	hold := "do not contain"
 	if found {
-		hold = "contain"
+		return check.Observation{Values: v, Said: "The logs of run " + id + ", the latest completed run of " +
+			file + " in " + r.repo + ", contain the text."}, nil
+	}
+	// A MISS IS SETTLED ONLY WHEN NO NEWER RUN IS STILL GOING, which may yet
+	// write the text.
+	running, err := r.newerRunning(ctx, file, run.ID)
+	if err != nil {
+		return check.Observation{}, err
+	}
+	if running {
+		return check.Observation{Values: v, Pending: true,
+			Said: unfinished + "; the logs of run " + id + " before it do not contain the text."}, nil
 	}
 	return check.Observation{Values: v, Said: "The logs of run " + id + ", the latest completed run of " +
-		file + " in " + r.repo + ", " + hold + " the text."}, nil
+		file + " in " + r.repo + ", do not contain the text."}, nil
+}
+
+// newerRunning reports whether file's newest run, on any branch, is one other
+// than the completed run read (0 for none) and has not finished.
+func (r probeRun) newerRunning(ctx context.Context, file string, read int64) (bool, error) {
+	newest, ok, err := r.as.latestRun(ctx, r.repo, file, "", false)
+	if err != nil {
+		return false, fmt.Errorf("github: read the runs of %s in %s: %w", file, r.repo, err)
+	}
+	return ok && newest.ID != read && newest.Status != runCompleted, nil
 }
 
 func (r probeRun) checks(ctx context.Context) (check.Observation, error) {
@@ -371,7 +404,9 @@ func (r probeRun) checks(ctx context.Context) (check.Observation, error) {
 		v.set("conclusion", "success")
 		said = fmt.Sprintf("The check runs%s passed: %d of %[2]d.", where, len(runs))
 	}
-	return check.Observation{Values: v, Said: said}, nil
+	// A FAILED RUN SETTLES THE WHOLE: the combined conclusion is failure
+	// whatever the rest come to.
+	return check.Observation{Values: v, Said: said, Pending: failed == 0 && pending > 0}, nil
 }
 
 func (r probeRun) deployment(ctx context.Context) (check.Observation, error) {
@@ -392,11 +427,13 @@ func (r probeRun) deployment(ctx context.Context) (check.Observation, error) {
 	}
 	where := "The latest deployment of " + r.repo + " to " + env
 	if !reported {
-		return check.Observation{Values: v, Said: where + " has no status yet."}, nil
+		return check.Observation{Values: v, Said: where + " has no status yet.", Pending: true}, nil
 	}
 	v.set("state", status.State)
 	v.set("updated_at", instant(status.UpdatedAt))
-	return check.Observation{Values: v, Said: where + " " + verb(status.State) + "."}, nil
+	result := deploymentResult(status.State)
+	return check.Observation{Values: v, Said: where + " " + verb(status.State) + ".",
+		Pending: result == atlas.ResultQueued || result == atlas.ResultRunning}, nil
 }
 
 // values are a run's observed fields: a value that is not typed is left out.

@@ -26,7 +26,7 @@ A check is a typed spec. A model fills it in; the engine validates every field a
 
 - **Bound targets.** A repository, app, zone, project, monitor, seat or host must be one of the company's: from its config, or a record the engine wrote from the vendor's own API. Other parameters (a workflow file, a branch, a track) are held to a strict pattern under a bound one. A value a model read somewhere, such as another organisation's repository or a lookalike host, is refused. A plan and a watch bind the same values and hosts; in a plan, an integration's probes and values are offered only where the person may read its setup.
 - **Conditions.** `equals`, `not_equals`, `exists`, `absent`, `contains`, `at_least`, `at_most` (numbers) and `changed` (against the first reading). A value is at most 200 bytes and never shaped like a credential. A `requirement` or `agent` check is decided by its own outcome and takes no condition.
-- **Results.** `passed`, `failed`, `unknown` (a first reading kept to compare with, or a requirement the engine cannot see) or `error` (the read was refused or failed), with the engine's own sentence.
+- **Results.** `passed`, `failed`, `unknown` (a first reading kept to compare with, or a requirement the engine cannot see), `pending` (a vendor probe read something still in progress that does not meet the condition yet) or `error` (the read was refused or failed), with the engine's own sentence. Only a settled reading fails: a run queued or running, check runs not all finished with none failed, a deployment queued, in progress or not reported on yet, a Play release still rolling out (`inProgress`), an EAS build new, queued, in progress or being cancelled, and a Cloudflare zone initializing or pending are each `pending`. A reading that already meets the condition passes, and a `changed` check compares only a settled reading.
 
 ## No one's words reach the model through a check
 
@@ -39,7 +39,7 @@ Each probe is declared in its integration's package and runs on that integration
 | Integration | Probe | Target | Reads | Credential and permission |
 |---|---|---|---|---|
 | GitHub | `workflow_run` | repo, workflow, branch | the latest run: conclusion, status, head sha, time | an installation token of an agent's GitHub App that holds the read, minted for the run with that one permission on that one repository and revoked after; Actions (Read) |
-| GitHub | `run_log_contains` | repo, workflow, text | whether the latest completed run's logs hold the literal: the archive (at most 8 MiB, fetched through the public-address guard) is searched in the engine, and only the answer leaves | the same; Actions (Read) |
+| GitHub | `run_log_contains` | repo, workflow, text | whether the latest completed run's logs hold the literal: the archive (at most 8 MiB, fetched through the public-address guard) is searched in the engine, and only the answer leaves; a miss while a newer run is still going is pending | the same; Actions (Read) |
 | GitHub | `checks` | repo, ref | the combined check-run conclusion, leaving out runs an agent's own app posted | the same; Checks (Read) |
 | GitHub | `deployment` | repo, environment | the newest deployment's newest state | the same; Deployments (Read) |
 | Google Play | `track` | app, track | the newest release on a track: its status and version codes, in an edit that is discarded | the watching agent's own Google identity in a watch; the company reader in a plan; View app information |

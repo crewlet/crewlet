@@ -539,3 +539,51 @@ test("a check step is run by the engine, never said done", async () => {
   expect(body).toMatchObject({ step: "deploy-ran" });
   expect(screen.queryByRole("button", { name: "I've done it" })).toBeNull();
 });
+
+// A CHECK STILL IN PROGRESS AT THE VENDOR IS NEITHER DONE NOR FAILED: the step
+// reads Checking with the engine's sentence and no danger callout, and its
+// Check again button is pressable and asks the engine again. Mutation: draw a
+// pending check as failed, or leave its button spinning, and this fails.
+test("a check still in progress reads checking and can be checked again", async () => {
+  const pending: AssistantPlanCard = {
+    ...goal,
+    revision: 1,
+    revised: undefined,
+    taint: undefined,
+    steps: [
+      {
+        id: "log-shows",
+        title: "The deploy log shows the value",
+        where: "GitHub",
+        kind: "outside",
+        state: "checking",
+        check_spec: { kind: "vendor_probe", integration: "github", probe: "run_log_contains" },
+        check: {
+          outcome: "pending",
+          said: "The latest run of deploy.yml in acme/web has not finished yet.",
+          at: "",
+        },
+        added: 1,
+      },
+    ],
+  };
+  call.mockImplementation(async (route: string) => {
+    if (route === "GET /assistant/cards/{id}/plan") return pending;
+    if (route === "POST /assistant/cards/{id}/plan/check") return pending;
+    throw new Error(`unexpected ${route}`);
+  });
+  draw(pending);
+  const step = stepItem("The deploy log shows the value");
+  expect(await within(step).findByText("Checking")).toBeTruthy();
+  expect(
+    within(step).getByText("The latest run of deploy.yml in acme/web has not finished yet."),
+  ).toBeTruthy();
+  expect(within(step).queryByText("Not yet")).toBeNull();
+  expect(within(step).queryByText("Failed")).toBeNull();
+  const again = within(step).getByRole("button", { name: "Check again" });
+  expect(again.hasAttribute("disabled") || again.getAttribute("aria-busy") === "true").toBe(false);
+  fireEvent.click(again);
+  await waitFor(() =>
+    expect(call.mock.calls.some(([r]) => r === "POST /assistant/cards/{id}/plan/check")).toBe(true),
+  );
+});

@@ -30,7 +30,8 @@ func itemWatches(t *testing.T, r *roundTrip, id string) []worklet.Watch {
 
 // A WATCH'S RECORDS LAND ONCE AND IN ORDER: a definition published twice is
 // one watch, a result is kept only while it runs and only past the one it
-// holds, the first result kept is the baseline, and an end is final.
+// holds, the first result kept that is not an error is the baseline, and an
+// end is final. Mutation: keep an errored run as the baseline and this fails.
 func TestAWatchKeepsItsFirstAndLatestResultUntilItEnds(t *testing.T) {
 	t.Parallel()
 	r := newRoundTrip(t)
@@ -52,6 +53,7 @@ func TestAWatchKeepsItsFirstAndLatestResultUntilItEnds(t *testing.T) {
 			t.Fatalf("RecordWatch %s: %v", op, err)
 		}
 	}
+	result("op-r0", worklet.WatchRunErrored, "", wednesday.Add(30*time.Second))
 	result("op-r1", "unknown", "in_progress", wednesday.Add(time.Minute))
 	result("op-r2", "passed", "success", wednesday.Add(10*time.Minute))
 	result("op-stale", "failed", "failure", wednesday.Add(5*time.Minute))
