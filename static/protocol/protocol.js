@@ -2534,9 +2534,12 @@ function retryAfterMs(seconds) {
 * NOT [retryAfterMs]: a budget's zero is "now", where a hint's is "never on a
 * timer".
 *
-* BOUNDED AS A HINT IS, though the engine's budgets name a few seconds: the
-* bound cuts a proxy's header or a date far off, which unbounded holds a
-* screen for as long as it names, or past 2^31-1 ms fires its timer at once.
+* BOUNDED AS A HINT IS: the bound cuts a proxy's header or a date far off,
+* which unbounded holds a screen (or a button a person waits on) for as long
+* as it names, or past 2^31-1 ms fires its timer at once. The budgets waited
+* out through here name a few seconds (a read, a check, a write, a stream's
+* open) and the sign-in curve thirty, or up to five more behind an attempt of
+* the same pair still waiting, which the bound cuts at one refusal more.
 */
 function throttledWaitMs(seconds) {
 	return seconds === null ? null : Math.min(seconds * 1e3, RETRY_AFTER_MAX_MS);

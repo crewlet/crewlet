@@ -65,6 +65,20 @@ test("a throttled attempt says how long, from its Retry-After", () => {
   expect(refusalText(long)).toBe("Too many failed attempts. Try again in 22h 33m.");
 });
 
+// THE WAIT A SCREEN HOLDS IS THE ONE SAID: the sign-in button counts its
+// header down bounded at thirty seconds, so its refusal names that wait, and a
+// screen holding none names the header's. Mutation: say the header whatever
+// the screen holds, and the button and its refusal name two waits.
+test("a throttled attempt a screen holds says the wait it holds", () => {
+  const month = new RestError(
+    429,
+    { error: "throttled", message: "Too many failed attempts." },
+    30 * 24 * 60 * 60,
+  );
+  expect(refusalText(month, 30)).toBe("Too many failed attempts. Try again in 30s.");
+  expect(refusalText(month)).toBe("Too many failed attempts. Try again in 30d.");
+});
+
 // NOBODY ANSWERED, so nothing here may say anything was refused.
 test("a request the engine never answered is not called a refusal", () => {
   const err = new RestError(0, { error: "unreachable", detail: "Failed to fetch" });

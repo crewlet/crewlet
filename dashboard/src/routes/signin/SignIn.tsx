@@ -11,7 +11,9 @@
  * are not refusals are read by their code: `second_factor_required`, reached
  * only by somebody whose password proved itself, which asks for the code; and
  * `429 throttled`, whose `Retry-After` is the wait before the next attempt is
- * even looked at, shown as a number and held on the button.
+ * even looked at, held on the button and said beside the refusal: read as
+ * every `429`'s wait is (`throttledWaitMs`), so at most thirty seconds, and a
+ * proxy's header or a date far off cannot hold the form shut until a reload.
  *
  * # The password form is always here; the token is the way in before anybody
  *
@@ -92,7 +94,13 @@ import { currentReader } from "~/lib/reader.ts";
 import { fmtWait } from "~/lib/format.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { useSignedIn, type SignedInAs } from "~/lib/session.ts";
-import { auth, currentSessionNeed, RestError, type SessionAnswer } from "~/protocol/index.ts";
+import {
+  auth,
+  currentSessionNeed,
+  RestError,
+  throttledWaitMs,
+  type SessionAnswer,
+} from "~/protocol/index.ts";
 import { SignInPage } from "./SignInPage.tsx";
 
 export function SignIn() {
@@ -195,9 +203,10 @@ export function SignIn() {
 
 /**
  * The whole seconds until a throttled attempt is looked at again, 0 when there
- * is no wait. It ticks once a second, so the button can count it down.
+ * is no wait, and the way to hold the next attempt for a wait in milliseconds.
+ * It ticks once a second, so the button can count it down.
  */
-function useWait(): [number, (seconds: number) => void] {
+function useWait(): [number, (ms: number) => void] {
   const [until, setUntil] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -212,10 +221,12 @@ function useWait(): [number, (seconds: number) => void] {
   const left = until === 0 ? 0 : Math.max(0, Math.ceil((until - now) / 1000));
   return [
     left,
-    (seconds) => {
+    (ms) => {
+      // A ZERO IS "NOW" (`throttledWaitMs`): nothing to hold.
+      if (!(ms > 0)) return;
       const start = Date.now();
       setNow(start);
-      setUntil(start + seconds * 1000);
+      setUntil(start + ms);
     },
   ];
 }
@@ -239,7 +250,7 @@ function PasswordForm({
   const [asked, setAsked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const [left, wait] = useWait();
+  const [left, hold] = useWait();
   const waiting = left > 0;
 
   // A CHANGED LOGIN OR PASSWORD IS A NEW ATTEMPT, and the code prompt was an
@@ -268,14 +279,18 @@ function PasswordForm({
         setAsked(true);
         return;
       }
-      if (err instanceof RestError && err.status === 429 && err.retryAfterSeconds !== null) {
-        wait(err.retryAfterSeconds);
-      }
+      // THE WAIT IS HELD AS `throttledWaitMs` READS IT, bounded, and the refusal
+      // says the wait the button holds rather than the header's.
+      const held =
+        err instanceof RestError && err.status === 429
+          ? throttledWaitMs(err.retryAfterSeconds)
+          : null;
+      if (held !== null) hold(held);
       // A CODE IS SPENT OR WRONG after one try, so it is not left to be sent
       // again; the password stays, because retyping it is not what fixes a
       // code.
       setCode("");
-      setRefusal(refusalText(err));
+      setRefusal(refusalText(err, held === null ? undefined : held / 1000));
     } finally {
       setBusy(false);
     }

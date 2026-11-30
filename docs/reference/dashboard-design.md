@@ -1345,7 +1345,7 @@ A tab that was read by somebody (`lib/reader.ts`) and lands here with no session
 
 **A sign-in replaces the history entry it was made from** and goes to `next`, where the frame dials; through `#/enrol` first when the session may only enrol.
 - The screen prints the engine's own sentence for a refusal, nothing it composed: a failed sign-in is one refusal on purpose, a distinguishing message would be a roster.
-- `second_factor_required` asks for the six-digit or a recovery code and resubmits the same details with it; a `429` says the seconds `Retry-After` names.
+- `second_factor_required` asks for the six-digit or a recovery code and resubmits the same details with it; a `429` holds the button for the wait its `Retry-After` names, counted down on it and said beside the refusal, read by `throttledWaitMs`: at most thirty seconds, so a proxy's header or a date far off cannot hold the form shut.
 - The password form is always there; the API token waits behind **Use an API token instead**.
 - Where `/health` says `identity: unclaimed`, nobody has joined (an open invitation does not change that; redeeming it creates its person) and the token is the only way in: its form is open and the page says how to begin. Sign in with the token, open **Company › Structure**, choose your human seat and invite or create yourself on it (every person holds a human seat), or open a link already issued.
 - A node running no company has no seat, so the company comes first, created from **Company › Structure** with a seat for yourself (see [How the first person exists](../concepts/identity-and-access.md#how-the-first-person-exists)).

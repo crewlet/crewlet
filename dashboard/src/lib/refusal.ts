@@ -81,8 +81,14 @@ const NO_ACCESS = ACT_ERRORS.unauthorized;
  * engine has no body at all. "Try again" with no number reads as a lockout,
  * and "not accepted" about a request nobody answered is a claim nothing here
  * can make.
+ *
+ * THE WAIT IS THE ONE THE SCREEN HOLDS, where it holds one: `heldSeconds`, the
+ * sign-in button's, which counts the header down bounded (`throttledWaitMs`),
+ * so the words and the button never name two waits. Otherwise it is the
+ * header's as named, unbounded, since nothing is held to it and the engine's
+ * own waits run past any bound (an upload's hold lapses after a day).
  */
-export function refusalText(err: unknown): string {
+export function refusalText(err: unknown, heldSeconds?: number): string {
   if (!(err instanceof RestError)) {
     return asSentence(err instanceof Error ? err.message : String(err));
   }
@@ -99,8 +105,11 @@ export function refusalText(err: unknown): string {
       : `Something in front of the engine answered ${err.status}.`);
   const parts = [said];
   if (err.hint) parts.push(asSentence(err.hint));
-  if (err.status === 429 && err.retryAfterSeconds !== null) {
-    // THE WAIT AS A TIME TO PLAN BY ("in 22h 33m"), never a count of seconds.
+  // THE WAIT AS A TIME TO PLAN BY ("in 22h 33m"), never a count of seconds:
+  // the one the screen holds where it holds one, else the header's.
+  if (heldSeconds !== undefined) {
+    parts.push(`Try again ${fmtWait(heldSeconds)}.`);
+  } else if (err.status === 429 && err.retryAfterSeconds !== null) {
     parts.push(`Try again ${fmtWait(err.retryAfterSeconds)}.`);
   }
   return parts.join(" ");

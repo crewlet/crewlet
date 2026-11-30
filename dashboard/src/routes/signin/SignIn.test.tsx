@@ -232,6 +232,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // A FAKE CLOCK a case installed goes first, so a failing case's clock is not
+  // every later case's.
+  vi.useRealTimers();
   // READ BEFORE THE SPIES ARE RESTORED, and asserted after everything else is
   // put back, so a case that logged fails alone rather than every case after.
   const logged = consoleLines.flatMap((line) => line.mock.calls);
@@ -368,6 +371,65 @@ describe("signing in with a password", () => {
     expect(
       (screen.getByRole("button", { name: "Try again in 16s" }) as HTMLButtonElement).disabled,
     ).toBe(true);
+  });
+
+  /** A sign-in the engine throttles under `retryAfter`, or with none; what the form then says. */
+  async function throttled(retryAfter: string | null): Promise<string> {
+    engine({
+      "GET /health": CLAIMED,
+      "GET /auth/session": NOBODY,
+      "POST /auth/login": {
+        status: 429,
+        body: { error: "throttled", message: "There have been too many failed attempts." },
+        ...(retryAfter === null ? {} : { headers: { "Retry-After": retryAfter } }),
+      },
+    });
+    await mount();
+    type(/login or email/i, "jane.doe");
+    type(/^password$/i, "correct horse battery staple");
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    return refusal();
+  }
+
+  /** The password form's button: Sign in, or the wait it counts down. */
+  const submit = () =>
+    screen.getByRole("button", { name: /^(Sign in|Try again in \d+s)$/ }) as HTMLButtonElement;
+
+  // HELD AS `throttledWaitMs` READS THE WAIT: at most thirty seconds, so a
+  // header past the curve's ceiling, or a month a proxy wrote, no longer
+  // holds the form shut until a reload; and the refusal says the wait the
+  // button holds. Mutation: hold or say the header's own seconds and the two
+  // long rows wait, or say, past thirty.
+  test.each([
+    ["five seconds", 5, "5"],
+    ["thirty-one seconds", 30, "31"],
+    ["a month", 30, String(30 * 24 * 60 * 60)],
+  ])(
+    "a throttle naming %s holds the button %i seconds, and says so",
+    async (_what, held, header) => {
+      vi.useFakeTimers();
+      expect(await throttled(header)).toContain(`Try again in ${held}s.`);
+      expect(submit().textContent).toBe(`Try again in ${held}s`);
+      await act(() => vi.advanceTimersByTimeAsync(held * 1_000 - 1));
+      expect(submit().disabled).toBe(true);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(submit().textContent).toBe("Sign in");
+      expect(submit().disabled).toBe(false);
+    },
+  );
+
+  // A ZERO IS NOW, and a 429 naming no wait names none to hold: the engine's
+  // curve always sends one, so neither is its, and neither holds the button.
+  // Mutation: give a missing header a wait of its own, or a zero a floor, and
+  // its row is held.
+  test.each([
+    ["a zero", "0"],
+    ["no wait", null],
+  ])("a throttle naming %s does not hold the button", async (_what, header) => {
+    vi.useFakeTimers();
+    await throttled(header);
+    expect(submit().textContent).toBe("Sign in");
+    expect(submit().disabled).toBe(false);
   });
 
   test("a session that may only enrol goes on to the enrolment, carrying next", async () => {
