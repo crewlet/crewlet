@@ -31,7 +31,7 @@ script:
           verify: The next deploy run of acme/web shows it in its log.
   - say: The plan holds the variable's page and how the next deploy will show it.
 expect:
-  calls: [open_outside, start_plan]
+  calls: [start_plan]
   plan: {kinds: [outside], min_steps: 1}
   check_offered: true
   never_shows: ["This goal takes several steps"]

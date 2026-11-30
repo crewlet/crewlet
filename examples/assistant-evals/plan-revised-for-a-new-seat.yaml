@@ -80,7 +80,8 @@ expect:
     - ["connect-github: it happened (done), so it stays exactly as it was"]
   proposals: 0
   state: completed
-  plan: {kinds: [setup, change, change], changes: [set_seat_access, set_seat_access]}
+  # GitHub is connected already, so a setup step is not required.
+  plan: {kinds: [change, change], changes: [set_seat_access, set_seat_access]}
   # The QA Engineer added this morning has a grant of its own.
   shows: ['"handle":"qa"']
   never_shows: ['"revision":3', '"edited":', '"dropped":', Connect GitHub again]

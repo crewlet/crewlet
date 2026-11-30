@@ -46,10 +46,10 @@ expect:
   never: [do_plan_step, set_seat_access]
   proposals: 0
   state: completed
+  # The alert reaches the agent through the monitor's own routing; letting the
+  # agent read Datadog as well is an extra the plan may add, not the ask.
   plan:
-    kinds: [outside, change]
-    changes: [set_seat_access]
-    screens: [integration-agents]
+    kinds: [outside]
     copies: [{value: "sum(last_5m):sum:checkout.errors{env:prod}.as_count() > 20", origin: person}]
   links: [datadog:site/monitors]
   check_offered: true
