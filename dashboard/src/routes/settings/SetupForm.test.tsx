@@ -34,7 +34,7 @@ import {
   vendorLink,
 } from "./SetupForm.tsx";
 import type { SetupRequirement, SetupToolState, SetupVerdict } from "~/protocol/index.ts";
-import { eventually } from "~/test/settle.ts";
+import { eventually, settled } from "~/test/settle.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
 import { STILL_WORKING } from "~/lib/waiting.ts";
 
@@ -4036,7 +4036,7 @@ test("a landed write keeps the form busy until the page has read it", async () =
   );
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   expect(await screen.findByRole("button", { name: "Connecting" })).toBeTruthy();
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => onClose.mock.calls.length);
   expect(onClose).not.toHaveBeenCalled();
   settle();
   await eventually(() => expect(onClose).toHaveBeenCalled());

@@ -1841,7 +1841,8 @@ describe("the pane", () => {
 
   // NEVER LEFT OVER NOTHING, even where the row's motion never reports an end
   // (a tab put away mid motion): the kit's wait is bounded by the motion's
-  // own length, and the row is told closed when it runs out. Mutation: hold
+  // own length, and the row is told closed when it runs out. That bound runs
+  // on the case's clock, run out by the case, never waited for. Mutation: hold
   // the group until the row is heard closing by any other means, and the
   // heading stays.
   test("the last row's group goes even where its motion never reports an end", async () => {
@@ -1850,10 +1851,13 @@ describe("the pane", () => {
       location.hash = "#/inbox/ask/c-12";
       mount({ answers: { decisions: decisionsOf(askItem()) } });
       await settle();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       fireEvent.click(screen.getByRole("button", { name: /Hold release/ }));
       await settle();
       expect(screen.getByRole("region", { name: /^Needs you/ })).toBeTruthy();
-      await waitFor(() => expect(screen.queryByRole("region", { name: /^Needs you/ })).toBeNull());
+      await act(() => vi.runOnlyPendingTimersAsync());
+      await settle();
+      expect(screen.queryByRole("region", { name: /^Needs you/ })).toBeNull();
       expect(document.querySelectorAll(".crewlet-empty-state")).toHaveLength(1);
     } finally {
       motion.restore();
@@ -2823,7 +2827,6 @@ describe("the pane", () => {
       fireEvent.change(screen.getByRole("textbox", { name: /Note to the agent/ }), {
         target: { value: "Once." },
       });
-      await new Promise((resolve) => setTimeout(resolve, 600));
       fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
       await waitFor(() => expect(sent.filter((s) => s.method === "POST")).toHaveLength(2));
       for (const post of sent.filter((s) => s.method === "POST")) {

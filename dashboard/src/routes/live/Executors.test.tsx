@@ -990,18 +990,22 @@ test("a run's page keeps asking about a job still being set up", async () => {
 // A LATER JOB ON THE SAME RUN IS FOLLOWED, IN A VIEW OF ITS OWN. A `replaced`
 // answer reads the board again, the row names the new job, and the view of it
 // starts empty rather than with the old job's output above the new one's —
-// the view is keyed by the job, not by the run.
+// the view is keyed by the job, not by the run. On a clock moved by the live
+// output's one poll and never as far as the board's, so no poll of the board
+// can stand in for the read the answer asks.
 //
 // Mutation: let a view outlive its job — no key, and no reset of the hook's
 // view when its job changes — and the old job's text is still on screen after
-// the switch; drop the refetch, and the page waits out the board's poll on
-// "replaced".
+// the switch; drop the refetch, and the board is not read again.
 test("a run's page follows a later job into a view of its own", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   let job = "job-1";
-  const { asked } = mountPage({
+  let tails = 0;
+  const page = mountPage({
     executors: () => ({ runs: [run({ status: "running", launch_id: job })] }),
     turn: { turn_id: "turn-1", events: [] },
     executor_tail: (params: Record<string, unknown>) => {
+      tails++;
       if (params.launch_id === "job-1") {
         if (job === "job-1") {
           job = "job-2";
@@ -1027,18 +1031,19 @@ test("a run's page follows a later job into a view of its own", async () => {
       };
     },
   });
-  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
-  expect(await screen.findByText(/the first job's output/)).toBeTruthy();
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(EXECUTOR_TAIL_POLL_MS * 2);
-  });
-  await settle();
-  expect(await screen.findByText(/the second job's output/)).toBeTruthy();
+  const boards = () => page.asked.filter((a) => a.what === "executors").length;
+  await settled(boards, () => tails);
+  expect(screen.getByText(/the first job's output/)).toBeTruthy();
+  const before = boards();
+  expect(EXECUTOR_TAIL_POLL_MS).toBeLessThan(RUNS_POLL_MS);
+  await act(() => vi.advanceTimersByTimeAsync(EXECUTOR_TAIL_POLL_MS));
+  await settled(boards, () => tails);
+  expect(boards(), "the replaced answer reads the board again").toBe(before + 1);
+  expect(screen.getByText(/the second job's output/)).toBeTruthy();
   expect(screen.queryByText(/the first job's output/)).toBeNull();
-  expect(asked.some((a) => a.what === "executor_tail" && a.params.launch_id === "job-2")).toBe(
+  expect(page.asked.some((a) => a.what === "executor_tail" && a.params.launch_id === "job-2")).toBe(
     true,
   );
-  vi.useRealTimers();
 });
 
 /** An output that is the whole of what a job has said: a reset at its start. */

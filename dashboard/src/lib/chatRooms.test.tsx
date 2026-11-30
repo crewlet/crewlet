@@ -214,27 +214,40 @@ describe("the frame's one reading", () => {
     expect(asked()).toHaveLength(0);
   });
 
-  test("re-reads on a live frame at the room's rate while a surface draws the rooms", async () => {
-    const { asked, store } = mount(<Rooms />);
+  // A FRAME WITH NO READ IN ITS WINDOW READS AT ONCE, and a second inside the
+  // window is the trailing read as the window ends, on a clock the case moves:
+  // the room's window while a surface draws the rooms, the badge's slower one
+  // while only the badge reads them.
+  //
+  // Mutation: read at the badge's rate while a surface draws the rooms, and
+  // the room's window ends with no read; or at the room's rate while only the
+  // badge reads, and the read comes inside the badge's window.
+  test.each([
+    ["at the room's rate while a surface draws the rooms", () => <Rooms />, LIVE_REFETCH_MS],
+    [
+      "and at the badge's slower rate while only the badge reads it",
+      () => <Badge />,
+      BADGE_REFETCH_MS,
+    ],
+  ])("re-reads on a live frame %s", async (_, surface, span) => {
+    const { asked, socket, store } = mount(surface());
     await waitFor(() => expect(asked()).toHaveLength(1));
-    frame(store, 1);
-    await waitFor(() => expect(asked()).toHaveLength(2));
-    // A SECOND FRAME INSIDE THE WINDOW is the trailing read, at the room's rate.
-    frame(store, 2);
-    await new Promise((r) => setTimeout(r, LIVE_REFETCH_MS + 50));
-    expect(asked()).toHaveLength(3);
-  });
-
-  test("and at the badge's slower rate while only the badge reads it", async () => {
-    const { asked, store } = mount(<Badge />);
-    await waitFor(() => expect(asked()).toHaveLength(1));
-    frame(store, 1);
-    await waitFor(() => expect(asked()).toHaveLength(2));
-    frame(store, 2);
-    await new Promise((r) => setTimeout(r, LIVE_REFETCH_MS + 50));
-    // STILL WAITING: the badge's window is longer than the room's.
-    expect(BADGE_REFETCH_MS).toBeGreaterThan(LIVE_REFETCH_MS + 50);
-    expect(asked()).toHaveLength(2);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const reads = () => socket.query.mock.calls.length;
+      frame(store, 1);
+      await settled(reads);
+      expect(asked(), "a frame with no read in its window, at once").toHaveLength(2);
+      frame(store, 2);
+      await act(() => vi.advanceTimersByTimeAsync(span - 1));
+      await settled(reads);
+      expect(asked(), "a second frame's read, not inside the window").toHaveLength(2);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      await settled(reads);
+      expect(asked(), "and as the window ends").toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // A BURST OF FRAMES IS A MOVE OF THE READING, never a reason to give up the

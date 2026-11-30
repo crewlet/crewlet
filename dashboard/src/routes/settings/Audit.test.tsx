@@ -38,6 +38,7 @@ import { useAgents, useClient, useConnection, useEngineHealth, useOrg } from "~/
 import { QueryError, type QueryName } from "~/protocol/index.ts";
 import { withDerived } from "~/test/org.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
+import { settled } from "~/test/settle.ts";
 
 vi.mock("~/lib/store-hooks.ts", async () => {
   const actual =
@@ -97,16 +98,25 @@ afterEach(() => {
 });
 
 /**
- * A clock the test moves, started half way through a minute — so a few
+ * A clock only the test moves, started half way through a minute — so a few
  * seconds passing cross no minute, and a poll a minute on comes after one —
- * in a tab that is VISIBLE, which jsdom's is not and the shared clock ticks
- * only in.
+ * in a tab that is VISIBLE, which the shared clock ticks only in. Nothing
+ * moves it but the case, so what a case waits for after it is a signal
+ * ([settledScreen]), never testing-library's waits, which never look again
+ * on a frozen clock.
  */
 function clockMidMinute() {
   Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.useFakeTimers();
   vi.setSystemTime(Math.ceil(Date.now() / 60_000) * 60_000 + 30_000);
 }
+
+/** Every read the screen asked has answered and been drawn: its questions and its REST reads. */
+const settledScreen = (query: { mock: { calls: unknown[] } }) =>
+  settled(
+    () => query.mock.calls.length,
+    () => restReads.length,
+  );
 
 /** An instant inside every window this screen offers. */
 const RECENTLY = new Date(Date.now() - 60_000).toISOString();
@@ -1115,7 +1125,8 @@ test("a source refused after it answered takes its rows off the grid", async () 
     ];
   });
   mount();
-  await waitFor(() => expect(screen.getByText("seeded from company.yaml")).toBeTruthy());
+  await settledScreen(query);
+  expect(screen.getByText("seeded from company.yaml")).toBeTruthy();
   for (let second = 0; second < 61; second++) {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
@@ -1135,7 +1146,8 @@ test("a second passing asks the windowed sources nothing again", async () => {
   const query = serving({ work_activity: { records: [], complete: true } });
   mount();
   const asks = (what: QueryName) => query.mock.calls.filter(([name]) => name === what).length;
-  await waitFor(() => expect(asks("events")).toBeGreaterThan(0));
+  await settledScreen(query);
+  expect(asks("events")).toBeGreaterThan(0);
   const before = { work: asks("work_activity"), events: asks("events") };
   await act(async () => {
     await vi.advanceTimersByTimeAsync(3_000);
@@ -1170,9 +1182,10 @@ test("the identity trail stays on screen while its poll asks from the moved star
     answered++ === 0
       ? json({ events: [identityEntry()], next: 0, position: "CREWLET_IAM_LOG@1:41" })
       : new Promise<Response>(() => {});
-  serving({ work_activity: { records: [], complete: true } });
+  const query = serving({ work_activity: { records: [], complete: true } });
   mount();
-  await waitFor(() => expect(screen.getByText("invited sam.okafor")).toBeTruthy());
+  await settledScreen(query);
+  expect(screen.getByText("invited sam.okafor")).toBeTruthy();
 
   // A SECOND AT A TIME, as the clock ticks: one jump of a minute would be
   // sixty ticks rendered inside one update.
@@ -1219,9 +1232,10 @@ test("a busy window draws one page, sorted over the whole window, with more to l
 // redrew every row and every control each second while nothing changed.
 test("seconds passing redraw nothing on a quiet screen", async () => {
   clockMidMinute();
-  serving({ work_activity: { records: [commit()], complete: true } });
+  const query = serving({ work_activity: { records: [commit()], complete: true } });
   const view = mount();
-  await waitFor(() => expect(screen.getByText("took it off the board")).toBeTruthy());
+  await settledScreen(query);
+  expect(screen.getByText("took it off the board")).toBeTruthy();
   const seen: MutationRecord[] = [];
   const watch = new MutationObserver((records) => seen.push(...records));
   watch.observe(view.container, { subtree: true, attributes: true, childList: true });

@@ -22,6 +22,7 @@ import type { OrgServices } from "~/contract/services.ts";
 import type { SetupListing, SetupToolState } from "~/protocol/types.ts";
 import { withDerived } from "~/test/org.ts";
 import { datadogAnswer } from "./access/fixtures.ts";
+import { SYNC_POLL_MS } from "./access/api.ts";
 import { Integrations } from "./Directory.tsx";
 import { installWindow } from "~/testing.tsx";
 import { settled } from "~/test/settle.ts";
@@ -288,6 +289,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   sessionRestored();
   location.hash = "#/";
@@ -870,19 +872,24 @@ test("a working integration's notes sit under its agents, each led by its title"
 
 // A SYNC THAT ENDS HAS BEEN CHECKED: the engine looked again before it let the
 // sync end, so the page reads the integration's rows again the moment it does,
-// with nobody pressing Check now. Mutation: drop the re-read and the second
-// integrations question never goes out.
+// with nobody pressing Check now: as the access read that finds the sync over
+// lands, on a clock that moves only by that read's poll, short of every other
+// read's. Mutation: drop the re-read and the second integrations question
+// never goes out.
 test("the integration is read again the moment a sync ends", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   let syncing = true;
-  const { asked } = mount(ADMIN, "datadog", BUILT_IN, undefined, undefined, {
+  const { asked, fetched } = mount(ADMIN, "datadog", BUILT_IN, undefined, undefined, {
     access: () => ({ ...datadogAnswer(), syncing }),
   });
-  await screen.findByRole("table", { name: "Agents on Datadog" });
+  const reads = () => asked.length + fetched.length;
+  await settled(reads);
+  expect(screen.getByRole("table", { name: "Agents on Datadog" })).toBeTruthy();
   const before = asked.filter((q) => q === "integrations").length;
   syncing = false;
-  await waitFor(() =>
-    expect(asked.filter((q) => q === "integrations").length).toBeGreaterThan(before),
-  );
+  await act(() => vi.advanceTimersByTimeAsync(SYNC_POLL_MS));
+  await settled(reads);
+  expect(asked.filter((q) => q === "integrations").length).toBeGreaterThan(before);
 });
 
 // THE ADDRESS APPS DELIVER TO, said once at the foot of the home rather than

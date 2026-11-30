@@ -2230,7 +2230,7 @@ describe("what a chat room in the frame counts as read", () => {
       // AND FOR THE TRANSCRIPT TO REPORT IT, which React does in a task of its
       // own once the row is drawn: a case that read the cursor before that
       // task ran would pass whether or not the room counted the row.
-      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+      await settled(() => see.mock.calls.length);
     };
     const read = (seq: number) =>
       see.mock.calls.some(

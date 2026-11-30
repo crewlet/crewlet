@@ -646,10 +646,12 @@ const mountWork = () =>
 // A CLOCK TICK IS NOT A NEW SCREEN. The clock at the screen's root re-rendered the
 // toolbar, the lanes and every card each second, for labels that move once a
 // minute. React writes an input's attributes on every update, so a re-render of
-// the bar shows on its search box. One tick falls inside any 1.2 seconds.
+// the bar shows on its search box. The shared clock ticks on the case's clock,
+// which the case moves a minute once the screen's reads have settled.
 test("a clock tick redraws nothing on a board at rest", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   location.hash = "#/worklet/tasks?shape=board";
-  serving({
+  const query = serving({
     work_items: {
       groups: [{ key: "todo", count: 1, rows: [row("1", { due: "2031-09-01T00:00:00Z" })] }],
       complete: true,
@@ -657,19 +659,15 @@ test("a clock tick redraws nothing on a board at rest", async () => {
   });
   mountWork();
   await screen.findByText("ENG-1", { selector: ".work-key" });
+  // THE SCREEN'S READS SETTLE FIRST, which is not what is being measured.
+  await settled(() => query.mock.calls.length);
   const box = screen.getByRole("searchbox", { name: /key or title/ });
-  const wait = (ms: number) => new Promise((settled) => setTimeout(settled, ms));
   let writes = 0;
   const watch = new MutationObserver((records) => void (writes += records.length));
-  // THE SCREEN'S READS SETTLE FIRST, which is not what is being measured.
   watch.observe(box, { attributes: true });
-  await act(async () => {
-    for (let seen = -1; seen !== writes; await wait(300)) seen = writes;
-  });
-  writes = 0;
-  await act(async () => {
-    await wait(1200);
-  });
+  expect(vi.getTimerCount(), "the shared clock ticks on the case's clock").toBeGreaterThan(0);
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  await settled(() => query.mock.calls.length);
   watch.disconnect();
   expect(writes).toBe(0);
 });

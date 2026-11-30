@@ -222,26 +222,28 @@ describe("a turn's stream", () => {
   // stream is dialled again after the Retry-After it names, not after the
   // backoff, and the stream is not stopped. Mutation: dial on the backoff
   // and the second dial comes milliseconds after the first.
+  // ON THE CASE'S CLOCK, which only the case moves: the dial again comes as
+  // the second the engine named ends, and not inside it.
+  // Mutation: dial a busy stream again on the backoff alone, and it is
+  // dialled inside the engine's second.
   test("a busy stream is dialled again after the wait the engine named", async () => {
-    const at: number[] = [];
-    serve(
-      () => {
-        at.push(Date.now());
-        return new Response(JSON.stringify({ error: "assistant_busy" }), {
+    vi.useFakeTimers();
+    const sent = serve(
+      () =>
+        new Response(JSON.stringify({ error: "assistant_busy" }), {
           status: 429,
           headers: { ...ENGINE_HEADERS, "Content-Type": "application/json", "Retry-After": "1" },
-        });
-      },
-      () => {
-        at.push(Date.now());
-        return sse(body(FIRST));
-      },
+        }),
+      () => sse(body(FIRST)),
     );
     const w = watch(URL_);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(sent, "not inside the engine's second").toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent, "as it ends").toHaveLength(2);
     await w.ended;
     expect(w.stops).toEqual([]);
     expect(w.frames).toHaveLength(FIRST.length);
-    expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(950);
   });
 
   // A 429'S WAIT IS BOUNDED AT `RETRY_AFTER_MAX_MS`, as the engine's hint is:
@@ -418,9 +420,11 @@ describe("a turn's stream", () => {
   // ANSWERED IS NOT PROGRESS: a connection the engine answers and closes with
   // nothing new is the same outage, so the backoff grows and the outage keeps
   // the instant it began (which is what the drawer's "Try again" measures).
+  // The dials are timed on the case's clock, so each wait is the backoff's own.
   // Mutation: reset the backoff on the status line, and every dial comes at
   // the first step, as the drawer's loop of 22 requests a minute did.
   test("connections answered with nothing back off as one outage", async () => {
+    vi.useFakeTimers();
     const at: number[] = [];
     const empty = () => {
       at.push(Date.now());
@@ -444,10 +448,10 @@ describe("a turn's stream", () => {
       },
       { backoffMs: 20, maxBackoffMs: 1_000 },
     );
+    await vi.advanceTimersByTimeAsync(20 + 40 + 80 + 160);
     await ended;
     const gaps = at.slice(1).map((t, i) => t - at[i]!);
-    expect(gaps[1]!).toBeGreaterThan(gaps[0]!);
-    expect(gaps[2]!).toBeGreaterThan(gaps[1]!);
+    expect(gaps).toEqual([20, 40, 80]);
     expect(new Set(since).size).toBe(1);
     expect(since[0]).not.toBeNull();
   });

@@ -21,6 +21,7 @@ import {
 import { company, EDITOR, Engine, InertWebSocket, json, mountBuilder } from "./testkit.tsx";
 import { toastText } from "~/testing.tsx";
 import { healthFrame } from "~/test/health.ts";
+import { settled } from "~/test/settle.ts";
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -29,6 +30,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   sessionStorage.clear();
   clearSavedRevision();
@@ -594,7 +596,7 @@ describe("the strip on screen", () => {
     const viewer = new Promise((resolve) => {
       known = resolve;
     });
-    const { strip } = mountStrip((what) =>
+    const { strip, asked } = mountStrip((what) =>
       what === "viewer"
         ? viewer
         : what === "fleet"
@@ -615,7 +617,7 @@ describe("the strip on screen", () => {
     );
     render(strip({ revisionId: "r-saved", parentRevisionId: "r1", epoch: null }));
     expect(await screen.findByText("The engine is applying it.")).toBeDefined();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await settled(() => asked.length);
     expect(screen.queryByText(unfollowable)).toBeNull();
 
     act(() => known(EDITOR));
@@ -633,7 +635,7 @@ describe("the strip on screen", () => {
     // moment a colleague activated anything. Mutation: drop the strip's
     // pin and this reads the unfollowable sentence after the second push.
     test("a lead's applied save stays applied when this node moves on", async () => {
-      const { recorded, store } = mountStrip((what) =>
+      const { recorded, store, asked } = mountStrip((what) =>
         Promise.resolve(what === "viewer" ? lead : null),
       );
       recordSavedRevision({ revisionId: "r-saved", parentRevisionId: "r1", epoch: null });
@@ -641,7 +643,7 @@ describe("the strip on screen", () => {
       act(() => store.applyHealth(attempt(12, 12, "r-saved", "ok")));
       expect(await screen.findByText("Applied.")).toBeDefined();
       act(() => store.applyHealth(attempt(13, 13, "r-later", "ok")));
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await settled(() => asked.length);
       expect(screen.getByText("Applied.")).toBeDefined();
       expect(screen.queryByText(unfollowable)).toBeNull();
     });
@@ -667,10 +669,13 @@ describe("the strip on screen", () => {
 
     // AN ADMIN'S EPOCH COMES FROM THE FLEET'S ACTIVATION, which names the
     // saved revision only until the next one: a reconnect that read the
-    // fleet again turned an applied save into one activated since.
+    // fleet again turned an applied save into one activated since. On a
+    // clock only the case moves, so the strip's own re-reads stay off it and
+    // the second answer is the reconnect's.
     // Mutation: drop the strip's pin and the second answer reads
     // "Revision r-later has been activated since.".
     test("an Admin's applied save stays applied when the fleet is read after the next activation", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       let fleetAnswer = fleet(
         [node({ id: "a", config_epoch: 7, config_status: "ok", config_revision_id: "r-saved" })],
         7,
@@ -684,7 +689,8 @@ describe("the strip on screen", () => {
       );
       recordSavedRevision({ revisionId: "r-saved", parentRevisionId: "r1", epoch: null });
       render(recorded());
-      expect(await screen.findByText("Applied.")).toBeDefined();
+      await settled(() => asked.length);
+      expect(screen.getByText("Applied.")).toBeDefined();
 
       fleetAnswer = fleet(
         [
@@ -701,11 +707,10 @@ describe("the strip on screen", () => {
       );
       const reads = asked.filter((what) => what === "fleet").length;
       // A reconnect asks the fleet again.
+      act(() => store.setConnected(false));
       act(() => store.setConnected(true));
-      await waitFor(() =>
-        expect(asked.filter((what) => what === "fleet").length).toBeGreaterThan(reads),
-      );
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await settled(() => asked.length);
+      expect(asked.filter((what) => what === "fleet")).toHaveLength(reads + 1);
       expect(screen.getByText("Applied.")).toBeDefined();
       expect(screen.queryByText(/activated since/)).toBeNull();
     });
@@ -714,10 +719,12 @@ describe("the strip on screen", () => {
   // A RECONNECT READS THE FLEET AGAIN, and a node that applied a later epoch
   // before refusing a still later one has not taken the save back. Judged by
   // the epoch a row last attempted, an Admin's "Applied." became "activated
-  // since" on that read. Mutation: leave the applied epoch out of a row's
-  // report and the second answer reads "Revision r-third has been activated
-  // since.".
+  // since" on that read. On a clock only the case moves, so the second
+  // answer is the reconnect's. Mutation: leave the applied epoch out of a
+  // row's report and the second answer reads "Revision r-third has been
+  // activated since.".
   test("an Admin's applied save stays applied when a reconnect reads a node gone on past it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let fleetAnswer = fleet(
       [
         node({
@@ -738,7 +745,8 @@ describe("the strip on screen", () => {
           : Promise.resolve(null),
     );
     render(strip({ revisionId: "r-saved", parentRevisionId: "r1", epoch: 4 }));
-    expect(await screen.findByText("Applied.")).toBeDefined();
+    await settled(() => asked.length);
+    expect(screen.getByText("Applied.")).toBeDefined();
 
     fleetAnswer = fleet(
       [
@@ -756,11 +764,10 @@ describe("the strip on screen", () => {
       "r-third",
     );
     const reads = asked.filter((what) => what === "fleet").length;
+    act(() => store.setConnected(false));
     act(() => store.setConnected(true));
-    await waitFor(() =>
-      expect(asked.filter((what) => what === "fleet").length).toBeGreaterThan(reads),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await settled(() => asked.length);
+    expect(asked.filter((what) => what === "fleet")).toHaveLength(reads + 1);
     expect(screen.getByText("Applied.")).toBeDefined();
     expect(screen.queryByText(/activated since/)).toBeNull();
   });
@@ -772,7 +779,9 @@ describe("the strip on screen", () => {
   // (`useEngineHealth`) in the strip and both verdicts read applying.
   test("a lead's verdict stays where this node's last push put it through a dropped socket", async () => {
     const lead = { login: "dev.person", owner: "dev", handle: "dev", grants: [] };
-    const { strip, store } = mountStrip((what) => Promise.resolve(what === "viewer" ? lead : null));
+    const { strip, store, asked } = mountStrip((what) =>
+      Promise.resolve(what === "viewer" ? lead : null),
+    );
     render(strip({ revisionId: "r-saved", parentRevisionId: "r1", epoch: 4 }));
     const said = (applied: number, status: string) =>
       healthFrame({
@@ -783,7 +792,7 @@ describe("the strip on screen", () => {
     act(() => store.applyHealth(said(3, "error")));
     expect(await screen.findByText(/This node refused this revision/)).toBeDefined();
     act(() => store.setConnected(false));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await settled(() => asked.length);
     expect(screen.getByText(/This node refused this revision/)).toBeDefined();
     expect(screen.queryByText("The engine is applying it.")).toBeNull();
 
@@ -791,7 +800,7 @@ describe("the strip on screen", () => {
     act(() => store.applyHealth(said(4, "ok")));
     expect(await screen.findByText("Applied.")).toBeDefined();
     act(() => store.setConnected(false));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await settled(() => asked.length);
     expect(screen.getByText("Applied.")).toBeDefined();
     expect(screen.queryByText("The engine is applying it.")).toBeNull();
   });
@@ -808,7 +817,7 @@ describe("the strip on screen", () => {
     ["an Admin", EDITOR],
   ])("%s's strip mounted again while the socket is down keeps its Applied.", async (_, viewer) => {
     let engineGone = false;
-    const { strip, store } = mountStrip((what) =>
+    const { strip, store, asked } = mountStrip((what) =>
       what === "viewer"
         ? Promise.resolve(viewer)
         : what !== "fleet"
@@ -847,7 +856,7 @@ describe("the strip on screen", () => {
     act(() => store.setConnected(false));
     engineGone = true;
     render(strip(saved));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await settled(() => asked.length);
     expect(screen.getByText("Applied.")).toBeDefined();
     expect(screen.queryByText("The engine is applying it.")).toBeNull();
   });
