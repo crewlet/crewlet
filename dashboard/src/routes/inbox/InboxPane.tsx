@@ -1695,7 +1695,7 @@ function FoldInPane({
         </ReadingPaneLead>
       )}
       <Text variant="caption" tone="secondary">
-        {`Approved, ${seat} works on it as part of what it is doing for ${requester}, with ${possessive(requester)} apps.`}
+        {`If approved, ${seat} works on it as part of what it is doing for ${requester}, with ${possessive(requester)} apps.`}
       </Text>
       {said && (
         <ReadingPaneOutcome {...landing} tone="done">
