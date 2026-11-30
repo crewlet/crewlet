@@ -230,8 +230,11 @@ func (f *fakeCloudflare) serve(w http.ResponseWriter, r *http.Request) {
 		f.ok(w, map[string]any{"id": testAccount, "name": f.accountName, "type": "standard"}, nil)
 	case "dns":
 		rows := make([]any, 0, len(f.records[id]))
-		for _, r := range f.records[id] {
-			rows = append(rows, r)
+		name, kind := r.URL.Query().Get("name"), r.URL.Query().Get("type")
+		for _, rec := range f.records[id] {
+			if (name == "" || rec["name"] == name) && (kind == "" || rec["type"] == kind) {
+				rows = append(rows, rec)
+			}
 		}
 		f.page(w, r, rows)
 	case "packs":
@@ -263,8 +266,11 @@ func (f *fakeCloudflare) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rows := make([]any, 0, len(f.zones))
+		name := r.URL.Query().Get("name")
 		for _, z := range f.zones {
-			rows = append(rows, map[string]any{"id": z.ID, "name": z.Name, "status": z.Status})
+			if name == "" || z.Name == name {
+				rows = append(rows, map[string]any{"id": z.ID, "name": z.Name, "status": z.Status})
+			}
 		}
 		f.page(w, r, rows)
 	case "list":
