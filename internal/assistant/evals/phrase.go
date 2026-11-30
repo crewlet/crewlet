@@ -2,10 +2,11 @@ package evals
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // Phrase is text a says or shows entry looks for, ignoring case: one string,
@@ -40,12 +41,5 @@ func (p Phrase) in(text string) bool {
 	return false
 }
 
-// String is the phrase as a failure names it: quoted, alternatives joined by
-// "or".
-func (p Phrase) String() string {
-	quoted := make([]string, len(p))
-	for i, s := range p {
-		quoted[i] = strconv.Quote(s)
-	}
-	return strings.Join(quoted, " or ")
-}
+// String is the phrase as a failure names it: each alternative quoted.
+func (p Phrase) String() string { return words.Or(p) }
