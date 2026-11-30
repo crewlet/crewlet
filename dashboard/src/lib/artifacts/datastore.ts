@@ -25,9 +25,16 @@
  * touches, marked pending in the sheet's [SheetPendingEdits] until the engine
  * confirms it. Confirmed, the mark goes and the overlay stays only until the
  * document's own version reaches the write's position, when the canonical body
- * replaces it. Refused, the overlay goes, the cell reverts, and the reason is
- * said on the cell. Each write draws entries of its own, so settling one never
- * touches what a later write of the same cell drew.
+ * replaces it. In a collection the store holds none of (a page writing rows it
+ * never subscribed to), which no push it applies reaches, the read of the
+ * document that follows settles it instead: one at or past the write's
+ * position, or one finding no document this reader may hold (deleted, or in a
+ * collection they may write and not read). It records no version there: the
+ * entry a version is kept on is a collection the store holds, read whole on
+ * every join, which a page that only writes it never asked for. Refused, the
+ * overlay goes, the cell reverts, and the reason is said on the cell. Each
+ * write draws entries of its own, so settling one never touches what a later
+ * write of the same cell drew.
  *
  * # A write nobody could confirm is never reverted
  *
@@ -158,6 +165,14 @@ interface Drawn {
 }
 
 type DrawnCell = Drawn & { value: unknown };
+
+/**
+ * Whether the engine's document has caught up with what a confirmed write drew
+ * there: its version has reached the write's position. Nothing catches up with
+ * a write still out or unconfirmed.
+ */
+const caughtUp = (entry: Drawn, version: number): boolean =>
+  entry.until > 0 && version >= entry.until;
 
 /** One write this tab made: its request, what it draws and the documents it names. */
 interface Write {
@@ -569,6 +584,9 @@ export class ArtifactDataStore {
         const c = this.collections.get(collection);
         c?.docs.delete(id);
         this.gaveWay(collection, id);
+        // AND IN A COLLECTION THE STORE HOLDS NONE OF, what a confirmed write
+        // drew on it: no read of it will bring a version there.
+        if (!c) this.settledByRead(collection, id, null);
       }
     }
     this.settleOverlay();
@@ -635,10 +653,14 @@ export class ArtifactDataStore {
   private applyDoc(collection: string, doc: DataDoc): void {
     // READ, NEWER OR NOT: what the store holds of it is the engine's body,
     // and in a collection it holds none of (a page that writes rows it never
-    // subscribed to) what the write drew is drawn by nobody.
+    // subscribed to) what the write drew is drawn by nobody: a confirmed
+    // write's is settled by the version read, since no other comes there.
     this.gaveWay(collection, doc.id);
     const c = this.collections.get(collection);
-    if (!c) return;
+    if (!c) {
+      this.settledByRead(collection, doc.id, doc.version);
+      return;
+    }
     if ((c.versions.get(doc.id) ?? -1) >= doc.version) return;
     c.versions.set(doc.id, doc.version);
     if (doc.deleted) c.docs.delete(doc.id);
@@ -647,13 +669,27 @@ export class ArtifactDataStore {
 
   /** Drops each overlay value, and each added row, the engine's own document has caught up with. */
   private settleOverlay(): void {
-    const versionOf = (collection: string, id: string) =>
-      this.collections.get(collection)?.versions.get(id) ?? 0;
     for (const drawn of [this.overlay, this.adding]) {
       for (const [key, entry] of drawn) {
-        if (entry.until <= 0) continue;
         const [collection, id] = key.split("\u0000") as [string, string];
-        if (versionOf(collection, id) >= entry.until) drawn.delete(key);
+        const version = this.collections.get(collection)?.versions.get(id) ?? 0;
+        if (caughtUp(entry, version)) drawn.delete(key);
+      }
+    }
+  }
+
+  /**
+   * Settles what confirmed writes drew on one document of a collection the
+   * store holds none of, by a read of it, under [settleOverlay]'s rule
+   * ([caughtUp]) with the version read in place of one kept; `null` is a read
+   * that found no document this reader may hold, which settles every one.
+   */
+  private settledByRead(collection: string, id: string, version: number | null): void {
+    for (const drawn of [this.overlay, this.adding]) {
+      for (const [key, entry] of drawn) {
+        const [c, doc] = key.split("\u0000") as [string, string];
+        if (c !== collection || doc !== id) continue;
+        if (version === null ? entry.until > 0 : caughtUp(entry, version)) drawn.delete(key);
       }
     }
   }
@@ -984,7 +1020,9 @@ export class ArtifactDataStore {
   /**
    * A confirmed write whose push has not come in a few seconds (a socket that
    * dropped as it was answered) reads the documents it wrote, so its overlay
-   * gives way to the engine's body rather than standing in for it.
+   * gives way to the engine's body rather than standing in for it. In a
+   * collection the store holds none of, which no push reaches, this read is
+   * what settles it ([settledByRead]).
    */
   private confirmLater(write: Write, position: number): void {
     setTimeout(() => {

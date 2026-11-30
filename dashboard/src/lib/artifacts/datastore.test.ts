@@ -610,6 +610,93 @@ describe("an edit", () => {
   });
 });
 
+// WHAT A CONFIRMED WRITE DREW STANDS UNTIL THE ENGINE'S DOCUMENT REACHES IT:
+// the version the store keeps, where it holds the collection; where it holds
+// none of it (a page that writes rows it never subscribed to, a form), no push
+// it applies reaches it, so the read the write makes a few seconds on settles
+// it instead, rather than leaving every field and row a page wrote held until
+// its frame goes.
+describe("a confirmed write", () => {
+  const set = (id: string) =>
+    ({ op: "set", collection: "rows", doc: id, fields: { name: id } }) as const;
+  const gone = async (): Promise<DataDoc> => {
+    throw new QueryError("not_found");
+  };
+
+  // Seen through a read of the collection started afterwards, which draws a
+  // row the store still holds while that read is out. Mutation: settle only by
+  // a version the store keeps, and every row the page wrote is still drawn.
+  test("in a collection the store holds none of, is held by nobody once read at it", async () => {
+    vi.useFakeTimers();
+    const answers = [applied(11, 9), applied(12, 10), applied(13, 11)];
+    const found: Record<string, () => Promise<DataDoc>> = {
+      // AT ITS POSITION, AND NONE THE READER MAY HOLD: each settles it.
+      r1: async () => doc("r1", 9, { name: "r1" }),
+      r2: gone,
+      // BELOW IT, a node that has not applied the write: it stands.
+      r3: async () => doc("r3", 8, { name: "before" }),
+    };
+    let first: (found: DataDocPage) => void = () => {};
+    const { s } = store(
+      () => new Promise((resolve) => (first = resolve)),
+      async () => answers.shift() ?? applied(14, 12),
+      {},
+      (id) => found[id]!(),
+      { offersRetry: false },
+    );
+    for (const id of ["r1", "r2", "r3"]) await s.write([set(id)]);
+    await vi.advanceTimersByTimeAsync(3_000);
+    await afterMicrotasks();
+    const loading = s.load("rows");
+    expect(s.docsOf("rows").map((d) => d.doc.id)).toEqual(["r3"]);
+    first(page([], 11));
+    await loading;
+    s.stop();
+  });
+
+  // Mutation: settle a held collection's writes by a read as well, and the
+  // new row vanishes on a read that found nothing before the engine has it.
+  test("in a collection the store holds, still stands until the version it keeps reaches it", async () => {
+    vi.useFakeTimers();
+    const answers = [applied(11, 9), applied(12, 10)];
+    const found: Record<string, () => Promise<DataDoc>> = {
+      r1: async () => doc("r1", 3, { name: "Old" }),
+      r2: gone,
+    };
+    const { s } = store(
+      async () => page([doc("r1", 3, { name: "Old" })], 3),
+      async () => answers.shift() ?? applied(13, 11),
+      {},
+      (id) => found[id]!(),
+      { offersRetry: false },
+    );
+    await s.load("rows");
+    await s.write([{ op: "merge", collection: "rows", doc: "r1", fields: { name: "New" } }]);
+    await s.write([set("r2")]);
+    await vi.advanceTimersByTimeAsync(3_000);
+    await afterMicrotasks();
+    expect(fieldsOf(s, "r1")).toMatchObject({ fields: { name: "New" }, pending: false });
+    expect(fieldsOf(s, "r2")).toMatchObject({ fields: { name: "r2" }, pending: true });
+    const delta = (id: string, version: number, body: Record<string, unknown>) => ({
+      collection: "rows",
+      doc: id,
+      version,
+      body,
+      read: "all" as const,
+      created_by: "maya",
+      updated_by: actor,
+      updated_at: "2026-10-18T10:03:00Z",
+    });
+    s.applyPush({
+      artifact: "a1",
+      deltas: [delta("r1", 9, { name: "New, as stored" }), delta("r2", 10, { name: "r2" })],
+    });
+    expect(fieldsOf(s, "r1")?.fields).toEqual({ name: "New, as stored" });
+    expect(fieldsOf(s, "r2")).toMatchObject({ doc: { version: 10 }, pending: false });
+    s.stop();
+  });
+});
+
 // A WRITE IS KEPT FOR A RETRY ONLY WHERE ITS HOLDER OFFERS ONE. A page's
 // bridge offers none (its host mints a key for every call), so a page's write
 // nobody could confirm is kept for nobody: its documents are read at once,
