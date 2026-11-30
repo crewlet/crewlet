@@ -1,6 +1,7 @@
 package evals
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -67,25 +68,78 @@ func linksSaid(links []*wire.OpenOutsideCard) []string {
 	return out
 }
 
-// judgePlan holds some plan the turn drew to want's kinds, in order, and its
-// fewest steps.
+// judgePlan holds some plan the turn drew to all of want at once: its kinds in
+// order and fewest steps, its change tools in order, its change screens and its
+// values to copy by origin.
 func judgePlan(want ExpectPlan, plans []*wire.PlanCard, fail func(string, ...any)) {
 	if len(plans) == 0 {
 		fail("plan: the turn drew no plan")
 		return
 	}
-	for _, plan := range plans {
-		next := 0
-		for _, s := range plan.Steps {
-			if next < len(want.Kinds) && s.Kind == want.Kinds[next] {
-				next++
+	if slices.ContainsFunc(plans, func(p *wire.PlanCard) bool { return planHolds(want, p) }) {
+		return
+	}
+	fail("plan: no plan has %s", words.And(planSaid(want)))
+}
+
+// planHolds reports whether plan holds every part of want.
+func planHolds(want ExpectPlan, plan *wire.PlanCard) bool {
+	var kinds []wire.PlanStepKind
+	var tools, screens []string
+	var copies []wire.PlanCopy
+	for _, s := range plan.Steps {
+		kinds = append(kinds, s.Kind)
+		if c := s.Change; c != nil {
+			tools = append(tools, c.Tool)
+			if c.Screen != nil {
+				screens = append(screens, c.Screen.Screen)
 			}
 		}
-		if next == len(want.Kinds) && len(plan.Steps) >= want.MinSteps {
-			return
+		copies = append(copies, s.Copy...)
+	}
+	return inOrder(kinds, want.Kinds) && len(plan.Steps) >= want.MinSteps && inOrder(tools, want.Changes) &&
+		!slices.ContainsFunc(want.Screens, func(w string) bool { return !slices.Contains(screens, w) }) &&
+		!slices.ContainsFunc(want.Copies, func(w ExpectCopy) bool {
+			return !slices.ContainsFunc(copies, func(c wire.PlanCopy) bool {
+				return c.Origin == w.Origin && (w.Value == "" || strings.EqualFold(c.Value, w.Value))
+			})
+		})
+}
+
+// inOrder reports whether want appears in got in its order, others between.
+func inOrder[E comparable](got, want []E) bool {
+	next := 0
+	for _, g := range got {
+		if next < len(want) && g == want[next] {
+			next++
 		}
 	}
-	fail("plan: no plan has %s in order and at least %d steps", words.And(kindsSaid(want.Kinds)), want.MinSteps)
+	return next == len(want)
+}
+
+// planSaid is want as a failure names it.
+func planSaid(want ExpectPlan) []string {
+	var out []string
+	if len(want.Kinds) > 0 {
+		out = append(out, "steps "+words.And(kindsSaid(want.Kinds))+" in order")
+	}
+	if want.MinSteps > 0 {
+		out = append(out, fmt.Sprintf("at least %d steps", want.MinSteps))
+	}
+	if len(want.Changes) > 0 {
+		out = append(out, "changes by "+words.And(want.Changes)+" in order")
+	}
+	for _, s := range want.Screens {
+		out = append(out, "a change shown on "+s)
+	}
+	for _, c := range want.Copies {
+		said := "a value to copy from " + string(c.Origin)
+		if c.Value != "" {
+			said += " (" + c.Value + ")"
+		}
+		out = append(out, said)
+	}
+	return out
 }
 
 func kindsSaid(kinds []wire.PlanStepKind) []string {

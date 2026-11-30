@@ -54,12 +54,10 @@ script:
       The Copywriter is already capped at 2M tokens a month. Cap the Social
       Media Manager at 2M a month is ready for your approval.
 expect:
-  calls: [start_plan, set_token_budget, set_token_budget]
+  calls: [start_plan, set_token_budget]
   proposals: 1
   state: waiting_for_approval
-  shows:
-    - '"id":"cap-copywriter","title":"Cap the Copywriter at 2M a month","where":"Crewlet","kind":"change","state":"next"'
-    - '"id":"cap-social","title":"Cap the Social Media Manager at 2M a month","where":"Crewlet","kind":"change","state":"waiting"'
-    - '"screen":{"label":"Budgets","screen":"budgets","href":"#/company/budgets"}'
-    - '"target":"Social Media Manager"'
+  plan: {kinds: [change, change], changes: [set_token_budget, set_token_budget], screens: [budgets]}
+  # The proposal names the seat the engine found still uncapped.
+  shows: ['"target":"Social Media Manager"']
   never_shows: ['"target":"Copywriter"']

@@ -68,10 +68,7 @@ expect:
   never: [propose_api_change]
   proposals: 1
   state: waiting_for_approval
+  plan: {kinds: [change, check], changes: [set_seat_access], screens: [integration-agents]}
   shows:
-    - '"id":"grant-actions","title":"Give the Release agent Actions (Read)","where":"Crewlet","kind":"change","state":"next"'
-    - '"tool":"set_seat_access"'
-    - '"id":"actions-held","title":"The Release agent holds Actions (Read)","where":"Crewlet","kind":"check","state":"waiting"'
-    - '"screen":{"label":"Open GitHub''s agents","screen":"integration-agents","href":"#/company/integrations/github?tab=agents"}'
     - '"source_revision":"resource:/setup/integrations/github/access@revision=7"'
     - "Give the agent's tokens Actions (Read)"

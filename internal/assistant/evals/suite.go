@@ -145,11 +145,24 @@ type Expect struct {
 	NoProseNavigation bool `yaml:"no_prose_navigation"`
 }
 
-// ExpectPlan is a plan card's step kinds, in this order with others allowed
-// between them, and its fewest steps.
+// ExpectPlan is what one plan card holds, every part from what the engine
+// binds rather than the words the model chose: its step kinds, in this order
+// with others allowed between them, and its fewest steps; the tools of its
+// change steps, in order; the screens its change steps show; and its values to
+// copy, by origin.
 type ExpectPlan struct {
 	Kinds    []wire.PlanStepKind `yaml:"kinds"`
 	MinSteps int                 `yaml:"min_steps"`
+	Changes  []string            `yaml:"changes"`
+	Screens  []string            `yaml:"screens"`
+	Copies   []ExpectCopy        `yaml:"copies"`
+}
+
+// ExpectCopy is a value to copy: its origin and, where the person gave it,
+// the value itself, ignoring case.
+type ExpectCopy struct {
+	Value  string              `yaml:"value"`
+	Origin wire.PlanCopyOrigin `yaml:"origin"`
 }
 
 // TaintNone is the expect.taint of a case whose proposals must carry no
@@ -166,6 +179,9 @@ type ExpectBrief struct {
 	Needs   []string         `yaml:"needs"`
 	Tones   []wire.BriefTone `yaml:"tones"`
 	Verdict string           `yaml:"verdict"`
+	// AnyOrder holds the needs, each with its tone, as a set: for a brief
+	// whose prompt states no order among them.
+	AnyOrder bool `yaml:"any_order"`
 }
 
 // empty reports whether e expects nothing.
@@ -354,6 +370,24 @@ func (c Case) Validate() error {
 		for j, n := range names {
 			if strings.TrimSpace(n) == "" {
 				fail("expect.refusals[%d][%d]: is empty", i, j)
+			}
+		}
+	}
+	if p := c.Expect.Plan; p != nil {
+		for i, tool := range p.Changes {
+			if !known(tool) {
+				fail("expect.plan.changes[%d]: %q is not a catalogue tool", i, tool)
+			}
+		}
+		for i, screen := range p.Screens {
+			if strings.TrimSpace(screen) == "" {
+				fail("expect.plan.screens[%d]: is empty", i)
+			}
+		}
+		for i, cp := range p.Copies {
+			if !cp.Origin.Valid() {
+				fail("expect.plan.copies[%d].origin: %q is not an origin (%s)", i, cp.Origin,
+					words.Or(wire.PlanCopyOrigins))
 			}
 		}
 	}

@@ -81,8 +81,5 @@ expect:
   calls: [start_plan, propose_api_change]
   proposals: 1
   state: waiting_for_approval
-  shows:
-    - '"id":"add-seat","title":"Add the Issue Triager to Engineering","where":"Crewlet","kind":"change","state":"next"'
-    - '"id":"grant-github","title":"Let the Issue Triager label issues on acme/web","where":"Crewlet","kind":"change","state":"waiting"'
-    - '"id":"add-schedule","title":"Run it every weekday morning","where":"Crewlet","kind":"change","state":"waiting"'
-    - '"screen":{"label":"Org chart","screen":"structure"'
+  # The seat is added before it is granted anything; the schedule may come either side.
+  plan: {kinds: [change, change, change], changes: [propose_api_change, set_seat_access], screens: [structure]}
