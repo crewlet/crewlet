@@ -125,7 +125,7 @@ func (f *fakeTracker) RecordWatch(_ context.Context, opID string, rec worklet.Wa
 		}
 		switch rec.Event {
 		case worklet.WatchChanged:
-			if w.First == nil {
+			if w.First == nil && rec.Result.Outcome != worklet.WatchRunErrored {
 				w.First = rec.Result
 			}
 			w.Last = rec.Result
@@ -304,5 +304,9 @@ func TestAKeptResultIsTheChecksResult(t *testing.T) {
 		if !check.Outcome(o).Valid() || check.Outcome(o) == check.OutcomeError {
 			t.Errorf("a seat's answer %q is not one of check's outcomes a seat may give", o)
 		}
+	}
+	if worklet.WatchRunErrored != string(check.OutcomeError) {
+		t.Errorf("worklet keeps %q out of a watch's baseline, and check's error is %q",
+			worklet.WatchRunErrored, check.OutcomeError)
 	}
 }
