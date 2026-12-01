@@ -199,3 +199,55 @@ func errNoParkedState(ok bool) error {
 	}
 	return errors.New("the row carries no parked turn state")
 }
+
+// RunsStopped is what [Engine.StopHeldRuns] did: the seats whose launching and
+// running runs it ended, and the seats it could not stop yet.
+type RunsStopped struct {
+	Seats  []string
+	Failed []string
+}
+
+// StopHeldRuns ends the launching and running runs of every seat this node
+// holds, recorded as stop: the operate surface's stop of every box. It pauses
+// no seat, so a seat's next turn may launch again; a seat held elsewhere is
+// its holder's to stop. A seat taken from this node meanwhile is not counted.
+func (e *Engine) StopHeldRuns(ctx context.Context, stop sandbox.RunStop) RunsStopped {
+	out := RunsStopped{Seats: []string{}, Failed: []string{}}
+	rt := e.sandbox.Load()
+	if rt == nil {
+		return out
+	}
+	for _, handle := range e.heldSeats() {
+		switch err := rt.coordinator.StopSeat(ctx, handle, stop); {
+		case err == nil:
+			out.Seats = append(out.Seats, handle)
+		case errors.Is(err, sandbox.ErrSeatNotHeld):
+		default:
+			out.Failed = append(out.Failed, handle)
+			log.WarnContext(ctx, "seat_runs_not_stopped", "seat", handle, "by", stop.By,
+				"error", err, "detail", "the seat's executor could not be stopped yet; "+
+					"ask again, or it ends with the run's own deadline")
+		}
+	}
+	return out
+}
+
+// heldSeats is the handles of the seats this node holds: its seat host's, or,
+// on a node with no seat host, every agent seat of the company, all of which it
+// holds ([Engine.launchFence]).
+func (e *Engine) heldSeats() []string {
+	if e.node != nil {
+		return e.node.Host().Held()
+	}
+	c := e.Company()
+	if c == nil || c.Org == nil {
+		return nil
+	}
+	var handles []string
+	for role := range c.Org.AllRoles() {
+		if c.Org.AgentSeatByHandle(role.Handle()) != nil {
+			handles = append(handles, role.Handle())
+		}
+	}
+	return handles
+}
