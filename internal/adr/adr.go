@@ -126,6 +126,14 @@ var Unenforced = []Exemption{
 			"a third reader appears; with two, it would assert what the " +
 			"variable names already do.",
 	},
+	{
+		ID: "ADR-0185",
+		Why: "The record admits a sign-in the engine does not serve yet, so " +
+			"there is no issuer flow, logout route or re-check for a gate to " +
+			"look at. Its gates are the tests the record's test plan lists, " +
+			"which land with the implementation and take this entry off the " +
+			"list in the same change.",
+	},
 }
 
 // Exemption is one record that no gate holds, and the case for that.
