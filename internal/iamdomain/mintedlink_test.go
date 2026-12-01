@@ -1,7 +1,10 @@
 package iamdomain_test
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +13,14 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 )
+
+// mintedSecret is a link secret as an issuer must mint one: 32 bytes from a
+// CSPRNG, base64url without padding.
+func mintedSecret() string {
+	raw := make([]byte, 32)
+	_, _ = rand.Read(raw)
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
 
 // mintedFounder is an invitation onto founder under a link its issuer minted,
 // asked only while nobody is enrolled.
@@ -35,7 +46,7 @@ func TestAMintedLinkInvitesTheFirstPersonOnce(t *testing.T) {
 	rig := newWriteRig(t)
 	founder := rig.vacantSeat("founder")
 	id := uuid.Must(uuid.NewV7()).String()
-	const secret = "a-secret-the-issuer-minted-and-delivers"
+	secret := mintedSecret()
 	node := nodeWriter(rig)
 
 	var issued iamdomain.InviteIssued
@@ -77,7 +88,7 @@ func TestAMintedLinkInvitesTheFirstPersonOnce(t *testing.T) {
 	again := uuid.Must(uuid.NewV7()).String()
 	err := rig.draining(func() error {
 		_, err := node.Invite(t.Context(), mintedFounder(rig.vacantSeat("second"), again,
-			"another-secret-the-issuer-minted"))
+			mintedSecret()))
 		return err
 	})
 	if !errors.Is(err, iamdomain.ErrClaimed) {
@@ -107,10 +118,103 @@ func TestAMintedLinkOfTheWrongShapeIsRefused(t *testing.T) {
 			m.Link.Verifier = "not-a-digest"
 			return m
 		},
+		"an id spelled upper case": func(m iamdomain.InviteMint) iamdomain.InviteMint {
+			m.Link.ID = strings.ToUpper(m.Link.ID)
+			m.OpID = m.Link.ID
+			return m
+		},
 	} {
 		_, err := nodeWriter(rig).Invite(t.Context(), mint(mintedFounder(founder, id, "s")))
 		if !errors.Is(err, iamdomain.ErrInvalid) {
 			t.Errorf("%s: %v, want ErrInvalid", name, err)
 		}
+	}
+}
+
+// A FIRST-PERSON INVITATION IS REFUSED AT ITS REDEMPTION once anybody is
+// enrolled, not only at its issue: a person enrolled meanwhile spends it.
+//
+// Mutation: ask only at the issue, and the link redeems as admin beside them.
+func TestAFirstPersonInvitationIsSpentByAnybodyJoining(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	founder := rig.vacantSeat("founder")
+	id, secret := uuid.Must(uuid.NewV7()).String(), mintedSecret()
+	node := nodeWriter(rig)
+	if err := rig.draining(func() error {
+		_, err := node.Invite(t.Context(), mintedFounder(founder, id, secret))
+		return err
+	}); err != nil {
+		t.Fatalf("the minted invitation was refused: %v", err)
+	}
+	rig.drain()
+	if err := rig.draining(func() error {
+		_, err := node.Create(t.Context(), iamdomain.Creation{
+			PersonID: uuid.Must(uuid.NewV7()).String(), Kind: iam.KindPerson,
+			Stage: iam.StageActive, Name: "Priya Shah", Email: "priya@example.com",
+			Login: "priya.shah", Seat: rig.vacantSeat("priya"),
+			LinkExpiresAt: brokerAt.Add(168 * time.Hour), OpID: operationKey(), Reason: "a hire",
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("create somebody: %v", err)
+	}
+	rig.drain()
+	person := uuid.Must(uuid.NewV7()).String()
+	err := rig.draining(func() error {
+		_, err := node.Redeem(t.Context(), iamdomain.Redemption{
+			PersonID: person, Stage: iam.StageActive, Name: "The founder",
+			Email: "founder@example.com", Login: "the.founder", Password: aPassword(),
+			Grants: []iam.Grant{iam.GrantAdmin}, Seat: founder,
+			Invitation: id, InvitationSecret: secret,
+			OpID: "op-redeem-" + person, Reason: "redeemed late",
+		})
+		return err
+	})
+	if err == nil {
+		t.Fatal("a first-person invitation redeemed after somebody had joined")
+	}
+}
+
+// A MINTED LINK ASKED AGAIN WITH ANOTHER DIGEST IS ANOTHER INVITATION, refused
+// under the same key, so a rotated secret never leaves the old one working.
+//
+// Mutation: compare the address, grants and seat alone, and the second ask
+// is answered as the first.
+func TestAMintedLinkAskedWithAnotherDigestIsRefused(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	founder := rig.vacantSeat("founder")
+	id := uuid.Must(uuid.NewV7()).String()
+	node := nodeWriter(rig)
+	if err := rig.draining(func() error {
+		_, err := node.Invite(t.Context(), mintedFounder(founder, id, mintedSecret()))
+		return err
+	}); err != nil {
+		t.Fatalf("the minted invitation was refused: %v", err)
+	}
+	rig.drain()
+	err := rig.draining(func() error {
+		_, err := node.Invite(t.Context(), mintedFounder(founder, id, mintedSecret()))
+		return err
+	})
+	if !errors.Is(err, iamdomain.ErrOperationReused) {
+		t.Fatalf("the same id with another digest answered %v, want ErrOperationReused", err)
+	}
+}
+
+// A SECRET OF ANY OTHER SHAPE IS NEVER ADMITTED, whatever digest was stored:
+// an outside issuer's secret is held to the 32 bytes the engine's own carry.
+func TestOnlyAWholeSecretIsAdmitted(t *testing.T) {
+	t.Parallel()
+	for _, secret := range []string{"short", mintedSecret() + "=", mintedSecret()[:42], strings.Repeat("!", 43)} {
+		row := iamdomain.InvitationRow{Verifier: iamdomain.InvitationVerifier(secret)}
+		if row.Admits(secret) {
+			t.Errorf("a secret %q of the wrong shape was admitted", secret)
+		}
+	}
+	whole := mintedSecret()
+	if !(iamdomain.InvitationRow{Verifier: iamdomain.InvitationVerifier(whole)}).Admits(whole) {
+		t.Error("a whole secret was refused")
 	}
 }

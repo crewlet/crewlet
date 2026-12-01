@@ -773,6 +773,14 @@ func (w *Writer) redeemable(ctx context.Context, tx *sql.Tx,
 		return "", forbidden("this invitation has expired").
 			about("invitation %s", e.invitation)
 	}
+	if invitation.FirstPerson {
+		// ASKED AGAIN AT THE REDEMPTION, not only at the issue: a person
+		// enrolled meanwhile spends a first-person invitation unredeemed.
+		if err = claimedBefore(ctx, tx, InviteMint{Unclaimed: true}); err != nil {
+			return "", forbidden("this invitation was for the company's first "+
+				"person, and somebody has joined").about("invitation %s", e.invitation)
+		}
+	}
 	// Read through [iam.Expand]: admin offers every app, and a newer peer's
 	// unknown name is kept and ignored rather than refusing the link.
 	offered := iam.Expand(invitation.Grants)
@@ -1922,7 +1930,7 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 		V: DocumentVersion, ID: id, EmailBlind: blind, Sealed: sealed,
 		InvitedBy: w.Actor, Grants: in.Grants,
 		Verifier: verifier, Seat: seat,
-		ExpiresAt: in.ExpiresAt,
+		ExpiresAt: in.ExpiresAt, FirstPerson: in.Unclaimed,
 	})
 	if err != nil {
 		return InviteIssued{}, err
@@ -2077,7 +2085,7 @@ func (w *Writer) issuedBefore(ctx context.Context, tx *sql.Tx, id, blind, seat s
 	}
 	switch {
 	case held != blind || !sameGrants(stored.Grants, in.Grants) ||
-		stored.Seat != seat:
+		stored.Seat != seat || (in.Link != nil && stored.Verifier != in.Link.Verifier):
 		return fmt.Errorf("%w: it sent an invitation with different "+
 			"details. Use a new key for a new invitation", ErrOperationReused)
 	case redeemed != 0:
@@ -2223,7 +2231,8 @@ var ErrClaimed = errors.New("iamdomain: somebody is already enrolled in this com
 // operation key, so a retry is the same operation.
 func inviteLink(blinder *Blinder, in InviteMint) (id, secret, verifier string, err error) {
 	if link := in.Link; link != nil {
-		if _, err = operationKey(link.ID); err != nil || in.OpID != link.ID {
+		key, keyErr := operationKey(link.ID)
+		if err = keyErr; err != nil || key.String() != link.ID || in.OpID != link.ID {
 			return "", "", "", fmt.Errorf("%w: a minted invitation link's id is "+
 				"a UUIDv7 and the operation key", ErrInvalid)
 		}

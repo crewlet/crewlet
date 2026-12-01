@@ -312,7 +312,7 @@ func (b *Bootstrap) Validate() error {
 	p.wrap(b.Artifacts.validate(field("artifacts")))
 	p.wrap(b.Dictation.validate(field("dictation")))
 	p.wrap(b.Operate.validate(field("operate")))
-	p.wrap(b.Operate.validateAgainst(field("operate"), b.API.Auth.Tokens))
+	p.wrap(b.Operate.validateAgainst(field("operate"), b.API.Auth.Tokens, b.API.Auth.Founder))
 	p.wrap(b.validateObjectReservation())
 	p.wrap(b.validateTopology())
 	p.wrap(b.ValidateListeners())

@@ -758,6 +758,9 @@ type InvitationRow struct {
 	// Vouched is [ResetRow.Vouched], for [Reader.InvitationByID]: false on a
 	// listing, which does not ask.
 	Vouched bool
+
+	// FirstPerson is [Invitation.FirstPerson].
+	FirstPerson bool
 }
 
 // Admits reports whether a secret presented with this invitation's id is the
@@ -772,7 +775,7 @@ func (i InvitationRow) Admits(secret string) bool {
 // invitationAdmits is [InvitationRow.Admits]' comparison and [Writer.Redeem]'s:
 // one function, so the route and the record cannot disagree about a secret.
 func invitationAdmits(verifier, secret string) bool {
-	if verifier == "" || secret == "" {
+	if verifier == "" || !InvitationSecretShaped(secret) {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(InvitationVerifier(secret)),
@@ -1017,6 +1020,7 @@ func scanInvitation(scan func(...any) error) (InvitationRow, error) {
 	out.InvitedBy = doc.InvitedBy
 	out.Grants = doc.Grants
 	out.Verifier = doc.Verifier
+	out.FirstPerson = doc.FirstPerson
 	out.CreatedAt = fromMillis(created)
 	out.ExpiresAt = fromMillis(expires)
 	out.RedeemedAt = fromMillis(redeemed)

@@ -146,6 +146,10 @@ type Invitation struct {
 	// nodes reach the same verdict.
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
 
+	// FirstPerson marks an invitation asked only while nobody is enrolled
+	// ([InviteMint.Unclaimed]): its redemption is refused once anybody is.
+	FirstPerson bool `json:"first_person,omitempty"`
+
 	Extra map[string]json.RawMessage `json:"-"`
 }
 

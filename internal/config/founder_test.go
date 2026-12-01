@@ -68,3 +68,32 @@ func TestAFounderSeedThatCannotIssueIsRefused(t *testing.T) {
 		t.Errorf("the unset seed is refused: %v", err)
 	}
 }
+
+// ONE SECRET IS NEVER BOTH THE OPERATE CREDENTIAL AND THE FOUNDER'S LINK: the
+// grant's holder would hold the company's first administrator's link too.
+func TestTheOperateGrantSharesNoSecretWithTheFounderSeed(t *testing.T) {
+	seed := aFounder()
+	o := Operate{CredentialSHA256: seed.InvitationSHA256, AllowedSources: []string{"10.0.0.0/8"},
+		BackupDir: "/out"}
+	if err := o.validateAgainst(field("operate"), nil, seed); !errors.Is(err, ErrConflict) {
+		t.Errorf("a grant sharing the founder link's digest answered %v, want a conflict", err)
+	}
+}
+
+// A SEEDED NODE THAT HOLDS NO TOKEN AND REFUSES ADMIN IS WARNED ABOUT: nobody
+// can administer the company through it.
+func TestASeededNodeRefusingAdminIsWarnedAbout(t *testing.T) {
+	b := serving()
+	b.API.Auth.Tokens = nil
+	b.API.Auth.Founder = aFounder()
+	b.API.Auth.Admin = "refuse"
+	found := false
+	for _, w := range b.Warnings() {
+		if w.Path == "api.auth.admin" && strings.Contains(w.Message, "nobody can administer") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no warning names api.auth.admin: %+v", b.Warnings())
+	}
+}

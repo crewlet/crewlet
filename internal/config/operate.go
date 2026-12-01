@@ -153,12 +153,17 @@ func isSHA256Hex(value string) bool {
 }
 
 // validateAgainst refuses a grant whose credential is also an api.auth.tokens
-// value: that token would open the operate routes, and the grant would hold
-// whatever the token holds.
-func (o *Operate) validateAgainst(path Path, tokens []APIToken) error {
+// value (that token would open the operate routes, and the grant would hold
+// whatever the token holds) or the founder seed's link secret.
+func (o *Operate) validateAgainst(path Path, tokens []APIToken, founder FounderSeed) error {
 	var p problems
 	if !o.Serves() {
 		return nil
+	}
+	if founder.InvitationSHA256 != "" && founder.InvitationSHA256 == o.CredentialSHA256 {
+		p.add(at(path, "credential_sha256"), ErrConflict,
+			"is api.auth.founder.invitation_sha256. Give the operate grant a "+
+				"credential of its own")
 	}
 	for i, t := range tokens {
 		sum := sha256.Sum256([]byte(t.Token))

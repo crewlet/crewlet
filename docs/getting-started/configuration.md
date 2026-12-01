@@ -1672,8 +1672,8 @@ api:
       seat: founder     # a human seat the company declares
       invitation_id: "${CREWLET_FOUNDER_INVITATION_ID}"         # a UUIDv7
       invitation_sha256: "${CREWLET_FOUNDER_INVITATION_SHA256}" # of the link's
-                        #   secret, which whatever runs the engine mints and
-                        #   delivers; never the secret
+                        #   secret (32 random bytes, base64url, 43 characters),
+                        #   which whatever runs the engine mints and delivers
 
 logging:
   level: info       # debug, info (default), warn, error

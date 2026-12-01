@@ -660,7 +660,7 @@
               "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
             }
           ],
-          "description": "Lowercase hex SHA-256 of the invitation link's secret, which whatever runs the engine mints and delivers. The secret is never written here.",
+          "description": "Lowercase hex SHA-256 of the invitation link's secret, which whatever runs the engine mints (32 bytes from a cryptographic random source, base64url without padding, 43 characters) and delivers. The secret is never written here.",
           "type": [
             "string",
             "number",
