@@ -59,6 +59,10 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 	// not inside it: see [Engine.applyCodeRepos].
 	e.applyCodeRepos(ctx, c, c.ActivatedAt)
 	steps = append(steps, "code_repos")
+	// The first person, while nobody is enrolled: the seat must be the
+	// company's, so it follows the chart. See founder.go.
+	e.seedFounder(ctx, c)
+	steps = append(steps, "founder_seed")
 
 	if e.node != nil {
 		// Unconditional because it converges: it asks the broker what is
