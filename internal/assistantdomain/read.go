@@ -788,12 +788,8 @@ type BrowserCutoffs struct {
 }
 
 // ParkedPast nominates parked turns none of whose proposals still holds them
-// at now, the longest parked first, at most limit of them: the expiry
-// backstop's question. It is internal/assistant/proposal.Lapsed in SQL, the
-// browser windows as browser says: a settled proposal never holds its turn,
-// so an earlier answered call cannot keep a later unanswered one's turn
-// parked. It only nominates: Lapsed decides again, and the close is
-// arbitrated.
+// at now, oldest first, at most limit: internal/assistant/proposal.Lapsed in
+// SQL, the browser windows as browser says. Lapsed decides each one again.
 func (r *Reader) ParkedPast(ctx context.Context, now time.Time, browser BrowserCutoffs, limit int) ([]TurnRef, error) {
 	if limit <= 0 {
 		return nil, invalid("a parked listing names how many it wants")

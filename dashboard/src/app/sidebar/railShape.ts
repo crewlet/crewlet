@@ -79,10 +79,8 @@ export function toggleRailShape(): void {
 let browserOpen = false;
 
 /**
- * Fold the rail when the desktop app's browser opens, and give the reader's
- * choice back when it closes. ONLY THE EDGE FOLDS: the app reports its layout
- * on every resize, and one while the browser is open never takes back a
- * choice the reader made since.
+ * Fold the rail when the desktop app's browser opens and give the reader's
+ * choice back when it closes. ONLY THE EDGE FOLDS: the app reports every resize.
  */
 export function foldForBrowser(open: boolean): void {
   if (open === browserOpen) return;
