@@ -25,8 +25,9 @@ export interface StepUpload {
 /** One step's scope, as the tab that started it holds it. */
 export interface BrowserStepScope {
   scopeId: string;
-  /** The Ask Crewlet turn working the step, "" until the engine names it. */
+  /** The Ask Crewlet turn working the step, and its conversation, "" until the engine names it. */
   turn: string;
+  conversation: string;
   /** The integration whose setup form the step's file goes on. */
   kind: string;
   /** Where a downloaded file goes, null for a step that yields none. */
@@ -92,6 +93,7 @@ function readHeld(raw: object): Scopes {
     const upload = uploadOf(s.upload);
     if (
       typeof s.turn === "string" &&
+      typeof s.conversation === "string" &&
       typeof s.kind === "string" &&
       upload !== undefined &&
       strings(s.attached) &&
@@ -100,6 +102,7 @@ function readHeld(raw: object): Scopes {
       out[id] = {
         scopeId: id,
         turn: s.turn,
+        conversation: s.conversation,
         kind: s.kind,
         upload,
         attached: s.attached,
@@ -119,18 +122,27 @@ function write(stored: Stored): void {
 }
 
 /** Hold a step this tab started. */
-export function holdScope(scope: Omit<BrowserStepScope, "turn" | "attached" | "downloaded">): void {
+export function holdScope(
+  scope: Omit<BrowserStepScope, "turn" | "conversation" | "attached" | "downloaded">,
+): void {
   const stored = read();
-  stored.held[scope.scopeId] = { ...scope, turn: "", attached: [], downloaded: [] };
+  stored.held[scope.scopeId] = {
+    ...scope,
+    turn: "",
+    conversation: "",
+    attached: [],
+    downloaded: [],
+  };
   write(stored);
 }
 
-/** Name the turn working the step held under `scopeId`. */
-export function bindTurn(scopeId: string, turn: string): void {
+/** Name the turn working the step held under `scopeId`, and its conversation. */
+export function bindTurn(scopeId: string, conversation: string, turn: string): void {
   const stored = read();
   const s = stored.held[scopeId];
   if (!s) return;
   s.turn = turn;
+  s.conversation = conversation;
   write(stored);
 }
 
@@ -138,6 +150,20 @@ export function bindTurn(scopeId: string, turn: string): void {
 export function scopesOfTurn(turn: string): string[] {
   return Object.values(read().held)
     .filter((s) => s.turn === turn)
+    .map((s) => s.scopeId);
+}
+
+/**
+ * The scopes this tab holds bound to a turn other than `keep.turn`, or to a
+ * conversation other than `keep.conversation` (null: to any).
+ */
+export function scopesBesides(keep: { turn: string } | { conversation: string | null }): string[] {
+  return Object.values(read().held)
+    .filter(
+      (s) =>
+        s.turn !== "" &&
+        ("turn" in keep ? s.turn !== keep.turn : s.conversation !== keep.conversation),
+    )
     .map((s) => s.scopeId);
 }
 

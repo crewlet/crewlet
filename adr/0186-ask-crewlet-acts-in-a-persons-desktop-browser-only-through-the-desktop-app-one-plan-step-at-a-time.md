@@ -61,9 +61,10 @@ the person's say over every risky step there.
   answer to `browser_end` and on a refusal whose code ends the scope
   (`unavailable`, `cancelled`, the dashboard's `ASSISTANT_BROWSER_ENDING_CODES`):
   the tab ends the scope in the app and lets it go, and the engine offers no
-  browser tool after it. The tab also ends a step's scope when it is refused
-  the turn, leaves the conversation before the turn starts, or sees the turn
-  end in any way.
+  browser tool after it. The tab also ends a step's scope when the turn is
+  refused, when it leaves the step's conversation or a newer turn takes the
+  step's place, when the engine never heard its report, and when it sees the
+  turn end in any way; a call for a scope it saw end is answered as over.
 - **Nothing on a page is the engine's.** What the browser reads is fenced as a
   browser page at external trust and taints the turn, so a change it proposes
   afterwards is held to what the person asked about, and every write is still

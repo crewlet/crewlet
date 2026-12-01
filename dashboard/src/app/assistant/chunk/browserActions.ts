@@ -238,8 +238,8 @@ export async function takeBrowserAction(
     ...(attached.length > 0 ? { attached } : {}),
     ...(downloads.length > 0 ? { downloads } : {}),
   };
-  // THE APP'S ANSWER IS ITS OWN STATEMENT; a report the engine never heard
-  // leaves the turn waiting until the call's own expiry.
+  // THE APP'S ANSWER IS ITS OWN STATEMENT. A report the engine never heard
+  // leaves the turn to the backstop, so the step's scope ends here.
   await sendOnce(
     action.action_id,
     {
@@ -258,7 +258,7 @@ export async function takeBrowserAction(
     },
     report,
     wait,
-  ).catch(() => {});
+  ).catch(() => void endScope(scopeId));
   return true;
 }
 

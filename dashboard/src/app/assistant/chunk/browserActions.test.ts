@@ -177,6 +177,30 @@ test("a call for a scope this tab saw end is reported over and never run", async
   expect(reports[1]).toMatchObject({ state: "blocked", browser: { code: "unavailable" } });
 });
 
+// A REPORT THE ENGINE NEVER HEARD LEAVES THE TURN TO THE BACKSTOP, so the
+// step's scope ends in the app. Mutation: drop the failure and the app keeps
+// working a step whose turn is closing.
+test("a report the engine never heard ends the step's scope", async () => {
+  const invoke = app(["browser.read", "browser.end"], async (method: unknown) =>
+    method === "browser.end"
+      ? { ended: true }
+      : {
+          snapshotId: "s",
+          url: "https://example.com/",
+          title: "T",
+          viewport: { width: 1, height: 1 },
+        },
+  );
+  holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
+  const refusing = vi.fn(async (_id: string, body: AssistantActionReport) => {
+    if (body.state !== "applying") throw new Error("unreachable");
+    reports.push(body);
+  });
+  await takeBrowserAction(action("browser.read", { outline: true }), { report: refusing, wait });
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: scope }));
+  expect(scopeOf(scope)).toBeNull();
+});
+
 // THE STEP'S LAST REPORT CARRIES ITS FILES: they are taken before the scope is
 // let go. Mutation: let go first and the names are lost with it.
 test("the files a step noted before it ended are named in the end's report", async () => {

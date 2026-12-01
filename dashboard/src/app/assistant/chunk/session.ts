@@ -63,7 +63,7 @@ import { CONVERSATION_ID, writeTab } from "../tab.ts";
 import { pageSnapshot, undoPageAction, type PageSnapshot } from "../context.ts";
 import { withView } from "../view.ts";
 import { endScopesOf, isBrowserCall, takeBrowserAction } from "./browserActions.ts";
-import { bindTurn, endScope } from "~/lib/desktop/scopes.ts";
+import { bindTurn, endScope, scopesBesides } from "~/lib/desktop/scopes.ts";
 import { takeAction } from "./pageActions.ts";
 import { emit } from "../bus.ts";
 import { openInApp } from "./openInApp.ts";
@@ -180,6 +180,7 @@ function heard(data: unknown): void {
     if (view.id !== told.conversation && view.opening?.id !== told.conversation) return;
     generation += 1;
     closeStreams();
+    endScopesBesides({ conversation: null });
     dispatch({ type: "deleted", id: told.conversation });
     return;
   }
@@ -614,8 +615,10 @@ export async function send(
       { id, opKey: key },
     );
     if (mine !== generation) return;
-    if (browser) bindTurn(browser.scope_id, accepted.turn_id);
+    if (browser) bindTurn(browser.scope_id, id, accepted.turn_id);
     bound = true;
+    // THE CONVERSATION'S EARLIER TURN IS OVER (superseded, or ended unseen).
+    endScopesBesides({ turn: accepted.turn_id });
     asked.add(accepted.turn_id);
     askedIn(accepted.turn_id);
     dispatch({ type: "accepted", key, turnId: accepted.turn_id, afterSeq: accepted.after_seq });
@@ -653,6 +656,15 @@ export async function send(
   }
 }
 
+/**
+ * End the scopes this tab holds for any turn or conversation but `keep`'s: a
+ * tab follows one conversation's one open turn, and drives no other turn's
+ * step once it stops following it.
+ */
+function endScopesBesides(keep: Parameters<typeof scopesBesides>[0]): void {
+  for (const scopeId of scopesBesides(keep)) void endScope(scopeId);
+}
+
 /** Whether a turn in `state` is over for good: neither running nor waiting to resume. */
 function turnOver(state: AssistantDoneEvent["state"]): boolean {
   return state !== "running" && state !== "waiting_for_approval";
@@ -678,6 +690,7 @@ export async function stop(): Promise<void> {
 export function newConversation(): void {
   generation += 1;
   closeStreams();
+  endScopesBesides({ conversation: null });
   dispatch({ type: "reset" });
   writeTab({ conversation: null });
 }
@@ -687,6 +700,7 @@ export function newConversation(): void {
  * running in it. The view says it is opening, then why it failed; the promise rejects.
  */
 export async function openConversation(id: string): Promise<void> {
+  endScopesBesides({ conversation: id });
   generation += 1;
   const mine = generation;
   closeStreams();

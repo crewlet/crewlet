@@ -267,6 +267,56 @@ test("a conversation left while a browser start is in flight ends the step's sco
   }
 });
 
+// A TAB DRIVES ONLY THE STEP OF THE TURN IT FOLLOWS: a question that
+// supersedes the parked step's turn and a conversation left each end its
+// scope, while reading the same conversation again (a reload) keeps it.
+// Mutation: end scopes only on a turn's own end and the parked turn's scope
+// outlives it.
+test("a browser step's scope ends when its turn is superseded or its conversation left, and survives a reload", async () => {
+  const invoke = endingApp();
+  const ended = () => invoke.mock.calls.filter((c) => c[0] === "browser.end").length;
+  const transcript = {
+    conversation: { id: "c1", title: "" },
+    messages: [],
+    steps: [],
+    cards: [],
+    open_turn: null,
+    audit_reads: [],
+    turns: [{ turn_id: "t1", state: "waiting_for_approval" }],
+  } as never;
+  try {
+    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    await send("Do the plan step in my browser.", null, [], "ask", inBrowser);
+    call.mockResolvedValueOnce(transcript);
+    await openConversation("c1");
+    expect(ended()).toBe(0);
+    expect(scopeOf(stepScope)).not.toBeNull();
+
+    call.mockResolvedValueOnce({
+      turn_id: "t2",
+      stream_url: "/assistant/conversations/c1/stream?turn=t2",
+      after_seq: 0,
+    } as never);
+    await send("Actually, what else is left?", null);
+    await eventually(() => expect(ended()).toBe(1));
+    expect(scopeOf(stepScope)).toBeNull();
+
+    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    call.mockResolvedValueOnce({
+      turn_id: "t3",
+      stream_url: "/assistant/conversations/c1/stream?turn=t3",
+      after_seq: 0,
+    } as never);
+    await send("Do the plan step in my browser.", null, [], "ask", inBrowser);
+    newConversation();
+    await eventually(() => expect(ended()).toBe(2));
+    expect(scopeOf(stepScope)).toBeNull();
+  } finally {
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+  }
+});
+
 test("a transcript read again ends the scope of a turn that ended while nobody followed it", async () => {
   const invoke = endingApp();
   try {
