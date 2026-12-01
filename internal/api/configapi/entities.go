@@ -546,7 +546,7 @@ func (s *Service) EntityAndTag(ctx context.Context, kind, id string) (any, strin
 func (s *Service) getEntity(kind string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
-		company, _, err := s.documentOf(r.Context())
+		company, _, err := s.DocumentOf(r.Context())
 		switch {
 		case errors.Is(err, ErrNoActiveRevision):
 			refuseNoCompany(w)

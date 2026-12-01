@@ -577,7 +577,7 @@ func noStore(next http.Handler) http.Handler {
 // deployment before its first import has no configuration, and reporting that
 // as a failure would make a working new install look broken.
 func (s *Service) getActive(w http.ResponseWriter, r *http.Request) {
-	company, revision, err := s.documentOf(r.Context())
+	company, revision, err := s.DocumentOf(r.Context())
 	switch {
 	case errors.Is(err, ErrNoActiveRevision):
 		refuseNoCompany(w)
