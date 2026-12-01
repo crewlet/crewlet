@@ -130,8 +130,8 @@ var Unenforced = []Exemption{
 		ID: "ADR-0185",
 		Why: "The record admits a sign-in the engine does not serve yet, so " +
 			"there is no issuer flow, logout route or re-check for a gate to " +
-			"look at. Its gates are the tests the record's test plan lists, " +
-			"which land with the implementation and take this entry off the " +
+			"look at. Its gates are the tests the record lists, which " +
+			"land with the implementation and take this entry off the " +
 			"list in the same change.",
 	},
 }

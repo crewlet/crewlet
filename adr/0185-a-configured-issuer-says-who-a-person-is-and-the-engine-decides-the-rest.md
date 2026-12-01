@@ -17,8 +17,7 @@ group, a role, an `acr`, an `amr`, an `auth_time`) confers a grant or counts as
 a proof, and a token the issuer minted is never accepted as a bearer on any
 route. The issuer is Tier A, `api.auth.oidc` (its `issuer` URL and this
 company's `client_id`), because it is part of the node's root of trust
-(ADR-0011); nothing names a particular issuer, and a hosted deployment's
-issuer arrives through the same field as a self-hosted one's.
+(ADR-0011), and nothing in the engine names a particular issuer.
 
 **The flow is the authorization code flow with PKCE, for a public client.**
 Each company is its own client with no client secret, so there is no per-company
@@ -121,7 +120,7 @@ by mail on either path; the administrator's one-time link stays the way back.
 
 ### Migration
 
-- **A self-hosted company that keeps passwords** changes nothing: the block is
+- **A company that keeps passwords** changes nothing: the block is
   absent and every surface reads as it does now.
 - **A company that adopts an issuer** sets `api.auth.oidc` on every node once
   every node runs a build that serves it, registers the redirect URI, and each
@@ -139,7 +138,7 @@ by mail on either path; the administrator's one-time link stays the way back.
   shape of its own and no compatibility path; `crewlet-operator` renders it in
   the same change.
 
-### Test plan
+### Tests the implementation ships with
 
 The implementation is accepted only with these, each a test that fails without
 the code it covers, run against an issuer the test process serves itself (no
@@ -173,9 +172,9 @@ Foundation's relying-party conformance profiles for the code flow.
 ## Why the obvious alternatives are wrong
 
 **Passwords alone, for every company.** A person in five companies keeps five
-passwords and five second factors, an account service cannot end their access
-everywhere when they leave, and a hosted deployment then has to carry an
-identity per company that it already holds once.
+passwords and five second factors, an organization's own identity provider
+cannot end their access everywhere when they leave, and an operator who already
+holds one identity per person has to keep another in every company.
 
 **Trusting the issuer for what a person may do**, as the retired provider
 sign-in did with its group-to-grant mapping and its `acr` step-up. Then
@@ -203,8 +202,8 @@ would let a compromised issuer mint the proof meant to stop it.
 ## What this does not decide
 
 The issuer itself: how it signs people up, holds passwords or passkeys,
-federates enterprise sign-in, or replicates its sessions. The screens a hosted
-company shows around the hand-off, which the dashboard's own pages decide. The
+federates enterprise sign-in, or replicates its sessions. The screens around
+the hand-off, which the dashboard's own pages decide. The
 passkey factor, which is its own decision and changes nothing here but what a
 step-up asks. Machine tokens, the Tier A tokens and the development principal,
 which are untouched. And whether the engine accepts tokens from more than one
