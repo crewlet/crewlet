@@ -29,8 +29,8 @@ invented field is a hard error rather than a silent no-op. The
 authoritative field list is a JSON Schema generated from the code
 itself:
 
-- Tier B (`company.yaml`) — <https://docs.crewlet.ai/engine/latest/schema/company.schema.json>
-- Tier A (`crewlet.yaml`) — <https://docs.crewlet.ai/engine/latest/schema/bootstrap.schema.json>
+- Tier B (`company.yaml`) — <https://docs.crewlet.com/engine/latest/schema/company.schema.json>
+- Tier A (`crewlet.yaml`) — <https://docs.crewlet.com/engine/latest/schema/bootstrap.schema.json>
 
 **Fetch the Tier B schema before you write any YAML.** It carries every
 field name, type, and enum, plus `additionalProperties: false`
@@ -166,7 +166,7 @@ live-editable, so the first version does not need to be the last.
    trade that is not about habit, so name it: the engine's own chat sends
    nothing to a person who is away — no email, no push — and a vendor's
    does. Say so, then point them at
-   [Choosing your stack](https://docs.crewlet.ai/engine/latest/getting-started/choosing-your-stack/)
+   [Choosing your stack](https://docs.crewlet.com/engine/latest/getting-started/choosing-your-stack/)
    rather than re-deriving the trade-offs. **Do not wire integrations in
    the first pass** — see the sequencing rule below.
 
@@ -223,7 +223,7 @@ live-editable, so the first version does not need to be the last.
    it on another harness than `muse-code`: Muse Code hides every MCP tool
    behind its search once a run has 100, the seat's own included, which a
    browser's tools bring a seat to, so its launch withholds the browser. See
-   [Code sandbox](https://docs.crewlet.ai/engine/latest/concepts/code-sandbox/).
+   [Code sandbox](https://docs.crewlet.com/engine/latest/concepts/code-sandbox/).
 
    Whichever it is, the harness must be installed on the machine running
    `crewlet run`, and `crewlet llm doctor` is what proves the entry works —
@@ -241,7 +241,7 @@ live-editable, so the first version does not need to be the last.
    pointing seats at it. A cheap, fast entry
    for `llm_auxiliary` is worth suggesting once the company grows: every
    auxiliary call pays a harness launch under a fixed deadline. See
-   [LLM Backends](https://docs.crewlet.ai/engine/latest/concepts/llm-backends/).
+   [LLM Backends](https://docs.crewlet.com/engine/latest/concepts/llm-backends/).
 
    Ask whether they want a cost ceiling, and on which window:
    `token_budget` is a mapping of `day`, `week` and `month` ceilings on the
@@ -291,7 +291,7 @@ validating after each.
 Full worked examples to model the shape on — read them, don't
 reinvent them:
 
-- [Quickstart](https://docs.crewlet.ai/engine/latest/getting-started/quickstart/) — four seats,
+- [Quickstart](https://docs.crewlet.com/engine/latest/getting-started/quickstart/) — four seats,
   zero integrations, the minimal end-to-end config.
 - [`examples/nimbus.company.yaml`](https://github.com/crewlet/crewlet/blob/main/examples/nimbus.company.yaml) —
   a complete seven-seat company with no outside account: Chatlet, Worklet,
@@ -479,7 +479,7 @@ there, and `crewlet validate` warns about the seat at its `contact`.
 Scope their `manages` to the top roles — a founder managing every seat
 floods them. Give every other person who will
 sign in a `kind: human` seat the same way, where they sit in the chart. See
-[Humans in the org chart](https://docs.crewlet.ai/engine/latest/concepts/humans-in-the-org/).
+[Humans in the org chart](https://docs.crewlet.com/engine/latest/concepts/humans-in-the-org/).
 
 **Every agent seat writes code in its own run.** Its executor is its coding
 harness's own run (`claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `cursor-agent`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi`) with a shell and git, in a box
@@ -488,7 +488,7 @@ agent seat and a model; reading and reviewing code on a code host is MCP.
 `role.sandbox` adds what one seat's box reads: `setup` steps, `env` (its
 code-host token), `optional_keys`, `mcp`, `pause_ttl_seconds`,
 `max_turns`, `max_concurrent_runs` and `browser`. See
-[Code sandbox](https://docs.crewlet.ai/engine/latest/concepts/code-sandbox/).
+[Code sandbox](https://docs.crewlet.com/engine/latest/concepts/code-sandbox/).
 Where the company hosts its code on Gitlet, the engine's own git host (`code.backend: gitlet`),
 a seat's executors clone and push the company's repositories themselves:
 each run checks out what it needs with `code_checkout`, and each box reaches them at
@@ -500,12 +500,12 @@ nodes — `https://` wherever the URL leaves the box's host, since each
 request carries the run's token. Without it a launch naming a
 repository is refused (`sandbox_git_url_unset`). Tell them so when they
 turn on both, and see
-[Repositories on Gitlet](https://docs.crewlet.ai/engine/latest/concepts/code-sandbox/#repositories-on-gitlet).
+[Repositories on Gitlet](https://docs.crewlet.com/engine/latest/concepts/code-sandbox/#repositories-on-gitlet).
 
 **The engine ships no tool-skill prose.** If they want agents to know
 *how* to use a tool, that is a knowledge-base page published with
 `crewlet confluence import`, not prompt text in
-the config. See [Tool skills](https://docs.crewlet.ai/engine/latest/concepts/tool-skills/).
+the config. See [Tool skills](https://docs.crewlet.com/engine/latest/concepts/tool-skills/).
 
 **`workers:` are helpers, not seats.** A worker template is a
 short-lived delegate a seat's executor hands narrowly-scoped work to
@@ -543,7 +543,7 @@ a template can never hand a seat a tool the seat does not already have.
 Declare `output` where the parent will *act* on the answer — fields it
 can index beat prose it has to re-read. Leave `roles[].workers` off
 unless a seat should see a narrower set; empty means every template. See
-[Turn engine — workers](https://docs.crewlet.ai/engine/latest/concepts/turn-engine/#workers).
+[Turn engine — workers](https://docs.crewlet.com/engine/latest/concepts/turn-engine/#workers).
 
 ## Writing style for the fields that become prompts
 
@@ -581,7 +581,7 @@ When you finish, the founder should have:
    `coordination.type: local`: that is one node with no broker to operate
    and no service to point anything at, and it is what every company
    starts as. Step 1 of the
-   [quickstart](https://docs.crewlet.ai/engine/latest/getting-started/quickstart/)
+   [quickstart](https://docs.crewlet.com/engine/latest/getting-started/quickstart/)
    writes a complete one. Validate it too (`crewlet validate crewlet.yaml`).
 3. `.env` — every `${VAR}` the two files reference, with real values,
    the keyring's key among them. List them explicitly; a missing one
@@ -613,16 +613,16 @@ crewlet run crewlet.yaml -company company.yaml
    Gitlet for somebody the company keeps off its code: it is every door to the
    repositories, git included, and an agent works on code in a turn they woke
    only if they hold it. See [How the first person
-   exists](https://docs.crewlet.ai/engine/latest/concepts/identity-and-access/#how-the-first-person-exists).
+   exists](https://docs.crewlet.com/engine/latest/concepts/identity-and-access/#how-the-first-person-exists).
 
 Full field reference:
-[Configuration](https://docs.crewlet.ai/engine/latest/getting-started/configuration/). Two-tier
+[Configuration](https://docs.crewlet.com/engine/latest/getting-started/configuration/). Two-tier
 design, live reload, and secrets-at-rest:
-[Configuration concepts](https://docs.crewlet.ai/engine/latest/concepts/configuration/).
+[Configuration concepts](https://docs.crewlet.com/engine/latest/concepts/configuration/).
 
 Add this line at the top of each file so their editor autocompletes and
 flags typos as they type:
 
 ```yaml
-# yaml-language-server: $schema=https://docs.crewlet.ai/engine/latest/schema/company.schema.json
+# yaml-language-server: $schema=https://docs.crewlet.com/engine/latest/schema/company.schema.json
 ```

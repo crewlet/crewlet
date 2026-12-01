@@ -1980,7 +1980,7 @@ never hand-edited.
 ## Documentation
 
 The pages under `docs/` are the source of truth, published to
-[docs.crewlet.ai](https://docs.crewlet.ai/engine/latest/) under the engine's own
+[docs.crewlet.com](https://docs.crewlet.com/engine/latest/) under the engine's own
 path and a version: `/engine/latest/` is the newest release (until the first
 release, a redirect to `main`'s pages), `/engine/next/` is `main`, and
 `/engine/vX.Y/` an older release line, with `schema/` and `skills/` published
@@ -2002,7 +2002,7 @@ Links are checked:
   against the dashboard's route resolver, with every pointer at a
   `dashboard-design.md` heading.
 - `internal/docslinks` reads every text file for an absolute
-  `https://docs.crewlet.ai` link, failing on one the site does not build (a
+  `https://docs.crewlet.com` link, failing on one the site does not build (a
   root-shaped path, or a page, schema or skill under `/engine/latest/` or
   `/engine/next/` this tree lacks) and on a page without its trailing slash,
   which the site redirects.
@@ -2013,7 +2013,7 @@ by deleting the gate's view of it.
 A page says each thing once, linking to where a subject is explained, and an
 enumeration is a table or a list. A repeat a test reads stays: grep `_test.go`
 for the page's path before cutting one. Shortening a page keeps every heading's
-text, because code, `examples/`, absolute docs.crewlet.ai links and
+text, because code, `examples/`, absolute docs.crewlet.com links and
 `crewlet-operator` link to its anchors and `internal/docsgate` checks only
 relative markdown links: grep the tree for a heading and its slug before
 changing it. `docs/reference/metrics.md` and `alarms.md` are generated (`make

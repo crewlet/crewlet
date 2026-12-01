@@ -178,7 +178,7 @@ const shellPlace = "Cloud Shell"
 // The sections of the Google Cloud page the steps send a person to, which
 // TestEveryDocsSectionTheStepsLinkIsOnThePage holds to docs/.
 const (
-	docsURL    = "https://docs.crewlet.ai/engine/latest/integrations/google-cloud/"
+	docsURL    = "https://docs.crewlet.com/engine/latest/integrations/google-cloud/"
 	prepareDoc = docsURL + "#prepare-a-project-for-crewlet"
 	undoDoc    = docsURL + "#undo-the-cloud-shell-block"
 )

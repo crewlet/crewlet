@@ -68,7 +68,7 @@ import (
 //
 // ROOT-LEVEL, beside CONTRIBUTING.md and SECURITY.md, rather than under docs/.
 // Two reasons, and the second is the one that decides it. docs/ is written for
-// people RUNNING Crewlet and is published to docs.crewlet.ai; reasoning aimed
+// people RUNNING Crewlet and is published to docs.crewlet.com; reasoning aimed
 // at people CHANGING it is maintainer material by the same test CONTRIBUTING.md
 // applies to every other page. And the documentation site is rendered by a
 // separate repository that pulls this tree, so a page's navigation requirement
