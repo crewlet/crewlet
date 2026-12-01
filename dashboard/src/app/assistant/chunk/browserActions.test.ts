@@ -10,11 +10,12 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   ASSISTANT_BROWSER_CLAIM_WINDOW_MS,
   ASSISTANT_BROWSER_OUTLINE_MAX_BYTES,
+  ASSISTANT_BROWSER_STEP_WINDOW_MS,
   type AssistantActionEvent,
   type AssistantActionReport,
 } from "~/contract/assistant.ts";
 import type { CrewletDesktop } from "~/lib/desktop/bridge.ts";
-import { holdScope, noteAttached, scopeOf } from "~/lib/desktop/scopes.ts";
+import { holdScope, noteFile, scopeOf } from "~/lib/desktop/scopes.ts";
 import { RestError } from "~/protocol/rest.ts";
 import { reportedName, resetBrowserActionsForTest, takeBrowserAction } from "./browserActions.ts";
 
@@ -71,7 +72,8 @@ test("a read is claimed, run in the action's scope and reported with the page cu
     outline,
   }));
   holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
-  noteAttached(scope, "AuthKey_ABC.p8");
+  noteFile(scope, "attached", "AuthKey_ABC.p8");
+  noteFile(scope, "downloaded", "AuthKey_DEF.p8");
   expect(await takeBrowserAction(action("browser.read", { outline: true }), { report, wait })).toBe(
     true,
   );
@@ -84,6 +86,7 @@ test("a read is claimed, run in the action's scope and reported with the page cu
     ASSISTANT_BROWSER_OUTLINE_MAX_BYTES,
   );
   expect(done.browser?.attached).toEqual(["AuthKey_ABC.p8"]);
+  expect(done.browser?.downloads).toEqual(["AuthKey_DEF.p8"]);
   expect(JSON.stringify(done)).not.toContain("BEGIN PRIVATE KEY");
   // A frame read twice is taken once.
   expect(await takeBrowserAction(action("browser.read", { outline: true }), { report, wait })).toBe(
@@ -102,6 +105,22 @@ test("the app's refusal is reported with its code, and a closed browser lets go 
   );
   expect(reports[1]).toMatchObject({ state: "blocked", browser: { code: "unavailable" } });
   expect(scopeOf(scope)).toBeNull();
+});
+
+test("a claimed call the app never answers is reported failed once its window passes", async () => {
+  vi.useFakeTimers();
+  try {
+    app(["browser.act"], () => new Promise(() => {}));
+    const taken = takeBrowserAction(
+      action("browser.act", { snapshotId: "s", action: { kind: "click", ref: 4 } }),
+      { report, wait },
+    );
+    await vi.advanceTimersByTimeAsync(ASSISTANT_BROWSER_STEP_WINDOW_MS);
+    expect(await taken).toBe(true);
+    expect(reports[1]).toMatchObject({ state: "blocked", browser: { code: "failed" } });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a claim another tab won runs nothing", async () => {

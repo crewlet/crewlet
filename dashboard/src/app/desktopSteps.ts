@@ -10,14 +10,15 @@ import { spotlight } from "./assistant/spotlight.ts";
 import { MAX_HANDOFF_BYTES, type EventPayloads } from "~/lib/desktop/bridge.ts";
 import { invokeDesktop } from "~/lib/desktop/desktop.ts";
 import { fileText, handFile } from "~/lib/desktop/handoff.ts";
-import { noteAttached, releaseScope, scopeOf } from "~/lib/desktop/scopes.ts";
+import { noteFile, releaseScope, scopeOf } from "~/lib/desktop/scopes.ts";
 
 /**
  * Hand a file the app sent to its step's field. Once the form takes it, the
  * app is told (`file.taken`) and drops its own copy, and the file's name is
  * kept for the step's report. One this tab cannot place (a step it did not
  * start or that takes no file, too large, not text) is left with the app,
- * which saves it to the person's Downloads. Answers whether it was handed on.
+ * which saves it to the person's Downloads, and a step of this tab reports
+ * that by the file's name. Answers whether it was handed on.
  */
 export function receiveFile(
   file: EventPayloads["file.received"],
@@ -25,7 +26,10 @@ export function receiveFile(
 ): boolean {
   const scope = scopeOf(file.scopeId);
   const text = scope?.upload && file.size <= MAX_HANDOFF_BYTES ? fileText(file.data) : null;
-  if (!scope?.upload || text === null) return false;
+  if (!scope?.upload || text === null) {
+    if (scope) noteFile(file.scopeId, "downloaded", file.name);
+    return false;
+  }
   const { field, path, query } = scope.upload;
   handFile({
     kind: scope.kind,
@@ -33,7 +37,7 @@ export function receiveFile(
     name: file.name,
     text,
     taken: () => {
-      noteAttached(file.scopeId, file.name);
+      noteFile(file.scopeId, "attached", file.name);
       void invokeDesktop("file.taken", { fileId: file.fileId }).catch(() => {});
     },
   });

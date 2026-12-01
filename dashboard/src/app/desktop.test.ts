@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { CrewletDesktop, EventPayloads } from "~/lib/desktop/bridge.ts";
 import { resetHandoffForTest, takeHandedFile } from "~/lib/desktop/handoff.ts";
-import { holdScope, takeAttached } from "~/lib/desktop/scopes.ts";
+import { holdScope, takeFiles } from "~/lib/desktop/scopes.ts";
 import { listenToDesktop } from "./desktop.ts";
 import { receiveFile } from "./desktopSteps.ts";
 
@@ -57,20 +57,22 @@ test("a downloaded file goes onto its step's field; the app drops its copy and o
   });
   const opened = vi.fn();
   expect(receiveFile(file(), opened)).toBe(true);
-  expect(takeAttached(scope)).toEqual([]);
+  expect(takeFiles(scope)).toEqual({ attached: [], downloaded: [] });
   expect(invoke).not.toHaveBeenCalled();
   expect(takeHandedFile("app_store_connect", "private_key")?.text).toBe(pem);
   expect(invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" });
   expect(opened).toHaveBeenCalledWith(["company", "integrations", "app_store_connect"], {});
   expect(JSON.stringify(sessionStorage)).not.toContain("PRIVATE KEY");
   expect(JSON.stringify(sessionStorage)).not.toContain(btoa(pem));
-  expect(takeAttached(scope)).toEqual(["AuthKey_ABC123.p8"]);
+  expect(takeFiles(scope)).toEqual({ attached: ["AuthKey_ABC123.p8"], downloaded: [] });
 });
 
-test("a file no step here can take is left with the app, which keeps it in Downloads", () => {
+test("a file no step here can take is left with the app, and a step of this tab says it went to Downloads", () => {
   expect(receiveFile(file(), vi.fn())).toBe(false);
+  expect(takeFiles(scope)).toEqual({ attached: [], downloaded: [] });
   holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
   expect(receiveFile(file(), vi.fn())).toBe(false);
+  expect(takeFiles(scope)).toEqual({ attached: [], downloaded: ["AuthKey_ABC123.p8"] });
   holdScope({
     scopeId: scope,
     kind: "app_store_connect",
@@ -78,7 +80,7 @@ test("a file no step here can take is left with the app, which keeps it in Downl
   });
   expect(receiveFile(file({ data: btoa("\u00ff\u00fe\u00fd") }), vi.fn())).toBe(false);
   expect(takeHandedFile("app_store_connect", "private_key")).toBeNull();
-  expect(takeAttached(scope)).toEqual([]);
+  expect(takeFiles(scope)).toEqual({ attached: [], downloaded: ["AuthKey_ABC123.p8"] });
 });
 
 test("the browser folds the rail and the shortcut opens Ask Crewlet, in the app only", () => {

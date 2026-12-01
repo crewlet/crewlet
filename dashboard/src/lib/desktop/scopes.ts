@@ -26,6 +26,8 @@ export interface BrowserStepScope {
   upload: StepUpload | null;
   /** Names of files put on the form since the last report, never their bytes. */
   attached: string[];
+  /** Names of files no field took, which the app saves to the person's Downloads. */
+  downloaded: string[];
 }
 
 type Scopes = Record<string, BrowserStepScope>;
@@ -57,8 +59,19 @@ function read(): Scopes {
     for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
       const s = v as Partial<BrowserStepScope>;
       const upload = uploadOf(s.upload);
-      if (typeof s.kind === "string" && upload !== undefined && strings(s.attached)) {
-        out[id] = { scopeId: id, kind: s.kind, upload, attached: s.attached };
+      if (
+        typeof s.kind === "string" &&
+        upload !== undefined &&
+        strings(s.attached) &&
+        strings(s.downloaded)
+      ) {
+        out[id] = {
+          scopeId: id,
+          kind: s.kind,
+          upload,
+          attached: s.attached,
+          downloaded: s.downloaded,
+        };
       }
     }
     return out;
@@ -76,8 +89,8 @@ function write(scopes: Scopes): void {
 }
 
 /** Hold a step this tab started. */
-export function holdScope(scope: Omit<BrowserStepScope, "attached">): void {
-  write({ ...read(), [scope.scopeId]: { ...scope, attached: [] } });
+export function holdScope(scope: Omit<BrowserStepScope, "attached" | "downloaded">): void {
+  write({ ...read(), [scope.scopeId]: { ...scope, attached: [], downloaded: [] } });
 }
 
 /** The step this tab started under `scopeId`, or null for one it did not. */
@@ -92,22 +105,23 @@ export function releaseScope(scopeId: string): void {
   write(scopes);
 }
 
-/** Note a file put on the step's form, by its name alone. */
-export function noteAttached(scopeId: string, name: string): void {
+/** Note a file put on the step's form (`attached`) or left for Downloads, by its name alone. */
+export function noteFile(scopeId: string, list: "attached" | "downloaded", name: string): void {
   const scopes = read();
   const s = scopes[scopeId];
   if (!s) return;
-  s.attached = [...s.attached, name];
+  s[list] = [...s[list], name];
   write(scopes);
 }
 
 /** The names noted since the last report, which the report now carries. */
-export function takeAttached(scopeId: string): string[] {
+export function takeFiles(scopeId: string): { attached: string[]; downloaded: string[] } {
   const scopes = read();
   const s = scopes[scopeId];
-  if (!s || s.attached.length === 0) return [];
-  const names = s.attached;
+  if (!s) return { attached: [], downloaded: [] };
+  const taken = { attached: s.attached, downloaded: s.downloaded };
   s.attached = [];
+  s.downloaded = [];
   write(scopes);
-  return names;
+  return taken;
 }

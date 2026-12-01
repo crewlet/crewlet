@@ -25,8 +25,10 @@ import {
   ASSISTANT_ACTION_REPORT_LINE_MAX_BYTES,
   ASSISTANT_BROWSER_CLAIM_WINDOW_MS,
   ASSISTANT_BROWSER_FILE_NAME_MAX_BYTES,
+  ASSISTANT_BROWSER_HANDOFF_WINDOW_MS,
   ASSISTANT_BROWSER_MAX_FILES,
   ASSISTANT_BROWSER_OUTLINE_MAX_BYTES,
+  ASSISTANT_BROWSER_STEP_WINDOW_MS,
   type AssistantActionEvent,
   type AssistantActionReport,
   type AssistantBrowserCall,
@@ -35,7 +37,7 @@ import {
 import { clipUtf8 } from "~/lib/clip.ts";
 import type { BrowserAction } from "~/lib/desktop/bridge.ts";
 import { hasDesktop, invokeDesktop, isDesktopError } from "~/lib/desktop/desktop.ts";
-import { noteAttached, releaseScope, takeAttached } from "~/lib/desktop/scopes.ts";
+import { noteFile, releaseScope, takeFiles } from "~/lib/desktop/scopes.ts";
 import { versioned } from "~/protocol/assistant.ts";
 import { RestError } from "~/protocol/rest.ts";
 import { sendOnce, sendReport } from "./pageActions.ts";
@@ -84,6 +86,33 @@ const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 /** The page's address and title as a report carries them. */
 function page(url: string, title: string): Pick<AssistantBrowserReport, "url" | "title"> {
   return { url: clipUtf8(url, URL_MAX_BYTES), title: clipUtf8(title, TITLE_MAX_BYTES) };
+}
+
+/**
+ * How long a claimed call may take before this tab reports it failed: the
+ * engine's report window, longer than the app's own two-minute question to
+ * the person, so it ends only a call the app never answers.
+ */
+function windowOf(call: AssistantBrowserCall): number {
+  return call === "browser.handoff"
+    ? ASSISTANT_BROWSER_HANDOFF_WINDOW_MS
+    : ASSISTANT_BROWSER_STEP_WINDOW_MS;
+}
+
+/** The app's answer, or `failed` once `ms` pass with none. */
+async function withinWindow(
+  answer: Promise<AssistantBrowserReport>,
+  ms: number,
+): Promise<AssistantBrowserReport> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<AssistantBrowserReport>((done) => {
+    timer = setTimeout(() => done({ code: "failed" }), ms);
+  });
+  try {
+    return await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Run `call` through the bridge in `scopeId`, answering what the report carries. */
@@ -179,7 +208,7 @@ export async function takeBrowserAction(
     typeof action.payload === "object" && action.payload !== null
       ? (action.payload as Record<string, unknown>)
       : {};
-  const answer = await run(action.name, scopeId, payload);
+  const answer = await withinWindow(run(action.name, scopeId, payload), windowOf(action.name));
   if (
     action.name === "browser.end" ||
     answer.code === "unavailable" ||
@@ -188,12 +217,21 @@ export async function takeBrowserAction(
     releaseScope(scopeId);
   }
   // AT MOST WHAT ONE REPORT CARRIES; the rest wait for the next report.
-  const [attached, later] = (() => {
-    const all = takeAttached(scopeId).map(reportedName);
-    return [all.slice(0, ASSISTANT_BROWSER_MAX_FILES), all.slice(ASSISTANT_BROWSER_MAX_FILES)];
-  })();
-  for (const name of later) noteAttached(scopeId, name);
-  const browser: AssistantBrowserReport = attached.length > 0 ? { ...answer, attached } : answer;
+  const files = takeFiles(scopeId);
+  const named = [
+    ...files.attached.map((n) => ["attached", reportedName(n)] as const),
+    ...files.downloaded.map((n) => ["downloaded", reportedName(n)] as const),
+  ];
+  for (const [list, name] of named.slice(ASSISTANT_BROWSER_MAX_FILES))
+    noteFile(scopeId, list, name);
+  const sent = named.slice(0, ASSISTANT_BROWSER_MAX_FILES);
+  const attached = sent.filter(([list]) => list === "attached").map(([, n]) => n);
+  const downloads = sent.filter(([list]) => list === "downloaded").map(([, n]) => n);
+  const browser: AssistantBrowserReport = {
+    ...answer,
+    ...(attached.length > 0 ? { attached } : {}),
+    ...(downloads.length > 0 ? { downloads } : {}),
+  };
   // THE APP'S ANSWER IS ITS OWN STATEMENT; a report the engine never heard
   // leaves the turn waiting until the call's own expiry.
   await sendOnce(
