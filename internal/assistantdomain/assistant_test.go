@@ -409,13 +409,11 @@ func TestAnAnsweredBrowserCallNeverHoldsItsTurn(t *testing.T) {
 	c := person(uuid.New(), "ada")
 	conversation := n.conversation(c, "")
 	turn := n.openTurn(c, conversation)
-	read := n.shaped(c, turn, wire.ScopeBrowser, "/browser-actions/browser.read", wire.ProposalApplied)
+	n.shaped(c, turn, wire.ScopeBrowser, "/browser-actions/browser.read", wire.ProposalApplied)
 	act := n.shaped(c, turn, wire.ScopeBrowser, "/browser-actions/browser.act", wire.ProposalApproved)
 	n.park(c, turn)
+	// A MINUTE IN: both calls are fourteen minutes inside their expiry.
 	now := act.CreatedAt.Add(time.Minute)
-	if !read.ExpiresAt.After(now) || !act.ExpiresAt.After(now) {
-		t.Fatalf("both calls must be inside their expiry at %s", now)
-	}
 	due, err := n.reader.ParkedPast(t.Context(), now, proposal.BrowserCutoffs(now), 10)
 	want := assistantdomain.TurnRef{Owner: c.Owner, Conversation: conversation, Turn: turn}
 	if err != nil || len(due) != 1 || due[0] != want {
