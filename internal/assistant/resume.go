@@ -114,7 +114,10 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 		return wire.TurnAccepted{}, fmt.Errorf("assistant: the writes the person may "+
 			"propose: %w", err)
 	}
-	if err = s.admit(ctx, person); err != nil {
+	// A RESUME CONTINUES A TURN ITS QUESTION ALREADY ADMITTED: it takes a
+	// running slot, never the question rate, so a run of browser steps (each
+	// one resume) is never stranded parked by a decision that already landed.
+	if err = s.admitResume(person); err != nil {
 		return wire.TurnAccepted{}, err
 	}
 	defer s.admissions.Done()

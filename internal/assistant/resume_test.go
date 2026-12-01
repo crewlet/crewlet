@@ -282,3 +282,46 @@ func TestAResumeThatCannotStartLeavesTheTurnParked(t *testing.T) {
 			row.State)
 	}
 }
+
+// A RESUME IS NEVER REFUSED ON THE QUESTION RATE. It answers a decision that
+// already landed, so a resume refused there would leave the turn parked with
+// nothing left to move it; it takes a running slot like any turn. Mutation:
+// admit a resume on the question rate and the spent rate refuses it here.
+func TestAResumeIsAdmittedPastTheQuestionRate(t *testing.T) {
+	t.Parallel()
+	var rounds []evals.Round
+	for range assistant.TurnBurst - 1 {
+		rounds = append(rounds, evals.Say("Noted."))
+	}
+	rounds = append(rounds, evals.Call("c1", catalog.ReadScreenTool, map[string]any{}),
+		evals.Say("It now says Save."))
+	f := assistanttest.NewRig(t, evals.RigOptions{
+		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.ReadScreenTool)}, Rounds: rounds})
+	// A TITLED CONVERSATION asks the model for no title, which would take a round.
+	f.Store.Seed(f.Person.ID, f.Conversation, "Setup")
+	for i := range assistant.TurnBurst - 1 {
+		accepted, err := f.Ask("earlier-"+strconv.Itoa(i), "Anything new?", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Follow(accepted.TurnID, 0)
+	}
+	parked, err := f.Ask("page", "What do you see now?", setupPage("Connect", "integrations@1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(parked.TurnID, 0)
+	var busy *assistant.Busy
+	if _, err := f.Ask("past", "And now?", nil); !errors.As(err, &busy) {
+		t.Fatalf("a question past the rate answered %v, want it refused", err)
+	}
+	first := f.Store.Proposals()[0]
+	ctx := iam.WithPrincipal(context.Background(), f.Person)
+	if _, err := f.Svc.Resume(ctx, approval.Resumption{Owner: f.Person.ID,
+		Conversation: f.Conversation, Turn: parked.TurnID, Proposal: first.ID,
+		Read: f.Grant("report"), State: wire.ProposalApplied, ClientReported: true,
+		Receipt: &wire.Receipt{Summary: wire.Plain("Read this screen.")},
+		Card:    cardAt(first, wire.ProposalApplied), Page: setupPage("Save", "integrations@2")}); err != nil {
+		t.Fatalf("the screen's report was refused its resume past the question rate: %v", err)
+	}
+}

@@ -809,6 +809,20 @@ func (s *Service) admit(ctx context.Context, p iam.Principal) error {
 func (s *Service) admitHere(p iam.Principal) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.roomLocked(p); err != nil {
+		return err
+	}
+	if refused := s.limiter.Take(turnRateScope, p.ID.String(), 1); refused != nil {
+		return &Busy{RetryAfter: refused.RetryAfter, Reason: turnRateReason}
+	}
+	s.running[p.ID]++
+	s.admissions.Add(1)
+	return nil
+}
+
+// roomLocked refuses p a running turn on a draining node or past
+// [RunningTurnsPerPerson].
+func (s *Service) roomLocked(p iam.Principal) error {
 	if s.closed {
 		return &Unavailable{Cause: errDraining}
 	}
@@ -817,8 +831,16 @@ func (s *Service) admitHere(p iam.Principal) error {
 			"%d turns are running for this person; wait for one to finish",
 			RunningTurnsPerPerson)}
 	}
-	if refused := s.limiter.Take(turnRateScope, p.ID.String(), 1); refused != nil {
-		return &Busy{RetryAfter: refused.RetryAfter, Reason: turnRateReason}
+	return nil
+}
+
+// admitResume takes one running turn for p from this node's allowance alone:
+// the turn rate counts questions, and a resume answers a decision.
+func (s *Service) admitResume(p iam.Principal) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.roomLocked(p); err != nil {
+		return err
 	}
 	s.running[p.ID]++
 	s.admissions.Add(1)
