@@ -773,13 +773,24 @@ func TestOperateLimitsAreWrittenAtTheirVersion(t *testing.T) {
 	if l := read(); *l.MaxPeople != 30 || l.MaxAgentSeats != nil {
 		t.Errorf("the limits read %+v, want 30 people and no seat limit", l)
 	}
-	set := 0
+	var set []types.OperatorActed
 	for _, r := range w.audit.acted() {
 		if r.Tool == "set_limits" {
-			set++
+			set = append(set, r)
 		}
 	}
-	if set != 2 {
-		t.Errorf("%d limit writes were audited, want the two that landed", set)
+	if len(set) != 2 {
+		t.Fatalf("%d limit writes were audited, want the two that landed", len(set))
+	}
+	// EACH RECORD SAYS WHAT IT CHANGED, before and after.
+	// Mutation: audit the verb alone, and the values are lost.
+	last := set[1].Limits
+	if last == nil || last.Before.MaxPeople == nil || *last.Before.MaxPeople != 25 ||
+		last.Before.MaxAgentSeats == nil || *last.Before.MaxAgentSeats != 5 ||
+		last.After.MaxPeople == nil || *last.After.MaxPeople != 30 || last.After.MaxAgentSeats != nil {
+		t.Errorf("the second write's audit says %+v, want 25 and 5 before, 30 and none after", last)
+	}
+	if first := set[0].Limits; first == nil || first.Before.MaxPeople != nil || *first.After.MaxPeople != 25 {
+		t.Errorf("the first write's audit says %+v, want none before and 25 after", first)
 	}
 }

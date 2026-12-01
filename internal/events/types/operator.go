@@ -115,6 +115,19 @@ const (
 	TransportOperate = "operate"
 )
 
+// LimitsChange is an operate limits write: each limit before and after it.
+type LimitsChange struct {
+	Before OperatorLimitsSet `json:"before"`
+	After  OperatorLimitsSet `json:"after"`
+}
+
+// OperatorLimitsSet is the operator limits at one moment, each null where none
+// was set.
+type OperatorLimitsSet struct {
+	MaxPeople     *int `json:"max_people"`
+	MaxAgentSeats *int `json:"max_agent_seats"`
+}
+
 // AssistantRef is what a write the Dashboard Assistant carried out was carried
 // by: the conversation and turn that proposed it, the grant it was sent under,
 // the browser session that grant was derived from, and the proposal the person
@@ -183,6 +196,9 @@ type OperatorActed struct {
 	// many seats it acted on; both are empty on every other transport.
 	Remote string `json:"remote,omitempty"`
 	Count  int    `json:"count,omitempty"` //wiregate:absent-is-zero only an operate stop counts seats, and none counted is none stopped
+	// Limits is what an operate limits write changed, absent on every
+	// other call.
+	Limits *LimitsChange `json:"limits,omitempty"`
 	// Failed is stamped for `refused` and `failed`, so the event store
 	// tags the row and the log's failure filter finds it.
 	Failed bool `json:"failed,omitempty"`

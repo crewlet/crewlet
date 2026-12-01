@@ -518,11 +518,16 @@ func (a *App) serveOperateStopBoxes(w http.ResponseWriter, r *http.Request) {
 // operator surface records a call: the operate actor, the verb, what became of
 // it, the client address and how many seats it acted on.
 func (a *App) auditOperate(r *http.Request, verb string, outcome types.AuditOutcome, count int) {
-	apiOperator.Audit(r.Context(), a.audit, types.NewOperatorActed(types.OperatorActed{
-		ActorName: operateActor.Name, ActorKind: string(operateActor.Kind),
-		OperatorID: operateActor.OperatorID, Transport: types.TransportOperate, Tool: verb,
-		Outcome: outcome, Remote: a.guard.Client(r), Count: count,
-	}))
+	a.auditOperateRecord(r, types.OperatorActed{Tool: verb, Outcome: outcome, Count: count})
+}
+
+// auditOperateRecord is [App.auditOperate] for a record carrying more: the
+// operate actor, transport and client are set here, whatever rec says.
+func (a *App) auditOperateRecord(r *http.Request, rec types.OperatorActed) {
+	rec.ActorName, rec.ActorKind = operateActor.Name, string(operateActor.Kind)
+	rec.OperatorID, rec.Transport = operateActor.OperatorID, types.TransportOperate
+	rec.Remote = a.guard.Client(r)
+	apiOperator.Audit(r.Context(), a.audit, types.NewOperatorActed(rec))
 }
 
 // OperateLimits is the company's operator limits as the operate surface reads
@@ -583,6 +588,13 @@ func (a *App) serveOperateSetLimits(w http.ResponseWriter, r *http.Request) {
 			map[string]string{"detail": err.Error()})
 		return
 	}
+	// THE LIMITS AS THEY STOOD, for the audit's before; a write at another
+	// version is refused below by the store whatever this read saw.
+	before, _, err := a.operate.Limits.OperatorLimits(r.Context())
+	if err != nil {
+		writeQueryError(w, r, "operate limits", queries.ClassifyFailure(err))
+		return
+	}
 	stored, ok, err := a.operate.Limits.SetOperatorLimits(r.Context(), next)
 	switch {
 	case err != nil:
@@ -599,7 +611,21 @@ func (a *App) serveOperateSetLimits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Info("operate_limits_set", "remote", a.guard.Client(r), "version", stored.Version,
-		"max_people", stored.MaxPeople, "max_agent_seats", stored.MaxAgentSeats)
-	a.auditOperate(r, "set_limits", types.AuditApplied, 0)
+		"max_people", limitWords(stored.MaxPeople), "max_agent_seats", limitWords(stored.MaxAgentSeats),
+		"was_max_people", limitWords(before.MaxPeople),
+		"was_max_agent_seats", limitWords(before.MaxAgentSeats))
+	a.auditOperateRecord(r, types.OperatorActed{Tool: "set_limits", Outcome: types.AuditApplied,
+		Limits: &types.LimitsChange{
+			Before: types.OperatorLimitsSet{MaxPeople: before.MaxPeople, MaxAgentSeats: before.MaxAgentSeats},
+			After:  types.OperatorLimitsSet{MaxPeople: stored.MaxPeople, MaxAgentSeats: stored.MaxAgentSeats},
+		}})
 	writeJSON(w, http.StatusOK, operateLimitsOf(stored))
+}
+
+// limitWords is a limit as a log line says it: its number, or none.
+func limitWords(limit *int) string {
+	if limit == nil {
+		return "none"
+	}
+	return strconv.Itoa(*limit)
 }

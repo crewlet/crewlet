@@ -3,6 +3,7 @@ package iamapi_test
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
@@ -32,6 +33,10 @@ func TestAnAddPastThePeopleLimitIsRefusedNamingIt(t *testing.T) {
 			if got.status != http.StatusConflict || got.body["error"] != string(httpjson.CodeLimitReached) ||
 				got.body["limit"] != "max_people" {
 				t.Errorf("answered %d %v, want 409 limit_reached naming max_people", got.status, got.body)
+			}
+			if detail, _ := got.body["detail"].(string); !strings.Contains(detail,
+				"the limit set for this company") {
+				t.Errorf("the refusal reads %q, want it to name the company's limit", detail)
 			}
 		})
 	}

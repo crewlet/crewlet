@@ -446,8 +446,8 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, opID string,
 		refuse(http.StatusConflict, httpjson.CodeLimitReached, httpjson.Detail{
 			"limit": "max_people",
 			"detail": "The company holds as many people and open invitations as " +
-				"whatever runs it allows. Remove somebody or withdraw an invitation " +
-				"to make room.",
+				"the limit set for this company. Remove somebody or withdraw an " +
+				"invitation to make room.",
 		})
 		return
 	case errors.Is(err, iamdomain.ErrNoCompany):
