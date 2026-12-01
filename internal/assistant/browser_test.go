@@ -29,8 +29,10 @@ import (
 
 const ascKeysURL = "https://appstoreconnect.apple.com/access/integrations/api"
 
-// ascRig is an App Store Connect setup whose first step, at the vendor, makes
-// the private key a later step hands over, and the requests the API saw.
+// ascRig is a setup on App Store Connect's pages whose first step, at the
+// vendor, downloads a key a later step hands over (a shape no shipped setup has
+// yet, which holds the routing a downloaded file takes to its form field), and
+// the requests the API saw.
 type ascRig struct {
 	mu   sync.Mutex
 	seen []string
@@ -447,5 +449,31 @@ func TestABoundTurnKeepsItsStepAcrossResumesUpToItsCallBudget(t *testing.T) {
 	}
 	if len(pages) != 1 || !strings.Contains(pages[0], "page number "+strconv.Itoa(assistant.BrowserCallsPerTurn-1)) {
 		t.Errorf("the model still held %d pages, want only the last one read", len(pages))
+	}
+}
+
+// A STOP ENDS A TURN WAITING ON THE PERSON IN THEIR BROWSER, and the hand-off's
+// late report resumes nothing. Mutation: let a report resume a stopped turn and
+// the model is asked again after the person stopped it.
+func TestAStopEndsATurnWaitingOnAHandOffAndItsLateReportResumesNothing(t *testing.T) {
+	t.Parallel()
+	f, _, card := browserRig(t, evals.Call("h1", catalog.BrowserHandoffTool, map[string]any{
+		"kind": "sign-in", "message": "Sign in to App Store Connect, then press Continue."}))
+	accepted, _ := browse(t, f, card, "handoff")
+	asked := len(f.Model.Requests())
+	ctx := iam.WithPrincipal(context.Background(), f.Person)
+	if _, err := f.Svc.Stop(ctx, f.Person.ID, accepted.TurnID, evals.Key("stop-handoff")); err != nil {
+		t.Fatal(err)
+	}
+	ps := f.Store.Proposals()
+	p := ps[len(ps)-1]
+	if _, err := f.Svc.Resume(ctx, approval.Resumption{Owner: f.Person.ID,
+		Conversation: f.Conversation, Turn: accepted.TurnID, Proposal: p.ID, Read: f.Grant("late"),
+		State: wire.ProposalApplied, ClientReported: true, Browser: &wire.BrowserReport{},
+		Card: cardAt(p, wire.ProposalApplied)}); err == nil {
+		t.Fatal("a hand-off's report resumed a turn the person stopped")
+	}
+	if got := len(f.Model.Requests()); got != asked {
+		t.Errorf("the model was asked %d more times after the Stop", got-asked)
 	}
 }
