@@ -182,7 +182,7 @@ type OperatorActed struct {
 	// Remote is the client address an operate call came from, and Count how
 	// many seats it acted on; both are empty on every other transport.
 	Remote string `json:"remote,omitempty"`
-	Count  int    `json:"count,omitempty"`
+	Count  int    `json:"count,omitempty"` //wiregate:absent-is-zero only an operate stop counts seats, and none counted is none stopped
 	// Failed is stamped for `refused` and `failed`, so the event store
 	// tags the row and the log's failure filter finds it.
 	Failed bool `json:"failed,omitempty"`
