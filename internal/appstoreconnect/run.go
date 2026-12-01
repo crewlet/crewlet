@@ -44,8 +44,9 @@ func (p *Product) generic(ctx context.Context, call growth.Call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	accept := readShapes()[m.op.ID].accept
 	resp, err := m.do(ctx, Request{Method: m.op.Method, Path: m.path, Query: m.query,
-		Body: m.body, Read: m.op.Method == "GET"})
+		Body: m.body, Read: m.op.Method == "GET", Accept: accept})
 	rec := recordOf(call, m)
 	if err != nil {
 		var refused *growth.Refusal
@@ -56,7 +57,7 @@ func (p *Product) generic(ctx context.Context, call growth.Call) (any, error) {
 		return nil, said(err)
 	}
 	p.note(ctx, growth.StepMade, rec)
-	body, err := p.cut(ctx, call.Handle, m, resp.Body)
+	body, err := p.cut(ctx, call.Handle, m, accept, resp.Body)
 	if err != nil {
 		return nil, err
 	}
@@ -64,12 +65,22 @@ func (p *Product) generic(ctx context.Context, call growth.Call) (any, error) {
 		Document: string(body), NextCursor: nextOf(body)}, nil
 }
 
-// cut is an answer as the seat may read it, and fills the cache only from an
-// answer rooted at the seat's app (package doc, "Scope").
-func (p *Product) cut(ctx context.Context, handle string, m made, body []byte) ([]byte, error) {
+// cut is an answer of media type accept as the seat may read it, and fills
+// the cache only from a JSON:API answer rooted at the seat's app (package
+// doc, "Scope").
+func (p *Product) cut(ctx context.Context, handle string, m made, accept string, body []byte) ([]byte, error) {
 	seat, err := p.seat(handle)
 	if err != nil {
 		return nil, err
+	}
+	switch kind, known := mediaOf(accept); {
+	case !known:
+		return nil, growth.Refuse(growth.RefusedUnavailable, fmt.Sprintf("%s answers %s, which the engine does "+
+			"not read. Nothing is shown.", m.op.ID, accept))
+	case kind == mediaReport:
+		return p.cutReport(ctx, seat, m, body)
+	case kind != mediaJSONAPI:
+		return whole(m, kind, body)
 	}
 	if rootedAt(m, body) {
 		p.owners.remember(m.app, body)
