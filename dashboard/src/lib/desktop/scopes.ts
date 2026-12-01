@@ -1,0 +1,113 @@
+/**
+ * The plan steps this tab started in the desktop app's browser, by the scope
+ * the app gave each (`browser.begin`): where a file the step downloads goes,
+ * and the names of the files put there since the tab last reported.
+ *
+ * KEPT IN SESSION STORAGE, which a reload of this tab keeps and no other tab
+ * reads: a file the app hands this dashboard is routed by its scope, and a
+ * scope this tab never started is not this tab's to take a file for.
+ */
+
+import { STORAGE_KEYS } from "~/lib/storage.ts";
+
+/** The setup form field a step's download goes on, and the page it is on. */
+export interface StepUpload {
+  field: string;
+  path: string[];
+  query: Record<string, string>;
+}
+
+/** One step's scope, as the tab that started it holds it. */
+export interface BrowserStepScope {
+  scopeId: string;
+  /** The integration whose setup form the step's file goes on. */
+  kind: string;
+  /** Where a downloaded file goes, null for a step that yields none. */
+  upload: StepUpload | null;
+  /** Names of files put on the form since the last report, never their bytes. */
+  attached: string[];
+}
+
+type Scopes = Record<string, BrowserStepScope>;
+
+const strings = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((x) => typeof x === "string");
+
+function uploadOf(v: unknown): StepUpload | null | undefined {
+  if (v === null) return null;
+  const u = v as Partial<StepUpload> | undefined;
+  if (
+    typeof u?.field !== "string" ||
+    !strings(u.path) ||
+    typeof u.query !== "object" ||
+    u.query === null ||
+    !Object.values(u.query).every((x) => typeof x === "string")
+  ) {
+    return undefined;
+  }
+  return { field: u.field, path: u.path, query: u.query };
+}
+
+/** STORAGE IS UNTRUSTED INPUT: anything but a map of well-formed scopes is none. */
+function read(): Scopes {
+  try {
+    const raw: unknown = JSON.parse(sessionStorage.getItem(STORAGE_KEYS.desktopScopes) ?? "{}");
+    if (typeof raw !== "object" || raw === null) return {};
+    const out: Scopes = {};
+    for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+      const s = v as Partial<BrowserStepScope>;
+      const upload = uploadOf(s.upload);
+      if (typeof s.kind === "string" && upload !== undefined && strings(s.attached)) {
+        out[id] = { scopeId: id, kind: s.kind, upload, attached: s.attached };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function write(scopes: Scopes): void {
+  try {
+    sessionStorage.setItem(STORAGE_KEYS.desktopScopes, JSON.stringify(scopes));
+  } catch {
+    // A blocked store: the scope lives for this page only.
+  }
+}
+
+/** Hold a step this tab started. */
+export function holdScope(scope: Omit<BrowserStepScope, "attached">): void {
+  write({ ...read(), [scope.scopeId]: { ...scope, attached: [] } });
+}
+
+/** The step this tab started under `scopeId`, or null for one it did not. */
+export function scopeOf(scopeId: string): BrowserStepScope | null {
+  return read()[scopeId] ?? null;
+}
+
+/** Let go of a step whose scope is over. */
+export function releaseScope(scopeId: string): void {
+  const scopes = read();
+  delete scopes[scopeId];
+  write(scopes);
+}
+
+/** Note a file put on the step's form, by its name alone. */
+export function noteAttached(scopeId: string, name: string): void {
+  const scopes = read();
+  const s = scopes[scopeId];
+  if (!s) return;
+  s.attached = [...s.attached, name];
+  write(scopes);
+}
+
+/** The names noted since the last report, which the report now carries. */
+export function takeAttached(scopeId: string): string[] {
+  const scopes = read();
+  const s = scopes[scopeId];
+  if (!s || s.attached.length === 0) return [];
+  const names = s.attached;
+  s.attached = [];
+  write(scopes);
+  return names;
+}

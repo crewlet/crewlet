@@ -91,6 +91,7 @@ import {
 import {
   ASSISTANT_INPUT_MAX_RUNES,
   ASSISTANT_TITLE_MAX_RUNES,
+  type AssistantBrowserRequest,
   type AssistantFileRef,
 } from "~/contract/assistant.ts";
 import { RestError } from "~/protocol/rest.ts";
@@ -201,6 +202,8 @@ interface Ask {
   /** The conversation Rename is open on, with the title it opened with, or null. */
   renaming: { id: string; title: string } | null;
   ask: (text: string, again?: readonly AssistantFileRef[]) => void;
+  /** Work one outside plan step in the desktop browser, shown in `words`. */
+  askInBrowser: (request: AssistantBrowserRequest, words: string) => void;
   brief: () => void;
   fill: (text: string) => void;
   removePage: () => void;
@@ -367,6 +370,15 @@ export function AskProvider({
     },
     [attached, take, draft],
   );
+  // A PLAN STEP IN THE DESKTOP BROWSER carries no question of the person's:
+  // the engine words it from the step, and `words` is what the thread shows.
+  const askInBrowser = useCallback(
+    (request: AssistantBrowserRequest, words: string) => {
+      setAsked((n) => n + 1);
+      void send(words, attached, [], "ask", request);
+    },
+    [attached],
+  );
   // A BRIEF IS OF THE PAGE AS IT IS NOW, attached whatever the chip says: it
   // is what the brief is about. What the reader was typing stays in the box.
   const brief = useCallback(() => {
@@ -482,6 +494,7 @@ export function AskProvider({
     deleting,
     renaming,
     ask,
+    askInBrowser,
     brief,
     fill,
     removePage: () => {
@@ -601,6 +614,7 @@ export function AskThread({
             prepareAgain: (proposal) => a.ask(prepareAgainQuestion(proposal)),
             openHere: (target, cardId) => a.openHere(target, cardId),
             ask: (question) => a.ask(question),
+            askInBrowser: (request, words) => a.askInBrowser(request, words),
             undo: undoAction,
           }}
           retryDisabledReason={a.disabledReason}

@@ -35,6 +35,7 @@ import {
   type AssistantProposalCard,
   type AssistantProposalDecision,
   type AssistantTranscript,
+  type AssistantBrowserRequest,
   type AssistantTurnMode,
 } from "~/contract/assistant.ts";
 import { SESSION_QUERIES } from "~/contract/domains.ts";
@@ -60,6 +61,7 @@ import { setAssistantActivity } from "../status.ts";
 import { CONVERSATION_ID, writeTab } from "../tab.ts";
 import { pageSnapshot, undoPageAction, type PageSnapshot } from "../context.ts";
 import { withView } from "../view.ts";
+import { isBrowserCall, takeBrowserAction } from "./browserActions.ts";
 import { takeAction } from "./pageActions.ts";
 import { emit } from "../bus.ts";
 import { openInApp } from "./openInApp.ts";
@@ -400,6 +402,15 @@ function openAsked(frame: AssistantNarrowFrame): void {
 function pageAction(frame: AssistantNarrowFrame): void {
   if (frame.kind !== "action" || frame.action.name === ASSISTANT_ACTION_CONTEXT_INVALIDATE) return;
   const action = frame.action;
+  if (isBrowserCall(action.name)) {
+    // A CALL OF THE DESKTOP BROWSER is the app's to run, never the screen's
+    // (`browserActions.ts`); its report resumes the turn as a page's does.
+    const at = generation;
+    void takeBrowserAction(action).then((reported) => {
+      if (reported && at === generation) rejoin(frame.turn_id);
+    });
+    return;
+  }
   const mine =
     asked.has(frame.turn_id) ||
     (action.proposal_id !== undefined && approvals.has(action.proposal_id));
@@ -565,6 +576,7 @@ export async function send(
   page: PageSnapshot | null,
   attachments: readonly AssistantFileRef[] = [],
   mode: AssistantTurnMode = "ask",
+  browser?: AssistantBrowserRequest,
 ): Promise<void> {
   const key = newActOpID();
   const mine = generation;
@@ -583,7 +595,10 @@ export async function send(
       "POST /assistant/conversations/{id}/turns",
       {
         ...versioned,
-        input: { text },
+        // A PLAN STEP IN THE DESKTOP BROWSER is asked by what it names, never
+        // in words: the engine words the question from the step (ADR-0185).
+        input: { text: browser ? "" : text },
+        ...(browser ? { browser } : {}),
         page_context: page ? withView(page.context) : null,
         ...(mode === "ask" ? {} : { mode }),
         ...(attachments.length > 0 ? { attachments: attachments.map((a) => a.file_id) } : {}),

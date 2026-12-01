@@ -100,7 +100,7 @@ const REPORT_ATTEMPTS = 3;
 /** How long to wait before sending an unanswered request again, doubled each time. */
 const REPORT_BACKOFF_MS = 1_000;
 
-function sendReport(
+export function sendReport(
   actionId: string,
   body: AssistantActionReport,
   opKey: string,
@@ -177,7 +177,7 @@ export function changedNothing(state: ActionLocalState): boolean {
  * nobody answers; a refusal the engine wrote is thrown at once, and the last
  * unanswered attempt's error once the attempts are spent.
  */
-async function sendOnce(
+export async function sendOnce(
   actionId: string,
   body: AssistantActionReport,
   report: NonNullable<ActionDeps["report"]>,

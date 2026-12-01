@@ -11,6 +11,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { SetupForm, checkBlocked, checkLabel, holdsSave, outsideAfterSave } from "./SetupForm.tsx";
 import type { SetupRequirement, SetupToolState, SetupVerdict } from "~/protocol/index.ts";
 import { eventually } from "~/test/settle.ts";
+import { handFile } from "~/lib/desktop/handoff.ts";
 
 afterEach(() => {
   cleanup();
@@ -353,4 +354,17 @@ test("a save leaves a block to run where the printed value is missing or its blo
     rerun: [],
     pending: false,
   });
+});
+
+// A FILE THE PERSON'S BROWSER STEP DOWNLOADED goes on its field as a person
+// choosing it would (ADR-0185): the box holds it, the app is told the form took
+// it, and saving stays the person's. Mutation: take the file anywhere but the
+// form's own change path and the box keeps what it held.
+test("a file a browser step downloaded lands in its field's box, and the form says it took it", async () => {
+  const taken = vi.fn();
+  handFile({ kind: "google_cloud", field: "provisioner", name: "account.txt", text: NEW, taken });
+  const { bodies } = open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
+  await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(NEW));
+  expect(taken).toHaveBeenCalledOnce();
+  expect(bodies).toHaveLength(0);
 });

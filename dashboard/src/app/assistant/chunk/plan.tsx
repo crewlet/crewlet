@@ -6,6 +6,10 @@
  * prepared then approved from its step with its screen open, and a step at the
  * vendor shows its page, the values to copy and how it is checked. Nothing
  * here decides a step: the drawer only asks, and draws what the engine answers.
+ *
+ * IN THE DESKTOP APP, a step at the vendor is also offered in the app's own
+ * browser (ADR-0185): the click asks the app to start the step's scope on the
+ * sites the engine named, then asks Ask Crewlet to work that step under it.
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -20,11 +24,12 @@ import {
   type StepperPlanMark,
   type StepperPlanState,
 } from "@crewlethq/ui";
-import type {
-  AssistantPlanCard,
-  AssistantPlanStep,
-  AssistantPlanStepState,
-  AssistantProposalCard,
+import {
+  ASSISTANT_BROWSER_MAX_SITES,
+  type AssistantPlanCard,
+  type AssistantPlanStep,
+  type AssistantPlanStepState,
+  type AssistantProposalCard,
 } from "~/contract/assistant.ts";
 import { PHONE_QUERY } from "~/app/layout.ts";
 import { newActOpID } from "~/protocol/act.ts";
@@ -35,6 +40,8 @@ import { useAssistantControl } from "../control.ts";
 import { draftPaths, fillDraft } from "../context.ts";
 import { clearSpotlight, spotlight } from "../spotlight.ts";
 import { setupPath } from "~/lib/setupPath.ts";
+import { hasDesktop, invokeDesktop, isDesktopError } from "~/lib/desktop/desktop.ts";
+import { holdScope } from "~/lib/desktop/scopes.ts";
 import type { CardHandlers } from "./blocks.tsx";
 import { openInApp, type InAppTarget } from "./openInApp.ts";
 import { OutsideCard } from "./outside.tsx";
@@ -279,6 +286,43 @@ export function Plan({
     });
   }
 
+  // A STEP IN THE DESKTOP BROWSER, where the app offers one and the drawer can ask.
+  const browsing = on.askInBrowser !== undefined && hasDesktop("browser.begin");
+  function inBrowser(step: AssistantPlanStep) {
+    const b = step.browser;
+    const ask = on.askInBrowser;
+    if (!b || !ask) return;
+    setRefused("");
+    // THE APP NEEDS THIS CLICK: the scope is asked for before anything is awaited.
+    const begun = invokeDesktop("browser.begin", { title: step.title, sites: b.sites, url: b.url });
+    const into = b.upload ? plan.steps.find((s) => s.id === b.upload) : undefined;
+    const target = into?.open ? openInApp(into.open.href) : null;
+    begun.then(
+      ({ scopeId }) => {
+        holdScope({
+          scopeId,
+          kind: setup ?? step.outside?.integration ?? "",
+          upload:
+            into && target
+              ? { field: into.field ?? into.id, path: target.path, query: target.query }
+              : null,
+        });
+        ask(
+          { card_id: cardId, step: step.id, scope_id: scopeId },
+          `Do the plan step “${step.title}” in my browser.`,
+        );
+      },
+      (err: unknown) => {
+        if (!alive.current) return;
+        setRefused(
+          isDesktopError(err) && (err.code === "denied" || err.code === "cancelled")
+            ? "You did not let Crewlet work in your browser, so nothing was started."
+            : "The app could not open its browser for this step.",
+        );
+      },
+    );
+  }
+
   /** Approve a goal step's change with its screen open, ringing what it changed once applied. */
   function approve(proposal: AssistantProposalCard, step: AssistantPlanStep) {
     const target = goTo(step.change?.screen);
@@ -345,6 +389,12 @@ export function Plan({
                 skip: () => void move("skip", s.id),
                 prepare: () => on.ask(`Prepare the "${s.title}" step of the plan "${plan.title}".`),
                 approve: (proposal) => approve(proposal, s),
+                ...(browsing &&
+                s.browser &&
+                s.browser.sites.length > 0 &&
+                s.browser.sites.length <= ASSISTANT_BROWSER_MAX_SITES
+                  ? { inBrowser: () => inBrowser(s) }
+                  : {}),
               }}
             />
           ),
@@ -389,6 +439,8 @@ interface StepActs {
   skip: () => void;
   prepare: () => void;
   approve: (proposal: AssistantProposalCard) => void;
+  /** Work the step in the desktop app's browser; absent outside the app. */
+  inBrowser?: () => void;
 }
 
 function Actions({ children }: { children: ReactNode }) {
@@ -578,6 +630,11 @@ function StepBody({
           {pending}
           {active && (
             <Actions>
+              {act.inBrowser && (
+                <Button size="small" variant="primary" onClick={act.inBrowser}>
+                  Do this in my browser
+                </Button>
+              )}
               {check}
               {skip}
             </Actions>

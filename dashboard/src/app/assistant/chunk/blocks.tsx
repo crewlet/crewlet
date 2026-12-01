@@ -49,6 +49,7 @@ import { LayoutDashboardGlyph } from "@crewlethq/icons/glyphs";
 import { DiffView } from "~/components/DiffView.tsx";
 import {
   type AssistantBriefAction,
+  type AssistantBrowserRequest,
   type AssistantBriefPoint,
   type AssistantBriefCard,
   type AssistantCardEvent,
@@ -514,6 +515,11 @@ export interface CardHandlers extends ProposalHandlers {
   openHere: (target: InAppTarget, cardId?: string) => void;
   /** Ask a question in this conversation: a brief's follow-up, or its ask action. */
   ask: (question: string) => void;
+  /**
+   * Work one outside plan step in the desktop browser (ADR-0185), shown in
+   * the thread as `words`; absent where the drawer cannot ask one.
+   */
+  askInBrowser?: (request: AssistantBrowserRequest, words: string) => void;
   /** Undo a page change from its receipt. */
   undo: (actionId: string) => void;
 }
@@ -596,13 +602,13 @@ export function screenPreviewOf(proposal: AssistantProposalCard): PageActionPrev
   return pageActionPreview(proposal.page_action.name, proposal.page_action.payload);
 }
 
-/** A proposal card, at its state now. */
+/** A proposal card, at its state now: a write or a page change, never a browser call. */
 function Proposal({
   proposal,
   local,
   on,
 }: {
-  proposal: AssistantProposalCard;
+  proposal: AssistantProposalCard & { scope: "server" | "page" };
   local: ProposalLocal | undefined;
   on: CardHandlers;
 }) {
@@ -885,8 +891,14 @@ export function CardBlock({
       // answer names it and on the Also looked up line where it does not
       // (`reads.tsx`). Reaching here is a caller drawing a read as a card.
       throw new Error(`a ${card.type} read is drawn by its answer, never as a card`);
-    case "proposal":
-      return <Proposal proposal={card.proposal} local={local} on={on} />;
+    case "proposal": {
+      // A BROWSER CALL IS NEVER A CARD (ADR-0185): the desktop app asks the
+      // person where the step happens, and the turn's step says what it did.
+      const proposal = card.proposal;
+      return proposal.scope === "browser" ? null : (
+        <Proposal proposal={{ ...proposal, scope: proposal.scope }} local={local} on={on} />
+      );
+    }
     case "open_in_app": {
       const { link, permitted } = card.open_in_app;
       const target = permitted ? openInApp(link.href) : null;

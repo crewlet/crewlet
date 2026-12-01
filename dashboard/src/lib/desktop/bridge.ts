@@ -1,0 +1,249 @@
+// The Crewlet desktop app's own bridge.ts defines these types; this is a copy the dashboard pins.
+export const DESKTOP_PROTOCOL = 1 as const;
+
+/** Methods a dashboard may call. Each is also a capability name. */
+export const DESKTOP_METHODS = [
+  "notify",
+  "badge",
+  "external.open",
+  "browser.open",
+  "browser.state",
+  "browser.read",
+  "browser.act",
+  "page.pin",
+  "browser.begin",
+  "browser.end",
+  "browser.handoff",
+  "file.taken",
+] as const;
+export type DesktopMethod = (typeof DESKTOP_METHODS)[number];
+
+/** Events the app sends a dashboard that listens for them. Each is also a capability name. */
+export const DESKTOP_EVENTS = [
+  "ask.open",
+  "notification.click",
+  "pin.captured",
+  "browser.changed",
+  "browser.stopped",
+  "file.received",
+  "layout.changed",
+] as const;
+export type DesktopEvent = (typeof DESKTOP_EVENTS)[number];
+
+export type DesktopCapability = DesktopMethod | DesktopEvent;
+
+/** Keys a `press` action may send. */
+export const BROWSER_KEYS = [
+  "Enter",
+  "Tab",
+  "Escape",
+  "Backspace",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
+  "Space",
+] as const;
+export type BrowserKey = (typeof BROWSER_KEYS)[number];
+
+/**
+ * One step in the person's browser. `ref` names an element from the snapshot
+ * the step cites; a step citing an older snapshot is refused as stale.
+ */
+export type BrowserAction =
+  | { kind: "click"; ref: number }
+  | { kind: "type"; ref: number; text: string; submit?: boolean }
+  | { kind: "select"; ref: number; option: string }
+  | { kind: "press"; key: BrowserKey }
+  | { kind: "scroll"; direction: "up" | "down" }
+  | { kind: "navigate"; url: string }
+  | { kind: "back" }
+  | { kind: "forward" };
+
+export interface EncodedImage {
+  mime: "image/png" | "image/jpeg";
+  /** Base64, without a data: prefix. */
+  data: string;
+  /** In pixels. */
+  width: number;
+  height: number;
+}
+
+export interface BrowserState {
+  open: boolean;
+  /** The page, only once this engine may read the site it is on. */
+  url: string | null;
+  title: string | null;
+}
+
+export interface BrowserSnapshot {
+  /** Cite it in `browser.act`. A snapshot is spent by one action, or by the page moving. */
+  snapshotId: string;
+  url: string;
+  title: string;
+  viewport: { width: number; height: number };
+  /** The page's accessibility tree as an outline; interactive elements carry `[ref=N]`. */
+  outline?: string;
+  screenshot?: EncodedImage;
+  /** The text the person selected on the page. */
+  selection?: string;
+}
+
+export interface PinCapture {
+  /** The captured view with the pin and drawing on it. */
+  image: EncodedImage;
+  /** Where the pin was placed, in the image's pixels; null when no pin was placed. */
+  pin: { x: number; y: number } | null;
+  comment: string;
+  source: { kind: "browser" | "dashboard"; url: string; title: string };
+  capturedAt: string;
+}
+
+export interface MethodArgs {
+  notify: { title: string; body?: string; tag?: string; silent?: boolean };
+  badge: { count: number };
+  "external.open": { url: string };
+  "browser.open": { url: string };
+  "browser.state": Record<string, never>;
+  "browser.read": {
+    scopeId?: string;
+    outline?: boolean;
+    screenshot?: boolean;
+    selection?: boolean;
+  };
+  "browser.act": { scopeId?: string; snapshotId: string; action: BrowserAction };
+  "page.pin": Record<string, never>;
+  /**
+   * Asks the person once to let this engine work one step in the browser, on
+   * the listed sites only (https origins or host names, at most five). Opens
+   * the browser. Inside the scope, reads and ordinary steps run without asking;
+   * risky steps (creating, deleting, paying, submitting, downloading, leaving
+   * the sites) always ask. The scope ends with `browser.end`, Stop, or the
+   * browser closing. `url`, on one of the sites, is the page it opens first.
+   */
+  "browser.begin": { title: string; sites: string[]; url?: string; detail?: string };
+  "browser.end": { scopeId: string };
+  /**
+   * Hands the page to the person, for what an engine must never do: sign in,
+   * pass a check, type a secret. Resolves when they press Continue.
+   */
+  "browser.handoff": { scopeId?: string; kind: "sign-in" | "verify" | "other"; message: string };
+  /** The dashboard put a `file.received` file into a field; the app drops its own copy. */
+  "file.taken": { fileId: string };
+}
+
+export interface MethodResults {
+  notify: { shown: boolean };
+  badge: { count: number };
+  "external.open": { opened: true };
+  "browser.open": { opened: true };
+  "browser.state": BrowserState;
+  "browser.read": BrowserSnapshot;
+  "browser.act": { url: string; title: string };
+  "page.pin": { started: true };
+  "browser.begin": { scopeId: string };
+  "browser.end": { ended: true };
+  "browser.handoff": { done: true };
+  "file.taken": { taken: true };
+}
+
+export interface EventPayloads {
+  "ask.open": { source: "shortcut" | "menu" };
+  "notification.click": { tag: string | null };
+  "pin.captured": PinCapture;
+  /** The page changed. The address and title only while this engine may read the site. */
+  "browser.changed": {
+    open: boolean;
+    url: string | null;
+    title: string | null;
+    loading: boolean;
+    scopeId: string | null;
+  };
+  /** The person pressed Stop or closed the browser; the scope is over. */
+  "browser.stopped": { scopeId: string; reason: "stop" | "closed" };
+  /**
+   * A file a step of the scope downloaded, after the person approved it. Given
+   * to the dashboard only, so it can go straight into the form that needs it;
+   * it must never reach the assistant. At most 10 MB. The dashboard calls
+   * `file.taken` once the file is in a field; otherwise the app saves it to the
+   * person's Downloads folder after 15 seconds, so it is never lost.
+   */
+  "file.received": {
+    scopeId: string;
+    fileId: string;
+    name: string;
+    mime: string;
+    size: number;
+    data: string;
+  };
+  /** The window's layout, so the dashboard can fold its sidebar while the browser is open. */
+  "layout.changed": { browserOpen: boolean; dashboardWidth: number; browserWidth: number };
+}
+
+export type DesktopPermission = "granted" | "prompt" | "denied";
+
+/**
+ * Why a call failed.
+ * - `unsupported`: the app does not have this method.
+ * - `invalid`: the arguments do not match the method.
+ * - `activation`: the method needs a click or key press first.
+ * - `denied`: the person said no, or a rule forbids it (typing into a password field).
+ * - `unavailable`: not possible right now (the browser is closed).
+ * - `stale`: the snapshot is spent or the page moved; read it again.
+ * - `cancelled`: the person closed the prompt without answering.
+ * - `failed`: anything else.
+ */
+export type DesktopErrorCode =
+  | "unsupported"
+  | "invalid"
+  | "activation"
+  | "denied"
+  | "unavailable"
+  | "stale"
+  | "cancelled"
+  | "failed";
+
+export interface DesktopErrorShape {
+  code: DesktopErrorCode;
+  message: string;
+}
+
+/**
+ * What `invoke` rejects with. A plain object rather than an `Error`, because
+ * Electron's context bridge passes an Error's message alone and drops its code.
+ */
+export interface DesktopError extends DesktopErrorShape {
+  name: "CrewletDesktopError";
+}
+
+export type DesktopResult<T> = { ok: true; value: T } | { ok: false; error: DesktopErrorShape };
+
+export interface CrewletDesktop {
+  readonly protocol: typeof DESKTOP_PROTOCOL;
+  readonly app: { readonly version: string; readonly platform: "darwin" | "win32" | "linux" };
+  readonly capabilities: readonly DesktopCapability[];
+  /** Whether a call would go ahead, ask the person first, or be refused. */
+  permission(method: DesktopMethod): Promise<DesktopPermission>;
+  /** Rejects with a [DesktopError]: `{ name, code, message }`. */
+  invoke<M extends DesktopMethod>(method: M, args?: MethodArgs[M]): Promise<MethodResults[M]>;
+  /** Returns the function that stops listening. */
+  on<E extends DesktopEvent>(event: E, handler: (payload: EventPayloads[E]) => void): () => void;
+}
+
+/** Methods that need a click or key press in the page just before the call. */
+export const NEEDS_ACTIVATION: ReadonlySet<DesktopMethod> = new Set<DesktopMethod>([
+  "external.open",
+  "browser.open",
+  "page.pin",
+  "browser.begin",
+]);
+
+/** How long the app waits for `file.taken` before it saves the file to Downloads. */
+export const FILE_TAKE_MS = 15_000;
+
+/** The largest file `file.received` carries, in bytes. */
+export const MAX_HANDOFF_BYTES = 10 * 1024 * 1024;
