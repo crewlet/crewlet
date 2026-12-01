@@ -85,7 +85,13 @@ import type {
 import { href } from "~/app/router.tsx";
 import { useAssistantDraft, useDraftState, writeVia } from "~/app/assistant/draft.ts";
 import { clearSpotlight, useSpotlight } from "~/app/assistant/spotlight.ts";
-import { onHandedFile, takeHandedFile } from "~/lib/desktop/handoff.ts";
+import {
+  fileFilled,
+  fileSaved,
+  heldFile,
+  onHandedFile,
+  type HandedFile,
+} from "~/lib/desktop/handoff.ts";
 import { Spotlit } from "~/components/Spotlit.tsx";
 import { SETUP_ASSISTANT_HELP, setupDraftFields } from "./setupDraft.ts";
 import { linkSegment } from "~/lib/segment.ts";
@@ -1014,13 +1020,17 @@ export function SetupForm({
   });
 
   // A FILE THE PERSON'S BROWSER STEP DOWNLOADED (the desktop app's
-  // `file.received`, `app/desktop.ts`) goes on its field as a person choosing
-  // it would: the form holds it, and saving it stays the person's.
+  // `file.received`, `app/desktopSteps.ts`) goes on its field as a person
+  // choosing it would; it stays held until this form's save lands.
+  const handed = useRef(new Set<HandedFile>());
   const takeFiles = useRef<() => void>(() => {});
   takeFiles.current = () => {
     for (const { section, r } of onForm()) {
-      const file = takeHandedFile(section.tool.key, r.field);
-      if (file) changeValue(section, r, file.text);
+      const file = heldFile(section.tool.key, r.field);
+      if (!file || handed.current.has(file)) continue;
+      handed.current.add(file);
+      changeValue(section, r, file.text);
+      fileFilled(file);
     }
   };
   useEffect(() => {
@@ -1265,8 +1275,11 @@ export function SetupForm({
         answers.push({ section, state: answer.state });
       }
       refused.current = undefined;
-      // A SAVE ENDS WHAT ASK CREWLET POINTED AT on this form.
+      // A SAVE ENDS WHAT ASK CREWLET POINTED AT on this form, and lets go of
+      // the files it filled.
       clearSpotlight();
+      for (const file of handed.current) fileSaved(file);
+      handed.current.clear();
       await onDone();
       // WHAT IS LEFT AT THE APP keeps the form open on the block, redrawn from
       // what was just saved: closing it sent the person to reopen the form

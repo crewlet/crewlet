@@ -1,14 +1,14 @@
 /**
  * The frame hears the desktop app: its browser folds the rail for a while,
- * its shortcut opens Ask Crewlet, and a file a plan step downloaded goes onto
- * the step's form field for this tab's own scope only, with its name, never
- * its bytes, kept for the report.
+ * its shortcut opens Ask Crewlet, and a file a plan step downloaded is held for
+ * the plan's step whose page takes it, for this tab's own scope only, with its
+ * name, never its bytes, kept for the report.
  */
 
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { FILE_TAKE_MS, type CrewletDesktop, type EventPayloads } from "~/lib/desktop/bridge.ts";
-import { resetHandoffForTest, takeHandedFile } from "~/lib/desktop/handoff.ts";
+import { fileFilled, fileSaved, heldFile, resetHandoffForTest } from "~/lib/desktop/handoff.ts";
 import { holdScope, takeFiles } from "~/lib/desktop/scopes.ts";
 import { listenToDesktop } from "./desktop.ts";
 import { receiveFile } from "./desktopSteps.ts";
@@ -38,7 +38,7 @@ afterEach(() => {
   delete window.crewletDesktop;
 });
 
-test("a downloaded file goes onto its step's field; the app drops its copy and only the name is kept once the form takes it", () => {
+test("a downloaded file is held for its step's page, named ready, and the app drops its copy only once that page saves it", () => {
   const invoke = vi.fn(async () => ({ taken: true }));
   window.crewletDesktop = {
     protocol: 1,
@@ -57,64 +57,78 @@ test("a downloaded file goes onto its step's field; the app drops its copy and o
       query: {},
     },
   });
-  const opened = vi.fn();
-  expect(receiveFile(file(), opened)).toBe(true);
-  expect(takeFiles(scope)).toEqual({ attached: [], downloaded: [] });
+  expect(receiveFile(file())).toBe(true);
+  expect(takeFiles(scope)).toEqual({ attached: [], ready: ["AuthKey_ABC123.p8"], downloaded: [] });
+  const held = heldFile("app_store_connect", "private_key");
+  expect(held?.text).toBe(pem);
+  fileFilled(held!);
   expect(invoke).not.toHaveBeenCalled();
-  expect(takeHandedFile("app_store_connect", "private_key")?.text).toBe(pem);
+  expect(takeFiles(scope)).toEqual({ attached: ["AuthKey_ABC123.p8"], ready: [], downloaded: [] });
+  expect(heldFile("app_store_connect", "private_key")).toBe(held);
+  fileSaved(held!);
   expect(invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" });
-  expect(opened).toHaveBeenCalledWith(["company", "integrations", "app_store_connect"], {});
+  expect(heldFile("app_store_connect", "private_key")).toBeNull();
   expect(JSON.stringify(sessionStorage)).not.toContain("PRIVATE KEY");
   expect(JSON.stringify(sessionStorage)).not.toContain(btoa(pem));
-  expect(takeFiles(scope)).toEqual({ attached: ["AuthKey_ABC123.p8"], downloaded: [] });
 });
 
 test("a file no step here can take is left with the app, and a step of this tab says it went to Downloads", () => {
-  expect(receiveFile(file(), vi.fn())).toBe(false);
-  expect(takeFiles(scope)).toEqual({ attached: [], downloaded: [] });
+  expect(receiveFile(file())).toBe(false);
+  expect(takeFiles(scope)).toEqual({ attached: [], ready: [], downloaded: [] });
   holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
-  expect(receiveFile(file(), vi.fn())).toBe(false);
-  expect(takeFiles(scope)).toEqual({ attached: [], downloaded: ["AuthKey_ABC123.p8"] });
+  expect(receiveFile(file())).toBe(false);
+  expect(takeFiles(scope)).toEqual({ attached: [], ready: [], downloaded: ["AuthKey_ABC123.p8"] });
   holdScope({
     scopeId: scope,
     kind: "app_store_connect",
     upload: { field: "private_key", path: ["x"], query: {} },
   });
-  expect(receiveFile(file({ data: btoa("\u00ff\u00fe\u00fd") }), vi.fn())).toBe(false);
-  expect(takeHandedFile("app_store_connect", "private_key")).toBeNull();
-  expect(takeFiles(scope)).toEqual({ attached: [], downloaded: ["AuthKey_ABC123.p8"] });
+  expect(receiveFile(file({ data: btoa("\u00ff\u00fe\u00fd") }))).toBe(false);
+  expect(heldFile("app_store_connect", "private_key")).toBeNull();
+  expect(takeFiles(scope)).toEqual({ attached: [], ready: [], downloaded: ["AuthKey_ABC123.p8"] });
 });
 
-test("a file the form has not taken when the app saves it to Downloads is reported there, and a form opened later cannot take it", () => {
+test("a held file outlives the app's own wait: the app keeps a copy in Downloads, and a stale answer to its save changes nothing", async () => {
   vi.useFakeTimers();
+  const invoke = vi.fn(async () => {
+    throw { name: "CrewletDesktopError", code: "stale", message: "no longer held" };
+  });
+  window.crewletDesktop = {
+    protocol: 1,
+    app: { version: "1.0.0", platform: "darwin" },
+    capabilities: ["file.taken"],
+    permission: vi.fn(),
+    invoke: invoke as never,
+    on: vi.fn(() => () => {}) as never,
+  };
   try {
     holdScope({
       scopeId: scope,
       kind: "app_store_connect",
-      upload: { field: "private_key", path: ["x"], query: {} },
+      upload: { field: "identity:sre", path: ["x"], query: {} },
     });
-    expect(receiveFile(file(), vi.fn())).toBe(true);
-    vi.advanceTimersByTime(FILE_TAKE_MS - 1);
-    expect(takeFiles(scope)).toEqual({ attached: [], downloaded: [] });
-    vi.advanceTimersByTime(1);
-    expect(takeHandedFile("app_store_connect", "private_key")).toBeNull();
-    expect(takeFiles(scope)).toEqual({ attached: [], downloaded: ["AuthKey_ABC123.p8"] });
+    expect(receiveFile(file())).toBe(true);
+    vi.advanceTimersByTime(FILE_TAKE_MS * 4);
+    const held = heldFile("app_store_connect", "identity:sre");
+    expect(held?.name).toBe("AuthKey_ABC123.p8");
+    fileSaved(held!);
+    await vi.runAllTimersAsync();
+    expect(invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" });
+    expect(heldFile("app_store_connect", "identity:sre")).toBeNull();
   } finally {
     vi.useRealTimers();
   }
 });
 
-test("a newer file for the same field replaces one the form never took, which is reported in Downloads", () => {
+test("a newer file for the same step replaces one never saved", () => {
   holdScope({
     scopeId: scope,
     kind: "app_store_connect",
     upload: { field: "private_key", path: ["x"], query: {} },
   });
-  expect(receiveFile(file({ fileId: "f-1", name: "first.p8" }), vi.fn())).toBe(true);
-  expect(receiveFile(file({ fileId: "f-2", name: "second.p8" }), vi.fn())).toBe(true);
-  expect(takeFiles(scope)).toEqual({ attached: [], downloaded: ["first.p8"] });
-  expect(takeHandedFile("app_store_connect", "private_key")?.name).toBe("second.p8");
-  expect(takeFiles(scope)).toEqual({ attached: ["second.p8"], downloaded: [] });
+  expect(receiveFile(file({ fileId: "f-1", name: "first.p8" }))).toBe(true);
+  expect(receiveFile(file({ fileId: "f-2", name: "second.p8" }))).toBe(true);
+  expect(heldFile("app_store_connect", "private_key")?.name).toBe("second.p8");
 });
 
 test("the browser folds the rail and the shortcut opens Ask Crewlet, in the app only", () => {
@@ -132,7 +146,7 @@ test("the browser folds the rail and the shortcut opens Ask Crewlet, in the app 
   };
   const open = vi.fn();
   const fold = vi.fn();
-  const stop = listenToDesktop({ openAssistant: open, openPage: vi.fn(), fold });
+  const stop = listenToDesktop({ openAssistant: open, fold });
   handlers.get("ask.open")?.({ source: "shortcut" });
   expect(open).toHaveBeenCalledTimes(1);
   handlers.get("layout.changed")?.({ browserOpen: true, dashboardWidth: 600, browserWidth: 800 });
@@ -162,7 +176,7 @@ test("a resize while the app's browser is open keeps the rail the reader unfolde
     }) as unknown as CrewletDesktop["on"],
   };
   const { result } = renderHook(() => useRailShape());
-  const stop = listenToDesktop({ openAssistant: vi.fn(), openPage: vi.fn(), fold: foldForBrowser });
+  const stop = listenToDesktop({ openAssistant: vi.fn(), fold: foldForBrowser });
   const layout = (browserOpen: boolean, dashboardWidth: number) =>
     act(() => handlers.get("layout.changed")?.({ browserOpen, dashboardWidth, browserWidth: 800 }));
   layout(true, 600);

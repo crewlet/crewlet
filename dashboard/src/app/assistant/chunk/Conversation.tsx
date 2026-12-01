@@ -92,6 +92,7 @@ import {
   ASSISTANT_INPUT_MAX_RUNES,
   ASSISTANT_TITLE_MAX_RUNES,
   type AssistantBrowserRequest,
+  type AssistantTurnBrowser,
   type AssistantFileRef,
 } from "~/contract/assistant.ts";
 import { RestError } from "~/protocol/rest.ts";
@@ -202,8 +203,8 @@ interface Ask {
   /** The conversation Rename is open on, with the title it opened with, or null. */
   renaming: { id: string; title: string } | null;
   ask: (text: string, again?: readonly AssistantFileRef[]) => void;
-  /** Work one outside plan step in the desktop browser, shown in `words`. */
-  askInBrowser: (request: AssistantBrowserRequest, words: string) => void;
+  /** Work one outside plan step in the desktop browser, drawn inside that step. */
+  askInBrowser: (request: AssistantBrowserRequest, step: AssistantTurnBrowser) => void;
   brief: () => void;
   fill: (text: string) => void;
   removePage: () => void;
@@ -371,11 +372,10 @@ export function AskProvider({
     [attached, take, draft],
   );
   // A PLAN STEP IN THE DESKTOP BROWSER carries no question of the person's:
-  // the engine words it from the step, and `words` is what the thread shows.
+  // the engine words it from the step, and the run is drawn inside that step.
   const askInBrowser = useCallback(
-    (request: AssistantBrowserRequest, words: string) => {
-      setAsked((n) => n + 1);
-      void send(words, attached, [], "ask", request);
+    (request: AssistantBrowserRequest, step: AssistantTurnBrowser) => {
+      void send("", attached, [], "ask", { request, step });
     },
     [attached],
   );
@@ -614,7 +614,7 @@ export function AskThread({
             prepareAgain: (proposal) => a.ask(prepareAgainQuestion(proposal)),
             openHere: (target, cardId) => a.openHere(target, cardId),
             ask: (question) => a.ask(question),
-            askInBrowser: (request, words) => a.askInBrowser(request, words),
+            askInBrowser: (request, step) => a.askInBrowser(request, step),
             undo: undoAction,
           }}
           retryDisabledReason={a.disabledReason}

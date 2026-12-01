@@ -357,14 +357,27 @@ test("a save leaves a block to run where the printed value is missing or its blo
 });
 
 // A FILE THE PERSON'S BROWSER STEP DOWNLOADED goes on its field as a person
-// choosing it would (ADR-0186): the box holds it, the app is told the form took
-// it, and saving stays the person's. Mutation: take the file anywhere but the
-// form's own change path and the box keeps what it held.
-test("a file a browser step downloaded lands in its field's box, and the form says it took it", async () => {
-  const taken = vi.fn();
-  handFile({ kind: "google_cloud", field: "provisioner", name: "account.txt", text: NEW, taken });
+// choosing it would (ADR-0186): the box holds it, and the app is told it was
+// taken only once the form's own save lands, never on the fill. Mutation: tell
+// the app on the fill, or take the file anywhere but the form's own change
+// path, and this fails.
+test("a file a browser step downloaded lands in its field's box, and the app hears of it only once it is saved", async () => {
+  const filled = vi.fn();
+  const saved = vi.fn();
+  handFile({
+    kind: "google_cloud",
+    field: "provisioner",
+    name: "account.txt",
+    text: NEW,
+    filled,
+    saved,
+  });
   const { bodies } = open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
   await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(NEW));
-  expect(taken).toHaveBeenCalledOnce();
+  expect(filled).toHaveBeenCalledOnce();
+  expect(saved).not.toHaveBeenCalled();
   expect(bodies).toHaveLength(0);
+  save();
+  await eventually(() => expect(saved).toHaveBeenCalledOnce());
+  expect(bodies).toHaveLength(1);
 });

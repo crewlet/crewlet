@@ -10824,6 +10824,7 @@ ul.md-tasks > li > input[type="checkbox"] {
 }
 .plan-card-head,
 .plan-card-task,
+.plan-card-run,
 .plan-card-copy,
 .plan-card-copy-row {
   display: flex;

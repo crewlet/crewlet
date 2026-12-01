@@ -37,6 +37,7 @@ import {
   type AssistantProposalDecision,
   type AssistantTranscript,
   type AssistantBrowserRequest,
+  type AssistantTurnBrowser,
   type AssistantTurnMode,
 } from "~/contract/assistant.ts";
 import { SESSION_QUERIES } from "~/contract/domains.ts";
@@ -64,6 +65,7 @@ import { pageSnapshot, undoPageAction, type PageSnapshot } from "../context.ts";
 import { withView } from "../view.ts";
 import { endScopesOf, isBrowserCall, takeBrowserAction } from "./browserActions.ts";
 import { bindTurn, endScope, scopesBesides } from "~/lib/desktop/scopes.ts";
+import { hasDesktop } from "~/lib/desktop/desktop.ts";
 import { takeAction } from "./pageActions.ts";
 import { emit } from "../bus.ts";
 import { openInApp } from "./openInApp.ts";
@@ -582,7 +584,7 @@ export async function send(
   page: PageSnapshot | null,
   attachments: readonly AssistantFileRef[] = [],
   mode: AssistantTurnMode = "ask",
-  browser?: AssistantBrowserRequest,
+  browser?: { request: AssistantBrowserRequest; step: AssistantTurnBrowser },
 ): Promise<void> {
   const key = newActOpID();
   const mine = generation;
@@ -597,6 +599,7 @@ export async function send(
     attachments: [...attachments],
     mode,
     at: new Date().toISOString(),
+    ...(browser ? { browser: browser.step } : {}),
   });
   try {
     const id = await ensureConversation();
@@ -607,7 +610,13 @@ export async function send(
         // A PLAN STEP IN THE DESKTOP BROWSER is asked by what it names, never
         // in words: the engine words the question from the step (ADR-0186).
         input: { text: browser ? "" : text },
-        ...(browser ? { browser } : {}),
+        // A QUESTION FROM THE DESKTOP APP says so: the engine changes its words
+        // about the plan step's browser button, never the turn's tools.
+        ...(browser
+          ? { browser: browser.request }
+          : hasDesktop("browser.begin")
+            ? { desktop_browser: true }
+            : {}),
         page_context: page ? withView(page.context) : null,
         ...(mode === "ask" ? {} : { mode }),
         ...(attachments.length > 0 ? { attachments: attachments.map((a) => a.file_id) } : {}),
@@ -615,7 +624,7 @@ export async function send(
       { id, opKey: key },
     );
     if (mine !== generation) return;
-    if (browser) bindTurn(browser.scope_id, id, accepted.turn_id);
+    if (browser) bindTurn(browser.request.scope_id, id, accepted.turn_id);
     bound = true;
     // THE CONVERSATION'S EARLIER TURN IS OVER (superseded, or ended unseen).
     endScopesBesides({ turn: accepted.turn_id });
@@ -652,7 +661,7 @@ export async function send(
     // not at the next poll.
     if (refusal.code === "assistant_model_not_ready") rereadViewer();
   } finally {
-    if (browser && !bound) void endScope(browser.scope_id);
+    if (browser && !bound) void endScope(browser.request.scope_id);
   }
 }
 

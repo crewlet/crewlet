@@ -19,6 +19,11 @@
  * the run chip says nothing the indicator already says: it is drawn from the
  * first step, and stays closed while the turn runs, its steps one press away.
  *
+ * A TURN WORKED IN THE DESKTOP BROWSER IS ITS PLAN STEP'S (ADR-0186): no
+ * bubble and no turn of its own here; the step draws it. A link card the
+ * conversation's active plan already carries, or one drawn earlier in the
+ * thread, is not drawn again (`hiddenLinks`).
+ *
  * THE THREAD IS A LOG WITH ITS LIVE REGION OFF: a streaming answer is not
  * read out token by token. What is announced, once, through the one polite
  * announcer, is each transition a reader acts on: an answer ready, a change
@@ -55,6 +60,7 @@ import {
   ActionReceipt,
   CardBlock,
   ReplyProse,
+  hiddenLinks,
   runChipOf,
   stepsOf,
   thinkingOf,
@@ -181,6 +187,7 @@ function Turn({
   on,
   opened,
   plans,
+  hidden,
   onRetry,
   retryDisabledReason,
   inBox,
@@ -191,6 +198,8 @@ function Turn({
   on: CardHandlers;
   opened: ReadonlySet<string>;
   plans: ThreadPlans;
+  /** The link cards the thread does not draw ([hiddenLinks]). */
+  hidden: ReadonlySet<string>;
   onRetry: (
     text: string,
     attachments: readonly AssistantFileRef[],
@@ -210,8 +219,12 @@ function Turn({
   // never on every render (a running turn's clock renders it every second).
   const replyIds = turn.replies.map((r) => r.id).join("\n");
   const { cardsOf, loose } = useMemo(
-    () => cardsByMessage(turn.cards, new Set(replyIds.split("\n"))),
-    [turn.cards, replyIds],
+    () =>
+      cardsByMessage(
+        turn.cards.filter((c) => !hidden.has(c.card_id)),
+        new Set(replyIds.split("\n")),
+      ),
+    [turn.cards, replyIds, hidden],
   );
   // A PAGE CHANGE WITH NO CARD of its own (a pure view change, D11) is drawn
   // as its receipt; one a card proposed is drawn on that card.
@@ -342,6 +355,37 @@ function Turn({
   );
 }
 
+/**
+ * The cards a browser run drew that its step does not: everything but its
+ * proposals, which the step draws, with no bubble and no run chip.
+ */
+function RunCards({
+  turn,
+  on,
+  opened,
+  plans,
+  hidden,
+}: {
+  turn: TurnView;
+  on: CardHandlers;
+  opened: ReadonlySet<string>;
+  plans: ThreadPlans;
+  hidden: ReadonlySet<string>;
+}) {
+  return turn.cards
+    .filter((c) => proposalOf(c) === null && !hidden.has(c.card_id))
+    .map((event) => (
+      <CardBlock
+        key={event.card_id}
+        event={event}
+        local={undefined}
+        on={on}
+        opened={opened.has(event.card_id)}
+        plans={plans}
+      />
+    ));
+}
+
 /** What a turn moving into `phase` announces, once, or null for a move nobody acts on. */
 function announcement(turn: TurnView): string | null {
   switch (turn.phase) {
@@ -419,28 +463,58 @@ export function Thread({
   technical = false,
 }: ThreadProps) {
   useAnnouncements(view);
-  // A PLAN IS DRAWN AT ITS LATEST REVISION, and approves through the thread's proposal cards.
-  const plans = useMemo(() => threadPlansOf(view.turns.flatMap((t) => t.cards)), [view.turns]);
+  // A PLAN IS DRAWN AT ITS LATEST REVISION, approves through the thread's
+  // proposal cards, and draws its steps' browser runs.
+  const plans = useMemo(
+    () =>
+      threadPlansOf(
+        view.turns.flatMap((t) => t.cards),
+        view.turns,
+      ),
+    [view.turns],
+  );
+  const hidden = useMemo(
+    () =>
+      hiddenLinks(
+        view.turns.flatMap((t) => t.cards),
+        plans,
+      ),
+    [view.turns, plans],
+  );
   const reconnecting = view.stream === "reconnecting";
   const patient =
     view.reconnectingSince !== null && now - view.reconnectingSince > RECONNECT_PATIENCE_MS;
   return (
     <>
       <AuditReads reads={view.auditReads} />
-      {view.turns.map((turn) => (
-        <Turn
-          key={turn.key}
-          turn={turn}
-          now={now}
-          on={on}
-          opened={opened}
-          plans={plans}
-          onRetry={onRetry}
-          retryDisabledReason={retryDisabledReason}
-          inBox={turn.key === inBox}
-          technical={technical}
-        />
-      ))}
+      {view.turns.map((turn) =>
+        // THE STEP DRAWS ITS RUN, where the thread holds its plan; any other
+        // card the run drew (a plan it revised) stays where it came.
+        turn.browser && plans.latest.has(turn.browser.plan_id) ? (
+          <RunCards
+            key={turn.key}
+            turn={turn}
+            on={on}
+            opened={opened}
+            plans={plans}
+            hidden={hidden}
+          />
+        ) : (
+          <Turn
+            key={turn.key}
+            turn={turn}
+            now={now}
+            on={on}
+            opened={opened}
+            plans={plans}
+            hidden={hidden}
+            onRetry={onRetry}
+            retryDisabledReason={retryDisabledReason}
+            inBox={turn.key === inBox}
+            technical={technical}
+          />
+        ),
+      )}
       {reconnecting ? (
         <Callout
           variant="info"

@@ -91,6 +91,13 @@ import {
 } from "./Dialogs.tsx";
 import { HandoffSheet } from "./HandoffSheet.tsx";
 import {
+  fileFilled,
+  fileSaved,
+  heldFile,
+  identitySlot,
+  type HandedFile,
+} from "~/lib/desktop/handoff.ts";
+import {
   IdentityBox,
   IdentitySheet,
   identityActs,
@@ -274,7 +281,21 @@ export const AgentsAccess = memo(function AgentsAccess({
     lane: Lane;
     identity: AccessIdentity;
     back: boolean;
+    /** A file a plan step downloaded for this agent's sheet, held until it is saved. */
+    handed: { held: HandedFile; file: File } | null;
   } | null>(null);
+  /** Open the agent's identity sheet, taking the file a plan step holds for it. */
+  const identify = (seat: AccessSeat, lane: Lane, identity: AccessIdentity, back: boolean) => {
+    const held = heldFile(kind, identitySlot(seat.handle));
+    if (held) fileFilled(held);
+    setIdentifying({
+      seat,
+      lane,
+      identity,
+      back,
+      handed: held ? { held, file: new File([held.text], held.name) } : null,
+    });
+  };
   // EVERY ROW'S RUNNING CHECKS, so one finishing never clears another's.
   const [checking, setChecking] = useState<ReadonlySet<string>>(new Set());
   const [said, setSaid] = useState("");
@@ -545,7 +566,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     // A NEW CREDENTIAL A PERSON MAKES AT THE VENDOR opens its sheet at the
     // hand-in; every other lane rotates by itself.
     if (a === "rotate" && identity?.offered && identity.guide) {
-      setIdentifying({ seat: row.seat, lane: row.lane, identity, back: true });
+      identify(row.seat, row.lane, identity, true);
       return;
     }
     const handoff = a === "rotate" ? rotateHandoffOf(row.lane, row.saved) : undefined;
@@ -557,7 +578,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   const openSheet = (row: AccessRow, action: SeatLinkAction) => {
     const { seat, lane } = row;
     const identity = identityOf(row);
-    if (action === "identity" && identity) setIdentifying({ seat, lane, identity, back: false });
+    if (action === "identity" && identity) identify(seat, lane, identity, false);
     else if (action === "grant") setGranting({ seat, lane });
     else if (action === "permissions") setEditing({ seat, lane });
     else if (action === "scope") setScoping({ seat, lane });
@@ -1146,8 +1167,16 @@ export const AgentsAccess = memo(function AgentsAccess({
           identity={identifying.identity}
           guide={identifying.identity.guide}
           startAtBack={identifying.back}
+          handed={
+            identifying.handed ? { file: identifying.handed.file, from: "your browser" } : undefined
+          }
           onClose={() => setIdentifying(null)}
-          onCheck={(brought) => checkIdentity(identifying.seat, identifying.lane, brought)}
+          onCheck={async (brought) => {
+            const verdict = await checkIdentity(identifying.seat, identifying.lane, brought);
+            // SAVED AND CHECKED: the app drops its own copy of the handed file.
+            if (verdict.ok && identifying.handed) fileSaved(identifying.handed.held);
+            return verdict;
+          }}
         />
       )}
       {rotating && (

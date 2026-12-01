@@ -169,8 +169,9 @@ export interface EventPayloads {
    * A file a step of the scope downloaded, after the person approved it. Given
    * to the dashboard only, so it can go straight into the form that needs it;
    * it must never reach the assistant. At most 10 MB. The dashboard calls
-   * `file.taken` once the file is in a field; otherwise the app saves it to the
-   * person's Downloads folder after 15 seconds, so it is never lost.
+   * `file.taken` once the file is saved where it belongs; until then the app
+   * keeps its copy, and saves it to the person's Downloads folder after 15
+   * seconds or when the app quits, so it is never lost.
    */
   "file.received": {
     scopeId: string;
@@ -193,8 +194,10 @@ export type DesktopPermission = "granted" | "prompt" | "denied";
  * - `activation`: the method needs a click or key press first.
  * - `denied`: the person said no, or a rule forbids it (typing into a password field).
  * - `unavailable`: not possible right now (the browser is closed).
- * - `stale`: the snapshot is spent or the page moved; read it again.
- * - `cancelled`: the person closed the prompt without answering.
+ * - `stale`: the snapshot is spent or the page moved; read it again. For
+ *   `file.taken`, the file is no longer held.
+ * - `cancelled`: the person closed the prompt without answering, or the plan
+ *   step is over (Stop, `browser.end`, or the panel closed); do not retry.
  * - `failed`: anything else.
  */
 export type DesktopErrorCode =

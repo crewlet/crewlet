@@ -10,10 +10,12 @@
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import type { TurnView } from "./turn.ts";
 import type {
   AssistantCardEvent,
   AssistantPlanCard,
   AssistantProposalCard,
+  AssistantStepEvent,
 } from "~/contract/assistant.ts";
 
 const { call, turnDone } = vi.hoisted(() => ({
@@ -42,11 +44,13 @@ const { proposalMoved } = await import("./planFill.ts");
 const { clearSpotlight } = await import("../spotlight.ts");
 const { SpotlitFields } = await import("~/components/Spotlit.tsx");
 const { SCREEN_SCROLL_ID } = await import("~/lib/scroller.ts");
+const { fileSaved, handFile, resetHandoffForTest } = await import("~/lib/desktop/handoff.ts");
 
 afterEach(() => {
   cleanup();
   call.mockReset();
   clearSpotlight();
+  resetHandoffForTest();
   location.hash = "";
 });
 
@@ -144,7 +148,7 @@ const event = (card: AssistantPlanCard, id = "plan-1"): AssistantCardEvent => ({
 
 function draw(
   card: AssistantPlanCard = plan,
-  { using = on, thread = [] as AssistantCardEvent[] } = {},
+  { using = on, thread = [] as AssistantCardEvent[], turns = [] as TurnView[] } = {},
 ) {
   const own = event(card);
   return render(
@@ -155,7 +159,7 @@ function draw(
         local={undefined}
         on={using}
         opened={false}
-        plans={threadPlansOf([...thread, own])}
+        plans={threadPlansOf([...thread, own], turns)}
       />
     </Router>,
   );
@@ -200,7 +204,13 @@ test("the plan is redrawn from its route, its outside step carrying the page, th
 test("a key is a hand-off that shows no value and asks nothing of the model", async () => {
   call.mockResolvedValue({
     ...plan,
-    steps: plan.steps.map((s) => (s.id === "api_key" ? { ...s, state: "next" as const } : s)),
+    steps: plan.steps.map((s) =>
+      s.id === "api_key"
+        ? { ...s, state: "next" as const }
+        : s.id === "reader"
+          ? { ...s, state: "done" as const }
+          : s,
+    ),
   });
   draw();
   expect(await screen.findByRole("button", { name: "Show me the field" })).toBeTruthy();
@@ -344,22 +354,56 @@ test("a revision marks its new and edited steps, lists the removed ones, and say
   expect(screen.getByText("0 of 3 steps done · Composed by Ask Crewlet")).toBeTruthy();
 });
 
-test("a step the revision wrote after reading outside text says so, and a kept one does not", async () => {
-  call.mockResolvedValue(goal);
-  draw(goal);
+/** `card` with the step `id` current: every step before it done, every one after it waiting. */
+function currentAt(card: AssistantPlanCard, id: string): AssistantPlanCard {
+  const at = card.steps.findIndex((s) => s.id === id);
+  return {
+    ...card,
+    steps: card.steps.map((s, i) => ({
+      ...s,
+      state: i < at ? ("done" as const) : i === at ? ("next" as const) : ("waiting" as const),
+    })),
+  };
+}
+
+/** Whether the step `title`, drawn current, says it was written after reading outside text. */
+async function writtenAfter(card: AssistantPlanCard, id: string, title: string): Promise<boolean> {
+  cleanup();
+  const at = currentAt(card, id);
+  call.mockResolvedValue(at);
+  draw(at);
   await waitFor(() => expect(call).toHaveBeenCalled());
-  const line = "Written after reading a comment on a task";
-  expect(within(stepItem("Add the repository variable")).getByText(line)).toBeTruthy();
-  expect(within(stepItem("Cap the release agent")).getByText(line)).toBeTruthy();
-  expect(within(stepItem("Tell the release agent")).queryByText(line)).toBeNull();
+  return within(stepItem(title)).queryByText("Written after reading a comment on a task") !== null;
+}
+
+test("a step the revision wrote after reading outside text says so, and a kept one does not", async () => {
+  expect(await writtenAfter(goal, "add-variable", "Add the repository variable")).toBe(true);
+  expect(await writtenAfter(goal, "cap", "Cap the release agent")).toBe(true);
+  expect(await writtenAfter(goal, "tell", "Tell the release agent")).toBe(false);
 });
 
 test("every step of a first revision written after reading outside text says so", async () => {
   const first = { ...goal, revision: 1, revised: undefined };
-  call.mockResolvedValue(first);
-  draw(first);
+  expect(await writtenAfter(first, "add-variable", "Add the repository variable")).toBe(true);
+  expect(await writtenAfter(first, "cap", "Cap the release agent")).toBe(true);
+  expect(await writtenAfter(first, "tell", "Tell the release agent")).toBe(true);
+});
+
+// ONE NEXT ACTION AT A TIME: only the current step shows its body and buttons;
+// a waiting step is its title and state, and a done one folds its body away.
+// Mutation: draw every step's body, and the waiting steps' buttons are back.
+test("only the current step shows its body and buttons", async () => {
+  call.mockResolvedValue(goal);
+  draw(goal);
   await waitFor(() => expect(call).toHaveBeenCalled());
-  expect(screen.getAllByText("Written after reading a comment on a task")).toHaveLength(3);
+  const waiting = stepItem("Tell the release agent");
+  expect(within(waiting).queryByRole("button")).toBeNull();
+  expect(within(waiting).queryByText("Say the flag is set.")).toBeNull();
+  expect(within(waiting).getByText("Waiting")).toBeTruthy();
+  expect(within(stepItem("Cap the release agent")).queryByRole("button")).toBeNull();
+  expect(
+    within(stepItem("Add the repository variable")).getAllByRole("button").length,
+  ).toBeGreaterThan(0);
 });
 
 test("a value the assistant wrote is said to be its own, and the step says how it is checked", async () => {
@@ -626,10 +670,149 @@ test("a step at the vendor is worked in the desktop app's browser only where the
     await waitFor(() =>
       expect(askInBrowser).toHaveBeenCalledWith(
         { card_id: "plan-1", step: "reader", scope_id: "6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f" },
-        "Do the plan step “Invite the company reader” in my browser.",
+        { plan_id: plan.plan_id, step: "reader" },
       ),
     );
   } finally {
     delete window.crewletDesktop;
   }
+});
+
+/** A turn the engine bound to plan step `step`, in `phase`, with `steps` and `words`. */
+function runTurn(
+  step: string,
+  phase: TurnView["phase"],
+  steps: Partial<AssistantStepEvent>[] = [],
+  words = "",
+): TurnView {
+  return {
+    key: `run-${step}-${phase}`,
+    id: `turn-${step}-${phase}`,
+    phase,
+    seq: 1,
+    question: "",
+    page: null,
+    attachments: [],
+    askedAt: "2026-12-01T09:00:00Z",
+    answeredAt: null,
+    stepsDone: steps.length,
+    steps: steps.map((st, i) => ({
+      step_id: `s-${i}`,
+      index: i + 1,
+      tool: "browser_read",
+      label: "Reading the page in your browser",
+      state: "done",
+      started_at: "2026-12-01T09:00:00Z",
+      ...st,
+    })) as AssistantStepEvent[],
+    replies: words ? [{ id: "r-1", text: words }] : [],
+    cards: [],
+    proposals: {},
+    actions: [],
+    actionStates: {},
+    done: null,
+    error: null,
+    refusal: null,
+    stopping: false,
+    browser: { plan_id: plan.plan_id, step },
+  };
+}
+
+const browserPlan: AssistantPlanCard = {
+  ...plan,
+  steps: plan.steps.map((s) =>
+    s.id === "reader" ? { ...s, browser: { sites: ["play.google.com"], url: users } } : s,
+  ),
+};
+
+// A BROWSER RUN IS DRAWN INSIDE ITS STEP (ADR-0186): what it did, a hand-off
+// as Your turn with the person's cue, and the step's buttons wait while it
+// runs. Mutation: leave the run out of the step, or keep its buttons live, and
+// this fails.
+test("a live browser run is drawn in its step, a hand-off says Your turn, and the step's buttons wait", async () => {
+  call.mockResolvedValue(browserPlan);
+  const live = runTurn("reader", "awaiting_approval", [
+    {},
+    {
+      tool: "browser_handoff",
+      label: "Your turn in your browser: Sign in to Play Console, then press Continue.",
+      state: "waiting",
+    },
+  ]);
+  draw(browserPlan, { turns: [live] });
+  await waitFor(() => expect(call).toHaveBeenCalled());
+  const step = stepItem("Invite the company reader");
+  expect(within(step).getByText("Your turn")).toBeTruthy();
+  expect(within(step).getByText("Sign in to Play Console, then press Continue.")).toBeTruthy();
+  expect(within(step).getByText("In progress")).toBeTruthy();
+  const check = within(step).getByRole("button", { name: /I've done it, check/ });
+  expect(check.getAttribute("aria-disabled") === "true" || check.hasAttribute("disabled")).toBe(
+    true,
+  );
+});
+
+// A RUN THAT ENDED WITHOUT A VALIDATED DONE leaves the step current with its
+// buttons, saying what the step needs in the engine's record, else the run's
+// own words. Mutation: draw an ended run as done, and this fails.
+test("a run that ended not done says what the step needs and keeps the step's buttons", async () => {
+  const ended = runTurn("reader", "completed", [{}], "A key already exists, so nothing was made.");
+  const notDone = {
+    ...browserPlan,
+    steps: browserPlan.steps.map((s) =>
+      s.id === "reader"
+        ? {
+            ...s,
+            run: { turn_id: ended.id, outcome: "not_done" as const, said: "A key already exists." },
+          }
+        : s,
+    ),
+  };
+  call.mockResolvedValue(notDone);
+  draw(notDone, { turns: [ended] });
+  await waitFor(() => expect(call).toHaveBeenCalled());
+  const step = stepItem("Invite the company reader");
+  expect(within(step).getByText("Not done in your browser")).toBeTruthy();
+  expect(within(step).getByText("A key already exists.")).toBeTruthy();
+  expect(within(step).getByText("Next")).toBeTruthy();
+  const check = within(step).getByRole("button", { name: /I've done it, check/ });
+  expect(check.getAttribute("aria-disabled") === "true" || check.hasAttribute("disabled")).toBe(
+    false,
+  );
+});
+
+// A PLAN A NEWER PLAN REPLACED folds to one line and offers nothing: the
+// newer plan is where the person acts. Mutation: draw every plan card whole,
+// and the older one's buttons are back.
+test("a plan a newer plan of the conversation replaced folds to a line with nothing to press", async () => {
+  call.mockResolvedValue(plan);
+  const newer = event({ ...goal }, "plan-2");
+  draw(plan, { thread: [] });
+  cleanup();
+  render(
+    <Router>
+      <CardBlock
+        event={event(plan)}
+        local={undefined}
+        on={on}
+        opened={false}
+        plans={threadPlansOf([event(plan), newer])}
+      />
+    </Router>,
+  );
+  expect(screen.getByText("Replaced by a newer plan")).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+// A KEY SAVED ON ITS PAGE MOVES THE PLAN: the step that took a handed file is
+// read again once that page's save lands, so it reads done without a press
+// elsewhere. Mutation: re-read the plan only on focus, and this fails.
+test("a handed file saved on its page reads the plan again", async () => {
+  call.mockResolvedValue(plan);
+  draw(plan);
+  await waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+  const file = { kind: "google_play", field: "api_key", name: "key.json", text: "{}" };
+  handFile(file);
+  await waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+  fileSaved(file);
+  await waitFor(() => expect(call).toHaveBeenCalledTimes(3));
 });

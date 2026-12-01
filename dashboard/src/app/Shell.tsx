@@ -637,8 +637,6 @@ function Frame({ children, standalone }: { children: ReactNode; standalone: bool
     if (askHere) document.getElementById(ASSISTANT_COMPOSER_ID)?.focus();
     else showAssistant(true, "composer");
   }, [askHere, showAssistant]);
-  const navTo = useRef(nav.to);
-  navTo.current = nav.to;
   useEffect(() => {
     if (window.crewletDesktop === undefined) return;
     let live = true;
@@ -647,7 +645,6 @@ function Frame({ children, standalone }: { children: ReactNode; standalone: bool
       if (!live) return;
       stop = m.listenToDesktop({
         openAssistant: openFromDesktop,
-        openPage: (to, query) => navTo.current(to, query),
         fold: foldForBrowser,
       });
     });

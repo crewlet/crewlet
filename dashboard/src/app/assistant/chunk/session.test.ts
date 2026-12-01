@@ -165,9 +165,8 @@ test("Stop ends the desktop browser scope its turn was working in", async () => 
   try {
     holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
     await send("Do the plan step in my browser.", null, [], "ask", {
-      card_id: "card-1",
-      step: "guide-1",
-      scope_id: scope,
+      request: { card_id: "card-1", step: "guide-1", scope_id: scope },
+      step: { plan_id: "plan-1", step: "guide-1" },
     });
     await stop();
     await eventually(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: scope }));
@@ -196,7 +195,10 @@ function endingApp() {
 }
 
 const stepScope = "6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
-const inBrowser = { card_id: "card-1", step: "guide-1", scope_id: stepScope };
+const inBrowser = {
+  request: { card_id: "card-1", step: "guide-1", scope_id: stepScope },
+  step: { plan_id: "plan-1", step: "guide-1" },
+};
 
 // A STEP'S SCOPE NEVER OUTLIVES ITS TURN (ADR-0186): a start the engine
 // refused, a turn that ended in any way on this tab's stream, and one a
@@ -596,4 +598,39 @@ test("the engine's invalidation raises the floor it names and asks every questio
     [null, [EVERY_QUESTION]],
   ]);
   expect(floors.floor("tracker")).toBe(invalidation.action.invalidate?.position);
+});
+
+// A QUESTION FROM THE DESKTOP APP SAYS SO, which changes the engine's words
+// about a plan step's browser button and never the turn's tools; one from a
+// plain browser, and a browser step's own request, do not. Mutation: send the
+// hint everywhere, or nowhere, and this fails.
+test("a question asked in the desktop app carries the desktop hint, and only there", async () => {
+  const body = () =>
+    call.mock.calls.findLast(
+      ([route]) => route === "POST /assistant/conversations/{id}/turns",
+    )![1] as {
+      desktop_browser?: boolean;
+      browser?: unknown;
+    };
+  await send("what should I do now?", null);
+  expect(body().desktop_browser).toBeUndefined();
+  resetSessionForTest();
+  window.crewletDesktop = {
+    protocol: 1,
+    app: { version: "1.0.0", platform: "darwin" },
+    capabilities: ["browser.begin", "browser.end"],
+    permission: vi.fn(),
+    invoke: vi.fn(async () => ({ ended: true })) as never,
+    on: vi.fn(() => () => {}) as never,
+  };
+  try {
+    await send("can you do it in my browser?", null);
+    expect(body().desktop_browser).toBe(true);
+    resetSessionForTest();
+    await send("", null, [], "ask", inBrowser);
+    expect(body().desktop_browser).toBeUndefined();
+    expect(body().browser).toEqual(inBrowser.request);
+  } finally {
+    delete window.crewletDesktop;
+  }
 });

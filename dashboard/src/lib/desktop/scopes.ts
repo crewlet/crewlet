@@ -8,14 +8,14 @@
  * scope this tab never started is not this tab's to take a file for.
  *
  * A SCOPE THAT ENDED IS REMEMBERED, so a call the engine sends for it later is
- * answered as over (`unavailable`) rather than run: the app answers a call in
- * an ended scope `stale`, which the model reads as "read the page again".
+ * answered as over (`unavailable`) here rather than run: an older app answers a
+ * call in an ended scope `stale`, which the model reads as "read the page again".
  */
 
 import { invokeDesktop } from "./desktop.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
 
-/** The setup form field a step's download goes on, and the page it is on. */
+/** The slot a step's download is held for ([HandedFile]'s field), and the page that takes it. */
 export interface StepUpload {
   field: string;
   path: string[];
@@ -32,11 +32,16 @@ export interface BrowserStepScope {
   kind: string;
   /** Where a downloaded file goes, null for a step that yields none. */
   upload: StepUpload | null;
-  /** Names of files put on the form since the last report, never their bytes. */
+  /** Names of files put on their page's field since the last report, never their bytes. */
   attached: string[];
-  /** Names of files no field took, which the app saves to the person's Downloads. */
+  /** Names of files held for the plan's upload step, not yet on its page. */
+  ready: string[];
+  /** Names of files no step takes, which the app saves to the person's Downloads. */
   downloaded: string[];
 }
+
+/** The lists a step's file names are kept in until its next report. */
+export type FileList = "attached" | "ready" | "downloaded";
 
 type Scopes = Record<string, BrowserStepScope>;
 
@@ -97,6 +102,7 @@ function readHeld(raw: object): Scopes {
       typeof s.kind === "string" &&
       upload !== undefined &&
       strings(s.attached) &&
+      strings(s.ready) &&
       strings(s.downloaded)
     ) {
       out[id] = {
@@ -106,6 +112,7 @@ function readHeld(raw: object): Scopes {
         kind: s.kind,
         upload,
         attached: s.attached,
+        ready: s.ready,
         downloaded: s.downloaded,
       };
     }
@@ -122,15 +129,14 @@ function write(stored: Stored): void {
 }
 
 /** Hold a step this tab started. */
-export function holdScope(
-  scope: Omit<BrowserStepScope, "turn" | "conversation" | "attached" | "downloaded">,
-): void {
+export function holdScope(scope: Omit<BrowserStepScope, "turn" | "conversation" | FileList>): void {
   const stored = read();
   stored.held[scope.scopeId] = {
     ...scope,
     turn: "",
     conversation: "",
     attached: [],
+    ready: [],
     downloaded: [],
   };
   write(stored);
@@ -199,22 +205,28 @@ export async function endScope(scopeId: string): Promise<void> {
   }
 }
 
-/** Note a file put on the step's form (`attached`) or left for Downloads, by its name alone. */
-export function noteFile(scopeId: string, list: "attached" | "downloaded", name: string): void {
+/**
+ * Note a file by its name alone: put on its page's field (`attached`), held for
+ * the upload step (`ready`), or left for Downloads. A file put on its field is
+ * no longer only held.
+ */
+export function noteFile(scopeId: string, list: FileList, name: string): void {
   const stored = read();
   const s = stored.held[scopeId];
   if (!s) return;
+  if (list === "attached") s.ready = s.ready.filter((n) => n !== name);
   s[list] = [...s[list], name];
   write(stored);
 }
 
 /** The names noted since the last report, which the report now carries. */
-export function takeFiles(scopeId: string): { attached: string[]; downloaded: string[] } {
+export function takeFiles(scopeId: string): Record<FileList, string[]> {
   const stored = read();
   const s = stored.held[scopeId];
-  if (!s) return { attached: [], downloaded: [] };
-  const taken = { attached: s.attached, downloaded: s.downloaded };
+  if (!s) return { attached: [], ready: [], downloaded: [] };
+  const taken = { attached: s.attached, ready: s.ready, downloaded: s.downloaded };
   s.attached = [];
+  s.ready = [];
   s.downloaded = [];
   write(stored);
   return taken;
