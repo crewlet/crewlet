@@ -347,20 +347,25 @@ func TestPageTextInTheBrowserCannotTriggerAnEngineWrite(t *testing.T) {
 func TestADownloadedFileReachesTheTurnByNameAndNeverItsBytes(t *testing.T) {
 	t.Parallel()
 	full := wire.BrowserReport{Code: wire.BrowserDenied, URL: "u", Title: "t", SnapshotID: &scope,
-		Outline: "o", Attached: []string{"a"}}
-	if got := jsonNames(full); got != "attached,code,outline,snapshot_id,title,url" {
+		Outline: "o", Attached: []string{"a"}, Downloads: []string{"d"}}
+	if got := jsonNames(full); got != "attached,code,downloads,outline,snapshot_id,title,url" {
 		t.Fatalf("a browser report carries %s: a member the file's bytes could ride", got)
 	}
 	f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserActTool, map[string]any{
 		"snapshot_id": uuid.NewString(), "action": "click", "ref": 7}), evals.Say("Saved for you to check."))
 	accepted, _ := browse(t, f, card, "download")
 	resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied, &wire.BrowserReport{
-		URL: ascKeysURL, Title: "Integrations", Attached: []string{"AuthKey_ABC123.p8"}}, nil)
+		URL: ascKeysURL, Title: "Integrations", Attached: []string{"AuthKey_ABC123.p8"},
+		Downloads: []string{"AuthKey_DEF456.p8"}}, nil)
 	answer, _ := lastToolAnswer(f, "b1")
 	at := strings.Index(answer.Content, "“Private key” field")
+	saved := strings.Index(answer.Content, "saved to the person's Downloads folder")
 	fence := strings.LastIndex(answer.Content, "source="+string(provenance.SourceBrowserPage))
-	if at < 0 || fence < at || !strings.Contains(answer.Content[fence:], "AuthKey_ABC123.p8") {
-		t.Errorf("the model was not told the file's name, fenced, and its field:\n%s", answer.Content)
+	switch {
+	case at < 0 || !strings.Contains(answer.Content[at:], "AuthKey_ABC123.p8"):
+		t.Errorf("the model was not told the attached file's name and its field:\n%s", answer.Content)
+	case saved < 0 || fence < saved || !strings.Contains(answer.Content[fence:], "AuthKey_DEF456.p8"):
+		t.Errorf("the model was not told, fenced, which file went to Downloads:\n%s", answer.Content)
 	}
 	transcript, err := f.Svc.Transcript(context.Background(), f.Person, f.Conversation)
 	if err != nil {

@@ -161,8 +161,11 @@ type BrowserReport struct {
 	// [BrowserOutlineMaxBytes]; elements carry `[ref=N]`.
 	Outline string `json:"outline,omitempty"`
 	// Attached are the names of the files the step downloaded since the
-	// tab's last report, each put on the plan step's own upload field.
-	Attached []string `json:"attached,omitempty"`
+	// tab's last report, each put on the plan step's own upload field, and
+	// Downloads those no field took, which the desktop app saved to the
+	// person's Downloads folder.
+	Attached  []string `json:"attached,omitempty"`
+	Downloads []string `json:"downloads,omitempty"`
 }
 
 // Validate holds a report to its bounds and a known code.
@@ -176,10 +179,10 @@ func (b *BrowserReport) Validate() error {
 			BrowserOutlineMaxBytes)
 	case len(b.URL) > PageValueMaxBytes*8 || len(b.Title) > PageValueMaxBytes:
 		return fmt.Errorf("%w: a browser page's address and title are one line each", ErrInvalid)
-	case len(b.Attached) > BrowserMaxFiles:
+	case len(b.Attached)+len(b.Downloads) > BrowserMaxFiles:
 		return fmt.Errorf("%w: a browser report names at most %d files", ErrInvalid, BrowserMaxFiles)
 	}
-	for _, name := range b.Attached {
+	for _, name := range slices.Concat(b.Attached, b.Downloads) {
 		if name == "" || len(name) > BrowserFileNameMaxBytes || strings.ContainsAny(name, "/\\\n\r") ||
 			!utf8.ValidString(name) {
 			return fmt.Errorf("%w: a downloaded file is named by its base name, at most %d bytes",

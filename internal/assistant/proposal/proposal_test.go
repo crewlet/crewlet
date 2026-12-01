@@ -314,12 +314,24 @@ func TestAParkedTurnLapsesWhenNoneOfItsProposalsCanMove(t *testing.T) {
 		{"a browser call no tab claimed in its window and grace", []assistantdomain.Proposal{{
 			Scope: wire.ScopeBrowser, State: wire.ProposalApproved, CreatedAt: noon,
 			ExpiresAt: noon.Add(proposal.TTL)}}, noon.Add(proposal.BrowserClaimWindow + proposal.BrowserLapseGrace), true},
-		{"a claimed browser call the person is still answering", []assistantdomain.Proposal{{
+		{"a claimed browser step inside its report window", []assistantdomain.Proposal{{
+			Scope: wire.ScopeBrowser, State: wire.ProposalApplying, CreatedAt: noon, DecidedAt: noon,
+			Path: proposal.BrowserActionPath + "browser.act", ExpiresAt: noon.Add(proposal.TTL)}},
+			noon.Add(proposal.BrowserStepWindow + proposal.BrowserLapseGrace - time.Second), false},
+		{"a claimed browser step never reported past its report window", []assistantdomain.Proposal{{
+			Scope: wire.ScopeBrowser, State: wire.ProposalApplying, CreatedAt: noon, DecidedAt: noon,
+			Path: proposal.BrowserActionPath + "browser.act", ExpiresAt: noon.Add(proposal.TTL)}},
+			noon.Add(proposal.BrowserStepWindow + proposal.BrowserLapseGrace), true},
+		{"a hand-off the person is still signing in through, past the proposal's own expiry",
+			[]assistantdomain.Proposal{{Scope: wire.ScopeBrowser, State: wire.ProposalApplying,
+				CreatedAt: noon, DecidedAt: noon.Add(10 * time.Minute),
+				Path: proposal.BrowserActionPath + "browser.handoff", ExpiresAt: noon.Add(proposal.TTL)}},
+			noon.Add(20 * time.Minute), false},
+		{"a hand-off never reported past its report window", []assistantdomain.Proposal{{
 			Scope: wire.ScopeBrowser, State: wire.ProposalApplying, CreatedAt: noon,
-			ExpiresAt: noon.Add(proposal.TTL)}}, noon.Add(proposal.TTL - time.Second), false},
-		{"a claimed browser call never reported past its expiry", []assistantdomain.Proposal{{
-			Scope: wire.ScopeBrowser, State: wire.ProposalApplying, CreatedAt: noon,
-			ExpiresAt: noon.Add(proposal.TTL)}}, noon.Add(proposal.TTL), true},
+			DecidedAt: noon.Add(10 * time.Minute), Path: proposal.BrowserActionPath + "browser.handoff",
+			ExpiresAt: noon.Add(proposal.TTL)}},
+			noon.Add(10*time.Minute + proposal.BrowserHandoffWindow + proposal.BrowserLapseGrace), true},
 	}
 	for _, c := range cases {
 		if got := proposal.Lapsed(c.ps, c.at); got != c.want {

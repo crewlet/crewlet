@@ -113,6 +113,8 @@ func TestTheDashboardBoundsTheAssistantAtTheEnginesLimits(t *testing.T) {
 		"ASSISTANT_BROWSER_FILE_NAME_MAX_BYTES": strconv.Itoa(wire.BrowserFileNameMaxBytes),
 		"ASSISTANT_BROWSER_MAX_FILES":           strconv.Itoa(wire.BrowserMaxFiles),
 		"ASSISTANT_BROWSER_CLAIM_WINDOW_MS":     strconv.FormatInt(proposal.BrowserClaimWindow.Milliseconds(), 10),
+		"ASSISTANT_BROWSER_STEP_WINDOW_MS":      strconv.FormatInt(proposal.BrowserStepWindow.Milliseconds(), 10),
+		"ASSISTANT_BROWSER_HANDOFF_WINDOW_MS":   strconv.FormatInt(proposal.BrowserHandoffWindow.Milliseconds(), 10),
 		"ASSISTANT_PAGE_CONTEXT_MAX_BYTES":      strconv.Itoa(wire.PageContextMaxBytes),
 		"ASSISTANT_PAGE_CONTEXT_MAX_RESOURCES":  strconv.Itoa(wire.PageContextMaxResources),
 		"ASSISTANT_PAGE_CONTEXT_MAX_ACCEPTS":    strconv.Itoa(wire.PageContextMaxAccepts),

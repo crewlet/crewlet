@@ -107,6 +107,10 @@ export const ASSISTANT_BROWSER_FILE_NAME_MAX_BYTES = 255;
 export const ASSISTANT_BROWSER_MAX_FILES = 4;
 /** How long a browser call waits for the tab holding its scope to claim it, in milliseconds. */
 export const ASSISTANT_BROWSER_CLAIM_WINDOW_MS = 30000;
+/** How long a claimed browser read or step may take to be reported, in milliseconds. */
+export const ASSISTANT_BROWSER_STEP_WINDOW_MS = 180000;
+/** How long a claimed hand-off to the person may take to be reported, in milliseconds. */
+export const ASSISTANT_BROWSER_HANDOFF_WINDOW_MS = 900000;
 /** What opens a proposal's digest on the wire. */
 export const ASSISTANT_DIGEST_PREFIX = "sha256:";
 
@@ -1112,6 +1116,7 @@ export interface AssistantBrowserReport {
   snapshot_id?: string;
   outline?: string;
   attached?: string[];
+  downloads?: string[];
 }
 
 /** A page action's state after a report. */

@@ -249,13 +249,21 @@ func browserResult(r approval.Resumption, b provenance.Boundary, upload string,
 		out.WriteString(text)
 		ends = over
 	}
-	for _, name := range report.Attached {
+	named := func(name string) string {
 		read(provenance.SourceBrowserPage, provenance.TrustExternal)
-		fmt.Fprintf(&out, "\nA file the step downloaded was put on the setup form's “%s” field, "+
-			"and its contents were not shown to you. Its name, as the site gave it: %s Tell the "+
-			"person to check it there and save it with the form's own button.", oneLine(upload),
-			provenance.Fence(b, provenance.SourceBrowserPage, provenance.TrustExternal, nil,
-				redact.Secrets(name)))
+		return provenance.Fence(b, provenance.SourceBrowserPage, provenance.TrustExternal, nil,
+			redact.Secrets(name))
+	}
+	for _, name := range report.Attached {
+		fmt.Fprintf(&out, "\nA file the step downloaded was attached to the setup form's “%s” "+
+			"field, and its contents were not shown to you. Its name, as the site gave it: %s Tell "+
+			"the person to check it there and save it with the form's own button.", oneLine(upload),
+			named(name))
+	}
+	for _, name := range report.Downloads {
+		fmt.Fprintf(&out, "\nA file the step downloaded was saved to the person's Downloads "+
+			"folder, not to a field, and its contents were not shown to you. Its name, as the site "+
+			"gave it: %s Tell the person to choose it on the sheet or form that takes it.", named(name))
 	}
 	return out.String(), ends
 }

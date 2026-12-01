@@ -43,8 +43,10 @@ the person's say over every risky step there.
   (ADR-0050). A call no tab claims within thirty seconds fails: a late claim or
   a tab's word that it cannot run it settles it, and the turn is told in the
   engine's words to guide the person instead; with no tab at all, the expiry
-  backstop closes the turn fifteen seconds later. A Stop takes back a call no
-  tab has claimed. A turn makes at most sixty browser calls across its
+  backstop closes the turn fifteen seconds later. A claimed call is reported
+  within three minutes (fifteen for a hand-off to the person), or the tab
+  reports it failed; a tab that never reports leaves the backstop to close
+  the turn. A Stop takes back a call no tab has claimed. A turn makes at most sixty browser calls across its
   resumes, and its model reads only the newest page it read.
 - **Nothing on a page is the engine's.** What the browser reads is fenced as a
   browser page at external trust and taints the turn, so a change it proposes
@@ -57,7 +59,8 @@ the person's say over every risky step there.
   hand-off field, as a person choosing it would, and tells the app it took it;
   the person saves it with the form's button (ADR-0183). A file no field of the
   tab takes stays with the app, which saves it to the person's Downloads. The
-  report names the file, and the model reads the name fenced as the site's.
+  report names the file and where it went, and the model reads the name
+  fenced as the site's.
 
 ## Why the obvious alternatives are wrong
 
