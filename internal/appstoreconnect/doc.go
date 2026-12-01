@@ -70,6 +70,13 @@
 // seat whose apps are not all its team's: placing each resource would read
 // Apple once per resource, and a partial answer would misstate the list.
 //
+// A read asks for its shape's media type (readShapes) and reads the answer as
+// it. Apple's own JSON and CSV are about the one placed app or owned resource
+// the path names and are shown as they are, and refused on any other path. A
+// gzip report covers the team: unzipped within maxReportBytes, it keeps the
+// seat's apps' rows by App Apple ID, or by Apple Identifier and Parent
+// Identifier as the sales tool reads them, and is refused naming neither.
+//
 // # Every step on the access log
 //
 // Every record the product writes is one the access log accepts: a published

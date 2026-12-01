@@ -66,6 +66,8 @@ A seat names the apps it may touch (`apps`, required while on), chosen on the in
 
 Every resource a call names that belongs to an app, in its path, its filters or the body it sends, must be in one of those apps; Crewlet finds its app before anything is sent. Resources no app owns (users, beta testers, devices, certificates, reports across apps) need `team_resources: true` on the seat; Apple's own reference data (territories, app categories) needs nothing. An answer never shows an app outside the seat's apps, and a read through a resource no app owns that would show another app's resources (a tester's beta groups) is refused unless the seat's apps are all of the team's: read them through one of its apps instead.
 
+A read asks Apple for the type its answer comes in, and the agent gets it readable: performance metrics and diagnostic logs as Apple's JSON, one-time offer codes as CSV, and a sales report unzipped to its tab-separated text with only the rows of the seat's apps, told apart by the report's `App Apple ID` column, or its `Apple Identifier` and an in-app purchase's `Parent Identifier` (its app's SKU). A report that names neither column, or that unzips past 64 MiB, is refused and nothing of it is shown.
+
 ## The agents' tools
 
 | Tool | Class | What it does |
