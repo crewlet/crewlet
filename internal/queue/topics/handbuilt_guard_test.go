@@ -237,6 +237,11 @@ var anotherVocabulary = map[driftKey]string{
 	{"executor", "agent-switched"}: "OpenCode 2's kind of message for a switch of a session's " +
 		"agent (`SessionMessage.Info`'s `type`), which a session's transcript reads off its " +
 		"export (internal/sandbox/executor/opencodetranscript.go) and this engine never publishes",
+	{"cards", "integration-agent-action"}: "a screen of the assistant's link table " +
+		"(internal/assistant/cards/links.go), the open_in_app tool's `screen`, which the " +
+		"dashboard's link suites replay and this engine never publishes",
+	{"catalog", "integration-agent-action"}: "the same link-table screen, keyed in open_in_app's " +
+		"record probes (internal/assistant/catalog/interact.go)",
 }
 
 type hit struct {

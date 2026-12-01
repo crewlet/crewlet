@@ -27,7 +27,8 @@ type screen struct {
 	// apart from address, which the printed-address suite resolves as a path.
 	query string
 	app   iam.Grant
-	// label is the link's text when nothing names it.
+	// label is the link's text when nothing names it. A LINK'S TEXT NAMES THE
+	// PLACE, never a verb: whoever draws it says its own ("Open Inbox").
 	label string
 	// noun is what one record of a record screen is, for the link's text
 	// when nothing names it ("the seat"): a seat's handle or a turn's id
@@ -50,10 +51,6 @@ type screen struct {
 
 // links is the link table: every screen the assistant may link to, by the
 // dashboard's own screen name (app/routes.ts), at the address its router resolves.
-//
-// A LINK'S TEXT NAMES THE PLACE, never what to do there: whoever draws it says
-// its own verb ("Open Inbox", "Open in Search"), so the table writes none
-// (TestALinkNamesItsPlaceAndSaysNoVerb).
 //
 // HELD AGAINST THE ROUTER, twice: the dashboard's printed-address suite
 // (app/links.test.ts) resolves every address below with its placeholders
