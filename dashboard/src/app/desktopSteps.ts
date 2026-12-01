@@ -16,9 +16,10 @@ import { noteFile, releaseScope, scopeOf } from "~/lib/desktop/scopes.ts";
  * Hand a file the app sent to its step's field. Once the form takes it, the
  * app is told (`file.taken`) and drops its own copy, and the file's name is
  * kept for the step's report. One this tab cannot place (a step it did not
- * start or that takes no file, too large, not text) is left with the app,
- * which saves it to the person's Downloads, and a step of this tab reports
- * that by the file's name. Answers whether it was handed on.
+ * start or that takes no file, too large, not text), or one the form has not
+ * taken within the app's `FILE_TAKE_MS`, is left with the app, which saves it
+ * to the person's Downloads, and a step of this tab reports that by the
+ * file's name. Answers whether it was handed on.
  */
 export function receiveFile(
   file: EventPayloads["file.received"],
@@ -40,6 +41,7 @@ export function receiveFile(
       noteFile(file.scopeId, "attached", file.name);
       void invokeDesktop("file.taken", { fileId: file.fileId }).catch(() => {});
     },
+    missed: () => noteFile(file.scopeId, "downloaded", file.name),
   });
   open(path, query);
   spotlight({
