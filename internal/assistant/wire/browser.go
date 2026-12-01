@@ -81,6 +81,8 @@ type PlanRun struct {
 	Outcome PlanRunOutcome `json:"outcome"`
 	// Said is the model's one line: what the step did, or what it needs.
 	Said string `json:"said"`
+	// At is when the engine recorded it, RFC 3339 in UTC.
+	At string `json:"at"`
 }
 
 // PlanRunOutcome is how a run ended its step.
@@ -230,6 +232,10 @@ type BrowserReport struct {
 
 // Files is how many files the report names.
 func (b *BrowserReport) Files() int { return len(b.Attached) + len(b.Ready) + len(b.Downloads) }
+
+// Held is how many of them reached the person's tab for the plan's upload
+// step: put on its field, or held for it. A file left for Downloads is not.
+func (b *BrowserReport) Held() int { return len(b.Attached) + len(b.Ready) }
 
 // Validate holds a report to its bounds and a known code.
 func (b *BrowserReport) Validate() error {

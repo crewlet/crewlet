@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -50,8 +51,9 @@ type browserScope struct {
 	URL         string   `json:"url"`
 	Upload      string   `json:"upload,omitempty"`
 	UploadLabel string   `json:"upload_label,omitempty"`
-	// Files counts the files the tab reported for the step so far, and End
-	// is the outcome browser_end asked for, settled once the tab answers it.
+	// Files counts the files the tab reported held for the upload step so
+	// far, and End is the outcome browser_end asked for, settled once the
+	// tab answers it.
 	Files int           `json:"files,omitempty"`
 	End   *wire.PlanRun `json:"end,omitempty"`
 }
@@ -226,14 +228,16 @@ func (t *turn) endAsked(args catalog.Args) error {
 	return nil
 }
 
-// settleRun records how browser_end ended b's step, held to what the run saw
-// (ADR-0186): a step that yields a file is done only once a file reached the
-// person's tab during the run. It answers the engine's words for the model.
-func (s *Service) settleRun(ctx context.Context, t *turn, b *browserScope) string {
-	if b == nil || b.End == nil {
+// settleRun records how browser_end ended b's step, once the tab carried the
+// call out, held to what the run saw (ADR-0186): a step that yields a file is
+// done only once a file reached the person's tab for its upload step during
+// the run. It answers the engine's words for the model.
+func (s *Service) settleRun(ctx context.Context, t *turn, b *browserScope, state wire.ProposalState) string {
+	if b == nil || b.End == nil || state != wire.ProposalApplied {
 		return ""
 	}
 	run := *b.End
+	run.At = s.now().UTC().Format(time.RFC3339)
 	note := "The plan records the step done and moves on to its next step."
 	switch {
 	case run.Outcome == wire.PlanRunDone && b.Upload != "" && b.Files == 0:

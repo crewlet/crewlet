@@ -860,6 +860,8 @@ export interface AssistantPlanRun {
   turn_id: string;
   outcome: AssistantPlanRunOutcome;
   said: string;
+  /** When the engine recorded it, RFC 3339. */
+  at: string;
 }
 
 /** Whether a browser run did its step. */

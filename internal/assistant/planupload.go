@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -101,19 +102,45 @@ func (s *Service) uploadOf(ctx context.Context, read exec.Grant, kind string, st
 }
 
 // readyFacts are a goal plan's crewlet steps whose page's outcome is in place
-// now, read through read: an agent's identity sheet whose identity works.
-func (s *Service) readyFacts(ctx context.Context, read exec.Grant, card wire.PlanCard) map[string]bool {
+// now, read through read: an agent's identity sheet whose identity works,
+// checked since a browser run made the file that step takes, where one did
+// (a new key replacing a working one is not in place until it is checked).
+func (s *Service) readyFacts(ctx context.Context, read exec.Grant, card wire.PlanCard,
+	state assistantdomain.PlanState) map[string]bool {
+
 	out := map[string]bool{}
 	for _, step := range card.Steps {
 		if step.Kind != wire.PlanCrewlet {
 			continue
 		}
-		if kind, handle, ok := identityStep(step.Open); ok {
-			id := s.seatIdentity(ctx, read, kind, handle)
-			out[step.ID] = id != nil && id.Status == seataccess.IdentityReady
+		kind, handle, ok := identityStep(step.Open)
+		if !ok {
+			continue
 		}
+		id := s.seatIdentity(ctx, read, kind, handle)
+		ready := id != nil && id.Status == seataccess.IdentityReady
+		if made := madeFor(card, state, step.ID); ready && !made.IsZero() {
+			ready = !id.CheckedAt.Before(made)
+		}
+		out[step.ID] = ready
 	}
 	return out
+}
+
+// madeFor is when a browser run ended done the step whose file step id takes,
+// zero for none.
+func madeFor(card wire.PlanCard, state assistantdomain.PlanState, id string) time.Time {
+	for _, s := range card.Steps {
+		if s.Browser == nil || s.Browser.Upload != id {
+			continue
+		}
+		if r, ok := state.Runs[s.ID]; ok && r.Outcome == wire.PlanRunDone {
+			if at, err := time.Parse(time.RFC3339, r.At); err == nil {
+				return at
+			}
+		}
+	}
+	return time.Time{}
 }
 
 // planNow is the conversation's active plan as it stands now, as the model

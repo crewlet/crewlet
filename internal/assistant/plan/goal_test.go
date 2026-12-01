@@ -452,3 +452,23 @@ func TestAGoalStepIsDoneByItsRunOrByWhatItSetsUpReadInPlace(t *testing.T) {
 		t.Errorf("with its identity working the hand-in step is %s, want done", ready.Steps[2].State)
 	}
 }
+
+// ONE PAGE TAKES ONE STEP'S FILE: of two key steps before one identity sheet,
+// the first claims it and the second uploads nowhere. Mutation: let every key
+// step take the first page that takes a file, and both name the one sheet.
+func TestOnePageTakesOneBrowserStepsFile(t *testing.T) {
+	t.Parallel()
+	steps := keySteps()
+	second := steps[0]
+	second.ID, second.Title = "make-second-key", "Make a second key"
+	g := goal(append([]plan.GoalStep{steps[0], second}, steps[1:]...))
+	g.Binder = identityBinder{}
+	card, err := plan.Compose(t.Context(), g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first, again := card.Steps[0].Browser, card.Steps[1].Browser; first == nil || again == nil ||
+		first.Upload != "hand-in" || again.Upload != "" {
+		t.Errorf("the key steps' uploads are %+v and %+v, want the sheet claimed once", first, again)
+	}
+}

@@ -181,13 +181,13 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 		if b := t.browser; b != nil {
 			upload = b.UploadLabel
 			if r.Browser != nil {
-				b.Files += r.Browser.Files()
+				b.Files += r.Browser.Held()
 			}
 		}
 		var over bool
 		decision, over = browserResult(r, t.boundary, upload, t.readAnswer)
 		if call == wire.BrowserEnd {
-			decision = joinBlocks(decision, s.settleRun(ctx, t, t.browser))
+			decision = joinBlocks(decision, s.settleRun(ctx, t, t.browser, r.State))
 		}
 		if over {
 			t.browser = nil

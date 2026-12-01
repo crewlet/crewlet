@@ -2,6 +2,7 @@ package assistantdomain_test
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -1049,5 +1050,31 @@ func TestACardInAnEarlierShapeIsReadAsANotice(t *testing.T) {
 	}
 	if types["brief"] != 2 || types["proposal"] != 1 || len(adds) != 3 {
 		t.Fatalf("counted %+v, want the earlier brief once per read and the proposal once", adds)
+	}
+}
+
+// A PLAN STATE KEEPS WHAT A NEWER BUILD WROTE: the plans are sealed text no
+// record version sees, so a move this build makes during a rolling upgrade
+// writes back every key it cannot read, and a key it knows wins over a
+// carried copy. Mutation: decode into the struct alone, and the newer key is
+// dropped on the next write.
+func TestAPlanStateCarriesTheKeysANewerBuildWrote(t *testing.T) {
+	t.Parallel()
+	var state assistantdomain.PlanState
+	if err := json.Unmarshal([]byte(`{"stopped":true,"later":{"step":"a"}}`), &state); err != nil {
+		t.Fatal(err)
+	}
+	state.Skipped = []string{"b"}
+	out, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back map[string]json.RawMessage
+	if err := json.Unmarshal(out, &back); err != nil {
+		t.Fatal(err)
+	}
+	if string(back["later"]) != `{"step":"a"}` || string(back["stopped"]) != "true" ||
+		string(back["skipped"]) != `["b"]` {
+		t.Errorf("the plan state wrote back %s, want the newer key kept beside the known ones", out)
 	}
 }

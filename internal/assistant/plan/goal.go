@@ -357,17 +357,23 @@ func bindAll(ctx context.Context, g Goal, revision int) ([]wire.PlanStep, error)
 }
 
 // uploads names, on each outside step worked in a browser, the first later
-// step whose page takes the file that step's vendor gives (ADR-0186), as the
-// engine reads that page: a step's own words never name where a file goes.
+// step not yet claimed whose page takes the file that step's vendor gives
+// (ADR-0186), as the engine reads that page: a step's own words never name
+// where a file goes, and one page takes one step's file.
 func uploads(ctx context.Context, b Binder, steps []wire.PlanStep) {
+	claimed := map[string]bool{}
 	for i := range steps {
 		s := &steps[i]
 		if s.Browser == nil || s.Outside == nil {
 			continue
 		}
 		for _, later := range steps[i+1:] {
+			if claimed[later.ID] {
+				continue
+			}
 			if field, ok := b.Upload(ctx, s.Outside.Integration, later); ok {
 				s.Browser.Upload, s.Browser.Field = later.ID, field
+				claimed[later.ID] = true
 				break
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -235,8 +236,9 @@ func TestAReplacedPlanIsNotWorkedInTheBrowser(t *testing.T) {
 }
 
 // identityRig answers an App Store Connect agent, sre, whose identity sheet
-// takes Apple's key file where guided (else a pasted token), at status.
-func identityRig(guided bool, status *string) func(exec.Request) exec.Response {
+// takes Apple's key file where guided (else a pasted token), at status, last
+// checked at checked (never where it is zero).
+func identityRig(guided bool, status *string, checked *time.Time) func(exec.Request) exec.Response {
 	rig := &ascRig{}
 	return func(r exec.Request) exec.Response {
 		switch r.Method + " " + r.Path {
@@ -247,6 +249,9 @@ func identityRig(guided bool, status *string) func(exec.Request) exec.Response {
 			}
 			identity := map[string]any{"offered": true, "holds": "own", "status": *status,
 				"guide": map[string]any{"back": back}}
+			if checked != nil && !checked.IsZero() {
+				identity["checked_at"] = checked.UTC().Format(time.RFC3339)
+			}
 			return evals.JSON(map[string]any{"kind": "app_store_connect", "revision": "1", "syncing": false,
 				"options": []any{}, "seats": []any{map[string]any{"handle": "sre", "name": "SRE",
 					"lanes": map[string]any{"app_store_connect": map[string]any{"identity": identity}}}}})
@@ -279,7 +284,7 @@ func TestAGoalPlansKeyStepHandsItsFileToTheAgentsIdentitySheet(t *testing.T) {
 	for _, guided := range []bool{true, false} {
 		status := "none"
 		admin := evals.Person("ada", "ada", iam.GrantAdmin)
-		f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(guided, &status),
+		f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(guided, &status, nil),
 			Tools:  []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool)},
 			Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned.")}})
 		f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
@@ -314,5 +319,113 @@ func TestAGoalPlansKeyStepHandsItsFileToTheAgentsIdentitySheet(t *testing.T) {
 		if s := stepOf(planNow(t, f, card, "r2"), "hand-in-key"); s.State != wire.PlanDone {
 			t.Errorf("with its identity working the hand-in step is %s, want done", s.State)
 		}
+	}
+}
+
+// A RUN'S END COUNTS ONLY A FILE HELD FOR THE NEXT STEP, AND ONLY AN END THE
+// TAB CARRIED OUT. A key the tab could not hold (left for Downloads) does not
+// make the file-yielding step done, and a browser_end the browser cancelled
+// records nothing over the run before it. Mutation: count a Downloads-only
+// report as the file, or settle an end the tab never carried out, and this
+// fails.
+func TestARunsEndCountsOnlyAHeldFileAndOnlyAnEndCarriedOut(t *testing.T) {
+	t.Parallel()
+	f, _, card := browserRig(t,
+		evals.Call("a1", catalog.BrowserActTool, map[string]any{"snapshot_id": uuid.NewString(),
+			"action": "click", "ref": 9}),
+		end("e1", wire.PlanRunDone, "Key made and downloaded."),
+		evals.Say("The key went to your Downloads."),
+		end("e2", wire.PlanRunDone, "Key made."),
+		evals.Say("The browser stopped before the end."))
+	saved, _ := browse(t, f, card, "downloads")
+	resumeBrowser(t, f, saved.TurnID, wire.ProposalApplied, &wire.BrowserReport{URL: ascKeysURL,
+		Title: "Integrations", Downloads: []string{"AuthKey_ABCDE12345.p8"}}, nil)
+	resumeBrowser(t, f, saved.TurnID, wire.ProposalApplied, &wire.BrowserReport{}, nil)
+	s := stepOf(planNow(t, f, card, "r1"), keyStep)
+	if s.State != wire.PlanNext || s.Run == nil || s.Run.Outcome != wire.PlanRunNotDone {
+		t.Errorf("a done whose key went to Downloads left the step %s with %+v, want next and not done",
+			s.State, s.Run)
+	}
+
+	cancelled, _ := browse(t, f, card, "cancelled")
+	resumeBrowser(t, f, cancelled.TurnID, wire.ProposalFailed,
+		&wire.BrowserReport{Code: wire.BrowserCancelled}, nil)
+	if s := stepOf(planNow(t, f, card, "r2"), keyStep); s.Run == nil || s.Run.TurnID != saved.TurnID {
+		t.Errorf("an end the browser cancelled was recorded: %+v", s.Run)
+	}
+}
+
+// THE SEND-BACK ENDS. A model that answers in prose again after being told its
+// step is open completes the turn on that answer: the review hands it back
+// once per segment, the turn spends no browser call on prose, and the step
+// stays current for the person, drawn from the turn's own words. Mutation:
+// review every answer, and the turn never ends.
+func TestTheBrowserStepSendBackEndsOnTheSecondAnswer(t *testing.T) {
+	t.Parallel()
+	f, _, card := browserRig(t,
+		evals.Say("I'll hand the page to you."),
+		evals.Say("Sign in to Apple, then press the step's button again."))
+	_, frames := browse(t, f, card, "prose")
+	if done := evals.Last(frames, wire.EventDone); done == nil || done.Done.State != wire.TurnCompleted {
+		t.Fatalf("the turn ended %+v, want completed on its second answer", done)
+	}
+	if n := strings.Count(f.Model.Prompts(), "is still open, and answering now ends it"); n != 1 {
+		t.Errorf("the model was told %d times that its step is open, want once", n)
+	}
+	if n := len(f.Store.Proposals()); n != 0 {
+		t.Errorf("the prose answers spent %d browser calls", n)
+	}
+	if s := stepOf(planNow(t, f, card, "r1"), keyStep); s.State != wire.PlanNext || s.Run != nil {
+		t.Errorf("after prose answers the step is %s with %+v, want next with nothing recorded", s.State, s.Run)
+	}
+}
+
+// A NEW KEY IS IN PLACE ONLY ONCE IT IS CHECKED. On a plan replacing a working
+// identity's key, the hand-in step is not done while the identity read working
+// before the run made the new key: its button stays for the person to hand the
+// new file in, and it reads done once the identity is checked after the run.
+// Mutation: count the identity working whenever it was checked, and the step
+// reads done before the new key is handed in.
+func TestANewKeysHandInStepWaitsUntilTheKeyIsChecked(t *testing.T) {
+	t.Parallel()
+	status := "ready"
+	var checked time.Time
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(true, &status, &checked),
+		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool)},
+		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
+			evals.Call("a1", catalog.BrowserActTool, map[string]any{"snapshot_id": uuid.NewString(),
+				"action": "click", "ref": 9}),
+			end("e1", wire.PlanRunDone, "Key made and downloaded."), evals.Say("Made.")}})
+	checked = f.Clock.Now().Add(-time.Hour)
+	f.Store.Seed(f.Person.ID, f.Conversation, "Replace the SRE agent's key")
+	accepted, err := f.Ask("plan", "Give the SRE agent a new App Store Connect key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var card uuid.UUID
+	for _, fr := range f.Follow(accepted.TurnID, 0) {
+		if fr.Kind == wire.EventCard && fr.Card.Card.Type == wire.CardPlan {
+			card = fr.Card.CardID
+		}
+	}
+	if s := stepOf(planNow(t, f, card, "r1"), "hand-in-key"); s.State != wire.PlanDone {
+		t.Fatalf("before any run a working identity's hand-in step is %s, want done", s.State)
+	}
+	run, err := inBrowser(f, "run", card, "make-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(run.TurnID, 0)
+	resumeBrowser(t, f, run.TurnID, wire.ProposalApplied, &wire.BrowserReport{URL: ascKeysURL,
+		Title: "Integrations", Ready: []string{"AuthKey_ABCDE12345.p8"}}, nil)
+	resumeBrowser(t, f, run.TurnID, wire.ProposalApplied, &wire.BrowserReport{}, nil)
+	if s := stepOf(planNow(t, f, card, "r2"), "hand-in-key"); s.State == wire.PlanDone {
+		t.Errorf("the hand-in step reads done on the old key's check, before the new key is in place")
+	}
+	f.Clock.Advance(time.Minute)
+	checked = f.Clock.Now()
+	if s := stepOf(planNow(t, f, card, "r3"), "hand-in-key"); s.State != wire.PlanDone {
+		t.Errorf("checked after the run the hand-in step is %s, want done", s.State)
 	}
 }

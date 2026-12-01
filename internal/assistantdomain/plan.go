@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/jsoncarry"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -29,6 +30,33 @@ type PlanState struct {
 	// Runs are how each step's latest run in the person's desktop browser
 	// ended it through browser_end, by step id (ADR-0186).
 	Runs map[string]wire.PlanRun `json:"runs,omitempty"`
+	// Extra are the keys a newer build wrote that this one has no home for,
+	// written back on its next move (internal/jsoncarry): the plans are sealed
+	// text no record version sees, so a move made during a rolling upgrade
+	// keeps what it cannot read.
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// planStateFields are the keys a PlanState knows.
+var planStateFields = jsoncarry.Names(PlanState{})
+
+// UnmarshalJSON decodes a plan state, keeping every key it does not know.
+func (p *PlanState) UnmarshalJSON(data []byte) error {
+	type known PlanState
+	var out known
+	extra, err := jsoncarry.Decode(data, &out, planStateFields)
+	if err != nil {
+		return err
+	}
+	*p = PlanState(out)
+	p.Extra = extra
+	return nil
+}
+
+// MarshalJSON encodes a plan state with the keys it carried.
+func (p PlanState) MarshalJSON() ([]byte, error) {
+	type known PlanState
+	return jsoncarry.Encode(known(p), p.Extra)
 }
 
 // Skips reports whether the person skipped step.
