@@ -20,6 +20,8 @@ export interface StepUpload {
 /** One step's scope, as the tab that started it holds it. */
 export interface BrowserStepScope {
   scopeId: string;
+  /** The Ask Crewlet turn working the step, "" until the engine names it. */
+  turn: string;
   /** The integration whose setup form the step's file goes on. */
   kind: string;
   /** Where a downloaded file goes, null for a step that yields none. */
@@ -60,6 +62,7 @@ function read(): Scopes {
       const s = v as Partial<BrowserStepScope>;
       const upload = uploadOf(s.upload);
       if (
+        typeof s.turn === "string" &&
         typeof s.kind === "string" &&
         upload !== undefined &&
         strings(s.attached) &&
@@ -67,6 +70,7 @@ function read(): Scopes {
       ) {
         out[id] = {
           scopeId: id,
+          turn: s.turn,
           kind: s.kind,
           upload,
           attached: s.attached,
@@ -89,8 +93,24 @@ function write(scopes: Scopes): void {
 }
 
 /** Hold a step this tab started. */
-export function holdScope(scope: Omit<BrowserStepScope, "attached" | "downloaded">): void {
-  write({ ...read(), [scope.scopeId]: { ...scope, attached: [], downloaded: [] } });
+export function holdScope(scope: Omit<BrowserStepScope, "turn" | "attached" | "downloaded">): void {
+  write({ ...read(), [scope.scopeId]: { ...scope, turn: "", attached: [], downloaded: [] } });
+}
+
+/** Name the turn working the step held under `scopeId`. */
+export function bindTurn(scopeId: string, turn: string): void {
+  const scopes = read();
+  const s = scopes[scopeId];
+  if (!s) return;
+  s.turn = turn;
+  write(scopes);
+}
+
+/** The scopes this tab holds for `turn`. */
+export function scopesOfTurn(turn: string): string[] {
+  return Object.values(read())
+    .filter((s) => s.turn === turn)
+    .map((s) => s.scopeId);
 }
 
 /** The step this tab started under `scopeId`, or null for one it did not. */

@@ -72,6 +72,7 @@ vi.mock("./browserActions.ts", async (importOriginal) => ({
 
 const {
   approve,
+  stop,
   deleteRefusal,
   decisionFailure,
   onTurnDone,
@@ -82,6 +83,7 @@ const {
 const { RestError } = await import("~/protocol/rest.ts");
 const { takeAction } = await import("./pageActions.ts");
 const { takeBrowserAction } = await import("./browserActions.ts");
+const { holdScope, scopeOf } = await import("~/lib/desktop/scopes.ts");
 
 afterEach(() => {
   call.mockClear();
@@ -143,6 +145,38 @@ test("a browser call's frame goes to the browser runner, and the turn is read ag
   await eventually(() => expect(streams).toHaveLength(2));
   expect(takeBrowserAction).toHaveBeenCalledWith(expect.objectContaining({ name: "browser.read" }));
   expect(takeAction).not.toHaveBeenCalled();
+});
+
+// STOP ENDS THE APP'S BROWSER SCOPE THE TURN WORKED IN, beside the engine's
+// Stop. Mutation: stop the turn alone and the app's browser keeps working.
+test("Stop ends the desktop browser scope its turn was working in", async () => {
+  const scope = "6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+  const invoke = vi.fn(async () => ({ ended: true }));
+  window.crewletDesktop = {
+    protocol: 1,
+    app: { version: "1.0.0", platform: "darwin" },
+    capabilities: ["browser.end"],
+    permission: vi.fn(),
+    invoke: invoke as never,
+    on: vi.fn(() => () => {}) as never,
+  };
+  try {
+    holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
+    await send("Do the plan step in my browser.", null, [], "ask", {
+      card_id: "card-1",
+      step: "guide-1",
+      scope_id: scope,
+    });
+    await stop();
+    await eventually(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: scope }));
+    expect(scopeOf(scope)).toBeNull();
+    expect(call).toHaveBeenCalledWith("POST /assistant/turns/{id}/stop", expect.anything(), {
+      id: "t1",
+    });
+  } finally {
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+  }
 });
 
 // A PLAN READS ITSELF AGAIN WHEN A TURN ENDS: the turn may have found a step's

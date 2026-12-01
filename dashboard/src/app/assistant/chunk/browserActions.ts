@@ -37,7 +37,7 @@ import {
 import { clipUtf8 } from "~/lib/clip.ts";
 import type { BrowserAction } from "~/lib/desktop/bridge.ts";
 import { hasDesktop, invokeDesktop, isDesktopError } from "~/lib/desktop/desktop.ts";
-import { noteFile, releaseScope, takeFiles } from "~/lib/desktop/scopes.ts";
+import { noteFile, releaseScope, scopesOfTurn, takeFiles } from "~/lib/desktop/scopes.ts";
 import { versioned } from "~/protocol/assistant.ts";
 import { RestError } from "~/protocol/rest.ts";
 import { sendOnce, sendReport } from "./pageActions.ts";
@@ -257,6 +257,22 @@ export async function takeBrowserAction(
     wait,
   ).catch(() => {});
   return true;
+}
+
+/**
+ * End the desktop scopes a stopped turn worked in, so the app's browser stops
+ * with the turn. A refusal (no app, a scope already over) leaves nothing more
+ * to end.
+ */
+export async function endScopesOf(turn: string): Promise<void> {
+  for (const scopeId of scopesOfTurn(turn)) {
+    releaseScope(scopeId);
+    try {
+      await invokeDesktop("browser.end", { scopeId });
+    } catch {
+      // UNSUPPORTED, STALE OR ALREADY OVER: the scope is not this app's to end now.
+    }
+  }
 }
 
 /** Test seam: a tab that has taken nothing. */

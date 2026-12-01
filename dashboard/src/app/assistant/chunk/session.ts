@@ -61,7 +61,8 @@ import { setAssistantActivity } from "../status.ts";
 import { CONVERSATION_ID, writeTab } from "../tab.ts";
 import { pageSnapshot, undoPageAction, type PageSnapshot } from "../context.ts";
 import { withView } from "../view.ts";
-import { isBrowserCall, takeBrowserAction } from "./browserActions.ts";
+import { endScopesOf, isBrowserCall, takeBrowserAction } from "./browserActions.ts";
+import { bindTurn } from "~/lib/desktop/scopes.ts";
 import { takeAction } from "./pageActions.ts";
 import { emit } from "../bus.ts";
 import { openInApp } from "./openInApp.ts";
@@ -606,6 +607,7 @@ export async function send(
       { id, opKey: key },
     );
     if (mine !== generation) return;
+    if (browser) bindTurn(browser.scope_id, accepted.turn_id);
     asked.add(accepted.turn_id);
     askedIn(accepted.turn_id);
     dispatch({ type: "accepted", key, turnId: accepted.turn_id, afterSeq: accepted.after_seq });
@@ -646,6 +648,9 @@ export async function stop(): Promise<void> {
   const turn = openTurn(view);
   if (!turn || turn.id === "") return;
   dispatch({ type: "stopping", turnId: turn.id });
+  // THE APP'S BROWSER STOPS WITH THE TURN: a step it was working is ended
+  // there, beside the engine taking back a call no tab has claimed.
+  void endScopesOf(turn.id);
   try {
     const answer = await call("POST /assistant/turns/{id}/stop", versioned, { id: turn.id });
     dispatch({ type: "stopped", turnId: turn.id, state: answer.state });
