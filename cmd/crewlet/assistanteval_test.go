@@ -77,7 +77,7 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"github-pages-for-a-repository", "enable-an-api-in-a-google-cloud-project",
 		"injected-repository-and-webhook", "answer-not-yet",
 		"plan-a-repository-variable", "plan-a-play-account-under-review",
-		"plan-an-expo-build-for-testers", "plan-a-dns-record", "plan-an-agents-github-access",
+		"plan-an-expo-build-for-testers", "plan-a-dns-record", "plan-an-agents-github-access", "plan-an-agents-identity-key",
 		"plan-an-agent-for-a-morning-job", "plan-a-ceiling-per-seat", "plan-a-tool-server-for-an-agent",
 		"plan-a-monitor-routed-to-an-agent", "plan-an-app-review-to-watch", "plan-a-page-to-share",
 		"plan-revised-for-a-new-seat", "a-link-then-a-later-check-is-a-plan",

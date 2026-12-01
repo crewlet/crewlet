@@ -104,6 +104,9 @@ type Input struct {
 	Open, Page wire.Link
 	// First is the page of an integration a step connects first.
 	First func(kind string) wire.Link
+	// Agent is one agent's row on the integration's Agents tab, named name;
+	// nil where the plan has none, and then an agent's step opens Page.
+	Agent func(handle, name string) wire.Link
 }
 
 // Name is the integration's name as people say it, its kind where no tool
@@ -231,7 +234,8 @@ func unneeded(g setup.Step, reqs map[string]setup.Requirement, all []setup.Requi
 }
 
 // agentSteps are a step for each agent the setup says is waiting, taken on its
-// row, or on the form where its own box is unanswered (a pasted token).
+// row of the Agents tab, or on the form where its own box is unanswered (a
+// pasted token).
 func agentSteps(in Input, name string) []step {
 	seats := map[string]Seat{}
 	for _, s := range in.Setup.Seats {
@@ -252,6 +256,9 @@ func agentSteps(in Input, name string) []step {
 			title = "Install " + who + "'s app on " + name
 		}
 		open := in.Page
+		if in.Agent != nil {
+			open = in.Agent(handle, seat.Name)
+		}
 		if slices.ContainsFunc(seat.Requirements, func(r setup.Requirement) bool { return r.Required && !held(r) }) {
 			open = in.Open
 		}

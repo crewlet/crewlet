@@ -17,7 +17,7 @@ import (
 // fails.
 func TestAPlaceOpensOnlyWhenTheQuestionAsksForIt(t *testing.T) {
 	t.Parallel()
-	google := []string{"Open Google Cloud setup", "google_cloud", "Google Cloud"}
+	google := []string{"Google Cloud setup", "google_cloud", "Google Cloud"}
 	for _, c := range []struct {
 		question string
 		names    []string

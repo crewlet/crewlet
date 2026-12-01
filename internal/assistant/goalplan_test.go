@@ -356,3 +356,83 @@ func TestAPlansCheckIsBoundByTheEnginesCheckReadsAsThePerson(t *testing.T) {
 		t.Errorf("the deploy check = %+v after %d runs, want done through the reads' prober", s, prober.runs)
 	}
 }
+
+// A CREWLET STEP ABOUT ONE AGENT OPENS THAT AGENT, named by its own read: the
+// step's seat, given by its name, is resolved to its handle as open_in_app
+// resolves it, the link lands on the agent's row with the action's sheet, and
+// its text names the seat and the place once. A person who may not open the
+// integration's page, and a seat the company does not have, get no plan.
+// Mutation: skip the name resolution, the app check or the seat's read, or
+// put a verb back on the label, and this fails.
+func TestACrewletStepOpensTheAgentItNames(t *testing.T) {
+	t.Parallel()
+	handler := func(r exec.Request) exec.Response {
+		switch r.Method + " " + r.Path {
+		case "GET /org":
+			return evals.JSON(map[string]any{"timezone": "UTC", "roles": []any{
+				map[string]any{"handle": "sre", "name": "Site Reliability Engineer", "kind": "agent"}}})
+		case "GET /agents/sre":
+			return evals.JSON(map[string]any{"handle": "sre", "role": "Site Reliability Engineer"})
+		}
+		return assistanttest.Routes(nil)(r)
+	}
+	steps := func(handle string) []any {
+		return []any{
+			map[string]any{"id": "identity", "title": "Set up its App Store Connect identity",
+				"kind": "crewlet", "text": "Make its key at Apple and hand it in on its sheet.",
+				"open": map[string]any{"screen": "integration-agent-action", "kind": "app_store_connect",
+					"handle": handle, "action": "identity"}},
+			map[string]any{"id": "row", "title": "See it on the Agents tab", "kind": "crewlet",
+				"open": map[string]any{"screen": "integration-agent", "kind": "app_store_connect",
+					"handle": handle}},
+		}
+	}
+	compose := func(person iam.Principal, handle string) (*wire.PlanCard, string) {
+		f := assistanttest.NewRig(t, evals.RigOptions{
+			Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool)}, Handler: handler,
+			Person: &person,
+			Rounds: []evals.Round{
+				evals.Call("c1", catalog.StartPlanTool, map[string]any{
+					"title": "Give Site Reliability Engineer its App Store Connect key", "steps": steps(handle)}),
+				evals.Say("Its identity is next.")}})
+		accepted, err := f.Ask("plan", "Give Site Reliability Engineer its App Store Connect key", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var card *wire.PlanCard
+		for _, fr := range f.Follow(accepted.TurnID, 0) {
+			if fr.Kind == wire.EventCard && fr.Card.Card.Type == wire.CardPlan {
+				card = fr.Card.Card.Plan
+			}
+		}
+		answer, _ := f.Model.Answer("c1")
+		return card, answer.Output
+	}
+	card, said := compose(evals.Person("ada", "ada", iam.GrantAdmin), "Site Reliability Engineer")
+	if card == nil {
+		t.Fatalf("no plan was drawn: %s", said)
+	}
+	for id, want := range map[string]wire.Link{
+		"identity": {Label: "Site Reliability Engineer's App Store Connect identity",
+			Screen: "integration-agent-action",
+			Href:   "#/company/integrations/app_store_connect?do=identity&seat=sre&tab=agents"},
+		"row": {Label: "Site Reliability Engineer on App Store Connect", Screen: "integration-agent",
+			Href: "#/company/integrations/app_store_connect?seat=sre&tab=agents"},
+	} {
+		if got := stepOf(*card, id).Open; got == nil || *got != want {
+			t.Errorf("step %s opens %+v, want %+v", id, got, want)
+		}
+	}
+	for name, c := range map[string]struct {
+		person iam.Principal
+		handle string
+	}{
+		"a person without Admin":  {evals.Person("bo", "bo", iam.GrantWorklet), "sre"},
+		"a seat nobody holds":     {evals.Person("ada", "ada", iam.GrantAdmin), "nobody"},
+		"a handle out of grammar": {evals.Person("ada", "ada", iam.GrantAdmin), "SRE!"},
+	} {
+		if card, said := compose(c.person, c.handle); card != nil || !strings.Contains(said, "open:") {
+			t.Errorf("%s: plan %v, answered %q, want it refused at the step's open", name, card != nil, said)
+		}
+	}
+}

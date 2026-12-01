@@ -1042,6 +1042,7 @@ var contract = []Entry{
 	{"AccessLaneKey", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},
 	{"GitHubAccess", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},
 	{"AccessSeatAction", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},
+	{"SEAT_LINK_ACTIONS", ReadLiteral, "internal/assistant/cards.TestTheAgentsTabOpensTheActionsTheLinkTableNames"},
 	{"AccessToolState", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},
 	{"AccessOp", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},
 	{"AccessVerb", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},

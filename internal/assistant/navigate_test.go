@@ -79,7 +79,7 @@ func TestAnIntegrationsSetupLinkOpensItsOwnPage(t *testing.T) {
 	t.Parallel()
 	args := map[string]any{"screen": "integration-setup", "kind": "google_cloud"}
 	_, open := openRig(t, evals.Person("grace", "grace", iam.GrantAdmin), args, nil)
-	if !open.Permitted || open.Link.Label != "Open Google Cloud setup" ||
+	if !open.Permitted || open.Link.Label != "Google Cloud setup" ||
 		open.Link.Href != "#/company/integrations/google_cloud?edit=settings" {
 		t.Errorf("an administrator's card is %+v, want Google Cloud's own page", open)
 	}

@@ -2776,9 +2776,10 @@ of it. A run with `-model` skips it, lists it as `scripted only` and says how ma
 it skipped in the footer; it neither passes nor fails there.
 
 **A plan is scored by what the engine bound**, never by the ids, titles or
-values the model chose for its steps: `plan`'s kinds, change tools, screens and
-copy origins, `check_offered`, and `links` by root and path prefix, which takes
-a plan's outside steps too. A value to copy is named only where the person gave
+values the model chose for its steps: `plan`'s kinds, change tools, screens,
+the screens its steps open with every parameter their address carries, and copy
+origins, `check_offered`, and `links` by root and path prefix, which takes a
+plan's outside steps too. A value to copy is named only where the person gave
 it, since the engine marks such a value `person`.
 
 **An alternative** in `says` or `shows` is a list in place of a string, and passes
@@ -2844,6 +2845,8 @@ expect:
     min_steps: 2                  # its fewest steps
     changes: [set_token_budget]   # its change steps' tools, in this order
     screens: [budgets]            # screens its change steps show
+    opens:                        # screens its steps open, read back from the bound address
+      - {screen: integration-agent-action, params: {kind: github, handle: release, action: identity}}
     copies: [{value: status, origin: person}]  # values to copy by origin; the value where the person gave it
   check_offered: true             # every outside step of the turn's plans has a check
   no_prose_navigation: true       # the answer sends the person to no vendor without a link

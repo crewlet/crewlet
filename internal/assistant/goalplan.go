@@ -225,7 +225,38 @@ func (b *binder) Change(ctx context.Context, name string, args map[string]any) (
 		return nil, fmt.Errorf("args: %w", err)
 	}
 	return &wire.PlanChange{Tool: name, Args: args, Summary: changeSummary(tool, prepared, b.s.cardOptions(ctx)),
-		Screen: catalog.ScreenOf(tool, prepared)}, nil
+		Screen: b.named(ctx, catalog.ScreenOf(tool, prepared))}, nil
+}
+
+// named is link named by the record its screen names, as the person's own read
+// of it answers; link as it is where it names none or the read answers nothing.
+func (b *binder) named(ctx context.Context, link *wire.Link) *wire.Link {
+	if link == nil {
+		return nil
+	}
+	screen, params, ok := cards.ScreenOf(link.Href)
+	if !ok {
+		return link
+	}
+	args := catalog.Args{"screen": screen}
+	for k, v := range params {
+		args[k] = v
+	}
+	_, probe, err := catalog.Open(args)
+	if err != nil || probe == nil {
+		return link
+	}
+	got, err := b.s.t.svc.dispatcher.Do(ctx, b.s.t.read, *probe)
+	if err != nil || !cards.Permitted(got.Status) {
+		return link
+	}
+	title := catalog.OpenedTitle(screen, got.Body)
+	if title == "" {
+		return link
+	}
+	out := *link
+	out.Label = cards.RecordLabel(screen, params, title)
+	return &out
 }
 
 // changeSummary is what a change does, in the engine's words: its step's
@@ -279,21 +310,34 @@ func (b *binder) valuesOf(ctx context.Context, kind string) outside.Values {
 	return values
 }
 
-// InApp implements [plan.Binder]: open_in_app's link, the record's own read
-// sent as the person where the screen names one.
+// InApp implements [plan.Binder]: open_in_app's link, its names resolved as
+// that tool resolves them, held to the person's apps and, where the screen
+// names a record, to the record's own read sent as them, which names it.
 func (b *binder) InApp(ctx context.Context, open map[string]any) (*wire.Link, error) {
-	link, probe, err := catalog.Open(open)
+	openInApp, _ := catalog.Lookup(catalog.OpenInAppTool)
+	resolved, err := b.s.names.Resolve(ctx, openInApp, open)
 	if err != nil {
 		return nil, err
 	}
-	if probe != nil {
-		got, err := b.s.t.svc.dispatcher.Do(ctx, b.s.t.read, *probe)
-		if err != nil {
-			return nil, err
-		}
-		if !cards.Permitted(got.Status) {
-			return nil, fmt.Errorf("the person may not open %s (%d)", link.Label, got.Status)
-		}
+	link, probe, err := catalog.Open(catalog.Args(resolved))
+	if err != nil {
+		return nil, err
+	}
+	if !cards.MayOpen(link.Screen, b.s.t.person) {
+		return nil, fmt.Errorf("the person may not open %s", link.Label)
+	}
+	if probe == nil {
+		return &link, nil
+	}
+	got, err := b.s.t.svc.dispatcher.Do(ctx, b.s.t.read, *probe)
+	if err != nil {
+		return nil, err
+	}
+	if !cards.Permitted(got.Status) {
+		return nil, fmt.Errorf("the person may not open %s (%d)", link.Label, got.Status)
+	}
+	if title := catalog.OpenedTitle(link.Screen, got.Body); title != "" {
+		link.Label = cards.RecordLabel(link.Screen, catalog.LinkParams(catalog.Args(resolved)), title)
 	}
 	return &link, nil
 }
