@@ -201,7 +201,9 @@ test("every Learn more names an engine page, spelled as the site serves it", () 
   for (const entry of CATALOG) {
     const page = join(repoRoot(), "docs", "integrations", `${entry.doc}.md`);
     expect(existsSync(page), `${entry.key}: ${page}`).toBe(true);
-    expect(docHref(entry)).toBe(`https://docs.crewlet.ai/engine/latest/integrations/${entry.doc}/`);
+    expect(docHref(entry)).toBe(
+      `https://docs.crewlet.com/engine/latest/integrations/${entry.doc}/`,
+    );
   }
 });
 

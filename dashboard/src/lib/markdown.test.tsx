@@ -33,8 +33,8 @@ function draw(source: string): HTMLElement {
 
 describe("a href", () => {
   it("allows the schemes a page legitimately links with", () => {
-    expect(safeHref("https://docs.crewlet.ai/engine/latest/")).toBe(
-      "https://docs.crewlet.ai/engine/latest/",
+    expect(safeHref("https://docs.crewlet.com/engine/latest/")).toBe(
+      "https://docs.crewlet.com/engine/latest/",
     );
     expect(safeHref("http://example.com")).toBe("http://example.com");
     expect(safeHref("mailto:ops@example.com")).toBe("mailto:ops@example.com");
@@ -78,10 +78,10 @@ describe("a href", () => {
     // form can reach different destinations, so a function that checked one
     // and handed back the other would be vouching for a string nobody
     // navigates to.
-    const noisy = "https://docs.crewlet.ai/engine/latest/\u0009guides/deployment/";
+    const noisy = "https://docs.crewlet.com/engine/latest/\u0009guides/deployment/";
     const got = safeHref(noisy);
     expect(got).not.toBe(noisy);
-    expect(got).toBe("https://docs.crewlet.ai/engine/latest/guides/deployment/");
+    expect(got).toBe("https://docs.crewlet.com/engine/latest/guides/deployment/");
     // And whatever comes back passes the check a second time, unchanged.
     expect(safeHref(got ?? "")).toBe(got);
   });
@@ -232,7 +232,7 @@ describe("a company page", () => {
     // file stays mounted, so a document-wide query finds the same link once
     // per test that has run.
     const el = draw(source);
-    const out = el.querySelector<HTMLAnchorElement>('a[href^="https://docs.crewlet.ai"]');
+    const out = el.querySelector<HTMLAnchorElement>('a[href^="https://docs.crewlet.com"]');
     // The words, then the note a screen reader is read: it leaves the
     // application for a new tab.
     expect(out?.textContent).toBe("the deployment guide (opens in a new tab)");
@@ -520,11 +520,11 @@ describe("plain text", () => {
     expect(plainText("- [ ] ship it\n- [x] merged")).toBe("[ ] ship it [x] merged");
     expect(plainText("use `**not bold**` here")).toBe("use **not bold** here");
     expect(plainText("![a diagram](x.png)")).toBe("a diagram");
-    expect(plainText("read [the guide](https://docs.crewlet.ai/engine/latest/)")).toBe(
+    expect(plainText("read [the guide](https://docs.crewlet.com/engine/latest/)")).toBe(
       "read the guide",
     );
-    expect(plainText("<https://docs.crewlet.ai/engine/latest/>")).toBe(
-      "https://docs.crewlet.ai/engine/latest/",
+    expect(plainText("<https://docs.crewlet.com/engine/latest/>")).toBe(
+      "https://docs.crewlet.com/engine/latest/",
     );
     expect(plainText("a\n\n---\n\nb")).toBe("a b");
     expect(plainText("| h |\n| --- |\n| c |")).toBe("h c");

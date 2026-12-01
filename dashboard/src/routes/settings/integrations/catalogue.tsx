@@ -127,7 +127,7 @@ export interface Entry {
   /** The API rows that together are this tool. Most tools have one. */
   surfaces: Surface[];
   /**
-   * This tool's page on docs.crewlet.ai, `docs/integrations/<doc>.md` in the
+   * This tool's page on docs.crewlet.com, `docs/integrations/<doc>.md` in the
    * engine's tree, for the one tile that has nothing a person can do from
    * here: Learn more.
    */

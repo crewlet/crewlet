@@ -51,7 +51,7 @@ import { marked } from "~/ui/Problems.tsx";
 import { uiletTone } from "~/ui/primitives.tsx";
 
 /** The guide this screen sums up. */
-const GUIDE = "https://docs.crewlet.ai/engine/latest/guides/engine-issue-reports/";
+const GUIDE = "https://docs.crewlet.com/engine/latest/guides/engine-issue-reports/";
 /** Where a kept report goes: the project's private vulnerability report (SECURITY.md). */
 const PRIVATE_REPORT = "https://github.com/crewlet/crewlet/security/advisories/new";
 

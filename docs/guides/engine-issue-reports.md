@@ -6,7 +6,7 @@ This is not telemetry. Nothing is sent about how the company uses the engine (no
 
 ```mermaid
 flowchart LR
-  E[Your engine, opted in] -->|POST a typed record, no credential| R[Relay at reports.crewlet.ai]
+  E[Your engine, opted in] -->|POST a typed record, no credential| R[Relay at reports.crewlet.com]
   R -->|search by fingerprint| G[(crewlet/crewlet issues)]
   R -->|file as a GitHub App| G
 ```
@@ -127,7 +127,7 @@ Reporting never slows a turn or fails the engine: the queue is bounded and a rep
 
 ## The relay
 
-The relay is a small Cloudflare Worker the project runs at `reports.crewlet.ai`. Its address is a constant of the build; the company document cannot change it. It:
+The relay is a small Cloudflare Worker the project runs at `reports.crewlet.com`. Its address is a constant of the build; the company document cannot change it. It:
 
 - accepts only this schema: exact fields, closed sets, patterns, 8 KiB at most. It recomputes the fingerprint and refuses a class the catalogue does not name;
 - does not log the client's address or the report, and keeps no storage of its own;

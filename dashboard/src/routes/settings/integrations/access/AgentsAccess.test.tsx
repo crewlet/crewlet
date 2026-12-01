@@ -2086,7 +2086,7 @@ test("a Google Cloud project reads by its name, and none set up links to prepari
   expect(screen.getAllByText(/No projects are set up for Crewlet yet/)).toHaveLength(1);
   for (const link of screen.getAllByRole("link", { name: /Prepare a project/ })) {
     expect(link.getAttribute("href")).toBe(
-      "https://docs.crewlet.ai/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet",
+      "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet",
     );
   }
 });

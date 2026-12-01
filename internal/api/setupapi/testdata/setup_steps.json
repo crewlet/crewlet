@@ -136,7 +136,7 @@
                     },
                     {
                       "text": "the docs list",
-                      "url": "https://docs.crewlet.ai/engine/latest/integrations/google-cloud/#undo-the-cloud-shell-block"
+                      "url": "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#undo-the-cloud-shell-block"
                     },
                     {
                       "text": "."
@@ -264,7 +264,7 @@
                 },
                 {
                   "text": "Prepare a project",
-                  "url": "https://docs.crewlet.ai/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet"
+                  "url": "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet"
                 },
                 {
                   "text": " block with `IDENTITY` set to the identity project's ID and `TARGET` to that project."
@@ -806,7 +806,7 @@
                     },
                     {
                       "text": "the docs list",
-                      "url": "https://docs.crewlet.ai/engine/latest/integrations/google-cloud/#undo-the-cloud-shell-block"
+                      "url": "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#undo-the-cloud-shell-block"
                     },
                     {
                       "text": "."
@@ -934,7 +934,7 @@
                 },
                 {
                   "text": "Prepare a project",
-                  "url": "https://docs.crewlet.ai/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet"
+                  "url": "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet"
                 },
                 {
                   "text": " block with `IDENTITY` set to the identity project's ID and `TARGET` to that project."
@@ -1487,7 +1487,7 @@
                     },
                     {
                       "text": "the docs list",
-                      "url": "https://docs.crewlet.ai/engine/latest/integrations/google-cloud/#undo-the-cloud-shell-block"
+                      "url": "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#undo-the-cloud-shell-block"
                     },
                     {
                       "text": "."
@@ -1615,7 +1615,7 @@
                 },
                 {
                   "text": "Prepare a project",
-                  "url": "https://docs.crewlet.ai/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet"
+                  "url": "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet"
                 },
                 {
                   "text": " block with `IDENTITY` set to the identity project's ID and `TARGET` to that project."

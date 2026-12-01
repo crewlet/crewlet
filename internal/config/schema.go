@@ -58,7 +58,7 @@ func Schema(tier Tier) ([]byte, error) {
 	case TierBootstrap:
 		root = reflect.TypeOf(Bootstrap{})
 		title = "Crewlet bootstrap config (Tier A)"
-		id = "https://docs.crewlet.ai/engine/latest/schema/bootstrap.schema.json"
+		id = "https://docs.crewlet.com/engine/latest/schema/bootstrap.schema.json"
 		g = newSchemaGen(true)
 		rules = g.bootstrapRules()
 		// An empty Tier A file is a node running on every default, and
@@ -67,7 +67,7 @@ func Schema(tier Tier) ([]byte, error) {
 	case TierCompany:
 		root = reflect.TypeOf(Company{})
 		title = "Crewlet company config (Tier B)"
-		id = "https://docs.crewlet.ai/engine/latest/schema/company.schema.json"
+		id = "https://docs.crewlet.com/engine/latest/schema/company.schema.json"
 		g = newSchemaGen(false)
 		rules = companyRules()
 		// A company needs at least a name, and ParseCompanyNode refuses an

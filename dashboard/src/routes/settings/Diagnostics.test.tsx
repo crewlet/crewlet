@@ -54,7 +54,7 @@ function reading(over: Partial<IssueReportsAnswer> = {}): IssueReportsAnswer {
   return {
     enabled: false,
     inert: "",
-    relay: "https://reports.crewlet.ai/v1/reports",
+    relay: "https://reports.crewlet.com/v1/reports",
     reports: [],
     previews: [
       {
@@ -74,7 +74,7 @@ const NO_INSIGHTS: InsightsAnswer = {
   accepted: 0,
   schema: 1,
   always: [],
-  relay: "https://reports.crewlet.ai/v1/insights",
+  relay: "https://reports.crewlet.com/v1/insights",
   catalogue: { schema: 1, classes: [] },
   records: [],
 };
