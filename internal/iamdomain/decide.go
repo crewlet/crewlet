@@ -2,7 +2,9 @@ package iamdomain
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -1889,15 +1891,7 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 		return InviteIssued{}, fmt.Errorf("iamdomain: blind an "+
 			"invitation's address: %w", err)
 	}
-	// THE ID IS THE OPERATION'S, derived before anything is minted: a key that
-	// is not a uuid7 is refused here, with nothing left behind.
-	id, err := blinder.InvitationID(in.OpID)
-	if err != nil {
-		return InviteIssued{}, err
-	}
-	// AND SO IS THE LINK'S SECRET, derived from the id, so a retry hands back
-	// the first attempt's link.
-	secret, err := blinder.InvitationSecret(id)
+	id, secret, verifier, err := inviteLink(blinder, in)
 	if err != nil {
 		return InviteIssued{}, err
 	}
@@ -1911,7 +1905,7 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 	mutation, err := EncodeInvitation(Invitation{
 		V: DocumentVersion, ID: id, EmailBlind: blind, Sealed: sealed,
 		InvitedBy: w.Actor, Grants: in.Grants,
-		Verifier: InvitationVerifier(secret), Seat: seat,
+		Verifier: verifier, Seat: seat,
 		ExpiresAt: in.ExpiresAt,
 	})
 	if err != nil {
@@ -1929,6 +1923,9 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 	expires := in.ExpiresAt
 	decide := func(tx *sql.Tx) (_ []byte, err error) {
 		expires = in.ExpiresAt
+		if err = claimedBefore(ctx, tx, in); err != nil {
+			return nil, err
+		}
 		if err = w.issuedBefore(ctx, tx, id, blind, seat, in, &expires); err != nil {
 			return nil, err
 		}
@@ -2176,6 +2173,74 @@ type InviteMint struct {
 	// derived ([Blinder.InvitationID]).
 	OpID   string
 	Reason string
+
+	// Link is a link its issuer minted, or nil for one derived from OpID: the
+	// invitation takes the link's id and verifier, and the issuer, holding the
+	// secret, delivers it. OpID is then the link's id.
+	Link *InviteLink
+
+	// Unclaimed refuses the invitation once anybody is enrolled
+	// ([ErrClaimed]), decided in the record's own snapshot.
+	Unclaimed bool
+}
+
+// InviteLink is an invitation link minted outside the engine: its id, a UUIDv7,
+// and [InvitationVerifier] of its secret. The engine never holds the secret.
+type InviteLink struct {
+	ID       string
+	Verifier string
+}
+
+// ErrClaimed refuses an invitation asked only for a company nobody is enrolled
+// in ([InviteMint.Unclaimed]) once somebody is.
+var ErrClaimed = errors.New("iamdomain: somebody is already enrolled in this company")
+
+// inviteLink is the invitation's id, the secret its link carries (empty for a
+// link its issuer minted) and the verifier the estate keeps.
+//
+// DERIVED where the engine mints the link: the id from the operation key and
+// the secret from the id ([Blinder.InvitationSecret]), so a retry hands back
+// the first attempt's link. A minted link brings both, and its id must be the
+// operation key, so a retry is the same operation.
+func inviteLink(blinder *Blinder, in InviteMint) (id, secret, verifier string, err error) {
+	if link := in.Link; link != nil {
+		if _, err = operationKey(link.ID); err != nil || in.OpID != link.ID {
+			return "", "", "", fmt.Errorf("%w: a minted invitation link's id is "+
+				"a UUIDv7 and the operation key", ErrInvalid)
+		}
+		if raw, decodeErr := hex.DecodeString(link.Verifier); decodeErr != nil ||
+			len(raw) != sha256.Size || link.Verifier != strings.ToLower(link.Verifier) {
+			return "", "", "", fmt.Errorf("%w: a minted invitation link's verifier "+
+				"is the 64 lowercase hex characters of its secret's SHA-256", ErrInvalid)
+		}
+		return link.ID, "", link.Verifier, nil
+	}
+	// THE ID IS THE OPERATION'S, derived before anything is minted: a key that
+	// is not a uuid7 is refused here, with nothing left behind.
+	if id, err = blinder.InvitationID(in.OpID); err != nil {
+		return "", "", "", err
+	}
+	if secret, err = blinder.InvitationSecret(id); err != nil {
+		return "", "", "", err
+	}
+	return id, secret, InvitationVerifier(secret), nil
+}
+
+// claimedBefore refuses an invitation asked only for an unclaimed company
+// ([InviteMint.Unclaimed]) where a person already holds a row.
+func claimedBefore(ctx context.Context, tx *sql.Tx, in InviteMint) error {
+	if !in.Unclaimed {
+		return nil
+	}
+	var held bool
+	if err := tx.QueryRowContext(ctx, anyPersonStatement, string(iam.KindPerson)).
+		Scan(&held); err != nil {
+		return fmt.Errorf("iamdomain: read whether a person is enrolled: %w", err)
+	}
+	if held {
+		return ErrClaimed
+	}
+	return nil
 }
 
 // CancelInvitation withdraws an invitation nobody has redeemed (open, or aged
