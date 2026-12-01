@@ -7,9 +7,12 @@ name: release
 # TAG is the version — it is stamped into internal/version at link time, and
 # nothing in the tree records one for it to disagree with.
 #
-# The same pipeline runs in SNAPSHOT mode without a tag: on demand, and on
-# any pull request that touches the release surface. That is what stops it
-# running for the first time on the tag that publishes. Snapshot mode is
+# The same pipeline runs twice without publishing, on demand and on any pull
+# request that touches the release surface: once in SNAPSHOT mode, and once
+# as a DRY RUN of the tag path on a tag made only inside the runner. That is
+# what stops it running for the first time on the tag that publishes. A
+# release tag is semver and the next version (scripts/releasetag), and its
+# archives and image carry SLSA build provenance. Snapshot mode is
 # also how the container image gets built without a registry — goreleaser's
 # dockers_v2 builds and pushes in ONE step, so `--skip=publish` would skip
 # the image build entirely and leave the Dockerfile untested.
@@ -43,6 +46,8 @@ on:
       - ".github/workflows/release.yml"
       - "go.mod"
       - "internal/version/**"
+      # The tag check and the output check every job runs.
+      - "scripts/releasetag/**"
       # The before hook's generator: a module it can no longer read, or a
       # change to what it copies, fails the release rather than the pull
       # request unless the pipeline runs here too.
@@ -131,39 +136,12 @@ jobs:
           args: release --snapshot --clean --skip=sign
 
       - name: Prove the built binary reports the stamped version
-        # The ldflags stamp is the one part of this pipeline with no other
-        # symptom: a renamed variable or a moved package silently stops
-        # applying, the link still succeeds, and the binary falls back to
-        # its module build info. Nothing but running the binary catches it.
-        #
-        # The comparison is EQUALITY against what goreleaser recorded it
-        # built, never a sentinel. Sniffing for "dev" is what this used to
-        # do, and it stopped working: since Go 1.24 an unstamped build in a
-        # repository reports a pseudo-version derived from the tags —
-        # v0.0.0-20260829195106-ce2beccb7330, which contains no "dev" — so a
-        # stamp that applied to nothing shipped green. `dev` is only ever
-        # reachable when debug.ReadBuildInfo fails outright.
-        #
-        # goreleaser records .version without its `v`, and the stamp is
-        # `v` + .version (.goreleaser.yaml), so the expected string is built
-        # the same way here.
-        #
-        # THIS IS THE CHECK THAT CAN SEE A DEAD STAMP, and the publish job's
-        # cannot. A release builds at a commit that carries its tag, so the
-        # build info an unstamped binary falls back to is that same tag, and
-        # its comparison passes either way — it proves the published binary
-        # names its tag, not how. Here the snapshot's version
-        # (v0.2.0-SNAPSHOT-<commit>) is never what Go derives from the
-        # repository, so a stamp that applied to nothing fails.
-        run: |
-          set -euo pipefail
-          built="v$(jq -er .version dist/metadata.json)"
-          reported="$(./dist/crewlet_linux_amd64_v1/crewlet --version | awk '{print $2}')"
-          echo "goreleaser built ${built}; the binary reports ${reported}"
-          if [ "${reported}" != "${built}" ]; then
-            echo "::error::the version stamp did not land: the binary reports ${reported}, goreleaser built ${built}"
-            exit 1
-          fi
+        # THIS IS THE CHECK THAT CAN SEE A DEAD STAMP, and the tag jobs'
+        # cannot: at a tagged commit an unstamped binary's build info is the
+        # tag itself. The snapshot's version (v0.2.0-SNAPSHOT-<commit>) is never
+        # what Go derives from the repository, so a stamp that applied to
+        # nothing fails here. scripts/releasetag says how it compares.
+        run: go run ./scripts/releasetag verify dist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -175,6 +153,61 @@ jobs:
             dist/*.tar.gz
             dist/checksums.txt
           if-no-files-found: error
+
+  dry-run:
+    name: tag dry run
+    # The tag path without a tag on GitHub: the next minor version is tagged
+    # inside the runner alone, held to the tag check, and built by goreleaser
+    # as a release that publishes nothing. The image is the snapshot job's;
+    # dockers_v2 builds only in the publish phase this skips.
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: locate the module cache
+        run: echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+      - name: restore the module cache main saved
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GOMODCACHE }}
+          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+
+      # Never pushed: the checkout's credentials are read-only, and nothing
+      # below runs git push. The tag only gives goreleaser a tag to build.
+      - name: Tag the next release inside the runner
+        id: tag
+        run: |
+          set -euo pipefail
+          tag="$(git tag --list 'v*' | go run ./scripts/releasetag next minor)"
+          git tag "${tag}"
+          git tag --list 'v*' | go run ./scripts/releasetag check "${tag}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: "~> v2"
+          args: check
+
+      # --release-notes stands in for the notes GitHub would generate, which
+      # needs a token that can write releases. --skip=publish,sign keeps the
+      # run off GitHub, the registry and Sigstore.
+      - name: write stand-in release notes
+        run: echo "Dry run of ${{ steps.tag.outputs.tag }}; nothing is published." > "${RUNNER_TEMP}/notes.md"
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: "~> v2"
+          args: release --clean --skip=publish,sign --release-notes ${{ runner.temp }}/notes.md
+
+      - name: Prove the build is the tag, and every archive is checksummed
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: go run ./scripts/releasetag verify -tag "${TAG}" dist
 
   publish:
     name: publish the release
@@ -188,9 +221,11 @@ jobs:
       packages: write
       # The ONLY credential in play beyond the run's own token: an OIDC
       # identity cosign mints a short-lived certificate from, to sign the
-      # checksums and the image. There is no private key, so there is none
-      # to leak.
+      # checksums and the image, and the provenance is signed with. There is
+      # no private key, so there is none to leak.
       id-token: write
+      # The build provenance, recorded in this repository's attestations.
+      attestations: write
     steps:
       # Full history and tags. goreleaser reads the tag it was triggered by
       # AND the one before it, because GitHub generates the release notes
@@ -212,6 +247,17 @@ jobs:
         with:
           path: ${{ env.GOMODCACHE }}
           key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+
+      # A TAG IS THE NEXT VERSION, ON MAIN. A mistyped or re-used number, or
+      # a tag on a commit main never merged, publishes nothing.
+      - name: Hold the tag to semver and to main
+        run: |
+          set -euo pipefail
+          git tag --list 'v*' | go run ./scripts/releasetag check "${GITHUB_REF_NAME}"
+          git merge-base --is-ancestor "${GITHUB_SHA}" origin/main || {
+            echo "::error::${GITHUB_REF_NAME} is not on main: tag a commit main has merged (RELEASING.md)"
+            exit 1
+          }
 
       # A TAG PUBLISHES ITS ISSUE REPORT CATALOGUE, and a release keeps sending that
       # shape after the code moves on, so the tag must have frozen it (RELEASING.md).
@@ -256,35 +302,42 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Prove the published binary reports the tag
-        # Same equality check as the snapshot job, and it matters more here:
-        # this is the artifact people download, and a wrong version on it is
-        # permanent.
-        #
-        # Two assertions more than the snapshot makes, because here there is
-        # a tag to be wrong about: goreleaser's recorded tag must be the ref
-        # this run was triggered by, and the version it stamps must be that
-        # tag exactly, `v` included — the version a release reports IS its
-        # tag.
-        #
-        # What this cannot see is HOW the binary came to report it: an
-        # unstamped build falls back to its module version, which at a
-        # tagged commit is the same tag. The snapshot job's comparison is the
-        # one that catches a stamp that applies to nothing.
+        # This is the artifact people download, and a wrong version on it is
+        # permanent. The tag goreleaser built must be the ref that triggered
+        # this run, and the stamp that tag exactly, `v` included. It cannot
+        # see HOW the binary came to report it; the snapshot job can.
+        run: go run ./scripts/releasetag verify -tag "${GITHUB_REF_NAME}" dist
+
+      # SLSA BUILD PROVENANCE, signed with the run's OIDC identity like the
+      # cosign signatures: which workflow, commit and run built each archive
+      # and the image. The archives are named by checksums.txt, which verify
+      # just held to every archive; the image by the digest of the index the
+      # tag names, the same one docker_signs signed.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: dist/checksums.txt
+      - name: resolve the image digest
+        id: image
         run: |
           set -euo pipefail
-          built="v$(jq -er .version dist/metadata.json)"
-          tag="$(jq -er .tag dist/metadata.json)"
-          reported="$(./dist/crewlet_linux_amd64_v1/crewlet --version | awk '{print $2}')"
-          echo "tag ${tag}; goreleaser built ${built}; the binary reports ${reported}"
-          if [ "${tag}" != "${GITHUB_REF_NAME}" ]; then
-            echo "::error::goreleaser built ${tag}, but this run was triggered by ${GITHUB_REF_NAME}"
-            exit 1
-          fi
-          if [ "${built}" != "${tag}" ]; then
-            echo "::error::goreleaser stamps ${built}, which is not the tag ${tag} it built"
-            exit 1
-          fi
-          if [ "${reported}" != "${built}" ]; then
-            echo "::error::the version stamp did not land: the binary reports ${reported}, goreleaser built ${built}"
-            exit 1
-          fi
+          digest="$(docker buildx imagetools inspect "ghcr.io/crewlet/crewlet:${GITHUB_REF_NAME}" --format '{{json .Manifest}}' | jq -er .digest)"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/crewlet/crewlet
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+
+      - name: Verify the provenance as a user would
+        # The commands RELEASING.md and the installation page give, so a
+        # release whose provenance a user cannot verify fails here.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          for archive in dist/*.tar.gz; do
+            gh attestation verify "${archive}" --repo "${GITHUB_REPOSITORY}" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" --source-ref "${GITHUB_REF}"
+          done
+          gh attestation verify "oci://ghcr.io/crewlet/crewlet:${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" --source-ref "${GITHUB_REF}"
