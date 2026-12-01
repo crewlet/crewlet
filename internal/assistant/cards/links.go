@@ -175,6 +175,16 @@ func (integrationKeys) String() string {
 	return "one of " + words.Or(keys)
 }
 
+// seatHandles holds `{handle}` to a seat handle's one definition
+// ([iam.ValidSeatHandle]), which the dashboard reads `seat=` by too.
+type seatHandles struct{}
+
+func (seatHandles) MatchString(v string) bool { return iam.ValidSeatHandle(v) }
+
+func (seatHandles) String() string {
+	return "a seat's handle (lowercase letters, digits and hyphens)"
+}
+
 // integrationTitle names an integration's link by its name and what of it the
 // link opens ("Google Cloud setup").
 func integrationTitle(what string) func(map[string]string) string {
@@ -256,7 +266,7 @@ var placeholders = sync.OnceValue(func() map[string]placeholder {
 		"{CONTAINER}": {"key", pattern(lazyGrammar(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`))},
 		"{id}":        {"id", pattern(uuidName)},
 		"{turn_id}":   {"id", pattern(uuidName)},
-		"{handle}":    {"handle", pattern(lazyGrammar(`^[a-z0-9][a-z0-9_-]{0,63}$`))},
+		"{handle}":    {"handle", func() paramGrammar { return seatHandles{} }},
 		// A TRACE'S DIRECTION, as the atlas walks one: up to what depends on an
 		// entry, down to what it depends on.
 		"{direction}": {"direction", pattern(lazyGrammar(`^(?:up|down)$`))},

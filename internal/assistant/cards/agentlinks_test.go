@@ -49,6 +49,7 @@ func TestAnAgentOnTheAgentsTabIsAddressable(t *testing.T) {
 	}
 	for name, params := range map[string]map[string]string{
 		"a handle with capitals":   {"kind": "github", "handle": "SRE", "action": "identity"},
+		"no seat's handle":         {"kind": "github", "handle": "site_reliability", "action": "identity"},
 		"a path as a handle":       {"kind": "github", "handle": "../org", "action": "identity"},
 		"no handle":                {"kind": "github", "handle": "", "action": "identity"},
 		"an unknown action":        {"kind": "github", "handle": "sre", "action": "delete"},
