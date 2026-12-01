@@ -236,9 +236,9 @@ func TestAReplacedPlanIsNotWorkedInTheBrowser(t *testing.T) {
 }
 
 // identityRig answers an App Store Connect agent, sre, whose identity sheet
-// takes Apple's key file where guided (else a pasted token), at status, last
-// checked at checked (never where it is zero).
-func identityRig(guided bool, status *string, checked *time.Time) func(exec.Request) exec.Response {
+// takes Apple's key file where guided (else a pasted token), at status, with
+// the key kept (none where it is empty), checked now.
+func identityRig(guided bool, status, kept *string) func(exec.Request) exec.Response {
 	rig := &ascRig{}
 	return func(r exec.Request) exec.Response {
 		switch r.Method + " " + r.Path {
@@ -249,8 +249,8 @@ func identityRig(guided bool, status *string, checked *time.Time) func(exec.Requ
 			}
 			identity := map[string]any{"offered": true, "holds": "own", "status": *status,
 				"guide": map[string]any{"back": back}}
-			if checked != nil && !checked.IsZero() {
-				identity["checked_at"] = checked.UTC().Format(time.RFC3339)
+			if kept != nil && *kept != "" {
+				identity["id"] = *kept
 			}
 			return evals.JSON(map[string]any{"kind": "app_store_connect", "revision": "1", "syncing": false,
 				"options": []any{}, "seats": []any{map[string]any{"handle": "sre", "name": "SRE",
@@ -380,24 +380,23 @@ func TestTheBrowserStepSendBackEndsOnTheSecondAnswer(t *testing.T) {
 	}
 }
 
-// A NEW KEY IS IN PLACE ONLY ONCE IT IS CHECKED. On a plan replacing a working
-// identity's key, the hand-in step is not done while the identity read working
-// before the run made the new key: its button stays for the person to hand the
-// new file in, and it reads done once the identity is checked after the run.
-// Mutation: count the identity working whenever it was checked, and the step
-// reads done before the new key is handed in.
-func TestANewKeysHandInStepWaitsUntilTheKeyIsChecked(t *testing.T) {
+// A NEW KEY IS IN PLACE ONLY ONCE IT IS KEPT. On a plan replacing a working
+// identity's key, the hand-in step is not done while the key kept when the run
+// made the new one is still kept, however often a routine pass checks it
+// again: its button stays for the person to hand the new file in, and it
+// reads done once another key is kept. Mutation: count the identity working
+// whatever key it holds, or by when it was checked, and the step reads done
+// before the new key is handed in.
+func TestANewKeysHandInStepWaitsUntilTheNewKeyIsKept(t *testing.T) {
 	t.Parallel()
-	status := "ready"
-	var checked time.Time
+	status, kept := "ready", "OLDKEY0001"
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
-	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(true, &status, &checked),
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(true, &status, &kept),
 		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool)},
 		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
 			evals.Call("a1", catalog.BrowserActTool, map[string]any{"snapshot_id": uuid.NewString(),
 				"action": "click", "ref": 9}),
 			end("e1", wire.PlanRunDone, "Key made and downloaded."), evals.Say("Made.")}})
-	checked = f.Clock.Now().Add(-time.Hour)
 	f.Store.Seed(f.Person.ID, f.Conversation, "Replace the SRE agent's key")
 	accepted, err := f.Ask("plan", "Give the SRE agent a new App Store Connect key", nil)
 	if err != nil {
@@ -418,14 +417,17 @@ func TestANewKeysHandInStepWaitsUntilTheKeyIsChecked(t *testing.T) {
 	}
 	f.Follow(run.TurnID, 0)
 	resumeBrowser(t, f, run.TurnID, wire.ProposalApplied, &wire.BrowserReport{URL: ascKeysURL,
-		Title: "Integrations", Ready: []string{"AuthKey_ABCDE12345.p8"}}, nil)
+		Title: "Integrations", Ready: []string{"AuthKey_NEWKEY0002.p8"}}, nil)
 	resumeBrowser(t, f, run.TurnID, wire.ProposalApplied, &wire.BrowserReport{}, nil)
 	if s := stepOf(planNow(t, f, card, "r2"), "hand-in-key"); s.State == wire.PlanDone {
-		t.Errorf("the hand-in step reads done on the old key's check, before the new key is in place")
+		t.Errorf("the hand-in step reads done on the old key, before the new key is kept")
 	}
-	f.Clock.Advance(time.Minute)
-	checked = f.Clock.Now()
-	if s := stepOf(planNow(t, f, card, "r3"), "hand-in-key"); s.State != wire.PlanDone {
-		t.Errorf("checked after the run the hand-in step is %s, want done", s.State)
+	f.Clock.Advance(time.Hour)
+	if s := stepOf(planNow(t, f, card, "r3"), "hand-in-key"); s.State == wire.PlanDone {
+		t.Errorf("a later check of the old key reads the hand-in step done")
+	}
+	kept = "NEWKEY0002"
+	if s := stepOf(planNow(t, f, card, "r4"), "hand-in-key"); s.State != wire.PlanDone {
+		t.Errorf("with the new key kept the hand-in step is %s, want done", s.State)
 	}
 }

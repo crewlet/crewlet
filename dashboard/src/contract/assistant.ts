@@ -862,6 +862,8 @@ export interface AssistantPlanRun {
   said: string;
   /** When the engine recorded it, RFC 3339. */
   at: string;
+  /** The identity the step's upload page kept when a done run ended, which the new one replaces. */
+  replaces?: string;
 }
 
 /** Whether a browser run did its step. */

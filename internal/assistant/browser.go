@@ -51,6 +51,8 @@ type browserScope struct {
 	URL         string   `json:"url"`
 	Upload      string   `json:"upload,omitempty"`
 	UploadLabel string   `json:"upload_label,omitempty"`
+	// UploadOpen is the upload step's page, where its identity is read.
+	UploadOpen *wire.Link `json:"upload_open,omitempty"`
 	// Files counts the files the tab reported held for the upload step so
 	// far, and End is the outcome browser_end asked for, settled once the
 	// tab answers it.
@@ -107,7 +109,7 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 		Title: st.Title, Integration: st.Outside.Integration, Sites: slices.Clone(st.Browser.Sites),
 		URL: st.Browser.URL, Upload: st.Browser.Upload}
 	if j := slices.IndexFunc(built.Steps, func(u wire.PlanStep) bool { return u.ID == b.Upload }); j >= 0 {
-		b.UploadLabel = built.Steps[j].Title
+		b.UploadLabel, b.UploadOpen = built.Steps[j].Title, built.Steps[j].Open
 	} else {
 		b.Upload = ""
 	}
@@ -244,6 +246,8 @@ func (s *Service) settleRun(ctx context.Context, t *turn, b *browserScope, state
 		run.Outcome, run.Said = wire.PlanRunNotDone, "No file came from the browser, so the step is not done."
 		note = "The step yields a file and none came from the browser in this run, so the plan " +
 			"records it not done and keeps it current. Tell the person what is left."
+	case run.Outcome == wire.PlanRunDone:
+		run.Replaces = s.keptBy(ctx, t.read, b.UploadOpen)
 	case run.Outcome == wire.PlanRunNotDone:
 		note = "The plan records the step not done and keeps it current, with its buttons. Tell " +
 			"the person what it needs."

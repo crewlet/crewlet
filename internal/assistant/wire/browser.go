@@ -83,6 +83,10 @@ type PlanRun struct {
 	Said string `json:"said"`
 	// At is when the engine recorded it, RFC 3339 in UTC.
 	At string `json:"at"`
+	// Replaces is the identity the step's upload page kept when a done run
+	// ended (an agent's key the new one replaces), "" for none: that page's
+	// step is done only once another identity is kept there.
+	Replaces string `json:"replaces,omitempty"`
 }
 
 // PlanRunOutcome is how a run ended its step.

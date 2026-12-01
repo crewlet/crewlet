@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -102,9 +101,9 @@ func (s *Service) uploadOf(ctx context.Context, read exec.Grant, kind string, st
 }
 
 // readyFacts are a goal plan's crewlet steps whose page's outcome is in place
-// now, read through read: an agent's identity sheet whose identity works,
-// checked since a browser run made the file that step takes, where one did
-// (a new key replacing a working one is not in place until it is checked).
+// now, read through read: an agent's identity sheet whose identity works and,
+// where a browser run made the file that step takes, is not the one kept when
+// that run ended (a routine check of the old key never stands for the new).
 func (s *Service) readyFacts(ctx context.Context, read exec.Grant, card wire.PlanCard,
 	state assistantdomain.PlanState) map[string]bool {
 
@@ -119,28 +118,40 @@ func (s *Service) readyFacts(ctx context.Context, read exec.Grant, card wire.Pla
 		}
 		id := s.seatIdentity(ctx, read, kind, handle)
 		ready := id != nil && id.Status == seataccess.IdentityReady
-		if made := madeFor(card, state, step.ID); ready && !made.IsZero() {
-			ready = !id.CheckedAt.Before(made)
+		if replaces, made := replacedBy(card, state, step.ID); ready && made {
+			ready = id.ID != replaces
 		}
 		out[step.ID] = ready
 	}
 	return out
 }
 
-// madeFor is when a browser run ended done the step whose file step id takes,
-// zero for none.
-func madeFor(card wire.PlanCard, state assistantdomain.PlanState, id string) time.Time {
+// replacedBy is the identity a done browser run found kept on step id's page
+// when it made the file that page takes, and whether such a run ended: only
+// another identity kept there is the new one, whenever it was last checked.
+func replacedBy(card wire.PlanCard, state assistantdomain.PlanState, id string) (string, bool) {
 	for _, s := range card.Steps {
 		if s.Browser == nil || s.Browser.Upload != id {
 			continue
 		}
 		if r, ok := state.Runs[s.ID]; ok && r.Outcome == wire.PlanRunDone {
-			if at, err := time.Parse(time.RFC3339, r.At); err == nil {
-				return at
-			}
+			return r.Replaces, true
 		}
 	}
-	return time.Time{}
+	return "", false
+}
+
+// keptBy is the identity kept on page now, where page is an agent's identity
+// sheet, read through read; "" for none or any other page.
+func (s *Service) keptBy(ctx context.Context, read exec.Grant, page *wire.Link) string {
+	kind, handle, ok := identityStep(page)
+	if !ok {
+		return ""
+	}
+	if id := s.seatIdentity(ctx, read, kind, handle); id != nil {
+		return id.ID
+	}
+	return ""
 }
 
 // planNow is the conversation's active plan as it stands now, as the model
