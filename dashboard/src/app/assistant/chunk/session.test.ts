@@ -87,7 +87,9 @@ const {
   stop,
   deleteRefusal,
   decisionFailure,
+  newConversation,
   onTurnDone,
+  openConversation,
   openFailure,
   send,
   sendRefusalOf,
@@ -186,6 +188,167 @@ test("Stop ends the desktop browser scope its turn was working in", async () => 
     expect(call).toHaveBeenCalledWith("POST /assistant/turns/{id}/stop", expect.anything(), {
       id: "t1",
     });
+  } finally {
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+  }
+});
+
+/** The desktop app, listing `browser.end`, and the calls it was handed. */
+function endingApp() {
+  const invoke = vi.fn(async (_method: string, _args?: unknown) => ({ ended: true }));
+  window.crewletDesktop = {
+    protocol: 1,
+    app: { version: "1.0.0", platform: "darwin" },
+    capabilities: ["browser.end"],
+    permission: vi.fn(),
+    invoke: invoke as never,
+    on: vi.fn(() => () => {}) as never,
+  };
+  return invoke;
+}
+
+const stepScope = "6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+const inBrowser = { card_id: "card-1", step: "guide-1", scope_id: stepScope };
+
+// A STEP'S SCOPE NEVER OUTLIVES ITS TURN (ADR-0186): a start the engine
+// refused, a turn that ended in any way on this tab's stream, and one a
+// transcript shows ended while nobody followed it each end the scope in the
+// app. A segment that parks on a browser call does not. Mutation: end a scope
+// only on Stop and every case but the park fails.
+test("a browser step's scope ends with its turn however the turn ends, and never at a park", async () => {
+  const invoke = endingApp();
+  const ended = () => invoke.mock.calls.filter((c) => c[0] === "browser.end").length;
+  try {
+    // REFUSED: the turn never ran.
+    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    call.mockRejectedValueOnce(new Error("offline"));
+    await send("Do the plan step in my browser.", null, [], "ask", inBrowser);
+    await eventually(() => expect(ended()).toBe(1));
+    expect(scopeOf(stepScope)).toBeNull();
+
+    // PARKED, then ENDED on the stream.
+    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    await send("Do the plan step in my browser.", null, [], "ask", inBrowser);
+    const frame = { v: 1, conversation_id: "c1", turn_id: "t1", at: "2026-10-25T09:00:42Z" };
+    streams.at(-1)!.frame({
+      ...frame,
+      seq: 2,
+      kind: "done",
+      done: { state: "waiting_for_approval", duration_ms: 10, steps: 1 },
+    });
+    expect(scopeOf(stepScope)).not.toBeNull();
+    streams.at(-1)!.frame({
+      ...frame,
+      seq: 3,
+      kind: "done",
+      done: { state: "expired", duration_ms: 10, steps: 1 },
+    });
+    await eventually(() => expect(ended()).toBe(2));
+    expect(scopeOf(stepScope)).toBeNull();
+  } finally {
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+  }
+});
+
+test("a conversation left while a browser start is in flight ends the step's scope", async () => {
+  const invoke = endingApp();
+  try {
+    await send("What is set up?", null);
+    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    let accept: ((v: unknown) => void) | undefined;
+    call.mockImplementationOnce(
+      () => new Promise((done) => (accept = done as (v: unknown) => void)) as never,
+    );
+    const sent = send("Do the plan step in my browser.", null, [], "ask", inBrowser);
+    await eventually(() => expect(accept).toBeDefined());
+    newConversation();
+    accept!({
+      turn_id: "t2",
+      stream_url: "/assistant/conversations/c1/stream?turn=t2",
+      after_seq: 0,
+    });
+    await sent;
+    await eventually(() =>
+      expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: stepScope }),
+    );
+    expect(scopeOf(stepScope)).toBeNull();
+  } finally {
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+  }
+});
+
+// A TAB DRIVES ONLY THE STEP OF THE TURN IT FOLLOWS: a question that
+// supersedes the parked step's turn and a conversation left each end its
+// scope, while reading the same conversation again (a reload) keeps it.
+// Mutation: end scopes only on a turn's own end and the parked turn's scope
+// outlives it.
+test("a browser step's scope ends when its turn is superseded or its conversation left, and survives a reload", async () => {
+  const invoke = endingApp();
+  const ended = () => invoke.mock.calls.filter((c) => c[0] === "browser.end").length;
+  const transcript = {
+    conversation: { id: "c1", title: "" },
+    messages: [],
+    steps: [],
+    cards: [],
+    open_turn: null,
+    audit_reads: [],
+    turns: [{ turn_id: "t1", state: "waiting_for_approval" }],
+  } as never;
+  try {
+    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    await send("Do the plan step in my browser.", null, [], "ask", inBrowser);
+    call.mockResolvedValueOnce(transcript);
+    await openConversation("c1");
+    expect(ended()).toBe(0);
+    expect(scopeOf(stepScope)).not.toBeNull();
+
+    call.mockResolvedValueOnce({
+      turn_id: "t2",
+      stream_url: "/assistant/conversations/c1/stream?turn=t2",
+      after_seq: 0,
+    } as never);
+    await send("Actually, what else is left?", null);
+    await eventually(() => expect(ended()).toBe(1));
+    expect(scopeOf(stepScope)).toBeNull();
+
+    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    call.mockResolvedValueOnce({
+      turn_id: "t3",
+      stream_url: "/assistant/conversations/c1/stream?turn=t3",
+      after_seq: 0,
+    } as never);
+    await send("Do the plan step in my browser.", null, [], "ask", inBrowser);
+    newConversation();
+    await eventually(() => expect(ended()).toBe(2));
+    expect(scopeOf(stepScope)).toBeNull();
+  } finally {
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+  }
+});
+
+test("a transcript read again ends the scope of a turn that ended while nobody followed it", async () => {
+  const invoke = endingApp();
+  try {
+    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    await send("Do the plan step in my browser.", null, [], "ask", inBrowser);
+    call.mockResolvedValueOnce({
+      conversation: { id: "c1", title: "" },
+      messages: [],
+      steps: [],
+      cards: [],
+      open_turn: null,
+      audit_reads: [],
+      turns: [{ turn_id: "t1", state: "expired" }],
+    } as never);
+    await openConversation("c1");
+    await eventually(() =>
+      expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: stepScope }),
+    );
+    expect(scopeOf(stepScope)).toBeNull();
   } finally {
     delete window.crewletDesktop;
     sessionStorage.clear();

@@ -70,6 +70,10 @@ func servedWhileDraining(r *http.Request, git auth.GitOp) bool {
 	// [auth.BoxGitPrefix], counts as a person's). Downloads are new transfer work.
 	case git == auth.GitPush, git == auth.GitDownload:
 		return false
+	// The operate surface runs the drain itself: a backup after it, a stop of
+	// the boxes it does not wait for, and the drain asked again (operate.go).
+	case strings.HasPrefix(path, auth.OperatePrefix):
+		return true
 	// Every other read starts nothing and is how an operator watches the drain.
 	default:
 		return auth.IsRead(r.Method)

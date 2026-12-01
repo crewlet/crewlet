@@ -3,10 +3,12 @@ paths:
   - "{.goreleaser.yaml,Dockerfile,Makefile,RELEASING.md,.github/release.yml}"
   - ".github/workflows/{release,main-image,docs-publish}.yml"
   - "internal/version/**"
+  - "scripts/releasetag/**"
   - "internal/store/{turso,platform}.go"
   - ".claude/worktrees/*/{.goreleaser.yaml,Dockerfile,Makefile,RELEASING.md,.github/release.yml}"
   - ".claude/worktrees/*/.github/workflows/{release,main-image,docs-publish}.yml"
   - ".claude/worktrees/*/internal/version/**"
+  - ".claude/worktrees/*/scripts/releasetag/**"
   - ".claude/worktrees/*/internal/store/{turso,platform}.go"
 ---
 
@@ -24,6 +26,7 @@ paths:
 ## Releases
 Signed binaries and a container image, built by goreleaser from a `v*` tag.
 - **The tag is the version** (`CLAUDE.md`): `main`'s image is stamped `main-` plus twelve hex digits of the commit, and a binary built any other way reports its module build info
-- **Pushing the tag is the whole release** — four targets, keyless Sigstore signatures on the checksums and the image, the image on GHCR as `v<version>`, and a GitHub Release whose notes are generated from the merged pull request titles. A pre-release gets neither "Latest" nor the `latest` image tag
+- **Pushing the tag is the whole release**: four targets, keyless Sigstore signatures on the checksums and the image, SLSA build provenance on every archive and the image, the image on GHCR as `v<version>`, and a GitHub Release whose notes are generated from the merged pull request titles. A pre-release gets neither "Latest" nor the `latest` image tag
+- **A tag is the next semver version, on `main`**: `scripts/releasetag check` refuses any other before anything is built, and `releasetag verify` holds every release job's output to its tag. Two consecutive releases run side by side and upgrade in place (`RELEASING.md`, "Versions and compatibility")
 - **`main` gets an image, not a release** — `.github/workflows/main-image.yml` rebuilds `ghcr.io/crewlet/crewlet:main` on every push to `main` without goreleaser: it runs `make image-context`, which copies `.goreleaser.yaml`'s build settings and uses the same `Dockerfile`, so a change to the release build must be made in both `.goreleaser.yaml` and the Makefile's `image-context`. Nothing builds it before a merge, so read its run on `main` after one (`RELEASING.md`, "Images from main")
-- **The release surface is not asserted; read it when you touch it** — `goreleaser check`, the snapshot job and the binary's version comparison catch some of it; `.github/release.yml`, `.github/dependabot.yml`, `docs-publish.yml`'s `workflow_run` name and the `v*` tag trigger fail silently (`RELEASING.md`, "What CI already guards")
+- **The release surface is not asserted; read it when you touch it**: `goreleaser check`, the snapshot job, the tag dry run and the binary's version comparison catch some of it; `.github/release.yml`, `.github/dependabot.yml`, `docs-publish.yml`'s `workflow_run` name and the `v*` tag trigger fail silently (`RELEASING.md`, "What CI already guards")

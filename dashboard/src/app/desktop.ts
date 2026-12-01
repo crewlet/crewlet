@@ -3,9 +3,9 @@
  * tells this dashboard while it runs inside it, heard for as long as the
  * frame is drawn. In a plain browser nothing here is heard.
  *
- * - `layout.changed`: the app's browser opened or closed beside the
- *   dashboard. The rail folds while it is open, for a while only
- *   (`sidebar/railShape.ts`).
+ * - `layout.changed`: the window's layout, sent on every resize. The rail
+ *   folds when the app's browser opens beside the dashboard and is the
+ *   reader's again when it closes (`sidebar/railShape.ts`).
  * - `ask.open`: the app's shortcut or menu asked for Ask Crewlet.
  * - `file.received`: a file a plan step downloaded, after the person said
  *   yes in the app, which goes onto the step's setup form field
@@ -25,7 +25,7 @@ export interface DesktopFrame {
   openAssistant: () => void;
   /** Go to one of this dashboard's pages. */
   openPage: (path: string[], query: Record<string, string>) => void;
-  /** Fold the rail while the app's browser is open (`sidebar/railShape.ts`). */
+  /** Fold the rail when the app's browser opens, and unfold it when it closes (`sidebar/railShape.ts`). */
   fold: (browserOpen: boolean) => void;
 }
 

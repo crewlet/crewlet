@@ -580,22 +580,28 @@ func (s *Store) ParkedPast(_ context.Context, now time.Time, browser assistantdo
 }
 
 // holds reports whether p holds its parked turn at now, as the domain's
-// nomination decides it.
+// nomination decides it: proposal.Lapsed's rule, the browser windows as
+// browser says. A settled proposal never holds its turn.
 func holds(p assistantdomain.Proposal, now time.Time, browser assistantdomain.BrowserCutoffs) bool {
-	claimed := p.Scope == wire.ScopeBrowser && p.State == wire.ProposalApplying
-	if !p.ExpiresAt.After(now) && !claimed {
-		return false
-	}
-	if p.Scope != wire.ScopeBrowser {
-		return true
+	expired := !p.ExpiresAt.After(now)
+	claimed := p.DecidedAt
+	if claimed.IsZero() {
+		claimed = p.CreatedAt
 	}
 	switch {
-	case p.State == wire.ProposalApproved:
+	case p.State.Settled():
+		return false
+	case p.State == wire.ProposalProposed:
+		return !expired
+	case p.Scope == wire.ScopePage &&
+		(p.State == wire.ProposalApproved || p.State == wire.ProposalApplying):
+		return !expired
+	case p.Scope == wire.ScopeBrowser && p.State == wire.ProposalApproved:
 		return p.CreatedAt.After(browser.Unclaimed)
-	case claimed && p.Path == browser.HandoffPath:
-		return p.DecidedAt.After(browser.Handoff)
-	case claimed:
-		return p.DecidedAt.After(browser.Step)
+	case p.Scope == wire.ScopeBrowser && p.State == wire.ProposalApplying && p.Path == browser.HandoffPath:
+		return claimed.After(browser.Handoff)
+	case p.Scope == wire.ScopeBrowser && p.State == wire.ProposalApplying:
+		return claimed.After(browser.Step)
 	}
 	return true
 }

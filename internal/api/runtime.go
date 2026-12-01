@@ -43,6 +43,20 @@
 // removals, `/feeds/dead-letters`) are mounted on `admin`. A question reached
 // by REST or by socket carries one declared posture in internal/api/queries,
 // so no question is reachable by choosing a channel.
+//
+// # The operate surface admits its own grant and no principal
+//
+// `/operate/` (operate.go) is for whatever runs the engine. Tier A holds only
+// the grant's SHA-256, and the surface compares a presented bearer against it
+// in constant time. The guard exempts the prefix and never learns the grant, so
+// the grant is an unknown bearer on every other route, and no session, Tier A
+// token or access token opens this one. A principal would be wrong: the
+// authority table admits one on every route that asks only whether somebody
+// resolved. What it reads is how the company runs, never what is in it; what
+// it writes runs the deployment (a backup under a directory Tier A names, a
+// drain, a stop of every box), never the document, the secret store or the
+// directory. Versioned by path; an engine serves its current version and the
+// one before it, and the unversioned capabilities document lists them.
 package api
 
 import (

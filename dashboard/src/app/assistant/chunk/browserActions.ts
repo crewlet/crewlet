@@ -24,6 +24,7 @@
 import {
   ASSISTANT_ACTION_REPORT_LINE_MAX_BYTES,
   ASSISTANT_BROWSER_CLAIM_WINDOW_MS,
+  ASSISTANT_BROWSER_ENDING_CODES,
   ASSISTANT_BROWSER_FILE_NAME_MAX_BYTES,
   ASSISTANT_BROWSER_HANDOFF_WINDOW_MS,
   ASSISTANT_BROWSER_MAX_FILES,
@@ -37,7 +38,7 @@ import {
 import { clipUtf8 } from "~/lib/clip.ts";
 import type { BrowserAction } from "~/lib/desktop/bridge.ts";
 import { hasDesktop, invokeDesktop, isDesktopError } from "~/lib/desktop/desktop.ts";
-import { noteFile, releaseScope, scopesOfTurn, takeFiles } from "~/lib/desktop/scopes.ts";
+import { endScope, noteFile, scopeEnded, scopesOfTurn, takeFiles } from "~/lib/desktop/scopes.ts";
 import { versioned } from "~/protocol/assistant.ts";
 import { RestError } from "~/protocol/rest.ts";
 import { sendOnce, sendReport } from "./pageActions.ts";
@@ -89,9 +90,10 @@ function page(url: string, title: string): Pick<AssistantBrowserReport, "url" | 
 }
 
 /**
- * How long a claimed call may take before this tab reports it failed: the
- * engine's report window, longer than the app's own two-minute question to
- * the person, so it ends only a call the app never answers.
+ * How long a claimed call may take before this tab ends the step and reports
+ * it `cancelled`: the engine's report window, longer than the app's own
+ * two-minute question to the person, so it ends only a call the app never
+ * answers, or a hand-off the person never finished.
  */
 function windowOf(call: AssistantBrowserCall): number {
   return call === "browser.handoff"
@@ -99,14 +101,14 @@ function windowOf(call: AssistantBrowserCall): number {
     : ASSISTANT_BROWSER_STEP_WINDOW_MS;
 }
 
-/** The app's answer, or `failed` once `ms` pass with none. */
+/** The app's answer, or null once `ms` pass with none. */
 async function withinWindow(
   answer: Promise<AssistantBrowserReport>,
   ms: number,
-): Promise<AssistantBrowserReport> {
+): Promise<AssistantBrowserReport | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<AssistantBrowserReport>((done) => {
-    timer = setTimeout(() => done({ code: "failed" }), ms);
+  const late = new Promise<null>((done) => {
+    timer = setTimeout(() => done(null), ms);
   });
   try {
     return await Promise.race([answer, late]);
@@ -216,16 +218,17 @@ export async function takeBrowserAction(
     typeof action.payload === "object" && action.payload !== null
       ? (action.payload as Record<string, unknown>)
       : {};
-  const answer = await withinWindow(run(action.name, scopeId, payload), windowOf(action.name));
-  if (
-    action.name === "browser.end" ||
-    answer.code === "unavailable" ||
-    answer.code === "cancelled"
-  ) {
-    releaseScope(scopeId);
-  }
-  // AT MOST WHAT ONE REPORT CARRIES; the rest wait for the next report.
+  // A SCOPE THIS TAB SAW END is over for the engine too, never run again.
+  const answered = scopeEnded(scopeId)
+    ? { code: "unavailable" as const }
+    : await withinWindow(run(action.name, scopeId, payload), windowOf(action.name));
+  // PAST THE REPORT WINDOW the tab ends the step's scope, which cancels a
+  // hand-off or a question still waiting in the app, and reports that.
+  const answer: AssistantBrowserReport = answered ?? { code: "cancelled" };
+  // AT MOST WHAT ONE REPORT CARRIES, taken before the scope is let go; the
+  // rest wait for the next report.
   const files = takeFiles(scopeId);
+  if (answered === null || endsStep(action.name, answer)) void endScope(scopeId);
   const named = [
     ...files.attached.map((n) => ["attached", reportedName(n)] as const),
     ...files.downloaded.map((n) => ["downloaded", reportedName(n)] as const),
@@ -240,8 +243,8 @@ export async function takeBrowserAction(
     ...(attached.length > 0 ? { attached } : {}),
     ...(downloads.length > 0 ? { downloads } : {}),
   };
-  // THE APP'S ANSWER IS ITS OWN STATEMENT; a report the engine never heard
-  // leaves the turn waiting until the call's own expiry.
+  // THE APP'S ANSWER IS ITS OWN STATEMENT. A report the engine never heard
+  // leaves the turn to the backstop, so the step's scope ends here.
   await sendOnce(
     action.action_id,
     {
@@ -260,24 +263,29 @@ export async function takeBrowserAction(
     },
     report,
     wait,
-  ).catch(() => {});
+  ).catch(() => void endScope(scopeId));
   return true;
 }
 
 /**
- * End the desktop scopes a stopped turn worked in, so the app's browser stops
- * with the turn. A refusal (no app, a scope already over) leaves nothing more
- * to end.
+ * Whether the step's scope is over after `call` answered `report`: any answer
+ * to `browser.end`, or a refusal code the engine ends the step on
+ * (`ASSISTANT_BROWSER_ENDING_CODES`), so the tab and the engine end it together.
+ */
+function endsStep(call: AssistantBrowserCall, report: AssistantBrowserReport): boolean {
+  return (
+    call === "browser.end" ||
+    (report.code !== undefined &&
+      (ASSISTANT_BROWSER_ENDING_CODES as readonly string[]).includes(report.code))
+  );
+}
+
+/**
+ * End the desktop scopes a turn worked in, so the app's browser stops with the
+ * turn however it ended.
  */
 export async function endScopesOf(turn: string): Promise<void> {
-  for (const scopeId of scopesOfTurn(turn)) {
-    releaseScope(scopeId);
-    try {
-      await invokeDesktop("browser.end", { scopeId });
-    } catch {
-      // UNSUPPORTED, STALE OR ALREADY OVER: the scope is not this app's to end now.
-    }
-  }
+  await Promise.all(scopesOfTurn(turn).map(endScope));
 }
 
 /** Test seam: a tab that has taken nothing. */

@@ -137,6 +137,15 @@ cosign verify-blob checksums.txt \
 sha256sum -c checksums.txt --ignore-missing
 ```
 
+Every archive also carries [SLSA](https://slsa.dev/) build provenance naming the
+workflow, tag and commit that built it, which the
+[GitHub CLI](https://cli.github.com/) verifies:
+
+```bash
+gh attestation verify crewlet_<version>_<os>_<arch>.tar.gz --repo crewlet/crewlet \
+  --signer-workflow crewlet/crewlet/.github/workflows/release.yml --source-ref refs/tags/v<version>
+```
+
 Each archive holds the `crewlet` binary, beside it the note helper's builds for
 a linux/amd64 and a linux/arm64 box (`notehelper-linux-amd64`,
 `notehelper-linux-arm64`; keep them beside the binary), `LICENSE`, `NOTICE`, `README.md` and
@@ -153,7 +162,13 @@ Or run the container image, `ghcr.io/crewlet/crewlet`. It is Debian rather than 
 cosign verify ghcr.io/crewlet/crewlet:<tag> \
   --certificate-identity 'https://github.com/crewlet/crewlet/.github/workflows/release.yml@refs/tags/<tag>' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/crewlet/crewlet:<tag> --repo crewlet/crewlet \
+  --signer-workflow crewlet/crewlet/.github/workflows/release.yml --source-ref refs/tags/<tag>
 ```
+
+Pin the release you run by its tag or digest, never `latest`; which releases
+run together and how to upgrade is [Versions and
+Upgrades](../guides/versions-and-upgrades.md).
 
 `main` is published too, **unreleased**, as one tag, `ghcr.io/crewlet/crewlet:main`, for linux/amd64 and linux/arm64. It is rebuilt on every push to `main`; nothing else is published from `main` (no tag per commit, never `latest`). When pushes land close together only the newest is built, and a commit that starts no build (the dependency bumps Dependabot merges with GitHub's workflow token) is never built: `main` stays on the last pushed commit's image until the next push. Its binary reports `main-` and the first twelve hex digits of the commit, then the whole commit:
 

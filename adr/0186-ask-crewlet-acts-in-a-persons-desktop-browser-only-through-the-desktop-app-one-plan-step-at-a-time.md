@@ -16,6 +16,11 @@
   - `internal/assistant/catalog.TestABrowserStepNeverTakesAnAddressACredentialOrTheScope`
   - `internal/outside.TestABrowserStepsSitesAreTheVendorsOwnHosts`
   - `internal/assistantdomain.TestTheBackstopNominatesATurnWhoseBrowserCallNoTabClaimed`
+  - `internal/assistantdomain.TestAnAnsweredBrowserCallNeverHoldsItsTurn`
+  - `internal/assistantdomain.TestTheBackstopNominatesExactlyTheTurnsLapsedCloses`
+  - `internal/assistant/evals.TestTheTwinHoldsATurnExactlyWhileLapsedSaysItWaits`
+  - `internal/assistant.TestTheStepEndsWhereverTheTabLetsGoOfItsScope`
+  - `internal/assistant/wire.TestTheTabEndsABrowserStepOnTheEnginesEndingCodes`
   - `internal/assistant.TestABoundTurnKeepsItsStepAcrossResumesUpToItsCallBudget`
   - `internal/assistantdomain.TestTheAssistantDomainIsACertifiedDomain`
 - **Tag-status:** unreleased
@@ -42,18 +47,33 @@ the person's say over every risky step there.
   report resumes the turn on a grant derived from the reporting request
   (ADR-0050). A call no tab claims within thirty seconds fails: a late claim or
   a tab's word that it cannot run it settles it, and the turn is told in the
-  engine's words to guide the person instead; with no tab at all, the expiry
-  backstop closes the turn fifteen seconds later. A claimed call is reported
-  within three minutes (fifteen for a hand-off to the person), or the tab
-  reports it failed; a tab that never reports leaves the backstop to close
-  the turn. A Stop takes back a call no tab has claimed. A turn makes at most sixty browser calls across its
-  resumes, and its model reads only the newest page it read.
+  engine's words to guide the person instead. With no tab at all, the call
+  stops holding its turn fifteen seconds after its window, and the expiry
+  backstop, which runs once a minute, closes the turn 45 to 105 seconds after
+  the call was made; a call already answered never holds its turn. A claimed
+  call is reported within three minutes (fifteen for a hand-off to the
+  person); past that the tab ends the step's scope in the app and reports the
+  call `cancelled`. A tab that never reports leaves the backstop to close the
+  turn. A Stop takes back a call no tab has claimed. A turn makes at most
+  sixty browser calls across its resumes, and its model reads only the
+  newest page it read.
+- **The tab and the engine end a step together.** The step ends on any
+  answer to `browser_end` and on a refusal whose code ends the scope
+  (`unavailable`, `cancelled`, the dashboard's `ASSISTANT_BROWSER_ENDING_CODES`):
+  the tab ends the scope in the app and lets it go, and the engine offers no
+  browser tool after it. The tab also ends a step's scope when the turn is
+  refused, when it leaves the step's conversation or a newer turn takes the
+  step's place, when the engine never heard its report, and when it sees the
+  turn end in any way; a call for a scope it saw end is answered as over.
 - **Nothing on a page is the engine's.** What the browser reads is fenced as a
   browser page at external trust and taints the turn, so a change it proposes
   afterwards is held to what the person asked about, and every write is still
   a server-rendered approval card (ADR-0051). Sign-in, codes and secrets are
   the person's: the model hands the page over, and text shaped like a
-  credential is never typed.
+  credential is never typed. The page's text reaches the model through the
+  engine's secret redaction alone, so a token a vendor shows once in page text
+  can reach the model; the vendor steps this targets deliver their secrets as
+  downloads, which never reach it, and the app withholds password fields.
 - **A file the step downloads goes to the form, never the model.** The desktop
   app hands it to the dashboard alone, which puts it on the plan step's own
   hand-off field, as a person choosing it would, and tells the app it took it;

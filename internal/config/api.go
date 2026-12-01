@@ -273,7 +273,9 @@ func (a *API) validate(path Path, serving, ingress bool) error {
 	}
 	p.wrap(a.validateExternalURL(path, serving))
 	for i, block := range a.TrustedProxies {
-		p.wrap(checkTrustedProxy(idx(at(path, "trusted_proxies"), i), block))
+		p.wrap(checkBlock(idx(at(path, "trusted_proxies"), i), block,
+			"trusts every caller, so anyone could fake their address. List your "+
+				"proxies' address block instead, e.g. 10.0.0.0/8"))
 	}
 	p.wrap(a.Public.validate(at(path, "public"), ingress))
 	p.wrap(a.Artifacts.validate(at(path, "artifacts"), a, ingress))
@@ -363,7 +365,8 @@ func checkExternalURL(path Path, raw, why, reachedBy string) error {
 	return p.err()
 }
 
-// checkTrustedProxy refuses an entry that cannot mean what it says.
+// checkBlock refuses an address block that cannot mean what it says;
+// everyone is why a zero-length prefix is refused where it is listed.
 //
 // # Why a bare address is refused rather than widened to a /32
 //
@@ -373,7 +376,7 @@ func checkExternalURL(path Path, raw, why, reachedBy string) error {
 // subnet; guessing the block is a catastrophe in the other direction. So
 // neither is guessed: the message names the /32 spelling and the operator
 // writes what they meant.
-func checkTrustedProxy(path Path, block string) error {
+func checkBlock(path Path, block, everyone string) error {
 	var p problems
 	entry := strings.TrimSpace(block)
 	switch {
@@ -403,19 +406,13 @@ func checkTrustedProxy(path Path, block string) error {
 					"prefix length, e.g. 10.0.0.0/8", entry, err)
 			break
 		}
-		// EVERYTHING IS NOT A PROXY. A zero-length prefix says every
-		// peer's forwarded header is believed, which is the same as
-		// having no client address at all: anyone may state their own,
-		// so the throttle bucket, the audit row and every per-source
-		// rule are chosen by the caller. It is refused rather than
-		// warned about because there is no deployment it is right for
-		// — a proxy in front of everything is still a finite set of
-		// addresses.
+		// A ZERO-LENGTH PREFIX IS EVERY ADDRESS: as trusted proxies, anyone
+		// may state their own client address (and so choose their throttle
+		// bucket and audit row); as operate's allowed sources, anyone may
+		// call. Refused, never warned about: the hosts in front of a node
+		// are always a finite set.
 		if prefix.Bits() == 0 {
-			p.add(path, ErrShape,
-				"%q trusts every caller, so anyone could fake their address. "+
-					"List your proxies' address block instead, e.g. 10.0.0.0/8",
-				entry)
+			p.add(path, ErrShape, "%q %s", entry, everyone)
 		}
 		if prefix.Addr() != prefix.Masked().Addr() {
 			p.add(path, ErrShape,
@@ -437,7 +434,7 @@ func checkTrustedProxy(path Path, block string) error {
 // principal is the `crewlet run -dev-principal` flag, not a field (a field is
 // copied into an image), refused unless `api.host` BINDS loopback: the bind,
 // not the external URL, because it is about who can open a socket here.
-// The first person is invited under the Tier A token below.
+// The first person is invited under a Tier A token below, or seeded ([FounderSeed]).
 type APIAuth struct {
 	// Admin is whether THIS NODE grants admin to those who hold it (`serve`),
 	// or clamps admin away and keeps every app (`refuse`). REQUIRED once the
@@ -475,8 +472,15 @@ type APIAuth struct {
 
 	// Tokens are this deployment's own machine credentials: break-glass,
 	// the operator CLI, a CI pipeline. At least one is REQUIRED once the
-	// API is served — see [APIAuth.validate].
-	Tokens []APIToken `yaml:"tokens,omitempty" json:"tokens,omitempty" desc:"The deployment's machine credentials. At least one is required once the API is served."`
+	// API is served, unless Founder seeds the first person: see
+	// [APIAuth.validate].
+	Tokens []APIToken `yaml:"tokens,omitempty" json:"tokens,omitempty" desc:"The deployment's machine credentials. At least one is required once the API is served, unless founder seeds the first person."`
+
+	// Founder seeds the company's first person ([FounderSeed]), the one other
+	// way they arrive, so a deployment may hold no Tier A token: nothing then
+	// signs in past the company's own people, whose administrators are its
+	// only way back in.
+	Founder FounderSeed `yaml:"founder,omitempty" json:"founder,omitzero"`
 
 	// AllowedOrigins are the browser origins CORS permits. Empty means
 	// SAME-ORIGIN ONLY: the dashboard is served by this process, so it
@@ -659,6 +663,7 @@ func (a *APIAuth) validate(path Path, api API, serving bool) error {
 	p.wrap(a.Audit.validate(at(path, "audit")))
 	p.wrap(a.validateSecondFactor(path, api, serving))
 	p.wrap(a.validateTokens(path, serving))
+	p.wrap(a.Founder.validate(at(path, "founder")))
 	p.wrap(a.validateWriters(path))
 
 	for i, origin := range a.AllowedOrigins {
@@ -792,17 +797,18 @@ func (a *APIAuth) validateTokens(path Path, serving bool) error {
 	// than a warning because each way it bites is a permanent lock-out of
 	// your own company:
 	//
-	//   - a fresh deployment's identity estate is EMPTY: somebody has to
-	//     create the company and put its first person on their human seat,
-	//     and the token is the only credential that exists to do it with;
+	//   - a fresh deployment's identity estate is EMPTY: somebody has to put
+	//     its first person on their human seat, and with no founder seed
+	//     the token is the only credential that exists to do it with;
 	//   - on a running one, an administrator who is throttled, who lost
 	//     their second factor, or whose password is refused has nothing
 	//     else to present.
-	if serving && len(a.Tokens) == 0 {
+	if serving && len(a.Tokens) == 0 && a.Founder.IsZero() {
 		p.add(at(path, "tokens"), ErrMissing,
 			"at least one token is required when this node serves the API. "+
-				"You need it to invite the first person. Generate one with "+
-				"`crewlet secrets keygen` and point `token:` at a ${VAR}")
+				"You need it to invite the first person, unless `founder` seeds "+
+				"them. Generate one with `crewlet secrets keygen` and point "+
+				"`token:` at a ${VAR}")
 	}
 	return p.err()
 }
@@ -989,6 +995,14 @@ func (a API) warnings(serving bool) []Warning {
 	// time: by `crewlet validate`, and by every start of a node serving
 	// the API, which logs this advisory as `config_advisory`. A line that
 	// fired only the first time would be a decision nobody can see.
+	// A SEEDED NODE WITH NO TOKEN THAT REFUSES ADMIN can be administered by
+	// nobody here: its founder's admin is clamped away, and no token is the
+	// way back in.
+	if !auth.Founder.IsZero() && len(auth.Tokens) == 0 && auth.Admin == iam.AdminRefuse {
+		out = append(out, advisory(field("api.auth.admin"),
+			"this node refuses admin and holds no token, so nobody can administer "+
+				"the company through it. Serve admin on at least one node"))
+	}
 	if auth.AcceptInsecure {
 		out = append(out, advisory(field("api.auth.accept_insecure"),
 			"insecure sign-in settings are allowed at "+a.ExternalBase()+

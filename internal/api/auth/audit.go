@@ -111,15 +111,16 @@ func refusedCredential(ctx context.Context) context.Context {
 func (g *Guard) refused(r *http.Request) bool {
 	marked, _ := r.Context().Value(refusedKey{}).(bool)
 	if marked {
-		g.countFailed(r)
+		g.CountFailed(r)
 	}
 	return marked
 }
 
-// countFailed counts one refused bearer from r's source on the audit trail's
-// failure row: [Guard.refused]'s count, and an assistant grant presented over
-// the wire's (assist.go), which is refused before any resolution runs.
-func (g *Guard) countFailed(r *http.Request) {
+// CountFailed counts one refused bearer from r's source on the audit trail's
+// failure row: [Guard.refused]'s count, an assistant grant presented over the
+// wire's (assist.go), refused before any resolution runs, and a bearer the
+// operate surface refused, whose grant this guard never resolves.
+func (g *Guard) CountFailed(r *http.Request) {
 	if g.audit == nil {
 		return
 	}

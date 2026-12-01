@@ -151,7 +151,7 @@ func charterSummary(was, is config.Charter) string {
 // getCharter serves GET /config/charter: the active document's charter, its
 // tag in ETag.
 func (s *Service) getCharter(w http.ResponseWriter, r *http.Request) {
-	company, _, err := s.documentOf(r.Context())
+	company, _, err := s.DocumentOf(r.Context())
 	switch {
 	case errors.Is(err, ErrNoActiveRevision):
 		refuseNoCompany(w)

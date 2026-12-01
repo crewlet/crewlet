@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // THE CORE RUNTIME: what every DATA node runs from its first second, with a
@@ -352,6 +353,9 @@ func (c *core) openIAM(e *Engine, sl *stateLog, nodeID string) error {
 		// included; every person a re-seal rewrites). Every surface replaces
 		// it with [iamdomain.Writer.As].
 		Grants: nodeWriterGrants,
+		// The limit whatever runs the engine set through its operate grant,
+		// read from the fleet's record at each invitation or create.
+		PeopleLimit: e.peopleLimit,
 	})
 	if err != nil {
 		return fmt.Errorf("engine: iam writer: %w", err)
@@ -384,6 +388,18 @@ func (e *Engine) IAM() *iamdomain.Reader {
 		return nil
 	}
 	return c.iamReader
+}
+
+// People pages this node's identity directory ([iamdomain.Reader.People]), or
+// answers [store.ErrNoEstate] on a node that holds none: a node without `data`
+// reaches the directory's bindings through a data node, never its pages.
+func (e *Engine) People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error) {
+	reader := e.IAM()
+	if reader == nil {
+		return iamdomain.PeoplePage{}, fmt.Errorf("engine: this node holds no identity "+
+			"directory; ask a node with the data role: %w", store.ErrNoEstate)
+	}
+	return reader.People(ctx, q)
 }
 
 // AnyPerson reports whether this company has a person enrolled (a service

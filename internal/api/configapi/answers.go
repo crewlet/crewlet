@@ -138,14 +138,14 @@ func (s *Service) current(ctx context.Context) (fleetRevision, bool, error) {
 
 // Document is the active company, redacted.
 func (s *Service) Document(ctx context.Context) (*config.Company, error) {
-	company, _, err := s.documentOf(ctx)
+	company, _, err := s.DocumentOf(ctx)
 	return company, err
 }
 
-// documentOf is [Service.Document] plus the revision it came from, which is
+// DocumentOf is [Service.Document] plus the revision it came from, which is
 // what an entity-tag needs: the document changes exactly when the active
 // revision does, so the revision id IS the validator.
-func (s *Service) documentOf(ctx context.Context) (*config.Company, store.Revision, error) {
+func (s *Service) DocumentOf(ctx context.Context) (*config.Company, store.Revision, error) {
 	company, revision, err := s.activeCompany(ctx)
 	if err != nil {
 		return nil, store.Revision{}, err

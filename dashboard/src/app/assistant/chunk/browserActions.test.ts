@@ -9,14 +9,15 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   ASSISTANT_BROWSER_CLAIM_WINDOW_MS,
+  ASSISTANT_BROWSER_HANDOFF_WINDOW_MS,
   ASSISTANT_BROWSER_OUTLINE_MAX_BYTES,
-  ASSISTANT_BROWSER_STEP_WINDOW_MS,
   type AssistantActionEvent,
   type AssistantActionReport,
 } from "~/contract/assistant.ts";
 import type { CrewletDesktop } from "~/lib/desktop/bridge.ts";
-import { holdScope, noteFile, scopeOf } from "~/lib/desktop/scopes.ts";
+import { holdScope, noteFile, releaseScope, scopeOf } from "~/lib/desktop/scopes.ts";
 import { RestError } from "~/protocol/rest.ts";
+import { eventually } from "~/test/settle.ts";
 import { reportedName, resetBrowserActionsForTest, takeBrowserAction } from "./browserActions.ts";
 
 const scope = "6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
@@ -107,20 +108,111 @@ test("the app's refusal is reported with its code, and a closed browser lets go 
   expect(scopeOf(scope)).toBeNull();
 });
 
-test("a claimed call the app never answers is reported failed once its window passes", async () => {
+// PAST ITS REPORT WINDOW THE TAB ENDS THE STEP (ADR-0186): it ends the scope
+// in the app, which cancels a hand-off or a question still waiting there, and
+// reports the call cancelled, a code the engine ends the step on too.
+// Mutation: report failed and leave the scope, and the app keeps waiting while
+// the engine goes on offering a step the tab gave up on.
+test("a claimed call the app never answers ends the step's scope once its window passes", async () => {
   vi.useFakeTimers();
   try {
-    app(["browser.act"], () => new Promise(() => {}));
+    const invoke = app(["browser.handoff", "browser.end"], (method: unknown) =>
+      method === "browser.end" ? Promise.resolve({ ended: true }) : new Promise(() => {}),
+    );
+    holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
     const taken = takeBrowserAction(
-      action("browser.act", { snapshotId: "s", action: { kind: "click", ref: 4 } }),
+      action("browser.handoff", { kind: "sign-in", message: "Sign in." }),
       { report, wait },
     );
-    await vi.advanceTimersByTimeAsync(ASSISTANT_BROWSER_STEP_WINDOW_MS);
+    await vi.advanceTimersByTimeAsync(ASSISTANT_BROWSER_HANDOFF_WINDOW_MS);
     expect(await taken).toBe(true);
-    expect(reports[1]).toMatchObject({ state: "blocked", browser: { code: "failed" } });
+    expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: scope });
+    expect(scopeOf(scope)).toBeNull();
+    expect(reports[1]).toMatchObject({ state: "blocked", browser: { code: "cancelled" } });
   } finally {
     vi.useRealTimers();
   }
+});
+
+// THE TAB ENDS A STEP IN THE APP WHEREVER THE ENGINE ENDS IT: a refusal whose
+// code ends the step, and any answer to browser.end, its own failure included.
+// Mutation: only forget the scope here and the app keeps it live.
+test("an answer that ends the step ends the scope in the app, and one that does not keeps it", async () => {
+  for (const [name, code, ends] of [
+    ["browser.act", "cancelled", true],
+    ["browser.act", "unavailable", true],
+    ["browser.end", "failed", true],
+    ["browser.act", "stale", false],
+    ["browser.act", "denied", false],
+  ] as const) {
+    sessionStorage.clear();
+    reports.length = 0;
+    resetBrowserActionsForTest();
+    const invoke = app([name, "browser.end"], async (method: unknown) => {
+      if (method === "browser.end" && name !== "browser.end") return { ended: true };
+      throw { name: "CrewletDesktopError", code, message: "No." };
+    });
+    holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
+    await takeBrowserAction(action(name, { snapshotId: "s", action: { kind: "click", ref: 4 } }), {
+      report,
+      wait,
+    });
+    expect(reports[1], `${name} ${code}`).toMatchObject({ state: "blocked", browser: { code } });
+    const endedInApp = invoke.mock.calls.filter((c) => c[0] === "browser.end").length;
+    expect(endedInApp, `${name} ${code}`).toBe(ends ? (name === "browser.end" ? 2 : 1) : 0);
+    expect(scopeOf(scope) === null, `${name} ${code}`).toBe(ends);
+  }
+});
+
+// A SCOPE THE TAB SAW END IS OVER FOR EVERY LATER CALL: the app would answer
+// a call in it `stale`, which tells the model to read again. Mutation: run the
+// call and it is reported stale.
+test("a call for a scope this tab saw end is reported over and never run", async () => {
+  const invoke = app(["browser.read"], async () => {
+    throw { name: "CrewletDesktopError", code: "stale", message: "That step is over." };
+  });
+  holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
+  releaseScope(scope);
+  await takeBrowserAction(action("browser.read", { outline: true }), { report, wait });
+  expect(invoke).not.toHaveBeenCalledWith("browser.read", expect.anything());
+  expect(reports[1]).toMatchObject({ state: "blocked", browser: { code: "unavailable" } });
+});
+
+// A REPORT THE ENGINE NEVER HEARD LEAVES THE TURN TO THE BACKSTOP, so the
+// step's scope ends in the app. Mutation: drop the failure and the app keeps
+// working a step whose turn is closing.
+test("a report the engine never heard ends the step's scope", async () => {
+  const invoke = app(["browser.read", "browser.end"], async (method: unknown) =>
+    method === "browser.end"
+      ? { ended: true }
+      : {
+          snapshotId: "s",
+          url: "https://example.com/",
+          title: "T",
+          viewport: { width: 1, height: 1 },
+        },
+  );
+  holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
+  const refusing = vi.fn(async (_id: string, body: AssistantActionReport) => {
+    if (body.state !== "applying") throw new Error("unreachable");
+    reports.push(body);
+  });
+  await takeBrowserAction(action("browser.read", { outline: true }), { report: refusing, wait });
+  await eventually(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: scope }));
+  expect(scopeOf(scope)).toBeNull();
+});
+
+// THE STEP'S LAST REPORT CARRIES ITS FILES: they are taken before the scope is
+// let go. Mutation: let go first and the names are lost with it.
+test("the files a step noted before it ended are named in the end's report", async () => {
+  app(["browser.end"], async () => ({ ended: true }));
+  holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
+  noteFile(scope, "downloaded", "AuthKey_DEF.p8");
+  await takeBrowserAction(action("browser.end", {}), { report, wait });
+  expect(reports[1]).toMatchObject({
+    state: "applied",
+    browser: { downloads: ["AuthKey_DEF.p8"] },
+  });
 });
 
 test("a claim another tab won runs nothing", async () => {

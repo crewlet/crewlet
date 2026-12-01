@@ -440,6 +440,16 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, opID string,
 				"move them to another seat or remove them.",
 		})
 		return
+	case errors.Is(err, iamdomain.ErrPeopleLimit):
+		// AN OPERATOR'S LIMIT, which no permission here lifts: room is made by
+		// removing somebody or withdrawing an invitation.
+		refuse(http.StatusConflict, httpjson.CodeLimitReached, httpjson.Detail{
+			"limit": "max_people",
+			"detail": "The company holds as many people and open invitations as " +
+				"the limit set for this company. Remove somebody or withdraw an " +
+				"invitation to make room.",
+		})
+		return
 	case errors.Is(err, iamdomain.ErrNoCompany):
 		// NOT THE 503 a lookup this node could not make is: a node that
 		// runs no company answers the same after every wait, and the

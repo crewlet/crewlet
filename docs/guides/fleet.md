@@ -625,6 +625,10 @@ only what a node says it is, not what it can talk to.
 
 ## Draining and rolling upgrades
 
+Nodes of two consecutive releases serve one fleet together while it rolls, so
+upgrade one release at a time; which versions run together, and pinning the
+one you run, is [Versions and Upgrades](versions-and-upgrades.md).
+
 A node stops by draining: it stops taking new work, lets in-flight turns
 finish, releases each seat as it goes idle, gives back every fleet duty once
 its duty loops have finished their last tick, and exits. An executor's run that

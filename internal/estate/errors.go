@@ -199,6 +199,7 @@ var sentinels = []sentinel{
 	// session's, in which a person verb's questions are answered
 	// ([iam.Holders], [session.ResolveSeat]).
 	{"iamdomain.ErrAssistRefused", iamdomain.ErrAssistRefused},
+	{"iamdomain.ErrClaimed", iamdomain.ErrClaimed},
 	{"iamdomain.ErrCollapsed", iamdomain.ErrCollapsed},
 	{"iamdomain.ErrInvalid", iamdomain.ErrInvalid},
 	{"iamdomain.ErrInvalidLogin", iamdomain.ErrInvalidLogin},
@@ -211,6 +212,7 @@ var sentinels = []sentinel{
 	{"iamdomain.ErrNotFindable", iamdomain.ErrNotFindable},
 	{"iamdomain.ErrNotFound", iamdomain.ErrNotFound},
 	{"iamdomain.ErrOperationReused", iamdomain.ErrOperationReused},
+	{"iamdomain.ErrPeopleLimit", iamdomain.ErrPeopleLimit},
 	{"iamdomain.ErrRefused", iamdomain.ErrRefused},
 	{"iamdomain.ErrSeatRequired", iamdomain.ErrSeatRequired},
 	{"iamdomain.ErrTokenRefused", iamdomain.ErrTokenRefused},

@@ -21,10 +21,10 @@ import (
 // proposal expired) and, as the backstop for a turn nobody meets again, by
 // the reaper every [ExpiryReapInterval].
 
-// ExpiryReapInterval is how often a node looks for parked turns whose
-// proposals have all expired: a minute, a small fraction of the shortest
+// ExpiryReapInterval is how often a node looks for parked turns none of whose
+// proposals can still move them: a minute, a small fraction of the shortest
 // proposal lifetime a company may set (sixty seconds), so a lapsed turn is
-// closed within a minute of its last proposal expiring.
+// closed within a minute of lapsing ([proposal.Lapsed]).
 const ExpiryReapInterval = time.Minute
 
 // expiryReapBatch is how many lapsed turns one pass nominates; the next pass
@@ -64,18 +64,6 @@ func (s *Service) closeDerived(ctx context.Context, w Write, turn uuid.UUID,
 		return "", s.writeFailure(err)
 	}
 	return end.State, nil
-}
-
-// browserCutoffs are the instants at now past which a browser call no longer
-// holds its turn ([proposal.Lapsed]'s windows, each with its grace).
-func browserCutoffs(now time.Time) assistantdomain.BrowserCutoffs {
-	grace := now.Add(-proposal.BrowserLapseGrace)
-	return assistantdomain.BrowserCutoffs{
-		Unclaimed:   grace.Add(-proposal.BrowserClaimWindow),
-		Step:        grace.Add(-proposal.BrowserStepWindow),
-		Handoff:     grace.Add(-proposal.BrowserHandoffWindow),
-		HandoffPath: proposal.BrowserActionPath + string(wire.BrowserHandoff),
-	}
 }
 
 // lapse closes row expired when it is parked and none of the proposals it
@@ -149,13 +137,13 @@ func (s *Service) Lapse(ctx context.Context, owner, conversation, turn uuid.UUID
 	return nil
 }
 
-// ReapLapsed is one pass of the expiry backstop: every parked turn whose
-// proposals have all expired, as nominated by the store, is decided again and
+// ReapLapsed is one pass of the expiry backstop: every parked turn none of
+// whose proposals can still move it, as nominated by the store, is decided again and
 // closed expired where it has lapsed. It answers how many it closed. A turn
 // that cannot be decided now is logged and left to the next pass.
 func (s *Service) ReapLapsed(ctx context.Context) (int, error) {
 	now := s.now()
-	due, err := s.transcripts.ParkedPast(ctx, now, browserCutoffs(now), expiryReapBatch)
+	due, err := s.transcripts.ParkedPast(ctx, now, proposal.BrowserCutoffs(now), expiryReapBatch)
 	if err != nil {
 		return 0, s.readFailure(err)
 	}

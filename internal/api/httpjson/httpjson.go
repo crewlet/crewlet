@@ -739,6 +739,12 @@ const (
 	CodeObjectsUnreachable Code = "objects_unreachable"
 	// CodeBackupRunning is a backup asked for while another runs here. 409.
 	CodeBackupRunning Code = "backup_running"
+	// CodeLimitReached is a write refused at a limit whatever runs the engine
+	// set (the operate surface's limits); `limit` names which. 409.
+	CodeLimitReached Code = "limit_reached"
+	// CodeBackupLimit is an operate backup refused because its directory holds
+	// as many as Tier A's operate.backup_limit allows. 409.
+	CodeBackupLimit Code = "backup_limit"
 	// CodeRecordUnreadable is a backup refused because a log it replays holds a
 	// record a newer build wrote. 409: a node running that build takes the backup.
 	CodeRecordUnreadable Code = "record_unreadable"
@@ -1384,6 +1390,10 @@ var codes = map[Code]string{
 		"the backup again once the store answers.",
 	CodeBackupRunning: "A backup is already running on this node. Take this " +
 		"one once it finishes.",
+	CodeLimitReached: "This would go past a limit set for this company. Make room " +
+		"within it first.",
+	CodeBackupLimit: "The directory operate backups are written under already " +
+		"holds as many as it may. Move one away or remove it, then take this one.",
 	CodeRecordUnreadable: "The backup was refused because a log it replays " +
 		"holds a record a newer build wrote, which this node's build cannot " +
 		"read. Take the backup from a node running that build, or from this " +

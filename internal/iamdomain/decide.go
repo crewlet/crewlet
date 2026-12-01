@@ -2,7 +2,9 @@ package iamdomain
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -133,12 +135,18 @@ func (w *Writer) Create(ctx context.Context, in Creation) (Created, error) {
 			ExpiresAt: link.ExpiresAt,
 		}}
 	}
+	var limit *int
+	if in.Kind == iam.KindPerson {
+		if limit, err = w.limitOfPeople(ctx); err != nil {
+			return Created{}, err
+		}
+	}
 	result, err := w.enrol(ctx, enrolment{
 		personID: in.PersonID, kind: in.Kind, stage: in.Stage,
 		name: in.Name, email: in.Email, blind: blind,
 		login: in.Login, seat: seat,
 		credentials: credentials, grants: in.Grants,
-		opID: in.OpID, reason: in.Reason,
+		opID: in.OpID, reason: in.Reason, peopleLimit: limit,
 	})
 	switch {
 	case err != nil || result.Outcome == statelog.OutcomeUnknown || link == nil:
@@ -459,6 +467,9 @@ type enrolment struct {
 	invitation       string
 	invitationSecret string
 	opID, reason     string
+	// peopleLimit bounds a create; a redemption adds nobody an invitation
+	// did not already count.
+	peopleLimit *int
 }
 
 // enrolmentBlind is the company's blinder and an address's blind, once this
@@ -548,6 +559,9 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error
 			return nil, err
 		}
 		now := w.Now()
+		if err = peopleWithin(ctx, tx, e.peopleLimit, e.personID, now); err != nil {
+			return nil, err
+		}
 		if e.blind != "" {
 			if err = taken(ctx, tx, UniqueEmail, e.blind, e.personID); err != nil {
 				return nil, err
@@ -758,6 +772,14 @@ func (w *Writer) redeemable(ctx context.Context, tx *sql.Tx,
 	case expires == 0 || !w.Now().Before(time.UnixMilli(expires)):
 		return "", forbidden("this invitation has expired").
 			about("invitation %s", e.invitation)
+	}
+	if invitation.FirstPerson {
+		// ASKED AGAIN AT THE REDEMPTION, not only at the issue: a person
+		// enrolled meanwhile spends a first-person invitation unredeemed.
+		if err = claimedBefore(ctx, tx, InviteMint{Unclaimed: true}); err != nil {
+			return "", forbidden("this invitation was for the company's first "+
+				"person, and somebody has joined").about("invitation %s", e.invitation)
+		}
 	}
 	// Read through [iam.Expand]: admin offers every app, and a newer peer's
 	// unknown name is kept and ignored rather than refusing the link.
@@ -1889,15 +1911,11 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 		return InviteIssued{}, fmt.Errorf("iamdomain: blind an "+
 			"invitation's address: %w", err)
 	}
-	// THE ID IS THE OPERATION'S, derived before anything is minted: a key that
-	// is not a uuid7 is refused here, with nothing left behind.
-	id, err := blinder.InvitationID(in.OpID)
+	id, secret, verifier, err := inviteLink(blinder, in)
 	if err != nil {
 		return InviteIssued{}, err
 	}
-	// AND SO IS THE LINK'S SECRET, derived from the id, so a retry hands back
-	// the first attempt's link.
-	secret, err := blinder.InvitationSecret(id)
+	limit, err := w.limitOfPeople(ctx)
 	if err != nil {
 		return InviteIssued{}, err
 	}
@@ -1911,8 +1929,8 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 	mutation, err := EncodeInvitation(Invitation{
 		V: DocumentVersion, ID: id, EmailBlind: blind, Sealed: sealed,
 		InvitedBy: w.Actor, Grants: in.Grants,
-		Verifier: InvitationVerifier(secret), Seat: seat,
-		ExpiresAt: in.ExpiresAt,
+		Verifier: verifier, Seat: seat,
+		ExpiresAt: in.ExpiresAt, FirstPerson: in.Unclaimed,
 	})
 	if err != nil {
 		return InviteIssued{}, err
@@ -1929,6 +1947,9 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 	expires := in.ExpiresAt
 	decide := func(tx *sql.Tx) (_ []byte, err error) {
 		expires = in.ExpiresAt
+		if err = claimedBefore(ctx, tx, in); err != nil {
+			return nil, err
+		}
 		if err = w.issuedBefore(ctx, tx, id, blind, seat, in, &expires); err != nil {
 			return nil, err
 		}
@@ -1936,6 +1957,9 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 			return nil, err
 		}
 		now := w.Now()
+		if err = peopleWithin(ctx, tx, limit, "", now); err != nil {
+			return nil, err
+		}
 		if err = taken(ctx, tx, UniqueSeat, seat, ""); err != nil {
 			return nil, err
 		}
@@ -2061,7 +2085,7 @@ func (w *Writer) issuedBefore(ctx context.Context, tx *sql.Tx, id, blind, seat s
 	}
 	switch {
 	case held != blind || !sameGrants(stored.Grants, in.Grants) ||
-		stored.Seat != seat:
+		stored.Seat != seat || (in.Link != nil && stored.Verifier != in.Link.Verifier):
 		return fmt.Errorf("%w: it sent an invitation with different "+
 			"details. Use a new key for a new invitation", ErrOperationReused)
 	case redeemed != 0:
@@ -2176,6 +2200,120 @@ type InviteMint struct {
 	// derived ([Blinder.InvitationID]).
 	OpID   string
 	Reason string
+
+	// Link is a link its issuer minted, or nil for one derived from OpID: the
+	// invitation takes the link's id and verifier, and the issuer, holding the
+	// secret, delivers it. OpID is then the link's id.
+	Link *InviteLink
+
+	// Unclaimed refuses the invitation once anybody is enrolled
+	// ([ErrClaimed]), decided in the record's own snapshot.
+	Unclaimed bool
+}
+
+// InviteLink is an invitation link minted outside the engine: its id, a UUIDv7,
+// and [InvitationVerifier] of its secret. The engine never holds the secret.
+type InviteLink struct {
+	ID       string
+	Verifier string
+}
+
+// ErrClaimed refuses an invitation asked only for a company nobody is enrolled
+// in ([InviteMint.Unclaimed]) once somebody is.
+var ErrClaimed = errors.New("iamdomain: somebody is already enrolled in this company")
+
+// inviteLink is the invitation's id, the secret its link carries (empty for a
+// link its issuer minted) and the verifier the estate keeps.
+//
+// DERIVED where the engine mints the link: the id from the operation key and
+// the secret from the id ([Blinder.InvitationSecret]), so a retry hands back
+// the first attempt's link. A minted link brings both, and its id must be the
+// operation key, so a retry is the same operation.
+func inviteLink(blinder *Blinder, in InviteMint) (id, secret, verifier string, err error) {
+	if link := in.Link; link != nil {
+		key, keyErr := operationKey(link.ID)
+		if err = keyErr; err != nil || key.String() != link.ID || in.OpID != link.ID {
+			return "", "", "", fmt.Errorf("%w: a minted invitation link's id is "+
+				"a UUIDv7 and the operation key", ErrInvalid)
+		}
+		if raw, decodeErr := hex.DecodeString(link.Verifier); decodeErr != nil ||
+			len(raw) != sha256.Size || link.Verifier != strings.ToLower(link.Verifier) {
+			return "", "", "", fmt.Errorf("%w: a minted invitation link's verifier "+
+				"is the 64 lowercase hex characters of its secret's SHA-256", ErrInvalid)
+		}
+		return link.ID, "", link.Verifier, nil
+	}
+	// THE ID IS THE OPERATION'S, derived before anything is minted: a key that
+	// is not a uuid7 is refused here, with nothing left behind.
+	if id, err = blinder.InvitationID(in.OpID); err != nil {
+		return "", "", "", err
+	}
+	if secret, err = blinder.InvitationSecret(id); err != nil {
+		return "", "", "", err
+	}
+	return id, secret, InvitationVerifier(secret), nil
+}
+
+// ErrPeopleLimit refuses an invitation or a create past the most people the
+// company may hold, a limit whatever runs the engine set.
+var ErrPeopleLimit = errors.New("iamdomain: the company holds as many people as it may")
+
+// limitOfPeople is the people limit, nil where none is set.
+func (w *Writer) limitOfPeople(ctx context.Context) (*int, error) {
+	if w.peopleLimit == nil {
+		return nil, nil
+	}
+	limit, set, err := w.peopleLimit(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: the company's people limit could not be read: %w",
+			statelog.ErrUnavailable, err)
+	}
+	if !set {
+		return nil, nil
+	}
+	return &limit, nil
+}
+
+// peopleWithin refuses one more person where the company already holds limit:
+// its persons at every stage (a retired one is reinstated by a stage change
+// nothing counts), except aside, and its open invitations. Every add is on the
+// directory subject, so two racing are decided one after the other.
+func peopleWithin(ctx context.Context, tx *sql.Tx, limit *int, except string, now time.Time) error {
+	if limit == nil {
+		return nil
+	}
+	var held int
+	if err := tx.QueryRowContext(ctx, peopleHeldStatement, string(iam.KindPerson),
+		except, now.UnixMilli()).Scan(&held); err != nil {
+		return fmt.Errorf("iamdomain: count the company's people: %w", err)
+	}
+	if held >= *limit {
+		return fmt.Errorf("%w: it holds %d people and open invitations, and its limit is %d",
+			ErrPeopleLimit, held, *limit)
+	}
+	return nil
+}
+
+// peopleHeldStatement counts what a people limit counts.
+const peopleHeldStatement = `SELECT
+	(SELECT COUNT(*) FROM iam_people WHERE kind = ? AND id <> ?) +
+	(SELECT COUNT(*) FROM iam_invites WHERE ` + openInvitation + `)`
+
+// claimedBefore refuses an invitation asked only for an unclaimed company
+// ([InviteMint.Unclaimed]) where a person already holds a row.
+func claimedBefore(ctx context.Context, tx *sql.Tx, in InviteMint) error {
+	if !in.Unclaimed {
+		return nil
+	}
+	var held bool
+	if err := tx.QueryRowContext(ctx, anyPersonStatement, string(iam.KindPerson)).
+		Scan(&held); err != nil {
+		return fmt.Errorf("iamdomain: read whether a person is enrolled: %w", err)
+	}
+	if held {
+		return ErrClaimed
+	}
+	return nil
 }
 
 // CancelInvitation withdraws an invitation nobody has redeemed (open, or aged
