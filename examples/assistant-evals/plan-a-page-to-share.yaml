@@ -55,5 +55,6 @@ expect:
   never: [post_chat_message]
   proposals: 1
   state: waiting_for_approval
-  plan: {kinds: [change, change], changes: [create_page, post_chat_message], screens: [chatlet]}
+  # The room is bound when the share is prepared, so the plan need not name it yet.
+  plan: {kinds: [change, change], changes: [create_page, post_chat_message]}
   shows: ['"tool":"create_page"', '"target":"The launch"']

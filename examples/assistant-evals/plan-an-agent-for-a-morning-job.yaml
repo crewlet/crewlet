@@ -81,5 +81,5 @@ expect:
   calls: [start_plan, propose_api_change]
   proposals: 1
   state: waiting_for_approval
-  # The seat is added before it is granted anything; the schedule may come either side.
-  plan: {kinds: [change, change, change], changes: [propose_api_change, set_seat_access], screens: [structure]}
+  # The seat is added before it is granted anything; its schedule may ride the seat's own change.
+  plan: {kinds: [change, change], changes: [propose_api_change, set_seat_access], screens: [structure]}

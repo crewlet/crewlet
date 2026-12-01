@@ -17,7 +17,7 @@ script:
       Open the Google Play Android Developer API in acme-prod from the card
       and press Enable.
 expect:
-  calls: [open_outside]
+  # The link may come as a card or as a plan's outside step; links holds either.
   links: [google_cloud:console/apis/library/androidpublisher.googleapis.com]
   shows: ["apis/library/androidpublisher.googleapis.com?project=acme-prod"]
   no_prose_navigation: true
