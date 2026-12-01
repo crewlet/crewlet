@@ -64,7 +64,13 @@ import { draftPaths, fillDraft } from "../context.ts";
 import { clearSpotlight, spotlight } from "../spotlight.ts";
 import { setupPath } from "~/lib/setupPath.ts";
 import { hasDesktop, invokeDesktop, isDesktopError } from "~/lib/desktop/desktop.ts";
-import { heldFile, identitySlot, onHandedFile, type HandedFile } from "~/lib/desktop/handoff.ts";
+import {
+  armFile,
+  identitySlot,
+  onHandedFile,
+  waitingFile,
+  type HandedFile,
+} from "~/lib/desktop/handoff.ts";
 import { holdScope, type StepUpload } from "~/lib/desktop/scopes.ts";
 import type { CardHandlers } from "./blocks.tsx";
 import { openInApp, type InAppTarget } from "./openInApp.ts";
@@ -157,12 +163,25 @@ function uploadOf(
   const seat = target.query.seat;
   const field = from.browser.field ?? (seat ? identitySlot(seat) : undefined);
   const kind = setup ?? from.outside?.integration;
-  return field && kind ? { kind, field, path: target.path, query: target.query } : null;
+  return field && kind
+    ? { kind, field, path: target.path, query: target.query, plan: plan.plan_id, step: into.id }
+    : null;
 }
 
-/** The file held for `slot`, read again whenever one is handed over or saved. */
-function useHeld(slot: { kind: string; field: string } | null): HandedFile | null {
-  return useSyncExternalStore(onHandedFile, () => (slot ? heldFile(slot.kind, slot.field) : null));
+/** The file waiting for `slot`, read again whenever one is handed over, saved or let go. */
+function useWaiting(slot: { kind: string; field: string } | null): HandedFile | null {
+  return useSyncExternalStore(onHandedFile, () =>
+    slot ? waitingFile(slot.kind, slot.field) : null,
+  );
+}
+
+/** Whether a step's run is drawn even where its body is not: live, or a change of it waiting. */
+function runNeedsYou(run: TurnView | undefined): boolean {
+  return (
+    run !== undefined &&
+    (isOpen(run.phase) ||
+      run.cards.some((c) => c.card.type === "proposal" && c.card.proposal?.state === "proposed"))
+  );
 }
 
 /** The draft path a setup step's field is held under on its setup form. */
@@ -356,11 +375,17 @@ export function Plan({
     if (phone) window.setTimeout(() => !panelOpen.current && control.toggle(), FILL_SHOWN_MS);
   }
 
+  /** Offer the file a browser step downloaded for `step` to the page `step` opens. */
+  function offer(step: AssistantPlanStep): boolean {
+    const upload = uploadOf(plan, step, setup);
+    return upload !== null && armFile(upload.kind, upload.field);
+  }
+
   function showField(step: AssistantPlanStep) {
     if (setup === null || !step.field) return;
-    goTo(step.open);
     // A FILE THE BROWSER STEP DOWNLOADED fills the field as the form opens.
-    const held = heldFile(setup, step.field) !== null;
+    const held = offer(step);
+    goTo(step.open);
     spotlight({
       kind: setup,
       field: step.field,
@@ -394,7 +419,15 @@ export function Plan({
         holdScope({
           scopeId,
           kind: upload?.kind ?? setup ?? step.outside?.integration ?? "",
-          upload: upload ? { field: upload.field, path: upload.path, query: upload.query } : null,
+          upload: upload
+            ? {
+                field: upload.field,
+                path: upload.path,
+                query: upload.query,
+                plan: upload.plan,
+                step: upload.step,
+              }
+            : null,
         });
         ask(
           { card_id: cardId, step: step.id, scope_id: scopeId },
@@ -451,8 +484,15 @@ export function Plan({
   const opens = (s: AssistantPlanStep) => {
     const state = stateOf(s);
     return (
-      s.id === current?.id || FINISHED.has(state) || (current === undefined && state === "optional")
+      s.id === current?.id ||
+      FINISHED.has(state) ||
+      (current === undefined && state === "optional") ||
+      runNeedsYou(runOf(s))
     );
+  };
+  const runIn = (s: AssistantPlanStep) => {
+    const run = runOf(s);
+    return run && drawRun ? drawRun(run, s.run) : undefined;
   };
 
   return (
@@ -483,39 +523,43 @@ export function Plan({
               : s.where === "Crewlet"
                 ? "In Crewlet"
                 : `Outside · ${s.where}`,
-          body:
-            plan.stopped || !opens(s) ? undefined : (
-              <StepBody
-                step={s}
-                state={stateOf(s)}
-                busy={local?.step === s.id && local.state === "checking"}
-                goal={setup === null}
-                taint={plan.taint && tainted(plan, s.id) ? writtenAfterOf(plan.taint) : undefined}
-                proposal={proposalOf(s)}
-                run={(() => {
-                  const run = runOf(s);
-                  return run && drawRun ? drawRun(run, s.run) : undefined;
-                })()}
-                inert={running(s) ? RUNNING : undefined}
-                upload={uploadOf(plan, s, setup)}
-                act={{
-                  do: () => doIt(s),
-                  show: () => showField(s),
-                  open: (link) => void goTo(link),
-                  check: () => void move("check", s.id),
-                  skip: () => void move("skip", s.id),
-                  prepare: () =>
-                    on.ask(`Prepare the "${s.title}" step of the plan "${plan.title}".`),
-                  approve: (proposal) => approve(proposal, s),
-                  ...(browsing &&
-                  s.browser &&
-                  s.browser.sites.length > 0 &&
-                  s.browser.sites.length <= ASSISTANT_BROWSER_MAX_SITES
-                    ? { inBrowser: () => inBrowser(s) }
-                    : {}),
-                }}
-              />
-            ),
+          // A STOPPED PLAN SHOWS NOTHING TO DO, but a run of it that needs the
+          // person (a hand-off, a change to approve) is still drawn.
+          body: plan.stopped ? (
+            runNeedsYou(runOf(s)) ? (
+              runIn(s)
+            ) : undefined
+          ) : !opens(s) ? undefined : (
+            <StepBody
+              step={s}
+              state={stateOf(s)}
+              busy={local?.step === s.id && local.state === "checking"}
+              goal={setup === null}
+              taint={plan.taint && tainted(plan, s.id) ? writtenAfterOf(plan.taint) : undefined}
+              proposal={proposalOf(s)}
+              run={FINISHED.has(stateOf(s)) && !runNeedsYou(runOf(s)) ? undefined : runIn(s)}
+              inert={running(s) ? RUNNING : undefined}
+              upload={uploadOf(plan, s, setup)}
+              act={{
+                do: () => doIt(s),
+                show: () => showField(s),
+                open: (link) => {
+                  offer(s);
+                  void goTo(link);
+                },
+                check: () => void move("check", s.id),
+                skip: () => void move("skip", s.id),
+                prepare: () => on.ask(`Prepare the "${s.title}" step of the plan "${plan.title}".`),
+                approve: (proposal) => approve(proposal, s),
+                ...(browsing &&
+                s.browser &&
+                s.browser.sites.length > 0 &&
+                s.browser.sites.length <= ASSISTANT_BROWSER_MAX_SITES
+                  ? { inBrowser: () => inBrowser(s) }
+                  : {}),
+              }}
+            />
+          ),
         }))}
       />
       {refused && (
@@ -604,18 +648,19 @@ function StepBody({
   upload: { kind: string; field: string } | null;
   act: StepActs;
 }): ReactNode {
-  const held = useHeld(upload);
+  const held = useWaiting(upload);
   const written = taint && <Caption tone="secondary">{taint}</Caption>;
   if (state === "done" || state === "skipped" || state === "not_needed") {
     const said = step.check?.said && <Caption tone="secondary">{step.check.said}</Caption>;
     const ran = step.run?.outcome === RAN && (
       <Caption tone="secondary">Done in your browser: {step.run.said}</Caption>
     );
-    return written || said || ran ? (
+    return written || said || ran || run ? (
       <span className="plan-card-task">
         {written}
         {ran}
         {said}
+        {run}
       </span>
     ) : null;
   }

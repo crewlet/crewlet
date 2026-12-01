@@ -11,10 +11,11 @@ import { afterEach, expect, test, vi } from "vitest";
 import { SetupForm, checkBlocked, checkLabel, holdsSave, outsideAfterSave } from "./SetupForm.tsx";
 import type { SetupRequirement, SetupToolState, SetupVerdict } from "~/protocol/index.ts";
 import { eventually } from "~/test/settle.ts";
-import { handFile } from "~/lib/desktop/handoff.ts";
+import { armFile, handFile, resetHandoffForTest } from "~/lib/desktop/handoff.ts";
 
 afterEach(() => {
   cleanup();
+  resetHandoffForTest();
   localStorage.clear();
   vi.restoreAllMocks();
 });
@@ -357,21 +358,31 @@ test("a save leaves a block to run where the printed value is missing or its blo
 });
 
 // A FILE THE PERSON'S BROWSER STEP DOWNLOADED goes on its field as a person
-// choosing it would (ADR-0186): the box holds it, and the app is told it was
-// taken only once the form's own save lands, never on the fill. Mutation: tell
-// the app on the fill, or take the file anywhere but the form's own change
-// path, and this fails.
+// choosing it would (ADR-0186), once its plan step's own button offered it:
+// the box holds it, and the app is told it was taken only once the form's own
+// save lands with that file, never on the fill and never for a value the
+// person replaced. Mutation: take an unoffered file, tell the app on the fill,
+// or on any save, and this fails.
 test("a file a browser step downloaded lands in its field's box, and the app hears of it only once it is saved", async () => {
   const filled = vi.fn();
   const saved = vi.fn();
-  handFile({
+  const handed = {
     kind: "google_cloud",
     field: "provisioner",
     name: "account.txt",
     text: NEW,
+    conversation: "c1",
+    plan: "p1",
+    step: "provisioner",
     filled,
     saved,
-  });
+  };
+  handFile(handed);
+  const first = open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
+  await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(OLD));
+  expect(filled).not.toHaveBeenCalled();
+  cleanup();
+  armFile("google_cloud", "provisioner");
   const { bodies } = open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
   await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(NEW));
   expect(filled).toHaveBeenCalledOnce();
@@ -380,4 +391,26 @@ test("a file a browser step downloaded lands in its field's box, and the app hea
   save();
   await eventually(() => expect(saved).toHaveBeenCalledOnce());
   expect(bodies).toHaveLength(1);
+  expect(first.bodies).toHaveLength(0);
+});
+
+test("a handed file the person replaced before saving stays the app's", async () => {
+  const saved = vi.fn();
+  handFile({
+    kind: "google_cloud",
+    field: "provisioner",
+    name: "account.txt",
+    text: NEW,
+    conversation: "c1",
+    plan: "p1",
+    step: "provisioner",
+    saved,
+  });
+  armFile("google_cloud", "provisioner");
+  const { bodies } = open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
+  await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(NEW));
+  fireEvent.change(provisionerBox(), { target: { value: `${NEW} edited` } });
+  save();
+  await eventually(() => expect(bodies).toHaveLength(1));
+  expect(saved).not.toHaveBeenCalled();
 });

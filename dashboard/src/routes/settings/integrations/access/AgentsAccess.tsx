@@ -284,9 +284,18 @@ export const AgentsAccess = memo(function AgentsAccess({
     /** A file a plan step downloaded for this agent's sheet, held until it is saved. */
     handed: { held: HandedFile; file: File } | null;
   } | null>(null);
-  /** Open the agent's identity sheet, taking the file a plan step holds for it. */
-  const identify = (seat: AccessSeat, lane: Lane, identity: AccessIdentity, back: boolean) => {
-    const held = heldFile(kind, identitySlot(seat.handle));
+  /**
+   * Open the agent's identity sheet; one its plan step's button opened takes
+   * the file that step holds for it, and a replacement's never does.
+   */
+  const identify = (
+    seat: AccessSeat,
+    lane: Lane,
+    identity: AccessIdentity,
+    back: boolean,
+    takes = false,
+  ) => {
+    const held = takes ? heldFile(kind, identitySlot(seat.handle)) : null;
     if (held) fileFilled(held);
     setIdentifying({
       seat,
@@ -574,11 +583,11 @@ export const AgentsAccess = memo(function AgentsAccess({
     else if (a === "rotate") setRotating({ seat: row.seat, lane: row.lane });
     else setRemoving({ seat: row.seat, lane: row.lane });
   };
-  /** Open the sheet of one of the row's own actions, as its control does. */
-  const openSheet = (row: AccessRow, action: SeatLinkAction) => {
+  /** Open the sheet of one of the row's own actions; `linked` is a link's arrival (a plan step's). */
+  const openSheet = (row: AccessRow, action: SeatLinkAction, linked = false) => {
     const { seat, lane } = row;
     const identity = identityOf(row);
-    if (action === "identity" && identity) identify(seat, lane, identity, false);
+    if (action === "identity" && identity) identify(seat, lane, identity, false, linked);
     else if (action === "grant") setGranting({ seat, lane });
     else if (action === "permissions") setEditing({ seat, lane });
     else if (action === "scope") setScoping({ seat, lane });
@@ -615,7 +624,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     reveal(el);
     // FOCUSED BEFORE THE SHEET OPENS, so closing it hands focus back to the row.
     el.querySelector<HTMLElement>("button[aria-expanded]")?.focus({ preventScroll: true });
-    if (arrived.action) openSheet(row, arrived.action);
+    if (arrived.action) openSheet(row, arrived.action, true);
   });
   const marked = (row: AccessRow) => arrived?.key === row.key && arrive?.seat === row.seat.handle;
 
@@ -1173,8 +1182,10 @@ export const AgentsAccess = memo(function AgentsAccess({
           onClose={() => setIdentifying(null)}
           onCheck={async (brought) => {
             const verdict = await checkIdentity(identifying.seat, identifying.lane, brought);
-            // SAVED AND CHECKED: the app drops its own copy of the handed file.
-            if (verdict.ok && identifying.handed) fileSaved(identifying.handed.held);
+            // SAVED AND CHECKED AS HANDED: the app drops its own copy, and keeps
+            // it where the person chose another file.
+            const handed = identifying.handed;
+            if (verdict.ok && handed && brought.file === handed.file) fileSaved(handed.held);
             return verdict;
           }}
         />

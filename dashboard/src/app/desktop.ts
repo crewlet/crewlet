@@ -10,11 +10,14 @@
  * - `file.received`: a file a plan step downloaded, after the person said
  *   yes in the app, held for the plan's step whose page takes it
  *   (`desktopSteps.ts`, ADR-0186).
+ * - `browser.changed`: the person's turn in the browser (`waiting`), which
+ *   the step's run says (`lib/desktop/waiting.ts`).
  * - `browser.stopped`: the step's scope is over.
  */
 
 import { receiveFile, stepStopped } from "./desktopSteps.ts";
 import { onDesktop } from "~/lib/desktop/desktop.ts";
+import { noteWaiting } from "~/lib/desktop/waiting.ts";
 
 /**
  * What the frame does for the app. Handed in rather than imported, so this
@@ -40,6 +43,7 @@ export function listenToDesktop(frame: DesktopFrame): () => void {
   const offs = [
     onDesktop("layout.changed", ({ browserOpen }) => fold(browserOpen)),
     onDesktop("ask.open", () => openAssistant()),
+    onDesktop("browser.changed", ({ scopeId, waiting }) => noteWaiting(scopeId, waiting)),
     onDesktop("browser.stopped", ({ scopeId }) => stepStopped(scopeId)),
     onDesktop("file.received", (file) => void receiveFile(file)),
   ];

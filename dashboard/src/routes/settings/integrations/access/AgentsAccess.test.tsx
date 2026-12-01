@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { Profiler, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { armFile, handFile, identitySlot, resetHandoffForTest } from "~/lib/desktop/handoff.ts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost } from "@crewlethq/ui";
 import { PencilGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
@@ -210,6 +211,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 afterEach(resetPageContextForTest);
+afterEach(resetHandoffForTest);
 
 /** The shapes a glyph draws, compared as drawn: the attributes are every glyph's alike. */
 const shapes = (glyph: ReactElement) => {
@@ -2956,4 +2958,39 @@ test("an action the row does not offer, a removal and an unknown agent open no s
   expect(screen.queryByRole("button", { name: /^Hide / })).toBeNull();
   expect(document.querySelector('[aria-current="true"]')).toBeNull();
   expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+// A KEY A PLAN STEP DOWNLOADED IS HANDED TO THE AGENT'S SHEET ITS STEP OPENED,
+// and the app hears it was saved only once the sheet checks and saves that
+// same file; the row's own Set up never takes it. Mutation: hand the file to
+// any open of the sheet, or tell the app on any passing check, and this fails.
+test("a key a plan step offered is handed to the sheet its step opened, and only its own save tells the app", async () => {
+  const saved = vi.fn();
+  const handed = {
+    kind: "app_store_connect",
+    field: identitySlot("growth"),
+    name: "AuthKey_7KQ4M2ZX9P.p8",
+    text: "-----BEGIN PRIVATE KEY-----",
+    conversation: "c1",
+    plan: "p1",
+    step: "hand-in",
+    saved,
+  };
+  handFile(handed);
+  armFile("app_store_connect", identitySlot("growth"));
+  draw(appStoreConnectIdentityAnswer("none"));
+  details("Growth", "App Store Connect");
+  fireEvent.click(screen.getByRole("button", { name: "Set up identity: Growth" }));
+  const own = await screen.findByRole("dialog");
+  expect(within(own).queryByText(/Handed over by your browser/)).toBeNull();
+  cleanup();
+
+  draw(appStoreConnectIdentityAnswer("none"), { arrive: agentArrivalOf("growth", "identity") });
+  const sheet = await screen.findByRole("dialog");
+  expect(await within(sheet).findByText(/Handed over by your browser/)).toBeTruthy();
+  await waitFor(() => expect(within(sheet).getByDisplayValue("7KQ4M2ZX9P")).toBeTruthy());
+  expect(saved).not.toHaveBeenCalled();
+  fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
+  await waitFor(() => expect(calls.identity).toHaveLength(1));
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
 });

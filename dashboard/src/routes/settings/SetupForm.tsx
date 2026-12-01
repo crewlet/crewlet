@@ -1022,13 +1022,15 @@ export function SetupForm({
   // A FILE THE PERSON'S BROWSER STEP DOWNLOADED (the desktop app's
   // `file.received`, `app/desktopSteps.ts`) goes on its field as a person
   // choosing it would; it stays held until this form's save lands.
-  const handed = useRef(new Set<HandedFile>());
+  // Only the company's own fields take one, never an agent's section.
+  const handed = useRef(new Map<HandedFile, string>());
   const takeFiles = useRef<() => void>(() => {});
   takeFiles.current = () => {
     for (const { section, r } of onForm()) {
+      if (section.seat) continue;
       const file = heldFile(section.tool.key, r.field);
       if (!file || handed.current.has(file)) continue;
-      handed.current.add(file);
+      handed.current.set(file, valueKey(section, r));
       changeValue(section, r, file.text);
       fileFilled(file);
     }
@@ -1278,7 +1280,8 @@ export function SetupForm({
       // A SAVE ENDS WHAT ASK CREWLET POINTED AT on this form, and lets go of
       // the files it filled.
       clearSpotlight();
-      for (const file of handed.current) fileSaved(file);
+      // ONLY A FILE SAVED AS HANDED: one the person replaced stays the app's.
+      for (const [file, key] of handed.current) if (values[key] === file.text) fileSaved(file);
       handed.current.clear();
       await onDone();
       // WHAT IS LEFT AT THE APP keeps the form open on the block, redrawn from

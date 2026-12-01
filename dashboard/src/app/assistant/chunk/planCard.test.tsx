@@ -45,12 +45,16 @@ const { clearSpotlight } = await import("../spotlight.ts");
 const { SpotlitFields } = await import("~/components/Spotlit.tsx");
 const { SCREEN_SCROLL_ID } = await import("~/lib/scroller.ts");
 const { fileSaved, handFile, resetHandoffForTest } = await import("~/lib/desktop/handoff.ts");
+const { bindTurn, holdScope } = await import("~/lib/desktop/scopes.ts");
+const { noteWaiting, resetWaitingForTest } = await import("~/lib/desktop/waiting.ts");
 
 afterEach(() => {
   cleanup();
   call.mockReset();
   clearSpotlight();
   resetHandoffForTest();
+  resetWaitingForTest();
+  sessionStorage.clear();
   location.hash = "";
 });
 
@@ -762,7 +766,12 @@ test("a run that ended not done says what the step needs and keeps the step's bu
       s.id === "reader"
         ? {
             ...s,
-            run: { turn_id: ended.id, outcome: "not_done" as const, said: "A key already exists." },
+            run: {
+              turn_id: ended.id,
+              outcome: "not_done" as const,
+              said: "A key already exists.",
+              at: "2026-12-01T09:01:00Z",
+            },
           }
         : s,
     ),
@@ -810,9 +819,73 @@ test("a handed file saved on its page reads the plan again", async () => {
   call.mockResolvedValue(plan);
   draw(plan);
   await waitFor(() => expect(call).toHaveBeenCalledTimes(1));
-  const file = { kind: "google_play", field: "api_key", name: "key.json", text: "{}" };
+  const file = {
+    kind: "google_play",
+    field: "api_key",
+    name: "key.json",
+    text: "{}",
+    conversation: "c1",
+    plan: plan.plan_id,
+    step: "api_key",
+  };
   handFile(file);
   await waitFor(() => expect(call).toHaveBeenCalledTimes(2));
   fileSaved(file);
   await waitFor(() => expect(call).toHaveBeenCalledTimes(3));
+});
+
+// THE APP SAYS WHEN THE PERSON'S TURN IS IN THE BROWSER: a step waiting for
+// them to allow it reads Your turn in the step whose scope it is, never Done.
+// Mutation: ignore the app's word, and only the indicator shows.
+test("a run waiting on the person's allow in the browser says Your turn in its step", async () => {
+  call.mockResolvedValue(browserPlan);
+  const live = runTurn("reader", "awaiting_approval", [
+    {
+      tool: "browser_act",
+      label: "Pressing a control on the page in your browser",
+      state: "waiting",
+    },
+  ]);
+  holdScope({ scopeId: "scope-1", kind: "google_play", upload: null });
+  bindTurn("scope-1", "c1", live.id);
+  noteWaiting("scope-1", "approval");
+  draw(browserPlan, { turns: [live] });
+  await waitFor(() => expect(call).toHaveBeenCalled());
+  const step = stepItem("Invite the company reader");
+  expect(within(step).getByText("Your turn")).toBeTruthy();
+  expect(within(step).getByText("Allow the step in your browser.")).toBeTruthy();
+  expect(within(step).queryByText(/^Done/)).toBeNull();
+});
+
+// A RUN'S CHANGE WAITING ON THE PERSON IS DRAWN EVEN IN A FINISHED STEP, so no
+// approvable card hides behind a folded step. Mutation: draw a done step's
+// body without its run, and the card is gone.
+test("a done step whose run waits on a change still draws the run and its Your turn", async () => {
+  const done = {
+    ...browserPlan,
+    steps: browserPlan.steps.map((s) => (s.id === "reader" ? { ...s, state: "done" as const } : s)),
+  };
+  call.mockResolvedValue(done);
+  const waiting = {
+    ...runTurn("reader", "awaiting_approval", [{}]),
+    cards: [
+      {
+        card_id: "prop-card",
+        message_id: "r-1",
+        card: {
+          type: "proposal",
+          proposal: {
+            ...capProposal,
+            proposal_id: "p-run",
+            state: "proposed",
+            title: "Cap the agent",
+          },
+        },
+      } as AssistantCardEvent,
+    ],
+  };
+  draw(done, { turns: [waiting] });
+  await waitFor(() => expect(call).toHaveBeenCalled());
+  const step = stepItem("Invite the company reader");
+  expect(within(step).getByText("Approve “Cap the agent” below.")).toBeTruthy();
 });

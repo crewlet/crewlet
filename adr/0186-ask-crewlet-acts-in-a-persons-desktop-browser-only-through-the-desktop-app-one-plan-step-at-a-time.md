@@ -97,8 +97,10 @@ the person's say over every risky step there.
   never the model.** The engine names that step from the page's own setup as
   the person reads it (a setup form's file field, an agent's identity sheet),
   never from a step's words. The desktop app hands the file to the dashboard
-  alone, which holds it until that step opens its form or sheet with the file
-  in place, as a person choosing it would; the person saves it with that
+  alone, which asks the app to keep its copy meanwhile and holds the file,
+  for its plan and for at most the app's hold, until that step's own button
+  opens its form or sheet with the file in place, as a person choosing it
+  would; the person saves it with that
   page's own button (ADR-0183), and only then is the app told it was taken. A
   file no step takes stays with the app, which saves it to the person's
   Downloads, as it does a held one the person has not saved in time. The

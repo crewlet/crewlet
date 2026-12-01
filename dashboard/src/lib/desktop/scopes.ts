@@ -15,11 +15,13 @@
 import { invokeDesktop } from "./desktop.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
 
-/** The slot a step's download is held for ([HandedFile]'s field), and the page that takes it. */
+/** The slot a step's download is held for ([HandedFile]'s field), the page that takes it, and its plan step. */
 export interface StepUpload {
   field: string;
   path: string[];
   query: Record<string, string>;
+  plan: string;
+  step: string;
 }
 
 /** One step's scope, as the tab that started it holds it. */
@@ -65,6 +67,8 @@ function uploadOf(v: unknown): StepUpload | null | undefined {
   const u = v as Partial<StepUpload> | undefined;
   if (
     typeof u?.field !== "string" ||
+    typeof u.plan !== "string" ||
+    typeof u.step !== "string" ||
     !strings(u.path) ||
     typeof u.query !== "object" ||
     u.query === null ||
@@ -72,7 +76,7 @@ function uploadOf(v: unknown): StepUpload | null | undefined {
   ) {
     return undefined;
   }
-  return { field: u.field, path: u.path, query: u.query };
+  return { field: u.field, path: u.path, query: u.query, plan: u.plan, step: u.step };
 }
 
 /** STORAGE IS UNTRUSTED INPUT: anything but well-formed scopes is none. */
@@ -207,14 +211,16 @@ export async function endScope(scopeId: string): Promise<void> {
 
 /**
  * Note a file by its name alone: put on its page's field (`attached`), held for
- * the upload step (`ready`), or left for Downloads. A file put on its field is
- * no longer only held.
+ * the upload step (`ready`), or left for Downloads. One file is on one list,
+ * its latest.
  */
 export function noteFile(scopeId: string, list: FileList, name: string): void {
   const stored = read();
   const s = stored.held[scopeId];
   if (!s) return;
-  if (list === "attached") s.ready = s.ready.filter((n) => n !== name);
+  s.attached = s.attached.filter((n) => n !== name);
+  s.ready = s.ready.filter((n) => n !== name);
+  s.downloaded = s.downloaded.filter((n) => n !== name);
   s[list] = [...s[list], name];
   write(stored);
 }

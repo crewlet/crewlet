@@ -27,7 +27,9 @@
  * this build cannot draw is a sentence saying so.
  */
 
-import { type ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
+import { scopesOfTurn } from "~/lib/desktop/scopes.ts";
+import { onWaiting, waitingIn, type BrowserWaiting } from "~/lib/desktop/waiting.ts";
 import {
   BriefCard,
   Button,
@@ -233,8 +235,21 @@ export function runChipOf(
       return { state, title: "Working", meta: fmtElapsed(elapsed) };
     case "applying":
       return { state, title: "Applying", meta: stepMeta(taken) };
-    case "awaiting_approval":
+    case "awaiting_approval": {
+      // PARKED ON A BROWSER CALL, with no card to approve: the person's turn
+      // is in the browser, never a finished turn.
+      const browser = turn.steps.findLast(
+        (s) => s.state === "waiting" && BROWSER_TOOLS.has(s.tool),
+      );
+      if (browser && !turn.cards.some((c) => proposalOf(c)?.state === "proposed")) {
+        const title =
+          browser.tool === "browser_handoff"
+            ? "Your turn in your browser"
+            : "Waiting for your browser";
+        return { state, title, meta: stepMeta(taken) };
+      }
       return { state, title: "Waiting for your approval", meta: stepMeta(taken) };
+    }
     case "completed": {
       // A TURN READ BACK FROM ITS TRANSCRIPT carries no duration; the time
       // since it was asked is not how long it ran, so it says Done alone.
@@ -854,7 +869,11 @@ export interface ThreadPlans {
   active: string | null;
   /** The newest turn worked in the desktop browser for each plan step, by [runKey]. */
   runs: ReadonlyMap<string, TurnView>;
-  /** The vendor pages and screens the active plan's steps link, by [linkKey]. */
+  /**
+   * The vendor pages and screens the active plan's current step links, by
+   * [linkKey], as the plan was last drawn: the engine's own rule
+   * (`turn.planCarries`), none for a plan stopped or done.
+   */
   carried: ReadonlySet<string>;
 }
 
@@ -900,9 +919,13 @@ export function threadPlansOf(
   for (const turn of turns) {
     if (turn.browser) runs.set(runKey(turn.browser.plan_id, turn.browser.step), turn);
   }
-  const carried = new Set(
-    (active === null ? [] : (plansBy.get(active)?.steps ?? [])).flatMap(stepLinks),
-  );
+  const drawn = active === null ? undefined : plansBy.get(active);
+  const current = drawn?.stopped
+    ? undefined
+    : drawn?.steps.find(
+        (s) => s.state === "next" || s.state === "failed" || s.state === "checking",
+      );
+  const carried = new Set(current ? stepLinks(current) : []);
   return { latest, proposals, active, runs, carried };
 }
 
@@ -927,8 +950,24 @@ export function hiddenLinks(
   return hidden;
 }
 
+/** The tools a turn works the desktop browser with. */
+const BROWSER_TOOLS: ReadonlySet<string> = new Set([
+  "browser_read",
+  "browser_act",
+  "browser_handoff",
+  "browser_end",
+]);
+
 /** What a browser hand-off's step says before the person's cue. */
 const HANDOFF_CUE = /^Your turn in your browser: /;
+
+/** What the desktop app says the person's turn in its browser is, for a turn's scope in this tab. */
+function useBrowserWaiting(turn: string): BrowserWaiting | null {
+  return useSyncExternalStore(onWaiting, () => {
+    const scope = scopesOfTurn(turn)[0];
+    return scope ? waitingIn(scope) : null;
+  });
+}
 
 /**
  * A plan step's run in the desktop browser, drawn inside the step (ADR-0186)
@@ -952,8 +991,18 @@ function RunInStep({
   const waiting = live
     ? turn.steps.findLast((s) => s.state === "waiting" || s.state === "running")
     : undefined;
+  // THE PERSON'S TURN IN THE BROWSER, as the app says it for this run's scope;
+  // the hand-off's own step says it where the app does not.
+  const app = useBrowserWaiting(turn.id);
+  const cue = waiting?.tool === "browser_handoff" ? waiting.label.replace(HANDOFF_CUE, "") : null;
   const handoff =
-    waiting?.tool === "browser_handoff" ? waiting.label.replace(HANDOFF_CUE, "") : null;
+    live && app === "approval"
+      ? "Allow the step in your browser."
+      : cue !== null
+        ? cue
+        : live && app === "handoff"
+          ? "Finish in your browser, then press Continue there."
+          : null;
   const asking = turn.cards.filter((c) => {
     const p = proposalOf(c);
     return p !== null && p.scope !== "browser";

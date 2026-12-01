@@ -7,9 +7,19 @@
 
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { FILE_TAKE_MS, type CrewletDesktop, type EventPayloads } from "~/lib/desktop/bridge.ts";
-import { fileFilled, fileSaved, heldFile, resetHandoffForTest } from "~/lib/desktop/handoff.ts";
-import { holdScope, takeFiles } from "~/lib/desktop/scopes.ts";
+import { FILE_HOLD_MS, type CrewletDesktop, type EventPayloads } from "~/lib/desktop/bridge.ts";
+import {
+  armFile,
+  fileFilled,
+  fileSaved,
+  heldFile,
+  keepFilesOf,
+  onHandedFile,
+  resetHandoffForTest,
+  waitingFile,
+} from "~/lib/desktop/handoff.ts";
+import { bindTurn, holdScope, takeFiles } from "~/lib/desktop/scopes.ts";
+import { eventually } from "~/test/settle.ts";
 import { listenToDesktop } from "./desktop.ts";
 import { receiveFile } from "./desktopSteps.ts";
 import { foldForBrowser, setRailShape, useRailShape } from "./sidebar/railShape.ts";
@@ -38,97 +48,129 @@ afterEach(() => {
   delete window.crewletDesktop;
 });
 
-test("a downloaded file is held for its step's page, named ready, and the app drops its copy only once that page saves it", () => {
-  const invoke = vi.fn(async () => ({ taken: true }));
+/** The app, offering `capabilities`, whose calls `invoke` answers. */
+function app(capabilities: string[], invoke: (method: string) => Promise<unknown>) {
+  const spy = vi.fn(invoke);
   window.crewletDesktop = {
     protocol: 1,
     app: { version: "1.0.0", platform: "darwin" },
-    capabilities: ["file.taken"],
+    capabilities: capabilities as never,
     permission: vi.fn(),
-    invoke: invoke as never,
+    invoke: spy as never,
     on: vi.fn(() => () => {}) as never,
   };
+  return spy;
+}
+
+/** A step of this tab whose download goes to the private key's field, in plan p1 of conversation c1. */
+function keyStep(field = "private_key") {
   holdScope({
     scopeId: scope,
     kind: "app_store_connect",
     upload: {
-      field: "private_key",
+      field,
       path: ["company", "integrations", "app_store_connect"],
       query: {},
+      plan: "p1",
+      step: "private_key",
     },
   });
+  bindTurn(scope, "c1", "t1");
+}
+
+test("a downloaded file is held for its step's page, offered only by its step, and the app drops its copy only once that page saves it", async () => {
+  const invoke = app(["file.taken", "file.hold"], async (m) =>
+    m === "file.hold" ? { held: true } : { taken: true },
+  );
+  keyStep();
   expect(receiveFile(file())).toBe(true);
+  expect(invoke).toHaveBeenCalledWith("file.hold", { fileId: "f-1" });
   expect(takeFiles(scope)).toEqual({ attached: [], ready: ["AuthKey_ABC123.p8"], downloaded: [] });
-  const held = heldFile("app_store_connect", "private_key");
-  expect(held?.text).toBe(pem);
-  fileFilled(held!);
-  expect(invoke).not.toHaveBeenCalled();
-  expect(takeFiles(scope)).toEqual({ attached: ["AuthKey_ABC123.p8"], ready: [], downloaded: [] });
-  expect(heldFile("app_store_connect", "private_key")).toBe(held);
-  fileSaved(held!);
-  expect(invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" });
+  // NOT A PAGE'S UNTIL ITS STEP'S BUTTON OFFERS IT.
   expect(heldFile("app_store_connect", "private_key")).toBeNull();
+  expect(waitingFile("app_store_connect", "private_key")?.text).toBe(pem);
+  expect(armFile("app_store_connect", "private_key")).toBe(true);
+  const held = heldFile("app_store_connect", "private_key")!;
+  fileFilled(held);
+  expect(takeFiles(scope)).toEqual({ attached: ["AuthKey_ABC123.p8"], ready: [], downloaded: [] });
+  expect(invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
+  fileSaved(held);
+  expect(invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" });
+  expect(waitingFile("app_store_connect", "private_key")).toBeNull();
   expect(JSON.stringify(sessionStorage)).not.toContain("PRIVATE KEY");
   expect(JSON.stringify(sessionStorage)).not.toContain(btoa(pem));
 });
 
-test("a file no step here can take is left with the app, and a step of this tab says it went to Downloads", () => {
+test("a file no step here can take, or one an app cannot hold, is left with the app and reported in Downloads", () => {
+  app(["file.taken"], async () => ({ taken: true }));
   expect(receiveFile(file())).toBe(false);
   expect(takeFiles(scope)).toEqual({ attached: [], ready: [], downloaded: [] });
   holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
   expect(receiveFile(file())).toBe(false);
   expect(takeFiles(scope)).toEqual({ attached: [], ready: [], downloaded: ["AuthKey_ABC123.p8"] });
-  holdScope({
-    scopeId: scope,
-    kind: "app_store_connect",
-    upload: { field: "private_key", path: ["x"], query: {} },
-  });
+  keyStep();
+  // AN OLDER APP, with no file.hold, saves it to Downloads after its own wait.
+  expect(receiveFile(file())).toBe(false);
+  expect(waitingFile("app_store_connect", "private_key")).toBeNull();
+  expect(takeFiles(scope)).toEqual({ attached: [], ready: [], downloaded: ["AuthKey_ABC123.p8"] });
+  app(["file.taken", "file.hold"], async () => ({ held: true }));
   expect(receiveFile(file({ data: btoa("\u00ff\u00fe\u00fd") }))).toBe(false);
-  expect(heldFile("app_store_connect", "private_key")).toBeNull();
+  expect(waitingFile("app_store_connect", "private_key")).toBeNull();
+});
+
+test("a hold the app refuses as stale lets the file go, reported in Downloads", async () => {
+  app(["file.taken", "file.hold"], async () => {
+    throw { name: "CrewletDesktopError", code: "stale", message: "already saved" };
+  });
+  keyStep();
+  expect(receiveFile(file())).toBe(true);
+  await eventually(() => expect(waitingFile("app_store_connect", "private_key")).toBeNull());
   expect(takeFiles(scope)).toEqual({ attached: [], ready: [], downloaded: ["AuthKey_ABC123.p8"] });
 });
 
-test("a held file outlives the app's own wait: the app keeps a copy in Downloads, and a stale answer to its save changes nothing", async () => {
+test("a held file is let go at the app's hold limit, and with its plan or conversation", () => {
   vi.useFakeTimers();
-  const invoke = vi.fn(async () => {
-    throw { name: "CrewletDesktopError", code: "stale", message: "no longer held" };
-  });
-  window.crewletDesktop = {
-    protocol: 1,
-    app: { version: "1.0.0", platform: "darwin" },
-    capabilities: ["file.taken"],
-    permission: vi.fn(),
-    invoke: invoke as never,
-    on: vi.fn(() => () => {}) as never,
-  };
   try {
-    holdScope({
-      scopeId: scope,
-      kind: "app_store_connect",
-      upload: { field: "identity:sre", path: ["x"], query: {} },
-    });
+    app(["file.taken", "file.hold"], async () => ({ held: true }));
+    keyStep();
     expect(receiveFile(file())).toBe(true);
-    vi.advanceTimersByTime(FILE_TAKE_MS * 4);
-    const held = heldFile("app_store_connect", "identity:sre");
-    expect(held?.name).toBe("AuthKey_ABC123.p8");
-    fileSaved(held!);
-    await vi.runAllTimersAsync();
-    expect(invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" });
-    expect(heldFile("app_store_connect", "identity:sre")).toBeNull();
+    vi.advanceTimersByTime(FILE_HOLD_MS - 1);
+    expect(waitingFile("app_store_connect", "private_key")).not.toBeNull();
+    vi.advanceTimersByTime(1);
+    expect(waitingFile("app_store_connect", "private_key")).toBeNull();
+    expect(takeFiles(scope).downloaded).toEqual(["AuthKey_ABC123.p8"]);
+
+    expect(receiveFile(file())).toBe(true);
+    keepFilesOf("c1", "p1");
+    expect(waitingFile("app_store_connect", "private_key")).not.toBeNull();
+    keepFilesOf("c1", "p2");
+    expect(waitingFile("app_store_connect", "private_key")).toBeNull();
+    expect(receiveFile(file())).toBe(true);
+    keepFilesOf("c2", "p1");
+    expect(waitingFile("app_store_connect", "private_key")).toBeNull();
   } finally {
     vi.useRealTimers();
   }
 });
 
-test("a newer file for the same step replaces one never saved", () => {
-  holdScope({
-    scopeId: scope,
-    kind: "app_store_connect",
-    upload: { field: "private_key", path: ["x"], query: {} },
+test("a file a page fills as it arrives is named once, attached", () => {
+  app(["file.taken", "file.hold"], async () => ({ held: true }));
+  keyStep();
+  const stop = onHandedFile(() => {
+    const ready = waitingFile("app_store_connect", "private_key");
+    if (ready) fileFilled(ready);
   });
+  expect(receiveFile(file())).toBe(true);
+  stop();
+  expect(takeFiles(scope)).toEqual({ attached: ["AuthKey_ABC123.p8"], ready: [], downloaded: [] });
+});
+
+test("a newer file for the same step replaces one never saved", () => {
+  app(["file.taken", "file.hold"], async () => ({ held: true }));
+  keyStep();
   expect(receiveFile(file({ fileId: "f-1", name: "first.p8" }))).toBe(true);
   expect(receiveFile(file({ fileId: "f-2", name: "second.p8" }))).toBe(true);
-  expect(heldFile("app_store_connect", "private_key")?.name).toBe("second.p8");
+  expect(waitingFile("app_store_connect", "private_key")?.name).toBe("second.p8");
 });
 
 test("the browser folds the rail and the shortcut opens Ask Crewlet, in the app only", () => {

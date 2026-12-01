@@ -31,6 +31,7 @@
  */
 
 import { useEffect, useMemo, useRef } from "react";
+import { keepFilesOf } from "~/lib/desktop/handoff.ts";
 import {
   Callout,
   CopyButton,
@@ -372,18 +373,24 @@ function RunCards({
   plans: ThreadPlans;
   hidden: ReadonlySet<string>;
 }) {
+  // ITS STEP DRAWS ITS PROPOSALS while its plan is the active one; a replaced
+  // plan draws no step, so they are drawn here.
+  const inStep = turn.browser?.plan_id === plans.active;
   return turn.cards
-    .filter((c) => proposalOf(c) === null && !hidden.has(c.card_id))
-    .map((event) => (
-      <CardBlock
-        key={event.card_id}
-        event={event}
-        local={undefined}
-        on={on}
-        opened={opened.has(event.card_id)}
-        plans={plans}
-      />
-    ));
+    .filter((c) => (!inStep || proposalOf(c) === null) && !hidden.has(c.card_id))
+    .map((event) => {
+      const proposal = proposalOf(event);
+      return (
+        <CardBlock
+          key={event.card_id}
+          event={event}
+          local={proposal ? turn.proposals[proposal.proposal_id] : undefined}
+          on={on}
+          opened={opened.has(event.card_id)}
+          plans={plans}
+        />
+      );
+    });
 }
 
 /** What a turn moving into `phase` announces, once, or null for a move nobody acts on. */
@@ -481,6 +488,11 @@ export function Thread({
       ),
     [view.turns, plans],
   );
+  // A FILE HELD FOR A PLAN'S STEP goes with that plan: another conversation,
+  // or a newer plan in this one, lets it go.
+  const conversation = view.id;
+  const active = plans.active;
+  useEffect(() => keepFilesOf(conversation, active), [conversation, active]);
   const reconnecting = view.stream === "reconnecting";
   const patient =
     view.reconnectingSince !== null && now - view.reconnectingSince > RECONNECT_PATIENCE_MS;
