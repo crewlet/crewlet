@@ -516,7 +516,7 @@ export interface CardHandlers extends ProposalHandlers {
   /** Ask a question in this conversation: a brief's follow-up, or its ask action. */
   ask: (question: string) => void;
   /**
-   * Work one outside plan step in the desktop browser (ADR-0185), shown in
+   * Work one outside plan step in the desktop browser (ADR-0186), shown in
    * the thread as `words`; absent where the drawer cannot ask one.
    */
   askInBrowser?: (request: AssistantBrowserRequest, words: string) => void;
@@ -892,7 +892,7 @@ export function CardBlock({
       // (`reads.tsx`). Reaching here is a caller drawing a read as a card.
       throw new Error(`a ${card.type} read is drawn by its answer, never as a card`);
     case "proposal": {
-      // A BROWSER CALL IS NEVER A CARD (ADR-0185): the desktop app asks the
+      // A BROWSER CALL IS NEVER A CARD (ADR-0186): the desktop app asks the
       // person where the step happens, and the turn's step says what it did.
       const proposal = card.proposal;
       return proposal.scope === "browser" ? null : (

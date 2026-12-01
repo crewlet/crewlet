@@ -83,7 +83,7 @@ func (a *Approver) DeclineTurn(ctx context.Context, s Stop) error {
 	now := a.d.Now()
 	for _, p := range proposals {
 		// A BROWSER CALL NO TAB HAS CLAIMED is the turn's own approval, so the
-		// Stop takes it back before a tab can run it (ADR-0185).
+		// Stop takes it back before a tab can run it (ADR-0186).
 		from := proposal.StateNow(p, now)
 		if from != wire.ProposalProposed && (p.Scope != wire.ScopeBrowser || from != wire.ProposalApproved) {
 			continue

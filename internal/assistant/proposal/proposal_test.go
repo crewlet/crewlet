@@ -306,7 +306,7 @@ func TestAParkedTurnLapsesWhenNoneOfItsProposalsCanMove(t *testing.T) {
 		{"settled proposals", []assistantdomain.Proposal{
 			{State: wire.ProposalApplied}, {State: wire.ProposalDeclined}}, noon, true},
 		// A BROWSER CALL waits for a claim only within its window, and for
-		// its report until its expiry (ADR-0185).
+		// its report until its expiry (ADR-0186).
 		{"a browser call unclaimed inside its window and grace", []assistantdomain.Proposal{{
 			Scope: wire.ScopeBrowser, State: wire.ProposalApproved, CreatedAt: noon,
 			ExpiresAt: noon.Add(proposal.TTL)}},

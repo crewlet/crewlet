@@ -117,7 +117,7 @@ var trustDoors = map[string]trustDoor{
 		"internal/assistant.TestATurnReadsAFewPagesFencedAsTheSites",
 		"internal/assistant.TestAProposalAfterOutsideTextIsTainted",
 	}},
-	// A page the person's desktop browser shows, a vendor's site (ADR-0185).
+	// A page the person's desktop browser shows, a vendor's site (ADR-0186).
 	"internal/assistant/catalog/browser.go:browserTools": {vendor, []string{
 		"internal/assistant/catalog.TestABrowserStepNeverTakesAnAddressACredentialOrTheScope",
 	}},

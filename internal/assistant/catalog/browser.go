@@ -17,7 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
-// THE PERSON'S DESKTOP BROWSER (ADR-0185). Offered only on a turn bound to a
+// THE PERSON'S DESKTOP BROWSER (ADR-0186). Offered only on a turn bound to a
 // plan step's scope, which the person's click started in the desktop app.
 // Each call is sent to the tab holding that scope and run through the desktop
 // bridge; the turn waits on the tab's report. The scope is the turn's, never

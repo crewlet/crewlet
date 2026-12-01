@@ -596,7 +596,7 @@ export async function send(
       {
         ...versioned,
         // A PLAN STEP IN THE DESKTOP BROWSER is asked by what it names, never
-        // in words: the engine words the question from the step (ADR-0185).
+        // in words: the engine words the question from the step (ADR-0186).
         input: { text: browser ? "" : text },
         ...(browser ? { browser } : {}),
         page_context: page ? withView(page.context) : null,

@@ -325,7 +325,7 @@ const (
 	// the page itself; nothing is saved.
 	ScopePage ProposalScope = "page"
 	// ScopeBrowser is a call into the person's desktop browser, run by the
-	// tab holding its scope through the desktop bridge (ADR-0185); nothing
+	// tab holding its scope through the desktop bridge (ADR-0186); nothing
 	// is saved, and the desktop app asks before any risky step.
 	ScopeBrowser ProposalScope = "browser"
 )

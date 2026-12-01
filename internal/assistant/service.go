@@ -447,7 +447,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	briefing := ts.Mode == wire.TurnBrief
 	// A BROWSER STEP IS BOUND BEFORE ANYTHING IS RECORDED, from the plan as
 	// the person reads it now: the request names a card, a step and a scope,
-	// and the engine decides the rest (ADR-0185).
+	// and the engine decides the rest (ADR-0186).
 	var browser *browserScope
 	if ts.Browser != nil {
 		if browser, err = s.bindBrowser(ctx, ts.Person, ts.Conversation, ts.Read, *ts.Browser); err != nil {

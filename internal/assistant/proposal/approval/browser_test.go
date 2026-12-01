@@ -44,7 +44,7 @@ func report(ctx context.Context, t *testing.T, f *approvaltest.Fleet, action uui
 }
 
 // A BROWSER CALL IS CLAIMED ONCE ACROSS TABS, INSIDE ITS CLAIM WINDOW, AND ITS
-// REPORT CARRIES THE BROWSER'S ANSWER TO THE TURN (ADR-0185). A tab that
+// REPORT CARRIES THE BROWSER'S ANSWER TO THE TURN (ADR-0186). A tab that
 // cannot run it may not settle it early, a report must carry the browser's
 // answer, and a page action's report may carry none. Mutation: drop the
 // arbitration and two tabs claim; take a report without its answer and the

@@ -10,7 +10,7 @@ import (
 )
 
 // A BROWSER CALL IS RECORDED ONLY AS A CALL OF THE BRIDGE, IN THE TURN'S
-// SCOPE (ADR-0185): its request names one of the bridge calls under the
+// SCOPE (ADR-0186): its request names one of the bridge calls under the
 // browser path, its revision is the scope the tab hands the bridge, and no
 // server write or page action can be dressed as one. Mutation: accept any
 // path under the browser prefix, or a call with no scope, and this fails.

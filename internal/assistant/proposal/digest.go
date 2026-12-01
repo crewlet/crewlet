@@ -37,7 +37,7 @@ const PageActionPath = "/page-actions/"
 // BrowserMethod and BrowserActionPath are a browser action's request: a call
 // of the desktop bridge the tab holding the step's scope makes, never sent to
 // the engine, its call's name under the path (`/browser-actions/browser.read`)
-// and its arguments as the body (ADR-0185).
+// and its arguments as the body (ADR-0186).
 const (
 	BrowserMethod     = "BROWSER"
 	BrowserActionPath = "/browser-actions/"

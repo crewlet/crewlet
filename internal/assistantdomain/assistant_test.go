@@ -334,7 +334,7 @@ func cutoffs(at time.Time) assistantdomain.BrowserCutoffs {
 }
 
 // A BROWSER CALL HOLDS ITS TURN ONLY THROUGH ITS CLAIM WINDOW, THEN ITS REPORT
-// WINDOW (ADR-0185): the backstop nominates the parked turn once the call was
+// WINDOW (ADR-0186): the backstop nominates the parked turn once the call was
 // made before the claim cutoff, or claimed before the report cutoff whatever
 // its expiry, so a turn with no tab to answer is closed within a reaper pass.
 // Mutation: nominate by expiry alone and both cases fail.

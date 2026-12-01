@@ -223,7 +223,7 @@ const (
 	KindBrief Kind = "brief"
 	// KindBrowser is a call into the person's desktop browser ([BrowserTools]),
 	// made by the tab holding the turn's scope and reported back; it writes
-	// nothing to the company (ADR-0185).
+	// nothing to the company (ADR-0186).
 	KindBrowser Kind = "browser"
 )
 

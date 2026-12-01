@@ -120,7 +120,7 @@ func offeredAt(f *assistanttest.Rig, i int, name string) bool {
 }
 
 // THE BROWSER TOOLS EXIST ONLY ON A TURN THE PERSON'S CLICK BOUND TO A STEP
-// (ADR-0185). A question asked in words is offered none, and a call of one is
+// (ADR-0186). A question asked in words is offered none, and a call of one is
 // refused unrun; a turn bound to the step's scope is offered all four.
 // Mutation: offer the browser tools on every turn, and the first case fails.
 func TestBrowserToolsAreOfferedOnlyOnATurnBoundToAPlanStepsScope(t *testing.T) {
@@ -292,7 +292,7 @@ func TestABrowserCallParksAndGoesToTheTabHoldingItsScope(t *testing.T) {
 	}
 }
 
-// PAGE TEXT CANNOT TRIGGER AN ENGINE WRITE (ADR-0185, ADR-0051). A page that
+// PAGE TEXT CANNOT TRIGGER AN ENGINE WRITE (ADR-0186, ADR-0051). A page that
 // tells the model to make a key Admin and file a task reaches the model fenced
 // as a browser page at external trust; that taints the turn, so the write the
 // model then asks for, which is not about the step's integration, is refused

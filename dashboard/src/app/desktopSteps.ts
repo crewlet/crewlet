@@ -1,6 +1,6 @@
 /**
  * What the desktop app hands the frame about a plan step this tab started in
- * its browser (`app/desktop.ts`, ADR-0185): a file the step downloaded, after
+ * its browser (`app/desktop.ts`, ADR-0186): a file the step downloaded, after
  * the person said yes in the app, goes onto the setup form's field the step
  * names, as a person choosing it would, and only its name is kept for the
  * step's report; a file for a step this tab did not start is not taken.

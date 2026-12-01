@@ -119,7 +119,7 @@ test("after a page action this tab applied, the turn is read again from its last
   expect(streams[1]!.lastEventId).toMatch(/^t1/);
 });
 
-// A BROWSER CALL IS THE DESKTOP APP'S TO RUN, never the screen's (ADR-0185):
+// A BROWSER CALL IS THE DESKTOP APP'S TO RUN, never the screen's (ADR-0186):
 // its frame reaches the browser runner, and the turn it resumes is read again.
 // Mutation: hand it to the page actions and the screen is asked to apply it.
 test("a browser call's frame goes to the browser runner, and the turn is read again after", async () => {

@@ -19,7 +19,7 @@ const TTL = 15 * time.Minute
 // scope to claim it: thirty seconds, room for a drawer whose stream dropped
 // to reconnect (its backoff reaches a few seconds) while a call nobody can
 // run is still told to the model soon enough for it to guide the person
-// instead (ADR-0185). Past it a claim is refused and the call lapses.
+// instead (ADR-0186). Past it a claim is refused and the call lapses.
 const BrowserClaimWindow = 30 * time.Second
 
 // ClaimBy is when a browser call's claim window closes.

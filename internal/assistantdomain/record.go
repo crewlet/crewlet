@@ -24,7 +24,7 @@ import (
 //   - 1: every shape this domain has.
 //   - 2: conversation_summarized, a conversation's summary of its earlier messages.
 //   - 3: conversation_planned, a conversation's plan states.
-//   - 4: proposal_created of a browser call (ADR-0185), a scope older builds skip.
+//   - 4: proposal_created of a browser call (ADR-0186), a scope older builds skip.
 const RecordVersion = 4
 
 // baseRecordVersion is version 1, the base format. A reanchor's generation and

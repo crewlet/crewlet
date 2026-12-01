@@ -145,7 +145,7 @@
 // company's agent seats. The images a question carries are handed to the model beside
 // its prompt, where its harness takes them.
 //
-// # A plan step in the person's desktop browser (ADR-0185)
+// # A plan step in the person's desktop browser (ADR-0186)
 //
 // A turn the person's click bound to one outside plan step works it in the
 // desktop app's browser through the browser tools, offered on that turn alone

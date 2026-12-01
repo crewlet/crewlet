@@ -24,7 +24,7 @@ func browserTool(t *testing.T, name string) catalog.Tool {
 }
 
 // A BROWSER STEP NEVER TAKES AN ADDRESS OR A CREDENTIAL, AND NEVER THE SCOPE
-// (ADR-0185, ADR-0061). The browser tools are not in the catalogue every turn
+// (ADR-0186, ADR-0061). The browser tools are not in the catalogue every turn
 // is offered; browser_act offers no navigation; a step is held to the
 // arguments its kind takes; text shaped like a credential is refused; and no
 // tool declares a scope or a site. Mutation: offer navigate, or let a key be

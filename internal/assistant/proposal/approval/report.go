@@ -74,7 +74,7 @@ func (a *Approver) Report(ctx context.Context, r Report) (wire.ActionAnswer, err
 }
 
 // browserReport is a tab's claim on, report of, or lapse of a browser call
-// (ADR-0185). THE CLAIM WINDOW IS THE SERVER'S: a claim inside it is the
+// (ADR-0186). THE CLAIM WINDOW IS THE SERVER'S: a claim inside it is the
 // arbitrated move to applying; past it no tab may claim, and the first tab to
 // say nobody here can run it, or to claim too late, settles the call failed
 // and resumes the turn so its model guides the person instead.

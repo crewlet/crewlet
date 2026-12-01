@@ -11,7 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// A PLAN STEP WORKED IN THE PERSON'S DESKTOP BROWSER (ADR-0185). The desktop
+// A PLAN STEP WORKED IN THE PERSON'S DESKTOP BROWSER (ADR-0186). The desktop
 // app's browser is driven only through its own bridge, from the person's own
 // dashboard tab, one plan step at a time: the person starts the step's scope
 // with a click, the turn is bound to it, and each browser call is a page-side

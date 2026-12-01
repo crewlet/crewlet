@@ -22,7 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
-// A PLAN STEP IN THE PERSON'S DESKTOP BROWSER (ADR-0185). A turn is bound to
+// A PLAN STEP IN THE PERSON'S DESKTOP BROWSER (ADR-0186). A turn is bound to
 // one outside step of a plan card by the person's click, which started the
 // step's scope in the desktop app; the binding is re-derived here from the
 // plan as the person reads it, never from the request's words, and only a

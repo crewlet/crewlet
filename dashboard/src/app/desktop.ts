@@ -9,7 +9,7 @@
  * - `ask.open`: the app's shortcut or menu asked for Ask Crewlet.
  * - `file.received`: a file a plan step downloaded, after the person said
  *   yes in the app, which goes onto the step's setup form field
- *   (`desktopSteps.ts`, ADR-0185).
+ *   (`desktopSteps.ts`, ADR-0186).
  * - `browser.stopped`: the step's scope is over.
  */
 

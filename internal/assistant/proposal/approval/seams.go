@@ -86,7 +86,7 @@ type Resumption struct {
 	ClientReported bool
 
 	// Browser is what the person's browser answered a browser call, nil
-	// for anything else (ADR-0185).
+	// for anything else (ADR-0186).
 	Browser *wire.BrowserReport
 
 	// Card is the proposal card at its state now, for the stream.

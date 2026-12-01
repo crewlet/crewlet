@@ -132,7 +132,7 @@ type turn struct {
 	// parked turn.
 	afterPark []wire.Frame
 	// browser is the plan step the turn works in the person's desktop
-	// browser, nil for none or once it is over (ADR-0185); browserCalls the
+	// browser, nil for none or once it is over (ADR-0186); browserCalls the
 	// calls it made of it across segments ([BrowserCallsPerTurn]).
 	browser      *browserScope
 	browserCalls int

@@ -14,6 +14,13 @@
 // internal/iamdomain writes the records and reads the estate. What this package owns is the HTTP
 // shape of the sequence and the refusals.
 //
+// # Sign-in through an issuer
+//
+// ADR-0185 admits a sign-in through one OpenID Connect issuer a node
+// configures, trusted for which subject is at the keyboard and for nothing
+// else. It is not served yet: until it is, `api.auth.oidc` is refused, and the
+// ways in are a password, an invitation, a reset link and a Tier A token.
+//
 // # The rule that shapes every refusal on this surface
 //
 // A SIGN-IN SURFACE MUST NOT BE A ROSTER. Every failed sign-in answers one
