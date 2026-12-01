@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -122,7 +123,10 @@ var browserTools = sync.OnceValues(func() ([]Tool, error) {
 					"other.", "sign-in", "verify", "other"),
 				"message": chars("What to do, in one short sentence.", browserMessageMaxChars),
 			}),
-			Label: func(map[string]any) string { return "Handing the page to you" },
+			// THE PERSON'S CUE, said where the step is drawn: what to do there.
+			Label: func(a map[string]any) string {
+				return "Your turn in your browser: " + strings.Join(strings.Fields(Args(a).String("message")), " ")
+			},
 			Build: func(a map[string]any) (exec.Request, error) {
 				return browserRequest(wire.BrowserHandoff, map[string]any{
 					"kind": Args(a).String("kind"), "message": Args(a).String("message")})
@@ -131,9 +135,18 @@ var browserTools = sync.OnceValues(func() ([]Tool, error) {
 		{
 			Name: BrowserEndTool, Phrase: "end the step in your browser",
 			Description: "End this plan step in the person's browser once it is done or cannot " +
-				"be done there. No browser tool is offered after it.",
-			schema: object(nil, map[string]*schema{}),
-			Label:  func(map[string]any) string { return "Ending the step in your browser" },
+				"be done there, saying which: done only when the page shows the step's own outcome " +
+				"(what it makes exists, and its file reached Crewlet where the step yields one), " +
+				"not_done for anything else (something already there, a refusal, a sign-in left). " +
+				"said is one line: what was done (\"Key ABC123 made and downloaded\"), or what the " +
+				"step still needs. No browser tool is offered after it.",
+			schema: object([]string{"outcome", "said"}, map[string]*schema{
+				"outcome": oneOf("Whether the step is done.", string(wire.PlanRunDone),
+					string(wire.PlanRunNotDone)),
+				"said": chars("One line: what was done, or what the step still needs.",
+					wire.PlanRunSaidMaxRunes),
+			}),
+			Label: func(map[string]any) string { return "Ending the step in your browser" },
 			Build: func(map[string]any) (exec.Request, error) {
 				return browserRequest(wire.BrowserEnd, map[string]any{})
 			},

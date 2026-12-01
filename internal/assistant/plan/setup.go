@@ -47,6 +47,7 @@ package plan
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -197,6 +198,9 @@ func Build(in Input) wire.PlanCard {
 			s.Kind = wire.PlanOutside
 			s.Outside = pageOf(in, kind, g.Text.URLs())
 			s.Browser = BrowserOf(s.Outside, uploadOf(g, reqs))
+			if s.Browser != nil {
+				s.Browser.Field = s.Browser.Upload
+			}
 			// The company's identity this step adds at the vendor, found by
 			// the page both name.
 			for _, r := range in.Setup.Requirements {
@@ -441,12 +445,17 @@ func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 	// A GUIDE STEP IS DONE ONCE A STEP AFTER IT IS: the steps run in order.
 	// THE LIVE SETUP WINS: a stored check decides only a step the engine
 	// cannot see (an identity not yet looked at, a guide step with no field).
+	// A BROWSER RUN'S VALIDATED END counts as the person's word does.
 	later := false
 	for i := len(steps) - 1; i >= 0; i-- {
 		s := &steps[i]
 		if c, ok := state.Checks[s.ID]; ok && !s.live && ((s.Field != "" && c.Outcome == wire.PlanCheckDone) ||
 			(s.Field == "" && c.Outcome == wire.PlanCheckAttested)) {
 			s.done = true
+		}
+		if r, ok := state.Runs[s.ID]; ok && s.Browser != nil {
+			s.Run = &r
+			s.done = s.done || (!s.live && r.Outcome == wire.PlanRunDone)
 		}
 		if s.guided && s.required && later {
 			s.done = true
@@ -512,6 +521,65 @@ func Said(plan wire.PlanCard) string {
 	return b.String()
 }
 
+// Current is the step of plan the person is on: the first next, failed or
+// checking one; false where none is (stopped, or every step done).
+func Current(plan wire.PlanCard) (wire.PlanStep, bool) {
+	if plan.Stopped {
+		return wire.PlanStep{}, false
+	}
+	for _, s := range plan.Steps {
+		switch s.State {
+		case wire.PlanNext, wire.PlanFailed, wire.PlanChecking:
+			return s, true
+		}
+	}
+	return wire.PlanStep{}, false
+}
+
+// Next is what the person does now on plan's card, in the card's own words:
+// the current step by its title and the one button to press on it. desktop
+// is a person in the desktop app, whose browser works a step from its
+// button. "" where no step is current.
+func Next(plan wire.PlanCard, desktop bool) string {
+	s, ok := Current(plan)
+	if !ok {
+		return ""
+	}
+	quote := func(label string) string { return "“" + label + "”" }
+	open := ""
+	if s.Open != nil {
+		open = quote(wire.PlanLabelOpen + " " + s.Open.Label)
+	}
+	var act string
+	switch {
+	case s.Kind == wire.PlanOutside && desktop && s.Browser != nil:
+		act = "press " + quote(wire.PlanLabelBrowser) + " on it (one press; the desktop app asks " +
+			"them to allow it), or do it at " + s.Where + " themselves and press " + quote(wire.PlanLabelDone)
+	case s.Kind == wire.PlanOutside:
+		act = "do it at " + s.Where + " from the page the step links, then press " + quote(wire.PlanLabelDone)
+	case s.Kind == wire.PlanHandOff:
+		act = "press " + quote(wire.PlanLabelShowField) + ", paste the value there and save it with " +
+			"the form's own button"
+	case s.Kind == wire.PlanCheckStep:
+		act = "press " + quote(wire.PlanLabelCheck)
+	case s.Kind == wire.PlanChangeStep && plan.Source == wire.PlanFromSetup:
+		act = "press " + quote(wire.PlanLabelDoIt) + " and approve the change"
+	case s.Kind == wire.PlanChangeStep && s.Change != nil && s.Change.ProposalState == wire.ProposalProposed:
+		act = "approve its change with " + quote(wire.PlanLabelApprove)
+	case s.Kind == wire.PlanChangeStep:
+		act = "press " + quote(wire.PlanLabelPrepare)
+	case s.Kind == wire.PlanWait:
+		act = "nothing: it comes back on its own"
+	case open != "" && s.Kind == wire.PlanCrewlet:
+		act = "press " + open + ", do it there, then " + quote(wire.PlanLabelDone)
+	case open != "":
+		act = "press " + open + " and do it there"
+	default:
+		act = "do it, then press " + quote(wire.PlanLabelDone)
+	}
+	return fmt.Sprintf("The person is on step “%s” (%s): %s.", s.Title, s.Where, act)
+}
+
 // stateKey carries a plan's state into a step's preview.
 type stateKey struct{}
 
@@ -537,6 +605,18 @@ func Latest(t assistantdomain.Transcript, kind string) assistantdomain.PlanState
 		}
 	}
 	return assistantdomain.PlanState{}
+}
+
+// Active is the conversation's active plan: the plan of its newest plan card,
+// uuid.Nil for none. Every other plan of it is replaced, and its card offers
+// nothing to do (the drawer's `activePlanOf` draws by the same rule).
+func Active(t assistantdomain.Transcript) uuid.UUID {
+	for i := len(t.Cards) - 1; i >= 0; i-- {
+		if p := t.Cards[i].Card.Plan; p != nil {
+			return p.PlanID
+		}
+	}
+	return uuid.Nil
 }
 
 // LatestCard is the latest revision of plan id drawn in t, the zero card for

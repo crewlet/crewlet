@@ -416,7 +416,7 @@ func (s *Store) openTurn(w assistant.Write, t assistantdomain.NewTurn) (int, err
 	s.turns[t.Turn] = &storedTurn{Turn: assistantdomain.Turn{ID: t.Turn,
 		Conversation: t.Conversation, Owner: w.Owner, Seq: c.Turns, State: wire.TurnRunning,
 		Node: t.Node, StartedAt: s.now().UTC(), PromptVersion: t.PromptVersion, Model: t.Model,
-		ProviderKey: t.ProviderKey, TraceID: t.TraceID, Page: t.Page}}
+		ProviderKey: t.ProviderKey, TraceID: t.TraceID, Page: t.Page, Browser: t.Browser}}
 	return c.Turns, nil
 }
 

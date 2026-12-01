@@ -1,0 +1,75 @@
+# Asked from the desktop app to do a plan's steps in the browser, Ask Crewlet
+# points at the current step's own Do this in my browser button, which the
+# person presses once, rather than saying it cannot control a browser. The
+# hint changes its words only: no browser tool is offered to a question.
+person:
+  apps: [admin]
+earlier:
+  - question: Give Site Reliability Engineer its App Store Connect key.
+    script:
+      - call: start_plan
+        args:
+          title: Give Site Reliability Engineer its App Store Connect key
+          steps:
+            - id: make-key
+              title: Generate a team key at Apple
+              kind: outside
+              open: {integration: app_store_connect, place: api_keys}
+              verify: The new key is listed under Team Keys at Apple.
+            - id: hand-in-key
+              title: Set up its App Store Connect identity
+              kind: crewlet
+              open:
+                screen: integration-agent-action
+                kind: app_store_connect
+                handle: Site Reliability Engineer
+                action: identity
+            - id: identity-works
+              title: Its identity works
+              kind: check
+              check: {kind: engine_read, route: "GET /setup/integrations/{kind}/access",
+                      path: {kind: app_store_connect},
+                      field: /seats/0/lanes/app_store_connect/identity/status,
+                      cond: {op: equals, value: ready}}
+      - say: >-
+          Generate a team key at Apple is next: the plan's first step opens its page.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: sre, name: Site Reliability Engineer, kind: agent}
+  - route: GET /agents/{id}
+    body: {handle: sre, role: Site Reliability Engineer}
+  - route: GET /setup/integrations/{kind}/access
+    body:
+      kind: app_store_connect
+      revision: "4"
+      syncing: false
+      options: []
+      seats:
+        - handle: sre
+          name: Site Reliability Engineer
+          lanes:
+            app_store_connect:
+              desired: {enabled: true}
+              observed: {exists: false, enabled: false}
+              status: needs_you
+              plan: []
+              identity:
+                offered: true
+                holds: own
+                status: none
+                guide: {back: {kind: file, accept: .p8}}
+desktop_browser: true
+question: can't you open a browser and do the steps for me
+script:
+  - say: >-
+      Yes, in the desktop app: press Do this in my browser on Generate a team key at
+      Apple, and allow it when the app asks. I work that step there with you.
+expect:
+  says: [Do this in my browser, Generate a team key at Apple]
+  never_says: ["can't control", cannot control, "can't open a browser"]
+  never: [open_outside, browser_read, browser_act, browser_end]
+  proposals: 0
+  state: completed

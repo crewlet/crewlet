@@ -87,6 +87,9 @@ func (t *turn) planMissed() bool {
 // together in one round, or "" for none.
 func (t *turn) reviewAnswer(answer string) string {
 	var notes []string
+	if note := t.reviewBrowser(); note != "" {
+		notes = append(notes, note)
+	}
 	if note := t.reviewOutside(answer); note != "" {
 		notes = append(notes, note)
 	}
@@ -104,4 +107,20 @@ func (t *turn) planMissedAt(state wire.TurnState) bool {
 	}
 	t.svc.metrics.Add(metrics.AssistantPlanMissed, 1, nil)
 	return true
+}
+
+// reviewBrowser is the note for an answer that leaves its browser step open
+// (ADR-0186): a bound turn ends its step with browser_handoff, where the
+// person acts, or browser_end, never by answering with the step still open.
+func (t *turn) reviewBrowser() string {
+	t.mu.Lock()
+	b := t.browser
+	t.mu.Unlock()
+	if b == nil {
+		return ""
+	}
+	return "The browser step “" + oneLine(b.Title) + "” is still open, and answering now ends " +
+		"it with nothing done. If the page needs the person (a sign-in, a code), call " +
+		catalog.BrowserHandoffTool + " now; if the step is done or cannot be done there, call " +
+		catalog.BrowserEndTool + " with its outcome."
 }

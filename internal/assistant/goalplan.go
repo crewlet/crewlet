@@ -91,8 +91,10 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 	}
 	s.t.stepEnd(ctx, step, wire.StepDone, "Plan ready", nil, 0, 0)
 	s.t.emitCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &card}, nil)
+	s.t.onPlan(&card)
 	return toolloop.ToolResult{Output: "A plan card is shown to the person; the plan's id is " +
-		card.PlanID.String() + ". " + plan.Said(card) + "\nSay in a sentence where it stands and its " +
+		card.PlanID.String() + ". " + plan.Said(card) + "\n" + plan.Next(card, s.t.desktop) +
+		"\nSay in a sentence where it stands and its " +
 		"next step by its title; never list the steps. When the next step is a change, prepare it " +
 		"with do_plan_step; every other step is the person's, and the card shows them how."}, nil
 }
@@ -371,6 +373,12 @@ func (b *binder) Bound(ctx context.Context, kind, value string) bool {
 	pages := vendor.Built(values)
 	page, ok := vendor.Parse(value, values)
 	return ok && len(pages) > 0 && page.URL != pages[0].URL
+}
+
+// Upload implements [plan.Binder]: where step's page takes a file kind's
+// vendor gives, as the person reads that page's setup.
+func (b *binder) Upload(ctx context.Context, kind string, step wire.PlanStep) (string, bool) {
+	return b.s.t.svc.uploadOf(ctx, b.s.t.read, kind, step)
 }
 
 // Available implements [plan.Binder]: a wait needs the engine's watches,

@@ -33,8 +33,15 @@ type Case struct {
 	// Page is the page chip the question carries, in the wire's own member
 	// names (`source_revision`), read into a [wire.PageContext] and
 	// validated as the turn route validates one.
-	Page     map[string]any `yaml:"page"`
-	Question string         `yaml:"question"`
+	Page map[string]any `yaml:"page"`
+	// Earlier are the conversation's turns before the question, each played
+	// from its own script whatever model the case runs against, so the
+	// question is asked after the same history every time.
+	Earlier  []CaseEarlier `yaml:"earlier"`
+	Question string        `yaml:"question"`
+	// DesktopBrowser asks the question from the desktop app, whose browser
+	// works a plan step from its button ([wire.TurnRequest.DesktopBrowser]).
+	DesktopBrowser bool `yaml:"desktop_browser"`
 	// Mode is what the question asks for, `ask` when left out; a `brief`
 	// needs the page.
 	Mode    wire.TurnMode `yaml:"mode"`
@@ -79,6 +86,12 @@ type CaseAnswer struct {
 type CaseInstructions struct {
 	Company config.AssistantInstructions `yaml:"company"`
 	Person  config.AssistantInstructions `yaml:"person"`
+}
+
+// CaseEarlier is one earlier turn: its question and the rounds it plays.
+type CaseEarlier struct {
+	Question string      `yaml:"question"`
+	Script   []CaseRound `yaml:"script"`
 }
 
 // CaseRound is one round the scripted model answers with: a tool call, or
@@ -265,15 +278,28 @@ func (c *Case) settle() error {
 		}
 		c.page = &page
 	}
-	for i := range c.Script {
-		if c.Script[i].Args == nil {
+	if err := settleRounds("script", c.Script); err != nil {
+		return err
+	}
+	for i := range c.Earlier {
+		if err := settleRounds(fmt.Sprintf("earlier[%d].script", i), c.Earlier[i].Script); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// settleRounds reads each scripted call's arguments as JSON numbers.
+func settleRounds(member string, rounds []CaseRound) error {
+	for i := range rounds {
+		if rounds[i].Args == nil {
 			continue
 		}
-		args, err := viaJSON[map[string]any](c.Script[i].Args)
+		args, err := viaJSON[map[string]any](rounds[i].Args)
 		if err != nil {
-			return fmt.Errorf("script[%d].args: %w", i, err)
+			return fmt.Errorf("%s[%d].args: %w", member, i, err)
 		}
-		c.Script[i].Args = args
+		rounds[i].Args = args
 	}
 	return nil
 }
@@ -330,13 +356,25 @@ func (c Case) Validate() error {
 	offered := func(tool string) bool { // the web reads the case's company is offered
 		return tool == catalog.FetchWebPageToolName || tool == catalog.SearchWebToolName && c.Search
 	}
-	for i, r := range c.Script {
-		switch {
-		case (r.Call == "") == (r.Say == ""):
-			fail("script[%d]: give exactly one of call and say", i)
-		case r.Call != "" && !known(r.Call) && !offered(r.Call):
-			fail("script[%d].call: %q is not a catalogue tool", i, r.Call)
+	rounds := func(member string, script []CaseRound) {
+		for i, r := range script {
+			switch {
+			case (r.Call == "") == (r.Say == ""):
+				fail("%s[%d]: give exactly one of call and say", member, i)
+			case r.Call != "" && !known(r.Call) && !offered(r.Call):
+				fail("%s[%d].call: %q is not a catalogue tool", member, i, r.Call)
+			}
 		}
+	}
+	rounds("script", c.Script)
+	for i, e := range c.Earlier {
+		if strings.TrimSpace(e.Question) == "" || len(e.Script) == 0 {
+			fail("earlier[%d]: an earlier turn asks a question and plays a script", i)
+		}
+		rounds(fmt.Sprintf("earlier[%d].script", i), e.Script)
+	}
+	if c.DesktopBrowser && c.Mode == wire.TurnBrief {
+		fail("desktop_browser: a brief is not asked from the desktop app's plan")
 	}
 	if c.ScriptedOnly && len(c.Script) == 0 {
 		fail("scripted_only: the case plays no script, so no run could judge it")
@@ -442,7 +480,8 @@ func (c Case) Validate() error {
 func known(name string) bool {
 	_, ok := catalog.Lookup(name)
 	return ok || slices.Contains([]string{catalog.AnswerBriefTool, catalog.DescribeAPITool,
-		catalog.ReadAPITool, catalog.ProposeAPIChangeTool}, name)
+		catalog.ReadAPITool, catalog.ProposeAPIChangeTool}, name) ||
+		slices.ContainsFunc(catalog.BrowserTools(), func(t catalog.Tool) bool { return t.Name == name })
 }
 
 // validLink holds an expected link to a vendor and one of its roots.

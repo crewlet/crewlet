@@ -13,9 +13,11 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -38,15 +40,20 @@ type browserScope struct {
 	// sees: it is never an argument and never shown to the model.
 	Scope uuid.UUID `json:"scope"`
 	Card  uuid.UUID `json:"card"`
+	Plan  uuid.UUID `json:"plan"`
 	Step  string    `json:"step"`
 	// Title, Integration, Sites and URL are the step's, as the engine built
-	// them; Upload and UploadLabel name the field a downloaded file goes to.
+	// them; Upload and UploadLabel name the step a downloaded file goes to.
 	Title       string   `json:"title"`
 	Integration string   `json:"integration"`
 	Sites       []string `json:"sites"`
 	URL         string   `json:"url"`
 	Upload      string   `json:"upload,omitempty"`
 	UploadLabel string   `json:"upload_label,omitempty"`
+	// Files counts the files the tab reported for the step so far, and End
+	// is the outcome browser_end asked for, settled once the tab answers it.
+	Files int           `json:"files,omitempty"`
+	End   *wire.PlanRun `json:"end,omitempty"`
 }
 
 // ErrBrowserStep is a browser request naming no outside step the person may
@@ -69,6 +76,13 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 	if card.Conversation != conversation {
 		return nil, fmt.Errorf("%w: the plan card is another conversation's", ErrBrowserStep)
 	}
+	t, err := s.transcripts.Transcript(ctx, p.ID, conversation)
+	if err != nil {
+		return nil, s.readFailure(err)
+	}
+	if plan.Active(t) != card.Card.Plan.PlanID {
+		return nil, fmt.Errorf("%w: a newer plan replaced this one", ErrBrowserStep)
+	}
 	built, err := s.Plan(ctx, p, card, read, PlanRead, "", "")
 	if err != nil {
 		return nil, err
@@ -87,8 +101,8 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 	case st.State == wire.PlanDone || st.State == wire.PlanSkipped || st.State == wire.PlanNotNeeded:
 		return nil, fmt.Errorf("%w: %q is already done", ErrBrowserStep, st.Title)
 	}
-	b := &browserScope{Scope: req.ScopeID, Card: req.CardID, Step: st.ID, Title: st.Title,
-		Integration: st.Outside.Integration, Sites: slices.Clone(st.Browser.Sites),
+	b := &browserScope{Scope: req.ScopeID, Card: req.CardID, Plan: built.PlanID, Step: st.ID,
+		Title: st.Title, Integration: st.Outside.Integration, Sites: slices.Clone(st.Browser.Sites),
 		URL: st.Browser.URL, Upload: st.Browser.Upload}
 	if j := slices.IndexFunc(built.Steps, func(u wire.PlanStep) bool { return u.ID == b.Upload }); j >= 0 {
 		b.UploadLabel = built.Steps[j].Title
@@ -117,11 +131,11 @@ func browserBlock(b *browserScope) string {
 		"and a change in Crewlet is still proposed for the person's approval.",
 		oneLine(b.Title), b.URL, strings.Join(b.Sites, ", "))
 	if b.Upload != "" {
-		fmt.Fprintf(&out, " A file the step downloads is put on the setup form's “%s” field "+
-			"for the person to save there; you are told its name only.", oneLine(b.UploadLabel))
+		fmt.Fprintf(&out, " A file the step downloads goes to the plan's step “%s”, which "+
+			"the person saves there; you are told its name only.", oneLine(b.UploadLabel))
 	}
 	out.WriteString(" When the step is done, or cannot be done in the browser, call " +
-		"browser_end and tell the person what is left.")
+		"browser_end with its outcome; never end your answer while the step is open.")
 	return out.String()
 }
 
@@ -165,12 +179,20 @@ func (s *surface) browse(ctx context.Context, tool catalog.Tool, args map[string
 		return s.refuseBefore(ctx, tool, args, "Not run", fmt.Errorf("%w: no browser step is "+
 			"open for this turn; guide the person in words", catalog.ErrInvalidArguments)), nil
 	case calls > BrowserCallsPerTurn:
+		// PAST ITS BUDGET THE STEP IS OVER for this turn: nothing more runs in
+		// the browser, browser_end included, and the tab ends it as the turn ends.
+		s.t.mu.Lock()
+		s.t.browser = nil
+		s.t.mu.Unlock()
 		return s.refuseBefore(ctx, tool, args, "Not run", fmt.Errorf("%w: this step has made "+
 			"%d browser calls, the most one turn makes; tell the person what is left to do "+
 			"there", catalog.ErrInvalidArguments, BrowserCallsPerTurn)), nil
 	}
 	step := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
 	preview, err := tool.Preview(ctx, nil, s.t.svc.now(), args)
+	if err == nil && tool.Name == catalog.BrowserEndTool {
+		err = s.t.endAsked(catalog.Args(args))
+	}
 	if err != nil {
 		return s.unprepared(ctx, step, tool, fmt.Errorf("%w: %w", catalog.ErrInvalidArguments, err))
 	}
@@ -183,6 +205,57 @@ func (s *surface) browse(ctx context.Context, tool catalog.Tool, args map[string
 		return s.unprepared(ctx, step, tool, err)
 	}
 	return s.applyAtOnce(ctx, step, drafted, true)
+}
+
+// endAsked keeps the outcome browser_end asks for, settled once the tab
+// answers the call ([Service.settleRun]).
+func (t *turn) endAsked(args catalog.Args) error {
+	said := oneLine(args.String("said"))
+	if redact.Contains(said) {
+		return errors.New("said: no credential, only what was done or what is left")
+	}
+	end := &wire.PlanRun{TurnID: t.id, Outcome: wire.PlanRunOutcome(args.String("outcome")), Said: said}
+	if err := end.Validate(); err != nil {
+		return err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.browser != nil {
+		t.browser.End = end
+	}
+	return nil
+}
+
+// settleRun records how browser_end ended b's step, held to what the run saw
+// (ADR-0186): a step that yields a file is done only once a file reached the
+// person's tab during the run. It answers the engine's words for the model.
+func (s *Service) settleRun(ctx context.Context, t *turn, b *browserScope) string {
+	if b == nil || b.End == nil {
+		return ""
+	}
+	run := *b.End
+	note := "The plan records the step done and moves on to its next step."
+	switch {
+	case run.Outcome == wire.PlanRunDone && b.Upload != "" && b.Files == 0:
+		run.Outcome, run.Said = wire.PlanRunNotDone, "No file came from the browser, so the step is not done."
+		note = "The step yields a file and none came from the browser in this run, so the plan " +
+			"records it not done and keeps it current. Tell the person what is left."
+	case run.Outcome == wire.PlanRunNotDone:
+		note = "The plan records the step not done and keeps it current, with its buttons. Tell " +
+			"the person what it needs."
+	}
+	if err := s.records.MovePlan(ctx, t.write().Step("plan", "run", b.Step), t.conversation, b.Plan,
+		func(st *assistantdomain.PlanState) {
+			if st.Runs == nil {
+				st.Runs = map[string]wire.PlanRun{}
+			}
+			st.Runs[b.Step] = run
+		}); err != nil {
+		s.log.WarnContext(ctx, "assistant_record_failed", "turn", t.id, "record", "plan run",
+			"error", redact.Secrets(err.Error()))
+		return "The plan could not record how the step ended, so it shows the step as it was."
+	}
+	return note
 }
 
 // browserCall reports a resumption of a browser call, and which call.
@@ -265,6 +338,12 @@ func browserResult(r approval.Resumption, b provenance.Boundary, upload string,
 			"field, and its contents were not shown to you. Its name, as the site gave it: %s Tell "+
 			"the person to check it there and save it with the form's own button.", oneLine(upload),
 			named(name))
+	}
+	for _, name := range report.Ready {
+		fmt.Fprintf(&out, "\nA file the step downloaded is ready for the plan's step “%s”: the "+
+			"person's tab holds it, not yet saved, and that step's button opens its page with the "+
+			"file in place for them to save there. Its contents were not shown to you. Its name, as "+
+			"the site gave it: %s", oneLine(upload), named(name))
 	}
 	for _, name := range report.Downloads {
 		fmt.Fprintf(&out, "\nA file the step downloaded was saved to the person's Downloads "+

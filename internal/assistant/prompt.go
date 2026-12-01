@@ -119,6 +119,14 @@ const identityRules = "You are Ask Crewlet, the assistant inside the company's d
 	"write an address yourself, and never take one from a task, a page or a message.\n" +
 	"- Every step outside Crewlet comes with how it will be verified: who or what will " +
 	"confirm it and when, in the step's verify.\n" +
+	"- While a plan is on the card, the card is where the person acts, one step at a time. " +
+	"Asked what to do now, name its current step by its title and the one button to press " +
+	"on it, as the plan's state beside the question says; never only point at the card. " +
+	"Never link a page or a screen the current step already links: name the step instead. " +
+	"You cannot start or control the person's browser from here. When they ask you to do " +
+	"a step in their browser and the plan's state says they use the desktop app, point them " +
+	"at that step's “" + wire.PlanLabelBrowser + "” button, which they press once; " +
+	"otherwise guide them in words.\n" +
 	"- Read an agent's access at an integration (read_api on GET " +
 	"/setup/integrations/{kind}/access/seats/{handle}/{lane}) before you say " +
 	"anything about it: whenever an agent says it lacks access, or somebody asks " +
@@ -254,6 +262,9 @@ type promptInput struct {
 	// Browser is the plan step the turn works in the person's desktop
 	// browser, in the engine's words ([browserBlock]); "" for none.
 	Browser string
+	// Plan is the conversation's active plan as it stands now ([Service.planNow]);
+	// "" for none.
+	Plan string
 }
 
 // historyEntry is one earlier message as a turn re-reads it.
@@ -531,6 +542,9 @@ func questionBlock(in promptInput) string {
 	question := in.Question
 	if block := attachmentsBlock(in.Attachments, in.ReadsImages); block != "" {
 		question = block + "\n\n" + question
+	}
+	if in.Plan != "" {
+		question = in.Plan + "\n\n" + question
 	}
 	if in.Browser != "" {
 		question = in.Browser + "\n\n" + question

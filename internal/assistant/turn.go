@@ -136,6 +136,12 @@ type turn struct {
 	// calls it made of it across segments ([BrowserCallsPerTurn]).
 	browser      *browserScope
 	browserCalls int
+	// activePlan is the conversation's active plan, nil for none: its
+	// current step's links are never shown again ([turn.planCarries]).
+	activePlan *wire.PlanCard
+	// desktop is a question asked from the desktop app, whose browser works
+	// a plan step from its button ([wire.TurnRequest.DesktopBrowser]).
+	desktop bool
 }
 
 // write is the record caller for this segment, with no step yet.
