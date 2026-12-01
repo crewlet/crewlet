@@ -147,10 +147,10 @@ var unguardedPrefixes = slices.Concat(publicPrefixes, []string{
 	"/static/", AuthInvitePrefix, AuthResetPrefix, OperatePrefix,
 })
 
-// OperatePrefix is the operate surface: the routes a hosting platform's
-// operator calls with the operate grant, which this guard never resolves and
-// the surface alone admits (internal/api's operate.go). Exempt so no other
-// credential reaches it; never public, so the public listener never serves it.
+// OperatePrefix is the operate surface: the routes whatever runs this engine
+// (an orchestrator, a Kubernetes operator) calls with the operate grant, which
+// this guard never resolves and the surface alone admits (internal/api's
+// operate.go). Exempt so no other credential reaches it; never public.
 const OperatePrefix = "/operate/"
 
 // publicPrefixes are the routes OUTSIDE PARTIES call: a vendor delivering a

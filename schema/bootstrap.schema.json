@@ -1158,6 +1158,21 @@
     "Operate": {
       "additionalProperties": false,
       "properties": {
+        "allowed_sources": {
+          "description": "CIDR blocks the operate routes answer, judged on the client address (through api.trusted_proxies). Every other caller is answered as if they were not served. Required with credential_sha256.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "backup_dir": {
           "anyOf": [
             {
@@ -1174,6 +1189,23 @@
             "boolean",
             "null"
           ]
+        },
+        "backup_limit": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "description": "Most operate backups backup_dir holds at once; past it a backup is refused until one is moved away or removed. 0 = 3. At most 100."
         },
         "credential_sha256": {
           "anyOf": [

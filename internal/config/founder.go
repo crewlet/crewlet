@@ -1,10 +1,7 @@
 package config
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"net/mail"
-	"strings"
 
 	"github.com/google/uuid"
 
@@ -61,11 +58,4 @@ func (f *FounderSeed) validate(path Path) error {
 				"`printf '%%s' \"$SECRET\" | sha256sum` prints")
 	}
 	return p.err()
-}
-
-// isSHA256Hex reports whether a value is a SHA-256 digest in lowercase hex, the
-// one form Tier A takes a digest in.
-func isSHA256Hex(value string) bool {
-	raw, err := hex.DecodeString(value)
-	return err == nil && len(raw) == sha256.Size && value == strings.ToLower(value)
 }

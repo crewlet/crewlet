@@ -41,7 +41,7 @@ func TestAFounderSeededNodeHoldsNoAdminToken(t *testing.T) {
 		InvitationID: link, InvitationSHA256: hex.EncodeToString(digest[:])}
 	operate := sha256.Sum256([]byte("an-operate-credential-of-forty-characters"))
 	boot.Operate = config.Operate{CredentialSHA256: hex.EncodeToString(operate[:]),
-		BackupDir: t.TempDir()}
+		AllowedSources: []string{"127.0.0.0/8"}, BackupDir: t.TempDir()}
 	if err := boot.Validate(); err != nil {
 		t.Fatalf("a Tier A with a founder seed and no token is refused: %v", err)
 	}

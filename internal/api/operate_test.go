@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,9 +18,13 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/store"
@@ -42,7 +47,7 @@ func operateBootstrap(t *testing.T) *config.Bootstrap {
 	b := config.DefaultBootstrap()
 	authorize(&b, config.APIToken{ID: "fixture", Token: fixtureToken})
 	b.Operate = config.Operate{CredentialSHA256: digestOf(operateCredential),
-		BackupDir: t.TempDir()}
+		AllowedSources: []string{"192.0.2.0/24"}, BackupDir: t.TempDir()}
 	return &b
 }
 
@@ -100,12 +105,47 @@ func (fakeOperateDocument) DocumentOf(context.Context) (*config.Company, store.R
 	return &config.Company{Name: "Acme"}, store.Revision{ID: "rev-1", CreatedAt: clock}, nil
 }
 
+// operateAudit records the runtime audit records and the failed attempts an
+// App reports.
+type operateAudit struct {
+	mu       sync.Mutex
+	records  []events.Payload
+	failures []authevents.Failure
+}
+
+func (a *operateAudit) Publish(_ context.Context, _ string, ev *events.Event) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.records = append(a.records, ev.Data)
+	return nil
+}
+
+func (a *operateAudit) Failed(_ context.Context, f authevents.Failure) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.failures = append(a.failures, f)
+}
+
+// acted is every operate record the App published.
+func (a *operateAudit) acted() []types.OperatorActed {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []types.OperatorActed
+	for _, r := range a.records {
+		if acted, ok := r.(*types.OperatorActed); ok && acted.Transport == types.TransportOperate {
+			out = append(out, *acted)
+		}
+	}
+	return out
+}
+
 // operateWorld is an App serving the operate grant over fakes a case reads.
 type operateWorld struct {
 	app    *api.App
 	node   *fakeOperateNode
 	people *fakeOperatePeople
 	backup *fakeBackup
+	audit  *operateAudit
 	boot   *config.Bootstrap
 }
 
@@ -114,7 +154,13 @@ type operateWorld struct {
 func newOperateWorld(t *testing.T, opts api.Options) operateWorld {
 	t.Helper()
 	w := operateWorld{node: newFakeOperateNode(), people: &fakeOperatePeople{},
-		backup: &fakeBackup{}}
+		backup: &fakeBackup{}, audit: &operateAudit{}}
+	if opts.Audit == nil {
+		opts.Audit = w.audit
+	}
+	if opts.AuthEvents == nil {
+		opts.AuthEvents = w.audit
+	}
 	if opts.Bootstrap == nil {
 		opts.Bootstrap = operateBootstrap(t)
 	}
@@ -496,6 +542,17 @@ roles:
   - name: CEO
     handle: ceo
     llm: zulu
+  - name: Jane Founder
+    kind: human
+    handle: founder
+    email: jane.founder@example.com
+    contact:
+      slack_user_id: U0JANEFOUNDER
+integrations:
+  jira:
+    url: https://acme-example.atlassian.net
+    token: ${JIRA_TOKEN}
+    email: ops-bot@example.com
 `)
 	opts := api.Options{}
 	world.mount(&opts)
@@ -513,10 +570,142 @@ roles:
 			continue
 		}
 		for _, secret := range []string{operateCredential, digestOf(operateCredential),
-			fixtureToken, literal, "jane.doe"} {
+			fixtureToken, literal, "jane.doe", "Jane Founder", "jane.founder@example.com",
+			"U0JANEFOUNDER", "ops-bot@example.com", "acme-example.atlassian.net"} {
 			if strings.Contains(got.body, secret) {
 				t.Errorf("GET %s carries %q: %s", route.path, secret, got.body)
 			}
 		}
+	}
+}
+
+// THE REVISION READ NAMES THE ACTIVE REVISION AND ITS DOCUMENT'S DIGEST, never
+// the document: the digest moves exactly when the document does.
+func TestTheOperateRevisionReadIsADigest(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	got := do(t, w.app, http.MethodGet, "/operate/v1/revision", operateCredential)
+	if got.status != http.StatusOK {
+		t.Fatalf("revision answered %d: %s", got.status, got.body)
+	}
+	var rev map[string]any
+	if err := json.Unmarshal([]byte(got.body), &rev); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	document, _ := json.Marshal(&config.Company{Name: "Acme"})
+	if rev["revision_id"] != "rev-1" || rev["document_sha256"] != digestOf(string(document)) {
+		t.Errorf("revision = %v, want rev-1 and the document's digest", rev)
+	}
+	if _, ok := rev["document"]; ok || strings.Contains(got.body, "Acme") {
+		t.Errorf("the revision read carries the document: %s", got.body)
+	}
+}
+
+// A CALLER OUTSIDE THE ALLOWED SOURCES MEETS AN UNSERVED PATH, grant or no
+// grant, and reaches nothing.
+//
+// Mutation: drop the source check, and the grant opens the routes from
+// anywhere.
+func TestOperateAnswersOnlyItsAllowedSources(t *testing.T) {
+	t.Parallel()
+	boot := operateBootstrap(t)
+	boot.Operate.AllowedSources = []string{"10.0.0.0/8"}
+	w := newOperateWorld(t, api.Options{Bootstrap: boot})
+	for _, route := range operatePaths {
+		if got := do(t, w.app, route.method, route.path, operateCredential); got.status != http.StatusNotFound {
+			t.Errorf("%s %s from outside the allowed sources answered %d, want 404",
+				route.method, route.path, got.status)
+		}
+	}
+	if w.node.touched() || w.backup.dir != "" {
+		t.Error("a caller outside the allowed sources reached the node")
+	}
+}
+
+// A REFUSED CREDENTIAL IS A FAILED ATTEMPT, counted by source as the guard
+// counts one; a request that presented nothing is not.
+func TestARefusedOperateCredentialIsCounted(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	do(t, w.app, http.MethodGet, "/operate/v1/health", "")
+	if len(w.audit.failures) != 0 {
+		t.Fatalf("a request that presented nothing was counted: %+v", w.audit.failures)
+	}
+	do(t, w.app, http.MethodGet, "/operate/v1/health", "a-wrong-credential-of-forty-characters!!")
+	if len(w.audit.failures) != 1 || w.audit.failures[0].Source != "192.0.2.1" {
+		t.Errorf("a refused credential was counted %+v, want once from 192.0.2.1", w.audit.failures)
+	}
+}
+
+// EVERY OPERATE WRITE LEAVES A RUNTIME AUDIT RECORD naming the operate actor,
+// the client and what became of it; a backup's names its client too.
+func TestOperateWritesAreAudited(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	do(t, w.app, http.MethodPost, "/operate/v1/drain", operateCredential)
+	do(t, w.app, http.MethodPost, "/operate/v1/stop-boxes", operateCredential)
+	do(t, w.app, http.MethodPost, "/operate/v1/backup", operateCredential)
+	got := map[string]types.OperatorActed{}
+	for _, r := range w.audit.acted() {
+		got[r.Tool] = r
+	}
+	if r := got["drain"]; r.ActorName != "operate" || r.Remote != "192.0.2.1" || r.Outcome != types.AuditApplied {
+		t.Errorf("the drain's record is %+v", r)
+	}
+	if r := got["stop_boxes"]; r.Count != 1 || r.Remote != "192.0.2.1" || r.Outcome != types.AuditApplied {
+		t.Errorf("the stop's record is %+v, want one seat from 192.0.2.1", r)
+	}
+	var backup types.BackupRequested
+	w.audit.mu.Lock()
+	for _, r := range w.audit.records {
+		if b, ok := r.(*types.BackupRequested); ok {
+			backup = *b
+		}
+	}
+	w.audit.mu.Unlock()
+	if backup.ActorName != "operate" || backup.Remote != "192.0.2.1" {
+		t.Errorf("the backup's record is %+v, want operate from 192.0.2.1", backup)
+	}
+}
+
+// AN OPERATE BACKUP PAST THE LIMIT IS REFUSED, writing nothing, until a backup
+// is moved away: the staging directory's disk is bounded.
+func TestOperateBackupsStopAtTheirLimit(t *testing.T) {
+	t.Parallel()
+	boot := operateBootstrap(t)
+	boot.Operate.BackupLimit = 2
+	w := newOperateWorld(t, api.Options{Bootstrap: boot})
+	for _, name := range []string{"20261201T080000.000000000Z", "20261201T090000.000000000Z"} {
+		if err := os.Mkdir(filepath.Join(boot.Operate.StagingDir(), name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := do(t, w.app, http.MethodPost, "/operate/v1/backup", operateCredential)
+	if got.status != http.StatusConflict || !strings.Contains(got.body, "backup_limit") {
+		t.Fatalf("a backup past the limit answered %d: %s", got.status, got.body)
+	}
+	if w.backup.dir != "" {
+		t.Error("a refused backup reached the backup subsystem")
+	}
+}
+
+// A STAGING DIRECTORY THAT CANNOT TAKE A BACKUP IS THE NODE'S FAULT: a fixed
+// hint, never the host path a destination refusal names.
+func TestABadStagingDirectoryNamesNoPath(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	w.backup.err = fmt.Errorf("%w: /secret/host/path is not empty", backup.ErrBadDestination)
+	got := do(t, w.app, http.MethodPost, "/operate/v1/backup", operateCredential)
+	if got.status != http.StatusInternalServerError || strings.Contains(got.body, "/secret/host/path") ||
+		strings.Contains(got.body, w.boot.Operate.StagingDir()) {
+		t.Errorf("a bad staging directory answered %d: %s", got.status, got.body)
+	}
+}
+
+// NO ASSISTANT GRANT REACHES THE OPERATE SURFACE, whatever it carries.
+func TestNoAssistantGrantReachesOperate(t *testing.T) {
+	t.Parallel()
+	if !auth.AssistRefusedPath("/operate/v1/health") || !auth.AssistRefusedPath("/operate") {
+		t.Error("an assistant grant may reach the operate surface")
 	}
 }

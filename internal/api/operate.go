@@ -2,9 +2,14 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -15,9 +20,11 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	apiOperator "github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -201,6 +208,7 @@ func (a *App) mountOperate(mux httpjson.Router, grant config.Operate, sources Op
 	}
 	a.operate = sources
 	a.operateStaging = grant.StagingDir()
+	a.operateBackupLimit = grant.Backups()
 	ctx, stop := context.WithCancel(context.Background())
 	a.operateDrain = &operateDrain{ctx: ctx, stop: stop}
 
@@ -222,17 +230,38 @@ func (a *App) mountOperate(mux httpjson.Router, grant config.Operate, sources Op
 	}
 	routes := httpjson.Mux(inner)
 	mux.Handle(auth.OperatePrefix, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// THE GRANT FIRST, before the path is matched: a caller without
-		// it learns nothing of which operate routes exist.
-		if !grant.Admits(a.guard.Credential(r)) {
-			log.Warn("operate_refused", "route", r.URL.Path, "method", r.Method,
-				"remote", a.guard.Client(r))
-			httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeInvalidToken)
+		// THE SOURCE, THEN THE GRANT, both before the path is matched: a
+		// caller from elsewhere meets an unserved path, and one without
+		// the grant learns nothing of which operate routes exist.
+		client := a.guard.Client(r)
+		if !grant.Allows(client) {
+			log.Warn("operate_refused_source", "route", r.URL.Path, "remote", client)
+			httpjson.NoRoute(w, r)
+			return
+		}
+		presented := a.guard.Credential(r)
+		if !grant.Admits(presented) {
+			a.refuseOperate(w, r, presented, client)
 			return
 		}
 		routes.ServeHTTP(w, r)
 	}))
 	log.Info("operate_mounted", "path", auth.OperatePrefix, "versions", OperateVersions())
+}
+
+// refuseOperate answers a request the grant did not admit, 401. A refused
+// credential is a failed attempt, counted by source as the guard counts one;
+// nothing presented is a caller that has not tried, and only logged.
+func (a *App) refuseOperate(w http.ResponseWriter, r *http.Request, presented, client string) {
+	if presented == "" {
+		log.Debug("operate_refused", "route", r.URL.Path, "method", r.Method,
+			"remote", client, "reason", "no credential")
+	} else {
+		a.guard.CountFailed(r)
+		log.Warn("operate_refused", "route", r.URL.Path, "method", r.Method,
+			"remote", client, "reason", "credential refused")
+	}
+	httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeInvalidToken)
 }
 
 // operateV1 is version 1 of the operate routes.
@@ -262,14 +291,15 @@ func (a *App) serveOperateHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, OperateHealth{Health: a.health(r.Context()), Readiness: readiness})
 }
 
-// OperateRevision is GET /operate/v1/revision: the active revision and its
-// document, credentials masked as `GET /config` masks them.
+// OperateRevision is GET /operate/v1/revision: which revision is active, and
+// the SHA-256 of its document as `GET /config` answers it. Never the document,
+// which holds the company's people, accounts and words.
 type OperateRevision struct {
-	RevisionID  string          `json:"revision_id"`
-	ParentID    string          `json:"parent_revision_id,omitempty"`
-	CreatedAt   time.Time       `json:"created_at"`
-	ActivatedAt *time.Time      `json:"activated_at,omitempty"`
-	Document    *config.Company `json:"document"`
+	RevisionID     string     `json:"revision_id"`
+	ParentID       string     `json:"parent_revision_id,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	ActivatedAt    *time.Time `json:"activated_at,omitempty"`
+	DocumentSHA256 string     `json:"document_sha256"`
 }
 
 func (a *App) serveOperateRevision(w http.ResponseWriter, r *http.Request) {
@@ -283,8 +313,14 @@ func (a *App) serveOperateRevision(w http.ResponseWriter, r *http.Request) {
 		writeQueryError(w, r, "operate revision", queries.ClassifyFailure(err))
 		return
 	}
+	document, err := json.Marshal(company)
+	if err != nil {
+		writeQueryError(w, r, "operate revision", err)
+		return
+	}
+	sum := sha256.Sum256(document)
 	out := OperateRevision{RevisionID: revision.ID, ParentID: revision.ParentID,
-		CreatedAt: revision.CreatedAt.UTC(), Document: company}
+		CreatedAt: revision.CreatedAt.UTC(), DocumentSHA256: hex.EncodeToString(sum[:])}
 	if !revision.ActivatedAt.IsZero() {
 		at := revision.ActivatedAt.UTC()
 		out.ActivatedAt = &at
@@ -398,8 +434,42 @@ func (a *App) serveOperateSchedule(w http.ResponseWriter, _ *http.Request) {
 const operateBackupLayout = "20060102T150405.000000000Z"
 
 func (a *App) serveOperateBackup(w http.ResponseWriter, r *http.Request) {
+	held, err := operateBackups(a.operateStaging)
+	if err != nil {
+		log.Warn("api_backup_failed", "by", operateActor.Name, "dir", a.operateStaging,
+			"remote", a.guard.Client(r), "error", err)
+		httpjson.FailWith(w, unnamedDestination.status, unnamedDestination.code,
+			map[string]string{"hint": unnamedDestination.hint})
+		return
+	}
+	if held >= a.operateBackupLimit {
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeBackupLimit, map[string]string{
+			"hint": "move a backup out of operate.backup_dir or remove one, or raise " +
+				"operate.backup_limit"})
+		return
+	}
 	dir := filepath.Join(a.operateStaging, a.now().UTC().Format(operateBackupLayout))
-	a.takeBackup(w, r, operateActor, dir)
+	a.takeBackup(w, r, operateActor, dir, false)
+}
+
+// operateBackups counts the backups the staging directory holds: its entries
+// named as an operate backup is, whatever their state. A directory not made
+// yet holds none.
+func operateBackups(staging string) (int, error) {
+	entries, err := os.ReadDir(staging)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	held := 0
+	for _, entry := range entries {
+		if _, err := time.Parse(operateBackupLayout, entry.Name()); err == nil && entry.IsDir() {
+			held++
+		}
+	}
+	return held, nil
 }
 
 // OperateDrain is POST /operate/v1/drain's answer.
@@ -410,19 +480,39 @@ type OperateDrain struct {
 // serveOperateDrain begins this node's drain and answers at once: the drain
 // finishes the turns running here and hands the seats back, and /ready and
 // GET /operate/v1/health say how far it has got. One way, as SIGTERM's is.
-func (a *App) serveOperateDrain(w http.ResponseWriter, _ *http.Request) {
-	if !a.runtime.ShuttingDown() {
-		log.Info("operate_drain_begun", "by", operateActor.Name)
-	}
+func (a *App) serveOperateDrain(w http.ResponseWriter, r *http.Request) {
+	client := a.guard.Client(r)
+	log.Info("operate_drain_asked", "by", operateActor.Name, "remote", client,
+		"draining", a.runtime.ShuttingDown())
 	a.operateDrain.begin(a.operate.Node)
+	a.auditOperate(r, "drain", types.AuditApplied, 0)
 	writeJSON(w, http.StatusAccepted, OperateDrain{Draining: true})
 }
 
 func (a *App) serveOperateStopBoxes(w http.ResponseWriter, r *http.Request) {
-	stopped := a.operate.Node.StopHeldRuns(r.Context(), sandbox.RunStop{
+	// WithoutCancel, as a backup's: a caller that hangs up must not leave
+	// some seats' boxes stopped and the rest running.
+	stopped := a.operate.Node.StopHeldRuns(context.WithoutCancel(r.Context()), sandbox.RunStop{
 		By: operateActor.Name, ByKind: string(operateActor.Kind),
 		OperatorID: operateActor.OperatorID, Reason: operateStopReason,
 	})
-	log.Info("operate_boxes_stopped", "seats", len(stopped.Seats), "failed", len(stopped.Failed))
+	outcome := types.AuditApplied
+	if len(stopped.Failed) > 0 {
+		outcome = types.AuditFailed
+	}
+	log.Info("operate_boxes_stopped", "remote", a.guard.Client(r),
+		"seats", len(stopped.Seats), "failed", len(stopped.Failed))
+	a.auditOperate(r, "stop_boxes", outcome, len(stopped.Seats))
 	writeJSON(w, http.StatusOK, map[string]any{"seats": stopped.Seats, "failed": stopped.Failed})
+}
+
+// auditOperate records one operate write on the runtime audit, as the
+// operator surface records a call: the operate actor, the verb, what became of
+// it, the client address and how many seats it acted on.
+func (a *App) auditOperate(r *http.Request, verb string, outcome types.AuditOutcome, count int) {
+	apiOperator.Audit(r.Context(), a.audit, types.NewOperatorActed(types.OperatorActed{
+		ActorName: operateActor.Name, ActorKind: string(operateActor.Kind),
+		OperatorID: operateActor.OperatorID, Transport: types.TransportOperate, Tool: verb,
+		Outcome: outcome, Remote: a.guard.Client(r), Count: count,
+	}))
 }
