@@ -86,6 +86,7 @@ import type {
 import { href } from "~/app/router.tsx";
 import { useAssistantDraft, useDraftState, writeVia } from "~/app/assistant/draft.ts";
 import { clearSpotlight, useSpotlight } from "~/app/assistant/spotlight.ts";
+import { onHandedFile, takeHandedFile } from "~/lib/desktop/handoff.ts";
 import { Spotlit } from "~/components/Spotlit.tsx";
 import { SETUP_ASSISTANT_HELP, setupDraftFields } from "./setupDraft.ts";
 import { linkSegment } from "~/lib/segment.ts";
@@ -1013,6 +1014,54 @@ export function SetupForm({
     blocked: () => (busy ? waiting.reason : null),
   });
 
+  // A FILE THE PERSON'S BROWSER STEP DOWNLOADED (the desktop app's
+  // `file.received`, `app/desktop.ts`) goes on its field as a person choosing
+  // it would: the form holds it, and saving it stays the person's.
+  const takeFiles = useRef<() => void>(() => {});
+  takeFiles.current = () => {
+    for (const { section, r } of onForm()) {
+      const file = takeHandedFile(section.tool.key, r.field);
+      if (file) changeValue(section, r, file.text);
+    }
+  };
+  useEffect(() => {
+    takeFiles.current();
+    return onHandedFile(() => takeFiles.current());
+  }, []);
+
+  /** Put `v` in `r`'s box, as typing or choosing a file does. */
+  function changeValue(section: SetupSection, r: SetupRequirement, v: string): void {
+    const key = valueKey(section, r);
+    setValues((c) => ({ ...c, [key]: v }));
+    // AN ERROR IS ABOUT THE VALUE IT JUDGED, so a new value takes it off.
+    setFieldErrors((was) => {
+      if (!(key in was)) return was;
+      const next = { ...was };
+      delete next[key];
+      return next;
+    });
+    // A NEW PRINTED VALUE ANSWERS A BLOCK THAT CHANGED.
+    if (r.printed_by) {
+      const block = refKey(section, r.printed_by);
+      setRerun((was) => {
+        if (!(block in was)) return was;
+        const next = { ...was };
+        delete next[block];
+        return next;
+      });
+    }
+    // A VERDICT IS ABOUT THE VALUES IT CHECKED: typing over one makes it a
+    // verdict about something no longer in the box, whether this field's own
+    // or a check this field is part of.
+    const stale = [key, ...checksMadeWith(section, r.field)];
+    setVerdicts((was) => {
+      if (!stale.some((k) => k in was)) return was;
+      const next = { ...was };
+      for (const k of stale) delete next[k];
+      return next;
+    });
+  }
+
   /** Every requirement on the form, with the section it is answered in and its value key. */
   function onForm(): { section: SetupSection; r: SetupRequirement; key: string }[] {
     return sections.flatMap((section) =>
@@ -1758,36 +1807,7 @@ export function SetupForm({
               accept={r.accept}
               rows={r.multiline ? 4 : undefined}
               value={values[key] ?? ""}
-              onChange={(v) => {
-                setValues((c) => ({ ...c, [key]: v }));
-                // AN ERROR IS ABOUT THE VALUE IT JUDGED, so a new value takes it off.
-                setFieldErrors((was) => {
-                  if (!(key in was)) return was;
-                  const next = { ...was };
-                  delete next[key];
-                  return next;
-                });
-                // A NEW PRINTED VALUE ANSWERS A BLOCK THAT CHANGED.
-                if (r.printed_by) {
-                  const block = refKey(section, r.printed_by);
-                  setRerun((was) => {
-                    if (!(block in was)) return was;
-                    const next = { ...was };
-                    delete next[block];
-                    return next;
-                  });
-                }
-                // A VERDICT IS ABOUT THE VALUES IT CHECKED: typing over one
-                // makes it a verdict about something no longer in the box,
-                // whether this field's own or a check this field is part of.
-                const stale = [key, ...checksMadeWith(section, r.field)];
-                setVerdicts((was) => {
-                  if (!stale.some((k) => k in was)) return was;
-                  const next = { ...was };
-                  for (const k of stale) delete next[k];
-                  return next;
-                });
-              }}
+              onChange={(v) => changeValue(section, r, v)}
               // THE DOTS THAT SAY A CREDENTIAL IS HELD, and only that: a
               // placeholder is not a value, so any keystroke produces
               // exactly what was typed. See [HELD].

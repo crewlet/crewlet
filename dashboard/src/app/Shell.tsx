@@ -134,7 +134,7 @@ import { goSignIn } from "~/lib/session.ts";
 import type { CoverageFacts } from "~/components/work.tsx";
 import type { FleetAnswer } from "~/protocol/index.ts";
 import { capsOf, keyRow, useKeymap } from "./keymap.ts";
-import { setRailShape, useRailShape } from "./sidebar/railShape.ts";
+import { foldForBrowser, setRailShape, useRailShape } from "./sidebar/railShape.ts";
 import { useModalLayerOpen } from "~/lib/keys.ts";
 import { runningTarget } from "~/lib/turns.ts";
 import { focusSearchTarget } from "./searchTarget.ts";
@@ -636,6 +636,31 @@ function Frame({ children, standalone }: { children: ReactNode; standalone: bool
   useEffect(() => {
     if (askHere && assistantWanted) showAssistant(false);
   }, [askHere, assistantWanted, showAssistant]);
+  // THE DESKTOP APP, where the dashboard runs inside it (`app/desktop.ts`):
+  // its shortcut opens Ask Crewlet as the frame's own key does.
+  const openFromDesktop = useCallback(() => {
+    if (askHere) document.getElementById(ASSISTANT_COMPOSER_ID)?.focus();
+    else showAssistant(true, "composer");
+  }, [askHere, showAssistant]);
+  const navTo = useRef(nav.to);
+  navTo.current = nav.to;
+  useEffect(() => {
+    if (window.crewletDesktop === undefined) return;
+    let live = true;
+    let stop = () => {};
+    void import("./desktop.ts").then((m) => {
+      if (!live) return;
+      stop = m.listenToDesktop({
+        openAssistant: openFromDesktop,
+        openPage: (to, query) => navTo.current(to, query),
+        fold: foldForBrowser,
+      });
+    });
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [openFromDesktop]);
   useEffect(() => {
     if (assistantOpen || !handBack.current) return;
     handBack.current = false;

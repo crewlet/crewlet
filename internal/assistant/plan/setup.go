@@ -196,6 +196,7 @@ func Build(in Input) wire.PlanCard {
 		default:
 			s.Kind = wire.PlanOutside
 			s.Outside = pageOf(in, kind, g.Text.URLs())
+			s.Browser = BrowserOf(s.Outside, uploadOf(g, reqs))
 			// The company's identity this step adds at the vendor, found by
 			// the page both name.
 			for _, r := range in.Setup.Requirements {
@@ -296,6 +297,7 @@ func fieldStep(in Input, r setup.Requirement, name string) step {
 		if r.Identity != nil {
 			s.Copy = identityCopy(r.Identity)
 			s.Outside = pageOf(in, in.Setup.Kind, r.Identity.Where.URLs())
+			s.Browser = BrowserOf(s.Outside, "")
 			s.done, s.live = r.Identity.State == "present", r.Identity.State != "unknown"
 		}
 	case r.Kind == setup.KindConsent:
@@ -381,6 +383,32 @@ func card(link outside.Link, values outside.Values) *wire.OpenOutsideCard {
 	}
 	return &wire.OpenOutsideCard{Integration: link.Kind, Place: link.Place, Root: link.Root, Path: link.Path,
 		Declared: link.Declared, Label: slices.Clone(link.Label), URL: link.URL, Host: link.Host}
+}
+
+// BrowserOf is how an outside step at page is worked in the person's desktop
+// browser: the page's host and the vendor's own allowlist, never a model's
+// (ADR-0186); upload is the step whose field takes what the step downloads.
+// Nil for a step with no page.
+func BrowserOf(page *wire.OpenOutsideCard, upload string) *wire.PlanBrowser {
+	if page == nil {
+		return nil
+	}
+	sites := outside.Sites(page.Integration, page.Host, wire.BrowserMaxSites)
+	if len(sites) == 0 {
+		return nil
+	}
+	return &wire.PlanBrowser{Sites: sites, URL: page.URL, Upload: upload}
+}
+
+// uploadOf is the field g makes the value of where that field takes a file
+// the person hands over (App Store Connect's .p8 key): the step the file a
+// browser download brings goes to. "" for none.
+func uploadOf(g setup.Step, reqs map[string]setup.Requirement) string {
+	r, ok := reqs[g.Yields]
+	if !ok || r.Shape.Accept() == "" || r.Kind != setup.KindSecret {
+		return ""
+	}
+	return r.Field
 }
 
 // sharesPage reports whether two texts link one page.

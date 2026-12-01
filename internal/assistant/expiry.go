@@ -66,6 +66,18 @@ func (s *Service) closeDerived(ctx context.Context, w Write, turn uuid.UUID,
 	return end.State, nil
 }
 
+// browserCutoffs are the instants at now past which a browser call no longer
+// holds its turn ([proposal.Lapsed]'s windows, each with its grace).
+func browserCutoffs(now time.Time) assistantdomain.BrowserCutoffs {
+	grace := now.Add(-proposal.BrowserLapseGrace)
+	return assistantdomain.BrowserCutoffs{
+		Unclaimed:   grace.Add(-proposal.BrowserClaimWindow),
+		Step:        grace.Add(-proposal.BrowserStepWindow),
+		Handoff:     grace.Add(-proposal.BrowserHandoffWindow),
+		HandoffPath: proposal.BrowserActionPath + string(wire.BrowserHandoff),
+	}
+}
+
 // lapse closes row expired when it is parked and none of the proposals it
 // waits on can still move it (t is its conversation's transcript). It
 // answers whether the turn is over now, by this close or any earlier end.
@@ -142,7 +154,8 @@ func (s *Service) Lapse(ctx context.Context, owner, conversation, turn uuid.UUID
 // closed expired where it has lapsed. It answers how many it closed. A turn
 // that cannot be decided now is logged and left to the next pass.
 func (s *Service) ReapLapsed(ctx context.Context) (int, error) {
-	due, err := s.transcripts.ParkedPast(ctx, s.now(), expiryReapBatch)
+	now := s.now()
+	due, err := s.transcripts.ParkedPast(ctx, now, browserCutoffs(now), expiryReapBatch)
 	if err != nil {
 		return 0, s.readFailure(err)
 	}

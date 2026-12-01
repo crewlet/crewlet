@@ -76,9 +76,15 @@ vi.mock("./pageActions.ts", async (importOriginal) => ({
   takeAction: vi.fn(async () => true),
 }));
 
+vi.mock("./browserActions.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./browserActions.ts")>()),
+  takeBrowserAction: vi.fn(async () => true),
+}));
+
 const {
   approve,
   conversation,
+  stop,
   deleteRefusal,
   decisionFailure,
   onTurnDone,
@@ -88,6 +94,9 @@ const {
   resetSessionForTest,
 } = await import("./session.ts");
 const { readRefusal, RestError } = await import("~/protocol/rest.ts");
+const { takeAction } = await import("./pageActions.ts");
+const { takeBrowserAction } = await import("./browserActions.ts");
+const { holdScope, scopeOf } = await import("~/lib/desktop/scopes.ts");
 
 afterEach(() => {
   call.mockClear();
@@ -123,6 +132,64 @@ test("after a page action this tab applied, the turn is read again from its last
   await eventually(() => expect(streams).toHaveLength(2));
   expect(streams[1]!.url).toBe("/assistant/conversations/c1/stream?turn=t1");
   expect(streams[1]!.lastEventId).toMatch(/^t1/);
+});
+
+// A BROWSER CALL IS THE DESKTOP APP'S TO RUN, never the screen's (ADR-0186):
+// its frame reaches the browser runner, and the turn it resumes is read again.
+// Mutation: hand it to the page actions and the screen is asked to apply it.
+test("a browser call's frame goes to the browser runner, and the turn is read again after", async () => {
+  await send("Do the plan step in my browser", null);
+  vi.mocked(takeAction).mockClear();
+  streams[0]!.frame({
+    v: 1,
+    conversation_id: "c1",
+    turn_id: "t1",
+    seq: 3,
+    at: "2026-10-25T09:00:42Z",
+    kind: "action",
+    action: {
+      action_id: "b1",
+      name: "browser.read",
+      source_revision: "6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f",
+      payload: { outline: true },
+      confirm: "read",
+    },
+  } as unknown as AssistantNarrowFrame);
+  await eventually(() => expect(streams).toHaveLength(2));
+  expect(takeBrowserAction).toHaveBeenCalledWith(expect.objectContaining({ name: "browser.read" }));
+  expect(takeAction).not.toHaveBeenCalled();
+});
+
+// STOP ENDS THE APP'S BROWSER SCOPE THE TURN WORKED IN, beside the engine's
+// Stop. Mutation: stop the turn alone and the app's browser keeps working.
+test("Stop ends the desktop browser scope its turn was working in", async () => {
+  const scope = "6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+  const invoke = vi.fn(async () => ({ ended: true }));
+  window.crewletDesktop = {
+    protocol: 1,
+    app: { version: "1.0.0", platform: "darwin" },
+    capabilities: ["browser.end"],
+    permission: vi.fn(),
+    invoke: invoke as never,
+    on: vi.fn(() => () => {}) as never,
+  };
+  try {
+    holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
+    await send("Do the plan step in my browser.", null, [], "ask", {
+      card_id: "card-1",
+      step: "guide-1",
+      scope_id: scope,
+    });
+    await stop();
+    await eventually(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: scope }));
+    expect(scopeOf(scope)).toBeNull();
+    expect(call).toHaveBeenCalledWith("POST /assistant/turns/{id}/stop", expect.anything(), {
+      id: "t1",
+    });
+  } finally {
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+  }
 });
 
 // A PLAN READS ITSELF AGAIN WHEN A TURN ENDS: the turn may have found a step's

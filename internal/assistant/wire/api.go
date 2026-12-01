@@ -28,6 +28,10 @@ type TurnRequest struct {
 	// Attachments are files the person uploaded to the conversation for
 	// this question, at most [AttachmentsPerTurn].
 	Attachments []uuid.UUID `json:"attachments,omitempty"`
+	// Browser works one outside plan step in the person's desktop browser,
+	// under the scope their click started; its input is empty, because the
+	// engine words the question from the step.
+	Browser *BrowserRequest `json:"browser,omitempty"`
 }
 
 // TurnInput is the person's question.
@@ -94,6 +98,9 @@ type ActionReport struct {
 	// PageContext is the screen as it is after the action, on the report
 	// that settles it ([ProposalDecision.PageContext]).
 	PageContext *PageContext `json:"page_context,omitempty"`
+	// Browser is what the desktop browser answered a browser action, on the
+	// report that settles one.
+	Browser *BrowserReport `json:"browser,omitempty"`
 }
 
 // ActionAnswer is the action's state after a report.

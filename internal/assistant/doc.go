@@ -145,6 +145,17 @@
 // company's agent seats. The images a question carries are handed to the model beside
 // its prompt, where its harness takes them.
 //
+// # A plan step in the person's desktop browser (ADR-0186)
+//
+// A turn the person's click bound to one outside plan step works it in the
+// desktop app's browser through the browser tools, offered on that turn alone
+// (browser.go). The engine binds the step, its sites and its first page from
+// the plan as the person reads it; each call is a browser-scope proposal the
+// turn approves itself and sends to the tab holding the scope once parked,
+// claimed once within [proposal.BrowserClaimWindow], and resumed by the tab's
+// report, the page fenced as a browser page at external trust. A file the
+// step downloads reaches the model by name only.
+//
 // # The web, only through the engine (ADR-0151)
 //
 // A turn reads the web only through the engine's own reads, from hosts the

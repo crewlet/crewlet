@@ -34,6 +34,15 @@ const PageMethod = "PAGE"
 // under: `/page-actions/<action id>`.
 const PageActionPath = "/page-actions/"
 
+// BrowserMethod and BrowserActionPath are a browser action's request: a call
+// of the desktop bridge the tab holding the step's scope makes, never sent to
+// the engine, its call's name under the path (`/browser-actions/browser.read`)
+// and its arguments as the body (ADR-0186).
+const (
+	BrowserMethod     = "BROWSER"
+	BrowserActionPath = "/browser-actions/"
+)
+
 // Fields are every value a proposal's digest binds: who it is for, where it was
 // made, what it sends and against which revision, and until when.
 //
@@ -202,4 +211,13 @@ func PageAction(id uuid.UUID, path, revision string, payload []byte,
 
 	return wire.ActionEvent{ActionID: id, Name: strings.TrimPrefix(path, PageActionPath),
 		ProposalID: &id, SourceRevision: revision, Payload: payload, Confirm: confirm}
+}
+
+// BrowserAction is the `action` frame that hands a browser call to the tab
+// holding its scope: named by the call, its source revision the scope it was
+// prepared in, which the tab hands the bridge, and read, since the turn waits
+// on the report.
+func BrowserAction(id uuid.UUID, path, scope string, payload []byte) wire.ActionEvent {
+	return wire.ActionEvent{ActionID: id, Name: strings.TrimPrefix(path, BrowserActionPath),
+		ProposalID: &id, SourceRevision: scope, Payload: payload, Confirm: wire.ConfirmRead}
 }

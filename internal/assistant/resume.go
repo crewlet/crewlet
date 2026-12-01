@@ -114,7 +114,10 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 		return wire.TurnAccepted{}, fmt.Errorf("assistant: the writes the person may "+
 			"propose: %w", err)
 	}
-	if err = s.admit(ctx, person); err != nil {
+	// A RESUME CONTINUES A TURN ITS QUESTION ALREADY ADMITTED: it takes a
+	// running slot, never the question rate, so a run of browser steps (each
+	// one resume) is never stranded parked by a decision that already landed.
+	if err = s.admitResume(person); err != nil {
 		return wire.TurnAccepted{}, err
 	}
 	defer s.admissions.Done()
@@ -168,23 +171,39 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	// the outside source its model holds, whichever segment read it (D25).
 	t.taintedBy(provenance.Source(keep.Outside))
 	t.subjects = keep.Subjects
-	decision, screen := resultOf(r, t.boundary, t.readAnswer), ""
-	if readsScreen(r) {
+	t.workOn(keep.Browser)
+	t.browserCalls = keep.BrowserCalls
+	var decision, screen string
+	_, browsing := browserCall(r)
+	switch {
+	case browsing:
+		upload := ""
+		if t.browser != nil {
+			upload = t.browser.UploadLabel
+		}
+		var over bool
+		if decision, over = browserResult(r, t.boundary, upload, t.readAnswer); over {
+			t.browser = nil
+		}
+	case readsScreen(r):
 		decision = "The screen was read."
 		if r.State != wire.ProposalApplied || !fresh {
 			decision = "The screen could not be read; describe it from the page context you have."
 		}
+	default:
+		decision = resultOf(r, t.boundary, t.readAnswer)
 	}
 	if fresh {
 		screen = screenNow(t.boundary, page)
 	}
-	messages := slices.Concat(keep.Messages, []llm.Message{{Role: llm.RoleTool, Name: keep.PendingTool,
-		ToolCallID: keep.PendingCall, Content: joinBlocks(decision, screen),
-		Failed: r.State != wire.ProposalApplied}})
+	// THE NEWEST PAGE ONLY: an earlier browser read is spent by this one.
+	messages := spentReads(slices.Concat(keep.Messages, []llm.Message{{Role: llm.RoleTool,
+		Name: keep.PendingTool, ToolCallID: keep.PendingCall, Content: joinBlocks(decision, screen),
+		Failed: r.State != wire.ProposalApplied}}))
 
 	after := s.openStream(t, transcript.Conversation, true, floor)
 	s.settleWaiting(ctx, t.write(), waitingSteps(transcript, r.Turn), r.State, r.Failure, t.emit)
-	if r.Card.Type != "" && !readsScreen(r) {
+	if r.Card.Type != "" && !quietResult(r) {
 		if err := s.showProposal(ctx, t, r.Proposal, r.Card); err != nil {
 			s.log.WarnContext(ctx, "assistant_proposal_card_unshown", "turn", r.Turn,
 				"proposal", r.Proposal, "error", redact.Secrets(err.Error()))
@@ -197,7 +216,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	s.track(t)
 	go t.run(loopRun{ //nolint:contextcheck // the turn's own lifetime (t.ctx, under the service's base), never the request's: a turn outlives the POST that started it
 		messages: messages, provider: provider, key: key, meter: meter,
-		tools: s.offeredTools(person, acts, false), steps: MaxRounds,
+		tools: append(s.offeredTools(person, acts, false), browserTools(t.browser)...), steps: MaxRounds,
 		timeout: TurnTimeout, decision: decision, screen: screen})
 	return wire.TurnAccepted{TurnID: r.Turn, StreamURL: StreamPath(r.Conversation, r.Turn),
 		AfterSeq: after}, nil

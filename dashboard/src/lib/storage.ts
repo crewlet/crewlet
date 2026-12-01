@@ -70,6 +70,13 @@ export const STORAGE_KEYS = {
    */
   railShape: "crewlet_rail_shape/",
   /**
+   * The plan steps this TAB started in the desktop app's browser, by scope:
+   * which integration and which form field a file the step downloads goes to
+   * (`lib/desktop/scopes.ts`). Session storage, so a reload keeps it and
+   * another tab never reads it.
+   */
+  desktopScopes: "crewlet_desktop_scopes",
+  /**
    * The PREFIX of each reader's platform notices put off on this browser,
    * each until when and as it stood (`lib/putOff.ts`): the reader's id
    * follows it.

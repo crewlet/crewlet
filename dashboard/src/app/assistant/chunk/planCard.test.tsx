@@ -614,3 +614,49 @@ test("a check still in progress reads checking and can be checked again", async 
     expect(call.mock.calls.some(([r]) => r === "POST /assistant/cards/{id}/plan/check")).toBe(true),
   );
 });
+
+test("a step at the vendor is worked in the desktop app's browser only where the app offers it", async () => {
+  const withBrowser: AssistantPlanCard = {
+    ...plan,
+    steps: plan.steps.map((s) =>
+      s.id === "reader" ? { ...s, browser: { sites: ["play.google.com"], url: users } } : s,
+    ),
+  };
+  call.mockImplementation(async (route: string) => {
+    if (route === "GET /assistant/cards/{id}/plan") return withBrowser;
+    throw new Error(`unexpected ${route}`);
+  });
+  const askInBrowser = vi.fn();
+  draw(withBrowser, { using: { ...handlers(), askInBrowser } as typeof on });
+  await waitFor(() => expect(call).toHaveBeenCalled());
+  expect(screen.queryByRole("button", { name: "Do this in my browser" })).toBeNull();
+  cleanup();
+
+  const invoke = vi.fn(async () => ({ scopeId: "6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f" }));
+  window.crewletDesktop = {
+    protocol: 1,
+    app: { version: "1.0.0", platform: "darwin" },
+    capabilities: ["browser.begin"],
+    permission: vi.fn(),
+    invoke: invoke as never,
+    on: vi.fn(() => () => {}) as never,
+  };
+  try {
+    draw(withBrowser, { using: { ...handlers(), askInBrowser } as typeof on });
+    fireEvent.click(await screen.findByRole("button", { name: "Do this in my browser" }));
+    // THE APP NEEDS THE CLICK: the scope is asked for before anything is awaited.
+    expect(invoke).toHaveBeenCalledWith("browser.begin", {
+      title: "Invite the company reader",
+      sites: ["play.google.com"],
+      url: users,
+    });
+    await waitFor(() =>
+      expect(askInBrowser).toHaveBeenCalledWith(
+        { card_id: "plan-1", step: "reader", scope_id: "6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f" },
+        "Do the plan step “Invite the company reader” in my browser.",
+      ),
+    );
+  } finally {
+    delete window.crewletDesktop;
+  }
+});

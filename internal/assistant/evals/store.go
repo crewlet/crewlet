@@ -549,8 +549,9 @@ func (s *Store) CloseTurn(_ context.Context, w assistant.Write, turn uuid.UUID, 
 }
 
 // ParkedPast implements [assistant.Transcripts]: the parked turns none of
-// whose proposals expires after now, oldest first.
-func (s *Store) ParkedPast(_ context.Context, now time.Time, limit int) ([]assistantdomain.TurnRef, error) {
+// whose proposals holds them at now, oldest first.
+func (s *Store) ParkedPast(_ context.Context, now time.Time, browser assistantdomain.BrowserCutoffs,
+	limit int) ([]assistantdomain.TurnRef, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var due []*storedTurn
@@ -561,7 +562,9 @@ func (s *Store) ParkedPast(_ context.Context, now time.Time, limit int) ([]assis
 		}
 		live := false
 		for _, p := range s.proposals {
-			live = live || (p.Turn == id && p.ExpiresAt.After(now))
+			if p.Turn == id && holds(p, now, browser) {
+				live = true
+			}
 		}
 		if !live {
 			due = append(due, t)
@@ -574,6 +577,27 @@ func (s *Store) ParkedPast(_ context.Context, now time.Time, limit int) ([]assis
 			Turn: t.ID})
 	}
 	return out, nil
+}
+
+// holds reports whether p holds its parked turn at now, as the domain's
+// nomination decides it.
+func holds(p assistantdomain.Proposal, now time.Time, browser assistantdomain.BrowserCutoffs) bool {
+	claimed := p.Scope == wire.ScopeBrowser && p.State == wire.ProposalApplying
+	if !p.ExpiresAt.After(now) && !claimed {
+		return false
+	}
+	if p.Scope != wire.ScopeBrowser {
+		return true
+	}
+	switch {
+	case p.State == wire.ProposalApproved:
+		return p.CreatedAt.After(browser.Unclaimed)
+	case claimed && p.Path == browser.HandoffPath:
+		return p.DecidedAt.After(browser.Handoff)
+	case claimed:
+		return p.DecidedAt.After(browser.Step)
+	}
+	return true
 }
 
 // FailCloses makes the next n closes fail with an outcome nobody can confirm.

@@ -106,7 +106,7 @@ const taken = new Set<string>();
  */
 const REPORT_ATTEMPTS = 3;
 
-function sendReport(
+export function sendReport(
   actionId: string,
   body: AssistantActionReport,
   opKey: string,
@@ -187,7 +187,7 @@ export function changedNothing(state: ActionLocalState): boolean {
  * each wait the engine names; any other failure is thrown at once, and the
  * last attempt's once the attempts are spent.
  */
-async function sendOnce(
+export async function sendOnce(
   actionId: string,
   body: AssistantActionReport,
   report: NonNullable<ActionDeps["report"]>,

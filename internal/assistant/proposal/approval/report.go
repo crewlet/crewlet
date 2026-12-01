@@ -52,10 +52,17 @@ func (a *Approver) Report(ctx context.Context, r Report) (wire.ActionAnswer, err
 	if err != nil {
 		return wire.ActionAnswer{}, err
 	}
-	if p.Scope != wire.ScopePage {
+	if p.Scope != wire.ScopePage && p.Scope != wire.ScopeBrowser {
 		// A SERVER WRITE IS NOT THE PAGE'S TO REPORT: its outcome is the
 		// act route's answer. Not found, because no page action has this id.
 		return wire.ActionAnswer{}, ErrNotFound
+	}
+	if p.Scope == wire.ScopeBrowser {
+		return a.browserReport(ctx, d, p, r.Report)
+	}
+	if r.Report.Browser != nil || r.Report.State == wire.ActionUnanswered {
+		return wire.ActionAnswer{}, fmt.Errorf("%w: a page action's report carries no browser "+
+			"answer", ErrInvalidReport)
 	}
 	if r.Report.State == wire.ActionApplying {
 		if r.Report.Revision != p.SourceRevision {
@@ -65,6 +72,75 @@ func (a *Approver) Report(ctx context.Context, r Report) (wire.ActionAnswer, err
 	}
 	return a.reported(ctx, d, p, r.Report)
 }
+
+// browserReport is a tab's claim on, report of, or lapse of a browser call
+// (ADR-0186). THE CLAIM WINDOW IS THE SERVER'S: a claim inside it is the
+// arbitrated move to applying; past it no tab may claim, and the first tab to
+// say nobody here can run it, or to claim too late, settles the call failed
+// and resumes the turn so its model guides the person instead.
+func (a *Approver) browserReport(ctx context.Context, d decider, p assistantdomain.Proposal,
+	report wire.ActionReport) (wire.ActionAnswer, error) {
+
+	if report.Browser != nil {
+		if err := report.Browser.Validate(); err != nil {
+			return wire.ActionAnswer{}, fmt.Errorf("%w: %w", ErrInvalidReport, err)
+		}
+	}
+	open := a.d.Now().Before(proposal.ClaimBy(p))
+	switch report.State {
+	case wire.ActionApplying:
+		if !open {
+			if _, err := a.unanswered(ctx, d, p); err != nil {
+				return wire.ActionAnswer{}, err
+			}
+			return wire.ActionAnswer{}, &Decided{State: wire.ProposalFailed}
+		}
+		return a.claim(ctx, d, p)
+	case wire.ActionUnanswered:
+		if open {
+			return wire.ActionAnswer{}, ErrNotDue
+		}
+		return a.unanswered(ctx, d, p)
+	case wire.ActionApplied, wire.ActionBlocked:
+		if report.Browser == nil {
+			return wire.ActionAnswer{}, fmt.Errorf("%w: a browser call's report carries the "+
+				"browser's answer", ErrInvalidReport)
+		}
+		return a.reported(ctx, d, p, report)
+	}
+	return wire.ActionAnswer{}, fmt.Errorf("%w: a browser call is claimed, then applied or "+
+		"blocked, or reported unanswered; not %s", ErrInvalidReport, report.State)
+}
+
+// unanswered settles a browser call no tab claimed in its window as failed
+// and resumes its turn with that, on the reporting request's grant.
+func (a *Approver) unanswered(ctx context.Context, d decider, p assistantdomain.Proposal) (wire.ActionAnswer, error) {
+	to, err := proposal.Next(wire.ProposalApproved, proposal.EventUnanswered)
+	if err != nil {
+		return wire.ActionAnswer{}, err
+	}
+	failure := &wire.Failure{Refusal: wire.Refusal{Code: CodeUnanswered,
+		Message: "No browser answered this step, so nothing was done in the browser."}}
+	if _, err := a.move(ctx, d.call("unanswered"), p.ID, assistantdomain.ProposalMove{
+		From: wire.ProposalApproved, To: to, Failure: failure, RefusalCode: CodeUnanswered}); err != nil {
+		if errors.Is(err, ErrAlreadyDecided) {
+			return wire.ActionAnswer{}, ErrActionClaimed
+		}
+		return wire.ActionAnswer{}, err
+	}
+	if read, err := a.d.Grants.Read(ctx, p.Conversation, p.Turn); err == nil {
+		a.resume(ctx, Resumption{Owner: d.person.ID, Page: d.page, Conversation: p.Conversation,
+			Turn: p.Turn, Proposal: p.ID, Read: read, State: to, Failure: failure,
+			ClientReported: true, Card: proposal.CardAt(p, to, nil, failure)})
+	} else {
+		log.InfoContext(ctx, "assistant_browser_unanswered_not_resumed", "proposal", p.ID,
+			"error", err)
+	}
+	return wire.ActionAnswer{ActionID: p.ID, State: wire.ActionUnanswered}, nil
+}
+
+// CodeUnanswered is the refusal of a browser call no tab claimed in time.
+const CodeUnanswered = "browser_unanswered"
 
 // claim takes an approved page action for one tab.
 func (a *Approver) claim(ctx context.Context, d decider, p assistantdomain.Proposal) (wire.ActionAnswer, error) {
@@ -187,7 +263,7 @@ func (a *Approver) reported(ctx context.Context, d decider, p assistantdomain.Pr
 	if read, err := a.d.Grants.Read(ctx, p.Conversation, p.Turn); err == nil {
 		a.resume(ctx, Resumption{Owner: d.person.ID, Page: d.page, Conversation: p.Conversation,
 			Turn: p.Turn, Proposal: p.ID, Read: read, State: to, Receipt: receipt,
-			Failure: failure, ClientReported: true,
+			Failure: failure, ClientReported: true, Browser: report.Browser,
 			Card: proposal.CardAt(p, to, receipt, failure)})
 	} else {
 		log.InfoContext(ctx, "assistant_page_report_not_resumed", "proposal", p.ID,

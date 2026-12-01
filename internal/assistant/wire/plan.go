@@ -95,6 +95,9 @@ type PlanStep struct {
 	ValueSaid string `json:"value_said,omitempty"`
 	// Outside is the vendor page an outside step is taken at.
 	Outside *OpenOutsideCard `json:"outside,omitempty"`
+	// Browser is how the outside step is worked in the person's desktop
+	// browser, absent for any other step.
+	Browser *PlanBrowser `json:"browser,omitempty"`
 	// Copy are the values the person copies to the vendor (an identity's
 	// email and the role to give it).
 	Copy []PlanCopy `json:"copy,omitempty"`
@@ -295,6 +298,14 @@ func (p *PlanCard) validate() error {
 		}
 		if s.Outside != nil {
 			if err := s.Outside.validate(); err != nil {
+				return err
+			}
+		}
+		if s.Browser != nil && (s.Kind != PlanOutside || s.Outside == nil) {
+			return fmt.Errorf("%w: only an outside step with its page is worked in a browser", ErrInvalid)
+		}
+		if s.Browser != nil {
+			if err := s.Browser.validate(); err != nil {
 				return err
 			}
 		}

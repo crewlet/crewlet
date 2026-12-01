@@ -126,7 +126,7 @@ func (s *surface) AnnotationsOf(name string) mcp.Annotations {
 // parked turn waits on one decision.
 func (s *surface) Detached(name string) bool {
 	switch s.byName[name].Kind {
-	case catalog.KindWrite, catalog.KindPageAction:
+	case catalog.KindWrite, catalog.KindPageAction, catalog.KindBrowser:
 		return true
 	}
 	return false
@@ -170,6 +170,8 @@ func (s *surface) Execute(ctx context.Context, call llm.ToolCall) (toolloop.Tool
 		return s.docs(ctx, tool, call.Arguments)
 	case catalog.KindBrief:
 		return s.answerBrief(ctx, tool, call.Arguments)
+	case catalog.KindBrowser:
+		return s.browse(ctx, tool, call.Arguments)
 	}
 	return failed(mcp.RefusalInternalError, "This tool cannot be used here."), nil
 }
@@ -541,13 +543,19 @@ func (s *surface) applyAtOnce(ctx context.Context, step stepClock,
 	}
 	action := proposal.PageAction(drafted.Proposal, drafted.Path, drafted.SourceRevision,
 		drafted.Body, confirm)
+	waiting, asked := "Reading your screen", "Asked the person's screen for what it shows now."
+	if drafted.Scope == wire.ScopeBrowser {
+		action = proposal.BrowserAction(drafted.Proposal, drafted.Path, drafted.SourceRevision,
+			drafted.Body)
+		waiting, asked = "Waiting for your browser", "Asked the person's browser; the turn "+
+			"waits for its answer."
+	}
 	if reads {
 		s.t.mu.Lock()
 		s.t.afterPark = append(s.t.afterPark, wire.Frame{Kind: wire.EventAction, Action: &action})
 		s.t.mu.Unlock()
-		s.t.stepEnd(ctx, step, wire.StepWaiting, "Reading your screen", nil, 0, 0)
-		return toolloop.ToolResult{Output: "Asked the person's screen for what it shows now.",
-			Suspend: true}, nil
+		s.t.stepEnd(ctx, step, wire.StepWaiting, waiting, nil, 0, 0)
+		return toolloop.ToolResult{Output: asked, Suspend: true}, nil
 	}
 	s.t.emit(wire.Frame{Kind: wire.EventAction, Action: &action})
 	s.t.stepEnd(ctx, step, wire.StepDone, "Applied on your screen", nil, 0, 0)

@@ -208,6 +208,8 @@ func TestEveryProposalMoveIsOneTheStateMachineAllows(t *testing.T) {
 		wire.ProposalApproved: {
 			proposal.EventExecute: wire.ProposalExecuting, proposal.EventClaim: wire.ProposalApplying,
 			proposal.EventUnknown: wire.ProposalUnknown, proposal.EventPageStale: wire.ProposalStale,
+			// A browser call: unclaimed past its window, or taken back by a Stop.
+			proposal.EventUnanswered: wire.ProposalFailed, proposal.EventStop: wire.ProposalDeclined,
 		},
 		wire.ProposalExecuting: {
 			proposal.EventApplied: wire.ProposalApplied, proposal.EventRefused: wire.ProposalFailed,
@@ -273,8 +275,9 @@ func TestAProposalsStateNowIsDecidedOnRead(t *testing.T) {
 }
 
 // A PARKED TURN LAPSES ONLY WHEN NOTHING CAN MOVE IT: every proposal settled
-// at now, or a page action the page never reported past its expiry. A write in
-// doubt keeps the turn for the person's Retry.
+// at now, a page action the page never reported past its expiry, or a browser
+// call no tab claimed in its window. A write in doubt keeps the turn for the
+// person's Retry.
 func TestAParkedTurnLapsesWhenNoneOfItsProposalsCanMove(t *testing.T) {
 	t.Parallel()
 	waiting := assistantdomain.Proposal{Scope: wire.ScopeServer, State: wire.ProposalProposed,
@@ -302,6 +305,33 @@ func TestAParkedTurnLapsesWhenNoneOfItsProposalsCanMove(t *testing.T) {
 				ExpiresAt: noon}}, noon.Add(-time.Second), false},
 		{"settled proposals", []assistantdomain.Proposal{
 			{State: wire.ProposalApplied}, {State: wire.ProposalDeclined}}, noon, true},
+		// A BROWSER CALL waits for a claim only within its window, and for
+		// its report until its expiry (ADR-0186).
+		{"a browser call unclaimed inside its window and grace", []assistantdomain.Proposal{{
+			Scope: wire.ScopeBrowser, State: wire.ProposalApproved, CreatedAt: noon,
+			ExpiresAt: noon.Add(proposal.TTL)}},
+			noon.Add(proposal.BrowserClaimWindow + proposal.BrowserLapseGrace - time.Second), false},
+		{"a browser call no tab claimed in its window and grace", []assistantdomain.Proposal{{
+			Scope: wire.ScopeBrowser, State: wire.ProposalApproved, CreatedAt: noon,
+			ExpiresAt: noon.Add(proposal.TTL)}}, noon.Add(proposal.BrowserClaimWindow + proposal.BrowserLapseGrace), true},
+		{"a claimed browser step inside its report window", []assistantdomain.Proposal{{
+			Scope: wire.ScopeBrowser, State: wire.ProposalApplying, CreatedAt: noon, DecidedAt: noon,
+			Path: proposal.BrowserActionPath + "browser.act", ExpiresAt: noon.Add(proposal.TTL)}},
+			noon.Add(proposal.BrowserStepWindow + proposal.BrowserLapseGrace - time.Second), false},
+		{"a claimed browser step never reported past its report window", []assistantdomain.Proposal{{
+			Scope: wire.ScopeBrowser, State: wire.ProposalApplying, CreatedAt: noon, DecidedAt: noon,
+			Path: proposal.BrowserActionPath + "browser.act", ExpiresAt: noon.Add(proposal.TTL)}},
+			noon.Add(proposal.BrowserStepWindow + proposal.BrowserLapseGrace), true},
+		{"a hand-off the person is still signing in through, past the proposal's own expiry",
+			[]assistantdomain.Proposal{{Scope: wire.ScopeBrowser, State: wire.ProposalApplying,
+				CreatedAt: noon, DecidedAt: noon.Add(10 * time.Minute),
+				Path: proposal.BrowserActionPath + "browser.handoff", ExpiresAt: noon.Add(proposal.TTL)}},
+			noon.Add(20 * time.Minute), false},
+		{"a hand-off never reported past its report window", []assistantdomain.Proposal{{
+			Scope: wire.ScopeBrowser, State: wire.ProposalApplying, CreatedAt: noon,
+			DecidedAt: noon.Add(10 * time.Minute), Path: proposal.BrowserActionPath + "browser.handoff",
+			ExpiresAt: noon.Add(proposal.TTL)}},
+			noon.Add(10*time.Minute + proposal.BrowserHandoffWindow + proposal.BrowserLapseGrace), true},
 	}
 	for _, c := range cases {
 		if got := proposal.Lapsed(c.ps, c.at); got != c.want {
