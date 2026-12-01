@@ -230,7 +230,7 @@ services:
     # pull` via the floating minor tag; take a MAJOR bump deliberately,
     # since an existing mattermost-pgdata volume will not open under a
     # newer major without a pg_upgrade or dump/restore.
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     profiles: [mattermost]
     environment:
       POSTGRES_USER: mmuser
