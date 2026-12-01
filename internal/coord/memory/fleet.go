@@ -183,6 +183,9 @@ type Fleet struct {
 	// googleIdentities are each seat's Google growth identity, by handle.
 	googleIdentities entryRecords[coord.GoogleIdentity, coord.GoogleIdentity]
 
+	// operatorLimits is the company's operator limits, nil until written.
+	operatorLimits *coord.OperatorLimits
+
 	// version is the one counter every versioned write draws from, sandbox
 	// runs, mailbox records, chat read records, trim holds and Home boards alike. Store-wide rather
 	// than per record, as a KV revision is, so a record deleted and created
