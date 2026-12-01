@@ -186,14 +186,22 @@ func TestVerifyHoldsTheBuildToItsTag(t *testing.T) {
 }
 
 func TestEverySubcommandRefusesAMalformedCall(t *testing.T) {
-	none := func() ([]string, error) { return []string{"v0.1.0"}, nil }
+	ctx := t.Context()
 	for _, args := range [][]string{nil, {"tag"}, {"check"}, {"check", "a", "b"}, {"next"}, {"verify"}, {"verify", "-x", "dist"}} {
-		if err := run(args, &bytes.Buffer{}, none); err == nil {
+		if err := run(ctx, args, strings.NewReader("v0.1.0\n"), &bytes.Buffer{}); err == nil {
 			t.Errorf("run(%q) succeeded, want the usage", args)
 		}
 	}
+}
+
+// The tags arrive as `git tag --list` prints them, one per line.
+func TestTheExistingTagsAreReadFromStdin(t *testing.T) {
+	ctx := t.Context()
 	var out bytes.Buffer
-	if err := run([]string{"next", "minor"}, &out, none); err != nil || out.String() != "v0.2.0\n" {
+	if err := run(ctx, []string{"next", "minor"}, strings.NewReader("v0.1.0\nv0.1.1\n"), &out); err != nil || out.String() != "v0.2.0\n" {
 		t.Errorf("run(next minor) = %q, %v, want v0.2.0", out.String(), err)
+	}
+	if err := run(ctx, []string{"check", "v0.1.1"}, strings.NewReader("v0.1.0\nv0.1.1\nv0.1.2\n"), &out); err == nil {
+		t.Error("run(check v0.1.1) after v0.1.2 succeeded, want it refused")
 	}
 }

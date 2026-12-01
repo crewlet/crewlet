@@ -184,9 +184,9 @@ jobs:
         id: tag
         run: |
           set -euo pipefail
-          tag="$(go run ./scripts/releasetag next minor)"
+          tag="$(git tag --list 'v*' | go run ./scripts/releasetag next minor)"
           git tag "${tag}"
-          go run ./scripts/releasetag check "${tag}"
+          git tag --list 'v*' | go run ./scripts/releasetag check "${tag}"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
 
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
@@ -253,7 +253,7 @@ jobs:
       - name: Hold the tag to semver and to main
         run: |
           set -euo pipefail
-          go run ./scripts/releasetag check "${GITHUB_REF_NAME}"
+          git tag --list 'v*' | go run ./scripts/releasetag check "${GITHUB_REF_NAME}"
           git merge-base --is-ancestor "${GITHUB_SHA}" origin/main || {
             echo "::error::${GITHUB_REF_NAME} is not on main: tag a commit main has merged (RELEASING.md)"
             exit 1

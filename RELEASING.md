@@ -91,14 +91,16 @@ provenance the OIDC identity carries and produces binaries nobody checksummed.
    stable, which is its own decision and its own release.
 
    **The tag must be the next version.** The publish job runs
-   `go run ./scripts/releasetag check <tag>` before it builds anything, and
+   `git tag --list 'v*' | go run ./scripts/releasetag check <tag>` before it
+   builds anything, and
    refuses a tag that is not `v` plus a SemVer version without build metadata
    (the tag is also the image tag, which cannot hold `+`), whose
    `MAJOR.MINOR.PATCH` is not the next patch, minor or major after the newest
    stable release, or that does not sort above an earlier pre-release of its
    own version. So `v0.20.0` typed for `v0.2.0` is refused, and a patch of the
    stable line stays open while the next minor is in release candidates.
-   `go run ./scripts/releasetag next minor` (or `patch`) prints the next one.
+   `git tag --list 'v*' | go run ./scripts/releasetag next minor` (or `patch`)
+   prints the next one.
 
    While the major number is `0`, a **break in a surface an earlier tag
    shipped** moves the minor too, and merits a paragraph in `release.header`
@@ -238,7 +240,7 @@ what the provenance names. It builds no image (`dockers_v2` builds in the
 publish phase it skips); the snapshot job does. To run it locally:
 
 ```bash
-tag="$(go run ./scripts/releasetag next minor)"
+tag="$(git tag --list 'v*' | go run ./scripts/releasetag next minor)"
 git tag "$tag"                       # never push it
 echo "dry run" > /tmp/notes.md
 goreleaser release --clean --skip=publish,sign --release-notes /tmp/notes.md

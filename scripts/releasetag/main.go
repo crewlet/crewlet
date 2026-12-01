@@ -2,10 +2,13 @@
 // what goreleaser built for it. release.yml runs it in every job; RELEASING.md
 // is the runbook.
 //
-//	releasetag check <tag>           refuse a tag that is not the next release
-//	releasetag next minor|patch      print the tag the next release would take
-//	releasetag verify [-tag <tag>] <dist>
-//	                                 check goreleaser's output in <dist>
+//	git tag --list 'v*' | releasetag check <tag>       refuse a tag that is not the next release
+//	git tag --list 'v*' | releasetag next minor|patch  print the tag the next release takes
+//	releasetag verify [-tag <tag>] <dist>              check goreleaser's output in <dist>
+//
+// The existing tags arrive on stdin, one per line, rather than from a git this
+// command runs: the engine's only git is gitproc's pool, and a release check
+// needs no more than the list.
 //
 // # What a release tag is
 //
@@ -37,6 +40,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -52,7 +56,7 @@ import (
 )
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout, gitTags); err != nil {
+	if err := run(context.Background(), os.Args[1:], os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "releasetag:", err)
 		os.Exit(1)
 	}
@@ -60,7 +64,8 @@ func main() {
 
 const usage = "usage: releasetag check <tag> | next minor|patch | verify [-tag <tag>] <dist>"
 
-func run(args []string, out io.Writer, tags func() ([]string, error)) error {
+func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	tags := func() ([]string, error) { return readTags(in) }
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -99,7 +104,10 @@ func run(args []string, out io.Writer, tags func() ([]string, error)) error {
 		if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 1 {
 			return errors.New(usage)
 		}
-		report, err := Verify(fs.Arg(0), *tag, runBinary)
+		report, err := Verify(fs.Arg(0), *tag, func(path string) (string, error) {
+			out, err := exec.CommandContext(ctx, path, "--version").Output()
+			return string(out), err
+		})
 		if err != nil {
 			return err
 		}
@@ -109,14 +117,14 @@ func run(args []string, out io.Writer, tags func() ([]string, error)) error {
 	return errors.New(usage)
 }
 
-// gitTags lists the repository's `v*` tags. The workflow checks out with full
-// history and tags, which is what makes this the set of releases.
-func gitTags() ([]string, error) {
-	out, err := exec.Command("git", "tag", "--list", "v*").Output()
+// readTags reads the existing tags, one per line. The workflow checks out with
+// full history and tags, which is what makes them the set of releases.
+func readTags(in io.Reader) ([]string, error) {
+	b, err := io.ReadAll(in)
 	if err != nil {
-		return nil, fmt.Errorf("listing the v* tags: %w (run inside a full clone)", err)
+		return nil, fmt.Errorf("reading the existing tags from stdin: %w", err)
 	}
-	return strings.Fields(string(out)), nil
+	return strings.Fields(string(b)), nil
 }
 
 // Version is one parsed release tag.
@@ -389,9 +397,4 @@ func checksummed(path string) (map[string]bool, error) {
 		}
 	}
 	return names, sc.Err()
-}
-
-func runBinary(path string) (string, error) {
-	out, err := exec.Command(path, "--version").Output()
-	return string(out), err
 }
