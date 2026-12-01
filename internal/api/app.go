@@ -117,9 +117,10 @@ type App struct {
 
 	// operate, operateStaging and operateDrain are the operate surface's,
 	// set where Tier A serves the grant (operate.go).
-	operate        OperateSources
-	operateStaging string
-	operateDrain   *operateDrain
+	operate            OperateSources
+	operateStaging     string
+	operateBackupLimit int
+	operateDrain       *operateDrain
 	// objects moves the company's files to an S3 bucket (see objectsmigrate.go).
 	objects objectsMigrator
 

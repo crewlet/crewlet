@@ -273,7 +273,9 @@ func (a *API) validate(path Path, serving, ingress bool) error {
 	}
 	p.wrap(a.validateExternalURL(path, serving))
 	for i, block := range a.TrustedProxies {
-		p.wrap(checkTrustedProxy(idx(at(path, "trusted_proxies"), i), block))
+		p.wrap(checkBlock(idx(at(path, "trusted_proxies"), i), block,
+			"trusts every caller, so anyone could fake their address. List your "+
+				"proxies' address block instead, e.g. 10.0.0.0/8"))
 	}
 	p.wrap(a.Public.validate(at(path, "public"), ingress))
 	p.wrap(a.Artifacts.validate(at(path, "artifacts"), a, ingress))
@@ -363,7 +365,8 @@ func checkExternalURL(path Path, raw, why, reachedBy string) error {
 	return p.err()
 }
 
-// checkTrustedProxy refuses an entry that cannot mean what it says.
+// checkBlock refuses an address block that cannot mean what it says;
+// everyone is why a zero-length prefix is refused where it is listed.
 //
 // # Why a bare address is refused rather than widened to a /32
 //
@@ -373,7 +376,7 @@ func checkExternalURL(path Path, raw, why, reachedBy string) error {
 // subnet; guessing the block is a catastrophe in the other direction. So
 // neither is guessed: the message names the /32 spelling and the operator
 // writes what they meant.
-func checkTrustedProxy(path Path, block string) error {
+func checkBlock(path Path, block, everyone string) error {
 	var p problems
 	entry := strings.TrimSpace(block)
 	switch {
@@ -403,19 +406,13 @@ func checkTrustedProxy(path Path, block string) error {
 					"prefix length, e.g. 10.0.0.0/8", entry, err)
 			break
 		}
-		// EVERYTHING IS NOT A PROXY. A zero-length prefix says every
-		// peer's forwarded header is believed, which is the same as
-		// having no client address at all: anyone may state their own,
-		// so the throttle bucket, the audit row and every per-source
-		// rule are chosen by the caller. It is refused rather than
-		// warned about because there is no deployment it is right for
-		// — a proxy in front of everything is still a finite set of
-		// addresses.
+		// A ZERO-LENGTH PREFIX IS EVERY ADDRESS: as trusted proxies, anyone
+		// may state their own client address (and so choose their throttle
+		// bucket and audit row); as operate's allowed sources, anyone may
+		// call. Refused, never warned about: the hosts in front of a node
+		// are always a finite set.
 		if prefix.Bits() == 0 {
-			p.add(path, ErrShape,
-				"%q trusts every caller, so anyone could fake their address. "+
-					"List your proxies' address block instead, e.g. 10.0.0.0/8",
-				entry)
+			p.add(path, ErrShape, "%q %s", entry, everyone)
 		}
 		if prefix.Addr() != prefix.Masked().Addr() {
 			p.add(path, ErrShape,

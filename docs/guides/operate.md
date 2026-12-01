@@ -15,12 +15,14 @@ Whatever runs an engine for a company (an orchestrator, a Kubernetes operator, a
    # crewlet.yaml (Tier A)
    operate:
      credential_sha256: "${CREWLET_OPERATE_CREDENTIAL_SHA256}"
+     allowed_sources: [10.0.0.0/8]   # where whatever runs the engine calls from
      backup_dir: /var/lib/crewlet/operate-backups
+     backup_limit: 3                 # the default
    ```
 
 3. Restart the node, and present the credential as `Authorization: Bearer <credential>` on every operate request.
 
-The digest opens nothing, so a rendered Tier A file, its backups and a log of it hold no credential. A credential under the 26-character floor is never admitted, even where its digest is set. To rotate, set the new digest and restart: the old credential stops working at that restart. With no `operate` block, no `/operate/` route exists and each answers `404 no_route`.
+The digest opens nothing, so a rendered Tier A file, its backups and a log of it hold no credential. A credential under the 26-character floor is never admitted, even where its digest is set, and one that is also an `api.auth.tokens` value is refused at start. The routes answer only the address blocks `allowed_sources` lists, judged on the client address as the rest of the API judges it (through `api.trusted_proxies`); every other caller meets an unserved path. To rotate, set the new digest and restart: the old credential stops working at that restart. With no `operate` block, no `/operate/` route exists and each answers `404 no_route`.
 
 ## Versions and the capabilities document
 
@@ -48,23 +50,24 @@ Every route below needs the grant. What it reads is how the company runs; what i
 | Route | Answers |
 |---|---|
 | `GET /operate/v1/health` | `health`, the body `/health` answers ([the health envelope](../reference/api-endpoints.md#the-health-envelope)), and `readiness`, the body `/ready` answers, read together. |
-| `GET /operate/v1/revision` | The active revision: `revision_id`, `parent_revision_id`, `created_at`, `activated_at`, and the `document`, credentials masked as `GET /config` masks them. `503 no_active_revision` before the first. |
+| `GET /operate/v1/revision` | The active revision: `revision_id`, `parent_revision_id`, `created_at`, `activated_at`, and `document_sha256`, the SHA-256 of its document as `GET /config` answers it, which moves exactly when the document does. Never the document, which holds the company's people, accounts and words. `503 no_active_revision` before the first. |
 | `GET /operate/v1/fleet` | The answer [`GET /fleet`](../reference/api-endpoints.md#get-fleet) gives an administrator, whole: every live node, its roles, posture, drain and the revision it runs, and which node holds each seat. |
 | `GET /operate/v1/integrations` | `integrations`: each integration tool's `key`, `state` (`connected`; `attention`, a person has to act; `not_connected`, not working yet with nobody to act; `not_in_use`) and `label`, the state in words. No ids, addresses or vendor wording. |
 | `GET /operate/v1/usage` | Model usage per company day, every seat and person summed: `since`, `until`, and `days`, each `day` with its tokens, cache share, calls and reported cost. The window is `days=N` (1 to 90) or `since` and `until` (two company dates, both inclusive), as the spend questions take it; without one, today. A day with no usage is absent. |
 | `GET /operate/v1/members` | One page of the company's people: `members`, each `id`, `role` (`admin` or `member`), `state` (`invited`, `enrolling`, `active`, `suspended`, `retired`) and `updated_at`, and `next`, the `?after=` of the following page, absent at the end. `?limit=` is 50 by default and at most 200. Service accounts are not members and are left out. |
 | `GET /operate/v1/schedule` | `next_fire_at`: the soonest any schedule fires next, absent when none will. |
-| `POST /operate/v1/backup` | A backup, as [`POST /backup`](../reference/api-endpoints.md#post-backup) takes one, into a new directory under `operate.backup_dir` named for its UTC start (`20261201T083000.000000000Z`). The caller names no path. It answers and refuses as `POST /backup` does and is recorded in the same audit. |
+| `POST /operate/v1/backup` | A backup, as [`POST /backup`](../reference/api-endpoints.md#post-backup) takes one, into a new directory under `operate.backup_dir` named for its UTC start (`20261201T083000.000000000Z`). The caller names no path. With `operate.backup_limit` such directories already there, it is refused `409 backup_limit` and writes nothing: move one away or remove it first. A `backup_dir` that cannot take a backup is `500 backup_failed` with a fixed hint, its path in this node's log alone. Otherwise it answers and refuses as `POST /backup` does, and is recorded in the same audit with the caller's address. |
 | `POST /operate/v1/drain` | `202 {"draining": true}` at once, and the node begins the drain SIGTERM begins: it takes no new work, lets running turns finish and hands its seats back, while it keeps serving. One way: only a restart ends it. `/ready` and the health read say how far it has got. Asked again, it answers the same. |
 | `POST /operate/v1/stop-boxes` | Ends every running executor box of the seats this node holds: `seats`, the seats stopped, and `failed`, those it could not stop yet (ask again). It pauses no seat, so a seat's next turn may start a box again; after a drain, none does. A seat held by another node is that node's to stop. |
 
-A write is recorded as `operate`, of kind `operator`: a name no login can take, so nothing a person, token or service account did is ever filed under it.
+A write is recorded as `operate`, of kind `operator`: a name no login can take, so nothing a person, token or service account did is ever filed under it. A drain and a stop of every box each leave an `operator_acted` record on the runtime audit (transport `operate`, the caller's `remote` address, and for a stop the `count` of seats), and a backup its `backup_requested` record.
 
 ## Refusals
 
 Every refusal is the [one envelope](../reference/api-endpoints.md#every-refusal-is-one-envelope).
 
-- **`401 invalid_token`** for anything but the grant: no credential, a wrong one, an `api.auth.tokens` token, a person's or a service account's access token, or a signed-in session. Which operate routes exist is the grant's to learn, so an unknown one is the same `401` without it, and `404 no_route` with it.
+- **`404 no_route`** for a caller outside `allowed_sources`, whatever it presents, logged as `operate_refused_source`.
+- **`401 invalid_token`** for anything but the grant: no credential, a wrong one, an `api.auth.tokens` token, a person's or a service account's access token, or a signed-in session. A credential refused here counts as a failed attempt on the audit trail's per-source failure row, as one the guard refuses does; a request that presented nothing does not. Which operate routes exist is the grant's to learn, so an unknown one is the same `401` without it, and `404 no_route` with it.
 - **The grant opens nothing else.** Presented on any other route it is a bearer the engine does not know: `401`.
 - **No answer is stored.** Every response under `/operate/` carries `Cache-Control: no-store`, refusals included.
 - **During a drain** the operate routes are all served, writes included: a backup after the drain is the copy to roll back to, and the stop of every box ends what the drain does not wait for (see [During a drain](../reference/api-endpoints.md#during-a-drain)).

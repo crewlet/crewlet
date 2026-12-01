@@ -67,12 +67,14 @@ func (a *App) serveBackup(w http.ResponseWriter, r *http.Request) {
 	// author, its kind and the credential — read through the one function
 	// every surface attributes a write with, so the audit row and the log
 	// line below cannot name two different people.
-	a.takeBackup(w, r, auth.AttributionOf(r.Context()), dir)
+	a.takeBackup(w, r, auth.AttributionOf(r.Context()), dir, true)
 }
 
 // takeBackup takes a backup into dir for by, audits it and answers it: the
-// one path POST /backup and the operate surface's backup share.
-func (a *App) takeBackup(w http.ResponseWriter, r *http.Request, by iam.Actor, dir string) {
+// one path POST /backup and the operate surface's backup share. named is
+// whether the caller named dir, and so whether a bad one is theirs to fix.
+func (a *App) takeBackup(w http.ResponseWriter, r *http.Request, by iam.Actor, dir string,
+	named bool) {
 	// WithoutCancel: a backup that has begun copying should finish and
 	// leave one coherent artifact rather than a directory abandoned
 	// halfway because the client hung up. The pieces already written are
@@ -100,7 +102,7 @@ func (a *App) takeBackup(w http.ResponseWriter, r *http.Request, by iam.Actor, d
 		// other route here — except the two an operator can actually act
 		// on, which are their own fault and are named.
 		log.Warn("api_backup_failed", "by", by.Name, "operator", by.OperatorID,
-			"dir", dir, "error", err)
+			"dir", dir, "remote", a.guard.Client(r), "error", err)
 		// THE DETAIL IS RETURNED ONLY FOR THE CALLER'S OWN MISTAKE.
 		// Everywhere else on this surface the internal reason goes to
 		// the log alone, and that holds here: a copy that failed on the
@@ -110,6 +112,11 @@ func (a *App) takeBackup(w http.ResponseWriter, r *http.Request, by iam.Actor, d
 		// process, and sending them to the engine's logs to find it
 		// would be the wrong instruction.
 		refusal := backupRefusal(err)
+		if !named && errors.Is(err, backup.ErrBadDestination) {
+			// A DIRECTORY TIER A NAMED is the deployment's to fix, and its
+			// path is this host's: a fixed hint, the reason in the log.
+			refusal = unnamedDestination
+		}
 		switch {
 		case refusal.retryAfter > 0:
 			// A STATE THAT CLEARS, with the wait it clears in: a 503
@@ -129,7 +136,7 @@ func (a *App) takeBackup(w http.ResponseWriter, r *http.Request, by iam.Actor, d
 		return
 	}
 	log.Info("backup_taken", "by", by.Name, "operator", by.OperatorID, "dir", dir,
-		"streams", len(manifest.Streams))
+		"remote", a.guard.Client(r), "streams", len(manifest.Streams))
 	writeJSON(w, http.StatusOK, manifest)
 }
 
@@ -146,6 +153,12 @@ type refusal struct {
 	// for every refusal waiting cannot clear.
 	retryAfter int
 }
+
+// unnamedDestination answers a destination Tier A named that cannot take a
+// backup: the node's fault, never the caller's, and no path in the body.
+var unnamedDestination = refusal{status: http.StatusInternalServerError,
+	code: httpjson.CodeBackupFailed,
+	hint: "operate.backup_dir on this node cannot take a backup; this node's log says why"}
 
 // logGapRetry is how soon a backup a log gap refused may be taken again: AT
 // ONCE, since the next take makes a fresh store copy whose position stands past
@@ -231,6 +244,7 @@ func (a *App) auditBackup(r *http.Request, by iam.Actor, dir string,
 		ActorKind:  string(by.Kind),
 		OperatorID: by.OperatorID,
 		Dir:        dir,
+		Remote:     a.guard.Client(r),
 		Outcome:    types.AuditApplied,
 		Streams:    len(manifest.Streams),
 	}
