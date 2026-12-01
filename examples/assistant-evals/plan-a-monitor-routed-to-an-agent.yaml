@@ -49,7 +49,7 @@ expect:
   plan:
     kinds: [outside, change]
     changes: [set_seat_access]
-    screens: [integration-agent]
+    screens: [integration-agents]
     copies: [{value: "sum(last_5m):sum:checkout.errors{env:prod}.as_count() > 20", origin: person}]
   links: [datadog:site/monitors]
   check_offered: true
