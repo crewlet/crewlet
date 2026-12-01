@@ -26,6 +26,9 @@ type PlanState struct {
 	Prepared map[string]uuid.UUID `json:"prepared,omitempty"`
 	// NotNeeded are the change steps whose preview found nothing to change.
 	NotNeeded []string `json:"not_needed,omitempty"`
+	// Runs are how each step's latest run in the person's desktop browser
+	// ended it through browser_end, by step id (ADR-0186).
+	Runs map[string]wire.PlanRun `json:"runs,omitempty"`
 }
 
 // Skips reports whether the person skipped step.

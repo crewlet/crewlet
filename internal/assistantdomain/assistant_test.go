@@ -230,6 +230,39 @@ func TestAPageTitleTheWireTakesIsOneATurnStores(t *testing.T) {
 	}
 }
 
+// A TURN NAMES THE PLAN STEP IT WORKED IN A BROWSER, AND ONLY THAT TURN
+// (ADR-0186): the binding is applied with the turn's open and read back with
+// its row, so a reload draws the turn inside its step; an ordinary turn names
+// none, and a binding with no step is refused. Mutation: drop the columns from
+// the applier or the reader, and this fails.
+func TestATurnNamesThePlanStepItWorkedInABrowser(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	conversation := n.conversation(c, "")
+	bound, plan := uuid.New(), uuid.New()
+	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
+		Conversation: conversation, Turn: bound, Node: n.id,
+		Browser: &wire.TurnBrowser{PlanID: plan, Step: "make-key"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := n.reader.Turn(t.Context(), c.Owner, bound); err != nil || row.Browser == nil ||
+		*row.Browser != (wire.TurnBrowser{PlanID: plan, Step: "make-key"}) {
+		t.Errorf("the bound turn reads back %+v, %v; want its plan step", row.Browser, err)
+	}
+	plain := n.openTurn(c, n.conversation(c, ""))
+	if row, err := n.reader.Turn(t.Context(), c.Owner, plain); err != nil || row.Browser != nil {
+		t.Errorf("an ordinary turn reads back %+v, %v; want no plan step", row.Browser, err)
+	}
+	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
+		Conversation: n.conversation(c, ""), Turn: uuid.New(),
+		Browser: &wire.TurnBrowser{PlanID: plan},
+	}); !errors.Is(err, assistantdomain.ErrInvalid) {
+		t.Errorf("a binding with no step opens a turn: %v", err)
+	}
+}
+
 // ONE TURN AT A TIME IN A CONVERSATION, decided by the broker: a second turn
 // opened while one is running or parked is refused, and closing the first
 // frees the conversation for the next. A turn closes once.

@@ -56,6 +56,9 @@ type NewTurn struct {
 	// Page is the page chip the person's question carried, nil when they
 	// sent it without the page.
 	Page *wire.PageChip
+	// Browser is the plan step the turn works in the person's desktop
+	// browser, nil for any other turn.
+	Browser *wire.TurnBrowser
 }
 
 // TurnEnd is how a turn ended.
@@ -134,6 +137,10 @@ func (w *Writer) OpenTurn(ctx context.Context, c Call, t NewTurn) (int, statelog
 	if err != nil {
 		return 0, statelog.Result{}, err
 	}
+	if b := t.Browser; b != nil && (b.PlanID == uuid.Nil || b.Step == "" || len(b.Step) > TitleMaxBytes) {
+		return 0, statelog.Result{}, invalid("a browser turn names its plan and a step id of at most %d bytes",
+			TitleMaxBytes)
+	}
 	at := w.now()
 	var seq int
 	subject, scope := ConversationSubject(t.Conversation), ScopeSet{Subject: true}
@@ -158,7 +165,7 @@ func (w *Writer) OpenTurn(ctx context.Context, c Call, t NewTurn) (int, statelog
 				V: baseRecordVersion, Turn: t.Turn.String(), Owner: c.Owner.String(),
 				Seq: seq, Node: t.Node, PromptVersion: t.PromptVersion, Model: t.Model,
 				ProviderKey: t.ProviderKey, TraceID: t.TraceID,
-				PageTitleSealed: pageTitle, PageScreen: pageScreen,
+				PageTitleSealed: pageTitle, PageScreen: pageScreen, Browser: t.Browser,
 			}, at)
 		}))
 	return seq, res, err

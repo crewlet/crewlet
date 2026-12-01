@@ -42,9 +42,12 @@ type PlanBrowser struct {
 	Sites []string `json:"sites"`
 	// URL is the page the browser opens first: the step's vendor page.
 	URL string `json:"url"`
-	// Upload is the plan step whose form field takes the file this step
-	// downloads, "" for a step that yields no file.
+	// Upload is the plan step whose page takes the file this step downloads,
+	// "" for a step that yields no file; Field is the setup form's field
+	// there, "" where that page is an agent's identity sheet, which takes
+	// one file.
 	Upload string `json:"upload,omitempty"`
+	Field  string `json:"field,omitempty"`
 }
 
 // validate holds a browser binding to https hosts, a first page on one of
@@ -61,7 +64,61 @@ func (b *PlanBrowser) validate() error {
 	if !strings.HasPrefix(b.URL, "https://") || !slices.Contains(b.Sites, hostOf(b.URL)) {
 		return fmt.Errorf("%w: a step's first browser page is https on one of its sites", ErrInvalid)
 	}
+	if b.Field != "" && b.Upload == "" {
+		return fmt.Errorf("%w: a step's upload field is on its upload step", ErrInvalid)
+	}
 	return nil
+}
+
+// PlanRunSaidMaxRunes bounds a run's line: one sentence under its step.
+const PlanRunSaidMaxRunes = 200
+
+// PlanRun is how a step's latest run in the person's desktop browser ended
+// it through browser_end: the turn and its outcome, which the engine
+// validated. A run whose turn ended any other way left the step as it was.
+type PlanRun struct {
+	TurnID  uuid.UUID      `json:"turn_id"`
+	Outcome PlanRunOutcome `json:"outcome"`
+	// Said is the model's one line: what the step did, or what it needs.
+	Said string `json:"said"`
+}
+
+// PlanRunOutcome is how a run ended its step.
+type PlanRunOutcome string
+
+const (
+	// PlanRunDone is a step the run did, which the plan then counts done.
+	PlanRunDone PlanRunOutcome = "done"
+	// PlanRunNotDone is a step the run could not do; it stays current.
+	PlanRunNotDone PlanRunOutcome = "not_done"
+)
+
+// PlanRunOutcomes are the two.
+var PlanRunOutcomes = []PlanRunOutcome{PlanRunDone, PlanRunNotDone}
+
+// Valid reports whether o is an outcome this build knows.
+func (o PlanRunOutcome) Valid() bool { return slices.Contains(PlanRunOutcomes, o) }
+
+// Validate holds a run to a turn, a known outcome and one bounded line.
+func (r *PlanRun) Validate() error {
+	switch {
+	case r.TurnID == uuid.Nil || !r.Outcome.Valid():
+		return fmt.Errorf("%w: a plan run names its turn and one of %s", ErrInvalid,
+			words.Or(PlanRunOutcomes))
+	case !utf8.ValidString(r.Said) || utf8.RuneCountInString(r.Said) > PlanRunSaidMaxRunes ||
+		strings.ContainsAny(r.Said, "\n\r"):
+		return fmt.Errorf("%w: a plan run's line is one line of at most %d characters", ErrInvalid,
+			PlanRunSaidMaxRunes)
+	}
+	return nil
+}
+
+// TurnBrowser is the plan step a turn worked in the person's desktop browser
+// ([BrowserRequest]), by its plan and step: the drawer draws the turn inside
+// that step.
+type TurnBrowser struct {
+	PlanID uuid.UUID `json:"plan_id"`
+	Step   string    `json:"step"`
 }
 
 // hostOf is an https address's host, "" for anything else.
@@ -162,12 +219,17 @@ type BrowserReport struct {
 	// [BrowserOutlineMaxBytes]; elements carry `[ref=N]`.
 	Outline string `json:"outline,omitempty"`
 	// Attached are the names of the files the step downloaded since the
-	// tab's last report, each put on the plan step's own upload field, and
-	// Downloads those no field took, which the desktop app saved to the
-	// person's Downloads folder.
+	// tab's last report, each put on the plan step's own upload field;
+	// Ready those the tab holds for the plan's upload step, which the
+	// person saves there; and Downloads those no field took, which the
+	// desktop app saved to the person's Downloads folder.
 	Attached  []string `json:"attached,omitempty"`
+	Ready     []string `json:"ready,omitempty"`
 	Downloads []string `json:"downloads,omitempty"`
 }
+
+// Files is how many files the report names.
+func (b *BrowserReport) Files() int { return len(b.Attached) + len(b.Ready) + len(b.Downloads) }
 
 // Validate holds a report to its bounds and a known code.
 func (b *BrowserReport) Validate() error {
@@ -180,10 +242,10 @@ func (b *BrowserReport) Validate() error {
 			BrowserOutlineMaxBytes)
 	case len(b.URL) > PageValueMaxBytes*8 || len(b.Title) > PageValueMaxBytes:
 		return fmt.Errorf("%w: a browser page's address and title are one line each", ErrInvalid)
-	case len(b.Attached)+len(b.Downloads) > BrowserMaxFiles:
+	case b.Files() > BrowserMaxFiles:
 		return fmt.Errorf("%w: a browser report names at most %d files", ErrInvalid, BrowserMaxFiles)
 	}
-	for _, name := range slices.Concat(b.Attached, b.Downloads) {
+	for _, name := range slices.Concat(b.Attached, b.Ready, b.Downloads) {
 		if name == "" || len(name) > BrowserFileNameMaxBytes || strings.ContainsAny(name, "/\\\n\r") ||
 			!utf8.ValidString(name) {
 			return fmt.Errorf("%w: a downloaded file is named by its base name, at most %d bytes",
