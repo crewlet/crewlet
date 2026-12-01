@@ -11,27 +11,28 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// THE SEVEN READS TELL EVERY ROLE APART, from the operation table's roles
+// THE PROBE'S READS TELL EVERY ROLE APART, from the operation table's roles
 // alone: a table change that makes two roles answer alike fails here before a
 // key is ever read as the wrong one.
 func TestTheRoleProbeTellsEveryRoleApart(t *testing.T) {
 	t.Parallel()
 	seen := map[string]string{}
 	for _, role := range probeRoles {
-		answers := make([]probeAnswer, len(probeOps))
+		answers := make([]probeAnswer, len(probes))
 		key := ""
-		for i, id := range probeOps {
-			op, ok := Catalog().Operation(id)
+		for i, pr := range probes {
+			op, ok := Catalog().Operation(pr.op)
 			if !ok || op.Method != "GET" {
-				t.Fatalf("probe %s is not a read of the table", id)
+				t.Fatalf("probe %s is not a read of the table", pr.op)
 			}
-			answers[i] = probeAnswer{op: id, known: true, may: growth.Permits(op, []string{role})}
+			answers[i] = probeAnswer{op: pr.op, known: true, may: growth.Permits(op, []string{role})}
 			if answers[i].may {
 				key += "1"
 			} else {
@@ -157,28 +158,33 @@ func TestASeatsCallsGoAsItsOwnKeyOrAreRefused(t *testing.T) {
 
 // TestEachRoleProbeHoldsApplesRoles pins each role probe to the roles Apple
 // publishes for it, so a table edit that would misread a key fails here.
-// Sources: developer.apple.com/support/roles (the task matrix) and the API's
-// background-assets page; Account Holder from the matrix.
+// Sources: developer.apple.com/support/roles (the task matrix, quoted per
+// probe), the API's background-assets and analytics pages; Access to Reports
+// is a key's role the matrix omits, which the analytics page names.
 func TestEachRoleProbeHoldsApplesRoles(t *testing.T) {
 	t.Parallel()
 	documented := map[string][]string{
-		// "Edit app pricing and availability": Marketing reads it.
-		"apps_appPriceSchedule_getToOneRelated": {RoleAccountHolder, RoleAdmin, RoleAppManager, RoleMarketing},
+		// "Manage webhooks".
+		"apps_webhooks_getToManyRelated": {RoleAccountHolder, RoleAdmin, RoleAppManager},
 		// "one of the following user roles: ADMIN, APP MANAGER, DEVELOPER".
 		"apps_backgroundAssets_getToManyRelated": {RoleAccountHolder, RoleAdmin, RoleAppManager, RoleDeveloper},
-		// "View app analytics", and the Access To Reports permission.
+		// "View app accessibility support".
+		"apps_accessibilityDeclarations_getToManyRelated": {RoleAccountHolder, RoleAdmin, RoleAppManager,
+			RoleDeveloper, RoleMarketing},
+		// "View app analytics"; the API's "ADMIN, SALES AND REPORTS, FINANCE".
 		"apps_analyticsReportRequests_getToManyRelated": {RoleAccountHolder, RoleAdmin, RoleFinance, RoleSales,
 			RoleAccessToReports},
 		// "View payments and financial reports".
 		"financeReports_getCollection": {RoleAccountHolder, RoleAdmin, RoleFinance},
-		// "View crash and energy logs in Xcode Organizer": every role.
+		// "View crash and energy logs in Xcode Organizer": every role of the matrix.
 		"apps_perfPowerMetrics_getToManyRelated": {RoleAccountHolder, RoleAdmin, RoleAppManager, RoleDeveloper,
 			RoleFinance, RoleMarketing, RoleSales, RoleCustomerSupport},
 	}
-	if len(documented) != len(probeOps) {
-		t.Fatalf("%d probes, %d with Apple's roles pinned", len(probeOps), len(documented))
+	if len(documented) != len(probes) {
+		t.Fatalf("%d probes, %d with Apple's roles pinned", len(probes), len(documented))
 	}
-	for _, id := range probeOps {
+	for _, pr := range probes {
+		id := pr.op
 		want, ok := documented[id]
 		if !ok {
 			t.Fatalf("probe %s has no roles Apple publishes pinned here", id)
@@ -187,6 +193,100 @@ func TestEachRoleProbeHoldsApplesRoles(t *testing.T) {
 		got := slices.Sorted(slices.Values(op.Roles))
 		if !slices.Equal(got, slices.Sorted(slices.Values(want))) {
 			t.Errorf("%s: the table gives %v, Apple %v", id, got, want)
+		}
+	}
+}
+
+// EVERY PROBE IS A REQUEST ITS READ TAKES, from Apple's document: limit only
+// where the read pages, its answer's media type, and each required parameter
+// filled from a value the check holds. Only finance reports wait for the
+// vendor number; a new probe needing a value the check never holds fails here.
+//
+// Mutation: send limit to every probe, or leave Accept to JSON, and Apple
+// refuses the request before it reads the role.
+func TestEveryProbeIsARequestItsReadTakes(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC)
+	for _, pr := range probes {
+		shape := readShapes()[pr.op]
+		req, missing := probeRequest(pr.op, "111", probeValues("85012345", now))
+		if missing != "" {
+			t.Fatalf("%s cannot be made: no %s", pr.op, missing)
+		}
+		if req.Query.Has("limit") != shape.limit || req.Accept != shape.accept {
+			t.Errorf("%s: limit %v and Accept %q, its read takes limit %v and answers %q", pr.op,
+				req.Query.Has("limit"), req.Accept, shape.limit, shape.accept)
+		}
+		for _, name := range shape.required {
+			if req.Query.Get(name) == "" {
+				t.Errorf("%s leaves its required %s out", pr.op, name)
+			}
+		}
+		if strings.Contains(req.Path, "{") {
+			t.Errorf("%s: path %s keeps a template", pr.op, req.Path)
+		}
+		_, missing = probeRequest(pr.op, "111", probeValues("", now))
+		if wantMissing := pr.op == "financeReports_getCollection"; (missing != "") != wantMissing {
+			t.Errorf("%s without a vendor number: missing %q", pr.op, missing)
+		}
+	}
+	if got := probeValues("", now).Get("filter[reportDate]"); got != "2026-01" {
+		t.Errorf("the finance probe reads fiscal month %s on March 31, want the month before last, 2026-01", got)
+	}
+}
+
+// AN ANSWER ABOUT THE REQUEST'S SHAPE SAYS NOTHING OF THE ROLE: the answers
+// Apple gave an App Manager key's malformed probes (limit on a to-one read,
+// JSON asked of finance reports and metrics) leave App Manager among the
+// roles, never none.
+//
+// Mutation: count a 400 or a 406 as a read the role may make, and these
+// answers fit no role.
+func TestAShapeRefusalSaysNothingOfTheRole(t *testing.T) {
+	t.Parallel()
+	var answers []probeAnswer
+	for _, live := range []struct {
+		op     string
+		status int
+		code   string
+	}{
+		{"apps_appPriceSchedule_getToOneRelated", 400, "PARAMETER_ERROR.ILLEGAL"},
+		{"apps_backgroundAssets_getToManyRelated", 200, ""},
+		{"apps_analyticsReportRequests_getToManyRelated", 403, "FORBIDDEN_ERROR"},
+		{"financeReports_getCollection", 406, "NOT_ACCEPTABLE"},
+		{"apps_perfPowerMetrics_getToManyRelated", 406, "NOT_ACCEPTABLE"},
+	} {
+		var err error
+		if live.status >= 400 {
+			err = &APIError{Status: live.status, Code: live.code}
+		}
+		a, fault := heard(probeAnswer{op: live.op}, Response{Status: live.status}, err)
+		if fault != nil {
+			t.Fatalf("%s: Apple's answer read as a fault: %v", live.op, fault)
+		}
+		if shape := live.status == 400 || live.status == 406; shape && a.known {
+			t.Fatalf("%s: %d %s counted as a role answer", live.op, live.status, live.code)
+		}
+		answers = append(answers, a)
+	}
+	if got := rolesOf(answers); !slices.Contains(got, RoleAppManager) {
+		t.Fatalf("an App Manager key's answers leave %v", got)
+	}
+	for _, c := range []struct {
+		err   APIError
+		shape bool
+	}{
+		{APIError{Status: 400, Code: "PARAMETER_ERROR.ILLEGAL"}, true},
+		{APIError{Status: 400, Code: "PARAMETER_ERROR.REQUIRED"}, true},
+		{APIError{Status: 406, Code: "NOT_ACCEPTABLE"}, true},
+		{APIError{Status: 415}, true},
+		{APIError{Status: 422}, true},
+		{APIError{Status: 403, Code: "FORBIDDEN_ERROR"}, false},
+		{APIError{Status: 404, Code: "NOT_FOUND"}, false},
+		{APIError{Status: 409, Code: "ENTITY_ERROR"}, false},
+	} {
+		if got := c.err.RequestShape(); got != c.shape {
+			t.Errorf("%d %s: RequestShape %v", c.err.Status, c.err.Code, got)
 		}
 	}
 }
