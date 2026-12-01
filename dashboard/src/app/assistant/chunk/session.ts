@@ -29,6 +29,7 @@
 import { useSyncExternalStore } from "react";
 import {
   ASSISTANT_ACTION_CONTEXT_INVALIDATE,
+  type AssistantDoneEvent,
   type AssistantErrorCode,
   type AssistantFileRef,
   type AssistantProposalAnswer,
@@ -62,7 +63,7 @@ import { CONVERSATION_ID, writeTab } from "../tab.ts";
 import { pageSnapshot, undoPageAction, type PageSnapshot } from "../context.ts";
 import { withView } from "../view.ts";
 import { endScopesOf, isBrowserCall, takeBrowserAction } from "./browserActions.ts";
-import { bindTurn } from "~/lib/desktop/scopes.ts";
+import { bindTurn, endScope } from "~/lib/desktop/scopes.ts";
 import { takeAction } from "./pageActions.ts";
 import { emit } from "../bus.ts";
 import { openInApp } from "./openInApp.ts";
@@ -487,6 +488,9 @@ function read(
         openAsked(frame);
         modelFailed(frame);
         if (frame.kind === "done") for (const l of doneListeners) l();
+        // THE APP'S BROWSER STOPS WITH THE TURN, however it ended: answered,
+        // failed, expired or stopped in any tab.
+        if (frame.kind === "done" && turnOver(frame.done.state)) void endScopesOf(frame.turn_id);
         if (own && (frame.kind === "done" || frame.kind === "error")) {
           tell({ kind: "moved", conversation: frame.conversation_id, turn: frame.turn_id });
         }
@@ -581,6 +585,9 @@ export async function send(
 ): Promise<void> {
   const key = newActOpID();
   const mine = generation;
+  // A STEP'S SCOPE IS ENDED unless its turn is bound to it here: a refused
+  // start or a conversation left meanwhile leaves nobody else to end it.
+  let bound = false;
   dispatch({
     type: "send",
     key,
@@ -608,6 +615,7 @@ export async function send(
     );
     if (mine !== generation) return;
     if (browser) bindTurn(browser.scope_id, accepted.turn_id);
+    bound = true;
     asked.add(accepted.turn_id);
     askedIn(accepted.turn_id);
     dispatch({ type: "accepted", key, turnId: accepted.turn_id, afterSeq: accepted.after_seq });
@@ -640,7 +648,14 @@ export async function send(
     // A MODEL THE ENGINE KNOWS IS NOT READY: the drawer's notice is drawn now,
     // not at the next poll.
     if (refusal.code === "assistant_model_not_ready") rereadViewer();
+  } finally {
+    if (browser && !bound) void endScope(browser.scope_id);
   }
+}
+
+/** Whether a turn in `state` is over for good: neither running nor waiting to resume. */
+function turnOver(state: AssistantDoneEvent["state"]): boolean {
+  return state !== "running" && state !== "waiting_for_approval";
 }
 
 /** Stop the running turn; any change it is waiting on is declined by the engine. */
@@ -693,6 +708,8 @@ export async function openConversation(id: string): Promise<void> {
 function shown(transcript: AssistantTranscript): void {
   dispatch({ type: "transcript", transcript });
   planCards(transcript.cards);
+  // A TURN THAT ENDED WHILE THIS TAB WAS NOT FOLLOWING IT ends its scopes too.
+  for (const t of transcript.turns) if (turnOver(t.state)) void endScopesOf(t.turn_id);
   writeTab({ conversation: transcript.conversation.id });
   const open = transcript.open_turn;
   if (open) {
