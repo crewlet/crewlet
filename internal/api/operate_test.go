@@ -1,0 +1,522 @@
+package api_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/api"
+	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/store"
+)
+
+// operateCredential is the grant every operate fixture serves: long enough to
+// pass the Tier A token floor, as a derived credential is.
+const operateCredential = "an-operate-credential-of-forty-characters"
+
+// digestOf is the SHA-256 Tier A holds for a credential.
+func digestOf(credential string) string {
+	sum := sha256.Sum256([]byte(credential))
+	return hex.EncodeToString(sum[:])
+}
+
+// operateBootstrap is the fixture's Tier A with the operate grant set, beside
+// the admin token every other fixture presents.
+func operateBootstrap(t *testing.T) *config.Bootstrap {
+	t.Helper()
+	b := config.DefaultBootstrap()
+	authorize(&b, config.APIToken{ID: "fixture", Token: fixtureToken})
+	b.Operate = config.Operate{CredentialSHA256: digestOf(operateCredential),
+		BackupDir: t.TempDir()}
+	return &b
+}
+
+// fakeOperateNode records the operate writes a node is asked for.
+type fakeOperateNode struct {
+	mu      sync.Mutex
+	drains  int
+	drained chan struct{}
+	stops   []sandbox.RunStop
+	stopped engine.RunsStopped
+}
+
+func newFakeOperateNode() *fakeOperateNode {
+	return &fakeOperateNode{drained: make(chan struct{}, 8),
+		stopped: engine.RunsStopped{Seats: []string{"ceo"}, Failed: []string{}}}
+}
+
+func (f *fakeOperateNode) Drain(context.Context) {
+	f.mu.Lock()
+	f.drains++
+	f.mu.Unlock()
+	f.drained <- struct{}{}
+}
+
+func (f *fakeOperateNode) StopHeldRuns(_ context.Context, stop sandbox.RunStop) engine.RunsStopped {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stops = append(f.stops, stop)
+	return f.stopped
+}
+
+// touched reports whether anything reached the node.
+func (f *fakeOperateNode) touched() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.drains > 0 || len(f.stops) > 0
+}
+
+// fakeOperatePeople is a directory page a case states, or the error it answers.
+type fakeOperatePeople struct {
+	page  iamdomain.PeoplePage
+	err   error
+	asked []iamdomain.PeopleQuery
+}
+
+func (f *fakeOperatePeople) People(_ context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error) {
+	f.asked = append(f.asked, q)
+	return f.page, f.err
+}
+
+// fakeOperateDocument is an active revision a case states.
+type fakeOperateDocument struct{}
+
+func (fakeOperateDocument) DocumentOf(context.Context) (*config.Company, store.Revision, error) {
+	return &config.Company{Name: "Acme"}, store.Revision{ID: "rev-1", CreatedAt: clock}, nil
+}
+
+// operateWorld is an App serving the operate grant over fakes a case reads.
+type operateWorld struct {
+	app    *api.App
+	node   *fakeOperateNode
+	people *fakeOperatePeople
+	backup *fakeBackup
+	boot   *config.Bootstrap
+}
+
+// newOperateWorld builds an App serving the grant; opts names anything else a
+// case is about.
+func newOperateWorld(t *testing.T, opts api.Options) operateWorld {
+	t.Helper()
+	w := operateWorld{node: newFakeOperateNode(), people: &fakeOperatePeople{},
+		backup: &fakeBackup{}}
+	if opts.Bootstrap == nil {
+		opts.Bootstrap = operateBootstrap(t)
+	}
+	if opts.Operate.Document == nil {
+		opts.Operate.Document = fakeOperateDocument{}
+	}
+	opts.Operate.People, opts.Operate.Node = w.people, w.node
+	if opts.Backup == nil {
+		opts.Backup = w.backup
+	}
+	w.boot = opts.Bootstrap
+	w.app = newApp(t, opts)
+	return w
+}
+
+// operateCall is one answer: its status, header and body.
+type operateCall struct {
+	status int
+	header http.Header
+	body   string
+}
+
+// do sends one request with the bearer (none when empty) and any cookies.
+func do(t *testing.T, a *api.App, method, path, bearer string, cookies ...*http.Cookie) operateCall {
+	t.Helper()
+	req := httptest.NewRequest(method, path, nil)
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	for _, c := range cookies {
+		// AS A BROWSER SENDS IT: a signed-in page's write carries its
+		// origin, so the request reaches the route rather than the
+		// cross-site check.
+		req.AddCookie(c)
+		req.Header.Set("Origin", "http://127.0.0.1:8080")
+	}
+	rec := httptest.NewRecorder()
+	a.ServeHTTP(rec, req)
+	return operateCall{status: rec.Code, header: rec.Header(), body: rec.Body.String()}
+}
+
+// operatePaths is every operate route, with the discovery document.
+var operatePaths = []struct{ method, path string }{
+	{http.MethodGet, "/operate/capabilities"},
+	{http.MethodGet, "/operate/v1/health"},
+	{http.MethodGet, "/operate/v1/revision"},
+	{http.MethodGet, "/operate/v1/fleet"},
+	{http.MethodGet, "/operate/v1/integrations"},
+	{http.MethodGet, "/operate/v1/usage"},
+	{http.MethodGet, "/operate/v1/members"},
+	{http.MethodGet, "/operate/v1/schedule"},
+	{http.MethodPost, "/operate/v1/backup"},
+	{http.MethodPost, "/operate/v1/drain"},
+	{http.MethodPost, "/operate/v1/stop-boxes"},
+}
+
+// AN ENGINE WHOSE TIER A SETS NO GRANT SERVES NO OPERATE ROUTE, whatever is
+// presented: the surface is absent, not refused.
+func TestTheOperateSurfaceIsAbsentWithoutAGrant(t *testing.T) {
+	t.Parallel()
+	a := newApp(t, api.Options{})
+	for _, route := range operatePaths {
+		got := do(t, a, route.method, route.path, operateCredential)
+		if got.status != http.StatusNotFound {
+			t.Errorf("%s %s without a grant answered %d, want 404: %s",
+				route.method, route.path, got.status, got.body)
+		}
+	}
+}
+
+// ONLY THE GRANT OPENS AN OPERATE ROUTE. Nothing presented, a wrong bearer, the
+// deployment's own admin token, a person's admin access token, a service
+// account's, and a signed-in administrator's session are each refused, before
+// anything reaches the node.
+//
+// Mutation: admit any resolved principal on /operate/, and the token and
+// session rows pass.
+func TestOperateRefusesEveryCredentialButItsGrant(t *testing.T) {
+	t.Parallel()
+	boot := operateBootstrap(t)
+	boot.API.ExternalURL = "http://127.0.0.1:8080"
+	cookies := newCookieArm(t, boot)
+	admin := cookies.person(t, []iam.Grant{iam.GrantAdmin}, time.Now())
+	machine := postureTokens(t)
+	w := newOperateWorld(t, api.Options{Bootstrap: boot, Tokens: machine.arm,
+		Sessions: cookies.arm})
+
+	cases := []struct {
+		name    string
+		bearer  string
+		cookies []*http.Cookie
+	}{
+		{name: "nothing"},
+		{name: "a wrong bearer", bearer: "a-wrong-credential-of-forty-characters!!"},
+		{name: "the Tier A admin token", bearer: fixtureToken},
+		{name: "a person's access token", bearer: machine.pat},
+		{name: "a service account's admin token", bearer: machine.service},
+		{name: "an administrator's session", cookies: []*http.Cookie{admin}},
+		{name: "the digest itself", bearer: digestOf(operateCredential)},
+	}
+	for _, c := range cases {
+		for _, route := range operatePaths {
+			got := do(t, w.app, route.method, route.path, c.bearer, c.cookies...)
+			if got.status != http.StatusUnauthorized {
+				t.Errorf("%s: %s %s answered %d, want 401: %s", c.name, route.method,
+					route.path, got.status, got.body)
+			}
+		}
+	}
+	if w.node.touched() || w.backup.dir != "" {
+		t.Error("a refused request reached the node")
+	}
+}
+
+// THE DEVELOPMENT PRINCIPAL NEVER OPENS AN OPERATE ROUTE: it stands in for a
+// person on a laptop, and the operate surface admits its grant alone.
+func TestTheDevelopmentPrincipalCannotOperate(t *testing.T) {
+	t.Parallel()
+	boot := operateBootstrap(t)
+	boot.API.Host = "127.0.0.1"
+	dev, err := auth.NewDevPrincipal("laptop", boot)
+	if err != nil {
+		t.Fatalf("NewDevPrincipal: %v", err)
+	}
+	w := newOperateWorld(t, api.Options{Bootstrap: boot, DevPrincipal: dev})
+	if got := do(t, w.app, http.MethodGet, "/operate/v1/health", ""); got.status != http.StatusUnauthorized {
+		t.Errorf("the development principal read operate health: %d %s", got.status, got.body)
+	}
+}
+
+// A GRANT WHOSE CREDENTIAL IS UNDER THE TOKEN FLOOR OPENS NOTHING, though Tier
+// A holds its digest: the floor holds without the engine seeing the
+// credential.
+func TestAShortOperateCredentialIsNeverAdmitted(t *testing.T) {
+	t.Parallel()
+	const short = "too-short"
+	boot := operateBootstrap(t)
+	boot.Operate.CredentialSHA256 = digestOf(short)
+	w := newOperateWorld(t, api.Options{Bootstrap: boot})
+	if got := do(t, w.app, http.MethodGet, "/operate/v1/health", short); got.status != http.StatusUnauthorized {
+		t.Errorf("a credential under the floor was admitted: %d", got.status)
+	}
+}
+
+// THE GRANT OPENS NO OTHER ROUTE: presented anywhere but /operate/ it is a
+// bearer the guard does not know.
+//
+// Mutation: resolve the grant in the guard as a principal, and every row here
+// answers something other than 401.
+func TestTheOperateGrantOpensNoOtherRoute(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, "/fleet"},
+		{http.MethodGet, "/query/fleet"},
+		{http.MethodGet, "/config"},
+		{http.MethodGet, "/secrets"},
+		{http.MethodGet, "/iam/people"},
+		{http.MethodPost, "/backup?dir=" + filepath.Join(t.TempDir(), "b")},
+		{http.MethodPost, "/iam/invalidate-all"},
+		{http.MethodPost, "/operator/mcp"},
+		{http.MethodGet, "/ws/stream"},
+	} {
+		got := do(t, w.app, route.method, route.path, operateCredential)
+		if got.status != http.StatusUnauthorized {
+			t.Errorf("the operate grant on %s %s answered %d, want 401: %s",
+				route.method, route.path, got.status, got.body)
+		}
+	}
+	if w.backup.dir != "" {
+		t.Error("the operate grant took a backup through POST /backup")
+	}
+}
+
+// WHICH OPERATE ROUTES EXIST IS THE GRANT'S TO LEARN: without it an unknown one
+// is the same 401 as a known one; with it, a 404.
+func TestAnUnknownOperateRouteIsHiddenWithoutTheGrant(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	for _, path := range []string{"/operate/v1/secrets", "/operate/v9/health", "/operate/"} {
+		if got := do(t, w.app, http.MethodGet, path, ""); got.status != http.StatusUnauthorized {
+			t.Errorf("GET %s without the grant answered %d, want 401", path, got.status)
+		}
+		if got := do(t, w.app, http.MethodGet, path, operateCredential); got.status != http.StatusNotFound {
+			t.Errorf("GET %s with the grant answered %d, want 404: %s", path, got.status, got.body)
+		}
+	}
+}
+
+// NO OPERATE ANSWER IS KEPT BY A CACHE, refusals included: they carry who is
+// in the company.
+func TestOperateAnswersAreNeverStored(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	for _, bearer := range []string{operateCredential, ""} {
+		got := do(t, w.app, http.MethodGet, "/operate/v1/members", bearer)
+		if cc := got.header.Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("an operate answer (%d) carries Cache-Control %q, want no-store", got.status, cc)
+		}
+	}
+}
+
+// THE CAPABILITIES DOCUMENT NAMES THE VERSIONS SERVED AND EVERY FEATURE, so a
+// reader switches on by feature and never by an engine version.
+func TestTheCapabilitiesNameTheServedVersions(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	got := do(t, w.app, http.MethodGet, "/operate/capabilities", operateCredential)
+	if got.status != http.StatusOK {
+		t.Fatalf("capabilities answered %d: %s", got.status, got.body)
+	}
+	var doc api.Capabilities
+	if err := json.Unmarshal([]byte(got.body), &doc); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if doc.Schema != api.CapabilitiesSchema || !slices.Equal(doc.Operate, api.OperateVersions()) {
+		t.Errorf("capabilities = %+v", doc)
+	}
+	for _, want := range []api.OperateFeature{api.FeatureOperateBackup,
+		api.FeatureOperateMembers, api.FeatureOperateDrain} {
+		if !slices.Contains(doc.Features, want) {
+			t.Errorf("capabilities do not list %q: %v", want, doc.Features)
+		}
+	}
+}
+
+// MEMBERS ARE REPORTED BY ID, ROLE AND STATE, NEVER BY NAME: no login, name or
+// address, and no service account, which is a credential rather than a member.
+//
+// Mutation: answer the directory rows as they are, and the login appears.
+func TestOperateMembersNameNobody(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	w.people.page = iamdomain.PeoplePage{Next: "p-3", People: []iamdomain.PersonRow{
+		{ID: "p-1", Kind: iam.KindPerson, Stage: iam.StageActive, Login: "jane.doe",
+			NameSealed: []byte("sealed-name"), EmailSealed: []byte("sealed-email"),
+			Seat: "founder", Grants: []iam.Grant{iam.GrantAdmin}, UpdatedAt: clock},
+		{ID: "p-2", Kind: iam.KindMachine, Stage: iam.StageActive, Login: "svc:deploy",
+			Grants: []iam.Grant{iam.GrantAdmin}, UpdatedAt: clock},
+		{ID: "p-3", Kind: iam.KindPerson, Stage: iam.StageInvited, Login: "john.roe",
+			Seat: "engineer", Grants: []iam.Grant{iam.GrantWorklet}, UpdatedAt: clock},
+	}}
+	got := do(t, w.app, http.MethodGet, "/operate/v1/members?after=p-0&limit=2", operateCredential)
+	if got.status != http.StatusOK {
+		t.Fatalf("members answered %d: %s", got.status, got.body)
+	}
+	for _, leak := range []string{"jane.doe", "john.roe", "svc:deploy", "sealed-name",
+		"sealed-email", "founder", "engineer", "p-2"} {
+		if strings.Contains(got.body, leak) {
+			t.Errorf("members carries %q: %s", leak, got.body)
+		}
+	}
+	var page api.OperateMembers
+	if err := json.Unmarshal([]byte(got.body), &page); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	want := []api.OperateMember{
+		{ID: "p-1", Role: api.OperateRoleAdmin, State: iam.StageActive, UpdatedAt: clock},
+		{ID: "p-3", Role: api.OperateRoleMember, State: iam.StageInvited, UpdatedAt: clock},
+	}
+	if !slices.Equal(page.Members, want) || page.Next != "p-3" {
+		t.Errorf("members = %+v next %q, want %+v next p-3", page.Members, page.Next, want)
+	}
+	if asked := w.people.asked; len(asked) != 1 || asked[0].After != "p-0" || asked[0].Limit != 2 {
+		t.Errorf("the directory was asked %+v, want after p-0, limit 2", asked)
+	}
+	if got := do(t, w.app, http.MethodGet, "/operate/v1/members?limit=none",
+		operateCredential); got.status != http.StatusBadRequest {
+		t.Errorf("a limit that is no number answered %d, want 400", got.status)
+	}
+}
+
+// A NODE THAT HOLDS NO DIRECTORY SAYS SO, a 503 to ask elsewhere: never an
+// empty company, which a reader would take for everybody gone.
+func TestOperateMembersOnANodeWithoutTheDirectoryIsUnavailable(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	w.people.err = fmt.Errorf("engine: no directory here: %w", store.ErrNoEstate)
+	if got := do(t, w.app, http.MethodGet, "/operate/v1/members", operateCredential); got.status != http.StatusServiceUnavailable {
+		t.Errorf("members on a node without the directory answered %d, want 503: %s", got.status, got.body)
+	}
+}
+
+// AN OPERATE BACKUP IS WRITTEN UNDER THE DIRECTORY TIER A NAMES, in a new
+// directory of its own, and recorded as the operate grant's: the caller names
+// no path on this host.
+func TestAnOperateBackupIsWrittenUnderItsStagingDirectory(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	got := do(t, w.app, http.MethodPost, "/operate/v1/backup?dir=/elsewhere", operateCredential)
+	if got.status != http.StatusOK {
+		t.Fatalf("backup answered %d: %s", got.status, got.body)
+	}
+	if filepath.Dir(w.backup.dir) != w.boot.Operate.StagingDir() {
+		t.Errorf("the backup went to %q, want a new directory under %q", w.backup.dir,
+			w.boot.Operate.StagingDir())
+	}
+}
+
+// THE OPERATE SURFACE IS SERVED WHILE THE NODE DRAINS: a backup after the drain
+// is the copy an upgrade rolls back to, and the drain is asked again.
+//
+// Mutation: drop the operate arm from the drain gate, and both are 503.
+func TestOperateIsServedWhileTheNodeDrains(t *testing.T) {
+	t.Parallel()
+	draining := &fakeRuntime{state: api.RuntimeState{Posture: "serve", ShuttingDown: true}}
+	w := newOperateWorld(t, api.Options{Runtime: draining})
+	for _, path := range []string{"/operate/v1/backup", "/operate/v1/drain", "/operate/v1/stop-boxes"} {
+		if got := do(t, w.app, http.MethodPost, path, operateCredential); got.status >= 500 {
+			t.Errorf("POST %s on a draining node answered %d: %s", path, got.status, got.body)
+		}
+	}
+	if got := do(t, w.app, http.MethodPost, "/backup?dir="+filepath.Join(t.TempDir(), "b"),
+		fixtureToken); got.status != http.StatusServiceUnavailable {
+		t.Errorf("POST /backup on a draining node answered %d, want the drain's 503", got.status)
+	}
+}
+
+// A DRAIN IS BEGUN ONCE AND ANSWERED AT ONCE: asked twice, the node drains
+// once, and each answer says it is draining.
+func TestAnOperateDrainBeginsOnce(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	for range 2 {
+		if got := do(t, w.app, http.MethodPost, "/operate/v1/drain", operateCredential); got.status != http.StatusAccepted {
+			t.Fatalf("drain answered %d: %s", got.status, got.body)
+		}
+	}
+	select {
+	case <-w.node.drained:
+	case <-t.Context().Done():
+		t.Fatal("the node was never told to drain")
+	}
+	w.app.Stop(context.Background())
+	w.node.mu.Lock()
+	defer w.node.mu.Unlock()
+	if w.node.drains != 1 {
+		t.Errorf("the node was told to drain %d times, want once", w.node.drains)
+	}
+}
+
+// A STOP OF EVERY BOX IS RECORDED AS THE OPERATE GRANT'S, a credential no
+// person, token or service account can be recorded as.
+func TestOperateStopsBoxesAsItself(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	got := do(t, w.app, http.MethodPost, "/operate/v1/stop-boxes", operateCredential)
+	if got.status != http.StatusOK || !strings.Contains(got.body, `"ceo"`) {
+		t.Fatalf("stop-boxes answered %d: %s", got.status, got.body)
+	}
+	w.node.mu.Lock()
+	defer w.node.mu.Unlock()
+	if len(w.node.stops) != 1 {
+		t.Fatalf("the node was asked to stop %d times, want once", len(w.node.stops))
+	}
+	stop := w.node.stops[0]
+	if stop.By != "operate" || stop.ByKind != string(iam.ActorOperator) || iam.ValidLogin(stop.By) ||
+		iam.ValidMachineHandle(stop.By) {
+		t.Errorf("the stop is recorded as %+v, want the operate actor, which no login can be", stop)
+	}
+}
+
+// NO OPERATE ANSWER CARRIES A SECRET: not the grant or its digest, not the
+// deployment's token, not a credential the company document holds, and not a
+// person's login, over a real company document, fleet and usage domain.
+func TestOperateAnswersCarryNoSecret(t *testing.T) {
+	t.Parallel()
+	const literal = "sk-literal-operate-probe"
+	world := parityWorldOf(t, `
+name: Acme
+providers:
+  sandbox: {fake: true}
+  llm:
+    zulu:
+      model: claude-sonnet-5
+      auth:
+        token: `+literal+`
+roles:
+  - name: CEO
+    handle: ceo
+    llm: zulu
+`)
+	opts := api.Options{}
+	world.mount(&opts)
+	opts.Operate.Document = world.config
+	w := newOperateWorld(t, opts)
+	w.people.page = iamdomain.PeoplePage{People: []iamdomain.PersonRow{{ID: "p-1",
+		Kind: iam.KindPerson, Stage: iam.StageActive, Login: "jane.doe", UpdatedAt: clock}}}
+	for _, route := range operatePaths {
+		if route.method != http.MethodGet {
+			continue
+		}
+		got := do(t, w.app, route.method, route.path, operateCredential)
+		if got.status != http.StatusOK {
+			t.Errorf("GET %s answered %d: %s", route.path, got.status, got.body)
+			continue
+		}
+		for _, secret := range []string{operateCredential, digestOf(operateCredential),
+			fixtureToken, literal, "jane.doe"} {
+			if strings.Contains(got.body, secret) {
+				t.Errorf("GET %s carries %q: %s", route.path, secret, got.body)
+			}
+		}
+	}
+}

@@ -67,7 +67,12 @@ func (a *App) serveBackup(w http.ResponseWriter, r *http.Request) {
 	// author, its kind and the credential — read through the one function
 	// every surface attributes a write with, so the audit row and the log
 	// line below cannot name two different people.
-	by := auth.AttributionOf(r.Context())
+	a.takeBackup(w, r, auth.AttributionOf(r.Context()), dir)
+}
+
+// takeBackup takes a backup into dir for by, audits it and answers it: the
+// one path POST /backup and the operate surface's backup share.
+func (a *App) takeBackup(w http.ResponseWriter, r *http.Request, by iam.Actor, dir string) {
 	// WithoutCancel: a backup that has begun copying should finish and
 	// leave one coherent artifact rather than a directory abandoned
 	// halfway because the client hung up. The pieces already written are

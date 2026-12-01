@@ -2160,6 +2160,10 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		Config:  configSurface,
 		Secrets: secretSurface,
 		Setup:   setupSurface,
+		// The operate surface's own reads and writes: the active document as
+		// /config masks it, the directory's people, and this node's drain and
+		// box stop. Mounted only where Tier A sets the operate grant.
+		Operate: api.OperateSources{Document: configSurface, People: e, Node: e},
 		// Whether this node can answer from the estate at all, for /ready:
 		// the engine's own verdict on keeping its seats, so the two agree.
 		// [engine.Engine.SeatsServiceable] rather than

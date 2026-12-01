@@ -1,0 +1,71 @@
+# Operating an Engine Through Its Operate Grant
+
+Whatever runs an engine for a company (an orchestrator, a Kubernetes operator, a script on a schedule) has to watch it, back it up and stop it. It has no need to read the company's work. The **operate grant** is one credential for exactly that job: it opens the `/operate/` routes and nothing else, and no other credential opens them. An engine run this way needs no admin token in the hands of whatever runs it.
+
+## Setting it up
+
+1. Make a credential of at least 26 characters, as random as an [`api.auth.tokens`](../getting-started/configuration.md#tier-a) value (`crewlet secrets keygen` prints one), and keep it where the caller reads it.
+2. Put its SHA-256, never the credential, in the node's Tier A, with the directory an operate backup is written under:
+
+   ```bash
+   printf '%s' "$CREDENTIAL" | sha256sum    # the 64 hex characters
+   ```
+
+   ```yaml
+   # crewlet.yaml (Tier A)
+   operate:
+     credential_sha256: "${CREWLET_OPERATE_CREDENTIAL_SHA256}"
+     backup_dir: /var/lib/crewlet/operate-backups
+   ```
+
+3. Restart the node, and present the credential as `Authorization: Bearer <credential>` on every operate request.
+
+The digest opens nothing, so a rendered Tier A file, its backups and a log of it hold no credential. A credential under the 26-character floor is never admitted, even where its digest is set. To rotate, set the new digest and restart: the old credential stops working at that restart. With no `operate` block, no `/operate/` route exists and each answers `404 no_route`.
+
+## Versions and the capabilities document
+
+The routes are versioned by path, `/operate/v1/...`. An engine serves its current version and at most the one before it, so one caller runs engines of two releases at once. Within a version, fields are only added to an answer.
+
+`GET /operate/capabilities` sits outside every version, so a caller learns what this engine serves before choosing:
+
+```json
+{
+  "schema": 1,
+  "version": "v0.2.0",
+  "operate": ["v1"],
+  "features": ["operate.health", "operate.revision", "operate.fleet", "operate.integrations",
+               "operate.usage", "operate.members", "operate.schedule", "operate.backup",
+               "operate.drain", "operate.stop_boxes"]
+}
+```
+
+Switch a behaviour on by its feature, never by `version`. The document's own `schema` only gains fields, so a reader of schema 1 reads every later one.
+
+## What version 1 serves
+
+Every route below needs the grant. What it reads is how the company runs; what it writes runs the deployment. It never reads a work item, page, message, transcript, credential, or a person's name, address or login, and never writes the company document, the secret store or the identity directory.
+
+| Route | Answers |
+|---|---|
+| `GET /operate/v1/health` | `health`, the body `/health` answers ([the health envelope](../reference/api-endpoints.md#the-health-envelope)), and `readiness`, the body `/ready` answers, read together. |
+| `GET /operate/v1/revision` | The active revision: `revision_id`, `parent_revision_id`, `created_at`, `activated_at`, and the `document`, credentials masked as `GET /config` masks them. `503 no_active_revision` before the first. |
+| `GET /operate/v1/fleet` | The answer [`GET /fleet`](../reference/api-endpoints.md#get-fleet) gives an administrator, whole: every live node, its roles, posture, drain and the revision it runs, and which node holds each seat. |
+| `GET /operate/v1/integrations` | `integrations`: each integration tool's `key`, `state` (`connected`; `attention`, a person has to act; `not_connected`, not working yet with nobody to act; `not_in_use`) and `label`, the state in words. No ids, addresses or vendor wording. |
+| `GET /operate/v1/usage` | Model usage per company day, every seat and person summed: `since`, `until`, and `days`, each `day` with its tokens, cache share, calls and reported cost. The window is `days=N` (1 to 90) or `since` and `until` (two company dates, both inclusive), as the spend questions take it; without one, today. A day with no usage is absent. |
+| `GET /operate/v1/members` | One page of the company's people: `members`, each `id`, `role` (`admin` or `member`), `state` (`invited`, `enrolling`, `active`, `suspended`, `retired`) and `updated_at`, and `next`, the `?after=` of the following page, absent at the end. `?limit=` is 50 by default and at most 200. Service accounts are not members and are left out. |
+| `GET /operate/v1/schedule` | `next_fire_at`: the soonest any schedule fires next, absent when none will. |
+| `POST /operate/v1/backup` | A backup, as [`POST /backup`](../reference/api-endpoints.md#post-backup) takes one, into a new directory under `operate.backup_dir` named for its UTC start (`20261201T083000.000000000Z`). The caller names no path. It answers and refuses as `POST /backup` does and is recorded in the same audit. |
+| `POST /operate/v1/drain` | `202 {"draining": true}` at once, and the node begins the drain SIGTERM begins: it takes no new work, lets running turns finish and hands its seats back, while it keeps serving. One way: only a restart ends it. `/ready` and the health read say how far it has got. Asked again, it answers the same. |
+| `POST /operate/v1/stop-boxes` | Ends every running executor box of the seats this node holds: `seats`, the seats stopped, and `failed`, those it could not stop yet (ask again). It pauses no seat, so a seat's next turn may start a box again; after a drain, none does. A seat held by another node is that node's to stop. |
+
+A write is recorded as `operate`, of kind `operator`: a name no login can take, so nothing a person, token or service account did is ever filed under it.
+
+## Refusals
+
+Every refusal is the [one envelope](../reference/api-endpoints.md#every-refusal-is-one-envelope).
+
+- **`401 invalid_token`** for anything but the grant: no credential, a wrong one, an `api.auth.tokens` token, a person's or a service account's access token, or a signed-in session. Which operate routes exist is the grant's to learn, so an unknown one is the same `401` without it, and `404 no_route` with it.
+- **The grant opens nothing else.** Presented on any other route it is a bearer the engine does not know: `401`.
+- **No answer is stored.** Every response under `/operate/` carries `Cache-Control: no-store`, refusals included.
+- **During a drain** the operate routes are all served, writes included: a backup after the drain is the copy to roll back to, and the stop of every box ends what the drain does not wait for (see [During a drain](../reference/api-endpoints.md#during-a-drain)).
+- **Never on the public listener.** `/operate/` is served on `api.port` only; keep that port off the internet, reachable by whatever runs the engine.
