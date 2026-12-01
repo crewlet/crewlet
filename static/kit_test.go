@@ -175,6 +175,7 @@ var shippedKits = []string{
 	"0.195.0",
 	"0.196.0",
 	"0.197.0",
+	"0.198.0",
 }
 
 // TestEveryShippedKitVersionStaysEmbedded: each version in the ledger is still
