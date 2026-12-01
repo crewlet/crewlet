@@ -68,6 +68,9 @@ type Bootstrap struct {
 
 	// Dictation is this node's voice dictation (dictation.go).
 	Dictation Dictation `yaml:"dictation,omitempty" json:"dictation,omitzero"`
+
+	// Operate is the operate grant (operate.go).
+	Operate Operate `yaml:"operate,omitempty" json:"operate,omitzero"`
 }
 
 // Retention is what the operator owns about this deployment's history.
@@ -308,6 +311,7 @@ func (b *Bootstrap) Validate() error {
 	p.wrap(b.Logging.validate(field("logging")))
 	p.wrap(b.Artifacts.validate(field("artifacts")))
 	p.wrap(b.Dictation.validate(field("dictation")))
+	p.wrap(b.Operate.validate(field("operate")))
 	p.wrap(b.validateObjectReservation())
 	p.wrap(b.validateTopology())
 	p.wrap(b.ValidateListeners())

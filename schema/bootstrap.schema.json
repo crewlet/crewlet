@@ -1088,6 +1088,52 @@
         "null"
       ]
     },
+    "Operate": {
+      "additionalProperties": false,
+      "properties": {
+        "backup_dir": {
+          "anyOf": [
+            {
+              "maxLength": 4096
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "Absolute directory on this node an operate backup is written under, one new directory per backup. Required with credential_sha256.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "credential_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "const": ""
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "Lowercase hex SHA-256 of the operate credential, the one bearer the /operate/ routes accept and no other route does. Empty serves no operate route. The credential itself is never written here.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "Retention": {
       "additionalProperties": false,
       "properties": {
@@ -2233,6 +2279,9 @@
     },
     "node": {
       "$ref": "#/$defs/Node"
+    },
+    "operate": {
+      "$ref": "#/$defs/Operate"
     },
     "retention": {
       "$ref": "#/$defs/Retention"
