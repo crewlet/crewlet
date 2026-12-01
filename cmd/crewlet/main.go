@@ -1729,6 +1729,9 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 		},
 		// The operator's sign-in limits, refused at this node's door (ADR-0152).
 		SignInLimits: boot.API.Auth.Limits,
+		// The agent seat limit set through the operate grant, which a
+		// written document is held to.
+		AgentSeatLimit: e.AgentSeatLimit,
 		// The engine's name for this node, never boot.Node.ID, which is empty
 		// when named through CREWLET_NODE_ID; /health and the fleet answer
 		// name it the same way.
@@ -2163,7 +2166,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// The operate surface's own reads and writes: the active document as
 		// /config masks it, the directory's people, and this node's drain and
 		// box stop. Mounted only where Tier A sets the operate grant.
-		Operate: api.OperateSources{Document: configSurface, People: e, Node: e},
+		Operate: api.OperateSources{Document: configSurface, People: e, Node: e,
+			Limits: e.Backends().Fleet},
 		// Whether this node can answer from the estate at all, for /ready:
 		// the engine's own verdict on keeping its seats, so the two agree.
 		// [engine.Engine.SeatsServiceable] rather than

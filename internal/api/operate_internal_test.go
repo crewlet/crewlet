@@ -34,7 +34,7 @@ func TestEachOperateVersionServesExactlyItsRoutes(t *testing.T) {
 			"GET /operate/v1/health", "GET /operate/v1/revision", "GET /operate/v1/fleet",
 			"GET /operate/v1/integrations", "GET /operate/v1/usage", "GET /operate/v1/members",
 			"GET /operate/v1/schedule", "POST /operate/v1/backup", "POST /operate/v1/drain",
-			"POST /operate/v1/stop-boxes",
+			"POST /operate/v1/stop-boxes", "GET /operate/v1/limits", "PUT /operate/v1/limits",
 		},
 	}
 	for _, v := range operateVersions {

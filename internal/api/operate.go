@@ -23,6 +23,7 @@ import (
 	apiOperator "github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -88,6 +89,7 @@ const (
 	FeatureOperateBackup       OperateFeature = "operate.backup"
 	FeatureOperateDrain        OperateFeature = "operate.drain"
 	FeatureOperateStopBoxes    OperateFeature = "operate.stop_boxes"
+	FeatureOperateLimits       OperateFeature = "operate.limits"
 )
 
 // operateFeatures is every feature this build serves, in the order the
@@ -96,7 +98,7 @@ var operateFeatures = []OperateFeature{
 	FeatureOperateHealth, FeatureOperateRevision, FeatureOperateFleet,
 	FeatureOperateIntegrations, FeatureOperateUsage, FeatureOperateMembers,
 	FeatureOperateSchedule, FeatureOperateBackup, FeatureOperateDrain,
-	FeatureOperateStopBoxes,
+	FeatureOperateStopBoxes, FeatureOperateLimits,
 }
 
 // CapabilitiesSchema is the capabilities document's own version. Fields are
@@ -135,6 +137,9 @@ type OperateSources struct {
 	People operatePeople
 	// Node drains this node and stops its boxes ([engine.Engine]).
 	Node operateNode
+	// Limits is the company's operator limits record
+	// ([coord.OperatorLimitsRecords]), written here and nowhere else.
+	Limits coord.OperatorLimitsRecords
 }
 
 // operateDocument is the active company document and its revision, redacted.
@@ -165,6 +170,7 @@ func (s OperateSources) missing() []string {
 		{"Operate.Document", s.Document == nil},
 		{"Operate.People", s.People == nil},
 		{"Operate.Node", s.Node == nil},
+		{"Operate.Limits", s.Limits == nil},
 	} {
 		if field.absent {
 			names = append(names, "Options."+field.name)
@@ -277,6 +283,8 @@ func (a *App) operateV1(mount func(string, http.HandlerFunc)) {
 	mount("POST "+v+"backup", a.serveOperateBackup)
 	mount("POST "+v+"drain", a.serveOperateDrain)
 	mount("POST "+v+"stop-boxes", a.serveOperateStopBoxes)
+	mount("GET "+v+"limits", a.serveOperateLimits)
+	mount("PUT "+v+"limits", a.serveOperateSetLimits)
 }
 
 // OperateHealth is GET /operate/v1/health: what /health and /ready answer,
@@ -515,4 +523,83 @@ func (a *App) auditOperate(r *http.Request, verb string, outcome types.AuditOutc
 		OperatorID: operateActor.OperatorID, Transport: types.TransportOperate, Tool: verb,
 		Outcome: outcome, Remote: a.guard.Client(r), Count: count,
 	}))
+}
+
+// OperateLimits is the company's operator limits as the operate surface reads
+// and writes them: each limit, null where none is set, and the version a
+// write states it read.
+type OperateLimits struct {
+	MaxPeople     *int       `json:"max_people"`
+	MaxAgentSeats *int       `json:"max_agent_seats"`
+	Version       uint64     `json:"version"`
+	SetAt         *time.Time `json:"set_at,omitempty"`
+}
+
+// operateLimitsOf is a record as the surface answers it.
+func operateLimitsOf(l coord.OperatorLimits) OperateLimits {
+	out := OperateLimits{MaxPeople: l.MaxPeople, MaxAgentSeats: l.MaxAgentSeats, Version: l.Version}
+	if !l.SetAt.IsZero() {
+		at := l.SetAt.UTC()
+		out.SetAt = &at
+	}
+	return out
+}
+
+func (a *App) serveOperateLimits(w http.ResponseWriter, r *http.Request) {
+	held, _, err := a.operate.Limits.OperatorLimits(r.Context())
+	if err != nil {
+		writeQueryError(w, r, "operate limits", queries.ClassifyFailure(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, operateLimitsOf(held))
+}
+
+// maxOperateLimitsBody bounds a limits write: two numbers and a version.
+const maxOperateLimitsBody = 1 << 10
+
+// serveOperateSetLimits replaces the limits, at the version the caller read
+// (0 before any is set): a write that lost its race to another is refused
+// 409 stale_version, naming the version that holds.
+func (a *App) serveOperateSetLimits(w http.ResponseWriter, r *http.Request) {
+	raw, err := httpjson.ReadBody(w, r, maxOperateLimitsBody)
+	if err != nil {
+		httpjson.Refuse(w, err)
+		return
+	}
+	var asked struct {
+		MaxPeople     *int   `json:"max_people"`
+		MaxAgentSeats *int   `json:"max_agent_seats"`
+		Version       uint64 `json:"version"`
+	}
+	if err = httpjson.DecodeStrict(raw, &asked); err != nil {
+		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalid,
+			map[string]string{"detail": err.Error()})
+		return
+	}
+	next := coord.OperatorLimits{MaxPeople: asked.MaxPeople, MaxAgentSeats: asked.MaxAgentSeats,
+		SetAt: a.now().UTC(), Version: asked.Version}
+	if err = next.Validate(); err != nil {
+		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalid,
+			map[string]string{"detail": err.Error()})
+		return
+	}
+	stored, ok, err := a.operate.Limits.SetOperatorLimits(r.Context(), next)
+	switch {
+	case err != nil:
+		writeQueryError(w, r, "operate limits", queries.ClassifyFailure(err))
+		return
+	case !ok:
+		held, _, readErr := a.operate.Limits.OperatorLimits(r.Context())
+		detail := httpjson.Detail{"detail": "the limits changed after they were read; " +
+			"read them again and write at the version they hold"}
+		if readErr == nil {
+			detail["version"] = held.Version
+		}
+		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeStaleVersion, detail)
+		return
+	}
+	log.Info("operate_limits_set", "remote", a.guard.Client(r), "version", stored.Version,
+		"max_people", stored.MaxPeople, "max_agent_seats", stored.MaxAgentSeats)
+	a.auditOperate(r, "set_limits", types.AuditApplied, 0)
+	writeJSON(w, http.StatusOK, operateLimitsOf(stored))
 }
