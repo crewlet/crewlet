@@ -221,11 +221,15 @@ const (
 	// resolves every record it cites as the person, and draws it as a brief
 	// card. It sends nothing of its own and writes nothing.
 	KindBrief Kind = "brief"
+	// KindBrowser is a call into the person's desktop browser ([BrowserTools]),
+	// made by the tab holding the turn's scope and reported back; it writes
+	// nothing to the company (ADR-0186).
+	KindBrowser Kind = "browser"
 )
 
-// Kinds are the eight, in declaration order.
+// Kinds are the nine, in declaration order.
 var Kinds = []Kind{KindRead, KindWrite, KindPageAction, KindNavigate, KindOutside, KindPlan, KindDocs,
-	KindBrief}
+	KindBrief, KindBrowser}
 
 // Valid reports whether k is a kind this build knows.
 func (k Kind) Valid() bool { return slices.Contains(Kinds, k) }
@@ -458,6 +462,13 @@ func (t Tool) Request(args map[string]any) (exec.Request, error) {
 	req, err := t.Build(args)
 	if err != nil {
 		return exec.Request{}, fmt.Errorf("%w: %w", ErrInvalidArguments, err)
+	}
+	if t.Kind == KindBrowser {
+		if req.Method != proposal.BrowserMethod || !strings.HasPrefix(req.Path, proposal.BrowserActionPath) {
+			return exec.Request{}, fmt.Errorf("catalog: %s built %s %s, which is not a browser "+
+				"call", t.Name, req.Method, req.Path)
+		}
+		return req, nil
 	}
 	if t.Kind == KindPageAction {
 		if req.Method != PageMethod || !strings.HasPrefix(req.Path, PageActionPrefix) {

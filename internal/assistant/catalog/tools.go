@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // all is the catalogue, built and checked once.
@@ -136,9 +137,13 @@ func (t Tool) validate() error {
 			"act tool of its own", t.Name)
 	case !t.Routed && (t.Kind == KindWrite) != (t.Act != ""):
 		return fmt.Errorf("catalog: %s names an act tool exactly when it is a write", t.Name)
-	case t.Kind != KindPageAction && len(t.Routes) == 0:
+	case t.Kind != KindPageAction && t.Kind != KindBrowser && len(t.Routes) == 0:
 		return fmt.Errorf("catalog: %s names no route", t.Name)
-	case (t.Kind == KindWrite || t.Kind == KindPageAction) != (t.Preview != nil):
+	case t.Kind == KindBrowser && (len(t.Routes) > 0 || t.Source != provenance.SourceBrowserPage ||
+		t.Trust != provenance.TrustExternal):
+		return fmt.Errorf("catalog: %s calls the person's browser, sends no route, and reads its "+
+			"page as a browser page at external trust", t.Name)
+	case (t.Kind == KindWrite || t.Kind == KindPageAction || t.Kind == KindBrowser) != (t.Preview != nil):
 		return fmt.Errorf("catalog: %s has a preview exactly when it proposes", t.Name)
 	case t.Kind == KindWrite && isDotted(t.Act) && len(t.Apps) == 0:
 		return fmt.Errorf("catalog: %s executes as %s, which no operator tool is named for, "+

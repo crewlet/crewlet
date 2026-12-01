@@ -14,6 +14,14 @@ import (
 // TTL; the frame log's bounds are internal/assistant/live's. What is left is
 // the turn's own.
 const (
+	// BrowserCallsPerTurn is the most browser calls one turn makes across its
+	// segments (ADR-0186): sixty. Each call resumes the turn with fresh rounds,
+	// and reads and ordinary steps need nobody's press, so without it a model
+	// could page through a site for ever. A team key at App Store Connect is
+	// six guided steps, about twenty calls with a read after each; sixty is
+	// three times that, room for a sign-in and a wrong turn.
+	BrowserCallsPerTurn = 60
+
 	// MaxRounds is the most model rounds one turn takes before its answer,
 	// each calling any number of tools: forty, enough to find a route, read
 	// what it touches, correct a refused call and propose. Every result stays

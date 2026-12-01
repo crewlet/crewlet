@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsoncarry"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -22,7 +23,9 @@ import (
 //
 //   - 1: every shape this domain has.
 //   - 2: conversation_summarized, a conversation's summary of its earlier messages.
-const RecordVersion = 3
+//   - 3: conversation_planned, a conversation's plan states.
+//   - 4: proposal_created of a browser call (ADR-0186), a scope older builds skip.
+const RecordVersion = 4
 
 // baseRecordVersion is version 1, the base format. A reanchor's generation and
 // every gate are pinned at it for ever: an older node retains what it cannot
@@ -42,6 +45,8 @@ var versionedFields = statelog.RecordFields{
 		Equals: string(OpConversationSummarized)},
 	{Name: "RecordEnvelope.Op conversation_planned", Since: 3, Path: []string{"op"},
 		Equals: string(OpConversationPlanned)},
+	{Name: "ProposalCreated.Scope browser", Since: 4, Path: []string{"mutation", "scope"},
+		Equals: string(wire.ScopeBrowser)},
 }
 
 // VersionedFields is the table, for the conformance suite.

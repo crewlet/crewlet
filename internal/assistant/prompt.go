@@ -250,6 +250,10 @@ type promptInput struct {
 	Delegates   bool
 	Attachments []wire.FileRef
 	ReadsImages bool
+
+	// Browser is the plan step the turn works in the person's desktop
+	// browser, in the engine's words ([browserBlock]); "" for none.
+	Browser string
 }
 
 // historyEntry is one earlier message as a turn re-reads it.
@@ -527,6 +531,9 @@ func questionBlock(in promptInput) string {
 	question := in.Question
 	if block := attachmentsBlock(in.Attachments, in.ReadsImages); block != "" {
 		question = block + "\n\n" + question
+	}
+	if in.Browser != "" {
+		question = in.Browser + "\n\n" + question
 	}
 	fenced := pageFence(in.Boundary, in.Page)
 	if fenced == "" {

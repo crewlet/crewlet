@@ -59,6 +59,17 @@ func stepOutcome(state wire.ProposalState, failure *wire.Failure) (wire.StepStat
 	return "", "", nil, false
 }
 
+// browserSummary is a browser step's outcome as its step says it.
+func browserSummary(state wire.ProposalState) string {
+	switch state {
+	case wire.ProposalApplied:
+		return "Done in your browser"
+	case wire.ProposalDeclined, wire.ProposalExpired:
+		return "Stopped"
+	}
+	return "Not done in your browser"
+}
+
 // settleWaiting moves steps to what became of their proposal (state), records
 // each under w and hands each to emit, where a stream tells it (nil where no
 // stream is open). A record that does not land is logged: the step was shown,
@@ -74,6 +85,9 @@ func (s *Service) settleWaiting(ctx context.Context, w Write, steps []wire.StepE
 		st.State, st.Summary, st.Refusal = to, summary, refusal
 		if st.Tool == catalog.ReadScreenTool && state == wire.ProposalApplied {
 			st.Summary = "Read"
+		}
+		if _, browsing := catalog.BrowserCallOf(st.Tool); browsing {
+			st.Summary = browserSummary(state)
 		}
 		if emit != nil {
 			ev := st

@@ -1,0 +1,171 @@
+/**
+ * A browser call is run by a tab where the desktop app lists it: claimed once,
+ * handed to the bridge under the action's scope, and reported with the page
+ * cut to the engine's bound and the names, never the bytes, of files the step
+ * put on its form. A tab without the app waits out the claim window and says
+ * no tab could; a refusal of the claim runs nothing.
+ */
+
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  ASSISTANT_BROWSER_CLAIM_WINDOW_MS,
+  ASSISTANT_BROWSER_OUTLINE_MAX_BYTES,
+  ASSISTANT_BROWSER_STEP_WINDOW_MS,
+  type AssistantActionEvent,
+  type AssistantActionReport,
+} from "~/contract/assistant.ts";
+import type { CrewletDesktop } from "~/lib/desktop/bridge.ts";
+import { holdScope, noteFile, scopeOf } from "~/lib/desktop/scopes.ts";
+import { RestError } from "~/protocol/rest.ts";
+import { reportedName, resetBrowserActionsForTest, takeBrowserAction } from "./browserActions.ts";
+
+const scope = "6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+
+function action(name: string, payload: unknown, id = "a-1"): AssistantActionEvent {
+  return {
+    action_id: id,
+    name,
+    proposal_id: id,
+    source_revision: scope,
+    payload,
+    confirm: "read",
+  } as AssistantActionEvent;
+}
+
+function app(capabilities: CrewletDesktop["capabilities"], invoke: (...a: unknown[]) => unknown) {
+  window.crewletDesktop = {
+    protocol: 1,
+    app: { version: "1.0.0", platform: "darwin" },
+    capabilities,
+    permission: vi.fn(),
+    invoke: vi.fn(invoke) as unknown as CrewletDesktop["invoke"],
+    on: vi.fn(() => () => {}) as unknown as CrewletDesktop["on"],
+  };
+  return window.crewletDesktop.invoke as unknown as ReturnType<typeof vi.fn>;
+}
+
+const reports: AssistantActionReport[] = [];
+const report = vi.fn(async (_id: string, body: AssistantActionReport) => {
+  reports.push(body);
+});
+const wait = vi.fn(async (_ms: number) => {});
+
+beforeEach(() => {
+  sessionStorage.clear();
+  reports.length = 0;
+});
+
+afterEach(() => {
+  delete window.crewletDesktop;
+  resetBrowserActionsForTest();
+  report.mockClear();
+  wait.mockClear();
+});
+
+test("a read is claimed, run in the action's scope and reported with the page cut to the bound", async () => {
+  const outline = "x".repeat(ASSISTANT_BROWSER_OUTLINE_MAX_BYTES + 100);
+  const invoke = app(["browser.read"], async () => ({
+    snapshotId: "0b6f3c1e-1d2b-4c5d-8e9f-0a1b2c3d4e5f",
+    url: "https://appstoreconnect.apple.com/access/integrations/api",
+    title: "Integrations",
+    viewport: { width: 1, height: 1 },
+    outline,
+  }));
+  holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
+  noteFile(scope, "attached", "AuthKey_ABC.p8");
+  noteFile(scope, "downloaded", "AuthKey_DEF.p8");
+  expect(await takeBrowserAction(action("browser.read", { outline: true }), { report, wait })).toBe(
+    true,
+  );
+  expect(invoke).toHaveBeenCalledWith("browser.read", { scopeId: scope, outline: true });
+  expect(reports[0]).toMatchObject({ state: "applying", revision: scope });
+  const done = reports[1]!;
+  expect(done.state).toBe("applied");
+  expect(done.browser?.snapshot_id).toBe("0b6f3c1e-1d2b-4c5d-8e9f-0a1b2c3d4e5f");
+  expect(new TextEncoder().encode(done.browser?.outline).length).toBeLessThanOrEqual(
+    ASSISTANT_BROWSER_OUTLINE_MAX_BYTES,
+  );
+  expect(done.browser?.attached).toEqual(["AuthKey_ABC.p8"]);
+  expect(done.browser?.downloads).toEqual(["AuthKey_DEF.p8"]);
+  expect(JSON.stringify(done)).not.toContain("BEGIN PRIVATE KEY");
+  // A frame read twice is taken once.
+  expect(await takeBrowserAction(action("browser.read", { outline: true }), { report, wait })).toBe(
+    false,
+  );
+});
+
+test("the app's refusal is reported with its code, and a closed browser lets go of the scope", async () => {
+  app(["browser.act"], async () => {
+    throw { name: "CrewletDesktopError", code: "unavailable", message: "Closed." };
+  });
+  holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
+  await takeBrowserAction(
+    action("browser.act", { snapshotId: "s", action: { kind: "click", ref: 4 } }),
+    { report, wait },
+  );
+  expect(reports[1]).toMatchObject({ state: "blocked", browser: { code: "unavailable" } });
+  expect(scopeOf(scope)).toBeNull();
+});
+
+test("a claimed call the app never answers is reported failed once its window passes", async () => {
+  vi.useFakeTimers();
+  try {
+    app(["browser.act"], () => new Promise(() => {}));
+    const taken = takeBrowserAction(
+      action("browser.act", { snapshotId: "s", action: { kind: "click", ref: 4 } }),
+      { report, wait },
+    );
+    await vi.advanceTimersByTimeAsync(ASSISTANT_BROWSER_STEP_WINDOW_MS);
+    expect(await taken).toBe(true);
+    expect(reports[1]).toMatchObject({ state: "blocked", browser: { code: "failed" } });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a claim another tab won runs nothing", async () => {
+  const invoke = app(["browser.read"], async () => ({}));
+  const refused = vi.fn(async () => {
+    throw new RestError(409, { error: "action_already_claimed" }, null, true);
+  });
+  expect(await takeBrowserAction(action("browser.read", {}), { report: refused, wait })).toBe(
+    false,
+  );
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+test("a claim the engine refused as too late runs nothing, and the tab reads the resumed turn", async () => {
+  const invoke = app(["browser.read"], async () => ({}));
+  const late = vi.fn(async () => {
+    throw new RestError(409, { error: "proposal_already_decided", state: "failed" }, null, true);
+  });
+  expect(await takeBrowserAction(action("browser.read", {}), { report: late, wait })).toBe(true);
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+test("a tab without the app waits out the claim window, then says no tab could", async () => {
+  expect(await takeBrowserAction(action("browser.read", {}), { report, wait })).toBe(true);
+  expect(wait.mock.calls[0]![0]).toBeGreaterThan(ASSISTANT_BROWSER_CLAIM_WINDOW_MS);
+  expect(reports).toEqual([expect.objectContaining({ state: "unanswered" })]);
+});
+
+test("a tab without the app asks again while the engine still sees the window open", async () => {
+  const early = vi
+    .fn()
+    .mockRejectedValueOnce(new RestError(409, { error: "action_not_due" }, null, true))
+    .mockResolvedValueOnce(undefined);
+  expect(await takeBrowserAction(action("browser.read", {}), { report: early, wait })).toBe(true);
+  expect(early).toHaveBeenCalledTimes(2);
+});
+
+test("a page action is not a browser call", async () => {
+  app(["browser.read"], async () => ({}));
+  expect(await takeBrowserAction(action("work.filters.clear", {}), { report, wait })).toBe(false);
+  expect(report).not.toHaveBeenCalled();
+});
+
+test("a reported name is the file's base name on one line", () => {
+  expect(reportedName("../../etc/AuthKey.p8")).toBe("AuthKey.p8");
+  expect(reportedName("C:\\Users\\a\\key\nname.p8")).toBe("key name.p8");
+  expect(reportedName("")).toBe("download");
+});

@@ -333,6 +333,9 @@ type TurnStart struct {
 	// Mode is what the question asks for ([wire.TurnRequest.Mode]); empty
 	// is [wire.TurnAsk].
 	Mode wire.TurnMode
+	// Browser works one outside plan step in the person's desktop browser
+	// ([wire.TurnRequest.Browser]); Input is then empty.
+	Browser *wire.BrowserRequest
 }
 
 // TurnID is the turn a question asked under the operation key starts: the
@@ -408,6 +411,14 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	}
 	input := strings.TrimSpace(ts.Input)
 	switch {
+	case ts.Browser != nil && (input != "" || len(ts.Attachments) > 0 ||
+		(ts.Mode != "" && ts.Mode != wire.TurnAsk)):
+		return wire.TurnAccepted{}, invalid("browser asks its question in the engine's words: " +
+			"send no input.text, attachments or mode with it")
+	case ts.Browser != nil && ts.Read == nil:
+		return wire.TurnAccepted{}, errors.New("assistant: a turn needs the read grant " +
+			"derived from the request that asked it")
+	case ts.Browser != nil:
 	case input == "":
 		return wire.TurnAccepted{}, invalid("input.text is empty: ask a question")
 	case utf8.RuneCountInString(input) > wire.InputMaxRunes:
@@ -434,6 +445,17 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		return wire.TurnAccepted{}, invalid("mode brief takes no attachments")
 	}
 	briefing := ts.Mode == wire.TurnBrief
+	// A BROWSER STEP IS BOUND BEFORE ANYTHING IS RECORDED, from the plan as
+	// the person reads it now: the request names a card, a step and a scope,
+	// and the engine decides the rest (ADR-0186).
+	var browser *browserScope
+	if ts.Browser != nil {
+		if browser, err = s.bindBrowser(ctx, ts.Person, ts.Conversation, ts.Read, *ts.Browser); err != nil {
+			return wire.TurnAccepted{}, err
+		}
+		input = browserQuestion(browser)
+		ts.Input = input
+	}
 	input = redact.Secrets(input)
 	ts.Page = page
 	attached, attachErr := s.attachmentsOf(ctx, ts)
@@ -522,6 +544,12 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	t := s.newTurn(ts.Person, ts.Conversation, id, ts.Key, ts.Read, ts.Page, acts)
 	t.decidedBy(provider)
 	t.subjects = subjectsOf(ts.Input, ts.Page)
+	if browser != nil {
+		// THE STEP'S INTEGRATION is what the person asked about: a change a
+		// page read leads to is held to it.
+		t.workOn(browser)
+		t.subjects = append(t.subjects, browser.Integration)
+	}
 	t.question = ts.Input
 	t.seePerson(history.Messages, input, ts.Page)
 	t.brief.on = briefing
@@ -576,7 +604,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	}
 
 	c, organization := s.company()
-	tools := s.offeredTools(ts.Person, acts, briefing)
+	tools := append(s.offeredTools(ts.Person, acts, briefing), browserTools(browser)...)
 	earlier := historyEntries(history, ts.Person)
 	t.used(historyApps(earlier))
 	summary := summaryOf(history, ts.Person)
@@ -592,6 +620,9 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		History: earlier, Summary: summary, Page: ts.Page, Boundary: t.boundary, Question: input,
 		Proposable: proposable(tools), Delegates: offers(tools, catalog.CreateTaskTool),
 		Attachments: refsOf(attached), ReadsImages: len(images) > 0}
+	if browser != nil {
+		in.Browser = browserBlock(browser)
+	}
 	if c != nil {
 		in.Company, in.Zone = c.Name, c.Location()
 		in.CompanyInstructions = c.Assistant.Instructions
@@ -809,6 +840,20 @@ func (s *Service) admit(ctx context.Context, p iam.Principal) error {
 func (s *Service) admitHere(p iam.Principal) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.roomLocked(p); err != nil {
+		return err
+	}
+	if refused := s.limiter.Take(turnRateScope, p.ID.String(), 1); refused != nil {
+		return &Busy{RetryAfter: refused.RetryAfter, Reason: turnRateReason}
+	}
+	s.running[p.ID]++
+	s.admissions.Add(1)
+	return nil
+}
+
+// roomLocked refuses p a running turn on a draining node or past
+// [RunningTurnsPerPerson].
+func (s *Service) roomLocked(p iam.Principal) error {
 	if s.closed {
 		return &Unavailable{Cause: errDraining}
 	}
@@ -817,8 +862,16 @@ func (s *Service) admitHere(p iam.Principal) error {
 			"%d turns are running for this person; wait for one to finish",
 			RunningTurnsPerPerson)}
 	}
-	if refused := s.limiter.Take(turnRateScope, p.ID.String(), 1); refused != nil {
-		return &Busy{RetryAfter: refused.RetryAfter, Reason: turnRateReason}
+	return nil
+}
+
+// admitResume takes one running turn for p from this node's allowance alone:
+// the turn rate counts questions, and a resume answers a decision.
+func (s *Service) admitResume(p iam.Principal) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.roomLocked(p); err != nil {
+		return err
 	}
 	s.running[p.ID]++
 	s.admissions.Add(1)

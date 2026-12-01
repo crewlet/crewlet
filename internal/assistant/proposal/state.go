@@ -15,6 +15,45 @@ import (
 // enough that the object it previewed has rarely moved (ADR-0051).
 const TTL = 15 * time.Minute
 
+// BrowserClaimWindow is how long a browser call waits for the tab holding its
+// scope to claim it: thirty seconds, room for a drawer whose stream dropped
+// to reconnect (its backoff reaches a few seconds) while a call nobody can
+// run is still told to the model soon enough for it to guide the person
+// instead (ADR-0186). Past it a claim is refused and the call lapses.
+const BrowserClaimWindow = 30 * time.Second
+
+// ClaimBy is when a browser call's claim window closes.
+func ClaimBy(p assistantdomain.Proposal) time.Time { return p.CreatedAt.Add(BrowserClaimWindow) }
+
+// The report windows of a claimed browser call: how long the tab holding its
+// scope may take to report. A read or a step may wait on the desktop app's own
+// question to the person, which gives up at two minutes, so three; a hand-off
+// waits on the person signing in, a second factor included, so fifteen.
+const (
+	BrowserStepWindow    = 3 * time.Minute
+	BrowserHandoffWindow = 15 * time.Minute
+)
+
+// ReportBy is when a claimed browser call's report window closes, counted from
+// its claim.
+func ReportBy(p assistantdomain.Proposal) time.Time {
+	claimed := p.DecidedAt
+	if claimed.IsZero() {
+		claimed = p.CreatedAt
+	}
+	if p.Path == BrowserActionPath+string(wire.BrowserHandoff) {
+		return claimed.Add(BrowserHandoffWindow)
+	}
+	return claimed.Add(BrowserStepWindow)
+}
+
+// BrowserLapseGrace is how long past its claim or report window a browser
+// call still holds its turn against the expiry backstop: fifteen seconds, room
+// for a tab's own report at the window (an unanswered one two seconds after
+// it) and that report's retries (one, then two seconds), so the turn is
+// resumed with what happened rather than closed expired.
+const BrowserLapseGrace = 15 * time.Second
+
 // UnknownAfter is how long an approved or executing proposal may go without a
 // settlement before it reads as unknown: two minutes, twice the exec grant's
 // sixty-second lifetime, so a write still in flight on its grant is never
@@ -57,13 +96,16 @@ const (
 	// an app the proposing turn read through: nothing is sent, and the turn
 	// does not carry on.
 	EventWithdrawn Event = "withdrawn"
+	// EventUnanswered is a browser call no tab claimed within
+	// [BrowserClaimWindow]: nothing ran, and the turn is told so.
+	EventUnanswered Event = "unanswered"
 )
 
 // Events are every event, in declaration order.
 var Events = []Event{
 	EventApprove, EventDecline, EventStop, EventExpire, EventStale, EventExecute,
 	EventClaim, EventApplied, EventRefused, EventUnknown, EventRetry, EventPageStale,
-	EventWithdrawn,
+	EventWithdrawn, EventUnanswered,
 }
 
 // Valid reports whether e is an event this build knows.
@@ -96,6 +138,11 @@ var moves = map[move]wire.ProposalState{
 	// An approval whose node died before it sent the write: nothing can say
 	// whether it was sent, so it is unknown and offered a Retry.
 	{wire.ProposalApproved, EventUnknown}: wire.ProposalUnknown,
+	// A browser call no tab claimed in time: it never ran.
+	{wire.ProposalApproved, EventUnanswered}: wire.ProposalFailed,
+	// The person stopping a turn whose browser call no tab has claimed yet:
+	// it never runs.
+	{wire.ProposalApproved, EventStop}: wire.ProposalDeclined,
 
 	{wire.ProposalExecuting, EventApplied}: wire.ProposalApplied,
 	{wire.ProposalExecuting, EventRefused}: wire.ProposalFailed,
@@ -167,8 +214,10 @@ func StateNow(p assistantdomain.Proposal, now time.Time) wire.ProposalState {
 
 // Lapsed reports whether a parked turn waits on nothing any more: none of its
 // proposals (ps, the turn's own) can still move it. Each one is settled at
-// now ([StateNow]), or is a page action approved or applying past its expiry,
-// which the page never reported. A server write in doubt (unknown) is NOT
+// now ([StateNow]), is a page action approved or applying past its expiry,
+// which the page never reported, or is a browser call no tab claimed within
+// [BrowserClaimWindow] or reported within its report window ([ReportBy]),
+// each with its grace. A server write in doubt (unknown) is NOT
 // lapsed: the person's Retry still settles it, and the turn waits for that.
 //
 // THE ONE RULE every place that ends a parked turn as expired reads: a Start
@@ -180,6 +229,10 @@ func Lapsed(ps []assistantdomain.Proposal, now time.Time) bool {
 		case state.Settled():
 		case p.Scope == wire.ScopePage && Expired(p.ExpiresAt, now) &&
 			(state == wire.ProposalApproved || state == wire.ProposalApplying):
+		case p.Scope == wire.ScopeBrowser && state == wire.ProposalApproved &&
+			Expired(ClaimBy(p).Add(BrowserLapseGrace), now):
+		case p.Scope == wire.ScopeBrowser && state == wire.ProposalApplying &&
+			Expired(ReportBy(p).Add(BrowserLapseGrace), now):
 		default:
 			return false
 		}

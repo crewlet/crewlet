@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -55,6 +56,8 @@ func closedSets() map[string][]string {
 		"AssistantBriefTone":        strs(wire.BriefTones),
 		"AssistantBriefActionKind":  strs(wire.BriefActionKinds),
 		"AssistantTitleSource":      strs(wire.TitleSources),
+		"AssistantBrowserCall":      strs(wire.BrowserCalls),
+		"AssistantBrowserCode":      strs(wire.BrowserCodes),
 		// A proposal's taint is the surface its outside text came from.
 		"AssistantTaintSource": strs(provenance.Sources),
 		// --- a question's attachments ---
@@ -103,25 +106,32 @@ func TestTheDashboardBoundsTheAssistantAtTheEnginesLimits(t *testing.T) {
 	t.Parallel()
 	tree := clientsource.Tree(t)
 	for name, want := range map[string]string{
-		"ASSISTANT_PROTOCOL_VERSION":           strconv.Itoa(wire.ProtocolVersion),
-		"ASSISTANT_INPUT_MAX_RUNES":            strconv.Itoa(wire.InputMaxRunes),
-		"ASSISTANT_PAGE_CONTEXT_MAX_BYTES":     strconv.Itoa(wire.PageContextMaxBytes),
-		"ASSISTANT_PAGE_CONTEXT_MAX_RESOURCES": strconv.Itoa(wire.PageContextMaxResources),
-		"ASSISTANT_PAGE_CONTEXT_MAX_ACCEPTS":   strconv.Itoa(wire.PageContextMaxAccepts),
-		"ASSISTANT_PAGE_DRAFT_MAX_FIELDS":      strconv.Itoa(wire.PageDraftMaxFields),
-		"ASSISTANT_PAGE_DRAFT_VALUE_MAX_RUNES": strconv.Itoa(wire.PageDraftValueMaxRunes),
-		"ASSISTANT_PAGE_DRAFT_HELP_MAX_RUNES":  strconv.Itoa(wire.PageDraftHelpMaxRunes),
-		"ASSISTANT_PAGE_DRAFT_LABEL_MAX_RUNES": strconv.Itoa(wire.PageDraftLabelMaxRunes),
-		"ASSISTANT_PAGE_DRAFT_HINT_MAX_RUNES":  strconv.Itoa(wire.PageDraftHintMaxRunes),
-		"ASSISTANT_PAGE_DRAFT_SECRET_PATH":     wire.PageDraftSecretPath,
-		"ASSISTANT_PAGE_VIEW_MAX_BYTES":        strconv.Itoa(wire.PageViewMaxBytes),
-		"ASSISTANT_PAGE_VIEW_MAX_NODES":        strconv.Itoa(wire.PageViewMaxNodes),
-		"ASSISTANT_PAGE_VIEW_NAME_MAX_RUNES":   strconv.Itoa(wire.PageViewNameMaxRunes),
-		"ASSISTANT_PAGE_VIEW_ERROR_MAX_RUNES":  strconv.Itoa(wire.PageViewErrorMaxRunes),
-		"ASSISTANT_AUDIT_REASON_MAX_RUNES":     strconv.Itoa(wire.AuditReasonMaxRunes),
-		"ASSISTANT_KEEPALIVE_SECONDS":          strconv.Itoa(wire.KeepaliveSeconds),
-		"ASSISTANT_ACTION_CONTEXT_INVALIDATE":  wire.ActionContextInvalidate,
-		"ASSISTANT_DIGEST_PREFIX":              wire.DigestPrefix,
+		"ASSISTANT_PROTOCOL_VERSION":            strconv.Itoa(wire.ProtocolVersion),
+		"ASSISTANT_INPUT_MAX_RUNES":             strconv.Itoa(wire.InputMaxRunes),
+		"ASSISTANT_BROWSER_MAX_SITES":           strconv.Itoa(wire.BrowserMaxSites),
+		"ASSISTANT_BROWSER_OUTLINE_MAX_BYTES":   strconv.Itoa(wire.BrowserOutlineMaxBytes),
+		"ASSISTANT_BROWSER_FILE_NAME_MAX_BYTES": strconv.Itoa(wire.BrowserFileNameMaxBytes),
+		"ASSISTANT_BROWSER_MAX_FILES":           strconv.Itoa(wire.BrowserMaxFiles),
+		"ASSISTANT_BROWSER_CLAIM_WINDOW_MS":     strconv.FormatInt(proposal.BrowserClaimWindow.Milliseconds(), 10),
+		"ASSISTANT_BROWSER_STEP_WINDOW_MS":      strconv.FormatInt(proposal.BrowserStepWindow.Milliseconds(), 10),
+		"ASSISTANT_BROWSER_HANDOFF_WINDOW_MS":   strconv.FormatInt(proposal.BrowserHandoffWindow.Milliseconds(), 10),
+		"ASSISTANT_PAGE_CONTEXT_MAX_BYTES":      strconv.Itoa(wire.PageContextMaxBytes),
+		"ASSISTANT_PAGE_CONTEXT_MAX_RESOURCES":  strconv.Itoa(wire.PageContextMaxResources),
+		"ASSISTANT_PAGE_CONTEXT_MAX_ACCEPTS":    strconv.Itoa(wire.PageContextMaxAccepts),
+		"ASSISTANT_PAGE_DRAFT_MAX_FIELDS":       strconv.Itoa(wire.PageDraftMaxFields),
+		"ASSISTANT_PAGE_DRAFT_VALUE_MAX_RUNES":  strconv.Itoa(wire.PageDraftValueMaxRunes),
+		"ASSISTANT_PAGE_DRAFT_HELP_MAX_RUNES":   strconv.Itoa(wire.PageDraftHelpMaxRunes),
+		"ASSISTANT_PAGE_DRAFT_LABEL_MAX_RUNES":  strconv.Itoa(wire.PageDraftLabelMaxRunes),
+		"ASSISTANT_PAGE_DRAFT_HINT_MAX_RUNES":   strconv.Itoa(wire.PageDraftHintMaxRunes),
+		"ASSISTANT_PAGE_DRAFT_SECRET_PATH":      wire.PageDraftSecretPath,
+		"ASSISTANT_PAGE_VIEW_MAX_BYTES":         strconv.Itoa(wire.PageViewMaxBytes),
+		"ASSISTANT_PAGE_VIEW_MAX_NODES":         strconv.Itoa(wire.PageViewMaxNodes),
+		"ASSISTANT_PAGE_VIEW_NAME_MAX_RUNES":    strconv.Itoa(wire.PageViewNameMaxRunes),
+		"ASSISTANT_PAGE_VIEW_ERROR_MAX_RUNES":   strconv.Itoa(wire.PageViewErrorMaxRunes),
+		"ASSISTANT_AUDIT_REASON_MAX_RUNES":      strconv.Itoa(wire.AuditReasonMaxRunes),
+		"ASSISTANT_KEEPALIVE_SECONDS":           strconv.Itoa(wire.KeepaliveSeconds),
+		"ASSISTANT_ACTION_CONTEXT_INVALIDATE":   wire.ActionContextInvalidate,
+		"ASSISTANT_DIGEST_PREFIX":               wire.DigestPrefix,
 		// --- a page action's report ---
 		"ASSISTANT_ACTION_REPORT_LINE_MAX_BYTES": strconv.Itoa(wire.ActionReportLineMaxBytes),
 		// --- a page context's grammars and its strings' bounds ---
@@ -197,6 +207,9 @@ func shapes() map[string]reflect.Type {
 		"AssistantPlanStep":            reflect.TypeFor[wire.PlanStep](),
 		"AssistantPlanCopy":            reflect.TypeFor[wire.PlanCopy](),
 		"AssistantPlanCheck":           reflect.TypeFor[wire.PlanCheck](),
+		"AssistantPlanBrowser":         reflect.TypeFor[wire.PlanBrowser](),
+		"AssistantBrowserRequest":      reflect.TypeFor[wire.BrowserRequest](),
+		"AssistantBrowserReport":       reflect.TypeFor[wire.BrowserReport](),
 		"AssistantErrorCard":           reflect.TypeFor[wire.ErrorCard](),
 		"AssistantNoticeCard":          reflect.TypeFor[wire.NoticeCard](),
 		"AssistantOversizeCard":        reflect.TypeFor[wire.OversizeCard](),
