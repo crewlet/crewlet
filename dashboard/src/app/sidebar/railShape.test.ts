@@ -21,6 +21,7 @@ beforeEach(() => {
 
 afterEach(() => {
   // The store is the tab's: hand the next case the shape every reader starts from.
+  foldForBrowser(false);
   setRailShape("full");
   localStorage.clear();
   sessionStorage.clear();
@@ -81,5 +82,19 @@ describe("the sidebar's shape", () => {
     expect(kept("p-1")).toBe(JSON.stringify("full"));
     act(() => foldForBrowser(false));
     expect(result.current).toBe("full");
+  });
+
+  test("keeps the reader's unfold through a resize while the browser is open, and folds again when it next opens", () => {
+    noteReader("p-1");
+    const { result } = renderHook(() => useRailShape());
+    act(() => setRailShape("full"));
+    act(() => foldForBrowser(true));
+    act(() => setRailShape("full"));
+    act(() => foldForBrowser(true));
+    expect(result.current).toBe("full");
+    act(() => foldForBrowser(false));
+    expect(result.current).toBe("full");
+    act(() => foldForBrowser(true));
+    expect(result.current).toBe("compact");
   });
 });
