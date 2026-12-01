@@ -49,6 +49,11 @@ export interface IdentityBoxProps {
   onUseCompany: () => void;
 }
 
+/** Whether the box offers Set up or Replace identity: a sheet a person opens for this agent. */
+export function identityActs(identity: AccessIdentity): boolean {
+  return identity.offered && (identity.set_up === true || identity.replace === true);
+}
+
 /** The identity line at the top of an agent's box, its one action at the top right. */
 export function IdentityBox({
   seat,
@@ -59,7 +64,7 @@ export function IdentityBox({
   onSetUp,
   onUseCompany,
 }: IdentityBoxProps) {
-  const acts = identity.offered && (identity.set_up === true || identity.replace === true);
+  const acts = identityActs(identity);
   // A STATUS THIS BUNDLE DOES NOT KNOW is drawn as needing a person, its own
   // word leading the line, rather than taking the tab down.
   const known = (AGENT_IDENTITY_STATES as readonly string[]).includes(identity.status);

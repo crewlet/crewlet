@@ -671,7 +671,7 @@ function drawOpen(
             type: "open_in_app",
             open_in_app: {
               link: {
-                label: "Open Google Cloud setup",
+                label: "Google Cloud setup",
                 screen: "integration",
                 href,
               },
