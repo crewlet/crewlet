@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -788,14 +789,31 @@ type BrowserCutoffs struct {
 
 // ParkedPast nominates parked turns none of whose proposals still holds them
 // at now, the longest parked first, at most limit of them: the expiry
-// backstop's question. A proposal holds its turn until it expires, and a
-// browser call only until its claim or report window, as browser says. It
-// only nominates: whether a turn lapsed is decided again by
-// internal/assistant/proposal.Lapsed, and the close is arbitrated.
+// backstop's question. It is internal/assistant/proposal.Lapsed in SQL, the
+// browser windows as browser says: a settled proposal never holds its turn,
+// so an earlier answered call cannot keep a later unanswered one's turn
+// parked. It only nominates: Lapsed decides again, and the close is
+// arbitrated.
 func (r *Reader) ParkedPast(ctx context.Context, now time.Time, browser BrowserCutoffs, limit int) ([]TurnRef, error) {
 	if limit <= 0 {
 		return nil, invalid("a parked listing names how many it wants")
 	}
+	settled := []any{}
+	for _, s := range wire.ProposalStates {
+		if s.Settled() {
+			settled = append(settled, string(s))
+		}
+	}
+	at := store.EncodeTime(now)
+	args := slices.Concat([]any{string(wire.TurnWaitingForApproval)}, settled, []any{
+		string(wire.ProposalProposed), at,
+		string(wire.ScopePage), string(wire.ProposalApproved), string(wire.ProposalApplying), at,
+		string(wire.ScopeBrowser), string(wire.ProposalApproved), store.EncodeTime(browser.Unclaimed),
+		string(wire.ScopeBrowser), string(wire.ProposalApplying), browser.HandoffPath,
+		store.EncodeTime(browser.Step),
+		string(wire.ScopeBrowser), string(wire.ProposalApplying), browser.HandoffPath,
+		store.EncodeTime(browser.Handoff),
+		limit})
 	out := []TurnRef{}
 	err := r.read(ctx, DomainScope(), true, func(tx *sql.Tx) error {
 		out = out[:0]
@@ -804,19 +822,16 @@ func (r *Reader) ParkedPast(ctx context.Context, now time.Time, browser BrowserC
 			JOIN assistant_turns t ON t.id = k.turn_id
 			WHERE t.state = ? AND NOT EXISTS (
 				SELECT 1 FROM assistant_proposals p WHERE p.turn_id = t.id
-				AND (p.expires_at > ? OR (p.scope = ? AND p.state = ?))
-				AND NOT (p.scope = ? AND (
-					(p.state = ? AND p.created_at <= ?) OR
-					(p.state = ? AND p.path <> ? AND p.decided_at <= ?) OR
-					(p.state = ? AND p.path = ? AND p.decided_at <= ?))))
+				AND p.state NOT IN (?`+strings.Repeat(", ?", len(settled)-1)+`)
+				AND NOT (p.state = ? AND p.expires_at <= ?)
+				AND NOT (p.scope = ? AND p.state IN (?, ?) AND p.expires_at <= ?)
+				AND NOT (p.scope = ? AND p.state = ? AND p.created_at <= ?)
+				AND NOT (p.scope = ? AND p.state = ? AND p.path <> ? AND
+					(CASE WHEN p.decided_at > 0 THEN p.decided_at ELSE p.created_at END) <= ?)
+				AND NOT (p.scope = ? AND p.state = ? AND p.path = ? AND
+					(CASE WHEN p.decided_at > 0 THEN p.decided_at ELSE p.created_at END) <= ?))
 			ORDER BY t.started_at, t.id LIMIT ?`,
-			[]any{string(wire.TurnWaitingForApproval), store.EncodeTime(now),
-				string(wire.ScopeBrowser), string(wire.ProposalApplying),
-				string(wire.ScopeBrowser),
-				string(wire.ProposalApproved), store.EncodeTime(browser.Unclaimed),
-				string(wire.ProposalApplying), browser.HandoffPath, store.EncodeTime(browser.Step),
-				string(wire.ProposalApplying), browser.HandoffPath, store.EncodeTime(browser.Handoff),
-				limit},
+			args,
 			func(row rowScanner) error {
 				var owner, conversation, turn string
 				if err := row.Scan(&owner, &conversation, &turn); err != nil {

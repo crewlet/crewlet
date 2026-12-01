@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -393,6 +394,118 @@ func TestTheBackstopNominatesATurnWhoseBrowserCallNoTabClaimed(t *testing.T) {
 	pastWindow.Step = claimed.DecidedAt.Add(time.Second)
 	if due, err := n.reader.ParkedPast(t.Context(), later, pastWindow, 10); err != nil || len(due) != 1 {
 		t.Fatalf("past its report window the backstop nominates %v, %v; want the turn", due, err)
+	}
+}
+
+// AN ANSWERED BROWSER CALL NEVER HOLDS ITS TURN (ADR-0186): a read the tab
+// already applied, its expiry fifteen minutes out, beside a step no tab
+// claimed past its claim window, leaves the turn to the backstop, so a closed
+// desktop app ends the turn within a reaper pass rather than at the read's
+// expiry. Mutation: let any unexpired proposal hold its turn and the turn is
+// not nominated.
+func TestAnAnsweredBrowserCallNeverHoldsItsTurn(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	conversation := n.conversation(c, "")
+	turn := n.openTurn(c, conversation)
+	read := n.shaped(c, turn, wire.ScopeBrowser, "/browser-actions/browser.read", wire.ProposalApplied)
+	act := n.shaped(c, turn, wire.ScopeBrowser, "/browser-actions/browser.act", wire.ProposalApproved)
+	n.park(c, turn)
+	now := act.CreatedAt.Add(time.Minute)
+	if !read.ExpiresAt.After(now) || !act.ExpiresAt.After(now) {
+		t.Fatalf("both calls must be inside their expiry at %s", now)
+	}
+	due, err := n.reader.ParkedPast(t.Context(), now, proposal.BrowserCutoffs(now), 10)
+	want := assistantdomain.TurnRef{Owner: c.Owner, Conversation: conversation, Turn: turn}
+	if err != nil || len(due) != 1 || due[0] != want {
+		t.Fatalf("an applied read beside an unclaimed step past its window: the backstop "+
+			"nominates %v, %v; want %v", due, err, want)
+	}
+}
+
+// THE BACKSTOP NOMINATES EXACTLY THE TURNS PROPOSAL.LAPSED CLOSES, for every
+// scope and state at every instant: the SQL is Lapsed's rule, so a turn the
+// rule would close is never left parked unnominated, and a turn it would keep
+// is never nominated on every pass. Mutation: drop any clause of the SQL and a
+// row goes red.
+func TestTheBackstopNominatesExactlyTheTurnsLapsedCloses(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	type parked struct {
+		turn uuid.UUID
+		p    assistantdomain.Proposal
+	}
+	var all []parked
+	for _, scope := range []wire.ProposalScope{wire.ScopeServer, wire.ScopePage, wire.ScopeBrowser} {
+		for _, path := range []string{"/browser-actions/browser.read", "/browser-actions/browser.handoff"} {
+			for _, state := range wire.ProposalStates {
+				if state == wire.ProposalUnknown && scope != wire.ScopeServer {
+					continue
+				}
+				turn := n.openTurn(c, n.conversation(c, ""))
+				p := n.shaped(c, turn, scope, path, state)
+				n.park(c, turn)
+				all = append(all, parked{turn: turn, p: p})
+			}
+		}
+	}
+	first := all[0].p.CreatedAt
+	for _, after := range []time.Duration{time.Second, 44 * time.Second, 50 * time.Second,
+		3 * time.Minute, 4 * time.Minute, 15 * time.Minute, 16 * time.Minute, time.Hour} {
+		now := first.Add(after)
+		due, err := n.reader.ParkedPast(t.Context(), now, proposal.BrowserCutoffs(now), len(all)+1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		nominated := map[uuid.UUID]bool{}
+		for _, ref := range due {
+			nominated[ref.Turn] = true
+		}
+		for _, k := range all {
+			if want := proposal.Lapsed([]assistantdomain.Proposal{k.p}, now); nominated[k.turn] != want {
+				t.Errorf("a %s %s proposal on %s, %s in: nominated %v, Lapsed says %v",
+					k.p.Scope, k.p.State, k.p.Path, after, nominated[k.turn], want)
+			}
+		}
+	}
+}
+
+// shaped records one proposal of turn in scope on path, moved from proposed to
+// state, and answers it as the store reads it.
+func (n *node) shaped(c assistantdomain.Call, turn uuid.UUID, scope wire.ProposalScope, path string,
+	state wire.ProposalState) assistantdomain.Proposal {
+	n.t.Helper()
+	id := uuid.New()
+	method := map[wire.ProposalScope]string{wire.ScopeServer: "POST", wire.ScopePage: "PAGE",
+		wire.ScopeBrowser: "BROWSER"}[scope]
+	if _, err := n.writer.CreateProposal(n.t.Context(), fresh(c), assistantdomain.NewProposal{
+		Turn: turn, Proposal: id, Tool: "browser_read", Scope: scope, Method: method, Path: path,
+		Body: []byte(`{}`), RequestDigest: hex64("b"), Digest: "sha256:" + hex64("e"),
+		OpKey: op("shaped"), SourceRevision: "scope-1", Card: proposalCard(id),
+		ExpiresAt: time.Now().Add(proposal.TTL).UTC().Truncate(time.Second),
+	}); err != nil {
+		n.t.Fatalf("create a %s proposal: %v", scope, err)
+	}
+	if state != wire.ProposalProposed {
+		if _, err := n.writer.MoveProposal(n.t.Context(), fresh(c), id, assistantdomain.ProposalMove{
+			From: wire.ProposalProposed, To: state}); err != nil {
+			n.t.Fatalf("move a %s proposal to %s: %v", scope, state, err)
+		}
+	}
+	p, err := n.reader.Proposal(n.t.Context(), c.Owner, id)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	return p
+}
+
+// park parks turn on what it proposed.
+func (n *node) park(c assistantdomain.Call, turn uuid.UUID) {
+	n.t.Helper()
+	if _, err := n.writer.ParkTurn(n.t.Context(), fresh(c), turn, []byte(`[{"role":"user"}]`), 0); err != nil {
+		n.t.Fatalf("park the turn: %v", err)
 	}
 }
 
