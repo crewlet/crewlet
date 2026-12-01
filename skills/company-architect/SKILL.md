@@ -29,8 +29,8 @@ invented field is a hard error rather than a silent no-op. The
 authoritative field list is a JSON Schema generated from the code
 itself:
 
-- Tier B (`company.yaml`) — <https://docs.crewlet.com/engine/latest/schema/company.schema.json>
-- Tier A (`crewlet.yaml`) — <https://docs.crewlet.com/engine/latest/schema/bootstrap.schema.json>
+- Tier B (`company.yaml`): <https://docs.crewlet.com/engine/latest/schema/company.schema.json>
+- Tier A (`crewlet.yaml`): <https://docs.crewlet.com/engine/latest/schema/bootstrap.schema.json>
 
 **Fetch the Tier B schema before you write any YAML.** It carries every
 field name, type, and enum, plus `additionalProperties: false`
@@ -291,7 +291,7 @@ validating after each.
 Full worked examples to model the shape on — read them, don't
 reinvent them:
 
-- [Quickstart](https://docs.crewlet.com/engine/latest/getting-started/quickstart/) — four seats,
+- [Quickstart](https://docs.crewlet.com/engine/latest/getting-started/quickstart/): four seats,
   zero integrations, the minimal end-to-end config.
 - [`examples/nimbus.company.yaml`](https://github.com/crewlet/crewlet/blob/main/examples/nimbus.company.yaml) —
   a complete seven-seat company with no outside account: Chatlet, Worklet,
@@ -543,7 +543,7 @@ a template can never hand a seat a tool the seat does not already have.
 Declare `output` where the parent will *act* on the answer — fields it
 can index beat prose it has to re-read. Leave `roles[].workers` off
 unless a seat should see a narrower set; empty means every template. See
-[Turn engine — workers](https://docs.crewlet.com/engine/latest/concepts/turn-engine/#workers).
+[Turn engine: workers](https://docs.crewlet.com/engine/latest/concepts/turn-engine/#workers).
 
 ## Writing style for the fields that become prompts
 

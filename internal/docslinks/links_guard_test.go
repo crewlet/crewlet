@@ -175,7 +175,7 @@ func walkLinks(root string) (treeScan, error) {
 	// holds thousands of text files; a few hundred is a floor no real
 	// checkout comes near.
 	if files < 500 {
-		return treeScan{}, fmt.Errorf("read %d text files under %s — this guard was "+
+		return treeScan{}, fmt.Errorf("read %d text files under %s: this guard was "+
 			"certifying almost nothing", files, root)
 	}
 	return scan, nil
