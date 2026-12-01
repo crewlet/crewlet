@@ -45,7 +45,7 @@ export function receiveFile(file: EventPayloads["file.received"]): boolean {
     saved: () => void invokeDesktop("file.taken", { fileId: file.fileId }).catch(() => {}),
     dropped: () => noteFile(file.scopeId, "downloaded", file.name),
   });
-  const held = waitingFile(scope.kind, field);
+  const held = waitingFile(scope.kind, field, plan, step);
   // A HOLD THE APP REFUSES (`stale`: it saved its copy to Downloads already) lets go.
   invokeDesktop("file.hold", { fileId: file.fileId }).catch(() => {
     if (held) letGo(held);

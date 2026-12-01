@@ -11,7 +11,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { SetupForm, checkBlocked, checkLabel, holdsSave, outsideAfterSave } from "./SetupForm.tsx";
 import type { SetupRequirement, SetupToolState, SetupVerdict } from "~/protocol/index.ts";
 import { eventually } from "~/test/settle.ts";
-import { armFile, handFile, resetHandoffForTest } from "~/lib/desktop/handoff.ts";
+import { armFile, handFile, resetHandoffForTest, waitingFile } from "~/lib/desktop/handoff.ts";
 
 afterEach(() => {
   cleanup();
@@ -382,7 +382,7 @@ test("a file a browser step downloaded lands in its field's box, and the app hea
   await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(OLD));
   expect(filled).not.toHaveBeenCalled();
   cleanup();
-  armFile("google_cloud", "provisioner");
+  armFile("google_cloud", "provisioner", "p1", "provisioner");
   const { bodies } = open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
   await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(NEW));
   expect(filled).toHaveBeenCalledOnce();
@@ -394,8 +394,13 @@ test("a file a browser step downloaded lands in its field's box, and the app hea
   expect(first.bodies).toHaveLength(0);
 });
 
-test("a handed file the person replaced before saving stays the app's", async () => {
+// A HANDED FILE IS TAKEN ONCE: the person's own value saved over it keeps the
+// app's copy and lets the file go, and no later visit fills it back. Mutation:
+// tell the app on any save, or keep the file offered after its fill, and
+// this fails.
+test("a handed file the person replaced before saving stays the app's, and never fills again", async () => {
   const saved = vi.fn();
+  const dropped = vi.fn();
   handFile({
     kind: "google_cloud",
     field: "provisioner",
@@ -405,12 +410,33 @@ test("a handed file the person replaced before saving stays the app's", async ()
     plan: "p1",
     step: "provisioner",
     saved,
+    dropped,
   });
-  armFile("google_cloud", "provisioner");
+  armFile("google_cloud", "provisioner", "p1", "provisioner");
   const { bodies } = open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
   await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(NEW));
   fireEvent.change(provisionerBox(), { target: { value: `${NEW} edited` } });
   save();
   await eventually(() => expect(bodies).toHaveLength(1));
+  await eventually(() => expect(dropped).toHaveBeenCalledOnce());
   expect(saved).not.toHaveBeenCalled();
+  expect(waitingFile("google_cloud", "provisioner", "p1", "provisioner")).toBeNull();
+});
+
+test("a handed file a form filled once is not filled again on another visit", async () => {
+  handFile({
+    kind: "google_cloud",
+    field: "provisioner",
+    name: "account.txt",
+    text: NEW,
+    conversation: "c1",
+    plan: "p1",
+    step: "provisioner",
+  });
+  armFile("google_cloud", "provisioner", "p1", "provisioner");
+  open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
+  await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(NEW));
+  cleanup();
+  open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
+  await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(OLD));
 });

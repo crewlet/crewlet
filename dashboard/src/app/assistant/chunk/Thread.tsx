@@ -32,6 +32,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import { keepFilesOf } from "~/lib/desktop/handoff.ts";
+import { runNeedsYou } from "./plan.tsx";
 import {
   Callout,
   CopyButton,
@@ -61,6 +62,7 @@ import {
   ActionReceipt,
   CardBlock,
   ReplyProse,
+  RunInStep,
   hiddenLinks,
   runChipOf,
   stepsOf,
@@ -357,8 +359,9 @@ function Turn({
 }
 
 /**
- * The cards a browser run drew that its step does not: everything but its
- * proposals, which the step draws, with no bubble and no run chip.
+ * What of a browser run its step does not draw, with no bubble and no run
+ * chip: its other cards (a plan it revised). A run of a replaced plan has no
+ * step to draw it, so it is drawn here whole, its Your turn and its changes.
  */
 function RunCards({
   turn,
@@ -373,24 +376,27 @@ function RunCards({
   plans: ThreadPlans;
   hidden: ReadonlySet<string>;
 }) {
-  // ITS STEP DRAWS ITS PROPOSALS while its plan is the active one; a replaced
-  // plan draws no step, so they are drawn here.
   const inStep = turn.browser?.plan_id === plans.active;
-  return turn.cards
-    .filter((c) => (!inStep || proposalOf(c) === null) && !hidden.has(c.card_id))
-    .map((event) => {
-      const proposal = proposalOf(event);
-      return (
-        <CardBlock
-          key={event.card_id}
-          event={event}
-          local={proposal ? turn.proposals[proposal.proposal_id] : undefined}
-          on={on}
-          opened={opened.has(event.card_id)}
-          plans={plans}
-        />
-      );
-    });
+  const others = turn.cards
+    .filter((c) => proposalOf(c) === null && !hidden.has(c.card_id))
+    .map((event) => (
+      <CardBlock
+        key={event.card_id}
+        event={event}
+        local={undefined}
+        on={on}
+        opened={opened.has(event.card_id)}
+        plans={plans}
+      />
+    ));
+  return (
+    <>
+      {inStep || !runNeedsYou(turn) ? null : (
+        <RunInStep turn={turn} run={undefined} on={on} plans={plans} />
+      )}
+      {others}
+    </>
+  );
 }
 
 /** What a turn moving into `phase` announces, once, or null for a move nobody acts on. */

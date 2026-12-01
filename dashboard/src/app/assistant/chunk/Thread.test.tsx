@@ -595,3 +595,34 @@ test("a browser run of a replaced plan keeps its change in the thread", () => {
   expect(screen.getByText("Replaced by a newer plan")).toBeTruthy();
   expect(screen.getByText("File the follow-up")).toBeTruthy();
 });
+
+// A REPLACED PLAN'S LIVE RUN STILL SAYS THE PERSON'S TURN: no step draws it, so
+// the thread draws its hand-off. Mutation: draw only its cards, and the
+// hand-off is gone.
+test("a live browser run of a replaced plan still shows its hand-off", () => {
+  const newer = {
+    ...keyPlan,
+    card_id: "plan-card-2",
+    message_id: "m5",
+    card: {
+      ...keyPlan.card,
+      plan: { ...keyPlan.card.plan!, plan_id: "plan-2", title: "A newer plan" },
+    },
+  } as AssistantCardEvent;
+  const run: TurnView = {
+    ...answered("t3", "m3", []),
+    phase: "awaiting_approval",
+    steps: [
+      {
+        ...running,
+        tool: "browser_handoff",
+        label: "Your turn in your browser: Sign in to Apple.",
+        state: "waiting",
+      },
+    ],
+    browser: { plan_id: "plan-1", step: "make-key" },
+  };
+  drawTurns([answered("t2", "m1", [keyPlan]), answered("t5", "m5", [newer]), run]);
+  expect(screen.getByText("Replaced by a newer plan")).toBeTruthy();
+  expect(screen.getByText("Sign in to Apple.")).toBeTruthy();
+});

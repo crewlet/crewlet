@@ -7,12 +7,13 @@
  * takes it fills it as a person choosing the file would, and saving it stays
  * the person's. A reload, and so a sign-out, which reloads, drops it.
  *
- * OWNED BY ITS STEP: it is offered to its page only once that step's own
- * button opened it ([armFile]), so another visit to the form or the sheet
- * never takes it. It is let go once its page saves it, once a newer file takes
- * its slot, once its plan is no longer the conversation's active one
- * ([keepFilesOf]), and [FILE_HOLD_MS] after it arrived, when the app has saved
- * its own copy to Downloads.
+ * OWNED BY ITS STEP: it is offered to its page only once that plan step's own
+ * button opened it ([armFile]), and that page takes it once, so another visit
+ * to the form or the sheet never takes it. It is let go once its page saves it
+ * (or the person saves another value there), once a newer file takes its
+ * slot, once its plan is stopped or no longer the conversation's active one
+ * ([keepFilesOf], [letGoPlan]), and [FILE_HOLD_MS] after it arrived, when the
+ * app has saved its own copy to Downloads.
  */
 
 import { FILE_HOLD_MS } from "./bridge.ts";
@@ -75,15 +76,21 @@ export function handFile(file: HandedFile): void {
   tell();
 }
 
-/** The file waiting for `kind`'s `field`, offered or not: what its step says is ready. */
-export function waitingFile(kind: string, field: string): HandedFile | null {
-  return held.get(slot(kind, field))?.file ?? null;
+/** The file waiting in `kind`'s `field` for `plan`'s `step`, offered or not: what that step says is ready. */
+export function waitingFile(
+  kind: string,
+  field: string,
+  plan: string,
+  step: string,
+): HandedFile | null {
+  const file = held.get(slot(kind, field))?.file;
+  return file && file.plan === plan && file.step === step ? file : null;
 }
 
-/** Offer the file waiting for `kind`'s `field` to its page: its step's own button opened it. */
-export function armFile(kind: string, field: string): boolean {
+/** Offer the file waiting for `plan`'s `step` to its page: that step's own button opened it. */
+export function armFile(kind: string, field: string, plan: string, step: string): boolean {
   const h = held.get(slot(kind, field));
-  if (!h) return false;
+  if (!h || h.file.plan !== plan || h.file.step !== step) return false;
   h.armed = true;
   tell();
   return true;
@@ -95,8 +102,10 @@ export function heldFile(kind: string, field: string): HandedFile | null {
   return h?.armed ? h.file : null;
 }
 
-/** A page put `file` on its field: said once, for the step's report. */
+/** A page put `file` on its field: said for the step's report, and it is offered no more. */
 export function fileFilled(file: HandedFile): void {
+  const h = held.get(slot(file.kind, file.field));
+  if (h?.file === file) h.armed = false;
   file.filled?.();
 }
 
@@ -115,6 +124,11 @@ export function fileSaved(file: HandedFile): void {
 export function letGo(file: HandedFile): void {
   const key = slot(file.kind, file.field);
   if (held.get(key)?.file === file) drop(key);
+}
+
+/** Let go of every file held for `plan`: the person stopped it. */
+export function letGoPlan(plan: string): void {
+  for (const [key, h] of [...held]) if (h.file.plan === plan) drop(key);
 }
 
 /** Let go of every file but those held for `plan` in `conversation` (null: none). */

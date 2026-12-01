@@ -44,7 +44,8 @@ const { proposalMoved } = await import("./planFill.ts");
 const { clearSpotlight } = await import("../spotlight.ts");
 const { SpotlitFields } = await import("~/components/Spotlit.tsx");
 const { SCREEN_SCROLL_ID } = await import("~/lib/scroller.ts");
-const { fileSaved, handFile, resetHandoffForTest } = await import("~/lib/desktop/handoff.ts");
+const { fileSaved, handFile, resetHandoffForTest, waitingFile } =
+  await import("~/lib/desktop/handoff.ts");
 const { bindTurn, holdScope } = await import("~/lib/desktop/scopes.ts");
 const { noteWaiting, resetWaitingForTest } = await import("~/lib/desktop/waiting.ts");
 
@@ -888,4 +889,24 @@ test("a done step whose run waits on a change still draws the run and its Your t
   await waitFor(() => expect(call).toHaveBeenCalled());
   const step = stepItem("Invite the company reader");
   expect(within(step).getByText("Approve “Cap the agent” below.")).toBeTruthy();
+});
+
+// A STOPPED PLAN LETS GO OF ITS FILES at once, never at the hold limit.
+// Mutation: keep a stopped plan's file, and it still waits.
+test("a stopped plan lets go of a file held for its step", async () => {
+  const stopped = { ...plan, stopped: true };
+  call.mockResolvedValue(stopped);
+  handFile({
+    kind: "google_play",
+    field: "api_key",
+    name: "key.json",
+    text: "{}",
+    conversation: "c1",
+    plan: plan.plan_id,
+    step: "api_key",
+  });
+  draw(stopped);
+  await waitFor(() =>
+    expect(waitingFile("google_play", "api_key", plan.plan_id, "api_key")).toBeNull(),
+  );
 });

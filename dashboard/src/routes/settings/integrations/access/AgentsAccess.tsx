@@ -95,6 +95,7 @@ import {
   fileSaved,
   heldFile,
   identitySlot,
+  letGo,
   type HandedFile,
 } from "~/lib/desktop/handoff.ts";
 import {
@@ -1186,6 +1187,7 @@ export const AgentsAccess = memo(function AgentsAccess({
             // it where the person chose another file.
             const handed = identifying.handed;
             if (verdict.ok && handed && brought.file === handed.file) fileSaved(handed.held);
+            else if (verdict.ok && handed) letGo(handed.held);
             return verdict;
           }}
         />

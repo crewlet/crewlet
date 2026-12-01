@@ -2977,7 +2977,7 @@ test("a key a plan step offered is handed to the sheet its step opened, and only
     saved,
   };
   handFile(handed);
-  armFile("app_store_connect", identitySlot("growth"));
+  armFile("app_store_connect", identitySlot("growth"), "p1", "hand-in");
   draw(appStoreConnectIdentityAnswer("none"));
   details("Growth", "App Store Connect");
   fireEvent.click(screen.getByRole("button", { name: "Set up identity: Growth" }));
@@ -2993,4 +2993,36 @@ test("a key a plan step offered is handed to the sheet its step opened, and only
   fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
   await waitFor(() => expect(calls.identity).toHaveLength(1));
   await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+});
+
+// A FILE THE PERSON CHOSE OVER THE HANDED ONE is theirs: the sheet saves it,
+// the app keeps its own copy of the handed file, and the handed file is let
+// go. Mutation: tell the app on any passing check, and this fails.
+test("a sheet saved with another file than the one handed keeps the app's copy", async () => {
+  const saved = vi.fn();
+  const dropped = vi.fn();
+  handFile({
+    kind: "app_store_connect",
+    field: identitySlot("growth"),
+    name: "AuthKey_7KQ4M2ZX9P.p8",
+    text: "-----BEGIN PRIVATE KEY-----",
+    conversation: "c1",
+    plan: "p1",
+    step: "hand-in",
+    saved,
+    dropped,
+  });
+  armFile("app_store_connect", identitySlot("growth"), "p1", "hand-in");
+  draw(appStoreConnectIdentityAnswer("none"), { arrive: agentArrivalOf("growth", "identity") });
+  const sheet = await screen.findByRole("dialog");
+  expect(await within(sheet).findByText(/Handed over by your browser/)).toBeTruthy();
+  const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
+  fireEvent.change(input, {
+    target: { files: [new File(["-----BEGIN PRIVATE KEY-----"], "AuthKey_7KQ4M2ZX9P.p8")] },
+  });
+  await waitFor(() => expect(within(sheet).queryByText(/Handed over by your browser/)).toBeNull());
+  fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
+  await waitFor(() => expect(calls.identity).toHaveLength(1));
+  await waitFor(() => expect(dropped).toHaveBeenCalledOnce());
+  expect(saved).not.toHaveBeenCalled();
 });

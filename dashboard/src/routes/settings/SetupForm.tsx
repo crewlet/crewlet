@@ -89,6 +89,7 @@ import {
   fileFilled,
   fileSaved,
   heldFile,
+  letGo,
   onHandedFile,
   type HandedFile,
 } from "~/lib/desktop/handoff.ts";
@@ -1280,8 +1281,12 @@ export function SetupForm({
       // A SAVE ENDS WHAT ASK CREWLET POINTED AT on this form, and lets go of
       // the files it filled.
       clearSpotlight();
-      // ONLY A FILE SAVED AS HANDED: one the person replaced stays the app's.
-      for (const [file, key] of handed.current) if (values[key] === file.text) fileSaved(file);
+      // ONLY A FILE SAVED AS HANDED is the app's to drop; one the person
+      // replaced stays the app's, and is no longer held here.
+      for (const [file, key] of handed.current) {
+        if (values[key] === file.text) fileSaved(file);
+        else letGo(file);
+      }
       handed.current.clear();
       await onDone();
       // WHAT IS LEFT AT THE APP keeps the form open on the block, redrawn from

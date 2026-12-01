@@ -67,6 +67,7 @@ import { hasDesktop, invokeDesktop, isDesktopError } from "~/lib/desktop/desktop
 import {
   armFile,
   identitySlot,
+  letGoPlan,
   onHandedFile,
   waitingFile,
   type HandedFile,
@@ -168,15 +169,17 @@ function uploadOf(
     : null;
 }
 
-/** The file waiting for `slot`, read again whenever one is handed over, saved or let go. */
-function useWaiting(slot: { kind: string; field: string } | null): HandedFile | null {
+/** The file waiting for `slot`'s plan step, read again whenever one is handed over, saved or let go. */
+function useWaiting(
+  slot: { kind: string; field: string; plan: string; step: string } | null,
+): HandedFile | null {
   return useSyncExternalStore(onHandedFile, () =>
-    slot ? waitingFile(slot.kind, slot.field) : null,
+    slot ? waitingFile(slot.kind, slot.field, slot.plan, slot.step) : null,
   );
 }
 
 /** Whether a step's run is drawn even where its body is not: live, or a change of it waiting. */
-function runNeedsYou(run: TurnView | undefined): boolean {
+export function runNeedsYou(run: TurnView | undefined): boolean {
   return (
     run !== undefined &&
     (isOpen(run.phase) ||
@@ -299,6 +302,11 @@ export function Plan({
     };
   }, [reload]);
 
+  // A STOPPED PLAN lets go of every file held for its steps.
+  useEffect(() => {
+    if (plan.stopped) letGoPlan(plan.plan_id);
+  }, [plan.stopped, plan.plan_id]);
+
   // A STEP THE ENGINE NOW SAYS IS DONE ends what the drawer was doing to it,
   // and takes the ring off its field.
   useEffect(() => {
@@ -378,7 +386,7 @@ export function Plan({
   /** Offer the file a browser step downloaded for `step` to the page `step` opens. */
   function offer(step: AssistantPlanStep): boolean {
     const upload = uploadOf(plan, step, setup);
-    return upload !== null && armFile(upload.kind, upload.field);
+    return upload !== null && armFile(upload.kind, upload.field, upload.plan, upload.step);
   }
 
   function showField(step: AssistantPlanStep) {
@@ -645,7 +653,7 @@ function StepBody({
   /** Why the step's buttons wait (its browser run is live), or undefined. */
   inert: string | undefined;
   /** Where a file a browser step downloaded for this step is held, or null for none. */
-  upload: { kind: string; field: string } | null;
+  upload: { kind: string; field: string; plan: string; step: string } | null;
   act: StepActs;
 }): ReactNode {
   const held = useWaiting(upload);
