@@ -246,6 +246,19 @@ func (b *Blinder) mac(domain, value string) []byte {
 	return mac.Sum(nil)
 }
 
+// InvitationSecretChars is an invitation link secret's length: 32 bytes as
+// base64url without padding, as [Blinder.InvitationSecret] derives one and an
+// outside issuer must mint one (from a CSPRNG).
+const InvitationSecretChars = 43
+
+// InvitationSecretShaped reports whether a presented secret has the one shape
+// an invitation's secret takes, so a short secret an outside issuer minted is
+// never admitted however its digest was stored.
+func InvitationSecretShaped(secret string) bool {
+	raw, err := base64.RawURLEncoding.DecodeString(secret)
+	return err == nil && len(secret) == InvitationSecretChars && len(raw) == 32
+}
+
 // InvitationVerifier is what the estate keeps of an invitation's link secret:
 // its SHA-256, hex.
 //

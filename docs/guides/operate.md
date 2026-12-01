@@ -1,6 +1,6 @@
 # Operating an Engine Through Its Operate Grant
 
-Whatever runs an engine for a company (an orchestrator, a Kubernetes operator, a script on a schedule) has to watch it, back it up and stop it. It has no need to read the company's work. The **operate grant** is one credential for exactly that job: it opens the `/operate/` routes and nothing else, and no other credential opens them. An engine run this way needs no admin token in the hands of whatever runs it.
+Whatever runs an engine for a company (an orchestrator, a Kubernetes operator, a script on a schedule) has to watch it, back it up and stop it. It has no need to read the company's work. The **operate grant** is one credential for exactly that job: it opens the `/operate/` routes and nothing else, and no other credential opens them. An engine run this way needs no admin token in the hands of whatever runs it, and with its first person [seeded](../concepts/identity-and-access.md#or-seeded-by-whatever-runs-the-engine) it needs no Tier A token at all.
 
 ## Setting it up
 

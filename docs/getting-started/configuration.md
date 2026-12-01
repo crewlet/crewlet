@@ -1652,7 +1652,8 @@ api:
                              #   what lets limits.second_factor: optional
                              #   stand on a routable address
     tokens:             # the DEPLOYMENT's machine credentials. At least one
-                        #   is required once port is set
+                        #   is required once port is set, unless founder
+                        #   seeds the first person
       - id: founder     # acts under the login token:founder — lowercase
                         #   letters, digits and hyphens, optionally joined
                         #   by colons (ci-pipeline, ci:release), at most 58
@@ -1665,6 +1666,14 @@ api:
                         #   whose admin is refuse, listing it is refused. A
                         #   CI token that fetches the company's code needs
                         #   gitlet
+    founder:            # optional: the first person, seeded as an invitation
+                        #   while nobody is enrolled. See Identity and Access
+      email: founder@example.com
+      seat: founder     # a human seat the company declares
+      invitation_id: "${CREWLET_FOUNDER_INVITATION_ID}"         # a UUIDv7
+      invitation_sha256: "${CREWLET_FOUNDER_INVITATION_SHA256}" # of the link's
+                        #   secret (32 random bytes, base64url, 43 characters),
+                        #   which whatever runs the engine mints and delivers
 
 logging:
   level: info       # debug, info (default), warn, error
@@ -1738,7 +1747,7 @@ Most deployments never run `validate` (an image, chart or operator renders the d
 
 **`api.auth.admin` says whether this node serves admin**, required once a port is set: `serve`, or `refuse`. A person's [permissions](../concepts/identity-and-access.md#access-admin-and-one-permission-per-app) (`admin`, `worklet`, `doclet`, `artifacts`, `chatlet`, `gitlet`, `atlas`) live in the replicated store, written by an administrator; this is each node's statement, in the tier that holds the keyring and never read from Tier B, of whether `admin` counts here. A `refuse` node clamps admin away from every principal composed on it and keeps every app (admin includes the apps, expanded before admin is removed), so a node published to the company's users cannot be used to administer it, however their row reads. A zero or any other value is refused, naming both values. It applies **per node, per request**: a restart that changes it takes effect on that node's next request, with no apply or migration, so a fleet whose nodes disagree is legal during a rollout. Each node publishes its posture on its presence lease, and the fleet view (`GET /query/fleet`) shows it as `admin` per node.
 
-**At least one `api.auth.tokens` entry is required.** A fresh deployment's identity estate is empty, so a Tier A token puts the first person in it, invited onto or created on the human seat the company declares for them: from that seat's page or panel in **Company › Structure**, or with
+**At least one `api.auth.tokens` entry is required, unless `api.auth.founder` [seeds the first person](../concepts/identity-and-access.md#or-seeded-by-whatever-runs-the-engine).** A fresh deployment's identity estate is empty, so a Tier A token puts the first person in it, invited onto or created on the human seat the company declares for them: from that seat's page or panel in **Company › Structure**, or with
 `crewlet iam invite <address> -seat <handle>` (`crewlet iam create
 -email <address> -seat <handle>` creates them instead and prints their first
 password link). Every person holds a human seat, so a company must declare one before anybody can join. An invitation or create confers only what its issuer holds, so the token must hold `admin` — `grants:

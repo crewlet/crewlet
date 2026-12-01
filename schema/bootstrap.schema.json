@@ -224,11 +224,14 @@
             "null"
           ]
         },
+        "founder": {
+          "$ref": "#/$defs/FounderSeed"
+        },
         "limits": {
           "$ref": "#/$defs/SignInLimits"
         },
         "tokens": {
-          "description": "The deployment's machine credentials. At least one is required once the API is served.",
+          "description": "The deployment's machine credentials. At least one is required once the API is served, unless founder seeds the first person.",
           "items": {
             "$ref": "#/$defs/APIToken"
           },
@@ -609,6 +612,70 @@
             }
           ],
           "description": "Longest single dictation, in seconds of time and of audio. 0 = 300. At most 3600."
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "FounderSeed": {
+      "additionalProperties": false,
+      "properties": {
+        "email": {
+          "anyOf": [
+            {
+              "maxLength": 320
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The first person's email address. Their invitation is issued while nobody is enrolled in the company, and never once somebody is.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "invitation_id": {
+          "description": "The invitation's id, a UUIDv7: the <id> of the link <api.external_url>/dashboard#/invite/<id>.<secret>.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "invitation_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "const": ""
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "Lowercase hex SHA-256 of the invitation link's secret, which whatever runs the engine mints (32 bytes from a cryptographic random source, base64url without padding, 43 characters) and delivers. The secret is never written here.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "seat": {
+          "description": "Handle of the human seat in the company document the first person holds.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
         }
       },
       "type": [

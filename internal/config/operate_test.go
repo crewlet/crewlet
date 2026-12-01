@@ -117,11 +117,11 @@ func TestTheOperateGrantAllowsItsSourcesAlone(t *testing.T) {
 func TestTheOperateCredentialIsNoTierAToken(t *testing.T) {
 	o := Operate{CredentialSHA256: operateDigest(operateFixture),
 		AllowedSources: []string{"10.0.0.0/8"}, BackupDir: "/out"}
-	err := o.validateAgainst(field("operate"), []APIToken{{ID: "ops", Token: operateFixture}})
+	err := o.validateAgainst(field("operate"), []APIToken{{ID: "ops", Token: operateFixture}}, FounderSeed{})
 	if !errors.Is(err, ErrConflict) || strings.Contains(err.Error(), operateFixture) {
 		t.Errorf("a grant sharing a token's value answered %v, want a conflict quoting neither", err)
 	}
-	if err := o.validateAgainst(field("operate"), []APIToken{{ID: "ops", Token: "another-value-entirely-of-its-own"}}); err != nil {
+	if err := o.validateAgainst(field("operate"), []APIToken{{ID: "ops", Token: "another-value-entirely-of-its-own"}}, FounderSeed{}); err != nil {
 		t.Errorf("a grant of its own was refused: %v", err)
 	}
 }

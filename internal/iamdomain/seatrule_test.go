@@ -237,7 +237,7 @@ func TestTwoOpenInvitationsOnOneSeatDoNotDeadlockTheirRedemptions(t *testing.T) 
 	issued := issueOnto(t, rig, "priya@example.com", seat,
 		brokerAt.Add(168*time.Hour))
 	other := iamdomain.InviteIssued{ID: uuid.Must(uuid.NewV7()).String(),
-		Secret: "the-other-links-secret"}
+		Secret: "the-other-links-secret-of-forty-three-chara"}
 	applyInvitationByHand(t, rig, other.ID, "noor@example.com", other.Secret,
 		seat, brokerAt.Add(168*time.Hour), 1)
 	claims, err := rig.reader(t).SeatClaims(t.Context(), brokerAt)
