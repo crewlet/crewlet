@@ -618,7 +618,7 @@ The signature is written by cosign 3 (`sigstore/cosign-installer` v4's default) 
 
 **A deployment may run two consecutive releases at once, N and N-1, and upgrades
 from N-1 to N in place.** That is what a rolling upgrade of a fleet is, and what
-a platform running many companies does while it moves them one by one. It is
+an operator running several companies does while moving them one at a time. It is
 owed from the first tag that carries the engine (see step 1 of [Cutting a
 release](#cutting-a-release)), so the first pair it covers is that release and
 the one after it:

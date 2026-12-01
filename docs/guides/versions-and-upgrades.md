@@ -45,8 +45,8 @@ in place.**
   ([Running a Fleet](fleet.md#draining-and-rolling-upgrades)). When a release
   adds a field to a request one node routes to another, its notes say to
   upgrade the data nodes first.
-- **Across companies**, a platform that runs many companies may keep some on N-1
-  while it moves others to N.
+- **Across companies**, an operator who runs several companies may keep some on
+  N-1 while moving others to N.
 - **N reads everything N-1 wrote**: its store, its logs, its files, and the
   configuration N-1 accepted, except a change the release notes name as a break.
 
