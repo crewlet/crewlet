@@ -15,8 +15,8 @@ import (
 
 // OperatorLimits is the company's operator-set limits. A nil limit sets none.
 type OperatorLimits struct {
-	// MaxPeople is the most people the company holds: persons, retired
-	// ones aside, and open invitations together.
+	// MaxPeople is the most people the company holds: persons at every
+	// stage and open invitations together.
 	MaxPeople *int `json:"max_people,omitempty"`
 
 	// MaxAgentSeats is the most agent seats the company document declares.

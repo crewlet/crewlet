@@ -156,9 +156,9 @@ type WriterDeps struct {
 	PeopleLimit PeopleLimit
 }
 
-// PeopleLimit reads the most people the company may hold: persons, retired
-// ones aside, and open invitations together. An error is a limit this node
-// could not read, which refuses the write rather than lets it past.
+// PeopleLimit reads the most people the company may hold: persons at every
+// stage and open invitations together. An error is a limit this node could
+// not read, which refuses the write rather than lets it past.
 type PeopleLimit func(ctx context.Context) (limit int, set bool, err error)
 
 // NewWriter builds one party's authority. A writer with no actor is refused:

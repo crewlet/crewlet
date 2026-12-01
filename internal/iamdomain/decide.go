@@ -2275,15 +2275,16 @@ func (w *Writer) limitOfPeople(ctx context.Context) (*int, error) {
 }
 
 // peopleWithin refuses one more person where the company already holds limit:
-// its persons, retired ones and except aside, and its open invitations. Read
-// in the record's own snapshot, so two adds racing may each see room for one.
+// its persons at every stage (a retired one is reinstated by a stage change
+// nothing counts), except aside, and its open invitations. Every add is on the
+// directory subject, so two racing are decided one after the other.
 func peopleWithin(ctx context.Context, tx *sql.Tx, limit *int, except string, now time.Time) error {
 	if limit == nil {
 		return nil
 	}
 	var held int
 	if err := tx.QueryRowContext(ctx, peopleHeldStatement, string(iam.KindPerson),
-		string(iam.StageRetired), except, now.UnixMilli()).Scan(&held); err != nil {
+		except, now.UnixMilli()).Scan(&held); err != nil {
 		return fmt.Errorf("iamdomain: count the company's people: %w", err)
 	}
 	if held >= *limit {
@@ -2295,7 +2296,7 @@ func peopleWithin(ctx context.Context, tx *sql.Tx, limit *int, except string, no
 
 // peopleHeldStatement counts what a people limit counts.
 const peopleHeldStatement = `SELECT
-	(SELECT COUNT(*) FROM iam_people WHERE kind = ? AND stage <> ? AND id <> ?) +
+	(SELECT COUNT(*) FROM iam_people WHERE kind = ? AND id <> ?) +
 	(SELECT COUNT(*) FROM iam_invites WHERE ` + openInvitation + `)`
 
 // claimedBefore refuses an invitation asked only for an unclaimed company
