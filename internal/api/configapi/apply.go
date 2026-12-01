@@ -507,17 +507,19 @@ func (s *Service) prepare(ctx context.Context, d draft) (*prepared, error) {
 	// a reload or an import is held to the limits by every node's sign-ins.
 	if d.authored {
 		invalid = errors.Join(invalid, s.signInLimits.Admit(company, b.prior))
-		// AND AN AGENT SEAT PAST THE OPERATE GRANT'S LIMIT, likewise where
-		// it is written.
-		if s.agentSeatLimit != nil {
-			limit, set, err := s.agentSeatLimit(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("configapi: read the company's agent seat "+
-					"limit: %w", err)
-			}
-			if set {
-				invalid = errors.Join(invalid, config.AdmitAgentSeats(company, b.prior, limit))
-			}
+	}
+	// AN AGENT SEAT PAST THE OPERATE GRANT'S LIMIT, on every draft, a revert
+	// and a reload included: only an increase over the active revision is
+	// refused, so a draft that adds no seat is never held. Over a base this
+	// node cannot read, the draft is held to the limit itself.
+	if s.agentSeatLimit != nil {
+		limit, set, err := s.agentSeatLimit(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("configapi: read the company's agent seat "+
+				"limit: %w", err)
+		}
+		if set {
+			invalid = errors.Join(invalid, config.AdmitAgentSeats(company, b.prior, limit))
 		}
 	}
 	if b.unsealed {
