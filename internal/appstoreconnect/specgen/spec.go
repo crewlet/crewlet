@@ -34,8 +34,10 @@ type operation struct {
 }
 
 type parameter struct {
-	Name   string `json:"name"`
-	Schema schema `json:"schema"`
+	Name     string `json:"name"`
+	In       string `json:"in"`
+	Required bool   `json:"required"`
+	Schema   schema `json:"schema"`
 }
 
 type response struct {

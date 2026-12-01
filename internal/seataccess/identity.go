@@ -378,8 +378,9 @@ type IdentityRead struct {
 	Label string `json:"label"`
 	OK    bool   `json:"ok"`
 	Said  string `json:"said,omitempty"`
-	// Detail is what the vendor answered the read's calls, a machine's line
-	// (an operation, a status, the vendor's code), never a credential.
+	// Detail is what the vendor answered the read's calls in plain words, which
+	// the sheet draws under the read: never an operation ID, a status code or
+	// a credential.
 	Detail string `json:"detail,omitempty"`
 }
 
