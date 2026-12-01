@@ -85,6 +85,10 @@ type Resumption struct {
 	// client-reported trust label, never as engine-authored.
 	ClientReported bool
 
+	// Browser is what the person's browser answered a browser call, nil
+	// for anything else (ADR-0185).
+	Browser *wire.BrowserReport
+
 	// Card is the proposal card at its state now, for the stream.
 	Card wire.Card
 
@@ -206,6 +210,9 @@ var (
 	ErrStepUp = errors.New("approval: confirm it is you, then approve again")
 	// ErrActionClaimed is a page action another tab already claimed.
 	ErrActionClaimed = errors.New("approval: the page action was already claimed")
+	// ErrNotDue is a browser call reported unanswered while its claim
+	// window is still open.
+	ErrNotDue = errors.New("approval: the browser call may still be claimed")
 	// ErrUnavailable is a decision this node could not carry out or
 	// confirm; [Unconfirmed] carries the operation to retry under.
 	ErrUnavailable = errors.New("approval: the decision could not be confirmed")

@@ -40,6 +40,13 @@ func (s *Decisions) report(w http.ResponseWriter, r *http.Request) {
 	if !pageValid(w, body.PageContext) {
 		return
 	}
+	if body.Browser != nil {
+		if err := body.Browser.Validate(); err != nil {
+			httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeInvalidBody,
+				httpjson.Detail{"detail": err.Error()})
+			return
+		}
+	}
 	key, ok := opkey.Key(w, r, time.Now())
 	if !ok {
 		return

@@ -97,6 +97,16 @@ export const ASSISTANT_ACTION_CONTEXT_INVALIDATE = "context.invalidate";
  * and a refused report is one the turn never hears.
  */
 export const ASSISTANT_ACTION_REPORT_LINE_MAX_BYTES = 256;
+/** The most sites one plan step's browser scope names: the desktop bridge's own bound. */
+export const ASSISTANT_BROWSER_MAX_SITES = 5;
+/** The longest page outline a browser report carries, in bytes; the tab cuts a longer page. */
+export const ASSISTANT_BROWSER_OUTLINE_MAX_BYTES = 16384;
+/** The longest downloaded file name a browser report names, in bytes. */
+export const ASSISTANT_BROWSER_FILE_NAME_MAX_BYTES = 255;
+/** The most downloaded file names one browser report carries. */
+export const ASSISTANT_BROWSER_MAX_FILES = 4;
+/** How long a browser call waits for the tab holding its scope to claim it, in milliseconds. */
+export const ASSISTANT_BROWSER_CLAIM_WINDOW_MS = 30000;
 /** What opens a proposal's digest on the wire. */
 export const ASSISTANT_DIGEST_PREFIX = "sha256:";
 
@@ -162,8 +172,8 @@ type AssistantProposalState =
   | "expired"
   | "stale";
 
-/** What a proposal changes: the company, or the screen the person has open. */
-type AssistantProposalScope = "server" | "page";
+/** What a proposal changes: the company, the screen the person has open, or a call of their desktop browser. */
+type AssistantProposalScope = "server" | "page" | "browser";
 
 /** How much care a proposal asks of the person approving it; absent for an ordinary change. */
 type AssistantProposalRisk = "destructive";
@@ -289,7 +299,23 @@ export type AssistantViewerReason =
 type AssistantActionConfirm = "approve" | "none" | "read";
 
 /** What the page reports about a page action it was sent. */
-type AssistantActionState = "applying" | "applied" | "stale" | "blocked" | "invalid" | "no_handler";
+type AssistantActionState =
+  "applying" | "applied" | "stale" | "blocked" | "invalid" | "no_handler" | "unanswered";
+
+/** A call a browser action makes of the desktop bridge. */
+export type AssistantBrowserCall =
+  "browser.read" | "browser.act" | "browser.handoff" | "browser.end";
+
+/** Why the desktop bridge refused a call: its own codes. */
+type AssistantBrowserCode =
+  | "unsupported"
+  | "invalid"
+  | "activation"
+  | "denied"
+  | "unavailable"
+  | "stale"
+  | "cancelled"
+  | "failed";
 
 /** Who said a message. */
 type AssistantMessageRole = "user" | "assistant";
@@ -786,6 +812,8 @@ export interface AssistantPlanStep {
   value?: string;
   value_said?: string;
   outside?: AssistantOpenOutsideCard;
+  /** How an outside step is worked in the person's desktop browser. */
+  browser?: AssistantPlanBrowser;
   copy?: AssistantPlanCopy[];
   check?: AssistantPlanCheck;
   /** The page in Crewlet the step is taken on. */
@@ -799,6 +827,14 @@ export interface AssistantPlanStep {
   integration?: string;
   /** The revision that added the step. */
   added?: number;
+}
+
+/** The sites, first page and upload field an outside step is worked with in the desktop browser. */
+interface AssistantPlanBrowser {
+  sites: string[];
+  url: string;
+  /** The plan step whose form field takes a file the step downloads. */
+  upload?: string;
 }
 
 /** A value the person copies to the vendor. */
@@ -1010,6 +1046,15 @@ export interface AssistantTurnRequest {
   mode?: AssistantTurnMode;
   /** Files uploaded to the conversation for this question. */
   attachments?: string[];
+  /** Work one outside plan step in the desktop browser, under the scope the person's click started. */
+  browser?: AssistantBrowserRequest;
+}
+
+/** A plan card, one outside step on it, and the desktop scope the step is worked under. */
+export interface AssistantBrowserRequest {
+  card_id: string;
+  step: string;
+  scope_id: string;
 }
 
 /** The person's question. */
@@ -1055,6 +1100,18 @@ export interface AssistantActionReport {
   receipt?: string;
   /** The screen as it is after the action, on the report that settles it. */
   page_context?: AssistantPageContext | null;
+  /** What the desktop browser answered a browser call. */
+  browser?: AssistantBrowserReport;
+}
+
+/** The page after a browser call, or the bridge's refusal; a downloaded file by name alone. */
+export interface AssistantBrowserReport {
+  code?: AssistantBrowserCode;
+  url?: string;
+  title?: string;
+  snapshot_id?: string;
+  outline?: string;
+  attached?: string[];
 }
 
 /** A page action's state after a report. */

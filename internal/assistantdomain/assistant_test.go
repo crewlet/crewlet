@@ -308,11 +308,11 @@ func TestOnlyAParkedTurnExpiresAndTheBackstopNominatesItPastItsProposals(t *test
 	if _, err := n.writer.ParkTurn(t.Context(), fresh(c), turn, []byte(`[{"role":"user"}]`), 0); err != nil {
 		t.Fatalf("park the turn: %v", err)
 	}
-	due, err := n.reader.ParkedPast(t.Context(), monday, 10)
+	due, err := n.reader.ParkedPast(t.Context(), monday, monday.Add(-time.Minute), 10)
 	if err != nil || len(due) != 0 {
 		t.Fatalf("a turn whose proposal is inside its lifetime is nominated: %v, %v", due, err)
 	}
-	due, err = n.reader.ParkedPast(t.Context(), monday.Add(15*time.Minute), 10)
+	due, err = n.reader.ParkedPast(t.Context(), monday.Add(15*time.Minute), monday.Add(15*time.Minute).Add(-time.Minute), 10)
 	want := assistantdomain.TurnRef{Owner: c.Owner, Conversation: conversation, Turn: turn}
 	if err != nil || len(due) != 1 || due[0] != want {
 		t.Fatalf("past its proposal's expiry the backstop nominates %v, %v; want %v", due, err, want)
@@ -321,8 +321,49 @@ func TestOnlyAParkedTurnExpiresAndTheBackstopNominatesItPastItsProposals(t *test
 		assistantdomain.TurnEnd{State: wire.TurnExpired}); err != nil {
 		t.Fatalf("close the parked turn expired: %v", err)
 	}
-	if due, err = n.reader.ParkedPast(t.Context(), monday.Add(time.Hour), 10); err != nil || len(due) != 0 {
+	if due, err = n.reader.ParkedPast(t.Context(), monday.Add(time.Hour), monday.Add(time.Hour).Add(-time.Minute), 10); err != nil || len(due) != 0 {
 		t.Errorf("a closed turn is still nominated: %v, %v", due, err)
+	}
+}
+
+// A BROWSER CALL NO TAB CLAIMED HOLDS ITS TURN ONLY THROUGH ITS CLAIM WINDOW
+// (ADR-0185): the backstop nominates the parked turn once the call was made
+// before the window's start, whatever its expiry, so a turn with no tab to
+// answer is closed within a reaper pass of the window. Mutation: nominate by
+// expiry alone and the turn waits out its fifteen minutes.
+func TestTheBackstopNominatesATurnWhoseBrowserCallNoTabClaimed(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	conversation := n.conversation(c, "")
+	turn := n.openTurn(c, conversation)
+	id := uuid.New()
+	if _, err := n.writer.CreateProposal(t.Context(), fresh(c), assistantdomain.NewProposal{
+		Turn: turn, Proposal: id, Tool: "browser_read", Scope: wire.ScopeBrowser,
+		Method: "BROWSER", Path: "/browser-actions/browser.read", Body: []byte(`{"outline":true}`),
+		RequestDigest: hex64("b"), Digest: "sha256:" + hex64("e"), OpKey: op("browser"),
+		SourceRevision: "scope-1", Card: proposalCard(id), ExpiresAt: monday.Add(15 * time.Minute),
+	}); err != nil {
+		t.Fatalf("create the browser call: %v", err)
+	}
+	if _, err := n.writer.Approve(t.Context(), fresh(c), id); err != nil {
+		t.Fatalf("approve the browser call: %v", err)
+	}
+	if _, err := n.writer.ParkTurn(t.Context(), fresh(c), turn, []byte(`[{"role":"user"}]`), 0); err != nil {
+		t.Fatalf("park the turn: %v", err)
+	}
+	made, err := n.reader.Proposal(t.Context(), c.Owner, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := made.CreatedAt
+	if due, err := n.reader.ParkedPast(t.Context(), at.Add(time.Minute), at.Add(-time.Second), 10); err != nil || len(due) != 0 {
+		t.Fatalf("a turn whose browser call is still in its window was nominated: %v, %v", due, err)
+	}
+	due, err := n.reader.ParkedPast(t.Context(), at.Add(time.Minute), at.Add(time.Second), 10)
+	want := assistantdomain.TurnRef{Owner: c.Owner, Conversation: conversation, Turn: turn}
+	if err != nil || len(due) != 1 || due[0] != want {
+		t.Fatalf("past its claim window the backstop nominates %v, %v; want %v", due, err, want)
 	}
 }
 

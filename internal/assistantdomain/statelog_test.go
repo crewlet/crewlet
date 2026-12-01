@@ -244,6 +244,14 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		return rawRecordAt(0, assistantdomain.KindConversation, "carrying", "suite", "carrying",
 			assistantdomain.OpConversationPlanned,
 			assistantdomain.ConversationPlanned{PlansSealed: "sealed-plans"})
+	case "ProposalCreated.Scope browser":
+		return rawRecordAt(0, assistantdomain.KindProposal, "carrying.proposal", "suite", "carrying",
+			assistantdomain.OpProposalCreated, assistantdomain.ProposalCreated{
+				Turn: "turn", Owner: "suite", Tool: "browser_read", Scope: wire.ScopeBrowser,
+				Method: "BROWSER", Path: "/browser-actions/browser.read", RequestDigest: hex64("a"),
+				Digest: "sha256:" + hex64("d"), OpKey: "suite-key", CardSealed: "sealed-card",
+				SourceRevision: "scope-1", ExpiresAt: suiteStamped,
+			})
 	}
 	return nil, fmt.Errorf("no suite record carries %s: add one here with its row", field.Name)
 }

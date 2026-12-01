@@ -142,7 +142,9 @@ func (s *Service) Lapse(ctx context.Context, owner, conversation, turn uuid.UUID
 // closed expired where it has lapsed. It answers how many it closed. A turn
 // that cannot be decided now is logged and left to the next pass.
 func (s *Service) ReapLapsed(ctx context.Context) (int, error) {
-	due, err := s.transcripts.ParkedPast(ctx, s.now(), expiryReapBatch)
+	now := s.now()
+	due, err := s.transcripts.ParkedPast(ctx, now,
+		now.Add(-proposal.BrowserClaimWindow-proposal.BrowserLapseGrace), expiryReapBatch)
 	if err != nil {
 		return 0, s.readFailure(err)
 	}

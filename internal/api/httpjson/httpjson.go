@@ -1144,6 +1144,9 @@ const (
 	CodeProposalStale Code = "proposal_stale"
 	// CodeActionAlreadyClaimed is a page action another tab already claimed. 409.
 	CodeActionAlreadyClaimed Code = "action_already_claimed"
+	// CodeActionNotDue is a browser call reported unanswered while a tab may
+	// still claim it. 409; the report is sent again once its window closes.
+	CodeActionNotDue Code = "action_not_due"
 
 	// --- the model routes (internal/api/llmapi) --- //
 
@@ -1709,6 +1712,7 @@ var codes = map[Code]string{
 	CodeProposalStale: "What this change would edit has moved since it was proposed, so " +
 		"nothing was sent. Ask Crewlet to propose it again.",
 	CodeActionAlreadyClaimed: "Another tab is already applying this change.",
+	CodeActionNotDue:         "Another tab may still take this browser step.",
 	CodeCredentialRejected: "This credential did not sign the model in, so nothing was " +
 		"stored.",
 	CodeCredentialUntested: "The vendor did not answer the test, so nothing was stored. " +

@@ -388,6 +388,7 @@ func bind(ctx context.Context, g Goal, s GoalStep) (wire.PlanStep, []string) {
 			faults = append(faults, "open: "+err.Error())
 		} else {
 			out.Outside, out.Where = page, page.Label[0]
+			out.Browser = BrowserOf(page, "")
 		}
 		kind, _ := s.Open["integration"].(string)
 		for _, c := range s.Copy {

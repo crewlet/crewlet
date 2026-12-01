@@ -532,6 +532,38 @@ func AllowedFor(kind, address string, values Values) bool {
 	return err == nil && u.Scheme == "https" && u.User == nil && slices.Contains(v.hostsFor(values), u.Host)
 }
 
+// Sites are the hosts a step at one of kind's pages may be worked on in a
+// browser, at most limit: the page's own host first (one the engine built the
+// page at, [AllowedFor]), then each of the vendor's fixed hosts no parameter
+// picks one of (Datadog's sites are one company's choice, so only its own is
+// named). Nil for a kind with no pages.
+func Sites(kind, host string, limit int) []string {
+	v, ok := VendorOf(kind)
+	if !ok || host == "" || limit < 1 {
+		return nil
+	}
+	out := []string{host}
+	for _, h := range v.Hosts {
+		if len(out) == limit {
+			break
+		}
+		if !slices.Contains(out, h) && !v.chosen(h) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// chosen reports whether host is one of a set a parameter picks from.
+func (v Vendor) chosen(host string) bool {
+	for _, g := range v.Params {
+		if slices.Contains(g.Hosts, host) {
+			return true
+		}
+	}
+	return false
+}
+
 // VendorOf is the vendor of integration kind.
 func VendorOf(kind string) (Vendor, bool) {
 	i := slices.IndexFunc(Vendors(), func(v Vendor) bool { return v.Kind == kind })

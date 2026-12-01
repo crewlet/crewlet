@@ -324,10 +324,14 @@ const (
 	// ScopePage is a change to the screen the person has open, applied by
 	// the page itself; nothing is saved.
 	ScopePage ProposalScope = "page"
+	// ScopeBrowser is a call into the person's desktop browser, run by the
+	// tab holding its scope through the desktop bridge (ADR-0185); nothing
+	// is saved, and the desktop app asks before any risky step.
+	ScopeBrowser ProposalScope = "browser"
 )
 
-// ProposalScopes are the two, in declaration order.
-var ProposalScopes = []ProposalScope{ScopeServer, ScopePage}
+// ProposalScopes are the three, in declaration order.
+var ProposalScopes = []ProposalScope{ScopeServer, ScopePage, ScopeBrowser}
 
 // Valid reports whether s is a scope this build knows.
 func (s ProposalScope) Valid() bool { return slices.Contains(ProposalScopes, s) }
@@ -773,12 +777,15 @@ const (
 	ActionInvalid ActionState = "invalid"
 	// ActionNoHandler reached a page that no longer offers the action.
 	ActionNoHandler ActionState = "no_handler"
+	// ActionUnanswered is a tab that cannot run a browser action saying so
+	// once its claim window has passed with no tab claiming it.
+	ActionUnanswered ActionState = "unanswered"
 )
 
-// ActionStates are the six, in declaration order.
+// ActionStates are the seven, in declaration order.
 var ActionStates = []ActionState{
 	ActionApplying, ActionApplied, ActionStale, ActionBlocked, ActionInvalid,
-	ActionNoHandler,
+	ActionNoHandler, ActionUnanswered,
 }
 
 // Valid reports whether s is a state this build knows.

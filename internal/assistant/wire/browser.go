@@ -1,0 +1,190 @@
+package wire
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// A PLAN STEP WORKED IN THE PERSON'S DESKTOP BROWSER (ADR-0185). The desktop
+// app's browser is driven only through its own bridge, from the person's own
+// dashboard tab, one plan step at a time: the person starts the step's scope
+// with a click, the turn is bound to it, and each browser call is a page-side
+// action the tab claims, runs through the bridge and reports.
+
+// BrowserMaxSites is the most sites one step's scope names: the desktop
+// bridge's own bound on `browser.begin`.
+const BrowserMaxSites = 5
+
+// BrowserOutlineMaxBytes is the longest page outline a browser report
+// carries, in bytes: what the model reads of one tool result, so the tab cuts
+// a longer page and the model scrolls for the rest.
+const BrowserOutlineMaxBytes = 16 << 10
+
+// BrowserFileNameMaxBytes is the longest file name a report names, and
+// BrowserMaxFiles the most names one report carries.
+const (
+	BrowserFileNameMaxBytes = 255
+	BrowserMaxFiles         = 4
+)
+
+// PlanBrowser is how an outside step is worked in the person's desktop
+// browser: the sites and first page the engine allows, from the vendor's own
+// allowlist, and the step whose field takes a file the step downloads.
+type PlanBrowser struct {
+	// Sites are the hosts the step's scope may open, the step's own page's
+	// host first, at most [BrowserMaxSites].
+	Sites []string `json:"sites"`
+	// URL is the page the browser opens first: the step's vendor page.
+	URL string `json:"url"`
+	// Upload is the plan step whose form field takes the file this step
+	// downloads, "" for a step that yields no file.
+	Upload string `json:"upload,omitempty"`
+}
+
+// validate holds a browser binding to https hosts, a first page on one of
+// them, and the bridge's bound.
+func (b *PlanBrowser) validate() error {
+	if len(b.Sites) == 0 || len(b.Sites) > BrowserMaxSites {
+		return fmt.Errorf("%w: a step's browser names 1 to %d sites", ErrInvalid, BrowserMaxSites)
+	}
+	for _, s := range b.Sites {
+		if s == "" || strings.ContainsAny(s, "/:@ ") {
+			return fmt.Errorf("%w: a browser site is a host name, not %q", ErrInvalid, s)
+		}
+	}
+	if !strings.HasPrefix(b.URL, "https://") || !slices.Contains(b.Sites, hostOf(b.URL)) {
+		return fmt.Errorf("%w: a step's first browser page is https on one of its sites", ErrInvalid)
+	}
+	return nil
+}
+
+// hostOf is an https address's host, "" for anything else.
+func hostOf(address string) string {
+	rest, ok := strings.CutPrefix(address, "https://")
+	if !ok {
+		return ""
+	}
+	host, _, _ := strings.Cut(rest, "/")
+	host, _, _ = strings.Cut(host, "?")
+	host, _, _ = strings.Cut(host, "#")
+	return host
+}
+
+// BrowserRequest asks a turn to work one plan step in the person's desktop
+// browser, under the scope the person's click started there: [TurnRequest]'s
+// `browser`, sent with no question of the person's own.
+type BrowserRequest struct {
+	// CardID is the plan card, and Step the outside step on it.
+	CardID uuid.UUID `json:"card_id"`
+	Step   string    `json:"step"`
+	// ScopeID is the desktop app's scope for the step (`browser.begin`).
+	ScopeID uuid.UUID `json:"scope_id"`
+}
+
+// Validate holds a request to a card, a step and a scope.
+func (r *BrowserRequest) Validate() error {
+	if r.CardID == uuid.Nil || r.ScopeID == uuid.Nil || r.Step == "" ||
+		len(r.Step) > PageIDMaxBytes {
+		return fmt.Errorf("%w: browser names its plan card, its step and its scope", ErrInvalid)
+	}
+	return nil
+}
+
+// BrowserCall is one call a browser action makes of the desktop bridge.
+type BrowserCall string
+
+const (
+	// BrowserRead reads the page as an outline (`browser.read`).
+	BrowserRead BrowserCall = "browser.read"
+	// BrowserAct takes one step citing the latest snapshot (`browser.act`).
+	BrowserAct BrowserCall = "browser.act"
+	// BrowserHandoff hands the page to the person until they press Continue
+	// (`browser.handoff`).
+	BrowserHandoff BrowserCall = "browser.handoff"
+	// BrowserEnd ends the step's scope (`browser.end`).
+	BrowserEnd BrowserCall = "browser.end"
+)
+
+// BrowserCalls are the four, in declaration order.
+var BrowserCalls = []BrowserCall{BrowserRead, BrowserAct, BrowserHandoff, BrowserEnd}
+
+// Valid reports whether c is a call this build makes.
+func (c BrowserCall) Valid() bool { return slices.Contains(BrowserCalls, c) }
+
+// BrowserCode is why the desktop bridge refused a call: its own error codes.
+type BrowserCode string
+
+// The bridge's codes: a method the app lacks, arguments it refused, a click
+// it needed, the person's no (or a rule's), nothing to act on now, a spent
+// snapshot, a prompt closed unanswered, and anything else.
+const (
+	BrowserUnsupported BrowserCode = "unsupported"
+	BrowserInvalid     BrowserCode = "invalid"
+	BrowserActivation  BrowserCode = "activation"
+	BrowserDenied      BrowserCode = "denied"
+	BrowserUnavailable BrowserCode = "unavailable"
+	BrowserStale       BrowserCode = "stale"
+	BrowserCancelled   BrowserCode = "cancelled"
+	BrowserFailed      BrowserCode = "failed"
+)
+
+// BrowserCodes are the eight, in declaration order.
+var BrowserCodes = []BrowserCode{BrowserUnsupported, BrowserInvalid, BrowserActivation, BrowserDenied,
+	BrowserUnavailable, BrowserStale, BrowserCancelled, BrowserFailed}
+
+// Valid reports whether c is a code this build knows.
+func (c BrowserCode) Valid() bool { return slices.Contains(BrowserCodes, c) }
+
+// Ends reports a refusal after which the step's scope is gone: the browser
+// closed or the person stopped it.
+func (c BrowserCode) Ends() bool { return c == BrowserUnavailable || c == BrowserCancelled }
+
+// BrowserReport is what the person's browser answered a browser action, on
+// its [ActionReport]: the page after a read or a step, or the bridge's
+// refusal. A file a step downloaded is named, never carried: its bytes go
+// from the desktop app to the dashboard's own form and nowhere else.
+type BrowserReport struct {
+	// Code is the bridge's refusal, absent for a call it carried out.
+	Code BrowserCode `json:"code,omitempty"`
+	// URL and Title are the page's, once the call answered them.
+	URL   string `json:"url,omitempty"`
+	Title string `json:"title,omitempty"`
+	// SnapshotID is a read's snapshot, which the next step cites.
+	SnapshotID *uuid.UUID `json:"snapshot_id,omitempty"`
+	// Outline is a read's page as its accessibility outline, at most
+	// [BrowserOutlineMaxBytes]; elements carry `[ref=N]`.
+	Outline string `json:"outline,omitempty"`
+	// Attached are the names of the files the step downloaded since the
+	// tab's last report, each put on the plan step's own upload field.
+	Attached []string `json:"attached,omitempty"`
+}
+
+// Validate holds a report to its bounds and a known code.
+func (b *BrowserReport) Validate() error {
+	switch {
+	case b.Code != "" && !b.Code.Valid():
+		return fmt.Errorf("%w: browser code %q is not one of %s", ErrInvalid, b.Code,
+			words.Or(BrowserCodes))
+	case len(b.Outline) > BrowserOutlineMaxBytes || !utf8.ValidString(b.Outline):
+		return fmt.Errorf("%w: a browser outline is UTF-8 of at most %d bytes", ErrInvalid,
+			BrowserOutlineMaxBytes)
+	case len(b.URL) > PageValueMaxBytes*8 || len(b.Title) > PageValueMaxBytes:
+		return fmt.Errorf("%w: a browser page's address and title are one line each", ErrInvalid)
+	case len(b.Attached) > BrowserMaxFiles:
+		return fmt.Errorf("%w: a browser report names at most %d files", ErrInvalid, BrowserMaxFiles)
+	}
+	for _, name := range b.Attached {
+		if name == "" || len(name) > BrowserFileNameMaxBytes || strings.ContainsAny(name, "/\\\n\r") ||
+			!utf8.ValidString(name) {
+			return fmt.Errorf("%w: a downloaded file is named by its base name, at most %d bytes",
+				ErrInvalid, BrowserFileNameMaxBytes)
+		}
+	}
+	return nil
+}

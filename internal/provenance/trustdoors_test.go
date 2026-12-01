@@ -117,6 +117,14 @@ var trustDoors = map[string]trustDoor{
 		"internal/assistant.TestATurnReadsAFewPagesFencedAsTheSites",
 		"internal/assistant.TestAProposalAfterOutsideTextIsTainted",
 	}},
+	// A page the person's desktop browser shows, a vendor's site (ADR-0185).
+	"internal/assistant/catalog/browser.go:browserTools": {vendor, []string{
+		"internal/assistant/catalog.TestABrowserStepNeverTakesAnAddressACredentialOrTheScope",
+	}},
+	"internal/assistant/browser.go:browserResult": {vendor, []string{
+		"internal/assistant.TestPageTextInTheBrowserCannotTriggerAnEngineWrite",
+		"internal/assistant.TestADownloadedFileReachesTheTurnByNameAndNeverItsBytes",
+	}},
 	"internal/assistant/catalog/research.go:searchWeb": {vendor, []string{
 		"internal/assistant.TestATurnSearchesAFewTimesFencedAsTheSites",
 		"internal/assistant.TestAProposalAfterOutsideTextIsTainted",

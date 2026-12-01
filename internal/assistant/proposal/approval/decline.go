@@ -82,13 +82,16 @@ func (a *Approver) DeclineTurn(ctx context.Context, s Stop) error {
 	var errs []error
 	now := a.d.Now()
 	for _, p := range proposals {
-		if proposal.StateNow(p, now) != wire.ProposalProposed {
+		// A BROWSER CALL NO TAB HAS CLAIMED is the turn's own approval, so the
+		// Stop takes it back before a tab can run it (ADR-0185).
+		from := proposal.StateNow(p, now)
+		if from != wire.ProposalProposed && (p.Scope != wire.ScopeBrowser || from != wire.ProposalApproved) {
 			continue
 		}
 		c := assistantdomain.Call{Owner: s.Owner, By: s.By,
 			OpID: a.d.StepOp(s.Key, "stop", p.ID.String())}
 		if _, err := a.move(ctx, c, p.ID, assistantdomain.ProposalMove{
-			From: wire.ProposalProposed, To: wire.ProposalDeclined}); err != nil &&
+			From: from, To: wire.ProposalDeclined}); err != nil &&
 			!errors.Is(err, ErrAlreadyDecided) {
 			errs = append(errs, err)
 		}

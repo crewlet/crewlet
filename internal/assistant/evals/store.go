@@ -549,8 +549,8 @@ func (s *Store) CloseTurn(_ context.Context, w assistant.Write, turn uuid.UUID, 
 }
 
 // ParkedPast implements [assistant.Transcripts]: the parked turns none of
-// whose proposals expires after now, oldest first.
-func (s *Store) ParkedPast(_ context.Context, now time.Time, limit int) ([]assistantdomain.TurnRef, error) {
+// whose proposals holds them at now, oldest first.
+func (s *Store) ParkedPast(_ context.Context, now, unclaimedBefore time.Time, limit int) ([]assistantdomain.TurnRef, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var due []*storedTurn
@@ -561,7 +561,9 @@ func (s *Store) ParkedPast(_ context.Context, now time.Time, limit int) ([]assis
 		}
 		live := false
 		for _, p := range s.proposals {
-			live = live || (p.Turn == id && p.ExpiresAt.After(now))
+			lapsedClaim := p.Scope == wire.ScopeBrowser && p.State == wire.ProposalApproved &&
+				!p.CreatedAt.After(unclaimedBefore)
+			live = live || (p.Turn == id && p.ExpiresAt.After(now) && !lapsedClaim)
 		}
 		if !live {
 			due = append(due, t)

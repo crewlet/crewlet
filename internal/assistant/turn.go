@@ -131,6 +131,11 @@ type turn struct {
 	// screen read the page answers at once, whose report resumes only a
 	// parked turn.
 	afterPark []wire.Frame
+	// browser is the plan step the turn works in the person's desktop
+	// browser, nil for none or once it is over (ADR-0185); browserCalls the
+	// calls it made of it across segments ([BrowserCallsPerTurn]).
+	browser      *browserScope
+	browserCalls int
 }
 
 // write is the record caller for this segment, with no step yet.
@@ -184,7 +189,8 @@ func subjectsOf(question string, page *wire.PageContext) []string {
 func (t *turn) onSubject(scope wire.ProposalScope, p proposal.Preview) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.outside != provenance.SourceWebPage || scope == wire.ScopePage {
+	if (t.outside != provenance.SourceWebPage && t.outside != provenance.SourceBrowserPage) ||
+		scope == wire.ScopePage || scope == wire.ScopeBrowser {
 		return true
 	}
 	return p.Target != "" && slices.ContainsFunc(t.subjects, func(s string) bool {
@@ -868,6 +874,11 @@ type parked struct {
 	// none: the loop a resumed segment continues still holds that answer
 	// ([turn.taintedBy]).
 	Outside string `json:"outside,omitempty"`
+	// Browser is the plan step the turn works in the person's browser,
+	// which a resumed segment keeps working, and BrowserCalls the calls the
+	// turn has made of it so far.
+	Browser      *browserScope `json:"browser,omitempty"`
+	BrowserCalls int           `json:"browser_calls,omitempty"`
 }
 
 // parkedTail is how many frames a segment tells after its park record has
@@ -880,10 +891,11 @@ const parkedVersion = 1
 // park records the suspended loop beside the turn.
 func (t *turn) park(ctx context.Context, res *toolloop.Result) error {
 	t.mu.Lock()
-	keep := parked{V: parkedVersion, Messages: res.Messages, PendingCall: res.PendingToolCallID,
+	keep := parked{V: parkedVersion, Messages: spentReads(res.Messages), PendingCall: res.PendingToolCallID,
 		PendingTool: res.PendingToolName, Steps: t.steps, Cards: t.cards, Count: t.messages,
 		Boundary: string(t.boundary), Seq: t.log.Last() + parkedTail + uint64(len(t.afterPark)),
-		Page: t.page, Outside: string(t.outside), Subjects: t.subjects, Planned: t.planned}
+		Page: t.page, Outside: string(t.outside), Subjects: t.subjects, Planned: t.planned,
+		Browser: t.browser, BrowserCalls: t.browserCalls}
 	if t.anchor != uuid.Nil {
 		keep.Anchor = t.anchor.String()
 	}

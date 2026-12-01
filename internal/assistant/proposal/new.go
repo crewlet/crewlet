@@ -40,7 +40,8 @@ type Draft struct {
 	// turn sees the page, so a page action's previewer leaves its own
 	// revision empty and the turn names it here. Required for a page-scope
 	// proposal, because a page action with nothing to compare against could
-	// never be found stale.
+	// never be found stale. For a browser call it is the desktop scope the
+	// turn is bound to, which the tab hands the bridge.
 	PageRevision string
 
 	// Taint names the outside source the turn read before it proposed
@@ -65,11 +66,20 @@ func New(d Draft) (assistantdomain.NewProposal, error) {
 		return assistantdomain.NewProposal{}, err
 	}
 	page := p.Request.Method == PageMethod
+	browser := p.Request.Method == BrowserMethod
 	switch {
 	case d.Scope == wire.ScopePage && (!page || !strings.HasPrefix(p.Request.Path, PageActionPath)):
 		return assistantdomain.NewProposal{}, fmt.Errorf("%w: a page action's request is "+
 			"%s %s<action>", ErrInvalid, PageMethod, PageActionPath)
-	case d.Scope == wire.ScopeServer && page:
+	case d.Scope == wire.ScopeBrowser && (!browser ||
+		!wire.BrowserCall(strings.TrimPrefix(p.Request.Path, BrowserActionPath)).Valid() ||
+		!strings.HasPrefix(p.Request.Path, BrowserActionPath)):
+		return assistantdomain.NewProposal{}, fmt.Errorf("%w: a browser call's request is "+
+			"%s %s<call>", ErrInvalid, BrowserMethod, BrowserActionPath)
+	case d.Scope == wire.ScopeBrowser && d.PageRevision == "":
+		return assistantdomain.NewProposal{}, fmt.Errorf("%w: a browser call is made in the "+
+			"scope the turn is bound to, and the draft names none", ErrInvalid)
+	case d.Scope == wire.ScopeServer && (page || browser):
 		return assistantdomain.NewProposal{}, fmt.Errorf("%w: a server write is sent, so "+
 			"its method is an HTTP verb", ErrInvalid)
 	case d.Now.IsZero():
@@ -85,7 +95,7 @@ func New(d Draft) (assistantdomain.NewProposal, error) {
 		return assistantdomain.NewProposal{}, fmt.Errorf("%w: a server write is judged "+
 			"against its record's revision, never the screen's", ErrInvalid)
 	}
-	if d.Scope == wire.ScopePage {
+	if d.Scope == wire.ScopePage || d.Scope == wire.ScopeBrowser {
 		p.SourceRevision = d.PageRevision
 	}
 	id, err := uuid.NewV7()

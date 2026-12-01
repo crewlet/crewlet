@@ -86,9 +86,10 @@ type Transcripts interface {
 	Parked(ctx context.Context, owner, turn uuid.UUID) ([]byte, error)
 	Card(ctx context.Context, owner, id uuid.UUID) (assistantdomain.Card, error)
 	// ParkedPast nominates parked turns, of any owner, none of whose
-	// proposals expires after now: the expiry backstop's one question
+	// proposals holds them at now (a browser call unclaimed since before
+	// unclaimedBefore holds nothing): the expiry backstop's one question
 	// across owners, which only nominates ([Service.ReapLapsed] decides).
-	ParkedPast(ctx context.Context, now time.Time, limit int) ([]assistantdomain.TurnRef, error)
+	ParkedPast(ctx context.Context, now, unclaimedBefore time.Time, limit int) ([]assistantdomain.TurnRef, error)
 }
 
 // Records is the write side of the assistant's own domain, one method per

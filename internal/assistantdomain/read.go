@@ -778,11 +778,14 @@ type TurnRef struct {
 	Owner, Conversation, Turn uuid.UUID
 }
 
-// ParkedPast nominates parked turns none of whose proposals expires after
-// now, the longest parked first, at most limit of them: the expiry
-// backstop's question. It only nominates: whether a turn lapsed is decided
-// again by internal/assistant/proposal.Lapsed, and the close is arbitrated.
-func (r *Reader) ParkedPast(ctx context.Context, now time.Time, limit int) ([]TurnRef, error) {
+// ParkedPast nominates parked turns none of whose proposals still holds them
+// at now, the longest parked first, at most limit of them: the expiry
+// backstop's question. A proposal holds its turn until it expires, and a
+// browser call still unclaimed holds it only if it was made after
+// unclaimedBefore (its claim window). It only nominates: whether a turn
+// lapsed is decided again by internal/assistant/proposal.Lapsed, and the
+// close is arbitrated.
+func (r *Reader) ParkedPast(ctx context.Context, now, unclaimedBefore time.Time, limit int) ([]TurnRef, error) {
 	if limit <= 0 {
 		return nil, invalid("a parked listing names how many it wants")
 	}
@@ -793,9 +796,11 @@ func (r *Reader) ParkedPast(ctx context.Context, now time.Time, limit int) ([]Tu
 			SELECT t.owner_id, t.conversation_id, t.id FROM assistant_parked k
 			JOIN assistant_turns t ON t.id = k.turn_id
 			WHERE t.state = ? AND NOT EXISTS (
-				SELECT 1 FROM assistant_proposals p WHERE p.turn_id = t.id AND p.expires_at > ?)
+				SELECT 1 FROM assistant_proposals p WHERE p.turn_id = t.id AND p.expires_at > ?
+				AND NOT (p.scope = ? AND p.state = ? AND p.created_at <= ?))
 			ORDER BY t.started_at, t.id LIMIT ?`,
-			[]any{string(wire.TurnWaitingForApproval), store.EncodeTime(now), limit},
+			[]any{string(wire.TurnWaitingForApproval), store.EncodeTime(now), string(wire.ScopeBrowser),
+				string(wire.ProposalApproved), store.EncodeTime(unclaimedBefore), limit},
 			func(row rowScanner) error {
 				var owner, conversation, turn string
 				if err := row.Scan(&owner, &conversation, &turn); err != nil {
