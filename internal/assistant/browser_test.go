@@ -401,6 +401,55 @@ func TestAnUnansweredBrowserCallEndsTheStepAndTheModelGuidesInWords(t *testing.T
 	}
 }
 
+// THE STEP ENDS WHERE THE TAB ENDS ITS SCOPE (ADR-0186): on any answer to
+// browser_end, its own timeout's `failed` included, and on a refusal whose
+// code ends the scope, the one a tab reports when it ended the scope past the
+// report window among them. A refusal that leaves the scope keeps the tools.
+// Mutation: end the step only on an applied browser_end and the failed and
+// stale ends keep offering the tools to a turn whose tab let go of its scope.
+func TestTheStepEndsWhereverTheTabLetsGoOfItsScope(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		tool  string
+		state wire.ProposalState
+		code  wire.BrowserCode
+		ends  bool
+	}{
+		{catalog.BrowserEndTool, wire.ProposalApplied, "", true},
+		{catalog.BrowserEndTool, wire.ProposalFailed, wire.BrowserFailed, true},
+		{catalog.BrowserEndTool, wire.ProposalFailed, wire.BrowserStale, true},
+		{catalog.BrowserReadTool, wire.ProposalFailed, wire.BrowserCancelled, true},
+		{catalog.BrowserHandoffTool, wire.ProposalFailed, wire.BrowserCancelled, true},
+		{catalog.BrowserActTool, wire.ProposalFailed, wire.BrowserUnavailable, true},
+		{catalog.BrowserReadTool, wire.ProposalFailed, wire.BrowserFailed, false},
+		{catalog.BrowserActTool, wire.ProposalFailed, wire.BrowserStale, false},
+		{catalog.BrowserActTool, wire.ProposalFailed, wire.BrowserDenied, false},
+	} {
+		t.Run(c.tool+" "+string(c.state)+" "+string(c.code), func(t *testing.T) {
+			t.Parallel()
+			args := map[string]any{}
+			switch c.tool {
+			case catalog.BrowserActTool:
+				args = map[string]any{"snapshot_id": uuid.NewString(), "action": "click", "ref": 1}
+			case catalog.BrowserHandoffTool:
+				args = map[string]any{"kind": "sign-in", "message": "Sign in, then press Continue."}
+			}
+			f, _, card := browserRig(t, evals.Call("b1", c.tool, args), evals.Say("Here is what is left."))
+			accepted, _ := browse(t, f, card, "ends")
+			report := &wire.BrowserReport{Code: c.code}
+			after := resumeBrowser(t, f, accepted.TurnID, c.state, report, nil)
+			if evals.Last(after, wire.EventDone) == nil {
+				t.Fatal("the resumed turn never ended")
+			}
+			answer, _ := lastToolAnswer(f, "b1")
+			if offered := offeredAt(f, len(f.Model.Requests())-1, catalog.BrowserReadTool); offered == c.ends {
+				t.Errorf("after %s answered %s %q (%q) the browser tools are offered: %v, want %v",
+					c.tool, c.state, c.code, answer.Content, offered, !c.ends)
+			}
+		})
+	}
+}
+
 // A BOUND TURN KEEPS ITS STEP ACROSS EVERY RESUME, READS ONLY THE PAGE AS IT
 // IS NOW, AND STOPS AT ITS CALL BUDGET. Each browser call parks and resumes
 // the turn; the binding rides the park, an earlier read's page is replaced by
