@@ -282,14 +282,14 @@ func (b *Bucket) add(r Record) {
 	}
 }
 
-// merge adds another bucket's totals to this one — EVERY field of it.
+// Merge adds another bucket's totals to this one, EVERY field of it.
 //
 // One function rather than a field list at each call site, because a list
 // written out beside the struct is the one that forgets the field added last:
 // the series' residual summed tokens, calls and price and dropped both cache
 // counts, so the "other" band of every chart claimed its calls were never
 // served from cache.
-func (b *Bucket) merge(o Bucket) {
+func (b *Bucket) Merge(o Bucket) {
 	b.InputTokens += o.InputTokens
 	b.OutputTokens += o.OutputTokens
 	b.TotalTokens += o.TotalTokens
@@ -861,7 +861,7 @@ func (f providerFold) add(key, model, seat string, b Bucket) {
 		acc = &providerAcc{models: map[string]int{}, seats: map[string]int{}}
 		f[key] = acc
 	}
-	acc.merge(b)
+	acc.Merge(b)
 	acc.models[model] += b.TotalTokens
 	acc.seats[seat] += b.TotalTokens
 }

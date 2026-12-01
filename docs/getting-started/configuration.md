@@ -1705,7 +1705,23 @@ dictation:                # optional: voice dictation, on with no setup. See
   max_concurrent: 0       # live dictations at once; 0 = 4 per available core
   session_seconds: 300    # the longest dictation, by time and audio (1..3600)
   idle_seconds: 15        # ends one that sends no audio (1..300)
+
+operate:                  # optional: the operate grant, for whatever runs this
+                          #   engine. See the Operate guide
+  credential_sha256: "${CREWLET_OPERATE_CREDENTIAL_SHA256}"
+                          # lowercase hex SHA-256 of the operate credential,
+                          #   never the credential. Set, /operate/ is served
+  allowed_sources: [10.0.0.0/8]
+                          # the address blocks it answers, judged on the
+                          #   client (through trusted_proxies); required
+  backup_dir: /var/lib/crewlet/operate-backups
+                          # absolute; an operate backup is a new directory
+                          #   here. Required with credential_sha256
+  backup_limit: 3         # most backups backup_dir holds at once (0 = 3,
+                          #   at most 100); past it a backup is refused
 ```
+
+**`operate` lets whatever runs this engine operate it with one credential and no admin token.** The credential opens the [`/operate/` routes](../guides/operate.md) and nothing else; Tier A holds only its SHA-256, so this file opens nothing. A credential under the `api.auth.tokens` length floor is never admitted, even where its digest is set, and the routes answer only the blocks `allowed_sources` lists. `crewlet validate` refuses a digest that is not 64 lowercase hex characters, a digest of any `api.auth.tokens` value, a digest without `allowed_sources` and `backup_dir` (or either without the digest), a source that is a bare address or every address, a relative `backup_dir`, and a `backup_limit` past 100.
 
 **The sign-in policy is the company's; `api.auth.limits` bounds it on this node.** Second factor, shortest password, session lifetime, idle limit and step-up window are Tier B (`sign_in`, see [Sign-in](#sign-in)), changed from Settings › Sign-in policy without a restart. An administrator reads them, this node's limits and what it enforces through the [`sign_in_policy`](../reference/api-endpoints.md#queries) question. Changing a limit is an edit to this file and a restart.
 

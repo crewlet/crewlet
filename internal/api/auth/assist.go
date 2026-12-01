@@ -80,11 +80,12 @@ const assistOperatorMCP = "/operator/mcp"
 //   - both MCP surfaces and Gitlet's git transports (a person's `/git/`, ADR-0085;
 //     a coding box's `/box/git/`, `/box/gitlet/`, ADR-0093): transports with no
 //     route row of their own, whose credential is never a grant;
-//   - telemetry and webhooks, which authenticate by other means;
+//   - telemetry, webhooks and the operate surface, which authenticate by
+//     other means;
 //   - the assistant's own routes, so it cannot recurse or approve itself.
 var assistRefusedPrefixes = []string{
 	PathAuthPrefix, "/ws/", assistOperatorMCP, mcpbridge.PathPrefix, OTLPPrefix,
-	WebhookPrefix, GitPrefix, BoxGitPrefix, BoxGitletPrefix, AssistantPrefix,
+	WebhookPrefix, GitPrefix, BoxGitPrefix, BoxGitletPrefix, AssistantPrefix, OperatePrefix,
 }
 
 // AssistRefusedPath reports whether a grant is refused path before routing.
@@ -575,7 +576,7 @@ func (g *Guard) assistEdge(w http.ResponseWriter, r *http.Request) bool {
 		// a leak, and a log is a second place it would live.
 		log.WarnContext(r.Context(), "api_auth_failed", "route", r.URL.Path,
 			"reason", "assist_over_wire", "remote", g.Client(r))
-		g.countFailed(r)
+		g.CountFailed(r)
 		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeInvalidToken)
 		return true
 	}

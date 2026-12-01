@@ -110,6 +110,17 @@ type App struct {
 
 	// backup takes a copy of this node's durable state.
 	backup backupTaker
+
+	// sources are the read surface's sources, for the operate reads that
+	// narrow its answers (operate.go).
+	sources queries.Sources
+
+	// operate, operateStaging and operateDrain are the operate surface's,
+	// set where Tier A serves the grant (operate.go).
+	operate            OperateSources
+	operateStaging     string
+	operateBackupLimit int
+	operateDrain       *operateDrain
 	// objects moves the company's files to an S3 bucket (see objectsmigrate.go).
 	objects objectsMigrator
 
@@ -685,6 +696,10 @@ type Options struct {
 	// somebody named is the one call an audit is most often opened to find.
 	Audit operator.AuditPublisher
 
+	// Operate is what the operate surface reads and writes beyond the App's
+	// own. Required where Tier A sets the operate grant (operate.go).
+	Operate OperateSources
+
 	// Assets overrides the embedded dashboard tree. Nil serves the one
 	// compiled into the binary, which is what every deployment does; a
 	// test supplies its own to assert about serving rather than about the
@@ -1037,6 +1052,7 @@ func New(opts Options) (*App, error) {
 	}
 	a.queries = queries.NewRegistry()
 	queries.Register(a.queries, sources)
+	a.sources = sources
 	a.backup, a.audit = opts.Backup, opts.Audit
 	a.objects = opts.Objects
 	a.retention, a.nodes = opts.Retention, opts.Nodes
@@ -1095,6 +1111,9 @@ func New(opts Options) (*App, error) {
 	// prefix rather than under /mcp/, which is exempt from the guard
 	// wholesale for the sandbox bridge — see operator.MCPPath.
 	a.mountOperator(mux, opts.Operator)
+	// THE OPERATE SURFACE, under its own grant and exempt from the guard,
+	// where Tier A sets one (operate.go).
+	a.mountOperate(mux, opts.Bootstrap.Operate, opts.Operate)
 	// --- the Dashboard Assistant's routes (WP8) ---
 	// THE ASSISTANT, every route on one of its two verbs. Its grants are
 	// refused under this prefix whatever they carry (auth.AssistantPrefix),
@@ -1415,6 +1434,9 @@ func (o Options) missing() error {
 			names = append(names, "Options."+field.name)
 		}
 	}
+	if o.Bootstrap != nil && o.Bootstrap.Operate.Serves() {
+		names = append(names, o.Operate.missing()...)
+	}
 	if len(names) == 0 {
 		return nil
 	}
@@ -1683,6 +1705,9 @@ func (a *App) Stop(ctx context.Context) {
 		stop()
 	}
 	a.stream.Stop()
+	if a.operateDrain != nil {
+		a.operateDrain.end()
+	}
 	if closer, ok := a.dictation.(interface{ Close() }); ok {
 		closer.Close()
 	}

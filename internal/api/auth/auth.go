@@ -144,8 +144,14 @@ var unguardedExact = map[string]struct{}{
 // the invitation and reset links are BROWSER routes a person follows to the
 // dashboard, which the public listener never serves.
 var unguardedPrefixes = slices.Concat(publicPrefixes, []string{
-	"/static/", AuthInvitePrefix, AuthResetPrefix,
+	"/static/", AuthInvitePrefix, AuthResetPrefix, OperatePrefix,
 })
+
+// OperatePrefix is the operate surface: the routes whatever runs this engine
+// (an orchestrator, a Kubernetes operator) calls with the operate grant, which
+// this guard never resolves and the surface alone admits (internal/api's
+// operate.go). Exempt so no other credential reaches it; never public.
+const OperatePrefix = "/operate/"
 
 // publicPrefixes are the routes OUTSIDE PARTIES call: a vendor delivering a
 // webhook or returning a browser from its app flow, and a sandbox box, each
@@ -573,11 +579,12 @@ func AttributionOf(ctx context.Context) iam.Actor {
 	return iam.ActorFor(principal)
 }
 
-// markNoStore marks every answer to a request under [PathAuthPrefix]
-// `Cache-Control: no-store`. That surface answers what no cache may hold (a
-// second-factor seed, recovery codes shown once, who somebody is, every sign-in
-// `Set-Cookie`), refusals included: otherwise a browser keeps it on disk and a
-// shared proxy for everybody behind it, and "shown once" stops being true.
+// markNoStore marks every answer to a request under [PathAuthPrefix] or
+// [OperatePrefix] `Cache-Control: no-store`. Those surfaces answer what no
+// cache may hold (a second-factor seed, recovery codes shown once, who somebody
+// is, every sign-in `Set-Cookie`, a company's members), refusals included:
+// otherwise a browser keeps it on disk and a shared proxy for everybody behind
+// it, and "shown once" stops being true.
 //
 // It is set here, by path, as the one frame every request under /auth passes
 // through before anything beneath can write, so the guard's own refusals, the
@@ -585,7 +592,7 @@ func AttributionOf(ctx context.Context) iam.Actor {
 // `no-store`, not `private` (the browser still caches) or `no-cache` (only
 // forces revalidation).
 func markNoStore(w http.ResponseWriter, path string) {
-	if strings.HasPrefix(path, PathAuthPrefix) {
+	if strings.HasPrefix(path, PathAuthPrefix) || strings.HasPrefix(path, OperatePrefix) {
 		w.Header().Set("Cache-Control", "no-store")
 	}
 }
