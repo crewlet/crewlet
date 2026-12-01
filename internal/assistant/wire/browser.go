@@ -142,7 +142,8 @@ var BrowserCodes = []BrowserCode{BrowserUnsupported, BrowserInvalid, BrowserActi
 func (c BrowserCode) Valid() bool { return slices.Contains(BrowserCodes, c) }
 
 // Ends reports a refusal after which the step's scope is gone: the browser
-// closed or the person stopped it.
+// closed, the person stopped it, or the tab ended it past the report window.
+// The dashboard ends its scope on the same codes (ASSISTANT_BROWSER_ENDING_CODES).
 func (c BrowserCode) Ends() bool { return c == BrowserUnavailable || c == BrowserCancelled }
 
 // BrowserReport is what the person's browser answered a browser action, on

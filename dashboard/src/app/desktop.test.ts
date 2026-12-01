@@ -5,12 +5,14 @@
  * its bytes, kept for the report.
  */
 
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { CrewletDesktop, EventPayloads } from "~/lib/desktop/bridge.ts";
+import { FILE_TAKE_MS, type CrewletDesktop, type EventPayloads } from "~/lib/desktop/bridge.ts";
 import { resetHandoffForTest, takeHandedFile } from "~/lib/desktop/handoff.ts";
 import { holdScope, takeFiles } from "~/lib/desktop/scopes.ts";
 import { listenToDesktop } from "./desktop.ts";
 import { receiveFile } from "./desktopSteps.ts";
+import { foldForBrowser, setRailShape, useRailShape } from "./sidebar/railShape.ts";
 
 const scope = "6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
 const pem = "-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMG\n-----END PRIVATE KEY-----\n";
@@ -83,6 +85,38 @@ test("a file no step here can take is left with the app, and a step of this tab 
   expect(takeFiles(scope)).toEqual({ attached: [], downloaded: ["AuthKey_ABC123.p8"] });
 });
 
+test("a file the form has not taken when the app saves it to Downloads is reported there, and a form opened later cannot take it", () => {
+  vi.useFakeTimers();
+  try {
+    holdScope({
+      scopeId: scope,
+      kind: "app_store_connect",
+      upload: { field: "private_key", path: ["x"], query: {} },
+    });
+    expect(receiveFile(file(), vi.fn())).toBe(true);
+    vi.advanceTimersByTime(FILE_TAKE_MS - 1);
+    expect(takeFiles(scope)).toEqual({ attached: [], downloaded: [] });
+    vi.advanceTimersByTime(1);
+    expect(takeHandedFile("app_store_connect", "private_key")).toBeNull();
+    expect(takeFiles(scope)).toEqual({ attached: [], downloaded: ["AuthKey_ABC123.p8"] });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a newer file for the same field replaces one the form never took, which is reported in Downloads", () => {
+  holdScope({
+    scopeId: scope,
+    kind: "app_store_connect",
+    upload: { field: "private_key", path: ["x"], query: {} },
+  });
+  expect(receiveFile(file({ fileId: "f-1", name: "first.p8" }), vi.fn())).toBe(true);
+  expect(receiveFile(file({ fileId: "f-2", name: "second.p8" }), vi.fn())).toBe(true);
+  expect(takeFiles(scope)).toEqual({ attached: [], downloaded: ["first.p8"] });
+  expect(takeHandedFile("app_store_connect", "private_key")?.name).toBe("second.p8");
+  expect(takeFiles(scope)).toEqual({ attached: ["second.p8"], downloaded: [] });
+});
+
 test("the browser folds the rail and the shortcut opens Ask Crewlet, in the app only", () => {
   const handlers = new Map<string, (p: unknown) => void>();
   window.crewletDesktop = {
@@ -112,4 +146,33 @@ test("the browser folds the rail and the shortcut opens Ask Crewlet, in the app 
   stop();
   expect(handlers.size).toBe(0);
   expect(fold).toHaveBeenLastCalledWith(false);
+});
+
+test("a resize while the app's browser is open keeps the rail the reader unfolded", () => {
+  const handlers = new Map<string, (p: unknown) => void>();
+  window.crewletDesktop = {
+    protocol: 1,
+    app: { version: "1.0.0", platform: "darwin" },
+    capabilities: ["layout.changed"],
+    permission: vi.fn(),
+    invoke: vi.fn() as unknown as CrewletDesktop["invoke"],
+    on: ((event: string, handler: (p: unknown) => void) => {
+      handlers.set(event, handler);
+      return () => handlers.delete(event);
+    }) as unknown as CrewletDesktop["on"],
+  };
+  const { result } = renderHook(() => useRailShape());
+  const stop = listenToDesktop({ openAssistant: vi.fn(), openPage: vi.fn(), fold: foldForBrowser });
+  const layout = (browserOpen: boolean, dashboardWidth: number) =>
+    act(() => handlers.get("layout.changed")?.({ browserOpen, dashboardWidth, browserWidth: 800 }));
+  layout(true, 600);
+  expect(result.current).toBe("compact");
+  act(() => setRailShape("full"));
+  layout(true, 640);
+  expect(result.current).toBe("full");
+  layout(false, 1400);
+  layout(true, 600);
+  expect(result.current).toBe("compact");
+  act(() => stop());
+  expect(result.current).toBe("full");
 });

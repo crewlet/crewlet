@@ -321,6 +321,16 @@ type AssistantBrowserCode =
   | "cancelled"
   | "failed";
 
+/**
+ * The bridge codes after which a browser step's scope is over
+ * (`wire.BrowserCode.Ends`): the tab ends its scope on these, and on any answer
+ * to `browser.end`, where the engine ends the step and offers no browser tool.
+ */
+export const ASSISTANT_BROWSER_ENDING_CODES = [
+  "unavailable",
+  "cancelled",
+] as const satisfies readonly AssistantBrowserCode[];
+
 /** Who said a message. */
 type AssistantMessageRole = "user" | "assistant";
 

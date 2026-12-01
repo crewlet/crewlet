@@ -15,11 +15,12 @@
  * ONE STORE FOR THE TAB, read by the frame (which hands the shape to the
  * kit's `AppShell`) and written by the fold control and `Mod+\`.
  *
- * THE DESKTOP APP'S BROWSER FOLDS IT FOR A WHILE, never for good: while its
- * browser is open beside the dashboard the rail is drawn compact
+ * THE DESKTOP APP'S BROWSER FOLDS IT FOR A WHILE, never for good: when its
+ * browser opens beside the dashboard the rail is drawn compact
  * ([foldForBrowser]), the reader's own choice is neither read nor written,
  * and it is drawn again the moment the browser closes. A fold or an unfold
- * the reader makes meanwhile is theirs, and ends the override.
+ * the reader makes meanwhile is theirs, ends the override, and stands until
+ * the browser next opens.
  */
 
 import { useSyncExternalStore } from "react";
@@ -74,7 +75,15 @@ export function toggleRailShape(): void {
   store.update((shape) => ((drawn ?? shape) === "compact" ? "full" : "compact"));
 }
 
-/** Fold the rail while the desktop app's browser is open, and give the reader's choice back when it closes. */
-export function foldForBrowser(browserOpen: boolean): void {
-  setOverride(browserOpen ? "compact" : null);
+/** Whether the desktop app's browser is open, as its layout last said. */
+let browserOpen = false;
+
+/**
+ * Fold the rail when the desktop app's browser opens and give the reader's
+ * choice back when it closes. ONLY THE EDGE FOLDS: the app reports every resize.
+ */
+export function foldForBrowser(open: boolean): void {
+  if (open === browserOpen) return;
+  browserOpen = open;
+  setOverride(open ? "compact" : null);
 }

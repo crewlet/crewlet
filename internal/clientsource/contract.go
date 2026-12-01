@@ -691,6 +691,7 @@ var contract = []Entry{
 	{"AssistantActionState", ReadUnion, "internal/assistant/wire.TestTheDashboardKnowsEveryAssistantClosedSet"},
 	{"AssistantBrowserCall", ReadUnion, "internal/assistant/wire.TestTheDashboardKnowsEveryAssistantClosedSet"},
 	{"AssistantBrowserCode", ReadUnion, "internal/assistant/wire.TestTheDashboardKnowsEveryAssistantClosedSet"},
+	{"ASSISTANT_BROWSER_ENDING_CODES", ReadLiteral, "internal/assistant/wire.TestTheTabEndsABrowserStepOnTheEnginesEndingCodes"},
 	{"AssistantMessageRole", ReadUnion, "internal/assistant/wire.TestTheDashboardKnowsEveryAssistantClosedSet"},
 	{"AssistantOpenReason", ReadUnion, "internal/assistant/wire.TestTheDashboardKnowsEveryAssistantClosedSet"},
 	{"AssistantDraftKind", ReadUnion, "internal/assistant/wire.TestTheDashboardKnowsEveryAssistantClosedSet"},

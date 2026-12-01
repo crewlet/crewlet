@@ -6,8 +6,13 @@
  * KEPT IN SESSION STORAGE, which a reload of this tab keeps and no other tab
  * reads: a file the app hands this dashboard is routed by its scope, and a
  * scope this tab never started is not this tab's to take a file for.
+ *
+ * A SCOPE THAT ENDED IS REMEMBERED, so a call the engine sends for it later is
+ * answered as over (`unavailable`) rather than run: the app answers a call in
+ * an ended scope `stale`, which the model reads as "read the page again".
  */
 
+import { invokeDesktop } from "./desktop.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
 
 /** The setup form field a step's download goes on, and the page it is on. */
@@ -20,8 +25,9 @@ export interface StepUpload {
 /** One step's scope, as the tab that started it holds it. */
 export interface BrowserStepScope {
   scopeId: string;
-  /** The Ask Crewlet turn working the step, "" until the engine names it. */
+  /** The Ask Crewlet turn working the step, and its conversation, "" until the engine names it. */
   turn: string;
+  conversation: string;
   /** The integration whose setup form the step's file goes on. */
   kind: string;
   /** Where a downloaded file goes, null for a step that yields none. */
@@ -33,6 +39,18 @@ export interface BrowserStepScope {
 }
 
 type Scopes = Record<string, BrowserStepScope>;
+
+/** The steps this tab holds, and the scopes it saw end, newest last. */
+interface Stored {
+  held: Scopes;
+  ended: string[];
+}
+
+/**
+ * How many ended scopes a tab remembers: far more than the steps one session
+ * works, since a late call only ever names a step its own turn was started in.
+ */
+const ENDED_MAX = 32;
 
 const strings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((x) => typeof x === "string");
@@ -52,96 +70,152 @@ function uploadOf(v: unknown): StepUpload | null | undefined {
   return { field: u.field, path: u.path, query: u.query };
 }
 
-/** STORAGE IS UNTRUSTED INPUT: anything but a map of well-formed scopes is none. */
-function read(): Scopes {
+/** STORAGE IS UNTRUSTED INPUT: anything but well-formed scopes is none. */
+function read(): Stored {
   try {
     const raw: unknown = JSON.parse(sessionStorage.getItem(STORAGE_KEYS.desktopScopes) ?? "{}");
-    if (typeof raw !== "object" || raw === null) return {};
-    const out: Scopes = {};
-    for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
-      const s = v as Partial<BrowserStepScope>;
-      const upload = uploadOf(s.upload);
-      if (
-        typeof s.turn === "string" &&
-        typeof s.kind === "string" &&
-        upload !== undefined &&
-        strings(s.attached) &&
-        strings(s.downloaded)
-      ) {
-        out[id] = {
-          scopeId: id,
-          turn: s.turn,
-          kind: s.kind,
-          upload,
-          attached: s.attached,
-          downloaded: s.downloaded,
-        };
-      }
-    }
-    return out;
+    if (typeof raw !== "object" || raw === null) return { held: {}, ended: [] };
+    const { held, ended } = raw as { held?: unknown; ended?: unknown };
+    return {
+      held: typeof held === "object" && held !== null ? readHeld(held) : {},
+      ended: strings(ended) ? ended.slice(-ENDED_MAX) : [],
+    };
   } catch {
-    return {};
+    return { held: {}, ended: [] };
   }
 }
 
-function write(scopes: Scopes): void {
+/** The well-formed scopes of a stored map. */
+function readHeld(raw: object): Scopes {
+  const out: Scopes = {};
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+    const s = v as Partial<BrowserStepScope>;
+    const upload = uploadOf(s.upload);
+    if (
+      typeof s.turn === "string" &&
+      typeof s.conversation === "string" &&
+      typeof s.kind === "string" &&
+      upload !== undefined &&
+      strings(s.attached) &&
+      strings(s.downloaded)
+    ) {
+      out[id] = {
+        scopeId: id,
+        turn: s.turn,
+        conversation: s.conversation,
+        kind: s.kind,
+        upload,
+        attached: s.attached,
+        downloaded: s.downloaded,
+      };
+    }
+  }
+  return out;
+}
+
+function write(stored: Stored): void {
   try {
-    sessionStorage.setItem(STORAGE_KEYS.desktopScopes, JSON.stringify(scopes));
+    sessionStorage.setItem(STORAGE_KEYS.desktopScopes, JSON.stringify(stored));
   } catch {
     // A blocked store: the scope lives for this page only.
   }
 }
 
 /** Hold a step this tab started. */
-export function holdScope(scope: Omit<BrowserStepScope, "turn" | "attached" | "downloaded">): void {
-  write({ ...read(), [scope.scopeId]: { ...scope, turn: "", attached: [], downloaded: [] } });
+export function holdScope(
+  scope: Omit<BrowserStepScope, "turn" | "conversation" | "attached" | "downloaded">,
+): void {
+  const stored = read();
+  stored.held[scope.scopeId] = {
+    ...scope,
+    turn: "",
+    conversation: "",
+    attached: [],
+    downloaded: [],
+  };
+  write(stored);
 }
 
-/** Name the turn working the step held under `scopeId`. */
-export function bindTurn(scopeId: string, turn: string): void {
-  const scopes = read();
-  const s = scopes[scopeId];
+/** Name the turn working the step held under `scopeId`, and its conversation. */
+export function bindTurn(scopeId: string, conversation: string, turn: string): void {
+  const stored = read();
+  const s = stored.held[scopeId];
   if (!s) return;
   s.turn = turn;
-  write(scopes);
+  s.conversation = conversation;
+  write(stored);
 }
 
 /** The scopes this tab holds for `turn`. */
 export function scopesOfTurn(turn: string): string[] {
-  return Object.values(read())
+  return Object.values(read().held)
     .filter((s) => s.turn === turn)
+    .map((s) => s.scopeId);
+}
+
+/**
+ * The scopes this tab holds bound to a turn other than `keep.turn`, or to a
+ * conversation other than `keep.conversation` (null: to any).
+ */
+export function scopesBesides(keep: { turn: string } | { conversation: string | null }): string[] {
+  return Object.values(read().held)
+    .filter(
+      (s) =>
+        s.turn !== "" &&
+        ("turn" in keep ? s.turn !== keep.turn : s.conversation !== keep.conversation),
+    )
     .map((s) => s.scopeId);
 }
 
 /** The step this tab started under `scopeId`, or null for one it did not. */
 export function scopeOf(scopeId: string): BrowserStepScope | null {
-  return read()[scopeId] ?? null;
+  return read().held[scopeId] ?? null;
 }
 
-/** Let go of a step whose scope is over. */
+/** Whether this tab saw the scope `scopeId` end. */
+export function scopeEnded(scopeId: string): boolean {
+  return read().ended.includes(scopeId);
+}
+
+/** Let go of a step whose scope is over, here and in any tab's later call for it. */
 export function releaseScope(scopeId: string): void {
-  const scopes = read();
-  delete scopes[scopeId];
-  write(scopes);
+  const stored = read();
+  delete stored.held[scopeId];
+  stored.ended = [...stored.ended.filter((id) => id !== scopeId), scopeId].slice(-ENDED_MAX);
+  write(stored);
+}
+
+/**
+ * End a step's scope in the app as well as here: the app's browser stops
+ * working it, and a hand-off or a question still waiting there is cancelled.
+ * A refusal (no app, a scope already over) leaves nothing more to end.
+ */
+export async function endScope(scopeId: string): Promise<void> {
+  releaseScope(scopeId);
+  try {
+    await invokeDesktop("browser.end", { scopeId });
+  } catch {
+    // UNSUPPORTED, STALE OR ALREADY OVER: the scope is not this app's to end now.
+  }
 }
 
 /** Note a file put on the step's form (`attached`) or left for Downloads, by its name alone. */
 export function noteFile(scopeId: string, list: "attached" | "downloaded", name: string): void {
-  const scopes = read();
-  const s = scopes[scopeId];
+  const stored = read();
+  const s = stored.held[scopeId];
   if (!s) return;
   s[list] = [...s[list], name];
-  write(scopes);
+  write(stored);
 }
 
 /** The names noted since the last report, which the report now carries. */
 export function takeFiles(scopeId: string): { attached: string[]; downloaded: string[] } {
-  const scopes = read();
-  const s = scopes[scopeId];
+  const stored = read();
+  const s = stored.held[scopeId];
   if (!s) return { attached: [], downloaded: [] };
   const taken = { attached: s.attached, downloaded: s.downloaded };
   s.attached = [];
   s.downloaded = [];
-  write(scopes);
+  write(stored);
   return taken;
 }

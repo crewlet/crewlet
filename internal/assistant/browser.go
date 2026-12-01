@@ -240,7 +240,13 @@ func browserResult(r approval.Resumption, b provenance.Boundary, upload string,
 			"page again before the next step. The page it is on:"))
 	case r.State == wire.ProposalApplied && call == wire.BrowserHandoff:
 		out.WriteString("The person pressed Continue. Read the page again before the next step.")
-	case r.State == wire.ProposalApplied && call == wire.BrowserEnd:
+	case call == wire.BrowserEnd:
+		// OVER WHATEVER IT ANSWERED: the tab lets go of the scope on any
+		// answer to browser_end, so the step ends here too.
+		if r.State != wire.ProposalApplied {
+			out.WriteString("The browser did not confirm the step ended, and it is over all the " +
+				"same. ")
+		}
 		out.WriteString("The browser step is over; no browser tool is offered now. Tell the " +
 			"person what is left, and that the plan's check confirms the step.")
 		ends = true
@@ -269,26 +275,29 @@ func browserResult(r approval.Resumption, b provenance.Boundary, upload string,
 }
 
 // browserRefusal is a refused browser call in the engine's words, and whether
-// the step's scope is over.
+// the step's scope is over ([wire.BrowserCode.Ends], the rule the tab keeps).
 func browserRefusal(code wire.BrowserCode, r approval.Resumption) (string, bool) {
+	var text string
 	switch code {
 	case wire.BrowserDenied:
-		return "The person said no to that step in their browser. Do not take it again: ask " +
-			"them how to go on, or guide them in words.", false
+		text = "The person said no to that step in their browser. Do not take it again: ask " +
+			"them how to go on, or guide them in words."
 	case wire.BrowserStale:
-		return "The page moved or the snapshot was spent before the step. Read the page " +
-			"again.", false
+		text = "The page moved or the snapshot was spent before the step. Read the page again."
 	case wire.BrowserUnavailable:
-		return "The browser is closed or the step's scope is over, so nothing was done. No " +
-			"browser tool is offered now: guide the person in words.", true
+		text = "The browser is closed or the step's scope is over, so nothing was done. No " +
+			"browser tool is offered now: guide the person in words."
 	case wire.BrowserCancelled:
-		return "The person stopped the step in their browser. No browser tool is offered " +
-			"now: ask them how they want to go on.", true
+		text = "The step in the person's browser was stopped before it answered, by the person " +
+			"or because it waited past its time, so it may not have been taken. No browser tool " +
+			"is offered now: ask them how they want to go on."
 	case "":
-		return fmt.Sprintf("The browser call ended %s; nothing more is known.", r.State), false
+		text = fmt.Sprintf("The browser call ended %s; nothing more is known.", r.State)
+	default:
+		text = "The browser could not take that step (" + string(code) + "). Read the page " +
+			"again, or guide the person in words."
 	}
-	return "The browser could not take that step (" + string(code) + "). Read the page " +
-		"again, or guide the person in words.", false
+	return text, code.Ends()
 }
 
 // spentReads replaces every browser read's page in messages but the last

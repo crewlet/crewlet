@@ -400,3 +400,27 @@ func TestEveryWireShapeIsHeldAgainstTheClient(t *testing.T) {
 			"than the package declares", found, len(held))
 	}
 }
+
+// THE TAB ENDS A BROWSER STEP ON THE CODES THE ENGINE ENDS IT ON (ADR-0186).
+// The tab lets go of its scope after a refusal with one of these codes, and
+// the engine then offers no browser tool; a code only one side ends on leaves
+// a model driving a scope the tab has dropped, or a scope nobody ends.
+// Mutation: add a code to BrowserCode.Ends and this fails.
+func TestTheTabEndsABrowserStepOnTheEnginesEndingCodes(t *testing.T) {
+	t.Parallel()
+	var want []string
+	for _, c := range wire.BrowserCodes {
+		if c.Ends() {
+			want = append(want, string(c))
+		}
+	}
+	body, err := clientsource.Literal(clientsource.Tree(t), "ASSISTANT_BROWSER_ENDING_CODES")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := clientsource.Strings(body); !slices.Equal(slices.Sorted(slices.Values(got)),
+		slices.Sorted(slices.Values(want))) {
+		t.Errorf("contract/assistant.ts ASSISTANT_BROWSER_ENDING_CODES is %v, want exactly the "+
+			"codes the engine ends a step on %v", got, want)
+	}
+}

@@ -54,6 +54,19 @@ func ReportBy(p assistantdomain.Proposal) time.Time {
 // resumed with what happened rather than closed expired.
 const BrowserLapseGrace = 15 * time.Second
 
+// BrowserCutoffs are the instants at now past which a browser call no longer
+// holds its turn: [Lapsed]'s claim and report windows, each with its grace,
+// as the expiry backstop's nomination reads them.
+func BrowserCutoffs(now time.Time) assistantdomain.BrowserCutoffs {
+	grace := now.Add(-BrowserLapseGrace)
+	return assistantdomain.BrowserCutoffs{
+		Unclaimed:   grace.Add(-BrowserClaimWindow),
+		Step:        grace.Add(-BrowserStepWindow),
+		Handoff:     grace.Add(-BrowserHandoffWindow),
+		HandoffPath: BrowserActionPath + string(wire.BrowserHandoff),
+	}
+}
+
 // UnknownAfter is how long an approved or executing proposal may go without a
 // settlement before it reads as unknown: two minutes, twice the exec grant's
 // sixty-second lifetime, so a write still in flight on its grant is never
