@@ -17,6 +17,7 @@ import {
 import type { CrewletDesktop } from "~/lib/desktop/bridge.ts";
 import { holdScope, noteFile, releaseScope, scopeOf } from "~/lib/desktop/scopes.ts";
 import { RestError } from "~/protocol/rest.ts";
+import { eventually } from "~/test/settle.ts";
 import { reportedName, resetBrowserActionsForTest, takeBrowserAction } from "./browserActions.ts";
 
 const scope = "6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
@@ -197,7 +198,7 @@ test("a report the engine never heard ends the step's scope", async () => {
     reports.push(body);
   });
   await takeBrowserAction(action("browser.read", { outline: true }), { report: refusing, wait });
-  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: scope }));
+  await eventually(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: scope }));
   expect(scopeOf(scope)).toBeNull();
 });
 
