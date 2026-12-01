@@ -64,15 +64,12 @@ func (o *Operate) validate(path Path) error {
 		p.add(at(path, "credential_sha256"), ErrMissing,
 			"required with backup_dir. Set the SHA-256 of the operate credential, "+
 				"or remove the operate block")
-	case digest != "":
-		if raw, err := hex.DecodeString(digest); err != nil || len(raw) != sha256.Size ||
-			digest != strings.ToLower(digest) {
-			// THE VALUE NEVER REACHES THE MESSAGE: a refusal is printed
-			// by `crewlet validate` and logged.
-			p.add(at(path, "credential_sha256"), ErrShape,
-				"this isn't a SHA-256 digest. Write the 64 lowercase hex "+
-					"characters `printf '%%s' \"$CREDENTIAL\" | sha256sum` prints")
-		}
+	case digest != "" && !isSHA256Hex(digest):
+		// THE VALUE NEVER REACHES THE MESSAGE: a refusal is printed by
+		// `crewlet validate` and logged.
+		p.add(at(path, "credential_sha256"), ErrShape,
+			"this isn't a SHA-256 digest. Write the 64 lowercase hex "+
+				"characters `printf '%%s' \"$CREDENTIAL\" | sha256sum` prints")
 	}
 	dir := strings.TrimSpace(o.BackupDir)
 	switch {

@@ -437,7 +437,7 @@ func checkTrustedProxy(path Path, block string) error {
 // principal is the `crewlet run -dev-principal` flag, not a field (a field is
 // copied into an image), refused unless `api.host` BINDS loopback: the bind,
 // not the external URL, because it is about who can open a socket here.
-// The first person is invited under the Tier A token below.
+// The first person is invited under a Tier A token below, or seeded ([FounderSeed]).
 type APIAuth struct {
 	// Admin is whether THIS NODE grants admin to those who hold it (`serve`),
 	// or clamps admin away and keeps every app (`refuse`). REQUIRED once the
@@ -475,8 +475,15 @@ type APIAuth struct {
 
 	// Tokens are this deployment's own machine credentials: break-glass,
 	// the operator CLI, a CI pipeline. At least one is REQUIRED once the
-	// API is served — see [APIAuth.validate].
-	Tokens []APIToken `yaml:"tokens,omitempty" json:"tokens,omitempty" desc:"The deployment's machine credentials. At least one is required once the API is served."`
+	// API is served, unless Founder seeds the first person: see
+	// [APIAuth.validate].
+	Tokens []APIToken `yaml:"tokens,omitempty" json:"tokens,omitempty" desc:"The deployment's machine credentials. At least one is required once the API is served, unless founder seeds the first person."`
+
+	// Founder seeds the company's first person ([FounderSeed]), the one other
+	// way they arrive, so a deployment may hold no Tier A token: nothing then
+	// signs in past the company's own people, whose administrators are its
+	// only way back in.
+	Founder FounderSeed `yaml:"founder,omitempty" json:"founder,omitzero"`
 
 	// AllowedOrigins are the browser origins CORS permits. Empty means
 	// SAME-ORIGIN ONLY: the dashboard is served by this process, so it
@@ -659,6 +666,7 @@ func (a *APIAuth) validate(path Path, api API, serving bool) error {
 	p.wrap(a.Audit.validate(at(path, "audit")))
 	p.wrap(a.validateSecondFactor(path, api, serving))
 	p.wrap(a.validateTokens(path, serving))
+	p.wrap(a.Founder.validate(at(path, "founder")))
 	p.wrap(a.validateWriters(path))
 
 	for i, origin := range a.AllowedOrigins {
@@ -792,17 +800,18 @@ func (a *APIAuth) validateTokens(path Path, serving bool) error {
 	// than a warning because each way it bites is a permanent lock-out of
 	// your own company:
 	//
-	//   - a fresh deployment's identity estate is EMPTY: somebody has to
-	//     create the company and put its first person on their human seat,
-	//     and the token is the only credential that exists to do it with;
+	//   - a fresh deployment's identity estate is EMPTY: somebody has to put
+	//     its first person on their human seat, and with no founder seed
+	//     the token is the only credential that exists to do it with;
 	//   - on a running one, an administrator who is throttled, who lost
 	//     their second factor, or whose password is refused has nothing
 	//     else to present.
-	if serving && len(a.Tokens) == 0 {
+	if serving && len(a.Tokens) == 0 && a.Founder.IsZero() {
 		p.add(at(path, "tokens"), ErrMissing,
 			"at least one token is required when this node serves the API. "+
-				"You need it to invite the first person. Generate one with "+
-				"`crewlet secrets keygen` and point `token:` at a ${VAR}")
+				"You need it to invite the first person, unless `founder` seeds "+
+				"them. Generate one with `crewlet secrets keygen` and point "+
+				"`token:` at a ${VAR}")
 	}
 	return p.err()
 }
