@@ -353,6 +353,9 @@ func (c *core) openIAM(e *Engine, sl *stateLog, nodeID string) error {
 		// included; every person a re-seal rewrites). Every surface replaces
 		// it with [iamdomain.Writer.As].
 		Grants: nodeWriterGrants,
+		// The limit whatever runs the engine set through its operate grant,
+		// read from the fleet's record at each invitation or create.
+		PeopleLimit: e.peopleLimit,
 	})
 	if err != nil {
 		return fmt.Errorf("engine: iam writer: %w", err)

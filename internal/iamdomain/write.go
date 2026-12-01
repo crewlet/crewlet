@@ -49,6 +49,9 @@ type Writer struct {
 	blinds Blinds
 	sealer *Sealer
 
+	// peopleLimit bounds the people an invitation or a create may add.
+	peopleLimit PeopleLimit
+
 	// seats is the organisation every seat binding is checked against; nil
 	// refuses every one as unavailable ([Writer.humanSeat]).
 	seats SeatLookup
@@ -147,7 +150,16 @@ type WriterDeps struct {
 	// Events announces what a landed record decided. Optional; see
 	// [Events].
 	Events Events
+
+	// PeopleLimit is the most people the company holds, false where no
+	// limit is set ([PeopleLimit]). Optional: nil sets none.
+	PeopleLimit PeopleLimit
 }
+
+// PeopleLimit reads the most people the company may hold: persons, retired
+// ones aside, and open invitations together. An error is a limit this node
+// could not read, which refuses the write rather than lets it past.
+type PeopleLimit func(ctx context.Context) (limit int, set bool, err error)
 
 // NewWriter builds one party's authority. A writer with no actor is refused:
 // an empty author column is a change nobody can be asked about, and
@@ -182,6 +194,7 @@ func NewWriter(deps WriterDeps) (*Writer, error) {
 		blinds: deps.Blinds, sealer: deps.Sealer, seats: deps.Seats,
 		Actor: deps.Actor, ActorKind: deps.ActorKind,
 		Grants: deps.Grants, Now: now, events: deps.Events,
+		peopleLimit: deps.PeopleLimit,
 	}, nil
 }
 
