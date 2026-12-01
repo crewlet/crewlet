@@ -294,7 +294,12 @@ export function Plan({
     if (!b || !ask) return;
     setRefused("");
     // THE APP NEEDS THIS CLICK: the scope is asked for before anything is awaited.
-    const begun = invokeDesktop("browser.begin", { title: step.title, sites: b.sites, url: b.url });
+    // THE BRIDGE TAKES A TITLE OF AT MOST 120 CHARACTERS.
+    const begun = invokeDesktop("browser.begin", {
+      title: step.title.slice(0, 120),
+      sites: b.sites,
+      url: b.url,
+    });
     const into = b.upload ? plan.steps.find((s) => s.id === b.upload) : undefined;
     const target = into?.open ? openInApp(into.open.href) : null;
     begun.then(

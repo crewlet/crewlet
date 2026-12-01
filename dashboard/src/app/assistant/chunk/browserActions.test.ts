@@ -134,6 +134,15 @@ test("a claim another tab won runs nothing", async () => {
   expect(invoke).not.toHaveBeenCalled();
 });
 
+test("a claim the engine refused as too late runs nothing, and the tab reads the resumed turn", async () => {
+  const invoke = app(["browser.read"], async () => ({}));
+  const late = vi.fn(async () => {
+    throw new RestError(409, { error: "proposal_already_decided", state: "failed" }, null, true);
+  });
+  expect(await takeBrowserAction(action("browser.read", {}), { report: late, wait })).toBe(true);
+  expect(invoke).not.toHaveBeenCalled();
+});
+
 test("a tab without the app waits out the claim window, then says no tab could", async () => {
   expect(await takeBrowserAction(action("browser.read", {}), { report, wait })).toBe(true);
   expect(wait.mock.calls[0]![0]).toBeGreaterThan(ASSISTANT_BROWSER_CLAIM_WINDOW_MS);

@@ -201,8 +201,11 @@ export async function takeBrowserAction(
       report,
       wait,
     );
-  } catch {
-    return false;
+  } catch (err) {
+    // A CLAIM PAST THE WINDOW settles the call and resumes the turn on this
+    // tab's request, so this tab reads the turn again; another tab's claim
+    // is that tab's to follow.
+    return err instanceof RestError && err.code === "proposal_already_decided";
   }
   const payload =
     typeof action.payload === "object" && action.payload !== null
