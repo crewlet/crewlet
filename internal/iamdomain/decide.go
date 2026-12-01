@@ -135,12 +135,18 @@ func (w *Writer) Create(ctx context.Context, in Creation) (Created, error) {
 			ExpiresAt: link.ExpiresAt,
 		}}
 	}
+	var limit *int
+	if in.Kind == iam.KindPerson {
+		if limit, err = w.limitOfPeople(ctx); err != nil {
+			return Created{}, err
+		}
+	}
 	result, err := w.enrol(ctx, enrolment{
 		personID: in.PersonID, kind: in.Kind, stage: in.Stage,
 		name: in.Name, email: in.Email, blind: blind,
 		login: in.Login, seat: seat,
 		credentials: credentials, grants: in.Grants,
-		opID: in.OpID, reason: in.Reason,
+		opID: in.OpID, reason: in.Reason, peopleLimit: limit,
 	})
 	switch {
 	case err != nil || result.Outcome == statelog.OutcomeUnknown || link == nil:
@@ -461,6 +467,9 @@ type enrolment struct {
 	invitation       string
 	invitationSecret string
 	opID, reason     string
+	// peopleLimit bounds a create; a redemption adds nobody an invitation
+	// did not already count.
+	peopleLimit *int
 }
 
 // enrolmentBlind is the company's blinder and an address's blind, once this
@@ -550,6 +559,9 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error
 			return nil, err
 		}
 		now := w.Now()
+		if err = peopleWithin(ctx, tx, e.peopleLimit, e.personID, now); err != nil {
+			return nil, err
+		}
 		if e.blind != "" {
 			if err = taken(ctx, tx, UniqueEmail, e.blind, e.personID); err != nil {
 				return nil, err
@@ -1903,6 +1915,10 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 	if err != nil {
 		return InviteIssued{}, err
 	}
+	limit, err := w.limitOfPeople(ctx)
+	if err != nil {
+		return InviteIssued{}, err
+	}
 	// SEALED AS THE INVITATION'S OWN, there being no person yet: bound to its
 	// id, so it opens as nothing else ([Sealer.SealInvitation]).
 	sealed, err := w.sealer.SealInvitation(id, in.Email)
@@ -1941,6 +1957,9 @@ func (w *Writer) Invite(ctx context.Context, in InviteMint) (
 			return nil, err
 		}
 		now := w.Now()
+		if err = peopleWithin(ctx, tx, limit, "", now); err != nil {
+			return nil, err
+		}
 		if err = taken(ctx, tx, UniqueSeat, seat, ""); err != nil {
 			return nil, err
 		}
@@ -2234,6 +2253,51 @@ func inviteLink(blinder *Blinder, in InviteMint) (id, secret, verifier string, e
 	}
 	return id, secret, InvitationVerifier(secret), nil
 }
+
+// ErrPeopleLimit refuses an invitation or a create past the most people the
+// company may hold, a limit whatever runs the engine set.
+var ErrPeopleLimit = errors.New("iamdomain: the company holds as many people as it may")
+
+// limitOfPeople is the people limit, nil where none is set.
+func (w *Writer) limitOfPeople(ctx context.Context) (*int, error) {
+	if w.peopleLimit == nil {
+		return nil, nil
+	}
+	limit, set, err := w.peopleLimit(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: the company's people limit could not be read: %w",
+			statelog.ErrUnavailable, err)
+	}
+	if !set {
+		return nil, nil
+	}
+	return &limit, nil
+}
+
+// peopleWithin refuses one more person where the company already holds limit:
+// its persons at every stage (a retired one is reinstated by a stage change
+// nothing counts), except aside, and its open invitations. Every add is on the
+// directory subject, so two racing are decided one after the other.
+func peopleWithin(ctx context.Context, tx *sql.Tx, limit *int, except string, now time.Time) error {
+	if limit == nil {
+		return nil
+	}
+	var held int
+	if err := tx.QueryRowContext(ctx, peopleHeldStatement, string(iam.KindPerson),
+		except, now.UnixMilli()).Scan(&held); err != nil {
+		return fmt.Errorf("iamdomain: count the company's people: %w", err)
+	}
+	if held >= *limit {
+		return fmt.Errorf("%w: it holds %d people and open invitations, and its limit is %d",
+			ErrPeopleLimit, held, *limit)
+	}
+	return nil
+}
+
+// peopleHeldStatement counts what a people limit counts.
+const peopleHeldStatement = `SELECT
+	(SELECT COUNT(*) FROM iam_people WHERE kind = ? AND id <> ?) +
+	(SELECT COUNT(*) FROM iam_invites WHERE ` + openInvitation + `)`
 
 // claimedBefore refuses an invitation asked only for an unclaimed company
 // ([InviteMint.Unclaimed]) where a person already holds a row.

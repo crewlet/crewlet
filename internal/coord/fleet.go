@@ -1722,6 +1722,7 @@ type Fleet interface {
 	OAuthGrants
 	OAuthSignIns
 	GoogleIdentities
+	OperatorLimitsRecords
 	MCPAccepted
 	PositionRegister
 	HoldRegister

@@ -415,6 +415,22 @@ func WidestPositionsRecords() []PositionsWidest {
 			return err
 		}})
 
+	widestLimit := coord.MaxOperatorLimit
+	limits := coord.OperatorLimits{MaxPeople: &widestLimit, MaxAgentSeats: &widestLimit, SetAt: widestAt}
+	add(PositionsWidest{Class: coord.OperatorLimitsClass, Key: coord.OperatorLimitsKey(),
+		Bound: coord.SmallValueBytes, Record: limits,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetOperatorLimits(ctx, limits)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past, over := limits, coord.MaxOperatorLimit+1
+			past.MaxPeople = &over
+			_, _, err := f.SetOperatorLimits(ctx, past)
+			return err
+		},
+	})
+
 	identity := coord.GoogleIdentity{Handle: plain(coord.MaxActorBytes), UniqueID: escaped(128),
 		Email: escaped(coord.MaxEmailBytes), Disabled: true, Delegated: true, CreatedAt: widestAt}
 	add(PositionsWidest{Class: coord.GoogleIdentityClass, Key: coord.GoogleIdentityKey(identity.Handle),

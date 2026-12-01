@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -146,6 +148,7 @@ type operateWorld struct {
 	people *fakeOperatePeople
 	backup *fakeBackup
 	audit  *operateAudit
+	limits *coordmemory.Fleet
 	boot   *config.Bootstrap
 }
 
@@ -168,6 +171,8 @@ func newOperateWorld(t *testing.T, opts api.Options) operateWorld {
 		opts.Operate.Document = fakeOperateDocument{}
 	}
 	opts.Operate.People, opts.Operate.Node = w.people, w.node
+	w.limits = coordmemory.NewFleet()
+	opts.Operate.Limits = w.limits
 	if opts.Backup == nil {
 		opts.Backup = w.backup
 	}
@@ -215,6 +220,8 @@ var operatePaths = []struct{ method, path string }{
 	{http.MethodPost, "/operate/v1/backup"},
 	{http.MethodPost, "/operate/v1/drain"},
 	{http.MethodPost, "/operate/v1/stop-boxes"},
+	{http.MethodGet, "/operate/v1/limits"},
+	{http.MethodPut, "/operate/v1/limits"},
 }
 
 // AN ENGINE WHOSE TIER A SETS NO GRANT SERVES NO OPERATE ROUTE, whatever is
@@ -707,5 +714,83 @@ func TestNoAssistantGrantReachesOperate(t *testing.T) {
 	t.Parallel()
 	if !auth.AssistRefusedPath("/operate/v1/health") || !auth.AssistRefusedPath("/operate") {
 		t.Error("an assistant grant may reach the operate surface")
+	}
+}
+
+// sendJSON sends one request with a JSON body and the operate grant.
+func sendJSON(t *testing.T, a *api.App, method, path, body string) operateCall {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+operateCredential)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	a.ServeHTTP(rec, req)
+	return operateCall{status: rec.Code, header: rec.Header(), body: rec.Body.String()}
+}
+
+// THE LIMITS ARE WRITTEN AT THE VERSION READ, and read back as written: a write
+// that read an older version is refused naming the one that holds, a limit no
+// company could be held to is refused, and every write is audited.
+//
+// Mutation: write whatever version the body states, and the stale write lands.
+func TestOperateLimitsAreWrittenAtTheirVersion(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	read := func() api.OperateLimits {
+		t.Helper()
+		got := do(t, w.app, http.MethodGet, "/operate/v1/limits", operateCredential)
+		var l api.OperateLimits
+		if got.status != http.StatusOK || json.Unmarshal([]byte(got.body), &l) != nil {
+			t.Fatalf("limits answered %d: %s", got.status, got.body)
+		}
+		return l
+	}
+	if l := read(); l.Version != 0 || l.MaxPeople != nil || l.MaxAgentSeats != nil {
+		t.Fatalf("an unset record reads %+v, want no limit at version 0", l)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits",
+		`{"max_people": 25, "max_agent_seats": 5, "version": 0}`); got.status != http.StatusOK {
+		t.Fatalf("the first write answered %d: %s", got.status, got.body)
+	}
+	first := read()
+	if first.Version == 0 || *first.MaxPeople != 25 || *first.MaxAgentSeats != 5 || first.SetAt == nil {
+		t.Fatalf("the limits read %+v, want 25 and 5 at a version", first)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits",
+		`{"max_people": 30, "version": 0}`); got.status != http.StatusConflict ||
+		!strings.Contains(got.body, "stale_version") {
+		t.Fatalf("a write at a version that moved answered %d: %s", got.status, got.body)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits",
+		`{"max_people": 0, "version": `+strconv.FormatUint(first.Version, 10)+`}`); got.status != http.StatusBadRequest {
+		t.Fatalf("a people limit of zero answered %d: %s", got.status, got.body)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits",
+		`{"max_people": 30, "max_agent_seats": null, "version": `+
+			strconv.FormatUint(first.Version, 10)+`}`); got.status != http.StatusOK {
+		t.Fatalf("a write at the version read answered %d: %s", got.status, got.body)
+	}
+	if l := read(); *l.MaxPeople != 30 || l.MaxAgentSeats != nil {
+		t.Errorf("the limits read %+v, want 30 people and no seat limit", l)
+	}
+	var set []types.OperatorActed
+	for _, r := range w.audit.acted() {
+		if r.Tool == "set_limits" {
+			set = append(set, r)
+		}
+	}
+	if len(set) != 2 {
+		t.Fatalf("%d limit writes were audited, want the two that landed", len(set))
+	}
+	// EACH RECORD SAYS WHAT IT CHANGED, before and after.
+	// Mutation: audit the verb alone, and the values are lost.
+	last := set[1].Limits
+	if last == nil || last.Before.MaxPeople == nil || *last.Before.MaxPeople != 25 ||
+		last.Before.MaxAgentSeats == nil || *last.Before.MaxAgentSeats != 5 ||
+		last.After.MaxPeople == nil || *last.After.MaxPeople != 30 || last.After.MaxAgentSeats != nil {
+		t.Errorf("the second write's audit says %+v, want 25 and 5 before, 30 and none after", last)
+	}
+	if first := set[0].Limits; first == nil || first.Before.MaxPeople != nil || *first.After.MaxPeople != 25 {
+		t.Errorf("the first write's audit says %+v, want none before and 25 after", first)
 	}
 }

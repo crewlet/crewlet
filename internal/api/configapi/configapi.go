@@ -195,6 +195,10 @@ type Service struct {
 	// ([Options.TierWarnings]); nil answers none.
 	tierWarnings func(*config.Company) []config.Warning
 	signInLimits config.SignInLimits
+
+	// agentSeatLimit is the most agent seats a write may declare, set
+	// through the operate grant; nil sets none ([Options.AgentSeatLimit]).
+	agentSeatLimit AgentSeatLimit
 	// node is this node's id ([Options.Node]), which an unknown outcome and a
 	// lost race name as the one node holding the revision they stored.
 	node string
@@ -241,6 +245,11 @@ type Grants interface {
 	GiveUpIntegrationGrant(ctx context.Context, before *config.Company, kind string) (revocation, said string,
 		held bool, err error)
 }
+
+// AgentSeatLimit reads the most agent seats the company may declare, false
+// where none is set. An error is a limit this node could not read, which
+// refuses the write rather than lets it past.
+type AgentSeatLimit func(ctx context.Context) (limit int, set bool, err error)
 
 // Options wire the service.
 type Options struct {
@@ -307,6 +316,10 @@ type Options struct {
 	// past one is refused at this node's door (ADR-0152). The one field, for
 	// [Options.CompanyWriters]' reason; the zero limits only the engine's.
 	SignInLimits config.SignInLimits
+
+	// AgentSeatLimit reads the most agent seats a written document may
+	// declare, set through the operate grant. Nil sets none.
+	AgentSeatLimit AgentSeatLimit
 
 	// Queue publishes the activation NUDGE, so an operator's change lands
 	// on every node in milliseconds instead of at the next reconcile poll.
@@ -385,10 +398,11 @@ func New(opts Options) (*Service, error) {
 	s := &Service{
 		configs: opts.Store.Configs(), plane: opts.Plane,
 		cipher: opts.Cipher, holders: opts.Holders, queue: opts.Queue, now: now,
-		writers:      config.APIAuth{CompanyWriters: slices.Clone(opts.CompanyWriters)},
-		tierWarnings: opts.TierWarnings,
-		signInLimits: opts.SignInLimits,
-		node:         opts.Node, raises: opts.Raises, secrets: opts.Secrets, grants: opts.Grants,
+		writers:        config.APIAuth{CompanyWriters: slices.Clone(opts.CompanyWriters)},
+		tierWarnings:   opts.TierWarnings,
+		signInLimits:   opts.SignInLimits,
+		agentSeatLimit: opts.AgentSeatLimit,
+		node:           opts.Node, raises: opts.Raises, secrets: opts.Secrets, grants: opts.Grants,
 	}
 	if s.raises == nil {
 		s.raises = failClosedRaises(s.Managed)

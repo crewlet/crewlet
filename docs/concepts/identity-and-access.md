@@ -707,6 +707,8 @@ There is no one-time code a node mints onto its own disk: the token is already t
 
 A person comes to exist in one of two ways, and **both start from a vacant human seat**: one no person holds and no open invitation names. The seat is part of the gesture: every person holds one from the moment they exist ([ADR-0032](../../adr/0032-every-person-holds-a-human-seat.md)), so neither way can be taken without naming it, and a person's seat is afterwards moved, never cleared.
 
+**Within the company's people limit.** Where whatever runs the engine set one ([Limits](../guides/operate.md#limits)), an invitation or a create past it is refused `409 limit_reached`: the company's persons at every stage and its open invitations count together, redeeming an invitation adds nobody it did not already count, and adds racing for the last place are decided one after the other. An invitation open when the limit was lowered stays redeemable; withdraw it to enforce the lower limit.
+
 | | Invite | Create |
 |---|---|---|
 | Who chooses the login | the person, from a proposal | the administrator, or the same proposal |

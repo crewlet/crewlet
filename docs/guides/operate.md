@@ -37,7 +37,7 @@ The routes are versioned by path, `/operate/v1/...`. An engine serves its curren
   "operate": ["v1"],
   "features": ["operate.health", "operate.revision", "operate.fleet", "operate.integrations",
                "operate.usage", "operate.members", "operate.schedule", "operate.backup",
-               "operate.drain", "operate.stop_boxes"]
+               "operate.drain", "operate.stop_boxes", "operate.limits"]
 }
 ```
 
@@ -45,7 +45,7 @@ Switch a behaviour on by its feature, never by `version`. The document's own `sc
 
 ## What version 1 serves
 
-Every route below needs the grant. What it reads is how the company runs; what it writes runs the deployment. It never reads a work item, page, message, transcript, credential, or a person's name, address or login, and never writes the company document, the secret store or the identity directory.
+Every route below needs the grant. What it reads is how the company runs; what it writes runs the deployment or bounds it. It never reads a work item, page, message, transcript, credential, or a person's name, address or login, and never writes the company document, the secret store or the identity directory.
 
 | Route | Answers |
 |---|---|
@@ -58,9 +58,26 @@ Every route below needs the grant. What it reads is how the company runs; what i
 | `GET /operate/v1/schedule` | `next_fire_at`: the soonest any schedule fires next, absent when none will. |
 | `POST /operate/v1/backup` | A backup, as [`POST /backup`](../reference/api-endpoints.md#post-backup) takes one, into a new directory under `operate.backup_dir` named for its UTC start (`20261201T083000.000000000Z`). The caller names no path. With `operate.backup_limit` such directories already there, it is refused `409 backup_limit` and writes nothing: move one away or remove it first. A `backup_dir` that cannot take a backup is `500 backup_failed` with a fixed hint, its path in this node's log alone. Otherwise it answers and refuses as `POST /backup` does, and is recorded in the same audit with the caller's address. |
 | `POST /operate/v1/drain` | `202 {"draining": true}` at once, and the node begins the drain SIGTERM begins: it takes no new work, lets running turns finish and hands its seats back, while it keeps serving. One way: only a restart ends it. `/ready` and the health read say how far it has got. Asked again, it answers the same. |
+| `GET /operate/v1/limits` | The company's [limits](#limits): `max_people`, `max_agent_seats` (each `null` where none is set), `version` (0 before any is set) and `set_at`. |
+| `PUT /operate/v1/limits` | Replaces the limits: `{"max_people": n or null, "max_agent_seats": n or null, "version": v}`, at the `version` last read. A write that read an older version is `409 stale_version` naming the one that holds; a `max_people` below 1, or a limit past 1,000,000, is `400 invalid`. Answers the limits as stored, and is recorded on the runtime audit as `set_limits`. |
 | `POST /operate/v1/stop-boxes` | Ends every running executor box of the seats this node holds: `seats`, the seats stopped, and `failed`, those it could not stop yet (ask again). It pauses no seat, so a seat's next turn may start a box again; after a drain, none does. A seat held by another node is that node's to stop. |
 
-A write is recorded as `operate`, of kind `operator`: a name no login can take, so nothing a person, token or service account did is ever filed under it. A drain and a stop of every box each leave an `operator_acted` record on the runtime audit (transport `operate`, the caller's `remote` address, and for a stop the `count` of seats), and a backup its `backup_requested` record.
+A write is recorded as `operate`, of kind `operator`: a name no login can take, so nothing a person, token or service account did is ever filed under it. A drain, a stop of every box and a limits write each leave an `operator_acted` record on the runtime audit (transport `operate`, the caller's `remote` address, and for a stop the `count` of seats), and a backup its `backup_requested` record.
+
+## Limits
+
+Whatever runs the engine can bound what the company adds to itself. The limits are one record the whole company agrees on, written through `PUT /operate/v1/limits` and nowhere else; no person, token or the company document changes them. Each holds where it is written:
+
+- **`max_people`**: the most people the company holds, counting its persons at every stage (a retired person keeps their place, since reinstating them is a stage change nothing counts) and its open invitations together. An invitation or a create past it is refused `409 limit_reached` (`limit: "max_people"`), on the dashboard and every surface that writes the directory; redeeming an invitation adds nobody it did not already count, and removing a person frees their place. Every add is a record on the directory's one subject, so adds racing for the last place are decided one after the other and the limit holds exactly.
+- **`max_agent_seats`**: the most agent seats the company document declares. Any write that adds agent seats past it is refused `400` with one problem at `roles`: a save, a check, a revert to an older revision and a reload alike. A company already past a lowered limit still saves every other change, and removes seats, but adds none. Over an active revision this node cannot read, a write is held to the limit itself, since its seats cannot be counted.
+
+A limit this node cannot read refuses the write rather than lets it past. Lowering a limit removes nobody and no seat, and an invitation already open stays redeemable: withdraw open invitations to enforce a lowered people limit.
+
+Where the limits do not reach:
+
+- **A node of an earlier build** enforces none of them; in a fleet mid-upgrade, only nodes running this build refuse.
+- **Writes outside the API**: an offline `crewlet config import` and the company a node boots with are not held to the seat limit.
+- **A restore** brings back the limits the backup held: set them again after restoring.
 
 ## Refusals
 
