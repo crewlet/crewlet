@@ -640,7 +640,7 @@
           ]
         },
         "invitation_id": {
-          "description": "The invitation's id, a UUIDv7, as the link carries it: <api.external_url>/dashboard#/invite/<invitation_id>.<secret>.",
+          "description": "The invitation's id, a UUIDv7: the <id> of the link <api.external_url>/dashboard#/invite/<id>.<secret>.",
           "type": [
             "string",
             "number",

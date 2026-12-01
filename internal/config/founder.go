@@ -25,7 +25,7 @@ type FounderSeed struct {
 	Seat string `yaml:"seat,omitempty" json:"seat,omitempty" desc:"Handle of the human seat in the company document the first person holds."`
 
 	// InvitationID is the invitation's id, a UUIDv7 the link carries.
-	InvitationID string `yaml:"invitation_id,omitempty" json:"invitation_id,omitempty" desc:"The invitation's id, a UUIDv7, as the link carries it: <api.external_url>/dashboard#/invite/<invitation_id>.<secret>."`
+	InvitationID string `yaml:"invitation_id,omitempty" json:"invitation_id,omitempty" desc:"The invitation's id, a UUIDv7: the <id> of the link <api.external_url>/dashboard#/invite/<id>.<secret>."`
 
 	// InvitationSHA256 is the lowercase hex SHA-256 of the link's secret.
 	InvitationSHA256 string `yaml:"invitation_sha256,omitempty" json:"invitation_sha256,omitempty" js:"pattern=^[0-9a-f]{64}$" desc:"Lowercase hex SHA-256 of the invitation link's secret, which whatever runs the engine mints and delivers. The secret is never written here."`
