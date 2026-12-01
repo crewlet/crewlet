@@ -995,6 +995,14 @@ func (a API) warnings(serving bool) []Warning {
 	// time: by `crewlet validate`, and by every start of a node serving
 	// the API, which logs this advisory as `config_advisory`. A line that
 	// fired only the first time would be a decision nobody can see.
+	// A SEEDED NODE WITH NO TOKEN THAT REFUSES ADMIN can be administered by
+	// nobody here: its founder's admin is clamped away, and no token is the
+	// way back in.
+	if !auth.Founder.IsZero() && len(auth.Tokens) == 0 && auth.Admin == iam.AdminRefuse {
+		out = append(out, advisory(field("api.auth.admin"),
+			"this node refuses admin and holds no token, so nobody can administer "+
+				"the company through it. Serve admin on at least one node"))
+	}
 	if auth.AcceptInsecure {
 		out = append(out, advisory(field("api.auth.accept_insecure"),
 			"insecure sign-in settings are allowed at "+a.ExternalBase()+

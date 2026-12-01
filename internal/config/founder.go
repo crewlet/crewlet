@@ -12,8 +12,8 @@ import (
 
 // FounderSeed is the company's first person, seeded as an invitation to admin
 // on a human seat whose link whatever runs this engine minted and delivers.
-// Create-only: issued while nobody is enrolled, and never again once somebody
-// is. Tier A holds the link's id and its secret's SHA-256, never the secret.
+// Issued and redeemed only while nobody is enrolled. Tier A holds the link's
+// id and its secret's SHA-256, never the secret.
 type FounderSeed struct {
 	// Email is the address the invitation is for.
 	Email string `yaml:"email,omitempty" json:"email,omitempty" js:"maxlen=320" desc:"The first person's email address. Their invitation is issued while nobody is enrolled in the company, and never once somebody is."`
@@ -25,7 +25,7 @@ type FounderSeed struct {
 	InvitationID string `yaml:"invitation_id,omitempty" json:"invitation_id,omitempty" desc:"The invitation's id, a UUIDv7: the <id> of the link <api.external_url>/dashboard#/invite/<id>.<secret>."`
 
 	// InvitationSHA256 is the lowercase hex SHA-256 of the link's secret.
-	InvitationSHA256 string `yaml:"invitation_sha256,omitempty" json:"invitation_sha256,omitempty" js:"pattern=^[0-9a-f]{64}$" desc:"Lowercase hex SHA-256 of the invitation link's secret, which whatever runs the engine mints and delivers. The secret is never written here."`
+	InvitationSHA256 string `yaml:"invitation_sha256,omitempty" json:"invitation_sha256,omitempty" js:"pattern=^[0-9a-f]{64}$" desc:"Lowercase hex SHA-256 of the invitation link's secret, which whatever runs the engine mints (32 bytes from a cryptographic random source, base64url without padding, 43 characters) and delivers. The secret is never written here."`
 }
 
 // IsZero lets an unset block drop out of a JSON round trip.

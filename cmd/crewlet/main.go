@@ -1868,7 +1868,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// which declared human seats nothing holds yet, or the step that must
 	// come first. The directory surface above refuses a node with no
 	// identity reader, so one is here.
-	announceUnclaimed(ctx, e.AnyPerson, engine.SeatViewOf(e).HumanSeats,
+	announceUnclaimed(ctx, !boot.API.Auth.Founder.IsZero(), e.AnyPerson, engine.SeatViewOf(e).HumanSeats,
 		e.IAM().SeatClaims)
 
 	// Slack install links, signed under the fleet keyring and spent on the
