@@ -442,7 +442,7 @@ function StepBody({
   );
   const open = (link: Link | undefined) =>
     link && (
-      <Button size="small" variant="secondary" onClick={() => act.open(link)}>
+      <Button size="small" variant="secondary" wrap onClick={() => act.open(link)}>
         Open {link.label}
       </Button>
     );

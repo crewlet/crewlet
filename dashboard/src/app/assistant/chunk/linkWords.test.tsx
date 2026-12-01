@@ -117,6 +117,24 @@ test("a plan step's button says Open once, then the place its link names", () =>
   }
 });
 
+// A LONG PLACE NAME WRAPS WITHIN THE STEP rather than running past the card:
+// an agent's sheet is named by the agent and the integration. Mutation: drop
+// the button's wrap, and this fails.
+test("a plan step's Open wraps a long place name within its card", () => {
+  call.mockImplementation(() => new Promise(() => {}));
+  const label = "Site Reliability Engineer's App Store Connect identity";
+  drawCard({
+    type: "plan",
+    plan: planOn({
+      label,
+      screen: "integration-agent-action",
+      href: "#/company/integrations/app_store_connect?do=identity&seat=sre&tab=agents",
+    }),
+  });
+  const button = screen.getByRole("button", { name: `Open ${label}` });
+  expect(button.classList.contains("crewlet-btn--wrap")).toBe(true);
+});
+
 // THE OPEN IN APP CARD IS TITLED BY THE PLACE, beside its own Open here.
 test("an open in app card is titled by the place, beside its own Open here", () => {
   for (const link of LINKS) {
