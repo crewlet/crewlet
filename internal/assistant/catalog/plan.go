@@ -74,9 +74,24 @@ func PageLink(kind string) wire.Link {
 	return link
 }
 
+// AgentLink is one agent's row on the integration's Agents tab, named name,
+// or the integration's page where the table cannot build it.
+func AgentLink(kind, handle, name string) wire.Link {
+	params := map[string]string{"kind": kind, "handle": handle}
+	link, err := cards.Link("integration-agent", params, "")
+	if err != nil {
+		return PageLink(kind)
+	}
+	if name != "" {
+		link.Label = cards.RecordLabel(link.Screen, params, name)
+	}
+	return link
+}
+
 // PlanInput is a plan's input for kind but its setup, places and state.
 func PlanInput(kind string) plan.Input {
-	return plan.Input{Open: SetupLink(kind), Page: PageLink(kind), First: PageLink}
+	return plan.Input{Open: SetupLink(kind), Page: PageLink(kind), First: PageLink,
+		Agent: func(handle, name string) wire.Link { return AgentLink(kind, handle, name) }}
 }
 
 // setupPlanTools are the plan tools.

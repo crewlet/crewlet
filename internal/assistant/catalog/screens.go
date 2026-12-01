@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
 // screenOf is the screen that shows what one call of a write changes: the
@@ -28,6 +29,14 @@ func onArg(screen, param, arg, fallback string) screenOf {
 	}
 }
 
+// seatAccessScreen is the agent's row on the Agents tab of the integration
+// whose lane a call of set_seat_access changes.
+func seatAccessScreen(a Args) (string, map[string]string, string) {
+	kind := string(seataccess.Lane(a.String("integration")).Kind())
+	return "integration-agent", map[string]string{"kind": kind, "handle": a.String("handle")},
+		"integrations"
+}
+
 // writeScreens are each curated write tool's screen.
 var writeScreens = sync.OnceValue(func() map[string]screenOf {
 	return map[string]screenOf{
@@ -47,7 +56,7 @@ var writeScreens = sync.OnceValue(func() map[string]screenOf {
 		unshareArtifactTool:         onArg("artifact", "id", "artifact", "artifacts"),
 		"set_token_budget":          on("budgets"),
 		"update_company_principles": on("principles"),
-		"set_seat_access":           onArg("integration-agents", "kind", "integration", "integrations"),
+		"set_seat_access":           seatAccessScreen,
 		DoSetupStepTool:             onArg("integration-setup", "kind", "integration", "integrations"),
 		"post_chat_message":         onArg("chatlet", "id", "channel", "chatlet-activity"),
 		"reply_in_chat_thread":      onArg("chatlet", "id", "channel", "chatlet-activity"),

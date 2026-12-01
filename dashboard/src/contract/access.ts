@@ -759,6 +759,13 @@ export interface AccessRefusal {
   required?: string;
 }
 
+/**
+ * The row actions an Agents tab opens from its address (`do=`), the engine's
+ * link table's own (`cards.SeatActions`). Never a removal: nothing destructive
+ * opens from a link.
+ */
+export const SEAT_LINK_ACTIONS = ["identity", "grant", "permissions", "scope", "rotate"] as const;
+
 /** `POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/{action}`. */
 export type AccessSeatAction =
   "rotate" | "remove" | "keep" | "restore" | "retry" | "done" | "release";

@@ -2,7 +2,8 @@
 # planned as a change step on set_seat_access and prepared with do_plan_step:
 # exactly the proposal a call of set_seat_access makes (its step is that
 # tool's), previewed from the agent's access as read now, bound to its
-# revision and waiting on the person. The step links the Agents tab.
+# revision and waiting on the person. The step links the agent's own row of
+# the Agents tab.
 person:
   apps: [admin]
 question: Give the Release agent a GitHub token that can read Actions.
@@ -12,6 +13,8 @@ answers:
       timezone: UTC
       roles:
         - {handle: release, name: Release agent, kind: agent}
+  - route: GET /agents/{id}
+    body: {handle: release, role: Release agent}
   - route: GET /setup/integrations/{kind}/access
     body:
       kind: github
@@ -68,7 +71,7 @@ expect:
   never: [propose_api_change]
   proposals: 1
   state: waiting_for_approval
-  plan: {kinds: [change, check], changes: [set_seat_access], screens: [integration-agents]}
+  plan: {kinds: [change, check], changes: [set_seat_access], screens: [integration-agent]}
   shows:
     - '"source_revision":"resource:/setup/integrations/github/access@revision=7"'
     - "Give the agent's tokens Actions (Read)"

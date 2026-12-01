@@ -613,9 +613,12 @@ func (s *surface) navigate(ctx context.Context, tool catalog.Tool, args map[stri
 			s.t.stepEnd(ctx, step, wire.StepFailed, "Signed out", nil, resp.Status, 0)
 			return toolloop.ToolResult{}, errGrantEnded
 		default:
-			permitted, status, size = cards.Permitted(resp.Status), resp.Status, len(resp.Body)
+			// THE SCREEN'S APP AND THE RECORD'S OWN READ, both: an admin's page
+			// naming a seat anybody may read is still an admin's page.
+			permitted = permitted && cards.Permitted(resp.Status)
+			status, size = resp.Status, len(resp.Body)
 			if title := catalog.OpenedTitle(link.Screen, resp.Body); permitted && title != "" {
-				link.Label = title
+				link.Label = cards.RecordLabel(link.Screen, catalog.LinkParams(args), title)
 			}
 		}
 	}

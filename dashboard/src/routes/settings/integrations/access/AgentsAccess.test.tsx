@@ -70,6 +70,7 @@ import {
   googleAnalyticsIdentityAnswer,
 } from "./fixtures.ts";
 import { laneWords, OPERATOR_MANAGED } from "./words.ts";
+import { agentArrivalOf, type AgentArrival } from "../address.ts";
 
 const identityFails = { on: false };
 const calls = vi.hoisted(() => ({
@@ -230,6 +231,7 @@ function draw(
     only?: string;
     avatarOf?: (handle: string) => AgentAvatar | null;
     scopeNote?: string;
+    arrive?: AgentArrival | null;
   } = {},
 ) {
   const reload = vi.fn();
@@ -253,6 +255,7 @@ function draw(
           only={over.only}
           avatarOf={over.avatarOf ?? (() => null)}
           scopeNote={over.scopeNote}
+          arrive={over.arrive ?? undefined}
         />
       </LayerHost>
     </Router>
@@ -2865,4 +2868,92 @@ test("an identity whose role is not checked reads Role not checked, never In syn
   details("Digital Marketer", "Google Analytics");
   const box = screen.getByRole("region", { name: "Identity at Google Analytics" });
   expect(box.textContent).toContain("Make sure it holds Editor");
+});
+
+// ONE AGENT ON THE TAB IS ADDRESSABLE: `seat=` opens that agent's row, marks it
+// as the one the reader came for and moves focus to its toggle, and opens no
+// sheet. Mutation: drop the arrival, or focus nothing, and this fails.
+test("an address naming an agent opens its row, marks it and focuses it", async () => {
+  draw(datadogAnswer(), { arrive: agentArrivalOf("sre", null) });
+  const toggle = await screen.findByRole("button", { name: "Hide SRE's Datadog details" });
+  await waitFor(() => expect(document.activeElement).toBe(toggle));
+  expect(toggle.closest('[role="row"]')?.getAttribute("aria-current")).toBe("true");
+  expect(document.querySelector('dl[aria-label="SRE on Datadog"]')).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Show QA's Datadog details" })).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+// `do=` OPENS THE SHEET THE ROW'S OWN CONTROL OPENS, for that agent, on every
+// action a link may carry, with the row open behind it. Mutation: open another
+// action's sheet, or skip the row, and a case fails.
+test.each([
+  [
+    "identity",
+    () => appStoreConnectIdentityAnswer("none"),
+    "growth",
+    "Growth",
+    "App Store Connect",
+  ],
+  ["grant", cloudflareGrantsAnswer, "sre", "SRE", "Cloudflare"],
+  ["permissions", githubAnswer, "qa", "QA", "GitHub"],
+  ["scope", githubAnswer, "qa", "QA", "GitHub"],
+  ["rotate", () => datadogAnswer(), "sre", "SRE", "Datadog"],
+] as const)(
+  "do=%s opens that sheet on the agent's row",
+  async (action, answer, handle, name, product) => {
+    draw(answer(), { arrive: agentArrivalOf(handle, action) });
+    expect(
+      await screen.findByRole("button", { name: `Hide ${name}'s ${product} details` }),
+    ).toBeTruthy();
+    const sheet = {
+      identity: () => screen.findByRole("dialog"),
+      grant: () => screen.findByRole("dialog", { name: `Add a grant for ${name}` }),
+      permissions: () => screen.findByRole("dialog", { name: `${name}'s ${product} permissions` }),
+      scope: () => screen.findByRole("dialog", { name: `${name}'s ${product} repositories` }),
+      rotate: () =>
+        screen.findByRole("alertdialog", { name: `Rotate ${name}'s ${product} credential?` }),
+    }[action];
+    const opened = await sheet();
+    if (action === "identity")
+      expect(within(opened).getAllByText("crewlet-growth").length).toBeGreaterThan(0);
+  },
+);
+
+// AN ACTION THE ROW DOES NOT OFFER NOW OPENS THE ROW ALONE: a held tab, a lane
+// with no grants, an agent that is off, an unknown action and a removal (which
+// no address carries) open no sheet, and a handle no row holds, or one outside
+// the seat grammar, lands on the tab as it is. Mutation: open the sheet
+// whatever the row offers, or read `do=remove`, and a case fails.
+test("an action the row does not offer, a removal and an unknown agent open no sheet", async () => {
+  const offQa = datadogAnswer();
+  offQa.seats[1]!.lanes.datadog!.observed.exists = true;
+  for (const [answer, arrive, opened, over] of [
+    [
+      appStoreConnectIdentityAnswer("none"),
+      agentArrivalOf("growth", "identity"),
+      "Growth's App Store Connect",
+      { held: "Saving elsewhere" },
+    ],
+    [datadogAnswer(), agentArrivalOf("sre", "grant"), "SRE's Datadog", {}],
+    [datadogAnswer(), agentArrivalOf("qa", "rotate"), "QA's Datadog", {}],
+    [datadogAnswer(), agentArrivalOf("sre", "delete"), "SRE's Datadog", {}],
+    [offQa, agentArrivalOf("qa", "remove"), "QA's Datadog", {}],
+  ] as const) {
+    draw(answer, { ...over, arrive });
+    expect(await screen.findByRole("button", { name: `Hide ${opened} details` })).toBeTruthy();
+    await afterMicrotasks();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    cleanup();
+  }
+  expect(agentArrivalOf("qa", "remove")).toEqual({ seat: "qa", action: null });
+  expect(agentArrivalOf("SRE!", "identity")).toBeNull();
+  expect(agentArrivalOf("site_reliability", "identity")).toBeNull();
+  expect(agentArrivalOf("a".repeat(65), null)).toBeNull();
+  draw(datadogAnswer(), { arrive: agentArrivalOf("nobody", "rotate") });
+  await afterMicrotasks();
+  expect(screen.queryByRole("button", { name: /^Hide / })).toBeNull();
+  expect(document.querySelector('[aria-current="true"]')).toBeNull();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
 });

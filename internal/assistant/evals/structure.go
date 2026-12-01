@@ -2,9 +2,11 @@ package evals
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/words"
@@ -69,8 +71,8 @@ func linksSaid(links []*wire.OpenOutsideCard) []string {
 }
 
 // judgePlan holds some plan the turn drew to all of want at once: its kinds in
-// order and fewest steps, its change tools in order, its change screens and its
-// values to copy by origin.
+// order and fewest steps, its change tools in order, its change screens, the
+// screens its steps open and its values to copy by origin.
 func judgePlan(want ExpectPlan, plans []*wire.PlanCard, fail func(string, ...any)) {
 	if len(plans) == 0 {
 		fail("plan: the turn drew no plan")
@@ -99,11 +101,24 @@ func planHolds(want ExpectPlan, plan *wire.PlanCard) bool {
 	}
 	return inOrder(kinds, want.Kinds) && len(plan.Steps) >= want.MinSteps && inOrder(tools, want.Changes) &&
 		!slices.ContainsFunc(want.Screens, func(w string) bool { return !slices.Contains(screens, w) }) &&
+		!slices.ContainsFunc(want.Opens, func(w ExpectOpen) bool { return !opens(plan, w) }) &&
 		!slices.ContainsFunc(want.Copies, func(w ExpectCopy) bool {
 			return !slices.ContainsFunc(copies, func(c wire.PlanCopy) bool {
 				return c.Origin == w.Origin && (w.Value == "" || strings.EqualFold(c.Value, w.Value))
 			})
 		})
+}
+
+// opens reports whether a step of plan opens want's screen with exactly its
+// parameters, as the link table reads the bound address back.
+func opens(plan *wire.PlanCard, want ExpectOpen) bool {
+	return slices.ContainsFunc(plan.Steps, func(s wire.PlanStep) bool {
+		if s.Open == nil {
+			return false
+		}
+		screen, params, ok := cards.ScreenOf(s.Open.Href)
+		return ok && screen == want.Screen && maps.Equal(params, want.Params)
+	})
 }
 
 // inOrder reports whether want appears in got in its order, others between.
@@ -131,6 +146,13 @@ func planSaid(want ExpectPlan) []string {
 	}
 	for _, s := range want.Screens {
 		out = append(out, "a change shown on "+s)
+	}
+	for _, o := range want.Opens {
+		var with []string
+		for _, k := range slices.Sorted(maps.Keys(o.Params)) {
+			with = append(with, k+"="+o.Params[k])
+		}
+		out = append(out, "a step opening "+o.Screen+" with "+words.And(with))
 	}
 	for _, c := range want.Copies {
 		said := "a value to copy from " + string(c.Origin)

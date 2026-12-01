@@ -31,7 +31,14 @@ import { asSentence, listed } from "~/lib/format.ts";
 import { andList } from "~/lib/words.ts";
 import { href, useNavigator, useRoute } from "~/app/router.tsx";
 import type { IntegrationTab } from "~/app/routes.ts";
-import { GOOGLE, formOf, isGoogleProduct, tabOf, type IntegrationForm } from "./address.ts";
+import {
+  GOOGLE,
+  agentArrivalOf,
+  formOf,
+  isGoogleProduct,
+  tabOf,
+  type IntegrationForm,
+} from "./address.ts";
 import { googlePlace, sharedGoogleIssue } from "./google.ts";
 import { GoogleAction, GoogleRelated, GoogleStepCallout } from "./GoogleProduct.tsx";
 import { WATCH_MS } from "../recheck.ts";
@@ -191,6 +198,13 @@ export function AppPane({
   const nav = useNavigator();
   const askedTab = tabOf(route.query.get("tab"));
   const askedForm = formOf(route.query.get("edit"));
+  // ONE AGENT ON AGENTS (`seat=`) and the sheet of its row asked for (`do=`).
+  const askedSeat = route.query.get("seat");
+  const askedAction = route.query.get("do");
+  const arrive = useMemo(
+    () => agentArrivalOf(askedSeat, askedAction) ?? undefined,
+    [askedSeat, askedAction],
+  );
   // A GOOGLE PRODUCT'S SHARED SETUP IS THE GOOGLE PAGE'S: its connection,
   // reader and sign-in are made there, so it opens no form of its own.
   const place = useMemo(
@@ -541,6 +555,7 @@ export function AppPane({
                       onReplaceKey={replaceKey}
                       stepFor={stepFor}
                       scopeNote={scopeNote}
+                      arrive={arrive}
                     />
                   )}
                 </QueryState>

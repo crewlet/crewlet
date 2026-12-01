@@ -220,6 +220,10 @@ func githubPlan(org string, seats []plan.Seat, waiting ...string) wire.PlanCard 
 			AgentsWaiting: append([]string{}, waiting...), Seats: seats},
 		Open: wire.Link{Label: "GitHub setup", Href: "#/company/integrations/github?edit=settings"},
 		Page: wire.Link{Label: "GitHub", Href: "#/company/integrations/github"},
+		Agent: func(handle, name string) wire.Link {
+			return wire.Link{Label: name + " on GitHub", Screen: "integration-agent",
+				Href: "#/company/integrations/github?seat=" + handle + "&tab=agents"}
+		},
 	})
 }
 
@@ -230,9 +234,10 @@ var (
 )
 
 // A CONNECTED INTEGRATION'S PLAN OFFERS NO CONNECT STEP: its connection is
-// done, and what is left is each waiting agent's own step, named, on the
-// Agents tab. Mutation: read a waiting agent as the connection unfinished, or
-// keep the token only one answer needs as required, and this fails.
+// done, and what is left is each waiting agent's own step, named, on its own
+// row of the Agents tab. Mutation: read a waiting agent as the connection
+// unfinished, keep the token only one answer needs as required, or open the
+// integration's page in place of the agent's row, and this fails.
 func TestAConnectedPlanNamesTheAgentWaitingAndNoConnectStep(t *testing.T) {
 	t.Parallel()
 	card := githubPlan("acme", []plan.Seat{reviewer, coder}, "coder")
@@ -245,8 +250,9 @@ func TestAConnectedPlanNamesTheAgentWaitingAndNoConnectStep(t *testing.T) {
 	}
 	s, _ := plan.Step(card, "seat-coder")
 	if s.Title != "Create Coder's app on GitHub" || s.Kind != wire.PlanCrewlet || s.Open == nil ||
-		s.Open.Href != "#/company/integrations/github" {
-		t.Errorf("the agent's step = %+v, want its app created from the Agents tab", s)
+		s.Open.Href != "#/company/integrations/github?seat=coder&tab=agents" ||
+		s.Open.Label != "Coder on GitHub" {
+		t.Errorf("the agent's step = %+v, want its app created from its row of the Agents tab", s)
 	}
 }
 

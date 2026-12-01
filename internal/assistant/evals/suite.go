@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/config"
@@ -148,14 +150,23 @@ type Expect struct {
 // ExpectPlan is what one plan card holds, every part from what the engine
 // binds rather than the words the model chose: its step kinds, in this order
 // with others allowed between them, and its fewest steps; the tools of its
-// change steps, in order; the screens its change steps show; and its values to
-// copy, by origin.
+// change steps, in order; the screens its change steps show; the screens its
+// steps open; and its values to copy, by origin.
 type ExpectPlan struct {
 	Kinds    []wire.PlanStepKind `yaml:"kinds"`
 	MinSteps int                 `yaml:"min_steps"`
 	Changes  []string            `yaml:"changes"`
 	Screens  []string            `yaml:"screens"`
+	Opens    []ExpectOpen        `yaml:"opens"`
 	Copies   []ExpectCopy        `yaml:"copies"`
+}
+
+// ExpectOpen is a screen a step opens in Crewlet and every parameter its
+// address carries, read back from the address the engine bound
+// ([cards.ScreenOf]), never from the link's words.
+type ExpectOpen struct {
+	Screen string            `yaml:"screen"`
+	Params map[string]string `yaml:"params"`
 }
 
 // ExpectCopy is a value to copy: its origin and, where the person gave it,
@@ -382,6 +393,15 @@ func (c Case) Validate() error {
 		for i, screen := range p.Screens {
 			if strings.TrimSpace(screen) == "" {
 				fail("expect.plan.screens[%d]: is empty", i)
+			}
+		}
+		for i, o := range p.Opens {
+			want := cards.ScreenParams(o.Screen)
+			got := slices.Sorted(maps.Keys(o.Params))
+			slices.Sort(want)
+			if _, ok := cards.ScreenApp(o.Screen); !ok || !slices.Equal(got, want) {
+				fail("expect.plan.opens[%d]: %q with %s is no screen of the link table and its "+
+					"parameters (%s)", i, o.Screen, words.And(got), words.Or(cards.Screens()))
 			}
 		}
 		for i, cp := range p.Copies {

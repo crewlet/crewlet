@@ -36,3 +36,27 @@ func TestEveryWriteToolNamesItsScreen(t *testing.T) {
 		}
 	}
 }
+
+// ONE AGENT'S ACCESS SHOWS ON ITS OWN ROW of the integration's Agents tab:
+// set_seat_access's change, by the integration its lane belongs to (Jira is
+// Atlassian's), and a setup plan's step for a waiting agent, named by the
+// agent. Mutation: point either at the bare Agents tab, or take the lane as the
+// page's key, and this fails.
+func TestOneAgentsAccessShowsOnItsOwnRow(t *testing.T) {
+	t.Parallel()
+	tool, _ := catalog.Lookup("set_seat_access")
+	for lane, want := range map[string]string{
+		"github": "#/company/integrations/github?seat=release&tab=agents",
+		"jira":   "#/company/integrations/atlassian?seat=release&tab=agents",
+	} {
+		link := catalog.ScreenOf(tool, map[string]any{"handle": "release", "integration": lane})
+		if link == nil || link.Screen != "integration-agent" || link.Href != want {
+			t.Errorf("set_seat_access on %s shows on %+v, want the agent's row %s", lane, link, want)
+		}
+	}
+	row := catalog.PlanInput("app_store_connect").Agent("sre", "Site Reliability Engineer")
+	if row.Href != "#/company/integrations/app_store_connect?seat=sre&tab=agents" ||
+		row.Label != "Site Reliability Engineer on App Store Connect" {
+		t.Errorf("a setup plan's agent row = %+v", row)
+	}
+}
