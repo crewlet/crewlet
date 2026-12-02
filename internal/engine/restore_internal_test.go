@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
+	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -675,7 +678,10 @@ func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T)
 
 // BOTH STORE LOCKS ARE TAKEN IN A DIRECTORY THAT DID NOT EXIST, the node's and
 // the replicated estate's beside it: the second path's directory exists once
-// the first is made, and must not be read as one already held.
+// the first is made, and must not be read as one already held. ASKED BY A
+// SECOND PROCESS, the only asker a store lock refuses (this process's own
+// claim is shared): each path is locked while the restore holds it, and free
+// once it lets go.
 func TestARestoreHoldsBothStoreLocksInANewDirectory(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "not", "yet")
@@ -689,10 +695,60 @@ func TestARestoreHoldsBothStoreLocksInANewDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{node, replicated} {
-		if _, held := locks.held[path]; !held {
-			t.Errorf("the restore does not hold the lock of %s", path)
+		if code, out := probeInSubprocess(t, path); code != probeLocked {
+			t.Errorf("a second process probing %s exits %d (%s), want %d: the restore does not "+
+				"hold its lock", path, code, out, probeLocked)
 		}
 	}
+	locks.release()
+	for _, path := range []string{node, replicated} {
+		if code, out := probeInSubprocess(t, path); code != 0 {
+			t.Errorf("a second process probing %s once the restore let go exits %d (%s), want 0",
+				path, code, out)
+		}
+	}
+}
+
+// ProbeStoreEnv names the store path the test binary, re-executed as a second
+// process, probes ([RunStoreProbe]) instead of running tests.
+const ProbeStoreEnv = "CREWLET_TEST_PROBE_STORE"
+
+// probeLocked is the exit status of a probe that found the store locked.
+const probeLocked = 3
+
+// RunStoreProbe is the second process: store.Probe on path, answered as an
+// exit status, 0 free, [probeLocked] locked, 4 any other failure.
+func RunStoreProbe(path string) int {
+	err := store.Probe(path)
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, store.ErrLocked):
+		fmt.Println(err)
+		return probeLocked
+	}
+	fmt.Println(err)
+	return 4
+}
+
+// probeInSubprocess re-executes the test binary to probe path from another
+// process, with the race runtime's exit sleep off, and answers its exit status
+// and output.
+func probeInSubprocess(t *testing.T, path string) (int, string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=NoSuchTest")
+	cmd.Env = append(os.Environ(), procgrouptest.GORACE+"="+procgrouptest.StandInRaceOptions(),
+		ProbeStoreEnv+"="+path)
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return 0, string(out)
+	case errors.As(err, &exit):
+		return exit.ExitCode(), string(out)
+	}
+	t.Fatalf("run the probe: %v", err)
+	return -1, ""
 }
 
 // A DRY RUN CHANGES NOTHING ON AN EXTERNAL BROKER: reading the presence leases
