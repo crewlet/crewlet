@@ -9,7 +9,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { LayerHost } from "@crewlethq/ui";
 import type { AccessIdentity, AccessIdentityGuide, AccessSeat } from "~/contract/access.ts";
 import { IdentityBox, IdentitySheet, verdictOf } from "./Identity.tsx";
-import { handInOf, identityRequest } from "./identitySave.ts";
+import { handInOf, identityRequest } from "~/lib/seatAccess/identitySave.ts";
 
 afterEach(cleanup);
 

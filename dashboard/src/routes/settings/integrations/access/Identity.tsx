@@ -29,7 +29,7 @@ import { useEffect, useState } from "react";
 import type { SetupVerdict, SetupVerdictStep } from "~/contract/setup.ts";
 import { Modal } from "~/components/Modal.tsx";
 import { VendorWords } from "~/ui/VendorWords.tsx";
-import { handInOf } from "./identitySave.ts";
+import { handInOf } from "~/lib/seatAccess/identitySave.ts";
 
 /** A vendor's ID read from the file's name: Apple's `AuthKey_<KEY ID>.p8`. */
 export interface IdentityBoxProps {

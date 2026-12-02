@@ -1,7 +1,7 @@
 /**
  * SAVE THE KEY, from the plan step itself: the key a browser step downloaded
  * for an agent's identity, saved through that identity sheet's own save
- * (`identitySave.ts`: the same hand-in rule, the same route, the same
+ * (`lib/seatAccess/identitySave.ts`: the same hand-in rule, the same route, the same
  * verdict), with no sheet opened over the drawer.
  *
  * THE PERSON'S PRESS IS THE SAVE (ADR-0183): the model has no tool and no
@@ -17,11 +17,8 @@ import { ASSISTANT_PLAN_LABEL_SAVE_KEY } from "~/contract/assistant.ts";
 import type { AccessSeat } from "~/contract/access.ts";
 import { fileSaved, readFile, type HandedFile } from "~/lib/desktop/handoff.ts";
 import { StepUpForm } from "~/app/StepUp.tsx";
-import { accessApi, refusalWords } from "~/routes/settings/integrations/access/api.ts";
-import {
-  broughtFromFile,
-  saveIdentity,
-} from "~/routes/settings/integrations/access/identitySave.ts";
+import { accessApi, refusalWords } from "~/lib/seatAccess/api.ts";
+import { broughtFromFile, saveIdentity } from "~/lib/seatAccess/identitySave.ts";
 
 /** The agent an identity slot names (`identity:<handle>`), or null for a setup field. */
 export function slotSeat(field: string): string | null {

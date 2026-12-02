@@ -66,7 +66,7 @@ import {
   Notes,
   SettingsSummary,
 } from "./parts.tsx";
-import { useAccess, useOperatorManaged } from "./access/api.ts";
+import { useAccess, useOperatorManaged } from "~/lib/seatAccess/api.ts";
 import { AgentsAccess } from "./access/AgentsAccess.tsx";
 import { SshServers } from "./SshServers.tsx";
 import { accessHold, lanesOf, needsAttention, statusOf } from "./access/logic.ts";

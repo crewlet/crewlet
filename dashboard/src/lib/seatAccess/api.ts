@@ -31,7 +31,10 @@ import { useRest, type RestResult } from "~/lib/useRest.ts";
 import { asSentence } from "~/lib/format.ts";
 import { managedBlock } from "~/lib/useWriteAccess.ts";
 import { useViewer } from "~/lib/viewer.ts";
-import { OPERATOR_MANAGED } from "./words.ts";
+
+/** The line a read-only Agents tab shows when the Kubernetes operator manages access. */
+export const OPERATOR_MANAGED =
+  "Access settings are managed by the operator through each agent's Seat object.";
 
 /** A draft: the desired state per seat and lane, only for what changed. */
 export type AccessDraft = AccessDraftRequest["seats"];

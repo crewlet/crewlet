@@ -75,7 +75,7 @@ import {
   refusalWords,
   type AccessDraft,
   type PlacedRefusal,
-} from "./api.ts";
+} from "~/lib/seatAccess/api.ts";
 import {
   accessDraft,
   accessDraftPart,
@@ -90,7 +90,7 @@ import {
   ScopeDialog,
 } from "./Dialogs.tsx";
 import { HandoffSheet } from "./HandoffSheet.tsx";
-import { saveIdentity, settleHanded } from "./identitySave.ts";
+import { saveIdentity, settleHanded } from "~/lib/seatAccess/identitySave.ts";
 import {
   fileFilled,
   heldFile,
@@ -473,7 +473,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     }
   };
 
-  // AN AGENT'S OWN IDENTITY, saved the one way (`identitySave.ts`), which a
+  // AN AGENT'S OWN IDENTITY, saved the one way (`lib/seatAccess/identitySave.ts`), which a
   // plan step's Save the key shares: the verdict and the tab as it now stands.
   const checkIdentity = async (
     seat: AccessSeat,

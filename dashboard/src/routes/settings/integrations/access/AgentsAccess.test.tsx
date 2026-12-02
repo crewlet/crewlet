@@ -71,7 +71,8 @@ import {
   googleAnalyticsAnswer,
   googleAnalyticsIdentityAnswer,
 } from "./fixtures.ts";
-import { laneWords, OPERATOR_MANAGED } from "./words.ts";
+import { laneWords } from "./words.ts";
+import { OPERATOR_MANAGED } from "~/lib/seatAccess/api.ts";
 import { agentArrivalOf, type AgentArrival } from "../address.ts";
 
 const identityFails = { on: false };
@@ -96,8 +97,8 @@ const calls = vi.hoisted(() => ({
   reviews: null as unknown[] | null,
 }));
 
-vi.mock("./api.ts", async (actual) => {
-  const real = await actual<typeof import("./api.ts")>();
+vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
+  const real = await actual<typeof import("~/lib/seatAccess/api.ts")>();
   return {
     ...real,
     accessApi: {

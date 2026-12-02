@@ -8,7 +8,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 import { RestError } from "~/protocol/rest.ts";
 import { accessApi, placedRefusal, refusalWords } from "./api.ts";
-import { datadogAnswer } from "./fixtures.ts";
+import { datadogAnswer } from "~/routes/settings/integrations/access/fixtures.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
