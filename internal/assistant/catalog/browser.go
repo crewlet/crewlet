@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
 )
@@ -56,8 +57,9 @@ const openWhyMaxChars = 200
 var localSuffixes = []string{".localhost", ".local", ".internal", ".lan", ".home.arpa", ".corp"}
 
 // OpenURL is raw as browser_open may open it, or why not: an https address on
-// a public site's host, with no credentials, no loopback, private-network or
-// link-local host (an IP literal or a local name), and at most
+// a public site's host, with no credentials, no address [httpx.Public]
+// refuses (loopback, private-network, link-local and the rest) and no local
+// name, and at most
 // [OpenURLMaxBytes]. The engine's own origin is the caller's to refuse, since
 // only it knows which that is.
 func OpenURL(raw string) (*url.URL, error) {
@@ -74,7 +76,7 @@ func OpenURL(raw string) (*url.URL, error) {
 	}
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	if addr, err := netip.ParseAddr(host); err == nil {
-		if !addr.IsGlobalUnicast() || addr.IsPrivate() || addr.Is4In6() {
+		if !httpx.Public(addr) {
 			return nil, fmt.Errorf("url names a machine on a private or local network, never a site")
 		}
 		return u, nil
