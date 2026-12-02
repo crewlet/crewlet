@@ -4,7 +4,8 @@ import (
 	"maps"
 	"net"
 	"net/url"
-	"strings"
+
+	"github.com/crewlet/crewlet/internal/httpx"
 )
 
 // How a box dials a service on the engine host. The engine hands a box
@@ -82,7 +83,7 @@ func rehost(raw, alias string) string {
 		return raw
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" || !LoopbackHost(u.Hostname()) {
+	if err != nil || u.Scheme == "" || u.Host == "" || !httpx.LoopbackHost(u.Hostname()) {
 		return raw
 	}
 	if port := u.Port(); port != "" {
@@ -93,16 +94,3 @@ func rehost(raw, alias string) string {
 	return u.String()
 }
 
-// LoopbackHost reports whether host names this machine's loopback interface
-// alone: `localhost` or a name under it (RFC 6761 reserves both for loopback,
-// in any case), or a loopback address in either family, bracketed or not.
-func LoopbackHost(host string) bool {
-	host = strings.Trim(host, "[]")
-	const suffix = ".localhost"
-	if strings.EqualFold(host, "localhost") ||
-		(len(host) > len(suffix) && strings.EqualFold(host[len(host)-len(suffix):], suffix)) {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}

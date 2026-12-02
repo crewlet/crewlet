@@ -27,7 +27,7 @@ import (
 
 // BoxServiceOptions configure the remote backend.
 type BoxServiceOptions struct {
-	// URL is the box service's base URL: https, or http to a loopback host.
+	// URL is the box service's base URL ([boxproto.ServiceURL]).
 	URL string
 	// Token is the bearer credential the service knows this engine by.
 	Token string
@@ -59,9 +59,9 @@ const remoteAnswerBytes = 8 * captureLimit
 
 // NewBoxService validates the options.
 func NewBoxService(opts BoxServiceOptions) (*BoxService, error) {
-	base, err := RemoteServiceURL(opts.URL)
+	base, err := boxproto.ServiceURL(opts.URL)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("sandbox: %w", err)
 	}
 	if strings.TrimSpace(opts.Token) == "" {
 		return nil, errors.New("sandbox: a remote box service needs the token it knows this engine by")
@@ -76,27 +76,6 @@ func NewBoxService(opts BoxServiceOptions) (*BoxService, error) {
 		opts.Client = httpx.Client(0)
 	}
 	return &BoxService{base: base, token: opts.Token, owner: opts.Owner, grace: opts.HostGrace, client: opts.Client}, nil
-}
-
-// RemoteServiceURL is raw as a box service's base URL, or why it cannot be one:
-// absolute, https, or http to a loopback host alone, since every request
-// carries the engine's token and every box is made with its run's credentials.
-func RemoteServiceURL(raw string) (*url.URL, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	switch {
-	case err != nil:
-		return nil, fmt.Errorf("sandbox: the box service URL %q does not parse: %w", raw, err)
-	case u.Host == "" || (u.Scheme != "https" && u.Scheme != "http"):
-		return nil, fmt.Errorf("sandbox: the box service URL %q is not an absolute http or https URL", raw)
-	case u.Scheme == "http" && !LoopbackHost(u.Hostname()):
-		return nil, fmt.Errorf("sandbox: the box service URL %q is plain http to another machine, which would "+
-			"send the engine's token and every run's credentials in the clear: use https", raw)
-	case u.RawQuery != "" || u.Fragment != "" || u.User != nil:
-		return nil, fmt.Errorf("sandbox: the box service URL %q carries a query, a fragment or a user, which "+
-			"the protocol's routes would not keep", raw)
-	}
-	u.Path = strings.TrimSuffix(u.Path, "/")
-	return u, nil
 }
 
 // Service asks the box service which protocol versions it speaks, and refuses

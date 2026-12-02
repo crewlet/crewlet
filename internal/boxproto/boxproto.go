@@ -39,13 +39,37 @@
 package boxproto
 
 import (
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/httpx"
 )
 
 // Version is the protocol's version, the first segment of every route.
 const Version = "v1"
+
+// ServiceURL is raw as a box service's base URL, or why it cannot be one:
+// absolute, https, or http to a loopback host alone, since every request
+// carries the engine's token and every box is made with its run's credentials.
+func ServiceURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("the box service URL %q does not parse: %w", raw, err)
+	case u.Host == "" || (u.Scheme != "https" && u.Scheme != "http"):
+		return nil, fmt.Errorf("the box service URL %q is not an absolute http or https URL", raw)
+	case u.Scheme == "http" && !httpx.LoopbackHost(u.Hostname()):
+		return nil, fmt.Errorf("the box service URL %q is plain http to another machine, which would "+
+			"send the engine's token and every run's credentials in the clear: use https", raw)
+	case u.RawQuery != "" || u.Fragment != "" || u.User != nil:
+		return nil, fmt.Errorf("the box service URL %q carries a query, a fragment or a user, which "+
+			"the protocol's routes would not keep", raw)
+	}
+	u.Path = strings.TrimSuffix(u.Path, "/")
+	return u, nil
+}
 
 // Routes, as Go 1.22 patterns, relative to the service's base URL. Each is one
 // method of a box; the box and job ids are the service's, opaque to the engine.

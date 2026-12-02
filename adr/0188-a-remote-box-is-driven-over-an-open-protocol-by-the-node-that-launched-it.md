@@ -9,7 +9,7 @@
   - `internal/sandbox.TestANodeListsOnlyTheRemoteBoxesItMade`
   - `internal/sandbox.TestARemoteBoxNobodyTouchesIsBoundedByItsLeases`
   - `internal/sandbox.TestARemoteRefusalIsClassedByWhatClearsIt`
-  - `internal/sandbox.TestARemoteBoxServiceIsReachedOverTLSOffThisHost`
+  - `internal/boxproto.TestABoxServiceIsReachedOverTLSOffThisHost`
 - **Tag-status:** unreleased
 
 ## The decision
