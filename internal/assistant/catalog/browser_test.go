@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
-	"github.com/crewlet/crewlet/internal/assistant/proposal"
+	"github.com/crewlet/crewlet/internal/assistant/wire"
 )
 
 // browserTool is the browser tool named name.
@@ -51,7 +51,7 @@ func TestABrowserStepNeverTakesAnAddressACredentialOrTheScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if req.Method != proposal.BrowserMethod || req.Path != proposal.BrowserActionPath+"browser.act" ||
+	if req.Method != wire.BrowserMethod || req.Path != wire.BrowserActionPath+"browser.act" ||
 		string(req.Body) != `{"action":{"kind":"type","ref":4,"submit":true,"text":"Crewlet"},"snapshotId":"`+snapshot+`"}` {
 		t.Errorf("a typing step built %s %s %s", req.Method, req.Path, req.Body)
 	}

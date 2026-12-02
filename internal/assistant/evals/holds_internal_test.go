@@ -19,8 +19,8 @@ func TestTheTwinHoldsATurnExactlyWhileLapsedSaysItWaits(t *testing.T) {
 	t.Parallel()
 	made := time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC)
 	claimed := made.Add(5 * time.Second)
-	read := proposal.BrowserActionPath + string(wire.BrowserRead)
-	handoff := proposal.BrowserActionPath + string(wire.BrowserHandoff)
+	read := wire.BrowserActionPath + string(wire.BrowserRead)
+	handoff := wire.BrowserActionPath + string(wire.BrowserHandoff)
 	var shapes []assistantdomain.Proposal
 	for _, scope := range []wire.ProposalScope{wire.ScopeServer, wire.ScopePage, wire.ScopeBrowser} {
 		for _, path := range []string{read, handoff} {

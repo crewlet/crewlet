@@ -183,7 +183,7 @@ var openTool = sync.OnceValues(func() (Tool, error) {
 // from outside the company (ADR-0187): the app asks the person even for a site
 // they always allow, and shows them the whole address.
 func Untrusted(req exec.Request) (exec.Request, error) {
-	if req.Path != proposal.BrowserActionPath+string(wire.BrowserOpen) {
+	if req.Path != wire.BrowserActionPath+string(wire.BrowserOpen) {
 		return exec.Request{}, fmt.Errorf("only a browser.request is marked untrusted, not %s", req.Path)
 	}
 	var body map[string]any
@@ -336,7 +336,7 @@ func browserRequest(call wire.BrowserCall, args map[string]any) (exec.Request, e
 	if err != nil {
 		return exec.Request{}, err
 	}
-	return exec.Request{Method: proposal.BrowserMethod, Path: proposal.BrowserActionPath + string(call),
+	return exec.Request{Method: wire.BrowserMethod, Path: wire.BrowserActionPath + string(call),
 		Body: body}, nil
 }
 
