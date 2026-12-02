@@ -59,6 +59,9 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 		Said: s.personSaid(t), Taint: s.t.taint(), Binder: &binder{s: s, values: map[string]outside.Values{}}}
 	var card wire.PlanCard
 	var state assistantdomain.PlanState
+	// THE STEPS A REVISION OF A RUNNING PLAN ADDS OR CHANGES wait for the
+	// person's press: their Proceed took the plan as it stood (ADR-0186).
+	var held []string
 	if !revising {
 		card, err = plan.Compose(ctx, goal)
 	} else {
@@ -77,6 +80,11 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 			if prev, err = s.t.svc.evaluate(ctx, s.t.read, t, prev, state); err == nil {
 				card, err = plan.Revise(ctx, prev, goal, catalog.Args(args).String("reason"))
 			}
+			if err == nil && state.Mode == wire.PlanAuto {
+				held = plan.ChangedSince(prev, card)
+				state = plan.CloneState(state)
+				plan.Hold(&state, held...)
+			}
 		}
 	}
 	if err == nil {
@@ -84,6 +92,10 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 	}
 	if err == nil {
 		err = (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate()
+	}
+	if err == nil && len(held) > 0 {
+		err = s.t.svc.records.MovePlan(ctx, s.t.write().Step("plan", "revise"), s.t.conversation,
+			card.PlanID, func(st *assistantdomain.PlanState) { plan.Hold(st, held...) })
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -229,7 +241,7 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 	step := catalog.Args(args).String("step")
 	clock := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
 	built, err := s.t.svc.movePlan(ctx, s.t.person, card, s.t.read, PlanReopenStep, step, "",
-		s.t.write(), true)
+		s.t.write(), true, 0)
 	if err != nil {
 		if !errors.Is(err, ErrPlanStep) {
 			s.t.stepEnd(ctx, clock, wire.StepFailed, "Not reopened", nil, 0, 0)

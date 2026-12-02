@@ -69,6 +69,10 @@
   - `internal/assistant.TestAStepBeingWorkedInTheBrowserBindsNoSecondRun`
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a browser step a later revision adds waits for the person's press`)
   - `dashboard/src/app/assistant/chunk/session.test.ts` (`a question asked while the app holds a downloaded key carries neither the key nor its name`)
+  - `internal/assistant/plan.TestAHeldChangeStepWaitsForThePersonsPrepare`
+  - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`only a press on the step itself lifts the engine's hold, and a new revision forgets asks`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a Do it again press does not start a step a later revision changed`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a key step the engine holds for a press saves nothing on a press that predates the mark`)
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
@@ -215,12 +219,14 @@ the person's say over every risky step there.
   once, and again only at the person's own press for that step (Proceed or a
   switch to Let Ask Crewlet do it for the step then current, Continue or Try
   again on it, Do it again on it or a step before it). The person's Proceed
-  runs the plan as it stood: the engine records the revision it took and
-  marks a step that waits for their press (`awaits_press`), one the model's
-  reopen made current again or one a later revision added or changed, until
-  their next move on it (Continue, a check, a skip, Do it again, or Let Ask
-  Crewlet do it once more, which takes the plan as it stands). The model
-  names Continue on such a step. Asked to save a key for them, the model says
+  runs the plan as they saw it: it names the revision it was pressed on, an
+  older one is refused, and the engine records it and marks a step that
+  waits for their press (`awaits_press`), one the model's reopen made current
+  again or one a revision of the running plan added or changed, until their
+  next move on it (Continue, a check, a skip, Do it again, or Let Ask Crewlet
+  do it once more, which takes the plan as it stands). Only a press on such
+  a step itself lifts the mark, never one that asked for it as a step to
+  come. The model names Continue on such a step, Prepare on a change. Asked to save a key for them, the model says
   the plan saves it, or names Continue where the step waits on it, and still
   helps with the rest of the request.
 

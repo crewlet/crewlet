@@ -187,3 +187,27 @@ func TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey(t *testing.T) {
 		t.Errorf("a walked-through plan's key step reads %q, want the person's own press", next)
 	}
 }
+
+// A CHANGE STEP HELD FOR THE PERSON'S PRESS IS THEIRS TO PREPARE: on a running
+// plan the model is told the dashboard prepares a change by itself, except
+// one the model made current again or a revision changed, which waits for
+// the person's Prepare. Mutation: say the plan prepares a held change by
+// itself, and this fails.
+func TestAHeldChangeStepWaitsForThePersonsPrepare(t *testing.T) {
+	t.Parallel()
+	card := wire.PlanCard{Title: "Cap it", Source: wire.PlanFromGoal, Mode: wire.PlanAuto, Steps: []wire.PlanStep{
+		{ID: "make", Title: "Make it", Where: "GitHub", Kind: wire.PlanOutside, State: wire.PlanDone,
+			Browser: &wire.PlanBrowser{Sites: []string{"github.com"}}},
+		{ID: "cap", Title: "Cap the release agent", Where: "Crewlet", Kind: wire.PlanChangeStep,
+			State: wire.PlanNext, Change: &wire.PlanChange{Tool: "set_token_budget", Summary: "Cap"}},
+	}}
+	at := plan.Asked{Desktop: true}
+	if next := plan.Next(card, at); !strings.Contains(next, "Ask Crewlet prepares its change by itself") {
+		t.Errorf("a change step reads %q, want the plan to prepare it", next)
+	}
+	card.Steps[1].AwaitsPress = true
+	if next := plan.Next(card, at); !strings.Contains(next, "press “"+wire.PlanLabelPrepare+"” on it") ||
+		strings.Contains(next, "prepares its change by itself") {
+		t.Errorf("a held change step reads %q, want the person's Prepare", next)
+	}
+}

@@ -23,9 +23,9 @@ import (
 func Reopen(card wire.PlanCard, state assistantdomain.PlanState, step string) assistantdomain.PlanState {
 	from := slices.IndexFunc(card.Steps, func(s wire.PlanStep) bool { return s.ID == step })
 	if from < 0 {
-		return clonePlanState(state)
+		return CloneState(state)
 	}
-	out := clonePlanState(state)
+	out := CloneState(state)
 	if out.Reopened == nil {
 		out.Reopened = map[string]int{}
 	}
@@ -74,6 +74,17 @@ func PruneMarks(card wire.PlanCard, st *assistantdomain.PlanState) {
 	st.AwaitPress = slices.DeleteFunc(st.AwaitPress, on)
 }
 
+// Hold marks steps as waiting for the person's press
+// ([assistantdomain.PlanState.AwaitPress]), each once: what a revision of a
+// running plan added or changed.
+func Hold(st *assistantdomain.PlanState, steps ...string) {
+	for _, id := range steps {
+		if !slices.Contains(st.AwaitPress, id) {
+			st.AwaitPress = append(st.AwaitPress, id)
+		}
+	}
+}
+
 // AwaitFrom marks every step of card from step on as waiting for the
 // person's press ([assistantdomain.PlanState.AwaitPress]) where await is
 // true, and clears the mark where it is false: the model's reopen makes them
@@ -91,8 +102,8 @@ func AwaitFrom(card wire.PlanCard, st *assistantdomain.PlanState, step string, a
 	}
 }
 
-// clonePlanState is state with maps and lists of its own.
-func clonePlanState(state assistantdomain.PlanState) assistantdomain.PlanState {
+// CloneState is state with maps and lists of its own.
+func CloneState(state assistantdomain.PlanState) assistantdomain.PlanState {
 	out := state
 	out.Skipped = slices.Clone(state.Skipped)
 	out.NotNeeded = slices.Clone(state.NotNeeded)

@@ -45,6 +45,9 @@ type PlanCard struct {
 	Mode PlanMode `json:"mode,omitempty"`
 	// Proceeded is the revision the person last chose [PlanAuto] on.
 	Proceeded int `json:"proceeded,omitempty"` //wiregate:absent-is-zero no revision was proceeded with Let Ask Crewlet do it
+	// Version counts the moves recorded on the plan: a client draws an answer
+	// only where its version is no older than the one it drew.
+	Version int `json:"version,omitempty"` //wiregate:absent-is-zero a plan nobody moved yet
 }
 
 // PlanMode is how the person works a plan: the dashboard works each step in

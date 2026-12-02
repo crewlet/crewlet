@@ -526,6 +526,16 @@ func TestAStepTheModelReopenedWaitsForThePersonsPress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// EVERY MOVE COUNTS on the plan's version, and a read moves nothing, so a
+	// client draws no answer older than one it drew.
+	reread, err := f.MovePlan(t.Context(), "reread", assistant.PlanRead, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.Version < 1 || resumed.Version != read.Version+1 || reread.Version != resumed.Version {
+		t.Errorf("versions read %d, resumed %d, read again %d: want each move counted once",
+			read.Version, resumed.Version, reread.Version)
+	}
 	if m := marks(resumed); m["reader"] || (at+1 < len(read.Steps) && !m[read.Steps[at+1].ID]) {
 		t.Errorf("after Continue on the reader step the marks read %v, want only the reader's cleared", m)
 	}

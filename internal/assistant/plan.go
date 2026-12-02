@@ -92,16 +92,32 @@ func (s *Service) Plan(ctx context.Context, p iam.Principal, card assistantdomai
 	move PlanMove, step string, mode wire.PlanMode, key string) (wire.PlanCard, error) {
 
 	return s.movePlan(ctx, p, card, read, move, step, mode,
-		Write{Owner: p.ID, By: iam.ActorFor(p), Key: key}, false)
+		Write{Owner: p.ID, By: iam.ActorFor(p), Key: key}, false, 0)
+}
+
+// ChooseMode is [Service.Plan]'s mode move made on revision seen of the
+// plan, the one the person pressed on: an older revision is refused, so they
+// read the plan again, and Let Ask Crewlet do it takes the plan as they saw
+// it (ADR-0186).
+func (s *Service) ChooseMode(ctx context.Context, p iam.Principal, card assistantdomain.Card,
+	read exec.Grant, mode wire.PlanMode, seen int, key string) (wire.PlanCard, error) {
+
+	if seen < 1 {
+		return wire.PlanCard{}, fmt.Errorf("%w: name the plan's revision the choice was made on",
+			ErrPlanStep)
+	}
+	return s.movePlan(ctx, p, card, read, PlanChooseMode, "", mode,
+		Write{Owner: p.ID, By: iam.ActorFor(p), Key: key}, false, seen)
 }
 
 // movePlan is [Service.Plan] with its records published as base: a request's
 // key on a card's route, or a turn's own operation for plan_reopen, which
 // makes the person's move through this same path. byModel is plan_reopen's:
-// the steps it makes current wait for the person's press (ADR-0186).
+// the steps it makes current wait for the person's press (ADR-0186). seen is
+// the revision a mode move was made on, 0 for one that names none.
 func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantdomain.Card,
 	read exec.Grant, move PlanMove, step string, mode wire.PlanMode, base Write,
-	byModel bool) (wire.PlanCard, error) {
+	byModel bool, seen int) (wire.PlanCard, error) {
 
 	t, err := s.transcripts.Transcript(ctx, p.ID, card.Conversation)
 	if err != nil {
@@ -127,9 +143,13 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 	case PlanStop:
 		apply = func(st *assistantdomain.PlanState) { st.Stopped = true }
 	case PlanChooseMode:
-		if !mode.Valid() {
+		switch {
+		case !mode.Valid():
 			return wire.PlanCard{}, fmt.Errorf("%w: mode is %q or %q, not %q", ErrPlanStep,
 				wire.PlanAuto, wire.PlanGuide, mode)
+		case seen > 0 && seen != latest.Revision:
+			return wire.PlanCard{}, fmt.Errorf("%w: the plan changed since revision %d (it is at "+
+				"revision %d now); read it again and choose on it", ErrPlanStep, seen, latest.Revision)
 		}
 		// LET ASK CREWLET DO IT TAKES THE PLAN AS IT STANDS: every step waits
 		// on nothing more, and a later revision's steps wait for a press.
@@ -203,7 +223,7 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 	// THE MOVE THAT TAKES THE PLAN BACK ends its runs, once: any later move
 	// of a plan already guided or stopped stops nothing.
 	took := takesBrowser(state)
-	apply(&state)
+	state = assistantdomain.Moved(state, apply)
 	if took && !takesBrowser(state) {
 		s.endRuns(ctx, p, t, latest.PlanID, w)
 	}
@@ -282,7 +302,7 @@ func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdoma
 			return plan.Build(again)
 		})
 		built.Mode = state.Mode
-		return awaiting(t, card, built, state), nil
+		return withState(built, state), nil
 	}
 	facts := plan.Facts{Proposals: proposalStates(t), Setups: map[string]bool{},
 		Ready: s.readyFacts(ctx, read, card, state)}
@@ -303,25 +323,17 @@ func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdoma
 	out := plan.MarkReopenable(plan.Evaluate(card, state, facts), state,
 		func(st assistantdomain.PlanState) wire.PlanCard { return plan.Evaluate(card, st, facts) })
 	out.Mode = state.Mode
-	return awaiting(t, card, out, state), nil
+	return withState(out, state), nil
 }
 
-// awaiting is built, card's plan evaluated at state, with the revision the
-// person last proceeded with and each step that waits for their press: one
-// the model's reopen made current, or one a goal plan's revision after that
-// Proceed added or changed (ADR-0186).
-func awaiting(t assistantdomain.Transcript, card, built wire.PlanCard,
-	state assistantdomain.PlanState) wire.PlanCard {
-
-	built.Proceeded = state.Proceeded
-	marked := slices.Clone(state.AwaitPress)
-	if state.Proceeded > 0 && card.Revision > state.Proceeded {
-		if then, ok := plan.CardAt(t, card.PlanID, state.Proceeded); ok {
-			marked = append(marked, plan.ChangedSince(then, card)...)
-		}
-	}
+// withState is built, a plan evaluated at state, with the state's version,
+// the revision the person last proceeded with and each step that waits for
+// their press, as state records it: one the model's reopen made current, or
+// one a revision of the running plan added or changed (ADR-0186).
+func withState(built wire.PlanCard, state assistantdomain.PlanState) wire.PlanCard {
+	built.Version, built.Proceeded = state.Version, state.Proceeded
 	for i := range built.Steps {
-		built.Steps[i].AwaitsPress = slices.Contains(marked, built.Steps[i].ID)
+		built.Steps[i].AwaitsPress = slices.Contains(state.AwaitPress, built.Steps[i].ID)
 	}
 	return built
 }

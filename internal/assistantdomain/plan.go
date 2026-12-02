@@ -36,10 +36,13 @@ type PlanState struct {
 	// it on, 0 before: a step a later revision adds or changes waits for
 	// their press before the dashboard works it (ADR-0186).
 	Proceeded int `json:"proceeded,omitempty"`
-	// AwaitPress are the steps the model's own reopen made current again,
-	// which the dashboard works only at the person's press, until their next
-	// move on the step.
+	// AwaitPress are the steps the dashboard works only at the person's
+	// press: the model's own reopen made them current again, or a revision of
+	// the running plan added or changed them; until their next move on one.
 	AwaitPress []string `json:"await_press,omitempty"`
+	// Version counts the moves recorded on the plan, so a client draws an
+	// answer only if no later move's answer was drawn already.
+	Version int `json:"version,omitempty"`
 	// Reopened counts each step's reopens: a browser run records its end
 	// only in the round it started in, so an end that arrives late never
 	// lands on a step made current again since.
@@ -74,6 +77,14 @@ func (p *PlanState) UnmarshalJSON(data []byte) error {
 func (p PlanState) MarshalJSON() ([]byte, error) {
 	type known PlanState
 	return jsoncarry.Encode(known(p), p.Extra)
+}
+
+// Moved is state after move, counted on its version: every store records a
+// plan's move through this one rule.
+func Moved(state PlanState, move func(*PlanState)) PlanState {
+	move(&state)
+	state.Version++
+	return state
 }
 
 // Skips reports whether the person skipped step.
@@ -129,9 +140,7 @@ func (w *Writer) MovePlan(ctx context.Context, c Call, id, plan uuid.UUID,
 			if err != nil {
 				return statelog.Decision{}, err
 			}
-			state := plans[plan]
-			move(&state)
-			plans[plan] = state
+			plans[plan] = Moved(plans[plan], move)
 			text, err := json.Marshal(plans)
 			if err != nil {
 				return statelog.Decision{}, fmt.Errorf("assistantdomain: encode plans: %w", err)

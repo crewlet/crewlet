@@ -682,14 +682,18 @@ func running(plan wire.PlanCard, s wire.PlanStep, at Asked, identity *wire.PlanB
 	case wire.ProposalApproved, wire.ProposalExecuting, wire.ProposalApplying:
 		return "nothing to press: its approved change is being applied", true
 	case "":
+		press := wire.PlanLabelPrepare
 		if plan.Source == wire.PlanFromSetup {
-			return "the dashboard fills it in on the setup form by itself and Ask Crewlet " +
-				"prepares the change, which the person approves with " + quote(wire.PlanLabelApprove) +
-				"; where the step offers " + quote(wire.PlanLabelDoIt) + " instead, that press fills " +
-				"it in again", true
+			press = wire.PlanLabelDoIt
+		}
+		if s.AwaitsPress {
+			return "press " + quote(press) + " on it: you made it current again, or a revision " +
+				"changed it after the person's Proceed, so its change is prepared only at their " +
+				"press, then approved with " + quote(wire.PlanLabelApprove), true
 		}
 		return "Ask Crewlet prepares its change by itself, which the person then approves with " +
-			quote(wire.PlanLabelApprove), true
+			quote(wire.PlanLabelApprove) + "; where the step offers " + quote(press) + " instead, " +
+			"that press prepares it", true
 	}
 	// A CHANGE THAT WENT NOWHERE is prepared again only at the person's press.
 	if plan.Source == wire.PlanFromSetup {
@@ -747,16 +751,6 @@ func LatestCard(t assistantdomain.Transcript, id uuid.UUID) wire.PlanCard {
 		}
 	}
 	return latest
-}
-
-// CardAt is revision of plan id as t drew it, false where t holds none.
-func CardAt(t assistantdomain.Transcript, id uuid.UUID, revision int) (wire.PlanCard, bool) {
-	for _, c := range t.Cards {
-		if p := c.Card.Plan; p != nil && p.PlanID == id && p.Revision == revision {
-			return *p, true
-		}
-	}
-	return wire.PlanCard{}, false
 }
 
 // Retired are the step ids an earlier revision of plan id drawn in t named

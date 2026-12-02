@@ -466,10 +466,12 @@ func TestANewKeysHandInStepWaitsUntilTheNewKeyIsKept(t *testing.T) {
 }
 
 // A REVISION AFTER THE PERSON'S PROCEED WAITS FOR THEIR PRESS (ADR-0186): the
-// card carries the revision they proceeded on, and a step a later revision
-// adds or changes awaits their press while the steps it kept do not; their
-// next Let Ask Crewlet do it takes the plan as it stands. Mutation: mark
-// nothing a revision changed, or every step, and this fails.
+// card carries the revision they proceeded on, a step a later revision adds
+// or changes is recorded as awaiting their press while the steps it kept are
+// not, and their Continue clears it. Let Ask Crewlet do it is made on the
+// revision they saw, an older one refused, and takes the plan as it stands.
+// Mutation: mark nothing a revision changed, mark every step, keep the mark
+// past Continue, or take a stale revision, and this fails.
 func TestARevisionAfterTheProceedWaitsForThePersonsPress(t *testing.T) {
 	t.Parallel()
 	status := "none"
@@ -489,7 +491,12 @@ func TestARevisionAfterTheProceedWaitsForThePersonsPress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.Follow(accepted.TurnID, 0)
+	var card uuid.UUID
+	for _, fr := range f.Follow(accepted.TurnID, 0) {
+		if fr.Kind == wire.EventCard && fr.Card.Card.Type == wire.CardPlan {
+			card = fr.Card.CardID
+		}
+	}
 	proceeded, err := f.MovePlan(t.Context(), "proceed", assistant.PlanChooseMode, "", wire.PlanAuto)
 	if err != nil {
 		t.Fatal(err)
@@ -514,7 +521,25 @@ func TestARevisionAfterTheProceedWaitsForThePersonsPress(t *testing.T) {
 			t.Errorf("after a revision %s awaits a press %v, want only the added step", s.ID, s.AwaitsPress)
 		}
 	}
-	taken, err := f.MovePlan(t.Context(), "auto", assistant.PlanChooseMode, "", wire.PlanAuto)
+	// THE PERSON'S CONTINUE ON IT clears its mark.
+	resumed, err := f.MovePlan(t.Context(), "resume", assistant.PlanResumeStep, "tell", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(resumed.Steps, func(s wire.PlanStep) bool { return s.AwaitsPress }) {
+		t.Errorf("after Continue on the added step the marks read %+v, want none", resumed.Steps)
+	}
+	// LET ASK CREWLET DO IT IS MADE ON THE REVISION THE PERSON SAW: an older one
+	// is refused, so they read the plan again.
+	c, err := f.Svc.PlanCardOf(t.Context(), f.Person, card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Svc.ChooseMode(t.Context(), f.Person, c, f.Grant("stale"), wire.PlanAuto, 1,
+		"key-stale"); !errors.Is(err, assistant.ErrPlanStep) || !strings.Contains(err.Error(), "read it again") {
+		t.Errorf("Let Ask Crewlet do it on revision 1 of a plan at 2 answered %v, want it refused", err)
+	}
+	taken, err := f.Svc.ChooseMode(t.Context(), f.Person, c, f.Grant("auto"), wire.PlanAuto, 2, "key-auto")
 	if err != nil {
 		t.Fatal(err)
 	}

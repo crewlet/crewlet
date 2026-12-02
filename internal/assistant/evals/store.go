@@ -340,9 +340,7 @@ func (s *Store) MovePlan(_ context.Context, w assistant.Write, conversation, pla
 	if c.plans == nil {
 		c.plans = assistantdomain.Plans{}
 	}
-	state := c.plans[plan]
-	move(&state)
-	c.plans[plan] = state
+	c.plans[plan] = assistantdomain.Moved(c.plans[plan], move)
 	return nil
 }
 
