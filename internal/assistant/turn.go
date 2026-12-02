@@ -310,12 +310,21 @@ func (t *turn) taint() provenance.Source {
 func (t *turn) stepStart(tool catalog.Tool, args map[string]any, o cards.Options,
 	req *wire.StepRequest, pattern string) stepClock {
 
+	return t.stepStartAs(tool.StepLabel(args, o), tool, req, pattern)
+}
+
+// stepStartAs is [turn.stepStart] under label, where the step's words are
+// more than its tool's label can know (a browser call naming the page's
+// control).
+func (t *turn) stepStartAs(label string, tool catalog.Tool, req *wire.StepRequest,
+	pattern string) stepClock {
+
 	t.mu.Lock()
 	t.steps++
 	index := t.steps
 	finished := t.finished
 	t.mu.Unlock()
-	label := oneLine(redact.Secrets(tool.StepLabel(args, o)))
+	label = oneLine(redact.Secrets(label))
 	step := stepClock{started: t.svc.now(), pattern: pattern, StepEvent: wire.StepEvent{
 		StepID: assistantdomain.StepID(t.id, index), TurnID: t.id, Index: index, Tool: tool.Name,
 		Label: label, Request: req, State: wire.StepRunning,

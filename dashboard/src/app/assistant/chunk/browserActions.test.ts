@@ -16,6 +16,7 @@ import {
 } from "~/contract/assistant.ts";
 import type { CrewletDesktop } from "~/lib/desktop/bridge.ts";
 import { holdScope, noteFile, releaseScope, scopeOf } from "~/lib/desktop/scopes.ts";
+import { pageOf } from "~/lib/desktop/pages.ts";
 import { RestError } from "~/protocol/rest.ts";
 import { eventually } from "~/test/settle.ts";
 import { reportedName, resetBrowserActionsForTest, takeBrowserAction } from "./browserActions.ts";
@@ -71,6 +72,7 @@ test("a read is claimed, run in the action's scope and reported with the page cu
     title: "Integrations",
     viewport: { width: 1, height: 1 },
     outline,
+    screenshot: { mime: "image/png", data: "iVBORw0KGgoSTILL", width: 1, height: 1 },
   }));
   holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
   noteFile(scope, "attached", "AuthKey_ABC.p8");
@@ -78,7 +80,13 @@ test("a read is claimed, run in the action's scope and reported with the page cu
   expect(await takeBrowserAction(action("browser.read", { outline: true }), { report, wait })).toBe(
     true,
   );
-  expect(invoke).toHaveBeenCalledWith("browser.read", { scopeId: scope, outline: true });
+  // THE STILL IS THE TAB'S: asked for the live page card, never reported.
+  expect(invoke).toHaveBeenCalledWith("browser.read", {
+    scopeId: scope,
+    outline: true,
+    screenshot: true,
+  });
+  expect(pageOf(scope)?.still).toBe("data:image/png;base64,iVBORw0KGgoSTILL");
   expect(reports[0]).toMatchObject({ state: "applying", revision: scope });
   const done = reports[1]!;
   expect(done.state).toBe("applied");
@@ -89,6 +97,7 @@ test("a read is claimed, run in the action's scope and reported with the page cu
   expect(done.browser?.attached).toEqual(["AuthKey_ABC.p8"]);
   expect(done.browser?.downloads).toEqual(["AuthKey_DEF.p8"]);
   expect(JSON.stringify(done)).not.toContain("BEGIN PRIVATE KEY");
+  expect(JSON.stringify(reports)).not.toContain("iVBORw0KGgoSTILL");
   // A frame read twice is taken once.
   expect(await takeBrowserAction(action("browser.read", { outline: true }), { report, wait })).toBe(
     false,

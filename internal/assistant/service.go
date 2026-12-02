@@ -997,7 +997,7 @@ func (s *Service) Stop(ctx context.Context, owner, turnID uuid.UUID, key string)
 		s.revoker.RevokeTurn(turnID)
 		s.declineParked(ctx, p, row, key)
 		if t, err := s.transcripts.Transcript(ctx, owner, row.Conversation); err == nil {
-			s.settleWaiting(ctx, w, waitingSteps(t, turnID), wire.ProposalDeclined, nil, nil)
+			s.settleWaiting(ctx, w, waitingSteps(t, turnID), wire.ProposalDeclined, nil, "", nil)
 		} else {
 			s.log.WarnContext(ctx, "assistant_stop_steps_unsettled", "turn", turnID,
 				"error", redact.Secrets(err.Error()),

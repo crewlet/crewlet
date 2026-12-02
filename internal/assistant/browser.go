@@ -58,6 +58,11 @@ type browserScope struct {
 	// tab answers it.
 	Files int           `json:"files,omitempty"`
 	End   *wire.PlanRun `json:"end,omitempty"`
+	// Names are the newest page's controls by ref, as its outline names them,
+	// and Did what the call in flight did once its page answers: the words of
+	// the run's rows ([browserWords]), never the model's.
+	Names map[string]string `json:"names,omitempty"`
+	Did   string            `json:"did,omitempty"`
 }
 
 // ErrBrowserStep is a browser request naming no outside step the person may
@@ -192,7 +197,15 @@ func (s *surface) browse(ctx context.Context, tool catalog.Tool, args map[string
 			"%d browser calls, the most one turn makes; tell the person what is left to do "+
 			"there", catalog.ErrInvalidArguments, BrowserCallsPerTurn)), nil
 	}
-	step := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
+	// THE ROW'S WORDS, from the call and the newest page's names for its controls.
+	s.t.mu.Lock()
+	doing, did := browserWords(tool.Name, catalog.Args(args), b.Names)
+	b.Did = did
+	s.t.mu.Unlock()
+	if doing == "" {
+		doing = tool.StepLabel(args, s.cardOptions(ctx))
+	}
+	step := s.t.stepStartAs(doing, tool, nil, "")
 	preview, err := tool.Preview(ctx, nil, s.t.svc.now(), args)
 	if err == nil && tool.Name == catalog.BrowserEndTool {
 		err = s.t.endAsked(catalog.Args(args))

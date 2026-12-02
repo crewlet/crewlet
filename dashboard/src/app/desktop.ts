@@ -22,6 +22,7 @@ import { receiveFile, stepStopped } from "./desktopSteps.ts";
 import { onDesktop } from "~/lib/desktop/desktop.ts";
 import { fileReleased, readHeld } from "~/lib/desktop/handoff.ts";
 import { noteWaiting } from "~/lib/desktop/waiting.ts";
+import { notePageMoved } from "~/lib/desktop/pages.ts";
 
 /**
  * What the frame does for the app. Handed in rather than imported, so this
@@ -47,7 +48,10 @@ export function listenToDesktop(frame: DesktopFrame): () => void {
   const offs = [
     onDesktop("layout.changed", ({ browserOpen }) => fold(browserOpen)),
     onDesktop("ask.open", () => openAssistant()),
-    onDesktop("browser.changed", ({ scopeId, waiting }) => noteWaiting(scopeId, waiting)),
+    onDesktop("browser.changed", ({ scopeId, waiting, url, title, loading }) => {
+      noteWaiting(scopeId, waiting);
+      if (scopeId !== null) notePageMoved(scopeId, { url, title, loading });
+    }),
     onDesktop("browser.stopped", ({ scopeId }) => stepStopped(scopeId)),
     onDesktop("file.received", (file) => void receiveFile(file)),
     onDesktop("file.released", (released) => fileReleased(released)),

@@ -49,6 +49,7 @@ import {
 } from "~/lib/desktop/scopes.ts";
 import { versioned } from "~/protocol/assistant.ts";
 import { RestError } from "~/protocol/rest.ts";
+import { notePageMoved, notePageRead } from "~/lib/desktop/pages.ts";
 import { sendOnce, sendReport } from "./pageActions.ts";
 
 const CALLS: readonly AssistantBrowserCall[] = [
@@ -134,7 +135,13 @@ async function run(
   try {
     switch (call) {
       case "browser.read": {
-        const snap = await invokeDesktop("browser.read", { scopeId, outline: true });
+        // THE STILL IS THE TAB'S, for the live page card: never in the report.
+        const snap = await invokeDesktop("browser.read", {
+          scopeId,
+          outline: true,
+          screenshot: true,
+        });
+        notePageRead(scopeId, snap);
         return {
           ...page(snap.url, snap.title),
           snapshot_id: snap.snapshotId,
@@ -149,6 +156,7 @@ async function run(
           snapshotId: String(payload.snapshotId),
           action: payload.action as BrowserAction,
         });
+        notePageMoved(scopeId, { url: moved.url, title: moved.title, loading: false });
         return page(moved.url, moved.title);
       }
       case "browser.handoff":

@@ -173,7 +173,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	t.subjects = keep.Subjects
 	t.workOn(keep.Browser)
 	t.browserCalls = keep.BrowserCalls
-	var decision, screen string
+	var decision, screen, said string
 	call, browsing := browserCall(r)
 	switch {
 	case browsing:
@@ -182,6 +182,12 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 			upload = b.UploadLabel
 			if r.Browser != nil {
 				b.Files += r.Browser.Held()
+			}
+			said = browserSaid(b.Did, r)
+			b.Did = ""
+			// THE NEWEST PAGE NAMES THE CONTROLS the next call cites.
+			if call == wire.BrowserRead && r.State == wire.ProposalApplied && r.Browser != nil {
+				b.Names = outlineNames(r.Browser.Outline)
 			}
 		}
 		var over bool
@@ -209,7 +215,8 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 		Failed: r.State != wire.ProposalApplied}}))
 
 	after := s.openStream(t, transcript.Conversation, true, floor)
-	s.settleWaiting(ctx, t.write(), waitingSteps(transcript, r.Turn), r.State, r.Failure, t.emit)
+	s.settleWaiting(ctx, t.write(), waitingSteps(transcript, r.Turn), r.State, r.Failure, said,
+		t.emit)
 	if r.Card.Type != "" && !quietResult(r) {
 		if err := s.showProposal(ctx, t, r.Proposal, r.Card); err != nil {
 			s.log.WarnContext(ctx, "assistant_proposal_card_unshown", "turn", r.Turn,
@@ -488,7 +495,7 @@ func (s *Service) settledPast(ctx context.Context, person iam.Principal,
 	return s.tell(person, row, s.continuing(ctx, r.Owner, r.Turn, 0), func(t *turn) error {
 		t.derived = &Derivation{At: row.StartedAt, Name: "assistant_settled_past",
 			Identity: []string{r.Turn.String(), r.Proposal.String()}}
-		s.settleWaiting(ctx, t.write(), waitingSteps(transcript, r.Turn), r.State, r.Failure,
+		s.settleWaiting(ctx, t.write(), waitingSteps(transcript, r.Turn), r.State, r.Failure, "",
 			t.emit)
 		if r.Card.Type != "" {
 			if err := s.showProposal(ctx, t, r.Proposal, r.Card); err != nil {

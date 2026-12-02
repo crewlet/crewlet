@@ -19,6 +19,7 @@ import {
 } from "~/lib/desktop/handoff.ts";
 import { noteFile, releaseScope, scopeOf } from "~/lib/desktop/scopes.ts";
 import { noteWaiting } from "~/lib/desktop/waiting.ts";
+import { forgetPage } from "~/lib/desktop/pages.ts";
 
 /**
  * Route a file the app sent to its step's upload page, which the plan's step
@@ -65,5 +66,6 @@ export function receiveFile(file: EventPayloads["file.received"]): boolean {
 /** The person stopped the step or closed the browser: its scope is over. */
 export function stepStopped(scopeId: string): void {
   noteWaiting(scopeId, null);
+  forgetPage(scopeId);
   releaseScope(scopeId);
 }

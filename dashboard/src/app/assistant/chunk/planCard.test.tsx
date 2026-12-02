@@ -51,6 +51,7 @@ const { appStoreConnectIdentityAnswer } =
   await import("~/routes/settings/integrations/access/fixtures.ts");
 const { bindTurn, holdScope } = await import("~/lib/desktop/scopes.ts");
 const { noteWaiting, resetWaitingForTest } = await import("~/lib/desktop/waiting.ts");
+const { notePageRead, resetPagesForTest } = await import("~/lib/desktop/pages.ts");
 
 afterEach(() => {
   cleanup();
@@ -735,10 +736,10 @@ const browserPlan: AssistantPlanCard = {
 };
 
 // A BROWSER RUN IS DRAWN INSIDE ITS STEP (ADR-0186): what it did, a hand-off
-// as Your turn with the person's cue, and the step's buttons wait while it
+// as Needs your input with the person's cue, and the step's buttons wait while it
 // runs. Mutation: leave the run out of the step, or keep its buttons live, and
 // this fails.
-test("a live browser run is drawn in its step, a hand-off says Your turn, and the step's buttons wait", async () => {
+test("a live browser run is drawn in its step, a hand-off says it needs the person's input, and the step's buttons wait", async () => {
   call.mockResolvedValue(browserPlan);
   const live = runTurn("reader", "awaiting_approval", [
     {},
@@ -751,7 +752,7 @@ test("a live browser run is drawn in its step, a hand-off says Your turn, and th
   draw(browserPlan, { turns: [live] });
   await waitFor(() => expect(call).toHaveBeenCalled());
   const step = stepItem("Invite the company reader");
-  expect(within(step).getByText("Your turn")).toBeTruthy();
+  expect(within(step).getByText("Needs your input")).toBeTruthy();
   expect(within(step).getByText("Sign in to Play Console, then press Continue.")).toBeTruthy();
   expect(within(step).getByText("In progress")).toBeTruthy();
   const check = within(step).getByRole("button", { name: /I've done it, check/ });
@@ -840,9 +841,9 @@ test("a handed file saved on its page reads the plan again", async () => {
 });
 
 // THE APP SAYS WHEN THE PERSON'S TURN IS IN THE BROWSER: a step waiting for
-// them to allow it reads Your turn in the step whose scope it is, never Done.
+// them to allow it reads Needs your input in the step whose scope it is, never Done.
 // Mutation: ignore the app's word, and only the indicator shows.
-test("a run waiting on the person's allow in the browser says Your turn in its step", async () => {
+test("a run waiting on the person's allow in the browser says it needs their input in its step", async () => {
   call.mockResolvedValue(browserPlan);
   const live = runTurn("reader", "awaiting_approval", [
     {
@@ -857,7 +858,7 @@ test("a run waiting on the person's allow in the browser says Your turn in its s
   draw(browserPlan, { turns: [live] });
   await waitFor(() => expect(call).toHaveBeenCalled());
   const step = stepItem("Invite the company reader");
-  expect(within(step).getByText("Your turn")).toBeTruthy();
+  expect(within(step).getByText("Needs your input")).toBeTruthy();
   expect(within(step).getByText("Allow the step in your browser.")).toBeTruthy();
   expect(within(step).queryByText(/^Done/)).toBeNull();
 });
@@ -865,7 +866,7 @@ test("a run waiting on the person's allow in the browser says Your turn in its s
 // A RUN'S CHANGE WAITING ON THE PERSON IS DRAWN EVEN IN A FINISHED STEP, so no
 // approvable card hides behind a folded step. Mutation: draw a done step's
 // body without its run, and the card is gone.
-test("a done step whose run waits on a change still draws the run and its Your turn", async () => {
+test("a done step whose run waits on a change still draws the run and what it needs", async () => {
   const done = {
     ...browserPlan,
     steps: browserPlan.steps.map((s) => (s.id === "reader" ? { ...s, state: "done" as const } : s)),
@@ -1131,5 +1132,54 @@ test("Save the key saves the downloaded key through the sheet's own save, a step
   } finally {
     removeDesktop();
     vi.unstubAllGlobals();
+  }
+});
+
+// A RUN READS LIKE A DESKTOP ASSISTANT'S BROWSER: Needs your input while the
+// app asks the person, pointing at the browser; the live page with its still
+// and a press that brings the browser forward (browser.show); and Used the
+// browser, one row per action in the engine's words. The still is the tab's
+// own read. Mutation: drop the page card, the press, or the rows' words, and
+// this fails.
+test("a live run says it needs the person, shows its page and lists what it did", async () => {
+  call.mockResolvedValue(browserPlan);
+  const app = installDesktop(["browser.begin", "browser.show"], () => ({ shown: true }));
+  const live = runTurn("reader", "browsing", [
+    { tool: "browser_read", label: "Reading the page", state: "done", summary: "Read the page" },
+    {
+      tool: "browser_act",
+      label: "Clicking “Generate”",
+      state: "done",
+      summary: "Downloaded AuthKey_ABC123XYZ9.p8",
+    },
+    { tool: "browser_act", label: "Clicking “Done”", state: "waiting" },
+  ]);
+  holdScope({ scopeId: "scope-1", kind: "google_play", upload: null });
+  bindTurn("scope-1", "c1", live.id);
+  noteWaiting("scope-1", "approval");
+  notePageRead("scope-1", {
+    url: "https://play.google.com/console/users",
+    title: "Users and permissions",
+    screenshot: { mime: "image/png", data: "iVBORw0KGgo=", width: 1, height: 1 },
+  });
+  try {
+    draw(browserPlan, { turns: [live] });
+    await waitFor(() => expect(call).toHaveBeenCalled());
+    const step = stepItem("Invite the company reader");
+    expect(within(step).getByText("Needs your input")).toBeTruthy();
+    expect(within(step).getByText("Allow the step in your browser.")).toBeTruthy();
+    const card = within(step).getByRole("article", { name: "Users and permissions" });
+    expect(within(card).getByRole("img").getAttribute("src")).toBe(
+      "data:image/png;base64,iVBORw0KGgo=",
+    );
+    fireEvent.click(within(card).getByRole("button", { name: "Show the browser" }));
+    expect(app.invoke).toHaveBeenCalledWith("browser.show", {});
+    fireEvent.click(within(step).getByRole("button", { name: /Used the browser \(3 actions\)/ }));
+    expect(within(step).getByText("Read the page")).toBeTruthy();
+    expect(within(step).getByText("Downloaded AuthKey_ABC123XYZ9.p8")).toBeTruthy();
+    expect(within(step).getByText("Clicking “Done”")).toBeTruthy();
+  } finally {
+    removeDesktop();
+    resetPagesForTest();
   }
 });

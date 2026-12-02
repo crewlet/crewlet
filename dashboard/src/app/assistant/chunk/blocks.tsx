@@ -30,10 +30,15 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 import { scopesOfTurn } from "~/lib/desktop/scopes.ts";
 import { onWaiting, waitingIn, type BrowserWaiting } from "~/lib/desktop/waiting.ts";
+import { onPage, pageOf, type ScopePage } from "~/lib/desktop/pages.ts";
+import { hasDesktop, invokeDesktop } from "~/lib/desktop/desktop.ts";
 import {
   BriefCard,
   Button,
   Callout,
+  PageCard,
+  RunChip,
+  Tag,
   CopyButton,
   OpenInAppCard,
   ProposalCard,
@@ -924,11 +929,60 @@ function useBrowserWaiting(turn: string): BrowserWaiting | null {
   });
 }
 
+/** The calls that worked the person's browser, the rows of a run's action list. */
+const ACTION_TOOLS: ReadonlySet<string> = new Set([
+  "browser_read",
+  "browser_act",
+  "browser_handoff",
+]);
+
+/**
+ * A run's browser calls as its action list's rows: what each did once its
+ * page answered (the engine's words: "Clicked “Generate”", "Downloaded
+ * AuthKey_X.p8", "Failed: …"), what it is doing while it runs.
+ */
+export function browserRowsOf(steps: readonly AssistantStepEvent[]): StepListStep[] {
+  const calls = steps.filter((s) => ACTION_TOOLS.has(s.tool));
+  return stepListOf(calls, false).map((row, i) => {
+    const step = calls[i]!;
+    const said = step.state !== "running" && step.state !== "waiting" ? step.summary : undefined;
+    if (!said) return row;
+    // THE ROW IS WHAT IT DID, a failure's reason included in those words.
+    const { note: _, ...rest } = row;
+    return { ...rest, label: said };
+  });
+}
+
+/** Bring the desktop app's browser forward as it is (`browser.show`), where the app can. */
+function showBrowser(): void {
+  void invokeDesktop("browser.show", {}).catch(() => {});
+}
+
+/** The site a page's address is on, or the address itself where it is not one. */
+function siteOf(url: string): string {
+  try {
+    return new URL(url).host || url;
+  } catch {
+    return url;
+  }
+}
+
+/** The page a turn's scope is on, read again whenever the app shows another. */
+function useScopePage(turn: string): ScopePage | null {
+  return useSyncExternalStore(onPage, () => {
+    const scope = scopesOfTurn(turn)[0];
+    return scope ? pageOf(scope) : null;
+  });
+}
+
 /**
  * A plan step's run in the desktop browser, drawn inside the step (ADR-0186)
- * from the turn the engine bound to it: what it did as its steps, a wait on
- * the person as Your turn, a change it prepared as its card, and how it ended,
- * by the engine's record of its end where it made one, else in the turn's words.
+ * from the turn the engine bound to it, the way a desktop assistant draws its
+ * browser: Needs your input while the run waits on the person (the app asking
+ * to allow a step, or a hand-off), the live page with its still and a press
+ * that brings the browser forward, and Used the browser, one row per action.
+ * A change it prepared is its card, and how it ended is said by the engine's
+ * record of its end where it made one, else in the turn's words.
  */
 export function RunInStep({
   turn,
@@ -942,15 +996,17 @@ export function RunInStep({
   plans: ThreadPlans | undefined;
 }) {
   const live = isOpen(turn.phase);
-  const steps = stepListOf(turn.steps, false);
+  const rows = browserRowsOf(turn.steps);
   const waiting = live
     ? turn.steps.findLast((s) => s.state === "waiting" || s.state === "running")
     : undefined;
   // THE PERSON'S TURN IN THE BROWSER, as the app says it for this run's scope;
-  // the hand-off's own step says it where the app does not.
+  // the hand-off's own step says it where the app does not. The app draws the
+  // question itself, never the page: this points at the browser.
   const app = useBrowserWaiting(turn.id);
+  const page = useScopePage(turn.id);
   const cue = waiting?.tool === "browser_handoff" ? waiting.label.replace(HANDOFF_CUE, "") : null;
-  const handoff =
+  const needs =
     live && app === "approval"
       ? "Allow the step in your browser."
       : cue !== null
@@ -958,6 +1014,7 @@ export function RunInStep({
         : live && app === "handoff"
           ? "Finish in your browser, then press Continue there."
           : null;
+  const shows = hasDesktop("browser.show");
   const asking = turn.cards.filter((c) => {
     const p = proposalOf(c);
     return p !== null && p.scope !== "browser";
@@ -965,19 +1022,47 @@ export function RunInStep({
   const waitsOn = asking.map(proposalOf).find((p) => p?.state === "proposed");
   const recorded = run?.turn_id === turn.id ? run : undefined;
   const words = turn.replies.at(-1)?.text.trim() ?? "";
+  const actions = rows.length === 1 ? "1 action" : `${rows.length} actions`;
   return (
     <span className="plan-card-run">
-      {steps.length > 0 ? <StepList label="In your browser" steps={steps} /> : null}
-      {handoff !== null ? (
-        <Callout variant="info" title="Your turn">
-          {handoff}
-        </Callout>
+      {needs !== null ? (
+        <span className="plan-card-needs" role="status">
+          <Tag size="sm" variant="warning">
+            {NEEDS_INPUT}
+          </Tag>
+          <Text variant="caption" as="span">
+            {needs}
+          </Text>
+          {shows ? (
+            <Button size="small" variant="secondary" onClick={showBrowser}>
+              Show the browser
+            </Button>
+          ) : null}
+        </span>
       ) : waitsOn ? (
-        <Callout variant="info" title="Your turn">
+        <Callout variant="info" title={NEEDS_INPUT}>
           {`Approve “${waitsOn.title}” below.`}
         </Callout>
       ) : live ? (
         <ThinkingIndicator status={turn.stopping ? "Stopping" : BROWSER_RUN} />
+      ) : null}
+      {live && page ? (
+        <PageCard
+          title={page.title || siteOf(page.url)}
+          site={siteOf(page.url)}
+          thumbnail={page.still ? { src: page.still, alt: `The page ${page.title}` } : undefined}
+          loading={page.loading}
+          action={shows ? { label: "Show the browser", onPress: showBrowser } : undefined}
+        />
+      ) : null}
+      {rows.length > 0 ? (
+        <RunChip
+          state={live ? RUN_STATE.browsing : RUN_STATE.completed}
+          title={`Used the browser (${actions})`}
+          defaultOpen={false}
+        >
+          <StepList label="In your browser" steps={rows} />
+        </RunChip>
       ) : null}
       {asking.map((event) => (
         <CardBlock
