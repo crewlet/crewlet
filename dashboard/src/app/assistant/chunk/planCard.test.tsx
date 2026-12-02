@@ -1746,6 +1746,21 @@ function drawOpen(card: AssistantPlanCard, open: boolean) {
 test("a watched step waits quietly and is checked on a backoff while the person can see it", async () => {
   const { RestError } = await import("~/protocol/rest.ts");
   vi.useFakeTimers();
+  // EACH CHECK FINDS IT MISSING: the engine answers the step failed.
+  const missing = (): AssistantPlanCard => {
+    const p = watchPlan("next");
+    return {
+      ...p,
+      steps: [
+        p.steps[0]!,
+        {
+          ...p.steps[1]!,
+          state: "failed",
+          check: { outcome: "missing", said: "The reader reaches no app yet.", at: "" },
+        },
+      ],
+    };
+  };
   let now = watchPlan("next");
   let throttle = 0;
   call.mockImplementation(async (route: string) => {
@@ -1756,6 +1771,9 @@ test("a watched step waits quietly and is checked on a backoff while the person 
         { error: "step_check_budget", message: "Checked a moment ago." },
         25,
       );
+    }
+    if (route === "POST /assistant/cards/{id}/plan/check" && now.steps[1]!.state !== "done") {
+      now = missing();
     }
     return now;
   });
@@ -1779,6 +1797,12 @@ test("a watched step waits quietly and is checked on a backoff while the person 
       within(step).getByText("Waiting for this to be done. Crewlet checks again on its own."),
     ).toBeTruthy();
     expect(within(step).queryAllByRole("button")).toHaveLength(0);
+    // A MISS IS THE WAIT: the step reads as under way, quietly, never failed.
+    const quiet = stepItem("The reader works");
+    expect(within(quiet).queryByText("Failed")).toBeNull();
+    expect(within(quiet).queryByText("Not yet")).toBeNull();
+    expect(within(quiet).getByText("The reader reaches no app yet.")).toBeTruthy();
+    expect(within(quiet).queryAllByRole("button")).toHaveLength(0);
     await wait(9_999);
     expect(checks()).toBe(1);
     await wait(1);
@@ -1859,23 +1883,31 @@ test("a step read in place is watched by reading the plan, and a walked-through 
   }
 });
 
-// THE PLAN FOLLOWS THE STEP UNDER WAY: when the current step changes it is
-// scrolled into view, smoothly, or at once where the person asks for reduced
-// motion; the card's first draw and a step that stays current scroll nothing,
-// so the person's own scrolling is never fought. Mutation: scroll on every
-// render, or ignore reduced motion, and this fails.
+// THE PLAN FOLLOWS THE STEP UNDER WAY: when the current step changes, the
+// scroller holding the plan (the conversation's) moves just far enough to show
+// it, smoothly, or at once where the person asks for reduced motion, and no
+// other scroller moves; the card's first draw and a step that stays current
+// move nothing, so the person's own scrolling is never fought. Mutation:
+// scroll on every render, move every ancestor, or ignore reduced motion, and
+// this fails.
 test("the plan keeps the step under way in view, only when it changes, minding reduced motion", async () => {
-  const scrolled: { step: string | null; behavior?: ScrollBehavior }[] = [];
-  const had = Element.prototype.scrollIntoView;
-  Element.prototype.scrollIntoView = function (
-    this: Element,
-    arg?: boolean | ScrollIntoViewOptions,
-  ) {
-    scrolled.push({
-      step: this.textContent,
-      behavior: typeof arg === "object" ? arg.behavior : undefined,
-    });
+  const moves: ScrollToOptions[] = [];
+  const rect = Element.prototype.getBoundingClientRect;
+  const scrollTo = Element.prototype.scrollTo;
+  const into = Element.prototype.scrollIntoView;
+  const box = (top: number, bottom: number) =>
+    ({ top, bottom, left: 0, right: 0, x: 0, y: top, width: 0, height: bottom - top }) as DOMRect;
+  // THE CONVERSATION'S SCROLLER shows 0 to 100; the step under way sits below it.
+  Element.prototype.getBoundingClientRect = function (this: Element) {
+    if (this.hasAttribute("data-thread")) return box(0, 100);
+    if (this.getAttribute("aria-current") === "step") return box(200, 240);
+    return box(0, 0);
   };
+  Element.prototype.scrollTo = function (this: Element, arg?: ScrollToOptions | number) {
+    if (typeof arg === "object" && this.hasAttribute("data-thread")) moves.push(arg);
+  };
+  const anywhere = vi.fn();
+  Element.prototype.scrollIntoView = anywhere;
   const reduce = { on: false };
   const media = window.matchMedia;
   window.matchMedia = ((q: string) => ({
@@ -1884,34 +1916,48 @@ test("the plan keeps the step under way in view, only when it changes, minding r
   })) as typeof window.matchMedia;
   let now = watchPlan("next", "check", "guide");
   call.mockImplementation(async () => now);
+  const own = event(now);
+  const told = async () => {
+    await act(async () => {
+      for (const t of turnDone) t();
+    });
+  };
   try {
-    draw(now);
+    render(
+      <Router>
+        <Announcer label="Announcements" />
+        <div data-thread="" style={{ overflowY: "auto" }}>
+          <CardBlock
+            event={own}
+            local={undefined}
+            on={on}
+            opened={false}
+            plans={threadPlansOf([own], [])}
+          />
+        </div>
+      </Router>,
+    );
     await waitFor(() => expect(call).toHaveBeenCalled());
     await act(async () => {});
-    expect(scrolled).toHaveLength(0);
-    now = watchPlan("done", "check", "guide");
-    now = { ...now, steps: [{ ...now.steps[0]!, state: "next" as const }, now.steps[1]!] };
-    await act(async () => {
-      for (const told of turnDone) told();
-    });
-    await waitFor(() => expect(scrolled).toHaveLength(1));
-    expect(scrolled[0]!.step).toContain("Add the reader");
-    expect(scrolled[0]!.behavior).toBe("smooth");
-    await act(async () => {
-      for (const told of turnDone) told();
-    });
+    expect(moves).toHaveLength(0);
+    const first = watchPlan("done", "check", "guide");
+    now = { ...first, steps: [{ ...first.steps[0]!, state: "next" as const }, first.steps[1]!] };
+    await told();
+    await waitFor(() => expect(moves).toHaveLength(1));
+    expect(moves[0]).toEqual({ top: 140, behavior: "smooth" });
+    await told();
     await act(async () => {});
-    expect(scrolled).toHaveLength(1);
+    expect(moves).toHaveLength(1);
     reduce.on = true;
     now = watchPlan("next", "check", "guide");
-    await act(async () => {
-      for (const told of turnDone) told();
-    });
-    await waitFor(() => expect(scrolled).toHaveLength(2));
-    expect(scrolled[1]!.step).toContain("The reader works");
-    expect(scrolled[1]!.behavior).toBe("auto");
+    await told();
+    await waitFor(() => expect(moves).toHaveLength(2));
+    expect(moves[1]).toEqual({ top: 140, behavior: "auto" });
+    expect(anywhere).not.toHaveBeenCalled();
   } finally {
-    Element.prototype.scrollIntoView = had;
+    Element.prototype.getBoundingClientRect = rect;
+    Element.prototype.scrollTo = scrollTo;
+    Element.prototype.scrollIntoView = into;
     window.matchMedia = media;
   }
 });
@@ -1997,5 +2043,68 @@ test("a change step is prepared once after Proceed, and keeps its own buttons", 
     expect(fresh).not.toHaveBeenCalled();
   } finally {
     removeDesktop();
+  }
+});
+
+// A KEY GOES ONLY WHERE IT WAS DOWNLOADED FOR: the app's file is held for the
+// agent and lane the step named when the browser step ran, so a revision that
+// names another agent finds no key to save, and the plan saves nothing.
+// Mutation: look a held file up by its step alone, and the key is saved to
+// the agent the revision named.
+test("a revision naming another agent saves no key the app holds for the first", async () => {
+  const repointed = (mode?: "auto" | "guide"): AssistantPlanCard => {
+    const p = keyPlanOf(mode);
+    return {
+      ...p,
+      revision: 2,
+      revised: { edited: ["make-key"], reason: "the key is for another agent" },
+      steps: [
+        {
+          ...p.steps[0]!,
+          browser: {
+            ...p.steps[0]!.browser!,
+            identity: { ...p.steps[0]!.browser!.identity!, seat: "sre", agent: "SRE" },
+          },
+        },
+        p.steps[1]!,
+      ],
+    };
+  };
+  let now = repointed(undefined);
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = repointed(body.mode);
+    return now;
+  });
+  installDesktop(["browser.begin", "file.taken", "file.get"]);
+  routeFile(
+    {
+      kind: "app_store_connect",
+      field: "identity:growth:app_store_connect",
+      plan: plan.plan_id,
+      step: "hand-in",
+    },
+    "-----BEGIN PRIVATE KEY-----",
+  );
+  const engine = keyEngine(0);
+  try {
+    drawWithStepUp(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
+    fireEvent.click(await screen.findByRole("button", { name: "Proceed" }));
+    await waitFor(() =>
+      expect(call).toHaveBeenCalledWith(
+        "POST /assistant/cards/{id}/plan/mode",
+        expect.objectContaining({ mode: "auto" }),
+        expect.anything(),
+      ),
+    );
+    expect(
+      await within(stepItem("Hand the key to Crewlet")).findByText(
+        "Waiting for this to be done. Crewlet checks again on its own.",
+      ),
+    ).toBeTruthy();
+    await act(async () => {});
+    expect(engine.saves()).toHaveLength(0);
+  } finally {
+    removeDesktop();
+    vi.unstubAllGlobals();
   }
 });

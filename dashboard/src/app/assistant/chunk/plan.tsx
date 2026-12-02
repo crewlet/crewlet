@@ -76,6 +76,7 @@ import { useAssistantControl } from "../control.ts";
 import { draftPaths, fillDraft } from "../context.ts";
 import { clearSpotlight, spotlight } from "../spotlight.ts";
 import { setupPath } from "~/lib/setupPath.ts";
+import { scrollerOf } from "~/lib/scroller.ts";
 import { hasDesktop, invokeDesktop, isDesktopError } from "~/lib/desktop/desktop.ts";
 import {
   armFile,
@@ -674,12 +675,40 @@ export function Plan({
     const run = runOf(s);
     return run !== undefined && isOpen(run.phase);
   };
+  const identityOf = (s: AssistantPlanStep) =>
+    plan.steps.find((f) => f.browser?.upload === s.id)?.browser?.identity ?? null;
+  /** What the runner knows of step `s` beside the step itself. */
+  const factsOf = (s: AssistantPlanStep, held?: HandedFile | null) => {
+    const slot = uploadOf(plan, s, setup);
+    return {
+      goal: setup === null,
+      inReach: inReach(s),
+      held:
+        held !== undefined
+          ? held
+          : slot
+            ? waitingFile(slot.kind, slot.field, slot.plan, slot.step)
+            : null,
+      identity: identityOf(s),
+      tainted: plan.taint !== undefined,
+    };
+  };
   const stateOf = (s: AssistantPlanStep): AssistantPlanStepState => {
     if (s.state === "done" || s.state === "not_needed") return s.state;
     if (running(s)) return "in_progress";
     if (busyOf(plan.plan_id, s.id) !== undefined) return "in_progress";
     if (local?.step === s.id) return local.state;
     if (APPLYING.has(proposalOf(s)?.state ?? "")) return "in_progress";
+    // A WATCHED STEP'S MISS IS ITS WAIT: the runner looks again, so it reads
+    // as the step under way, never as failed.
+    if (
+      s.state === "failed" &&
+      auto &&
+      !plan.stopped &&
+      runnerAct(s, factsOf(s))?.kind === "watch"
+    ) {
+      return "next";
+    }
     return setup !== null && waiting?.kind === setup && waiting.field === s.field
       ? "in_progress"
       : s.state;
@@ -710,22 +739,12 @@ export function Plan({
     const run = runOf(s);
     return run && drawRun ? drawRun(run, s.run) : undefined;
   };
-  const identityOf = (s: AssistantPlanStep) =>
-    plan.steps.find((f) => f.browser?.upload === s.id)?.browser?.identity ?? null;
   const upload = current ? uploadOf(plan, current, setup) : null;
   const held = useWaiting(upload);
   // WHAT THE RUNNER DOES ON THE CURRENT STEP, on a plan proceeded with Let Ask
   // Crewlet do it that is not over.
   const act: RunnerAct | null =
-    auto && !over && current
-      ? runnerAct(current, {
-          goal: setup === null,
-          inReach: inReach(current),
-          held,
-          identity: identityOf(current),
-          tainted: plan.taint !== undefined,
-        })
-      : null;
+    auto && !over && current ? runnerAct(current, factsOf(current, held)) : null;
   const oneShot = act !== null && act.kind !== "watch" ? act : null;
   // A ONE-SHOT ACTION RUNS ONCE A ROUND, as the step it is for becomes current
   // under a round the person's press opened; never while its run or its
@@ -786,10 +805,7 @@ export function Plan({
     if (!el) return;
     // A STEP BEHIND THE FOLD opens the plan, so the step is there to be seen.
     if (fold && el.getBoundingClientRect().bottom > fold.bottom) setUnfolded(true);
-    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    requestAnimationFrame(() =>
-      el.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" }),
-    );
+    requestAnimationFrame(() => bringIntoView(el));
   }, [currentId]);
 
   /** What the runner shows on step `s`, where it works it. */
@@ -967,6 +983,29 @@ export function Plan({
       />
     </Card>
   );
+}
+
+/**
+ * Move the scroller that holds `el` just far enough to show it, and nothing
+ * else: NOT `scrollIntoView`, which moves every scrollable ancestor, the page
+ * beside the panel included. At once where the person asks for less motion.
+ */
+function bringIntoView(el: HTMLElement): void {
+  const scroller = scrollerOf(el);
+  if (!scroller) return;
+  const box = el.getBoundingClientRect();
+  const view = scroller.getBoundingClientRect();
+  // ABOVE THE VIEW its top comes to the top; BELOW it its bottom comes to the
+  // bottom, unless that would put its top above the view.
+  const by =
+    box.top < view.top
+      ? box.top - view.top
+      : box.bottom > view.bottom
+        ? Math.min(box.bottom - view.bottom, box.top - view.top)
+        : 0;
+  if (by === 0) return;
+  const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  scroller.scrollTo({ top: scroller.scrollTop + by, behavior: still ? "auto" : "smooth" });
 }
 
 /**
