@@ -31,31 +31,60 @@ type BoxServiceOptions struct {
 	URL string
 	// Token is the bearer credential the service knows this engine by.
 	Token string
-	// Owner is this node's name, which every box it makes is listed under.
+	// Owner names the node that makes and drives a box, unique across every
+	// engine the token's account serves: a node lists and sweeps the boxes
+	// made under it, so two nodes sharing a name would reclaim each other's.
 	Owner string
 	// HostGrace is how long a running box may go untouched before its
 	// service removes it ([DefaultHostGrace] where zero): the cutoff the
 	// orphan reaper applies to a local box.
 	HostGrace time.Duration
 	// Client sends every request; nil takes the shared transport
-	// ([httpx.Client]). Each request is bounded by its own context.
+	// ([httpx.Client]). Its redirects are never followed.
 	Client *http.Client
 }
 
-// BoxService is the backend of the [Remote] cell: a box service it drives over the protocol.
+// BoxService is the backend of the [Remote] cell: a box service it drives over
+// the protocol.
 type BoxService struct {
 	base   *url.URL
 	token  string
 	owner  string
 	grace  time.Duration
 	client *http.Client
+
+	// callBudget and headerBudget are [remoteCallBudget] and
+	// [remoteHeaderBudget], fields so a test can shorten them.
+	callBudget, headerBudget time.Duration
 }
 
 var _ Provider = (*BoxService)(nil)
 
 // remoteAnswerBytes bounds a JSON answer read into memory: an exec's two
-// streams at a local box's capture limit each, escaped, with room to spare.
-const remoteAnswerBytes = 8 * captureLimit
+// streams, each clipped by the service at [boxproto.OutputBytes], at JSON's
+// worst escaping (six bytes for one), with room for the rest of the answer.
+const remoteAnswerBytes = 2*6*boxproto.OutputBytes + 64<<10
+
+// remoteCallBudget bounds a route that is bookkeeping on the service (make,
+// get, list, pause, resume, touch, start or signal a job): each answers in well
+// under a second on a healthy service, so a minute is a service that has hung,
+// and the run waits as for one that did not answer.
+const remoteCallBudget = time.Minute
+
+// remoteHeaderBudget bounds how long a file read or write waits for the
+// answer's header once its own bytes are sent; the body then streams for as
+// long as the caller's context lasts.
+const remoteHeaderBudget = 30 * time.Second
+
+// remoteLeaseMargin is how far a box's lease runs past the host grace, so a
+// node that returns inside the grace finds its boxes still there (ADR-0065): the
+// poll before it left and the one after it returns, each [DefaultPollInterval],
+// and two more for a store or service slow to answer.
+const remoteLeaseMargin = 4 * DefaultPollInterval
+
+// remoteExecMargin is how far past a command's own timeout an exec waits for
+// its answer: the service's start of the command and the answer's trip back.
+const remoteExecMargin = 30 * time.Second
 
 // NewBoxService validates the options.
 func NewBoxService(opts BoxServiceOptions) (*BoxService, error) {
@@ -63,26 +92,35 @@ func NewBoxService(opts BoxServiceOptions) (*BoxService, error) {
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: %w", err)
 	}
-	if strings.TrimSpace(opts.Token) == "" {
+	switch {
+	case opts.Token == "":
 		return nil, errors.New("sandbox: a remote box service needs the token it knows this engine by")
-	}
-	if strings.TrimSpace(opts.Owner) == "" {
+	case strings.TrimSpace(opts.Token) != opts.Token:
+		return nil, errors.New("sandbox: the box service's token begins or ends with white space, which a " +
+			"bearer token never holds: check the secret it is read from")
+	case strings.TrimSpace(opts.Owner) == "":
 		return nil, errors.New("sandbox: a remote box is made under the name of the node that drives it, and none was given")
 	}
 	if opts.HostGrace <= 0 {
 		opts.HostGrace = DefaultHostGrace
 	}
-	if opts.Client == nil {
-		opts.Client = httpx.Client(0)
+	client := httpx.Client(0)
+	if opts.Client != nil {
+		copied := *opts.Client
+		client = &copied
 	}
-	return &BoxService{base: base, token: opts.Token, owner: opts.Owner, grace: opts.HostGrace, client: opts.Client}, nil
+	// A REDIRECT IS A REFUSAL: following one would send the token and a run's
+	// credentials to an address nobody configured.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &BoxService{base: base, token: opts.Token, owner: opts.Owner, grace: opts.HostGrace, client: client,
+		callBudget: remoteCallBudget, headerBudget: remoteHeaderBudget}, nil
 }
 
 // Service asks the box service which protocol versions it speaks, and refuses
 // one that does not speak this build's: the readiness probe of the cell.
 func (r *BoxService) Service(ctx context.Context) error {
 	var answer boxproto.Service
-	if err := r.call(ctx, http.MethodGet, boxproto.Path(boxproto.RouteService), nil, nil, &answer); err != nil {
+	if err := r.call(ctx, r.callBudget, http.MethodGet, boxproto.RouteService, nil, nil, nil, &answer); err != nil {
 		return err
 	}
 	if !answer.Speaks() {
@@ -96,7 +134,8 @@ func (r *BoxService) Service(ctx context.Context) error {
 //
 // A LOGIN OF THE ENGINE HOST IS REFUSED: it is a file on this host that a local
 // box is seeded from and writes back to, and handing it to another machine is
-// a decision configuration makes, not a backend.
+// a decision configuration makes, not a backend. A box the service answered
+// in a shape the engine cannot drive is removed again, as far as it can be.
 func (r *BoxService) Create(ctx context.Context, spec Spec) (Sandbox, error) {
 	if spec.Placement != Remote {
 		return nil, fmt.Errorf("sandbox: the remote backend makes boxes in the %q cell, not %q", Remote, spec.Placement)
@@ -106,43 +145,50 @@ func (r *BoxService) Create(ctx context.Context, spec Spec) (Sandbox, error) {
 			"engine host: sign its harness in with a credential its entry names"))
 	}
 	pauseTTL := time.Duration(spec.PauseTTLSec * float64(time.Second))
+	lease := r.grace + remoteLeaseMargin
 	req := boxproto.CreateBox{
 		Owner: r.owner, Turn: spec.TurnID, Check: spec.Check, Harness: spec.Harness, Env: spec.Env,
-		LeaseSeconds:       r.grace.Seconds(),
-		PausedLeaseSeconds: (pauseTTL + r.grace).Seconds(),
+		LeaseSeconds:       lease.Seconds(),
+		PausedLeaseSeconds: (pauseTTL + lease).Seconds(),
 	}
-	var box boxproto.Box
-	if err := r.call(ctx, http.MethodPost, boxproto.Path(boxproto.RouteCreate), nil, req, &box); err != nil {
+	var answer boxproto.Box
+	if err := r.call(ctx, r.callBudget, http.MethodPost, boxproto.RouteCreate, nil, nil, req, &answer); err != nil {
 		return nil, err
 	}
-	return r.box(box)
+	box, err := r.box(answer, boxproto.StateRunning)
+	if err != nil && answer.ID != "" {
+		_ = r.Kill(context.WithoutCancel(ctx), answer.ID)
+	}
+	return box, err
 }
 
 // Connect reaches a box by id, resuming it where it is paused.
 func (r *BoxService) Connect(ctx context.Context, sandboxID string) (Sandbox, error) {
-	var box boxproto.Box
-	if err := r.call(ctx, http.MethodPost, boxproto.Path(boxproto.RouteResume, sandboxID), nil, nil, &box); err != nil {
+	var answer boxproto.Box
+	if err := r.call(ctx, r.callBudget, http.MethodPost, boxproto.RouteResume, []string{sandboxID}, nil, nil,
+		&answer); err != nil {
 		return nil, err
 	}
-	return r.box(box)
+	return r.box(answer, boxproto.StateRunning)
 }
 
 // Attach reaches a box by id without resuming it: a paused one is
 // [ErrBoxPaused], since the protocol promises no read of a paused box.
 func (r *BoxService) Attach(ctx context.Context, sandboxID string) (Sandbox, error) {
-	var box boxproto.Box
-	if err := r.call(ctx, http.MethodGet, boxproto.Path(boxproto.RouteBox, sandboxID), nil, nil, &box); err != nil {
+	var answer boxproto.Box
+	if err := r.call(ctx, r.callBudget, http.MethodGet, boxproto.RouteBox, []string{sandboxID}, nil, nil,
+		&answer); err != nil {
 		return nil, err
 	}
-	if box.State == boxproto.StatePaused {
+	if answer.State == boxproto.StatePaused {
 		return nil, boxPaused{fmt.Errorf("sandbox: remote box %s is paused", sandboxID)}
 	}
-	return r.box(box)
+	return r.box(answer, boxproto.StateRunning)
 }
 
 // Kill removes a box by id without resuming it; one already gone is no error.
 func (r *BoxService) Kill(ctx context.Context, sandboxID string) error {
-	err := r.call(ctx, http.MethodDelete, boxproto.Path(boxproto.RouteRemove, sandboxID), nil, nil, nil)
+	err := r.call(ctx, r.callBudget, http.MethodDelete, boxproto.RouteRemove, []string{sandboxID}, nil, nil, nil)
 	if errors.Is(err, ErrBoxGone) {
 		return nil
 	}
@@ -150,61 +196,49 @@ func (r *BoxService) Kill(ctx context.Context, sandboxID string) error {
 }
 
 // RunBoxes lists the boxes this node made for a run, for its host's sweep
-// ([Manager.HostBoxes]), as [Local.RunBoxes] lists a box root's.
-func (r *BoxService) RunBoxes() ([]HostBox, error) {
-	boxes, err := r.list()
+// ([Manager.HostBoxes]), as [Local.RunBoxes] lists a box root's. A box the
+// service lists under another owner is not this node's, whatever it answered.
+func (r *BoxService) RunBoxes(ctx context.Context) ([]HostBox, error) {
+	var answer boxproto.BoxList
+	query := url.Values{boxproto.ParamOwner: {r.owner}}
+	if err := r.call(ctx, r.callBudget, http.MethodGet, boxproto.RouteList, nil, query, nil, &answer); err != nil {
+		return nil, err
+	}
 	var out []HostBox
-	for _, b := range boxes {
-		if b.Turn != "" {
+	for _, b := range answer.Boxes {
+		if b.Owner == r.owner && b.Turn != "" && b.ID != "" {
 			out = append(out, HostBox{SandboxID: b.ID, TurnID: b.Turn, Placement: Remote})
 		}
 	}
-	return out, err
+	return out, nil
 }
 
-// CheckBoxes lists the boxes this node made for a check attempt.
-func (r *BoxService) CheckBoxes() ([]CheckBox, error) {
-	boxes, err := r.list()
-	var out []CheckBox
-	for _, b := range boxes {
-		if b.Check != "" {
-			out = append(out, CheckBox{SandboxID: b.ID, Check: b.Check, Placement: Remote})
-		}
-	}
-	return out, err
-}
-
-// remoteListBudget bounds one listing: a sweep that cannot list moves on and
-// lists again on its next tick.
-const remoteListBudget = 30 * time.Second
-
-func (r *BoxService) list() ([]boxproto.Box, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), remoteListBudget)
-	defer cancel()
-	var answer boxproto.BoxList
-	query := url.Values{boxproto.ParamOwner: {r.owner}}
-	if err := r.call(ctx, http.MethodGet, boxproto.Path(boxproto.RouteList), query, nil, &answer); err != nil {
-		return nil, err
-	}
-	return answer.Boxes, nil
-}
-
-// box is the engine's handle on a box the service answered with.
-func (r *BoxService) box(b boxproto.Box) (*remoteBox, error) {
-	if b.ID == "" {
-		return nil, Because(WhyProviderUnavailable, errors.New("sandbox: the box service answered a box with no id"))
-	}
-	if b.Home != boxproto.Home {
+// box is the engine's handle on a box the service answered with, refused
+// where the answer is not one the engine can drive: no id, a state this build
+// does not know or not the one asked for, or a home elsewhere.
+func (r *BoxService) box(b boxproto.Box, want boxproto.BoxState) (*remoteBox, error) {
+	switch {
+	case b.ID == "":
+		return nil, Because(WhyConfiguration, errors.New("sandbox: the box service answered a box with no id"))
+	case b.State != want:
+		return nil, Because(WhyConfiguration, fmt.Errorf("sandbox: the box service answered box %s in state "+
+			"%q, where the protocol answers %q", b.ID, b.State, want))
+	case b.Home != boxproto.Home:
 		return nil, Because(WhyConfiguration, fmt.Errorf("sandbox: remote box %s has its home at %q, and the "+
 			"protocol puts every box's home at %s", b.ID, b.Home, boxproto.Home))
 	}
 	return &remoteBox{remote: r, id: b.ID}, nil
 }
 
-// call sends one request and decodes its JSON answer into out, if any. body is
-// JSON-encoded unless it is an [io.Reader], sent as it is.
-func (r *BoxService) call(ctx context.Context, method, path string, query url.Values, body, out any) error {
-	resp, err := r.send(ctx, method, path, query, body)
+// call sends one request bounded by budget and decodes its JSON answer into
+// out, if any. An answer that does not decode is a service that does not speak
+// the protocol, which no wait changes.
+func (r *BoxService) call(ctx context.Context, budget time.Duration, method, route string, segments []string,
+	query url.Values, body, out any) error {
+	caller := ctx
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	resp, err := r.send(ctx, caller, method, route, segments, query, body)
 	if err != nil {
 		return err
 	}
@@ -214,15 +248,23 @@ func (r *BoxService) call(ctx context.Context, method, path string, query url.Va
 		return nil
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, remoteAnswerBytes)).Decode(out); err != nil {
-		return Because(WhyProviderUnavailable, fmt.Errorf("sandbox: the box service's answer to %s %s "+
-			"does not decode: %w", method, path, err))
+		if ctx.Err() != nil {
+			return unanswered(caller, fmt.Errorf("sandbox: the box service's answer to %s %s was cut off: %w",
+				method, route, err))
+		}
+		return Because(WhyConfiguration, fmt.Errorf("sandbox: the box service's answer to %s %s does not "+
+			"decode as the protocol's: %w", method, route, err))
 	}
 	return nil
 }
 
-// send sends one request, answering a refusal as the error its code names
-// ([remoteRefusal]); the caller closes a success's body.
-func (r *BoxService) send(ctx context.Context, method, path string, query url.Values, body any) (*http.Response, error) {
+// send sends one request to route with its wildcards filled by segments,
+// answering a refusal as the error its code names ([remoteRefusal]); the caller
+// closes a success's body. body is JSON-encoded unless it is an [io.Reader]. A
+// request that did not end is classed by caller, the context the request's own
+// bounds were derived from: one they cut off is a service that did not answer.
+func (r *BoxService) send(ctx, caller context.Context, method, route string, segments []string, query url.Values,
+	body any) (*http.Response, error) {
 	var reader io.Reader
 	contentType := ""
 	switch b := body.(type) {
@@ -236,12 +278,11 @@ func (r *BoxService) send(ctx context.Context, method, path string, query url.Va
 		}
 		reader, contentType = bytes.NewReader(blob), "application/json"
 	}
+	// EACH ID ESCAPED ONCE: Path holds the segments as they are, RawPath as
+	// they travel, so an id holding a slash or a space stays one segment.
 	u := *r.base
-	u.Path += path
-	u.RawPath = ""
-	if r.base.RawPath != "" || strings.Contains(path, "%") {
-		u.RawPath = r.base.EscapedPath() + path
-	}
+	u.Path = r.base.Path + boxproto.Path(route, segments...)
+	u.RawPath = r.base.EscapedPath() + boxproto.EscapedPath(route, segments...)
 	u.RawQuery = query.Encode()
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), reader)
 	if err != nil {
@@ -252,26 +293,32 @@ func (r *BoxService) send(ctx context.Context, method, path string, query url.Va
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
+	what := method + " " + route
 	resp, err := r.client.Do(req)
 	if err != nil {
-		return nil, unanswered(ctx, fmt.Errorf("sandbox: the box service did not answer %s %s: %w", method, path, err))
+		return nil, unanswered(caller, fmt.Errorf("sandbox: the box service did not answer %s: %w", what, err))
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return resp, nil
 	}
 	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, httpx.RefusalBytes+1))
 	var problem boxproto.Problem
-	blob, _ := io.ReadAll(io.LimitReader(resp.Body, remoteAnswerBytes))
-	_ = json.Unmarshal(blob, &problem)
-	if problem.Error.Message == "" {
-		problem.Error.Message = httpx.Refusal(resp.Header.Get("Content-Type"), blob)
+	if json.Unmarshal(raw, &problem) != nil || problem.Error.Code == "" {
+		problem.Error = boxproto.ProblemBody{Message: httpx.Refusal(resp.Header.Get("Content-Type"), raw)}
+	} else {
+		problem.Error.Message = httpx.Refusal("text/plain", []byte(problem.Error.Message))
 	}
-	return nil, remoteRefusal(resp.StatusCode, problem.Error, method+" "+path)
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		problem.Error.Message = "a redirect to " + resp.Header.Get("Location") + ", which the engine never follows"
+	}
+	return nil, remoteRefusal(resp.StatusCode, problem.Error, what)
 }
 
 // remoteRefusal is a service's refusal as the error its code names, else, for
 // a code this build does not know, as its status classes it: 429 and 5xx clear
-// with a wait, any other refusal with a change to the configuration.
+// with a wait, any other refusal (a redirect among them) with a change to the
+// configuration.
 func remoteRefusal(status int, p boxproto.ProblemBody, what string) error {
 	return &remoteError{body: p, err: classRefusal(status, p,
 		fmt.Errorf("sandbox: the box service refused %s (%d %s): %s", what, status, p.Code, p.Message))}
@@ -322,9 +369,15 @@ var _ Sandbox = (*remoteBox)(nil)
 func (b *remoteBox) ID() string   { return b.id }
 func (b *remoteBox) Home() string { return boxproto.Home }
 
+// Exec runs cmd to its end, bounded by its timeout (the setup default where
+// it names none, which the service is told) and [remoteExecMargin].
 func (b *remoteBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (ExecResult, error) {
+	if opts.TimeoutSec <= 0 {
+		opts.TimeoutSec = DefaultSetupTimeout.Seconds()
+	}
+	budget := time.Duration(opts.TimeoutSec*float64(time.Second)) + remoteExecMargin
 	var res boxproto.ExecResult
-	err := b.remote.call(ctx, http.MethodPost, boxproto.Path(boxproto.RouteExec, b.id), nil, command(cmd, opts), &res)
+	err := b.remote.call(ctx, budget, http.MethodPost, boxproto.RouteExec, []string{b.id}, nil, command(cmd, opts), &res)
 	if err != nil {
 		return ExecResult{}, err
 	}
@@ -336,13 +389,15 @@ func command(cmd string, opts ExecOptions) boxproto.Command {
 }
 
 func (b *remoteBox) StartBackground(ctx context.Context, cmd string, opts ExecOptions) (string, error) {
+	opts.TimeoutSec = 0
 	var job boxproto.Job
-	err := b.remote.call(ctx, http.MethodPost, boxproto.Path(boxproto.RouteStartJob, b.id), nil, command(cmd, opts), &job)
+	err := b.remote.call(ctx, b.remote.callBudget, http.MethodPost, boxproto.RouteStartJob, []string{b.id}, nil,
+		command(cmd, opts), &job)
 	if err != nil {
 		return "", err
 	}
 	if job.ID == "" {
-		return "", Because(WhyProviderUnavailable, fmt.Errorf("sandbox: remote box %s started a job with no id", b.id))
+		return "", Because(WhyConfiguration, fmt.Errorf("sandbox: remote box %s started a job with no id", b.id))
 	}
 	return job.ID, nil
 }
@@ -351,7 +406,8 @@ func (b *remoteBox) StartBackground(ctx context.Context, cmd string, opts ExecOp
 // LOST: nothing that saw it run saw it end.
 func (b *remoteBox) Job(ctx context.Context, commandID string) (JobState, error) {
 	var job boxproto.Job
-	err := b.remote.call(ctx, http.MethodGet, boxproto.Path(boxproto.RouteJob, b.id, commandID), nil, nil, &job)
+	err := b.remote.call(ctx, b.remote.callBudget, http.MethodGet, boxproto.RouteJob, []string{b.id, commandID},
+		nil, nil, &job)
 	var refused *remoteError
 	switch {
 	case errors.As(err, &refused) && refused.problem().Code == boxproto.CodeJobGone:
@@ -361,7 +417,7 @@ func (b *remoteBox) Job(ctx context.Context, commandID string) (JobState, error)
 	}
 	state := JobState(job.State)
 	if !state.Valid() {
-		return "", Because(WhyProviderUnavailable, fmt.Errorf("sandbox: remote box %s answered job %s in "+
+		return "", Because(WhyConfiguration, fmt.Errorf("sandbox: remote box %s answered job %s in "+
 			"state %q, which this build does not know", b.id, commandID, job.State))
 	}
 	return state, nil
@@ -371,12 +427,15 @@ func (b *remoteBox) EndJob(ctx context.Context, commandID string, script int) er
 	if script < 2 {
 		return fmt.Errorf("%w: pid %d", ErrNotJobProcess, script)
 	}
-	return b.remote.call(ctx, http.MethodPost, boxproto.Path(boxproto.RouteEndJob, b.id, commandID), nil,
-		boxproto.EndJob{PID: script}, nil)
+	return b.remote.call(ctx, b.remote.callBudget, http.MethodPost, boxproto.RouteEndJob, []string{b.id, commandID},
+		nil, boxproto.EndJob{PID: script}, nil)
 }
 
+// KillJob waits as long as the kill itself may take ([JobKillWait]) beyond
+// the bookkeeping budget.
 func (b *remoteBox) KillJob(ctx context.Context, commandID string) error {
-	return b.remote.call(ctx, http.MethodPost, boxproto.Path(boxproto.RouteKillJob, b.id, commandID), nil, nil, nil)
+	return b.remote.call(ctx, b.remote.callBudget+JobKillWait, http.MethodPost, boxproto.RouteKillJob,
+		[]string{b.id, commandID}, nil, nil, nil)
 }
 
 func (b *remoteBox) WriteFile(ctx context.Context, path string, content []byte) error {
@@ -385,21 +444,66 @@ func (b *remoteBox) WriteFile(ctx context.Context, path string, content []byte) 
 
 // WriteStream sends content as the request's body, which the service stages
 // and renames over path only once it is whole. The body is read only until the
-// call returns ([heldReader]), as the interface promises the caller.
+// call returns ([heldReader]), as the interface promises the caller, and the
+// answer is waited for [remoteHeaderBudget] once it is sent.
 func (b *remoteBox) WriteStream(ctx context.Context, path string, content io.Reader) error {
 	held := &heldReader{r: content}
 	defer held.release()
-	err := b.remote.call(ctx, http.MethodPut, boxproto.Path(boxproto.RouteWriteFile, b.id),
-		url.Values{boxproto.ParamPath: {path}}, held, nil)
-	return fileRefusal(err, path, true)
+	resp, err := b.remote.stream(ctx, held, http.MethodPut, boxproto.RouteWriteFile, b.id,
+		url.Values{boxproto.ParamPath: {path}})
+	if err != nil {
+		return fileRefusal(err, path, true)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, remoteAnswerBytes))
+	return resp.Body.Close()
+}
+
+// stream sends a request whose bytes may take as long as the caller's
+// context lasts, and waits [remoteHeaderBudget] for its answer's header once
+// they are sent (once it is sent, for a read): a service that hangs is cut
+// off, a slow transfer is not.
+func (r *BoxService) stream(ctx context.Context, body *heldReader, method, route, box string,
+	query url.Values) (*http.Response, error) {
+	caller := ctx
+	ctx, cancel := context.WithCancel(ctx)
+	timer := time.AfterFunc(r.headerBudget, cancel)
+	var payload any
+	if body != nil {
+		timer.Stop()
+		body.sent = func() { timer.Reset(r.headerBudget) }
+		payload = io.Reader(body)
+	}
+	resp, err := r.send(ctx, caller, method, route, []string{box}, query, payload)
+	timer.Stop()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	resp.Body = readCloser{resp.Body, closeThen{resp.Body, cancel}}
+	return resp, nil
+}
+
+// closeThen closes c, then calls after: a streamed answer's context lives as
+// long as its body is read.
+type closeThen struct {
+	c     io.Closer
+	after func()
+}
+
+func (t closeThen) Close() error {
+	err := t.c.Close()
+	t.after()
+	return err
 }
 
 // heldReader reads its source only until released, and never closes it: a
-// transport may go on reading a request's body after its answer arrives.
+// transport may go on reading a request's body after its answer arrives. sent
+// is told once the source is exhausted.
 type heldReader struct {
 	mu       sync.Mutex
 	r        io.Reader
 	released bool
+	sent     func()
 }
 
 func (h *heldReader) Read(p []byte) (int, error) {
@@ -408,7 +512,12 @@ func (h *heldReader) Read(p []byte) (int, error) {
 	if h.released {
 		return 0, errors.New("sandbox: the write already returned")
 	}
-	return h.r.Read(p)
+	n, err := h.r.Read(p)
+	if errors.Is(err, io.EOF) && h.sent != nil {
+		h.sent()
+		h.sent = nil
+	}
+	return n, err
 }
 
 func (h *heldReader) release() {
@@ -430,9 +539,16 @@ func (b *remoteBox) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	return content, nil
 }
 
+// OpenWhole refuses a file past the read cap however it learns its size: the
+// service's refusal, or a size it answered past the cap anyway.
 func (b *remoteBox) OpenWhole(ctx context.Context, path string) (io.ReadCloser, int64, error) {
 	limit := readLimit(b.readCap)
-	return b.open(ctx, path, url.Values{boxproto.ParamMax: {strconv.Itoa(limit)}}, int64(limit))
+	r, size, err := b.open(ctx, path, url.Values{boxproto.ParamMax: {strconv.Itoa(limit)}}, int64(limit))
+	if err == nil && size > int64(limit) {
+		_ = r.Close()
+		return nil, 0, &FileTooLargeError{Path: path, Limit: limit, Size: size}
+	}
+	return r, size, err
 }
 
 func (b *remoteBox) OpenFile(ctx context.Context, path string) (io.ReadCloser, error) {
@@ -469,10 +585,11 @@ func (b *remoteBox) OpenRange(ctx context.Context, path string, off, n int64) (i
 }
 
 // open reads path with query's mode, its body held to at most most bytes
-// (unbounded where negative) and the file's size from [boxproto.HeaderFileSize].
+// (unbounded where negative) and the file's size from [boxproto.HeaderFileSize],
+// which an answer must carry.
 func (b *remoteBox) open(ctx context.Context, path string, query url.Values, most int64) (io.ReadCloser, int64, error) {
 	query.Set(boxproto.ParamPath, path)
-	resp, err := b.remote.send(ctx, http.MethodGet, boxproto.Path(boxproto.RouteReadFile, b.id), query, nil)
+	resp, err := b.remote.stream(ctx, nil, http.MethodGet, boxproto.RouteReadFile, b.id, query)
 	if err != nil {
 		var refused *remoteError
 		if errors.As(err, &refused) && refused.problem().Code == boxproto.CodeFileTooLarge {
@@ -483,8 +600,8 @@ func (b *remoteBox) open(ctx context.Context, path string, query url.Values, mos
 	size, perr := strconv.ParseInt(resp.Header.Get(boxproto.HeaderFileSize), 10, 64)
 	if perr != nil || size < 0 {
 		_ = resp.Body.Close()
-		return nil, 0, Because(WhyProviderUnavailable, fmt.Errorf("sandbox: remote box %s answered %s with no "+
-			"usable %s header", b.id, path, boxproto.HeaderFileSize))
+		return nil, 0, Because(WhyConfiguration, fmt.Errorf("sandbox: remote box %s answered %s with no "+
+			"usable %s header, which the protocol requires", b.id, path, boxproto.HeaderFileSize))
 	}
 	if most >= 0 {
 		return readCloser{io.LimitReader(resp.Body, most), resp.Body}, size, nil
@@ -514,11 +631,11 @@ func fileRefusal(err error, path string, write bool) error {
 }
 
 func (b *remoteBox) Touch(ctx context.Context) error {
-	return b.remote.call(ctx, http.MethodPost, boxproto.Path(boxproto.RouteTouch, b.id), nil, nil, nil)
+	return b.remote.call(ctx, b.remote.callBudget, http.MethodPost, boxproto.RouteTouch, []string{b.id}, nil, nil, nil)
 }
 
 func (b *remoteBox) Pause(ctx context.Context) error {
-	return b.remote.call(ctx, http.MethodPost, boxproto.Path(boxproto.RoutePause, b.id), nil, nil, nil)
+	return b.remote.call(ctx, b.remote.callBudget, http.MethodPost, boxproto.RoutePause, []string{b.id}, nil, nil, nil)
 }
 
 // Close removes the box; one already gone is closed.

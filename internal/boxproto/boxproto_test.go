@@ -1,6 +1,7 @@
 package boxproto_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/boxproto"
@@ -25,5 +26,28 @@ func TestABoxServiceIsReachedOverTLSOffThisHost(t *testing.T) {
 		if _, err := boxproto.ServiceURL(raw); (err == nil) != ok {
 			t.Errorf("ServiceURL(%q) = %v, want admitted %v", raw, err, ok)
 		}
+	}
+}
+
+// A REFUSED ADDRESS IS NAMED WITHOUT ITS PASSWORD: the error reaches logs and a
+// person's screen.
+func TestARefusedServiceURLKeepsItsPasswordOut(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{"http://user:hunter2@boxes.example.com", "https://user:hunter2@boxes.example.com/"} {
+		_, err := boxproto.ServiceURL(raw)
+		if err == nil || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("ServiceURL(%q) = %v, want a refusal that names no password", raw, err)
+		}
+	}
+}
+
+// A PATH FILLS EACH WILDCARD IN ORDER, as it is and, for the wire, escaped once.
+func TestAPathFillsItsWildcardsInOrder(t *testing.T) {
+	t.Parallel()
+	if got := boxproto.Path(boxproto.RouteJob, "b/1", "j 2"); got != "/v1/boxes/b/1/jobs/j 2" {
+		t.Errorf("Path = %q", got)
+	}
+	if got := boxproto.EscapedPath(boxproto.RouteJob, "b/1", "j 2"); got != "/v1/boxes/b%2F1/jobs/j%202" {
+		t.Errorf("EscapedPath = %q", got)
 	}
 }

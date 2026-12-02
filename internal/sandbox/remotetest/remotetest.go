@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"path"
@@ -33,8 +34,12 @@ type Service struct {
 	Backend sandbox.Provider
 	// Placement is the cell Backend makes its boxes in.
 	Placement sandbox.Placement
-	// Token is the bearer credential every request must carry.
-	Token string
+	// Accounts names the account each bearer token authenticates. A box
+	// belongs to the account whose token made it: every other account is
+	// told it is gone, and lists only its own.
+	Accounts map[string]string
+	// Suspended are accounts whose tokens are known and refused (403).
+	Suspended map[string]bool
 	// Versions are the protocol versions [boxproto.RouteService] answers;
 	// nil answers [boxproto.Version].
 	Versions []string
@@ -50,10 +55,17 @@ type Service struct {
 type box struct {
 	sandbox.Sandbox
 	meta    boxproto.Box
+	account string
+	env     map[string]string
 	touched time.Time
 	lease   time.Duration
 	paused  time.Duration
 }
+
+// accountKey carries the authenticated account on a request's context.
+type accountKey struct{}
+
+func accountOf(r *http.Request) string { s, _ := r.Context().Value(accountKey{}).(string); return s }
 
 // Handler is the service's routes.
 func (s *Service) Handler() http.Handler {
@@ -65,7 +77,7 @@ func (s *Service) Handler() http.Handler {
 		boxproto.RouteBox:       s.get,
 		boxproto.RouteRemove:    s.remove,
 		boxproto.RouteResume:    s.resume,
-		boxproto.RoutePause:     s.running(func(w http.ResponseWriter, r *http.Request, b *box) error { return s.pause(r, b) }),
+		boxproto.RoutePause:     s.pause,
 		boxproto.RouteTouch:     s.running(func(http.ResponseWriter, *http.Request, *box) error { return nil }),
 		boxproto.RouteExec:      s.running(exec),
 		boxproto.RouteStartJob:  s.running(startJob),
@@ -89,7 +101,8 @@ func (s *Service) SetFull(full bool) {
 }
 
 // Expire removes every box whose lease lapsed by the service's clock, and
-// answers their ids.
+// answers the ids it removed. A box whose backend did not remove it is kept,
+// for the next pass to try again.
 func (s *Service) Expire(ctx context.Context) []string {
 	now := s.now()
 	s.mu.Lock()
@@ -101,25 +114,33 @@ func (s *Service) Expire(ctx context.Context) []string {
 		}
 		if now.Sub(b.touched) > lease {
 			lapsed = append(lapsed, id)
-			delete(s.boxes, id)
 		}
 	}
 	s.mu.Unlock()
+	var removed []string
 	for _, id := range lapsed {
-		_ = s.Backend.Kill(context.WithoutCancel(ctx), id)
+		if s.Backend.Kill(context.WithoutCancel(ctx), id) == nil {
+			s.forget(id)
+			removed = append(removed, id)
+		}
 	}
-	return lapsed
+	return removed
 }
 
-// Box is the backing box of id, for a test that reads it from behind the
-// service; nil where the service holds none.
-func (s *Service) Box(id string) sandbox.Sandbox {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if b, ok := s.boxes[id]; ok {
-		return b.Sandbox
+// Remove removes a box from behind the engine's back, as a service's own
+// operator may: the engine finds it gone at its next request.
+func (s *Service) Remove(ctx context.Context, id string) error {
+	if err := s.Backend.Kill(ctx, id); err != nil {
+		return err
 	}
+	s.forget(id)
 	return nil
+}
+
+func (s *Service) forget(id string) {
+	s.mu.Lock()
+	delete(s.boxes, id)
+	s.mu.Unlock()
 }
 
 func (s *Service) now() time.Time {
@@ -131,12 +152,22 @@ func (s *Service) now() time.Time {
 
 func (s *Service) authorized(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || s.Token == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.Token)) != 1 {
+		got, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		account := ""
+		for token, named := range s.Accounts {
+			if got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1 {
+				account = named
+			}
+		}
+		switch {
+		case account == "":
 			refuse(w, boxproto.ProblemBody{Code: boxproto.CodeUnauthorized, Message: "no token this service knows"})
 			return
+		case s.Suspended[account]:
+			refuse(w, boxproto.ProblemBody{Code: boxproto.CodeForbidden, Message: "this account is suspended"})
+			return
 		}
-		next(w, r)
+		next(w, r.WithContext(context.WithValue(r.Context(), accountKey{}, account)))
 	}
 }
 
@@ -176,7 +207,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b := &box{
-		Sandbox: made, touched: s.now(),
+		Sandbox: made, touched: s.now(), account: accountOf(r), env: req.Env,
 		lease:  seconds(req.LeaseSeconds),
 		paused: seconds(req.PausedLeaseSeconds),
 		meta: boxproto.Box{
@@ -200,7 +231,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	out := boxproto.BoxList{Boxes: []boxproto.Box{}}
 	for _, b := range s.boxes {
-		if owner == "" || b.meta.Owner == owner {
+		if b.account == accountOf(r) && (owner == "" || b.meta.Owner == owner) {
 			out.Boxes = append(out.Boxes, b.meta)
 		}
 	}
@@ -208,10 +239,12 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusOK, out)
 }
 
+// lookup is the request's box, gone to every account but the one that made it.
 func (s *Service) lookup(w http.ResponseWriter, r *http.Request) (*box, bool) {
 	s.mu.Lock()
 	b, ok := s.boxes[r.PathValue("box")]
 	s.mu.Unlock()
+	ok = ok && b.account == accountOf(r)
 	if !ok {
 		refuse(w, boxproto.ProblemBody{Code: boxproto.CodeBoxGone, Message: "no such box"})
 	}
@@ -228,16 +261,11 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) remove(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("box")
-	s.mu.Lock()
-	_, ok := s.boxes[id]
-	delete(s.boxes, id)
-	s.mu.Unlock()
+	b, ok := s.lookup(w, r)
 	if !ok {
-		refuse(w, boxproto.ProblemBody{Code: boxproto.CodeBoxGone, Message: "no such box"})
 		return
 	}
-	if err := s.Backend.Kill(r.Context(), id); err != nil {
+	if err := s.Remove(r.Context(), b.meta.ID); err != nil {
 		fail(w, err)
 		return
 	}
@@ -270,14 +298,26 @@ func (s *Service) resume(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusOK, meta)
 }
 
-func (s *Service) pause(r *http.Request, b *box) error {
-	if err := b.Pause(r.Context()); err != nil {
-		return err
+// pause freezes a running box; a paused one is already where it was asked to
+// be, so pausing it again answers the same.
+func (s *Service) pause(w http.ResponseWriter, r *http.Request) {
+	b, ok := s.lookup(w, r)
+	if !ok {
+		return
 	}
 	s.mu.Lock()
-	b.meta.State = boxproto.StatePaused
+	paused := b.meta.State == boxproto.StatePaused
 	s.mu.Unlock()
-	return nil
+	if !paused {
+		if err := b.Pause(r.Context()); err != nil {
+			fail(w, err)
+			return
+		}
+		s.mu.Lock()
+		b.meta.State, b.touched = boxproto.StatePaused, s.now()
+		s.mu.Unlock()
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // running serves a route of a running box, touching its lease; a paused box
@@ -327,11 +367,11 @@ func (t *tracked) Write(p []byte) (int, error) {
 	return t.ResponseWriter.Write(p)
 }
 
-// local is p, a path in the protocol's home, as a path in b's own: the
-// backing box keeps its home where its backend puts it.
+// local is p, an absolute path in the protocol's home, as a path in b's own:
+// the backing box keeps its home where its backend puts it.
 func local(b *box, p string) (string, bool) {
 	if !strings.HasPrefix(p, "/") {
-		return p, true
+		return "", false
 	}
 	clean := path.Clean(p)
 	rest, ok := strings.CutPrefix(clean, boxproto.Home)
@@ -341,15 +381,23 @@ func local(b *box, p string) (string, bool) {
 	return b.Home() + rest, true
 }
 
+// options are c's as the backing box takes them: its working directory
+// relative to the home, and the box's environment with c's laid over it.
 func options(b *box, c boxproto.Command) (sandbox.ExecOptions, bool) {
-	cwd, ok := local(b, c.Cwd)
-	if !ok {
-		return sandbox.ExecOptions{}, false
+	cwd := c.Cwd
+	if strings.HasPrefix(cwd, "/") {
+		mapped, ok := local(b, cwd)
+		if !ok {
+			return sandbox.ExecOptions{}, false
+		}
+		cwd = strings.TrimPrefix(strings.TrimPrefix(mapped, b.Home()), "/")
 	}
-	if strings.HasPrefix(cwd, b.Home()) {
-		cwd = strings.TrimPrefix(strings.TrimPrefix(cwd, b.Home()), "/")
+	env := maps.Clone(b.env)
+	if env == nil {
+		env = map[string]string{}
 	}
-	return sandbox.ExecOptions{Env: c.Env, Cwd: cwd, TimeoutSec: c.TimeoutSeconds}, true
+	maps.Copy(env, c.Env)
+	return sandbox.ExecOptions{Env: env, Cwd: cwd, TimeoutSec: c.TimeoutSeconds}, true
 }
 
 func exec(w http.ResponseWriter, r *http.Request, b *box) error {
@@ -483,7 +531,7 @@ func (p problem) Error() string { return p.Message }
 func invalid(msg string) error { return problem{Code: boxproto.CodeInvalid, Message: msg} }
 
 func outsideHome(p string) error {
-	return problem{Code: boxproto.CodeOutsideHome, Message: p + " is outside " + boxproto.Home}
+	return problem{Code: boxproto.CodeOutsideHome, Message: p + " is not an absolute path under " + boxproto.Home}
 }
 
 func tooLarge(size int64) error {

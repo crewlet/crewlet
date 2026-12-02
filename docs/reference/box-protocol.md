@@ -1,13 +1,15 @@
 # Remote Box Protocol
 
-The remote box protocol is the HTTP API through which the engine drives boxes on a **box service** it does not run: a service that makes an isolated box for each executor run, runs commands and detached jobs in it, reads and writes its files, and removes it. Any service that answers every route below is a backend of the engine's `remote` cell. The protocol names no runtime or scheduler: how a service isolates, sizes and places a box is its own decision.
+The remote box protocol is the HTTP API through which the engine drives boxes on a **box service** it does not run: a service that makes an isolated box for each executor run, runs commands and detached jobs in it, reads and writes its files, and removes it. Any service that answers every route below is a box backend the engine can drive. The protocol names no runtime or scheduler: how a service isolates, sizes and places a box is its own decision.
 
 This page is for the author of a service. Why the engine drives boxes this way is [ADR-0188](../../adr/0188-a-remote-box-is-driven-over-an-open-protocol-by-the-node-that-launched-it.md); the wire types are `internal/boxproto`, and `internal/sandbox/remotetest` is a complete reference service over the engine's own local backend.
 
 ## Requests
 
-- **Base URL.** Every route is relative to the service's base URL, which must be `https`, or `http` to a loopback host alone: every request carries the engine's token, and every box is made with its run's credentials.
+- **Base URL.** Every route is relative to the service's base URL, which must be `https`, or `http` to a loopback host alone: every request carries the engine's token, and every box is made with its run's credentials. The engine never follows a redirect: a `3xx` is a refusal.
 - **Authentication.** Every request carries `Authorization: Bearer <token>`. A missing or wrong token is `401 unauthorized`; a token the service knows and will not serve is `403 forbidden`. The token names the engine to the service. It is never handed to a box, and it opens nothing of the engine.
+- **A box belongs to the account whose token made it.** Every route naming a box answers `404 box_gone` to any other account, and a listing shows that account's boxes alone. To rotate a token, accept a second one for the same account until the engine's configuration carries it, so running boxes stay reachable.
+- **Trust.** A box is made with its run's environment, which holds the credential its harness signs in with and others the engine's configuration hands it. Run the service, and keep its logs, as you would keep those credentials.
 - **Bodies** are JSON (`Content-Type: application/json`), except a file's bytes, which are raw.
 - **Ids** of boxes and jobs are the service's, opaque to the engine, and sent back as one escaped path segment.
 
@@ -21,7 +23,7 @@ This page is for the author of a service. Why the engine drives boxes this way i
 | `GET /v1/boxes/{box}` | | `200` [a box](#a-box), without waking or touching it |
 | `DELETE /v1/boxes/{box}` | | `204`; the box and its files are gone, running or paused |
 | `POST /v1/boxes/{box}/resume` | | `200` [a box](#a-box), resumed where it was paused, and touched |
-| `POST /v1/boxes/{box}/pause` | | `204`; its processes are frozen and its files kept |
+| `POST /v1/boxes/{box}/pause` | | `204`; its processes are frozen and its files kept. Pausing a paused box answers `204` too |
 | `POST /v1/boxes/{box}/touch` | | `204`; its lease starts again |
 | `POST /v1/boxes/{box}/exec` | [a command](#commands) | `200` `{"exit_code", "stdout", "stderr"}` once it exits, whatever its code |
 | `POST /v1/boxes/{box}/jobs` | [a command](#commands) | `201` `{"id", "state": "running"}` once it has started, detached |
@@ -46,11 +48,11 @@ Every route but `GET /v1/service`, `POST /v1/boxes` and the listing names one bo
 }
 ```
 
-- **`owner`** is the engine node that made the box and alone drives it. A node lists its own boxes by it, and reclaims those no run names any more.
+- **`owner`** is the engine node that made the box and alone drives it, unique among the engines an account serves. A node lists its own boxes by it, and reclaims those no run names any more.
 - **`turn`** or **`check`**: exactly one, the run or check attempt the box is made for, kept on the box and listed with it.
 - **`harness`** names the coding CLI the box's image is to hold. A service that cannot run it answers `400 invalid`.
 - **`env`** is the box's environment: every command and job runs with it, a command's own `env` laid over it. It holds credentials; keep it as a secret.
-- **`lease_seconds`** and **`paused_lease_seconds`**: the service removes a running box no request has touched for the first, and a paused one for the second. Every request to a running box touches it. They bound what an engine node that left for good leaves behind.
+- **`lease_seconds`** and **`paused_lease_seconds`**: the service removes a running box no request has touched for the first, and a paused one for the second. Every request to a running box touches it, and so do a pause and a resume. They bound what an engine node that left for good leaves behind, and they are the only clock a service keeps on a box: it ends no job on a timer of its own.
 
 A service that cannot make a box now (at its own capacity, or out of room) answers `429 at_capacity`: the engine holds the run and tries again, rather than failing it.
 
@@ -68,7 +70,7 @@ A service that cannot make a box now (at its own capacity, or out of room) answe
 {"command": "git status", "env": {"GIT_PAGER": "cat"}, "cwd": "workspace", "timeout_seconds": 60}
 ```
 
-`command` runs with `sh -c` as the box's user. `cwd` is absolute or relative to the home; empty is `workspace` under the home. `timeout_seconds` bounds an exec (0 is the service's own bound); a job takes none and runs until it ends or is killed. An exec's output may be clipped to its first 256 KiB per stream.
+`command` runs with `sh -c` as the box's user. `cwd` is absolute or relative to the home; empty is `workspace` under the home. `timeout_seconds` bounds an exec, and the engine always sends one (ten minutes where its caller named none); a job takes none and runs until it ends or is killed. A service clips each of an exec's two output streams to its first 256 KiB.
 
 ### Jobs
 
@@ -82,11 +84,11 @@ A job the box does not know is answered `404 job_gone`, which the engine reads a
 
 ### Writing a file
 
-A write replaces the file whole: the service stages the body under a fresh name beside the path and renames it over the path only once the body arrived whole, so a reader finds the old file or the new one, never a part. A body cut short leaves the file as it was. Anything at the path that is not a regular file is refused `409 not_regular_file` and left as it is. A path outside the home is `400 outside_home`.
+A file's `path` is absolute and under the home; anything else is `400 outside_home`. A write replaces the file whole: the service stages the body under a fresh name beside the path and renames it over the path only once the body arrived whole, so a reader finds the old file or the new one, never a part. A body cut short leaves the file as it was. Anything at the path that is not a regular file is refused `409 not_regular_file` and left as it is.
 
 ### Reading a file
 
-Every read answers `200`, the header `Box-File-Size` with the file's whole size when it was opened, and the bytes. A missing file is `Box-File-Size: 0` and no bytes. The query picks one of four reads:
+Every read answers `200`, the header `Box-File-Size` with the file's whole size when it was opened (required: the engine refuses an answer without it), and the bytes. A missing file is `Box-File-Size: 0` and no bytes. The query picks one of four reads:
 
 | Query | Bytes |
 |---|---|
@@ -121,7 +123,11 @@ Every refusal is one envelope:
 | `at_capacity` | 429 | no box can be made now |
 | `unavailable` | 503 | a failure on the service's side that a wait may clear |
 
-The engine acts on the code. For a code it does not know, `429` and `5xx` are a service that may answer later, and any other status is a configuration a person has to change.
+The engine acts on the code. For a code it does not know, `429` and `5xx` are a service that may answer later, and any other status is a configuration a person has to change. A refusal's message is read to its first 2 KiB.
+
+## How long the engine waits
+
+The engine bounds what it waits for, so a service that hangs holds no run: a minute for each route that is bookkeeping (make, get, list, pause, resume, touch, start, end or kill a job), an exec's own timeout and 30 seconds, and 30 seconds for a file read's or write's answer to begin once its request is sent. A route cut off by these bounds is a service that did not answer, which the engine waits out like a `503`.
 
 ## What a box reaches
 

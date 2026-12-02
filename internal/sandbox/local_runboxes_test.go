@@ -50,7 +50,7 @@ func TestAHostListsItsBoxesByTheRunEachWasMadeFor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	boxes, err := manager.HostBoxes()
+	boxes, err := manager.HostBoxes(t.Context())
 	if err != nil {
 		t.Fatalf("HostBoxes: %v", err)
 	}

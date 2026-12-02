@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
 )
@@ -68,4 +69,10 @@ func ReadLimit(box Sandbox) int {
 		return b.ReadCap()
 	}
 	panic(fmt.Sprintf("ReadLimit: %T reads by no cap this package holds", box))
+}
+
+// ShortenBoxServiceBudgets sets s's bookkeeping and header budgets, so a test
+// of a service that hangs ends in milliseconds.
+func ShortenBoxServiceBudgets(s *BoxService, call, header time.Duration) {
+	s.callBudget, s.headerBudget = call, header
 }

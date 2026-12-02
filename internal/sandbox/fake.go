@@ -612,7 +612,7 @@ func (p *FakeProvider) EngineHost() string {
 
 // RunBoxes lists the boxes made for a turn that have not been killed, as
 // [Local.RunBoxes] does.
-func (p *FakeProvider) RunBoxes() ([]HostBox, error) {
+func (p *FakeProvider) RunBoxes(context.Context) ([]HostBox, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var out []HostBox

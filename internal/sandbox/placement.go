@@ -60,9 +60,3 @@ func (p Placement) Valid() bool {
 // its own (a container's cgroup, a remote box's machine), so a kill counted
 // there for memory is the box's. A direct box shares the engine host's.
 func (p Placement) OwnsMemory() bool { return p == Container || p == Remote }
-
-// OnEngineHost reports whether a box in this cell runs on the engine host, so
-// an address of the host's loopback can reach the engine from it (as written,
-// or through its runtime's alias for the host). A remote box reaches the engine
-// only at an address its own network routes to.
-func (p Placement) OnEngineHost() bool { return p == Direct || p == Container }

@@ -1558,7 +1558,7 @@ type CheckBox struct {
 // record was lost — is not listed: nothing can say whose it is, and the
 // orphan reaper is what bounds it ([Local.reapOrphans]). A box whose record
 // cannot be read is said and not listed, for the same reason.
-func (l *Local) RunBoxes() ([]HostBox, error) {
+func (l *Local) RunBoxes(context.Context) ([]HostBox, error) {
 	records, err := l.recordedBoxes(func(layout boxLayout, err error) {
 		localLog.Warn("local_sandbox_run_unreadable", "sandbox_id", layout.id,
 			"path", layout.runFile(), "error", err.Error(),

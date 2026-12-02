@@ -21,7 +21,9 @@
 // engine is configured with (providers.sandbox.remote.token). A service answers
 // a missing or wrong one 401 and one it knows but will not serve 403. The token
 // names the engine to the service, never a run: what a box may reach of the
-// engine is decided by the per-run tokens it is handed in its environment.
+// engine is decided by the per-run tokens it is handed in its environment. A
+// box belongs to the account whose token made it: any other is told it is gone
+// ([CodeBoxGone]) and lists none of it. The engine follows no redirect.
 //
 // # Who reclaims a box nobody touches
 //
@@ -39,11 +41,13 @@
 package boxproto
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/httpx"
 )
 
@@ -55,9 +59,17 @@ const Version = "v1"
 // carries the engine's token and every box is made with its run's credentials.
 func ServiceURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
+	if err == nil {
+		raw = u.Redacted()
+	}
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("the box service URL %q does not parse: %w", raw, err)
+		// The parser's own error quotes the URL, which may hold a password.
+		var parse *url.Error
+		if errors.As(err, &parse) {
+			err = parse.Err
+		}
+		return nil, fmt.Errorf("the box service URL does not parse: %w", err)
 	case u.Host == "" || (u.Scheme != "https" && u.Scheme != "http"):
 		return nil, fmt.Errorf("the box service URL %q is not an absolute http or https URL", raw)
 	case u.Scheme == "http" && !httpx.LoopbackHost(u.Hostname()):
@@ -99,9 +111,17 @@ var Routes = []string{
 	RouteWriteFile, RouteReadFile,
 }
 
-// Path is route's path with its wildcards filled in order, each escaped as one
-// path segment.
-func Path(route string, segments ...string) string {
+// Path is route's path with its wildcards filled in order, as they are.
+func Path(route string, segments ...string) string { return fill(route, segments, nil) }
+
+// EscapedPath is route's path with its wildcards filled in order, each escaped
+// once as one path segment: what travels, so an id holding a slash or a space
+// stays one segment.
+func EscapedPath(route string, segments ...string) string {
+	return fill(route, segments, url.PathEscape)
+}
+
+func fill(route string, segments []string, escape func(string) string) string {
 	_, path, _ := strings.Cut(route, " ")
 	for _, s := range segments {
 		start := strings.IndexByte(path, '{')
@@ -109,7 +129,10 @@ func Path(route string, segments ...string) string {
 		if start < 0 || end < start {
 			break
 		}
-		path = path[:start] + url.PathEscape(s) + path[end+1:]
+		if escape != nil {
+			s = escape(s)
+		}
+		path = path[:start] + s + path[end+1:]
 	}
 	return path
 }
@@ -131,6 +154,10 @@ const (
 	ParamOffset = "offset"
 	ParamLength = "length"
 )
+
+// OutputBytes is the most of each output stream an exec answers: a service
+// clips stdout and stderr each to their first OutputBytes bytes.
+const OutputBytes = 256 << 10
 
 // HeaderFileSize answers every [RouteReadFile] with the file's whole size when
 // it was opened: 0 for a missing file, whose body is empty.
@@ -200,7 +227,7 @@ type Box struct {
 // Home is every remote box's home, the path a container box's is mounted at,
 // so a setup step, an image and the docs name one home whichever cell a box
 // is in.
-const Home = "/home/user"
+const Home = hostbox.ContainerHome
 
 // BoxList is [RouteList]'s answer.
 type BoxList struct {

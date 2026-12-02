@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -252,10 +253,11 @@ func (m *Manager) CellOf(run PendingRun) Placement {
 	return m.placement
 }
 
-// runBoxLister is a backend that keeps its boxes on this node's own host and
-// can list them with the run each was made for: the local one ([Local]).
+// runBoxLister is a backend that can list the boxes this node made with the
+// run each was made for: the local one's box root ([Local]), a box service's
+// boxes made under this node ([BoxService]).
 type runBoxLister interface {
-	RunBoxes() ([]HostBox, error)
+	RunBoxes(ctx context.Context) ([]HostBox, error)
 }
 
 // checkBoxLister is a backend that keeps its boxes on this node's own host and
@@ -264,23 +266,28 @@ type checkBoxLister interface {
 	CheckBoxes() ([]CheckBox, error)
 }
 
-// HostBoxes is every box on this node's own host that records its run,
-// through every backend this manager reaches (retired cells included, since
-// their boxes are still here), each once however many backends share a root.
-// An error is a host that could not be listed, which says nothing of any box
-// on it: the caller reclaims nothing there.
-func (m *Manager) HostBoxes() ([]HostBox, error) {
+// HostBoxes is every box this node made that records its run, through every
+// backend this manager reaches (retired cells included, since their boxes are
+// still there), each once however many backends share a root.
+//
+// A BACKEND THAT CANNOT LIST holds back only its own boxes: the error names it,
+// and the boxes every other backend listed are still answered, so a box service
+// that does not answer keeps no box on this host from its sweep. A box that is
+// not listed is never reclaimed, so a partial listing reclaims nothing wrongly.
+func (m *Manager) HostBoxes(ctx context.Context) ([]HostBox, error) {
 	seen := map[string]bool{}
 	var out []HostBox
+	var unlisted []error
 	for _, providers := range []map[Placement]Provider{m.providers, m.retired} {
 		for _, placement := range slices.Sorted(maps.Keys(providers)) {
 			lister, ok := providers[placement].(runBoxLister)
 			if !ok {
 				continue
 			}
-			boxes, err := lister.RunBoxes()
+			boxes, err := lister.RunBoxes(ctx)
 			if err != nil {
-				return nil, err
+				unlisted = append(unlisted, fmt.Errorf("the %s cell's boxes: %w", placement, err))
+				continue
 			}
 			for _, box := range boxes {
 				if !seen[box.SandboxID] {
@@ -290,7 +297,7 @@ func (m *Manager) HostBoxes() ([]HostBox, error) {
 			}
 		}
 	}
-	return out, nil
+	return out, errors.Join(unlisted...)
 }
 
 // CheckBoxes is every box on this node's own host that records its check
