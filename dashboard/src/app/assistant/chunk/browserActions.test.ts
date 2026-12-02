@@ -356,7 +356,7 @@ test("a site allowed after the report window is ended at once", async () => {
     await taking;
     expect(reports.at(-1)).toMatchObject({ state: "blocked", browser: { code: "cancelled" } });
     allow({ scopeId: late, site: "example.com", always: false });
-    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: late }));
+    await eventually(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: late }));
     expect(scopeOf(late)).toBeNull();
   } finally {
     vi.useRealTimers();
