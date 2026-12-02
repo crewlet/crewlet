@@ -29,12 +29,15 @@ import (
 type gate struct {
 	open     chan struct{}
 	openOnce sync.Once
+	// arrived closes on the first call, the signal [gate.waitArrival] waits on.
+	arrived     chan struct{}
+	arrivedOnce sync.Once
 
 	mu         sync.Mutex
 	held, peak int
 }
 
-func newGate() *gate { return &gate{open: make(chan struct{})} }
+func newGate() *gate { return &gate{open: make(chan struct{}), arrived: make(chan struct{})} }
 
 // pass is a call arriving: counted, then held until the gate opens or ctx
 // ends — whose error it answers.
@@ -43,6 +46,7 @@ func (g *gate) pass(ctx context.Context) error {
 	g.held++
 	g.peak = max(g.peak, g.held)
 	g.mu.Unlock()
+	g.arrivedOnce.Do(func() { close(g.arrived) })
 	defer func() {
 		g.mu.Lock()
 		g.held--
@@ -58,6 +62,18 @@ func (g *gate) pass(ctx context.Context) error {
 
 // release opens the gate, once however often it is called.
 func (g *gate) release() { g.openOnce.Do(func() { close(g.open) }) }
+
+// waitArrival waits for the first call to reach the gate, for as long as the
+// test runs: a call that is merely slow to arrive (a copy on a loaded runner)
+// is not a failure, so no clock decides it.
+func (g *gate) waitArrival(t *testing.T) {
+	t.Helper()
+	select {
+	case <-g.arrived:
+	case <-t.Context().Done():
+		t.Fatal("the test ended before any call reached the gate")
+	}
+}
 
 // counts is how many calls the gate holds now, and the most it has held.
 func (g *gate) counts() (held, peak int) {
