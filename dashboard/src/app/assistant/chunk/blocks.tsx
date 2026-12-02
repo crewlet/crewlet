@@ -591,8 +591,8 @@ export interface CardHandlers extends ProposalHandlers {
    */
   askInBrowser?: (request: AssistantBrowserRequest, step: AssistantTurnBrowser) => void;
   /**
-   * End a plan step's browser run its plan took back (Guide me, or the plan
-   * stopped): the app's page there ends, and the run is drawn stopped.
+   * End a plan step's browser run its plan took back (Walk me through it, or
+   * the plan stopped): the app's page there ends, and the run is drawn stopped.
    */
   stopRun?: (turnId: string) => void;
   /** Undo a page change from its receipt. */

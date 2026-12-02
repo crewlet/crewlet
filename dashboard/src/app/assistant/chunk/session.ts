@@ -715,7 +715,7 @@ export async function stop(): Promise<void> {
 
 /**
  * Stop one turn of this conversation: the open one, or a plan step's browser
- * run its plan took back (Guide me, or the plan stopped), which the engine
+ * run its plan took back (Walk me through it, or the plan stopped), which the engine
  * already ended and answers as stopped.
  */
 export async function stopTurn(turnId: string): Promise<void> {

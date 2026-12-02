@@ -474,7 +474,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   };
 
   // AN AGENT'S OWN IDENTITY, saved the one way (`lib/seatAccess/identitySave.ts`), which a
-  // plan step's Save the key shares: the verdict and the tab as it now stands.
+  // plan's own save of a downloaded key shares: the verdict and the tab as it now stands.
   const checkIdentity = async (
     seat: AccessSeat,
     lane: Lane,

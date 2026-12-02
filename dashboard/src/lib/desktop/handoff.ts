@@ -3,10 +3,11 @@
  * plan's step whose page takes it (`file.received`): a setup form's field, or
  * an agent's identity sheet.
  *
- * THE APP HOLDS IT, THIS TAB ROUTES IT. The desktop app keeps the file's bytes
- * (`file.hold`, for [FILE_HOLD_MS] after it arrived) and answers for them
- * across a reload (`file.list`, `file.get`); it says when it lets one go
- * (`file.released`: taken, or saved to the person's Downloads under a name).
+ * THE APP HOLDS IT, THIS TAB ROUTES IT. The desktop app saves a copy to the
+ * person's Downloads as the file arrives and says so itself, keeps the file's
+ * bytes for the dashboard (`file.hold`, for [FILE_HOLD_MS] after it arrived)
+ * and answers for them across a reload (`file.list`, `file.get`); it says
+ * when it lets one go (`file.released`: taken, or left to Downloads).
  * This tab keeps only where each file goes (its plan, its step, its page's
  * slot) and where it is now, in session storage, which a reload of this tab
  * keeps and no other tab reads; the bytes are read from the app when a page
@@ -17,8 +18,8 @@
  * page takes it once. It is let go once its page saves it (the app is told,
  * `file.taken`) or the person saves another value there, once a newer file
  * takes its slot, and once its plan is stopped or no longer the conversation's
- * active one ([keepFilesOf], [letGoPlan]); the app then saves its copy to
- * Downloads when its hold ends, as it does any file nobody took.
+ * active one ([keepFilesOf], [letGoPlan]); the app then lets its held copy go
+ * when its hold ends, as it does any file nobody took.
  */
 
 import { FILE_TAKE_MS, type HeldFile, type EventPayloads } from "./bridge.ts";
@@ -44,8 +45,6 @@ export interface HandedFile {
   plan: string;
   step: string;
   where: FileWhere;
-  /** The name a copy was saved under in Downloads, where the person asked for one. */
-  copiedAs?: string;
 }
 
 /**
@@ -114,7 +113,6 @@ function read(): readonly HandedFile[] {
             plan: plan!,
             step: step!,
             where,
-            ...(typeof f.copiedAs === "string" ? { copiedAs: f.copiedAs } : {}),
           },
         ];
       });
@@ -159,7 +157,7 @@ export function identitySlot(seat: string, lane: string): string {
 /**
  * Route a file the app holds to its plan step's page, its text where the
  * event carried it. A newer file takes an older one's slot: that one is let
- * go, and the app saves it to Downloads when its hold ends.
+ * go, and the app lets its held copy go when its hold ends.
  */
 export function handFile(file: HandedFile, text?: string | null): void {
   for (const older of read().filter((f) => slot(f) === slot(file) && f.fileId !== file.fileId)) {
@@ -239,7 +237,7 @@ export function fileSaved(file: HandedFile): void {
   update(file.fileId, () => null);
 }
 
-/** Let go of `file` unsaved: the app saves its copy to Downloads when its hold ends. */
+/** Let go of `file` unsaved: the app lets its held copy go when its hold ends. */
 export function letGo(file: HandedFile): void {
   if (!read().some((f) => f.fileId === file.fileId)) return;
   noteFile(file.scopeId, "downloaded", file.name);
@@ -302,22 +300,6 @@ export function fileReleased({ fileId, reason, savedAs }: EventPayloads["file.re
   update(fileId, (f) =>
     reason === "taken" ? null : { ...f, where: { at: "downloads", savedAs } },
   );
-}
-
-/**
- * Save a copy of `file` to the person's Downloads now (`file.export`); the app
- * keeps holding it. Answers the name the copy was saved under, or null where
- * the app could not.
- */
-export async function copyToDownloads(file: HandedFile): Promise<string | null> {
-  if (file.where.at !== "app" || !hasDesktop("file.export")) return null;
-  try {
-    const { name } = await invokeDesktop("file.export", { fileId: file.fileId });
-    update(file.fileId, (f) => ({ ...f, copiedAs: name }));
-    return name;
-  } catch {
-    return null;
-  }
 }
 
 /** Hear a file routed, offered, moved, saved or let go; returns the function that stops listening. */

@@ -191,8 +191,10 @@ export interface HeldFile {
   name: string;
   mime: string;
   size: number;
-  /** When the app moves it to Downloads, in milliseconds since the epoch. */
+  /** When the app stops holding it, in milliseconds since the epoch. */
   until: number;
+  /** The copy the app saved in the person's Downloads folder when it arrived, by name; null when none could be saved. */
+  savedAs: string | null;
 }
 
 export interface MethodResults {
@@ -242,9 +244,10 @@ export interface EventPayloads {
    * to the dashboard only, so it can go straight into the form that needs it;
    * it must never reach the assistant. At most 10 MB. The dashboard calls
    * `file.taken` once the file is saved where it belongs, or `file.hold` while
-   * it keeps the file for a later step; until then the app keeps its copy, and
-   * saves it to the person's Downloads folder after [FILE_TAKE_MS] (held:
-   * [FILE_HOLD_MS]) or when the app quits, so it is never lost.
+   * it keeps the file for a later step; until then the app keeps its copy. The
+   * app also saves a copy to the person's Downloads folder as the file arrives
+   * (`savedAs`, null when it could not), so the person always has it; the held
+   * copy goes after [FILE_TAKE_MS] (held: [FILE_HOLD_MS]) or when the app quits.
    */
   "file.received": {
     scopeId: string;
@@ -253,6 +256,7 @@ export interface EventPayloads {
     mime: string;
     size: number;
     data: string;
+    savedAs: string | null;
   };
   /**
    * The app no longer holds a file: the dashboard took it (`taken`), or it went
@@ -320,12 +324,16 @@ export interface CrewletDesktop {
   on<E extends DesktopEvent>(event: E, handler: (payload: EventPayloads[E]) => void): () => void;
 }
 
-/** Methods that need a click or key press in the page just before the call. */
+/**
+ * Methods that need a click or key press in the page just before the call.
+ * `browser.begin` is not among them: the app asks the person itself before a
+ * step starts, which is the consent, so a plan the person started can begin
+ * its next step without another press.
+ */
 export const NEEDS_ACTIVATION: ReadonlySet<DesktopMethod> = new Set<DesktopMethod>([
   "external.open",
   "browser.open",
   "page.pin",
-  "browser.begin",
   "browser.show",
 ]);
 

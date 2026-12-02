@@ -1,0 +1,134 @@
+/**
+ * The plan runner's own rules: what it does on each kind of step, its one
+ * action a round, and how it backs off a watched step.
+ */
+
+import { afterEach, expect, test } from "vitest";
+import type { AssistantPlanStep } from "~/contract/assistant.ts";
+import type { HandedFile } from "~/lib/desktop/handoff.ts";
+import {
+  arm,
+  armed,
+  claim,
+  failedOf,
+  noteFailed,
+  resetRunnerForTest,
+  runnerAct,
+  watchDelay,
+  type StepFacts,
+} from "./planRunner.ts";
+
+afterEach(() => resetRunnerForTest());
+
+const step = (over: Partial<AssistantPlanStep>): AssistantPlanStep => ({
+  id: "s",
+  title: "A step",
+  where: "Crewlet",
+  kind: "crewlet",
+  state: "next",
+  reopenable: false,
+  ...over,
+});
+
+const identity = {
+  seat: "growth",
+  agent: "Growth",
+  lane: "app_store_connect",
+  lane_name: "App Store Connect",
+};
+
+const file = (at: "app" | "downloads"): HandedFile => ({
+  fileId: "f-1",
+  scopeId: "scope",
+  kind: "app_store_connect",
+  field: "identity:growth:app_store_connect",
+  name: "AuthKey_TESTKEY001.p8",
+  conversation: "c1",
+  plan: "p1",
+  step: "s",
+  where: at === "app" ? { at: "app", until: 1 } : { at: "downloads", savedAs: null },
+});
+
+const facts = (over: Partial<StepFacts> = {}): StepFacts => ({
+  goal: true,
+  inReach: false,
+  held: null,
+  identity: null,
+  tainted: false,
+  ...over,
+});
+
+// EACH STEP IS THE RUNNER'S OR THE PERSON'S: a vendor step in reach is run in
+// the browser until a run did it, then watched where it has a check; a key the
+// app holds is saved, at a press only on a tainted plan; a change is prepared
+// or filled once; a step the plan sees done is watched; and a value to paste,
+// a change to approve and a step only the person's word finishes are theirs.
+// Mutation: watch a step with no watch, save a key the app no longer holds,
+// or run a vendor step out of reach, and this fails.
+test("the runner works only the steps it can, and leaves the rest to the person", () => {
+  const outside = step({ kind: "outside", watch: "check" });
+  expect(runnerAct(outside, facts({ inReach: true }))).toEqual({ kind: "browser" });
+  expect(runnerAct(outside, facts())).toBeNull();
+  const ran = { ...outside, run: { turn_id: "t", outcome: "done" as const, said: "", at: "" } };
+  expect(runnerAct(ran, facts({ inReach: true }))).toEqual({ kind: "watch", how: "check" });
+  expect(runnerAct({ ...ran, watch: undefined }, facts({ inReach: true }))).toBeNull();
+
+  const key = step({ watch: "read" });
+  expect(runnerAct(key, facts({ held: file("app"), identity }))).toEqual({
+    kind: "save_key",
+    file: file("app"),
+    identity,
+    byPress: false,
+  });
+  expect(runnerAct(key, facts({ held: file("app"), identity, tainted: true }))).toMatchObject({
+    kind: "save_key",
+    byPress: true,
+  });
+  expect(runnerAct(key, facts({ held: file("downloads"), identity }))).toEqual({
+    kind: "watch",
+    how: "read",
+  });
+  expect(runnerAct(step({}), facts())).toBeNull();
+
+  const change = step({ kind: "change", change: { tool: "t", summary: "s" } });
+  expect(runnerAct(change, facts())).toEqual({ kind: "prepare" });
+  expect(runnerAct(change, facts({ goal: false }))).toEqual({ kind: "fill" });
+  const proposed = {
+    ...change,
+    change: { ...change.change!, proposal_state: "proposed" as const },
+  };
+  expect(runnerAct(proposed, facts())).toBeNull();
+
+  expect(runnerAct(step({ kind: "check", watch: "check" }), facts())).toEqual({
+    kind: "watch",
+    how: "check",
+  });
+  expect(runnerAct(step({ kind: "check" }), facts())).toBeNull();
+  expect(runnerAct(step({ kind: "hand_off", watch: "check" }), facts())).toBeNull();
+});
+
+// ONE ACTION A ROUND, AND ONLY A PRESS OPENS ONE: nothing is claimed before the
+// person's press, a step's action is claimed once a round, and a new press
+// lets it run again and clears why it last stopped. Mutation: claim before a
+// press, or twice a round, and this fails.
+test("a step's action runs once a round, and only a press of the person's opens one", () => {
+  expect(armed("p1")).toBe(false);
+  expect(claim("p1", "s")).toBe(false);
+  arm("p1");
+  expect(claim("p1", "s")).toBe(true);
+  expect(claim("p1", "s")).toBe(false);
+  expect(claim("p1", "t")).toBe(true);
+  noteFailed("p1", "s", "You did not let Crewlet work in your browser.");
+  arm("p1");
+  expect(failedOf("p1", "s")).toBeUndefined();
+  expect(claim("p1", "s")).toBe(true);
+  expect(claim("p2", "s")).toBe(false);
+});
+
+// A WATCHED STEP BACKS OFF: at once, then 10, 15 and 30 seconds, then every
+// minute. Mutation: look on a fixed beat, and this fails.
+test("a watched step is looked at once, then after 10, 15 and 30 seconds, then every minute", () => {
+  expect([0, 1, 2, 3, 4, 5, 9].map(watchDelay)).toEqual([
+    0, 10_000, 15_000, 30_000, 60_000, 60_000, 60_000,
+  ]);
+});

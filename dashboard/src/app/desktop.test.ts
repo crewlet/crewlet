@@ -10,7 +10,6 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { FILE_HOLD_MS, type CrewletDesktop, type EventPayloads } from "~/lib/desktop/bridge.ts";
 import {
   armFile,
-  copyToDownloads,
   fileFilled,
   fileReleased,
   fileSaved,
@@ -42,6 +41,7 @@ const file = (
   mime: "application/octet-stream",
   size: pem.length,
   data: btoa(pem),
+  savedAs: "AuthKey_ABC123.p8",
   ...over,
 });
 
@@ -187,21 +187,25 @@ test("a file the app releases says where it went, and a file goes with its plan 
 // app no longer lists went to Downloads while the tab was away. A copy to
 // Downloads is the app's, and the step says its name. Mutation: keep routes
 // in memory only, or read the bytes from storage, and this fails.
-test("a reloaded tab finds the held file again through the app, and a copy goes to Downloads", async () => {
+test("a reloaded tab finds the held file again through the app, and one it holds no more is in Downloads", async () => {
   const until = Date.now() + FILE_HOLD_MS;
   const listed = [
-    { fileId: "f-1", scopeId: scope, name: "AuthKey_ABC123.p8", mime: "x", size: 1, until },
-  ];
-  const invoke = app(
-    ["file.taken", "file.hold", "file.list", "file.get", "file.export"],
-    async (m) => {
-      if (m === "file.hold") return { held: true, until };
-      if (m === "file.list") return { files: listed };
-      if (m === "file.get") return { ...listed[0]!, data: btoa(pem) };
-      if (m === "file.export") return { saved: true, name: "AuthKey_ABC123 (2).p8" };
-      return { taken: true };
+    {
+      fileId: "f-1",
+      scopeId: scope,
+      name: "AuthKey_ABC123.p8",
+      mime: "x",
+      size: 1,
+      until,
+      savedAs: "AuthKey_ABC123.p8",
     },
-  );
+  ];
+  const invoke = app(["file.taken", "file.hold", "file.list", "file.get"], async (m) => {
+    if (m === "file.hold") return { held: true, until };
+    if (m === "file.list") return { files: listed };
+    if (m === "file.get") return { ...listed[0]!, data: btoa(pem) };
+    return { taken: true };
+  });
   keyStep();
   expect(receiveFile(file())).toBe(true);
   reloadHandoffForTest();
@@ -212,10 +216,6 @@ test("a reloaded tab finds the held file again through the app, and a copy goes 
   expect(await readFile(heldFile("app_store_connect", "private_key")!)).toBe(pem);
   expect(invoke).toHaveBeenCalledWith("file.get", { fileId: "f-1" });
   expect(JSON.stringify(sessionStorage)).not.toContain(btoa(pem));
-  expect(await copyToDownloads(found)).toBe("AuthKey_ABC123 (2).p8");
-  expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")?.copiedAs).toBe(
-    "AuthKey_ABC123 (2).p8",
-  );
   listed.length = 0;
   await readHeld();
   expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")?.where.at).toBe(
