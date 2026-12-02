@@ -2224,7 +2224,7 @@ Its track is one more term of every other width, so a peek beside it becomes a d
 
 **A model's words are drawn inert** (`ASSISTANT_WORDS` in `lib/markdown.ts`): a link is its label and the address it names, never an anchor; an address is drawn one way, bare or under a label, its mark and address in the text's own ink, never the link ink; a picture is its alt text, never fetched.
 - The answer's words read at the reading measure (`--size-measure`, as the kit's Prose and reading pane do), up to the panel's width in the drawer; a table or code sample in it takes the thread's width.
-- The working indicator says what it is doing and for how long ("Thinking, 4s", the running step, then "Answering, 40s"); Stop is named Stop answering, with its key in its tooltip.
+- The working indicator says what it is doing and for how long ("Thinking 4s", the running step, then "Answering 40s"). The time is its own part in tabular figures, so a tick changes only the number: the words stay the same node and their fade and shimmer never restart. Stop is named Stop answering, with its key in its tooltip.
 - A failed turn offers Try again, asking the same question, held off for as long as Send is.
 - Ask Crewlet moves the page only through an engine-built Open in app card (whose address the drawer checks is one of this dashboard's own framed routes) or a page action the screen declared. A card the engine marks `asked` (the person's own question asked to go there and named the place) is opened once, with no press, by the tab that sent the question, never on a reload, in another tab, or for a turn this tab did not ask.
 - There is no answer rating; the toasts are "Conversation deleted" and "Conversation renamed".

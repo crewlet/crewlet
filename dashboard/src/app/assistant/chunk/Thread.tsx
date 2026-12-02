@@ -341,7 +341,9 @@ function Turn({
       ))}
       {/* ONE ELEMENT FOR THE WHOLE RUN, in a slot of its own, so its status
           region is announced once and only its words change. */}
-      {thinking && !siteRun ? <ThinkingIndicator status={thinking.status} /> : null}
+      {thinking && !siteRun ? (
+        <ThinkingIndicator status={thinking.status} elapsed={thinking.elapsed} />
+      ) : null}
       {turn.phase === "stopped" ? (
         <ReplyProse text={`Stopped. ${consequenceOf(turn)}`} dimmed />
       ) : null}

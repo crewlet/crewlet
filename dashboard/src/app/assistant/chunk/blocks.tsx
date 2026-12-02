@@ -355,9 +355,14 @@ const BUSY: ReadonlySet<TurnPhase> = new Set(["sending", "thinking", "working", 
  *
  * WHAT IS HAPPENING NOW, AND FOR HOW LONG: "Stopping", the running step's
  * sentence (the run chip counts its time), or "Thinking" then "Answering" with
- * the time since the question, so a long answer never reads as stalled.
+ * the time since the question, so a long answer never reads as stalled. The
+ * time is its own part (`elapsed`), so a tick changes the number and never
+ * the words, whose line would otherwise fade in again every second.
  */
-export function thinkingOf(turn: TurnView, now: number): { status: string } | null {
+export function thinkingOf(
+  turn: TurnView,
+  now: number,
+): { status: string; elapsed?: string } | null {
   if (!BUSY.has(turn.phase)) return null;
   if (turn.stopping) return { status: "Stopping" };
   const running = turn.steps.filter((step) => step.state === "running").at(-1);
@@ -365,7 +370,7 @@ export function thinkingOf(turn: TurnView, now: number): { status: string } | nu
   if (turn.phase === "browsing") return { status: needsInput(turn) ? NEEDS_INPUT : BROWSER_RUN };
   const writing = (turn.replies.at(-1)?.text.trim() ?? "") !== "";
   const elapsed = fmtElapsed(Math.max(0, now - Date.parse(turn.askedAt)));
-  return { status: `${writing ? "Answering" : "Thinking"}, ${elapsed}` };
+  return { status: writing ? "Answering" : "Thinking", elapsed };
 }
 
 /**

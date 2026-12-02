@@ -83,6 +83,7 @@ const card: AssistantCardEvent = {
 /** The indicator, its status line, and a caret, as the design system draws them. */
 const INDICATOR = ".crewlet-thinking";
 const STATUS = ".crewlet-thinking__status";
+const ELAPSED = ".crewlet-thinking__elapsed";
 const CARET = ".crewlet-prose--streaming";
 
 const running = {
@@ -112,7 +113,8 @@ function draw(t: TurnView, retryDisabledReason?: string) {
 
 test("says Thinking once, with no run chip and no placeholder, before the first step", () => {
   const { container } = draw(turn);
-  expect(container.querySelector(STATUS)!.textContent).toBe("Thinking, 2s");
+  expect(container.querySelector(STATUS)!.textContent).toBe("Thinking");
+  expect(container.querySelector(ELAPSED)!.textContent).toBe("2s");
   expect(container.querySelector('[class*="crewlet-skeleton"]')).toBeNull();
   expect(container.querySelector(".crewlet-run-chip")).toBeNull();
   // Announced once, through the indicator's own status region.
@@ -148,12 +150,45 @@ test("says Answering after a streaming answer, and draws no caret in it", () => 
   });
   expect(container.querySelector(CARET)).toBeNull();
   expect(container.querySelector(INDICATOR)).not.toBeNull();
-  expect(container.querySelector(STATUS)!.textContent).toBe("Answering, 2s");
+  expect(container.querySelector(STATUS)!.textContent).toBe("Answering");
+  expect(container.querySelector(ELAPSED)!.textContent).toBe("2s");
   const words = screen.getByText(/Both of your agents are idle/);
   expect(
     words.compareDocumentPosition(container.querySelector(INDICATOR)!) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
+});
+
+// A TICK CHANGES THE NUMBER ALONE: the words' line is the same node from one
+// second to the next, so its fade and its shimmer never start again, and the
+// time is its own part. Mutation: put the time back into the status words,
+// and the line is a new node every second.
+test("the clock's tick keeps the status line's node and changes only the time", () => {
+  const streaming: TurnView = {
+    ...turn,
+    phase: "working",
+    replies: [{ id: "m", text: "Both of your agents are idle." }],
+  };
+  const at = (now: string) => (
+    <Router>
+      <Thread
+        view={{ ...EMPTY, id: "c1", turns: [streaming] }}
+        now={Date.parse(now)}
+        on={on}
+        opened={new Set()}
+        onRetry={() => {}}
+        onReconnect={() => {}}
+      />
+    </Router>
+  );
+  const { container, rerender } = render(at("2026-10-24T09:41:07Z"));
+  const status = container.querySelector(STATUS)!;
+  const elapsed = container.querySelector(ELAPSED)!;
+  expect([status.textContent, elapsed.textContent]).toEqual(["Answering", "7s"]);
+  rerender(at("2026-10-24T09:41:08Z"));
+  expect(container.querySelector(STATUS)).toBe(status);
+  expect(container.querySelector(ELAPSED)).toBe(elapsed);
+  expect([status.textContent, elapsed.textContent]).toEqual(["Answering", "8s"]);
 });
 
 test("goes once the turn waits on the person or has ended", () => {
