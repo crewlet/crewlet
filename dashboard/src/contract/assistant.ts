@@ -308,7 +308,7 @@ type AssistantActionState =
 
 /** A call a browser action makes of the desktop bridge. */
 export type AssistantBrowserCall =
-  "browser.read" | "browser.act" | "browser.handoff" | "browser.end";
+  "browser.read" | "browser.act" | "browser.handoff" | "browser.end" | "browser.request";
 
 /** Why the desktop bridge refused a call: its own codes. */
 type AssistantBrowserCode =
@@ -1109,6 +1109,8 @@ export interface AssistantTurnRequest {
   desktop_browser?: boolean;
   /** Where the files the conversation's plan steps downloaded are now, as the desktop app says it. */
   held_files?: AssistantHeldFile[];
+  /** The desktop app's browser takes a site Ask Crewlet asks to use (`browser.request`). */
+  desktop_open?: boolean;
 }
 
 /** The most files a question reports (`wire.HeldFilesMax`). */
@@ -1188,6 +1190,9 @@ export interface AssistantBrowserReport {
   /** Files the tab holds for the plan's upload step, not yet saved there. */
   ready?: string[];
   downloads?: string[];
+  /** An allowed `browser.request`: the scope the rest of the turn works in, and its one site. */
+  scope_id?: string;
+  site?: string;
 }
 
 /** A page action's state after a report. */

@@ -414,7 +414,9 @@ function pageAction(frame: AssistantNarrowFrame): void {
     // A CALL OF THE DESKTOP BROWSER is the app's to run, never the screen's
     // (`browserActions.ts`); its report resumes the turn as a page's does.
     const at = generation;
-    void takeBrowserAction(action).then((reported) => {
+    void takeBrowserAction(action, {
+      turn: { conversation: frame.conversation_id, turn: frame.turn_id },
+    }).then((reported) => {
       if (reported && at === generation) rejoin(frame.turn_id);
     });
     return;
@@ -640,6 +642,8 @@ export async function send(
         // WHERE THE PLAN'S DOWNLOADED FILES ARE NOW, as the app holds them: the
         // model tells the person, never by a file's name.
         ...heldReport(id),
+        // A SITE OUTSIDE A PLAN STEP is asked for where the app's browser takes one.
+        ...(!browser && hasDesktop("browser.request") ? { desktop_open: true } : {}),
         page_context: page ? withView(page.context) : null,
         ...(mode === "ask" ? {} : { mode }),
         ...(attachments.length > 0 ? { attachments: attachments.map((a) => a.file_id) } : {}),

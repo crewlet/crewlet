@@ -428,13 +428,16 @@ func decodeCursor(cursor string) (*cursorAt, error) {
 
 // conversationColumns is every column a Conversation is read from, in
 // [Reader.scanConversation]'s order, the newest turn's state included, and
-// whether that turn is a browser run under way that waits on no change of
-// its own ([Conversation.LastTurnBrowsing]).
+// whether that turn is a browser run under way (a plan step's, or one that
+// asked to use a site: any browser call) that waits on no change of its own
+// ([Conversation.LastTurnBrowsing]).
 const conversationColumns = `c.id, c.owner_id, c.title_sealed, c.title_set_by, c.created_at, c.updated_at,
 	c.last_activity_at, c.turns, c.open_turn_id,
 	COALESCE((SELECT t.state FROM assistant_turns t WHERE t.conversation_id = c.id
 		ORDER BY t.seq DESC LIMIT 1), ''),
-	COALESCE((SELECT t.browser_plan != '' AND t.state IN ('running', 'waiting_for_approval')
+	COALESCE((SELECT (t.browser_plan != '' OR EXISTS (SELECT 1 FROM assistant_proposals b
+			WHERE b.turn_id = t.id AND b.scope = 'browser'))
+		AND t.state IN ('running', 'waiting_for_approval')
 		AND NOT EXISTS (SELECT 1 FROM assistant_proposals p WHERE p.turn_id = t.id
 			AND p.state = 'proposed' AND p.scope != 'browser')
 		FROM assistant_turns t WHERE t.conversation_id = c.id ORDER BY t.seq DESC LIMIT 1), 0)`

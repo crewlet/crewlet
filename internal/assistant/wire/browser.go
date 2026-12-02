@@ -224,10 +224,14 @@ const (
 	BrowserHandoff BrowserCall = "browser.handoff"
 	// BrowserEnd ends the step's scope (`browser.end`).
 	BrowserEnd BrowserCall = "browser.end"
+	// BrowserOpen asks the person, in the app, to let Ask Crewlet use one
+	// site outside a plan step (`browser.request`); allowed, the app's scope
+	// on that site binds the rest of the turn.
+	BrowserOpen BrowserCall = "browser.request"
 )
 
-// BrowserCalls are the four, in declaration order.
-var BrowserCalls = []BrowserCall{BrowserRead, BrowserAct, BrowserHandoff, BrowserEnd}
+// BrowserCalls are the five, in declaration order.
+var BrowserCalls = []BrowserCall{BrowserRead, BrowserAct, BrowserHandoff, BrowserEnd, BrowserOpen}
 
 // Valid reports whether c is a call this build makes.
 func (c BrowserCall) Valid() bool { return slices.Contains(BrowserCalls, c) }
@@ -284,6 +288,10 @@ type BrowserReport struct {
 	Attached  []string `json:"attached,omitempty"`
 	Ready     []string `json:"ready,omitempty"`
 	Downloads []string `json:"downloads,omitempty"`
+	// ScopeID and Site are the app's answer to an allowed browser.request:
+	// the scope the rest of the turn works in, and the one site it holds.
+	ScopeID *uuid.UUID `json:"scope_id,omitempty"`
+	Site    string     `json:"site,omitempty"`
 }
 
 // Files is how many files the report names.
@@ -306,6 +314,10 @@ func (b *BrowserReport) Validate() error {
 		return fmt.Errorf("%w: a browser page's address and title are one line each", ErrInvalid)
 	case b.Files() > BrowserMaxFiles:
 		return fmt.Errorf("%w: a browser report names at most %d files", ErrInvalid, BrowserMaxFiles)
+	}
+	if len(b.Site) > PageValueMaxBytes || strings.ContainsAny(b.Site, "/\\ \n\r@") ||
+		!utf8.ValidString(b.Site) {
+		return fmt.Errorf("%w: a browser request's site is one host name", ErrInvalid)
 	}
 	for _, name := range slices.Concat(b.Attached, b.Ready, b.Downloads) {
 		if name == "" || len(name) > BrowserFileNameMaxBytes || strings.ContainsAny(name, "/\\\n\r") ||

@@ -598,3 +598,39 @@ test("a live browser run of a replaced plan still shows its hand-off", () => {
   expect(screen.getByText("Replaced by a newer plan")).toBeTruthy();
   expect(screen.getByText("Sign in to Apple.")).toBeTruthy();
 });
+
+// A SITE'S RUN OUTSIDE A PLAN IS DRAWN IN ITS TURN as a plan step's run is
+// (ADR-0187): what it did, one row per action, with no run chip and no step's
+// words. Mutation: draw it as an ordinary turn's chip, and this fails.
+test("a site the person allowed is drawn in its turn with what the browser did", () => {
+  drawTurns([
+    {
+      ...turn,
+      phase: "browsing",
+      steps: [
+        {
+          ...running,
+          step_id: "s-1",
+          index: 1,
+          tool: "browser_open",
+          label: "Asking to use google.com in your browser",
+          state: "done",
+          summary: "Allowed google.com",
+        },
+        {
+          ...running,
+          step_id: "s-2",
+          index: 2,
+          tool: "browser_read",
+          label: "Reading the page",
+          state: "done",
+          summary: "Read the page",
+        },
+      ],
+    },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: /Used the browser \(2 actions\)/ }));
+  expect(screen.getByText("Allowed google.com")).toBeTruthy();
+  expect(screen.getByText("Read the page")).toBeTruthy();
+  expect(screen.queryByText(/Not done in your browser/)).toBeNull();
+});

@@ -173,6 +173,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	t.subjects = keep.Subjects
 	t.workOn(keep.Browser)
 	t.browserCalls = keep.BrowserCalls
+	t.desktopOpen, t.origin = keep.DesktopOpen, keep.Origin
 	var decision, screen, said string
 	call, browsing := browserCall(r)
 	switch {
@@ -190,8 +191,22 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 				b.Names = outlineNames(r.Browser.Outline)
 			}
 		}
+		free := t.browser == nil || t.browser.Plan == uuid.Nil
 		var over bool
-		decision, over = browserResult(r, t.boundary, upload, t.readAnswer)
+		decision, over = browserResult(r, t.boundary, upload, free, t.readAnswer)
+		// AN ALLOWED SITE BINDS THE REST OF THE TURN to the app's scope on it.
+		if call == wire.BrowserOpen {
+			allowed := "Allowed a site"
+			if r.Browser != nil && r.Browser.Site != "" {
+				allowed = "Allowed " + clipName(r.Browser.Site)
+			}
+			said = browserSaid(allowed, r)
+			if opened := openedScope(r.Browser, keep.Opening); opened != nil &&
+				r.State == wire.ProposalApplied {
+				t.workOn(opened)
+				over = false
+			}
+		}
 		if call == wire.BrowserEnd {
 			decision = joinBlocks(decision, s.settleRun(ctx, t, t.browser, r.State))
 		}
@@ -230,7 +245,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	s.track(t)
 	go t.run(loopRun{ //nolint:contextcheck // the turn's own lifetime (t.ctx, under the service's base), never the request's: a turn outlives the POST that started it
 		messages: messages, provider: provider, key: key, meter: meter,
-		tools: append(s.offeredTools(person, acts, false), browserTools(t.browser)...), steps: MaxRounds,
+		tools: append(s.offeredTools(person, acts, false), resumedBrowserTools(t)...), steps: MaxRounds,
 		timeout: TurnTimeout, decision: decision, screen: screen})
 	return wire.TurnAccepted{TurnID: r.Turn, StreamURL: StreamPath(r.Conversation, r.Turn),
 		AfterSeq: after}, nil

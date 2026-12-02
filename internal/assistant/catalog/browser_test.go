@@ -67,3 +67,27 @@ func TestABrowserStepNeverTakesAnAddressACredentialOrTheScope(t *testing.T) {
 		}
 	}
 }
+
+// BROWSER_OPEN OPENS ONLY A PUBLIC SITE (ADR-0187): https on a site's own host,
+// with no credentials, and never a loopback, private-network or link-local
+// machine, by address or by a local name, nor an address past the bound.
+// Mutation: accept http, a user name, a private address or a local name, and
+// a case fails.
+func TestBrowserOpenOpensOnlyAPublicSite(t *testing.T) {
+	t.Parallel()
+	for _, ok := range []string{"https://google.com", "https://www.google.com/search?q=crewlet",
+		"https://appstoreconnect.apple.com/access/integrations/api", "https://8.8.8.8/"} {
+		if _, err := catalog.OpenURL(ok); err != nil {
+			t.Errorf("OpenURL(%q) refused a public site: %v", ok, err)
+		}
+	}
+	for _, refused := range []string{"http://google.com", "https://user:pw@google.com",
+		"https://localhost/", "https://127.0.0.1/", "https://10.0.0.8/", "https://192.168.1.1/",
+		"https://169.254.169.254/latest", "https://[::1]/", "https://[fe80::1]/", "https://intranet/",
+		"https://printer.local/", "https://db.internal/", "https://router.home.arpa/",
+		"javascript:alert(1)", "https://" + strings.Repeat("a", catalog.OpenURLMaxBytes) + ".com"} {
+		if _, err := catalog.OpenURL(refused); err == nil {
+			t.Errorf("OpenURL(%q) accepted an address browser_open never opens", refused)
+		}
+	}
+}

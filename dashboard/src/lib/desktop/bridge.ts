@@ -21,6 +21,7 @@ export const DESKTOP_METHODS = [
   "file.export",
   "appearance.set",
   "browser.show",
+  "browser.request",
 ] as const;
 export type DesktopMethod = (typeof DESKTOP_METHODS)[number];
 
@@ -162,6 +163,15 @@ export interface MethodArgs {
   "appearance.set": Appearance;
   /** Brings the browser forward as it is, without loading anything. */
   "browser.show": Record<string, never>;
+  /**
+   * Asks to use the browser on one site, outside a plan step: the person
+   * answers in the app (allow once, always for this site, or no), never in a
+   * page. Allowed, the browser opens `url` and the answer is a scope on that
+   * site only, with the same rules as a plan step's (risky steps always ask).
+   * A site the person always allows is granted without asking again; they
+   * take it back under Manage allowed sites.
+   */
+  "browser.request": { url: string; reason: string };
 }
 
 /** A dashboard's look: light, dark or the computer's, and a kit theme by its id. */
@@ -200,6 +210,7 @@ export interface MethodResults {
   "file.export": { saved: true; name: string };
   "appearance.set": { applied: true };
   "browser.show": { shown: true };
+  "browser.request": { scopeId: string; site: string; always: boolean };
 }
 
 export interface EventPayloads {

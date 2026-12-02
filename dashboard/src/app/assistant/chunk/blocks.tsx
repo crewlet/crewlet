@@ -931,6 +931,7 @@ function useBrowserWaiting(turn: string): BrowserWaiting | null {
 
 /** The calls that worked the person's browser, the rows of a run's action list. */
 const ACTION_TOOLS: ReadonlySet<string> = new Set([
+  "browser_open",
   "browser_read",
   "browser_act",
   "browser_handoff",
@@ -989,11 +990,14 @@ export function RunInStep({
   run,
   on,
   plans,
+  inPlan = true,
 }: {
   turn: TurnView;
   run: AssistantPlanRun | undefined;
   on: CardHandlers;
   plans: ThreadPlans | undefined;
+  /** Drawn in its plan step, which says how it ended; a site's run outside one says nothing of a step. */
+  inPlan?: boolean;
 }) {
   const live = isOpen(turn.phase);
   const rows = browserRowsOf(turn.steps);
@@ -1074,7 +1078,7 @@ export function RunInStep({
           plans={plans}
         />
       ))}
-      {live ? null : recorded?.outcome === RAN ? (
+      {live || !inPlan ? null : recorded?.outcome === RAN ? (
         <Text variant="caption" tone="secondary" as="span">
           Done in your browser: {recorded.said}
         </Text>

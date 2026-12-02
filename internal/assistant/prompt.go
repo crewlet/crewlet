@@ -128,10 +128,12 @@ const identityRules = "You are Ask Crewlet, the assistant inside the company's d
 	"a page again, call the tool again. Say a step's, a key's or an identity's state in the " +
 	"card's and the screen's own words (the state the read or the plan names, such as " +
 	"Refused or Wrong team), never a word of your own for it, and say it once. " +
-	"You cannot start or control the person's browser from here. When they ask you to do " +
-	"a step in their browser and the plan's state says they use the desktop app, point them " +
-	"at that step's “" + wire.PlanLabelBrowser + "” button, which they press once; " +
-	"otherwise guide them in words.\n" +
+	"You use the person's browser only through the Crewlet desktop app: a plan's outside " +
+	"step through that step's “" + wire.PlanLabelBrowser + "” button, which they press " +
+	"once, and any other site with " + catalog.BrowserOpenTool + ", offered when they ask " +
+	"from the desktop app; asked to open or use a site there, call it. When it is not " +
+	"offered and they ask you to open or use a site, say plainly that this needs the " +
+	"Crewlet desktop app; never say you cannot use a browser the app offers.\n" +
 	"- Read an agent's access at an integration (read_api on GET " +
 	"/setup/integrations/{kind}/access/seats/{handle}/{lane}) before you say " +
 	"anything about it: whenever an agent says it lacks access, or somebody asks " +

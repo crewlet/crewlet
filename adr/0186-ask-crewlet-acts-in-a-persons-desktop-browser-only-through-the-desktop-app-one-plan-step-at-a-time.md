@@ -29,6 +29,9 @@
   - `internal/assistant.TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool`
   - `internal/assistant.TestAReplacedPlanIsNotWorkedInTheBrowser`
   - `internal/assistant/plan.TestAGoalPlansBrowserStepHandsItsFileToTheStepWhosePageTakesIt`
+  - `internal/assistant.TestTheModelIsToldWhereAStepsDownloadedFileIs`
+  - `internal/assistant.TestABrowserRunsRowsSayWhatEachCallDid`
+- **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
 ## The decision
@@ -96,16 +99,25 @@ the person's say over every risky step there.
 - **A file the step downloads goes to the plan's next page that takes it,
   never the model.** The engine names that step from the page's own setup as
   the person reads it (a setup form's file field, an agent's identity sheet),
-  never from a step's words. The desktop app hands the file to the dashboard
-  alone, which asks the app to keep its copy meanwhile and holds the file,
-  for its plan and for at most the app's hold, until that step's own button
-  opens its form or sheet with the file in place, as a person choosing it
-  would; the person saves it with that
-  page's own button (ADR-0183), and only then is the app told it was taken. A
-  file no step takes stays with the app, which saves it to the person's
-  Downloads, as it does a held one the person has not saved in time. The
-  report names the file and where it went, and the model reads the name
-  fenced as the site's.
+  never from a step's words. The desktop app holds the file (thirty minutes
+  for one the dashboard asks it to keep) and answers for it across a reload;
+  the dashboard keeps only where it goes and where it is now, reads its bytes
+  from the app when a page takes them, and says on the step where the file
+  is: held by the app until a time, with a copy to Downloads the person can
+  ask for, or in Downloads under the name it went there with. That step's own
+  button opens its form or sheet with the file in place, as a person choosing
+  it would, or, where the person chose to let Crewlet work the plan, saves an
+  identity sheet's key from the step through that sheet's own save; either
+  way the save is the person's press (ADR-0183), and only then is the app
+  told it was taken. A file no step takes stays with the app, which saves it
+  to the person's Downloads. The report names the file and where it went, and
+  the model reads the name fenced as the site's; a later question tells the
+  model where a step's file is, by its step and never by its name.
+- **The person chooses how a plan is worked.** A plan whose steps the browser
+  can work asks once, Let Crewlet do it or Guide me, kept in the plan's state
+  and switchable; each mode draws its own actions, and neither weakens a gate:
+  every browser step starts at the person's press and every change waits on
+  its approval. The model is told the step's button in the mode chosen.
 
 ## Why the obvious alternatives are wrong
 

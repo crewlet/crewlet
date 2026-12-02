@@ -40,7 +40,9 @@ import { clipUtf8 } from "~/lib/clip.ts";
 import type { BrowserAction } from "~/lib/desktop/bridge.ts";
 import { hasDesktop, invokeDesktop, isDesktopError } from "~/lib/desktop/desktop.ts";
 import {
+  bindTurn,
   endScope,
+  holdScope,
   noteFile,
   scopeEnded,
   scopesOfTurn,
@@ -57,6 +59,7 @@ const CALLS: readonly AssistantBrowserCall[] = [
   "browser.act",
   "browser.handoff",
   "browser.end",
+  "browser.request",
 ];
 
 /** Whether an action names a browser call. */
@@ -89,6 +92,11 @@ const taken = new Set<string>();
 export interface BrowserActionDeps {
   report?: (actionId: string, body: AssistantActionReport, opKey: string) => Promise<unknown>;
   wait?: (ms: number) => Promise<void>;
+  /**
+   * The turn the call belongs to and its conversation: a site the person
+   * allows (`browser.request`) is a scope this tab holds for that turn.
+   */
+  turn?: { conversation: string; turn: string };
 }
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -105,7 +113,9 @@ function page(url: string, title: string): Pick<AssistantBrowserReport, "url" | 
  * answers, or a hand-off the person never finished.
  */
 function windowOf(call: AssistantBrowserCall): number {
-  return call === "browser.handoff"
+  // THE PERSON'S OWN ANSWER, a hand-off's Continue or a site's Allow, takes
+  // the person's window.
+  return call === "browser.handoff" || call === "browser.request"
     ? ASSISTANT_BROWSER_HANDOFF_WINDOW_MS
     : ASSISTANT_BROWSER_STEP_WINDOW_MS;
 }
@@ -131,9 +141,27 @@ async function run(
   call: AssistantBrowserCall,
   scopeId: string,
   payload: Record<string, unknown>,
+  turn: BrowserActionDeps["turn"],
 ): Promise<AssistantBrowserReport> {
   try {
     switch (call) {
+      case "browser.request": {
+        // THE APP ASKS THE PERSON, in its own area: allowed, its scope on the
+        // one site is this tab's, for the turn that asked (ADR-0187).
+        const url = String(payload.url);
+        const allowed = await invokeDesktop("browser.request", {
+          url,
+          reason: String(payload.reason),
+        });
+        holdScope({ scopeId: allowed.scopeId, kind: "", upload: null });
+        if (turn) {
+          // ANOTHER SITE IS ANOTHER SCOPE: the turn's earlier one is over.
+          for (const earlier of scopesOfTurn(turn.turn)) void endScope(earlier);
+          bindTurn(allowed.scopeId, turn.conversation, turn.turn);
+        }
+        notePageMoved(allowed.scopeId, { url, title: allowed.site, loading: true });
+        return { scope_id: allowed.scopeId, site: allowed.site, url: clipUtf8(url, URL_MAX_BYTES) };
+      }
       case "browser.read": {
         // THE STILL IS THE TAB'S, for the live page card: never in the report.
         const snap = await invokeDesktop("browser.read", {
@@ -232,7 +260,7 @@ export async function takeBrowserAction(
   // A SCOPE THIS TAB SAW END is over for the engine too, never run again.
   const answered = scopeEnded(scopeId)
     ? { code: "unavailable" as const }
-    : await withinWindow(run(action.name, scopeId, payload), windowOf(action.name));
+    : await withinWindow(run(action.name, scopeId, payload, deps.turn), windowOf(action.name));
   // PAST THE REPORT WINDOW the tab ends the step's scope, which cancels a
   // hand-off or a question still waiting in the app, and reports that.
   const answer: AssistantBrowserReport = answered ?? { code: "cancelled" };

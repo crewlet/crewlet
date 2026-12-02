@@ -77,7 +77,7 @@ import { locksTheBox, refusalLines } from "./bounce.ts";
 import { SentAttachments } from "./files.tsx";
 import { Answer } from "./reads.tsx";
 import { changedNothing } from "./pageActions.ts";
-import { isOpen, proposalOf, type ConversationView, type TurnView } from "./turn.ts";
+import { isBrowserRun, isOpen, proposalOf, type ConversationView, type TurnView } from "./turn.ts";
 
 /** How long a reconnect may run before the drawer offers to try again by hand. */
 export const RECONNECT_PATIENCE_MS = 30_000;
@@ -216,6 +216,7 @@ function Turn({
   const chip = runChipOf(turn, now);
   const steps = stepsOf(turn, technical);
   const thinking = thinkingOf(turn, now);
+  const siteRun = !turn.browser && isBrowserRun(turn);
   // EACH ANSWER'S CARDS ARE ONE ARRAY while the turn's cards are, so an
   // answer works out its reads and its mentions once per change of its cards,
   // never on every render (a running turn's clock renders it every second).
@@ -280,6 +281,10 @@ function Turn({
         >
           {refusalLines(turn, inBox, now)}
         </LimitCallout>
+      ) : siteRun ? (
+        // A SITE THE PERSON ALLOWED (ADR-0187) is drawn as a plan step's run
+        // is: what it needs, its page and what it did, in the turn itself.
+        <RunInStep turn={turn} run={undefined} on={on} plans={plans} inPlan={false} />
       ) : turn.steps.length > 0 ? (
         <RunChip state={chip.state} title={chip.title} meta={chip.meta} defaultOpen={false}>
           {steps.length > 0 ? <StepList label="Steps" steps={steps} /> : undefined}
@@ -308,7 +313,7 @@ function Turn({
       ))}
       {/* ONE ELEMENT FOR THE WHOLE RUN, in a slot of its own, so its status
           region is announced once and only its words change. */}
-      {thinking ? <ThinkingIndicator status={thinking.status} /> : null}
+      {thinking && !siteRun ? <ThinkingIndicator status={thinking.status} /> : null}
       {turn.phase === "stopped" ? (
         <ReplyProse text={`Stopped. ${consequenceOf(turn)}`} dimmed />
       ) : null}

@@ -146,6 +146,13 @@ type turn struct {
 	// held are where the files the conversation's plan steps downloaded are
 	// now ([wire.TurnRequest.HeldFiles]).
 	held []wire.HeldFile
+	// desktopOpen offers browser_open, and origin is the engine's own host,
+	// which it never opens ([wire.TurnRequest.DesktopOpen]).
+	desktopOpen bool
+	origin      string
+	// opening is the address browser_open asked to use, which the app's
+	// allowed scope opens at ([openedScope]).
+	opening string
 }
 
 // asked is what this turn's question says about where the person works card
@@ -916,6 +923,12 @@ type parked struct {
 	// turn has made of it so far.
 	Browser      *browserScope `json:"browser,omitempty"`
 	BrowserCalls int           `json:"browser_calls,omitempty"`
+	// DesktopOpen and Origin keep browser_open offered, and the engine's own
+	// host refused, across a resumed segment ([turn.desktopOpen]).
+	DesktopOpen bool   `json:"desktop_open,omitempty"`
+	Origin      string `json:"origin,omitempty"`
+	// Opening is the address a browser_open the segment parked on asked to use.
+	Opening string `json:"opening,omitempty"`
 }
 
 // parkedTail is how many frames a segment tells after its park record has
@@ -932,7 +945,8 @@ func (t *turn) park(ctx context.Context, res *toolloop.Result) error {
 		PendingTool: res.PendingToolName, Steps: t.steps, Cards: t.cards, Count: t.messages,
 		Boundary: string(t.boundary), Seq: t.log.Last() + parkedTail + uint64(len(t.afterPark)),
 		Page: t.page, Outside: string(t.outside), Subjects: t.subjects, Planned: t.planned,
-		Browser: t.browser, BrowserCalls: t.browserCalls}
+		Browser: t.browser, BrowserCalls: t.browserCalls, DesktopOpen: t.desktopOpen,
+		Origin: t.origin, Opening: t.opening}
 	if t.anchor != uuid.Nil {
 		keep.Anchor = t.anchor.String()
 	}

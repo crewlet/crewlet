@@ -159,6 +159,15 @@
 // recorded on the plan's state once validated (settleRun), and an answer that
 // leaves the step open is sent back once (reviewBrowser).
 //
+// # A site the person allows, outside a plan step (ADR-0187)
+//
+// A question from the desktop app whose browser takes a site is offered
+// browser_open, never on a turn a plan step bound: the address is held to a
+// public site's https host ([catalog.OpenURL], never the engine's own), the
+// call parks the turn on the app's browser.request, and the person's answer
+// in the app is the gate. An allowed site's scope binds the rest of the turn
+// (openedScope) under a plan step's rules, with no plan to record on.
+//
 // # The active plan
 //
 // A conversation's active plan is the plan of its newest plan card

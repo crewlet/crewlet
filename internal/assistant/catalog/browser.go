@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/netip"
+	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,10 +27,14 @@ import (
 // bridge; the turn waits on the tab's report. The scope is the turn's, never
 // an argument: the model names what to do on the page and nothing about where.
 //
-// NO ADDRESS IS EVER THE MODEL'S (ADR-0061): the scope opens at the step's own
-// vendor page, and a step moves only by the page's own links and controls, so
-// `navigate` is not offered. A credential is never typed: signing in and a
-// secret are the person's, through browser_handoff.
+// NO ADDRESS IS EVER THE MODEL'S IN A PLAN STEP (ADR-0061): the scope opens at
+// the step's own vendor page, and a step moves only by the page's own links
+// and controls, so `navigate` is not offered. A credential is never typed:
+// signing in and a secret are the person's, through browser_handoff.
+//
+// OUTSIDE A PLAN STEP (ADR-0187) the one address the model names is the site
+// it asks to use, with browser_open: held to [OpenURL] before it reaches the
+// tab, and opened only once the person allows that one site in the app.
 
 // The browser tools' names.
 const (
@@ -35,7 +42,98 @@ const (
 	BrowserActTool     = "browser_act"
 	BrowserHandoffTool = "browser_handoff"
 	BrowserEndTool     = "browser_end"
+	BrowserOpenTool    = "browser_open"
 )
+
+// OpenURLMaxBytes is the longest address browser_open takes.
+const OpenURLMaxBytes = 2048
+
+// openWhyMaxChars is the longest reason browser_open shows the person.
+const openWhyMaxChars = 200
+
+// localSuffixes are host name endings that name a machine on the person's own
+// network, never a site.
+var localSuffixes = []string{".localhost", ".local", ".internal", ".lan", ".home.arpa", ".corp"}
+
+// OpenURL is raw as browser_open may open it, or why not: an https address on
+// a public site's host, with no credentials, no loopback, private-network or
+// link-local host (an IP literal or a local name), and at most
+// [OpenURLMaxBytes]. The engine's own origin is the caller's to refuse, since
+// only it knows which that is.
+func OpenURL(raw string) (*url.URL, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > OpenURLMaxBytes {
+		return nil, fmt.Errorf("url is an https address of at most %d bytes", OpenURLMaxBytes)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.Opaque != "" {
+		return nil, fmt.Errorf("url is an https address on a site's own host")
+	}
+	if u.User != nil {
+		return nil, fmt.Errorf("url carries no user name or password")
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if !addr.IsGlobalUnicast() || addr.IsPrivate() || addr.Is4In6() {
+			return nil, fmt.Errorf("url names a machine on a private or local network, never a site")
+		}
+		return u, nil
+	}
+	if host == "localhost" || !strings.Contains(host, ".") ||
+		slices.ContainsFunc(localSuffixes, func(s string) bool { return strings.HasSuffix(host, s) }) {
+		return nil, fmt.Errorf("url names a machine on the person's own network, never a site")
+	}
+	return u, nil
+}
+
+// OpenTool is browser_open: offered on a question asked from the desktop app
+// whose browser takes a site (`desktop_open`), never in [Tools] or
+// [BrowserTools].
+func OpenTool() Tool {
+	t, err := openTool()
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+var openTool = sync.OnceValues(func() (Tool, error) {
+	t := Tool{
+		Name: BrowserOpenTool, Phrase: "open a site in your browser",
+		Description: "Ask to use one website in the person's Crewlet desktop browser, outside a " +
+			"plan step, when they ask you to open or use a site. The app asks them (allow " +
+			"once, always for this site, or no) and, allowed, opens url there; you then work " +
+			"the page with browser_read and browser_act, and end with browser_end. url is the " +
+			"https address on the site's own host; why is one short sentence the app shows " +
+			"them. Another site needs another browser_open.",
+		schema: object([]string{"url", "why"}, map[string]*schema{
+			"url": chars("The https address to open, on the site's own host.", OpenURLMaxBytes),
+			"why": chars("Why, in one short sentence the app shows the person.", openWhyMaxChars),
+		}),
+		Label: func(a map[string]any) string {
+			if u, err := OpenURL(Args(a).String("url")); err == nil {
+				return "Asking to use " + u.Hostname() + " in your browser"
+			}
+			return "Asking to use a site in your browser"
+		},
+		Build: func(a map[string]any) (exec.Request, error) {
+			u, err := OpenURL(Args(a).String("url"))
+			if err != nil {
+				return exec.Request{}, err
+			}
+			why := strings.Join(strings.Fields(Args(a).String("why")), " ")
+			if why == "" || redact.Secrets(why) != why {
+				return exec.Request{}, fmt.Errorf("why is one short sentence, with no credential")
+			}
+			return browserRequest(wire.BrowserOpen, map[string]any{"url": u.String(), "reason": why})
+		},
+	}
+	t.Kind, t.Tier = KindBrowser, TierPageLocal
+	t.Source, t.Trust, t.Fence = provenance.SourceBrowserPage, provenance.TrustExternal, true
+	t.Parameters = t.schema.JSON()
+	t.Preview = browserPreview(t)
+	return t, nil
+})
 
 // browserKeys are the keys a press may send: the bridge's own list.
 var browserKeys = []string{"Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft",
@@ -60,6 +158,8 @@ func BrowserCallOf(tool string) (wire.BrowserCall, bool) {
 		return wire.BrowserHandoff, true
 	case BrowserEndTool:
 		return wire.BrowserEnd, true
+	case BrowserOpenTool:
+		return wire.BrowserOpen, true
 	}
 	return "", false
 }

@@ -270,3 +270,45 @@ test("a reported name is the file's base name on one line", () => {
   expect(reportedName("C:\\Users\\a\\key\nname.p8")).toBe("key name.p8");
   expect(reportedName("")).toBe("download");
 });
+
+// A SITE THE PERSON ALLOWS IS THIS TAB'S SCOPE FOR THE TURN (ADR-0187): the app
+// asks them itself (browser.request, no click needed), its answer is reported
+// as the scope and its one site, and the turn's later calls run in that scope.
+// A refusal reports the app's code. Mutation: report before the app answers,
+// or leave the scope unbound to the turn, and this fails.
+test("a site the person allows is reported as its scope, held for the turn that asked", async () => {
+  const allowed = "7a1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+  const invoke = app(["browser.request"], async () => ({
+    scopeId: allowed,
+    site: "google.com",
+    always: false,
+  }));
+  const turn = { conversation: "c1", turn: "t-open" };
+  expect(
+    await takeBrowserAction(
+      action("browser.request", { url: "https://google.com/", reason: "To search." }, "o-1"),
+      { report, wait, turn },
+    ),
+  ).toBe(true);
+  expect(invoke).toHaveBeenCalledWith("browser.request", {
+    url: "https://google.com/",
+    reason: "To search.",
+  });
+  const done = reports.at(-1)!;
+  expect(done.state).toBe("applied");
+  expect(done.browser).toMatchObject({ scope_id: allowed, site: "google.com" });
+  expect(scopeOf(allowed)?.turn).toBe("t-open");
+  reports.length = 0;
+  app(["browser.request"], async () => {
+    throw { name: "CrewletDesktopError", code: "denied", message: "no" };
+  });
+  await takeBrowserAction(
+    action("browser.request", { url: "https://x.com/", reason: "r" }, "o-2"),
+    {
+      report,
+      wait,
+      turn,
+    },
+  );
+  expect(reports.at(-1)).toMatchObject({ state: "blocked", browser: { code: "denied" } });
+});

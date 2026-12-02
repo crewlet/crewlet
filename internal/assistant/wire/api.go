@@ -40,6 +40,10 @@ type TurnRequest struct {
 	// HeldFiles are where the files the conversation's plan steps downloaded
 	// are now, as the desktop app says it, so the model can tell the person.
 	HeldFiles []HeldFile `json:"held_files,omitempty"`
+	// DesktopOpen says the desktop app's browser takes a site Ask Crewlet asks
+	// to use outside a plan step (`browser.request`, ADR-0187): browser_open
+	// is offered.
+	DesktopOpen bool `json:"desktop_open,omitempty"`
 }
 
 // TurnInput is the person's question.

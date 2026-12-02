@@ -145,7 +145,10 @@ test("a browser call's frame goes to the browser runner, and the turn is read ag
     },
   } as unknown as AssistantNarrowFrame);
   await eventually(() => expect(streams).toHaveLength(2));
-  expect(takeBrowserAction).toHaveBeenCalledWith(expect.objectContaining({ name: "browser.read" }));
+  expect(takeBrowserAction).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "browser.read" }),
+    expect.objectContaining({ turn: expect.objectContaining({ turn: expect.any(String) }) }),
+  );
   expect(takeAction).not.toHaveBeenCalled();
 });
 

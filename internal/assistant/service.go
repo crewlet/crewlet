@@ -343,6 +343,11 @@ type TurnStart struct {
 	// HeldFiles are where the files the conversation's plan steps downloaded
 	// are now ([wire.TurnRequest.HeldFiles]): words only.
 	HeldFiles []wire.HeldFile
+	// DesktopOpen offers browser_open ([wire.TurnRequest.DesktopOpen]), and
+	// Origin is the host the question was asked on, the engine's own, which
+	// browser_open never opens.
+	DesktopOpen bool
+	Origin      string
 }
 
 // TurnID is the turn a question asked under the operation key starts: the
@@ -561,6 +566,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		t.subjects = append(t.subjects, browser.Integration)
 	}
 	t.question, t.desktop, t.held = ts.Input, ts.DesktopBrowser, ts.HeldFiles
+	t.desktopOpen, t.origin = ts.DesktopOpen, ts.Origin
 	t.seePerson(history.Messages, input, ts.Page)
 	t.brief.on = briefing
 	var chip *wire.PageChip
@@ -619,6 +625,11 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 
 	c, organization := s.company()
 	tools := append(s.offeredTools(ts.Person, acts, briefing), browserTools(browser)...)
+	// A SITE OUTSIDE A PLAN STEP is asked for only from the desktop app whose
+	// browser takes one, and never on a turn a plan step's press bound.
+	if ts.DesktopOpen && browser == nil && !briefing {
+		tools = append(tools, catalog.OpenTool())
+	}
 	earlier := historyEntries(history, ts.Person)
 	t.used(historyApps(earlier))
 	summary := summaryOf(history, ts.Person)

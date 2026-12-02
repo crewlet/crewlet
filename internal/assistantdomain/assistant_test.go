@@ -323,6 +323,22 @@ func TestAListingReadsABrowserRunAsOneStateUntilItEnds(t *testing.T) {
 	if browsing(asking) {
 		t.Error("a browser run waiting on a change of its own still reads browsing")
 	}
+	// A SITE'S RUN OUTSIDE A PLAN (ADR-0187) is a browser run from its first call.
+	site := n.conversation(c, "")
+	opened := n.openTurn(c, site)
+	if _, err := n.writer.CreateProposal(t.Context(), fresh(c), assistantdomain.NewProposal{
+		Turn: opened, Proposal: uuid.New(), Tool: "browser_open", Scope: wire.ScopeBrowser,
+		Method: proposal.BrowserMethod, Path: proposal.BrowserActionPath + string(wire.BrowserOpen),
+		Body: []byte(`{"url":"https://google.com"}`), RequestDigest: hex64("b"),
+		Digest: "sha256:" + hex64("e"), OpKey: op("open"), Card: proposalCard(uuid.New()),
+		SourceRevision: uuid.NewString(), ExpiresAt: monday.Add(15 * time.Minute),
+	}); err != nil {
+		t.Fatalf("record the site's call: %v", err)
+	}
+	park(opened)
+	if !browsing(site) {
+		t.Error("a turn parked on its browser_open is not browsing")
+	}
 	plain := n.conversation(c, "")
 	park(n.openTurn(c, plain))
 	if browsing(plain) {

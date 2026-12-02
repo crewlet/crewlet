@@ -349,6 +349,24 @@ export const BROWSER_RUN = "Working in your browser";
 /** What a browser run says while it waits on the person: a hand-off, or the app asking. */
 export const NEEDS_INPUT = "Needs your input";
 
+/** The calls that work the person's desktop browser, a plan step's or a site's they allowed. */
+const BROWSER_CALLS: ReadonlySet<string> = new Set([
+  "browser_open",
+  "browser_read",
+  "browser_act",
+  "browser_handoff",
+  "browser_end",
+]);
+
+/**
+ * Whether `turn` is a browser run: bound to a plan step's browser by the
+ * person's press, or one that asked to use a site in the desktop browser
+ * (ADR-0187), from its first browser call.
+ */
+export function isBrowserRun(turn: Pick<TurnView, "browser" | "steps">): boolean {
+  return turn.browser !== undefined || turn.steps.some((s) => BROWSER_CALLS.has(s.tool));
+}
+
 /** The phases a bound turn reads as its one browser run. */
 const RUN_PHASES: ReadonlySet<TurnPhase> = new Set([
   "thinking",
@@ -363,7 +381,7 @@ const RUN_PHASES: ReadonlySet<TurnPhase> = new Set([
  * only while a change of its own waits on the person. Any other turn as it is.
  */
 function asRun(turn: TurnView): TurnView {
-  if (!turn.browser || !RUN_PHASES.has(turn.phase)) return turn;
+  if (!isBrowserRun(turn) || !RUN_PHASES.has(turn.phase)) return turn;
   const phase: TurnPhase = waitsOnPerson(turn) ? "awaiting_approval" : "browsing";
   return phase === turn.phase ? turn : { ...turn, phase };
 }
