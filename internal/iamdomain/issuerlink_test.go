@@ -1,0 +1,233 @@
+package iamdomain_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// testIssuer is the issuer every link here is made at.
+const testIssuer = "https://id.example.com"
+
+// issuerBlind is the blind a subject at testIssuer is linked by, under this
+// rig's key, as the sign-in surface derives it.
+func issuerBlind(t *testing.T, subject string) string {
+	t.Helper()
+	blinder, err := iamdomain.NewBlinder(testBlindKey)
+	if err != nil {
+		t.Fatalf("blinder: %v", err)
+	}
+	blind, err := blinder.IssuerSubject(testIssuer, subject)
+	if err != nil {
+		t.Fatalf("blind: %v", err)
+	}
+	return blind
+}
+
+// redeemLinked redeems an invitation as a redemption through the issuer does:
+// the subject's link and no password.
+func redeemLinked(t *testing.T, rig *writeRig, issued iamdomain.InviteIssued,
+	address, seat, blind string, password bool) (string, error) {
+
+	t.Helper()
+	person := uuid.Must(uuid.NewV7()).String()
+	in := iamdomain.Redemption{
+		PersonID: person, Stage: iam.StageActive,
+		Name: "A joiner", Email: address, Login: iam.LoginFromAddress(address),
+		Issuer: blind, Grants: []iam.Grant{iam.GrantWorklet},
+		Invitation: issued.ID, InvitationSecret: issued.Secret, Seat: seat,
+		OpID: "invite:" + issued.ID, Reason: "redeemed an invitation",
+	}
+	if password {
+		in.Password = aPassword()
+	}
+	return person, rig.draining(func() error {
+		_, err := nodeWriter(rig).Redeem(t.Context(), in)
+		return err
+	})
+}
+
+// AN INVITATION REDEEMED THROUGH THE ISSUER ENROLS ITS PERSON HOLDING THE LINK
+// AND NO PASSWORD, AND A SUBJECT HAS ONE HOLDER (ADR-0185). The link is a
+// directory value decided in the redemption's own snapshot, so a second
+// invitation redeemed for the same subject is refused naming the first holder
+// and enrols nobody; a redemption carrying both a password and a link is
+// refused, since the surface vouched for exactly one.
+//
+// Mutation: drop the issuer from the enrolment's taken checks and the second
+// redemption lands; write the column from anything but the record's holds and
+// the sighting finds nobody.
+func TestARedemptionThroughTheIssuerHoldsItsLink(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	blind := issuerBlind(t, "subject-priya")
+	first, err := inviteFor(t, rig, "priya@example.com", rig.vacantSeat("platform-lead"))
+	if err != nil {
+		t.Fatalf("invite: %v", err)
+	}
+	priya, err := redeemLinked(t, rig, first, "priya@example.com", "platform-lead", blind, false)
+	if err != nil {
+		t.Fatalf("redeem through the issuer: %v", err)
+	}
+	rig.drain()
+	held, err := rig.reader(t).PersonByIssuer(t.Context(), blind)
+	if err != nil || held.ID != priya {
+		t.Fatalf("the subject resolves to %+v (%v), want the redeemer", held, err)
+	}
+	if len(held.Credentials) != 0 {
+		t.Errorf("the redeemer holds %v, want no credential: no password was chosen", held.Credentials)
+	}
+	if other, err := rig.reader(t).PersonByIssuer(t.Context(), issuerBlind(t, "subject-other")); err != nil ||
+		other.ID != "" {
+		t.Errorf("another subject resolves to %+v (%v), want nobody", other, err)
+	}
+
+	second, err := inviteFor(t, rig, "omar@example.com", rig.vacantSeat("data-lead"))
+	if err != nil {
+		t.Fatalf("invite: %v", err)
+	}
+	_, err = redeemLinked(t, rig, second, "omar@example.com", "data-lead", blind, false)
+	var taken *iamdomain.ErrTaken
+	if !errors.As(err, &taken) || taken.Field != iamdomain.UniqueIssuer || taken.Person != priya {
+		t.Fatalf("a second redemption for the subject answered %v, want it taken by %s", err, priya)
+	}
+	rig.drain()
+	if got := rig.column(`SELECT id FROM iam_people WHERE login = ?`, "omar"); len(got) != 0 {
+		t.Errorf("the refused redemption enrolled %v", got)
+	}
+
+	third, err := inviteFor(t, rig, "lena@example.com", rig.vacantSeat("ops-lead"))
+	if err != nil {
+		t.Fatalf("invite: %v", err)
+	}
+	if _, err = redeemLinked(t, rig, third, "lena@example.com", "ops-lead",
+		issuerBlind(t, "subject-lena"), true); !errors.Is(err, iamdomain.ErrInvalid) {
+		t.Errorf("a redemption carrying a password and a link answered %v, want ErrInvalid", err)
+	}
+}
+
+// A LINK IS A DIRECTORY VALUE WITH ONE HOLDER, set and cleared as post-state:
+// a subject somebody holds is refused naming them, linking what is held writes
+// no record, a service account holds none, clearing frees it at once, and a
+// removal frees it with the row. The directory listing says who is linked and
+// never the link.
+//
+// Mutation: publish the link on the person's own subject, or skip the taken
+// check, and dana takes sarah's subject.
+func TestALinkIsADirectoryValueWithOneHolder(t *testing.T) {
+	t.Parallel()
+	rig := newIdentityRig(t)
+	blind := issuerBlind(t, "subject-sarah")
+	set := func(person, blind, op string) (statelog.Result, error) {
+		var result statelog.Result
+		err := rig.during(func() error {
+			var err error
+			result, err = rig.writer.SetIssuerLink(t.Context(), iamdomain.IssuerLinkEdit{
+				PersonID: person, Issuer: blind, OpID: op, Reason: "linked"})
+			return err
+		})
+		return result, err
+	}
+	resolves := func(want string) {
+		t.Helper()
+		rig.drain()
+		held, err := rig.reader(t).PersonByIssuer(t.Context(), blind)
+		if err != nil || held.ID != want {
+			t.Errorf("the subject resolves to %q (%v), want %q", held.ID, err, want)
+		}
+	}
+
+	if _, err := set(rig.sarah, blind, "op-link-sarah"); err != nil {
+		t.Fatalf("link sarah: %v", err)
+	}
+	resolves(rig.sarah)
+
+	_, err := set(rig.dana, blind, "op-link-dana")
+	var taken *iamdomain.ErrTaken
+	if !errors.As(err, &taken) || taken.Field != iamdomain.UniqueIssuer || taken.Person != rig.sarah {
+		t.Errorf("linking dana to sarah's subject answered %v, want it taken by sarah", err)
+	}
+	resolves(rig.sarah)
+
+	end, err := rig.log.End(t.Context())
+	if err != nil {
+		t.Fatalf("the log's end: %v", err)
+	}
+	if result, err := set(rig.sarah, blind, "op-link-again"); err != nil ||
+		result.Outcome != statelog.OutcomeApplied || result.Position.Seq != 0 {
+		t.Errorf("linking what is held answered %+v (%v), want applied at no position", result, err)
+	}
+	if after, err := rig.log.End(t.Context()); err != nil || after != end {
+		t.Errorf("the log moved from %d to %d for a link that changes nothing", end, after)
+	}
+
+	if _, err := set(rig.machine, issuerBlind(t, "subject-ops"), "op-link-machine"); !errors.Is(err, iamdomain.ErrInvalid) {
+		t.Errorf("linking a service account answered %v, want ErrInvalid", err)
+	}
+	if _, err := set("018f3a9c-0000-7000-8000-00000000dead", issuerBlind(t, "x"), "op-link-nobody"); !errors.Is(err, iamdomain.ErrNotFound) {
+		t.Errorf("linking nobody answered %v, want ErrNotFound", err)
+	}
+
+	page, err := rig.reader(t).People(t.Context(), iamdomain.PeopleQuery{})
+	if err != nil {
+		t.Fatalf("the directory: %v", err)
+	}
+	for _, row := range page.People {
+		if row.IssuerLinked != (row.ID == rig.sarah) {
+			t.Errorf("%s reads linked %v", row.Login, row.IssuerLinked)
+		}
+	}
+
+	if _, err := set(rig.sarah, "", "op-unlink-sarah"); err != nil {
+		t.Fatalf("clear sarah's link: %v", err)
+	}
+	resolves("")
+	if _, err := set(rig.dana, blind, "op-link-dana-after"); err != nil {
+		t.Fatalf("link dana once sarah's is cleared: %v", err)
+	}
+	resolves(rig.dana)
+
+	if err := rig.during(func() error {
+		_, err := rig.writer.Remove(t.Context(), rig.dana, "op-remove-dana", "left")
+		return err
+	}); err != nil {
+		t.Fatalf("remove dana: %v", err)
+	}
+	resolves("")
+	if _, err := set(rig.sarah, blind, "op-link-sarah-after"); err != nil {
+		t.Errorf("the removed person's subject is still held: %v", err)
+	}
+}
+
+// AN ISSUER LINK'S BLIND IS THE PAIR, KEYED: one subject at two issuers, and
+// two subjects at one, are four blinds, none of them the subject; a pair with
+// either half missing is no link.
+func TestAnIssuerLinksBlindIsThePairKeyed(t *testing.T) {
+	t.Parallel()
+	blinder, err := iamdomain.NewBlinder(testBlindKey)
+	if err != nil {
+		t.Fatalf("blinder: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, pair := range [][2]string{
+		{"https://id.example.com", "s1"}, {"https://id.example.com", "s2"},
+		{"https://other.example.com", "s1"}, {"https://other.example.com", "s2"},
+	} {
+		blind, err := blinder.IssuerSubject(pair[0], pair[1])
+		if err != nil || seen[blind] || blind == pair[1] {
+			t.Errorf("%v: %q (%v), want a blind of its own", pair, blind, err)
+		}
+		seen[blind] = true
+	}
+	for _, pair := range [][2]string{{"", "s1"}, {"https://id.example.com", ""},
+		{"https://id.example.com", "s\x00"}} {
+		if _, err := blinder.IssuerSubject(pair[0], pair[1]); !errors.Is(err, iamdomain.ErrInvalid) {
+			t.Errorf("%q answered %v, want ErrInvalid", pair, err)
+		}
+	}
+}

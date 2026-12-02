@@ -25,18 +25,19 @@ import (
 // forms its expectation inside it and lets the broker arbitrate; every rule
 // runs inside that snapshot, since another writer changes the state concurrently.
 
-// Unique is one of the three values the directory keeps to one holder: a
-// person's address, their login and their seat.
+// Unique is one of the four values the directory keeps to one holder: a
+// person's address, their login, their seat and their issuer link.
 //
 // Its own type, not seal.go's [Field]: a refusal naming a holder is about
 // uniqueness, never sealing.
 type Unique string
 
-// The three unique values.
+// The four unique values.
 const (
-	UniqueEmail Unique = "email"
-	UniqueLogin Unique = "login"
-	UniqueSeat  Unique = "seat"
+	UniqueEmail  Unique = "email"
+	UniqueLogin  Unique = "login"
+	UniqueSeat   Unique = "seat"
+	UniqueIssuer Unique = "issuer"
 )
 
 // ErrTaken reports an address, a login or a seat somebody else holds.
@@ -367,11 +368,15 @@ func (w *Writer) Redeem(ctx context.Context, in Redemption) (statelog.Result, er
 			"seat that's no longer available").about("invitation %s: %v",
 			in.Invitation, err)
 	}
+	var credentials []Credential
+	if in.Issuer == "" {
+		credentials = []Credential{in.Password}
+	}
 	return w.enrol(ctx, enrolment{
 		personID: in.PersonID, kind: iam.KindPerson, stage: in.Stage,
 		name: in.Name, email: in.Email, blind: blind,
-		login: in.Login, seat: seat,
-		credentials: []Credential{in.Password}, grants: in.Grants,
+		login: in.Login, seat: seat, issuer: in.Issuer,
+		credentials: credentials, grants: in.Grants,
 		invitation: in.Invitation, invitationSecret: in.InvitationSecret,
 		opID: in.OpID, reason: in.Reason,
 	})
@@ -396,8 +401,14 @@ type Redemption struct {
 
 	// Password is the ONE credential a redemption carries: the chosen password
 	// as an argon2id verifier ([MethodPassword]). Nothing the invitee presented
-	// could vouch for any other.
+	// could vouch for any other. Empty for a redemption through the issuer.
 	Password Credential
+
+	// Issuer is the issuer link a redemption through the issuer enrols the
+	// person holding ([Blinder.IssuerSubject]), INSTEAD of a password: the
+	// surface verified the issuer's address equals the invitation's. A
+	// redemption carries exactly one of the two (ADR-0185).
+	Issuer string
 
 	// Grants and Seat are what the invitation carries; the record refuses
 	// anything else ([Writer.redeemable]).
@@ -440,8 +451,11 @@ func (in Redemption) validate() error {
 		// [ErrSeatRequired] would ask the invitee for a field they lack.
 		return fmt.Errorf("%w: redeeming an invitation binds the human seat "+
 			"it holds, and this redemption names none", ErrInvalid)
-	case in.Password.Method != MethodPassword || in.Password.ID == "" ||
-		in.Password.Verifier == "":
+	case in.Issuer != "" && (in.Password.ID != "" || in.Password.Verifier != ""):
+		return fmt.Errorf("%w: a redemption through the issuer carries no "+
+			"password", ErrInvalid)
+	case in.Issuer == "" && (in.Password.Method != MethodPassword ||
+		in.Password.ID == "" || in.Password.Verifier == ""):
 		return fmt.Errorf("%w: a redemption carries the password the invitee "+
 			"chose, as a %s credential with an id and a verifier, and nothing "+
 			"else", ErrInvalid, MethodPassword)
@@ -462,6 +476,7 @@ type enrolment struct {
 	name, email      string
 	blind            string
 	login, seat      string
+	issuer           string
 	credentials      []Credential
 	grants           []iam.Grant
 	invitation       string
@@ -577,6 +592,11 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error
 		if err = taken(ctx, tx, UniqueLogin, e.login, e.personID); err != nil {
 			return nil, err
 		}
+		if e.issuer != "" {
+			if err = taken(ctx, tx, UniqueIssuer, e.issuer, e.personID); err != nil {
+				return nil, err
+			}
+		}
 		if e.seat != "" {
 			if err = taken(ctx, tx, UniqueSeat, e.seat, e.personID); err != nil {
 				return nil, err
@@ -602,7 +622,7 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error
 				Grants:      e.grants,
 			},
 			Holds: Identifiers{EmailBlind: e.blind, Login: e.login,
-				SeatID: e.seat},
+				SeatID: e.seat, Issuer: e.issuer},
 			Invitation: e.invitation,
 		})
 	}
@@ -953,6 +973,66 @@ func (w *Writer) SetIdentity(ctx context.Context, in IdentityEdit) (
 	}
 	return w.publishDirectory(ctx, OpIdentity, in.PersonID, in.OpID, in.Reason,
 		scopeOf, decide)
+}
+
+// SetIssuerLink sets or clears a person's issuer link (ADR-0185) in ONE
+// directory record stating the post-state ([OpLink]), so a link given up is
+// free the moment it lands.
+//
+// WHO MAY ASK IS THE SURFACE'S: a person links only their own account, after a
+// step-up and a verified ID token (internal/api/authapi), and an administrator
+// only removes one (internal/api/iamapi). A link somebody else holds is
+// refused naming them ([ErrTaken]); a service account holds none; a change
+// that changes nothing publishes no record.
+func (w *Writer) SetIssuerLink(ctx context.Context, in IssuerLinkEdit) (
+	statelog.Result, error) {
+
+	if err := w.mayAdminister(OpLink); err != nil {
+		return statelog.Result{}, err
+	}
+	if in.PersonID == "" || in.OpID == "" {
+		return statelog.Result{}, errors.New("iamdomain: an issuer link " +
+			"change needs the person and an operation id")
+	}
+	scopeOf := func(context.Context, *sql.Tx) (ScopeSet, error) {
+		return PeopleScope(in.PersonID), nil
+	}
+	decide := func(tx *sql.Tx) ([]byte, error) {
+		if err := wholeDirectory(ctx, tx); err != nil {
+			return nil, err
+		}
+		kind, held, err := identityOf(ctx, tx, in.PersonID)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case in.Issuer != "" && kind != iam.KindPerson:
+			return nil, fmt.Errorf("%w: only a person signs in through the "+
+				"issuer, and this is a %s", ErrInvalid, kind)
+		case in.Issuer == held.Issuer:
+			return nil, errNothingToPublish
+		case in.Issuer != "":
+			if err := taken(ctx, tx, UniqueIssuer, in.Issuer, in.PersonID); err != nil {
+				return nil, err
+			}
+		}
+		return EncodeIssuerLink(IssuerLink{V: DocumentVersion, Issuer: in.Issuer})
+	}
+	return w.publishDirectory(ctx, OpLink, in.PersonID, in.OpID, in.Reason,
+		scopeOf, decide)
+}
+
+// IssuerLinkEdit is what setting or clearing a person's issuer link needs.
+type IssuerLinkEdit struct {
+	PersonID string
+
+	// Issuer is the link from this record on ([Blinder.IssuerSubject]), or
+	// empty to remove the one they hold.
+	Issuer string
+
+	// OpID is the record's operation id in the state log's grammar.
+	OpID   string
+	Reason string
 }
 
 // IdentityEdit is what changing somebody's login or seat needs.
@@ -1416,14 +1496,15 @@ func taken(ctx context.Context, tx *sql.Tx, field Unique, value,
 // plain index: a PARTIAL index over non-empty rows cannot serve a bound value,
 // which implies nothing about being non-empty.
 var takenStatements = map[Unique]string{
-	UniqueEmail: `SELECT id FROM iam_people WHERE email_blind = ? AND id <> ? LIMIT 1`,
-	UniqueLogin: `SELECT id FROM iam_people WHERE login = ? AND id <> ? LIMIT 1`,
-	UniqueSeat:  `SELECT id FROM iam_people WHERE seat_id = ? AND id <> ? LIMIT 1`,
+	UniqueEmail:  `SELECT id FROM iam_people WHERE email_blind = ? AND id <> ? LIMIT 1`,
+	UniqueLogin:  `SELECT id FROM iam_people WHERE login = ? AND id <> ? LIMIT 1`,
+	UniqueSeat:   `SELECT id FROM iam_people WHERE seat_id = ? AND id <> ? LIMIT 1`,
+	UniqueIssuer: `SELECT id FROM iam_people WHERE issuer_blind = ? AND id <> ? LIMIT 1`,
 }
 
 // identityOfStatement is one person's kind and unique values, by key.
 const identityOfStatement = `
-	SELECT kind, email_blind, login, seat_id FROM iam_people WHERE id = ?`
+	SELECT kind, email_blind, login, seat_id, issuer_blind FROM iam_people WHERE id = ?`
 
 // identityOf is an enrolled person's kind and the unique values they hold,
 // read inside a decide's snapshot, or [ErrNotFound].
@@ -1435,7 +1516,7 @@ func identityOf(ctx context.Context, tx *sql.Tx, personID string) (
 		held Identifiers
 	)
 	err := tx.QueryRowContext(ctx, identityOfStatement,
-		personID).Scan(&kind, &held.EmailBlind, &held.Login, &held.SeatID)
+		personID).Scan(&kind, &held.EmailBlind, &held.Login, &held.SeatID, &held.Issuer)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", Identifiers{}, fmt.Errorf("%w on this node", ErrNotFound)
