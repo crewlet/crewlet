@@ -532,8 +532,9 @@ jobs:
             exit 1
           fi
 
-  # EACH HALF RUNS ON SEVERAL RUNNERS AT ONCE, its packages dealt by measured
-  # duration (`go doc ./internal/solo/partition`). GitHub Actions' only fan-out
+  # EACH HALF RUNS ON SEVERAL RUNNERS AT ONCE, its packages, and a heavy
+  # package's tests, dealt by measured duration (`go doc
+  # ./internal/solo/partition`). GitHub Actions' only fan-out
   # is `strategy.matrix`, so a half is four jobs: `test plan` deals it once,
   # the matrix legs run a shard each, an aggregate job carries the name
   # `main`'s ruleset requires, and `test weights` keeps the next run's
@@ -571,8 +572,10 @@ jobs:
   # commit and the weights file, and a weights file restored by each shard
   # could differ between them: a main run that saves a new one between two
   # shards' restores would hand them different deals, losing or doubling a
-  # package. So the plan restores it, proves every package of each half lands
-  # in exactly one shard, and passes that one file to every shard.
+  # package. So the plan restores it, writes each shard's units (`make
+  # test-units`), proves every package of each half whole in one shard or
+  # dealt by test across several, and passes that one file to every shard and
+  # the units, with the partition built, to the aggregate jobs.
   #
   # A MEASUREMENT IS KEYED ON THE CODE THAT WROTE IT AND THE CODE THAT READS
   # IT: a hash of internal/skipgate and internal/solo/partition. The reader is
@@ -632,32 +635,35 @@ jobs:
             echo "::warning::$MATCHED was written by other code and this reader refuses it: this run deals by package count"
             : > "$weights"
           fi
-      # What the shards will run, run here first: each shard's own invocation,
-      # whose union must be the whole half, each package once. A package lost
-      # from every shard, or dealt to two, is a line `diff` prints. The whole
-      # half's list goes to the aggregate job, which holds what ran against it.
-      - name: every package in exactly one shard
+      # What the shards will run, dealt here first by each shard's own make
+      # target: its units, one `go test` each, whose packages together must be
+      # the whole half. A package lost from every shard is a line `diff`
+      # prints; one whole in two shards, or a test in two pieces, the partition
+      # refuses itself. The aggregate jobs hold what ran against these units,
+      # with the partition built here.
+      - name: every package whole in one shard or dealt by test, every test in one piece
         shell: bash
         run: |
           set -u
           mkdir -p "$RUNNER_TEMP/plan"
           cp "$RUNNER_TEMP/test-weights.tsv" "$RUNNER_TEMP/plan/"
-          partition() { go run ./internal/solo/partition -weights "$RUNNER_TEMP/plan/test-weights.tsv" "$@"; }
           prove() {
-            local half="$1" n="$2" dir="$RUNNER_TEMP/deal-$1"
-            mkdir -p "$dir"
-            partition "$half" | sort > "$RUNNER_TEMP/plan/$half.txt"
+            local half="$1" target="$2" n="$3"
+            go run ./internal/solo/partition "$half" | sort > "$RUNNER_TEMP/plan/$half.txt"
             for i in $(seq 1 "$n"); do
-              partition -shard "$i/$n" "$half" > "$dir/$i"
-              echo "::group::the $half half, shard $i/$n: $(wc -l < "$dir/$i") packages"
-              cat "$dir/$i"
+              units="$RUNNER_TEMP/plan/$half-$i.units"
+              make -s "$target" TEST_SHARD="$i/$n" TEST_WEIGHTS="$RUNNER_TEMP/plan/test-weights.tsv" > "$units"
+              echo "::group::the $half half, shard $i/$n: $(tail -n 1 "$units" | cut -c 3-)"
+              awk -F '\t' '!/^# / { if (NF == 1) print $1; else print $3 ($1 == "-run" ? " running " : " skipping ") gsub(/\|/, "|", $2) + 1 " tests" }' "$units"
               echo "::endgroup::"
             done
-            seq -f "$dir/%g" 1 "$n" | xargs cat | sort | diff "$RUNNER_TEMP/plan/$half.txt" -
-            echo "the $half half: $(wc -l < "$RUNNER_TEMP/plan/$half.txt") packages, each in exactly one of $n shards"
+            for i in $(seq 1 "$n"); do awk -F '\t' '!/^# / { print $NF }' "$RUNNER_TEMP/plan/$half-$i.units"; done |
+              sort -u | diff "$RUNNER_TEMP/plan/$half.txt" -
+            echo "the $half half: $(wc -l < "$RUNNER_TEMP/plan/$half.txt") packages, each whole in one of $n shards or dealt by test"
           }
-          prove parallel "$RACE_SHARDS"
-          prove solo "$SOLO_SHARDS"
+          prove parallel test-units "$RACE_SHARDS"
+          prove solo test-solo-units "$SOLO_SHARDS"
+          go build -o "$RUNNER_TEMP/plan/partition" ./internal/solo/partition
       - name: name the matrix legs
         id: legs
         run: |
@@ -1007,8 +1013,10 @@ jobs:
   # and fails on any result but success, however GitHub reports the others.
   #
   # It passes when the plan and every shard passed AND what the shards ran,
-  # read from their timings, is the plan's whole half with each package once.
-  # The plan proved the deal; this proves every runner ran it.
+  # read from their timings, is the plan's whole half: each package where it
+  # was dealt, and each top-level test in exactly one shard (`go doc
+  # ./internal/solo/partition`, verify). The plan proved the deal; this proves
+  # every runner ran it.
   race:
     name: test (race)
     needs: [plan, test]
@@ -1035,22 +1043,21 @@ jobs:
         with:
           pattern: test-timings-${{ env.LEGS }}-*
           path: ${{ runner.temp }}/timings
-      # skipgate times every package that passed or had no test files, so on a
-      # green run each shard's timings name every package it ran: the lines
-      # whose second field is a number (a package's wall time), where each of
-      # its top-level tests' names a test.
+      # skipgate times every package that passed or had no test files, and
+      # each top-level test of it that passed or skipped, so on a green run
+      # each shard's timings name everything it ran. The partition the plan
+      # built holds them to the units it dealt, and names each test the
+      # weights did not, which ran once, in its package's catch-all.
       - &legs-covered
-        name: every package of the half ran in exactly one shard
+        name: every package and top-level test of the half ran in exactly one shard
         shell: bash
         run: |
           set -u
-          awk -F '\t' '$2 ~ /^[0-9]/ { print $1 }' "$RUNNER_TEMP"/timings/*/test-timings.tsv | sort > "$RUNNER_TEMP/ran.txt"
-          twice="$(uniq -d "$RUNNER_TEMP/ran.txt")"
-          if [ -n "$twice" ]; then
-            echo "::error::run by two shards:"; echo "$twice"; exit 1
-          fi
-          diff "$RUNNER_TEMP/plan/$HALF.txt" "$RUNNER_TEMP/ran.txt"
-          echo "the $HALF half: $(wc -l < "$RUNNER_TEMP/ran.txt") packages ran, each in exactly one shard"
+          shards=("$RUNNER_TEMP/plan/$HALF"-*.units)
+          ran=()
+          for i in $(seq 1 "${#shards[@]}"); do ran+=("$RUNNER_TEMP/timings/test-timings-$LEGS-$i/test-timings.tsv"); done
+          chmod +x "$RUNNER_TEMP/plan/partition"
+          "$RUNNER_TEMP/plan/partition" verify "$RUNNER_TEMP/plan" "$HALF" "${ran[@]}"
 
   # THE NEXT RUN'S WEIGHTS: every shard's timings, both halves in one file (the
   # partition weighs a half by its own packages alone), merged by the
@@ -1065,20 +1072,8 @@ jobs:
     needs: [plan, test, gates]
     runs-on: *linux
     steps:
-      - uses: actions/checkout@v7
-      - *setup-go
-      - *go-caches
-      # `test plan`'s build cache, not one of this job's own: the one tool this
-      # job builds (`go run ./internal/solo/partition`) is one that job builds
-      # too, so its entry holds what this job uses, and this job saves no build
-      # cache (THE BUDGET, at the top).
-      - name: restore the test plan's build cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.GOCACHE }}
-          key: gobuild-${{ runner.os }}-plan-0-${{ github.sha }}
-          restore-keys: |
-            gobuild-${{ runner.os }}-plan-0-
+      # The partition the plan built, so this job needs no toolchain.
+      - *plan-download
       - name: collect every shard's package durations
         uses: actions/download-artifact@v8
         with:
@@ -1086,7 +1081,8 @@ jobs:
           path: ${{ runner.temp }}/timings
       - name: merge them into one measurement
         run: |
-          go run ./internal/solo/partition merge "$RUNNER_TEMP"/timings/*/test-timings.tsv > "$RUNNER_TEMP/test-weights.tsv"
+          chmod +x "$RUNNER_TEMP/plan/partition"
+          "$RUNNER_TEMP/plan/partition" merge "$RUNNER_TEMP"/timings/*/test-timings.tsv > "$RUNNER_TEMP/test-weights.tsv"
           echo "$(awk -F '\t' '$2 ~ /^[0-9]/' "$RUNNER_TEMP/test-weights.tsv" | wc -l) packages and $(awk -F '\t' '$2 !~ /^[0-9]/' "$RUNNER_TEMP/test-weights.tsv" | wc -l) top-level tests timed"
       - uses: actions/upload-artifact@v7
         with:

@@ -356,12 +356,15 @@ where the suite's timing bounds are measured.
 
 **In CI each half runs on several runners at once.** A `test plan` job deals each
 half into shards by measured weight (the race half by each package's CPU, since
-its runners are CPU-bound, and the solo half by wall time) and proves every
-package lands in exactly one. Each `test (race) I/N` leg runs `make test` on its
-shard and each `end-to-end gates I/N` leg runs `make test-solo` on its own, still
-at `-p 1`, so no two packages that run alone ever share a machine. The jobs named
-`test (race)` and `end-to-end gates`, the checks `main` requires, pass only when
-the plan and every shard of their half did. A local run can do what a shard does:
+its runners are CPU-bound, and the solo half by wall time): every package whole
+in one shard or, when heavier or longer than a shard, dealt by top-level test
+across several, every test in exactly one piece. Each `test (race) I/N` leg runs
+`make test` on its shard and each `end-to-end gates I/N` leg runs `make
+test-solo` on its own, still one binary at a time, so no two packages that run
+alone ever share a machine. The jobs named `test (race)` and `end-to-end gates`,
+the checks `main` requires, pass only when the plan and every shard of their
+half did and every package and top-level test ran exactly once. A local run can
+do what a shard does:
 
 ```bash
 make test TEST_TIMINGS=/tmp/test-timings.tsv                 # write each package's time, CPU and tests' times
@@ -370,8 +373,13 @@ make test TEST_WEIGHTS=/tmp/test-timings.tsv TEST_SHARD=2/4  # run the second of
 ```
 
 `TEST_WEIGHTS` starts the heaviest packages first. With `TEST_SHARD=I/N` the same weights deal
-the half across N shards, heaviest first, each package to the shard carrying the
-least so far; without weights the deal is by package count. A package weighs its
+the half across N shards, heaviest first, each to the shard carrying the least
+so far; without weights the deal is by package count. A package heavier than a
+shard's share, or longer than a shard, is dealt by test: each piece but one runs
+`-run` of the tests listed for it, and the last `-skip` of every listed test, so
+a test the weights do not name runs there. A shard runs its units, one `go test`
+per package or piece, as many at once as its half runs binaries (`go doc
+./internal/solo/partition`). A package weighs its
 CPU in `make test`'s half, and its wall time in `make test-solo`'s, which runs
 one package at a time; skipgate reads a package's CPU at its test binary, through
 go test's `-exec`, which it hands the `go test` it runs whenever `TEST_TIMINGS`
@@ -381,14 +389,15 @@ timings from the last passing run on `main`, merged by `go run
 ./internal/solo/partition merge`. The Actions cache keeps them for CI, and each
 run also publishes them as its `test-weights` artifact, which a local run can
 download with `gh run download <run-id> -n test-weights`. Under each package's
-line the file names the seconds of each of its top-level tests, which is where to
-look for what a slow package spends its time on; the gate's last lines say how
+line the file names each of its top-level tests' share of the package's time
+(each moment divided among the tests running in it), which is where to look for
+what a slow package spends its time on; the gate's last lines say how
 much CPU the run used against the CPUs it had (telling a shard short of cores
 from one that waits) and list the run's slowest tests and subtests. None of the
 three variables changes which packages are in a half; left unset, `make test` is
-the whole half in `go list` order. `make test-solo` takes the same three: at
-`-p 1` its order changes nothing, but a shard of it takes the sum of its
-packages, so the deal is its whole wall time.
+the whole half in `go list` order. `make test-solo` takes the same three: one
+binary at a time, a shard of it takes the sum of its units, so the deal is its
+whole wall time.
 
 Both paths live outside the checkout, as in CI: the suite's own gates read the
 checkout as this repository's tree, and neither path is ignored by git, so a file
