@@ -100,6 +100,8 @@
 | `mcp` | MCP client: supervises each server (a stdio child is a process tree on an allowlisted environment), files and levels its tools, and reports why a server failed. |
 | `inbox` | A person's inbox as every native domain keeps one: the marks over a domain's notices, the one gesture that moves them, the classifier a page is marked by, and the movement an applier announces. |
 | `mcp/oauth` | The OAuth client a remote MCP server is signed in with: PKCE S256 only, resource-bound (RFC 8707), refresh required, renewal, revocation, dynamic registration. Holds nothing; the grant is `engine`'s (ADR-0075) |
+| `oidc` | The OpenID Connect relying party for the one issuer a node configures (ADR-0185): discovery, PKCE S256, the code exchange and every ID token check. Holds no session; `api/authapi` signs the person in |
+| `oidc/oidctest` | An OpenID Connect issuer a test serves itself over https: discovery, keys, PKCE-checked codes and ID tokens a test reshapes to prove each refusal |
 | `mcp/catalogue` | The MCP servers this build knows: the curated table, the one recognition of a configured server by address or command, and the search of a community registry |
 | `a2a` | Agent-to-agent asking: one ask, one answer, then closed; the channel is an authorization record over the durable seat inbox, with a `Service` that addresses and a `Sweeper` that retires. |
 | `decision` | The shape of a structured ask (question, two to four options, recommendation, evidence, role) and its validation, shared by the tracker and executor asks that put a choice to a person. |

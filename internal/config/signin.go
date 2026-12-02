@@ -399,5 +399,5 @@ func (a *APIAuth) SignInPolicy(c *Company) SignInPolicy {
 	if c != nil {
 		s = c.SignIn
 	}
-	return a.Limits.Hold(s.Policy())
+	return a.SignInLimits().Hold(s.Policy())
 }

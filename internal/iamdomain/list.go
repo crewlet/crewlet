@@ -50,6 +50,11 @@ type PersonRow struct {
 	// account acting as itself holds none.
 	Seat string
 
+	// IssuerLinked is whether the person holds an issuer link (ADR-0185):
+	// whether they can sign in through the issuer. The link itself is a
+	// blind and never leaves the estate.
+	IssuerLinked bool
+
 	Grants []iam.Grant
 
 	// Epoch is the person's revocation epoch: a session or token minted
@@ -121,7 +126,7 @@ type PeoplePage struct {
 // the revocation epoch beside it, joined by the person's key.
 const personRowSelect = `
 	SELECT p.id, p.kind, p.stage, p.login, p.name_sealed, p.email_sealed,
-	       p.seat_id, p.document,
+	       p.seat_id, p.issuer_blind <> '', p.document,
 	       p.created_at, p.updated_at, p.version,
 	       COALESCE(e.epoch, 0)
 	FROM iam_people p
@@ -279,7 +284,7 @@ func scanPerson(rows *sql.Rows) (PersonRow, error) {
 		epoch    int64
 	)
 	if err := rows.Scan(&out.ID, &kind, &stage, &out.Login, &out.NameSealed,
-		&out.EmailSealed, &out.Seat, &document,
+		&out.EmailSealed, &out.Seat, &out.IssuerLinked, &document,
 		&created, &updated, &version, &epoch); err != nil {
 		return PersonRow{}, fmt.Errorf("iamdomain: scan a directory row: %w", err)
 	}

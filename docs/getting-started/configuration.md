@@ -1641,9 +1641,17 @@ api:
                                  #   without accept_insecure
       min_password_length: 12    # 12..256 (default 12): the lowest password
                                  #   floor the company may set
-      max_session_lifetime: 720h # 1h..720h (default 720h)
+      max_session_lifetime: 720h # 1h..720h (default 720h); with oidc,
+                                 #   at most 168h (default 168h)
       max_idle_timeout: 720h     # 15m..720h (default 720h)
       max_step_up: 24h           # 5m..24h (default 24h)
+    oidc:               # the OpenID Connect issuer this node signs people
+                        #   in through (unset: none). Needs an https
+                        #   external_url. See Identity and access
+      issuer: https://id.example.com   # exactly as its ID tokens name it
+      client_id: ${CREWLET_OIDC_CLIENT_ID}  # a public client, no secret;
+                                       #   redirect URI external_url +
+                                       #   /auth/oidc/callback
     audit:
       changes: 9600h    # 2160h..24000h (default 9600h = 400 days)
       sessions: 2160h   # 168h..9600h   (default 2160h = 90 days), and never

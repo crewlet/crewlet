@@ -223,14 +223,6 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 			map[string]string{"detail": err.Error()})
 		return
 	}
-	// A FRESH PERSON PER ATTEMPT: a redemption is one record, so an attempt
-	// the directory refused — a login somebody else holds — published
-	// nothing, and the next attempt is a new person with nothing in its way.
-	// What keeps the link single-use is the link: the record that lands
-	// the person spends it, and one already spent is refused in the
-	// record's own snapshot.
-	person := uuid.Must(uuid.NewV7()).String()
-	opID := redemptionOpID(held.ID)
 	email, err := s.openSealed(r, held)
 	if err != nil {
 		auth.UnavailableIdentity(w, err)
@@ -240,20 +232,55 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 	if !hashed {
 		return
 	}
+	person, ok := s.enrolInvited(w, r, held, invitedAs{secret: in.Secret,
+		login: in.Login, name: in.Name, email: email, password: verifier})
+	if !ok {
+		return
+	}
+	s.completeSignIn(w, r, person, signIn{method: types.SignInInvite})
+}
+
+// invitedAs is who a redemption enrols: what the link's holder chose, the
+// address the invitation was issued to, and exactly one credential, a
+// password's verifier or an issuer link ([iamdomain.Redemption.Issuer]).
+type invitedAs struct {
+	secret, login, name, email string
+	password                   string
+	issuer                     string
+}
+
+// enrolInvited records held's redemption for the person in, answering who it
+// created, or false once it has written the refusal: the one enrolment a
+// password's and an issuer's redemption share.
+func (s *Service) enrolInvited(w http.ResponseWriter, r *http.Request,
+	held iamdomain.InvitationRow, in invitedAs) (iamdomain.Sighting, bool) {
+
+	// A FRESH PERSON PER ATTEMPT: a redemption is one record, so an attempt
+	// the directory refused (a login somebody else holds) published
+	// nothing, and the next attempt is a new person with nothing in its way.
+	// What keeps the link single-use is the link: the record that lands
+	// the person spends it, and one already spent is refused in the
+	// record's own snapshot.
+	person := uuid.Must(uuid.NewV7()).String()
+	opID := redemptionOpID(held.ID)
+	var password iamdomain.Credential
+	if in.password != "" {
+		password = iamdomain.Credential{
+			V: iamdomain.DocumentVersion, ID: uuid.New().String(),
+			Method: iamdomain.MethodPassword, Verifier: in.password,
+		}
+	}
 
 	// AUTHORED AS THE PERSON IT CREATES, who redeemed the link, under the
 	// node's authority, which is what a redemption is enrolled with. What it
 	// confers is announced as the invitation's issuer's decision, which it
 	// was ([iamdomain.Writer.Redeem]).
 	redeemer := s.behalf(madeBy(iamdomain.Sighting{ID: person,
-		Kind: iam.KindPerson, Login: in.Login, Seat: held.Seat}, ""))
+		Kind: iam.KindPerson, Login: in.login, Seat: held.Seat}, ""))
 	enrolled, err := redeemer.Redeem(r.Context(), iamdomain.Redemption{
 		PersonID: person, Stage: iam.StageActive,
-		Name: in.Name, Email: email, Login: in.Login,
-		Password: iamdomain.Credential{
-			V: iamdomain.DocumentVersion, ID: uuid.New().String(),
-			Method: iamdomain.MethodPassword, Verifier: verifier,
-		},
+		Name: in.name, Email: in.email, Login: in.login,
+		Password: password, Issuer: in.issuer,
 		// WHAT THE INVITATION SAID, and not a word more: the grants were decided
 		// once, by its issuer, so a redemption cannot ask for more.
 		//
@@ -267,7 +294,7 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 		// somebody was bound to it since.
 		Grants:           held.Grants,
 		Invitation:       held.ID,
-		InvitationSecret: in.Secret,
+		InvitationSecret: in.secret,
 		Seat:             held.Seat,
 		OpID:             opID, Reason: "accepted an invitation",
 	})
@@ -280,25 +307,26 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 			log.InfoContext(r.Context(), "api_invite_refused_at_the_record",
 				"invitation", held.ID, "error", err)
 			httpjson.Fail(w, http.StatusGone, httpjson.CodeInviteSpent)
-			return
+			return iamdomain.Sighting{}, false
 		}
 		refuseEnrolment(w, r, "api_invite_enrol_failed", opID, held.ID, err)
-		return
+		return iamdomain.Sighting{}, false
 	}
 	if !landed(enrolled) {
 		// NO SESSION ON AN ENROLMENT NOBODY CAN CONFIRM. The op id is the
 		// invitation's own, so following the link again is answered from
 		// the ledger if this one landed.
 		unresolved(w, r, "api_invite_enrol_unresolved", enrolled)
-		return
+		return iamdomain.Sighting{}, false
 	}
 	log.InfoContext(r.Context(), "api_invite_redeemed",
-		"invitation", held.ID, "person", person, "login", in.Login)
-	s.completeSignIn(w, r, iamdomain.Sighting{
+		"invitation", held.ID, "person", person, "login", in.login,
+		"through_issuer", in.issuer != "")
+	return iamdomain.Sighting{
 		ID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
-		Login: in.Login, Grants: held.Grants,
+		Login: in.login, Grants: held.Grants,
 		Seat: held.Seat,
-	}, signIn{method: types.SignInInvite})
+	}, true
 }
 
 // redemptionOpID is the operation an invitation's redemption is published
@@ -353,7 +381,11 @@ func refuseEnrolment(w http.ResponseWriter, r *http.Request, event, opID,
 		log.InfoContext(r.Context(), event, "refused", "taken",
 			"invitation", invitation, "field", string(taken.Field))
 		detail := "That login is already taken. Choose another."
-		if taken.Field == iamdomain.UniqueSeat {
+		switch taken.Field {
+		case iamdomain.UniqueIssuer:
+			detail = "That single sign-on account already belongs to someone " +
+				"here. Sign in with it instead."
+		case iamdomain.UniqueSeat:
 			// NAMING NEITHER THE SEAT'S HOLDER NOR THE SEAT'S OTHER
 			// NAMES, for the paragraph above's reason: what the caller
 			// can act on is that the seat is gone, and the remedy is

@@ -10,14 +10,15 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// EVERY RECORD THE WRITER BUILDS IS STAMPED AT THE BASE VERSION. A peer
-// applies or retains a record by its version alone, so one higher than its
-// fields need makes every older node retain what it could apply (every
-// sign-in, for a session start). The field table is empty, so every op is at
-// the base whoever writes it, through a credential or as the node, and so are
-// the records nothing decides. Mutation: stamp every record above the base,
-// and a row here fails.
-func TestEveryRecordTheWriterBuildsIsStampedAtTheBase(t *testing.T) {
+// EVERY RECORD THE WRITER BUILDS IS STAMPED AT THE LOWEST VERSION THAT READS
+// IT. A peer applies or retains a record by its version alone, so one higher
+// than its fields need makes every older node retain what it could apply
+// (every sign-in, for a session start), and one lower makes it apply a link it
+// would drop. Only an issuer link's record and a redemption holding one are
+// above the base, whoever writes them, and so are none of the records nothing
+// decides. Mutation: stamp every record at the base, or above it, and a row
+// here fails.
+func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *testing.T) {
 	t.Parallel()
 	const (
 		via    = "pat:0192f00d-0000-7000-8000-00000000000a"
@@ -64,8 +65,18 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheBase(t *testing.T) {
 			Enrolled{V: DocumentVersion, Person: document,
 				Holds:      Identifiers{EmailBlind: blind, Login: "sarah.chen"},
 				Invitation: "inv-1"}},
+		{"a redemption through the issuer", OpEnrol, DirectorySubject(),
+			BucketScope(bucket, BucketOf(blind)), person,
+			Enrolled{V: DocumentVersion, Person: document,
+				Holds: Identifiers{EmailBlind: blind, Login: "sarah.chen",
+					Issuer: "issuer-blind"},
+				Invitation: "inv-1"}},
 		{"an identity change", OpIdentity, DirectorySubject(), PeopleScope(person),
 			person, IdentityChange{V: DocumentVersion, Login: "sarah.c"}},
+		{"an issuer link", OpLink, DirectorySubject(), PeopleScope(person),
+			person, IssuerLink{V: DocumentVersion, Issuer: "issuer-blind"}},
+		{"an issuer link removed", OpLink, DirectorySubject(), PeopleScope(person),
+			person, IssuerLink{V: DocumentVersion}},
 		{"a person's update", OpUpdate, PersonSubject(person), PeopleScope(person), person,
 			document},
 		{"a stage change", OpStatus, PersonSubject(person), PeopleScope(person), person,
@@ -87,6 +98,9 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheBase(t *testing.T) {
 		{"an eviction", OpEviction, EvictionSubject("node-z"), RootScope(), "",
 			Eviction{V: GateRecordVersion, By: "suite"}},
 	}
+	// THE ISSUER LINK'S RECORDS (ADR-0185), at the version that added them.
+	linked := map[string]bool{"a redemption through the issuer": true,
+		"an issuer link": true, "an issuer link removed": true}
 	covered := map[OpKind]bool{OpBarrier: true, OpTrimmed: true, OpGeneration: true}
 	for _, b := range builds {
 		covered[b.op] = true
@@ -105,9 +119,13 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheBase(t *testing.T) {
 				t.Errorf("%s by %s: %v", b.name, party.name, err)
 				continue
 			}
-			if got != BaseRecordVersion {
-				t.Errorf("%s by %s is stamped version %d, want the base %d",
-					b.name, party.name, got, BaseRecordVersion)
+			want := BaseRecordVersion
+			if linked[b.name] {
+				want = 2
+			}
+			if got != want {
+				t.Errorf("%s by %s is stamped version %d, want %d",
+					b.name, party.name, got, want)
 			}
 		}
 	}

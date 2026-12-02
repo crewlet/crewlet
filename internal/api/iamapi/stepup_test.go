@@ -49,6 +49,7 @@ func TestEveryDirectoryWriteAsksForAProof(t *testing.T) {
 		"GET /iam/people/{id}/sessions":        iam.RecencyAny,
 		"DELETE /iam/people/{id}/sessions":     iam.RecencyAny,
 		"POST /iam/people/{id}/mfa/reset":      iam.RecencyStepUp,
+		"DELETE /iam/people/{id}/issuer-link":  iam.RecencyStepUp,
 		"POST /iam/people/{id}/password-reset": iam.RecencyStepUp,
 		"GET /iam/credentials":                 iam.RecencyAny,
 		"POST /iam/credentials":                iam.RecencyStepUp,

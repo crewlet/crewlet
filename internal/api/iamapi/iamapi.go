@@ -176,6 +176,11 @@ type Writer interface {
 	MayConfer(before, after []iam.Grant) error
 
 	Revoke(ctx context.Context, personID, opID, reason string) (statelog.Result, error)
+
+	// SetIssuerLink removes a person's issuer link, the one change to a link
+	// this surface makes: nobody links an account for somebody else
+	// (ADR-0185, [iamdomain.Writer.SetIssuerLink]).
+	SetIssuerLink(ctx context.Context, in iamdomain.IssuerLinkEdit) (statelog.Result, error)
 	InvalidateAll(ctx context.Context, opID, reason string) (statelog.Result, error)
 	Remove(ctx context.Context, personID, opID, reason string) (statelog.Result, error)
 }

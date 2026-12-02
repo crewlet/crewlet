@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -122,6 +123,19 @@ func (b *Blinder) Email(address string) (string, error) {
 			ErrNotFindable)
 	}
 	return b.derive("email", folded)
+}
+
+// IssuerSubject is the blind a person's issuer link is held and found by
+// (ADR-0185): the pair (`iss`, `sub`) an ID token names them by, never an
+// address. Keyed, so the estate holds no subject an issuer could be asked
+// about; the pair, so a subject from another issuer links nobody.
+func (b *Blinder) IssuerSubject(issuer, subject string) (string, error) {
+	if issuer == "" || subject == "" || strings.ContainsRune(issuer, 0) ||
+		strings.ContainsRune(subject, 0) {
+		return "", fmt.Errorf("%w: an issuer link needs the issuer and the "+
+			"subject it names", ErrInvalid)
+	}
+	return b.derive("issuer", issuer+"\x00"+subject)
 }
 
 // InvitationID is the invitation an issue names, derived from the operation

@@ -1,0 +1,170 @@
+package authapi
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/oidc"
+	"github.com/crewlet/crewlet/internal/runtoken"
+)
+
+// A FLIGHT is one sign-in through the issuer while the browser is away at it
+// (ADR-0185): the state, nonce and PKCE verifier [oidc.NewFlight] minted, what
+// the sign-in is for, and when it began. It rides in a `__Host-` cookie SEALED
+// under a key derived from the fleet keyring, so whichever node the issuer
+// returns the browser to opens it, and the browser holds ciphertext: the
+// verifier and an invitation's secret are never readable from the cookie.
+
+// flightCookieName is the flight's cookie. ALWAYS `__Host-`: a node with an
+// issuer has an https external address (internal/config), so the cookie is
+// Secure, host-only and path `/`, and no sibling host can plant one.
+const flightCookieName = "__Host-crewlet_oidc_flight"
+
+// flightLifetime bounds the time a person spends at the issuer: ten minutes,
+// the longest RFC 6749 (section 4.1.2) lets an authorization code live, which
+// covers a sign-in page and its second factor.
+const flightLifetime = 10 * time.Minute
+
+// flightDomain separates the flight's key from every other key the keyring
+// derives (internal/runtoken's rule), and is the seal's associated data.
+const flightDomain = "crewlet/auth/oidc-flight/v1"
+
+// flightPurpose is what a flight's return completes.
+type flightPurpose string
+
+const (
+	// purposeSignIn signs in the person the issuer's subject is linked to.
+	purposeSignIn flightPurpose = "sign_in"
+	// purposeInvite redeems an invitation for the subject the issuer names.
+	purposeInvite flightPurpose = "invite"
+	// purposeLink links the subject to the signed-in person who asked.
+	purposeLink flightPurpose = "link"
+)
+
+// flight is what the cookie seals.
+type flight struct {
+	Purpose  flightPurpose `json:"purpose"`
+	State    string        `json:"state"`
+	Nonce    string        `json:"nonce"`
+	Verifier string        `json:"verifier"`
+	Began    time.Time     `json:"began"`
+
+	// Invitation, Secret, Login and Name are a redemption's: the link and
+	// what its form chose, held for the return.
+	Invitation string `json:"invitation,omitempty"`
+	Secret     string `json:"secret,omitempty"`
+	Login      string `json:"login,omitempty"`
+	Name       string `json:"name,omitempty"`
+
+	// Person and Lineage are a link's: who asked, through which session,
+	// which the return finds the browser still holding.
+	Person  string `json:"person,omitempty"`
+	Lineage string `json:"lineage,omitempty"`
+}
+
+// protocol is the flight as internal/oidc reads it.
+func (f flight) protocol() oidc.Flight {
+	return oidc.Flight{State: f.State, Nonce: f.Nonce, Verifier: f.Verifier, Began: f.Began}
+}
+
+// flights seals and opens flight cookies under the fleet keyring.
+type flights struct {
+	active string
+	keys   map[string]cipher.AEAD
+}
+
+// newFlights derives one sealing key per keyring entry, so a flight sealed
+// before a rotation opens after it, as a session's bearer does.
+func newFlights(m runtoken.Material) (*flights, error) {
+	out := &flights{keys: map[string]cipher.AEAD{}}
+	for _, k := range m.Keys {
+		block, err := aes.NewCipher(runtoken.DeriveKey(flightDomain, k.ID, k.Material))
+		if err != nil {
+			return nil, fmt.Errorf("authapi: the sign-in flight's key: %w", err)
+		}
+		aead, err := cipher.NewGCM(block)
+		if err != nil {
+			return nil, fmt.Errorf("authapi: the sign-in flight's key: %w", err)
+		}
+		tag := runtoken.KeyTag(flightDomain, k.ID)
+		out.keys[tag] = aead
+		if k.ID == m.ActiveID {
+			out.active = tag
+		}
+	}
+	if out.active == "" {
+		return nil, errors.New("authapi: the keyring has no active key to seal a " +
+			"sign-in flight under. Set `secrets.keys` and its active key")
+	}
+	return out, nil
+}
+
+// seal is the cookie value for f: the key's tag, then the nonce and the
+// ciphertext, base64url.
+func (fs *flights) seal(f flight) (string, error) {
+	plain, err := json.Marshal(f)
+	if err != nil {
+		return "", err
+	}
+	aead := fs.keys[fs.active]
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	sealed := aead.Seal(nonce, nonce, plain, []byte(flightDomain))
+	return fs.active + "." + base64.RawURLEncoding.EncodeToString(sealed), nil
+}
+
+// errFlightLost is a flight cookie that does not open: absent, forged, sealed
+// under a key this node does not hold, or past [flightLifetime].
+var errFlightLost = errors.New("authapi: no sign-in flight this node can open")
+
+// open reads a cookie value back, refusing one that does not open or that is
+// older than [flightLifetime] at now.
+func (fs *flights) open(value string, now time.Time) (flight, error) {
+	tag, body, ok := strings.Cut(value, ".")
+	aead, held := fs.keys[tag]
+	if !ok || !held {
+		return flight{}, errFlightLost
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(body)
+	if err != nil || len(raw) < aead.NonceSize() {
+		return flight{}, errFlightLost
+	}
+	plain, err := aead.Open(nil, raw[:aead.NonceSize()], raw[aead.NonceSize():],
+		[]byte(flightDomain))
+	if err != nil {
+		return flight{}, errFlightLost
+	}
+	var f flight
+	if err := json.Unmarshal(plain, &f); err != nil {
+		return flight{}, errFlightLost
+	}
+	if f.Began.IsZero() || now.Sub(f.Began) > flightLifetime || f.Began.After(now.Add(oidc.Skew)) {
+		return flight{}, errFlightLost
+	}
+	return f, nil
+}
+
+// flightCookie is the flight's cookie as a browser must be given it, or its
+// deletion for an empty value. SameSite Lax, because the issuer returns the
+// browser by a cross-site top-level navigation, which Lax still sends it on.
+func flightCookie(value string) *http.Cookie {
+	c := &http.Cookie{
+		Name: flightCookieName, Value: value, Path: "/",
+		MaxAge: int(flightLifetime / time.Second), HttpOnly: true, Secure: true,
+		SameSite: http.SameSiteLaxMode,
+	}
+	if value == "" {
+		c.MaxAge = -1
+	}
+	return c
+}

@@ -576,7 +576,8 @@ func (s *Sessions) resolve(w http.ResponseWriter, r *http.Request,
 // later, so a grant bounded by the presented one never outlives the cookie the
 // browser actually held.
 func presentedOf(v session.Validation) presentedSession {
-	return presentedSession{idle: v.Ends.Idle, enrolmentOnly: v.EnrolmentOnly()}
+	return presentedSession{idle: v.Ends.Idle, enrolmentOnly: v.EnrolmentOnly(),
+		issuer: v.Bearer.Issuer}
 }
 
 // awaitStart waits for this node to apply the start of the session a write

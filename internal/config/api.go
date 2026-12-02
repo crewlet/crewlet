@@ -280,6 +280,7 @@ func (a *API) validate(path Path, serving, ingress bool) error {
 	p.wrap(a.Public.validate(at(path, "public"), ingress))
 	p.wrap(a.Artifacts.validate(at(path, "artifacts"), a, ingress))
 	p.wrap(a.Auth.validate(at(path, "auth"), *a, serving))
+	p.wrap(a.Auth.OIDC.validate(at(path, "auth.oidc"), path, *a))
 	return p.err()
 }
 
@@ -426,7 +427,7 @@ func checkBlock(path Path, block, everyone string) error {
 // APIAuth is how anyone (a person, a machine, this deployment's own operator)
 // proves who they are to the HTTP surface.
 //
-// There is no `allow_anonymous_read`, `disabled`, `oidc`, `backend`/`local` or
+// There is no `allow_anonymous_read`, `disabled`, `backend`/`local` or
 // `bootstrap` key; each is refused as unknown, so a file carrying one fails
 // rather than running a posture it no longer describes. Reads need a
 // credential (they carry transcripts, diary entries and the event stream); a
@@ -451,8 +452,12 @@ type APIAuth struct {
 	Admin iam.AdminPosture `yaml:"admin,omitempty" json:"admin,omitempty" js:"enum=serve|refuse" desc:"Whether this node grants admin to those who hold it (serve), or clamps admin away and keeps every app (refuse). Required once the API is served."`
 
 	// Limits bound the company's sign-in policy on this node (ADR-0152).
-	// See [SignInLimits].
+	// Read through [APIAuth.SignInLimits], which an issuer narrows.
 	Limits SignInLimits `yaml:"limits,omitempty" json:"limits,omitzero"`
+
+	// OIDC is the OpenID Connect issuer this node signs people in through
+	// (ADR-0185), or zero for none. See [APIOIDC].
+	OIDC APIOIDC `yaml:"oidc,omitempty" json:"oidc,omitzero"`
 
 	// Audit is how long the identity estate keeps what happened.
 	Audit APIAudit `yaml:"audit,omitempty" json:"audit,omitzero"`

@@ -27,8 +27,8 @@ import (
 func TestEveryAuthRouteIsClassified(t *testing.T) {
 	t.Parallel()
 
-	// THE UNGUARDED SIGN-IN ROUTES, plus the invitation and reset pairs and
-	// the sign-out. Each sign-in route is here because requiring a credential
+	// THE UNGUARDED SIGN-IN ROUTES, plus the invitation and reset pairs, a
+	// sign-in through the issuer's start and callback, and the sign-out. Each sign-in route is here because requiring a credential
 	// to obtain one is a deployment nobody can enter — for the two links,
 	// because holding the link IS the credential — and the sign-out because
 	// it must clear the cookie on a node that cannot read its identity
@@ -36,7 +36,7 @@ func TestEveryAuthRouteIsClassified(t *testing.T) {
 	unguarded := []string{
 		auth.PathAuthConfig, auth.PathAuthLogin,
 		auth.AuthInvitePrefix + "{id}", auth.AuthResetPrefix + "{id}",
-		auth.PathAuthLogout,
+		auth.PathAuthLogout, auth.PathAuthOIDCStart, auth.PathAuthOIDCCallback,
 	}
 	// EVERYTHING ELSE NEEDS A SESSION, and the list is spelled out rather
 	// than derived as "the rest": a route that went missing from the
@@ -45,7 +45,7 @@ func TestEveryAuthRouteIsClassified(t *testing.T) {
 	guarded := []string{
 		"/auth/session", "/auth/token", "/auth/step-up",
 		"/auth/totp", "/auth/totp/recovery", "/auth/password",
-		"/auth/logout/all", "/auth/logout/{lineage}",
+		"/auth/logout/all", "/auth/logout/{lineage}", authapi.PathAuthOIDCLink,
 	}
 
 	mux := &recordingMux{}

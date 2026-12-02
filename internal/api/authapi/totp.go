@@ -304,11 +304,15 @@ func (s *Service) completeEnrolment(w http.ResponseWriter, r *http.Request,
 	principal iam.Principal, replaced session.Validation) {
 
 	proved := replaced.Session.ProvedAt
+	method := types.SignInPassword
+	if replaced.Bearer.Issuer {
+		method = types.SignInIssuer
+	}
 	answer, ok := s.openSignIn(w, r, iamdomain.Sighting{
 		ID: principal.ID.String(), Kind: principal.Kind, Stage: principal.Stage,
 		Login: principal.Login, Seat: principal.Seat,
 	}, signIn{
-		method: types.SignInPassword, factor: types.FactorTOTP,
+		method: method, factor: types.FactorTOTP, issuer: replaced.Bearer.Issuer,
 		stepUp: true, replaces: replaced.Bearer.Lineage.String(),
 		signedIn: replaced.Bearer.SignedInAt,
 		absolute: replaced.Bearer.AbsoluteExpiresAt,
@@ -445,6 +449,16 @@ func (s *Service) mayChangeProof(w http.ResponseWriter, r *http.Request) (iam.Pr
 	}
 	if principal.Kind != iam.KindPerson {
 		notAPerson(w, "Only people can set up two-step verification.")
+		return iam.Principal{}, false
+	}
+	// A WHOLE SESSION AN ISSUER PROVED NEVER ENROLS OR REPLACES A FACTOR, or a
+	// compromised issuer could mint the proof meant to stop it (ADR-0185); a
+	// lost factor comes back through an administrator's one-time link.
+	if auth.IssuerProved(r.Context()) {
+		httpjson.FailWith(w, http.StatusForbidden, httpjson.CodeForbidden,
+			map[string]string{"detail": "How you sign in can't be changed from " +
+				"a single sign-on session. Sign in with your password, or ask an " +
+				"administrator for a sign-in link."})
 		return iam.Principal{}, false
 	}
 	d := authz.Decide(r.Context(), principal, authz.ActionCredentialProof,
