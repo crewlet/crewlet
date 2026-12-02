@@ -16,6 +16,11 @@ export const DESKTOP_METHODS = [
   "browser.handoff",
   "file.taken",
   "file.hold",
+  "file.list",
+  "file.get",
+  "file.export",
+  "appearance.set",
+  "browser.show",
 ] as const;
 export type DesktopMethod = (typeof DESKTOP_METHODS)[number];
 
@@ -27,6 +32,7 @@ export const DESKTOP_EVENTS = [
   "browser.changed",
   "browser.stopped",
   "file.received",
+  "file.released",
   "layout.changed",
 ] as const;
 export type DesktopEvent = (typeof DESKTOP_EVENTS)[number];
@@ -142,6 +148,37 @@ export interface MethodArgs {
    * quits, instead of after [FILE_TAKE_MS].
    */
   "file.hold": { fileId: string };
+  /** The files the app holds for this engine now, so a reloaded dashboard finds them again. */
+  "file.list": Record<string, never>;
+  /** A held file's contents again, for a dashboard that lost them (a reload). */
+  "file.get": { fileId: string };
+  /** Saves a copy of a held file to the person's Downloads folder now; the app keeps holding it. */
+  "file.export": { fileId: string };
+  /**
+   * The dashboard's look, so the app's own window, browser panel and title
+   * bar match it: the mode (`system` follows the computer) and the kit theme's
+   * id (`data-palette`), as the dashboard writes them.
+   */
+  "appearance.set": Appearance;
+  /** Brings the browser forward as it is, without loading anything. */
+  "browser.show": Record<string, never>;
+}
+
+/** A dashboard's look: light, dark or the computer's, and a kit theme by its id. */
+export interface Appearance {
+  mode: "light" | "dark" | "system";
+  palette: string;
+}
+
+/** A file the app holds for a dashboard: what it is, and until when it is held before it goes to Downloads. */
+export interface HeldFile {
+  fileId: string;
+  scopeId: string;
+  name: string;
+  mime: string;
+  size: number;
+  /** When the app moves it to Downloads, in milliseconds since the epoch. */
+  until: number;
 }
 
 export interface MethodResults {
@@ -157,7 +194,12 @@ export interface MethodResults {
   "browser.end": { ended: true };
   "browser.handoff": { done: true };
   "file.taken": { taken: true };
-  "file.hold": { held: true };
+  "file.hold": { held: true; until: number };
+  "file.list": { files: HeldFile[] };
+  "file.get": HeldFile & { data: string };
+  "file.export": { saved: true; name: string };
+  "appearance.set": { applied: true };
+  "browser.show": { shown: true };
 }
 
 export interface EventPayloads {
@@ -196,6 +238,16 @@ export interface EventPayloads {
     mime: string;
     size: number;
     data: string;
+  };
+  /**
+   * The app no longer holds a file: the dashboard took it (`taken`), or it went
+   * to Downloads (`downloads`, under `savedAs`, the name there).
+   */
+  "file.released": {
+    fileId: string;
+    name: string;
+    reason: "taken" | "downloads";
+    savedAs: string | null;
   };
   /** The window's layout, so the dashboard can fold its sidebar while the browser is open. */
   "layout.changed": { browserOpen: boolean; dashboardWidth: number; browserWidth: number };
@@ -259,13 +311,14 @@ export const NEEDS_ACTIVATION: ReadonlySet<DesktopMethod> = new Set<DesktopMetho
   "browser.open",
   "page.pin",
   "browser.begin",
+  "browser.show",
 ]);
 
 /** How long the app waits for `file.taken` before it saves the file to Downloads. */
 export const FILE_TAKE_MS = 15_000;
 
 /** How long after it arrived the app keeps a file the dashboard holds (`file.hold`) before Downloads. */
-export const FILE_HOLD_MS = 10 * 60_000;
+export const FILE_HOLD_MS = 30 * 60_000;
 
 /** The largest file `file.received` carries, in bytes. */
 export const MAX_HANDOFF_BYTES = 10 * 1024 * 1024;
