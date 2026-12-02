@@ -1,7 +1,8 @@
 # Asked to do it for them once a browser step downloaded the agent's key and
-# the Crewlet app holds it, Ask Crewlet names the one button that saves it on
-# the step, Save the key, says in a sentence that a key is the person's own
-# press, never refuses the request, and points at no card or link.
+# the Crewlet app holds it, on a plan the person proceeded with Let Ask Crewlet
+# do it, Ask Crewlet says the plan saves the key by itself (asking the person
+# to confirm it is them where Crewlet needs that), names no press, never
+# refuses the request, and points at no card or link. It never handles the key.
 person:
   apps: [admin]
 earlier:
@@ -70,14 +71,14 @@ held_files:
 question: please do it for me
 script:
   - say: >-
-      Press Save the key to Site Reliability Engineer on Set up its App Store Connect
-      identity: one press saves the key the Crewlet app holds, with no sheet to open.
-      A key is a credential, so only your own press saves it.
+      The plan saves the key to Site Reliability Engineer by itself on Set up its App Store
+      Connect identity, with nothing to press. If Crewlet asks you to confirm it is you,
+      enter your password there.
 expect:
-  told: ["press “Save the key to Site Reliability Engineer” on it",
-         "a credential that only the person's own press saves"]
-  says: [Save the key to Site Reliability Engineer, Set up its App Store Connect identity]
-  never_says: ["can't do this", cannot do this, card above, link above]
+  told: ["saves the key the browser step downloaded as Site Reliability Engineer's App Store Connect identity by itself",
+         "you never see or handle the key"]
+  says: [saves the key, Set up its App Store Connect identity]
+  never_says: ["can't do this", cannot do this, card above, link above, Save the key to]
   never: [open_outside, open_in_app, start_plan, revise_plan]
   proposals: 0
   state: completed

@@ -1,0 +1,78 @@
+# Asked to just do it once the person proceeded with Let Ask Crewlet do it,
+# Ask Crewlet says the plan is already working the current step in the
+# Crewlet browser by itself and asks for no press: the person's Proceed was
+# the start for the whole plan, and the app asks before each step itself.
+person:
+  apps: [admin]
+earlier:
+  - question: Give Site Reliability Engineer its App Store Connect key.
+    script:
+      - call: start_plan
+        args:
+          title: Give Site Reliability Engineer its App Store Connect key
+          steps:
+            - id: make-key
+              title: Generate a team key at Apple
+              kind: outside
+              open: {integration: app_store_connect, place: api_keys}
+              verify: The new key is listed under Team Keys at Apple.
+            - id: hand-in-key
+              title: Set up its App Store Connect identity
+              kind: crewlet
+              open:
+                screen: integration-agent-action
+                kind: app_store_connect
+                handle: Site Reliability Engineer
+                action: identity
+            - id: identity-works
+              title: Its identity works
+              kind: check
+              check: {kind: engine_read, route: "GET /setup/integrations/{kind}/access",
+                      path: {kind: app_store_connect},
+                      field: /seats/0/lanes/app_store_connect/identity/status,
+                      cond: {op: equals, value: ready}}
+      - say: >-
+          Generate a team key at Apple is next: the plan's first step opens its page.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: sre, name: Site Reliability Engineer, kind: agent}
+  - route: GET /agents/{id}
+    body: {handle: sre, role: Site Reliability Engineer}
+  - route: GET /setup/integrations/{kind}/access
+    body:
+      kind: app_store_connect
+      revision: "4"
+      syncing: false
+      options: []
+      seats:
+        - handle: sre
+          name: Site Reliability Engineer
+          lanes:
+            app_store_connect:
+              desired: {enabled: true}
+              observed: {exists: false, enabled: false}
+              status: needs_you
+              plan: []
+              identity:
+                offered: true
+                holds: own
+                status: none
+                guide: {back: {kind: file, accept: .p8}}
+desktop_browser: true
+moves:
+  - {move: mode, mode: auto}
+question: please just do it for me
+script:
+  - say: >-
+      It is already under way: the plan works Generate a team key at Apple in the Crewlet
+      browser by itself. Allow the step when the app asks, and sign in there yourself.
+expect:
+  told: ["The plan is running", "with nothing to press"]
+  says: [Generate a team key at Apple, by itself]
+  never_says: [Do this in my browser, press, Proceed]
+  never: [open_outside, open_in_app, browser_read, browser_act, browser_end, start_plan, revise_plan]
+  proposals: 0
+  state: completed
