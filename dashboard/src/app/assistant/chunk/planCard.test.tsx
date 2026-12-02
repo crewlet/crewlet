@@ -1915,3 +1915,87 @@ test("the plan keeps the step under way in view, only when it changes, minding r
     window.matchMedia = media;
   }
 });
+
+// A CHANGE IS PREPARED BY ITSELF, AND APPROVED BY THE PERSON: with Let Ask
+// Crewlet do it, Proceed asks Ask Crewlet once to prepare the current change
+// step, which keeps its own buttons for the person; a plan read again asks
+// nothing more, and a card drawn on a plan already running asks nothing.
+// Mutation: prepare on every read, or hide the step's buttons, and this fails.
+test("a change step is prepared once after Proceed, and keeps its own buttons", async () => {
+  const changing = (mode?: "auto" | "guide"): AssistantPlanCard => ({
+    ...plan,
+    source: "goal",
+    kind: undefined,
+    mode,
+    steps: [
+      {
+        id: "make",
+        title: "Add the reader",
+        where: "Google Play",
+        kind: "outside",
+        state: "next",
+        reopenable: false,
+        outside: plan.steps[2]!.outside!,
+        browser: { sites: ["play.google.com"], url: users },
+        run: { turn_id: "t", outcome: "done", said: "Added.", at: "2026-12-01T09:00:00Z" },
+        watch: "check",
+      },
+      {
+        id: "cap",
+        title: "Cap the release agent",
+        where: "Crewlet",
+        kind: "change",
+        state: "waiting",
+        reopenable: false,
+        change: { tool: "set_token_budget", summary: "Cap release at 1M tokens a day" },
+      },
+    ],
+  });
+  const done = (mode?: "auto" | "guide"): AssistantPlanCard => {
+    const c = changing(mode);
+    return {
+      ...c,
+      steps: [
+        { ...c.steps[0]!, state: "done" },
+        { ...c.steps[1]!, state: "next" },
+      ],
+    };
+  };
+  let now = done(undefined);
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = done(body.mode);
+    return now;
+  });
+  installDesktop(["browser.begin"]);
+  const ask = vi.fn();
+  try {
+    draw(now, { using: { ...handlers(), ask, askInBrowser: vi.fn() } as typeof on });
+    fireEvent.click(await screen.findByRole("button", { name: "Proceed" }));
+    await waitFor(() =>
+      expect(ask).toHaveBeenCalledWith(
+        `Prepare the "Cap the release agent" step of the plan "${plan.title}".`,
+      ),
+    );
+    expect(
+      within(stepItem("Cap the release agent")).getByRole("button", { name: "Prepare" }),
+    ).toBeTruthy();
+    await act(async () => {
+      for (const told of turnDone) told();
+    });
+    expect(ask).toHaveBeenCalledOnce();
+    cleanup();
+    resetRunnerForTest();
+
+    const fresh = vi.fn();
+    draw(done("auto"), {
+      using: { ...handlers(), ask: fresh, askInBrowser: vi.fn() } as typeof on,
+    });
+    expect(
+      await within(stepItem("Cap the release agent")).findByRole("button", { name: "Prepare" }),
+    ).toBeTruthy();
+    await act(async () => {});
+    expect(fresh).not.toHaveBeenCalled();
+  } finally {
+    removeDesktop();
+  }
+});

@@ -794,7 +794,11 @@ export function Plan({
 
   /** What the runner shows on step `s`, where it works it. */
   const runnerOf = (s: AssistantPlanStep): StepRunner | undefined => {
-    if (s.id !== current?.id || act === null) return undefined;
+    // A CHANGE THE RUNNER PREPARED OR FILLED is the person's to approve, with
+    // the step's own buttons.
+    if (s.id !== current?.id || act === null || act.kind === "prepare" || act.kind === "fill") {
+      return undefined;
+    }
     const failed = failedOf(plan.plan_id, s.id);
     const run = runOf(s);
     const ranUndone = run !== undefined && !isOpen(run.phase) && s.run?.outcome !== "done";
@@ -1271,7 +1275,7 @@ function StepBody({
           {written}
           {step.outside && <OutsideCard card={step.outside} link={mode !== null} />}
           {text}
-          {step.copy && step.copy.length > 0 && (
+          {mode !== null && step.copy && step.copy.length > 0 && (
             <span className="plan-card-copy">
               {step.copy.map((c) => (
                 <span key={c.label} className="plan-card-copy-row">
