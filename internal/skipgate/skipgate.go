@@ -646,7 +646,7 @@ func runUnit(argv, env []string, out io.Writer) unitRun {
 	if err != nil {
 		return unitRun{err: err}
 	}
-	if err := cmd.Start(); err != nil {
+	if err = cmd.Start(); err != nil {
 		return unitRun{err: fmt.Errorf("starting %q: %w", argv[0], err)}
 	}
 	in := bufio.NewScanner(stream)
