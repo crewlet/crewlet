@@ -2108,3 +2108,27 @@ test("a revision naming another agent saves no key the app holds for the first",
     vi.unstubAllGlobals();
   }
 });
+
+// FINISHED STEPS RECEDE WHILE THE PLAN RUNS: the kit's quiet column draws a
+// done step with its green check and receding words behind the step under
+// way, and a plan that is done keeps its card as it was. Mutation: draw the
+// done plan quietly too, or never, and this fails.
+test("a running plan's finished steps recede, and a done plan's card is unchanged", async () => {
+  call.mockResolvedValue(plan);
+  const running = draw(plan);
+  await waitFor(() => expect(call).toHaveBeenCalled());
+  expect(
+    running.container.querySelector(
+      "ol.crewlet-stepper--settled-quiet, .crewlet-stepper--settled-quiet",
+    ),
+  ).not.toBeNull();
+  cleanup();
+  const finished: AssistantPlanCard = {
+    ...plan,
+    steps: plan.steps.map((s) => (s.state === "optional" ? s : { ...s, state: "done" as const })),
+  };
+  call.mockResolvedValue(finished);
+  const done = draw(finished);
+  expect(await screen.findByText("Every step is done")).toBeTruthy();
+  expect(done.container.querySelector(".crewlet-stepper--settled-quiet")).toBeNull();
+});

@@ -876,6 +876,9 @@ export function Plan({
             label={plan.title}
             current={current?.id ?? null}
             collapseDone
+            // FINISHED STEPS RECEDE behind the one under way; a plan that is
+            // over keeps them as they are, its done card unchanged.
+            settled={over ? "default" : "quiet"}
             removed={plan.revised?.dropped?.map((d) => ({ id: d.id, label: d.title }))}
             steps={plan.steps.map((s) => ({
               id: s.id,
