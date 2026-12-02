@@ -1,1 +1,0 @@
-import{br as e,c as t}from"./chunk-AZQBGKPR-CVecjAXr.js";import{jn as n}from"./index-CcVvcHJE.js";import{ba as r}from"./Modal-DaDwX8eM.js";import{t as i}from"./react-C1iE8mnY.js";var a=i();function o({preset:i}){let o=n();return r().tracker?(0,a.jsx)(t,{size:`small`,variant:`primary`,leadingIcon:(0,a.jsx)(e,{size:`sm`}),onClick:()=>o(i),children:`New task`}):null}export{o as t};
