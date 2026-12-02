@@ -273,7 +273,7 @@ COMPANY ?=
 
 .PHONY: help build crewlet install fmt tidy image-context schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
-        check fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross test-solo test-units test-solo-units \
+        check fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross test-solo test-units test-solo-units test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test chromium node playwright-tree \
         mattermost-up mattermost-down \
         gitlab-up gitlab-down \
@@ -959,6 +959,13 @@ test-units: ## print the units `make test` runs, one go test each (ci: test plan
 
 test-solo-units: ## print the units `make test-solo` runs, one go test each (ci: test plan)
 	@$(SOLO_DEAL) -units solo
+
+# Every test package of both halves compiled as `test` and `test-solo` compile
+# them, and nothing run: the one build cache ci.yml's shards all restore.
+test-prebuild: override TEST_SHARD =
+test-prebuild: ## compile every test package of both halves, running nothing (ci: suite build cache)
+	@test -n "$(PARALLEL_PKGS)" && test -n "$(SOLO_PKGS)" || { echo "a partition printed no packages; internal/solo/partition said why above" >&2; exit 1; }
+	$(call PREBUILD,$(GOTESTBUILD),$(PARALLEL_PKGS) $(SOLO_PKGS))
 
 # The suite without the detector. It is roughly twice as fast and it is NOT
 # what CI runs: a data race it cannot see is a data race that lands.
