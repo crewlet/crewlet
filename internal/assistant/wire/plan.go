@@ -43,6 +43,8 @@ type PlanCard struct {
 	// browser can do, absent until they press Proceed, which records the
 	// first one and starts the plan (ADR-0186).
 	Mode PlanMode `json:"mode,omitempty"`
+	// Proceeded is the revision the person last chose [PlanAuto] on.
+	Proceeded int `json:"proceeded,omitempty"` //wiregate:absent-is-zero no revision was proceeded with Let Ask Crewlet do it
 }
 
 // PlanMode is how the person works a plan: the dashboard works each step in
@@ -153,6 +155,10 @@ type PlanStep struct {
 	// Watch is how the plan sees the step done when nobody acts on it in the
 	// plan, absent for a step only the person's word or its own action does.
 	Watch PlanWatch `json:"watch,omitempty"`
+	// AwaitsPress says the dashboard works the step only at the person's own
+	// press: the model's reopen made it current again, or a revision after
+	// the person's Proceed added or changed it (ADR-0186).
+	AwaitsPress bool `json:"awaits_press,omitempty"` //wiregate:absent-is-false the runner may start most steps by itself
 }
 
 // PlanWatch is how a plan sees a step done without the person's word: its

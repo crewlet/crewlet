@@ -127,7 +127,14 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 		return nil, fmt.Errorf("%w: the plan has no step %q", ErrBrowserStep, req.Step)
 	}
 	st := built.Steps[i]
+	// ONE RUN OF A STEP AT A TIME: a second press while one is live is refused.
+	live := slices.ContainsFunc(t.Turns, func(seen assistantdomain.Turn) bool {
+		return seen.Browser != nil && seen.Browser.PlanID == built.PlanID &&
+			seen.Browser.Step == st.ID && !seen.State.Final()
+	})
 	switch {
+	case live:
+		return nil, fmt.Errorf("%w: %q is already being worked in the browser", ErrBrowserStep, st.Title)
 	case st.Kind != wire.PlanOutside || st.Browser == nil || st.Outside == nil:
 		return nil, fmt.Errorf("%w: %q is not a step at a vendor's site", ErrBrowserStep, st.Title)
 	case st.State == wire.PlanDone || st.State == wire.PlanSkipped || st.State == wire.PlanNotNeeded:
@@ -145,7 +152,7 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 }
 
 // browserQuestion is the question a browser request asks, in the engine's
-// words: the person clicked the step, and wrote nothing.
+// words: the plan the person started asked for the step, and nobody wrote it.
 func browserQuestion(b *browserScope) string {
 	return "Do the plan step “" + oneLine(b.Title) + "” in my browser."
 }
@@ -163,8 +170,9 @@ func browserBlock(b *browserScope) string {
 		"and a change in Crewlet is still proposed for the person's approval.",
 		oneLine(b.Title), b.URL, strings.Join(b.Sites, ", "))
 	if b.Upload != "" {
-		fmt.Fprintf(&out, " A file the step downloads goes to the plan's step “%s”, which "+
-			"the person saves there; you are told its name only.", oneLine(b.UploadLabel))
+		fmt.Fprintf(&out, " A file the step downloads goes to the plan's step “%s”, where the "+
+			"person saves it, or the dashboard does on a plan they let Ask Crewlet work; you are "+
+			"told its name only, never its contents.", oneLine(b.UploadLabel))
 	}
 	out.WriteString(" When the step is done, or cannot be done in the browser, call " +
 		"browser_end with its outcome; never end your answer while the step is open.")

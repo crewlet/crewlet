@@ -494,6 +494,11 @@ export interface AssistantRoutes {
     body: AssistantPlanMove;
     answer: AssistantPlanCard;
   };
+  /** The person's Continue on a step that waits for their press: its mark is cleared. */
+  "POST /assistant/cards/{id}/plan/resume": {
+    body: AssistantPlanMove;
+    answer: AssistantPlanCard;
+  };
   /**
    * How the person works a plan the desktop browser can do: Let Ask Crewlet do
    * it, or Walk me through it. The first is their Proceed, which starts the plan.

@@ -162,9 +162,15 @@ func TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey(t *testing.T) {
 	if strings.Contains(next, "press “"+wire.PlanLabelOpen) || strings.Contains(next, "“"+wire.PlanLabelDone+"”") {
 		t.Errorf("the key's step names a press the running plan does not show: %q", next)
 	}
-	reopened := held
-	reopened.Reopened = true
-	if next := plan.Next(card, reopened); !strings.Contains(next, "press “"+wire.PlanLabelContinue+"” on it") ||
+	// NO KEY HELD (its hold over, the app restarted): the step is the person's.
+	if next := plan.Next(card, plan.Asked{Desktop: true}); strings.Contains(next, "nothing to press") ||
+		!strings.Contains(next, "a credential that only the person's own press saves") {
+		t.Errorf("a key step with no key held reads %q, want the person's own press", next)
+	}
+	reopened := card
+	reopened.Steps = slices.Clone(card.Steps)
+	reopened.Steps[1].AwaitsPress = true
+	if next := plan.Next(reopened, held); !strings.Contains(next, "press “"+wire.PlanLabelContinue+"” on it") ||
 		strings.Contains(next, "by itself, asking") {
 		t.Errorf("a key step the model made current again reads %q, want the person's Continue", next)
 	}

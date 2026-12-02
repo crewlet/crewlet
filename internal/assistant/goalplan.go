@@ -229,7 +229,7 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 	step := catalog.Args(args).String("step")
 	clock := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
 	built, err := s.t.svc.movePlan(ctx, s.t.person, card, s.t.read, PlanReopenStep, step, "",
-		s.t.write())
+		s.t.write(), true)
 	if err != nil {
 		if !errors.Is(err, ErrPlanStep) {
 			s.t.stepEnd(ctx, clock, wire.StepFailed, "Not reopened", nil, 0, 0)
@@ -247,13 +247,10 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 	}
 	s.t.stepEnd(ctx, clock, wire.StepDone, "Made current again", nil, 0, 0)
 	s.t.onPlan(&built)
-	// THE MODEL'S OWN REOPEN ARMS NOTHING the dashboard runs by itself (ADR-0186).
-	at := s.t.asked(built)
-	at.Reopened = true
 	return toolloop.ToolResult{Output: "“" + oneLine(title) + "” is no longer done: the plan " +
 		"cleared what it recorded of it and of every later step, and nothing outside Crewlet " +
 		"was undone. The plan on the card now: " + plan.Said(built) + "\n" +
-		plan.Next(built, at) + "\nWork the step as the plan works its current " +
+		plan.Next(built, s.t.asked(built)) + "\nWork the step as the plan works its current " +
 		"step: a change is prepared with do_plan_step; every other step is the person's own " +
 		"press on the card, which you name."}, nil
 }

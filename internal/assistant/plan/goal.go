@@ -294,6 +294,23 @@ func Happened(s wire.PlanStep) bool {
 		(s.Kind == wire.PlanCheckStep && s.Check != nil)
 }
 
+// ChangedSince are the steps of now that then, an earlier revision of the
+// same plan, did not have or had doing something else: what a revision after
+// the person's Proceed added or changed, which waits for their press.
+func ChangedSince(then, now wire.PlanCard) []string {
+	was := map[string]string{}
+	for _, s := range then.Steps {
+		was[s.ID] = fingerprint(s)
+	}
+	var out []string
+	for _, s := range now.Steps {
+		if f, ok := was[s.ID]; !ok || f != fingerprint(s) {
+			out = append(out, s.ID)
+		}
+	}
+	return out
+}
+
 // fingerprint is a bound step's identity for a revision: what it does,
 // never where it stands.
 func fingerprint(s wire.PlanStep) string {

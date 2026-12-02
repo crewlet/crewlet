@@ -71,6 +71,24 @@ func PruneMarks(card wire.PlanCard, st *assistantdomain.PlanState) {
 	}
 	maps.DeleteFunc(st.Reopened, func(id string, _ int) bool { return on(id) })
 	maps.DeleteFunc(st.CheckedAt, func(id string, _ string) bool { return on(id) })
+	st.AwaitPress = slices.DeleteFunc(st.AwaitPress, on)
+}
+
+// AwaitFrom marks every step of card from step on as waiting for the
+// person's press ([assistantdomain.PlanState.AwaitPress]) where await is
+// true, and clears the mark where it is false: the model's reopen makes them
+// current again, the person's own reopen asks for them.
+func AwaitFrom(card wire.PlanCard, st *assistantdomain.PlanState, step string, await bool) {
+	from := slices.IndexFunc(card.Steps, func(s wire.PlanStep) bool { return s.ID == step })
+	if from < 0 {
+		return
+	}
+	for _, s := range card.Steps[from:] {
+		st.AwaitPress = slices.DeleteFunc(st.AwaitPress, func(id string) bool { return id == s.ID })
+		if await {
+			st.AwaitPress = append(st.AwaitPress, s.ID)
+		}
+	}
 }
 
 // clonePlanState is state with maps and lists of its own.
@@ -83,6 +101,7 @@ func clonePlanState(state assistantdomain.PlanState) assistantdomain.PlanState {
 	out.Prepared = maps.Clone(state.Prepared)
 	out.Reopened = maps.Clone(state.Reopened)
 	out.CheckedAt = maps.Clone(state.CheckedAt)
+	out.AwaitPress = slices.Clone(state.AwaitPress)
 	out.Extra = maps.Clone(state.Extra)
 	return out
 }

@@ -32,6 +32,14 @@ type PlanState struct {
 	Runs map[string]wire.PlanRun `json:"runs,omitempty"`
 	// Mode is how the person chose to work the plan, empty before they choose.
 	Mode wire.PlanMode `json:"mode,omitempty"`
+	// Proceeded is the plan revision the person last chose Let Ask Crewlet do
+	// it on, 0 before: a step a later revision adds or changes waits for
+	// their press before the dashboard works it (ADR-0186).
+	Proceeded int `json:"proceeded,omitempty"`
+	// AwaitPress are the steps the model's own reopen made current again,
+	// which the dashboard works only at the person's press, until their next
+	// move on the step.
+	AwaitPress []string `json:"await_press,omitempty"`
 	// Reopened counts each step's reopens: a browser run records its end
 	// only in the round it started in, so an end that arrives late never
 	// lands on a step made current again since.

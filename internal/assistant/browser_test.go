@@ -813,3 +813,17 @@ func TestASegmentResumedOnAGuidedPlanIsOfferedNoBrowser(t *testing.T) {
 		t.Error("a segment of a guided plan was sent back to a step it cannot end")
 	}
 }
+
+// ONE RUN OF A STEP AT A TIME: while a turn works a plan step in the browser,
+// a second request for the same step binds nothing, so a press that reached
+// the app twice never runs the step twice. Mutation: bind whatever runs, and
+// the second request starts a second run.
+func TestAStepBeingWorkedInTheBrowserBindsNoSecondRun(t *testing.T) {
+	t.Parallel()
+	f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserReadTool, map[string]any{}))
+	browse(t, f, card, "first")
+	if _, err := inBrowser(f, "second", card, keyStep); !errors.Is(err, assistant.ErrBrowserStep) ||
+		!strings.Contains(err.Error(), "already being worked") {
+		t.Errorf("a second request while the step's run is live answered %v, want ErrBrowserStep", err)
+	}
+}

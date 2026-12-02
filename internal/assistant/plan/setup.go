@@ -554,10 +554,6 @@ func Current(plan wire.PlanCard) (wire.PlanStep, bool) {
 type Asked struct {
 	Desktop bool
 	Held    map[string]wire.HeldFileWhere
-	// Reopened says the model's own plan_reopen just made the current step
-	// current again, which arms no step the dashboard works by itself: it
-	// waits for the person's Continue.
-	Reopened bool
 }
 
 // Next is what the person does now on plan, in the card's own words, as the
@@ -646,12 +642,12 @@ func running(plan wire.PlanCard, s wire.PlanStep, at Asked, identity *wire.PlanB
 	resume := "; where the step offers " + quote(wire.PlanLabelContinue) + " or " +
 		quote(wire.PlanLabelRetry) + " instead (it was stopped, refused, or the page was opened " +
 		"again), that one press picks it up"
-	waits := "press " + quote(wire.PlanLabelContinue) + " on it: a step you made current again " +
-		"starts only at the person's own press"
+	waits := "press " + quote(wire.PlanLabelContinue) + " on it: you made it current again, or " +
+		"a revision changed it after the person's Proceed, so it starts only at their own press"
 	switch {
-	case at.Reopened && s.Kind == wire.PlanOutside && s.Browser != nil:
+	case s.AwaitsPress && s.Kind == wire.PlanOutside && s.Browser != nil:
 		return waits + ", and the app then asks them to allow it", true
-	case at.Reopened && identity != nil && at.Held[s.ID] == wire.HeldInApp:
+	case s.AwaitsPress && identity != nil && at.Held[s.ID] == wire.HeldInApp:
 		return waits + ", which saves the key the browser step downloaded as " + identity.Agent +
 			"'s " + identity.LaneName + " identity. You never see or handle the key", true
 	case s.Kind == wire.PlanOutside && s.Browser != nil:
@@ -669,7 +665,7 @@ func running(plan wire.PlanCard, s wire.PlanStep, at Asked, identity *wire.PlanB
 			"them where Crewlet needs that; nothing to press, and you never see or handle the " +
 			"key: asked to do it for them, say the plan saves it, and still help with the rest " +
 			"of the request" + resume, true
-	case s.Watch.Valid() && (s.Kind == wire.PlanCheckStep || s.Kind == wire.PlanCrewlet):
+	case s.Watch.Valid() && s.Kind == wire.PlanCheckStep:
 		return "nothing to press: the plan checks it on its own every so often and moves on " +
 			"once it is done", true
 	case s.Kind != wire.PlanChangeStep:
@@ -751,6 +747,16 @@ func LatestCard(t assistantdomain.Transcript, id uuid.UUID) wire.PlanCard {
 		}
 	}
 	return latest
+}
+
+// CardAt is revision of plan id as t drew it, false where t holds none.
+func CardAt(t assistantdomain.Transcript, id uuid.UUID, revision int) (wire.PlanCard, bool) {
+	for _, c := range t.Cards {
+		if p := c.Card.Plan; p != nil && p.PlanID == id && p.Revision == revision {
+			return *p, true
+		}
+	}
+	return wire.PlanCard{}, false
 }
 
 // Retired are the step ids an earlier revision of plan id drawn in t named

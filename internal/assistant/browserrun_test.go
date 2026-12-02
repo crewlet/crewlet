@@ -3,6 +3,7 @@ package assistant_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -461,5 +462,64 @@ func TestANewKeysHandInStepWaitsUntilTheNewKeyIsKept(t *testing.T) {
 	kept = "NEWKEY0002"
 	if s := stepOf(planNow(t, f, card, "r4"), "hand-in-key"); s.State != wire.PlanDone {
 		t.Errorf("with the new key kept the hand-in step is %s, want done", s.State)
+	}
+}
+
+// A REVISION AFTER THE PERSON'S PROCEED WAITS FOR THEIR PRESS (ADR-0186): the
+// card carries the revision they proceeded on, and a step a later revision
+// adds or changes awaits their press while the steps it kept do not; their
+// next Let Ask Crewlet do it takes the plan as it stands. Mutation: mark
+// nothing a revision changed, or every step, and this fails.
+func TestARevisionAfterTheProceedWaitsForThePersonsPress(t *testing.T) {
+	t.Parallel()
+	status := "none"
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	revised := map[string]any{"reason": "Check the key too.", "steps": append(
+		slices.Clone(keyPlan["steps"].([]any)),
+		map[string]any{"id": "tell", "title": "Tell the team", "kind": "outside",
+			"open":   map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+			"verify": "The team says so."})}
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(false, &status, nil),
+		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
+			assistanttest.Tool(t, catalog.RevisePlanTool)},
+		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
+			evals.Call("v1", catalog.RevisePlanTool, revised), evals.Say("Revised.")}})
+	f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
+	accepted, err := f.Ask("plan", "Give the SRE agent its App Store Connect key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(accepted.TurnID, 0)
+	proceeded, err := f.MovePlan(t.Context(), "proceed", assistant.PlanChooseMode, "", wire.PlanAuto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proceeded.Proceeded != 1 {
+		t.Errorf("the card proceeded at revision %d, want 1", proceeded.Proceeded)
+	}
+	again, err := f.Ask("revise", "also have the team told", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(again.TurnID, 0)
+	if answer, _ := lastToolAnswer(f, "v1"); answer.Failed {
+		t.Fatalf("the revision was refused: %q", answer.Content)
+	}
+	read, err := f.MovePlan(t.Context(), "read", assistant.PlanRead, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range read.Steps {
+		if s.AwaitsPress != (s.ID == "tell") {
+			t.Errorf("after a revision %s awaits a press %v, want only the added step", s.ID, s.AwaitsPress)
+		}
+	}
+	taken, err := f.MovePlan(t.Context(), "auto", assistant.PlanChooseMode, "", wire.PlanAuto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if taken.Proceeded != 2 || slices.ContainsFunc(taken.Steps, func(s wire.PlanStep) bool { return s.AwaitsPress }) {
+		t.Errorf("Let Ask Crewlet do it again reads proceeded %d with marks %+v, want revision 2 and none",
+			taken.Proceeded, taken.Steps)
 	}
 }

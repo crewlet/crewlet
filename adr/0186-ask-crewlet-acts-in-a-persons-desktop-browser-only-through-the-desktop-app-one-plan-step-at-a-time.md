@@ -59,11 +59,16 @@
   - `internal/assistant/plan.TestAStepIsWatchedOnlyWhereThePlanCanSeeItDone`
   - `internal/assistant/plan.TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey`
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a step's action runs once, and again only at a press of the person's for that step`)
-  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a key step nobody pressed for in this view waits for Continue, whatever made it current`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a key step waits for Continue on a plan drawn running, and again when a turn reopens it`)
   - `internal/assistant/plan.TestATaintOutlivesAnyLaterRevision`
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a revision naming another agent saves no key the app holds for the first`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a step the model made current again after a later press waits for Continue`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`after one Proceed the plan starts the browser step, saves the key and checks the result`)
+  - `internal/assistant.TestAStepTheModelReopenedWaitsForThePersonsPress`
+  - `internal/assistant.TestARevisionAfterTheProceedWaitsForThePersonsPress`
+  - `internal/assistant.TestAStepBeingWorkedInTheBrowserBindsNoSecondRun`
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a browser step a later revision adds waits for the person's press`)
+  - `dashboard/src/app/assistant/chunk/session.test.ts` (`a question asked while the app holds a downloaded key carries neither the key nor its name`)
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
@@ -82,7 +87,8 @@ the person's say over every risky step there.
   the start for the whole plan: the dashboard's plan runner asks the app for
   each browser step's scope in turn (`browser.begin`, which needs no click in
   the page), and the app's own question before the step starts is the
-  person's say over that step. A turn is bound to a browser only by a
+  person's say over that step; a step whose run is live binds no second one.
+  A turn is bound to a browser only by a
   structured request naming a plan card, one outside step on it and the scope
   the app started for it, on a plan proceeded with Let Ask Crewlet do it. The
   engine reads the plan as the person and binds the step itself: its sites
@@ -208,10 +214,15 @@ the person's say over every risky step there.
   reopen the model makes arms nothing: the plan runner does a step's action
   once, and again only at the person's own press for that step (Proceed or a
   switch to Let Ask Crewlet do it for the step then current, Continue or Try
-  again on it, Do it again on it or a step before it), so a step that already
-  ran waits for the person's Continue, which the model names. Asked to save a key for
-  them, the model says the plan saves it, or names Continue where the step
-  waits on it, and still helps with the rest of the request.
+  again on it, Do it again on it or a step before it). The person's Proceed
+  runs the plan as it stood: the engine records the revision it took and
+  marks a step that waits for their press (`awaits_press`), one the model's
+  reopen made current again or one a later revision added or changed, until
+  their next move on it (Continue, a check, a skip, Do it again, or Let Ask
+  Crewlet do it once more, which takes the plan as it stands). The model
+  names Continue on such a step. Asked to save a key for them, the model says
+  the plan saves it, or names Continue where the step waits on it, and still
+  helps with the rest of the request.
 
 ## Why the obvious alternatives are wrong
 

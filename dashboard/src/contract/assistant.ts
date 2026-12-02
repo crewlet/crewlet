@@ -796,6 +796,8 @@ export interface AssistantPlanCard {
    * until their Proceed, which records the first and starts the plan.
    */
   mode?: AssistantPlanMode;
+  /** The revision the person last chose Let Ask Crewlet do it on; absent before. */
+  proceeded?: number;
 }
 
 /** What one revision of a goal plan changed, and why. */
@@ -858,6 +860,11 @@ export interface AssistantPlanStep {
   reopenable: boolean;
   /** How the plan sees the step done when nobody acts on it in the plan; absent for none. */
   watch?: AssistantPlanWatch;
+  /**
+   * The dashboard works the step only at the person's own press: the model's
+   * reopen made it current again, or a revision after their Proceed changed it.
+   */
+  awaits_press?: boolean;
 }
 
 /** The sites, first page and upload field an outside step is worked with in the desktop browser. */
