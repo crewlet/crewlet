@@ -362,6 +362,16 @@ export function Plan({
       setLocal(null);
   }, [plan, local, setup]);
 
+  /**
+   * A PLAN TAKEN BACK (Guide me, or stopped) ends its runs in progress: the
+   * engine stopped them, and the app's page for each ends here.
+   */
+  function endRuns() {
+    for (const run of runs.values()) {
+      if (run.browser?.plan_id === plan.plan_id && isOpen(run.phase)) on.stopRun?.(run.id);
+    }
+  }
+
   async function move(m: Move, step = "") {
     if (m !== "check") pressed.current = true;
     setRefused("");
@@ -379,6 +389,7 @@ export function Plan({
         { ...versioned, step },
         { id: cardId, opKey: newActOpID() },
       );
+      if (m === "stop") endRuns();
       if (alive.current) setPlan(next);
     } catch (err) {
       if (alive.current)
@@ -399,6 +410,7 @@ export function Plan({
         { ...versioned, step: "", mode: next },
         { id: cardId, opKey: newActOpID() },
       );
+      if (next === "guide") endRuns();
       if (alive.current) setPlan(chosen);
     } catch (err) {
       if (alive.current)

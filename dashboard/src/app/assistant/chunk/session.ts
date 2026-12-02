@@ -710,15 +710,24 @@ function turnOver(state: AssistantDoneEvent["state"]): boolean {
 export async function stop(): Promise<void> {
   const turn = openTurn(view);
   if (!turn || turn.id === "") return;
-  dispatch({ type: "stopping", turnId: turn.id });
+  await stopTurn(turn.id);
+}
+
+/**
+ * Stop one turn of this conversation: the open one, or a plan step's browser
+ * run its plan took back (Guide me, or the plan stopped), which the engine
+ * already ended and answers as stopped.
+ */
+export async function stopTurn(turnId: string): Promise<void> {
+  dispatch({ type: "stopping", turnId });
   // THE APP'S BROWSER STOPS WITH THE TURN: a step it was working is ended
   // there, beside the engine taking back a call no tab has claimed.
-  void endScopesOf(turn.id);
+  void endScopesOf(turnId);
   try {
-    const answer = await call("POST /assistant/turns/{id}/stop", versioned, { id: turn.id });
-    dispatch({ type: "stopped", turnId: turn.id, state: answer.state });
+    const answer = await call("POST /assistant/turns/{id}/stop", versioned, { id: turnId });
+    dispatch({ type: "stopped", turnId, state: answer.state });
   } catch {
-    dispatch({ type: "stop_failed", turnId: turn.id });
+    dispatch({ type: "stop_failed", turnId });
   }
 }
 

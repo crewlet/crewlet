@@ -1029,6 +1029,39 @@ test("a plan the desktop browser can work asks how to work it first, and each mo
   }
 });
 
+// A PLAN TAKEN BACK ENDS ITS RUN IN PROGRESS (ADR-0186): Guide me, or Stop
+// plan, while a step runs in the browser ends that run's page in the app and
+// draws it stopped; a run already over is left alone. Mutation: record the
+// move and leave the run, and the app keeps the page open.
+test("Guide me or Stop plan while a step runs in the browser ends that run", async () => {
+  const auto: AssistantPlanCard = { ...browserPlan, mode: "auto" };
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) =>
+    route === "POST /assistant/cards/{id}/plan/mode"
+      ? { ...auto, mode: body.mode }
+      : route === "POST /assistant/cards/{id}/plan/stop"
+        ? { ...auto, stopped: true }
+        : auto,
+  );
+  const live = runTurn("reader", "browsing", [{}]);
+  const over = runTurn("api_key", "completed", [{}]);
+  installDesktop(["browser.begin"]);
+  try {
+    for (const press of [/Guide me/, /Stop plan/]) {
+      const stopRun = vi.fn();
+      const view = draw(auto, {
+        using: { ...handlers(), askInBrowser: vi.fn(), stopRun } as typeof on,
+        turns: [over, live],
+      });
+      fireEvent.click(await screen.findByRole("button", { name: press }));
+      await waitFor(() => expect(stopRun).toHaveBeenCalledWith(live.id));
+      expect(stopRun).toHaveBeenCalledTimes(1);
+      view.unmount();
+    }
+  } finally {
+    removeDesktop();
+  }
+});
+
 // SAVE THE KEY, FROM THE STEP ITSELF: the key the browser step downloaded for
 // an agent's identity is saved through that sheet's own save, with no sheet
 // opened, the step-up asked inline in the step and the request replayed, and

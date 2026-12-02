@@ -133,6 +133,7 @@ import {
   restoreOf,
   send,
   stop,
+  stopTurn,
   undoAction,
   useConversation,
   useOpenedCards,
@@ -614,6 +615,7 @@ export function AskThread({
             openHere: (target, cardId) => a.openHere(target, cardId),
             ask: (question) => a.ask(question),
             askInBrowser: (request, step) => a.askInBrowser(request, step),
+            stopRun: (turnId) => void stopTurn(turnId),
             undo: undoAction,
           }}
           retryDisabledReason={a.disabledReason}
