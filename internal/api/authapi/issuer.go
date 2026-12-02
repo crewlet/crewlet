@@ -1,0 +1,513 @@
+package authapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+
+	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iam/authevents"
+	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/oidc"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// RelyingParty is what this surface asks of the issuer a node configures,
+// defined here and kept to the flow: internal/oidc's [oidc.RelyingParty].
+type RelyingParty interface {
+	// Issuer is the issuer exactly as configured.
+	Issuer() string
+
+	// AuthorizationURL is where a browser is sent to sign in for f.
+	AuthorizationURL(ctx context.Context, f oidc.Flight) (string, error)
+
+	// Redeem exchanges the code the issuer returned for f and verifies the
+	// ID token, answering who the issuer says is at the keyboard.
+	Redeem(ctx context.Context, f oidc.Flight, code string) (oidc.Identity, error)
+}
+
+// PathAuthOIDCLink begins linking the signed-in person's own account at the
+// issuer: guarded, unlike the start and the callback, which
+// internal/api/auth exempts.
+const PathAuthOIDCLink = "/auth/oidc/link"
+
+// issuerStart is what beginning a sign-in through the issuer presents: nothing
+// for a sign-in, or the invitation a redemption through the issuer spends.
+type issuerStart struct {
+	Invitation *issuerInvitation `json:"invitation,omitempty"`
+}
+
+// issuerInvitation is an invitation's link and what its form chose: the
+// secret travels in the body, never a URL, as [inviteRedeem]'s does.
+type issuerInvitation struct {
+	ID     string `json:"id"`
+	Secret string `json:"secret"`
+	Login  string `json:"login"`
+	Name   string `json:"name"`
+}
+
+// issuerStarted is where the browser goes next. It carries the state, the
+// nonce and the verifier's challenge, which the protocol puts in that URL;
+// never the verifier, which stays sealed in the flight cookie.
+type issuerStarted struct {
+	AuthorizationURL string `json:"authorization_url"`
+}
+
+// StartIssuer begins a sign-in through the issuer, or an invitation's
+// redemption through it: it seals a flight in this browser's cookie and
+// answers where to send the browser.
+//
+// UNGUARDED, as a sign-in is, and origin-checked like every other write. An
+// invitation's link is checked now, so a dead one is refused before the person
+// signs in anywhere; the login and name are held to their rules for the same
+// reason.
+func (s *Service) StartIssuer(w http.ResponseWriter, r *http.Request) {
+	if s.issuer == nil {
+		noIssuer(w)
+		return
+	}
+	body, err := httpjson.ReadBody(w, r, MaxLoginBodyBytes)
+	if err != nil {
+		httpjson.Refuse(w, err)
+		return
+	}
+	var in issuerStart
+	if len(body) > 0 {
+		if err = json.Unmarshal(body, &in); err != nil {
+			httpjson.Fail(w, http.StatusBadRequest, httpjson.CodeInvalidBody)
+			return
+		}
+	}
+	f := flight{Purpose: purposeSignIn}
+	if invited := in.Invitation; invited != nil {
+		held, ok := s.presentedInvitation(w, r, s.uncounted(r), invited.ID, invited.Secret)
+		if !ok {
+			return
+		}
+		if !iam.ValidLoginFor(iam.KindPerson, invited.Login) || len(invited.Name) > iamdomain.MaxName {
+			httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody,
+				map[string]string{"detail": "Choose a login of lowercase words joined " +
+					"by dots, like jane.doe, and a name of at most 256 characters."})
+			return
+		}
+		// A LOGIN SOMEBODY HOLDS is refused now, in the words a redemption by
+		// password uses, so the person fixes it before leaving for the issuer;
+		// the record still decides.
+		holder, err := s.directory.PersonByLogin(r.Context(), invited.Login)
+		switch {
+		case err != nil:
+			auth.UnavailableIdentity(w, err)
+			return
+		case holder.ID != "":
+			httpjson.FailWith(w, http.StatusConflict, httpjson.CodeBadParams,
+				map[string]string{"detail": "That login is already taken. Choose another."})
+			return
+		}
+		f = flight{Purpose: purposeInvite, Invitation: held.ID, Secret: invited.Secret,
+			Login: invited.Login, Name: invited.Name}
+	}
+	s.beginFlight(w, r, f)
+}
+
+// LinkIssuer begins linking the signed-in person's own account at the issuer
+// (ADR-0185): only from a browser session, after a step-up, and never from a
+// session an issuer proved ([Service.mayChangeProof]). The return links the
+// subject to this person, through this same session.
+func (s *Service) LinkIssuer(w http.ResponseWriter, r *http.Request) {
+	if s.issuer == nil {
+		noIssuer(w)
+		return
+	}
+	principal, ok := s.mayChangeProof(w, r)
+	if !ok {
+		return
+	}
+	v := s.presentedSession(r)
+	if r.Header.Get("Authorization") != "" || v.Row != session.RowValid ||
+		v.Bearer.Person != principal.ID.String() {
+		// A HEADER CREDENTIAL CARRIES NO BROWSER SESSION, and the return
+		// finds the account through the session that asked.
+		httpjson.FailWith(w, http.StatusForbidden, httpjson.CodeForbidden,
+			map[string]string{"detail": "Link your account from the dashboard, " +
+				"signed in as yourself."})
+		return
+	}
+	s.beginFlight(w, r, flight{Purpose: purposeLink, Person: principal.ID.String(),
+		Lineage: v.Bearer.Lineage.String()})
+}
+
+// beginFlight mints f's protocol values, seals it in the browser and answers
+// the issuer's address.
+func (s *Service) beginFlight(w http.ResponseWriter, r *http.Request, f flight) {
+	minted, err := oidc.NewFlight(s.now())
+	if err != nil {
+		log.ErrorContext(r.Context(), "api_issuer_flight_failed", "error", err)
+		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
+		return
+	}
+	f.State, f.Nonce, f.Verifier, f.Began = minted.State, minted.Nonce, minted.Verifier, minted.Began
+	where, err := s.issuer.AuthorizationURL(r.Context(), minted)
+	if err != nil {
+		issuerUnavailable(w, r, err)
+		return
+	}
+	sealed, err := s.flights.seal(f)
+	if err != nil {
+		log.ErrorContext(r.Context(), "api_issuer_flight_seal_failed", "error", err)
+		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
+		return
+	}
+	http.SetCookie(w, flightCookie(sealed))
+	log.InfoContext(r.Context(), "api_issuer_flight_started", "purpose", string(f.Purpose))
+	httpjson.Write(w, http.StatusOK, issuerStarted{AuthorizationURL: where})
+}
+
+// noIssuer answers a route of the issuer's on a node that configures none.
+func noIssuer(w http.ResponseWriter) {
+	httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNotFound,
+		map[string]string{"detail": "This deployment doesn't offer single sign-on."})
+}
+
+// issuerUnavailable answers an issuer this node could not read, or whose
+// discovery document it will not sign in with (the operator's to fix, so
+// logged at ERROR): a 503 a person may retry once the issuer is back.
+func issuerUnavailable(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, oidc.ErrUnusable) {
+		log.ErrorContext(r.Context(), "api_issuer_unusable", "error", err)
+	} else {
+		log.WarnContext(r.Context(), "api_issuer_unreachable", "error", err)
+	}
+	httpjson.UnavailableWith(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(oidc.RetryFloor),
+		httpjson.Detail{"detail": "Single sign-on isn't answering. Try again in a moment."})
+}
+
+// The outcomes a callback names where it lands a browser that did not finish,
+// beside the code a gesture's own refusal answers (`sign_in_refused`,
+// `invite_spent`, ...). The dashboard's screens say each in words.
+const (
+	// outcomeFlightLost: no flight this node can open, one past its
+	// lifetime, or a state that is not the flight's. Start again.
+	outcomeFlightLost = "issuer_flight_lost"
+	// outcomeCancelled: the issuer returned an error instead of a code,
+	// most often the person declining at its page.
+	outcomeCancelled = "issuer_cancelled"
+	// outcomeRefused: the issuer's answer was refused ([oidc.Refusal]).
+	outcomeRefused = "issuer_refused"
+	// outcomeUnavailable: the issuer or this node's identity estate could
+	// not be read.
+	outcomeUnavailable = "issuer_unavailable"
+	// outcomeNotMember: no person here holds the subject. Nothing is created
+	// and nothing else is offered (ADR-0185).
+	outcomeNotMember = "issuer_not_member"
+	// outcomeAddressMismatch: the issuer's verified address is not the one
+	// the invitation was issued to.
+	outcomeAddressMismatch = "issuer_address_mismatch"
+	// outcomeTaken: the subject is already linked to somebody else here.
+	outcomeTaken = "issuer_taken"
+)
+
+// The dashboard screens a callback lands a browser on: the screens around the
+// hand-off are the dashboard's (ADR-0185), named here once.
+const (
+	landSignedIn = auth.PathDashboard + "#/"
+	landSignIn   = auth.PathDashboard + "#/login"
+	landAccount  = auth.PathDashboard + "#/account"
+)
+
+// IssuerCallback is where the issuer returns the browser: it takes the flight,
+// verifies the issuer's answer and completes what the flight began, landing
+// the browser on a dashboard screen whatever happened.
+//
+// UNGUARDED: the flight cookie and the ID token are its credential, and the
+// state binds the two. Its query carries the code and state and is logged
+// nowhere; the answer sets no Referer anywhere. The flight is spent whatever
+// the outcome, so a code is redeemed at most once per flight.
+func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	if s.issuer == nil {
+		land(w, r, landSignIn, outcomeFlightLost)
+		return
+	}
+	source := s.sourceOf(r)
+	failed := func() {
+		s.audit.Failed(r.Context(), authevents.Failure{Source: source, Method: types.FailIssuer})
+	}
+	f, held := s.takeFlight(w, r)
+	landing := landSignIn
+	if held && f.Purpose == purposeLink {
+		landing = landAccount
+	}
+	query := r.URL.Query()
+	switch {
+	case !held:
+		failed()
+		land(w, r, landing, outcomeFlightLost)
+		return
+	case query.Get("error") != "":
+		log.InfoContext(r.Context(), "api_issuer_returned_error", "purpose", string(f.Purpose))
+		land(w, r, landing, outcomeCancelled)
+		return
+	case query.Get("iss") != "" && query.Get("iss") != s.issuer.Issuer():
+		// RFC 9207: an answer naming another issuer is not this flight's.
+		failed()
+		log.WarnContext(r.Context(), "api_issuer_answer_refused", "reason", "iss parameter")
+		land(w, r, landing, outcomeRefused)
+		return
+	case !f.protocol().StateMatches(query.Get("state")):
+		failed()
+		log.WarnContext(r.Context(), "api_issuer_answer_refused", "reason", "state")
+		land(w, r, landing, outcomeFlightLost)
+		return
+	}
+	identity, err := s.issuer.Redeem(r.Context(), f.protocol(), query.Get("code"))
+	var refused *oidc.Refusal
+	switch {
+	case errors.As(err, &refused):
+		failed()
+		log.WarnContext(r.Context(), "api_issuer_answer_refused",
+			"reason", string(refused.Reason), "issuer_error", refused.IssuerError)
+		land(w, r, landing, outcomeRefused)
+		return
+	case err != nil:
+		if errors.Is(err, oidc.ErrUnusable) {
+			log.ErrorContext(r.Context(), "api_issuer_unusable", "error", err)
+		} else {
+			log.WarnContext(r.Context(), "api_issuer_unreachable", "error", err)
+		}
+		land(w, r, landing, outcomeUnavailable)
+		return
+	}
+	blind, err := s.issuerBlind(r.Context(), identity)
+	if err != nil {
+		log.WarnContext(r.Context(), "api_issuer_blind_failed", "error", err)
+		land(w, r, landing, outcomeUnavailable)
+		return
+	}
+	nav := newNavigation()
+	switch f.Purpose {
+	case purposeSignIn:
+		s.signInThroughIssuer(nav, r, blind, failed)
+		nav.arrive(w, r, landSignedIn, landing)
+	case purposeInvite:
+		s.redeemThroughIssuer(nav, r, f, identity, blind)
+		nav.arrive(w, r, landSignedIn, landing)
+	case purposeLink:
+		s.linkThroughIssuer(nav, r, f, blind)
+		nav.arrive(w, r, landAccount+"?issuer=linked", landing)
+	default:
+		failed()
+		land(w, r, landing, outcomeFlightLost)
+	}
+}
+
+// takeFlight opens the flight this browser holds and deletes its cookie,
+// whatever it held: a flight is spent by the return that reads it.
+func (s *Service) takeFlight(w http.ResponseWriter, r *http.Request) (flight, bool) {
+	c, err := r.Cookie(flightCookieName)
+	http.SetCookie(w, flightCookie(""))
+	if err != nil || c.Value == "" {
+		return flight{}, false
+	}
+	f, err := s.flights.open(c.Value, s.now())
+	if err != nil {
+		return flight{}, false
+	}
+	return f, true
+}
+
+// issuerBlind is the blind the issuer's subject is linked and found by.
+func (s *Service) issuerBlind(ctx context.Context, identity oidc.Identity) (string, error) {
+	blinder, err := s.blinder.Blinder(ctx)
+	if err != nil {
+		return "", err
+	}
+	return blinder.IssuerSubject(identity.Issuer, identity.Subject)
+}
+
+// signInThroughIssuer opens the session of the person the subject is linked
+// to: the session a password opens, under the same deadlines and epoch. A
+// subject nobody holds signs nobody in and creates nobody (ADR-0185).
+func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request,
+	blind string, failed func()) {
+
+	held, err := s.directory.PersonByIssuer(r.Context(), blind)
+	switch {
+	case err != nil:
+		log.WarnContext(r.Context(), "api_issuer_lookup_failed", "error", err)
+		nav.refuse(outcomeUnavailable)
+		return
+	case held.ID == "":
+		failed()
+		log.InfoContext(r.Context(), "api_issuer_sign_in_refused", "reason", "no person holds the subject")
+		nav.refuse(outcomeNotMember)
+		return
+	case !stageAdmits(held.Stage):
+		failed()
+		log.InfoContext(r.Context(), "api_issuer_sign_in_refused", "reason", "stage "+string(held.Stage))
+		nav.refuse(string(httpjson.CodeSignInRefused))
+		return
+	}
+	if _, ok := s.openSignIn(nav, r, held, signIn{method: types.SignInIssuer, issuer: true}); ok {
+		nav.WriteHeader(http.StatusOK)
+	}
+}
+
+// redeemThroughIssuer redeems the flight's invitation for the subject the
+// issuer named, whose verified address must be the invitation's, so a
+// forwarded link is no way in. The person enrols the engine's own second
+// factor next, in the session that may only do that (ADR-0185).
+func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight,
+	identity oidc.Identity, blind string) {
+
+	held, ok := s.presentedInvitation(nav, r, s.uncounted(r), f.Invitation, f.Secret)
+	if !ok {
+		return
+	}
+	email, err := s.openSealed(r, held)
+	if err != nil {
+		nav.refuse(outcomeUnavailable)
+		return
+	}
+	if iam.NormalizeEmail(email) == "" || iam.NormalizeEmail(email) != iam.NormalizeEmail(identity.Email) {
+		log.InfoContext(r.Context(), "api_issuer_redemption_refused",
+			"reason", "the issuer's address is not the invitation's", "invitation", held.ID)
+		nav.refuse(outcomeAddressMismatch)
+		return
+	}
+	// A SUBJECT SOMEBODY HOLDS signs them in, never a second person; asked
+	// first for its own outcome, and decided again by the record.
+	switch holder, err := s.directory.PersonByIssuer(r.Context(), blind); {
+	case err != nil:
+		nav.refuse(outcomeUnavailable)
+		return
+	case holder.ID != "":
+		log.InfoContext(r.Context(), "api_issuer_redemption_refused",
+			"reason", "the subject is linked to somebody", "invitation", held.ID)
+		nav.refuse(outcomeTaken)
+		return
+	}
+	person, ok := s.enrolInvited(nav, r, held, invitedAs{secret: f.Secret, login: f.Login,
+		name: f.Name, email: email, issuer: blind})
+	if !ok {
+		return
+	}
+	if _, ok := s.openSignIn(nav, r, person, signIn{method: types.SignInIssuer,
+		issuer: true, enrol: true}); ok {
+		nav.WriteHeader(http.StatusOK)
+	}
+}
+
+// linkThroughIssuer links the subject to the person who began the flight,
+// through the session they began it from: a session that changed hands or
+// ended since is no authority to link anybody.
+func (s *Service) linkThroughIssuer(nav *navigation, r *http.Request, f flight,
+	blind string) {
+
+	v := s.presentedSession(r)
+	switch {
+	case v.Row == session.RowBehind || v.Row == session.RowStalled:
+		nav.refuse(outcomeUnavailable)
+		return
+	case v.Row != session.RowValid || v.Bearer.Person != f.Person ||
+		v.Bearer.Lineage.String() != f.Lineage:
+		log.InfoContext(r.Context(), "api_issuer_link_refused", "reason", "the session that asked is not this one")
+		nav.refuse(outcomeFlightLost)
+		return
+	}
+	row, err := s.directory.Person(r.Context(), f.Person)
+	if err != nil {
+		log.WarnContext(r.Context(), "api_issuer_link_lookup_failed", "error", err)
+		nav.refuse(outcomeUnavailable)
+		return
+	}
+	who := madeBy(iamdomain.Sighting{ID: row.ID, Kind: row.Kind, Login: row.Login,
+		Seat: row.Seat}, f.Lineage)
+	opID := statelog.NewOpID(s.now(), "issuer-link")
+	result, err := s.behalf(who).SetIssuerLink(r.Context(), iamdomain.IssuerLinkEdit{
+		PersonID: f.Person, Issuer: blind, OpID: opID,
+		Reason: "linked their single sign-on account",
+	})
+	var taken *iamdomain.ErrTaken
+	switch {
+	case errors.As(err, &taken):
+		log.InfoContext(r.Context(), "api_issuer_link_refused", "reason", "the subject is linked to somebody else")
+		nav.refuse(outcomeTaken)
+		return
+	case err != nil:
+		writeFailed(nav, r, "api_issuer_link_failed", opID, err)
+		return
+	case !landed(result):
+		unresolved(nav, r, "api_issuer_link_unresolved", result)
+		return
+	}
+	log.InfoContext(r.Context(), "api_issuer_linked", "person", f.Person)
+	nav.WriteHeader(http.StatusOK)
+}
+
+// land sends the browser to a dashboard screen naming what stopped it.
+func land(w http.ResponseWriter, r *http.Request, screen, outcome string) {
+	http.Redirect(w, r, screen+"?issuer_error="+url.QueryEscape(outcome), http.StatusSeeOther)
+}
+
+// navigation is a callback's answer while a gesture written for a JSON caller
+// runs inside it: it keeps the cookies the gesture set and turns its answer
+// into the screen the browser lands on, so each gesture has one
+// implementation whichever way it was reached.
+type navigation struct {
+	header  http.Header
+	status  int
+	body    bytes.Buffer
+	outcome string
+}
+
+// refuse records one of the callback's own outcomes, which no JSON route
+// answers.
+func (n *navigation) refuse(outcome string) {
+	n.WriteHeader(http.StatusUnauthorized)
+	n.outcome = outcome
+}
+
+func newNavigation() *navigation { return &navigation{header: http.Header{}} }
+
+func (n *navigation) Header() http.Header { return n.header }
+
+func (n *navigation) WriteHeader(status int) {
+	if n.status == 0 {
+		n.status = status
+	}
+}
+
+func (n *navigation) Write(b []byte) (int, error) {
+	n.WriteHeader(http.StatusOK)
+	return n.body.Write(b)
+}
+
+// arrive lands the browser: on done when the gesture answered 200, else on
+// failed naming the code the gesture refused with.
+func (n *navigation) arrive(w http.ResponseWriter, r *http.Request, done, failed string) {
+	for _, c := range n.header.Values("Set-Cookie") {
+		w.Header().Add("Set-Cookie", c)
+	}
+	if n.status == http.StatusOK {
+		http.Redirect(w, r, done, http.StatusSeeOther)
+		return
+	}
+	if n.outcome != "" {
+		land(w, r, failed, n.outcome)
+		return
+	}
+	var refusal struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(n.body.Bytes(), &refusal) != nil || refusal.Code == "" {
+		refusal.Code = outcomeUnavailable
+	}
+	land(w, r, failed, refusal.Code)
+}

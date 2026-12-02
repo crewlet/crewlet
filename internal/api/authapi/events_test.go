@@ -135,6 +135,13 @@ type estate struct {
 	// nameSealed is the person's sealed name, or empty for a row that holds
 	// none.
 	nameSealed string
+
+	// links are the issuer links this estate holds, by blind, to a person
+	// id; linkEdits every link change asked of it, and redemptions every
+	// redemption.
+	links       map[string]string
+	linkEdits   []iamdomain.IssuerLinkEdit
+	redemptions []iamdomain.Redemption
 }
 
 // Person answers the person's directory row, their sealed name on it.

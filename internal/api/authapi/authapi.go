@@ -17,9 +17,19 @@
 // # Sign-in through an issuer
 //
 // ADR-0185 admits a sign-in through one OpenID Connect issuer a node
-// configures, trusted for which subject is at the keyboard and for nothing
-// else. It is not served yet: until it is, `api.auth.oidc` is refused, and the
-// ways in are a password, an invitation, a reset link and a Tier A token.
+// configures (`api.auth.oidc`), trusted for which subject is at the keyboard
+// and for nothing else; internal/oidc speaks the protocol. A browser begins at
+// POST /auth/oidc/start (a sign-in, or an invitation's redemption) or POST
+// /auth/oidc/link (linking the signed-in person's own account, after a
+// step-up), which seal a flight in a `__Host-` cookie ([flight]) and answer
+// the issuer's address; the issuer returns it to GET /auth/oidc/callback,
+// which spends the flight, verifies the answer and completes what it began
+// through the same code a password's gesture runs, landing the browser on a
+// dashboard screen. A subject is found by its link alone, a blind of (`iss`,
+// `sub`), and a subject nobody holds signs nobody in and creates nobody. The
+// session is a password's, its bearer marked ([session.Bearer.Issuer]): its
+// step-up asks the engine's own factor alone, and it never enrols or replaces
+// one. A redemption through the issuer opens a session that may only enrol.
 //
 // # The rule that shapes every refusal on this surface
 //
@@ -299,6 +309,10 @@ type Directory interface {
 	// answers.
 	PersonByEmailBlind(ctx context.Context, blind string) (iamdomain.Sighting, error)
 
+	// PersonByIssuer resolves an issuer link's blind, on the same three
+	// answers ([iamdomain.Reader.PersonByIssuer]).
+	PersonByIssuer(ctx context.Context, blind string) (iamdomain.Sighting, error)
+
 	// InvitationByID resolves one invitation, on the same three answers:
 	// the zero value for one nobody issued, and an error for a node that
 	// could not tell — with whether this node's rows VOUCH for it
@@ -383,6 +397,11 @@ type Writer interface {
 	// epoch in ONE record, judged by the caller's own proof in its snapshot
 	// — a person's change, or a reset link's spend.
 	SetPassword(ctx context.Context, in iamdomain.PasswordSet) (statelog.Result, error)
+
+	// SetIssuerLink links a person's own account at the issuer, the one
+	// link this surface makes: for the person who asked, through the
+	// session they asked from ([iamdomain.Writer.SetIssuerLink]).
+	SetIssuerLink(ctx context.Context, in iamdomain.IssuerLinkEdit) (statelog.Result, error)
 }
 
 // landed reports whether a write's record is durable: applied here, or
@@ -691,6 +710,11 @@ type Options struct {
 	// no count of who failed to.
 	Audit Audit
 
+	// Issuer is the OpenID Connect issuer this node signs people in through
+	// (ADR-0185), or nil where `api.auth.oidc` is unset, which leaves every
+	// route of the issuer's answering 404 and every other route as it was.
+	Issuer RelyingParty
+
 	// Now is the clock.
 	Now func() time.Time
 }
@@ -712,6 +736,11 @@ type Service struct {
 	clients   *auth.Clients
 	audit     Audit
 	now       func() time.Time
+
+	// issuer is the configured issuer, or nil, and flights seals the cookie
+	// a sign-in through it rides in ([flight]).
+	issuer  RelyingParty
+	flights *flights
 
 	// rehashes are the password rewrites this surface runs after a
 	// sign-in has answered — see [Service.rehashPassword] — and what
@@ -775,10 +804,17 @@ func New(opts Options) (*Service, error) {
 		sessions: auth.SessionSubjects(opts.Bootstrap, opts.Sessions),
 		sealer:   opts.Sealer,
 		clients:  opts.Clients, audit: opts.Audit, now: opts.Now,
-		seats: opts.Seats,
+		seats: opts.Seats, issuer: opts.Issuer,
 	}
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }
+	}
+	if s.issuer != nil {
+		sealer, err := newFlights(opts.Bootstrap.Secrets.TokenMaterial())
+		if err != nil {
+			return nil, err
+		}
+		s.flights = sealer
 	}
 	return s, nil
 }

@@ -48,6 +48,10 @@ type configResponse struct {
 	// SecondFactor is `required` or `optional`: whether a person signing
 	// in with a password must hold a second factor.
 	SecondFactor iam.SecondFactor `json:"second_factor"`
+
+	// IssuerSignIn is whether this node signs people in through an issuer
+	// (ADR-0185), so a sign-in page offers it. Never which issuer.
+	IssuerSignIn bool `json:"issuer_sign_in"`
 }
 
 // Config answers what a client needs before anybody has signed in.
@@ -59,6 +63,7 @@ func (s *Service) Config(w http.ResponseWriter, r *http.Request) {
 	httpjson.Write(w, http.StatusOK, configResponse{
 		MinPasswordLength: s.passwordFloor(),
 		SecondFactor:      s.policy().SecondFactor,
+		IssuerSignIn:      s.issuer != nil,
 	})
 }
 
