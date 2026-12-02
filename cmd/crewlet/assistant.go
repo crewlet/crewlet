@@ -78,7 +78,8 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 		Instructions: engine.AssistantInstructions(e),
 		Sessions:     engine.AssistantToolSessions(e),
 		Checks:       engine.AssistantCheckReads(e),
-		OwnURLs:      []string{boot.API.ExternalBase(), boot.API.WebhookBase()},
+		OwnURLs: []string{boot.API.ExternalBase(), boot.API.WebhookBase(),
+			boot.API.Artifacts.ExternalBase()},
 	})
 	if err != nil {
 		return nil, err

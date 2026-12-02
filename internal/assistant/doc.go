@@ -163,9 +163,10 @@
 //
 // A question from the desktop app whose browser takes a site is offered
 // browser_open, never on a turn a plan step bound and never again in a turn
-// after the person said no: the address's form is held to a site's public
-// name ([catalog.OpenURL], never the engine's own host however written,
-// [catalog.HostKey]), the call parks the turn on the app's browser.request,
+// after the person said no or left the question to close: the address's form
+// is held to a site's public name ([catalog.OpenURL], never the engine's own
+// host however written, [catalog.HostKey], an artifact's host included), the
+// call parks the turn on the app's browser.request,
 // and the person's answer in the app is the gate. A tainted turn's request is
 // marked untrusted ([catalog.Untrusted]), so the app asks even for a site the
 // person always allows. An allowed scope on the very site asked for binds the

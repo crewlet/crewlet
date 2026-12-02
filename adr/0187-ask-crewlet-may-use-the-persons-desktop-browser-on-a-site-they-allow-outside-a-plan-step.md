@@ -6,7 +6,9 @@
   - `internal/assistant.TestBrowserOpenIsOfferedOnlyFromTheDesktopAppAndNeverOnABoundTurn`
   - `internal/assistant.TestAnAllowedSiteBindsTheRestOfTheTurn`
   - `internal/assistant.TestARefusedSiteBindsNothingAndIsNotAskedAgain`
+  - `internal/assistant.TestAQuestionClosedUnansweredIsANoForTheTurn`
   - `internal/assistant.TestASiteAskedAfterAPagesTextIsMarkedUntrusted`
+  - `internal/assistant.TestTheDeploymentsOwnHostsIncludeEveryArtifactHost`
   - `internal/assistant/catalog.TestBrowserOpenOpensOnlyAPublicSite`
   - `internal/assistant/catalog.TestAHostKeyIsTheHostABrowserReads`
   - `internal/assistantdomain.TestAListingReadsABrowserRunAsOneStateUntilItEnds`
@@ -31,8 +33,9 @@ holds for a browser run holds for it.
   always for this site, or no), never in a page. A site the person always
   allows is granted without asking again, under the app's Allowed sites, which
   they take back there. A refusal or a closed question binds nothing, and
-  after a refusal `browser_open` is neither offered nor taken again in that
-  turn.
+  after either (a "no", or the question closed or timed out unanswered)
+  `browser_open` is neither offered nor taken again in that turn, so text a
+  page put in the turn cannot keep asking the person.
 - **Text from outside asks again.** A turn that has read text the company
   cannot vouch for (a page, a vendor's answer) sends its request marked
   `untrusted`: the app then asks the person even for a site they always
@@ -45,7 +48,7 @@ holds for a browser run holds for it.
   address, never one label, never a local or reserved name, and never the
   engine's own host however it is written (port, case, trailing dots, width;
   the host the question was asked on and the deployment's configured
-  addresses). The desktop app applies the same form rules and, when it asks,
+  addresses, every host of an origin per artifact included). The desktop app applies the same form rules and, when it asks,
   resolves the name and refuses an answer that is not a public address. What
   remains is a name whose DNS answer changes after that check.
 - **One site, one scope.** An allowed site's scope binds the rest of the turn,

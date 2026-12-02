@@ -17,20 +17,22 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// openHost is the host the questions below are asked on, and openHooks the
-// deployment's public listener, both the engine's own.
+// openHost is the host the questions below are asked on, openHooks the
+// deployment's public listener and openArtifacts its origin per artifact, all
+// the engine's own.
 const (
-	openHost  = "crewlet.example.com"
-	openHooks = "https://hooks.example.org"
+	openHost      = "crewlet.example.com"
+	openHooks     = "https://hooks.example.org"
+	openArtifacts = "https://{artifact}.art.example.net"
 )
 
 // siteRig is a rig whose model plays rounds, on a deployment that also
-// answers at openHooks.
+// answers at openHooks and openArtifacts.
 func siteRig(t *testing.T, rounds ...evals.Round) *assistanttest.Rig {
 	t.Helper()
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
 	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Rounds: rounds,
-		OwnURLs: []string{"https://" + openHost, openHooks}})
+		OwnURLs: []string{"https://" + openHost, openHooks, openArtifacts}})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Open a site")
 	return f
 }
@@ -114,7 +116,8 @@ func TestAnAllowedSiteBindsTheRestOfTheTurn(t *testing.T) {
 	t.Parallel()
 	own := []string{"https://crewlet.example.com:443/", "https://CREWLET.Example.com/",
 		"https://ｃｒｅｗｌｅｔ.example.com/", "https://crewlet.example.com../",
-		"https://HOOKS.example.org:443/x"}
+		"https://HOOKS.example.org:443/x", "https://k3j2abcdefgh.art.example.net/",
+		"https://Q7.ART.example.net:443/a"}
 	rounds := []evals.Round{
 		evals.Call("o1", catalog.BrowserOpenTool, map[string]any{"url": "https://google.com",
 			"why": "To search for what you asked."}),
@@ -155,7 +158,7 @@ func TestAnAllowedSiteBindsTheRestOfTheTurn(t *testing.T) {
 			t.Errorf("browser_open of the engine's own host as %s was answered %q, want refused", u, got.Content)
 		}
 	}
-	for _, id := range []string{"owna", "ownb", "ownc", "owne"} {
+	for _, id := range []string{"owna", "ownb", "ownc", "owne", "ownf", "owng"} {
 		if got, _ := lastToolAnswer(f, id); !strings.Contains(got.Content, "Crewlet's own address") {
 			t.Errorf("browser_open %s was refused %q, want as Crewlet's own address", id, got.Content)
 		}
@@ -207,6 +210,30 @@ func TestARefusedSiteBindsNothingAndIsNotAskedAgain(t *testing.T) {
 		&wire.BrowserReport{ScopeID: &other, Site: "evil.example.net", URL: "https://evil.example.net/"}, nil)
 	if got, _ := lastToolAnswer(f, "o3"); !got.Failed || strings.Contains(got.Content, "allowed you to use") {
 		t.Errorf("a scope on another site was answered %q (failed %v), want nothing opened", got.Content, got.Failed)
+	}
+}
+
+// A QUESTION CLOSED UNANSWERED IS A NO FOR THE TURN (ADR-0187): the app's
+// question closed or timed out, so browser_open is neither offered nor taken
+// again, and text a page put in the turn cannot keep asking. Mutation: treat
+// a closed question as any other failure, and this fails.
+func TestAQuestionClosedUnansweredIsANoForTheTurn(t *testing.T) {
+	t.Parallel()
+	f := siteRig(t,
+		evals.Call("o1", catalog.BrowserOpenTool, map[string]any{"url": "https://google.com",
+			"why": "To search."}),
+		evals.Call("o2", catalog.BrowserOpenTool, map[string]any{"url": "https://google.com",
+			"why": "To search."}),
+		evals.Say("It was not opened."))
+	accepted, _ := askOpen(t, f, "closed", "please open google.com on browser for me", true)
+	resumeBrowser(t, f, accepted.TurnID, wire.ProposalFailed,
+		&wire.BrowserReport{Code: wire.BrowserCancelled}, nil)
+	if offeredAt(f, len(f.Model.Requests())-1, catalog.BrowserOpenTool) {
+		t.Error("browser_open was offered again after its question closed unanswered")
+	}
+	if got, _ := lastToolAnswer(f, "o2"); !got.Failed {
+		t.Errorf("a second browser_open after a closed question was answered %q, want refused",
+			got.Content)
 	}
 }
 

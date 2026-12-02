@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -495,8 +496,8 @@ func (s *surface) openSite(ctx context.Context, tool catalog.Tool, args map[stri
 	case bound:
 		return refuse("this turn works a plan step in the browser; finish it there")
 	case declined:
-		return refuse("the person said no to a site in this answer; do not ask again, tell " +
-			"them it was not opened")
+		return refuse("the person said no to a site in this answer, or did not answer; do " +
+			"not ask again, tell them it was not opened")
 	case calls > BrowserCallsPerTurn:
 		return refuse(fmt.Sprintf("this turn has made %d browser calls, the most one turn "+
 			"makes; tell the person what is left", BrowserCallsPerTurn))
@@ -539,18 +540,37 @@ func (s *surface) openSite(ctx context.Context, tool catalog.Tool, args map[stri
 	return s.applyAtOnce(ctx, step, drafted, true)
 }
 
-// ownHosts are the host keys ([catalog.HostKey]) of the deployment's own
-// addresses, those that name one.
-func ownHosts(urls []string) []string {
-	var out []string
+// ownHosts are the hosts the deployment answers on, as [catalog.HostKey]s:
+// each address's host, and for a template naming [config.ArtifactPlaceholder]
+// (an origin per artifact) the suffix every artifact's host ends in.
+type ownHosts struct{ exact, suffixes []string }
+
+// ownHostsOf reads the deployment's own addresses, those that name a host.
+func ownHostsOf(urls []string) ownHosts {
+	var out ownHosts
 	for _, raw := range urls {
-		if u, err := url.Parse(strings.TrimSpace(raw)); err == nil && u.Host != "" {
-			if key := catalog.HostKey(u.Host); key != "" {
-				out = append(out, key)
-			}
+		raw = strings.TrimSpace(raw)
+		perArtifact := strings.Contains(raw, config.ArtifactPlaceholder)
+		u, err := url.Parse(strings.Replace(raw, config.ArtifactPlaceholder, "a", 1))
+		if err != nil || u.Host == "" {
+			continue
+		}
+		switch key := catalog.HostKey(u.Host); {
+		case key == "":
+		case !perArtifact:
+			out.exact = append(out.exact, key)
+		case strings.HasPrefix(key, "a") && len(key) > 1:
+			out.suffixes = append(out.suffixes, key[1:])
 		}
 	}
 	return out
+}
+
+// has reports whether key is one of the hosts.
+func (o ownHosts) has(key string) bool {
+	return slices.Contains(o.exact, key) || slices.ContainsFunc(o.suffixes, func(suffix string) bool {
+		return len(key) > len(suffix) && strings.HasSuffix(key, suffix)
+	})
 }
 
 // ownHost reports whether hostport is the engine's own host, however it is
@@ -561,7 +581,7 @@ func (s *Service) ownHost(hostport, origin string) bool {
 	if key == "" {
 		return false
 	}
-	return key == catalog.HostKey(origin) || slices.Contains(s.ownHosts, key)
+	return key == catalog.HostKey(origin) || s.ownHosts.has(key)
 }
 
 // openedScope is the scope an allowed browser_open binds the rest of the turn

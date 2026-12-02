@@ -84,9 +84,10 @@ type Deps struct {
 	// Checks are what a plan's checks read with; nil binds nothing.
 	Checks CheckReads
 
-	// OwnURLs are the addresses this deployment is reached at (the person's
-	// and the public listener's), whose hosts browser_open never opens beside
-	// the host a question was asked on (ADR-0187).
+	// OwnURLs are the addresses this deployment is reached at (the person's,
+	// the public listener's and the artifact origin's, a template included),
+	// whose hosts browser_open never opens beside the host a question was
+	// asked on (ADR-0187).
 	OwnURLs []string
 
 	// Now is injectable so a test pins every instant.
@@ -99,7 +100,7 @@ type Service struct {
 	node         string
 	company      Company
 	checks       CheckReads
-	ownHosts     []string
+	ownHosts     ownHosts
 	acts         func(ctx context.Context, p iam.Principal) ([]string, error)
 	models       Models
 	budget       Budget
@@ -187,7 +188,7 @@ func New(d Deps) (*Service, error) {
 		catalogue: d.Catalogue, transcripts: d.Transcripts,
 		records: d.Records, dispatcher: d.Dispatcher, revoker: d.Revoker, audit: d.Audit,
 		metrics: d.Metrics, remote: d.Remote, rate: d.Rate, files: d.Files,
-		instructions: d.Instructions, ownHosts: ownHosts(d.OwnURLs),
+		instructions: d.Instructions, ownHosts: ownHostsOf(d.OwnURLs),
 		sessions: d.Sessions, now: now,
 		log: logging.Get("assistant"),
 		hub: live.NewHub(now, proposal.TTL, tap),

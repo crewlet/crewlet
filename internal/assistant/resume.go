@@ -198,7 +198,8 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 		var over bool
 		decision, over = browserResult(r, t.boundary, upload, free, t.readAnswer)
 		// AN ALLOWED SITE BINDS THE REST OF THE TURN to the app's scope on it,
-		// and only a scope on the very site asked for; a "no" ends asking.
+		// and only a scope on the very site asked for; a "no" or a closed
+		// question ends asking.
 		if call == wire.BrowserOpen {
 			opened := openedScope(r.Browser, keep.Opening)
 			switch {
@@ -213,6 +214,11 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 				over = true
 			case r.Browser != nil && r.Browser.Code == wire.BrowserDenied:
 				said = browserSaid("Not allowed", r)
+				t.declined = true
+			case r.Browser != nil && r.Browser.Code == wire.BrowserCancelled:
+				// A QUESTION CLOSED UNANSWERED is a no for the turn, so page
+				// text cannot keep asking it.
+				said = browserSaid("Not opened", r)
 				t.declined = true
 			default:
 				said = browserSaid("Not opened", r)
