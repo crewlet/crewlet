@@ -89,6 +89,10 @@ func bridgeGaps(cfg *config.Company, offline bool, bridge *mcpbridge.Bridge) []b
 			fix = "this node has no tool bridge a box can dial: set " + mcpbridge.BaseURLVar +
 				" to the fleet's address a box reaches (any node that serves the API, or a " +
 				"load balancer in front of them)"
+		case box.Cell == config.PlacementRemote && loopbackURL(bridge.Reaches(false)):
+			fix = "a box in the remote cell runs on another machine, and " + mcpbridge.BaseURLVar +
+				" names this host's loopback: set it to the fleet's address that the box service's " +
+				"boxes reach"
 		case bridge.Reaches(box.Cell == config.PlacementDirect) != "":
 			continue
 		default:

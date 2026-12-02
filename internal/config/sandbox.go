@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/boxproto"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/hostbox"
@@ -41,6 +42,11 @@ const (
 	// host, with the box directory bind-mounted at [hostbox.ContainerHome] —
 	// real host isolation, and a home path a setup step and an image can name.
 	PlacementContainer Placement = "container"
+
+	// PlacementRemote runs each box on a box service the engine drives over the
+	// remote box protocol (internal/boxproto, ADR-0188): another machine, which
+	// reaches the engine only at the fleet's published addresses.
+	PlacementRemote Placement = "remote"
 )
 
 // Placements is the closed set — every value a `run_in` may take, each of
@@ -49,7 +55,7 @@ const (
 // Walked against the switch that builds them by a test: a value the list
 // names and the switch does not build validates cleanly, reports a configured
 // sandbox on the dashboard, and fails at its first run.
-var Placements = []Placement{PlacementDirect, PlacementContainer}
+var Placements = []Placement{PlacementDirect, PlacementContainer, PlacementRemote}
 
 // SandboxProvider is the engine-wide CATALOGUE of cells every agent seat's
 // executor runs in.
@@ -68,7 +74,11 @@ type SandboxProvider struct {
 	//
 	// It carries no containment of its own: `run_in` IS the containment, per
 	// entry, and a block-wide one could only say the same thing for every run.
-	Local *LocalSandbox `yaml:"local,omitempty" json:"local,omitempty" desc:"The engine host's boxes, for run_in direct and container. Required unless fake is true."`
+	Local *LocalSandbox `yaml:"local,omitempty" json:"local,omitempty" desc:"The engine host's boxes, for run_in direct and container."`
+
+	// Remote is the box service that serves the `remote` cell. Required where
+	// a run is placed there, and refused where none is.
+	Remote *RemoteSandbox `yaml:"remote,omitempty" json:"remote,omitempty" desc:"The box service that runs boxes for run_in remote, driven over the remote box protocol."`
 
 	// Fake wires the in-process double: no real box and no real harness,
 	// every run completed by the double's own runner. For a
@@ -91,7 +101,7 @@ type SandboxProvider struct {
 	// REQUIRED ONLY WHERE SOMETHING WOULD READ IT. A catalogue whose every
 	// launchable entry names its cell has nothing to default, so the refusal is
 	// written at the entry that named none. See [Company.validateSandboxPlacement].
-	DefaultRunIn Placement `yaml:"default_run_in,omitempty" json:"default_run_in,omitempty" js:"enum=direct|container" desc:"Where a run launched on a providers.llm entry with no run_in happens. Required unless fake is true, or every entry a seat's executor can launch on names its own."`
+	DefaultRunIn Placement `yaml:"default_run_in,omitempty" json:"default_run_in,omitempty" js:"enum=direct|container|remote" desc:"Where a run launched on a providers.llm entry with no run_in happens. Required unless fake is true, or every entry a seat's executor can launch on names its own."`
 
 	// HostGraceSeconds is how long the node that launched a run's box may be
 	// absent from the fleet, or its store silent, before the run is recorded
@@ -224,12 +234,28 @@ func (s *SandboxProvider) PauseTTL() *float64 {
 }
 
 // Enabled reports whether the catalogue configures any box at all: `local:`
-// serves every cell, and the double answers every placement.
+// serves direct and container, `remote:` the remote cell, and the double
+// answers every placement.
 //
 // A catalogue with nothing in it is not enabled: the block was written and
 // configures no box, so no executor run has anywhere to happen.
 func (s *SandboxProvider) Enabled() bool {
-	return s != nil && (s.Fake || s.Local != nil)
+	return s != nil && (s.Fake || s.Local != nil || s.Remote != nil)
+}
+
+// Cells are the cells the catalogue's blocks serve, in the closed set's
+// order: `local:` serves direct and container, `remote:` the remote cell, and
+// the double every cell.
+func (s *SandboxProvider) Cells() []Placement {
+	var out []Placement
+	for _, cell := range Placements {
+		switch {
+		case s == nil:
+		case s.Fake, cell == PlacementRemote && s.Remote != nil, cell != PlacementRemote && s.Local != nil:
+			out = append(out, cell)
+		}
+	}
+	return out
 }
 
 // RunIn is where a run launched on an entry that names no placement
@@ -276,23 +302,26 @@ func (s *SandboxProvider) validate(path Path) error {
 		// seat's executor runs in one of its cells, and this one has none
 		// to run in.
 		p.add(path, ErrMissing,
-			"a sandbox block configures nothing: give it `local:` or "+
+			"a sandbox block configures nothing: give it `local:`, `remote:` or "+
 				"`fake: true`. Every agent seat's executor runs in one of its "+
 				"cells; only a company with no agent seat or no providers.llm entry "+
 				"yet may leave the block out")
 		return p.err()
-	case s.Fake && s.Local != nil:
+	case s.Fake && (s.Local != nil || s.Remote != nil):
 		// The double is not a backend beside the real one — it replaces
 		// it, so a real block underneath it reads as configuration and
 		// configures nothing.
 		p.add(at(path, "fake"), ErrConflict,
-			"the in-process double answers every placement, so `local:` "+
-				"beside it is never read. Remove one of the two")
+			"the in-process double answers every placement, so a `local:` or "+
+				"`remote:` block beside it is never read. Remove one of them")
 		return p.err()
 	}
 
 	if s.Local != nil {
 		p.wrap(s.Local.validate(at(path, "local")))
+	}
+	if s.Remote != nil {
+		p.wrap(s.Remote.validate(at(path, "remote")))
 	}
 
 	switch {
@@ -344,6 +373,33 @@ func (s *SandboxProvider) localBlock() *LocalSandbox {
 		return nil
 	}
 	return s.Local
+}
+
+// RemoteSandbox is the `remote:` block: the box service the remote cell's
+// boxes run on, driven over the remote box protocol (internal/boxproto).
+type RemoteSandbox struct {
+	// URL is the service's base URL: https, or http to a loopback host alone
+	// ([boxproto.ServiceURL]), since every request carries Token and every box
+	// is made with its run's credentials.
+	URL string `yaml:"url" json:"url" desc:"The box service's base URL: https, or http to a loopback host."`
+
+	// Token is the bearer credential the service knows this engine by. It
+	// names the engine to the service and is never handed to a box.
+	Token string `secret:"true" yaml:"token" json:"token" desc:"The bearer token the box service knows this engine by; ${VAR} supported."`
+}
+
+func (r *RemoteSandbox) validate(path Path) error {
+	var p problems
+	if strings.TrimSpace(r.URL) == "" {
+		p.add(at(path, "url"), ErrMissing, "the box service's base URL is required")
+	} else if _, err := boxproto.ServiceURL(r.URL); err != nil {
+		p.add(at(path, "url"), ErrShape, "%v", err)
+	}
+	if strings.TrimSpace(r.Token) == "" {
+		p.add(at(path, "token"), ErrMissing,
+			"the box service authenticates every request by this token: give it as a ${VAR} reference")
+	}
+	return p.err()
 }
 
 // ContainerRuntime is which container CLI to drive.

@@ -1,0 +1,95 @@
+package engine
+
+import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/runtoken"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/remotetest"
+)
+
+// A REMOTE BOX IS HANDED THE ENGINE'S ADDRESSES AS WRITTEN, so a launch into the
+// remote cell is refused where the bridge's is this host's loopback, naming the
+// variable, and goes ahead where it is the fleet's routable address. Mutation:
+// drop the off-host refusal, and the loopback row launches a box that can never
+// call a tool.
+func TestARemoteLaunchIsRefusedALoopbackAddress(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		base   string
+		refuse bool
+	}{
+		"the fleet's address":    {base: "https://crewlet.example.com"},
+		"this host's loopback":   {base: "http://127.0.0.1:8080", refuse: true},
+		"a name under localhost": {base: "http://engine.localhost:8080", refuse: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, seat := chainCompany(t, chainMember{key: "api", agent: "claude-code",
+				model: "claude-golden", runIn: config.PlacementRemote})
+			e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+				Material: runtoken.OneKey("k", "test-key"), BaseURL: tc.base,
+			}))
+			l := launcherOn(e, c, seat, "t1")
+			_, err := l.LaunchExecutor(t.Context(), launchRequest(l, nil))
+			if !tc.refuse {
+				if err != nil {
+					t.Fatalf("a remote box with the fleet's address to dial was refused: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), mcpbridge.BaseURLVar) {
+				t.Fatalf("a remote launch with a loopback bridge = %v, want a refusal naming %s", err, mcpbridge.BaseURLVar)
+			}
+			if why, _ := sandbox.WhyOf(err); why != sandbox.WhyConfiguration {
+				t.Errorf("the refusal is classed %q, want configuration", why)
+			}
+			refusedCleanly(t, e, "t1", jobs)
+		})
+	}
+}
+
+// THE REMOTE CELL IS READY WHERE ITS SERVICE ANSWERS this node's token, and not
+// ready, with a fix, where it does not.
+func TestTheRemoteCellIsReadyWhereItsServiceAnswers(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
+	service := &remotetest.Service{Accounts: map[string]string{"right": "acme"}}
+	srv := httptest.NewServer(service.Handler())
+	t.Cleanup(srv.Close)
+	spec := &config.SandboxProvider{Remote: &config.RemoteSandbox{URL: srv.URL, Token: "right"}}
+	for token, want := range map[string]coord.RunnerState{"right": coord.RunnerReady, "wrong": coord.RunnerNotReady} {
+		backend, err := sandbox.NewBoxService(sandbox.BoxServiceOptions{URL: srv.URL, Token: token, Owner: "n",
+			Client: srv.Client()})
+		if err != nil {
+			t.Fatalf("NewBoxService: %v", err)
+		}
+		got := probeCells(t.Context(), spec, backend, now).Remote
+		if got.State != want || (want == coord.RunnerNotReady && got.Fix == "") {
+			t.Errorf("token %q = %+v, want %s with a fix where not ready", token, got, want)
+		}
+	}
+	if got := probeCells(t.Context(), spec, nil, now); got.Direct.State != coord.RunnerUnconfigured {
+		t.Errorf("direct on a remote catalogue = %+v, want unconfigured", got.Direct)
+	}
+}
+
+// A NODE'S REMOTE BOXES ARE MADE UNDER ITS FLEET'S NAME AND ITS OWN: node ids
+// repeat across fleets, so two fleets' node-0 never list each other's boxes.
+func TestARemoteBoxOwnerIsUniquePerFleet(t *testing.T) {
+	t.Parallel()
+	a := remoteBoxOwner([]byte("fleet-a-derived-key-material-32b"), "node-0")
+	b := remoteBoxOwner([]byte("fleet-b-derived-key-material-32b"), "node-0")
+	if a == b || !strings.HasSuffix(a, "/node-0") {
+		t.Errorf("owners %q and %q, want two names, each ending in the node's id", a, b)
+	}
+	if again := remoteBoxOwner([]byte("fleet-a-derived-key-material-32b"), "node-0"); again != a {
+		t.Errorf("the owner moved between derivations: %q then %q", a, again)
+	}
+}

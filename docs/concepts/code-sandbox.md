@@ -115,7 +115,13 @@ providers:
       chromium_sandbox: ""        # required (empty) or waived: Chromium's own sandbox
                                   #   in a browser seat's container box (below)
 
-    default_run_in: direct        # direct | container — where a run on a
+    # THE REMOTE CELL: a box service on other machines (Remote sandboxes, below),
+    # refused where no run is placed in it.
+    # remote:
+    #   url: https://boxes.example.com # https, or http to a loopback host
+    #   token: "${BOX_SERVICE_TOKEN}"  # the bearer token the service knows this engine by
+
+    default_run_in: direct        # direct | container | remote — where a run on a
                                   #   providers.llm entry naming no run_in happens
     host_grace_seconds: 900       # how long a launching node may be away — NOT a run cap (below)
     default_pause_ttl_seconds: 1800     # omit for this default; 0 = never pause. how long a blocked run's paused box is
@@ -127,7 +133,8 @@ providers:
 ```
 
 - **The block is a catalogue, not a mode.** It says which boxes *exist*; the `run_in` of each `providers.llm` entry, else `default_run_in`, says where a run on that entry goes. A company has one `providers.sandbox`, so a company-wide `type:` could not serve both the run whose harness needs the host's own reach and the run that must reach none of the host's files; write two entries and point each seat at the right one. **The block may be left out** only by a company with no agent seat or no `providers.llm` entry yet; absent means "no boxes", and a company whose agent seats have a model and no box is refused.
-- **An empty block is refused.** `providers.sandbox: {}` configures nothing, and every agent seat's executor needs a cell. Give it `local:` or `fake: true`.
+- **An empty block is refused.** `providers.sandbox: {}` configures nothing, and every agent seat's executor needs a cell. Give it `local:`, `remote:` or `fake: true`.
+- **Each block serves its own cells.** `local:` serves `direct` and `container`, `remote:` serves `remote`. A run placed in a cell no block serves is refused at that entry, and a `remote:` block no run reaches is refused as configuring nothing.
 - **`default_run_in` is required unless `fake: true`, or nothing would read it.** `local:` is **two** cells (`direct` and `container`) with no implicit answer: `direct` runs the harness as the engine's own user and `container` needs an image holding it, so neither is chosen for an operator who did not say. Only `fake: true` resolves on its own. It is required when some entry a seat's executor can launch on (a `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `cursor-agent`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi` member of its executor chain) names no `run_in`. A company whose every such entry names its own cell needs no default; validation refuses the silent entry **where it is written**, offering `default_run_in` as the other remedy.
 
 An ambiguous catalogue may not reach **nothing at all**: a default, an entry's `run_in` or a company's [checks](#check-boxes) (which reach `container` once `local.image` is set) has to name some cell. A backend is built only for a cell something reaches, so a catalogue nothing names builds none, which is why an empty block is refused too. Every catalogue that resolves a default reaches it, so a seat added later has somewhere to go.
@@ -187,12 +194,13 @@ roles:
 
 ## Where a run happens
 
-A `providers.llm` entry's `run_in` (else `providers.sandbox.default_run_in`) names one **cell** of the catalogue, and every executor run on that entry happens there. Two cells, one backend:
+A `providers.llm` entry's `run_in` (else `providers.sandbox.default_run_in`) names one **cell** of the catalogue, and every executor run on that entry happens there. Three cells, two backends:
 
 | `run_in` | Backend | Runs as | Isolates state | Isolates the **host** | Needs |
 |---|---|---|---|---|---|
 | `direct` | `local:` | the engine user, on the host | yes | **no** | the harness installed on that host |
 | `container` | `local:` | a PID in a Docker/Podman container | yes | yes | `local.image` with the harness ([bring your own](#bring-your-own-image)) |
+| `remote` | `remote:` | a box on a box service, another machine | yes | yes | a service answering the [remote box protocol](../reference/box-protocol.md), and a harness that signs in with a key ([Remote sandboxes](#remote-sandboxes)) |
 
 The entry places a run, not the seat, because what a run needs from the host is its runtime's: the entry whose harness needs the host's own reach runs `direct`, the rest run in `container`. An entry naming none takes `default_run_in`, resolved at **launch**, so changing the catalogue reaches every entry that wrote nothing. The entry's cell is **reached**: its backend is built, and `run_in: container` needs `local.image`. A seat's `role.sandbox` therefore places nothing; it holds the seat's [own settings](#a-seats-own-box-settings--rolesandbox) for the box its entry places. Validation refuses the impossible and nothing else, each case otherwise reading as working configuration and failing inside a turn:
 - a run reaching `container` with no `local.image`;
@@ -207,7 +215,9 @@ The run is the same fully permissioned harness in every cell; what differs is wh
 - **`direct`** runs it as a process tree on the engine host, as the engine's own user, in a directory of its own. It is the shortest path (no image, the subscription login `crewlet llm login` already made on that host) and fits a dedicated host you will hand to an autonomous agent, an entry that needs the host itself, or a first run on your own machine while its seats take work from you alone: the run can read what the engine's user can read and reach what that user's credentials reach. On any node that binds `api.port`, a `direct` box reaches its [tool bridge](#the-tool-bridge--a-seats-own-tools-from-inside-a-box) on that node's own loopback listener with nothing to set, which is why the [quickstart](../getting-started/quickstart.md) starts every seat this way; before a seat takes work from anyone else, move the runs into `container`.
 - **`container`** runs it in a Docker or Podman container on the engine host with only the box's own directory mounted. It needs `local.image` with the harness ([Bring your own image](#bring-your-own-image)) and `CREWLET_MCP_BRIDGE_URL`, the engine host as a box reaches it ([Local sandboxes](#local-sandboxes)): its loopback where the runtime runs its boxes in a virtual machine (Docker Desktop, Podman's machine), which the box is handed under the runtime's name for the host, and under Docker Engine or Podman on Linux the address the boxes' own network reaches the host at, where the box routes are served apart from the rest of the API. Pick it for any other instance (a workstation included), a shared host, or work that should not reach the engine host's files.
 
-A company can use both: two entries on the same harness and model with different `run_in` let each seat take the right one, and a fallback member of a seat's executor chain is placed by its own `run_in`.
+- **`remote`** runs it on a box service: another machine the operator runs or chooses, which makes, sizes and isolates each box and is driven over the [remote box protocol](../reference/box-protocol.md). Pick it to keep executor work off the engine's hosts altogether. The box reaches the engine only at the fleet's published addresses ([Remote sandboxes](#remote-sandboxes)).
+
+A company can use several: two entries on the same harness and model with different `run_in` let each seat take the right one, and a fallback member of a seat's executor chain is placed by its own `run_in`.
 
 **A run remembers its cell.** The placement is written onto the run's durable row *before the box exists*, and reconnect, teardown and the pause reaper read it from there rather than re-derive it: the collecting turn may be another process on another node, days later, after the configuration changed, and reconnecting a `container` box as a `direct` one reports a box that has vanished, abandoning a running job as gone. An entry naming no cell is given the company's default at launch, so every row names one.
 
@@ -219,15 +229,17 @@ Each node probes the cells `providers.sandbox` declares and publishes the answer
 |---|---|
 | `direct` | the box root under `local.state_dir` is writable |
 | `container` | `local.image` is set, the runtime (`docker` or `podman`, per `local.runtime`) is on the engine's `PATH`, and its daemon answers `version --format '{{.Server.Version}}'` within 5 s |
+| `remote` | the box service answers `GET /v1/service` with this node's token within 5 s and speaks protocol `v1` |
 
 A cell the company does not declare reads `unconfigured`, never not ready. A cell not ready carries its fix, for example "Install Docker or Podman on this node and restart the engine: PATH is read at start". The probe runs at boot, at every apply and every minute, and never makes a box. `direct` is not probed for host confinement: its box is not confined, so a host without bubblewrap or Landlock still runs it.
 
 ### Sandbox backends
 
-The provider layer is pluggable behind the `sandbox.Provider` interface (`internal/sandbox/protocol.go`). One backend runs code, and one stands in for it:
+The provider layer is pluggable behind the `sandbox.Provider` interface (`internal/sandbox/protocol.go`). Two backends run code, and one stands in for it:
 
 - **[Local](#local-sandboxes)** (`local:`). The engine host itself — `run_in: direct` (a process tree) or `run_in: container` (Docker/Podman). The harness can use the **subscription login** `crewlet llm login` already established. See below.
-- **`fake: true`** — deterministic in-process stubs (`internal/sandbox/fake.go`): an in-memory filesystem, scripted harness results, no network. The unit-test substrate, and a way to demonstrate the flow: it does **not** run real code, and every run it plays finishes at once with a report saying the double played it, so the turn collects a run that submitted nothing and is judged on that. It answers **every** cell, and is refused beside `local:` — the double *replaces* the backend rather than joining it, so a real block underneath it would read as configuration and configure nothing.
+- **[Remote](#remote-sandboxes)** (`remote:`). A box service on other machines, driven over the [remote box protocol](../reference/box-protocol.md): `run_in: remote`.
+- **`fake: true`** — deterministic in-process stubs (`internal/sandbox/fake.go`): an in-memory filesystem, scripted harness results, no network. The unit-test substrate, and a way to demonstrate the flow: it does **not** run real code, and every run it plays finishes at once with a report saying the double played it, so the turn collects a run that submitted nothing and is judged on that. It answers **every** cell, and is refused beside `local:` or `remote:` — the double *replaces* the backend rather than joining it, so a real block underneath it would read as configuration and configure nothing.
 - **No sandbox at all** — omit `providers.sandbox`, which only a company with no agent seat, or with no `providers.llm` entry yet, may do. Any other company is refused at `providers.sandbox`, naming its first agent seat.
 
 The closed set `run_in` is checked against is exactly the set the engine can construct — a test walks it, because a value the config accepts and the engine cannot build fails at the first run and nowhere earlier. The engine builds a backend only for the cells your company actually **reaches**, read from the same computation validation uses: built eagerly instead, it constructed a container backend for a company whose seats all run `direct` and failed the apply demanding an image the validator had just refused as a field nothing would read.
@@ -359,6 +371,18 @@ The address is the runtime's:
 **A box goes before its engine when memory runs out.** On Linux every process a box runs stands ahead of the engine for the kernel's OOM killer: raised, before it runs anything, to the engine's own `oom_score_adj` plus 1000, held to the kernel's ceiling of 1000. A `direct` box's first process raises itself and then becomes the command, so every setup command, exec and the detached job start there, with everything they start; a `container` box is started with the runtime's `--oom-score-adj`, which Docker and Podman give every `exec` into the container too. A box a whole thousand ahead is taken before the engine whatever the two hold. The run the kernel kills is collected as the failed run it is, partial output and exit status with it, where the engine killed would take every seat on the node down at once. The lead is counted from the engine's own value, because that is its deployment's decision: a Kubernetes Guaranteed pod runs at -997 so its node's kernel takes it last, and its boxes at 3 go before its engine without going before every other pod's work. An engine already above 0 leaves its boxes at the ceiling. An operator's own `--oom-score-adj` in `run_args` wins for a `container` box. It is an order for the kernel, not a boundary (a box may lower its own value again), and on macOS, which gives an unprivileged process no such priority, a box and the engine compete on size alone. What an OOM kill takes beside the box is up to whatever supervises the engine; a systemd unit's and a Kubernetes container's defaults both take the engine with it: see [When the host runs out of memory](../guides/deployment.md#when-the-host-runs-out-of-memory).
 
 **What the cells do not give you:** provider-enforced network egress policy (use `network:` plus your own firewall), and a fresh machine per run (a `direct` box shares the host's installed toolchain, which is usually the point).
+
+### Remote sandboxes
+
+The `remote:` backend runs each box on a **box service**: any service that answers the [remote box protocol](../reference/box-protocol.md), which makes, sizes and isolates a box for each run on machines of its own. The engine drives a remote box as it drives a local one: the node that launched it polls, keeps, reads and removes it ([ADR-0188](../../adr/0188-a-remote-box-is-driven-over-an-open-protocol-by-the-node-that-launched-it.md)), and the box is made under that node's name so the node's sweep reclaims only its own.
+
+- **The service is trusted with what a box holds.** A box is made with its run's environment, which carries the credential its harness signs in with. Give the service a token of its own (`remote.token`, a `${VAR}` reference) and keep it as you keep those credentials; the service tells every other account a box is gone.
+- **A harness signs in with a key.** A login `crewlet llm login` keeps on this host is never sent to a service, so an entry placed in `remote` under `auth.mode: subscription`, on a harness that keeps a login, is refused: use `auth.mode: api-key` or `env`.
+- **The box reaches the engine at the fleet's published addresses.** It is on no network of this host, so `CREWLET_MCP_BRIDGE_URL`, `CREWLET_SANDBOX_OTEL_RECEIVER_URL` and `CREWLET_BOX_GIT_URL` must name addresses the service's boxes route to, never this host's loopback: a launch into `remote` with one on loopback is refused, naming the variable. Each admits the box by a token minted for its run alone.
+- **Its home is `/home/user`**, as a container box's is, so setup steps and images name one home in either cell. Setup steps run in the box as in any other; the container home cache does not apply.
+- **Leases bound what nobody drives.** A box is made with two leases, the host grace (`host_grace_seconds`) plus a minute while running and the pause TTL on top of that while paused, so a node that leaves for good leaves nothing behind for long; every request touches a running box, so a live run never lapses.
+- **A full service holds the run.** A service at its own capacity answers `at_capacity`, and the launch waits for it as for a runtime that did not answer. `role.sandbox.max_concurrent_runs` still bounds each seat's runs.
+- **No browser** runs in a remote box: a seat with `role.sandbox.browser` must run every executor in `container` ([A seat's browser](#a-seats-browser)).
 
 ### Bring your own image
 

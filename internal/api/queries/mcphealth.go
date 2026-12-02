@@ -224,7 +224,7 @@ func resolvedOf(company *config.Company, roster *org.Organization, server *confi
 // placementWarning is why a box of a seat in cell, given server, is expected
 // to fail, false where nothing is.
 func placementWarning(server *config.MCPServer, seat string, cell config.Placement) (MCPPlacementWarning, bool) {
-	if server.Kind() != config.TransportStdio || cell != config.PlacementContainer {
+	if server.Kind() != config.TransportStdio || (cell != config.PlacementContainer && cell != config.PlacementRemote) {
 		return MCPPlacementWarning{}, false
 	}
 	return MCPPlacementWarning{Seat: seat,

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -1713,10 +1714,10 @@ func (c *Company) validateSandboxPlacement() error {
 	for _, key := range keys {
 		if c.Providers.LLM[key].RunIn == "" && catalogue.RunIn() == "" {
 			p.add(at(entryPath(key), "run_in"), ErrMissing,
-				"a seat's executor launches on this entry, in a box, and `local:` "+
-					"runs one in either of two cells (%s), so this entry has to name "+
+				"a seat's executor launches on this entry, in a box, and providers.sandbox "+
+					"runs one in any of its cells (%s), so this entry has to name "+
 					"one: or providers.sandbox.default_run_in has to",
-				words.And(Placements))
+				words.And(catalogue.Cells()))
 		}
 	}
 
@@ -1735,12 +1736,14 @@ func (c *Company) validateSandboxPlacement() error {
 		// above, with this same default as one of its remedies — a second
 		// refusal here would say the one mistake twice.
 		p.add(at(field("providers.sandbox"), "default_run_in"), ErrMissing,
-			"`local:` runs an executor in either of two cells (%s) and nothing "+
+			"providers.sandbox runs an executor in any of its cells (%s) and nothing "+
 				"names one, so no backend is built and a seat added later has nowhere "+
 				"to run. Name the default, or remove the block while no agent seat "+
 				"runs on a model",
-			words.And(Placements))
+			words.And(catalogue.Cells()))
 	}
+	p.wrap(c.validateSandboxBackends(reached))
+	p.wrap(c.validateRemoteSignIns())
 	if local := catalogue.localBlock(); local != nil {
 		// THE IMAGE IS ONLY NEEDED WHERE A SEAT'S CONTAINER IS ACTUALLY RUN,
 		// and only the walk above knows that. Required unconditionally it
@@ -1775,6 +1778,64 @@ func (c *Company) validateSandboxPlacement() error {
 					"only a container box reads this, and no executor or check runs in one. %s", remedy)
 			}
 		}
+	}
+	return p.err()
+}
+
+// validateSandboxBackends refuses a reached cell no block serves, and a
+// `remote:` block no cell reaches: each reads as configuration and either
+// fails every launch there or configures nothing. The double serves every cell.
+func (c *Company) validateSandboxBackends(reached map[Placement]string) error {
+	var p problems
+	catalogue := c.Providers.Sandbox
+	if catalogue.Fake {
+		return nil
+	}
+	for _, cell := range Placements {
+		named, wanted := reached[cell]
+		switch {
+		case !wanted:
+		case cell == PlacementRemote && catalogue.Remote == nil:
+			p.add(field("providers.sandbox.remote"), ErrMissing,
+				"%s runs in the remote cell, so providers.sandbox needs `remote:` naming the box service", named)
+		case cell != PlacementRemote && catalogue.Local == nil:
+			p.add(field("providers.sandbox.local"), ErrMissing,
+				"%s runs in the %s cell, on this host, so providers.sandbox needs `local:`", named, cell)
+		}
+	}
+	if _, wanted := reached[PlacementRemote]; catalogue.Remote != nil && !wanted {
+		p.add(field("providers.sandbox.remote"), ErrConflict,
+			"no executor runs in the remote cell, so the box service is never asked for a box. "+
+				"Give an entry a seat runs on `run_in: remote` (or make it providers.sandbox.default_run_in), "+
+				"or remove the block")
+	}
+	return p.err()
+}
+
+// validateRemoteSignIns refuses an entry placed in the remote cell that signs
+// its harness in with a login this host keeps: a login file never leaves the
+// engine host (ADR-0188), so every launch there would be refused.
+func (c *Company) validateRemoteSignIns() error {
+	var p problems
+	if c.Providers.Sandbox.Fake {
+		return nil
+	}
+	for _, key := range c.executorKeys() {
+		if c.EntryCell(key) != PlacementRemote {
+			continue
+		}
+		entry := c.Providers.LLM[key]
+		if entry.ResolvedAuthMode() != AuthSubscription {
+			continue
+		}
+		profile, err := harnessprofile.Load(entry.HarnessName(), entry.Overrides)
+		if err != nil || !profile.KeepsLogin() {
+			continue
+		}
+		p.add(at(entryPath(key), "auth.mode"), ErrConflict,
+			"this entry runs in the remote cell and signs %s in with the login this host keeps, "+
+				"which is never sent to a box service: sign it in with a key (auth.mode: api-key "+
+				"with auth.api_key, or env), or run the entry in a cell on this host", entry.HarnessName())
 	}
 	return p.err()
 }
