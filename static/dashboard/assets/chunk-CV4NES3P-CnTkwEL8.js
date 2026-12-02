@@ -1,1 +1,0 @@
-import{Xi as e}from"./chunk-AZQBGKPR-D3Y3VfES.js";import{t}from"./react-C1iE8mnY.js";var n=t();function r({className:t,children:r,...i}){return(0,n.jsx)(`p`,{...i,className:e(`crewlet-page-note`,t),children:r})}export{r as t};

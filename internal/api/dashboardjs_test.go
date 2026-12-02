@@ -1080,13 +1080,12 @@ const (
 	// at 3 MiB over a 2.3 MB baseline and is set so a bundle that doubled the
 	// baseline is still refused; screens fetched only when opened (the rich
 	// editor, the brand and folder screens, the assistant's panel, Gitlet) and
-	// kit releases account for its growth, and the last measure was 7663.7 KiB,
-	// with a browser run drawn as its page, what it needs and what it did, in
-	// its plan step or its chat turn, a site the person allows outside a plan
-	// step, Save the key naming its agent, and Do it again on a done plan
-	// step, on kit 0.199.0. A raise names the measured size and its cause in
-	// its commit.
-	treeBudget = 5<<20 + 2545<<10
+	// kit releases account for its growth, and the last measure was 7665.9 KiB,
+	// with a turn that cannot be drawn kept to itself, a browser run's reads
+	// drawn as chips, the plan's mode as a choice list and the working line's
+	// time as its own part, on kit 0.200.0. A raise names the measured size
+	// and its cause in its commit.
+	treeBudget = 5<<20 + 2546<<10
 )
 
 // TestTheDashboardFitsItsBudget holds the built dashboard to the four numbers
