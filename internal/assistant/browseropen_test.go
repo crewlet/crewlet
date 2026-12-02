@@ -62,8 +62,9 @@ func TestBrowserOpenIsOfferedOnlyFromTheDesktopAppAndNeverOnABoundTurn(t *testin
 // turn on a browser.request the tab carries out; the app's answer, a scope on
 // one site, is the scope the resumed segment's browser calls work in, and the
 // model is told the person allowed it. A refusal binds nothing. The engine's
-// own host is never opened. Mutation: bind the scope before the person
-// allowed it, or keep offering nothing after, and this fails.
+// own host is never opened, and the answer ends the turn with no step to
+// record. Mutation: bind the scope before the person allowed it, keep
+// offering nothing after, or hold the answer to a step's end, and this fails.
 func TestAnAllowedSiteBindsTheRestOfTheTurn(t *testing.T) {
 	t.Parallel()
 	f, _, _ := browserRig(t,
@@ -99,9 +100,17 @@ func TestAnAllowedSiteBindsTheRestOfTheTurn(t *testing.T) {
 	}) {
 		t.Errorf("the read after an allowed site went to the tab outside its scope %s", scope)
 	}
-	resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied, &wire.BrowserReport{
+	last := resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied, &wire.BrowserReport{
 		URL: "https://google.com/", Title: "Google"}, nil)
 	if own, _ := lastToolAnswer(f, "o2"); !own.Failed || !strings.Contains(own.Content, "Crewlet's own address") {
 		t.Errorf("browser_open of the engine's own host was answered %q, want refused", own.Content)
+	}
+	// A SITE HAS NO STEP TO RECORD: the answer ends the turn, and with it the
+	// scope, and the model is never told a step is left open.
+	if done := evals.Last(last, wire.EventDone); done == nil || done.Done.State != wire.TurnCompleted {
+		t.Errorf("the turn on an allowed site ended %+v, want completed by its answer", done)
+	}
+	if strings.Contains(f.Model.Prompts(), "is still open, and answering now ends it") {
+		t.Error("an answer on an allowed site was told a browser step is still open")
 	}
 }

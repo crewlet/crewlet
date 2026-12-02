@@ -65,6 +65,11 @@ type browserScope struct {
 	Did   string            `json:"did,omitempty"`
 }
 
+// stepBound reports whether b is a plan step's scope, bound by the person's
+// press on it, rather than none or a site the person allowed outside any plan
+// step (ADR-0187), which records nothing on a plan.
+func (b *browserScope) stepBound() bool { return b != nil && b.Plan != uuid.Nil }
+
 // ErrBrowserStep is a browser request naming no outside step the person may
 // work in their browser now.
 var ErrBrowserStep = errors.New("assistant: that plan step cannot be worked in the browser")
@@ -252,7 +257,7 @@ func (t *turn) endAsked(args catalog.Args) error {
 // the run. It answers the engine's words for the model.
 func (s *Service) settleRun(ctx context.Context, t *turn, b *browserScope, state wire.ProposalState) string {
 	// A RUN OUTSIDE A PLAN STEP (ADR-0187) records nothing on a plan.
-	if b == nil || b.End == nil || state != wire.ProposalApplied || b.Plan == uuid.Nil {
+	if !b.stepBound() || b.End == nil || state != wire.ProposalApplied {
 		return ""
 	}
 	run := *b.End
@@ -456,7 +461,7 @@ func browserTools(b *browserScope) []catalog.Tool {
 // desktop app whose browser takes a site and no plan step's press bound it.
 func resumedBrowserTools(t *turn) []catalog.Tool {
 	tools := browserTools(t.browser)
-	if t.desktopOpen && (t.browser == nil || t.browser.Plan == uuid.Nil) {
+	if t.desktopOpen && !t.browser.stepBound() {
 		tools = append(tools, catalog.OpenTool())
 	}
 	return tools
@@ -470,7 +475,7 @@ func resumedBrowserTools(t *turn) []catalog.Tool {
 // then a scope of its own names it.
 func (s *surface) openSite(ctx context.Context, tool catalog.Tool, args map[string]any) (toolloop.ToolResult, error) {
 	s.t.mu.Lock()
-	bound := s.t.browser != nil && s.t.browser.Plan != uuid.Nil
+	bound := s.t.browser.stepBound()
 	offered, origin := s.t.desktopOpen, s.t.origin
 	s.t.browserCalls++
 	calls := s.t.browserCalls

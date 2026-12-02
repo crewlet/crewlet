@@ -191,7 +191,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 				b.Names = outlineNames(r.Browser.Outline)
 			}
 		}
-		free := t.browser == nil || t.browser.Plan == uuid.Nil
+		free := !t.browser.stepBound()
 		var over bool
 		decision, over = browserResult(r, t.boundary, upload, free, t.readAnswer)
 		// AN ALLOWED SITE BINDS THE REST OF THE TURN to the app's scope on it.
