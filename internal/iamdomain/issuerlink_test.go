@@ -3,6 +3,7 @@ package iamdomain_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -187,11 +188,17 @@ func TestALinkIsADirectoryValueWithOneHolder(t *testing.T) {
 		t.Fatalf("clear sarah's link: %v", err)
 	}
 	resolves("")
+	if _, err := set(rig.sarah, "", "op-unlink-sarah-again"); !errors.Is(err, iamdomain.ErrNotLinked) {
+		t.Errorf("removing a link sarah no longer holds answered %v, want ErrNotLinked", err)
+	}
 	if _, err := set(rig.dana, blind, "op-link-dana-after"); err != nil {
 		t.Fatalf("link dana once sarah's is cleared: %v", err)
 	}
 	resolves(rig.dana)
 
+	// A LINKED PERSON'S REMOVAL LANDS: its record is a gate, whose shape no
+	// versioned field may grow, so it releases the link by deleting the row
+	// and never names it ([iamdomain.GateRecordVersion]).
 	if err := rig.during(func() error {
 		_, err := rig.writer.Remove(t.Context(), rig.dana, "op-remove-dana", "left")
 		return err
@@ -229,5 +236,50 @@ func TestAnIssuerLinksBlindIsThePairKeyed(t *testing.T) {
 		if _, err := blinder.IssuerSubject(pair[0], pair[1]); !errors.Is(err, iamdomain.ErrInvalid) {
 			t.Errorf("%q answered %v, want ErrInvalid", pair, err)
 		}
+	}
+}
+
+// THE FOUNDER'S INVITATION IS REFUSED THROUGH THE ISSUER ONCE ANY PERSON
+// EXISTS (ADR-0185): it was asked for a company nobody had joined, and a
+// redemption carrying the issuer's link is held to that as a password's is,
+// in the record's own snapshot, so nobody is enrolled.
+//
+// Mutation: drop the first-person check from the redemption's decide and the
+// founder's link enrols a second founder.
+func TestTheFoundersInvitationIsRefusedThroughTheIssuerOnceSomebodyJoined(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	founderSeat := rig.vacantSeat("founder")
+	var founder iamdomain.InviteIssued
+	if err := rig.draining(func() error {
+		var err error
+		founder, err = nodeWriter(rig).Invite(t.Context(), iamdomain.InviteMint{
+			Email: "founder@example.com", Grants: []iam.Grant{iam.GrantWorklet}, Seat: founderSeat,
+			ExpiresAt: brokerAt.Add(168 * time.Hour), OpID: operationKey(),
+			Reason: "the founder's claim", Unclaimed: true,
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("mint the founder's invitation: %v", err)
+	}
+	rig.drain()
+	other, err := inviteFor(t, rig, "omar@example.com", rig.vacantSeat("data-lead"))
+	if err != nil {
+		t.Fatalf("invite: %v", err)
+	}
+	if _, err := redeemLinked(t, rig, other, "omar@example.com", "data-lead",
+		issuerBlind(t, "subject-omar"), false); err != nil {
+		t.Fatalf("somebody joins first: %v", err)
+	}
+	rig.drain()
+	_, err = redeemLinked(t, rig, founder, "founder@example.com", founderSeat,
+		issuerBlind(t, "subject-founder"), false)
+	if !errors.Is(err, iamdomain.ErrRefused) {
+		t.Fatalf("the founder's invitation through the issuer answered %v, want refused", err)
+	}
+	rig.drain()
+	if held, err := rig.reader(t).PersonByIssuer(t.Context(), issuerBlind(t, "subject-founder")); err != nil ||
+		held.ID != "" {
+		t.Errorf("the refused founder's subject resolves to %+v (%v), want nobody", held, err)
 	}
 }

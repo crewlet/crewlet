@@ -1009,6 +1009,10 @@ func (w *Writer) SetIssuerLink(ctx context.Context, in IssuerLinkEdit) (
 		case in.Issuer != "" && kind != iam.KindPerson:
 			return nil, fmt.Errorf("%w: only a person signs in through the "+
 				"issuer, and this is a %s", ErrInvalid, kind)
+		case in.Issuer == "" && held.Issuer == "":
+			// A REMOVAL OF NOTHING is told as that, so the surface ends no
+			// session over a link that was never there.
+			return nil, ErrNotLinked
 		case in.Issuer == held.Issuer:
 			return nil, errNothingToPublish
 		case in.Issuer != "":
@@ -1021,6 +1025,9 @@ func (w *Writer) SetIssuerLink(ctx context.Context, in IssuerLinkEdit) (
 	return w.publishDirectory(ctx, OpLink, in.PersonID, in.OpID, in.Reason,
 		scopeOf, decide)
 }
+
+// ErrNotLinked refuses removing the issuer link of a person who holds none.
+var ErrNotLinked = errors.New("they don't sign in through the issuer")
 
 // IssuerLinkEdit is what setting or clearing a person's issuer link needs.
 type IssuerLinkEdit struct {
@@ -1221,7 +1228,9 @@ func (w *Writer) Remove(ctx context.Context, personID, opID, reason string) (
 }
 
 // heldIdentifiersStatement is the three unique values one person's row holds,
-// by its key.
+// by its key: never the issuer link, which a removal's record leaves out. A
+// removal is a gate, whose shape never grows by a versioned field
+// ([GateRecordVersion]), and the link goes with the row it deletes.
 const heldIdentifiersStatement = `
 	SELECT email_blind, login, seat_id FROM iam_people WHERE id = ?`
 

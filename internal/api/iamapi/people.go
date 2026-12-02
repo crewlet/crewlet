@@ -741,6 +741,12 @@ func (s *Service) DeleteIssuerLink(w http.ResponseWriter, r *http.Request) {
 	cleared, err := writer.SetIssuerLink(r.Context(), iamdomain.IssuerLinkEdit{
 		PersonID: id, OpID: op.id, Reason: reason,
 	})
+	if errors.Is(err, iamdomain.ErrNotLinked) {
+		// NOTHING TO REMOVE, and so no session ended over it.
+		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNotFound,
+			map[string]string{"detail": "They don't sign in with single sign-on."})
+		return
+	}
 	if err != nil || !landed(cleared) {
 		s.answerWrite(w, r, opID, cleared, err, map[string]any{"id": id})
 		return
