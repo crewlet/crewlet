@@ -100,6 +100,14 @@ func TestBrowserOpenOpensOnlyAPublicSite(t *testing.T) {
 			t.Errorf("OpenURL accepted https://%s/ (as %s), which a browser reads as no public site", host, u)
 		}
 	}
+	// A HOST UTS-46 CANNOT MAP is no name a browser opens: refused as such,
+	// never passed on as the raw label.
+	for _, host := range []string{"xn--zz.com", "exa_mple.com"} {
+		if _, err := catalog.OpenURL("https://" + host + "/"); err == nil ||
+			!strings.Contains(err.Error(), "not a site's name") {
+			t.Errorf("OpenURL(https://%s/) = %v, want refused as not a site's name", host, err)
+		}
+	}
 	for _, refused := range []string{"http://google.com", "https://user:pw@google.com",
 		"javascript:alert(1)", "https://" + strings.Repeat("a", catalog.OpenURLMaxBytes) + ".com"} {
 		if _, err := catalog.OpenURL(refused); err == nil {

@@ -97,7 +97,7 @@ func OpenURL(raw string) (*url.URL, error) {
 	}
 	numeric := fmt.Errorf("url names an address, never a site: name the site")
 	host := u.Hostname()
-	if _, err := netip.ParseAddr(host); err == nil || strings.HasPrefix(u.Host, "[") {
+	if _, addrErr := netip.ParseAddr(host); addrErr == nil || strings.HasPrefix(u.Host, "[") {
 		return nil, numeric
 	}
 	ascii, err := idna.Lookup.ToASCII(host)
