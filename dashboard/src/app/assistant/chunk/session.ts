@@ -39,6 +39,8 @@ import {
   type AssistantBrowserRequest,
   type AssistantTurnBrowser,
   type AssistantTurnMode,
+  ASSISTANT_HELD_FILES_MAX,
+  type AssistantHeldFile,
 } from "~/contract/assistant.ts";
 import { SESSION_QUERIES } from "~/contract/domains.ts";
 import {
@@ -66,6 +68,7 @@ import { withView } from "../view.ts";
 import { endScopesOf, isBrowserCall, takeBrowserAction } from "./browserActions.ts";
 import { bindTurn, endScope, scopesBesides } from "~/lib/desktop/scopes.ts";
 import { hasDesktop } from "~/lib/desktop/desktop.ts";
+import { filesOf } from "~/lib/desktop/handoff.ts";
 import { takeAction } from "./pageActions.ts";
 import { emit } from "../bus.ts";
 import { openInApp } from "./openInApp.ts";
@@ -411,7 +414,9 @@ function pageAction(frame: AssistantNarrowFrame): void {
     // A CALL OF THE DESKTOP BROWSER is the app's to run, never the screen's
     // (`browserActions.ts`); its report resumes the turn as a page's does.
     const at = generation;
-    void takeBrowserAction(action).then((reported) => {
+    void takeBrowserAction(action, {
+      turn: { conversation: frame.conversation_id, turn: frame.turn_id },
+    }).then((reported) => {
       if (reported && at === generation) rejoin(frame.turn_id);
     });
     return;
@@ -450,6 +455,23 @@ function stopped(reason: StreamStop): TurnEvent {
     default:
       return { type: "fault", fault: "malformed" };
   }
+}
+
+/** Where the files `conversation`'s plan steps downloaded are now, as a question reports it. */
+function heldReport(conversation: string): { held_files?: AssistantHeldFile[] } {
+  const files = filesOf(conversation)
+    .slice(-ASSISTANT_HELD_FILES_MAX)
+    .map((f): AssistantHeldFile =>
+      f.where.at === "app"
+        ? {
+            plan_id: f.plan,
+            step: f.step,
+            where: "app",
+            until: new Date(f.where.until).toISOString(),
+          }
+        : { plan_id: f.plan, step: f.step, where: "downloads" },
+    );
+  return files.length > 0 ? { held_files: files } : {};
 }
 
 /** Read the turn at `streamUrl`, resuming after `lastEventId` where one is held. */
@@ -617,6 +639,11 @@ export async function send(
           : hasDesktop("browser.begin")
             ? { desktop_browser: true }
             : {}),
+        // WHERE THE PLAN'S DOWNLOADED FILES ARE NOW, as the app holds them: the
+        // model tells the person, never by a file's name.
+        ...heldReport(id),
+        // A SITE OUTSIDE A PLAN STEP is asked for where the app's browser takes one.
+        ...(!browser && hasDesktop("browser.request") ? { desktop_open: true } : {}),
         page_context: page ? withView(page.context) : null,
         ...(mode === "ask" ? {} : { mode }),
         ...(attachments.length > 0 ? { attachments: attachments.map((a) => a.file_id) } : {}),
@@ -683,15 +710,24 @@ function turnOver(state: AssistantDoneEvent["state"]): boolean {
 export async function stop(): Promise<void> {
   const turn = openTurn(view);
   if (!turn || turn.id === "") return;
-  dispatch({ type: "stopping", turnId: turn.id });
+  await stopTurn(turn.id);
+}
+
+/**
+ * Stop one turn of this conversation: the open one, or a plan step's browser
+ * run its plan took back (Guide me, or the plan stopped), which the engine
+ * already ended and answers as stopped.
+ */
+export async function stopTurn(turnId: string): Promise<void> {
+  dispatch({ type: "stopping", turnId });
   // THE APP'S BROWSER STOPS WITH THE TURN: a step it was working is ended
   // there, beside the engine taking back a call no tab has claimed.
-  void endScopesOf(turn.id);
+  void endScopesOf(turnId);
   try {
-    const answer = await call("POST /assistant/turns/{id}/stop", versioned, { id: turn.id });
-    dispatch({ type: "stopped", turnId: turn.id, state: answer.state });
+    const answer = await call("POST /assistant/turns/{id}/stop", versioned, { id: turnId });
+    dispatch({ type: "stopped", turnId, state: answer.state });
   } catch {
-    dispatch({ type: "stop_failed", turnId: turn.id });
+    dispatch({ type: "stop_failed", turnId });
   }
 }
 

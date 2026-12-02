@@ -344,7 +344,7 @@ func product(t *testing.T, s *store, level string, team bool) (*appstoreconnect.
 }
 
 // agentKeyID is the seat's own key's ID in productLeases.
-const agentKeyID = "7KQ4M2ZX9P"
+const agentKeyID = "TESTKEY001"
 
 // ownKey is Identity answering every seat its own key agentKeyID, sealed at
 // ${K} and checked ready at role in team main; a Sales key with its vendor

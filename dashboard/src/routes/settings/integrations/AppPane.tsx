@@ -66,7 +66,7 @@ import {
   Notes,
   SettingsSummary,
 } from "./parts.tsx";
-import { useAccess, useOperatorManaged } from "./access/api.ts";
+import { useAccess, useOperatorManaged } from "~/lib/seatAccess/api.ts";
 import { AgentsAccess } from "./access/AgentsAccess.tsx";
 import { SshServers } from "./SshServers.tsx";
 import { accessHold, lanesOf, needsAttention, statusOf } from "./access/logic.ts";
@@ -204,6 +204,18 @@ export function AppPane({
   const arrive = useMemo(
     () => agentArrivalOf(askedSeat, askedAction) ?? undefined,
     [askedSeat, askedAction],
+  );
+  // WHAT THE ADDRESS ASKED FOR, TAKEN OFF IT once the tab has answered it (a
+  // link's sheet closed or refused, an agent no row holds), by a replace.
+  const routePath = route.path;
+  const routeQuery = route.query.toString();
+  const settleArrival = useCallback(
+    (drop: readonly ("seat" | "do")[]) => {
+      const query = new URLSearchParams(routeQuery);
+      for (const key of drop) query.delete(key);
+      nav.replace(routePath, Object.fromEntries(query));
+    },
+    [nav, routePath, routeQuery],
   );
   // A GOOGLE PRODUCT'S SHARED SETUP IS THE GOOGLE PAGE'S: its connection,
   // reader and sign-in are made there, so it opens no form of its own.
@@ -556,6 +568,7 @@ export function AppPane({
                       stepFor={stepFor}
                       scopeNote={scopeNote}
                       arrive={arrive}
+                      settle={settleArrival}
                     />
                   )}
                 </QueryState>

@@ -1007,3 +1007,18 @@
   font-family: var(--font-family-mono);
   font-size: var(--font-size-2xs);
 }
+
+/*
+ * THE PAGE'S REGION (Shell.tsx's `LayerHost scope="region"`): a sheet the page
+ * opens beside Ask Crewlet's column stands in it. It is the content column's
+ * own flex column, gap included, so a screen lays out as it did with no box
+ * between it and the column.
+ */
+.page-region {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: inherit;
+  min-width: 0;
+  min-height: 0;
+}

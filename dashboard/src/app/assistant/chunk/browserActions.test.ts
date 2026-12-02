@@ -16,6 +16,7 @@ import {
 } from "~/contract/assistant.ts";
 import type { CrewletDesktop } from "~/lib/desktop/bridge.ts";
 import { holdScope, noteFile, releaseScope, scopeOf } from "~/lib/desktop/scopes.ts";
+import { pageOf } from "~/lib/desktop/pages.ts";
 import { RestError } from "~/protocol/rest.ts";
 import { eventually } from "~/test/settle.ts";
 import { reportedName, resetBrowserActionsForTest, takeBrowserAction } from "./browserActions.ts";
@@ -71,6 +72,7 @@ test("a read is claimed, run in the action's scope and reported with the page cu
     title: "Integrations",
     viewport: { width: 1, height: 1 },
     outline,
+    screenshot: { mime: "image/png", data: "iVBORw0KGgoSTILL", width: 1, height: 1 },
   }));
   holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
   noteFile(scope, "attached", "AuthKey_ABC.p8");
@@ -78,7 +80,13 @@ test("a read is claimed, run in the action's scope and reported with the page cu
   expect(await takeBrowserAction(action("browser.read", { outline: true }), { report, wait })).toBe(
     true,
   );
-  expect(invoke).toHaveBeenCalledWith("browser.read", { scopeId: scope, outline: true });
+  // THE STILL IS THE TAB'S: asked for the live page card, never reported.
+  expect(invoke).toHaveBeenCalledWith("browser.read", {
+    scopeId: scope,
+    outline: true,
+    screenshot: true,
+  });
+  expect(pageOf(scope)?.still).toBe("data:image/png;base64,iVBORw0KGgoSTILL");
   expect(reports[0]).toMatchObject({ state: "applying", revision: scope });
   const done = reports[1]!;
   expect(done.state).toBe("applied");
@@ -89,6 +97,7 @@ test("a read is claimed, run in the action's scope and reported with the page cu
   expect(done.browser?.attached).toEqual(["AuthKey_ABC.p8"]);
   expect(done.browser?.downloads).toEqual(["AuthKey_DEF.p8"]);
   expect(JSON.stringify(done)).not.toContain("BEGIN PRIVATE KEY");
+  expect(JSON.stringify(reports)).not.toContain("iVBORw0KGgoSTILL");
   // A frame read twice is taken once.
   expect(await takeBrowserAction(action("browser.read", { outline: true }), { report, wait })).toBe(
     false,
@@ -260,4 +269,127 @@ test("a reported name is the file's base name on one line", () => {
   expect(reportedName("../../etc/AuthKey.p8")).toBe("AuthKey.p8");
   expect(reportedName("C:\\Users\\a\\key\nname.p8")).toBe("key name.p8");
   expect(reportedName("")).toBe("download");
+});
+
+// A SITE THE PERSON ALLOWS IS THIS TAB'S SCOPE FOR THE TURN (ADR-0187): the app
+// asks them itself (browser.request, no click needed), its answer is reported
+// as the scope and its one site, and the turn's later calls run in that scope.
+// A refusal reports the app's code. Mutation: report before the app answers,
+// or leave the scope unbound to the turn, and this fails.
+test("a site the person allows is reported as its scope, held for the turn that asked", async () => {
+  const allowed = "7a1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+  const invoke = app(["browser.request"], async () => ({
+    scopeId: allowed,
+    site: "google.com",
+    always: false,
+  }));
+  const turn = { conversation: "c1", turn: "t-open" };
+  expect(
+    await takeBrowserAction(
+      action("browser.request", { url: "https://google.com/", reason: "To search." }, "o-1"),
+      { report, wait, turn },
+    ),
+  ).toBe(true);
+  expect(invoke).toHaveBeenCalledWith("browser.request", {
+    url: "https://google.com/",
+    reason: "To search.",
+  });
+  const done = reports.at(-1)!;
+  expect(done.state).toBe("applied");
+  expect(done.browser).toMatchObject({ scope_id: allowed, site: "google.com" });
+  expect(scopeOf(allowed)?.turn).toBe("t-open");
+  reports.length = 0;
+  app(["browser.request"], async () => {
+    throw { name: "CrewletDesktopError", code: "denied", message: "no" };
+  });
+  await takeBrowserAction(
+    action("browser.request", { url: "https://x.com/", reason: "r" }, "o-2"),
+    {
+      report,
+      wait,
+      turn,
+    },
+  );
+  expect(reports.at(-1)).toMatchObject({ state: "blocked", browser: { code: "denied" } });
+});
+
+// A TURN THAT READ A PAGE'S TEXT asks the app as untrusted, so the person is
+// asked even for a site they always allow; any other turn does not say so.
+// Mutation: drop the flag on its way to the app, and this fails.
+test("a request the engine marks untrusted reaches the app as untrusted", async () => {
+  const invoke = app(["browser.request"], async () => ({
+    scopeId: "8b1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f",
+    site: "example.com",
+    always: true,
+  }));
+  await takeBrowserAction(
+    action(
+      "browser.request",
+      { url: "https://example.com/?q=1", reason: "r", untrusted: true },
+      "o-3",
+    ),
+    { report, wait, turn: { conversation: "c1", turn: "t-u" } },
+  );
+  expect(invoke).toHaveBeenCalledWith("browser.request", {
+    url: "https://example.com/?q=1",
+    reason: "r",
+    untrusted: true,
+  });
+});
+
+// AN ALLOW PAST THE REPORT WINDOW reaches nobody, so the scope it opened ends
+// at once and is bound to no turn. Mutation: keep the late scope, and the app
+// is left with a scope nothing will end.
+test("a site allowed after the report window is ended at once", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const late = "9c1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+    let allow: (v: unknown) => void = () => {};
+    const invoke = app(["browser.request", "browser.end"], async (method: unknown) =>
+      method === "browser.request" ? new Promise((done) => (allow = done)) : { ended: true },
+    );
+    const taking = takeBrowserAction(
+      action("browser.request", { url: "https://example.com/", reason: "r" }, "o-4"),
+      { report, wait, turn: { conversation: "c1", turn: "t-late" } },
+    );
+    await vi.advanceTimersByTimeAsync(ASSISTANT_BROWSER_HANDOFF_WINDOW_MS + 1);
+    await taking;
+    expect(reports.at(-1)).toMatchObject({ state: "blocked", browser: { code: "cancelled" } });
+    allow({ scopeId: late, site: "example.com", always: false });
+    await eventually(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: late }));
+    expect(scopeOf(late)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+// A SCOPE ON ANOTHER HOST than the one asked for is never held: the tab ends
+// it at once and reports that no site opened. Mutation: hold and bind what the
+// app answered, and the turn works on a site nobody asked for.
+test("a site allowed on another host is ended at once and opens nothing", async () => {
+  const other = "ad1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+  for (const site of ["evil.com", "example.com.evil.com", "evil.com/@example.com"]) {
+    reports.length = 0;
+    resetBrowserActionsForTest();
+    const invoke = app(["browser.request", "browser.end"], async (method: unknown) =>
+      method === "browser.request" ? { scopeId: other, site, always: false } : { ended: true },
+    );
+    await takeBrowserAction(
+      action("browser.request", { url: "https://Example.com:443/a", reason: "r" }, "o-5"),
+      { report, wait, turn: { conversation: "c1", turn: "t-other" } },
+    );
+    await eventually(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: other }));
+    expect(scopeOf(other)).toBeNull();
+    const done = reports.at(-1)!;
+    expect(done.state).toBe("applied");
+    expect(done.browser?.scope_id).toBeUndefined();
+  }
+  const same = "be1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+  resetBrowserActionsForTest();
+  app(["browser.request"], async () => ({ scopeId: same, site: "EXAMPLE.com.", always: false }));
+  await takeBrowserAction(
+    action("browser.request", { url: "https://example.com/a", reason: "r" }, "o-6"),
+    { report, wait, turn: { conversation: "c1", turn: "t-same" } },
+  );
+  expect(scopeOf(same)?.turn).toBe("t-same");
 });

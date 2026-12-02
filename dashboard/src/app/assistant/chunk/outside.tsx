@@ -34,8 +34,18 @@ function breakable(address: string) {
   ));
 }
 
-/** Open in new tab sits under the address, so a long label wraps in full rather than clipping. */
-export function OutsideCard({ card }: { card: AssistantOpenOutsideCard }) {
+/**
+ * Open in new tab sits under the address, so a long label wraps in full
+ * rather than clipping. `link` false draws the page without it: a plan step
+ * Crewlet works in the desktop browser offers that browser instead.
+ */
+export function OutsideCard({
+  card,
+  link = true,
+}: {
+  card: AssistantOpenOutsideCard;
+  link?: boolean;
+}) {
   const label = card.label.join(" › ");
   // THE ENGINE'S ADDRESS, CHECKED AGAIN: https, no user name, at the host shown.
   const url = externalUrl(card.url);
@@ -83,7 +93,7 @@ export function OutsideCard({ card }: { card: AssistantOpenOutsideCard }) {
       >
         <Card.Title>{label}</Card.Title>
       </Card.Header>
-      <div className="outside-card-open">{open}</div>
+      {link ? <div className="outside-card-open">{open}</div> : null}
     </Card>
   );
 }

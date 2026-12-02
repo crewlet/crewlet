@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -48,6 +49,19 @@ type PlanBrowser struct {
 	// one file.
 	Upload string `json:"upload,omitempty"`
 	Field  string `json:"field,omitempty"`
+	// Identity is the agent and the lane whose identity takes that file,
+	// where the upload page is an agent's identity sheet.
+	Identity *PlanBrowserIdentity `json:"identity,omitempty"`
+}
+
+// PlanBrowserIdentity is the agent identity a browser step's file is for: the
+// agent by its handle and its name, and the lane by its key and its vendor's
+// name, as the plan step's button names them.
+type PlanBrowserIdentity struct {
+	Seat     string `json:"seat"`
+	Agent    string `json:"agent"`
+	Lane     string `json:"lane"`
+	LaneName string `json:"lane_name"`
 }
 
 // validate holds a browser binding to https hosts, a first page on one of
@@ -66,6 +80,11 @@ func (b *PlanBrowser) validate() error {
 	}
 	if b.Field != "" && b.Upload == "" {
 		return fmt.Errorf("%w: a step's upload field is on its upload step", ErrInvalid)
+	}
+	if i := b.Identity; i != nil && (b.Upload == "" || b.Field != "" || i.Seat == "" ||
+		i.Agent == "" || i.Lane == "" || i.LaneName == "") {
+		return fmt.Errorf("%w: a step's upload identity names its agent and lane on its upload "+
+			"step, with no field", ErrInvalid)
 	}
 	return nil
 }
@@ -159,6 +178,66 @@ func (r *BrowserRequest) Validate() error {
 	return nil
 }
 
+// HeldFilesMax is the most files a question reports: a plan's file steps,
+// with room to spare.
+const HeldFilesMax = 4
+
+// HeldFileWhere is where a file a plan step downloaded is now.
+type HeldFileWhere string
+
+const (
+	// HeldInApp is a file the desktop app holds for its plan step, until a time.
+	HeldInApp HeldFileWhere = "app"
+	// HeldInDownloads is one the app saved to the person's Downloads folder.
+	HeldInDownloads HeldFileWhere = "downloads"
+)
+
+// Valid reports whether w is a place this build knows.
+func (w HeldFileWhere) Valid() bool { return w == HeldInApp || w == HeldInDownloads }
+
+// HeldFile is where a file one of the conversation's plan steps downloaded
+// is now, as the person's tab reads it from the desktop app ([TurnRequest]'s
+// `held_files`): never its name or its bytes, so nothing of the site's
+// reaches the model through it.
+type HeldFile struct {
+	// PlanID and Step are the plan step whose page takes the file.
+	PlanID uuid.UUID     `json:"plan_id"`
+	Step   string        `json:"step"`
+	Where  HeldFileWhere `json:"where"`
+	// Until is when the app moves a file it holds to Downloads.
+	Until *time.Time `json:"until,omitempty"`
+}
+
+// ValidateHeldFiles holds a question's held files to their bound, a plan
+// step each, a known place, and a time for a file the app holds.
+func ValidateHeldFiles(files []HeldFile) error {
+	if len(files) > HeldFilesMax {
+		return fmt.Errorf("%w: a question reports at most %d held files", ErrInvalid, HeldFilesMax)
+	}
+	for _, f := range files {
+		switch {
+		case f.PlanID == uuid.Nil || f.Step == "" || len(f.Step) > PageIDMaxBytes:
+			return fmt.Errorf("%w: a held file names its plan and its step", ErrInvalid)
+		case !f.Where.Valid():
+			return fmt.Errorf("%w: a held file is in the app or in Downloads, not %q", ErrInvalid,
+				f.Where)
+		case (f.Where == HeldInApp) != (f.Until != nil):
+			return fmt.Errorf("%w: a held file says until when exactly while the app holds it",
+				ErrInvalid)
+		}
+	}
+	return nil
+}
+
+// BrowserMethod and BrowserActionPath are a browser action's request: a call
+// of the desktop bridge the tab holding the step's scope makes, never sent to
+// the engine, its call's name under the path (`/browser-actions/browser.read`)
+// and its arguments as the body (ADR-0186).
+const (
+	BrowserMethod     = "BROWSER"
+	BrowserActionPath = "/browser-actions/"
+)
+
 // BrowserCall is one call a browser action makes of the desktop bridge.
 type BrowserCall string
 
@@ -172,10 +251,14 @@ const (
 	BrowserHandoff BrowserCall = "browser.handoff"
 	// BrowserEnd ends the step's scope (`browser.end`).
 	BrowserEnd BrowserCall = "browser.end"
+	// BrowserOpen asks the person, in the app, to let Ask Crewlet use one
+	// site outside a plan step (`browser.request`); allowed, the app's scope
+	// on that site binds the rest of the turn.
+	BrowserOpen BrowserCall = "browser.request"
 )
 
-// BrowserCalls are the four, in declaration order.
-var BrowserCalls = []BrowserCall{BrowserRead, BrowserAct, BrowserHandoff, BrowserEnd}
+// BrowserCalls are the five, in declaration order.
+var BrowserCalls = []BrowserCall{BrowserRead, BrowserAct, BrowserHandoff, BrowserEnd, BrowserOpen}
 
 // Valid reports whether c is a call this build makes.
 func (c BrowserCall) Valid() bool { return slices.Contains(BrowserCalls, c) }
@@ -232,6 +315,10 @@ type BrowserReport struct {
 	Attached  []string `json:"attached,omitempty"`
 	Ready     []string `json:"ready,omitempty"`
 	Downloads []string `json:"downloads,omitempty"`
+	// ScopeID and Site are the app's answer to an allowed browser.request:
+	// the scope the rest of the turn works in, and the one site it holds.
+	ScopeID *uuid.UUID `json:"scope_id,omitempty"`
+	Site    string     `json:"site,omitempty"`
 }
 
 // Files is how many files the report names.
@@ -254,6 +341,10 @@ func (b *BrowserReport) Validate() error {
 		return fmt.Errorf("%w: a browser page's address and title are one line each", ErrInvalid)
 	case b.Files() > BrowserMaxFiles:
 		return fmt.Errorf("%w: a browser report names at most %d files", ErrInvalid, BrowserMaxFiles)
+	}
+	if len(b.Site) > PageValueMaxBytes || strings.ContainsAny(b.Site, "/\\ \n\r@") ||
+		!utf8.ValidString(b.Site) {
+		return fmt.Errorf("%w: a browser request's site is one host name", ErrInvalid)
 	}
 	for _, name := range slices.Concat(b.Attached, b.Ready, b.Downloads) {
 		if name == "" || len(name) > BrowserFileNameMaxBytes || strings.ContainsAny(name, "/\\\n\r") ||

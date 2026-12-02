@@ -10,12 +10,17 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { FILE_HOLD_MS, type CrewletDesktop, type EventPayloads } from "~/lib/desktop/bridge.ts";
 import {
   armFile,
+  copyToDownloads,
   fileFilled,
+  fileReleased,
   fileSaved,
   heldFile,
   keepFilesOf,
   letGoPlan,
   onHandedFile,
+  readFile,
+  readHeld,
+  reloadHandoffForTest,
   resetHandoffForTest,
   waitingFile,
 } from "~/lib/desktop/handoff.ts";
@@ -80,16 +85,25 @@ function keyStep(field = "private_key") {
 }
 
 test("a downloaded file is held for its step's page, offered only by its step, and the app drops its copy only once that page saves it", async () => {
+  const until = Date.now() + FILE_HOLD_MS;
   const invoke = app(["file.taken", "file.hold"], async (m) =>
-    m === "file.hold" ? { held: true } : { taken: true },
+    m === "file.hold" ? { held: true, until } : { taken: true },
   );
   keyStep();
   expect(receiveFile(file())).toBe(true);
   expect(invoke).toHaveBeenCalledWith("file.hold", { fileId: "f-1" });
+  await eventually(() =>
+    expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")?.where).toEqual({
+      at: "app",
+      until,
+    }),
+  );
   expect(takeFiles(scope)).toEqual({ attached: [], ready: ["AuthKey_ABC123.p8"], downloaded: [] });
   // NOT A PAGE'S UNTIL ITS STEP'S BUTTON OFFERS IT.
   expect(heldFile("app_store_connect", "private_key")).toBeNull();
-  expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")?.text).toBe(pem);
+  expect(
+    await readFile(waitingFile("app_store_connect", "private_key", "p1", "private_key")!),
+  ).toBe(pem);
   expect(armFile("app_store_connect", "private_key", "p1", "private_key")).toBe(true);
   const held = heldFile("app_store_connect", "private_key")!;
   fileFilled(held);
@@ -114,50 +128,103 @@ test("a file no step here can take, or one an app cannot hold, is left with the 
   expect(receiveFile(file())).toBe(false);
   expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")).toBeNull();
   expect(takeFiles(scope)).toEqual({ attached: [], ready: [], downloaded: ["AuthKey_ABC123.p8"] });
-  app(["file.taken", "file.hold"], async () => ({ held: true }));
+  app(["file.taken", "file.hold"], async () => ({ held: true, until: Date.now() + FILE_HOLD_MS }));
   expect(receiveFile(file({ data: btoa("\u00ff\u00fe\u00fd") }))).toBe(false);
   expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")).toBeNull();
 });
 
-test("a hold the app refuses as stale lets the file go, reported in Downloads", async () => {
-  app(["file.taken", "file.hold"], async () => {
+// A HOLD THE APP REFUSES (stale: it saved its copy to Downloads already) is
+// read back from the app's own list, and the step says the file is there.
+test("a hold the app refuses is read back from the app, which no longer holds the file", async () => {
+  app(["file.taken", "file.hold", "file.list"], async (m) => {
+    if (m === "file.list") return { files: [] };
     throw { name: "CrewletDesktopError", code: "stale", message: "already saved" };
   });
   keyStep();
   expect(receiveFile(file())).toBe(true);
   await eventually(() =>
-    expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")).toBeNull(),
+    expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")?.where).toEqual({
+      at: "downloads",
+      savedAs: null,
+    }),
   );
-  expect(takeFiles(scope)).toEqual({ attached: [], ready: [], downloaded: ["AuthKey_ABC123.p8"] });
+  expect(armFile("app_store_connect", "private_key", "p1", "private_key")).toBe(false);
 });
 
-test("a held file is let go at the app's hold limit, and with its plan or conversation", () => {
-  vi.useFakeTimers();
-  try {
-    app(["file.taken", "file.hold"], async () => ({ held: true }));
-    keyStep();
-    expect(receiveFile(file())).toBe(true);
-    vi.advanceTimersByTime(FILE_HOLD_MS - 1);
-    expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")).not.toBeNull();
-    vi.advanceTimersByTime(1);
-    expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")).toBeNull();
-    expect(takeFiles(scope).downloaded).toEqual(["AuthKey_ABC123.p8"]);
+// THE APP SAYS WHERE A FILE WENT (file.released): saved to Downloads under a
+// name the step says, or taken; and a file goes with its plan or conversation.
+// Mutation: keep a released file offered, or forget its name there, and this fails.
+test("a file the app releases says where it went, and a file goes with its plan or conversation", async () => {
+  app(["file.taken", "file.hold"], async () => ({ held: true, until: Date.now() + FILE_HOLD_MS }));
+  keyStep();
+  expect(receiveFile(file())).toBe(true);
+  fileReleased({
+    fileId: "f-1",
+    name: "AuthKey_ABC123.p8",
+    reason: "downloads",
+    savedAs: "AuthKey_ABC123 (2).p8",
+  });
+  expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")?.where).toEqual({
+    at: "downloads",
+    savedAs: "AuthKey_ABC123 (2).p8",
+  });
+  expect(armFile("app_store_connect", "private_key", "p1", "private_key")).toBe(false);
+  fileReleased({ fileId: "f-1", name: "AuthKey_ABC123.p8", reason: "taken", savedAs: null });
+  expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")).toBeNull();
 
-    expect(receiveFile(file())).toBe(true);
-    keepFilesOf("c1", "p1");
-    expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")).not.toBeNull();
-    keepFilesOf("c1", "p2");
-    expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")).toBeNull();
-    expect(receiveFile(file())).toBe(true);
-    keepFilesOf("c2", "p1");
-    expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")).toBeNull();
-  } finally {
-    vi.useRealTimers();
-  }
+  expect(receiveFile(file())).toBe(true);
+  keepFilesOf("c1", "p1");
+  expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")).not.toBeNull();
+  keepFilesOf("c1", "p2");
+  expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")).toBeNull();
+  expect(receiveFile(file())).toBe(true);
+  keepFilesOf("c2", "p1");
+  expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")).toBeNull();
+});
+
+// A RELOADED TAB FINDS ITS FILE AGAIN: the route survives in session storage
+// and the bytes are read from the app (file.get), never from storage. One the
+// app no longer lists went to Downloads while the tab was away. A copy to
+// Downloads is the app's, and the step says its name. Mutation: keep routes
+// in memory only, or read the bytes from storage, and this fails.
+test("a reloaded tab finds the held file again through the app, and a copy goes to Downloads", async () => {
+  const until = Date.now() + FILE_HOLD_MS;
+  const listed = [
+    { fileId: "f-1", scopeId: scope, name: "AuthKey_ABC123.p8", mime: "x", size: 1, until },
+  ];
+  const invoke = app(
+    ["file.taken", "file.hold", "file.list", "file.get", "file.export"],
+    async (m) => {
+      if (m === "file.hold") return { held: true, until };
+      if (m === "file.list") return { files: listed };
+      if (m === "file.get") return { ...listed[0]!, data: btoa(pem) };
+      if (m === "file.export") return { saved: true, name: "AuthKey_ABC123 (2).p8" };
+      return { taken: true };
+    },
+  );
+  keyStep();
+  expect(receiveFile(file())).toBe(true);
+  reloadHandoffForTest();
+  await readHeld();
+  const found = waitingFile("app_store_connect", "private_key", "p1", "private_key")!;
+  expect(found.where).toEqual({ at: "app", until });
+  expect(armFile("app_store_connect", "private_key", "p1", "private_key")).toBe(true);
+  expect(await readFile(heldFile("app_store_connect", "private_key")!)).toBe(pem);
+  expect(invoke).toHaveBeenCalledWith("file.get", { fileId: "f-1" });
+  expect(JSON.stringify(sessionStorage)).not.toContain(btoa(pem));
+  expect(await copyToDownloads(found)).toBe("AuthKey_ABC123 (2).p8");
+  expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")?.copiedAs).toBe(
+    "AuthKey_ABC123 (2).p8",
+  );
+  listed.length = 0;
+  await readHeld();
+  expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")?.where.at).toBe(
+    "downloads",
+  );
 });
 
 test("a file a page fills as it arrives is named once, attached", () => {
-  app(["file.taken", "file.hold"], async () => ({ held: true }));
+  app(["file.taken", "file.hold"], async () => ({ held: true, until: Date.now() + FILE_HOLD_MS }));
   keyStep();
   const stop = onHandedFile(() => {
     const ready = waitingFile("app_store_connect", "private_key", "p1", "private_key");
@@ -169,7 +236,7 @@ test("a file a page fills as it arrives is named once, attached", () => {
 });
 
 test("a newer file for the same step replaces one never saved", () => {
-  app(["file.taken", "file.hold"], async () => ({ held: true }));
+  app(["file.taken", "file.hold"], async () => ({ held: true, until: Date.now() + FILE_HOLD_MS }));
   keyStep();
   expect(receiveFile(file({ fileId: "f-1", name: "first.p8" }))).toBe(true);
   expect(receiveFile(file({ fileId: "f-2", name: "second.p8" }))).toBe(true);
@@ -242,7 +309,7 @@ test("a resize while the app's browser is open keeps the rail the reader unfolde
 // takes it once, and stopping its plan lets it go. Mutation: arm by slot alone,
 // keep a filled file offered, or keep a stopped plan's file, and this fails.
 test("a held file is offered only by its own plan step, taken once, and let go with its stopped plan", () => {
-  app(["file.taken", "file.hold"], async () => ({ held: true }));
+  app(["file.taken", "file.hold"], async () => ({ held: true, until: Date.now() + FILE_HOLD_MS }));
   keyStep();
   expect(receiveFile(file())).toBe(true);
   expect(armFile("app_store_connect", "private_key", "p2", "private_key")).toBe(false);
@@ -256,4 +323,26 @@ test("a held file is offered only by its own plan step, taken once, and let go w
   letGoPlan("p1");
   expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")).toBeNull();
   expect(takeFiles(scope).downloaded).toEqual(["AuthKey_ABC123.p8"]);
+});
+
+// A FILE ROUTED WHILE THE APP'S LIST IS ON ITS WAY is not taken for one that
+// left: the list was asked for before the app held it, so its absence there
+// says nothing. Mutation: read every routed file missing from any list as gone
+// to Downloads, and this fails.
+test("a file routed while the app's list is on its way stays held by the app", async () => {
+  let answer: (v: unknown) => void = () => {};
+  app(["file.list", "file.hold"], (method: string) =>
+    method === "file.list"
+      ? new Promise((done) => (answer = done))
+      : Promise.resolve({ held: true, until: Date.now() + FILE_HOLD_MS }),
+  );
+  keyStep();
+  const listing = readHeld();
+  receiveFile(file());
+  await eventually(() => waitingFile("app_store_connect", "private_key", "p1", "private_key"));
+  answer({ files: [] });
+  await listing;
+  expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")?.where.at).toBe(
+    "app",
+  );
 });

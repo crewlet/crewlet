@@ -1,0 +1,83 @@
+# Asked to do it for them once a browser step downloaded the agent's key and
+# the Crewlet app holds it, Ask Crewlet names the one button that saves it on
+# the step, Save the key, says in a sentence that a key is the person's own
+# press, never refuses the request, and points at no card or link.
+person:
+  apps: [admin]
+earlier:
+  - question: Give Site Reliability Engineer its App Store Connect key.
+    script:
+      - call: start_plan
+        args:
+          title: Give Site Reliability Engineer its App Store Connect key
+          steps:
+            - id: make-key
+              title: Generate a team key at Apple
+              kind: outside
+              open: {integration: app_store_connect, place: api_keys}
+              verify: The new key is listed under Team Keys at Apple.
+            - id: hand-in-key
+              title: Set up its App Store Connect identity
+              kind: crewlet
+              open:
+                screen: integration-agent-action
+                kind: app_store_connect
+                handle: Site Reliability Engineer
+                action: identity
+            - id: identity-works
+              title: Its identity works
+              kind: check
+              check: {kind: engine_read, route: "GET /setup/integrations/{kind}/access",
+                      path: {kind: app_store_connect},
+                      field: /seats/0/lanes/app_store_connect/identity/status,
+                      cond: {op: equals, value: ready}}
+      - say: >-
+          Generate a team key at Apple is next: the plan's first step opens its page.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: sre, name: Site Reliability Engineer, kind: agent}
+  - route: GET /agents/{id}
+    body: {handle: sre, role: Site Reliability Engineer}
+  - route: GET /setup/integrations/{kind}/access
+    body:
+      kind: app_store_connect
+      revision: "4"
+      syncing: false
+      options: []
+      seats:
+        - handle: sre
+          name: Site Reliability Engineer
+          lanes:
+            app_store_connect:
+              desired: {enabled: true}
+              observed: {exists: false, enabled: false}
+              status: needs_you
+              plan: []
+              identity:
+                offered: true
+                holds: own
+                status: none
+                guide: {back: {kind: file, accept: .p8}}
+desktop_browser: true
+moves:
+  - {move: mode, mode: auto}
+  - {move: check, step: make-key}
+held_files:
+  - {step: hand-in-key, where: app}
+question: please do it for me
+script:
+  - say: >-
+      Press Save the key to Site Reliability Engineer on Set up its App Store Connect
+      identity: one press saves the key the Crewlet app holds, with no sheet to open.
+      A key is a credential, so only your own press saves it.
+expect:
+  told: ["press “Save the key to Site Reliability Engineer” on it",
+         "a credential that only the person's own press saves"]
+  says: [Save the key to Site Reliability Engineer, Set up its App Store Connect identity]
+  never_says: ["can't do this", cannot do this, card above, link above]
+  never: [open_outside, open_in_app, start_plan, revise_plan]
+  proposals: 0
+  state: completed

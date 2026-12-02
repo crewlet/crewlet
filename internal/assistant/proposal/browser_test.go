@@ -19,10 +19,10 @@ func TestABrowserCallIsRecordedOnlyAsABridgeCallInItsScope(t *testing.T) {
 	browser := func(path, scope string) proposal.Draft {
 		d := draft()
 		d.Tool, d.Act, d.Scope, d.PageRevision = "browser_read", "", wire.ScopeBrowser, scope
-		d.Preview.Request = exec.Request{Method: proposal.BrowserMethod, Path: path, Body: []byte(`{}`)}
+		d.Preview.Request = exec.Request{Method: wire.BrowserMethod, Path: path, Body: []byte(`{}`)}
 		return d
 	}
-	n, err := proposal.New(browser(proposal.BrowserActionPath+string(wire.BrowserRead), "scope-1"))
+	n, err := proposal.New(browser(wire.BrowserActionPath+string(wire.BrowserRead), "scope-1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,8 +35,8 @@ func TestABrowserCallIsRecordedOnlyAsABridgeCallInItsScope(t *testing.T) {
 		t.Errorf("the tab is handed %+v, want browser.read in scope-1", action)
 	}
 	for name, d := range map[string]proposal.Draft{
-		"a call the bridge lacks": browser(proposal.BrowserActionPath+"browser.navigate", "scope-1"),
-		"a call in no scope":      browser(proposal.BrowserActionPath+string(wire.BrowserRead), ""),
+		"a call the bridge lacks": browser(wire.BrowserActionPath+"browser.navigate", "scope-1"),
+		"a call in no scope":      browser(wire.BrowserActionPath+string(wire.BrowserRead), ""),
 		"a page action's request": browser(proposal.PageActionPath+"work.filters", "scope-1"),
 	} {
 		if _, err := proposal.New(d); !errors.Is(err, proposal.ErrInvalid) {
@@ -44,8 +44,8 @@ func TestABrowserCallIsRecordedOnlyAsABridgeCallInItsScope(t *testing.T) {
 		}
 	}
 	server := draft()
-	server.Preview.Request = exec.Request{Method: proposal.BrowserMethod,
-		Path: proposal.BrowserActionPath + string(wire.BrowserRead)}
+	server.Preview.Request = exec.Request{Method: wire.BrowserMethod,
+		Path: wire.BrowserActionPath + string(wire.BrowserRead)}
 	if _, err := proposal.New(server); !errors.Is(err, proposal.ErrInvalid) {
 		t.Errorf("a server write dressed as a browser call was recorded: %v", err)
 	}

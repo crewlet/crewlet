@@ -151,6 +151,15 @@ type Conversation struct {
 
 	// LastTurnState is the newest turn's state, empty before the first.
 	LastTurnState wire.TurnState
+	// LastTurnBrowsing is whether the newest turn is a plan step's browser
+	// run under way (ADR-0186) with no change of its own waiting on the
+	// person: parked on a browser call or running, which a listing says as
+	// one state rather than as the approval wait its parks are recorded as.
+	LastTurnBrowsing bool
+	// LastTurnNeedsInput is whether that browser run's newest call waits on
+	// the person: a page handed to them, or the desktop app asking them to
+	// allow a site.
+	LastTurnNeedsInput bool
 }
 
 // Summary is the conversation as a listing shows it.
@@ -168,6 +177,7 @@ func (c Conversation) Summary() wire.ConversationSummary {
 		state := c.LastTurnState
 		s.LastTurnState = &state
 	}
+	s.LastTurnBrowsing, s.LastTurnNeedsInput = c.LastTurnBrowsing, c.LastTurnNeedsInput
 	if c.OpenTurn != uuid.Nil {
 		open := c.OpenTurn
 		s.OpenTurnID = &open
@@ -420,12 +430,36 @@ func decodeCursor(cursor string) (*cursorAt, error) {
 	return &cursorAt{at: n, id: id}, nil
 }
 
+// browsingTurn is whether turn t (of conversation c) is a browser run under
+// way, a plan step's or one that asked to use a site, that waits on no change
+// of its own ([Conversation.LastTurnBrowsing]).
+const browsingTurn = `(t.browser_plan != '' OR EXISTS (SELECT 1 FROM assistant_proposals b
+			WHERE b.conversation_id = c.id AND b.turn_id = t.id AND b.scope = 'browser'))
+		AND t.state IN ('running', 'waiting_for_approval')
+		AND NOT EXISTS (SELECT 1 FROM assistant_proposals p WHERE p.conversation_id = c.id
+			AND p.turn_id = t.id AND p.state = 'proposed' AND p.scope != 'browser')`
+
+// askingTurn is whether browsing turn t's newest browser call waits on the
+// person, in the page or in the app's own question
+// ([Conversation.LastTurnNeedsInput]).
+var askingTurn = `EXISTS (SELECT 1 FROM (SELECT n.path, n.state FROM assistant_proposals n
+			WHERE n.conversation_id = c.id AND n.turn_id = t.id AND n.scope = 'browser'
+			ORDER BY n.created_at DESC, n.id DESC LIMIT 1) w
+		WHERE w.path IN ('` + wire.BrowserActionPath + string(wire.BrowserHandoff) + `', '` +
+	wire.BrowserActionPath + string(wire.BrowserOpen) + `')
+			AND w.state IN ('approved', 'applying'))`
+
 // conversationColumns is every column a Conversation is read from, in
-// [Reader.scanConversation]'s order, the newest turn's state included.
-const conversationColumns = `c.id, c.owner_id, c.title_sealed, c.title_set_by, c.created_at, c.updated_at,
+// [Reader.scanConversation]'s order: the newest turn's state, whether it is a
+// browser run under way, and whether that run waits on the person.
+var conversationColumns = `c.id, c.owner_id, c.title_sealed, c.title_set_by, c.created_at, c.updated_at,
 	c.last_activity_at, c.turns, c.open_turn_id,
 	COALESCE((SELECT t.state FROM assistant_turns t WHERE t.conversation_id = c.id
-		ORDER BY t.seq DESC LIMIT 1), '')`
+		ORDER BY t.seq DESC LIMIT 1), ''),
+	COALESCE((SELECT ` + browsingTurn + `
+		FROM assistant_turns t WHERE t.conversation_id = c.id ORDER BY t.seq DESC LIMIT 1), 0),
+	COALESCE((SELECT (` + browsingTurn + `) AND ` + askingTurn + `
+		FROM assistant_turns t WHERE t.conversation_id = c.id ORDER BY t.seq DESC LIMIT 1), 0)`
 
 // rowScanner is a row or a cursor over rows.
 type rowScanner interface{ Scan(dest ...any) error }
@@ -438,9 +472,10 @@ func (r *Reader) scanConversation(row rowScanner) (Conversation, int64, error) {
 		by                         string
 		created, updated, activity int64
 		last                       string
+		browsing, asking           int64
 	)
 	if err := row.Scan(&id, &owner, &title, &by, &created, &updated, &activity, &c.Turns,
-		&open, &last); err != nil {
+		&open, &last, &browsing, &asking); err != nil {
 		return Conversation{}, 0, err
 	}
 	var err error
@@ -462,6 +497,8 @@ func (r *Reader) scanConversation(row rowScanner) (Conversation, int64, error) {
 	c.CreatedAt, c.UpdatedAt = store.DecodeTime(created), store.DecodeTime(updated)
 	c.LastActivityAt = store.DecodeTime(activity)
 	c.LastTurnState = wire.TurnState(last)
+	c.LastTurnBrowsing = browsing != 0
+	c.LastTurnNeedsInput = asking != 0
 	return c, activity, nil
 }
 

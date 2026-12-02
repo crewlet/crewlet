@@ -116,10 +116,13 @@ func browserRigWith(t *testing.T, extra []string, rounds ...evals.Round) (*assis
 }
 
 // inBrowser starts a turn working step of card in the person's browser.
+// The press comes from the desktop app whose browser also takes a site
+// (desktop_open), as a client may send it: a bound turn never takes it.
 func inBrowser(f *assistanttest.Rig, name string, card uuid.UUID, step string) (wire.TurnAccepted, error) {
 	return f.Svc.Start(context.Background(), assistant.TurnStart{Person: f.Person,
 		Conversation: f.Conversation, Key: evals.Key(name), Read: f.Grant(name),
-		Browser: &wire.BrowserRequest{CardID: card, Step: step, ScopeID: scope}})
+		Browser:        &wire.BrowserRequest{CardID: card, Step: step, ScopeID: scope},
+		DesktopBrowser: true, DesktopOpen: true})
 }
 
 var scope = uuid.MustParse("6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f")
@@ -192,7 +195,7 @@ func TestABrowserStepsSitesComeOnlyFromTheVendorsAllowlist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := f.Svc.Plan(ctx, admin, c, f.Grant("read"), assistant.PlanRead, "", "")
+	plan, err := f.Svc.Plan(ctx, admin, c, f.Grant("read"), assistant.PlanRead, "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,36 +251,17 @@ func browse(t *testing.T, f *assistanttest.Rig, card uuid.UUID, name string) (wi
 	return accepted, f.Follow(accepted.TurnID, 0)
 }
 
-// resumed are the browser calls [resumeBrowser] has reported, by id.
-var resumed sync.Map
-
 // resumeBrowser hands the parked turn the browser's report of its last
 // proposal, as the tab's report would.
 func resumeBrowser(t *testing.T, f *assistanttest.Rig, turn uuid.UUID, state wire.ProposalState,
 	report *wire.BrowserReport, failure *wire.Failure) []wire.Frame {
 
 	t.Helper()
-	// THE CALL THE TURN WAITS ON: its browser call no report has resumed yet
-	// (the rig's store never settles one, so the tab's report does not either).
-	var p assistantdomain.Proposal
-	for _, c := range f.Store.Proposals() {
-		if _, done := resumed.Load(c.ID); !done && c.Turn == turn && c.Scope == wire.ScopeBrowser {
-			p = c
-		}
-	}
-	if p.ID == uuid.Nil {
-		t.Fatalf("turn %s waits on no browser call", turn)
-	}
-	resumed.Store(p.ID, true)
-	ctx := iam.WithPrincipal(context.Background(), f.Person)
-	resumed, err := f.Svc.Resume(ctx, approval.Resumption{Owner: f.Person.ID,
-		Conversation: f.Conversation, Turn: turn, Proposal: p.ID, Read: f.Grant("report-" + p.ID.String()),
-		State: state, ClientReported: true, Browser: report, Failure: failure,
-		Card: cardAt(p, state)})
+	after, err := f.ReportBrowser(context.Background(), turn, state, report, failure)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f.Follow(turn, resumed.AfterSeq)
+	return f.Follow(turn, after)
 }
 
 // A BROWSER CALL PARKS THE TURN, GOES TO THE TAB HOLDING THE SCOPE ONCE THE
@@ -475,6 +459,124 @@ func TestTheStepEndsWhereverTheTabLetsGoOfItsScope(t *testing.T) {
 	}
 }
 
+// guideRaced chooses Guide me for the conversation's active plan straight on
+// the record, as a move that landed while a segment of its run was running,
+// which no Stop reached.
+func guideRaced(t *testing.T, f *assistanttest.Rig) uuid.UUID {
+	t.Helper()
+	planID, err := f.ActivePlan(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Store.MovePlan(t.Context(), assistant.Write{Owner: f.Person.ID, Key: "raced"},
+		f.Conversation, planID, func(st *assistantdomain.PlanState) { st.Mode = wire.PlanGuide }); err != nil {
+		t.Fatal(err)
+	}
+	return planID
+}
+
+// A PLAN STEP'S RUN NEVER TAKES DESKTOP_OPEN, whatever its press sent: once
+// the step's run ends, the rest of the turn is offered no browser_open.
+// Mutation: take desktop_open on a bound turn, and the ended run's next
+// segment is offered it.
+func TestABoundTurnNeverTakesDesktopOpen(t *testing.T) {
+	t.Parallel()
+	f, _, card := browserRig(t, evals.Call("e1", catalog.BrowserEndTool, map[string]any{
+		"outcome": "not_done", "said": "The key is not made yet."}), evals.Say("Not done yet."))
+	accepted, _ := browse(t, f, card, "bound")
+	resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied, &wire.BrowserReport{}, nil)
+	if offeredAt(f, len(f.Model.Requests())-1, catalog.BrowserOpenTool) {
+		t.Error("a plan step's run was offered browser_open once its step ended")
+	}
+}
+
+// A REPORT THAT ENDS THE SCOPE ITSELF STILL ENDS A RUN ITS PLAN TOOK BACK:
+// the segment is told the run is over however the report ended it, and a
+// run's end on a plan that takes no browser is never recorded on its step.
+// Mutation: tell the run over only while the scope stands, or record the end,
+// and this fails.
+func TestARunItsPlanTookBackEndsWhateverTheReportDid(t *testing.T) {
+	t.Parallel()
+	t.Run("unavailable", func(t *testing.T) {
+		t.Parallel()
+		f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserReadTool, map[string]any{}),
+			evals.Say("Do it on the page yourself."))
+		accepted, _ := browse(t, f, card, "gone")
+		guideRaced(t, f)
+		resumeBrowser(t, f, accepted.TurnID, wire.ProposalFailed,
+			&wire.BrowserReport{Code: wire.BrowserUnavailable}, nil)
+		if got, _ := lastToolAnswer(f, "b1"); !strings.Contains(got.Content, "chose to be guided") {
+			t.Errorf("a run whose report ended its scope was told %q, want the run over", got.Content)
+		}
+	})
+	t.Run("browser_end", func(t *testing.T) {
+		t.Parallel()
+		f, _, card := browserRig(t, evals.Call("e1", catalog.BrowserEndTool, map[string]any{
+			"outcome": "not_done", "said": "The key is not made yet."}), evals.Say("Not done yet."))
+		accepted, _ := browse(t, f, card, "ended")
+		guideRaced(t, f)
+		resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied, &wire.BrowserReport{}, nil)
+		got, err := f.MovePlan(t.Context(), "read", assistant.PlanRead, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if step := stepOf(got, keyStep); step.Run != nil {
+			t.Errorf("a guided plan's step recorded its run's end %+v", step.Run)
+		}
+	})
+}
+
+// ONLY THE MOVE THAT TAKES A PLAN BACK ENDS ITS RUNS: a later move of a plan
+// already guided (a check, here) stops no parked turn and declines none of
+// what it waits on. Mutation: end the runs on every move of a guided plan,
+// and the parked turn is stopped by a check.
+func TestALaterMoveOfAGuidedPlanEndsNoRun(t *testing.T) {
+	t.Parallel()
+	f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserReadTool, map[string]any{}),
+		evals.Say("Read."))
+	accepted, _ := browse(t, f, card, "parked")
+	guideRaced(t, f)
+	if _, err := f.MovePlan(t.Context(), "said", assistant.PlanCheckStep, keyStep, ""); err != nil {
+		t.Fatal(err)
+	}
+	row, err := f.Store.Turn(t.Context(), f.Person.ID, accepted.TurnID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.State != wire.TurnWaitingForApproval {
+		t.Errorf("a check on a guided plan left its parked turn %s, want it parked", row.State)
+	}
+	for _, p := range f.Store.Proposals() {
+		if p.Turn == accepted.TurnID && p.State == wire.ProposalDeclined {
+			t.Errorf("a check on a guided plan declined %s", p.ID)
+		}
+	}
+}
+
+// A STEP THE APP DENIES IS A HAND-OFF CUE (ADR-0186): the app answers a plain
+// denied both for the person's no and for its own fence on a step that would
+// leave the allowed sites, so the model is told not to take it again and to
+// hand the page to the person where it must go elsewhere, with the hand-off
+// still offered. Mutation: tell it only that the person said no, and this
+// fails.
+func TestAStepTheAppDeniesIsToldAsAHandOffCue(t *testing.T) {
+	t.Parallel()
+	f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserActTool, map[string]any{
+		"snapshot_id": uuid.NewString(), "action": "click", "ref": 1}), evals.Say("Over to you."))
+	accepted, _ := browse(t, f, card, "fenced")
+	resumeBrowser(t, f, accepted.TurnID, wire.ProposalFailed, &wire.BrowserReport{Code: wire.BrowserDenied}, nil)
+	answer, _ := lastToolAnswer(f, "b1")
+	for _, want := range []string{"would have left the allowed sites", catalog.BrowserHandoffTool,
+		"Do not take it again", "saying why", "no address taken from the page's text"} {
+		if !strings.Contains(answer.Content, want) {
+			t.Errorf("a denied step was told %q, want %q in it", answer.Content, want)
+		}
+	}
+	if !offeredAt(f, len(f.Model.Requests())-1, catalog.BrowserHandoffTool) {
+		t.Error("the hand-off was not offered after a denied step")
+	}
+}
+
 // A BOUND TURN KEEPS ITS STEP ACROSS EVERY RESUME, READS ONLY THE PAGE AS IT
 // IS NOW, AND STOPS AT ITS CALL BUDGET. Each browser call parks and resumes
 // the turn; the binding rides the park, an earlier read's page is replaced by
@@ -549,5 +651,108 @@ func TestAStopEndsATurnWaitingOnAHandOffAndItsLateReportResumesNothing(t *testin
 	}
 	if got := len(f.Model.Requests()); got != asked {
 		t.Errorf("the model was asked %d more times after the Stop", got-asked)
+	}
+}
+
+// GUIDE ME OFFERS NO BROWSER: a plan the person chose to be guided through
+// binds no turn to its outside step, whatever a tab asks, and Let Crewlet do
+// it binds it again. Mutation: bind a step whatever the plan's mode, and this
+// fails.
+func TestAGuidedPlanBindsNoBrowserStep(t *testing.T) {
+	t.Parallel()
+	f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserReadTool, map[string]any{}))
+	c, err := f.Svc.PlanCardOf(t.Context(), f.Person, card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Svc.Plan(t.Context(), f.Person, c, f.Grant("guide"), assistant.PlanChooseMode,
+		"", wire.PlanGuide, "key-guide"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inBrowser(f, "guided", card, keyStep); !errors.Is(err, assistant.ErrBrowserStep) {
+		t.Errorf("a browser step of a guided plan answered %v, want ErrBrowserStep", err)
+	}
+	if _, err := f.Svc.Plan(t.Context(), f.Person, c, f.Grant("auto"), assistant.PlanChooseMode,
+		"", wire.PlanAuto, "key-auto"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inBrowser(f, "auto", card, keyStep); err != nil {
+		t.Errorf("a browser step once Crewlet works the plan answered %v", err)
+	}
+}
+
+// GUIDE ME ENDS A RUN IN PROGRESS (ADR-0186): the person taking a plan into
+// their own hands, or stopping it, while its step runs in the browser stops
+// that run, as their Stop would, and the call it waited on resumes nothing.
+// Mutation: record the move and leave the run, and the turn stays parked and
+// its report resumes it.
+func TestGuideMeEndsABrowserRunInProgress(t *testing.T) {
+	t.Parallel()
+	for name, move := range map[string]struct {
+		move assistant.PlanMove
+		mode wire.PlanMode
+	}{
+		"guide me":     {assistant.PlanChooseMode, wire.PlanGuide},
+		"plan stopped": {assistant.PlanStop, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserReadTool, map[string]any{}),
+				evals.Say("Read."))
+			accepted, _ := browse(t, f, card, "read")
+			asked := len(f.Model.Requests())
+			if _, err := f.MovePlan(t.Context(), "move", move.move, "", move.mode); err != nil {
+				t.Fatal(err)
+			}
+			row, err := f.Store.Turn(t.Context(), f.Person.ID, accepted.TurnID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row.State != wire.TurnStopped {
+				t.Errorf("the run's turn is %s after the move, want stopped", row.State)
+			}
+			if _, err := f.ReportBrowser(t.Context(), accepted.TurnID, wire.ProposalApplied,
+				&wire.BrowserReport{URL: ascKeysURL, Title: "Keys"}, nil); err == nil {
+				t.Error("the read's report resumed a run the person ended")
+			}
+			if got := len(f.Model.Requests()); got != asked {
+				t.Errorf("the model was asked %d more times after the move", got-asked)
+			}
+		})
+	}
+}
+
+// A SEGMENT RESUMED ON A PLAN THAT TAKES NO BROWSER IS OFFERED NONE: Guide me
+// chosen while the step's segment ran, so no Stop reached it, ends the run at
+// its next segment, which is told so, offered no browser call (browser_open
+// included) and never sent back to a step it can no longer end. Mutation:
+// keep the step's scope on resume, and the browser is offered again.
+func TestASegmentResumedOnAGuidedPlanIsOfferedNoBrowser(t *testing.T) {
+	t.Parallel()
+	f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserReadTool, map[string]any{}),
+		evals.Say("Generate the key yourself on that page."))
+	accepted, _ := browse(t, f, card, "read")
+	planID, err := f.ActivePlan(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Store.MovePlan(t.Context(), assistant.Write{Owner: f.Person.ID, Key: "raced"},
+		f.Conversation, planID, func(st *assistantdomain.PlanState) { st.Mode = wire.PlanGuide }); err != nil {
+		t.Fatal(err)
+	}
+	resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied,
+		&wire.BrowserReport{URL: ascKeysURL, Title: "Keys"}, nil)
+	last := len(f.Model.Requests()) - 1
+	for _, tool := range []string{catalog.BrowserReadTool, catalog.BrowserEndTool,
+		catalog.BrowserOpenTool} {
+		if offeredAt(f, last, tool) {
+			t.Errorf("a segment of a guided plan was offered %s", tool)
+		}
+	}
+	if got, _ := lastToolAnswer(f, "b1"); !strings.Contains(got.Content, "chose to be guided") {
+		t.Errorf("the segment was told %q, want the run over", got.Content)
+	}
+	if strings.Contains(f.Model.Prompts(), "is still open, and answering now ends it") {
+		t.Error("a segment of a guided plan was sent back to a step it cannot end")
 	}
 }

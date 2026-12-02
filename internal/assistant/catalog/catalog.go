@@ -464,7 +464,7 @@ func (t Tool) Request(args map[string]any) (exec.Request, error) {
 		return exec.Request{}, fmt.Errorf("%w: %w", ErrInvalidArguments, err)
 	}
 	if t.Kind == KindBrowser {
-		if req.Method != proposal.BrowserMethod || !strings.HasPrefix(req.Path, proposal.BrowserActionPath) {
+		if req.Method != wire.BrowserMethod || !strings.HasPrefix(req.Path, wire.BrowserActionPath) {
 			return exec.Request{}, fmt.Errorf("catalog: %s built %s %s, which is not a browser "+
 				"call", t.Name, req.Method, req.Path)
 		}

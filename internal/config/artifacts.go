@@ -74,6 +74,10 @@ func (a APIArtifacts) PerArtifact() bool {
 // a URL: the same length and alphabet as every [artifacts.Label].
 var sampleLabel = strings.Repeat("a", artifacts.LabelLen)
 
+// ArtifactSampleLabel is the label a template is read with as a URL, for a
+// reader outside this package that must read it as its check here did.
+func ArtifactSampleLabel() string { return sampleLabel }
+
 // rendered is the external URL with the placeholder filled, so it parses as
 // an address.
 func (a APIArtifacts) rendered() string {

@@ -58,9 +58,14 @@ func (binder) Check(_ context.Context, spec map[string]any) (map[string]any, err
 
 // Upload takes a file on an agent's identity sheet at the integration, and
 // on no other page.
-func (binder) Upload(_ context.Context, integration string, step wire.PlanStep) (string, bool) {
-	return "", step.Open != nil && step.Open.Screen == "integration-agent-action" &&
-		strings.Contains(step.Open.Href, "/"+integration+"?") && strings.HasSuffix(step.Open.Href, "do=identity")
+func (binder) Upload(_ context.Context, integration string, step wire.PlanStep) (string,
+	*wire.PlanBrowserIdentity, bool) {
+	if step.Open == nil || step.Open.Screen != "integration-agent-action" ||
+		!strings.Contains(step.Open.Href, "/"+integration+"?") || !strings.HasSuffix(step.Open.Href, "do=identity") {
+		return "", nil, false
+	}
+	return "", &wire.PlanBrowserIdentity{Seat: "sre", Agent: "Site Reliability Engineer",
+		Lane: integration, LaneName: integration}, true
 }
 
 func (binder) Available(kind wire.PlanStepKind) error {
@@ -470,5 +475,38 @@ func TestOnePageTakesOneBrowserStepsFile(t *testing.T) {
 	if first, again := card.Steps[0].Browser, card.Steps[1].Browser; first == nil || again == nil ||
 		first.Upload != "hand-in" || again.Upload != "" {
 		t.Errorf("the key steps' uploads are %+v and %+v, want the sheet claimed once", first, again)
+	}
+}
+
+// A DROPPED STEP'S ID IS NEVER NAMED AGAIN: once a revision drops a step, the
+// conversation's cards name it among the plan's retired ids, and a later
+// revision naming a step by it is refused, so a step's pruned marks never
+// come back as unset for a step they were not. Mutation: let a revision reuse
+// the id, or read retired ids from the latest card alone, and this fails.
+func TestADroppedStepsIDIsNeverNamedAgain(t *testing.T) {
+	t.Parallel()
+	card, err := plan.Compose(t.Context(), goal(variable()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := plan.Revise(t.Context(), card, goal(variable()[:1]), "no cap after all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := assistantdomain.Transcript{Cards: []assistantdomain.Card{
+		{Card: wire.Card{Type: wire.CardPlan, Plan: &card}},
+		{Card: wire.Card{Type: wire.CardPlan, Plan: &next}},
+	}}
+	retired := plan.Retired(history, card.PlanID)
+	if !slices.Equal(retired, []string{"cap"}) {
+		t.Fatalf("the retired ids = %v, want the dropped cap step's", retired)
+	}
+	again := goal(variable())
+	again.Retired = retired
+	_, err = plan.Revise(t.Context(), next, again, "the cap after all")
+	if got := faults(t, err); !slices.ContainsFunc(got, func(f string) bool {
+		return strings.HasPrefix(f, "cap: an earlier revision dropped a step by this id")
+	}) {
+		t.Errorf("a revision reusing a dropped id was refused for %v, want the id named", got)
 	}
 }

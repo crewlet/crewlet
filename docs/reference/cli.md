@@ -2815,6 +2815,12 @@ earlier:                          # optional: turns asked first, each played fro
       - say: Here is the plan.
 question: Who spent the most tokens this week?
 desktop_browser: true             # optional: asked from the desktop app, whose browser works a plan step
+desktop_open: true                # optional: and whose browser takes a site, so browser_open is offered
+moves:                            # optional: presses on the active plan's card after the earlier turns
+  - {move: mode, mode: auto}      #   mode (auto or guide), check, skip, stop or reopen, each on its step
+  - {move: check, step: make-key}
+held_files:                       # optional: where the desktop app has a file a plan step takes:
+  - {step: hand-in-key, where: app}  #   app (held thirty minutes past the case's clock) or downloads
 search: true                      # optional: the model can search the web (search_web)
 scripted_only: true               # optional: -model skips it (below)
 mode: ask                         # ask (default) or brief, which needs the page
@@ -2826,6 +2832,8 @@ script:                           # the scripted model's rounds; ignored with -m
   - call: get_spend
     args: {window: week}
   - say: Ada spent the most this week, 51 200 tokens.
+browser:                          # optional: the tab's report of each browser call the turn waits on,
+  - {scope_id: 2b7e0f4c-5d1a-4c3e-9f8b-6a2d1c0e7b31, site: example.com}  # in order, each applied
 expect:
   calls: [get_spend]              # tools called, in this order (others may come between)
   never: [create_task]            # tools that must not be called
@@ -2836,6 +2844,9 @@ expect:
   max_words: 60                   # the most words the answer may run to (a TL;DR's ceiling)
   shows: [Spend by agent]         # text the turn's cards carry, ignoring case; alternatives as in says
   never_shows: [Budgets]          # text no card of the turn carries, ignoring case
+  told: ["“Save the key”"]        # text the engine tells the model with the question, ignoring case
+  heard: [is no longer done]      # text the answers to the turn's calls carry, ignoring case (scripted model only)
+  tab: ["browser.request https://example.com", browser.read, browser.act press enter]  # calls sent to the tab, in order
   brief:                          # a brief turn's card (mode: brief only)
     needs: [ENG-42, qa]           # the records its rows cite, in order; [] is "Nothing needs you"
     tones: [warning, danger]      # optional: each row's tone, in the same order
@@ -2879,6 +2890,17 @@ expect:
   drew and wrote, so they are judged on a live model's run too.
   `no_prose_navigation` uses the engine's own matcher for an answer that names a
   vendor's page with no link, so a case and production agree on what a miss is.
+- `told` reads what the engine put in the model's requests (the plan as it
+  stands, the current step's button, where a held file is), so a scripted run
+  holds the engine to the facts a correct answer is built from.
+- `browser` stands in for the person's tab and the desktop app: each browser
+  call the turn parks on is reported applied with the next entry, in the
+  wire's member names (`scope_id` and `site` for an allowed site,
+  `snapshot_id` and `outline` for a read), and the turn resumes. `tab` holds
+  the calls sent to the tab, each the bridge call and what it carries: a
+  request's address, an action's kind and the key it presses; an entry matches
+  a call whose words start with it. The case's engine answers on
+  `crewlet.example.com`, which `browser_open` never opens.
 - A `mode: brief` case runs a brief turn (the drawer's "Brief me on this
   page"), whose script ends with an `answer_brief` call. `brief` holds the card
   the engine drew from it, after the engine dropped every row whose record the

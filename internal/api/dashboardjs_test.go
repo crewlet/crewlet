@@ -1053,15 +1053,15 @@ const (
 	// the shell links: everything a reader downloads before the first screen
 	// can draw. It began at 300 KiB, under two seconds on a 1.5 Mbit/s link
 	// (the slow end of a phone tether), and has moved up with each kit release
-	// and frame feature; the last measure was 451.2 KiB, about 2.46 seconds,
-	// on kit 0.197.0, with the frame hearing the desktop app (its listener
-	// itself loaded only inside the app).
+	// and frame feature; the last measure was 454.1 KiB, about 2.48 seconds,
+	// on kit 0.199.0, with the look the Crewlet desktop app is told before the
+	// first screen draws.
 	// The one sheet carries every design-system rule by rule (see
 	// TestNoLazyStylesheetCarriesTheDesignSystem), so kit releases grow it even
 	// when no screen joins the entry. A raise names the measured size and its
 	// cause in its commit; a screen's module in the entry is the failure to fix
 	// rather than raise for.
-	initialBudget = 452 << 10
+	initialBudget = 455 << 10
 	// lazyChunkBudget holds each chunk the page fetches later — a workspace,
 	// the org builder, a stylesheet a preload list names. A chunk is what a
 	// reader waits for on the first click into a workspace the idle prefetch
@@ -1080,11 +1080,13 @@ const (
 	// at 3 MiB over a 2.3 MB baseline and is set so a bundle that doubled the
 	// baseline is still refused; screens fetched only when opened (the rich
 	// editor, the brand and folder screens, the assistant's panel, Gitlet) and
-	// kit releases account for its growth, and the last measure was 7639.3 KiB,
-	// with a desktop browser step's run drawn inside its plan step and its file
-	// held for its step, on kit 0.198.0. A raise names the measured size and its
-	// cause in its commit.
-	treeBudget = 5<<20 + 2520<<10
+	// kit releases account for its growth, and the last measure was 7663.7 KiB,
+	// with a browser run drawn as its page, what it needs and what it did, in
+	// its plan step or its chat turn, a site the person allows outside a plan
+	// step, Save the key naming its agent, and Do it again on a done plan
+	// step, on kit 0.199.0. A raise names the measured size and its cause in
+	// its commit.
+	treeBudget = 5<<20 + 2545<<10
 )
 
 // TestTheDashboardFitsItsBudget holds the built dashboard to the four numbers

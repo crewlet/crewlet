@@ -30,6 +30,15 @@ type PlanState struct {
 	// Runs are how each step's latest run in the person's desktop browser
 	// ended it through browser_end, by step id (ADR-0186).
 	Runs map[string]wire.PlanRun `json:"runs,omitempty"`
+	// Mode is how the person chose to work the plan, empty before they choose.
+	Mode wire.PlanMode `json:"mode,omitempty"`
+	// Reopened counts each step's reopens: a browser run records its end
+	// only in the round it started in, so an end that arrives late never
+	// lands on a step made current again since.
+	Reopened map[string]int `json:"reopened,omitempty"`
+	// CheckedAt is when each step's own check last ran (RFC 3339), which the
+	// gap between checks is measured from; a reopen keeps it.
+	CheckedAt map[string]string `json:"checked_at,omitempty"`
 	// Extra are the keys a newer build wrote that this one has no home for,
 	// written back on its next move (internal/jsoncarry): the plans are sealed
 	// text no record version sees, so a move made during a rolling upgrade
@@ -66,7 +75,11 @@ func (p PlanState) Skips(step string) bool { return slices.Contains(p.Skipped, s
 type Plans map[uuid.UUID]PlanState
 
 // PlansMaxBytes bounds a conversation's plan states as stored: a few dozen
-// plans of a dozen steps each, every check a sentence.
+// plans of a dozen steps each, every check a sentence. A step's reopen round
+// and check time are kept only while a goal plan's latest revision names it
+// (plan.PruneMarks, and a revision never names a dropped id again), and a
+// setup plan's step ids are bounded by its guide and its seats, so they grow
+// with the steps, never with the moves, and add a few dozen bytes a step.
 const PlansMaxBytes = 32 << 10
 
 // readPlans is conversation id's plan states, opened.

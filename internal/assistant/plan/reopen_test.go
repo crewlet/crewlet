@@ -1,0 +1,159 @@
+package plan_test
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/assistant/plan"
+	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/assistantdomain"
+)
+
+// A REOPEN CLEARS ONLY WHAT THE PLAN RECORDED, FROM THE STEP ON: the steps
+// before it keep theirs, the person's skips stay, a change still waiting on
+// the person keeps its proposal (its card stays approvable, and no second one
+// is drafted), and the state read is never written through. Mutation: clear
+// every proposal, clear the steps before, or share the state's maps, and
+// this fails.
+func TestAReopenClearsOnlyWhatThePlanRecordedFromTheStepOn(t *testing.T) {
+	t.Parallel()
+	applied, waiting, before := uuid.New(), uuid.New(), uuid.New()
+	change := func(id uuid.UUID, state wire.ProposalState) *wire.PlanChange {
+		return &wire.PlanChange{ProposalID: &id, ProposalState: state}
+	}
+	card := wire.PlanCard{Steps: []wire.PlanStep{
+		{ID: "first", Kind: wire.PlanChangeStep, Change: change(before, wire.ProposalApplied)},
+		{ID: "again", Kind: wire.PlanChangeStep, Change: change(applied, wire.ProposalApplied)},
+		{ID: "said", Kind: wire.PlanOutside},
+		{ID: "pending", Kind: wire.PlanChangeStep, Change: change(waiting, wire.ProposalProposed)},
+		{ID: "so", Kind: wire.PlanChangeStep},
+	}}
+	state := assistantdomain.PlanState{
+		Skipped:   []string{"said"},
+		Checks:    map[string]wire.PlanCheck{"first": {Outcome: wire.PlanCheckAttested}, "said": {Outcome: wire.PlanCheckAttested}},
+		Runs:      map[string]wire.PlanRun{"said": {Outcome: wire.PlanRunDone}},
+		Prepared:  map[string]uuid.UUID{"first": before, "again": applied, "pending": waiting},
+		NotNeeded: []string{"so"},
+		Mode:      wire.PlanAuto,
+	}
+	got := plan.Reopen(card, state, "again")
+	if _, ok := got.Prepared["again"]; ok {
+		t.Error("the reopened change kept its applied proposal, so it reads done")
+	}
+	if got.Prepared["pending"] != waiting {
+		t.Error("a later change waiting on the person lost its proposal")
+	}
+	if got.Prepared["first"] != before || got.Checks["first"].Outcome != wire.PlanCheckAttested {
+		t.Error("a step before the reopened one lost what the plan recorded of it")
+	}
+	if _, ok := got.Checks["said"]; ok {
+		t.Error("a later step kept its check")
+	}
+	if _, ok := got.Runs["said"]; ok {
+		t.Error("a later step kept its browser run's end")
+	}
+	if len(got.NotNeeded) != 0 {
+		t.Errorf("a later change kept its already-so mark: %v", got.NotNeeded)
+	}
+	if len(got.Skipped) != 1 || got.Mode != wire.PlanAuto {
+		t.Errorf("the person's choices = %v, %q, want them kept", got.Skipped, got.Mode)
+	}
+	if len(state.Checks) != 2 || len(state.Runs) != 1 || len(state.Prepared) != 3 || len(state.NotNeeded) != 1 {
+		t.Error("the reopen wrote through to the state it read")
+	}
+	// EACH STEP FROM IT ON MOVES TO A NEW ROUND, which a run started before
+	// can no longer record its end in; the steps before keep theirs.
+	if got.Reopened["again"] != 1 || got.Reopened["pending"] != 1 || got.Reopened["first"] != 0 {
+		t.Errorf("the rounds after a reopen = %v, want the step and those after it moved on", got.Reopened)
+	}
+	if state.Reopened != nil {
+		t.Error("the reopen wrote its rounds through to the state it read")
+	}
+}
+
+// A CARD'S REOPENABLE MARKS ARE ITS OWN, NEVER AN EARLIER REVISION'S: every
+// step is marked again, true only for a done step a reopen changes, so (A) a
+// carried step no longer done and (B) every step of a stopped plan read false,
+// whatever the card they came from said. Mutation: mark only the steps that
+// qualify, leaving the rest as they came, and this fails.
+func TestACardsReopenableMarksAreItsOwn(t *testing.T) {
+	t.Parallel()
+	card := wire.PlanCard{Steps: []wire.PlanStep{
+		{ID: "done", State: wire.PlanDone, Reopenable: false},
+		{ID: "declined", State: wire.PlanNext, Reopenable: true},
+		{ID: "live", State: wire.PlanDone, Reopenable: true},
+	}}
+	again := func(st assistantdomain.PlanState) wire.PlanCard {
+		out := wire.PlanCard{Steps: slices.Clone(card.Steps)}
+		for i := range out.Steps {
+			if out.Steps[i].ID == "done" && st.Reopened["done"] > 0 {
+				out.Steps[i].State = wire.PlanNext
+			}
+		}
+		return out
+	}
+	got := plan.MarkReopenable(card, assistantdomain.PlanState{}, again)
+	for id, want := range map[string]bool{"done": true, "declined": false, "live": false} {
+		if s, _ := plan.Step(got, id); s.Reopenable != want {
+			t.Errorf("step %s reopenable %v, want %v", id, s.Reopenable, want)
+		}
+	}
+	card.Stopped = true
+	for _, s := range plan.MarkReopenable(card, assistantdomain.PlanState{}, again).Steps {
+		if s.Reopenable {
+			t.Errorf("a stopped plan's step %s reads reopenable", s.ID)
+		}
+	}
+}
+
+// A STEP'S MARKS LAST AS LONG AS THE PLAN NAMES IT: its reopen round and check
+// time are dropped once the latest revision no longer has the step, so the
+// plan's record grows with its steps and never with its moves. Mutation: keep
+// every mark, and this fails.
+func TestAStepsMarksLastAsLongAsThePlanNamesIt(t *testing.T) {
+	t.Parallel()
+	st := assistantdomain.PlanState{
+		Reopened:  map[string]int{"kept": 2, "dropped": 1},
+		CheckedAt: map[string]string{"kept": "2026-10-24T09:41:00Z", "dropped": "2026-10-24T09:40:00Z"},
+	}
+	plan.PruneMarks(wire.PlanCard{Steps: []wire.PlanStep{{ID: "kept"}}}, &st)
+	if len(st.Reopened) != 1 || st.Reopened["kept"] != 2 || len(st.CheckedAt) != 1 || st.CheckedAt["kept"] == "" {
+		t.Errorf("the marks after a revision dropped a step = %v, %v, want only the kept step's",
+			st.Reopened, st.CheckedAt)
+	}
+}
+
+// THE PLAN AS THE MODEL READS IT CARRIES EACH STEP'S VERIFY, AND A KEY'S STEP
+// SAYS WHY IT IS THE PERSON'S PRESS: how a step is verified is the plan's
+// sentence, never the model's memory of it, and the step a downloaded key is
+// saved on names its press and the credential that makes it the person's,
+// so asked to do it for them the model names that press rather than refusing.
+// Mutation: drop the verify from the plan's words, or the reason from the
+// step's, and this fails.
+func TestThePlanTheModelReadsCarriesEachVerifyAndTheKeysReason(t *testing.T) {
+	t.Parallel()
+	card := wire.PlanCard{Title: "Fix the key", Mode: wire.PlanAuto, Steps: []wire.PlanStep{
+		{ID: "make-key", Title: "Generate a team key at Apple", Where: "App Store Connect",
+			Kind: wire.PlanOutside, State: wire.PlanDone, Verify: "The row no longer reads Refused.",
+			Browser: &wire.PlanBrowser{Sites: []string{"appstoreconnect.apple.com"}, Upload: "hand-in",
+				Identity: &wire.PlanBrowserIdentity{Seat: "sre", Agent: "Site Reliability Engineer",
+					Lane: "app_store_connect", LaneName: "App Store Connect"}}},
+		{ID: "hand-in", Title: "Set up its identity", Where: "Crewlet", Kind: wire.PlanCrewlet,
+			State: wire.PlanNext},
+	}}
+	if said := plan.Said(card); !strings.Contains(said, "verified when: The row no longer reads Refused.") {
+		t.Errorf("the plan reads %q, want the step's recorded verify", said)
+	}
+	next := plan.Next(card, plan.Asked{Desktop: true,
+		Held: map[string]wire.HeldFileWhere{"hand-in": wire.HeldInApp}})
+	for _, want := range []string{"“Save the key to Site Reliability Engineer”",
+		"a credential that only the person's own press saves",
+		"still help with the rest of the request"} {
+		if !strings.Contains(next, want) {
+			t.Errorf("the key's step reads %q, want %q", next, want)
+		}
+	}
+}

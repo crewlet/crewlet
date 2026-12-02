@@ -37,6 +37,13 @@ type TurnRequest struct {
 	// button. It changes the words the model is given, never its tools: a
 	// browser tool is offered only on a turn bound by [Browser].
 	DesktopBrowser bool `json:"desktop_browser,omitempty"`
+	// HeldFiles are where the files the conversation's plan steps downloaded
+	// are now, as the desktop app says it, so the model can tell the person.
+	HeldFiles []HeldFile `json:"held_files,omitempty"`
+	// DesktopOpen says the desktop app's browser takes a site Ask Crewlet asks
+	// to use outside a plan step (`browser.request`, ADR-0187): browser_open
+	// is offered.
+	DesktopOpen bool `json:"desktop_open,omitempty"`
 }
 
 // TurnInput is the person's question.
@@ -176,6 +183,13 @@ type ConversationSummary struct {
 	LastTurnState *TurnState `json:"last_turn_state"`
 	// OpenTurnID is the turn still running or parked, null for none.
 	OpenTurnID *uuid.UUID `json:"open_turn_id"`
+	// LastTurnBrowsing is whether the newest turn is a plan step's browser
+	// run under way waiting on no change of its own (ADR-0186): one state
+	// for a listing, whichever of its browser calls it is parked on.
+	LastTurnBrowsing bool `json:"last_turn_browsing"`
+	// LastTurnNeedsInput is whether that browser run waits on the person: a
+	// page handed to them, or the desktop app asking them to allow a site.
+	LastTurnNeedsInput bool `json:"last_turn_needs_input"`
 }
 
 // Transcript is a conversation as its owner reads it after a reload, and as

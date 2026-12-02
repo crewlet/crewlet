@@ -442,18 +442,24 @@ const answered = (key: string, message: string, cards: AssistantCardEvent[]): Tu
   cards,
 });
 
-// THE PLAN IS WHERE THE PERSON ACTS: a vendor link the active plan's step
-// already carries is not drawn as a card of its own, and the same link drawn
-// twice in a thread is drawn once. Mutation: draw every link card, and the
-// count goes up.
-test("a link the active plan carries is not drawn again, and a repeated link is drawn once", () => {
+// EVERY LINK CARD THE ENGINE DREW IS DRAWN: the engine alone decides which
+// links an answer carries (none for a target the active plan's current step
+// carries) and tells the model what is on screen, so a card the model was told
+// is shown is never hidden here. Mutation: hide a repeated link, or one the
+// plan's step carries, and the count goes down.
+test("every link card the engine drew is drawn, repeats included", () => {
   const other = "https://appstoreconnect.apple.com/access/users";
   drawTurns([
     answered("t1", "m0", [linkTo("l0", "m0", other)]),
     answered("t2", "m1", [keyPlan]),
     answered("t3", "m3", [linkTo("l1", "m3", keysPage), linkTo("l2", "m3", other)]),
   ]);
-  expect(screen.getAllByRole("link", { name: /Open in new tab/ })).toHaveLength(2);
+  const hrefs = screen
+    .getAllByRole("link", { name: /Open in new tab/ })
+    .map((l) => l.getAttribute("href"));
+  expect(hrefs.filter((h) => h === other)).toHaveLength(2);
+  // THE PLAN STEP'S OWN LINK, and the card the engine drew for it.
+  expect(hrefs.filter((h) => h === keysPage)).toHaveLength(2);
 });
 
 // A RUN IN THE DESKTOP BROWSER IS ITS STEP'S: the thread draws no bubble and no
@@ -497,51 +503,16 @@ test("a plan revision a browser run drew stays in the thread", () => {
   expect(screen.getByRole("heading", { name: "Give the SRE agent its own key" })).toBeTruthy();
 });
 
-// THE DRAWER HIDES WHAT THE ENGINE DOES: only the current step's link of the
-// active plan as last drawn, so a link to a later step's page, which the
-// engine still shows, is drawn. Mutation: hide every step's links, and the
-// later step's link card is gone.
-test("only the active plan's current step's links are hidden", () => {
-  const usersPage = "https://appstoreconnect.apple.com/access/users";
-  const twoSteps = {
-    ...keyPlan,
-    card: {
-      ...keyPlan.card,
-      plan: {
-        ...keyPlan.card.plan!,
-        steps: [
-          keyPlan.card.plan!.steps[0]!,
-          {
-            ...keyPlan.card.plan!.steps[0]!,
-            id: "invite",
-            title: "Invite the agent",
-            state: "waiting",
-            outside: { ...keyPlan.card.plan!.steps[0]!.outside!, url: usersPage },
-          },
-        ],
-      },
-    },
-  } as AssistantCardEvent;
-  drawTurns([
-    answered("t2", "m1", [twoSteps]),
-    answered("t3", "m3", [linkTo("l1", "m3", keysPage), linkTo("l2", "m3", usersPage)]),
-  ]);
-  const hrefs = screen
-    .getAllByRole("link", { name: /Open in new tab/ })
-    .map((l) => l.getAttribute("href"));
-  // THE KEY PAGE ONCE, in its current step; THE LATER STEP'S PAGE as its own card.
-  expect(hrefs.filter((h) => h === keysPage)).toHaveLength(1);
-  expect(hrefs.filter((h) => h === usersPage)).toHaveLength(1);
-});
-
-// A TURN PARKED ON A BROWSER CALL IS THE PERSON'S TURN, never a finished one:
-// with no plan in the thread to draw it, its chip says so. Mutation: draw a
-// parked browser turn as waiting for an approval it has no card for.
-test("a turn parked on a browser hand-off reads as the person's turn in the browser", () => {
+// A BROWSER RUN WAITING ON A HAND-OFF NEEDS THE PERSON, never a finished turn
+// nor an approval: with no plan in the thread to draw it, its chip says so.
+// Mutation: draw a parked browser run as waiting for an approval it has no
+// card for, or as done, and this fails.
+test("a browser run waiting on a hand-off says it needs the person's input", () => {
   drawTurns([
     {
       ...turn,
-      phase: "awaiting_approval",
+      phase: "browsing",
+      browser: { plan_id: "plan-elsewhere", step: "make-key" },
       steps: [
         {
           ...running,
@@ -552,7 +523,8 @@ test("a turn parked on a browser hand-off reads as the person's turn in the brow
       ],
     },
   ]);
-  expect(screen.getByText("Your turn in your browser")).toBeTruthy();
+  expect(screen.getAllByText("Needs your input").length).toBeGreaterThan(0);
+  expect(screen.queryByText("Waiting for your approval")).toBeNull();
   expect(screen.queryByText(/^Done/)).toBeNull();
 });
 
@@ -625,4 +597,188 @@ test("a live browser run of a replaced plan still shows its hand-off", () => {
   drawTurns([answered("t2", "m1", [keyPlan]), answered("t5", "m5", [newer]), run]);
   expect(screen.getByText("Replaced by a newer plan")).toBeTruthy();
   expect(screen.getByText("Sign in to Apple.")).toBeTruthy();
+});
+
+// A SITE'S RUN OUTSIDE A PLAN IS DRAWN IN ITS TURN as a plan step's run is
+// (ADR-0187): what it did, one row per action, with no run chip and no step's
+// words. Mutation: draw it as an ordinary turn's chip, and this fails.
+test("a site the person allowed is drawn in its turn with what the browser did", () => {
+  drawTurns([
+    {
+      ...turn,
+      phase: "browsing",
+      steps: [
+        {
+          ...running,
+          step_id: "s-1",
+          index: 1,
+          tool: "browser_open",
+          label: "Asking to use google.com in your browser",
+          state: "done",
+          summary: "Allowed google.com",
+        },
+        {
+          ...running,
+          step_id: "s-2",
+          index: 2,
+          tool: "browser_read",
+          label: "Reading the page",
+          state: "done",
+          summary: "Read the page",
+        },
+      ],
+    },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: /Used the browser \(2 actions\)/ }));
+  expect(screen.getByText("Allowed google.com")).toBeTruthy();
+  expect(screen.getByText("Read the page")).toBeTruthy();
+  expect(screen.queryByText(/Not done in your browser/)).toBeNull();
+});
+
+// A SITE'S RUN KEEPS ITS TURN WHOLE: the turn's other steps stay listed, a
+// change it prepared is drawn once (in its answer), and only what ran in the
+// browser is counted: a site refused before it ran, or declined, is no action.
+// Mutation: hide the non-browser steps, draw the change in the run as well,
+// or count the refused call, and this fails.
+test("a site's run keeps its other steps, draws its change once, and counts what ran", () => {
+  const change = {
+    card_id: "prop-site",
+    message_id: "m-site",
+    card: {
+      type: "proposal",
+      proposal: {
+        proposal_id: "p-site",
+        scope: "company",
+        tool: "create_task",
+        title: "File what the page said",
+        changes: [],
+        digest: `sha256:${"0".repeat(64)}`,
+        expires_at: "2099-01-01T00:00:00Z",
+        state: "proposed",
+        approve_label: "Approve",
+      },
+    },
+  } as unknown as AssistantCardEvent;
+  const step = (index: number, tool: string, state: string, summary: string) => ({
+    ...running,
+    step_id: `s-${index}`,
+    index,
+    tool,
+    label: summary,
+    state,
+    summary,
+  });
+  drawTurns([
+    {
+      ...answered("t-site", "m-site", [change]),
+      steps: [
+        step(1, "browser_open", "refused", "Not opened: a local name"),
+        step(2, "browser_open", "failed", "Not allowed"),
+        step(3, "browser_open", "done", "Allowed google.com"),
+        step(4, "browser_read", "done", "Read the page"),
+        step(5, "read_api", "done", "Read the tasks"),
+      ],
+    } as unknown as TurnView,
+  ]);
+  expect(screen.getAllByText("File what the page said")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: /Used the browser \(2 actions\)/ }));
+  expect(screen.queryByText("Not allowed")).toBeNull();
+  expect(screen.getByText("Read the tasks", { exact: false })).toBeTruthy();
+});
+
+// THE APP ASKING ABOUT A SITE NEEDS THE PERSON: a waiting browser_open is
+// "Needs your input" with what to answer, never the run at work. Mutation:
+// draw it as "Working in your browser", and this fails.
+test("a site the app is asking about says it needs the person's input", () => {
+  drawTurns([
+    {
+      ...turn,
+      phase: "browsing",
+      steps: [
+        {
+          ...running,
+          tool: "browser_open",
+          label: "Asking to use google.com in your browser",
+          state: "waiting",
+        },
+      ],
+    },
+  ]);
+  expect(screen.getAllByText("Needs your input").length).toBeGreaterThan(0);
+  expect(screen.getByText("Answer the Crewlet app's question about the site.")).toBeTruthy();
+  expect(screen.queryByText("Working in your browser")).toBeNull();
+});
+
+// A SITE RUN'S OTHER STEPS SAY NO RUN STATE OF THEIR OWN: while the app asks,
+// while the browser works and once it is done, the run's state is said once,
+// by the site's run, and their chip counts only themselves. Mutation: build
+// their chip from the turn's phase, and it says the run's state a second time.
+test("a site run's other steps never say a second run state", () => {
+  const read = {
+    ...running,
+    step_id: "s-r",
+    tool: "read_api",
+    label: "Read the tasks",
+    state: "done" as const,
+  };
+  const open = (state: "waiting" | "done") => ({
+    ...running,
+    step_id: "s-o",
+    index: 2,
+    tool: "browser_open",
+    label: "Asking to use google.com in your browser",
+    state,
+    ...(state === "done" ? { summary: "Allowed google.com" } : {}),
+  });
+  const page = {
+    ...running,
+    step_id: "s-p",
+    index: 3,
+    tool: "browser_read",
+    label: "Reading the page",
+  };
+  const others = () => screen.getByRole("button", { name: /Steps outside the browser/ });
+
+  const view = draw({ ...turn, phase: "browsing", steps: [read, open("waiting")] });
+  expect(screen.getAllByText("Needs your input").length).toBeGreaterThan(0);
+  expect(screen.queryByText("Working in your browser")).toBeNull();
+  expect(others().textContent).toContain("1 step");
+  view.unmount();
+
+  const working = draw({ ...turn, phase: "browsing", steps: [read, open("done"), page] });
+  expect(screen.getAllByText("Working in your browser")).toHaveLength(1);
+  expect(others().textContent).toContain("1 step");
+  working.unmount();
+
+  draw({
+    ...turn,
+    phase: "completed",
+    done: { state: "completed", steps: 3, duration_ms: 4000 },
+    steps: [read, open("done"), { ...page, state: "done" as const }],
+  } as unknown as TurnView);
+  expect(others().textContent).toContain("1 step");
+  expect(others().textContent).not.toContain("3 steps");
+  expect(screen.queryByText(/Done in/)).toBeNull();
+});
+
+// AN ENDED TURN'S OTHER STEPS SHOW NO LIVE MARK: a step the turn left running
+// or waiting takes the turn's end (stopped, here), never a spinner on a
+// turn that is over. Mutation: keep the live mark, and this fails.
+test("an ended site run's other steps take the turn's end, never a live mark", () => {
+  const read = { ...running, step_id: "s-r", tool: "read_api", label: "Read the tasks" };
+  const open = {
+    ...running,
+    step_id: "s-o",
+    index: 2,
+    tool: "browser_open",
+    label: "Asking to use google.com in your browser",
+    state: "done" as const,
+    summary: "Allowed google.com",
+  };
+  draw({ ...turn, phase: "stopped", steps: [read, open] });
+  const chip = screen
+    .getByRole("button", { name: /Steps outside the browser/ })
+    .closest(".crewlet-run-chip");
+  expect(chip?.classList.contains("crewlet-run-chip--stopped")).toBe(true);
+  expect(chip?.classList.contains("crewlet-run-chip--working")).toBe(false);
 });

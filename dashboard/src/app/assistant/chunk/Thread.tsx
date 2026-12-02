@@ -20,9 +20,12 @@
  * first step, and stays closed while the turn runs, its steps one press away.
  *
  * A TURN WORKED IN THE DESKTOP BROWSER IS ITS PLAN STEP'S (ADR-0186): no
- * bubble and no turn of its own here; the step draws it. A link card the
- * conversation's active plan already carries, or one drawn earlier in the
- * thread, is not drawn again (`hiddenLinks`).
+ * bubble and no turn of its own here; the step draws it.
+ *
+ * EVERY CARD THE ENGINE DREW IS DRAWN. Which links an answer carries is the
+ * engine's decision alone (it draws none for a target the active plan's
+ * current step carries, and tells the model so), so the model's words about
+ * what is on screen are always about what is drawn here.
  *
  * THE THREAD IS A LOG WITH ITS LIVE REGION OFF: a streaming answer is not
  * read out token by token. What is announced, once, through the one polite
@@ -63,8 +66,9 @@ import {
   CardBlock,
   ReplyProse,
   RunInStep,
-  hiddenLinks,
+  otherStepsChipOf,
   runChipOf,
+  stepListOf,
   stepsOf,
   thinkingOf,
   threadPlansOf,
@@ -75,7 +79,14 @@ import { locksTheBox, refusalLines } from "./bounce.ts";
 import { SentAttachments } from "./files.tsx";
 import { Answer } from "./reads.tsx";
 import { changedNothing } from "./pageActions.ts";
-import { isOpen, proposalOf, type ConversationView, type TurnView } from "./turn.ts";
+import {
+  isBrowserRun,
+  isBrowserTool,
+  isOpen,
+  proposalOf,
+  type ConversationView,
+  type TurnView,
+} from "./turn.ts";
 
 /** How long a reconnect may run before the drawer offers to try again by hand. */
 export const RECONNECT_PATIENCE_MS = 30_000;
@@ -190,7 +201,6 @@ function Turn({
   on,
   opened,
   plans,
-  hidden,
   onRetry,
   retryDisabledReason,
   inBox,
@@ -201,8 +211,6 @@ function Turn({
   on: CardHandlers;
   opened: ReadonlySet<string>;
   plans: ThreadPlans;
-  /** The link cards the thread does not draw ([hiddenLinks]). */
-  hidden: ReadonlySet<string>;
   onRetry: (
     text: string,
     attachments: readonly AssistantFileRef[],
@@ -217,17 +225,18 @@ function Turn({
   const chip = runChipOf(turn, now);
   const steps = stepsOf(turn, technical);
   const thinking = thinkingOf(turn, now);
+  const siteRun = !turn.browser && isBrowserRun(turn);
+  // A SITE'S RUN KEEPS THE TURN'S OTHER STEPS (a read, a prepared change) in
+  // a chip of their own beside what the browser did; the run's state is the
+  // site's alone.
+  const others = siteRun ? turn.steps.filter((s) => !isBrowserTool(s.tool)) : null;
   // EACH ANSWER'S CARDS ARE ONE ARRAY while the turn's cards are, so an
   // answer works out its reads and its mentions once per change of its cards,
   // never on every render (a running turn's clock renders it every second).
   const replyIds = turn.replies.map((r) => r.id).join("\n");
   const { cardsOf, loose } = useMemo(
-    () =>
-      cardsByMessage(
-        turn.cards.filter((c) => !hidden.has(c.card_id)),
-        new Set(replyIds.split("\n")),
-      ),
-    [turn.cards, replyIds, hidden],
+    () => cardsByMessage(turn.cards, new Set(replyIds.split("\n"))),
+    [turn.cards, replyIds],
   );
   // A PAGE CHANGE WITH NO CARD of its own (a pure view change, D11) is drawn
   // as its receipt; one a card proposed is drawn on that card.
@@ -285,6 +294,17 @@ function Turn({
         >
           {refusalLines(turn, inBox, now)}
         </LimitCallout>
+      ) : siteRun && others ? (
+        // A SITE THE PERSON ALLOWED (ADR-0187) is drawn as a plan step's run
+        // is: what it needs, its page and what it did, in the turn itself.
+        <>
+          {others.length > 0 ? (
+            <RunChip {...otherStepsChipOf(others, turn.phase)} defaultOpen={false}>
+              <StepList label="Steps" steps={stepListOf(others, technical)} />
+            </RunChip>
+          ) : null}
+          <RunInStep turn={turn} run={undefined} on={on} plans={plans} inPlan={false} />
+        </>
       ) : turn.steps.length > 0 ? (
         <RunChip state={chip.state} title={chip.title} meta={chip.meta} defaultOpen={false}>
           {steps.length > 0 ? <StepList label="Steps" steps={steps} /> : undefined}
@@ -313,7 +333,7 @@ function Turn({
       ))}
       {/* ONE ELEMENT FOR THE WHOLE RUN, in a slot of its own, so its status
           region is announced once and only its words change. */}
-      {thinking ? <ThinkingIndicator status={thinking.status} /> : null}
+      {thinking && !siteRun ? <ThinkingIndicator status={thinking.status} /> : null}
       {turn.phase === "stopped" ? (
         <ReplyProse text={`Stopped. ${consequenceOf(turn)}`} dimmed />
       ) : null}
@@ -368,17 +388,15 @@ function RunCards({
   on,
   opened,
   plans,
-  hidden,
 }: {
   turn: TurnView;
   on: CardHandlers;
   opened: ReadonlySet<string>;
   plans: ThreadPlans;
-  hidden: ReadonlySet<string>;
 }) {
   const inStep = turn.browser?.plan_id === plans.active;
   const others = turn.cards
-    .filter((c) => proposalOf(c) === null && !hidden.has(c.card_id))
+    .filter((c) => proposalOf(c) === null)
     .map((event) => (
       <CardBlock
         key={event.card_id}
@@ -486,14 +504,6 @@ export function Thread({
       ),
     [view.turns],
   );
-  const hidden = useMemo(
-    () =>
-      hiddenLinks(
-        view.turns.flatMap((t) => t.cards),
-        plans,
-      ),
-    [view.turns, plans],
-  );
   // A FILE HELD FOR A PLAN'S STEP goes with that plan: another conversation,
   // or a newer plan in this one, lets it go.
   const conversation = view.id;
@@ -509,14 +519,7 @@ export function Thread({
         // THE STEP DRAWS ITS RUN, where the thread holds its plan; any other
         // card the run drew (a plan it revised) stays where it came.
         turn.browser && plans.latest.has(turn.browser.plan_id) ? (
-          <RunCards
-            key={turn.key}
-            turn={turn}
-            on={on}
-            opened={opened}
-            plans={plans}
-            hidden={hidden}
-          />
+          <RunCards key={turn.key} turn={turn} on={on} opened={opened} plans={plans} />
         ) : (
           <Turn
             key={turn.key}
@@ -525,7 +528,6 @@ export function Thread({
             on={on}
             opened={opened}
             plans={plans}
-            hidden={hidden}
             onRetry={onRetry}
             retryDisabledReason={retryDisabledReason}
             inBox={turn.key === inBox}

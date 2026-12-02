@@ -75,7 +75,7 @@ import {
   refusalWords,
   type AccessDraft,
   type PlacedRefusal,
-} from "./api.ts";
+} from "~/lib/seatAccess/api.ts";
 import {
   accessDraft,
   accessDraftPart,
@@ -90,21 +90,15 @@ import {
   ScopeDialog,
 } from "./Dialogs.tsx";
 import { HandoffSheet } from "./HandoffSheet.tsx";
+import { saveIdentity, settleHanded } from "~/lib/seatAccess/identitySave.ts";
 import {
   fileFilled,
-  fileSaved,
   heldFile,
   identitySlot,
-  letGo,
+  readFile,
   type HandedFile,
 } from "~/lib/desktop/handoff.ts";
-import {
-  IdentityBox,
-  IdentitySheet,
-  identityActs,
-  identityRequest,
-  verdictOf,
-} from "./Identity.tsx";
+import { IdentityBox, IdentitySheet, identityActs, verdictOf } from "./Identity.tsx";
 import type { AgentArrival, SeatLinkAction } from "../address.ts";
 import {
   accessWords,
@@ -183,6 +177,13 @@ export interface AgentsAccessProps {
   scopeNote?: string | undefined;
   /** The agent the address names (`seat=`), and the sheet of its row it asks for (`do=`). */
   arrive?: AgentArrival | undefined;
+  /**
+   * Takes what the address asked for off it, by a replace: `do=` once the
+   * sheet it opened closes or it cannot be opened, and `seat=` too for an
+   * agent no row holds. So the address names what is on screen, and a link
+   * asking for the same sheet again is a move the page hears.
+   */
+  settle?: ((drop: readonly ("seat" | "do")[]) => void) | undefined;
 }
 
 /** One row of the table: one agent on one product. */
@@ -196,6 +197,20 @@ interface AccessRow {
   /** The agent's first product, where its name is drawn. */
   first: boolean;
   status: Status;
+}
+
+/** A row's sheet a link asks for (`do=`), in the words a refusal says it with. */
+const SHEET_WORDS: Record<SeatLinkAction, string> = {
+  identity: "identity",
+  grant: "new grant",
+  permissions: "permissions",
+  scope: "scope",
+  rotate: "credential rotation",
+};
+
+/** What the tab says of a link naming an agent no row holds. */
+function noAgentWords(handle: string, integration: string): string {
+  return `${integration} has no agent "${handle}", so the link opened nothing.`;
 }
 
 /** What an off agent's Access, scope and grants cells read, as one dash. */
@@ -258,6 +273,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   stepFor,
   scopeNote,
   arrive,
+  settle,
 }: AgentsAccessProps) {
   const [draft, setDraft] = useDraftState<AccessDraft>({});
   // WHICH ROWS ARE OPEN, by row key: the grid's expansion is controlled.
@@ -296,14 +312,19 @@ export const AgentsAccess = memo(function AgentsAccess({
     back: boolean,
     takes = false,
   ) => {
-    const held = takes ? heldFile(kind, identitySlot(seat.handle)) : null;
-    if (held) fileFilled(held);
-    setIdentifying({
-      seat,
-      lane,
-      identity,
-      back,
-      handed: held ? { held, file: new File([held.text], held.name) } : null,
+    const held = takes ? heldFile(kind, identitySlot(seat.handle, lane.key)) : null;
+    setIdentifying({ seat, lane, identity, back, handed: null });
+    if (!held) return;
+    // THE FILE'S TEXT IS THE APP'S (`file.get` after a reload): the sheet takes
+    // it once it answers, as if the person had chosen it.
+    void readFile(held).then((text) => {
+      if (text === null) return;
+      fileFilled(held);
+      setIdentifying((was) =>
+        was?.seat.handle === seat.handle && was.lane.key === lane.key
+          ? { ...was, handed: { held, file: new File([text], held.name) } }
+          : was,
+      );
     });
   };
   // EVERY ROW'S RUNNING CHECKS, so one finishing never clears another's.
@@ -452,9 +473,8 @@ export const AgentsAccess = memo(function AgentsAccess({
     }
   };
 
-  // AN AGENT'S OWN IDENTITY: a credential the lane seals for the seat (Expo's
-  // robot token) goes to the seat's credential route, every other identity
-  // to its own; both answer the verdict and the tab as it now stands.
+  // AN AGENT'S OWN IDENTITY, saved the one way (`lib/seatAccess/identitySave.ts`), which a
+  // plan step's Save the key shares: the verdict and the tab as it now stands.
   const checkIdentity = async (
     seat: AccessSeat,
     lane: Lane,
@@ -463,12 +483,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     const key = keyOf(seat, lane);
     setChecking((s) => new Set(s).add(key));
     try {
-      const saved = seat.lanes[lane.key];
-      const body = await identityRequest(brought);
-      const { verdict, access } =
-        saved?.hand_in && body.value !== undefined
-          ? await accessApi.credential(kind, seat.handle, lane.key, body.value)
-          : await accessApi.identity(kind, seat.handle, lane.key, body);
+      const { verdict, access } = await saveIdentity({ kind, seat, lane: lane.key }, brought);
       adopt(access);
       return verdictOf(verdict);
     } catch (err) {
@@ -571,6 +586,20 @@ export const AgentsAccess = memo(function AgentsAccess({
     if (detailActions(row).includes("rotate") && pending[row.key] === undefined) out.add("rotate");
     return out;
   };
+  // A ROW THAT MAY OFFER A SHEET SOON: a sync or one of its own writes is running.
+  const waitsToOffer = (row: AccessRow) => data.syncing || pending[row.key] !== undefined;
+  /** Why a link's sheet cannot open on `row`, in a sentence the tab says. */
+  const notOfferedWords = (row: AccessRow, action: SeatLinkAction) => {
+    const reason =
+      held ??
+      readOnly ??
+      (row.seat.departed
+        ? `${row.seat.name} has left the company`
+        : action === "identity"
+          ? `There is nothing to set up for it now`
+          : `This agent's row does not offer it now`);
+    return `${row.seat.name}'s ${SHEET_WORDS[action]} could not be opened. ${asSentence(reason)}`;
+  };
   const onAction = (row: AccessRow, a: SeatAction) => {
     const identity = identityOf(row);
     // A NEW CREDENTIAL A PERSON MAKES AT THE VENDOR opens its sheet at the
@@ -587,6 +616,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   /** Open the sheet of one of the row's own actions; `linked` is a link's arrival (a plan step's). */
   const openSheet = (row: AccessRow, action: SeatLinkAction, linked = false) => {
     const { seat, lane } = row;
+    if (linked) linkedSheet.current = true;
     const identity = identityOf(row);
     if (action === "identity" && identity) identify(seat, lane, identity, false, linked);
     else if (action === "grant") setGranting({ seat, lane });
@@ -596,38 +626,81 @@ export const AgentsAccess = memo(function AgentsAccess({
   };
 
   // THE AGENT THE ADDRESS NAMES: its row opened and marked, then brought into
-  // view and focused, then the sheet `do=` asks for opened where the row offers
-  // it now, once per arrival. A handle no row holds lands on the tab as it is.
+  // view and focused, once per agent. THE SHEET IT ASKS FOR (`do=`) opens
+  // once the row offers it: at once, after a sync or a write in flight ends,
+  // or never, which is said and taken off the address. A sheet a link opened
+  // takes `do=` off the address when it closes, so the address names what is
+  // on screen and the next link asking for it is a move this page hears. An
+  // agent no row holds is said, and taken off the address.
   const box = useRef<HTMLDivElement>(null);
-  const [arrived, setArrived] = useState<{ key: string; action: SeatLinkAction | null } | null>(
-    null,
-  );
-  const arrivedFor = useRef("");
+  const [arrived, setArrived] = useState<{ key: string } | null>(null);
+  const [asking, setAsking] = useState<{ key: string; action: SeatLinkAction } | null>(null);
+  const seatFor = useRef("");
+  const actionFor = useRef("");
   const focusedFor = useRef<typeof arrived>(null);
-  const arrival = arrive && !only ? `${arrive.seat}:${arrive.action ?? ""}` : "";
+  const linkedSheet = useRef(false);
+  const wantSeat = arrive && !only ? arrive.seat : null;
+  const wantAction = arrive && !only ? arrive.action : null;
   useEffect(() => {
-    if (arrival !== arrivedFor.current) {
-      const own = arrive ? rows.filter((r) => r.seat.handle === arrive.seat) : [];
-      if (arrival === "") arrivedFor.current = "";
-      else if (own.length > 0) {
-        arrivedFor.current = arrival;
-        const asked = arrive?.action ?? null;
-        const row = (asked && own.find((r) => offers(r).has(asked))) || own[0]!;
+    if (wantSeat === null) {
+      seatFor.current = "";
+      actionFor.current = "";
+    } else {
+      const own = rows.filter((r) => r.seat.handle === wantSeat);
+      if (own.length === 0) {
+        if (seatFor.current !== `missing:${wantSeat}`) {
+          seatFor.current = `missing:${wantSeat}`;
+          setSaid(noAgentWords(wantSeat, name));
+          settle?.(["seat", "do"]);
+        }
+        return;
+      }
+      if (seatFor.current !== wantSeat) {
+        seatFor.current = wantSeat;
+        actionFor.current = "";
+        const row = (wantAction && own.find((r) => offers(r).has(wantAction))) || own[0]!;
         setOpened((was) => new Set(was).add(row.key));
-        setArrived({ key: row.key, action: asked && offers(row).has(asked) ? asked : null });
+        setArrived({ key: row.key });
+      }
+      if (wantAction === null) actionFor.current = "";
+      else if (actionFor.current !== wantAction) {
+        const row = own.find((r) => offers(r).has(wantAction));
+        if (row) {
+          actionFor.current = wantAction;
+          setOpened((was) => new Set(was).add(row.key));
+          setArrived((was) => (was?.key === row.key ? was : { key: row.key }));
+          setAsking({ key: row.key, action: wantAction });
+        } else if (!own.some(waitsToOffer)) {
+          actionFor.current = wantAction;
+          setSaid(notOfferedWords(own[0]!, wantAction));
+          settle?.(["do"]);
+        }
       }
     }
-    if (!arrived || focusedFor.current === arrived) return;
-    const el = box.current?.querySelector<HTMLElement>('[role="row"][aria-current="true"]');
-    const row = rows.find((r) => r.key === arrived.key);
-    if (!el || !row) return;
-    focusedFor.current = arrived;
-    reveal(el);
-    // FOCUSED BEFORE THE SHEET OPENS, so closing it hands focus back to the row.
-    el.querySelector<HTMLElement>("button[aria-expanded]")?.focus({ preventScroll: true });
-    if (arrived.action) openSheet(row, arrived.action, true);
+    if (arrived && focusedFor.current !== arrived) {
+      const el = box.current?.querySelector<HTMLElement>('[role="row"][aria-current="true"]');
+      if (!el || !rows.some((r) => r.key === arrived.key)) return;
+      focusedFor.current = arrived;
+      reveal(el);
+      // FOCUSED BEFORE THE SHEET OPENS, so closing it hands focus back to the row.
+      el.querySelector<HTMLElement>("button[aria-expanded]")?.focus({ preventScroll: true });
+    }
+    if (asking) {
+      const row = rows.find((r) => r.key === asking.key);
+      setAsking(null);
+      if (row && offers(row).has(asking.action)) openSheet(row, asking.action, true);
+    }
   });
-  const marked = (row: AccessRow) => arrived?.key === row.key && arrive?.seat === row.seat.handle;
+  // A SHEET A LINK OPENED takes its `do=` off the address once it closes.
+  const sheetOpen = Boolean(
+    identifying || granting || editing || scoping || rotating || handing || removing,
+  );
+  useEffect(() => {
+    if (sheetOpen || !linkedSheet.current) return;
+    linkedSheet.current = false;
+    settle?.(["do"]);
+  }, [sheetOpen, settle]);
+  const marked = (row: AccessRow) => arrived?.key === row.key && wantSeat === row.seat.handle;
 
   // ONE ORDER OVER WHAT THE CLIENT HOLDS WHOLE: every agent is in the answer,
   // so Agent and Status sort here. Not across two products (Atlassian), whose
@@ -1186,8 +1259,7 @@ export const AgentsAccess = memo(function AgentsAccess({
             // SAVED AND CHECKED AS HANDED: the app drops its own copy, and keeps
             // it where the person chose another file.
             const handed = identifying.handed;
-            if (verdict.ok && handed && brought.file === handed.file) fileSaved(handed.held);
-            else if (verdict.ok && handed) letGo(handed.held);
+            if (handed) settleHanded(handed.held, brought.file, handed.file, verdict.ok);
             return verdict;
           }}
         />

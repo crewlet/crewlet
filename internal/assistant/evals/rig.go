@@ -12,7 +12,10 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
+	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
@@ -36,6 +39,11 @@ type Rig struct {
 	// sessions is where the rig's turns serve their tools to the scripted
 	// model's harness, removed by Close.
 	sessions *toolsession.Host
+
+	mu sync.Mutex
+	// reported are the browser calls [Rig.ReportBrowser] has answered: the
+	// rig's store never settles a browser call, as the tab's report does.
+	reported map[uuid.UUID]bool
 }
 
 // RigOptions vary one rig.
@@ -84,6 +92,8 @@ type RigOptions struct {
 	// Search is a model whose harness has a search-only run, so search_web
 	// is offered.
 	Search bool
+	// OwnURLs are the deployment's own addresses ([assistant.Deps.OwnURLs]).
+	OwnURLs []string
 }
 
 // Assemble builds a rig over o. Its person is grace, holding Worklet, on
@@ -138,7 +148,7 @@ func Assemble(o RigOptions) (*Rig, error) {
 	svc, err := assistant.New(assistant.Deps{
 		Sessions: sessions,
 		Node:     node, Company: o.Company, Remote: o.Remote, Rate: o.Rate, Files: files,
-		Instructions: o.Instructions, Checks: o.Checks,
+		Instructions: o.Instructions, Checks: o.Checks, OwnURLs: o.OwnURLs,
 		Acts:   func(context.Context, iam.Principal) ([]string, error) { return o.Acts, nil },
 		Models: models, Budget: o.Budget, Catalogue: offered,
 		Transcripts: r.Store, Records: r.Store, Dispatcher: dispatcher, Revoker: revoker,
@@ -195,6 +205,78 @@ func (r *Rig) Brief(name, text string, page *wire.PageContext) (wire.TurnAccepte
 	return r.Svc.Start(context.Background(), assistant.TurnStart{Person: r.Person,
 		Conversation: r.Conversation, Key: Key(name), Input: text, Page: page,
 		Read: r.Grant(name), Mode: wire.TurnBrief})
+}
+
+// ReportBrowser hands turn the tab's report of the browser call it waits on
+// (ADR-0186), as the person's tab reports it, and answers the seq its
+// continuation streams after.
+func (r *Rig) ReportBrowser(ctx context.Context, turn uuid.UUID, state wire.ProposalState,
+	report *wire.BrowserReport, failure *wire.Failure) (uint64, error) {
+
+	r.mu.Lock()
+	var p assistantdomain.Proposal
+	for _, c := range r.Store.Proposals() {
+		if !r.reported[c.ID] && c.Turn == turn && c.Scope == wire.ScopeBrowser {
+			p = c
+		}
+	}
+	if p.ID == uuid.Nil || p.Card.Proposal == nil {
+		r.mu.Unlock()
+		return 0, fmt.Errorf("turn %s waits on no browser call", turn)
+	}
+	if r.reported == nil {
+		r.reported = map[uuid.UUID]bool{}
+	}
+	r.reported[p.ID] = true
+	r.mu.Unlock()
+	card := p.Card
+	settled := *card.Proposal
+	settled.State = state
+	card.Proposal = &settled
+	resumed, err := r.Svc.Resume(iam.WithPrincipal(ctx, r.Person), approval.Resumption{
+		Owner: r.Person.ID, Conversation: r.Conversation, Turn: turn, Proposal: p.ID,
+		Read: r.Grant("report-" + p.ID.String()), State: state, ClientReported: true,
+		Browser: report, Failure: failure, Card: card})
+	if err != nil {
+		return 0, err
+	}
+	return resumed.AfterSeq, nil
+}
+
+// MovePlan makes move on the conversation's active plan, as its card's button
+// makes it, and answers the plan as it then stands.
+func (r *Rig) MovePlan(ctx context.Context, name string, move assistant.PlanMove, step string,
+	mode wire.PlanMode) (wire.PlanCard, error) {
+
+	card, err := r.activePlanCard(ctx)
+	if err != nil {
+		return wire.PlanCard{}, err
+	}
+	return r.Svc.Plan(ctx, r.Person, card, r.Grant(name), move, step, mode, Key(name))
+}
+
+// ActivePlan is the id of the conversation's active plan, uuid.Nil for none.
+func (r *Rig) ActivePlan(ctx context.Context) (uuid.UUID, error) {
+	t, err := r.Store.Transcript(ctx, r.Person.ID, r.Conversation)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return plan.Active(t), nil
+}
+
+// activePlanCard is the card that drew the conversation's active plan last.
+func (r *Rig) activePlanCard(ctx context.Context) (assistantdomain.Card, error) {
+	t, err := r.Store.Transcript(ctx, r.Person.ID, r.Conversation)
+	if err != nil {
+		return assistantdomain.Card{}, err
+	}
+	id := plan.Active(t)
+	for i := len(t.Cards) - 1; i >= 0; i-- {
+		if p := t.Cards[i].Card.Plan; p != nil && p.PlanID == id {
+			return t.Cards[i], nil
+		}
+	}
+	return assistantdomain.Card{}, errors.New("the conversation has no plan")
 }
 
 // Collector is a stream as a suite reads it, refusing a frame the protocol

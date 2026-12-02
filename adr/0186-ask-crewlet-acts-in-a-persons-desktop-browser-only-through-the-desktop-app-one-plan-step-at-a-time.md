@@ -28,7 +28,33 @@
   - `internal/assistant.TestAnAnswerLeavingItsBrowserStepOpenIsSentBack`
   - `internal/assistant.TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool`
   - `internal/assistant.TestAReplacedPlanIsNotWorkedInTheBrowser`
+  - `internal/assistant.TestAGuidedPlanBindsNoBrowserStep`
+  - `internal/assistant.TestGuideMeEndsABrowserRunInProgress`
+  - `internal/assistant.TestASegmentResumedOnAGuidedPlanIsOfferedNoBrowser`
+  - `internal/assistant.TestAStepTheAppDeniesIsToldAsAHandOffCue`
+  - `internal/assistant.TestReopeningAStepClearsWhatThePlanRecordedOfItAndEveryLaterStep`
+  - `internal/assistant.TestReopeningAStepEndsARunOfThePlanInProgress`
+  - `internal/assistant.TestAQuestionToDoAStepAgainReopensItThroughThePersonsOwnMove`
+  - `internal/assistant.TestATurnHoldingOutsideTextNeverReopensAStep`
+  - `internal/assistant.TestPlanReopenIsOfferedOnlyOnAQuestionWithADoneStep`
+  - `internal/assistant/plan.TestAReopenClearsOnlyWhatThePlanRecordedFromTheStepOn`
+  - `internal/assistant.TestALateRunEndNeverLandsOnAReopenedStep`
+  - `internal/assistant.TestAReopenKeepsTheGapBetweenChecks`
+  - `internal/assistant.TestAResumedSegmentIsNeverOfferedPlanReopen`
+  - `internal/assistant.TestAPlanWrittenAfterOutsideTextTaintsTheTurnsItIsToldTo`
+  - `internal/assistant.TestAPlansTaintLabelsALaterTurnWithoutThePageRule`
+  - `internal/assistant.TestAPlanATurnNamesLabelsItWhicheverPlanIsOnTheCard`
+  - `internal/assistant.TestAPlanStepsRunIsLabelledByItsPlan`
+  - `internal/assistant/plan.TestACardsReopenableMarksAreItsOwn`
+  - `internal/assistant/plan.TestAStepsMarksLastAsLongAsThePlanNamesIt`
+  - `internal/assistant/plan.TestADroppedStepsIDIsNeverNamedAgain`
+  - `internal/assistant.TestEveryMoveOfAGoalPlanPrunesItsMarks`
+  - `internal/assistant.TestATurnToldAShapedPlanMidTurnReopensNothing`
+  - `internal/assistant.TestARevisionOfAShapedPlanLabelsItsTurn`
   - `internal/assistant/plan.TestAGoalPlansBrowserStepHandsItsFileToTheStepWhosePageTakesIt`
+  - `internal/assistant.TestTheModelIsToldWhereAStepsDownloadedFileIs`
+  - `internal/assistant.TestABrowserRunsRowsSayWhatEachCallDid`
+- **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
 ## The decision
@@ -93,19 +119,62 @@ the person's say over every risky step there.
   engine's secret redaction alone, so a token a vendor shows once in page text
   can reach the model; the vendor steps this targets deliver their secrets as
   downloads, which never reach it, and the app withholds password fields.
+  The app also fences the step to its sites: a link, form, redirect or popup
+  a step would take to another site is cancelled and answered `denied`, which
+  the engine tells the model as a hand-off cue (do not take it again; hand the
+  page to the person, saying why, with no address taken from the page's
+  text), as it tells the person's own no.
 - **A file the step downloads goes to the plan's next page that takes it,
   never the model.** The engine names that step from the page's own setup as
   the person reads it (a setup form's file field, an agent's identity sheet),
-  never from a step's words. The desktop app hands the file to the dashboard
-  alone, which asks the app to keep its copy meanwhile and holds the file,
-  for its plan and for at most the app's hold, until that step's own button
-  opens its form or sheet with the file in place, as a person choosing it
-  would; the person saves it with that
-  page's own button (ADR-0183), and only then is the app told it was taken. A
-  file no step takes stays with the app, which saves it to the person's
-  Downloads, as it does a held one the person has not saved in time. The
-  report names the file and where it went, and the model reads the name
-  fenced as the site's.
+  never from a step's words. The desktop app holds the file (thirty minutes
+  for one the dashboard asks it to keep) and answers for it across a reload;
+  the dashboard keeps only where it goes and where it is now, reads its bytes
+  from the app when a page takes them, and says on the step where the file
+  is: held by the app until a time, with a copy to Downloads the person can
+  ask for, or in Downloads under the name it went there with. That step's own
+  button opens its form or sheet with the file in place, as a person choosing
+  it would, or, where the person chose to let Crewlet work the plan, saves an
+  identity sheet's key from the step through that sheet's own save; either
+  way the save is the person's press (ADR-0183), and only then is the app
+  told it was taken. A file no step takes stays with the app, which saves it
+  to the person's Downloads. The report names the file and where it went, and
+  the model reads the name fenced as the site's; a later question tells the
+  model where a step's file is, by its step and never by its name.
+- **The person chooses how a plan is worked.** A plan whose steps the browser
+  can work asks once, Let Crewlet do it or Guide me, kept in the plan's state
+  and switchable; each mode draws its own actions, and neither weakens a gate:
+  every browser step starts at the person's press and every change waits on
+  its approval. A plan the person is guided through binds no browser step,
+  and switching to Guide me, or stopping the plan, ends a run of it in
+  progress as the person's Stop would; a segment that resumes on such a plan
+  anyway is offered no browser call.
+  The model is told the step's button in the mode chosen.
+- **A done step can be done again, and only at the person's word.** The
+  plan's `reopen` move clears what the plan recorded of the step and of every
+  later step (a check, a browser run's end, a settled change), keeps what the
+  person chose, a change still waiting on their approval and when a check
+  last ran (its gap holds), undoes nothing outside Crewlet, and ends a run of
+  the plan in progress first; a run's end that arrives after the reopen is
+  not recorded. A step Crewlet reads from what is set up now stays as that
+  read says, and the card marks the steps a reopen makes current
+  (`reopenable`). The person makes it with the step's "Do it again". The
+  model makes the same move with `plan_reopen`, offered only on a question's
+  first segment whose turn has read no text from outside the company and
+  refused once the turn has (taint is per turn, as for every proposal). A
+  goal plan written after such text labels every turn it is told to or names
+  (a later question, a plan step's run, do_plan_step or a revision), since
+  its titles and verify are its author's words, so a page or a vendor's
+  words never reopen a step. The label is not the page rule: a turn that
+  read a web page itself is held to the question's subject, but a turn only
+  told such a plan is not, so the plan's own changes can still be prepared;
+  each carries the label on its approval card. A
+  reopened step is then worked as the plan's current step is: a change is
+  prepared for approval again, and a browser run still starts only at the
+  person's press on the step, which the model names. A step that hands over a
+  credential is always the person's own press; asked to do it for them, the
+  model names that press and why, and still helps with the rest of the
+  request.
 
 ## Why the obvious alternatives are wrong
 

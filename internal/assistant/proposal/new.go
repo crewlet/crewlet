@@ -66,16 +66,16 @@ func New(d Draft) (assistantdomain.NewProposal, error) {
 		return assistantdomain.NewProposal{}, err
 	}
 	page := p.Request.Method == PageMethod
-	browser := p.Request.Method == BrowserMethod
+	browser := p.Request.Method == wire.BrowserMethod
 	switch {
 	case d.Scope == wire.ScopePage && (!page || !strings.HasPrefix(p.Request.Path, PageActionPath)):
 		return assistantdomain.NewProposal{}, fmt.Errorf("%w: a page action's request is "+
 			"%s %s<action>", ErrInvalid, PageMethod, PageActionPath)
 	case d.Scope == wire.ScopeBrowser && (!browser ||
-		!wire.BrowserCall(strings.TrimPrefix(p.Request.Path, BrowserActionPath)).Valid() ||
-		!strings.HasPrefix(p.Request.Path, BrowserActionPath)):
+		!wire.BrowserCall(strings.TrimPrefix(p.Request.Path, wire.BrowserActionPath)).Valid() ||
+		!strings.HasPrefix(p.Request.Path, wire.BrowserActionPath)):
 		return assistantdomain.NewProposal{}, fmt.Errorf("%w: a browser call's request is "+
-			"%s %s<call>", ErrInvalid, BrowserMethod, BrowserActionPath)
+			"%s %s<call>", ErrInvalid, wire.BrowserMethod, wire.BrowserActionPath)
 	case d.Scope == wire.ScopeBrowser && d.PageRevision == "":
 		return assistantdomain.NewProposal{}, fmt.Errorf("%w: a browser call is made in the "+
 			"scope the turn is bound to, and the draft names none", ErrInvalid)

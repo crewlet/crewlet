@@ -157,7 +157,28 @@
 // step downloads reaches the model by name only. The turn's record names its
 // plan step, so the drawer draws the run inside it; browser_end's outcome is
 // recorded on the plan's state once validated (settleRun), and an answer that
-// leaves the step open is sent back once (reviewBrowser).
+// leaves the step open is sent back once (reviewBrowser). A plan stopped or
+// switched to Guide me ends its run in progress (endRuns), and a segment that
+// resumes on it anyway is offered no browser (runOver).
+//
+// A done step is made current again by the plan's reopen move ([plan.Reopen]),
+// the person's "Do it again" or the model's plan_reopen on a question whose
+// turn has read no outside text and is told no plan that outside text shaped
+// (reopenPlanStep), through one path (movePlan).
+//
+// # A site the person allows, outside a plan step (ADR-0187)
+//
+// A question from the desktop app whose browser takes a site is offered
+// browser_open, never on a turn a plan step bound and never again in a turn
+// after the person said no or left the question to close: the address's form
+// is held to a site's public name ([catalog.OpenURL], never the engine's own
+// host however written, [catalog.HostKey], an artifact's host included), the
+// call parks the turn on the app's browser.request,
+// and the person's answer in the app is the gate. A tainted turn's request is
+// marked untrusted ([catalog.Untrusted]), so the app asks even for a site the
+// person always allows. An allowed scope on the very site asked for binds the
+// rest of the turn (openedScope) under a plan step's rules, with no plan to
+// record on.
 //
 // # The active plan
 //

@@ -656,7 +656,7 @@ export function ascIdentity(status: AscIdentityStatus): AccessIdentity {
         set_up: true,
         problem: {
           title: "Wrong role",
-          body: "Key 7KQ4M2ZX9P holds the Marketing role, and this agent's level needs App Manager.",
+          body: "Key TESTKEY001 holds the Marketing role, and this agent's level needs App Manager.",
         },
       };
     case "wrong_team":
@@ -669,7 +669,7 @@ export function ascIdentity(status: AscIdentityStatus): AccessIdentity {
         set_up: true,
         problem: {
           title: "Wrong team",
-          body: "Apple accepts key 7KQ4M2ZX9P with none of the company's teams.",
+          body: "Apple accepts key TESTKEY001 with none of the company's teams.",
         },
       };
     case "refused":
@@ -678,10 +678,10 @@ export function ascIdentity(status: AscIdentityStatus): AccessIdentity {
         mode: "own",
         holds: "none",
         name: "crewlet-growth",
-        id: "7KQ4M2ZX9P",
+        id: "TESTKEY001",
         said: "Refused: Apple no longer accepts Growth's own key, so its calls stop until it has a working one.",
         set_up: true,
-        problem: { title: "Refused", body: "Apple refuses key 7KQ4M2ZX9P: it was revoked." },
+        problem: { title: "Refused", body: "Apple refuses key TESTKEY001: it was revoked." },
       };
     case "replacing":
       return {
@@ -694,7 +694,7 @@ export function ascIdentity(status: AscIdentityStatus): AccessIdentity {
         team: "main",
         said: "Apple sees Growth's own key, crewlet-growth.",
         replace: true,
-        retiring: [{ id: "7KQ4M2ZX9P", name: "crewlet-growth" }],
+        retiring: [{ id: "TESTKEY001", name: "crewlet-growth" }],
         problem: {
           title: "Revoke the old key at Apple",
           body: "crewlet-growth is no longer used. Revoke it at Apple; Crewlet clears this once Apple refuses it.",
@@ -706,7 +706,7 @@ export function ascIdentity(status: AscIdentityStatus): AccessIdentity {
         mode: "own",
         holds: "own",
         name: "crewlet-growth",
-        id: "7KQ4M2ZX9P",
+        id: "TESTKEY001",
         role: "App Manager",
         team: "main",
         said: "Apple sees Growth's own key, crewlet-growth.",

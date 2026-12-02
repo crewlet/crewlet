@@ -198,3 +198,22 @@ describe("a refused gesture, not confirmed", () => {
     expect(sent).toHaveLength(1);
   });
 });
+
+// A SURFACE THAT ASKS INLINE confirms its own request (a plan step saving a
+// key, whose dialog would cover the panel it is in): its confirmer is asked,
+// never the application's dialog, and the request replays the same as ever.
+// Mutation: ask the installed confirmer whatever the request names, and this fails.
+test("a request naming its own confirmer is confirmed there, and replays", async () => {
+  const sent = engine(STEP_UP, DONE);
+  const dialog = confirming(true);
+  const inline = vi.fn(async () => true);
+  const answer = await rest.request("POST", "/setup/integrations/x/access/seats/sre/x/identity", {
+    body: { way: "handed_in" },
+    confirmStepUp: inline,
+  });
+  expect(answer.body).toEqual({ status: "applied" });
+  expect(inline).toHaveBeenCalledOnce();
+  expect(dialog.asked).toBe(0);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
+});

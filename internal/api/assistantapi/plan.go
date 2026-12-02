@@ -11,20 +11,22 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 )
 
-// planBody is a move on a setup plan's step.
+// planBody is a move on a plan's step, or the mode the person chose for it.
 type planBody struct {
-	ProtocolVersion int    `json:"protocol_version"`
-	Step            string `json:"step"`
+	ProtocolVersion int           `json:"protocol_version"`
+	Step            string        `json:"step"`
+	Mode            wire.PlanMode `json:"mode,omitempty"`
 }
 
 // planRead serves `GET /assistant/cards/{id}/plan`: the plan where it stands,
 // rebuilt from the setup read as the caller.
 func (s *Surface) planRead(w http.ResponseWriter, r *http.Request) {
-	s.plan(w, r, assistant.PlanRead, "", "")
+	s.plan(w, r, assistant.PlanRead, planBody{}, "")
 }
 
 // planMove serves `POST /assistant/cards/{id}/plan/{move}`: a step checked as
-// the caller, an optional step skipped, or the plan stopped.
+// the caller, an optional step skipped, the plan stopped, or how the person
+// works it chosen (`mode`).
 func (s *Surface) planMove(w http.ResponseWriter, r *http.Request) {
 	move := assistant.PlanMove(r.PathValue("move"))
 	if !slices.Contains(assistant.PlanMoves, move) {
@@ -39,12 +41,12 @@ func (s *Surface) planMove(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.plan(w, r, move, body.Step, key)
+	s.plan(w, r, move, body, key)
 }
 
 // plan answers a plan card's route, the setup read through a grant derived
 // from this request and ended with it.
-func (s *Surface) plan(w http.ResponseWriter, r *http.Request, move assistant.PlanMove, step, key string) {
+func (s *Surface) plan(w http.ResponseWriter, r *http.Request, move assistant.PlanMove, body planBody, key string) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
@@ -64,7 +66,7 @@ func (s *Surface) plan(w http.ResponseWriter, r *http.Request, move assistant.Pl
 		return
 	}
 	defer s.grants.Revoke(grant.ID())
-	plan, err := s.svc.Plan(r.Context(), p, card, grant, move, step, key)
+	plan, err := s.svc.Plan(r.Context(), p, card, grant, move, body.Step, body.Mode, key)
 	if err != nil {
 		s.fail(w, r, err)
 		return

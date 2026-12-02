@@ -8,8 +8,11 @@
  *   reader's again when it closes (`sidebar/railShape.ts`).
  * - `ask.open`: the app's shortcut or menu asked for Ask Crewlet.
  * - `file.received`: a file a plan step downloaded, after the person said
- *   yes in the app, held for the plan's step whose page takes it
- *   (`desktopSteps.ts`, ADR-0186).
+ *   yes in the app, routed to the plan's step whose page takes it
+ *   (`desktopSteps.ts`, ADR-0186); the app holds it.
+ * - `file.released`: the app let a file go, taken or saved to Downloads.
+ *   What the app holds is read once as the frame starts (`file.list`), so a
+ *   reloaded tab finds the files its steps were waiting for.
  * - `browser.changed`: the person's turn in the browser (`waiting`), which
  *   the step's run says (`lib/desktop/waiting.ts`).
  * - `browser.stopped`: the step's scope is over.
@@ -17,7 +20,9 @@
 
 import { receiveFile, stepStopped } from "./desktopSteps.ts";
 import { onDesktop } from "~/lib/desktop/desktop.ts";
+import { fileReleased, readHeld } from "~/lib/desktop/handoff.ts";
 import { noteWaiting } from "~/lib/desktop/waiting.ts";
+import { notePageMoved } from "~/lib/desktop/pages.ts";
 
 /**
  * What the frame does for the app. Handed in rather than imported, so this
@@ -43,10 +48,15 @@ export function listenToDesktop(frame: DesktopFrame): () => void {
   const offs = [
     onDesktop("layout.changed", ({ browserOpen }) => fold(browserOpen)),
     onDesktop("ask.open", () => openAssistant()),
-    onDesktop("browser.changed", ({ scopeId, waiting }) => noteWaiting(scopeId, waiting)),
+    onDesktop("browser.changed", ({ scopeId, waiting, url, title, loading }) => {
+      noteWaiting(scopeId, waiting);
+      if (scopeId !== null) notePageMoved(scopeId, { url, title, loading });
+    }),
     onDesktop("browser.stopped", ({ scopeId }) => stepStopped(scopeId)),
     onDesktop("file.received", (file) => void receiveFile(file)),
+    onDesktop("file.released", (released) => fileReleased(released)),
   ];
+  void readHeld();
   return () => {
     for (const off of offs) off();
     fold(false);

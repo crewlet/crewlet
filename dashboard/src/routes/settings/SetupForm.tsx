@@ -91,6 +91,7 @@ import {
   heldFile,
   letGo,
   onHandedFile,
+  readFile,
   type HandedFile,
 } from "~/lib/desktop/handoff.ts";
 import { Spotlit } from "~/components/Spotlit.tsx";
@@ -1024,16 +1025,24 @@ export function SetupForm({
   // `file.received`, `app/desktopSteps.ts`) goes on its field as a person
   // choosing it would; it stays held until this form's save lands.
   // Only the company's own fields take one, never an agent's section.
-  const handed = useRef(new Map<HandedFile, string>());
+  // ITS TEXT IS READ FROM THE APP, which holds the file (`file.get` after a
+  // reload), and the field is filled once it answers.
+  const handed = useRef(new Map<string, { file: HandedFile; key: string; text: string }>());
+  const taking = useRef(new Set<string>());
   const takeFiles = useRef<() => void>(() => {});
   takeFiles.current = () => {
     for (const { section, r } of onForm()) {
       if (section.seat) continue;
       const file = heldFile(section.tool.key, r.field);
-      if (!file || handed.current.has(file)) continue;
-      handed.current.set(file, valueKey(section, r));
-      changeValue(section, r, file.text);
-      fileFilled(file);
+      if (!file || handed.current.has(file.fileId) || taking.current.has(file.fileId)) continue;
+      taking.current.add(file.fileId);
+      void readFile(file).then((text) => {
+        taking.current.delete(file.fileId);
+        if (text === null) return;
+        handed.current.set(file.fileId, { file, key: valueKey(section, r), text });
+        changeValue(section, r, text);
+        fileFilled(file);
+      });
     }
   };
   useEffect(() => {
@@ -1283,8 +1292,8 @@ export function SetupForm({
       clearSpotlight();
       // ONLY A FILE SAVED AS HANDED is the app's to drop; one the person
       // replaced stays the app's, and is no longer held here.
-      for (const [file, key] of handed.current) {
-        if (values[key] === file.text) fileSaved(file);
+      for (const { file, key, text } of handed.current.values()) {
+        if (values[key] === text) fileSaved(file);
         else letGo(file);
       }
       handed.current.clear();

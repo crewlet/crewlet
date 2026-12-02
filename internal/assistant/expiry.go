@@ -91,7 +91,7 @@ func (s *Service) lapse(ctx context.Context, owner uuid.UUID, row assistantdomai
 		return false, err
 	}
 	if state == wire.TurnExpired {
-		s.settleWaiting(ctx, w, waitingSteps(t, row.ID), wire.ProposalExpired, nil, nil)
+		s.settleWaiting(ctx, w, waitingSteps(t, row.ID), wire.ProposalExpired, nil, "", nil)
 		// The frame log this node may hold ends waiting for approval; a
 		// stream of the turn now is answered from the transcript, which
 		// says it expired.

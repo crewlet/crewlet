@@ -140,8 +140,10 @@ type Binder interface {
 	Check(ctx context.Context, spec map[string]any) (map[string]any, error)
 	// Upload reports whether step's page takes a file integration's vendor
 	// gives, as the engine reads that page's setup: an agent's identity
-	// sheet that takes one file (field ""), or the setup form's file field.
-	Upload(ctx context.Context, integration string, step wire.PlanStep) (field string, ok bool)
+	// sheet that takes one file (identity, field ""), or the setup form's
+	// file field.
+	Upload(ctx context.Context, integration string, step wire.PlanStep) (field string,
+		identity *wire.PlanBrowserIdentity, ok bool)
 	// Available refuses a kind this build cannot bind yet.
 	Available(kind wire.PlanStepKind) error
 }
@@ -157,6 +159,9 @@ type Goal struct {
 	// Taint is the surface whose words the turn had read, "" for none.
 	Taint  provenance.Source
 	Binder Binder
+	// Retired are the step ids an earlier revision dropped ([Retired]),
+	// which a revision never names again.
+	Retired []string
 }
 
 // Compose is a goal plan's first card, each step bound or the whole refused,
@@ -208,6 +213,15 @@ func Revise(ctx context.Context, prev wire.PlanCard, g Goal, reason string) (wir
 			}
 		}
 	})
+	// A DROPPED STEP'S ID IS NEVER NAMED AGAIN: the marks the plan kept for
+	// it (its reopen round, its check time) are gone, and a new step under
+	// its id would read them as never set.
+	for _, id := range named {
+		if slices.Contains(g.Retired, id) {
+			faults = append(faults, fmt.Sprintf("%s: an earlier revision dropped a step by this id; "+
+				"name a new step by a new id", id))
+		}
+	}
 	var kept []string
 	for _, was := range prev.Steps {
 		if !Happened(was) {
@@ -371,8 +385,8 @@ func uploads(ctx context.Context, b Binder, steps []wire.PlanStep) {
 			if claimed[later.ID] {
 				continue
 			}
-			if field, ok := b.Upload(ctx, s.Outside.Integration, later); ok {
-				s.Browser.Upload, s.Browser.Field = later.ID, field
+			if field, identity, ok := b.Upload(ctx, s.Outside.Integration, later); ok {
+				s.Browser.Upload, s.Browser.Field, s.Browser.Identity = later.ID, field, identity
 				claimed[later.ID] = true
 				break
 			}

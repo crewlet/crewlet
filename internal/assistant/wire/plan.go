@@ -39,7 +39,30 @@ type PlanCard struct {
 	// had read before it composed or revised a goal plan, absent for none:
 	// each step that revision wrote says so.
 	Taint provenance.Source `json:"taint,omitempty"`
+	// Mode is how the person chose to work a plan whose steps the desktop
+	// browser can do, absent before they choose.
+	Mode PlanMode `json:"mode,omitempty"`
 }
+
+// PlanMode is how the person works a plan: Crewlet works each step it can in
+// the desktop browser or in Crewlet, the person approving and signing in
+// ([PlanAuto]), or the person does each step, guided by its words and links
+// ([PlanGuide]). Neither weakens a gate: every browser step still starts at
+// the person's press, and every change still waits on its approval.
+type PlanMode string
+
+const (
+	// PlanAuto is "Let Crewlet do it".
+	PlanAuto PlanMode = "auto"
+	// PlanGuide is "Guide me".
+	PlanGuide PlanMode = "guide"
+)
+
+// PlanModes are the two, in declaration order.
+var PlanModes = []PlanMode{PlanAuto, PlanGuide}
+
+// Valid reports whether m is a mode this build knows.
+func (m PlanMode) Valid() bool { return slices.Contains(PlanModes, m) }
 
 // PlanSource is where a plan's steps come from.
 type PlanSource string
@@ -120,6 +143,10 @@ type PlanStep struct {
 	Integration string `json:"integration,omitempty"`
 	// Added is the revision of a goal plan that added the step.
 	Added int `json:"added,omitempty"` //wiregate:absent-is-zero a setup plan's step was added by no revision
+	// Reopenable says the step is done by what the plan recorded of it, so
+	// the reopen move makes it current again; a step Crewlet reads from what
+	// is set up now is done by that read, and reopening it changes nothing.
+	Reopenable bool `json:"reopenable"`
 }
 
 // PlanChange is a change step's proposal (ADR-0051): prepared only once the
@@ -265,6 +292,11 @@ const (
 	PlanLabelDoIt      = "Do it"
 	PlanLabelCheck     = "Check"
 	PlanLabelOpen      = "Open"
+	PlanLabelCopyFile  = "Save a copy to Downloads"
+	PlanLabelSaveKey   = "Save the key"
+	PlanLabelAuto      = "Let Crewlet do it"
+	PlanLabelGuide     = "Guide me"
+	PlanLabelReopen    = "Do it again"
 )
 
 // PlanSetupIntegration is [PlanCard.Setup] for an integration.

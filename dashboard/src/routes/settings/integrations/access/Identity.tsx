@@ -16,12 +16,10 @@ import {
   Text,
   type AgentIdentityBrought,
   type AgentIdentityEntry,
-  type AgentIdentityHandIn,
   type AgentIdentityStepNote,
   type AgentIdentityVerdict,
 } from "@crewlethq/ui";
 import type {
-  AccessGuideBack,
   AccessIdentity,
   AccessIdentityHolds,
   AccessIdentityGuide,
@@ -31,10 +29,7 @@ import { useEffect, useState } from "react";
 import type { SetupVerdict, SetupVerdictStep } from "~/contract/setup.ts";
 import { Modal } from "~/components/Modal.tsx";
 import { VendorWords } from "~/ui/VendorWords.tsx";
-import type { IdentityRequest } from "./api.ts";
-
-/** A vendor's ID read from the file's name: Apple's `AuthKey_<KEY ID>.p8`. */
-const ID_IN_FILE_NAME = /_([A-Z0-9]{6,})(?: \(\d+\))?\.[A-Za-z0-9]+$/;
+import { handInOf } from "~/lib/seatAccess/identitySave.ts";
 
 export interface IdentityBoxProps {
   seat: AccessSeat;
@@ -81,47 +76,6 @@ export function IdentityBox({
       disabledReason={held}
     />
   );
-}
-
-/** What the person brings back, in the kit's terms. */
-export function handInOf(back: AccessGuideBack): AgentIdentityHandIn {
-  switch (back.kind) {
-    case "file":
-      return {
-        kind: "file",
-        accept: back.accept ?? "",
-        hint: <VendorWords text={back.hint} />,
-        ...(back.label ? { field: { label: back.label, fromName: ID_IN_FILE_NAME } } : {}),
-        // DIGITS ONLY TODAY (Apple's vendor number), so a phone offers its number pad.
-        ...(back.detail
-          ? { detail: { label: back.detail.label, hint: back.detail.hint, inputMode: "numeric" } }
-          : {}),
-      };
-    case "token":
-      return {
-        kind: "token",
-        label: back.label ?? "Token",
-        hint: back.hint ? <VendorWords text={back.hint} /> : undefined,
-      };
-    default:
-      return { kind: "nothing", text: <VendorWords text={back.text} /> };
-  }
-}
-
-/** What a sheet's check sends: made by Crewlet, a file, a token, or an identity added at the product. */
-export async function identityRequest(brought: AgentIdentityBrought): Promise<IdentityRequest> {
-  if (brought.made) return { way: "made" };
-  if (brought.file) {
-    return {
-      way: "handed_in",
-      value: await brought.file.text(),
-      file_name: brought.file.name,
-      ...(brought.field ? { id: brought.field } : {}),
-      ...(brought.detail ? { detail: brought.detail } : {}),
-    };
-  }
-  if (brought.token) return { way: "handed_in", value: brought.token };
-  return { way: "invited" };
 }
 
 /**
@@ -268,7 +222,9 @@ export function IdentitySheet({
             }
           : undefined
       }
-      handIn={handInOf(guide.back)}
+      handIn={handInOf(guide.back, (text) => (
+        <VendorWords text={text} />
+      ))}
       reads={guide.checks}
       onCheck={onCheck}
       startAt={startAtBack ? "back" : undefined}

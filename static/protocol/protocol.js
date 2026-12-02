@@ -1907,7 +1907,7 @@ async function request(method, path, options = {}) {
 		return await counted(method, path, options);
 	} catch (err) {
 		if (!(err instanceof RestError && err.status === 403 && err.code === "step_up_required") || path.split("?")[0] === STEP_UP_PATH) throw err;
-		if (!await unlessAborted(confirmStepUp(), options.signal)) throw err;
+		if (!await unlessAborted(options.confirmStepUp ? options.confirmStepUp() : confirmStepUp(), options.signal)) throw err;
 		return counted(method, path, options);
 	}
 }

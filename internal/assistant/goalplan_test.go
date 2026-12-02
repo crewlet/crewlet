@@ -102,7 +102,7 @@ func TestAChangeStepActsOnlyAsItsApprovedProposal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	read, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanRead, "", "")
+	read, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanRead, "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestAPlansCheckReadsAsThePersonAndDecidesItsStep(t *testing.T) {
 	}
 	check := func(step string) wire.PlanStep {
 		t.Helper()
-		got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, step, "key-"+step)
+		got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, step, "", "key-"+step)
 		if err != nil {
 			t.Fatalf("checking %s: %v", step, err)
 		}
@@ -264,7 +264,7 @@ func TestAPlansCheckStillInProgressIsNeitherDoneNorFailed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, "deploy", "key-deploy")
+	got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, "deploy", "", "key-deploy")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +348,7 @@ func TestAPlansCheckIsBoundByTheEnginesCheckReadsAsThePerson(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, "deploy", "key-deploy")
+	got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, "deploy", "", "key-deploy")
 	if err != nil {
 		t.Fatal(err)
 	}

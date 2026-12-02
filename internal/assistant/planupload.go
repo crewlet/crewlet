@@ -3,7 +3,11 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -37,24 +41,36 @@ func identityStep(link *wire.Link) (kind, handle string, ok bool) {
 	return params["kind"], params["handle"], params["kind"] != "" && params["handle"] != ""
 }
 
+// identityLane is the lane whose identity an agent's identity sheet at kind
+// sets: the integration's own.
+func identityLane(kind string) seataccess.Lane { return seataccess.Lane(kind) }
+
 // seatIdentity is handle's identity at kind as the access route answers it
 // through read; nil where the route, the seat or its identity is not there.
 func (s *Service) seatIdentity(ctx context.Context, read exec.Grant, kind, handle string) *seataccess.IdentityAnswer {
+	_, id := s.seatIdentityOf(ctx, read, kind, handle)
+	return id
+}
+
+// seatIdentityOf is handle's name and its identity at kind, as
+// [Service.seatIdentity] reads them.
+func (s *Service) seatIdentityOf(ctx context.Context, read exec.Grant, kind, handle string) (string,
+	*seataccess.IdentityAnswer) {
 	resp, err := s.dispatcher.Do(ctx, read, exec.Request{Method: http.MethodGet,
 		Path: "/setup/integrations/" + kind + "/access"})
 	if err != nil || resp.Status != http.StatusOK {
-		return nil
+		return "", nil
 	}
 	var answer seataccess.Answer
 	if json.Unmarshal(resp.Body, &answer) != nil {
-		return nil
+		return "", nil
 	}
 	for _, seat := range answer.Seats {
 		if seat.Handle == handle {
-			return seat.Lanes[seataccess.Lane(kind)].Identity
+			return seat.Name, seat.Lanes[identityLane(kind)].Identity
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // setupFileField is the field of kind's setup form that takes a file the
@@ -80,24 +96,33 @@ func (s *Service) setupFileField(ctx context.Context, read exec.Grant, kind stri
 // uploadOf is where step's page takes a file kind's vendor gives, as read
 // through read: an agent's identity sheet whose hand-in is a file (field
 // ""), or kind's setup form with a file field (that field).
-func (s *Service) uploadOf(ctx context.Context, read exec.Grant, kind string, step wire.PlanStep) (string, bool) {
+func (s *Service) uploadOf(ctx context.Context, read exec.Grant, kind string, step wire.PlanStep) (string,
+	*wire.PlanBrowserIdentity, bool) {
 	if step.Kind == wire.PlanSetup && step.Integration == kind {
 		field := s.setupFileField(ctx, read, kind)
-		return field, field != ""
+		return field, nil, field != ""
 	}
 	if step.Kind != wire.PlanCrewlet || step.Open == nil {
-		return "", false
+		return "", nil, false
 	}
 	if at, handle, ok := identityStep(step.Open); ok {
-		id := s.seatIdentity(ctx, read, kind, handle)
-		return "", at == kind && id != nil && id.Guide != nil && id.Guide.Back.Kind == seataccess.BackFile
+		name, id := s.seatIdentityOf(ctx, read, kind, handle)
+		if at != kind || id == nil || id.Guide == nil || id.Guide.Back.Kind != seataccess.BackFile {
+			return "", nil, false
+		}
+		lane := identityLane(kind)
+		if name == "" {
+			name = handle
+		}
+		return "", &wire.PlanBrowserIdentity{Seat: handle, Agent: name,
+			Lane: string(lane), LaneName: seataccess.LaneName(lane)}, true
 	}
 	if screen, params, ok := cards.ScreenOf(step.Open.Href); ok && screen == "integration-setup" &&
 		params["kind"] == kind {
 		field := s.setupFileField(ctx, read, kind)
-		return field, field != ""
+		return field, nil, field != ""
 	}
-	return "", false
+	return "", nil, false
 }
 
 // readyFacts are a goal plan's crewlet steps whose page's outcome is in place
@@ -154,32 +179,76 @@ func (s *Service) keptBy(ctx context.Context, read exec.Grant, page *wire.Link) 
 	return ""
 }
 
+// planAsked is what a question says about the conversation's active plan:
+// asked from the desktop app, bound to one of its steps, and where the files
+// its steps downloaded are now.
+type planAsked struct {
+	desktop, bound bool
+	held           []wire.HeldFile
+}
+
 // planNow is the conversation's active plan as it stands now, as the model
 // reads it beside the question: each step's state and what the person does
-// next, in the card's own words. desktop is a person in the desktop app. ""
-// for no plan, one with no current step, and a turn bound to a step, whose
-// own block says what it works.
+// next, in the card's own words, and where a file its steps downloaded is.
+// "" for no plan and for a turn bound to a step, whose own block says what it
+// works.
 func (s *Service) planNow(ctx context.Context, read exec.Grant, t assistantdomain.Transcript,
-	desktop, bound bool) (string, *wire.PlanCard) {
+	asked planAsked) (string, *wire.PlanCard) {
 
 	id := plan.Active(t)
-	if bound || id == uuid.Nil {
+	if asked.bound || id == uuid.Nil {
 		return "", nil
 	}
 	card, err := s.evaluate(ctx, read, t, plan.LatestCard(t, id), t.Plans[id])
 	if err != nil {
 		return "", nil
 	}
-	next := plan.Next(card, desktop)
-	if next == "" {
-		return "", &card
+	// THE PLAN IS TOLD WHETHER OR NOT A STEP IS CURRENT: a plan every step of
+	// which is done is still the one the person asks about, and an answer
+	// about it reads the plan as it stands rather than an earlier answer.
+	next := plan.Next(card, askedOf(asked.desktop, asked.held, card))
+	if next == "" && !card.Stopped {
+		next = "No step is current: every step the plan needs is done."
+	}
+	if next != "" {
+		next = "\n" + next
 	}
 	where := ""
-	if desktop {
+	if asked.desktop {
 		where = " The person asks from the Crewlet desktop app."
 	}
 	return "The plan on the card now, as it stands (it replaces the plan's earlier states in " +
-		"this conversation): " + plan.Said(card) + "\n" + next + where, &card
+		"this conversation): " + plan.Said(card) + next + where + heldSaid(card, asked.held), &card
+}
+
+// heldSaid is where the files card's steps downloaded are now, as the
+// person's tab says the desktop app holds them, in the words the step shows;
+// "" for none. A file is named by the step it is for, never by its own name,
+// which is the site's.
+func heldSaid(card wire.PlanCard, held []wire.HeldFile) string {
+	var b strings.Builder
+	for _, f := range held {
+		if f.PlanID != card.PlanID {
+			continue
+		}
+		i := slices.IndexFunc(card.Steps, func(s wire.PlanStep) bool { return s.ID == f.Step })
+		if i < 0 {
+			continue
+		}
+		step := card.Steps[i].Title
+		switch f.Where {
+		case wire.HeldInApp:
+			fmt.Fprintf(&b, "\nThe file a browser step downloaded for step “%s” is held by the "+
+				"Crewlet app until %s, not in their Downloads; that step shows it, and its “%s” "+
+				"button saves a copy to Downloads.", step, f.Until.UTC().Format(time.RFC3339),
+				wire.PlanLabelCopyFile)
+		case wire.HeldInDownloads:
+			fmt.Fprintf(&b, "\nThe file a browser step downloaded for step “%s” is in the "+
+				"person's Downloads folder; they choose it from there on the page that step opens.",
+				step)
+		}
+	}
+	return b.String()
 }
 
 // onPlan notes the conversation's active plan as the turn began: its pages
@@ -194,8 +263,9 @@ func (t *turn) onPlan(card *wire.PlanCard) {
 	t.linkedByLocked(wire.Card{Type: wire.CardPlan, Plan: card})
 }
 
-// planCarries is the title of the active plan's current step where that step
-// already links target (a vendor page's address, or a screen's), "" otherwise.
+// planCarries is what the person does on the active plan's current step,
+// in the card's own words ([plan.Next]), where that step already links target
+// (a vendor page's address, or a screen's); "" otherwise.
 func (t *turn) planCarries(target string) string {
 	t.mu.Lock()
 	card := t.activePlan
@@ -209,15 +279,17 @@ func (t *turn) planCarries(target string) string {
 		return ""
 	case s.Outside != nil && s.Outside.URL == target, s.Open != nil && s.Open.Href == target,
 		s.Change != nil && s.Change.Screen != nil && s.Change.Screen.Href == target:
-		return s.Title
+		return plan.Next(*card, t.asked(*card))
 	}
 	return ""
 }
 
 // onThePlan answers a link the active plan's current step already carries:
-// no card, and the model told to name the step instead.
-func (s *surface) onThePlan(ctx context.Context, step stepClock, title string, status, size int) toolloop.ToolResult {
+// no card is drawn, so the model is told that nothing new is on screen and
+// which of the step's buttons to name, never a card to point at.
+func (s *surface) onThePlan(ctx context.Context, step stepClock, next string, status, size int) toolloop.ToolResult {
 	s.t.stepEnd(ctx, step, wire.StepDone, "Already on the plan", nil, status, size)
-	return toolloop.ToolResult{Output: "No card is shown: the plan's current step “" + title +
-		"” already links that, on the card. Name that step and what to press on it instead."}
+	return toolloop.ToolResult{Output: "No card is shown for it, and none is on screen: the " +
+		"plan's current step carries it. " + next + " Name that button; never point at a " +
+		"link or a card."}
 }

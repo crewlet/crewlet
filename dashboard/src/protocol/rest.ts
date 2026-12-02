@@ -43,6 +43,7 @@ import {
   READER_CHANGED,
   readerHeaders,
   readerMoved,
+  type StepUpConfirmer,
 } from "./signin.ts";
 import type { LogRefusal, QueryRefusal } from "./types.ts";
 import { answeredByEngine, markedByEngine } from "./engineAnswer.ts";
@@ -399,6 +400,13 @@ export interface RequestOptions {
    * (`contract/gate.ts`).
    */
   timeoutMs?: number;
+  /**
+   * Who confirms a step-up this request is refused, in place of the one the
+   * application installed (`setStepUpConfirmer`, a dialog): a surface that
+   * asks inline for its own request, where a dialog would cover the panel it
+   * is in. The refused request is replayed once it confirms, as ever.
+   */
+  confirmStepUp?: StepUpConfirmer;
 }
 
 /** What the engine answered, whole: the status and entity-tag beside the body. */
@@ -566,7 +574,8 @@ async function request(
     const refused =
       err instanceof RestError && err.status === 403 && err.code === "step_up_required";
     if (!refused || path.split("?")[0] === STEP_UP_PATH) throw err;
-    if (!(await unlessAborted(confirmStepUp(), options.signal))) throw err;
+    const asked = options.confirmStepUp ? options.confirmStepUp() : confirmStepUp();
+    if (!(await unlessAborted(asked, options.signal))) throw err;
     return counted(method, path, options);
   }
 }

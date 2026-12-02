@@ -88,7 +88,7 @@ func own(role, team string) seataccess.Signer {
 }
 
 func ownChecked(role, team string, status seataccess.IdentityStatus) seataccess.Signer {
-	return seataccess.Signer{Own: true, Record: &seataccess.IdentityRecord{ID: "7KQ4M2ZX9P",
+	return seataccess.Signer{Own: true, Record: &seataccess.IdentityRecord{ID: "TESTKEY001",
 		Credential: &seataccess.Credential{Variable: "APP_STORE_CONNECT_KEY_GROWTH"},
 		Check:      &seataccess.IdentityCheck{Status: status, Role: role, Team: team}}}
 }

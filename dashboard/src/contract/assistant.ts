@@ -308,7 +308,7 @@ type AssistantActionState =
 
 /** A call a browser action makes of the desktop bridge. */
 export type AssistantBrowserCall =
-  "browser.read" | "browser.act" | "browser.handoff" | "browser.end";
+  "browser.read" | "browser.act" | "browser.handoff" | "browser.end" | "browser.request";
 
 /** Why the desktop bridge refused a call: its own codes. */
 type AssistantBrowserCode =
@@ -757,6 +757,9 @@ export type AssistantPlanStepState =
 /** What a step's check came to; `pending` is a thing still in progress at the vendor. */
 type AssistantPlanCheckOutcome = "done" | "missing" | "unchecked" | "pending" | "attested";
 
+/** Let Crewlet do it (`auto`) or Guide me (`guide`): how the person works a plan. */
+export type AssistantPlanMode = "auto" | "guide";
+
 /** Where a plan's steps come from: an integration's own setup, or a goal Ask Crewlet composed. */
 type AssistantPlanSource = "setup" | "goal";
 
@@ -785,6 +788,8 @@ export interface AssistantPlanCard {
   stopped: boolean;
   /** The surface whose words the turn had read before it wrote these steps. */
   taint?: AssistantTaintSource;
+  /** How the person chose to work a plan the desktop browser can do; absent before they choose. */
+  mode?: AssistantPlanMode;
 }
 
 /** What one revision of a goal plan changed, and why. */
@@ -843,6 +848,8 @@ export interface AssistantPlanStep {
   integration?: string;
   /** The revision that added the step. */
   added?: number;
+  /** A done step the reopen move makes current again (Do it again). */
+  reopenable: boolean;
 }
 
 /** The sites, first page and upload field an outside step is worked with in the desktop browser. */
@@ -853,6 +860,16 @@ interface AssistantPlanBrowser {
   upload?: string;
   /** The setup form's field there; absent where that page is an agent's identity sheet. */
   field?: string;
+  /** The agent and the lane whose identity takes that file, where the page is an identity sheet. */
+  identity?: AssistantPlanBrowserIdentity;
+}
+
+/** The agent identity a browser step's file is for: the agent and the lane, by key and by name. */
+export interface AssistantPlanBrowserIdentity {
+  seat: string;
+  agent: string;
+  lane: string;
+  lane_name: string;
 }
 
 /** How a step's browser run ended it: the turn, its outcome and its one line. */
@@ -884,6 +901,11 @@ export const ASSISTANT_PLAN_LABEL_APPROVE = "Approve";
 export const ASSISTANT_PLAN_LABEL_DO_IT = "Do it";
 export const ASSISTANT_PLAN_LABEL_CHECK = "Check";
 export const ASSISTANT_PLAN_LABEL_OPEN = "Open";
+export const ASSISTANT_PLAN_LABEL_COPY_FILE = "Save a copy to Downloads";
+export const ASSISTANT_PLAN_LABEL_SAVE_KEY = "Save the key";
+export const ASSISTANT_PLAN_LABEL_AUTO = "Let Crewlet do it";
+export const ASSISTANT_PLAN_LABEL_GUIDE = "Guide me";
+export const ASSISTANT_PLAN_LABEL_REOPEN = "Do it again";
 
 /** A value the person copies to the vendor. */
 interface AssistantPlanCopy {
@@ -1098,6 +1120,22 @@ export interface AssistantTurnRequest {
   browser?: AssistantBrowserRequest;
   /** Asked from the desktop app, whose browser works a plan step from its button: words only, never tools. */
   desktop_browser?: boolean;
+  /** Where the files the conversation's plan steps downloaded are now, as the desktop app says it. */
+  held_files?: AssistantHeldFile[];
+  /** The desktop app's browser takes a site Ask Crewlet asks to use (`browser.request`). */
+  desktop_open?: boolean;
+}
+
+/** The most files a question reports (`wire.HeldFilesMax`). */
+export const ASSISTANT_HELD_FILES_MAX = 4;
+
+/** Where a file one of the conversation's plan steps downloaded is now: never its name or bytes. */
+export interface AssistantHeldFile {
+  plan_id: string;
+  step: string;
+  where: "app" | "downloads";
+  /** While the app holds it: when it moves to Downloads. */
+  until?: string;
 }
 
 /** A plan card, one outside step on it, and the desktop scope the step is worked under. */
@@ -1165,6 +1203,9 @@ export interface AssistantBrowserReport {
   /** Files the tab holds for the plan's upload step, not yet saved there. */
   ready?: string[];
   downloads?: string[];
+  /** An allowed `browser.request`: the scope the rest of the turn works in, and its one site. */
+  scope_id?: string;
+  site?: string;
 }
 
 /** A page action's state after a report. */
@@ -1216,6 +1257,10 @@ export interface AssistantConversationSummary {
   last_turn_state: AssistantTurnState | null;
   /** The turn still running or parked, null for none. */
   open_turn_id: string | null;
+  /** The newest turn is a plan step's browser run under way, waiting on no change of its own. */
+  last_turn_browsing: boolean;
+  /** Whether that browser run waits on the person: a page handed to them, or the app asking to allow a site. */
+  last_turn_needs_input: boolean;
 }
 
 /** Who named a conversation. */
