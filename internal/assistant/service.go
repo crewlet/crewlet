@@ -188,8 +188,7 @@ func New(d Deps) (*Service, error) {
 		catalogue: d.Catalogue, transcripts: d.Transcripts,
 		records: d.Records, dispatcher: d.Dispatcher, revoker: d.Revoker, audit: d.Audit,
 		metrics: d.Metrics, remote: d.Remote, rate: d.Rate, files: d.Files,
-		instructions: d.Instructions, ownHosts: ownHostsOf(d.OwnURLs),
-		sessions: d.Sessions, now: now,
+		instructions: d.Instructions, sessions: d.Sessions, now: now,
 		log: logging.Get("assistant"),
 		hub: live.NewHub(now, proposal.TTL, tap),
 		limiter: costlimit.New(costlimit.Rates{
@@ -203,6 +202,14 @@ func New(d Deps) (*Service, error) {
 		base: base, cancel: cancel,
 		turns: map[uuid.UUID]*turn{}, running: map[uuid.UUID]int{},
 		streaming: map[uuid.UUID]int{}, attempts: map[uuid.UUID]*attempt{},
+	}
+	// AN OWN ADDRESS THAT NAMES NO HOST is one browser_open cannot keep from
+	// opening, so it is said rather than dropped in silence.
+	var dropped []string
+	s.ownHosts, dropped = ownHostsOf(d.OwnURLs)
+	for _, raw := range dropped {
+		s.log.Warn("assistant_own_url_unread", "url", redact.Secrets(raw),
+			"detail", "names no host, so browser_open does not know it as the engine's own")
 	}
 	s.reaperWG.Add(1)
 	go s.reapLoop()

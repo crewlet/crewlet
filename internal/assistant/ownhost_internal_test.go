@@ -10,8 +10,12 @@ import "testing"
 // this fails.
 func TestTheDeploymentsOwnHostsIncludeEveryArtifactHost(t *testing.T) {
 	t.Parallel()
-	own := ownHostsOf([]string{"https://crewlet.example.com", "",
-		"https://{artifact}-art.files.example.net:8443", " https://Hooks.Example.org/ "})
+	own, dropped := ownHostsOf([]string{"https://crewlet.example.com", "",
+		"https://{artifact}-art.files.example.net:8443", " https://Hooks.Example.org/ ",
+		"crewlet.example.com", "https://{artifact}"})
+	if len(dropped) != 2 || dropped[0] != "crewlet.example.com" || dropped[1] != "https://{artifact}" {
+		t.Errorf("the addresses naming no host = %q, want the two set without one", dropped)
+	}
 	for host, want := range map[string]bool{
 		"crewlet.example.com":                true,
 		"hooks.example.org":                  true,

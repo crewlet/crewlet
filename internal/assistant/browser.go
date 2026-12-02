@@ -550,25 +550,34 @@ func (s *surface) openSite(ctx context.Context, tool catalog.Tool, args map[stri
 // (an origin per artifact) the suffix every artifact's host ends in.
 type ownHosts struct{ exact, suffixes []string }
 
-// ownHostsOf reads the deployment's own addresses, those that name a host.
-func ownHostsOf(urls []string) ownHosts {
+// ownHostsOf reads the deployment's own addresses, an empty one being an
+// address not set, and answers those set that name no host, which it drops.
+// A template is read with a label of a real one's length and alphabet
+// ([config.ArtifactSampleLabel]), as the configuration checked it.
+func ownHostsOf(urls []string) (ownHosts, []string) {
 	var out ownHosts
+	var dropped []string
+	sample := config.ArtifactSampleLabel()
 	for _, raw := range urls {
 		raw = strings.TrimSpace(raw)
-		perArtifact := strings.Contains(raw, config.ArtifactPlaceholder)
-		u, err := url.Parse(strings.Replace(raw, config.ArtifactPlaceholder, "a", 1))
-		if err != nil || u.Host == "" {
+		if raw == "" {
 			continue
 		}
-		switch key := catalog.HostKey(u.Host); {
-		case key == "":
+		perArtifact := strings.Contains(raw, config.ArtifactPlaceholder)
+		key := ""
+		if u, err := url.Parse(strings.Replace(raw, config.ArtifactPlaceholder, sample, 1)); err == nil {
+			key = catalog.HostKey(u.Host)
+		}
+		switch {
+		case key == "" || (perArtifact && !(strings.HasPrefix(key, sample) && len(key) > len(sample))):
+			dropped = append(dropped, raw)
 		case !perArtifact:
 			out.exact = append(out.exact, key)
-		case strings.HasPrefix(key, "a") && len(key) > 1:
-			out.suffixes = append(out.suffixes, key[1:])
+		default:
+			out.suffixes = append(out.suffixes, key[len(sample):])
 		}
 	}
-	return out
+	return out, dropped
 }
 
 // has reports whether key is one of the hosts.
