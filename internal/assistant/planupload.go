@@ -182,7 +182,7 @@ func (s *Service) planNow(ctx context.Context, read exec.Grant, t assistantdomai
 	if err != nil {
 		return "", nil
 	}
-	next := plan.Next(card, asked.desktop)
+	next := plan.Next(card, askedOf(asked.desktop, asked.held, card))
 	if next == "" {
 		return "", &card
 	}
@@ -241,7 +241,7 @@ func (t *turn) onPlan(card *wire.PlanCard) {
 // (a vendor page's address, or a screen's); "" otherwise.
 func (t *turn) planCarries(target string) string {
 	t.mu.Lock()
-	card, desktop := t.activePlan, t.desktop
+	card := t.activePlan
 	t.mu.Unlock()
 	if card == nil {
 		return ""
@@ -252,7 +252,7 @@ func (t *turn) planCarries(target string) string {
 		return ""
 	case s.Outside != nil && s.Outside.URL == target, s.Open != nil && s.Open.Href == target,
 		s.Change != nil && s.Change.Screen != nil && s.Change.Screen.Href == target:
-		return plan.Next(*card, desktop)
+		return plan.Next(*card, t.asked(*card))
 	}
 	return ""
 }

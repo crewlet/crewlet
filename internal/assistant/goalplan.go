@@ -93,7 +93,7 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 	s.t.emitCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &card}, nil)
 	s.t.onPlan(&card)
 	return toolloop.ToolResult{Output: "A plan card is shown to the person; the plan's id is " +
-		card.PlanID.String() + ". " + plan.Said(card) + "\n" + plan.Next(card, s.t.desktop) +
+		card.PlanID.String() + ". " + plan.Said(card) + "\n" + plan.Next(card, s.t.asked(card)) +
 		"\nSay in a sentence where it stands and its " +
 		"next step by its title; never list the steps. When the next step is a change, prepare it " +
 		"with do_plan_step; every other step is the person's, and the card shows them how."}, nil

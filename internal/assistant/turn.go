@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/live"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
@@ -142,6 +143,27 @@ type turn struct {
 	// desktop is a question asked from the desktop app, whose browser works
 	// a plan step from its button ([wire.TurnRequest.DesktopBrowser]).
 	desktop bool
+	// held are where the files the conversation's plan steps downloaded are
+	// now ([wire.TurnRequest.HeldFiles]).
+	held []wire.HeldFile
+}
+
+// asked is what this turn's question says about where the person works card
+// from ([plan.Asked]).
+func (t *turn) asked(card wire.PlanCard) plan.Asked {
+	return askedOf(t.desktop, t.held, card)
+}
+
+// askedOf is [plan.Asked] for card, from the app and the held files a
+// question reported: only card's own files count.
+func askedOf(desktop bool, held []wire.HeldFile, card wire.PlanCard) plan.Asked {
+	at := plan.Asked{Desktop: desktop, Held: map[string]wire.HeldFileWhere{}}
+	for _, f := range held {
+		if f.PlanID == card.PlanID {
+			at.Held[f.Step] = f.Where
+		}
+	}
+	return at
 }
 
 // write is the record caller for this segment, with no step yet.

@@ -560,7 +560,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		t.workOn(browser)
 		t.subjects = append(t.subjects, browser.Integration)
 	}
-	t.question, t.desktop = ts.Input, ts.DesktopBrowser
+	t.question, t.desktop, t.held = ts.Input, ts.DesktopBrowser, ts.HeldFiles
 	t.seePerson(history.Messages, input, ts.Page)
 	t.brief.on = briefing
 	var chip *wire.PageChip

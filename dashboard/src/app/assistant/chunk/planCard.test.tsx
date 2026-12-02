@@ -47,6 +47,8 @@ const { SCREEN_SCROLL_ID } = await import("~/lib/scroller.ts");
 const { fileReleased, fileSaved, resetHandoffForTest, waitingFile } =
   await import("~/lib/desktop/handoff.ts");
 const { installDesktop, removeDesktop, routeFile } = await import("~/test/desktopApp.ts");
+const { appStoreConnectIdentityAnswer } =
+  await import("~/routes/settings/integrations/access/fixtures.ts");
 const { bindTurn, holdScope } = await import("~/lib/desktop/scopes.ts");
 const { noteWaiting, resetWaitingForTest } = await import("~/lib/desktop/waiting.ts");
 
@@ -641,6 +643,7 @@ test("a check still in progress reads checking and can be checked again", async 
 test("a step at the vendor is worked in the desktop app's browser only where the app offers it", async () => {
   const withBrowser: AssistantPlanCard = {
     ...plan,
+    mode: "auto",
     steps: plan.steps.map((s) =>
       s.id === "reader" ? { ...s, browser: { sites: ["play.google.com"], url: users } } : s,
     ),
@@ -969,4 +972,164 @@ test("a key step says where its downloaded file is: held by the app, copied, or 
   ).toBeTruthy();
   expect(within(step).queryByRole("button", { name: "Save a copy to Downloads" })).toBeNull();
   removeDesktop();
+});
+
+// ONE UPFRONT CHOICE, EACH MODE ITS OWN ACTIONS: a plan the desktop browser can
+// work asks first (Let Crewlet do it, recommended, or Guide me) and offers no
+// step's button before the choice; Crewlet's mode offers the browser and no
+// link to open the page; the guide offers the link and I've done it, and no
+// browser. The choice is the engine's to keep, and can be switched.
+// Mutation: draw a step's buttons before the choice, or both modes' actions
+// side by side, and this fails.
+test("a plan the desktop browser can work asks how to work it first, and each mode draws its own actions", async () => {
+  const unchosen: AssistantPlanCard = {
+    ...plan,
+    steps: plan.steps.map((s) =>
+      s.id === "reader" ? { ...s, browser: { sites: ["play.google.com"], url: users } } : s,
+    ),
+  };
+  let now = unchosen;
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = { ...unchosen, mode: body.mode };
+    return now;
+  });
+  installDesktop(["browser.begin"]);
+  try {
+    draw(unchosen, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    const choice = await screen.findByRole("group", { name: "How to work this plan" });
+    expect(
+      within(choice).getByRole("button", { name: /Let Crewlet do it.*Recommended/ }),
+    ).toBeTruthy();
+    const step = stepItem("Invite the company reader");
+    expect(within(step).queryByRole("button", { name: "Do this in my browser" })).toBeNull();
+    expect(within(step).queryByRole("button", { name: /I've done it/ })).toBeNull();
+    expect(within(step).queryByRole("link", { name: /Open in new tab/ })).toBeNull();
+
+    fireEvent.click(within(choice).getByRole("button", { name: /Let Crewlet do it/ }));
+    await waitFor(() =>
+      expect(call).toHaveBeenCalledWith(
+        "POST /assistant/cards/{id}/plan/mode",
+        expect.objectContaining({ mode: "auto" }),
+        expect.anything(),
+      ),
+    );
+    const auto = stepItem("Invite the company reader");
+    expect(await within(auto).findByRole("button", { name: "Do this in my browser" })).toBeTruthy();
+    expect(within(auto).queryByRole("link", { name: /Open in new tab/ })).toBeNull();
+    expect(within(auto).queryByRole("button", { name: /I've done it/ })).toBeNull();
+
+    fireEvent.click(within(choice).getByRole("button", { name: /Guide me/ }));
+    const guided = stepItem("Invite the company reader");
+    expect(await within(guided).findByRole("link", { name: /Open in new tab/ })).toBeTruthy();
+    expect(within(guided).getByRole("button", { name: /I've done it/ })).toBeTruthy();
+    expect(within(guided).queryByRole("button", { name: "Do this in my browser" })).toBeNull();
+  } finally {
+    removeDesktop();
+  }
+});
+
+// SAVE THE KEY, FROM THE STEP ITSELF: the key the browser step downloaded for
+// an agent's identity is saved through that sheet's own save, with no sheet
+// opened, the step-up asked inline in the step and the request replayed, and
+// the app hears it was taken once the engine says the identity works.
+// Mutation: open the sheet, ask the step-up in a dialog, or tell the app
+// before the verdict, and this fails.
+test("Save the key saves the downloaded key through the sheet's own save, a step-up asked in the step", async () => {
+  const identityLink =
+    "#/company/integrations/app_store_connect?tab=agents&seat=growth&do=identity";
+  const keyPlan: AssistantPlanCard = {
+    ...plan,
+    source: "goal",
+    kind: undefined,
+    mode: "auto",
+    steps: [
+      {
+        id: "make-key",
+        title: "Make a new team key at Apple",
+        where: "App Store Connect",
+        kind: "outside",
+        state: "done",
+        outside: { ...plan.steps[2]!.outside!, integration: "app_store_connect" },
+        browser: { sites: ["appstoreconnect.apple.com"], url: users, upload: "hand-in" },
+      },
+      {
+        id: "hand-in",
+        title: "Hand the key to Crewlet",
+        where: "Crewlet",
+        kind: "crewlet",
+        state: "next",
+        open: {
+          label: "the agent's App Store Connect identity",
+          screen: "integration-agent-action",
+          href: identityLink,
+        },
+      },
+    ],
+  };
+  call.mockResolvedValue(keyPlan);
+  const app = installDesktop(["browser.begin", "file.taken", "file.get"]);
+  routeFile(
+    { kind: "app_store_connect", field: "identity:growth", plan: plan.plan_id, step: "hand-in" },
+    "-----BEGIN PRIVATE KEY-----",
+  );
+  const posted: string[] = [];
+  let refused = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://engine.test").pathname;
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "GET" && path === "/setup/integrations/app_store_connect/access") {
+        return new Response(JSON.stringify(appStoreConnectIdentityAnswer("none")), { status: 200 });
+      }
+      if (method === "POST" && path === "/auth/step-up") {
+        posted.push("step-up");
+        return new Response(JSON.stringify({ login: "ana" }), { status: 200 });
+      }
+      if (method === "POST" && path.endsWith("/access/seats/growth/app_store_connect/identity")) {
+        posted.push(String(init?.body));
+        if (!refused) {
+          refused = true;
+          return new Response(
+            JSON.stringify({
+              error: "step_up_required",
+              message: "Confirm it’s you.",
+              window: "step_up",
+            }),
+            { status: 403 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            verdict: { outcome: "works", summary: "Apple accepts Growth's own key." },
+            access: appStoreConnectIdentityAnswer("ready"),
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    }),
+  );
+  try {
+    draw(keyPlan, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    const step = await waitFor(() => stepItem("Hand the key to Crewlet"));
+    expect(within(step).queryByRole("button", { name: /Open the agent's/ })).toBeNull();
+    fireEvent.click(within(step).getByRole("button", { name: "Save the key" }));
+    const form = await within(step).findByRole("form", { name: "Confirm it’s you" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.change(within(form).getByLabelText("Password"), { target: { value: "s3cret" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
+    expect(posted[0]).toBe(posted[2]);
+    expect(posted[1]).toBe("step-up");
+    expect(JSON.parse(posted[0]!)).toMatchObject({
+      way: "handed_in",
+      file_name: "AuthKey_7KQ4M2ZX9P.p8",
+      id: "7KQ4M2ZX9P",
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  } finally {
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
 });

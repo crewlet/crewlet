@@ -26,6 +26,7 @@ import type {
   AccessSeatAction,
 } from "~/contract/access.ts";
 import { pathSegment, rest, RestError } from "~/protocol/rest.ts";
+import type { StepUpConfirmer } from "~/protocol/signin.ts";
 import { useRest, type RestResult } from "~/lib/useRest.ts";
 import { asSentence } from "~/lib/format.ts";
 import { managedBlock } from "~/lib/useWriteAccess.ts";
@@ -78,22 +79,40 @@ export const accessApi = {
    * for the engine to check and seal. A refusal says why beside the field; the
    * value is never echoed.
    */
-  credential: async (kind: string, handle: string, lane: string, value: string) =>
-    (await rest.post(
-      `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/credential`,
-      { value },
-    )) as AccessCredentialAnswer,
+  credential: async (
+    kind: string,
+    handle: string,
+    lane: string,
+    value: string,
+    options: { confirmStepUp?: StepUpConfirmer } = {},
+  ) =>
+    (
+      await rest.request(
+        "POST",
+        `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/credential`,
+        { body: { value }, ...options },
+      )
+    ).body as AccessCredentialAnswer,
   /**
    * An agent's own identity at the vendor, checked before Crewlet keeps it: a
    * key or token a person made there, or one Crewlet makes (`made`). The
    * engine writes the agent's identity setting as it goes; what was handed in
    * is never echoed.
    */
-  identity: async (kind: string, handle: string, lane: string, body: IdentityRequest) =>
-    (await rest.post(
-      `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/identity`,
-      body,
-    )) as AccessCredentialAnswer,
+  identity: async (
+    kind: string,
+    handle: string,
+    lane: string,
+    body: IdentityRequest,
+    options: { confirmStepUp?: StepUpConfirmer } = {},
+  ) =>
+    (
+      await rest.request(
+        "POST",
+        `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/identity`,
+        { body, ...options },
+      )
+    ).body as AccessCredentialAnswer,
   /** The agent back on the company's identity, its own given up. */
   useCompany: async (kind: string, handle: string, lane: string) =>
     (await rest.del(

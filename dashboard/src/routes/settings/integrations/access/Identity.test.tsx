@@ -8,7 +8,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, expect, test, vi } from "vitest";
 import { LayerHost } from "@crewlethq/ui";
 import type { AccessIdentity, AccessIdentityGuide, AccessSeat } from "~/contract/access.ts";
-import { IdentityBox, IdentitySheet, handInOf, identityRequest, verdictOf } from "./Identity.tsx";
+import { IdentityBox, IdentitySheet, verdictOf } from "./Identity.tsx";
+import { handInOf, identityRequest } from "./identitySave.ts";
 
 afterEach(cleanup);
 

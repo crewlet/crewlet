@@ -28,7 +28,7 @@ func planNow(t *testing.T, f *assistanttest.Rig, card uuid.UUID, grant string) w
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := f.Svc.Plan(ctx, f.Person, c, f.Grant(grant), assistant.PlanRead, "", "")
+	plan, err := f.Svc.Plan(ctx, f.Person, c, f.Grant(grant), assistant.PlanRead, "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,13 +149,16 @@ func TestAnAnswerLeavingItsBrowserStepOpenIsSentBack(t *testing.T) {
 
 // THE DESKTOP HINT CHANGES WORDS, NEVER TOOLS (ADR-0186). A question asked
 // from the desktop app about a plan whose current step works in the browser
-// is told that step and its button, and is offered no browser tool: only the
-// person's press binds a turn to a scope. Asked from a browser, the same
-// question is told to do the step at the vendor. Mutation: offer browser
-// tools on the hint, or drop the hint's words, and this fails.
+// is told first that the person chooses how to work the plan, then, once they
+// chose Let Crewlet do it, that step and its button, and is offered no
+// browser tool: only the person's press binds a turn to a scope. Asked from a
+// browser, the same question is told to do the step at the vendor. Mutation:
+// offer browser tools on the hint, drop the hint's words, or name a step's
+// button before a mode is chosen, and this fails.
 func TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool(t *testing.T) {
 	t.Parallel()
-	f, _, _ := browserRig(t, evals.Say("Press Do this in my browser on that step."),
+	f, _, card := browserRig(t, evals.Say("Choose how to work the plan first."),
+		evals.Say("Press Do this in my browser on that step."),
 		evals.Say("Do it at App Store Connect."))
 	ask := func(name string, desktop bool) string {
 		before := len(f.Model.Requests())
@@ -174,6 +177,28 @@ func TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool(t *testing.T) {
 		}
 		msgs := f.Model.Requests()[before].Messages
 		return msgs[len(msgs)-1].Content
+	}
+	unchosen := ask("unchosen", true)
+	if !strings.Contains(unchosen, "has not chosen how to work the plan yet") ||
+		!strings.Contains(unchosen, "“"+wire.PlanLabelAuto+"”") || strings.Contains(unchosen,
+		"press “"+wire.PlanLabelBrowser+"”") {
+		t.Errorf("a desktop question before a mode was chosen was told:\n%s", unchosen)
+	}
+	c, err := f.Svc.PlanCardOf(t.Context(), f.Person, card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Svc.Plan(t.Context(), f.Person, c, f.Grant("fast"), assistant.PlanChooseMode,
+		"", "fast", "key-fast"); !errors.Is(err, assistant.ErrPlanStep) {
+		t.Errorf("a mode the plan has no word for answers %v, want ErrPlanStep", err)
+	}
+	chosen, err := f.Svc.Plan(t.Context(), f.Person, c, f.Grant("mode"), assistant.PlanChooseMode,
+		"", wire.PlanAuto, "key-mode")
+	if err != nil || chosen.Mode != wire.PlanAuto {
+		t.Fatalf("choose Let Crewlet do it: %+v, %v", chosen.Mode, err)
+	}
+	if again := planNow(t, f, card, "reread"); again.Mode != wire.PlanAuto {
+		t.Errorf("the plan read again is in mode %q, want the one chosen", again.Mode)
 	}
 	desktop := ask("desktop", true)
 	if !strings.Contains(desktop, "The person is on step “Generate a team API key” (App Store Connect): "+

@@ -59,6 +59,7 @@ import type {
   AssistantOpenInAppCard,
   AssistantOpenOutsideCard,
   AssistantPlanCard,
+  AssistantPlanMode,
   AssistantPageContext,
   AssistantPageContextEvent,
   AssistantProposalAnswer,
@@ -436,9 +437,10 @@ export function isProposalDigest(digest: string): boolean {
  * gives: the one table the drawer's requests are typed by, so a route and its
  * shapes are named together once.
  */
-/** A move on a setup plan's step; `step` is empty for a stop. */
+/** A move on a plan's step; `step` is empty for a stop and a mode, which names `mode`. */
 export interface AssistantPlanMove extends AssistantVersioned {
   step: string;
+  mode?: AssistantPlanMode;
 }
 
 export interface AssistantRoutes {
@@ -484,6 +486,11 @@ export interface AssistantRoutes {
     answer: AssistantPlanCard;
   };
   "POST /assistant/cards/{id}/plan/stop": {
+    body: AssistantPlanMove;
+    answer: AssistantPlanCard;
+  };
+  /** How the person works a plan the desktop browser can do: Let Crewlet do it, or Guide me. */
+  "POST /assistant/cards/{id}/plan/mode": {
     body: AssistantPlanMove;
     answer: AssistantPlanCard;
   };

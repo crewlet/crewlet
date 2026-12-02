@@ -192,7 +192,7 @@ func TestABrowserStepsSitesComeOnlyFromTheVendorsAllowlist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := f.Svc.Plan(ctx, admin, c, f.Grant("read"), assistant.PlanRead, "", "")
+	plan, err := f.Svc.Plan(ctx, admin, c, f.Grant("read"), assistant.PlanRead, "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

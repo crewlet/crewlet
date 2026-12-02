@@ -90,22 +90,15 @@ import {
   ScopeDialog,
 } from "./Dialogs.tsx";
 import { HandoffSheet } from "./HandoffSheet.tsx";
+import { saveIdentity, settleHanded } from "./identitySave.ts";
 import {
   fileFilled,
-  fileSaved,
   heldFile,
   identitySlot,
-  letGo,
   readFile,
   type HandedFile,
 } from "~/lib/desktop/handoff.ts";
-import {
-  IdentityBox,
-  IdentitySheet,
-  identityActs,
-  identityRequest,
-  verdictOf,
-} from "./Identity.tsx";
+import { IdentityBox, IdentitySheet, identityActs, verdictOf } from "./Identity.tsx";
 import type { AgentArrival, SeatLinkAction } from "../address.ts";
 import {
   accessWords,
@@ -480,9 +473,8 @@ export const AgentsAccess = memo(function AgentsAccess({
     }
   };
 
-  // AN AGENT'S OWN IDENTITY: a credential the lane seals for the seat (Expo's
-  // robot token) goes to the seat's credential route, every other identity
-  // to its own; both answer the verdict and the tab as it now stands.
+  // AN AGENT'S OWN IDENTITY, saved the one way (`identitySave.ts`), which a
+  // plan step's Save the key shares: the verdict and the tab as it now stands.
   const checkIdentity = async (
     seat: AccessSeat,
     lane: Lane,
@@ -491,12 +483,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     const key = keyOf(seat, lane);
     setChecking((s) => new Set(s).add(key));
     try {
-      const saved = seat.lanes[lane.key];
-      const body = await identityRequest(brought);
-      const { verdict, access } =
-        saved?.hand_in && body.value !== undefined
-          ? await accessApi.credential(kind, seat.handle, lane.key, body.value)
-          : await accessApi.identity(kind, seat.handle, lane.key, body);
+      const { verdict, access } = await saveIdentity({ kind, seat, lane: lane.key }, brought);
       adopt(access);
       return verdictOf(verdict);
     } catch (err) {
@@ -1272,8 +1259,7 @@ export const AgentsAccess = memo(function AgentsAccess({
             // SAVED AND CHECKED AS HANDED: the app drops its own copy, and keeps
             // it where the person chose another file.
             const handed = identifying.handed;
-            if (verdict.ok && handed && brought.file === handed.file) fileSaved(handed.held);
-            else if (verdict.ok && handed) letGo(handed.held);
+            if (handed) settleHanded(handed.held, brought.file, handed.file, verdict.ok);
             return verdict;
           }}
         />

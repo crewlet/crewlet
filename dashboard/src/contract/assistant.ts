@@ -757,6 +757,9 @@ export type AssistantPlanStepState =
 /** What a step's check came to; `pending` is a thing still in progress at the vendor. */
 type AssistantPlanCheckOutcome = "done" | "missing" | "unchecked" | "pending" | "attested";
 
+/** Let Crewlet do it (`auto`) or Guide me (`guide`): how the person works a plan. */
+export type AssistantPlanMode = "auto" | "guide";
+
 /** Where a plan's steps come from: an integration's own setup, or a goal Ask Crewlet composed. */
 type AssistantPlanSource = "setup" | "goal";
 
@@ -785,6 +788,8 @@ export interface AssistantPlanCard {
   stopped: boolean;
   /** The surface whose words the turn had read before it wrote these steps. */
   taint?: AssistantTaintSource;
+  /** How the person chose to work a plan the desktop browser can do; absent before they choose. */
+  mode?: AssistantPlanMode;
 }
 
 /** What one revision of a goal plan changed, and why. */

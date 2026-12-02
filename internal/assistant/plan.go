@@ -35,10 +35,13 @@ const (
 	PlanSkipStep PlanMove = "skip"
 	// PlanStop stops the plan; what was saved stays saved.
 	PlanStop PlanMove = "stop"
+	// PlanChooseMode records how the person works the plan ([wire.PlanMode]),
+	// which they may change at any time.
+	PlanChooseMode PlanMove = "mode"
 )
 
 // PlanMoves are the moves a card's route takes.
-var PlanMoves = []PlanMove{PlanCheckStep, PlanSkipStep, PlanStop}
+var PlanMoves = []PlanMove{PlanCheckStep, PlanSkipStep, PlanStop, PlanChooseMode}
 
 // ErrPlanStep is a move the plan refuses: a step it does not have, or a skip
 // of a step the setup needs.
@@ -75,7 +78,7 @@ func (s *Service) PlanCardOf(ctx context.Context, p iam.Principal, id uuid.UUID)
 // through read: a setup plan rebuilt from the setup, a goal plan's steps
 // as last drawn with each one's state read again.
 func (s *Service) Plan(ctx context.Context, p iam.Principal, card assistantdomain.Card, read exec.Grant,
-	move PlanMove, step, key string) (wire.PlanCard, error) {
+	move PlanMove, step string, mode wire.PlanMode, key string) (wire.PlanCard, error) {
 
 	t, err := s.transcripts.Transcript(ctx, p.ID, card.Conversation)
 	if err != nil {
@@ -92,13 +95,19 @@ func (s *Service) Plan(ctx context.Context, p iam.Principal, card assistantdomai
 	if state.Stopped {
 		return wire.PlanCard{}, fmt.Errorf("%w: the plan is stopped; ask again to start it anew", ErrPlanStep)
 	}
-	if move != PlanStop && i < 0 {
+	if move != PlanStop && move != PlanChooseMode && i < 0 {
 		return wire.PlanCard{}, fmt.Errorf("%w: the plan has no step %q", ErrPlanStep, step)
 	}
 	var apply func(*assistantdomain.PlanState)
 	switch move {
 	case PlanStop:
 		apply = func(st *assistantdomain.PlanState) { st.Stopped = true }
+	case PlanChooseMode:
+		if !mode.Valid() {
+			return wire.PlanCard{}, fmt.Errorf("%w: mode is %q or %q, not %q", ErrPlanStep,
+				wire.PlanAuto, wire.PlanGuide, mode)
+		}
+		apply = func(st *assistantdomain.PlanState) { st.Mode = mode }
 	case PlanSkipStep:
 		if at[i].State != wire.PlanOptional {
 			return wire.PlanCard{}, fmt.Errorf("%w: %q is needed, so it cannot be skipped",
@@ -137,7 +146,9 @@ func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdoma
 	card wire.PlanCard, state assistantdomain.PlanState) (wire.PlanCard, error) {
 
 	if card.Source == wire.PlanFromSetup {
-		return s.buildPlan(ctx, read, card.PlanID, card.Kind, state)
+		built, err := s.buildPlan(ctx, read, card.PlanID, card.Kind, state)
+		built.Mode = state.Mode
+		return built, err
 	}
 	facts := plan.Facts{Proposals: proposalStates(t), Setups: map[string]bool{},
 		Ready: s.readyFacts(ctx, read, card, state)}
@@ -155,7 +166,9 @@ func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdoma
 		}
 		facts.Setups[step.Integration] = plan.SetupDone(setup)
 	}
-	return plan.Evaluate(card, state, facts), nil
+	out := plan.Evaluate(card, state, facts)
+	out.Mode = state.Mode
+	return out, nil
 }
 
 // buildPlan reads kind's setup and vendor pages through read and builds its

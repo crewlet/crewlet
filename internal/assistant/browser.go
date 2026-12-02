@@ -87,7 +87,7 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 	if plan.Active(t) != card.Card.Plan.PlanID {
 		return nil, fmt.Errorf("%w: a newer plan replaced this one", ErrBrowserStep)
 	}
-	built, err := s.Plan(ctx, p, card, read, PlanRead, "", "")
+	built, err := s.Plan(ctx, p, card, read, PlanRead, "", "", "")
 	if err != nil {
 		return nil, err
 	}

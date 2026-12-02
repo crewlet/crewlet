@@ -39,7 +39,27 @@ type PlanCard struct {
 	// had read before it composed or revised a goal plan, absent for none:
 	// each step that revision wrote says so.
 	Taint provenance.Source `json:"taint,omitempty"`
+	// Mode is how the person chose to work a plan whose steps the desktop
+	// browser can do, absent before they choose.
+	Mode PlanMode `json:"mode,omitempty"`
 }
+
+// PlanMode is how the person works a plan: Crewlet works each step it can in
+// the desktop browser or in Crewlet, the person approving and signing in
+// ([PlanAuto]), or the person does each step, guided by its words and links
+// ([PlanGuide]). Neither weakens a gate: every browser step still starts at
+// the person's press, and every change still waits on its approval.
+type PlanMode string
+
+const (
+	// PlanAuto is "Let Crewlet do it".
+	PlanAuto PlanMode = "auto"
+	// PlanGuide is "Guide me".
+	PlanGuide PlanMode = "guide"
+)
+
+// Valid reports whether m is a mode this build knows.
+func (m PlanMode) Valid() bool { return m == PlanAuto || m == PlanGuide }
 
 // PlanSource is where a plan's steps come from.
 type PlanSource string

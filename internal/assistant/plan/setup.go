@@ -536,30 +536,56 @@ func Current(plan wire.PlanCard) (wire.PlanStep, bool) {
 	return wire.PlanStep{}, false
 }
 
-// Next is what the person does now on plan's card, in the card's own words:
-// the current step by its title and the one button to press on it. desktop
-// is a person in the desktop app, whose browser works a step from its
-// button. "" where no step is current.
-func Next(plan wire.PlanCard, desktop bool) string {
+// Asked is what a question says about where the person works the plan from:
+// the desktop app, whose browser can work its outside steps, and where the
+// files its browser steps downloaded are now, by the step whose page takes
+// each.
+type Asked struct {
+	Desktop bool
+	Held    map[string]wire.HeldFileWhere
+}
+
+// Next is what the person does now on plan, in the card's own words, as the
+// model names it: the current step and the one button to press on it, in the
+// mode they chose ([wire.PlanMode]). A plan the desktop browser can work and
+// whose mode is not chosen yet asks for that choice first, since its steps
+// show no button before it. "" where nothing is current.
+func Next(plan wire.PlanCard, at Asked) string {
 	s, ok := Current(plan)
 	if !ok {
 		return ""
 	}
 	quote := func(label string) string { return "“" + label + "”" }
+	browsable := at.Desktop && slices.ContainsFunc(plan.Steps, func(s wire.PlanStep) bool {
+		return s.Browser != nil
+	})
+	if browsable && !plan.Mode.Valid() {
+		return fmt.Sprintf("The person is on step “%s” (%s), and has not chosen how to work the "+
+			"plan yet: the card asks first, %s or %s, and shows no step's button until they choose.",
+			s.Title, s.Where, quote(wire.PlanLabelAuto), quote(wire.PlanLabelGuide))
+	}
+	auto := browsable && plan.Mode == wire.PlanAuto
 	open := ""
 	if s.Open != nil {
 		open = quote(wire.PlanLabelOpen + " " + s.Open.Label)
 	}
+	// A KEY A BROWSER STEP DOWNLOADED FOR AN AGENT'S IDENTITY SHEET is saved
+	// from its own step in Crewlet's hands, while the app holds it.
+	keyStep := slices.ContainsFunc(plan.Steps, func(from wire.PlanStep) bool {
+		return from.Browser != nil && from.Browser.Upload == s.ID && from.Browser.Field == ""
+	})
 	var act string
 	switch {
-	case s.Kind == wire.PlanOutside && desktop && s.Browser != nil:
+	case s.Kind == wire.PlanOutside && auto && s.Browser != nil:
 		act = "press " + quote(wire.PlanLabelBrowser) + " on it (one press; the desktop app asks " +
-			"them to allow it), or do it at " + s.Where + " themselves and press " + quote(wire.PlanLabelDone)
+			"them to allow it)"
 	case s.Kind == wire.PlanOutside:
 		act = "do it at " + s.Where + " from the page the step links, then press " + quote(wire.PlanLabelDone)
 	case s.Kind == wire.PlanHandOff:
 		act = "press " + quote(wire.PlanLabelShowField) + ", paste the value there and save it with " +
 			"the form's own button"
+	case s.Kind == wire.PlanCheckStep && auto:
+		act = "nothing: Crewlet runs its check on its own"
 	case s.Kind == wire.PlanCheckStep:
 		act = "press " + quote(wire.PlanLabelCheck)
 	case s.Kind == wire.PlanChangeStep && plan.Source == wire.PlanFromSetup:
@@ -570,6 +596,9 @@ func Next(plan wire.PlanCard, desktop bool) string {
 		act = "press " + quote(wire.PlanLabelPrepare)
 	case s.Kind == wire.PlanWait:
 		act = "nothing: it comes back on its own"
+	case keyStep && auto && at.Held[s.ID] == wire.HeldInApp:
+		act = "press " + quote(wire.PlanLabelSaveKey) + " on it: one press saves the key the browser " +
+			"step downloaded, with no sheet to open"
 	case open != "" && s.Kind == wire.PlanCrewlet:
 		act = "press " + open + ", do it there, then " + quote(wire.PlanLabelDone)
 	case open != "":

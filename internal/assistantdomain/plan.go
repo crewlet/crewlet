@@ -30,6 +30,8 @@ type PlanState struct {
 	// Runs are how each step's latest run in the person's desktop browser
 	// ended it through browser_end, by step id (ADR-0186).
 	Runs map[string]wire.PlanRun `json:"runs,omitempty"`
+	// Mode is how the person chose to work the plan, empty before they choose.
+	Mode wire.PlanMode `json:"mode,omitempty"`
 	// Extra are the keys a newer build wrote that this one has no home for,
 	// written back on its next move (internal/jsoncarry): the plans are sealed
 	// text no record version sees, so a move made during a rolling upgrade
