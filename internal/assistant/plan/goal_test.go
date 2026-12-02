@@ -561,3 +561,27 @@ func TestAStepIsWatchedOnlyWhereThePlanCanSeeItDone(t *testing.T) {
 			setupWatch)
 	}
 }
+
+// A PLAN WRITTEN AFTER OUTSIDE TEXT STAYS SO THROUGH EVERY LATER REVISION: a
+// revision a clean turn makes keeps the plan's taint, so the dashboard never
+// saves a key by itself on a plan a page once shaped, however it was revised
+// since. Mutation: take a revision's taint from its own turn alone, and the
+// clean revision drops it.
+func TestATaintOutlivesAnyLaterRevision(t *testing.T) {
+	t.Parallel()
+	read := goal(variable())
+	read.Taint = provenance.SourceWebPage
+	first, err := plan.Compose(t.Context(), read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean := goal(variable()[:1])
+	clean.ID = first.PlanID
+	next, err := plan.Revise(t.Context(), first, clean, "no cap after all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Taint != provenance.SourceWebPage {
+		t.Errorf("a clean revision of a tainted plan reads taint %q, want it kept", next.Taint)
+	}
+}

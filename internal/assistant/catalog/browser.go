@@ -24,11 +24,12 @@ import (
 )
 
 // THE PERSON'S DESKTOP BROWSER (ADR-0186): offered on a turn bound to a plan
-// step's scope, which the person's click started; each call runs in the tab
-// holding that scope, and the scope is never an argument. NO ADDRESS IS EVER
-// THE MODEL'S IN A PLAN STEP (ADR-0061): the scope opens at the step's own
-// vendor page and moves only by the page's own links, so `navigate` is not
-// offered; signing in and a secret are the person's, through browser_handoff.
+// step's scope, which the app started after the person's Proceed; each call
+// runs in the tab holding that scope, and the scope is never an argument. NO
+// ADDRESS IS EVER THE MODEL'S IN A PLAN STEP (ADR-0061): the scope opens at
+// the step's own vendor page and moves only by the page's own links, so
+// `navigate` is not offered; signing in and a secret are the person's,
+// through browser_handoff.
 // OUTSIDE A PLAN STEP (ADR-0187) the one address the model names is the site
 // it asks to use with browser_open, held to [OpenURL] and opened only once the
 // person allows that one site in the app.

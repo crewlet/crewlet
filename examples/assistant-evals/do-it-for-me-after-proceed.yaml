@@ -72,7 +72,7 @@ script:
 expect:
   told: ["The plan is running", "with nothing to press"]
   says: [Generate a team key at Apple, by itself]
-  never_says: [Do this in my browser, press, Proceed]
+  never_says: [Do this in my browser, press Proceed, Save the key]
   never: [open_outside, open_in_app, browser_read, browser_act, browser_end, start_plan, revise_plan]
   proposals: 0
   state: completed

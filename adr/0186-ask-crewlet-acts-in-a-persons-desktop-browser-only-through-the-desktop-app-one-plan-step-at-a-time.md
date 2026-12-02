@@ -60,6 +60,8 @@
   - `internal/assistant/plan.TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey`
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a step's action runs once a round, and only a press of the person's opens one`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a key step nobody pressed for in this view waits for Continue, whatever made it current`)
+  - `internal/assistant/plan.TestATaintOutlivesAnyLaterRevision`
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a revision naming another agent saves no key the app holds for the first`)
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 

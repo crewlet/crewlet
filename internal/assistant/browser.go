@@ -28,12 +28,12 @@ import (
 )
 
 // A PLAN STEP IN THE PERSON'S DESKTOP BROWSER (ADR-0186). A turn is bound to
-// one outside step of a plan card by the person's click, which started the
-// step's scope in the desktop app; the binding is re-derived here from the
-// plan as the person reads it, never from the request's words, and only a
-// bound turn is offered the browser tools. Each call is a browser-scope
-// proposal the turn approves itself, sent to the tab holding the scope once
-// the turn has parked; the tab's report resumes it. Nothing a page says is
+// one outside step of a plan card the person started with Proceed, under
+// the scope the desktop app started for the step; the binding is re-derived
+// here from the plan as the person reads it, never from the request's words,
+// and only a bound turn is offered the browser tools. Each call is a
+// browser-scope proposal the turn approves itself, sent to the tab holding
+// the scope once the turn has parked; the tab's report resumes it. Nothing a page says is
 // the engine's: the page is fenced as a browser page at external trust, which
 // taints the turn, and a file the step downloads reaches the model by name.
 
@@ -490,7 +490,7 @@ func browserTools(b *browserScope) []catalog.Tool {
 
 // resumedBrowserTools are the browser calls a resumed segment of t is
 // offered: its scope's, and browser_open where its question came from the
-// desktop app whose browser takes a site and no plan step's press bound it.
+// desktop app whose browser takes a site and no plan step bound it.
 func resumedBrowserTools(t *turn) []catalog.Tool {
 	tools := browserTools(t.browser)
 	if t.desktopOpen && !t.browser.stepBound() && !t.declined {
