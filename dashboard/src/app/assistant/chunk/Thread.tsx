@@ -25,7 +25,13 @@
  * EVERY CARD THE ENGINE DREW IS DRAWN. Which links an answer carries is the
  * engine's decision alone (it draws none for a target the active plan's
  * current step carries, and tells the model so), so the model's words about
- * what is on screen are always about what is drawn here.
+ * what is on screen are always about what is drawn here. Every set of cards,
+ * a browser run's included, is drawn through `Answer` (`reads.tsx`), the one
+ * place that splits the reads, which are chips, from the cards.
+ *
+ * ONE TURN THAT CANNOT BE DRAWN COSTS THAT TURN ([TurnBoundary]): it says so,
+ * with Try again and its details to copy, and the rest of the conversation
+ * stays usable.
  *
  * THE THREAD IS A LOG WITH ITS LIVE REGION OFF: a streaming answer is not
  * read out token by token. What is announced, once, through the one polite
@@ -33,12 +39,13 @@
  * waiting on them, a turn stopped.
  */
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { keepFilesOf } from "~/lib/desktop/handoff.ts";
 import { runNeedsYou } from "./plan.tsx";
 import {
   Callout,
   CopyButton,
+  ErrorBoundary,
   MessageBubble,
   RelativeTime,
   RunChip,
@@ -59,6 +66,7 @@ import type {
   AssistantTurnMode,
 } from "~/contract/assistant.ts";
 import { fmtDateTime } from "~/lib/format.ts";
+import { DrawFailed } from "../../boundaries.tsx";
 import { LimitCallout, LimitRemedy } from "~/components/LimitRemedy.tsx";
 import { remedyOf } from "~/protocol/remedy.ts";
 import {
@@ -380,8 +388,12 @@ function Turn({
 
 /**
  * What of a browser run its step does not draw, with no bubble and no run
- * chip: its other cards (a plan it revised). A run of a replaced plan has no
- * step to draw it, so it is drawn here whole, its Your turn and its changes.
+ * chip: its other cards (a plan it revised, a record it read). A run of a
+ * replaced plan has no step to draw it, so it is drawn here whole, its Your
+ * turn and its changes.
+ *
+ * ITS CARDS GO THROUGH `Answer`, as a turn's do: a read the run made is a chip
+ * on the Also looked up line, never a card (`CardBlock` refuses one).
  */
 function RunCards({
   turn,
@@ -395,25 +407,68 @@ function RunCards({
   plans: ThreadPlans;
 }) {
   const inStep = turn.browser?.plan_id === plans.active;
-  const others = turn.cards
-    .filter((c) => proposalOf(c) === null)
-    .map((event) => (
-      <CardBlock
-        key={event.card_id}
-        event={event}
-        local={undefined}
-        on={on}
-        opened={opened.has(event.card_id)}
-        plans={plans}
-      />
-    ));
+  const others = useMemo(() => turn.cards.filter((c) => proposalOf(c) === null), [turn.cards]);
+  const card = (event: AssistantCardEvent) => (
+    <CardBlock
+      key={event.card_id}
+      event={event}
+      local={undefined}
+      on={on}
+      opened={opened.has(event.card_id)}
+      plans={plans}
+    />
+  );
   return (
     <>
       {inStep || !runNeedsYou(turn) ? null : (
         <RunInStep turn={turn} run={undefined} on={on} plans={plans} />
       )}
-      {others}
+      {others.length > 0 ? (
+        <Answer text="" dimmed={false} cards={others} card={card} on={on} />
+      ) : null}
     </>
+  );
+}
+
+/**
+ * One turn's own boundary: a turn that throws is drawn as its question and a
+ * sentence saying its answer could not be shown, with Try again and its
+ * details to copy. A new card or a new phase is a fresh chance to draw it;
+ * the clock is not, so a turn that throws is not redrawn every second.
+ */
+function TurnBoundary({
+  turn,
+  bubble,
+  children,
+}: {
+  turn: TurnView;
+  /** Whether the turn draws its question: every turn but a browser run its plan step draws. */
+  bubble: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <ErrorBoundary
+      resetKey={`${turn.key}/${turn.phase}/${turn.cards.length}/${turn.replies.length}`}
+      fallback={(error, reset) => (
+        <>
+          {bubble ? <MessageBubble from="self">{turn.question}</MessageBubble> : null}
+          <DrawFailed
+            title={bubble ? "This answer could not be shown" : "This step's run could not be shown"}
+            error={error}
+            actions={
+              <Button size="small" variant="secondary" onClick={reset}>
+                Try again
+              </Button>
+            }
+          >
+            The rest of the conversation still works. If this keeps happening, copy the details for
+            a report.
+          </DrawFailed>
+        </>
+      )}
+    >
+      {children}
+    </ErrorBoundary>
   );
 }
 
@@ -515,26 +570,30 @@ export function Thread({
   return (
     <>
       <AuditReads reads={view.auditReads} />
-      {view.turns.map((turn) =>
+      {view.turns.map((turn) => {
         // THE STEP DRAWS ITS RUN, where the thread holds its plan; any other
         // card the run drew (a plan it revised) stays where it came.
-        turn.browser && plans.latest.has(turn.browser.plan_id) ? (
-          <RunCards key={turn.key} turn={turn} on={on} opened={opened} plans={plans} />
-        ) : (
-          <Turn
-            key={turn.key}
-            turn={turn}
-            now={now}
-            on={on}
-            opened={opened}
-            plans={plans}
-            onRetry={onRetry}
-            retryDisabledReason={retryDisabledReason}
-            inBox={turn.key === inBox}
-            technical={technical}
-          />
-        ),
-      )}
+        const inStep = turn.browser !== undefined && plans.latest.has(turn.browser.plan_id);
+        return (
+          <TurnBoundary key={turn.key} turn={turn} bubble={!inStep}>
+            {inStep ? (
+              <RunCards turn={turn} on={on} opened={opened} plans={plans} />
+            ) : (
+              <Turn
+                turn={turn}
+                now={now}
+                on={on}
+                opened={opened}
+                plans={plans}
+                onRetry={onRetry}
+                retryDisabledReason={retryDisabledReason}
+                inBox={turn.key === inBox}
+                technical={technical}
+              />
+            )}
+          </TurnBoundary>
+        );
+      })}
       {reconnecting ? (
         <Callout
           variant="info"

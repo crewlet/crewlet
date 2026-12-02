@@ -64,6 +64,7 @@ import {
   Callout,
   ChatThread,
   EmptyState,
+  ErrorBoundary,
   FileDrop,
   FilePickButton,
   FormField,
@@ -102,6 +103,7 @@ import { useNow } from "~/lib/clock.ts";
 import { rereadViewer, useViewer } from "~/lib/viewer.ts";
 import { layersInUse } from "~/lib/instructions.ts";
 import { useQuery } from "~/lib/useQuery.ts";
+import { DrawFailed } from "../../boundaries.tsx";
 import { href } from "../../router.tsx";
 import { keyRow, matchesRow, pressText } from "../../keymap.ts";
 import { useKeyHints } from "../../layout.ts";
@@ -594,37 +596,63 @@ export function AskThread({
           {a.deleteFailed}
         </Callout>
       ) : null}
-      {a.view.turns.length === 0 ? (
-        <Home
-          name={name}
-          page={a.page}
-          onBrief={a.brief}
-          onAsk={a.ask}
-          onFill={a.fill}
-          now={a.now}
-        />
-      ) : (
-        <Thread
-          view={a.view}
-          now={a.now}
-          opened={a.opened}
-          on={{
-            approve: (proposal) => void approve(proposal),
-            decline: (proposal) => void decline(proposal),
-            prepareAgain: (proposal) => a.ask(prepareAgainQuestion(proposal)),
-            openHere: (target, cardId) => a.openHere(target, cardId),
-            ask: (question) => a.ask(question),
-            askInBrowser: (request, step) => a.askInBrowser(request, step),
-            stopRun: (turnId) => void stopTurn(turnId),
-            undo: undoAction,
-          }}
-          retryDisabledReason={a.disabledReason}
-          inBox={a.inBox}
-          technical={admin}
-          onRetry={(text, _attachments, mode) => (mode === "brief" ? a.brief() : a.ask(text))}
-          onReconnect={reconnect}
-        />
-      )}
+      {/* A THREAD THAT CANNOT BE DRAWN keeps the composer and its ways out: a
+          turn's failure stays in its turn (`Thread.tsx`), and anything else
+          in the thread is caught here, reset by another conversation. */}
+      <ErrorBoundary
+        resetKey={a.view.id ?? ""}
+        fallback={(error, reset) => (
+          <DrawFailed
+            title="This conversation could not be shown"
+            error={error}
+            actions={
+              <>
+                <Button size="small" variant="secondary" onClick={reset}>
+                  Try again
+                </Button>
+                <Button size="small" variant="secondary" onClick={onNew}>
+                  New conversation
+                </Button>
+              </>
+            }
+          >
+            Start a new conversation to keep asking, or try again. If this keeps happening, copy the
+            details for a report.
+          </DrawFailed>
+        )}
+      >
+        {a.view.turns.length === 0 ? (
+          <Home
+            name={name}
+            page={a.page}
+            onBrief={a.brief}
+            onAsk={a.ask}
+            onFill={a.fill}
+            now={a.now}
+          />
+        ) : (
+          <Thread
+            view={a.view}
+            now={a.now}
+            opened={a.opened}
+            on={{
+              approve: (proposal) => void approve(proposal),
+              decline: (proposal) => void decline(proposal),
+              prepareAgain: (proposal) => a.ask(prepareAgainQuestion(proposal)),
+              openHere: (target, cardId) => a.openHere(target, cardId),
+              ask: (question) => a.ask(question),
+              askInBrowser: (request, step) => a.askInBrowser(request, step),
+              stopRun: (turnId) => void stopTurn(turnId),
+              undo: undoAction,
+            }}
+            retryDisabledReason={a.disabledReason}
+            inBox={a.inBox}
+            technical={admin}
+            onRetry={(text, _attachments, mode) => (mode === "brief" ? a.brief() : a.ask(text))}
+            onReconnect={reconnect}
+          />
+        )}
+      </ErrorBoundary>
       {a.view.deleted ? (
         <Callout
           variant="warning"

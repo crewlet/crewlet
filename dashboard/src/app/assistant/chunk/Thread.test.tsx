@@ -13,6 +13,7 @@ import type { CardHandlers } from "./blocks.tsx";
 import { mentionsOf, readsOf } from "./mentions.ts";
 import { CUT_LINE, Thread } from "./Thread.tsx";
 import { EMPTY, type TurnView } from "./turn.ts";
+import { expectConsole } from "~/test/console.ts";
 
 // THE READS AN ANSWER WORKS OUT, counted: the real ones, through a spy.
 vi.mock("./mentions.ts", async (importOriginal) => {
@@ -20,7 +21,23 @@ vi.mock("./mentions.ts", async (importOriginal) => {
   return { ...real, readsOf: vi.fn(real.readsOf), mentionsOf: vi.fn(real.mentionsOf) };
 });
 
-afterEach(cleanup);
+// THE CARDS A CASE BREAKS, by id: the real card drawer for every other.
+const broken = vi.hoisted(() => new Set<string>());
+vi.mock("./blocks.tsx", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./blocks.tsx")>();
+  return {
+    ...real,
+    CardBlock: (props: Parameters<typeof real.CardBlock>[0]) => {
+      if (broken.has(props.event.card_id)) throw new Error("a card this build cannot draw");
+      return real.CardBlock(props);
+    },
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  broken.clear();
+});
 
 const on: CardHandlers = {
   approve: () => {},
@@ -501,6 +518,63 @@ test("a plan revision a browser run drew stays in the thread", () => {
   drawTurns([answered("t2", "m1", [keyPlan]), run]);
   expect(screen.getByText("Updated below")).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Give the SRE agent its own key" })).toBeTruthy();
+});
+
+// A RECORD A BROWSER RUN READ IS A CHIP, never a card: the run's cards go
+// through the answer's own split of reads from cards, as a turn's do, so the
+// card drawer is never handed a read (it refuses one, which once took down
+// the whole drawer and Ask Crewlet's page). Mutation: draw a run's cards with
+// `CardBlock` directly, and its turn draws its failure instead.
+test("a record a browser run read is on its Also looked up line, and the run draws", () => {
+  const read = {
+    card_id: "read-1",
+    message_id: "m3",
+    card: {
+      type: "entity",
+      entity: { kind: "task", id: "OPS-7", title: "Rotate the signing key" },
+    },
+  } as AssistantCardEvent;
+  const run: TurnView = {
+    ...answered("t3", "m3", [read]),
+    browser: { plan_id: "plan-1", step: "make-key" },
+  };
+  drawTurns([answered("t2", "m1", [keyPlan]), run]);
+  const line = screen.getByRole("list", { name: "Also looked up" });
+  expect(within(line).getByText("Rotate the signing key")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("heading", { name: "Give the SRE agent its key" })).toBeTruthy();
+});
+
+/** A notice card `id` on the turn's message `message`. */
+const notice = (id: string, message: string, text: string) =>
+  ({
+    card_id: id,
+    message_id: message,
+    card: { type: "notice", notice: { tone: "info", text } },
+  }) as AssistantCardEvent;
+
+// ONE CARD THAT CANNOT BE DRAWN COSTS ITS OWN TURN: the turn keeps its
+// question and says its answer could not be shown, with Try again and the
+// details to copy, while every other turn stays drawn. Mutation: take the
+// turn's boundary away, and the throw takes the whole thread with it.
+test("a card that cannot be drawn costs its own turn, which says so and draws again", () => {
+  expectConsole("error", /a card this build cannot draw/);
+  broken.add("n2");
+  drawTurns([
+    answered("t1", "m1", [notice("n1", "m1", "The first answer's notice")]),
+    answered("t2", "m2", [notice("n2", "m2", "The second answer's notice")]),
+  ]);
+  expect(screen.getByText("Answer t1.")).toBeTruthy();
+  expect(screen.getByText("The first answer's notice")).toBeTruthy();
+  const failed = screen.getByRole("alert");
+  expect(within(failed).getByText("This answer could not be shown")).toBeTruthy();
+  expect(within(failed).getByRole("button", { name: "Copy details" })).toBeTruthy();
+  expect(screen.getByText("Question t2")).toBeTruthy();
+
+  broken.delete("n2");
+  fireEvent.click(within(failed).getByRole("button", { name: "Try again" }));
+  expect(screen.getByText("The second answer's notice")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 // A BROWSER RUN WAITING ON A HAND-OFF NEEDS THE PERSON, never a finished turn

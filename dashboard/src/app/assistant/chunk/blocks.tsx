@@ -1175,8 +1175,8 @@ export function CardBlock({
     case "oversize":
       // A READ IS NEVER A CARD: its answer draws it, as a chip where the
       // answer names it and on the Also looked up line where it does not
-      // (`reads.tsx`). Reaching here is a caller drawing a read as a card.
-      throw new Error(`a ${card.type} read is drawn by its answer, never as a card`);
+      // (`reads.tsx`). Reaching here is a caller that skipped `Answer`.
+      throw new Error(`The ${card.type} read is drawn by its answer, never as a card`);
     case "proposal": {
       // A BROWSER CALL IS NEVER A CARD (ADR-0186): the desktop app asks the
       // person where the step happens, and the turn's step says what it did.

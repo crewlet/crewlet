@@ -17,7 +17,15 @@
  *   closes the way the layer does;
  * - each LIVE SECTION OF THE SIDEBAR ([RailBoundary], `sidebar/Sidebar.tsx`),
  *   so a malformed project row costs the Projects list and never the
- *   navigation above it.
+ *   navigation above it;
+ * - ASK CREWLET'S PANEL ([AsideBoundary]), and inside its chunk the thread of
+ *   a conversation (`assistant/chunk/Conversation.tsx`) and each of its turns
+ *   (`assistant/chunk/Thread.tsx`), so one answer that cannot be drawn costs
+ *   that answer, and the conversation, its composer and New conversation stay.
+ *
+ * WHAT A READER CAN DO IS IN EVERY FALLBACK: try again, a way out, and the
+ * error's details to copy for a report ([DrawFailed]), never a raw message
+ * and a Close alone.
  *
  * NOT THE SHELL. The frame around a screen is how a reader gets somewhere
  * else, and a boundary wrapping it would take the way out down with the
@@ -33,6 +41,7 @@ import {
   AppShell,
   Button,
   Callout,
+  CopyButton,
   ErrorBoundary,
   SidePanel,
   Skeleton,
@@ -46,6 +55,54 @@ import { ChunkLoadError, ChunkRegion } from "./lazyScreen.ts";
 /** Reload the page — the one fix for a chunk from another engine version. */
 function reload(): void {
   location.reload();
+}
+
+/** What a report of a render error needs: its message and where it was thrown. */
+export function errorDetails(error: Error): string {
+  const head = `${error.name}: ${error.message}`;
+  const stack = error.stack ?? "";
+  // V8 starts its stack with the head; WebKit's and Gecko's do not.
+  return stack.startsWith(head) ? stack : [head, stack].filter(Boolean).join("\n");
+}
+
+/**
+ * A part of the page that could not be drawn: what it was, what still works,
+ * the caller's ways out, and Copy details for a report. The thrown message is
+ * a developer's sentence, so it is copied, never shown as the explanation.
+ */
+export function DrawFailed({
+  title,
+  error,
+  actions,
+  children,
+}: {
+  title: string;
+  error: Error;
+  /** Try again first, then any way out the place offers. */
+  actions: ReactNode;
+  /** What still works, and what to do if it keeps happening. */
+  children: ReactNode;
+}) {
+  return (
+    <Callout
+      variant="warning"
+      role="alert"
+      title={title}
+      action={
+        <span className="boundary-actions">
+          {actions}
+          <CopyButton
+            size="small"
+            variant="ghost"
+            text={() => errorDetails(error)}
+            label="Copy details"
+          />
+        </span>
+      }
+    >
+      {children}
+    </Callout>
+  );
 }
 
 /**
@@ -179,8 +236,10 @@ export function PeekBoundary({ resetKey, children }: { resetKey: string; childre
  *
  * ITS FALLBACKS KEEP A WAY OUT: the panel's own head (and its Close) is the
  * chunk's, and the Ask button is not drawn while the panel is open. So the
- * chunk loading draws the panel's head over a skeleton, and a panel that never
- * loaded, or that threw, is a sentence in its place with a Close beside Reload.
+ * chunk loading draws the panel's head over a skeleton, a panel that never
+ * loaded is a sentence with Reload and Close, and one that threw offers Try
+ * again and Close. A turn or a thread that throws is caught inside the chunk,
+ * which keeps New conversation; this one catches the panel's own parts.
  *
  * Its region sits inside the boundary, as a layer's does ([LayerBoundary]):
  * the panel is mounted only while open, so drawing the failure and closing
@@ -189,27 +248,45 @@ export function PeekBoundary({ resetKey, children }: { resetKey: string; childre
 export function AsideBoundary({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   return (
     <ErrorBoundary
-      fallback={(error) => (
-        <Callout
-          variant="neutral"
-          role="alert"
-          title={error instanceof ChunkLoadError ? error.title : "Ask Crewlet could not be drawn"}
-          action={
-            <span className="boundary-actions">
-              {error instanceof ChunkLoadError ? (
+      fallback={(error, reset) =>
+        error instanceof ChunkLoadError ? (
+          <Callout
+            variant="neutral"
+            role="alert"
+            title={error.title}
+            action={
+              <span className="boundary-actions">
                 <Button variant="primary" size="small" onClick={reload}>
                   Reload
                 </Button>
-              ) : null}
-              <Button variant="ghost" size="small" onClick={onClose}>
-                Close
-              </Button>
-            </span>
-          }
-        >
-          {error instanceof ChunkLoadError ? error.advice : error.message || error.name}
-        </Callout>
-      )}
+                <Button variant="ghost" size="small" onClick={onClose}>
+                  Close
+                </Button>
+              </span>
+            }
+          >
+            {error.advice}
+          </Callout>
+        ) : (
+          <DrawFailed
+            title="Ask Crewlet could not be drawn"
+            error={error}
+            actions={
+              <>
+                <Button variant="secondary" size="small" onClick={reset}>
+                  Try again
+                </Button>
+                <Button variant="ghost" size="small" onClick={onClose}>
+                  Close
+                </Button>
+              </>
+            }
+          >
+            Try again, or close Ask Crewlet and open it again. Your conversations are kept. If this
+            keeps happening, copy the details for a report.
+          </DrawFailed>
+        )
+      }
     >
       <ChunkRegion>
         <Suspense
