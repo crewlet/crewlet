@@ -6,7 +6,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -27,11 +30,13 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 	dryRun := fs.Bool("dry-run", false,
 		"verify the backup and report what the restore would replace; write nothing")
 	force := fs.Bool("force", false,
-		"replace the store files and streams the node already holds")
+		"replace the store files and the backup's streams the node already holds")
+	renameNode := fs.Bool("rename-node", false,
+		"restore a backup taken on another node id under this node's own")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	const usageLine = "usage: crewlet restore [<config.yaml>] -from <backup dir> [-dry-run] [-force]"
+	const usageLine = "usage: crewlet restore [<config.yaml>] -from <backup dir> [-dry-run] [-force] [-rename-node]"
 	bootstrapPath, given := onePositional(fs, bootstrapPath)
 	if given > 1 {
 		fmt.Fprintln(stderr, usageLine)
@@ -60,17 +65,22 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
+	// INTERRUPTIBLE: an interrupted restore stops at its next read or write,
+	// and its marker keeps the node from starting until one completes.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	progress := func(line string) { fmt.Fprintln(stdout, line) }
-	report, err := engine.Restore(context.Background(), boot, engine.RestoreOptions{
-		From: *from, DryRun: *dryRun, Force: *force, Progress: progress,
+	report, err := engine.Restore(ctx, boot, engine.RestoreOptions{
+		From: *from, DryRun: *dryRun, Force: *force, RenameNode: *renameNode, Progress: progress,
 	})
 	if err != nil {
 		return err
 	}
 	m := report.Manifest
 	if *dryRun {
-		fmt.Fprintf(stdout, "\nThe backup verifies. A restore onto %s would write the store "+
-			"files and %d streams from %s, taken %s.\n", bootstrapPath, len(m.Streams), *from,
+		fmt.Fprintf(stdout, "\nThe backup verifies and fits the node. A restore onto %s would "+
+			"write the store files and %d streams from %s, taken %s. The dry run wrote nothing, "+
+			"opened no bucket and restored no stream.\n", bootstrapPath, len(m.Streams), *from,
 			m.TakenAt.Format("2006-01-02T15:04:05Z07:00"))
 		for _, h := range report.Held {
 			fmt.Fprintf(stdout, "  replacing %s\n", h)

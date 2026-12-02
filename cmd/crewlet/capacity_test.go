@@ -1049,11 +1049,11 @@ func TestAReanchorThatWouldDiscardSaysSoAndOffersTheFlag(t *testing.T) {
 func TestVerifyRestoreExitsNonZeroPastItsCadence(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	_, m := takeTestBackup(t, root)
+	_, m, _ := takeTestBackup(t, root)
 
 	// INSIDE THE CADENCE.
 	var out strings.Builder
-	if err := verifyRestore(root, 30*24*time.Hour, m.FinishedAt.Add(72*time.Hour), &out); err != nil {
+	if err := verifyRestore(t.Context(), root, root, 30*24*time.Hour, m.FinishedAt.Add(72*time.Hour), &out); err != nil {
 		t.Fatalf("a three-day-old artefact was refused: %v", err)
 	}
 	// THE STORE COPY BY ITS ESTATE, as `crewlet backup` names it, opened.
@@ -1066,7 +1066,7 @@ func TestVerifyRestoreExitsNonZeroPastItsCadence(t *testing.T) {
 
 	// PAST IT.
 	out.Reset()
-	err := verifyRestore(root, 30*24*time.Hour, m.FinishedAt.Add(40*24*time.Hour), &out)
+	err := verifyRestore(t.Context(), root, root, 30*24*time.Hour, m.FinishedAt.Add(40*24*time.Hour), &out)
 	if err == nil {
 		t.Fatal("a forty-day-old artefact passed a thirty-day cadence — a lapsed " +
 			"restore test that exits zero is a paragraph in a runbook")
@@ -1081,7 +1081,7 @@ func TestVerifyRestoreExitsNonZeroPastItsCadence(t *testing.T) {
 func TestAnArtefactThatDoesNotVerifyFailsTheCheck(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dir, m := takeTestBackup(t, root)
+	dir, m, _ := takeTestBackup(t, root)
 	path := filepath.Join(dir, m.Stores[0].File)
 	body, err := os.ReadFile(path)
 	if err != nil {
@@ -1092,7 +1092,7 @@ func TestAnArtefactThatDoesNotVerifyFailsTheCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	err = verifyRestore(root, time.Hour, m.FinishedAt, &out)
+	err = verifyRestore(t.Context(), root, root, time.Hour, m.FinishedAt, &out)
 	if !errors.Is(err, backup.ErrUnverified) {
 		t.Fatalf("a damaged artefact = %v, want backup.ErrUnverified", err)
 	}
@@ -1106,7 +1106,7 @@ func TestADirectoryWithNoManifestIsDebrisRatherThanABackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	err := verifyRestore(root, time.Hour, time.Now().UTC(), &out)
+	err := verifyRestore(t.Context(), root, root, time.Hour, time.Now().UTC(), &out)
 	if err == nil {
 		t.Fatal("a directory with no manifest was accepted as a backup")
 	}

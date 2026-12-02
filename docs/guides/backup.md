@@ -252,21 +252,49 @@ that does not verify:
   unfinished run), and every file it names must be the one the backup wrote:
   each store copy's and stream snapshot's size and SHA-256, and on `s3` every
   object against `objects/SHA256SUMS`, whose own digest the manifest records
-  (`sha256sum -c` reads the same file). Each store copy is opened and
-  integrity-checked again as it is put in place.
+  (`sha256sum -c` reads the same file). Every file is read inside the backup
+  directory: a path or a link leading out of it, or anything but a regular
+  file, is refused. Each store copy is checked again as it is copied into
+  place, then opened and integrity-checked; each stream snapshot is hashed as
+  it is sent, and its restore is not completed unless it matches. The digests
+  catch corruption and truncation, not tampering: whoever can write the backup
+  directory can rewrite the manifest too, so keep it as you keep the secret
+  store.
 - **Version.** A manifest field, a store schema version or a state log this
   build does not know is a newer build's: the restore is refused naming the
   engine version that took the backup. Restore it with that build or a newer
   one. An older backup restores, and the engine migrates its copies forward
   when it starts.
 - **Fit.** The backup's files must be on the kind of object store the node is
-  configured with (`store.objects.backend`).
+  configured with (`store.objects.backend`); the node's `secrets.keys` must
+  hold every key id the backed-up node held (the manifest's `key_ids`; only
+  the ids, never the keys), or its sealed values and signed records would not
+  open; and the node's id (`node.id`, else `CREWLET_NODE_ID`) must be the
+  backed-up node's (the manifest's `node_id`).
+
+**Restoring under another node id** takes `-rename-node`. On a node whose broker
+is its own and solo, nothing in the streams is placed by the server's name, so
+the restored node runs under its new id. The fleet's records still name the old
+id (its positions and backup point in the register), so the trim counts it as a
+node that stopped: evict it ([`crewlet retention evict`](retention.md#eviction))
+once the restored node runs. A member of a clustered broker is placed by name
+and is restored by hand under its own id.
 
 **It refuses a node that already holds a company**, naming what it holds: a
-store file at `store.path` or the replicated path, or any stream on the node's
-broker. `-force` replaces them: both store files, and every stream the broker
-holds. `-dry-run` verifies the backup and reports what the restore would
-replace, writes nothing, and fails where the restore would.
+store file at `store.path` or the replicated path, a stream the backup names on
+the node's broker, or the marker of an unfinished restore. `-force` replaces
+them: both store files, and the streams the backup names. A stream the backup
+does not name is never considered or touched.
+
+**On an external broker** (`stream.url`), the streams the backup names are
+shared by every node that dials it: stop every one of them before restoring.
+The refusal and the progress say so.
+
+**`-dry-run`** verifies the whole backup (every byte is read and hashed) and
+that it fits the node, reports what the restore would replace, and fails where
+the restore would. It writes nothing, opens no bucket and restores no stream; to
+see which of the backup's streams the node holds it starts the node's own
+broker when its store directory holds anything, or dials the external one.
 
 It also refuses while the node's engine runs (the store's and the broker's
 locks), on a node without the `data` role, and on a member of a clustered
@@ -275,26 +303,32 @@ broker, which started alone never reaches its quorum: restore a cluster
 
 It restores, a line of progress for each step:
 
-1. **The objects**, on `s3`: every object in `objects/` is written into the
+1. **The marker** `<store.path>.restore-incomplete` is written first. While it
+   exists the node is partly restored and `crewlet run` refuses to start it,
+   naming `crewlet restore -force`. Any failure from here on says the node is
+   partly restored; run the restore again with `-force`. An interrupt
+   (`Ctrl+C`, `SIGTERM`) stops it at its next read or write, the same way.
+2. **The objects**, on `s3`: every object in `objects/` is written into the
    configured bucket under its prefix, checked against its digest as it goes,
    and one the bucket already holds at that size is left (a key never names
    other bytes). On `nats` they ride the `OBJ_crewlet_files` snapshot.
-2. **The streams**: every snapshot into the node's broker (its own on
+3. **The streams**: every snapshot into the node's broker (its own on
    `stream.store_dir`, or the external cluster `stream.url` dials), each with
    the configuration it recorded, so every log keeps its identity, and each
    checked to end where its snapshot ended.
-3. **The object store's record**: a backup restored into another bucket than
+4. **The object store's record**: a backup restored into another bucket than
    it was taken from carries the old one's record in `KV_crewlet_objects`, and
    every node would refuse to boot against the new one. The restore points the
-   record at the configured store and says so.
-4. **The store files**, last: each copied beside its destination, checked,
-   opened, then renamed into place with no stale `-wal` beside it.
+   record at the configured store and says so, whether the record came back
+   with the backup's streams or with the cluster's own restore.
+5. **The store files**: each copied beside its destination, checked, opened,
+   then renamed into place with no stale `-wal` beside it. Then the marker is
+   removed.
 
 A backup taken on a node of an external NATS cluster holds no streams: restore
-those at the cluster from the same moment (`nats account restore`), then run
-`crewlet restore` on a node whose `stream.url` dials it, which restores the
-store files and objects. A restore that fails part way leaves the node partly
-restored; run it again with `-force`.
+those at the cluster from the same moment (`nats account restore`) first, then
+run `crewlet restore` on a node whose `stream.url` dials it, which restores the
+store files and objects and points the record.
 
 Then start the node and, before anybody is told the restore is finished, run
 [`crewlet iam invalidate-all`](#the-last-step-is-crewlet-iam-invalidate-all).
@@ -444,7 +478,7 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
 
 ### Restoring into a new bucket
 
-`crewlet restore` does this itself (step 3 above). By hand, a restore whose
+`crewlet restore` does this itself (step 4 above). By hand, a restore whose
 `store.objects.s3` names another store than the backed-up fleet (another
 endpoint, bucket or prefix) restores every stream **except**
 `KV_crewlet_objects` (`streams/KV_crewlet_objects.snapshot`). That

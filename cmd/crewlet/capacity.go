@@ -9,10 +9,12 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -975,7 +977,9 @@ func retentionVerify(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("retention verify", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	restore := fs.Bool("restore", false,
-		"restore the newest artefact into a temporary directory and open it")
+		"restore the newest artefact's store copies into a scratch directory and open them")
+	scratch := fs.String("scratch", "",
+		"where to restore the store copies, with room for the largest; defaults to -dir")
 	dir := fs.String("dir", "",
 		"the backup root to verify; defaults to the newest artefact under it")
 	cadence := fs.Duration("cadence", defaultRestoreCadence,
@@ -985,7 +989,7 @@ func retentionVerify(args []string, stdout, stderr io.Writer) error {
 	}
 	if !*restore {
 		fmt.Fprintln(stderr, "usage: crewlet retention verify --restore "+
-			"[-dir <backup root>] [-cadence 720h]")
+			"[-dir <backup root>] [-scratch <dir>] [-cadence 720h]")
 		return errors.New("--restore is the only verification this verb does")
 	}
 	if strings.TrimSpace(*dir) == "" {
@@ -993,7 +997,14 @@ func retentionVerify(args []string, stdout, stderr io.Writer) error {
 			"artefact from disk rather than asking a node, so there is no " +
 			"configured path for it to fall back on")
 	}
-	return verifyRestore(*dir, *cadence, time.Now().UTC(), stdout)
+	// INTERRUPTIBLE, and its scratch copy is removed either way.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	where := *scratch
+	if strings.TrimSpace(where) == "" {
+		where = *dir
+	}
+	return verifyRestore(ctx, *dir, where, *cadence, time.Now().UTC(), stdout)
 }
 
 // defaultRestoreCadence is how often a restore has to be proved.
@@ -1006,10 +1017,10 @@ const defaultRestoreCadence = 30 * 24 * time.Hour
 
 // verifyRestore verifies the newest artefact under root as a restore would
 // ([engine.VerifyBackup]: every digest, and whether this build can restore it),
-// restores its store copies into a temporary directory and opens them, and
-// reports what it found.
-func verifyRestore(root string, cadence time.Duration, now time.Time,
-	stdout io.Writer) error {
+// restores its store copies one at a time into a scratch directory under
+// scratchIn and opens them, and reports what it found.
+func verifyRestore(ctx context.Context, root, scratchIn string, cadence time.Duration,
+	now time.Time, stdout io.Writer) error {
 
 	newest, finished, err := newestArtefact(root)
 	if err != nil {
@@ -1020,15 +1031,18 @@ func verifyRestore(root string, cadence time.Duration, now time.Time,
 			"directory without one is the debris of a run that did not finish "+
 			"rather than a partial backup", root)
 	}
-	ctx := context.Background()
 	progress := func(line string) { fmt.Fprintln(stdout, line) }
 	v, err := engine.VerifyBackup(ctx, newest, progress)
 	if err != nil {
 		return err
 	}
-	scratch, err := os.MkdirTemp("", "crewlet-restore-verify-")
+	// BESIDE THE BACKUP, never the system's temporary directory, whose
+	// volume is rarely sized for a store copy. A dot name, so it is never
+	// read as an artefact.
+	scratch, err := os.MkdirTemp(scratchIn, ".restore-verify-")
 	if err != nil {
-		return fmt.Errorf("make a temporary directory to restore the store copies into: %w", err)
+		return fmt.Errorf("make a scratch directory under %s to restore the store copies into "+
+			"(-scratch names another): %w", scratchIn, err)
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
 	if err := v.OpenStores(ctx, scratch, progress); err != nil {

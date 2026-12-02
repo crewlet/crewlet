@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,15 +10,18 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/backup"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
 // takeTestBackup boots a node, takes a backup of it into a new directory under
 // root through the engine's own wiring, stops the node, and answers the
-// directory and its manifest.
-func takeTestBackup(t *testing.T, root string) (string, backup.Manifest) {
+// directory, its manifest and the node's Tier A.
+func takeTestBackup(t *testing.T, root string) (string, backup.Manifest, *config.Bootstrap) {
 	t.Helper()
-	e := testEngine(t)
+	boot := bootstrapFor(t, 0)
+	e := testEngineWith(t, engine.Options{Bootstrap: boot})
 	svc, err := backup.New(e.BackupOptions())
 	if err != nil {
 		t.Fatalf("backup.New: %v", err)
@@ -28,17 +32,22 @@ func takeTestBackup(t *testing.T, root string) (string, backup.Manifest) {
 		t.Fatalf("take a backup: %v", err)
 	}
 	e.Stop(context.Background())
-	return dir, m
+	return dir, m, boot
 }
 
-// freshNodeConfig writes the Tier A of a node that has never run: its store
-// and broker directories name nothing yet.
-func freshNodeConfig(t *testing.T) (path, storePath string) {
+// freshNodeConfig writes the Tier A of a node that has never run, named nodeID
+// and holding from's keyring: its store and broker directories name nothing yet.
+func freshNodeConfig(t *testing.T, nodeID string, from *config.Bootstrap) (path, storePath string) {
 	t.Helper()
 	dir := brokertest.TempDir(t)
 	storePath = filepath.Join(dir, "crewlet.db")
-	body := fmt.Sprintf("node:\n  id: restored\nstore:\n  path: %s\n", storePath) +
-		fixtureStream(dir) + fixtureKeyring
+	var keys strings.Builder
+	fmt.Fprintf(&keys, "secrets:\n  active_key_id: %s\n  keys:\n", from.Secrets.ActiveKeyID)
+	for _, k := range from.Secrets.Keys {
+		fmt.Fprintf(&keys, "    - {id: %s, material: %q}\n", k.ID, k.Material)
+	}
+	body := fmt.Sprintf("node:\n  id: %s\nstore:\n  path: %s\n", nodeID, storePath) +
+		fixtureStream(dir) + keys.String()
 	path = filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("write the config: %v", err)
@@ -49,7 +58,7 @@ func freshNodeConfig(t *testing.T) (path, storePath string) {
 // `crewlet restore` NAMES WHAT IT NEEDS: the backup to restore.
 func TestRestoreNeedsTheBackupDirectory(t *testing.T) {
 	t.Parallel()
-	cfg, _ := freshNodeConfig(t)
+	cfg, _ := freshNodeConfig(t, "restored", bootstrapFor(t, 0))
 	_, stderr, err := cli(t, "restore", cfg)
 	if err == nil || !strings.Contains(err.Error(), "-from") || !strings.Contains(stderr, "usage:") {
 		t.Fatalf("restore with no backup = %v (%q), want a refusal naming -from", err, stderr)
@@ -62,8 +71,8 @@ func TestRestoreNeedsTheBackupDirectory(t *testing.T) {
 // naming -force.
 func TestRestoreDryRunsRestoresAndRefusesANodeThatHoldsACompany(t *testing.T) {
 	t.Parallel()
-	dir, m := takeTestBackup(t, t.TempDir())
-	cfg, storePath := freshNodeConfig(t)
+	dir, m, boot := takeTestBackup(t, t.TempDir())
+	cfg, storePath := freshNodeConfig(t, m.NodeID, boot)
 
 	stdout, _, err := cli(t, "restore", cfg, "-from", dir, "-dry-run")
 	if err != nil {
@@ -96,5 +105,40 @@ func TestRestoreDryRunsRestoresAndRefusesANodeThatHoldsACompany(t *testing.T) {
 	_, _, err = cli(t, "restore", cfg, "-from", dir)
 	if err == nil || !strings.Contains(err.Error(), "-force") {
 		t.Fatalf("a second restore onto the node = %v, want a refusal naming -force", err)
+	}
+}
+
+// `crewlet restore` REFUSES A NODE IT DOES NOT FIT, before writing anything: one
+// named otherwise than the backed-up node (unless -rename-node), and one whose
+// keyring lacks a key the backed-up node held.
+func TestRestoreRefusesAnotherNodeIdAndAMissingKey(t *testing.T) {
+	t.Parallel()
+	dir, m, boot := takeTestBackup(t, t.TempDir())
+
+	renamed, storePath := freshNodeConfig(t, "another-node", boot)
+	_, _, err := cli(t, "restore", renamed, "-from", dir)
+	if !errors.Is(err, engine.ErrNodeRenamed) || !strings.Contains(err.Error(), "-rename-node") {
+		t.Fatalf("restore onto another node id = %v, want ErrNodeRenamed naming -rename-node", err)
+	}
+	if _, statErr := os.Stat(filepath.Dir(storePath)); statErr != nil {
+		t.Fatal(statErr)
+	}
+	if _, statErr := os.Stat(storePath); !os.IsNotExist(statErr) {
+		t.Fatalf("a refused restore wrote %s", storePath)
+	}
+	if _, _, err = cli(t, "restore", renamed, "-from", dir, "-rename-node"); err != nil {
+		t.Fatalf("restore -rename-node: %v", err)
+	}
+
+	other := bootstrapFor(t, 0)
+	other.Secrets.ActiveKeyID = "other"
+	other.Secrets.Keys[0].ID = "other"
+	otherKeys, _ := freshNodeConfig(t, m.NodeID, other)
+	if len(m.KeyIDs) == 0 {
+		t.Fatal("the manifest names no key, so this case shows nothing")
+	}
+	_, _, err = cli(t, "restore", otherKeys, "-from", dir, "-dry-run")
+	if !errors.Is(err, engine.ErrKeyMissing) {
+		t.Fatalf("a dry run onto a node lacking the backup's key = %v, want ErrKeyMissing", err)
 	}
 }

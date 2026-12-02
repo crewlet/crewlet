@@ -87,6 +87,10 @@ func (c *Coordination) JetStream() jetstream.JetStream { return c.js }
 // restore's stream snapshots (internal/backup).
 func (c *Coordination) Conn() *nats.Conn { return c.conn }
 
+// External reports whether this dialled a broker somebody else runs rather
+// than starting this node's own.
+func (c *Coordination) External() bool { return c.owned == nil }
+
 // API is the JetStream API the broker serves ([Config.API]).
 func (c *Coordination) API() jsapi.API { return c.api }
 

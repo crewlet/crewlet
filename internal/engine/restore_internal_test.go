@@ -9,10 +9,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nats-io/nats.go"
+	natsjs "github.com/nats-io/nats.go/jetstream"
+
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -250,5 +255,202 @@ func TestARestoreOntoARunningNodeIsRefused(t *testing.T) {
 	}
 	if after, err := os.Stat(e.boot.Store.Path); err != nil || !os.SameFile(before, after) {
 		t.Fatalf("a refused restore replaced the running node's store file (%v)", err)
+	}
+}
+
+// A RESTORE IS REFUSED ON A NODE THAT CANNOT TAKE ONE ALONE, before the backup
+// is read: a node without the data role, and a member of a clustered broker.
+func TestARestoreIsRefusedOnANodeThatCannotTakeOneAlone(t *testing.T) {
+	t.Parallel()
+	cases := map[string]func(b *config.Bootstrap){
+		"no data role":     func(b *config.Bootstrap) { b.Node.Roles = []string{"seats"} },
+		"a cluster member": func(b *config.Bootstrap) { b.Stream.Cluster.Name = "acme" },
+	}
+	for name, amend := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := testBootstrap(t)
+			b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
+			amend(&b)
+			_, err := Restore(t.Context(), &b, RestoreOptions{From: t.TempDir()})
+			if !errors.Is(err, ErrNoRestoreHere) {
+				t.Fatalf("restore onto a node with %s = %v, want ErrNoRestoreHere", name, err)
+			}
+		})
+	}
+}
+
+// A BACKUP IS REFUSED ON A NODE WHOSE OBJECT STORE IS ANOTHER KIND: files that
+// ride the broker's bucket onto `s3`, and an `s3` backup's directory onto
+// `nats`; and a backup without streams onto a node with no external broker.
+func TestABackupThatDoesNotFitTheNodeIsRefused(t *testing.T) {
+	t.Parallel()
+	nats, s3 := testBootstrap(t), testBootstrap(t)
+	s3.Store.Objects.Backend = config.ObjectBackendS3
+	streams := []backup.StreamArtifact{{Name: "OBJ_crewlet_files"}}
+	cases := map[string]struct {
+		b *config.Bootstrap
+		m backup.Manifest
+	}{
+		"bucket files onto s3": {&s3, backup.Manifest{Streams: streams,
+			Objects: &backup.ObjectArtifact{Stream: "OBJ_crewlet_files"}}},
+		"an s3 directory onto nats": {&nats, backup.Manifest{Streams: streams,
+			Objects: &backup.ObjectArtifact{Dir: "objects"}}},
+		"no streams onto an embedded broker": {&nats, backup.Manifest{}},
+	}
+	for name, c := range cases {
+		if err := fits(c.b, c.m); !errors.Is(err, ErrRestoreTarget) {
+			t.Errorf("%s = %v, want ErrRestoreTarget", name, err)
+		}
+	}
+	if err := fits(&nats, backup.Manifest{Streams: streams,
+		Objects: &backup.ObjectArtifact{Stream: "OBJ_crewlet_files"}}); err != nil {
+		t.Errorf("bucket files onto nats = %v, want it to fit", err)
+	}
+}
+
+// A MANIFEST NAMING A FILE OUTSIDE THE BACKUP IS REFUSED, whether by a path
+// leaving it, an absolute one or a link out of it, and so is one naming no
+// position on any state log, which leaves a restore nothing to replay from.
+func TestAManifestNamingAFileOutsideTheBackupIsRefused(t *testing.T) {
+	t.Parallel()
+	e := mixedNode(t)
+	dir, manifest := backUp(t, e)
+	boot := *e.boot
+	e.Stop(context.Background())
+	outside := filepath.Join(t.TempDir(), "elsewhere.db")
+	if err := os.WriteFile(outside, []byte("a local file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := map[string]func(t *testing.T, dir string){
+		"a path leaving it": func(t *testing.T, dir string) {
+			editManifest(t, dir, func(m map[string]any) {
+				m["stores"].([]any)[0].(map[string]any)["file"] = "../elsewhere.db"
+			})
+		},
+		"an absolute path": func(t *testing.T, dir string) {
+			editManifest(t, dir, func(m map[string]any) {
+				m["stores"].([]any)[0].(map[string]any)["file"] = outside
+			})
+		},
+		"a link out of it": func(t *testing.T, dir string) {
+			path := filepath.Join(dir, manifest.Stores[0].File)
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, path); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"no domain position": func(t *testing.T, dir string) {
+			editManifest(t, dir, func(m map[string]any) { delete(m, "domains") })
+		},
+	}
+	for name, edit := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			copied := copyBackup(t, dir)
+			edit(t, copied)
+			target := restoreTarget(t, boot)
+			if _, err := Restore(t.Context(), target, RestoreOptions{From: copied}); !errors.Is(err, backup.ErrUnverified) {
+				t.Fatalf("restore of a backup with %s = %v, want ErrUnverified", name, err)
+			}
+			wroteNothing(t, target)
+		})
+	}
+}
+
+// A RESTORE THAT FAILS AFTER ITS FIRST WRITE LEAVES ITS MARKER, and the node
+// refuses to start until a forced restore completes and removes it. The stream
+// whose recorded end is not where its snapshot ends fails part way, after the
+// streams before it are restored.
+func TestARestoreThatFailsPartWayKeepsTheNodeFromStarting(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e := mixedNode(t)
+	dir, manifest := backUp(t, e)
+	boot := *e.boot
+	e.Stop(context.Background())
+
+	broken := copyBackup(t, dir)
+	last := len(manifest.Streams) - 1
+	editManifest(t, broken, func(m map[string]any) {
+		state := m["streams"].([]any)[last].(map[string]any)["state"].(map[string]any)
+		state["last_seq"] = state["last_seq"].(float64) + 1
+	})
+	target := restoreTarget(t, boot)
+	_, err := Restore(ctx, target, RestoreOptions{From: broken})
+	if !errors.Is(err, ErrPartlyRestored) || !strings.Contains(err.Error(), "-force") {
+		t.Fatalf("a restore failing part way = %v, want ErrPartlyRestored naming -force", err)
+	}
+	if _, err := os.Stat(RestoreMarker(target)); err != nil {
+		t.Fatalf("a restore failing part way left no marker: %v", err)
+	}
+	if _, err := New(ctx, Options{Bootstrap: target, Company: directoryConfig(t)}); !errors.Is(err, ErrRestoreIncomplete) {
+		t.Fatalf("a start after a failed restore = %v, want ErrRestoreIncomplete", err)
+	}
+	if _, err := Restore(ctx, target, RestoreOptions{From: dir}); !errors.Is(err, ErrNotEmpty) {
+		t.Fatalf("a restore over a partly restored node without -force = %v, want ErrNotEmpty", err)
+	}
+	if _, err := Restore(ctx, target, RestoreOptions{From: dir, Force: true}); err != nil {
+		t.Fatalf("the forced restore: %v", err)
+	}
+	if _, err := os.Stat(RestoreMarker(target)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a completed restore left its marker (%v)", err)
+	}
+	restored, err := New(ctx, Options{Bootstrap: target, Company: directoryConfig(t)})
+	if err != nil {
+		t.Fatalf("boot the node once the restore completed: %v", err)
+	}
+	restored.Stop(context.Background())
+}
+
+// ON AN EXTERNAL BROKER A RESTORE TOUCHES ONLY THE STREAMS THE BACKUP NAMES: a
+// stream of somebody else's on the same broker survives every restore, forced
+// ones included, and a refusal says every node using the streams must stop.
+func TestARestoreOntoAnExternalBrokerTouchesOnlyTheBackupsStreams(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e := mixedNode(t)
+	dir, manifest := backUp(t, e)
+	boot := *e.boot
+	e.Stop(context.Background())
+
+	srv := externaltest.Start(t, queue.MaxPayloadBytes)
+	nc, err := nats.Connect(srv.URL(), nats.Token(externaltest.Token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	js, err := natsjs.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.CreateStream(ctx, natsjs.StreamConfig{Name: "ACME_OTHER", Subjects: []string{"acme.other.>"}}); err != nil {
+		t.Fatalf("create somebody else's stream: %v", err)
+	}
+	target := restoreTarget(t, boot)
+	target.Stream = config.Stream{Type: config.StreamNATS, URL: srv.URL(), Token: externaltest.Token}
+
+	if _, err := Restore(ctx, target, RestoreOptions{From: dir}); err != nil {
+		t.Fatalf("restore onto the external broker: %v", err)
+	}
+	_, err = Restore(ctx, target, RestoreOptions{From: dir})
+	if !errors.Is(err, ErrNotEmpty) || !strings.Contains(err.Error(), "every node using them must be stopped") ||
+		strings.Contains(err.Error(), "ACME_OTHER") {
+		t.Fatalf("a second restore = %v, want ErrNotEmpty naming the backup's streams alone and "+
+			"saying every node using them must stop", err)
+	}
+	if _, err := Restore(ctx, target, RestoreOptions{From: dir, Force: true}); err != nil {
+		t.Fatalf("a forced restore onto the external broker: %v", err)
+	}
+	if _, err := js.Stream(ctx, "ACME_OTHER"); err != nil {
+		t.Fatalf("somebody else's stream did not survive the forced restore: %v", err)
+	}
+	for _, s := range manifest.Streams {
+		if _, err := js.Stream(ctx, s.Name); err != nil {
+			t.Errorf("the backup's stream %s is not on the external broker: %v", s.Name, err)
+		}
 	}
 }

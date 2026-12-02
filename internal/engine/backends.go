@@ -310,6 +310,9 @@ func OpenBackends(ctx context.Context, b *config.Bootstrap, c *config.Company, r
 	if b == nil {
 		return nil, fmt.Errorf("engine: no bootstrap config")
 	}
+	if err := refuseUnfinishedRestore(b); err != nil {
+		return nil, err
+	}
 	var out *Backends
 	var err error
 	switch b.Stream.Type {
