@@ -93,4 +93,3 @@ func rehost(raw, alias string) string {
 	}
 	return u.String()
 }
-
