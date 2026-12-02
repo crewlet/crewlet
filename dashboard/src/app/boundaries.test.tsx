@@ -370,5 +370,7 @@ describe("the assistant's boundary", () => {
     breaks = false;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("The panel")).toBeTruthy();
+    // FOCUS LANDS ON THE PANEL TRY AGAIN DREW, never on the body.
+    expect(document.activeElement?.classList.contains("assistant-region")).toBe(true);
   });
 });

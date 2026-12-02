@@ -45,7 +45,6 @@ import { runNeedsYou } from "./plan.tsx";
 import {
   Callout,
   CopyButton,
-  ErrorBoundary,
   MessageBubble,
   RelativeTime,
   RunChip,
@@ -66,7 +65,7 @@ import type {
   AssistantTurnMode,
 } from "~/contract/assistant.ts";
 import { fmtDateTime } from "~/lib/format.ts";
-import { DrawFailed } from "../../boundaries.tsx";
+import { DrawFailed, RecoveringBoundary } from "../../boundaries.tsx";
 import { LimitCallout, LimitRemedy } from "~/components/LimitRemedy.tsx";
 import { remedyOf } from "~/protocol/remedy.ts";
 import {
@@ -449,16 +448,18 @@ function TurnBoundary({
   children: ReactNode;
 }) {
   return (
-    <ErrorBoundary
+    <RecoveringBoundary
+      className="ask-turn"
       resetKey={`${turn.key}/${turn.phase}/${turn.cards.length}/${turn.replies.length}`}
-      fallback={(error, reset) => (
+      fallback={(error, retry) => (
         <>
           {bubble ? <MessageBubble from="self">{turn.question}</MessageBubble> : null}
           <DrawFailed
             title={bubble ? "This answer could not be shown" : "This step's run could not be shown"}
             error={error}
+            alert={false}
             actions={
-              <Button size="small" variant="secondary" onClick={reset}>
+              <Button size="small" variant="secondary" onClick={retry}>
                 Try again
               </Button>
             }
@@ -470,7 +471,7 @@ function TurnBoundary({
       )}
     >
       {children}
-    </ErrorBoundary>
+    </RecoveringBoundary>
   );
 }
 

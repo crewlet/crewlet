@@ -601,15 +601,44 @@ test("a card that cannot be drawn costs its own turn, which says so and draws ag
   ]);
   expect(screen.getByText("Answer t1.")).toBeTruthy();
   expect(screen.getByText("The first answer's notice")).toBeTruthy();
-  const failed = screen.getByRole("alert");
-  expect(within(failed).getByText("This answer could not be shown")).toBeTruthy();
-  expect(within(failed).getByRole("button", { name: "Copy details" })).toBeTruthy();
+  const failed = screen.getByText("This answer could not be shown").closest(".ask-turn")!;
+  expect(within(failed as HTMLElement).getByRole("button", { name: "Copy details" })).toBeTruthy();
   expect(screen.getByText("Question t2")).toBeTruthy();
 
   broken.delete("n2");
-  fireEvent.click(within(failed).getByRole("button", { name: "Try again" }));
+  fireEvent.click(within(failed as HTMLElement).getByRole("button", { name: "Try again" }));
   expect(screen.getByText("The second answer's notice")).toBeTruthy();
-  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("This answer could not be shown")).toBeNull();
+});
+
+// A TURN THAT FAILED IS NO ALERT: a reload of a conversation with several is
+// read once, not as a burst of alerts. Mutation: give a turn's fallback the
+// alert role, and the thread fires one per turn.
+test("turns that cannot be drawn raise no alert", () => {
+  expectConsole("error", /a card this build cannot draw/);
+  broken.add("n1");
+  broken.add("n2");
+  drawTurns([
+    answered("t1", "m1", [notice("n1", "m1", "The first answer's notice")]),
+    answered("t2", "m2", [notice("n2", "m2", "The second answer's notice")]),
+  ]);
+  expect(screen.getAllByText("This answer could not be shown")).toHaveLength(2);
+  expect(screen.queryAllByRole("alert")).toHaveLength(0);
+});
+
+// FOCUS LANDS ON THE TURN TRY AGAIN DREW, never on the body: the button that
+// held it went with the fallback. Mutation: reset the boundary alone, and
+// focus falls to the body.
+test("Try again on a turn moves focus to the turn it drew again", () => {
+  expectConsole("error", /a card this build cannot draw/);
+  broken.add("n2");
+  drawTurns([answered("t2", "m2", [notice("n2", "m2", "The second answer's notice")])]);
+  const again = screen.getByRole("button", { name: "Try again" });
+  again.focus();
+  broken.delete("n2");
+  fireEvent.click(again);
+  const turn = screen.getByText("The second answer's notice").closest(".ask-turn");
+  expect(document.activeElement).toBe(turn);
 });
 
 // A BROWSER RUN WAITING ON A HAND-OFF NEEDS THE PERSON, never a finished turn

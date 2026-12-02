@@ -10790,6 +10790,17 @@ ul.md-tasks > li > input[type="checkbox"] {
 
 /* A conversation on its way or not opened (Conversation.tsx's AskOpening): a
    skeleton at the thread's inset, or the reason centred in its place. */
+/* A CONVERSATION'S THREAD AND EACH OF ITS TURNS ARE BOXES OF THEIR OWN
+   (`RecoveringBoundary`), so focus has somewhere to land once Try again draws
+   one again. Each lays its rows out as the thread's items do, at their gap. */
+.ask-thread-body,
+.ask-turn {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  min-width: 0;
+}
+
 .ask-opening {
   display: grid;
   flex: 1;

@@ -241,6 +241,37 @@ test("a conversation that cannot be drawn says so in the panel, which starts a n
   ).toBeDefined();
 });
 
+// A CONVERSATION NOT YET CREATED has no id, so New conversation changes no
+// key: the press draws the thread again itself, and focus lands on it.
+// Mutation: leave New conversation to the key, and the failure stays up.
+test("a conversation that failed before it was created starts a new one, focused", async () => {
+  expectConsole("error", /a thread this build cannot draw/);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise<Response>(() => {})),
+  );
+  mount();
+  threadRenders.throws = true;
+  const box = screen.getByRole("textbox", { name: "Ask Crewlet" });
+  fireEvent.change(box, { target: { value: "Fix the flaky sign-in test" } });
+  await act(async () => {
+    fireEvent.keyDown(box, { key: "Enter" });
+  });
+  const title = await screen.findByText("This conversation could not be shown");
+  expect(conversation().id).toBeNull();
+  const failed = title.closest<HTMLElement>('[role="alert"]')!;
+
+  threadRenders.throws = false;
+  await act(async () => {
+    fireEvent.click(within(failed).getByRole("button", { name: "New conversation" }));
+  });
+  expect(screen.queryByText("This conversation could not be shown")).toBeNull();
+  expect(
+    screen.getByRole("heading", { name: /^(Hello|Good (morning|afternoon|evening)), Ada$/ }),
+  ).toBeDefined();
+  expect(document.activeElement?.classList.contains("ask-thread-body")).toBe(true);
+});
+
 test("a follow-up typed fast under a turn with cards keeps every keystroke and renders only the composer", async () => {
   engine();
   setFramePage({

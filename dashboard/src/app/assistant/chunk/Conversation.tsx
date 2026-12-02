@@ -64,7 +64,6 @@ import {
   Callout,
   ChatThread,
   EmptyState,
-  ErrorBoundary,
   FileDrop,
   FilePickButton,
   FormField,
@@ -103,7 +102,7 @@ import { useNow } from "~/lib/clock.ts";
 import { rereadViewer, useViewer } from "~/lib/viewer.ts";
 import { layersInUse } from "~/lib/instructions.ts";
 import { useQuery } from "~/lib/useQuery.ts";
-import { DrawFailed } from "../../boundaries.tsx";
+import { DrawFailed, RecoveringBoundary } from "../../boundaries.tsx";
 import { href } from "../../router.tsx";
 import { keyRow, matchesRow, pressText } from "../../keymap.ts";
 import { useKeyHints } from "../../layout.ts";
@@ -599,18 +598,29 @@ export function AskThread({
       {/* A THREAD THAT CANNOT BE DRAWN keeps the composer and its ways out: a
           turn's failure stays in its turn (`Thread.tsx`), and anything else
           in the thread is caught here, reset by another conversation. */}
-      <ErrorBoundary
+      <RecoveringBoundary
+        className="ask-thread-body"
         resetKey={a.view.id ?? ""}
-        fallback={(error, reset) => (
+        fallback={(error, retry) => (
           <DrawFailed
             title="This conversation could not be shown"
             error={error}
+            alert
             actions={
               <>
-                <Button size="small" variant="secondary" onClick={reset}>
+                <Button size="small" variant="secondary" onClick={retry}>
                   Try again
                 </Button>
-                <Button size="small" variant="secondary" onClick={onNew}>
+                {/* A CONVERSATION NOT YET CREATED has no id, so a new one
+                    changes no key: the press draws the thread again itself. */}
+                <Button
+                  size="small"
+                  variant="secondary"
+                  onClick={() => {
+                    onNew();
+                    retry();
+                  }}
+                >
                   New conversation
                 </Button>
               </>
@@ -652,7 +662,7 @@ export function AskThread({
             onReconnect={reconnect}
           />
         )}
-      </ErrorBoundary>
+      </RecoveringBoundary>
       {a.view.deleted ? (
         <Callout
           variant="warning"

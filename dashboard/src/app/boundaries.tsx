@@ -36,7 +36,7 @@
  * Reload, because what fixes it is a reload and not a report.
  */
 
-import { Suspense, type ReactNode } from "react";
+import { Suspense, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import {
   AppShell,
   Button,
@@ -69,15 +69,22 @@ export function errorDetails(error: Error): string {
  * A part of the page that could not be drawn: what it was, what still works,
  * the caller's ways out, and Copy details for a report. The thrown message is
  * a developer's sentence, so it is copied, never shown as the explanation.
+ * A composition of the kit's Callout and buttons for this app, not a primitive.
  */
 export function DrawFailed({
   title,
   error,
+  alert,
   actions,
   children,
 }: {
   title: string;
   error: Error;
+  /**
+   * Said at once as an alert. A region that fails as a whole alerts; one of
+   * many (a turn) does not, so a reload with several failed turns is no burst.
+   */
+  alert: boolean;
   /** Try again first, then any way out the place offers. */
   actions: ReactNode;
   /** What still works, and what to do if it keeps happening. */
@@ -86,7 +93,7 @@ export function DrawFailed({
   return (
     <Callout
       variant="warning"
-      role="alert"
+      role={alert ? "alert" : undefined}
       title={title}
       action={
         <span className="boundary-actions">
@@ -103,6 +110,64 @@ export function DrawFailed({
       {children}
     </Callout>
   );
+}
+
+/**
+ * A boundary around a box of its own that takes focus back once Try again has
+ * drawn it again: the button that held focus is gone with the fallback, and
+ * focus would fall to the body. The box takes focus but is no Tab stop;
+ * `className` lays it out where it stands.
+ */
+export function RecoveringBoundary({
+  resetKey,
+  className,
+  fallback,
+  children,
+}: {
+  resetKey?: string | undefined;
+  className: string;
+  /** The failure, and `retry`, which draws the region again and focuses it. */
+  fallback: (error: Error, retry: () => void) => ReactNode;
+  children: ReactNode;
+}) {
+  const region = useRef<HTMLDivElement>(null);
+  const retried = useRef(false);
+  return (
+    <div ref={region} tabIndex={-1} className={className}>
+      <ErrorBoundary
+        resetKey={resetKey}
+        // A RETRY THAT THREW AGAIN focuses nothing later.
+        onError={() => {
+          retried.current = false;
+        }}
+        fallback={(error, reset) =>
+          fallback(error, () => {
+            retried.current = true;
+            reset();
+          })
+        }
+      >
+        <FocusOnceRetried retried={retried} region={region} />
+        {children}
+      </ErrorBoundary>
+    </div>
+  );
+}
+
+/** Focuses `region` as the content a retry drew again mounts. */
+function FocusOnceRetried({
+  retried,
+  region,
+}: {
+  retried: RefObject<boolean>;
+  region: RefObject<HTMLDivElement | null>;
+}) {
+  useLayoutEffect(() => {
+    if (!retried.current) return;
+    retried.current = false;
+    region.current?.focus({ preventScroll: true });
+  }, [retried, region]);
+  return null;
 }
 
 /**
@@ -247,8 +312,9 @@ export function PeekBoundary({ resetKey, children }: { resetKey: string; childre
  */
 export function AsideBoundary({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   return (
-    <ErrorBoundary
-      fallback={(error, reset) =>
+    <RecoveringBoundary
+      className="assistant-region"
+      fallback={(error, retry) =>
         error instanceof ChunkLoadError ? (
           <Callout
             variant="neutral"
@@ -271,9 +337,10 @@ export function AsideBoundary({ onClose, children }: { onClose: () => void; chil
           <DrawFailed
             title="Ask Crewlet could not be drawn"
             error={error}
+            alert
             actions={
               <>
-                <Button variant="secondary" size="small" onClick={reset}>
+                <Button variant="secondary" size="small" onClick={retry}>
                   Try again
                 </Button>
                 <Button variant="ghost" size="small" onClick={onClose}>
@@ -304,7 +371,7 @@ export function AsideBoundary({ onClose, children }: { onClose: () => void; chil
           {children}
         </Suspense>
       </ChunkRegion>
-    </ErrorBoundary>
+    </RecoveringBoundary>
   );
 }
 
