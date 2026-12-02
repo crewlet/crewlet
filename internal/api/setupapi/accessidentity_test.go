@@ -59,7 +59,7 @@ func TestAnAgentsIdentityIsWrittenThenChecked(t *testing.T) {
 	s.access.identityOffered = map[seataccess.Lane]bool{seataccess.LaneMetaAds: true}
 	s.seedDocument(t, metaIdentityCompany)
 	res := s.do(t, http.MethodPost, identityPath,
-		`{"way": "handed_in", "value": "-----BEGIN PRIVATE KEY-----fake", "file_name": "AuthKey_7KQ4M2ZX9P.p8"}`, nil)
+		`{"way": "handed_in", "value": "-----BEGIN PRIVATE KEY-----fake", "file_name": "AuthKey_TESTKEY001.p8"}`, nil)
 	body := decode(t, res)
 	verdict, _ := body["verdict"].(map[string]any)
 	if res.Code != http.StatusOK || verdict["outcome"] != "works" || body["access"] == nil {
@@ -72,7 +72,7 @@ func TestAnAgentsIdentityIsWrittenThenChecked(t *testing.T) {
 		t.Fatalf("the document's identity is %q after a keep, want own", got)
 	}
 	if len(s.access.identities) != 1 || !s.access.identities[0].Keep ||
-		s.access.identities[0].FileName != "AuthKey_7KQ4M2ZX9P.p8" {
+		s.access.identities[0].FileName != "AuthKey_TESTKEY001.p8" {
 		t.Fatalf("the engine was asked %+v", s.access.identities)
 	}
 
@@ -181,7 +181,7 @@ func TestAnAppStoreConnectKeyCarriesItsDetail(t *testing.T) {
 	s.access.identityOffered = map[seataccess.Lane]bool{seataccess.LaneAppStoreConnect: true}
 	s.seedDocument(t, ascIdentityCompany)
 	res := s.do(t, http.MethodPost, ascIdentityPath, `{"way": "handed_in", "value": "-----BEGIN PRIVATE KEY-----fake",
-		"file_name": "AuthKey_7KQ4M2ZX9P.p8", "detail": " 85012345 "}`, nil)
+		"file_name": "AuthKey_TESTKEY001.p8", "detail": " 85012345 "}`, nil)
 	if res.Code != http.StatusOK || len(s.access.identities) != 1 || s.access.identities[0].Detail != "85012345" {
 		t.Fatalf("keep = %d %s, asked %+v", res.Code, res.Body, s.access.identities)
 	}

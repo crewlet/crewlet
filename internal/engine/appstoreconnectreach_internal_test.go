@@ -93,7 +93,7 @@ func ascEngine(t *testing.T) (*Engine, *Company, *ascTeam) {
 		},
 		HTTP: srv.Client(), Base: srv.URL,
 		Identity: func(context.Context, string) (seataccess.Signer, error) {
-			return seataccess.Signer{Own: true, Record: &seataccess.IdentityRecord{ID: "7KQ4M2ZX9P",
+			return seataccess.Signer{Own: true, Record: &seataccess.IdentityRecord{ID: "TESTKEY001",
 				Credential: &seataccess.Credential{Variable: "ASC_KEY"},
 				Check: &seataccess.IdentityCheck{Status: seataccess.IdentityReady, Role: "Marketing",
 					Team: "main"}}}, nil

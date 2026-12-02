@@ -108,8 +108,8 @@ test("an identity is handed in to its own route, and given up with a DELETE ther
   await accessApi.identity("app_store_connect", "growth", "app_store_connect", {
     way: "handed_in",
     value: "-----BEGIN PRIVATE KEY-----",
-    file_name: "AuthKey_7KQ4M2ZX9P.p8",
-    id: "7KQ4M2ZX9P",
+    file_name: "AuthKey_TESTKEY001.p8",
+    id: "TESTKEY001",
     detail: "85012345",
   });
   const keep = calls.at(-1)!;
@@ -120,8 +120,8 @@ test("an identity is handed in to its own route, and given up with a DELETE ther
   expect(JSON.parse(String(keep.init.body))).toEqual({
     way: "handed_in",
     value: "-----BEGIN PRIVATE KEY-----",
-    file_name: "AuthKey_7KQ4M2ZX9P.p8",
-    id: "7KQ4M2ZX9P",
+    file_name: "AuthKey_TESTKEY001.p8",
+    id: "TESTKEY001",
     detail: "85012345",
   });
   // GIVEN UP WHERE THE VENDOR KEEPS A COMPANY IDENTITY: App Store Connect keeps none.
