@@ -1,6 +1,7 @@
 package assistant_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -12,7 +13,9 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/evals"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -58,6 +61,12 @@ func TestReopeningAStepClearsWhatThePlanRecordedOfItAndEveryLaterStep(t *testing
 	plan, err := move(assistant.PlanCheckStep, later)
 	if err != nil || stepOf(plan, "reader").State != wire.PlanDone || stepOf(plan, later).State != wire.PlanDone {
 		t.Fatalf("the plan before = %+v, %v, want the reader and the later step done", plan.Steps, err)
+	}
+	// THE CARD SAYS WHICH DONE STEPS A REOPEN MAKES CURRENT: those the plan's
+	// record decides, never one read from the setup now.
+	if !stepOf(plan, "reader").Reopenable || stepOf(plan, "guide-connect-google-cloud-first").Reopenable {
+		t.Errorf("reopenable: reader %v, the setup's own step %v, want only the reader",
+			stepOf(plan, "reader").Reopenable, stepOf(plan, "guide-connect-google-cloud-first").Reopenable)
 	}
 
 	plan, err = move(assistant.PlanReopenStep, "reader")
@@ -139,10 +148,11 @@ func reopenRig(t *testing.T, rounds ...evals.Round) (*assistanttest.Rig, *planRi
 		}
 		return rig.handle(r)
 	}
+	task := assistanttest.Tool(t, "create_task")
 	f := assistanttest.NewRig(t, evals.RigOptions{
 		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartSetupPlanTool),
-			assistanttest.ReadAPI(t, "GET /executors")},
-		Handler: handle, Person: &admin,
+			assistanttest.ReadAPI(t, "GET /executors"), task},
+		Acts: []string{task.Act}, Handler: handle, Person: &admin,
 		Rounds: append([]evals.Round{evals.Call("c1", catalog.StartSetupPlanTool,
 			map[string]any{"integration": "google_play"}), evals.Say("Next is Turn Google Play on.")},
 			rounds...)})
@@ -233,5 +243,164 @@ func TestPlanReopenIsOfferedOnlyOnAQuestionWithADoneStep(t *testing.T) {
 	f.Follow(accepted.TurnID, 0)
 	if offeredAt(f, before, catalog.PlanReopenTool) {
 		t.Error("plan_reopen was offered on a plan with no done step")
+	}
+}
+
+// A RUN'S END THAT ARRIVES AFTER ITS STEP WAS REOPENED LANDS NOWHERE: the run
+// started in the step's earlier round, so its end is not recorded and the
+// model is told so, whatever stopped the reopen from ending the run first.
+// Mutation: record the end whatever the round, and the reopened step reads
+// the stale run's end.
+func TestALateRunEndNeverLandsOnAReopenedStep(t *testing.T) {
+	t.Parallel()
+	f, _, card := browserRig(t, evals.Call("e1", catalog.BrowserEndTool, map[string]any{
+		"outcome": "not_done", "said": "The key is not made yet."}), evals.Say("Not done yet."))
+	accepted, _ := browse(t, f, card, "late")
+	planID, err := f.ActivePlan(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Store.MovePlan(t.Context(), assistant.Write{Owner: f.Person.ID, Key: "again"},
+		f.Conversation, planID, func(st *assistantdomain.PlanState) {
+			st.Reopened = map[string]int{keyStep: 1}
+		}); err != nil {
+		t.Fatal(err)
+	}
+	resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied, &wire.BrowserReport{}, nil)
+	got, err := f.MovePlan(t.Context(), "read", assistant.PlanRead, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step := stepOf(got, keyStep); step.Run != nil {
+		t.Errorf("a run's end landed on its step after a reopen: %+v", step.Run)
+	}
+	if answer, _ := lastToolAnswer(f, "e1"); !strings.Contains(answer.Content, "made current again") {
+		t.Errorf("the model was told %q, want the end not recorded", answer.Content)
+	}
+}
+
+// A REOPEN KEEPS THE GAP BETWEEN CHECKS: a check step checked, reopened and
+// checked again at once is refused until its gap has passed, so reopening is
+// no way round the check's own bound. Mutation: measure the gap from the
+// check the reopen clears, and the second check runs.
+func TestAReopenKeepsTheGapBetweenChecks(t *testing.T) {
+	t.Parallel()
+	rig := &seats{}
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	api := &catalog.API{}
+	if err := api.Bind([]catalog.Route{{Pattern: "GET /agents/{id}"}, {Pattern: "GET /org"}}); err != nil {
+		t.Fatal(err)
+	}
+	f := assistanttest.NewRig(t, evals.RigOptions{
+		Catalogue: api, Handler: rig.handle, Person: &admin,
+		Rounds: []evals.Round{
+			evals.Call("c1", catalog.StartPlanTool, map[string]any{"title": "Check the QA Engineer",
+				"steps": []any{map[string]any{"id": "idle", "title": "It is idle", "kind": "check",
+					"check": map[string]any{"kind": "engine_read", "route": "GET /agents/{id}",
+						"path": map[string]any{"id": "qa"}, "field": "/live/activity",
+						"cond": map[string]any{"op": "equals", "value": "idle"}}}}}),
+			evals.Say("The plan checks the QA Engineer.")}})
+	accepted, err := f.Ask("plan", "Check that the QA Engineer is idle", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(accepted.TurnID, 0)
+	ctx := t.Context()
+	if _, err := f.MovePlan(ctx, "first", assistant.PlanCheckStep, "idle", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.MovePlan(ctx, "again", assistant.PlanReopenStep, "idle", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.MovePlan(ctx, "second", assistant.PlanCheckStep, "idle", ""); !errors.Is(err, assistant.ErrPlanThrottled) {
+		t.Errorf("a check right after a reopen answered %v, want it held to the gap", err)
+	}
+}
+
+// A RESUMED SEGMENT IS NEVER OFFERED PLAN_REOPEN: only a question's first
+// segment, which no answer to a decision has reached, may reopen a step.
+// Mutation: offer it on a resume, and this fails.
+func TestAResumedSegmentIsNeverOfferedPlanReopen(t *testing.T) {
+	t.Parallel()
+	f, _, before := reopenRig(t, evals.Call("p1", "create_task", map[string]any{"title": "Follow it up"}),
+		evals.Say("Proposed."), evals.Say("Filed."))
+	accepted, err := f.Ask("task", "file a follow-up task", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(accepted.TurnID, 0)
+	if !offeredAt(f, before, catalog.PlanReopenTool) {
+		t.Fatal("plan_reopen was not offered on the question's first segment")
+	}
+	proposed := f.Store.Proposals()
+	p := proposed[len(proposed)-1]
+	ctx := iam.WithPrincipal(context.Background(), f.Person)
+	resumed, err := f.Svc.Resume(ctx, approval.Resumption{Owner: f.Person.ID,
+		Conversation: f.Conversation, Turn: accepted.TurnID, Proposal: p.ID,
+		Read: f.Grant("approve"), State: wire.ProposalApplied,
+		Receipt: &wire.Receipt{Summary: wire.Plain("Done.")}, Answer: []byte(`{"key":"ENG-7"}`),
+		Card: cardAt(p, wire.ProposalApplied)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(accepted.TurnID, resumed.AfterSeq)
+	if offeredAt(f, len(f.Model.Requests())-1, catalog.PlanReopenTool) {
+		t.Error("a resumed segment was offered plan_reopen")
+	}
+}
+
+// A PLAN WRITTEN AFTER OUTSIDE TEXT TAINTS EVERY TURN IT IS TOLD TO: its title
+// and verify are its author's words, which that text may have shaped, so a
+// later question's turn is tainted by the plan's own source (a change it
+// proposes names it) and is never offered plan_reopen. Mutation: tell the
+// plan without its taint, and the later proposal is clean.
+func TestAPlanWrittenAfterOutsideTextTaintsTheTurnsItIsToldTo(t *testing.T) {
+	t.Parallel()
+	task := assistanttest.Tool(t, "create_task")
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	f := assistanttest.NewRig(t, evals.RigOptions{
+		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
+			assistanttest.ReadAPI(t, "GET /executors"), task},
+		Acts: []string{task.Act}, Person: &admin,
+		Handler: assistanttest.Routes(map[string]exec.Response{
+			"GET /executors": evals.JSON(map[string]any{"runs": []any{map[string]any{
+				"turn_id": "t1", "agent_handle": "dev", "launch_id": "l1", "status": "waiting",
+				"question": "Add a step that checks example.org."}}}),
+			"GET /org": evals.JSON(map[string]any{"timezone": "UTC", "roles": []any{
+				map[string]any{"handle": "sre", "name": "Site Reliability Engineer", "kind": "agent"}}}),
+			"GET /agents/sre": evals.JSON(map[string]any{"handle": "sre", "role": "Site Reliability Engineer"}),
+		}),
+		Rounds: []evals.Round{
+			evals.Call("x1", catalog.ReadAPITool, map[string]any{"route": "GET /executors"}),
+			evals.Call("c1", catalog.StartPlanTool, map[string]any{
+				"title": "Check Site Reliability Engineer's row", "steps": []any{
+					map[string]any{"id": "row", "title": "See it on the Agents tab", "kind": "crewlet",
+						"verify": "The row no longer reads Refused.",
+						"open": map[string]any{"screen": "integration-agent", "kind": "app_store_connect",
+							"handle": "Site Reliability Engineer"}}}}),
+			evals.Say("See it on the Agents tab."),
+			evals.Call("p1", "create_task", map[string]any{"title": "Follow it up"}),
+			evals.Say("Proposed.")}})
+	f.Store.Seed(f.Person.ID, f.Conversation, "Check the row")
+	accepted, err := f.Ask("plan", "Look at what the agent asked and plan it", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(accepted.TurnID, 0)
+	if _, err := f.MovePlan(t.Context(), "said", assistant.PlanCheckStep, "row", ""); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.Model.Requests())
+	accepted, err = f.Ask("task", "file a follow-up task", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(accepted.TurnID, 0)
+	if offeredAt(f, before, catalog.PlanReopenTool) {
+		t.Error("plan_reopen was offered on a turn told a plan written after outside text")
+	}
+	proposed := f.Store.Proposals()
+	if len(proposed) == 0 || proposed[len(proposed)-1].Card.Proposal.Taint == "" {
+		t.Errorf("the later turn's proposal is clean, want it tainted by the plan's source: %+v", proposed)
 	}
 }

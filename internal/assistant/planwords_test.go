@@ -12,11 +12,11 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// A PLAN EVERY STEP OF WHICH IS DONE IS STILL TOLD, IN ITS RECORDED WORDS: the
+// A PLAN EVERY STEP OF WHICH IS DONE IS STILL TOLD AS IT STANDS: the
 // next question about it reads the plan's steps, their states and how each is
 // verified, rather than an earlier answer's memory of them. Mutation: tell no
 // plan once no step is current, or leave out the verify, and this fails.
-func TestAPlanWithNoCurrentStepIsStillToldInItsRecordedWords(t *testing.T) {
+func TestAPlanWithNoCurrentStepIsStillToldAsItStands(t *testing.T) {
 	t.Parallel()
 	handler := func(r exec.Request) exec.Response {
 		switch r.Method + " " + r.Path {

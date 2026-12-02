@@ -209,8 +209,13 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 		return toolloop.ToolResult{}, err
 	}
 	card, ok := activePlanCard(t)
-	if !ok {
+	switch {
+	case !ok:
 		return refuse("no plan is on the card in this conversation")
+	case card.Card.Plan.Taint != "":
+		return refuse("the plan on the card was written after reading text from outside the "+
+			"company (%s), so it is never reopened from a turn; tell the person to press “%s” "+
+			"on the step themselves", card.Card.Plan.Taint, wire.PlanLabelReopen)
 	}
 	step := catalog.Args(args).String("step")
 	clock := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
@@ -241,11 +246,12 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 		"press on the card, which you name."}, nil
 }
 
-// reopenable reports whether plan_reopen has a step to reopen on card: a plan
-// not stopped with a done step.
-func reopenable(card *wire.PlanCard) bool {
-	return card != nil && !card.Stopped && slices.ContainsFunc(card.Steps, func(s wire.PlanStep) bool {
-		return s.State == wire.PlanDone
+// offersReopen reports whether plan_reopen has a step to reopen on card: one
+// the reopen move makes current again ([wire.PlanStep.Reopenable]), on a plan
+// whose words no outside text shaped (its Taint).
+func offersReopen(card *wire.PlanCard) bool {
+	return card != nil && card.Taint == "" && slices.ContainsFunc(card.Steps, func(s wire.PlanStep) bool {
+		return s.Reopenable
 	})
 }
 

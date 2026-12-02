@@ -135,18 +135,25 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 			}
 		}
 	case PlanCheckStep:
-		check, err := s.checkStep(ctx, read, latest, at[i])
+		check, err := s.checkStep(ctx, read, latest, at[i], state)
 		if err != nil {
 			return wire.PlanCard{}, err
 		}
+		ran := at[i].CheckSpec != nil
 		apply = func(st *assistantdomain.PlanState) {
 			if st.Checks == nil {
 				st.Checks = map[string]wire.PlanCheck{}
 			}
 			st.Checks[step] = check
+			if ran {
+				if st.CheckedAt == nil {
+					st.CheckedAt = map[string]string{}
+				}
+				st.CheckedAt[step] = check.At
+			}
 		}
 	case PlanReopenStep:
-		if err := s.reopenable(ctx, read, t, latest, built, state, at[i]); err != nil {
+		if err := reopenRefusal(at[i]); err != nil {
 			return wire.PlanCard{}, err
 		}
 		// A RUN OF THE PLAN IN PROGRESS ENDS FIRST, as Stop ends it, so no
@@ -169,21 +176,15 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 	return s.evaluate(ctx, read, t, latest, state)
 }
 
-// reopenable refuses a reopen of step that would change nothing: a step not
-// done, or one that stays done once the plan's own record of it is cleared,
-// since Crewlet reads it from what is set up now.
-func (s *Service) reopenable(ctx context.Context, read exec.Grant, t assistantdomain.Transcript,
-	latest, built wire.PlanCard, state assistantdomain.PlanState, step wire.PlanStep) error {
-
-	if step.State != wire.PlanDone {
+// reopenRefusal is why a reopen of step would change nothing, nil where it
+// would not: a step not done, or one that stays done once the plan's own
+// record of it is cleared, since Crewlet reads it from what is set up now.
+func reopenRefusal(step wire.PlanStep) error {
+	switch {
+	case step.State != wire.PlanDone:
 		return fmt.Errorf("%w: %q is %s, not done, so there is nothing to do again", ErrPlanStep,
 			step.Title, step.State)
-	}
-	again, err := s.evaluate(ctx, read, t, latest, plan.Reopen(built, state, step.ID))
-	if err != nil {
-		return err
-	}
-	if after, ok := plan.Step(again, step.ID); ok && after.State == wire.PlanDone {
+	case !step.Reopenable:
 		return fmt.Errorf("%w: %q stays done: Crewlet reads it from what is set up now, not "+
 			"from the plan, so doing it again starts from its own page", ErrPlanStep, step.Title)
 	}
@@ -237,9 +238,17 @@ func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdoma
 	card wire.PlanCard, state assistantdomain.PlanState) (wire.PlanCard, error) {
 
 	if card.Source == wire.PlanFromSetup {
-		built, err := s.buildPlan(ctx, read, card.PlanID, card.Kind, state)
+		in, err := s.planInput(ctx, read, card.PlanID, card.Kind, state)
+		if err != nil {
+			return wire.PlanCard{}, err
+		}
+		built := plan.MarkReopenable(plan.Build(in), state, func(st assistantdomain.PlanState) wire.PlanCard {
+			again := in
+			again.State = st
+			return plan.Build(again)
+		})
 		built.Mode = state.Mode
-		return built, err
+		return built, nil
 	}
 	facts := plan.Facts{Proposals: proposalStates(t), Setups: map[string]bool{},
 		Ready: s.readyFacts(ctx, read, card, state)}
@@ -257,7 +266,8 @@ func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdoma
 		}
 		facts.Setups[step.Integration] = plan.SetupDone(setup)
 	}
-	out := plan.Evaluate(card, state, facts)
+	out := plan.MarkReopenable(plan.Evaluate(card, state, facts), state,
+		func(st assistantdomain.PlanState) wire.PlanCard { return plan.Evaluate(card, st, facts) })
 	out.Mode = state.Mode
 	return out, nil
 }
@@ -267,39 +277,51 @@ func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdoma
 func (s *Service) buildPlan(ctx context.Context, read exec.Grant, id uuid.UUID, kind string,
 	state assistantdomain.PlanState) (wire.PlanCard, error) {
 
-	req := exec.Request{Method: http.MethodGet, Path: "/setup/integrations/" + kind}
-	resp, err := s.dispatcher.Do(ctx, read, req)
+	in, err := s.planInput(ctx, read, id, kind, state)
 	if err != nil {
 		return wire.PlanCard{}, err
 	}
+	return plan.Build(in), nil
+}
+
+// planInput is what kind's setup plan id at state is built from: its setup
+// and vendor pages read through read.
+func (s *Service) planInput(ctx context.Context, read exec.Grant, id uuid.UUID, kind string,
+	state assistantdomain.PlanState) (plan.Input, error) {
+
+	req := exec.Request{Method: http.MethodGet, Path: "/setup/integrations/" + kind}
+	resp, err := s.dispatcher.Do(ctx, read, req)
+	if err != nil {
+		return plan.Input{}, err
+	}
 	if !cards.Permitted(resp.Status) {
-		return wire.PlanCard{}, &PlanRefused{Status: resp.Status, Body: resp.Body}
+		return plan.Input{}, &PlanRefused{Status: resp.Status, Body: resp.Body}
 	}
 	in := catalog.PlanInput(kind)
 	in.ID, in.State = id, state
 	if err := json.Unmarshal(resp.Body, &in.Setup); err != nil {
-		return wire.PlanCard{}, fmt.Errorf("assistant: %s's setup: %w", kind, err)
+		return plan.Input{}, fmt.Errorf("assistant: %s's setup: %w", kind, err)
 	}
 	if places := catalog.PlacesRead(kind); places != nil {
 		if got, err := s.dispatcher.Do(ctx, read, *places); err == nil && cards.Permitted(got.Status) {
 			in.Values, _ = catalog.PlacesValues(got.Body)
 		}
 	}
-	return plan.Build(in), nil
+	return in, nil
 }
 
 // checkStep checks step as the person: its requirement through the setup's
 // own check, or, for a step with nothing to check, the person's word.
 func (s *Service) checkStep(ctx context.Context, read exec.Grant, card wire.PlanCard,
-	step wire.PlanStep) (wire.PlanCheck, error) {
+	step wire.PlanStep, state assistantdomain.PlanState) (wire.PlanCheck, error) {
 
 	now := s.now().UTC().Format(time.RFC3339)
 	kind := card.Kind
 	if step.CheckSpec != nil {
-		if last := step.Check; last != nil && last.Outcome != wire.PlanCheckAttested {
-			if at, err := time.Parse(time.RFC3339, last.At); err == nil && s.now().Sub(at) < planCheckGap {
-				return wire.PlanCheck{}, &PlanThrottled{RetryAfter: planCheckGap - s.now().Sub(at)}
-			}
+		// THE GAP IS FROM THE LAST CHECK THAT RAN, which a reopen keeps.
+		if at, err := time.Parse(time.RFC3339, state.CheckedAt[step.ID]); err == nil &&
+			s.now().Sub(at) < planCheckGap {
+			return wire.PlanCheck{}, &PlanThrottled{RetryAfter: planCheckGap - s.now().Sub(at)}
 		}
 		return s.runCheck(ctx, read, step)
 	}

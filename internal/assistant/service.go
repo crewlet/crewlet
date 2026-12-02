@@ -670,9 +670,15 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		in.Plan, active = s.planNow(ctx, ts.Read, history, planAsked{desktop: ts.DesktopBrowser,
 			bound: browser != nil, held: ts.HeldFiles})
 		t.onPlan(active)
+		// A PLAN WRITTEN AFTER OUTSIDE TEXT carries that text's taint into
+		// every turn it is told to: its title and verify are its author's
+		// words, which the text may have shaped.
+		if active != nil && active.Taint != "" {
+			t.taintedBy(active.Taint)
+		}
 		// A DONE STEP IS DONE AGAIN ONLY AT THE PERSON'S OWN QUESTION: offered
 		// on a question's first segment, which no outside text has reached.
-		if reopenable(active) && t.taint() == "" {
+		if offersReopen(active) && t.taint() == "" {
 			tools = append(tools, catalog.ReopenTool())
 		}
 	}

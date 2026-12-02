@@ -497,8 +497,9 @@ func Step(plan wire.PlanCard, id string) (wire.PlanStep, bool) {
 }
 
 // Said is plan as the model reads it: each step's id, title, where and state,
-// a change's proposal, and how the step is verified and its last check in the
-// words the plan recorded, never a value to copy or an address.
+// a change's proposal, how the step is verified and its last check, never a
+// value to copy. A goal plan's title and verify are its author's words, so a
+// plan written after outside text taints the turn it is told to.
 func Said(plan wire.PlanCard) string {
 	var b strings.Builder
 	b.WriteString(plan.Title)
@@ -598,7 +599,8 @@ func Next(plan wire.PlanCard, at Asked) string {
 		act = "press " + quote(wire.PlanLabelShowField) + ", paste the value there and save it with " +
 			"the form's own button"
 	case s.Kind == wire.PlanCheckStep && auto:
-		act = "nothing: Crewlet runs its check on its own"
+		act = "press " + quote(wire.PlanLabelCheck) + " on it, unless the card is already " +
+			"checking it on its own (it does right after a press on the card)"
 	case s.Kind == wire.PlanCheckStep:
 		act = "press " + quote(wire.PlanLabelCheck)
 	case s.Kind == wire.PlanChangeStep && plan.Source == wire.PlanFromSetup:
@@ -626,7 +628,7 @@ func Next(plan wire.PlanCard, at Asked) string {
 		// model names that press and why, and refuses nothing else.
 		said += " The step hands over a key, a credential that only the person's own press " +
 			"saves and you never handle: asked to do it for them, name that press and say so " +
-			"in one sentence, and refuse nothing else they asked."
+			"in one sentence, and still help with the rest of the request."
 	}
 	return said
 }

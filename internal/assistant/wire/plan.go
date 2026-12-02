@@ -143,6 +143,10 @@ type PlanStep struct {
 	Integration string `json:"integration,omitempty"`
 	// Added is the revision of a goal plan that added the step.
 	Added int `json:"added,omitempty"` //wiregate:absent-is-zero a setup plan's step was added by no revision
+	// Reopenable says the step is done by what the plan recorded of it, so
+	// the reopen move makes it current again; a step Crewlet reads from what
+	// is set up now is done by that read, and reopening it changes nothing.
+	Reopenable bool `json:"reopenable"`
 }
 
 // PlanChange is a change step's proposal (ADR-0051): prepared only once the

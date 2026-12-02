@@ -32,6 +32,13 @@ type PlanState struct {
 	Runs map[string]wire.PlanRun `json:"runs,omitempty"`
 	// Mode is how the person chose to work the plan, empty before they choose.
 	Mode wire.PlanMode `json:"mode,omitempty"`
+	// Reopened counts each step's reopens: a browser run records its end
+	// only in the round it started in, so an end that arrives late never
+	// lands on a step made current again since.
+	Reopened map[string]int `json:"reopened,omitempty"`
+	// CheckedAt is when each step's own check last ran (RFC 3339), which the
+	// gap between checks is measured from; a reopen keeps it.
+	CheckedAt map[string]string `json:"checked_at,omitempty"`
 	// Extra are the keys a newer build wrote that this one has no home for,
 	// written back on its next move (internal/jsoncarry): the plans are sealed
 	// text no record version sees, so a move made during a rolling upgrade

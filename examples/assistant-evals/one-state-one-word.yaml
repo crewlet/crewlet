@@ -1,6 +1,6 @@
 # Two questions about one state that did not change name it with the same
 # word: the row by the row's own word and its identity by the identity's, as
-# the engine's read and the plan's recorded words say them, never one for the
+# the engine's read and the plan as it stands say them, never one for the
 # other and never a word of the model's own.
 person:
   apps: [admin]

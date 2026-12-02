@@ -205,7 +205,7 @@ func (s *Service) planNow(ctx context.Context, read exec.Grant, t assistantdomai
 	}
 	// THE PLAN IS TOLD WHETHER OR NOT A STEP IS CURRENT: a plan every step of
 	// which is done is still the one the person asks about, and an answer
-	// about it reads its recorded words rather than an earlier answer's.
+	// about it reads the plan as it stands rather than an earlier answer.
 	next := plan.Next(card, askedOf(asked.desktop, asked.held, card))
 	if next == "" && !card.Stopped {
 		next = "No step is current: every step the plan needs is done."

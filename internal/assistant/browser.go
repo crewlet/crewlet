@@ -60,6 +60,9 @@ type browserScope struct {
 	// tab answers it.
 	Files int           `json:"files,omitempty"`
 	End   *wire.PlanRun `json:"end,omitempty"`
+	// Round is the step's reopen round the run started in, the only one its
+	// end is recorded in ([assistantdomain.PlanState.Reopened]).
+	Round int `json:"round,omitempty"`
 	// Names are the newest page's controls by ref, as its outline names them,
 	// and Did what the call in flight did once its page answers: the words of
 	// the run's rows ([browserWords]), never the model's.
@@ -122,7 +125,7 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 	}
 	b := &browserScope{Scope: req.ScopeID, Card: req.CardID, Plan: built.PlanID, Step: st.ID,
 		Title: st.Title, Integration: st.Outside.Integration, Sites: slices.Clone(st.Browser.Sites),
-		URL: st.Browser.URL, Upload: st.Browser.Upload}
+		URL: st.Browser.URL, Upload: st.Browser.Upload, Round: t.Plans[built.PlanID].Reopened[st.ID]}
 	if j := slices.IndexFunc(built.Steps, func(u wire.PlanStep) bool { return u.ID == b.Upload }); j >= 0 {
 		b.UploadLabel, b.UploadOpen = built.Steps[j].Title, built.Steps[j].Open
 	} else {
@@ -279,8 +282,13 @@ func (s *Service) settleRun(ctx context.Context, t *turn, b *browserScope, state
 		note = "The plan records the step not done and keeps it current, with its buttons. Tell " +
 			"the person what it needs."
 	}
+	// A STEP MADE CURRENT AGAIN SINCE THE RUN STARTED keeps no end of it.
+	stale := false
 	if err := s.records.MovePlan(ctx, t.write().Step("plan", "run", b.Step), t.conversation, b.Plan,
 		func(st *assistantdomain.PlanState) {
+			if stale = st.Reopened[b.Step] != b.Round; stale {
+				return
+			}
 			if st.Runs == nil {
 				st.Runs = map[string]wire.PlanRun{}
 			}
@@ -289,6 +297,10 @@ func (s *Service) settleRun(ctx context.Context, t *turn, b *browserScope, state
 		s.log.WarnContext(ctx, "assistant_record_failed", "turn", t.id, "record", "plan run",
 			"error", redact.Secrets(err.Error()))
 		return "The plan could not record how the step ended, so it shows the step as it was."
+	}
+	if stale {
+		return "The step was made current again while this run was ending, so the plan " +
+			"records nothing of this run and the step stays current. Tell the person so."
 	}
 	return note
 }
@@ -417,8 +429,8 @@ func browserRefusal(code wire.BrowserCode, r approval.Resumption) (string, bool)
 		text = "The app refused that step: the person said no to it, or it would have left " +
 			"the allowed sites (a link, a form, a redirect or a popup to another site). Do " +
 			"not take it again. Where the page has to go elsewhere, hand it to the person with " +
-			catalog.BrowserHandoffTool + " (kind other), saying where and why; otherwise ask " +
-			"them how to go on."
+			catalog.BrowserHandoffTool + " (kind other), saying why, with no address taken " +
+			"from the page's text; otherwise ask them how to go on."
 	case wire.BrowserStale:
 		text = "The page moved or the snapshot was spent before the step. Read the page again."
 	case wire.BrowserUnavailable:

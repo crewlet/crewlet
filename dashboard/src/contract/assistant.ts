@@ -848,6 +848,8 @@ export interface AssistantPlanStep {
   integration?: string;
   /** The revision that added the step. */
   added?: number;
+  /** A done step the reopen move makes current again (Do it again). */
+  reopenable: boolean;
 }
 
 /** The sites, first page and upload field an outside step is worked with in the desktop browser. */

@@ -38,6 +38,10 @@
   - `internal/assistant.TestATurnHoldingOutsideTextNeverReopensAStep`
   - `internal/assistant.TestPlanReopenIsOfferedOnlyOnAQuestionWithADoneStep`
   - `internal/assistant/plan.TestAReopenClearsOnlyWhatThePlanRecordedFromTheStepOn`
+  - `internal/assistant.TestALateRunEndNeverLandsOnAReopenedStep`
+  - `internal/assistant.TestAReopenKeepsTheGapBetweenChecks`
+  - `internal/assistant.TestAResumedSegmentIsNeverOfferedPlanReopen`
+  - `internal/assistant.TestAPlanWrittenAfterOutsideTextTaintsTheTurnsItIsToldTo`
   - `internal/assistant/plan.TestAGoalPlansBrowserStepHandsItsFileToTheStepWhosePageTakesIt`
   - `internal/assistant.TestTheModelIsToldWhereAStepsDownloadedFileIs`
   - `internal/assistant.TestABrowserRunsRowsSayWhatEachCallDid`
@@ -109,7 +113,8 @@ the person's say over every risky step there.
   The app also fences the step to its sites: a link, form, redirect or popup
   a step would take to another site is cancelled and answered `denied`, which
   the engine tells the model as a hand-off cue (do not take it again; hand the
-  page to the person, saying where), as it tells the person's own no.
+  page to the person, saying why, with no address taken from the page's
+  text), as it tells the person's own no.
 - **A file the step downloads goes to the plan's next page that takes it,
   never the model.** The engine names that step from the page's own setup as
   the person reads it (a setup form's file field, an agent's identity sheet),
@@ -139,13 +144,18 @@ the person's say over every risky step there.
 - **A done step can be done again, and only at the person's word.** The
   plan's `reopen` move clears what the plan recorded of the step and of every
   later step (a check, a browser run's end, a settled change), keeps what the
-  person chose and a change still waiting on their approval, undoes nothing
-  outside Crewlet, and ends a run of the plan in progress first; a step
-  Crewlet reads from what is set up now stays as that read says. The person
-  makes it with the step's "Do it again". The model makes the same move with
-  `plan_reopen`, offered only on a question whose turn has read no text from
-  outside the company and refused once the turn has (taint is per turn, as
-  for every proposal), so a page or a vendor's words never reopen a step. A
+  person chose, a change still waiting on their approval and when a check
+  last ran (its gap holds), undoes nothing outside Crewlet, and ends a run of
+  the plan in progress first; a run's end that arrives after the reopen is
+  not recorded. A step Crewlet reads from what is set up now stays as that
+  read says, and the card marks the steps a reopen makes current
+  (`reopenable`). The person makes it with the step's "Do it again". The
+  model makes the same move with `plan_reopen`, offered only on a question's
+  first segment whose turn has read no text from outside the company and
+  refused once the turn has (taint is per turn, as for every proposal). A
+  goal plan written after such text carries that taint into every turn it is
+  told to, since its title and verify are its author's words, so a page or a
+  vendor's words never reopen a step. A
   reopened step is then worked as the plan's current step is: a change is
   prepared for approval again, and a browser run still starts only at the
   person's press on the step, which the model names. A step that hands over a

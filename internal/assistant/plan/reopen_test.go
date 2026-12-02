@@ -65,14 +65,14 @@ func TestAReopenClearsOnlyWhatThePlanRecordedFromTheStepOn(t *testing.T) {
 	}
 }
 
-// THE PLAN AS THE MODEL READS IT CARRIES ITS RECORDED WORDS, AND A KEY'S STEP
-// SAYS WHY IT IS THE PERSON'S PRESS: how a step is verified is the plan's own
+// THE PLAN AS THE MODEL READS IT CARRIES EACH STEP'S VERIFY, AND A KEY'S STEP
+// SAYS WHY IT IS THE PERSON'S PRESS: how a step is verified is the plan's
 // sentence, never the model's memory of it, and the step a downloaded key is
 // saved on names its press and the credential that makes it the person's,
 // so asked to do it for them the model names that press rather than refusing.
 // Mutation: drop the verify from the plan's words, or the reason from the
 // step's, and this fails.
-func TestThePlanTheModelReadsCarriesItsRecordedWordsAndTheKeysReason(t *testing.T) {
+func TestThePlanTheModelReadsCarriesEachVerifyAndTheKeysReason(t *testing.T) {
 	t.Parallel()
 	card := wire.PlanCard{Title: "Fix the key", Mode: wire.PlanAuto, Steps: []wire.PlanStep{
 		{ID: "make-key", Title: "Generate a team key at Apple", Where: "App Store Connect",
@@ -89,7 +89,8 @@ func TestThePlanTheModelReadsCarriesItsRecordedWordsAndTheKeysReason(t *testing.
 	next := plan.Next(card, plan.Asked{Desktop: true,
 		Held: map[string]wire.HeldFileWhere{"hand-in": wire.HeldInApp}})
 	for _, want := range []string{"“Save the key to Site Reliability Engineer”",
-		"a credential that only the person's own press saves", "refuse nothing else"} {
+		"a credential that only the person's own press saves",
+		"still help with the rest of the request"} {
 		if !strings.Contains(next, want) {
 			t.Errorf("the key's step reads %q, want %q", next, want)
 		}

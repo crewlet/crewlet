@@ -2817,7 +2817,7 @@ question: Who spent the most tokens this week?
 desktop_browser: true             # optional: asked from the desktop app, whose browser works a plan step
 desktop_open: true                # optional: and whose browser takes a site, so browser_open is offered
 moves:                            # optional: presses on the active plan's card after the earlier turns
-  - {move: mode, mode: auto}      #   mode (auto or guide), check, skip or stop, each on its step
+  - {move: mode, mode: auto}      #   mode (auto or guide), check, skip, stop or reopen, each on its step
   - {move: check, step: make-key}
 held_files:                       # optional: where the desktop app has a file a plan step takes:
   - {step: hand-in-key, where: app}  #   app (held thirty minutes past the case's clock) or downloads
