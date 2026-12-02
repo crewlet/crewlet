@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -98,7 +99,7 @@ type WindowAsk struct {
 }
 
 // windowHarness is a harness that compacts by its run's window
-// ([sandbox.FirstRequestWindow]).
+// ([harnessprofile.FirstRequestWindow]).
 type windowHarness interface {
 	Window(ask WindowAsk) sandbox.ExecutorWindow
 	PinnedWindow(model string) int
@@ -123,19 +124,25 @@ func (r *Runner) PinnedWindow(model string) int {
 	return 0
 }
 
-// sessionJudge is a harness whose continued sessions a relaunch judges.
+// sessionJudge is a harness whose continued sessions a relaunch judges. Its
+// first request is its built-in profile's alone, which the issue report reads
+// too, so its traits here leave it unset.
 type sessionJudge interface {
 	sessionTraits() sandbox.SessionTraits
 }
 
 // SessionTraits is what a relaunch reads of the harness named harness
-// ([sandbox.SessionTraits]), zero for one that states none or this build does
-// not drive.
+// ([sandbox.SessionTraits]), its first request from its profile's executor
+// block; zero for one that states none or this build does not drive.
 func SessionTraits(harness string) sandbox.SessionTraits {
-	if h, ok := harnessNamed(harness).(sessionJudge); ok {
-		return h.sessionTraits()
+	h, ok := harnessNamed(harness).(sessionJudge)
+	if !ok {
+		return sandbox.SessionTraits{}
 	}
-	return sandbox.SessionTraits{}
+	traits := h.sessionTraits()
+	block, _ := harnessprofile.ExecutorOf(harness)
+	traits.FirstRequest = block.FirstRequest
+	return traits
 }
 
 // launchRouted is a harness measured, on its newest release, to send a resumed
@@ -275,7 +282,7 @@ type artifactDirHolder interface {
 }
 
 // boxPointHarness is a harness that compacts at a point only its box can say
-// ([sandbox.FirstRequestBox]).
+// ([harnessprofile.FirstRequestBox]).
 type boxPointHarness interface {
 	readBoxPoint(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk) (sandbox.BoxPoint, error)
 }

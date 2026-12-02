@@ -1204,9 +1204,8 @@ const grokChargeBytes sandbox.Charge = 1
 
 // sessionTraits is how a relaunch judges a Grok Build session, each value the
 // one that never under-counts its next request, since Grok compacts at a window
-// its record does not hold (measured on 1.0.92): FirstRequestBox, with no
-// point its box can say; CallKeyingNone; [grokChargeBytes].
+// its record does not hold (measured on 1.0.92): in its box (its profile's
+// first_request), with no point its box can say; CallKeyingNone; [grokChargeBytes].
 func (Grok) sessionTraits() sandbox.SessionTraits {
-	return sandbox.SessionTraits{FirstRequest: sandbox.FirstRequestBox, CallKeying: sandbox.CallKeyingNone,
-		Charge: grokChargeBytes}
+	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingNone, Charge: grokChargeBytes}
 }

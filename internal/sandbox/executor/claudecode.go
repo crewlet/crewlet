@@ -1875,11 +1875,10 @@ func (ClaudeCode) threadTraits() sandbox.ThreadTraits {
 }
 
 // sessionTraits is how a relaunch judges a Claude Code session: by the run's
-// window, its calls keyed by their own ids, a brief at
-// [claudeChargeBytes].
+// window (its profile's first_request), its calls keyed by their own ids, a
+// brief at [claudeChargeBytes].
 func (ClaudeCode) sessionTraits() sandbox.SessionTraits {
-	return sandbox.SessionTraits{FirstRequest: sandbox.FirstRequestWindow, CallKeying: sandbox.CallKeyingByCallID,
-		Charge: claudeChargeBytes}
+	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingByCallID, Charge: claudeChargeBytes}
 }
 
 // resumeRead reports whether release is one whose resume this build read
