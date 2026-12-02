@@ -568,13 +568,14 @@ func ownHostsOf(urls []string) (ownHosts, []string) {
 		if u, err := url.Parse(strings.Replace(raw, config.ArtifactPlaceholder, sample, 1)); err == nil {
 			key = catalog.HostKey(u.Host)
 		}
+		suffix, labelled := strings.CutPrefix(key, sample)
 		switch {
-		case key == "" || (perArtifact && !(strings.HasPrefix(key, sample) && len(key) > len(sample))):
+		case key == "" || (perArtifact && (!labelled || suffix == "")):
 			dropped = append(dropped, raw)
 		case !perArtifact:
 			out.exact = append(out.exact, key)
 		default:
-			out.suffixes = append(out.suffixes, key[len(sample):])
+			out.suffixes = append(out.suffixes, suffix)
 		}
 	}
 	return out, dropped
