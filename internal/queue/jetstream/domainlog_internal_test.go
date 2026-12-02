@@ -364,36 +364,41 @@ func (foundConsumer) Info(context.Context) (*jetstream.ConsumerInfo, error) {
 // settles, which is what a clustered boot produces.
 //
 // The read-back runs only once [jsprovision.Timing.Place] has re-asked the
-// create for its WHOLE budget, and a caller's deadline would leave the
-// read-back a spent context, so the queue's own timing is shortened — still
-// several terms, so a create re-asked is told from one asked once.
+// create for its WHOLE budget, and a caller's deadline would leave it a spent
+// context, so the queue's own timing is shortened, IN A BUBBLE ([inBubble]) so
+// every ask the budget holds is sent however loaded the run.
 func TestAHeldConsumerCreateIsReadBackRatherThanReported(t *testing.T) {
 	t.Parallel()
-	js := &heldCreateJS{}
-	timing := jsprovision.Clustered(true).Timing()
-	timing.Budget, timing.AskTerm, timing.ReAsk =
-		300*time.Millisecond, 50*time.Millisecond, 20*time.Millisecond
-	q := &Queue{js: js, cfg: Config{ClusterName: "crewlet-test"}, log: slog.Default(),
-		timing: timing}
+	inBubble(t, func(t *testing.T) {
+		js := &heldCreateJS{}
+		timing := jsprovision.Clustered(true).Timing()
+		timing.Budget, timing.AskTerm, timing.ReAsk =
+			300*time.Millisecond, 50*time.Millisecond, 20*time.Millisecond
+		q := &Queue{js: js, cfg: Config{ClusterName: "crewlet-test"}, log: slog.Default(),
+			timing: timing}
 
-	cons, err := q.DomainConsumer(t.Context(), "CREWLET_TRACKER_LOG", "node-a", 0)
-	if err != nil {
-		t.Fatalf("a create that was held and timed out failed the boot, even "+
-			"though the read-back found the consumer: %v", err)
-	}
-	if cons == nil {
-		t.Fatal("no consumer came back")
-	}
-	// EXHAUSTED, NOT ANSWERED: a held create is re-asked until the budget
-	// ends; one create means the branch was reached some other way.
-	if got := js.creates.Load(); got < 2 {
-		t.Errorf("the held create was sent %d time(s); an unanswered create is "+
-			"asked again until its budget is spent", got)
-	}
-	if got := js.lookups.Load(); got < 2 {
-		t.Errorf("the consumer was looked up %d time(s); the read-back after "+
-			"the timed-out create never ran", got)
-	}
+		cons, err := q.DomainConsumer(t.Context(), "CREWLET_TRACKER_LOG", "node-a", 0)
+		if err != nil {
+			t.Fatalf("a create that was held and timed out failed the boot, even "+
+				"though the read-back found the consumer: %v", err)
+		}
+		if cons == nil {
+			t.Fatal("no consumer came back")
+		}
+		// EXHAUSTED, NOT ANSWERED: a held create is re-asked until the budget
+		// ends, one ask every term and pause it holds; fewer means the branch
+		// was reached some other way.
+		step := timing.AskTerm + timing.ReAsk
+		if got, want := js.creates.Load(), int32((timing.Budget+step-1)/step); got != want {
+			t.Errorf("the held create was sent %d time(s), want the %d its %v budget holds: "+
+				"an unanswered create is asked again until its budget is spent",
+				got, want, timing.Budget)
+		}
+		if got := js.lookups.Load(); got < 2 {
+			t.Errorf("the consumer was looked up %d time(s); the read-back after "+
+				"the timed-out create never ran", got)
+		}
+	})
 }
 
 // unsettledLookupJS is a metadata group that answers no read of the consumer
