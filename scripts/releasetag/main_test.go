@@ -121,8 +121,14 @@ const module = "github.com/crewlet/crewlet"
 // goMod writes a go.mod declaring path, for run to read with -gomod.
 func goMod(t *testing.T, path string) string {
 	t.Helper()
+	return writeGoMod(t, "module "+path+"\n\ngo 1.27.2\n")
+}
+
+// writeGoMod writes a go.mod of the given contents.
+func writeGoMod(t *testing.T, contents string) string {
+	t.Helper()
 	f := filepath.Join(t.TempDir(), "go.mod")
-	if err := os.WriteFile(f, []byte("module "+path+"\n\ngo 1.27.2\n"), 0o600); err != nil {
+	if err := os.WriteFile(f, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -185,16 +191,23 @@ func TestAModulePathEndsInAMajorSuffixOrInNone(t *testing.T) {
 
 func TestTheModulePathIsGoModsModuleDirective(t *testing.T) {
 	for gomod, want := range map[string]string{
-		"module " + module + "\n\ngo 1.27.2\n":                  module,
-		"// a comment\nmodule " + module + "/v2 // the major\n": module + "/v2",
-		"module \"" + module + "\"\n":                           module,
-		"go 1.27.2\nmodule `" + module + "`":                    module,
+		"module " + module + "\n\ngo 1.27.2\n":                     module,
+		"// a comment\nmodule " + module + "/v2 // the major\n":    module + "/v2",
+		"module \"" + module + "\"\n":                              module,
+		"go 1.27.2\nmodule `" + module + "`":                       module,
+		"module (\n\t" + module + "/v2\n)\n\ngo 1.27.2\n":          module + "/v2",
+		"module(\n\t// the major\n\t\"" + module + "/v2\"\n)\n":    module + "/v2",
+		"module " + module + "\n\nrequire (\n\tmodule v1.0.0\n)\n": module,
 	} {
 		if got, err := ModulePath([]byte(gomod)); err != nil || got != want {
 			t.Errorf("ModulePath(%q) = %q, %v, want %s", gomod, got, err, want)
 		}
 	}
-	for _, gomod := range []string{"go 1.27.2\n", "// module " + module + "\n", "module\n", "module a b\n", "module \"a\n"} {
+	for _, gomod := range []string{
+		"go 1.27.2\n", "// module " + module + "\n", "module\n", "module a b\n", "module \"a\n",
+		"module (\n)\n", "module (\n\ta\n\tb\n)\n", "module (\n\ta\n", "module ( a )\n", "module (\n\ta b\n)\n",
+		"module a\nmodule b\n", "module a\nmodule (\n\tb\n)\n",
+	} {
 		if got, err := ModulePath([]byte(gomod)); err == nil {
 			t.Errorf("ModulePath(%q) = %q, want it refused", gomod, got)
 		}
@@ -210,6 +223,30 @@ func TestTheModulePathIsGoModsModuleDirective(t *testing.T) {
 	}
 	if prefix, _, err := PathMajor(path); err != nil || prefix != module {
 		t.Errorf("go.mod's module path %s splits to %q, %v, want %s below its major", path, prefix, err, module)
+	}
+}
+
+// go.mod may declare its module in a block. A parser that took `(` for the
+// path would see no major suffix and let a v1 tag through on a /v2 module.
+func TestABlockModuleDirectiveIsHeldLikeALine(t *testing.T) {
+	block := "module (\n\t" + module + "/v2\n)\n\ngo 1.27.2\n"
+	cases := []struct {
+		name, gomod, tag string
+		want             string // empty when the tag is accepted
+	}{
+		{"a v1 tag on a /v2 block", block, "v1.1.0", "must be " + module + ", not " + module + "/v2"},
+		{"a v2 tag on a /v2 block", block, "v2.0.0", ""},
+		{"an empty block", "module (\n)\n", "v1.1.0", "empty module block"},
+		{"two paths in a block", "module (\n\t" + module + "\n\t" + module + "/v2\n)\n", "v1.1.0", "2 module paths"},
+	}
+	for _, c := range cases {
+		err := run(t.Context(), []string{"check", "-gomod", writeGoMod(t, c.gomod), c.tag}, strings.NewReader("v1.0.0\n"), &bytes.Buffer{})
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: check %s = %v, want it accepted", c.name, c.tag, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: check %s = %v, want a refusal saying %q", c.name, c.tag, err, c.want)
+		}
 	}
 }
 

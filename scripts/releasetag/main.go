@@ -141,30 +141,65 @@ func readModulePath(path string) (string, error) {
 	return module, nil
 }
 
-// ModulePath is the path a go.mod's module directive declares.
+// ModulePath is the path a go.mod's module directive declares, written on
+// one line (`module example.com/m`) or as a block (`module (`, the path on its
+// own line, `)`), as the go command reads both. Anything but exactly one path
+// is refused, never read as some path: the major check trusts what this says.
 func ModulePath(gomod []byte) (string, error) {
+	var paths []string
+	block, emptyBlock := "", false // block is the verb of the block being read
 	for line := range strings.Lines(string(gomod)) {
 		if i := strings.Index(line, "//"); i >= 0 {
 			line = line[:i]
 		}
-		f := strings.Fields(line)
-		if len(f) == 0 || f[0] != "module" {
-			continue
-		}
-		if len(f) != 2 {
+		f := strings.Fields(parens.Replace(line))
+		switch {
+		case len(f) == 0:
+		case block != "" && f[0] == ")":
+			if len(f) != 1 {
+				return "", fmt.Errorf("malformed end of a %s block %q", block, strings.TrimSpace(line))
+			}
+			if block == "module" && emptyBlock {
+				return "", errors.New("empty module block")
+			}
+			block = ""
+		case block == "module":
+			if len(f) != 1 {
+				return "", fmt.Errorf("malformed line in the module block %q", strings.TrimSpace(line))
+			}
+			paths, emptyBlock = append(paths, f[0]), false
+		case block != "":
+		case len(f) == 2 && f[1] == "(":
+			block, emptyBlock = f[0], true
+		case f[0] != "module":
+		case len(f) != 2:
 			return "", fmt.Errorf("malformed module directive %q", strings.TrimSpace(line))
+		default:
+			paths = append(paths, f[1])
 		}
-		if !strings.HasPrefix(f[1], `"`) && !strings.HasPrefix(f[1], "`") {
-			return f[1], nil
-		}
-		p, err := strconv.Unquote(f[1])
-		if err != nil {
-			return "", fmt.Errorf("malformed module path %s: %w", f[1], err)
-		}
-		return p, nil
 	}
-	return "", errors.New("no module directive")
+	switch {
+	case block != "":
+		return "", fmt.Errorf("unterminated %s block", block)
+	case len(paths) == 0:
+		return "", errors.New("no module directive")
+	case len(paths) > 1:
+		return "", fmt.Errorf("%d module paths (%s): a go.mod declares exactly one", len(paths), strings.Join(paths, ", "))
+	}
+	if !strings.HasPrefix(paths[0], `"`) && !strings.HasPrefix(paths[0], "`") {
+		return paths[0], nil
+	}
+	p, err := strconv.Unquote(paths[0])
+	if err != nil {
+		return "", fmt.Errorf("malformed module path %s: %w", paths[0], err)
+	}
+	return p, nil
 }
+
+// parens spaces out a block's parentheses, which the go command reads as
+// tokens of their own (`module(`), so they split from what they touch. No
+// module path holds one.
+var parens = strings.NewReplacer("(", " ( ", ")", " ) ")
 
 // PathMajor splits a module path into the path below its major version suffix
 // and the major that suffix names: 0 for a path with none, as a module below
