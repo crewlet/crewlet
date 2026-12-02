@@ -449,6 +449,11 @@ doing the thing, or does more), so read the file when you touch it:
   commands here and in `docs/getting-started/installation.md`.
 - **`changelog.use: github-native`.** Any other mode builds the body from commit
   subjects, not pull request titles, leaving `.github/release.yml` dead.
+- **`release.header` and `release.footer` render only when the Release is
+  created.** No run before the tag reaches that step (the tag dry run skips
+  publishing), and on the tag it runs after the image is pushed and signed, so
+  a template error fails the run with the image public and no Release. Keep
+  a template to an `if` on `.Tag`.
 - **A tag from `v2.0.0` on needs the module path's `/vN` suffix.**
   `releasetag check` holds the tag's number, not `go.mod`: a `v2.0.0` tag on a
   module still named `github.com/crewlet/crewlet` publishes green, and
@@ -667,7 +672,7 @@ GitHub](https://docs.github.com/en/repositories/releasing-projects-on-github/aut
 
 **A release that changes what the fleet keyring signs needs a paragraph**, the one operator consequence a title cannot reliably carry. The keyring signs every state-log record, the two per-run sandbox tokens and every session cookie, and the rotation runbook's last step, dropping the old key, now also ends every session still signed under it. An operator reading only titles would do that step at the old cadence and sign the whole company out.
 
-For other prose titles cannot carry (a migration note, a breaking change), put it in `release.header` or `release.footer` in `.goreleaser.yaml`, which wrap the generated list. Editing the body on GitHub afterwards works but is lost if the tag is re-run: `release.mode` is `replace`, so a re-run regenerates the body rather than duplicating it.
+For other prose titles cannot carry (a migration note, a breaking change), put it in `release.header` or `release.footer` in `.goreleaser.yaml`, which wrap the generated list. Both apply to every tag, so gate a paragraph written for one release on its tag, as `v1.0.0`'s is (`{{ if eq .Tag "v1.0.0" }}`), and no later release repeats it. Editing the body on GitHub afterwards works but is lost if the tag is re-run: `release.mode` is `replace`, so a re-run regenerates the body rather than duplicating it.
 
 ---
 
