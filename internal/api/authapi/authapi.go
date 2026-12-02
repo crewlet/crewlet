@@ -23,9 +23,9 @@
 // /auth/oidc/link (linking the signed-in person's own account, after a
 // step-up, asking the issuer for a fresh sign-in), which seal a flight in a
 // `__Host-` cookie ([flight]) and answer the issuer's address; the issuer
-// returns it to GET /auth/oidc/callback, which meets the sign-in curve,
-// compares the state (a return that is not the flight's leaves it in place),
-// spends the flight, verifies the answer and completes what it began through
+// returns it to GET /auth/oidc/callback, which compares the state (a return
+// that is not the flight's leaves it in place and counts for nothing; the
+// relying party bounds the exchanges node-wide), spends the flight, verifies the answer and completes what it began through
 // the same code a password's gesture runs, landing the browser on a dashboard
 // screen. A subject is found by its link alone, a blind of (`iss`, `sub`), and
 // a subject nobody holds signs nobody in and creates nobody. The session is a

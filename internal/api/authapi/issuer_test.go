@@ -265,10 +265,15 @@ func spent(rec *httptest.ResponseRecorder) bool {
 	return got != nil && got.MaxAge < 0
 }
 
-// landedOn is where a callback sent the browser, and the outcome it named.
+// landedOn is where a callback sent the browser, under the external address,
+// and the outcome it named.
 func landedOn(t *testing.T, rec *httptest.ResponseRecorder) (string, string) {
 	t.Helper()
-	where := rec.Header().Get("Location")
+	const base = "https://crewlet.example.com"
+	where, under := strings.CutPrefix(rec.Header().Get("Location"), base)
+	if !under {
+		t.Errorf("landed on %q, outside the external address %s", rec.Header().Get("Location"), base)
+	}
 	screen, query, _ := strings.Cut(where, "?")
 	values, _ := url.ParseQuery(query)
 	return screen, values.Get("issuer_error")
@@ -462,10 +467,14 @@ func TestEveryReturnThatIsNotTheFlightsSignsNobodyIn(t *testing.T) {
 				t.Errorf("landed on %q naming %q, want the sign-in naming %q",
 					screen, outcome, tc.outcome)
 			}
-			// A RETURN THAT IS NOT THE FLIGHT'S LEAVES IT IN PLACE, so a stray
-			// or forged one cannot end a sign-in in progress; any other spends it.
+			// A RETURN THAT IS NOT THE FLIGHT'S LEAVES IT IN PLACE AND COUNTS
+			// FOR NOTHING, so a stray or forged one cannot end a sign-in in
+			// progress or slow anybody; any other spends it.
 			if keep := tc.outcome == "issuer_flight_lost"; spent(rec) == keep {
 				t.Errorf("spent the flight %v, want %v", spent(rec), !keep)
+			}
+			if _, failures := r.audit.snapshot(); tc.outcome == "issuer_flight_lost" && len(failures) != 0 {
+				t.Errorf("counted %+v for a return that matched no flight", failures)
 			}
 			r.estate.mu.Lock()
 			defer r.estate.mu.Unlock()
@@ -925,44 +934,71 @@ func TestASignInThroughTheIssuerIsNoStepUp(t *testing.T) {
 	}
 }
 
-// RETURNS THROUGH THE ISSUER MEET THE SIGN-IN CURVE, per source, before
-// anything is read: each refused return costs the next a wait, a wait past
-// five seconds is the throttle's answer, and the start meets the same curve.
-// The person retrying is slowed, never locked out.
+// A RETURN THAT MATCHES NO FLIGHT COUNTS FOR NOTHING AND SLOWS NOBODY: any
+// page can send a browser to the callback with no flight cookie, so however
+// many such returns arrive from one address, nothing is counted against it and
+// the next real sign-in from there is served at once.
 //
-// Mutation: drop the admission from the callback and every return lands on
-// its own refusal however many came before.
-func TestReturnsThroughTheIssuerMeetTheSignInCurve(t *testing.T) {
+// Mutation: put a per-source curve before the state check, or count a return
+// with no flight, and the sign-in after them is throttled or a row is counted.
+func TestAReturnThatMatchesNoFlightSlowsNobody(t *testing.T) {
 	t.Parallel()
 	r := newIssuerRig(t, nil)
-	refused := 0
-	for ; refused <= credential.CurveSteps; refused++ {
-		_, outcome := landedOn(t, r.returned(t, url.Values{"state": {"not-a-flights"}}, "", ""))
-		if outcome == "throttled" {
-			break
-		}
-		if outcome != "issuer_flight_lost" {
-			t.Fatalf("return %d named %q, want issuer_flight_lost", refused+1, outcome)
+	r.link(t, dana)
+	for i := range 2 * credential.CurveSteps {
+		rec := r.returned(t, url.Values{"state": {"not-a-flights"}}, "", "")
+		if _, outcome := landedOn(t, rec); outcome != "issuer_flight_lost" {
+			t.Fatalf("return %d named %q, want issuer_flight_lost", i+1, outcome)
 		}
 	}
-	if refused == 0 || refused > credential.CurveSteps {
-		t.Fatalf("throttled after %d refused returns, want a wait past five seconds within the curve", refused)
+	if _, failures := r.audit.snapshot(); len(failures) != 0 {
+		t.Errorf("counted %+v for returns that matched no flight", failures)
 	}
-	if rec := r.post(t, auth.PathAuthOIDCStart, "", ""); rec.Code != http.StatusTooManyRequests {
-		t.Errorf("a start on the same curve answered %d, want 429", rec.Code)
+	if screen, outcome := landedOn(t, r.signIn(t, dana)); screen != "/dashboard#/" || outcome != "" {
+		t.Errorf("the sign-in after them landed on %q (%q), want the dashboard", screen, outcome)
 	}
-	_, failures := r.audit.snapshot()
-	throttled := 0
-	for _, f := range failures {
-		if f.Method != types.FailIssuer {
-			t.Errorf("counted a failure as %q, want issuer", f.Method)
+}
+
+// SIGN-INS THROUGH THE ISSUER FROM ONE ADDRESS ARE NOT QUEUED: four people
+// behind one office address return at once, and the issuer answers none of
+// their exchanges until all four are in flight, so returns taken one at a
+// time would never finish.
+//
+// Mutation: admit the returns one at a time (a per-source ticket) and the
+// first exchange runs out its budget waiting for the others.
+func TestConcurrentSignInsThroughTheIssuerAreNotQueued(t *testing.T) {
+	t.Parallel()
+	const people = 4
+	r := newIssuerRig(t, nil)
+	r.link(t, dana)
+	type pending struct {
+		query  url.Values
+		flight string
+	}
+	var returns []pending
+	for range people {
+		where, flight := r.start(t, auth.PathAuthOIDCStart, "", "")
+		back, err := r.issuer.Authorize(where, dana)
+		if err != nil {
+			t.Fatalf("authorize: %v", err)
 		}
-		if f.Throttled {
-			throttled++
-		}
+		returns = append(returns, pending{url.Values{"code": {back.Code}, "state": {back.State}}, flight})
 	}
-	if len(failures)-throttled != refused || throttled != 2 {
-		t.Errorf("counted %d refusals and %d throttled, want %d and 2", len(failures)-throttled,
-			throttled, refused)
+	r.issuer.HoldTokens(people)
+	outcomes := make(chan string, people)
+	for _, p := range returns {
+		go func() {
+			req := httptest.NewRequest(http.MethodGet, config.OIDCCallbackPath+"?"+p.query.Encode(), nil)
+			req.RemoteAddr = "203.0.113.9:4711"
+			req.AddCookie(&http.Cookie{Name: flightCookie, Value: p.flight})
+			rec := httptest.NewRecorder()
+			r.handler.ServeHTTP(rec, req)
+			outcomes <- rec.Header().Get("Location")
+		}()
+	}
+	for range people {
+		if where := <-outcomes; where != "https://crewlet.example.com/dashboard#/" {
+			t.Errorf("a sign-in among four at once landed on %q", where)
+		}
 	}
 }
