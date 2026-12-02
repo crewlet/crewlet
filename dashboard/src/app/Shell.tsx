@@ -57,7 +57,14 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { AppShell, SectionFrame, returnFocus, useMediaMatch, useStoredWidth } from "@crewlethq/ui";
+import {
+  AppShell,
+  LayerHost,
+  SectionFrame,
+  returnFocus,
+  useMediaMatch,
+  useStoredWidth,
+} from "@crewlethq/ui";
 import {
   DESTINATIONS,
   WORKSPACES,
@@ -929,7 +936,19 @@ function Frame({ children, standalone }: { children: ReactNode; standalone: bool
                       : 0
                   }
                 >
-                  {children}
+                  {/* A SHEET THE PAGE OPENS BESIDE ASK CREWLET'S COLUMN stands in
+                      the page's region, modal to the page alone, so the column
+                      the person is working a plan in stays in view and usable
+                      (`LayerHost scope="region"`). With the column closed, or
+                      over the page, a dialog is the whole window's, as ever. */}
+                  <LayerHost
+                    scope="region"
+                    label="Page"
+                    className="page-region"
+                    takes={assistantColumn ? "all" : "anchored"}
+                  >
+                    {children}
+                  </LayerHost>
                 </PageCover>
               </PageContextValue.Provider>
             </PageRefusals.Provider>

@@ -237,7 +237,13 @@ describe("the overlays the frame opens", () => {
     const popover = await screen.findByRole("dialog", { name: "Preferences" });
     expect(popover.parentElement).toBe(document.body);
     expect(popover.closest(".crewlet-layer-host")).toBeNull();
-    expect(document.querySelectorAll(".crewlet-layer-host")).toHaveLength(0);
+    // THE ONE HOST IS THE PAGE'S REGION, inside the page and never around the
+    // frame, and it takes a dialog only while Ask Crewlet's column stands
+    // beside the page (`Shell.tsx`): it draws no stacking context of its own.
+    const hosts = document.querySelectorAll(".crewlet-layer-host");
+    expect(hosts).toHaveLength(1);
+    expect(hosts[0]!.closest(".page-region")).not.toBeNull();
+    expect(hosts[0]!.getAttribute("data-takes")).toBe("anchored");
   });
 
   test("the palette opened from the sidebar's search is portalled to the body too", async () => {
