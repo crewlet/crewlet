@@ -39,10 +39,14 @@ const (
 	// PlanChooseMode records how the person works the plan ([wire.PlanMode]),
 	// which they may change at any time.
 	PlanChooseMode PlanMove = "mode"
+	// PlanReopenStep makes a done step current again: what the plan recorded
+	// of it and of every later step is cleared ([plan.Reopen]), and nothing
+	// outside Crewlet is undone.
+	PlanReopenStep PlanMove = "reopen"
 )
 
 // PlanMoves are the moves a card's route takes.
-var PlanMoves = []PlanMove{PlanCheckStep, PlanSkipStep, PlanStop, PlanChooseMode}
+var PlanMoves = []PlanMove{PlanCheckStep, PlanSkipStep, PlanStop, PlanChooseMode, PlanReopenStep}
 
 // ErrPlanStep is a move the plan refuses: a step it does not have, or a skip
 // of a step the setup needs.
@@ -81,6 +85,16 @@ func (s *Service) PlanCardOf(ctx context.Context, p iam.Principal, id uuid.UUID)
 func (s *Service) Plan(ctx context.Context, p iam.Principal, card assistantdomain.Card, read exec.Grant,
 	move PlanMove, step string, mode wire.PlanMode, key string) (wire.PlanCard, error) {
 
+	return s.movePlan(ctx, p, card, read, move, step, mode,
+		Write{Owner: p.ID, By: iam.ActorFor(p), Key: key})
+}
+
+// movePlan is [Service.Plan] with its records published as base: a request's
+// key on a card's route, or a turn's own operation for plan_reopen, which
+// makes the person's move through this same path.
+func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantdomain.Card,
+	read exec.Grant, move PlanMove, step string, mode wire.PlanMode, base Write) (wire.PlanCard, error) {
+
 	t, err := s.transcripts.Transcript(ctx, p.ID, card.Conversation)
 	if err != nil {
 		return wire.PlanCard{}, s.readFailure(err)
@@ -99,6 +113,7 @@ func (s *Service) Plan(ctx context.Context, p iam.Principal, card assistantdomai
 	if move != PlanStop && move != PlanChooseMode && i < 0 {
 		return wire.PlanCard{}, fmt.Errorf("%w: the plan has no step %q", ErrPlanStep, step)
 	}
+	w := base.Step("plan", string(move), step)
 	var apply func(*assistantdomain.PlanState)
 	switch move {
 	case PlanStop:
@@ -130,10 +145,17 @@ func (s *Service) Plan(ctx context.Context, p iam.Principal, card assistantdomai
 			}
 			st.Checks[step] = check
 		}
+	case PlanReopenStep:
+		if err := s.reopenable(ctx, read, t, latest, built, state, at[i]); err != nil {
+			return wire.PlanCard{}, err
+		}
+		// A RUN OF THE PLAN IN PROGRESS ENDS FIRST, as Stop ends it, so no
+		// late end it reports lands on the step reopened.
+		s.endRuns(ctx, p, t, latest.PlanID, w)
+		apply = func(st *assistantdomain.PlanState) { *st = plan.Reopen(built, *st, step) }
 	default:
 		return wire.PlanCard{}, fmt.Errorf("%w: %q is no move", ErrPlanStep, move)
 	}
-	w := Write{Owner: p.ID, By: iam.ActorFor(p), Key: key, Steps: []string{"plan", string(move), step}}
 	if err := s.records.MovePlan(ctx, w, card.Conversation, latest.PlanID, apply); err != nil {
 		return wire.PlanCard{}, s.writeFailure(err)
 	}
@@ -142,6 +164,27 @@ func (s *Service) Plan(ctx context.Context, p iam.Principal, card assistantdomai
 		s.endRuns(ctx, p, t, latest.PlanID, w)
 	}
 	return s.evaluate(ctx, read, t, latest, state)
+}
+
+// reopenable refuses a reopen of step that would change nothing: a step not
+// done, or one that stays done once the plan's own record of it is cleared,
+// since Crewlet reads it from what is set up now.
+func (s *Service) reopenable(ctx context.Context, read exec.Grant, t assistantdomain.Transcript,
+	latest, built wire.PlanCard, state assistantdomain.PlanState, step wire.PlanStep) error {
+
+	if step.State != wire.PlanDone {
+		return fmt.Errorf("%w: %q is %s, not done, so there is nothing to do again", ErrPlanStep,
+			step.Title, step.State)
+	}
+	again, err := s.evaluate(ctx, read, t, latest, plan.Reopen(built, state, step.ID))
+	if err != nil {
+		return err
+	}
+	if after, ok := plan.Step(again, step.ID); ok && after.State == wire.PlanDone {
+		return fmt.Errorf("%w: %q stays done: Crewlet reads it from what is set up now, not "+
+			"from the plan, so doing it again starts from its own page", ErrPlanStep, step.Title)
+	}
+	return nil
 }
 
 // takesBrowser reports whether a plan at state may be worked in the person's
