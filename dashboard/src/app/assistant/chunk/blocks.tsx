@@ -234,18 +234,25 @@ export const OTHER_STEPS = "Steps outside the browser";
 /**
  * The chip for a site run's other steps (a read, a prepared change): a
  * neutral title, their own count, and the mark of their own state, so it never
- * says a run state beside the one the site's run says.
+ * says a run state beside the one the site's run says. Once the turn has
+ * ended, a step it left running or waiting takes the turn's end, never a live
+ * mark.
  */
-export function otherStepsChipOf(list: readonly AssistantStepEvent[]): {
+export function otherStepsChipOf(
+  list: readonly AssistantStepEvent[],
+  phase: TurnPhase,
+): {
   state: RunState;
   title: string;
   meta: string;
 } {
   const any = (state: WireStepState) => list.some((s) => s.state === state);
-  const state: RunState = any("running")
-    ? "working"
-    : any("waiting")
-      ? "waiting"
+  const live = any("running") ? "working" : any("waiting") ? "waiting" : null;
+  const state: RunState =
+    live !== null
+      ? isOpen(phase)
+        ? live
+        : RUN_STATE[phase]
       : any("failed")
         ? "failed"
         : list.some((s) => s.state === "refused" && !s.refusal?.own_call)

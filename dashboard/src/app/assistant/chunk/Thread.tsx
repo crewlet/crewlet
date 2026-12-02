@@ -299,7 +299,7 @@ function Turn({
         // is: what it needs, its page and what it did, in the turn itself.
         <>
           {others.length > 0 ? (
-            <RunChip {...otherStepsChipOf(others)} defaultOpen={false}>
+            <RunChip {...otherStepsChipOf(others, turn.phase)} defaultOpen={false}>
               <StepList label="Steps" steps={stepListOf(others, technical)} />
             </RunChip>
           ) : null}

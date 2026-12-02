@@ -760,3 +760,25 @@ test("a site run's other steps never say a second run state", () => {
   expect(others().textContent).not.toContain("3 steps");
   expect(screen.queryByText(/Done in/)).toBeNull();
 });
+
+// AN ENDED TURN'S OTHER STEPS SHOW NO LIVE MARK: a step the turn left running
+// or waiting takes the turn's end (stopped, here), never a spinner on a
+// turn that is over. Mutation: keep the live mark, and this fails.
+test("an ended site run's other steps take the turn's end, never a live mark", () => {
+  const read = { ...running, step_id: "s-r", tool: "read_api", label: "Read the tasks" };
+  const open = {
+    ...running,
+    step_id: "s-o",
+    index: 2,
+    tool: "browser_open",
+    label: "Asking to use google.com in your browser",
+    state: "done" as const,
+    summary: "Allowed google.com",
+  };
+  draw({ ...turn, phase: "stopped", steps: [read, open] });
+  const chip = screen
+    .getByRole("button", { name: /Steps outside the browser/ })
+    .closest(".crewlet-run-chip");
+  expect(chip?.classList.contains("crewlet-run-chip--stopped")).toBe(true);
+  expect(chip?.classList.contains("crewlet-run-chip--working")).toBe(false);
+});
