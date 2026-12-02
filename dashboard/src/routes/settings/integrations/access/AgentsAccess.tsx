@@ -312,7 +312,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     back: boolean,
     takes = false,
   ) => {
-    const held = takes ? heldFile(kind, identitySlot(seat.handle)) : null;
+    const held = takes ? heldFile(kind, identitySlot(seat.handle, lane.key)) : null;
     setIdentifying({ seat, lane, identity, back, handed: null });
     if (!held) return;
     // THE FILE'S TEXT IS THE APP'S (`file.get` after a reload): the sheet takes

@@ -41,24 +41,36 @@ func identityStep(link *wire.Link) (kind, handle string, ok bool) {
 	return params["kind"], params["handle"], params["kind"] != "" && params["handle"] != ""
 }
 
+// identityLane is the lane whose identity an agent's identity sheet at kind
+// sets: the integration's own.
+func identityLane(kind string) seataccess.Lane { return seataccess.Lane(kind) }
+
 // seatIdentity is handle's identity at kind as the access route answers it
 // through read; nil where the route, the seat or its identity is not there.
 func (s *Service) seatIdentity(ctx context.Context, read exec.Grant, kind, handle string) *seataccess.IdentityAnswer {
+	_, id := s.seatIdentityOf(ctx, read, kind, handle)
+	return id
+}
+
+// seatIdentityOf is handle's name and its identity at kind, as
+// [Service.seatIdentity] reads them.
+func (s *Service) seatIdentityOf(ctx context.Context, read exec.Grant, kind, handle string) (string,
+	*seataccess.IdentityAnswer) {
 	resp, err := s.dispatcher.Do(ctx, read, exec.Request{Method: http.MethodGet,
 		Path: "/setup/integrations/" + kind + "/access"})
 	if err != nil || resp.Status != http.StatusOK {
-		return nil
+		return "", nil
 	}
 	var answer seataccess.Answer
 	if json.Unmarshal(resp.Body, &answer) != nil {
-		return nil
+		return "", nil
 	}
 	for _, seat := range answer.Seats {
 		if seat.Handle == handle {
-			return seat.Lanes[seataccess.Lane(kind)].Identity
+			return seat.Name, seat.Lanes[identityLane(kind)].Identity
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // setupFileField is the field of kind's setup form that takes a file the
@@ -84,24 +96,33 @@ func (s *Service) setupFileField(ctx context.Context, read exec.Grant, kind stri
 // uploadOf is where step's page takes a file kind's vendor gives, as read
 // through read: an agent's identity sheet whose hand-in is a file (field
 // ""), or kind's setup form with a file field (that field).
-func (s *Service) uploadOf(ctx context.Context, read exec.Grant, kind string, step wire.PlanStep) (string, bool) {
+func (s *Service) uploadOf(ctx context.Context, read exec.Grant, kind string, step wire.PlanStep) (string,
+	*wire.PlanBrowserIdentity, bool) {
 	if step.Kind == wire.PlanSetup && step.Integration == kind {
 		field := s.setupFileField(ctx, read, kind)
-		return field, field != ""
+		return field, nil, field != ""
 	}
 	if step.Kind != wire.PlanCrewlet || step.Open == nil {
-		return "", false
+		return "", nil, false
 	}
 	if at, handle, ok := identityStep(step.Open); ok {
-		id := s.seatIdentity(ctx, read, kind, handle)
-		return "", at == kind && id != nil && id.Guide != nil && id.Guide.Back.Kind == seataccess.BackFile
+		name, id := s.seatIdentityOf(ctx, read, kind, handle)
+		if at != kind || id == nil || id.Guide == nil || id.Guide.Back.Kind != seataccess.BackFile {
+			return "", nil, false
+		}
+		lane := identityLane(kind)
+		if name == "" {
+			name = handle
+		}
+		return "", &wire.PlanBrowserIdentity{Seat: handle, Agent: name,
+			Lane: string(lane), LaneName: seataccess.LaneName(lane)}, true
 	}
 	if screen, params, ok := cards.ScreenOf(step.Open.Href); ok && screen == "integration-setup" &&
 		params["kind"] == kind {
 		field := s.setupFileField(ctx, read, kind)
-		return field, field != ""
+		return field, nil, field != ""
 	}
-	return "", false
+	return "", nil, false
 }
 
 // readyFacts are a goal plan's crewlet steps whose page's outcome is in place

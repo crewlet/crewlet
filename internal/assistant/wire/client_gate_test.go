@@ -227,6 +227,7 @@ func shapes() map[string]reflect.Type {
 		"AssistantTurnBrowser":         reflect.TypeFor[wire.TurnBrowser](),
 		"AssistantBrowserRequest":      reflect.TypeFor[wire.BrowserRequest](),
 		"AssistantHeldFile":            reflect.TypeFor[wire.HeldFile](),
+		"AssistantPlanBrowserIdentity": reflect.TypeFor[wire.PlanBrowserIdentity](),
 		"AssistantBrowserReport":       reflect.TypeFor[wire.BrowserReport](),
 		"AssistantErrorCard":           reflect.TypeFor[wire.ErrorCard](),
 		"AssistantNoticeCard":          reflect.TypeFor[wire.NoticeCard](),

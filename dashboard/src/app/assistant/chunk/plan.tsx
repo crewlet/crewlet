@@ -52,6 +52,7 @@ import {
   ASSISTANT_PLAN_LABEL_OPEN,
   ASSISTANT_PLAN_LABEL_PREPARE,
   ASSISTANT_PLAN_LABEL_SHOW_FIELD,
+  type AssistantPlanBrowserIdentity,
   type AssistantPlanCard,
   type AssistantPlanMode,
   type AssistantPlanRun,
@@ -85,7 +86,7 @@ import { holdScope, type StepUpload } from "~/lib/desktop/scopes.ts";
 import type { CardHandlers } from "./blocks.tsx";
 import { openInApp, type InAppTarget } from "./openInApp.ts";
 import { OutsideCard } from "./outside.tsx";
-import { SaveKey, slotSeat } from "./saveKey.tsx";
+import { SaveKey } from "./saveKey.tsx";
 import { onTurnDone, onWritten } from "./session.ts";
 import { isOpen, type TurnView } from "./turn.ts";
 import { writtenAfterOf } from "./taint.ts";
@@ -188,8 +189,9 @@ function uploadOf(
   const from = plan.steps.find((s) => s.browser?.upload === into.id);
   const target = into.open ? openInApp(into.open.href) : null;
   if (!from?.browser || !target) return null;
-  const seat = target.query.seat;
-  const field = from.browser.field ?? (seat ? identitySlot(seat) : undefined);
+  const identity = from.browser.identity;
+  const field =
+    from.browser.field ?? (identity ? identitySlot(identity.seat, identity.lane) : undefined);
   const kind = setup ?? from.outside?.integration;
   return field && kind
     ? { kind, field, path: target.path, query: target.query, plan: plan.plan_id, step: into.id }
@@ -634,6 +636,9 @@ export function Plan({
                 run={FINISHED.has(stateOf(s)) && !runNeedsYou(runOf(s)) ? undefined : runIn(s)}
                 inert={running(s) ? RUNNING : undefined}
                 upload={uploadOf(plan, s, setup)}
+                identity={
+                  plan.steps.find((f) => f.browser?.upload === s.id)?.browser?.identity ?? null
+                }
                 mode={mode}
                 onKeySaved={() => void reload()}
                 act={{
@@ -777,6 +782,7 @@ function StepBody({
   run,
   inert,
   upload,
+  identity,
   mode,
   onKeySaved,
   act,
@@ -797,6 +803,8 @@ function StepBody({
   inert: string | undefined;
   /** Where a file a browser step downloaded for this step is held, or null for none. */
   upload: { kind: string; field: string; plan: string; step: string } | null;
+  /** The agent identity that file is for, where the step's page is an identity sheet. */
+  identity: AssistantPlanBrowserIdentity | null;
   /** How the person works the plan; null before they chose, when no step offers a button. */
   mode: AssistantPlanMode | null;
   /** The step's own Save the key saved and checked the key. */
@@ -1029,8 +1037,8 @@ function StepBody({
           {ready}
           {active && (
             <Actions>
-              {auto && held?.where.at === "app" && slotSeat(held.field) !== null ? (
-                <SaveKey file={held} onSaved={onKeySaved} />
+              {auto && held?.where.at === "app" && identity !== null ? (
+                <SaveKey file={held} identity={identity} onSaved={onKeySaved} />
               ) : (
                 open(step.open)
               )}

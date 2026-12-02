@@ -172,7 +172,7 @@ vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
         return {
           verdict: {
             outcome: "works",
-            summary: "Key 7KQ4M2ZX9P works in the main team at the App Manager role.",
+            summary: "Key TESTKEY001 works in the main team at the App Manager role.",
             facts: [{ label: "Role", value: "App Manager" }],
           },
           access: { ...appStoreConnectIdentityAnswer("ready"), revision: "rev-8" },
@@ -2529,10 +2529,10 @@ test("setting up an identity walks the engine's guide and posts the key to the i
   expect(within(sheet).queryByRole("link", { name: /Open Team Keys/ })).toBeNull();
   expect(within(sheet).getAllByText("crewlet-growth").length).toBeGreaterThan(0);
   fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have the file/ }));
-  const file = new File(["-----BEGIN PRIVATE KEY-----"], "AuthKey_7KQ4M2ZX9P.p8");
+  const file = new File(["-----BEGIN PRIVATE KEY-----"], "AuthKey_TESTKEY001.p8");
   const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
   fireEvent.change(input, { target: { files: [file] } });
-  await waitFor(() => expect(within(sheet).getByDisplayValue("7KQ4M2ZX9P")).toBeTruthy());
+  await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
   fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
   await waitFor(() => expect(calls.identity).toHaveLength(1));
   expect(calls.identity[0]).toEqual({
@@ -2542,8 +2542,8 @@ test("setting up an identity walks the engine's guide and posts the key to the i
     body: {
       way: "handed_in",
       value: "-----BEGIN PRIVATE KEY-----",
-      file_name: "AuthKey_7KQ4M2ZX9P.p8",
-      id: "7KQ4M2ZX9P",
+      file_name: "AuthKey_TESTKEY001.p8",
+      id: "TESTKEY001",
     },
   });
   expect(await within(sheet).findByText(/works in the main team/)).toBeTruthy();
@@ -2560,15 +2560,15 @@ test("a vendor number typed beside the key goes with it to the identity route", 
   const sheet = await screen.findByRole("dialog");
   fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have the file/ }));
   const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
-  fireEvent.change(input, { target: { files: [new File(["k"], "AuthKey_7KQ4M2ZX9P.p8")] } });
-  await waitFor(() => expect(within(sheet).getByDisplayValue("7KQ4M2ZX9P")).toBeTruthy());
+  fireEvent.change(input, { target: { files: [new File(["k"], "AuthKey_TESTKEY001.p8")] } });
+  await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
   const vendor = within(sheet).getByLabelText(/Vendor number/);
   expect(vendor.getAttribute("inputmode")).toBe("numeric");
   fireEvent.change(vendor, { target: { value: " 85012345 " } });
   fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
   await waitFor(() => expect(calls.identity).toHaveLength(1));
   expect(calls.identity[0]).toMatchObject({
-    body: { way: "handed_in", id: "7KQ4M2ZX9P", detail: "85012345" },
+    body: { way: "handed_in", id: "TESTKEY001", detail: "85012345" },
   });
 });
 
@@ -2617,8 +2617,8 @@ test("a check the engine never answered reloads the tab and says why", async () 
     const sheet = await screen.findByRole("dialog");
     fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have the file/ }));
     const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
-    fireEvent.change(input, { target: { files: [new File(["k"], "AuthKey_7KQ4M2ZX9P.p8")] } });
-    await waitFor(() => expect(within(sheet).getByDisplayValue("7KQ4M2ZX9P")).toBeTruthy());
+    fireEvent.change(input, { target: { files: [new File(["k"], "AuthKey_TESTKEY001.p8")] } });
+    await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
     fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
     await waitFor(() => expect(reload).toHaveBeenCalled());
   } finally {
@@ -2969,10 +2969,10 @@ test("an action the row does not offer, a removal and an unknown agent open no s
 test("a key a plan step offered is handed to the sheet its step opened, and only its own save tells the app", async () => {
   const app = installDesktop(["file.taken", "file.get"]);
   routeFile(
-    { kind: "app_store_connect", field: identitySlot("growth") },
+    { kind: "app_store_connect", field: identitySlot("growth", "app_store_connect") },
     "-----BEGIN PRIVATE KEY-----",
   );
-  armFile("app_store_connect", identitySlot("growth"), "p1", "hand-in");
+  armFile("app_store_connect", identitySlot("growth", "app_store_connect"), "p1", "hand-in");
   draw(appStoreConnectIdentityAnswer("none"));
   details("Growth", "App Store Connect");
   fireEvent.click(screen.getByRole("button", { name: "Set up identity: Growth" }));
@@ -2983,7 +2983,7 @@ test("a key a plan step offered is handed to the sheet its step opened, and only
   draw(appStoreConnectIdentityAnswer("none"), { arrive: agentArrivalOf("growth", "identity") });
   const sheet = await screen.findByRole("dialog");
   expect(await within(sheet).findByText(/Handed over by your browser/)).toBeTruthy();
-  await waitFor(() => expect(within(sheet).getByDisplayValue("7KQ4M2ZX9P")).toBeTruthy());
+  await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
   expect(app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
   fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
   await waitFor(() => expect(calls.identity).toHaveLength(1));
@@ -2997,22 +2997,29 @@ test("a key a plan step offered is handed to the sheet its step opened, and only
 test("a sheet saved with another file than the one handed keeps the app's copy", async () => {
   const app = installDesktop(["file.taken", "file.get"]);
   routeFile(
-    { kind: "app_store_connect", field: identitySlot("growth") },
+    { kind: "app_store_connect", field: identitySlot("growth", "app_store_connect") },
     "-----BEGIN PRIVATE KEY-----",
   );
-  armFile("app_store_connect", identitySlot("growth"), "p1", "hand-in");
+  armFile("app_store_connect", identitySlot("growth", "app_store_connect"), "p1", "hand-in");
   draw(appStoreConnectIdentityAnswer("none"), { arrive: agentArrivalOf("growth", "identity") });
   const sheet = await screen.findByRole("dialog");
   expect(await within(sheet).findByText(/Handed over by your browser/)).toBeTruthy();
   const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
   fireEvent.change(input, {
-    target: { files: [new File(["-----BEGIN PRIVATE KEY-----"], "AuthKey_7KQ4M2ZX9P.p8")] },
+    target: { files: [new File(["-----BEGIN PRIVATE KEY-----"], "AuthKey_TESTKEY001.p8")] },
   });
   await waitFor(() => expect(within(sheet).queryByText(/Handed over by your browser/)).toBeNull());
   fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
   await waitFor(() => expect(calls.identity).toHaveLength(1));
   await waitFor(() =>
-    expect(waitingFile("app_store_connect", identitySlot("growth"), "p1", "hand-in")).toBeNull(),
+    expect(
+      waitingFile(
+        "app_store_connect",
+        identitySlot("growth", "app_store_connect"),
+        "p1",
+        "hand-in",
+      ),
+    ).toBeNull(),
   );
   expect(app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
   removeDesktop();

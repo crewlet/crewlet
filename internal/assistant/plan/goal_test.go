@@ -58,9 +58,14 @@ func (binder) Check(_ context.Context, spec map[string]any) (map[string]any, err
 
 // Upload takes a file on an agent's identity sheet at the integration, and
 // on no other page.
-func (binder) Upload(_ context.Context, integration string, step wire.PlanStep) (string, bool) {
-	return "", step.Open != nil && step.Open.Screen == "integration-agent-action" &&
-		strings.Contains(step.Open.Href, "/"+integration+"?") && strings.HasSuffix(step.Open.Href, "do=identity")
+func (binder) Upload(_ context.Context, integration string, step wire.PlanStep) (string,
+	*wire.PlanBrowserIdentity, bool) {
+	if step.Open == nil || step.Open.Screen != "integration-agent-action" ||
+		!strings.Contains(step.Open.Href, "/"+integration+"?") || !strings.HasSuffix(step.Open.Href, "do=identity") {
+		return "", nil, false
+	}
+	return "", &wire.PlanBrowserIdentity{Seat: "sre", Agent: "Site Reliability Engineer",
+		Lane: integration, LaneName: integration}, true
 }
 
 func (binder) Available(kind wire.PlanStepKind) error {

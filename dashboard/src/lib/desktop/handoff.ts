@@ -144,9 +144,15 @@ function update(fileId: string, change: (f: HandedFile) => HandedFile | null): v
   );
 }
 
-/** The slot an agent's identity sheet takes a file in: no setup field is spelled so. */
-export function identitySlot(seat: string): string {
-  return `identity:${seat}`;
+/** The slot an agent's identity at one lane takes a file in: no setup field is spelled so. */
+export function identitySlot(seat: string, lane: string): string {
+  return `identity:${seat}:${lane}`;
+}
+
+/** The agent and the lane an identity slot names, or null for a setup field. */
+export function identityOfSlot(field: string): { seat: string; lane: string } | null {
+  const [kind, seat, lane, ...rest] = field.split(":");
+  return kind === "identity" && seat && lane && rest.length === 0 ? { seat, lane } : null;
 }
 
 /**

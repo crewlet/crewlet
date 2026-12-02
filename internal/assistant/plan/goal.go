@@ -140,8 +140,10 @@ type Binder interface {
 	Check(ctx context.Context, spec map[string]any) (map[string]any, error)
 	// Upload reports whether step's page takes a file integration's vendor
 	// gives, as the engine reads that page's setup: an agent's identity
-	// sheet that takes one file (field ""), or the setup form's file field.
-	Upload(ctx context.Context, integration string, step wire.PlanStep) (field string, ok bool)
+	// sheet that takes one file (identity, field ""), or the setup form's
+	// file field.
+	Upload(ctx context.Context, integration string, step wire.PlanStep) (field string,
+		identity *wire.PlanBrowserIdentity, ok bool)
 	// Available refuses a kind this build cannot bind yet.
 	Available(kind wire.PlanStepKind) error
 }
@@ -371,8 +373,8 @@ func uploads(ctx context.Context, b Binder, steps []wire.PlanStep) {
 			if claimed[later.ID] {
 				continue
 			}
-			if field, ok := b.Upload(ctx, s.Outside.Integration, later); ok {
-				s.Browser.Upload, s.Browser.Field = later.ID, field
+			if field, identity, ok := b.Upload(ctx, s.Outside.Integration, later); ok {
+				s.Browser.Upload, s.Browser.Field, s.Browser.Identity = later.ID, field, identity
 				claimed[later.ID] = true
 				break
 			}

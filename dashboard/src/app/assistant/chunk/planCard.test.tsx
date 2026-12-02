@@ -1051,7 +1051,17 @@ test("Save the key saves the downloaded key through the sheet's own save, a step
         kind: "outside",
         state: "done",
         outside: { ...plan.steps[2]!.outside!, integration: "app_store_connect" },
-        browser: { sites: ["appstoreconnect.apple.com"], url: users, upload: "hand-in" },
+        browser: {
+          sites: ["appstoreconnect.apple.com"],
+          url: users,
+          upload: "hand-in",
+          identity: {
+            seat: "growth",
+            agent: "Growth",
+            lane: "app_store_connect",
+            lane_name: "App Store Connect",
+          },
+        },
       },
       {
         id: "hand-in",
@@ -1070,7 +1080,12 @@ test("Save the key saves the downloaded key through the sheet's own save, a step
   call.mockResolvedValue(keyPlan);
   const app = installDesktop(["browser.begin", "file.taken", "file.get"]);
   routeFile(
-    { kind: "app_store_connect", field: "identity:growth", plan: plan.plan_id, step: "hand-in" },
+    {
+      kind: "app_store_connect",
+      field: "identity:growth:app_store_connect",
+      plan: plan.plan_id,
+      step: "hand-in",
+    },
     "-----BEGIN PRIVATE KEY-----",
   );
   const posted: string[] = [];
@@ -1115,7 +1130,8 @@ test("Save the key saves the downloaded key through the sheet's own save, a step
     draw(keyPlan, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
     const step = await waitFor(() => stepItem("Hand the key to Crewlet"));
     expect(within(step).queryByRole("button", { name: /Open the agent's/ })).toBeNull();
-    fireEvent.click(within(step).getByRole("button", { name: "Save the key" }));
+    expect(within(step).getByText("As its App Store Connect identity")).toBeTruthy();
+    fireEvent.click(within(step).getByRole("button", { name: "Save the key to Growth" }));
     const form = await within(step).findByRole("form", { name: "Confirm it’s you" });
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.change(within(form).getByLabelText("Password"), { target: { value: "s3cret" } });
@@ -1125,8 +1141,8 @@ test("Save the key saves the downloaded key through the sheet's own save, a step
     expect(posted[1]).toBe("step-up");
     expect(JSON.parse(posted[0]!)).toMatchObject({
       way: "handed_in",
-      file_name: "AuthKey_7KQ4M2ZX9P.p8",
-      id: "7KQ4M2ZX9P",
+      file_name: "AuthKey_TESTKEY001.p8",
+      id: "TESTKEY001",
     });
     expect(screen.queryByRole("dialog")).toBeNull();
   } finally {

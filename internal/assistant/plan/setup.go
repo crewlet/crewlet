@@ -545,6 +545,12 @@ type Asked struct {
 	Held    map[string]wire.HeldFileWhere
 }
 
+// SaveKeyLabel is the button that saves a downloaded key as identity, as the
+// plan step draws it: [wire.PlanLabelSaveKey] and the agent it is for.
+func SaveKeyLabel(identity wire.PlanBrowserIdentity) string {
+	return wire.PlanLabelSaveKey + " to " + identity.Agent
+}
+
 // Next is what the person does now on plan, in the card's own words, as the
 // model names it: the current step and the one button to press on it, in the
 // mode they chose ([wire.PlanMode]). A plan the desktop browser can work and
@@ -571,9 +577,12 @@ func Next(plan wire.PlanCard, at Asked) string {
 	}
 	// A KEY A BROWSER STEP DOWNLOADED FOR AN AGENT'S IDENTITY SHEET is saved
 	// from its own step in Crewlet's hands, while the app holds it.
-	keyStep := slices.ContainsFunc(plan.Steps, func(from wire.PlanStep) bool {
-		return from.Browser != nil && from.Browser.Upload == s.ID && from.Browser.Field == ""
-	})
+	var identity *wire.PlanBrowserIdentity
+	for _, from := range plan.Steps {
+		if from.Browser != nil && from.Browser.Upload == s.ID && from.Browser.Identity != nil {
+			identity = from.Browser.Identity
+		}
+	}
 	var act string
 	switch {
 	case s.Kind == wire.PlanOutside && auto && s.Browser != nil:
@@ -596,9 +605,10 @@ func Next(plan wire.PlanCard, at Asked) string {
 		act = "press " + quote(wire.PlanLabelPrepare)
 	case s.Kind == wire.PlanWait:
 		act = "nothing: it comes back on its own"
-	case keyStep && auto && at.Held[s.ID] == wire.HeldInApp:
-		act = "press " + quote(wire.PlanLabelSaveKey) + " on it: one press saves the key the browser " +
-			"step downloaded, with no sheet to open"
+	case identity != nil && auto && at.Held[s.ID] == wire.HeldInApp:
+		act = "press " + quote(SaveKeyLabel(*identity)) + " on it: one press saves the key the " +
+			"browser step downloaded as " + identity.Agent + "'s " + identity.LaneName +
+			" identity, with no sheet to open"
 	case open != "" && s.Kind == wire.PlanCrewlet:
 		act = "press " + open + ", do it there, then " + quote(wire.PlanLabelDone)
 	case open != "":

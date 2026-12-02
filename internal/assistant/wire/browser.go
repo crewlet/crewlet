@@ -49,6 +49,19 @@ type PlanBrowser struct {
 	// one file.
 	Upload string `json:"upload,omitempty"`
 	Field  string `json:"field,omitempty"`
+	// Identity is the agent and the lane whose identity takes that file,
+	// where the upload page is an agent's identity sheet.
+	Identity *PlanBrowserIdentity `json:"identity,omitempty"`
+}
+
+// PlanBrowserIdentity is the agent identity a browser step's file is for: the
+// agent by its handle and its name, and the lane by its key and its vendor's
+// name, as the plan step's button names them.
+type PlanBrowserIdentity struct {
+	Seat     string `json:"seat"`
+	Agent    string `json:"agent"`
+	Lane     string `json:"lane"`
+	LaneName string `json:"lane_name"`
 }
 
 // validate holds a browser binding to https hosts, a first page on one of
@@ -67,6 +80,11 @@ func (b *PlanBrowser) validate() error {
 	}
 	if b.Field != "" && b.Upload == "" {
 		return fmt.Errorf("%w: a step's upload field is on its upload step", ErrInvalid)
+	}
+	if i := b.Identity; i != nil && (b.Upload == "" || b.Field != "" || i.Seat == "" ||
+		i.Agent == "" || i.Lane == "" || i.LaneName == "") {
+		return fmt.Errorf("%w: a step's upload identity names its agent and lane on its upload "+
+			"step, with no field", ErrInvalid)
 	}
 	return nil
 }

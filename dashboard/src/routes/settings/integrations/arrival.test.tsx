@@ -127,7 +127,7 @@ function mount(hash: string) {
       }
       if (path === GROWTH_IDENTITY && init?.method === "POST") {
         identities.push(JSON.parse(String(init.body)));
-        const verdict = { outcome: "works", summary: "Key 7KQ4M2ZX9P works." };
+        const verdict = { outcome: "works", summary: "Key TESTKEY001 works." };
         const ready = { ...appStoreConnectIdentityAnswer("ready"), revision: "rev-8" };
         return new Response(JSON.stringify({ verdict, access: ready }), { status: 200 });
       }
@@ -263,7 +263,7 @@ test("a link naming an agent no row holds says so and leaves the address", async
 test("a key downloaded in the desktop browser is saved on the open page after a reload", async () => {
   const pem = "-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMG\n-----END PRIVATE KEY-----\n";
   const scopeId = "6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
-  const name = "AuthKey_7KQ4M2ZX9P.p8";
+  const name = "AuthKey_TESTKEY001.p8";
   sessionStorage.clear();
   resetHandoffForTest();
   // THE APP'S OWN HOLD, which outlives the tab.
@@ -301,7 +301,7 @@ test("a key downloaded in the desktop browser is saved on the open page after a 
     scopeId,
     kind: "app_store_connect",
     upload: {
-      field: identitySlot("growth"),
+      field: identitySlot("growth", "app_store_connect"),
       path: PATH,
       query: IDENTITY,
       plan: "p1",
@@ -335,13 +335,15 @@ test("a key downloaded in the desktop browser is saved on the open page after a 
   await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.list", {}));
   // THE STEP'S OWN BUTTON offers its file and opens its page, as the plan card's Open does.
   await waitFor(() =>
-    expect(armFile("app_store_connect", identitySlot("growth"), "p1", "hand-in")).toBe(true),
+    expect(
+      armFile("app_store_connect", identitySlot("growth", "app_store_connect"), "p1", "hand-in"),
+    ).toBe(true),
   );
   await openHere(IDENTITY);
   const sheet = await screen.findByRole("dialog");
   expect(await within(sheet).findByText(/Handed over by your browser/)).toBeTruthy();
   expect(app.invoke).toHaveBeenCalledWith("file.get", { fileId: "f-1" });
-  await waitFor(() => expect(within(sheet).getByDisplayValue("7KQ4M2ZX9P")).toBeTruthy());
+  await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
   expect(app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
 
   fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
@@ -350,7 +352,7 @@ test("a key downloaded in the desktop browser is saved on the open page after a 
     way: "handed_in",
     value: pem,
     file_name: name,
-    id: "7KQ4M2ZX9P",
+    id: "TESTKEY001",
   });
   await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
   expect(holds.size).toBe(0);

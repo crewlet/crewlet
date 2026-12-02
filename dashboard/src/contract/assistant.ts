@@ -858,6 +858,16 @@ interface AssistantPlanBrowser {
   upload?: string;
   /** The setup form's field there; absent where that page is an agent's identity sheet. */
   field?: string;
+  /** The agent and the lane whose identity takes that file, where the page is an identity sheet. */
+  identity?: AssistantPlanBrowserIdentity;
+}
+
+/** The agent identity a browser step's file is for: the agent and the lane, by key and by name. */
+export interface AssistantPlanBrowserIdentity {
+  seat: string;
+  agent: string;
+  lane: string;
+  lane_name: string;
 }
 
 /** How a step's browser run ended it: the turn, its outcome and its one line. */

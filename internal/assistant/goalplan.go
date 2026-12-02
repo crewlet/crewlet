@@ -377,7 +377,8 @@ func (b *binder) Bound(ctx context.Context, kind, value string) bool {
 
 // Upload implements [plan.Binder]: where step's page takes a file kind's
 // vendor gives, as the person reads that page's setup.
-func (b *binder) Upload(ctx context.Context, kind string, step wire.PlanStep) (string, bool) {
+func (b *binder) Upload(ctx context.Context, kind string, step wire.PlanStep) (string,
+	*wire.PlanBrowserIdentity, bool) {
 	return b.s.t.svc.uploadOf(ctx, b.s.t.read, kind, step)
 }
 
