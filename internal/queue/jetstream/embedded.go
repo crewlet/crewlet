@@ -403,6 +403,20 @@ func (s *Server) LeafPort() int {
 	return varz.LeafNode.Port
 }
 
+// LeaseLinkPort is the port of the member leaf listener this leaf's lease link
+// is connected to, and 0 while it has none. The lease link dials members
+// directly, never through the tunnel, so Leafz names its far end.
+func (s *Server) LeaseLinkPort() int {
+	if s.embedded == nil {
+		return 0
+	}
+	leafz, err := s.embedded.ns.Leafz(&server.LeafzOptions{Account: LeaseAccount})
+	if err != nil || len(leafz.Leafs) == 0 {
+		return 0
+	}
+	return leafz.Leafs[0].Port
+}
+
 // ClientListener is this member's client listener, as host:port on loopback,
 // or "" where it opens none: a solo member, a member with only a leaf listener
 // and a leaf listen on no client port at all.
