@@ -81,6 +81,7 @@ const plan: AssistantPlanCard = {
   stopped: false,
   steps: [
     {
+      reopenable: true,
       id: "step-1",
       title: "Connect Google Cloud first",
       where: "Crewlet",
@@ -88,6 +89,7 @@ const plan: AssistantPlanCard = {
       state: "done",
     },
     {
+      reopenable: true,
       id: "enabled",
       title: "Turn Google Play on",
       where: "Crewlet",
@@ -99,6 +101,7 @@ const plan: AssistantPlanCard = {
       change: { tool: "do_setup_step", summary: "Let agents reach Google Play: On" },
     },
     {
+      reopenable: false,
       id: "reader",
       title: "Invite the company reader",
       where: "Play Console",
@@ -121,6 +124,7 @@ const plan: AssistantPlanCard = {
       ],
     },
     {
+      reopenable: false,
       id: "api_key",
       title: "API key",
       where: "Crewlet",
@@ -129,6 +133,7 @@ const plan: AssistantPlanCard = {
       field: "api_key",
     },
     {
+      reopenable: false,
       id: "step-5",
       title: "Invite each agent's account",
       where: "Play Console",
@@ -264,6 +269,7 @@ const goal: AssistantPlanCard = {
   taint: "work_comment",
   steps: [
     {
+      reopenable: false,
       id: "add-variable",
       title: "Add the repository variable",
       where: "GitHub",
@@ -277,6 +283,7 @@ const goal: AssistantPlanCard = {
       added: 1,
     },
     {
+      reopenable: false,
       id: "cap",
       title: "Cap the release agent",
       where: "Crewlet",
@@ -290,6 +297,7 @@ const goal: AssistantPlanCard = {
       added: 2,
     },
     {
+      reopenable: false,
       id: "tell",
       title: "Tell the release agent",
       where: "Crewlet",
@@ -559,6 +567,7 @@ test("a check step is run by the engine, never said done", async () => {
     taint: undefined,
     steps: [
       {
+        reopenable: false,
         id: "deploy-ran",
         title: "The deploy ran",
         where: "Crewlet",
@@ -605,6 +614,7 @@ test("a check still in progress reads checking and can be checked again", async 
     taint: undefined,
     steps: [
       {
+        reopenable: false,
         id: "log-shows",
         title: "The deploy log shows the value",
         where: "GitHub",
@@ -1088,6 +1098,7 @@ test("Save the key saves the downloaded key through the sheet's own save, a step
     mode: "auto",
     steps: [
       {
+        reopenable: false,
         id: "make-key",
         title: "Make a new team key at Apple",
         where: "App Store Connect",
@@ -1107,6 +1118,7 @@ test("Save the key saves the downloaded key through the sheet's own save, a step
         },
       },
       {
+        reopenable: false,
         id: "hand-in",
         title: "Hand the key to Crewlet",
         where: "Crewlet",
@@ -1255,6 +1267,7 @@ test("an automatic check runs for the press that made its step current, never on
     kind: undefined,
     steps: [
       {
+        reopenable: true,
         id: "make",
         title: "Add the reader",
         where: "Google Play",
@@ -1263,7 +1276,14 @@ test("an automatic check runs for the press that made its step current, never on
         outside: plan.steps[2]!.outside!,
         browser: { sites: ["play.google.com"], url: users },
       },
-      { id: "works", title: "The reader works", where: "Crewlet", kind: "check", state: "next" },
+      {
+        id: "works",
+        title: "The reader works",
+        where: "Crewlet",
+        kind: "check",
+        state: "next",
+        reopenable: false,
+      },
     ],
   };
   const checks = () =>
@@ -1328,5 +1348,125 @@ test("a done step offers Do it again, asking first when later steps would be cle
   fireEvent.click(await again("Turn Google Play on"));
   await waitFor(() => expect(reopened()).toHaveLength(2));
   expect(reopened()[1]![1]).toMatchObject({ step: "enabled" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+// A CHECK STEP MADE CURRENT AGAIN IS CHECKED ON ITS OWN AGAIN in Let Crewlet
+// do it, whether Do it again was pressed on this card or a turn reopened it:
+// it leaves the steps this card checked, and its check is armed. A card that
+// never checked a current check step on its own offers Check. Mutation: keep
+// the reopened step among those checked, or arm nothing for a turn's reopen,
+// and its check never runs again.
+test("a check step made current again checks on its own again, from the card or a turn", async () => {
+  const base: AssistantPlanCard = {
+    ...plan,
+    source: "goal",
+    kind: undefined,
+    steps: [
+      {
+        id: "make",
+        title: "Add the reader",
+        where: "Google Play",
+        kind: "outside",
+        state: "done",
+        reopenable: true,
+        outside: plan.steps[2]!.outside!,
+        browser: { sites: ["play.google.com"], url: users },
+      },
+      {
+        id: "works",
+        title: "The reader works",
+        where: "Crewlet",
+        kind: "check",
+        state: "next",
+        reopenable: false,
+      },
+    ],
+  };
+  const works = (state: "next" | "done") => ({
+    ...base,
+    mode: "auto" as const,
+    steps: [base.steps[0]!, { ...base.steps[1]!, state, reopenable: state === "done" }],
+  });
+  const checks = () =>
+    call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/check").length;
+  let now: AssistantPlanCard = { ...base, mode: undefined };
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode")
+      now = { ...works("next"), mode: body.mode };
+    if (route === "POST /assistant/cards/{id}/plan/check") now = works("done");
+    if (route === "POST /assistant/cards/{id}/plan/reopen") now = works("next");
+    return now;
+  });
+  installDesktop(["browser.begin"]);
+  try {
+    draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    const choice = await screen.findByRole("group", { name: "How to work this plan" });
+    fireEvent.click(within(choice).getByRole("button", { name: /Let Crewlet do it/ }));
+    await waitFor(() => expect(checks()).toBe(1));
+
+    // FROM THE CARD: Do it again on the checked step.
+    const item = await waitFor(() => stepItem("The reader works"));
+    const fold = within(item).queryByRole("button", { name: /The reader works/ });
+    if (fold && fold.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
+    fireEvent.click(
+      await within(stepItem("The reader works")).findByRole("button", { name: "Do it again" }),
+    );
+    await waitFor(() => expect(checks()).toBe(2));
+
+    // FROM A TURN: the plan read again after a turn reopened the step.
+    now = works("next");
+    await act(async () => {
+      for (const listener of turnDone) listener();
+    });
+    await waitFor(() => expect(checks()).toBe(3));
+    cleanup();
+
+    // A CARD DRAWN AGAIN checks nothing by itself, and offers Check.
+    now = works("next");
+    draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    expect(
+      await within(stepItem("The reader works")).findByRole("button", { name: /Check/ }),
+    ).toBeTruthy();
+    expect(checks()).toBe(3);
+  } finally {
+    removeDesktop();
+  }
+});
+
+// DO IT AGAIN ONLY WHERE THE ENGINE WOULD: a done step it does not mark
+// reopenable (read from what is set up now) offers no Do it again, and a
+// later step like it is nothing a reopen clears, so it asks no confirmation.
+// Mutation: offer it on every done step, or count every done step after it,
+// and this fails.
+test("Do it again shows only on reopenable steps and counts only what a reopen clears", async () => {
+  const live: AssistantPlanCard = {
+    ...plan,
+    steps: plan.steps.map((s) => (s.id === "enabled" ? { ...s, reopenable: false } : s)),
+  };
+  call.mockResolvedValue(live);
+  draw(live);
+  await waitFor(() => expect(call).toHaveBeenCalled());
+  const open = (title: string) => {
+    const fold = within(stepItem(title)).queryByRole("button", { name: new RegExp(title) });
+    if (fold && fold.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
+  };
+  open("Turn Google Play on");
+  expect(
+    within(stepItem("Turn Google Play on")).queryByRole("button", { name: "Do it again" }),
+  ).toBeNull();
+  open("Connect Google Cloud first");
+  fireEvent.click(
+    await within(stepItem("Connect Google Cloud first")).findByRole("button", {
+      name: "Do it again",
+    }),
+  );
+  await waitFor(() =>
+    expect(call).toHaveBeenCalledWith(
+      "POST /assistant/cards/{id}/plan/reopen",
+      expect.objectContaining({ step: "step-1" }),
+      expect.anything(),
+    ),
+  );
   expect(screen.queryByRole("dialog")).toBeNull();
 });

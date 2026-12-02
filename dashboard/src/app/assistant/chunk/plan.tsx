@@ -297,6 +297,12 @@ export function Plan({
   // A PRESS IN THIS CARD that may make a check step current, which the
   // automatic check below answers once.
   const pressed = useRef(false);
+  // The card's first read of the plan, and whether the plan drawn now is it:
+  // what it shows is where the plan stood, never a change this card saw.
+  const readOnce = useRef(false);
+  const baseline = useRef(false);
+  const drawn = useRef(plan);
+  drawn.current = plan;
   // The integration a setup plan sets up; null for a goal plan.
   const setup = plan.source === "setup" ? (plan.kind ?? "") : null;
 
@@ -316,7 +322,10 @@ export function Plan({
   const reload = useCallback(async () => {
     try {
       const next = await call("GET /assistant/cards/{id}/plan", null, { id: cardId });
-      if (alive.current) setPlan(next);
+      if (!alive.current) return;
+      baseline.current = !readOnce.current && next !== drawn.current;
+      readOnce.current = true;
+      setPlan(next);
     } catch {
       // THE CARD AS DRAWN stays: a plan that cannot be read now is read again
       // on the next change or focus.
@@ -597,6 +606,23 @@ export function Plan({
   // current. A card drawn again (a reopen, a reload, another tab) never checks
   // by itself, and a failed check waits for the person's Check again.
   const autoChecked = useRef(new Set<string>());
+  // A STEP MADE CURRENT AGAIN (Do it again here, or a turn's reopen) is
+  // checked on its own again, as one a press made current: it and every step
+  // after it leave the set of steps checked, and the check is armed. The card's
+  // own first draw and first read are where the plan stood, never a reopen.
+  const seenDone = useRef<ReadonlySet<string> | null>(null);
+  useEffect(() => {
+    const done = new Set(plan.steps.filter((s) => s.state === "done").map((s) => s.id));
+    const before = seenDone.current;
+    seenDone.current = done;
+    const first = before === null || baseline.current;
+    baseline.current = false;
+    if (first) return;
+    const at = plan.steps.findIndex((s) => before.has(s.id) && !done.has(s.id));
+    if (at < 0) return;
+    for (const s of plan.steps.slice(at)) autoChecked.current.delete(s.id);
+    pressed.current = true;
+  }, [plan]);
   const autoCheck =
     mode === "auto" && !plan.stopped && current?.kind === "check" && current.state === "next"
       ? current.id
@@ -673,6 +699,7 @@ export function Plan({
                   plan.steps.find((f) => f.browser?.upload === s.id)?.browser?.identity ?? null
                 }
                 mode={mode}
+                selfChecked={autoChecked.current.has(s.id)}
                 onKeySaved={() => {
                   pressed.current = true;
                   void reload();
@@ -824,23 +851,27 @@ function Caption({ children, tone }: { children: ReactNode; tone?: "secondary" |
   );
 }
 
-/** One step's own content: what to do there, and its controls. */
-/** The states a step holds only by what the plan recorded of it, which a reopen clears. */
-const RECORDED: ReadonlySet<AssistantPlanStepState> = new Set([
-  "done",
-  "failed",
-  "checking",
-  "not_needed",
-]);
+/** The states a step not done holds only by what the plan recorded of it. */
+const RECORDED: ReadonlySet<AssistantPlanStepState> = new Set(["failed", "checking", "not_needed"]);
 
-/** Whether any step after `id` holds what the plan recorded, which reopening `id` clears. */
+/**
+ * Whether any step after `id` holds what the plan recorded, which reopening
+ * `id` clears: a done step the engine marks reopenable, or one not done that a
+ * check, a browser run's end or a preview put where it stands. A done step
+ * Crewlet reads from what is set up now stays done, and counts for nothing.
+ */
 function laterRecorded(plan: AssistantPlanCard, id: string): boolean {
   const at = plan.steps.findIndex((s) => s.id === id);
   return plan.steps
     .slice(at + 1)
-    .some((s) => RECORDED.has(s.state) || s.check !== undefined || s.run !== undefined);
+    .some((s) =>
+      s.state === "done"
+        ? s.reopenable
+        : RECORDED.has(s.state) || s.check !== undefined || s.run !== undefined,
+    );
 }
 
+/** One step's own content: what to do there, and its controls. */
 function StepBody({
   step,
   state,
@@ -853,6 +884,7 @@ function StepBody({
   upload,
   identity,
   mode,
+  selfChecked,
   onKeySaved,
   act,
 }: {
@@ -876,6 +908,8 @@ function StepBody({
   identity: AssistantPlanBrowserIdentity | null;
   /** How the person works the plan; null before they chose, when no step offers a button. */
   mode: AssistantPlanMode | null;
+  /** This card checked the step on its own; else its Check stays offered in every mode. */
+  selfChecked: boolean;
   /** The step's own Save the key saved and checked the key. */
   onKeySaved: () => void;
   act: StepActs;
@@ -892,7 +926,7 @@ function StepBody({
     );
     // A DONE STEP CAN BE DONE AGAIN: it is made current, and nothing it
     // did at the vendor or in Crewlet is undone.
-    const again = state === "done" && act.reopen && (
+    const again = state === "done" && step.reopenable && act.reopen && (
       <Actions>
         <Button size="small" variant="ghost" onClick={act.reopen}>
           {ASSISTANT_PLAN_LABEL_REOPEN}
@@ -1093,7 +1127,7 @@ function StepBody({
             <Caption tone="secondary">{step.check.said}</Caption>
           )}
           {failed}
-          {active && (!auto || checked) && <Actions>{check}</Actions>}
+          {active && (!auto || checked || !selfChecked) && <Actions>{check}</Actions>}
         </span>
       );
     case "wait":
