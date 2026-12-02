@@ -612,7 +612,7 @@ func (p *FakeProvider) EngineHost() string {
 
 // RunBoxes lists the boxes made for a turn that have not been killed, as
 // [Local.RunBoxes] does.
-func (p *FakeProvider) RunBoxes() ([]HostBox, error) {
+func (p *FakeProvider) RunBoxes(context.Context) ([]HostBox, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var out []HostBox
@@ -626,7 +626,7 @@ func (p *FakeProvider) RunBoxes() ([]HostBox, error) {
 
 // CheckBoxes lists the boxes made for a check attempt that have been neither
 // killed nor closed, as [Local.CheckBoxes] does: either removes a local box.
-func (p *FakeProvider) CheckBoxes() ([]CheckBox, error) {
+func (p *FakeProvider) CheckBoxes(context.Context) ([]CheckBox, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var out []CheckBox

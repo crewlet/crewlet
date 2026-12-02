@@ -96,7 +96,7 @@ func TestABoxForACheckInstallsNoAgent(t *testing.T) {
 			t.Error("a box that provisioned whole was torn down")
 		}
 		want := []CheckBox{{SandboxID: box.ID(), Check: "attempt-1", Placement: Container}}
-		if listed, err := m.CheckBoxes(); err != nil || !slices.Equal(listed, want) {
+		if listed, err := m.CheckBoxes(t.Context()); err != nil || !slices.Equal(listed, want) {
 			t.Errorf("the node lists its check boxes as %+v (%v), want %+v: the box records its attempt",
 				listed, err, want)
 		}

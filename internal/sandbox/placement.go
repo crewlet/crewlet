@@ -34,23 +34,29 @@ const (
 	// rootful runtime, which system directories usually refuse. Provision what
 	// the image lacks in it.
 	Container Placement = "container"
+
+	// Remote runs each box on a box service the engine reaches over the
+	// remote box protocol ([BoxService], ADR-0188): another machine, sized and
+	// isolated by the service, reaching the engine only at its published
+	// addresses.
+	Remote Placement = "remote"
 )
 
 // Placements is the closed set.
-var Placements = []Placement{Direct, Container}
+var Placements = []Placement{Direct, Container, Remote}
 
 // Valid reports whether p names a cell this engine can run. A placement
 // arrives on a row a peer of another build wrote, so an unknown one fails
 // that run rather than panicking the node reading it.
 func (p Placement) Valid() bool {
 	switch p {
-	case Direct, Container:
+	case Direct, Container, Remote:
 		return true
 	}
 	return false
 }
 
 // OwnsMemory reports whether a box in this cell is held to a memory domain of
-// its own (a container's cgroup), so a kill the kernel counts there for memory
-// is the box's. A direct box shares the engine host's.
-func (p Placement) OwnsMemory() bool { return p == Container }
+// its own (a container's cgroup, a remote box's machine), so a kill counted
+// there for memory is the box's. A direct box shares the engine host's.
+func (p Placement) OwnsMemory() bool { return p == Container || p == Remote }

@@ -347,7 +347,7 @@ func (w *Waiter) lose(ctx context.Context, run PendingRun, cause LossCause) bool
 // reclaims one whose run ended while this node was stopped. RECLAIMED ONLY ON A
 // FRESH READ of the run: the listing is a moment old, and a row naming the box
 // again since (a relaunch continuing in it) keeps it. A listing or row that
-// cannot be read reclaims nothing.
+// cannot be read reclaims nothing of its own ([Manager.HostBoxes]).
 func (w *Waiter) sweep(ctx context.Context, manager *Manager, runs []PendingRun, only string) {
 	if only == "" {
 		w.mu.Lock()
@@ -363,11 +363,11 @@ func (w *Waiter) sweep(ctx context.Context, manager *Manager, runs []PendingRun,
 			w.mu.Unlock()
 		}()
 	}
-	boxes, err := manager.HostBoxes()
+	boxes, err := manager.HostBoxes(ctx)
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_host_boxes_unlisted", "error", err.Error(),
-			"detail", "the boxes on this host could not be listed, so none is reclaimed this pass")
-		return
+			"detail", "some of this node's boxes could not be listed, so none of those is reclaimed "+
+				"this pass; every box that was listed is swept as usual")
 	}
 	listed := make(map[string]PendingRun, len(runs))
 	for _, run := range runs {

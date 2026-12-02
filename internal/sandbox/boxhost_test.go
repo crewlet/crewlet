@@ -705,7 +705,7 @@ func TestALaunchRecordsItsNodeAndItsBoxRecordsItsTurn(t *testing.T) {
 	if got := rig.get("t1"); got.LaunchNode != "node-a" {
 		t.Errorf("the row names %q as the box's host; want the launching node-a", got.LaunchNode)
 	}
-	boxes, err := rig.manager.HostBoxes()
+	boxes, err := rig.manager.HostBoxes(t.Context())
 	if err != nil {
 		t.Fatalf("HostBoxes: %v", err)
 	}
