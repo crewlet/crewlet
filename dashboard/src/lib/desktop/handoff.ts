@@ -156,12 +156,6 @@ export function identitySlot(seat: string, lane: string): string {
   return `identity:${seat}:${lane}`;
 }
 
-/** The agent and the lane an identity slot names, or null for a setup field. */
-export function identityOfSlot(field: string): { seat: string; lane: string } | null {
-  const [kind, seat, lane, ...rest] = field.split(":");
-  return kind === "identity" && seat && lane && rest.length === 0 ? { seat, lane } : null;
-}
-
 /**
  * Route a file the app holds to its plan step's page, its text where the
  * event carried it. A newer file takes an older one's slot: that one is let
