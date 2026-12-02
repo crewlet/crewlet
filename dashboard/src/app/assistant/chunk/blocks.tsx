@@ -228,6 +228,34 @@ const steps = (n: number) => `${n} ${n === 1 ? "step" : "steps"}`;
 /** A run's step count as the chip's meta: none for a turn that took no step. */
 const stepMeta = (n: number) => (n > 0 ? steps(n) : undefined);
 
+/** The title of a site run's chip for the turn's other steps. */
+export const OTHER_STEPS = "Steps outside the browser";
+
+/**
+ * The chip for a site run's other steps (a read, a prepared change): a
+ * neutral title, their own count, and the mark of their own state, so it never
+ * says a run state beside the one the site's run says.
+ */
+export function otherStepsChipOf(list: readonly AssistantStepEvent[]): {
+  state: RunState;
+  title: string;
+  meta: string;
+} {
+  const any = (state: WireStepState) => list.some((s) => s.state === state);
+  const state: RunState = any("running")
+    ? "working"
+    : any("waiting")
+      ? "waiting"
+      : any("failed")
+        ? "failed"
+        : list.some((s) => s.state === "refused" && !s.refusal?.own_call)
+          ? "refused"
+          : any("stopped")
+            ? "stopped"
+            : "done";
+  return { state, title: OTHER_STEPS, meta: steps(list.length) };
+}
+
 /** The run chip for a turn: its state, the words it says, and what it says beside them. */
 export function runChipOf(
   turn: TurnView,

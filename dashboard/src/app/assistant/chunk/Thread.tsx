@@ -66,7 +66,9 @@ import {
   CardBlock,
   ReplyProse,
   RunInStep,
+  otherStepsChipOf,
   runChipOf,
+  stepListOf,
   stepsOf,
   thinkingOf,
   threadPlansOf,
@@ -225,10 +227,9 @@ function Turn({
   const thinking = thinkingOf(turn, now);
   const siteRun = !turn.browser && isBrowserRun(turn);
   // A SITE'S RUN KEEPS THE TURN'S OTHER STEPS (a read, a prepared change) in
-  // a chip of their own beside what the browser did.
-  const others = siteRun
-    ? { ...turn, steps: turn.steps.filter((s) => !isBrowserTool(s.tool)) }
-    : null;
+  // a chip of their own beside what the browser did; the run's state is the
+  // site's alone.
+  const others = siteRun ? turn.steps.filter((s) => !isBrowserTool(s.tool)) : null;
   // EACH ANSWER'S CARDS ARE ONE ARRAY while the turn's cards are, so an
   // answer works out its reads and its mentions once per change of its cards,
   // never on every render (a running turn's clock renders it every second).
@@ -297,9 +298,9 @@ function Turn({
         // A SITE THE PERSON ALLOWED (ADR-0187) is drawn as a plan step's run
         // is: what it needs, its page and what it did, in the turn itself.
         <>
-          {others.steps.length > 0 ? (
-            <RunChip {...runChipOf(others, now)} defaultOpen={false}>
-              <StepList label="Steps" steps={stepsOf(others, technical)} />
+          {others.length > 0 ? (
+            <RunChip {...otherStepsChipOf(others)} defaultOpen={false}>
+              <StepList label="Steps" steps={stepListOf(others, technical)} />
             </RunChip>
           ) : null}
           <RunInStep turn={turn} run={undefined} on={on} plans={plans} inPlan={false} />

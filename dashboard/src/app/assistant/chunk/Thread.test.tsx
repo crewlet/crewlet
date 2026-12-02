@@ -708,3 +708,55 @@ test("a site the app is asking about says it needs the person's input", () => {
   expect(screen.getByText("Answer the Crewlet app's question about the site.")).toBeTruthy();
   expect(screen.queryByText("Working in your browser")).toBeNull();
 });
+
+// A SITE RUN'S OTHER STEPS SAY NO RUN STATE OF THEIR OWN: while the app asks,
+// while the browser works and once it is done, the run's state is said once,
+// by the site's run, and their chip counts only themselves. Mutation: build
+// their chip from the turn's phase, and it says the run's state a second time.
+test("a site run's other steps never say a second run state", () => {
+  const read = {
+    ...running,
+    step_id: "s-r",
+    tool: "read_api",
+    label: "Read the tasks",
+    state: "done" as const,
+  };
+  const open = (state: "waiting" | "done") => ({
+    ...running,
+    step_id: "s-o",
+    index: 2,
+    tool: "browser_open",
+    label: "Asking to use google.com in your browser",
+    state,
+    ...(state === "done" ? { summary: "Allowed google.com" } : {}),
+  });
+  const page = {
+    ...running,
+    step_id: "s-p",
+    index: 3,
+    tool: "browser_read",
+    label: "Reading the page",
+  };
+  const others = () => screen.getByRole("button", { name: /Steps outside the browser/ });
+
+  const view = draw({ ...turn, phase: "browsing", steps: [read, open("waiting")] });
+  expect(screen.getAllByText("Needs your input").length).toBeGreaterThan(0);
+  expect(screen.queryByText("Working in your browser")).toBeNull();
+  expect(others().textContent).toContain("1 step");
+  view.unmount();
+
+  const working = draw({ ...turn, phase: "browsing", steps: [read, open("done"), page] });
+  expect(screen.getAllByText("Working in your browser")).toHaveLength(1);
+  expect(others().textContent).toContain("1 step");
+  working.unmount();
+
+  draw({
+    ...turn,
+    phase: "completed",
+    done: { state: "completed", steps: 3, duration_ms: 4000 },
+    steps: [read, open("done"), { ...page, state: "done" as const }],
+  } as unknown as TurnView);
+  expect(others().textContent).toContain("1 step");
+  expect(others().textContent).not.toContain("3 steps");
+  expect(screen.queryByText(/Done in/)).toBeNull();
+});
