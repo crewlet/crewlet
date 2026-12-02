@@ -118,8 +118,11 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 	case built.Stopped:
 		return nil, fmt.Errorf("%w: the plan is stopped", ErrBrowserStep)
 	case built.Mode == wire.PlanGuide:
-		// GUIDE ME IS THE PERSON'S OWN HANDS: its steps offer no browser.
+		// WALK ME THROUGH IT IS THE PERSON'S OWN HANDS: its steps offer no browser.
 		return nil, fmt.Errorf("%w: the person chose to be guided through this plan", ErrBrowserStep)
+	case built.Mode != wire.PlanAuto:
+		// THE PERSON'S PROCEED STARTS THE PLAN: before it, no step runs (ADR-0186).
+		return nil, fmt.Errorf("%w: the person has not started this plan", ErrBrowserStep)
 	case i < 0:
 		return nil, fmt.Errorf("%w: the plan has no step %q", ErrBrowserStep, req.Step)
 	}

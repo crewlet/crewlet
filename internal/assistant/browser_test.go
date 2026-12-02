@@ -115,14 +115,36 @@ func browserRigWith(t *testing.T, extra []string, rounds ...evals.Round) (*assis
 	return f, rig, card
 }
 
-// inBrowser starts a turn working step of card in the person's browser.
-// The press comes from the desktop app whose browser also takes a site
+// inBrowser starts a turn working step of card in the person's browser, as
+// the dashboard's plan runner does once the person proceeded: a plan with no
+// mode yet is first proceeded with Let Ask Crewlet do it, and one guided stays
+// so. The request comes from the desktop app whose browser also takes a site
 // (desktop_open), as a client may send it: a bound turn never takes it.
 func inBrowser(f *assistanttest.Rig, name string, card uuid.UUID, step string) (wire.TurnAccepted, error) {
-	return f.Svc.Start(context.Background(), assistant.TurnStart{Person: f.Person,
+	ctx := context.Background()
+	if err := proceeded(ctx, f, name, card); err != nil {
+		return wire.TurnAccepted{}, err
+	}
+	return f.Svc.Start(ctx, assistant.TurnStart{Person: f.Person,
 		Conversation: f.Conversation, Key: evals.Key(name), Read: f.Grant(name),
 		Browser:        &wire.BrowserRequest{CardID: card, Step: step, ScopeID: scope},
 		DesktopBrowser: true, DesktopOpen: true})
+}
+
+// proceeded is card's plan once the person pressed Proceed with Let Ask
+// Crewlet do it, where they had not started it yet; a mode chosen stays.
+func proceeded(ctx context.Context, f *assistanttest.Rig, name string, card uuid.UUID) error {
+	c, err := f.Svc.PlanCardOf(ctx, f.Person, card)
+	if err != nil {
+		return err
+	}
+	now, err := f.Svc.Plan(ctx, f.Person, c, f.Grant(name+"-read"), assistant.PlanRead, "", "", "")
+	if err != nil || now.Mode.Valid() {
+		return err
+	}
+	_, err = f.Svc.Plan(ctx, f.Person, c, f.Grant(name+"-proceed"), assistant.PlanChooseMode,
+		"", wire.PlanAuto, evals.Key(name+"-proceed"))
+	return err
 }
 
 var scope = uuid.MustParse("6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f")
@@ -459,7 +481,7 @@ func TestTheStepEndsWhereverTheTabLetsGoOfItsScope(t *testing.T) {
 	}
 }
 
-// guideRaced chooses Guide me for the conversation's active plan straight on
+// guideRaced chooses Walk me through it for the conversation's active plan straight on
 // the record, as a move that landed while a segment of its run was running,
 // which no Stop reached.
 func guideRaced(t *testing.T, f *assistanttest.Rig) uuid.UUID {
@@ -654,10 +676,45 @@ func TestAStopEndsATurnWaitingOnAHandOffAndItsLateReportResumesNothing(t *testin
 	}
 }
 
-// GUIDE ME OFFERS NO BROWSER: a plan the person chose to be guided through
-// binds no turn to its outside step, whatever a tab asks, and Let Crewlet do
-// it binds it again. Mutation: bind a step whatever the plan's mode, and this
-// fails.
+// THE PERSON'S PROCEED STARTS THE PLAN (ADR-0186): before it no outside step
+// binds a turn to the browser, whatever a tab asks, and once they proceeded
+// with Let Ask Crewlet do it the plan's own request binds its step with no
+// further press. Mutation: bind a step of a plan whose mode is not chosen,
+// and the first request is taken.
+func TestABrowserStepBindsOnlyOnAPlanThePersonProceeded(t *testing.T) {
+	t.Parallel()
+	f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserReadTool, map[string]any{}))
+	start := func(name string) error {
+		_, err := f.Svc.Start(t.Context(), assistant.TurnStart{Person: f.Person,
+			Conversation: f.Conversation, Key: evals.Key(name), Read: f.Grant(name),
+			Browser:        &wire.BrowserRequest{CardID: card, Step: keyStep, ScopeID: scope},
+			DesktopBrowser: true})
+		return err
+	}
+	if err := start("unstarted"); !errors.Is(err, assistant.ErrBrowserStep) ||
+		!strings.Contains(err.Error(), "has not started this plan") {
+		t.Errorf("a browser step of a plan nobody proceeded answered %v, want ErrBrowserStep", err)
+	}
+	if got := len(f.Model.Requests()); got != 1 {
+		t.Errorf("the model was asked %d times, want only the plan's own question", got)
+	}
+	c, err := f.Svc.PlanCardOf(t.Context(), f.Person, card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Svc.Plan(t.Context(), f.Person, c, f.Grant("proceed"), assistant.PlanChooseMode,
+		"", wire.PlanAuto, "key-proceed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := start("proceeded"); err != nil {
+		t.Errorf("a browser step once the person proceeded answered %v", err)
+	}
+}
+
+// WALK ME THROUGH IT OFFERS NO BROWSER: a plan the person chose to be guided
+// through binds no turn to its outside step, whatever a tab asks, and Let Ask
+// Crewlet do it binds it again. Mutation: bind a step whatever the plan's
+// mode, and this fails.
 func TestAGuidedPlanBindsNoBrowserStep(t *testing.T) {
 	t.Parallel()
 	f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserReadTool, map[string]any{}))
@@ -722,7 +779,7 @@ func TestGuideMeEndsABrowserRunInProgress(t *testing.T) {
 	}
 }
 
-// A SEGMENT RESUMED ON A PLAN THAT TAKES NO BROWSER IS OFFERED NONE: Guide me
+// A SEGMENT RESUMED ON A PLAN THAT TAKES NO BROWSER IS OFFERED NONE: Walk me through it
 // chosen while the step's segment ran, so no Stop reached it, ends the run at
 // its next segment, which is told so, offered no browser call (browser_open
 // included) and never sent back to a step it can no longer end. Mutation:

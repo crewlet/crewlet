@@ -494,7 +494,10 @@ export interface AssistantRoutes {
     body: AssistantPlanMove;
     answer: AssistantPlanCard;
   };
-  /** How the person works a plan the desktop browser can do: Let Crewlet do it, or Guide me. */
+  /**
+   * How the person works a plan the desktop browser can do: Let Ask Crewlet do
+   * it, or Walk me through it. The first is their Proceed, which starts the plan.
+   */
   "POST /assistant/cards/{id}/plan/mode": {
     body: AssistantPlanMove;
     answer: AssistantPlanCard;

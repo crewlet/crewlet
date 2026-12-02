@@ -36,8 +36,9 @@ const (
 	PlanSkipStep PlanMove = "skip"
 	// PlanStop stops the plan; what was saved stays saved.
 	PlanStop PlanMove = "stop"
-	// PlanChooseMode records how the person works the plan ([wire.PlanMode]),
-	// which they may change at any time.
+	// PlanChooseMode records how the person works the plan ([wire.PlanMode]):
+	// the first is their Proceed, which starts the plan (ADR-0186), and they
+	// may change it at any time after.
 	PlanChooseMode PlanMove = "mode"
 	// PlanReopenStep makes a done step current again: what the plan recorded
 	// of it and of every later step is cleared ([plan.Reopen]), and nothing
@@ -202,8 +203,8 @@ func reopenRefusal(step wire.PlanStep) error {
 }
 
 // takesBrowser reports whether a plan at state may be worked in the person's
-// desktop browser: not stopped, and not one they chose to be guided through,
-// which is their own hands (ADR-0186).
+// desktop browser: started with [wire.PlanAuto] and not stopped; one they
+// chose to be guided through is their own hands (ADR-0186).
 func takesBrowser(state assistantdomain.PlanState) bool { return runOver(state) == "" }
 
 // runOver is what a run's next segment is told once its plan at state takes
@@ -213,7 +214,7 @@ func runOver(state assistantdomain.PlanState) string {
 	switch {
 	case state.Stopped:
 		return "The person stopped this plan," + over + "Tell them where the step was left."
-	case state.Mode == wire.PlanGuide:
+	case state.Mode != wire.PlanAuto:
 		return "The person chose to be guided through this plan," + over +
 			"Tell them what is left to do on the page themselves."
 	}

@@ -3,6 +3,7 @@ package plan_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -508,5 +509,55 @@ func TestADroppedStepsIDIsNeverNamedAgain(t *testing.T) {
 		return strings.HasPrefix(f, "cap: an earlier revision dropped a step by this id")
 	}) {
 		t.Errorf("a revision reusing a dropped id was refused for %v, want the id named", got)
+	}
+}
+
+// A STEP IS WATCHED ONLY WHERE THE PLAN CAN SEE IT DONE BY ITSELF: a step
+// with a check is watched by that check, a crewlet step whose outcome is read
+// in place (an agent's identity) by a read, and every other step (a change to
+// approve, a step only the person's word finishes) is not watched, so a
+// running plan never says done for the person: the check move answers "You
+// said this is done." for a step it has no check for. A setup plan watches a
+// field at the vendor by its requirement's check. Mutation: watch a step with
+// no check by its check, or drop a watch, and this fails.
+func TestAStepIsWatchedOnlyWhereThePlanCanSeeItDone(t *testing.T) {
+	t.Parallel()
+	read := map[string]any{"kind": "engine_read", "route": "GET /agents/{id}", "path": map[string]any{"id": "release"},
+		"field": "/paused", "cond": map[string]any{"op": "equals", "value": "false"}}
+	steps := []plan.GoalStep{
+		{ID: "add-variable", Title: "Add the repository variable", Kind: wire.PlanOutside,
+			Open: map[string]any{"integration": "github"}, Check: read},
+		{ID: "by-hand", Title: "Tell the team", Kind: wire.PlanOutside,
+			Open: map[string]any{"integration": "github"}, Verify: "The team says so in the channel."},
+		{ID: "identity", Title: "Set up its identity", Kind: wire.PlanCrewlet,
+			Open: map[string]any{"screen": "budgets"}},
+		{ID: "budgets", Title: "Look at budgets", Kind: wire.PlanCrewlet, Open: map[string]any{"screen": "budgets"}},
+		{ID: "resumed", Title: "The release agent runs", Kind: wire.PlanCheckStep, Check: read},
+	}
+	card, err := plan.Compose(t.Context(), goal(steps))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]wire.PlanWatch{}
+	for _, s := range plan.Evaluate(card, assistantdomain.PlanState{},
+		plan.Facts{Ready: map[string]bool{"identity": false}}).Steps {
+		got[s.ID] = s.Watch
+		if s.Watch == wire.PlanWatchCheck && s.CheckSpec == nil && s.Field == "" {
+			t.Errorf("%s is watched by a check it does not have", s.ID)
+		}
+	}
+	want := map[string]wire.PlanWatch{"add-variable": wire.PlanWatchCheck, "by-hand": "",
+		"identity": wire.PlanWatchRead, "budgets": "", "resumed": wire.PlanWatchCheck}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("watches = %v, want %v", got, want)
+	}
+	setupWatch := map[string]wire.PlanWatch{}
+	for _, s := range plan.Build(play()).Steps {
+		setupWatch[s.ID] = s.Watch
+	}
+	if setupWatch["reader"] != wire.PlanWatchCheck || setupWatch["enabled"] != "" ||
+		setupWatch["guide-turn-agents-on"] != "" {
+		t.Errorf("a setup plan's watches = %v, want only the field at the vendor watched by its check",
+			setupWatch)
 	}
 }

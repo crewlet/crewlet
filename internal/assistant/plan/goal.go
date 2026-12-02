@@ -550,6 +550,14 @@ func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire
 		if r, ok := state.Runs[s.ID]; ok && s.Browser != nil {
 			s.Run = &r
 		}
+		// SEEN DONE WITHOUT THE PERSON'S WORD: by a step's own check, or a
+		// crewlet step's outcome read in place (an agent's identity).
+		s.Watch = ""
+		if _, read := f.Ready[s.ID]; s.CheckSpec != nil {
+			s.Watch = wire.PlanWatchCheck
+		} else if read && s.Kind == wire.PlanCrewlet {
+			s.Watch = wire.PlanWatchRead
+		}
 		done, failed, pending := false, false, false
 		switch s.Kind {
 		case wire.PlanChangeStep:

@@ -147,19 +147,24 @@
 //
 // # A plan step in the person's desktop browser (ADR-0186)
 //
-// A turn the person's click bound to one outside plan step works it in the
-// desktop app's browser through the browser tools, offered on that turn alone
-// (browser.go). The engine binds the step, its sites and its first page from
-// the plan as the person reads it; each call is a browser-scope proposal the
-// turn approves itself and sends to the tab holding the scope once parked,
-// claimed once within [proposal.BrowserClaimWindow], and resumed by the tab's
-// report, the page fenced as a browser page at external trust. A file the
+// A turn the plan's own request bound to one outside plan step works it in
+// the desktop app's browser through the browser tools, offered on that turn
+// alone (browser.go), and only on a plan the person started with Proceed and
+// Let Ask Crewlet do it (its first mode move). The engine binds the step, its
+// sites and its first page from the plan as the person reads it; each call is
+// a browser-scope proposal the turn approves itself and sends to the tab
+// holding the scope once parked, claimed once within
+// [proposal.BrowserClaimWindow], and resumed by the tab's report, the page
+// fenced as a browser page at external trust. A file the
 // step downloads reaches the model by name only. The turn's record names its
 // plan step, so the drawer draws the run inside it; browser_end's outcome is
 // recorded on the plan's state once validated (settleRun), and an answer that
 // leaves the step open is sent back once (reviewBrowser). A plan stopped or
-// switched to Guide me ends its run in progress (endRuns), and a segment that
-// resumes on it anyway is offered no browser (runOver).
+// switched to Walk me through it ends its run in progress (endRuns), and a
+// segment that resumes on it anyway is offered no browser (runOver). The model
+// is told what a running plan is doing or waiting for ([plan.Next]), never a
+// press the card does not show, and a key a step downloaded is saved by the
+// dashboard alone: no tool, field or route here reaches it.
 //
 // A done step is made current again by the plan's reopen move ([plan.Reopen]),
 // the person's "Do it again" or the model's plan_reopen on a question whose

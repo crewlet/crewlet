@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // A REOPEN CLEARS ONLY WHAT THE PLAN RECORDED, FROM THE STEP ON: the steps
@@ -126,14 +127,16 @@ func TestAStepsMarksLastAsLongAsThePlanNamesIt(t *testing.T) {
 	}
 }
 
-// THE PLAN AS THE MODEL READS IT CARRIES EACH STEP'S VERIFY, AND A KEY'S STEP
-// SAYS WHY IT IS THE PERSON'S PRESS: how a step is verified is the plan's
-// sentence, never the model's memory of it, and the step a downloaded key is
-// saved on names its press and the credential that makes it the person's,
-// so asked to do it for them the model names that press rather than refusing.
-// Mutation: drop the verify from the plan's words, or the reason from the
-// step's, and this fails.
-func TestThePlanTheModelReadsCarriesEachVerifyAndTheKeysReason(t *testing.T) {
+// THE PLAN THE MODEL READS CARRIES EACH STEP'S VERIFY, AND WHO SAVES A KEY:
+// how a step is verified is the plan's sentence, never the model's memory of
+// it. On a plan the person proceeded with Let Ask Crewlet do it, a key the app
+// holds is saved by the dashboard itself, the model never handling it, so
+// asked to do it for them the model says so and names no press; a plan
+// written after outside text saves it only at the person's Continue; and
+// walked through, it is the person's own press. Mutation: drop the verify,
+// name a press for the plan's own save, or let a tainted plan save by
+// itself, and this fails.
+func TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey(t *testing.T) {
 	t.Parallel()
 	card := wire.PlanCard{Title: "Fix the key", Mode: wire.PlanAuto, Steps: []wire.PlanStep{
 		{ID: "make-key", Title: "Generate a team key at Apple", Where: "App Store Connect",
@@ -142,18 +145,33 @@ func TestThePlanTheModelReadsCarriesEachVerifyAndTheKeysReason(t *testing.T) {
 				Identity: &wire.PlanBrowserIdentity{Seat: "sre", Agent: "Site Reliability Engineer",
 					Lane: "app_store_connect", LaneName: "App Store Connect"}}},
 		{ID: "hand-in", Title: "Set up its identity", Where: "Crewlet", Kind: wire.PlanCrewlet,
-			State: wire.PlanNext},
+			State: wire.PlanNext, Watch: wire.PlanWatchRead},
 	}}
 	if said := plan.Said(card); !strings.Contains(said, "verified when: The row no longer reads Refused.") {
 		t.Errorf("the plan reads %q, want the step's recorded verify", said)
 	}
-	next := plan.Next(card, plan.Asked{Desktop: true,
-		Held: map[string]wire.HeldFileWhere{"hand-in": wire.HeldInApp}})
-	for _, want := range []string{"“Save the key to Site Reliability Engineer”",
-		"a credential that only the person's own press saves",
-		"still help with the rest of the request"} {
+	held := plan.Asked{Desktop: true, Held: map[string]wire.HeldFileWhere{"hand-in": wire.HeldInApp}}
+	next := plan.Next(card, held)
+	for _, want := range []string{"The plan is running", "saves the key the browser step downloaded " +
+		"as Site Reliability Engineer's App Store Connect identity by itself", "nothing to press",
+		"you never see or handle the key", "still help with the rest of the request"} {
 		if !strings.Contains(next, want) {
 			t.Errorf("the key's step reads %q, want %q", next, want)
 		}
+	}
+	if strings.Contains(next, "press “"+wire.PlanLabelOpen) || strings.Contains(next, "“"+wire.PlanLabelDone+"”") {
+		t.Errorf("the key's step names a press the running plan does not show: %q", next)
+	}
+	tainted := card
+	tainted.Taint = provenance.SourceWebPage
+	if next := plan.Next(tainted, held); !strings.Contains(next, "press “"+wire.PlanLabelContinue+"” on it") ||
+		strings.Contains(next, "by itself, asking") {
+		t.Errorf("a tainted plan's key step reads %q, want the person's Continue", next)
+	}
+	guided := card
+	guided.Mode = wire.PlanGuide
+	if next := plan.Next(guided, held); !strings.Contains(next, "a credential that only the person's "+
+		"own press saves") || strings.Contains(next, "The plan is running") {
+		t.Errorf("a walked-through plan's key step reads %q, want the person's own press", next)
 	}
 }

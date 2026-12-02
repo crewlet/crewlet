@@ -149,16 +149,17 @@ func TestAnAnswerLeavingItsBrowserStepOpenIsSentBack(t *testing.T) {
 
 // THE DESKTOP HINT CHANGES WORDS, NEVER TOOLS (ADR-0186). A question asked
 // from the desktop app about a plan whose current step works in the browser
-// is told first that the person chooses how to work the plan, then, once they
-// chose Let Crewlet do it, that step and its button, and is offered no
-// browser tool: only the person's press binds a turn to a scope. Asked from a
-// browser, the same question is told to do the step at the vendor. Mutation:
-// offer browser tools on the hint, drop the hint's words, or name a step's
-// button before a mode is chosen, and this fails.
+// is told first that the person starts the plan by choosing how to work it and
+// pressing Proceed, then, once they proceeded with Let Ask Crewlet do it, that
+// the plan works that step by itself with nothing to press, and is offered no
+// browser tool: only a structured request from the plan binds a turn to a
+// scope. Asked from a browser, the same question is told to do the step at the
+// vendor. Mutation: offer browser tools on the hint, drop the hint's words, or
+// name a press for a step the plan works itself, and this fails.
 func TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool(t *testing.T) {
 	t.Parallel()
 	f, _, card := browserRig(t, evals.Say("Choose how to work the plan first."),
-		evals.Say("Press Do this in my browser on that step."),
+		evals.Say("The plan is working that step in your browser."),
 		evals.Say("Do it at App Store Connect."))
 	ask := func(name string, desktop bool) string {
 		before := len(f.Model.Requests())
@@ -179,10 +180,10 @@ func TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool(t *testing.T) {
 		return msgs[len(msgs)-1].Content
 	}
 	unchosen := ask("unchosen", true)
-	if !strings.Contains(unchosen, "has not chosen how to work the plan yet") ||
-		!strings.Contains(unchosen, "“"+wire.PlanLabelAuto+"”") || strings.Contains(unchosen,
-		"press “"+wire.PlanLabelBrowser+"”") {
-		t.Errorf("a desktop question before a mode was chosen was told:\n%s", unchosen)
+	if !strings.Contains(unchosen, "has not started the plan yet") ||
+		!strings.Contains(unchosen, "“"+wire.PlanLabelAuto+"”") ||
+		!strings.Contains(unchosen, "“"+wire.PlanLabelProceed+"”") {
+		t.Errorf("a desktop question before the plan was started was told:\n%s", unchosen)
 	}
 	c, err := f.Svc.PlanCardOf(t.Context(), f.Person, card)
 	if err != nil {
@@ -195,20 +196,22 @@ func TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool(t *testing.T) {
 	chosen, err := f.Svc.Plan(t.Context(), f.Person, c, f.Grant("mode"), assistant.PlanChooseMode,
 		"", wire.PlanAuto, "key-mode")
 	if err != nil || chosen.Mode != wire.PlanAuto {
-		t.Fatalf("choose Let Crewlet do it: %+v, %v", chosen.Mode, err)
+		t.Fatalf("proceed with Let Ask Crewlet do it: %+v, %v", chosen.Mode, err)
 	}
 	if again := planNow(t, f, card, "reread"); again.Mode != wire.PlanAuto {
 		t.Errorf("the plan read again is in mode %q, want the one chosen", again.Mode)
 	}
 	desktop := ask("desktop", true)
-	if !strings.Contains(desktop, "The person is on step “Generate a team API key” (App Store Connect): "+
-		"press “Do this in my browser” on it") || !strings.Contains(desktop, "desktop app") {
-		t.Errorf("the desktop question was not told the step's button:\n%s", desktop)
+	if !strings.Contains(desktop, "The plan is running") || !strings.Contains(desktop,
+		"Now on step “Generate a team API key” (App Store Connect): the dashboard works it in the "+
+			"person's desktop browser by itself, with nothing to press") ||
+		!strings.Contains(desktop, "desktop app") {
+		t.Errorf("the desktop question was not told the plan works the step itself:\n%s", desktop)
 	}
 	browser := ask("browser", false)
-	if strings.Contains(browser, "“Do this in my browser”") ||
+	if strings.Contains(browser, "The plan is running") ||
 		!strings.Contains(browser, "do it at App Store Connect from the page the step links") {
-		t.Errorf("a question from a browser was told the desktop button:\n%s", browser)
+		t.Errorf("a question from a browser was told the desktop plan's words:\n%s", browser)
 	}
 }
 
@@ -221,7 +224,7 @@ func TestALinkThePlansCurrentStepCarriesIsNotShownAgain(t *testing.T) {
 	f, _, _ := browserRigWith(t, []string{catalog.OpenOutsideTool},
 		evals.Call("o1", catalog.OpenOutsideTool, map[string]any{"integration": "app_store_connect",
 			"place": "api_keys"}),
-		evals.Say("Next is Generate a team API key: press Do this in my browser on it."))
+		evals.Say("Next is Generate a team API key: the plan works it in your browser."))
 	accepted, err := f.Ask("again", "where do I make the key?", nil)
 	if err != nil {
 		t.Fatal(err)

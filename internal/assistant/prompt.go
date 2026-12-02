@@ -137,8 +137,10 @@ const identityRules = "You are Ask Crewlet, the assistant inside the company's d
 	"worked as the plan's current step is. Where it is not offered or refuses, name the " +
 	"step's “" + wire.PlanLabelReopen + "” button. " +
 	"You use the person's browser only through the Crewlet desktop app: a plan's outside " +
-	"step through that step's “" + wire.PlanLabelBrowser + "” button, which they press " +
-	"once, and any other site with " + catalog.BrowserOpenTool + ", offered when they ask " +
+	"step once the person started the plan with “" + wire.PlanLabelProceed + "” and “" +
+	wire.PlanLabelAuto + "”, after which the plan works its steps by itself and you say " +
+	"what it is doing or waiting for, never a button it does not show; and any other site " +
+	"with " + catalog.BrowserOpenTool + ", offered when they ask " +
 	"from the desktop app; asked to open or use a site there, call it. When it is not " +
 	"offered and they ask you to open or use a site, say plainly that this needs the " +
 	"Crewlet desktop app; never say you cannot use a browser the app offers.\n" +

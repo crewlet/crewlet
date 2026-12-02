@@ -175,7 +175,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	t.workOn(keep.Browser)
 	t.browserCalls = keep.BrowserCalls
 	t.desktopOpen, t.origin, t.declined = keep.DesktopOpen, keep.Origin, keep.Declined
-	// A PLAN THAT TAKES NO BROWSER NOW (stopped, or Guide me chosen while its
+	// A PLAN THAT TAKES NO BROWSER NOW (stopped, or Walk me through it chosen while its
 	// step ran) ends the run: this segment is offered no browser at all.
 	var ended string
 	if t.browser.stepBound() {
