@@ -100,6 +100,7 @@ import {
   noteFailed,
   onRunner,
   mayRun,
+  onRevision,
   proceededAt,
   proceededOn,
   sawDone,
@@ -352,22 +353,20 @@ export function Plan({
   // THE RUNNER WORKS A PLAN the person proceeded with Let Ask Crewlet do it.
   const auto = mode === "auto";
 
-  // ONE PLAN AS IT STANDS: each request is numbered as it starts, and an
-  // answer to one that started before the latest move answered is dropped,
-  // so a read or a check in flight never draws back a plan a Stop or a
-  // switch moved on.
-  const issued = useRef(0);
-  const settled = useRef(0);
-  const take = useCallback((n: number, next: AssistantPlanCard, move: boolean) => {
-    if (!alive.current || n < settled.current) return;
-    if (move) settled.current = n;
+  // ONE PLAN AS IT STANDS: the engine counts each move on the plan's
+  // version, and an answer older than one drawn is not drawn, so a read or a
+  // check in flight never draws back a plan a Stop or a switch moved on.
+  const shown = useRef(card.version ?? 0);
+  const take = useCallback((next: AssistantPlanCard) => {
+    const version = next.version ?? 0;
+    if (!alive.current || version < shown.current) return;
+    shown.current = version;
     setPlan(next);
   }, []);
 
   const reload = useCallback(async () => {
-    const n = ++issued.current;
     try {
-      take(n, await call("GET /assistant/cards/{id}/plan", null, { id: cardId }), false);
+      take(await call("GET /assistant/cards/{id}/plan", null, { id: cardId }));
     } catch {
       // THE CARD AS DRAWN stays: a plan that cannot be read now is read again
       // on the next change or focus.
@@ -458,17 +457,22 @@ export function Plan({
     else void reopen(s.id);
   }
 
-  /** The person's Do it again: the runner works the step, and every step after it, afresh. */
+  /**
+   * The person's Do it again: once the engine reopened it, the runner works
+   * the step, and the steps after it as they come, afresh.
+   */
   async function reopen(step: string) {
     const at = plan.steps.findIndex((s) => s.id === step);
-    arm(
-      plan.plan_id,
-      plan.steps.slice(Math.max(at, 0)).map((s) => s.id),
+    await move("reopen", step, () =>
+      arm(plan.plan_id, {
+        own: [step],
+        later: plan.steps.slice(at + 1).map((s) => s.id),
+      }),
     );
-    await move("reopen", step);
   }
 
-  async function move(m: Move, step = "") {
+  /** Make move `m` on `step`; `answered` runs once the engine took it, before it is drawn. */
+  async function move(m: Move, step = "", answered?: () => void) {
     setRefused("");
     if (m === "check") setLocal({ step, state: "checking" });
     // A STOPPED PLAN POINTS AT NOTHING.
@@ -478,7 +482,6 @@ export function Plan({
     } else if (m === "stop") {
       stopRing();
     }
-    const n = ++issued.current;
     try {
       const next = await call(
         MOVE_ROUTE[m],
@@ -486,7 +489,8 @@ export function Plan({
         { id: cardId, opKey: newActOpID() },
       );
       if (m === "stop" || m === "reopen") endRuns();
-      take(n, next, true);
+      answered?.();
+      take(next);
     } catch (err) {
       if (alive.current)
         setRefused(err instanceof RestError ? err.message : "This could not be done.");
@@ -508,11 +512,12 @@ export function Plan({
     }
     sending.current = true;
     setRefused("");
-    const n = ++issued.current;
     try {
+      // MADE ON THE REVISION THE PERSON SAW: an older one is refused, and the
+      // plan is read again for them to choose on.
       const chosen = await call(
         "POST /assistant/cards/{id}/plan/mode",
-        { ...versioned, step: "", mode: next },
+        { ...versioned, step: "", mode: next, revision: plan.revision },
         { id: cardId, opKey: newActOpID() },
       );
       if (next === "guide") endRuns();
@@ -520,12 +525,14 @@ export function Plan({
       // under way, on the plan as it stands.
       if (next === "auto") {
         proceededOn(plan.plan_id, chosen.revision);
-        arm(plan.plan_id, current ? [current.id] : []);
+        arm(plan.plan_id, { later: current ? [current.id] : [] });
       }
-      take(n, chosen, true);
+      take(chosen);
     } catch (err) {
-      if (alive.current)
+      if (alive.current) {
         setRefused(err instanceof RestError ? err.message : "This could not be done.");
+        void reload();
+      }
     } finally {
       sending.current = false;
       const after = queued.current;
@@ -684,12 +691,15 @@ export function Plan({
         void saveKey(step, act);
         return;
       // THE RUNNER'S OWN QUESTIONS leave the composer as it is, and move no
-      // page: the person's Do it fills the form beside the panel.
+      // page: the person's Do it fills the form beside the panel. One the
+      // engine turns away is said here, never put back in the composer.
       case "prepare":
-        on.askForPlan?.(prepareQuestion(step));
-        return;
       case "fill":
-        on.askForPlan?.(doItQuestion(step));
+        void Promise.resolve(
+          on.askForPlan?.(act.kind === "prepare" ? prepareQuestion(step) : doItQuestion(step)),
+        ).then((refused) => {
+          if (refused && alive.current) setRefused(refused);
+        });
         return;
     }
   }
@@ -699,7 +709,7 @@ export function Plan({
    * now; a step the engine held for their press is told it was pressed.
    */
   function resume(step: AssistantPlanStep, act: OneShot) {
-    arm(plan.plan_id, [step.id]);
+    arm(plan.plan_id, { own: [step.id] });
     focusStep.current = true;
     if (claim(plan.plan_id, step.id, waits(step))) runAct(step, act);
     if (step.awaits_press) void move("resume", step.id);
@@ -805,8 +815,9 @@ export function Plan({
     .map((s) => s.id)
     .join("\u0000");
   useEffect(() => {
+    onRevision(plan.plan_id, plan.revision);
     sawDone(plan.plan_id, doneIds === "" ? [] : doneIds.split("\u0000"));
-  }, [plan.plan_id, doneIds]);
+  }, [plan.plan_id, plan.revision, doneIds]);
   const upload = current ? uploadOf(plan, current, setup) : null;
   const held = useWaiting(upload);
   // WHAT THE RUNNER DOES ON THE CURRENT STEP, on a plan proceeded with Let Ask
@@ -843,22 +854,19 @@ export function Plan({
     act?.kind === "watch" && current ? { plan: plan.plan_id, step: current.id } : null,
     control.open,
     async (step) => {
-      const n = ++issued.current;
       try {
-        const next = await call(
-          MOVE_ROUTE.check,
-          { ...versioned, step },
-          { id: cardId, opKey: newActOpID() },
+        take(
+          await call(MOVE_ROUTE.check, { ...versioned, step }, { id: cardId, opKey: newActOpID() }),
         );
-        take(n, next, true);
         return 0;
       } catch (err) {
-        // A CHECK INSIDE THE ENGINE'S GAP waits the gap out; any other
-        // refusal (a plan stopped, a step gone) ends the watch, and the plan
-        // is read again as it stands.
-        if (err instanceof RestError && err.status === 429) {
-          return (err.retryAfterSeconds ?? 0) * 1000;
-        }
+        // A CHECK INSIDE THE ENGINE'S GAP waits the gap out. A refusal of the
+        // move itself (a plan stopped, a step gone) ends the watch, and the
+        // plan is read again as it stands; a network failure or a server's
+        // error only waits the next look.
+        if (!(err instanceof RestError)) return 0;
+        if (err.status === 429) return (err.retryAfterSeconds ?? 0) * 1000;
+        if (err.unanswered || err.status < 400 || err.status >= 500) return 0;
         void reload();
         return "end";
       }
@@ -898,16 +906,13 @@ export function Plan({
     focusStep.current = false;
     steps.current?.querySelector<HTMLElement>("[data-runner-step]")?.focus();
   });
-  // THE RUNNER IS HEARD: what it starts, saves or waits on, and why it stopped.
+  // THE RUNNER IS HEARD: what it starts, saves or waits on; why it stopped
+  // is its live callout's to say (`RunnerStep`), once.
   const busyNow = current ? busyOf(plan.plan_id, current.id) : undefined;
-  const failedNow = current ? failedOf(plan.plan_id, current.id) : undefined;
   const watching = act?.kind === "watch" ? current?.id : undefined;
   useEffect(() => {
     if (busyNow) announce(busyNow);
   }, [busyNow]);
-  useEffect(() => {
-    if (failedNow) announce(`Not done: ${failedNow}`);
-  }, [failedNow]);
   useEffect(() => {
     if (watching) announce(WATCHING);
   }, [watching]);

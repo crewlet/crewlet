@@ -84,7 +84,7 @@ export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct | n
  * s, 30 s and every minute after, so a step that needs a person somewhere
  * else costs a check a minute while it waits.
  */
-export const WATCH_DELAYS_MS: readonly number[] = [0, 10_000, 15_000, 30_000, 60_000];
+const WATCH_DELAYS_MS: readonly number[] = [0, 10_000, 15_000, 30_000, 60_000];
 
 /** The wait before look `n` of a watched step (0 is the first). */
 export function watchDelay(n: number): number {
@@ -99,8 +99,14 @@ interface Runs {
   proceeded: number;
   /** The steps whose one-shot action ran since a press last asked for them. */
   ran: Set<string>;
-  /** The steps a press asked for, which no wait holds back. */
-  asked: Set<string>;
+  /**
+   * The steps a press asked for: `own` where the press was on the step itself
+   * (Continue, Try again, its Do it again), which no wait holds back, and
+   * `later` for the steps after it, which only this view's hold does not.
+   */
+  asked: Map<string, "own" | "later">;
+  /** The plan revision the asks were made on: a new revision forgets them. */
+  revision: number;
   /** The steps made current again by anything but a press here, which wait for one. */
   held: Set<string>;
   /** The steps last seen done, null before the plan was first seen. */
@@ -123,7 +129,8 @@ function runsOf(plan: string): Runs {
       pressed: false,
       proceeded: 0,
       ran: new Set(),
-      asked: new Set(),
+      asked: new Map(),
+      revision: 0,
       held: new Set(),
       seen: null,
       failed: new Map(),
@@ -139,17 +146,38 @@ function changed(): void {
   for (const listener of listeners) listener();
 }
 
-/** The person pressed, asking for `steps`: each may act once again, whatever held it. */
-export function arm(plan: string, steps: readonly string[]): void {
+/**
+ * The person pressed, on the steps `own` (Continue, Try again, Do it again on
+ * it) and for the steps `later` (Proceed or a switch for the step under way,
+ * the steps after one done again): each may act once again, an `own` step
+ * whatever holds it, a `later` one unless the engine holds it for a press.
+ */
+export function arm(
+  plan: string,
+  { own = [], later = [] }: { own?: readonly string[]; later?: readonly string[] },
+): void {
   const r = runsOf(plan);
   r.pressed = true;
-  for (const step of steps) {
-    r.ran.delete(step);
-    r.failed.delete(step);
-    r.held.delete(step);
-    r.asked.add(step);
+  for (const [steps, how] of [
+    [later, "later"],
+    [own, "own"],
+  ] as const) {
+    for (const step of steps) {
+      r.ran.delete(step);
+      r.failed.delete(step);
+      r.held.delete(step);
+      r.asked.set(step, how);
+    }
   }
   changed();
+}
+
+/** The plan is at `revision`: asks made on an earlier one are forgotten. */
+export function onRevision(plan: string, revision: number): void {
+  const r = runsOf(plan);
+  if (r.revision === revision) return;
+  r.revision = revision;
+  r.asked.clear();
 }
 
 /** The person proceeded with Let Ask Crewlet do it on `revision` of the plan. */
@@ -187,13 +215,15 @@ export function sawDone(plan: string, done: readonly string[]): void {
 /**
  * Whether `step`'s one-shot action may run now: a press armed the plan, the
  * step has not run since a press asked for it, and nothing holds it back
- * (`waits`: the engine says it waits for a press, or this view saw it made
- * current again) unless a press asked for it.
+ * (`waits`: the engine holds it for a press, which only a press on the step
+ * itself lifts; or this view saw it made current again, which any press that
+ * asked for it lifts).
  */
 export function mayRun(plan: string, step: string, waits: boolean): boolean {
   const r = plans.get(plan);
   if (!r?.pressed || r.ran.has(step)) return false;
-  return r.asked.has(step) || (!waits && !r.held.has(step));
+  const asked = r.asked.get(step);
+  return waits ? asked === "own" : asked !== undefined || !r.held.has(step);
 }
 
 /** Take `step`'s one-shot action where it [mayRun]: true once until a press asks again. */

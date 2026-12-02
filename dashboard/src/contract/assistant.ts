@@ -761,7 +761,7 @@ type AssistantPlanCheckOutcome = "done" | "missing" | "unchecked" | "pending" | 
 export type AssistantPlanMode = "auto" | "guide";
 
 /** How a plan sees a step done without the person's word: its own check run again, or a read of what is set up. */
-export type AssistantPlanWatch = "check" | "read";
+type AssistantPlanWatch = "check" | "read";
 
 /** Where a plan's steps come from: an integration's own setup, or a goal Ask Crewlet composed. */
 type AssistantPlanSource = "setup" | "goal";
@@ -798,6 +798,8 @@ export interface AssistantPlanCard {
   mode?: AssistantPlanMode;
   /** The revision the person last chose Let Ask Crewlet do it on; absent before. */
   proceeded?: number;
+  /** How many moves the plan has recorded: an answer older than one drawn is not drawn. */
+  version?: number;
 }
 
 /** What one revision of a goal plan changed, and why. */

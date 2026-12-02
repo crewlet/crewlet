@@ -437,10 +437,14 @@ export function isProposalDigest(digest: string): boolean {
  * gives: the one table the drawer's requests are typed by, so a route and its
  * shapes are named together once.
  */
-/** A move on a plan's step; `step` is empty for a stop and a mode, which names `mode`. */
+/**
+ * A move on a plan's step; `step` is empty for a stop and a mode, which names
+ * `mode` and the plan's `revision` the choice was made on.
+ */
 export interface AssistantPlanMove extends AssistantVersioned {
   step: string;
   mode?: AssistantPlanMode;
+  revision?: number;
 }
 
 export interface AssistantRoutes {

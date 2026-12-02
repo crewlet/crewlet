@@ -2525,29 +2525,31 @@ test("a browser step whose question in the app is open offers no second begin", 
   }
 });
 
-// STOP STANDS: a watched step's check answered after Stop plan never draws
-// the plan back as running, and a stopped plan is looked at no more. A check
-// refused for anything but the engine's gap ends the watch. Mutation: apply a
-// check's answer whenever it lands, or look again after any refusal, and the
-// card un-stops or polls for ever.
+// STOP STANDS: a watched step's check the engine answered before it took
+// Stop plan, arriving after Stop's answer, never draws the plan back as
+// running (its version is older), and a stopped plan is looked at no more.
+// Mutation: draw an answer whatever its version, and the card un-stops.
 test("a check answered after Stop plan keeps the card stopped, and polling ends", async () => {
   const { RestError } = await import("~/protocol/rest.ts");
   vi.useFakeTimers();
-  const running = watchPlan("next");
+  const running = { ...watchPlan("next"), version: 1 };
+  const halted = { ...running, stopped: true, version: 3 };
   let stopped = false;
   let release: (() => void) | null = null;
   call.mockImplementation(async (route: string) => {
     if (route === "POST /assistant/cards/{id}/plan/stop") {
       stopped = true;
-      return { ...running, stopped: true };
+      return halted;
     }
     if (route === "POST /assistant/cards/{id}/plan/check") {
-      if (stopped) throw new RestError(409, { error: "invalid_input", message: "stopped" });
+      if (stopped)
+        throw new RestError(409, { error: "invalid_input", message: "stopped" }, null, true);
+      // THE CHECK THE ENGINE TOOK FIRST answers late, at the version it made.
       return new Promise((resolve) => {
-        release = () => resolve(running);
+        release = () => resolve({ ...running, version: 2 });
       });
     }
-    return stopped ? { ...running, stopped: true } : running;
+    return stopped ? halted : running;
   });
   const checks = () =>
     call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/check").length;
@@ -2571,16 +2573,38 @@ test("a check answered after Stop plan keeps the card stopped, and polling ends"
   }
 });
 
-// A REFUSED CHECK ENDS THE WATCH: a check the engine refuses for anything but
-// its gap (the plan moved under it) is not asked again, and the plan is read
-// as it stands. Mutation: look again after any refusal, and this fails.
-test("a check refused for anything but the engine's gap ends the watch", async () => {
+// A STALE READ NEVER DRAWS BACK A MOVED PLAN: a read the engine answered before
+// a move, arriving after the move's answer, is older than the plan drawn and
+// is not drawn. Mutation: draw every read, and the stopped plan runs again.
+test("a read answered after a move is not drawn over it", async () => {
+  const running = { ...plan, version: 4 };
+  const halted = { ...plan, stopped: true, version: 5 };
+  let reading: ((p: AssistantPlanCard) => void) | null = null;
+  call.mockImplementation(async (route: string) => {
+    if (route === "POST /assistant/cards/{id}/plan/stop") return halted;
+    return new Promise((resolve) => {
+      reading = resolve;
+    });
+  });
+  draw(running);
+  await waitFor(() => expect(reading).not.toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Stop plan" }));
+  expect(await screen.findByText("Plan stopped")).toBeTruthy();
+  await act(async () => reading!(running));
+  expect(screen.getByText("Plan stopped")).toBeTruthy();
+});
+
+// A REFUSED CHECK ENDS THE WATCH, A FAILED ONE DOES NOT: a check the engine
+// refuses for anything but its gap (the plan moved under it) is not asked
+// again and the plan is read as it stands, while a network failure or a
+// server's error only waits the next look. Mutation: look again after a
+// refusal, read nothing, or give up on a failure, and this fails.
+test("a check refused for anything but the engine's gap ends the watch, and a failure does not", async () => {
   const { RestError } = await import("~/protocol/rest.ts");
   vi.useFakeTimers();
+  let failure: Error = new RestError(503, { error: "unavailable" }, null, true);
   call.mockImplementation(async (route: string) => {
-    if (route === "POST /assistant/cards/{id}/plan/check") {
-      throw new RestError(409, { error: "invalid_input", message: "the plan takes no such move" });
-    }
+    if (route === "POST /assistant/cards/{id}/plan/check") throw failure;
     return watchPlan("next");
   });
   const checks = () =>
@@ -2592,12 +2616,21 @@ test("a check refused for anything but the engine's gap ends the watch", async (
     installDesktop(["browser.begin"]);
     drawOpen(watchPlan("next"), true);
     await wait(0);
+    expect(checks()).toBe(1);
+    // A SERVER'S ERROR, then a network failure: the next looks still come.
+    await wait(10_000);
+    expect(checks()).toBe(2);
+    failure = new RestError(0, { error: "network" });
+    await wait(15_000);
+    expect(checks()).toBe(3);
+    // THE ENGINE REFUSES THE MOVE: read once more, and look no more.
+    failure = new RestError(409, { error: "invalid_input", message: "no such move" }, null, true);
     const read = reads();
-    expect(checks()).toBe(1);
-    await wait(0);
-    expect(reads()).toBeGreaterThan(read - 1);
+    await wait(30_000);
+    expect(checks()).toBe(4);
+    expect(reads()).toBe(read + 1);
     await wait(600_000);
-    expect(checks()).toBe(1);
+    expect(checks()).toBe(4);
   } finally {
     vi.useRealTimers();
     removeDesktop();
@@ -2633,7 +2666,14 @@ test("focus lands on the mode after Proceed and on the step after Continue, and 
     const step = stepItem("Invite the company reader");
     const retry = await within(step).findByRole("button", { name: "Try again" });
     expect(said).toContain("Waiting for you to allow it in the Crewlet app");
-    expect(said.some((s) => s.startsWith("Not done: You did not let Crewlet"))).toBe(true);
+    // WHY IT STOPPED is said once, by its live callout.
+    expect(said.some((s) => s.includes("You did not let Crewlet"))).toBe(false);
+    expect(
+      within(step)
+        .getByText("You did not let Crewlet work in your browser, so nothing was started.")
+        .closest("[aria-live]")
+        ?.getAttribute("aria-live"),
+    ).toBe("polite");
     answer = () => new Promise(() => {});
     retry.focus();
     fireEvent.click(retry);
@@ -2642,6 +2682,259 @@ test("focus lands on the mode after Proceed and on the step after Continue, and 
     );
   } finally {
     heard.mockRestore();
+    removeDesktop();
+  }
+});
+
+// A DO IT AGAIN PRESS DOES NOT OUTLIVE A REVISION: a press that asked for the
+// steps after the one done again never starts one a later revision changed,
+// which the engine holds for the person's press. Mutation: let an earlier
+// press's ask lift the engine's hold, and the browser is asked again.
+test("a Do it again press does not start a step a later revision changed", async () => {
+  const reader = browserPlan.steps.find((s) => s.id === "reader")!;
+  const card = (o: { readerDone: boolean; rev: number; awaits: boolean }): AssistantPlanCard => ({
+    ...browserPlan,
+    mode: "auto",
+    proceeded: 1,
+    revision: o.rev,
+    ...(o.rev > 1 ? { revised: { edited: ["second"], reason: "another site" } } : {}),
+    steps: browserPlan.steps.flatMap((s) =>
+      s.id === "reader"
+        ? [
+            o.readerDone
+              ? {
+                  ...s,
+                  reopenable: true,
+                  state: "done" as const,
+                  run: { turn_id: "t", outcome: "done" as const, said: "Invited.", at: "" },
+                }
+              : { ...s, state: "next" as const },
+            {
+              ...reader,
+              id: "second",
+              title: "Invite the second reader",
+              state: o.readerDone ? ("next" as const) : ("waiting" as const),
+              ...(o.awaits ? { awaits_press: true } : {}),
+            },
+          ]
+        : [s],
+    ),
+  });
+  let now = card({ readerDone: true, rev: 1, awaits: false });
+  call.mockImplementation(async (route: string) => {
+    if (route === "POST /assistant/cards/{id}/plan/reopen") {
+      now = card({ readerDone: false, rev: 1, awaits: false });
+    }
+    return now;
+  });
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const begins = () => app.invoke.mock.calls.filter(([m]) => m === "browser.begin").length;
+  try {
+    draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    const item = await waitFor(() => stepItem("Invite the company reader"));
+    const fold = within(item).queryByRole("button", { name: /Invite the company reader/ });
+    if (fold && fold.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
+    fireEvent.click(
+      await within(stepItem("Invite the company reader")).findByRole("button", {
+        name: "Do it again",
+      }),
+    );
+    const dialog = screen.queryByRole("dialog", { name: "Do this step again?" });
+    if (dialog) fireEvent.click(within(dialog).getByRole("button", { name: "Do it again" }));
+    await waitFor(() => expect(begins()).toBe(1));
+    now = card({ readerDone: true, rev: 2, awaits: true });
+    await act(async () => {
+      for (const told of turnDone) told();
+    });
+    expect(
+      await within(stepItem("Invite the second reader")).findByRole("button", { name: "Continue" }),
+    ).toBeTruthy();
+    await act(async () => {});
+    expect(begins()).toBe(1);
+  } finally {
+    removeDesktop();
+  }
+});
+
+// A PROCEED THAT PREDATES THE ENGINE'S HOLD SAVES NOTHING: a key step Proceed
+// asked for while no key was held, later held by the engine for a press with
+// a key arrived, waits for Continue. Mutation: let Proceed's ask lift the
+// engine's hold, and the key is saved with no press on the step.
+test("a key step the engine holds for a press saves nothing on a press that predates the mark", async () => {
+  let now = keyPlanOf(undefined);
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = keyPlanOf(body.mode);
+    return now;
+  });
+  installDesktop(["browser.begin", "file.taken", "file.get"]);
+  const engine = keyEngine(0);
+  try {
+    drawWithStepUp(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
+    fireEvent.click(await screen.findByRole("button", { name: "Proceed" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Proceed" })).toBeNull());
+    await act(async () => {});
+    expect(engine.saves()).toHaveLength(0);
+    const k = keyPlanOf("auto");
+    now = { ...k, steps: [k.steps[0]!, { ...k.steps[1]!, awaits_press: true }] };
+    await act(async () => {
+      for (const told of turnDone) told();
+    });
+    act(() => {
+      routeFile(
+        {
+          kind: "app_store_connect",
+          field: "identity:growth:app_store_connect",
+          plan: plan.plan_id,
+          step: "hand-in",
+        },
+        "-----BEGIN PRIVATE KEY-----",
+      );
+    });
+    expect(
+      await within(stepItem("Hand the key to Crewlet")).findByRole("button", { name: "Continue" }),
+    ).toBeTruthy();
+    await act(async () => {});
+    expect(engine.saves()).toHaveLength(0);
+  } finally {
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
+// A SETUP CHANGE IS ASKED FOR, NOT FILLED: the runner asks the plan's own
+// question for a setup step's change, which leaves the composer, opens no
+// page and fills no form; a question the engine turns away is said on the
+// plan. Mutation: fill through Do it, or drop the refusal, and this fails.
+test("a setup change step is asked for by the plan's own question, and a refusal is said on the plan", async () => {
+  const setupChange = (mode?: "auto" | "guide"): AssistantPlanCard => ({
+    ...unstarted(),
+    mode,
+    steps: unstarted().steps.map((s) =>
+      s.id === "reader"
+        ? {
+            ...s,
+            state: "done" as const,
+            run: { turn_id: "t", outcome: "done" as const, said: "", at: "" },
+          }
+        : s.id === "enabled"
+          ? { ...s, state: "next" as const }
+          : s,
+    ),
+  });
+  let now = setupChange(undefined);
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = setupChange(body.mode);
+    return now;
+  });
+  installDesktop(["browser.begin"]);
+  const ask = vi.fn();
+  const openHere = vi.fn();
+  const askForPlan = vi.fn(async () => "Ask Crewlet is busy with another question.");
+  try {
+    draw(now, {
+      using: { ...handlers(), ask, openHere, askForPlan, askInBrowser: vi.fn() } as typeof on,
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Proceed" }));
+    await waitFor(() =>
+      expect(askForPlan).toHaveBeenCalledWith(
+        'Do the "Turn Google Play on" step of the Google Play setup plan.',
+      ),
+    );
+    expect(ask).not.toHaveBeenCalled();
+    expect(openHere).not.toHaveBeenCalled();
+    expect(await screen.findByText("Ask Crewlet is busy with another question.")).toBeTruthy();
+  } finally {
+    removeDesktop();
+  }
+});
+
+// DO IT AGAIN ARMS NOTHING UNTIL THE ENGINE REOPENED IT: a reopen the engine
+// refuses leaves no ask behind, so when Ask Crewlet later makes the step
+// current again it waits for Continue. Mutation: arm before the reopen is
+// answered, and the browser is asked with no press.
+test("a Do it again the engine refuses asks for nothing later", async () => {
+  const { RestError } = await import("~/protocol/rest.ts");
+  const done = {
+    ...browserPlan,
+    mode: "auto" as const,
+    steps: browserPlan.steps.map((s) =>
+      s.id === "reader"
+        ? {
+            ...s,
+            reopenable: true,
+            state: "done" as const,
+            run: { turn_id: "t", outcome: "done" as const, said: "Invited.", at: "" },
+          }
+        : s,
+    ),
+  };
+  let now: AssistantPlanCard = done;
+  call.mockImplementation(async (route: string) => {
+    if (route === "POST /assistant/cards/{id}/plan/reopen") {
+      throw new RestError(409, { error: "invalid_input", detail: "Not now." }, null, true);
+    }
+    return now;
+  });
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const begins = () => app.invoke.mock.calls.filter(([m]) => m === "browser.begin").length;
+  try {
+    draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    const item = await waitFor(() => stepItem("Invite the company reader"));
+    const fold = within(item).queryByRole("button", { name: /Invite the company reader/ });
+    if (fold && fold.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
+    fireEvent.click(
+      await within(stepItem("Invite the company reader")).findByRole("button", {
+        name: "Do it again",
+      }),
+    );
+    const dialog = screen.queryByRole("dialog", { name: "Do this step again?" });
+    if (dialog) fireEvent.click(within(dialog).getByRole("button", { name: "Do it again" }));
+    expect(await screen.findByText("Not now.")).toBeTruthy();
+    // ASK CREWLET REOPENS IT later.
+    now = { ...browserPlan, mode: "auto" };
+    await act(async () => {
+      for (const told of turnDone) told();
+    });
+    await act(async () => {});
+    expect(begins()).toBe(0);
+  } finally {
+    removeDesktop();
+  }
+});
+
+// PROCEED IS MADE ON THE REVISION THE PERSON SAW: the mode move names it, and
+// one the engine refuses as stale reads the plan again. Mutation: send no
+// revision, or keep the stale plan, and this fails.
+test("Proceed names the revision it was pressed on, and a stale one reads the plan again", async () => {
+  const { RestError } = await import("~/protocol/rest.ts");
+  call.mockImplementation(async (route: string) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") {
+      throw new RestError(
+        409,
+        { error: "invalid_input", message: "The plan changed; read it again." },
+        null,
+        true,
+      );
+    }
+    return unstarted();
+  });
+  installDesktop(["browser.begin"]);
+  try {
+    draw(unstarted(), { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    await waitFor(() => expect(call).toHaveBeenCalled());
+    const reads = () =>
+      call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
+    const before = reads();
+    fireEvent.click(await screen.findByRole("button", { name: "Proceed" }));
+    await waitFor(() =>
+      expect(call).toHaveBeenCalledWith(
+        "POST /assistant/cards/{id}/plan/mode",
+        expect.objectContaining({ mode: "auto", revision: 1 }),
+        expect.anything(),
+      ),
+    );
+    await waitFor(() => expect(reads()).toBe(before + 1));
+  } finally {
     removeDesktop();
   }
 });

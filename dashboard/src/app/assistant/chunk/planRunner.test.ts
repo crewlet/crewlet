@@ -13,6 +13,7 @@ import {
   failedOf,
   mayRun,
   noteFailed,
+  onRevision,
   resetRunnerForTest,
   runnerAct,
   sawDone,
@@ -109,32 +110,47 @@ test("the runner works only the steps it can, and leaves the rest to the person"
 // A STEP ACTS ONCE, AND AGAIN ONLY AT A PRESS FOR IT: nothing is claimed
 // before the person's press, a step's action is claimed once, a later step is
 // claimed as it comes, and a press for one step lets that step, and no other,
-// run again and clears why it last stopped. A step that waits for a press
-// (the engine's mark, or seen made current again here) runs only once a press
-// asked for it. Mutation: claim before a press, claim twice, let a press for
-// one step re-arm another, or run a waiting step unasked, and this fails.
+// run again and clears why it last stopped. Mutation: claim before a press,
+// claim twice, or let a press for one step re-arm another, and this fails.
 test("a step's action runs once, and again only at a press of the person's for that step", () => {
   expect(armed("p1")).toBe(false);
   expect(claim("p1", "s", false)).toBe(false);
-  arm("p1", ["s"]);
+  arm("p1", { later: ["s"] });
   expect(claim("p1", "s", false)).toBe(true);
   expect(claim("p1", "s", false)).toBe(false);
   expect(claim("p1", "t", false)).toBe(true);
   noteFailed("p1", "t", "You did not confirm it’s you, so the key was not saved.");
-  arm("p1", ["t"]);
+  arm("p1", { own: ["t"] });
   expect(failedOf("p1", "t")).toBeUndefined();
   expect(claim("p1", "t", false)).toBe(true);
   // A STEP THAT RAN BEFORE, made current again by anything but a press for it.
   expect(claim("p1", "s", false)).toBe(false);
-  arm("p1", ["s", "t"]);
+  arm("p1", { own: ["s"], later: ["t"] });
   expect(claim("p1", "s", false)).toBe(true);
   expect(claim("p1", "t", false)).toBe(true);
   expect(claim("p2", "s", false)).toBe(false);
-  // A STEP THAT WAITS FOR A PRESS never ran, and runs only once one asks for it.
+});
+
+// ONLY A PRESS ON THE STEP LIFTS THE ENGINE'S HOLD: a step the engine holds
+// for a press runs at Continue, Try again or Do it again on it, never for a
+// press that only asked for it as a step to come (Proceed, the steps after
+// one done again), and asks made on an earlier revision of the plan are
+// forgotten. Mutation: let any ask lift the hold, or keep asks across a
+// revision, and this fails.
+test("only a press on the step itself lifts the engine's hold, and a new revision forgets asks", () => {
+  onRevision("p1", 1);
+  arm("p1", { later: ["u"] });
   expect(mayRun("p1", "u", true)).toBe(false);
-  expect(claim("p1", "u", true)).toBe(false);
-  arm("p1", ["u"]);
-  expect(claim("p1", "u", true)).toBe(true);
+  expect(mayRun("p1", "u", false)).toBe(true);
+  arm("p1", { own: ["u"] });
+  expect(mayRun("p1", "u", true)).toBe(true);
+  // A NEW REVISION: what was asked on the old one asks nothing now.
+  sawDone("p1", ["v"]);
+  arm("p1", { later: ["v"] });
+  onRevision("p1", 2);
+  sawDone("p1", []);
+  expect(mayRun("p1", "u", true)).toBe(false);
+  expect(mayRun("p1", "v", false)).toBe(false);
 });
 
 // A STEP SEEN MADE CURRENT AGAIN WAITS FOR A PRESS: a step this view saw done
@@ -142,14 +158,14 @@ test("a step's action runs once, and again only at a press of the person's for t
 // person's own Do it again asked for is not. Mutation: forget what was seen
 // done, or hold what a press asked for, and this fails.
 test("a step seen done and then undone without a press here waits for one", () => {
-  arm("p1", ["a"]);
+  arm("p1", { later: ["a"] });
   sawDone("p1", ["a", "b"]);
   sawDone("p1", ["a"]);
   expect(mayRun("p1", "b", false)).toBe(false);
-  arm("p1", ["a"]);
+  arm("p1", { own: ["a"] });
   sawDone("p1", []);
   expect(mayRun("p1", "a", false)).toBe(true);
-  arm("p1", ["b"]);
+  arm("p1", { later: ["b"] });
   expect(mayRun("p1", "b", false)).toBe(true);
 });
 
