@@ -290,6 +290,8 @@ export function Plan({
   // A DONE STEP ASKED AGAIN WHILE LATER STEPS HOLD WHAT THEY RECORDED, which
   // doing it again clears: the person confirms first.
   const [reopening, setReopening] = useState<AssistantPlanStep | null>(null);
+  // Guide me asked for while a run of the plan goes on, waiting on the person's say.
+  const [leaving, setLeaving] = useState(false);
   const phone = useMediaMatch(PHONE_QUERY);
   const control = useAssistantControl();
   // READ LIVE in a timer: the click's closure holds the panel as it was then.
@@ -379,14 +381,29 @@ export function Plan({
       setLocal(null);
   }, [plan, local, setup]);
 
+  /** This plan's runs in the desktop browser that are still going. */
+  function liveRuns(): TurnView[] {
+    return [...runs.values()].filter(
+      (run) => run.browser?.plan_id === plan.plan_id && isOpen(run.phase),
+    );
+  }
+
   /**
    * A PLAN TAKEN BACK (Guide me, or stopped) ends its runs in progress: the
    * engine stopped them, and the app's page for each ends here.
    */
   function endRuns() {
-    for (const run of runs.values()) {
-      if (run.browser?.plan_id === plan.plan_id && isOpen(run.phase)) on.stopRun?.(run.id);
-    }
+    for (const run of liveRuns()) on.stopRun?.(run.id);
+  }
+
+  /**
+   * GUIDE ME ASKS FIRST WHILE A RUN GOES ON: a radio moves with the arrow keys,
+   * so a run is never ended by a key passing over the choice. With no run in
+   * progress the switch is immediate.
+   */
+  function pick(next: AssistantPlanMode) {
+    if (next === "guide" && mode !== "guide" && liveRuns().length > 0) setLeaving(true);
+    else void choose(next);
   }
 
   /** Do a done step again, first asking when later steps would be cleared. */
@@ -660,7 +677,7 @@ export function Plan({
           label="How to work this plan"
           options={MODE_OPTIONS}
           value={choosing ?? mode}
-          onChange={(value) => void choose(value as AssistantPlanMode)}
+          onChange={(value) => pick(value as AssistantPlanMode)}
         />
       ) : null}
       <Clamp height={PLAN_FOLD}>
@@ -768,6 +785,19 @@ export function Plan({
           const step = reopening;
           setReopening(null);
           if (step) await move("reopen", step.id);
+        }}
+      />
+      <ConfirmModal
+        open={leaving}
+        size="sm"
+        title={`Switch to ${ASSISTANT_PLAN_LABEL_GUIDE}?`}
+        message="Crewlet stops working in your browser on this step."
+        confirmLabel="Switch"
+        cancelLabel="Keep going"
+        onClose={() => setLeaving(false)}
+        onConfirm={async () => {
+          setLeaving(false);
+          await choose("guide");
         }}
       />
     </Card>

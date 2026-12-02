@@ -1110,21 +1110,67 @@ test("Guide me, Stop plan or Do it again while a step runs in the browser ends t
       if (fold && fold.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
       return within(stepItem("Turn Google Play on")).findByRole("button", { name: "Do it again" });
     };
-    for (const press of [
-      () => screen.findByRole("radio", { name: /Guide me/ }),
-      () => screen.findByRole("button", { name: /Stop plan/ }),
-      again,
+    // GUIDE ME ASKS FIRST while the run goes on, and Switch takes it back.
+    const guide = async () => {
+      fireEvent.click(await screen.findByRole("radio", { name: /Guide me/ }));
+      const asked = await screen.findByRole("dialog", { name: "Switch to Guide me?" });
+      fireEvent.click(within(asked).getByRole("button", { name: "Switch" }));
+    };
+    const press = (find: () => Promise<HTMLElement>) => async () => fireEvent.click(await find());
+    for (const takeBack of [
+      guide,
+      press(() => screen.findByRole("button", { name: /Stop plan/ })),
+      press(again),
     ]) {
       const stopRun = vi.fn();
       const view = draw(auto, {
         using: { ...handlers(), askInBrowser: vi.fn(), stopRun } as typeof on,
         turns: [over, live],
       });
-      fireEvent.click(await press());
+      await takeBack();
       await waitFor(() => expect(stopRun).toHaveBeenCalledWith(live.id));
       expect(stopRun).toHaveBeenCalledTimes(1);
       view.unmount();
     }
+  } finally {
+    removeDesktop();
+  }
+});
+
+// A KEY PASSING OVER THE CHOICE NEVER ENDS A RUN: the mode is a radio list,
+// which the arrow keys move through, so Guide me while a step runs in the
+// browser asks first, and Keep going leaves the mode and the run as they
+// were. Mutation: switch at once, and the run is ended with no question.
+test("Guide me while a step runs in the browser asks first, and Keep going changes nothing", async () => {
+  const auto: AssistantPlanCard = { ...browserPlan, mode: "auto" };
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) =>
+    route === "POST /assistant/cards/{id}/plan/mode" ? { ...auto, mode: body.mode } : auto,
+  );
+  const live = runTurn("reader", "browsing", [{}]);
+  const modes = () =>
+    call.mock.calls.filter(([route]) => route === "POST /assistant/cards/{id}/plan/mode");
+  installDesktop(["browser.begin"]);
+  try {
+    const stopRun = vi.fn();
+    draw(auto, {
+      using: { ...handlers(), askInBrowser: vi.fn(), stopRun } as typeof on,
+      turns: [live],
+    });
+    const choice = await screen.findByRole("radiogroup", { name: "How to work this plan" });
+    const crewlet = within(choice).getByRole("radio", { name: /Let Crewlet do it/ });
+    fireEvent.click(within(choice).getByRole("radio", { name: /Guide me/ }));
+    const asked = await screen.findByRole("dialog", { name: "Switch to Guide me?" });
+    expect(
+      within(asked).getByText("Crewlet stops working in your browser on this step."),
+    ).toBeTruthy();
+    expect(modes()).toHaveLength(0);
+    expect((crewlet as HTMLInputElement).checked).toBe(true);
+
+    fireEvent.click(within(asked).getByRole("button", { name: "Keep going" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((crewlet as HTMLInputElement).checked).toBe(true);
+    expect(modes()).toHaveLength(0);
+    expect(stopRun).not.toHaveBeenCalled();
   } finally {
     removeDesktop();
   }
