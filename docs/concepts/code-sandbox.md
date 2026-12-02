@@ -121,7 +121,7 @@ providers:
     #   url: https://boxes.example.com # https, or http to a loopback host
     #   token: "${BOX_SERVICE_TOKEN}"  # the bearer token the service knows this engine by
 
-    default_run_in: direct        # direct | container | remote — where a run on a
+    default_run_in: direct        # direct | container | remote: where a run on a
                                   #   providers.llm entry naming no run_in happens
     host_grace_seconds: 900       # how long a launching node may be away — NOT a run cap (below)
     default_pause_ttl_seconds: 1800     # omit for this default; 0 = never pause. how long a blocked run's paused box is
@@ -239,7 +239,7 @@ The provider layer is pluggable behind the `sandbox.Provider` interface (`intern
 
 - **[Local](#local-sandboxes)** (`local:`). The engine host itself — `run_in: direct` (a process tree) or `run_in: container` (Docker/Podman). The harness can use the **subscription login** `crewlet llm login` already established. See below.
 - **[Remote](#remote-sandboxes)** (`remote:`). A box service on other machines, driven over the [remote box protocol](../reference/box-protocol.md): `run_in: remote`.
-- **`fake: true`** — deterministic in-process stubs (`internal/sandbox/fake.go`): an in-memory filesystem, scripted harness results, no network. The unit-test substrate, and a way to demonstrate the flow: it does **not** run real code, and every run it plays finishes at once with a report saying the double played it, so the turn collects a run that submitted nothing and is judged on that. It answers **every** cell, and is refused beside `local:` or `remote:` — the double *replaces* the backend rather than joining it, so a real block underneath it would read as configuration and configure nothing.
+- **`fake: true`**: deterministic in-process stubs (`internal/sandbox/fake.go`): an in-memory filesystem, scripted harness results, no network. The unit-test substrate, and a way to demonstrate the flow: it does **not** run real code, and every run it plays finishes at once with a report saying the double played it, so the turn collects a run that submitted nothing and is judged on that. It answers **every** cell, and is refused beside `local:` or `remote:`: the double *replaces* the backend rather than joining it, so a real block underneath it would read as configuration and configure nothing.
 - **No sandbox at all** — omit `providers.sandbox`, which only a company with no agent seat, or with no `providers.llm` entry yet, may do. Any other company is refused at `providers.sandbox`, naming its first agent seat.
 
 The closed set `run_in` is checked against is exactly the set the engine can construct — a test walks it, because a value the config accepts and the engine cannot build fails at the first run and nowhere earlier. The engine builds a backend only for the cells your company actually **reaches**, read from the same computation validation uses: built eagerly instead, it constructed a container backend for a company whose seats all run `direct` and failed the apply demanding an image the validator had just refused as a field nothing would read.
