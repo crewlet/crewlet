@@ -2132,3 +2132,183 @@ test("a running plan's finished steps recede, and a done plan's card is unchange
   expect(await screen.findByText("Every step is done")).toBeTruthy();
   expect(done.container.querySelector(".crewlet-stepper--settled-quiet")).toBeNull();
 });
+
+// THE MODEL NEVER STARTS A STEP: a vendor step that ran before in this view
+// waits for Continue when Ask Crewlet's own reopen makes it current again,
+// even after the person pressed Try again on a later step, as the model is
+// told. Mutation: let a press for one step re-arm every step, and the
+// browser is asked with no press for this one.
+test("a step the model made current again after a later press waits for Continue", async () => {
+  const both = (makeKey: "done" | "next"): AssistantPlanCard => {
+    const p = keyPlanOf("auto");
+    return {
+      ...p,
+      steps: [
+        { ...p.steps[0]!, state: makeKey },
+        { ...p.steps[1]!, state: makeKey === "done" ? ("next" as const) : ("waiting" as const) },
+      ],
+    };
+  };
+  let now = both("next");
+  call.mockImplementation(async () => now);
+  const app = installDesktop(["browser.begin", "file.taken", "file.get"], (m) =>
+    m === "browser.begin" ? { scopeId: SCOPE } : { taken: true },
+  );
+  const askInBrowser = vi.fn();
+  const engine = keyEngine(1);
+  const told = async () => {
+    await act(async () => {
+      for (const t of turnDone) t();
+    });
+  };
+  try {
+    drawWithStepUp(now, { ...handlers(), askInBrowser } as typeof on);
+    // THE PERSON'S CONTINUE on the vendor step runs it once.
+    fireEvent.click(
+      await within(stepItem("Make a new team key at Apple")).findByRole("button", {
+        name: "Continue",
+      }),
+    );
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+    routeFile(
+      {
+        kind: "app_store_connect",
+        field: "identity:growth:app_store_connect",
+        plan: plan.plan_id,
+        step: "hand-in",
+      },
+      "-----BEGIN PRIVATE KEY-----",
+    );
+    now = both("done");
+    await told();
+    // THE PLAN GOES ON to the key, whose confirmation is cancelled, then Try again saves it.
+    const asked = await screen.findByRole("dialog", { name: "Confirm it’s you" });
+    fireEvent.click(within(asked).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(
+      await within(stepItem("Hand the key to Crewlet")).findByRole("button", { name: "Try again" }),
+    );
+    await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
+    // ASK CREWLET REOPENS THE VENDOR STEP: nothing starts it.
+    now = both("next");
+    await told();
+    expect(
+      await within(stepItem("Make a new team key at Apple")).findByRole("button", {
+        name: "Continue",
+      }),
+    ).toBeTruthy();
+    await act(async () => {});
+    expect(app.invoke.mock.calls.filter(([m]) => m === "browser.begin")).toHaveLength(1);
+    expect(askInBrowser).toHaveBeenCalledOnce();
+    expect(engine.saves()).toHaveLength(2);
+  } finally {
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
+// THE PLAN WORKS EVERY STEP IN ORDER AFTER ONE PROCEED: the vendor step starts
+// in the browser, the key it downloaded is saved once that step is done, and
+// the check after it is looked at, each as its step becomes current, with no
+// other press. Mutation: let one press run one step only, and the key is
+// never saved.
+test("after one Proceed the plan starts the browser step, saves the key and checks the result", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const three = (at: 0 | 1 | 2, mode?: "auto" | "guide"): AssistantPlanCard => {
+    const p = keyPlanOf(mode);
+    const state = (i: number) => (i < at ? "done" : i === at ? "next" : "waiting") as "done";
+    return {
+      ...p,
+      steps: [
+        {
+          ...p.steps[0]!,
+          state: state(0),
+          ...(at > 0
+            ? { run: { turn_id: "t", outcome: "done" as const, said: "Made.", at: "" } }
+            : {}),
+        },
+        { ...p.steps[1]!, state: state(1) },
+        {
+          id: "works",
+          title: "Its identity works",
+          where: "Crewlet",
+          kind: "check",
+          state: state(2),
+          reopenable: false,
+          watch: "check",
+        },
+      ],
+    };
+  };
+  let now = three(0);
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = { ...three(0), mode: body.mode };
+    return now;
+  });
+  const app = installDesktop(["browser.begin", "file.taken", "file.get"], (m) =>
+    m === "browser.begin" ? { scopeId: SCOPE } : { taken: true },
+  );
+  const askInBrowser = vi.fn();
+  const engine = keyEngine(0);
+  const own = event(now);
+  const told = async () => {
+    await act(async () => {
+      for (const t of turnDone) t();
+    });
+  };
+  const checks = () =>
+    call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/check").length;
+  try {
+    render(
+      <AssistantControlContext.Provider
+        value={{
+          open: true,
+          unavailable: null,
+          toggle: () => {},
+          ask: () => {},
+          askAbout: () => {},
+        }}
+      >
+        <Router>
+          <Announcer label="Announcements" />
+          <LayerHost>
+            <StepUpHost />
+            <CardBlock
+              event={own}
+              local={undefined}
+              on={{ ...handlers(), askInBrowser } as typeof on}
+              opened={false}
+              plans={threadPlansOf([own], [])}
+            />
+          </LayerHost>
+        </Router>
+      </AssistantControlContext.Provider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Proceed" }));
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+    expect(app.invoke).toHaveBeenCalledWith("browser.begin", expect.anything());
+    // THE RUN DOWNLOADED THE KEY, and the step is done: the key is saved.
+    routeFile(
+      {
+        kind: "app_store_connect",
+        field: "identity:growth:app_store_connect",
+        plan: plan.plan_id,
+        step: "hand-in",
+      },
+      "-----BEGIN PRIVATE KEY-----",
+    );
+    now = { ...three(1), mode: "auto" };
+    await told();
+    await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
+    expect(engine.saves()).toHaveLength(1);
+    // THE IDENTITY WORKS NOW: the check step is looked at on its own.
+    now = { ...three(2), mode: "auto" };
+    await told();
+    await waitFor(() => expect(checks()).toBeGreaterThanOrEqual(1));
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});

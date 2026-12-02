@@ -1,6 +1,6 @@
 /**
  * The plan runner's own rules: what it does on each kind of step, its one
- * action a round, and how it backs off a watched step.
+ * action a step until a press asks again, and how it backs off a watched step.
  */
 
 import { afterEach, expect, test } from "vitest";
@@ -107,21 +107,27 @@ test("the runner works only the steps it can, and leaves the rest to the person"
   expect(runnerAct(step({ kind: "hand_off", watch: "check" }), facts())).toBeNull();
 });
 
-// ONE ACTION A ROUND, AND ONLY A PRESS OPENS ONE: nothing is claimed before the
-// person's press, a step's action is claimed once a round, and a new press
-// lets it run again and clears why it last stopped. Mutation: claim before a
-// press, or twice a round, and this fails.
-test("a step's action runs once a round, and only a press of the person's opens one", () => {
+// A STEP ACTS ONCE, AND AGAIN ONLY AT A PRESS FOR IT: nothing is claimed
+// before the person's press, a step's action is claimed once, a later step is
+// claimed as it comes, and a press for one step lets that step, and no other,
+// run again and clears why it last stopped. Mutation: claim before a press,
+// claim twice, or let a press for one step re-arm another, and this fails.
+test("a step's action runs once, and again only at a press of the person's for that step", () => {
   expect(armed("p1")).toBe(false);
   expect(claim("p1", "s")).toBe(false);
-  arm("p1");
+  arm("p1", ["s"]);
   expect(claim("p1", "s")).toBe(true);
   expect(claim("p1", "s")).toBe(false);
   expect(claim("p1", "t")).toBe(true);
-  noteFailed("p1", "s", "You did not let Crewlet work in your browser.");
-  arm("p1");
-  expect(failedOf("p1", "s")).toBeUndefined();
+  noteFailed("p1", "t", "You did not confirm it’s you, so the key was not saved.");
+  arm("p1", ["t"]);
+  expect(failedOf("p1", "t")).toBeUndefined();
+  expect(claim("p1", "t")).toBe(true);
+  // A STEP THAT RAN BEFORE, made current again by anything but a press for it.
+  expect(claim("p1", "s")).toBe(false);
+  arm("p1", ["s", "t"]);
   expect(claim("p1", "s")).toBe(true);
+  expect(claim("p1", "t")).toBe(true);
   expect(claim("p2", "s")).toBe(false);
 });
 

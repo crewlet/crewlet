@@ -58,10 +58,12 @@
   - `internal/api/setupapi.TestAnAgentsKeyIsSavedOnlyFromThePersonsOwnSession`
   - `internal/assistant/plan.TestAStepIsWatchedOnlyWhereThePlanCanSeeItDone`
   - `internal/assistant/plan.TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey`
-  - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a step's action runs once a round, and only a press of the person's opens one`)
+  - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a step's action runs once, and again only at a press of the person's for that step`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a key step nobody pressed for in this view waits for Continue, whatever made it current`)
   - `internal/assistant/plan.TestATaintOutlivesAnyLaterRevision`
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a revision naming another agent saves no key the app holds for the first`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a step the model made current again after a later press waits for Continue`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`after one Proceed the plan starts the browser step, saves the key and checks the result`)
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
@@ -159,8 +161,9 @@ the person's say over every risky step there.
   written after outside text saves it only at the person's Continue on the
   step. The model never sees, routes or triggers it: its bytes reach no turn,
   no tool or proposal reaches the identity and credential routes (verbs Ask
-  Crewlet never takes), and the runner acts only in a round the person's own
-  press opened. The app is told the file was taken only once it is saved. The
+  Crewlet never takes), and the runner does a step's action once after the
+  person's own press, and again only at their press for that step. The app is
+  told the file was taken only once it is saved. The
   report names the file and where it went, and the model reads the name fenced
   as the site's; a later question tells the model where a step's file is, by
   its step and never by its name.
@@ -202,10 +205,11 @@ the person's say over every risky step there.
   told such a plan is not, so the plan's own changes can still be prepared;
   each carries the label on its approval card. A
   reopened step is then worked as the plan's current step is, except that a
-  reopen the model makes arms nothing: the plan runner starts a step or saves
-  a key only in a round the person's own press opened (Proceed, a switch to
-  Let Ask Crewlet do it, Do it again, Continue or Try again), so the step waits
-  for the person's Continue, which the model names. Asked to save a key for
+  reopen the model makes arms nothing: the plan runner does a step's action
+  once, and again only at the person's own press for that step (Proceed or a
+  switch to Let Ask Crewlet do it for the step then current, Continue or Try
+  again on it, Do it again on it or a step before it), so a step that already
+  ran waits for the person's Continue, which the model names. Asked to save a key for
   them, the model says the plan saves it, or names Continue where the step
   waits on it, and still helps with the rest of the request.
 

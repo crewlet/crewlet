@@ -100,7 +100,7 @@ import {
   noteBusy,
   noteFailed,
   onRunner,
-  ranThisRound,
+  ranOnce,
   runnerAct,
   runnerVersion,
   watchDelay,
@@ -428,7 +428,7 @@ export function Plan({
 
   /** The person's Proceed: the plan starts in the mode chosen, and the runner with it. */
   function proceed() {
-    if (draft === "auto") arm(plan.plan_id);
+    if (draft === "auto") arm(plan.plan_id, current ? [current.id] : []);
     void choose(draft);
   }
 
@@ -438,9 +438,13 @@ export function Plan({
     else void reopen(s.id);
   }
 
-  /** The person's Do it again: the runner works the step afresh. */
+  /** The person's Do it again: the runner works the step, and every step after it, afresh. */
   async function reopen(step: string) {
-    arm(plan.plan_id);
+    const at = plan.steps.findIndex((s) => s.id === step);
+    arm(
+      plan.plan_id,
+      plan.steps.slice(Math.max(at, 0)).map((s) => s.id),
+    );
     await move("reopen", step);
   }
 
@@ -483,8 +487,8 @@ export function Plan({
     }
     sending.current = true;
     setRefused("");
-    // A SWITCH TO LET ASK CREWLET DO IT is the person's press: the runner works on.
-    if (next === "auto" && mode !== null) arm(plan.plan_id);
+    // A SWITCH TO LET ASK CREWLET DO IT is the person's press for the step under way.
+    if (next === "auto" && mode !== null) arm(plan.plan_id, current ? [current.id] : []);
     try {
       const chosen = await call(
         "POST /assistant/cards/{id}/plan/mode",
@@ -652,7 +656,7 @@ export function Plan({
 
   /** The person's Continue or Try again on a step the runner works: a new round, acted on now. */
   function resume(step: AssistantPlanStep, act: OneShot) {
-    arm(plan.plan_id);
+    arm(plan.plan_id, [step.id]);
     if (claim(plan.plan_id, step.id)) runAct(step, act);
   }
 
@@ -746,9 +750,10 @@ export function Plan({
   const act: RunnerAct | null =
     auto && !over && current ? runnerAct(current, factsOf(current, held)) : null;
   const oneShot = act !== null && act.kind !== "watch" ? act : null;
-  // A ONE-SHOT ACTION RUNS ONCE A ROUND, as the step it is for becomes current
-  // under a round the person's press opened; never while its run or its
-  // change is under way, and never a key a tainted plan saves at a press only.
+  // A ONE-SHOT ACTION RUNS ONCE, as its step becomes current after the
+  // person's press, and again only at a press for that step; never while its
+  // run or its change is under way, and never a key a tainted plan saves at a
+  // press only.
   const idle =
     current !== undefined &&
     !running(current) &&
@@ -816,8 +821,9 @@ export function Plan({
       return undefined;
     }
     const failed = failedOf(plan.plan_id, s.id);
-    const run = runOf(s);
-    const ranUndone = run !== undefined && !isOpen(run.phase) && s.run?.outcome !== "done";
+    // TRY AGAIN where what ran came back undone; CONTINUE where nothing ran in
+    // this view or something else made the step current again.
+    const undone = s.run?.outcome === "not_done";
     return {
       act,
       busy: busyOf(plan.plan_id, s.id),
@@ -828,10 +834,9 @@ export function Plan({
       resume:
         oneShot &&
         idle &&
-        (byPress || !armed(plan.plan_id) || ranThisRound(plan.plan_id, s.id) || failed)
+        (byPress || !armed(plan.plan_id) || ranOnce(plan.plan_id, s.id) || failed)
           ? {
-              label:
-                failed || ranUndone ? ASSISTANT_PLAN_LABEL_RETRY : ASSISTANT_PLAN_LABEL_CONTINUE,
+              label: failed || undone ? ASSISTANT_PLAN_LABEL_RETRY : ASSISTANT_PLAN_LABEL_CONTINUE,
               press: () => resume(s, oneShot),
             }
           : undefined,
