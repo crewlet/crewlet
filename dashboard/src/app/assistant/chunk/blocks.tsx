@@ -91,7 +91,9 @@ import {
   BROWSER_RUN,
   NEEDS_INPUT,
   isOpen,
+  needsInput,
   proposalOf,
+  usedBrowser,
   type ProposalLocal,
   type TurnPhase,
   type TurnView,
@@ -250,7 +252,7 @@ export function runChipOf(
     case "browsing":
       // ONE RUN FROM START TO END: a hand-off waiting on the person is said,
       // every park on a browser call is the run still at work.
-      return handedOff(turn)
+      return needsInput(turn)
         ? { state: RUN_STATE.awaiting_approval, title: NEEDS_INPUT, meta: stepMeta(taken) }
         : { state, title: BROWSER_RUN, meta: fmtElapsed(elapsed) };
     case "awaiting_approval":
@@ -311,12 +313,6 @@ export function runChipOf(
 /** The phases in which the assistant itself is busy on a turn: not waiting on the person, not applying a change. */
 const BUSY: ReadonlySet<TurnPhase> = new Set(["sending", "thinking", "working", "browsing"]);
 
-/** Whether a bound turn's newest browser call hands the page to the person and waits for them. */
-export function handedOff(turn: TurnView): boolean {
-  const last = turn.steps.findLast((s) => BROWSER_TOOLS.has(s.tool));
-  return last?.tool === "browser_handoff" && last.state === "waiting";
-}
-
 /**
  * What the thinking indicator says under a turn, or null where it is not
  * drawn: only while the assistant itself is busy on the turn, never while it
@@ -331,7 +327,7 @@ export function thinkingOf(turn: TurnView, now: number): { status: string } | nu
   if (turn.stopping) return { status: "Stopping" };
   const running = turn.steps.filter((step) => step.state === "running").at(-1);
   if (running) return { status: running.label };
-  if (turn.phase === "browsing") return { status: handedOff(turn) ? NEEDS_INPUT : BROWSER_RUN };
+  if (turn.phase === "browsing") return { status: needsInput(turn) ? NEEDS_INPUT : BROWSER_RUN };
   const writing = (turn.replies.at(-1)?.text.trim() ?? "") !== "";
   const elapsed = fmtElapsed(Math.max(0, now - Date.parse(turn.askedAt)));
   return { status: `${writing ? "Answering" : "Thinking"}, ${elapsed}` };
@@ -910,14 +906,6 @@ export function threadPlansOf(
   return { latest, proposals, active, runs };
 }
 
-/** The tools a turn works the desktop browser with. */
-const BROWSER_TOOLS: ReadonlySet<string> = new Set([
-  "browser_read",
-  "browser_act",
-  "browser_handoff",
-  "browser_end",
-]);
-
 /** What a browser hand-off's step says before the person's cue. */
 const HANDOFF_CUE = /^Your turn in your browser: /;
 
@@ -943,7 +931,14 @@ const ACTION_TOOLS: ReadonlySet<string> = new Set([
  * AuthKey_X.p8", "Failed: …"), what it is doing while it runs.
  */
 export function browserRowsOf(steps: readonly AssistantStepEvent[]): StepListStep[] {
-  const calls = steps.filter((s) => ACTION_TOOLS.has(s.tool));
+  // ONLY WHAT RAN THERE: a call refused before it ran is no action, and a site
+  // counts once it opened, never while the app asks nor once it was declined.
+  const calls = steps.filter(
+    (s) =>
+      ACTION_TOOLS.has(s.tool) &&
+      usedBrowser(s) &&
+      (s.tool !== "browser_open" || s.state === "done"),
+  );
   return stepListOf(calls, false).map((row, i) => {
     const step = calls[i]!;
     const said = step.state !== "running" && step.state !== "waiting" ? step.summary : undefined;
@@ -1015,9 +1010,11 @@ export function RunInStep({
       ? "Allow the step in your browser."
       : cue !== null
         ? cue
-        : live && app === "handoff"
-          ? "Finish in your browser, then press Continue there."
-          : null;
+        : waiting?.tool === "browser_open" && waiting.state === "waiting"
+          ? "Answer the Crewlet app's question about the site."
+          : live && app === "handoff"
+            ? "Finish in your browser, then press Continue there."
+            : null;
   const shows = hasDesktop("browser.show");
   const asking = turn.cards.filter((c) => {
     const p = proposalOf(c);
@@ -1068,16 +1065,20 @@ export function RunInStep({
           <StepList label="In your browser" steps={rows} />
         </RunChip>
       ) : null}
-      {asking.map((event) => (
-        <CardBlock
-          key={event.card_id}
-          event={event}
-          local={turn.proposals[proposalOf(event)!.proposal_id]}
-          on={on}
-          opened={false}
-          plans={plans}
-        />
-      ))}
+      {/* A PLAN STEP DRAWS ITS RUN'S CHANGES, which no answer in the thread
+          does; a site's run in its turn leaves them to the turn's answer. */}
+      {inPlan
+        ? asking.map((event) => (
+            <CardBlock
+              key={event.card_id}
+              event={event}
+              local={turn.proposals[proposalOf(event)!.proposal_id]}
+              on={on}
+              opened={false}
+              plans={plans}
+            />
+          ))
+        : null}
       {live || !inPlan ? null : recorded?.outcome === RAN ? (
         <Text variant="caption" tone="secondary" as="span">
           Done in your browser: {recorded.said}

@@ -634,3 +634,77 @@ test("a site the person allowed is drawn in its turn with what the browser did",
   expect(screen.getByText("Read the page")).toBeTruthy();
   expect(screen.queryByText(/Not done in your browser/)).toBeNull();
 });
+
+// A SITE'S RUN KEEPS ITS TURN WHOLE: the turn's other steps stay listed, a
+// change it prepared is drawn once (in its answer), and only what ran in the
+// browser is counted: a site refused before it ran, or declined, is no action.
+// Mutation: hide the non-browser steps, draw the change in the run as well,
+// or count the refused call, and this fails.
+test("a site's run keeps its other steps, draws its change once, and counts what ran", () => {
+  const change = {
+    card_id: "prop-site",
+    message_id: "m-site",
+    card: {
+      type: "proposal",
+      proposal: {
+        proposal_id: "p-site",
+        scope: "company",
+        tool: "create_task",
+        title: "File what the page said",
+        changes: [],
+        digest: `sha256:${"0".repeat(64)}`,
+        expires_at: "2099-01-01T00:00:00Z",
+        state: "proposed",
+        approve_label: "Approve",
+      },
+    },
+  } as unknown as AssistantCardEvent;
+  const step = (index: number, tool: string, state: string, summary: string) => ({
+    ...running,
+    step_id: `s-${index}`,
+    index,
+    tool,
+    label: summary,
+    state,
+    summary,
+  });
+  drawTurns([
+    {
+      ...answered("t-site", "m-site", [change]),
+      steps: [
+        step(1, "browser_open", "refused", "Not opened: a local name"),
+        step(2, "browser_open", "failed", "Not allowed"),
+        step(3, "browser_open", "done", "Allowed google.com"),
+        step(4, "browser_read", "done", "Read the page"),
+        step(5, "read_api", "done", "Read the tasks"),
+      ],
+    } as unknown as TurnView,
+  ]);
+  expect(screen.getAllByText("File what the page said")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: /Used the browser \(2 actions\)/ }));
+  expect(screen.queryByText("Not allowed")).toBeNull();
+  expect(screen.getByText("Read the tasks", { exact: false })).toBeTruthy();
+});
+
+// THE APP ASKING ABOUT A SITE NEEDS THE PERSON: a waiting browser_open is
+// "Needs your input" with what to answer, never the run at work. Mutation:
+// draw it as "Working in your browser", and this fails.
+test("a site the app is asking about says it needs the person's input", () => {
+  drawTurns([
+    {
+      ...turn,
+      phase: "browsing",
+      steps: [
+        {
+          ...running,
+          tool: "browser_open",
+          label: "Asking to use google.com in your browser",
+          state: "waiting",
+        },
+      ],
+    },
+  ]);
+  expect(screen.getAllByText("Needs your input").length).toBeGreaterThan(0);
+  expect(screen.getByText("Answer the Crewlet app's question about the site.")).toBeTruthy();
+  expect(screen.queryByText("Working in your browser")).toBeNull();
+});

@@ -77,7 +77,14 @@ import { locksTheBox, refusalLines } from "./bounce.ts";
 import { SentAttachments } from "./files.tsx";
 import { Answer } from "./reads.tsx";
 import { changedNothing } from "./pageActions.ts";
-import { isBrowserRun, isOpen, proposalOf, type ConversationView, type TurnView } from "./turn.ts";
+import {
+  isBrowserRun,
+  isBrowserTool,
+  isOpen,
+  proposalOf,
+  type ConversationView,
+  type TurnView,
+} from "./turn.ts";
 
 /** How long a reconnect may run before the drawer offers to try again by hand. */
 export const RECONNECT_PATIENCE_MS = 30_000;
@@ -217,6 +224,11 @@ function Turn({
   const steps = stepsOf(turn, technical);
   const thinking = thinkingOf(turn, now);
   const siteRun = !turn.browser && isBrowserRun(turn);
+  // A SITE'S RUN KEEPS THE TURN'S OTHER STEPS (a read, a prepared change) in
+  // a chip of their own beside what the browser did.
+  const others = siteRun
+    ? { ...turn, steps: turn.steps.filter((s) => !isBrowserTool(s.tool)) }
+    : null;
   // EACH ANSWER'S CARDS ARE ONE ARRAY while the turn's cards are, so an
   // answer works out its reads and its mentions once per change of its cards,
   // never on every render (a running turn's clock renders it every second).
@@ -281,10 +293,17 @@ function Turn({
         >
           {refusalLines(turn, inBox, now)}
         </LimitCallout>
-      ) : siteRun ? (
+      ) : siteRun && others ? (
         // A SITE THE PERSON ALLOWED (ADR-0187) is drawn as a plan step's run
         // is: what it needs, its page and what it did, in the turn itself.
-        <RunInStep turn={turn} run={undefined} on={on} plans={plans} inPlan={false} />
+        <>
+          {others.steps.length > 0 ? (
+            <RunChip {...runChipOf(others, now)} defaultOpen={false}>
+              <StepList label="Steps" steps={stepsOf(others, technical)} />
+            </RunChip>
+          ) : null}
+          <RunInStep turn={turn} run={undefined} on={on} plans={plans} inPlan={false} />
+        </>
       ) : turn.steps.length > 0 ? (
         <RunChip state={chip.state} title={chip.title} meta={chip.meta} defaultOpen={false}>
           {steps.length > 0 ? <StepList label="Steps" steps={steps} /> : undefined}

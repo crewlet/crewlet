@@ -1256,6 +1256,8 @@ export interface AssistantConversationSummary {
   open_turn_id: string | null;
   /** The newest turn is a plan step's browser run under way, waiting on no change of its own. */
   last_turn_browsing: boolean;
+  /** Whether that browser run waits on the person: a page handed to them, or the app asking to allow a site. */
+  last_turn_needs_input: boolean;
 }
 
 /** Who named a conversation. */

@@ -88,7 +88,14 @@ import {
   openConversation,
   useMovedElsewhere,
 } from "./session.ts";
-import { BROWSER_RUN, isOpen, openTurn, type ConversationView } from "./turn.ts";
+import {
+  BROWSER_RUN,
+  NEEDS_INPUT,
+  isOpen,
+  needsInput,
+  openTurn,
+  type ConversationView,
+} from "./turn.ts";
 
 export function AskPage({ conversation }: { conversation?: string | undefined }) {
   const reading = useAskReading();
@@ -288,9 +295,12 @@ export function rowState(row: HistoryRow, view: ConversationView): string | null
     const running = openTurn(view);
     if (running === null) return null;
     if (running.phase === "awaiting_approval") return "Waiting for you";
-    return running.phase === "browsing" ? BROWSER_RUN : "Answering";
+    if (running.phase !== "browsing") return "Answering";
+    return needsInput(running) ? NEEDS_INPUT : BROWSER_RUN;
   }
-  // A BROWSER RUN IS ONE STATE, whichever of its calls it is parked on.
+  // A BROWSER RUN IS ONE STATE, whichever of its calls it is parked on, until
+  // it waits on the person.
+  if (row.last_turn_needs_input) return NEEDS_INPUT;
   if (row.last_turn_browsing) return BROWSER_RUN;
   if (row.last_turn_state === "running") return "Answering";
   if (row.last_turn_state === "waiting_for_approval") return "Waiting for you";

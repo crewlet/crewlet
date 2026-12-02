@@ -187,6 +187,9 @@ type ConversationSummary struct {
 	// run under way waiting on no change of its own (ADR-0186): one state
 	// for a listing, whichever of its browser calls it is parked on.
 	LastTurnBrowsing bool `json:"last_turn_browsing"`
+	// LastTurnNeedsInput is whether that browser run waits on the person: a
+	// page handed to them, or the desktop app asking them to allow a site.
+	LastTurnNeedsInput bool `json:"last_turn_needs_input"`
 }
 
 // Transcript is a conversation as its owner reads it after a reload, and as

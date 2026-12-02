@@ -143,7 +143,7 @@ import { prepareAgainQuestion } from "./blocks.tsx";
 import { Home } from "./Home.tsx";
 import { Thread } from "./Thread.tsx";
 import { bouncedOf, locksTheBox, waitLeft } from "./bounce.ts";
-import { openTurn, type ConversationView, type Opening } from "./turn.ts";
+import { openTurn, stoppable, type ConversationView, type Opening } from "./turn.ts";
 
 /** Send's words, with Stop named for what it ends: the answer, not the conversation. */
 const SEND_LABELS = { send: "Send", stop: "Stop answering" } as const;
@@ -324,8 +324,7 @@ export function AskProvider({
 
   const waitSeconds =
     bounced?.refusal && locksTheBox(bounced.refusal) ? (waitLeft(bounced, now) ?? 0) : 0;
-  const stoppable =
-    running !== null && running.phase !== "awaiting_approval" && running.phase !== "unconfirmed";
+  const canStop = stoppable(running);
   // STOP SAYS ITS KEY in its tooltip, as the Ask button says its own, for a
   // reader with keys: Escape in the composer stops a running answer.
   const keyHints = useKeyHints();
@@ -458,7 +457,7 @@ export function AskProvider({
     if (onComposerKey?.(event)) return;
     // ESCAPE STOPS A RUNNING ANSWER FIRST, and is claimed, so the holder and
     // a peek under it stay open; the next Escape is the holder's.
-    if (stoppable && matchesRow("layer.close", event.nativeEvent)) {
+    if (canStop && matchesRow("layer.close", event.nativeEvent)) {
       event.preventDefault();
       void stop();
       return;
@@ -486,7 +485,7 @@ export function AskProvider({
     attached,
     attachments,
     disabledReason,
-    stoppable,
+    stoppable: canStop,
     stopTitle,
     inBox,
     opened,

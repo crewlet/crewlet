@@ -205,8 +205,8 @@ func TestARefusedSiteBindsNothingAndIsNotAskedAgain(t *testing.T) {
 	accepted, _ = askOpen(t, f, "other", "please open google.com on browser for me", true)
 	resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied,
 		&wire.BrowserReport{ScopeID: &other, Site: "evil.example.net", URL: "https://evil.example.net/"}, nil)
-	if got, _ := lastToolAnswer(f, "o3"); strings.Contains(got.Content, "allowed you to use") {
-		t.Errorf("a scope on another site was taken as allowed: %q", got.Content)
+	if got, _ := lastToolAnswer(f, "o3"); !got.Failed || strings.Contains(got.Content, "allowed you to use") {
+		t.Errorf("a scope on another site was answered %q (failed %v), want nothing opened", got.Content, got.Failed)
 	}
 }
 

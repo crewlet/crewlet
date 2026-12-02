@@ -175,6 +175,9 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	t.browserCalls = keep.BrowserCalls
 	t.desktopOpen, t.origin, t.declined = keep.DesktopOpen, keep.Origin, keep.Declined
 	var decision, screen, said string
+	// settled is how the call's step ends: the report's state, but failed for
+	// a site the app answered with no scope on it.
+	settled := r.State
 	call, browsing := browserCall(r)
 	switch {
 	case browsing:
@@ -204,7 +207,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 				t.workOn(opened)
 				over = false
 			case r.State == wire.ProposalApplied:
-				said = "No site opened"
+				said, settled = "No site opened", wire.ProposalFailed
 				decision = "The app answered without a scope on the site you asked for, so " +
 					"nothing is open in the browser. Tell the person it was not opened."
 				over = true
@@ -235,10 +238,10 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	// THE NEWEST PAGE ONLY: an earlier browser read is spent by this one.
 	messages := spentReads(slices.Concat(keep.Messages, []llm.Message{{Role: llm.RoleTool,
 		Name: keep.PendingTool, ToolCallID: keep.PendingCall, Content: joinBlocks(decision, screen),
-		Failed: r.State != wire.ProposalApplied}}))
+		Failed: settled != wire.ProposalApplied}}))
 
 	after := s.openStream(t, transcript.Conversation, true, floor)
-	s.settleWaiting(ctx, t.write(), waitingSteps(transcript, r.Turn), r.State, r.Failure, said,
+	s.settleWaiting(ctx, t.write(), waitingSteps(transcript, r.Turn), settled, r.Failure, said,
 		t.emit)
 	if r.Card.Type != "" && !quietResult(r) {
 		if err := s.showProposal(ctx, t, r.Proposal, r.Card); err != nil {

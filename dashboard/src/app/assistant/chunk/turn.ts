@@ -359,12 +359,54 @@ const BROWSER_CALLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Whether the drawer offers Stop for `turn`: while the assistant is at work on
+ * it, never while it waits on the person (a change to approve, a page handed
+ * to them, the app asking about a site), which is answered where it asks.
+ */
+export function stoppable(turn: TurnView | null): boolean {
+  return (
+    turn !== null &&
+    turn.phase !== "awaiting_approval" &&
+    turn.phase !== "unconfirmed" &&
+    !(turn.phase === "browsing" && needsInput(turn))
+  );
+}
+
+/** The calls whose step waits on the person: a page handed to them, or the app asking about a site. */
+const ASKING_CALLS: ReadonlySet<string> = new Set(["browser_handoff", "browser_open"]);
+
+/**
+ * Whether a browser run's newest call waits on the person: a page handed to
+ * them, or the desktop app asking them to allow a site. The run then needs
+ * their input, not their patience.
+ */
+export function needsInput(turn: Pick<TurnView, "steps">): boolean {
+  const last = turn.steps.findLast((s) => BROWSER_CALLS.has(s.tool));
+  return last !== undefined && ASKING_CALLS.has(last.tool) && last.state === "waiting";
+}
+
+/** Whether `tool` works the person's desktop browser. */
+export function isBrowserTool(tool: string): boolean {
+  return BROWSER_CALLS.has(tool);
+}
+
+/**
+ * Whether a step used the person's browser, or is using it now: a call that
+ * ran there, never one refused before it ran nor a site the person or the app
+ * did not open.
+ */
+export function usedBrowser(step: Pick<AssistantStepEvent, "tool" | "state">): boolean {
+  if (!BROWSER_CALLS.has(step.tool) || step.state === "refused") return false;
+  return step.tool !== "browser_open" || (step.state !== "failed" && step.state !== "stopped");
+}
+
+/**
  * Whether `turn` is a browser run: bound to a plan step's browser by the
  * person's press, or one that asked to use a site in the desktop browser
- * (ADR-0187), from its first browser call.
+ * (ADR-0187), from its first browser call that ran or runs.
  */
 export function isBrowserRun(turn: Pick<TurnView, "browser" | "steps">): boolean {
-  return turn.browser !== undefined || turn.steps.some((s) => BROWSER_CALLS.has(s.tool));
+  return turn.browser !== undefined || turn.steps.some(usedBrowser);
 }
 
 /** The phases a bound turn reads as its one browser run. */

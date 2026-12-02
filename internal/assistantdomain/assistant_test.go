@@ -328,7 +328,7 @@ func TestAListingReadsABrowserRunAsOneStateUntilItEnds(t *testing.T) {
 	opened := n.openTurn(c, site)
 	if _, err := n.writer.CreateProposal(t.Context(), fresh(c), assistantdomain.NewProposal{
 		Turn: opened, Proposal: uuid.New(), Tool: "browser_open", Scope: wire.ScopeBrowser,
-		Method: proposal.BrowserMethod, Path: proposal.BrowserActionPath + string(wire.BrowserOpen),
+		Method: wire.BrowserMethod, Path: wire.BrowserActionPath + string(wire.BrowserOpen),
 		Body: []byte(`{"url":"https://google.com"}`), RequestDigest: hex64("b"),
 		Digest: "sha256:" + hex64("e"), OpKey: op("open"), Card: proposalCard(uuid.New()),
 		SourceRevision: uuid.NewString(), ExpiresAt: monday.Add(15 * time.Minute),
@@ -343,6 +343,63 @@ func TestAListingReadsABrowserRunAsOneStateUntilItEnds(t *testing.T) {
 	park(n.openTurn(c, plain))
 	if browsing(plain) {
 		t.Error("an ordinary parked turn reads browsing")
+	}
+}
+
+// A LISTING SAYS A BROWSER RUN NEEDS THE PERSON exactly while its newest
+// browser call waits on them: a page handed to them, or the desktop app's own
+// question about a site, once the call is on its way to the tab; a read or a
+// step in flight is the run working. Mutation: read every browser call as
+// waiting on the person, or none, and a case fails.
+func TestAListingSaysABrowserRunNeedsThePersonOnlyWhileItAsksThem(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	needs := func(conversation uuid.UUID) bool {
+		t.Helper()
+		row, err := n.reader.Conversation(t.Context(), c.Owner, conversation)
+		if err != nil {
+			t.Fatalf("read the conversation: %v", err)
+		}
+		if row.Summary().LastTurnNeedsInput != row.LastTurnNeedsInput {
+			t.Fatalf("the summary says %v and the row %v", row.Summary().LastTurnNeedsInput, row.LastTurnNeedsInput)
+		}
+		return row.LastTurnNeedsInput
+	}
+	for _, tc := range []struct {
+		call  wire.BrowserCall
+		state wire.ProposalState
+		want  bool
+	}{
+		{wire.BrowserOpen, wire.ProposalApproved, true},
+		{wire.BrowserHandoff, wire.ProposalApproved, true},
+		{wire.BrowserOpen, wire.ProposalProposed, false},
+		{wire.BrowserRead, wire.ProposalApproved, false},
+		{wire.BrowserAct, wire.ProposalApproved, false},
+	} {
+		conversation := n.conversation(c, "")
+		turn := n.openTurn(c, conversation)
+		call := uuid.New()
+		if _, err := n.writer.CreateProposal(t.Context(), fresh(c), assistantdomain.NewProposal{
+			Turn: turn, Proposal: call, Tool: "browser", Scope: wire.ScopeBrowser,
+			Method: wire.BrowserMethod, Path: wire.BrowserActionPath + string(tc.call),
+			Body: []byte(`{}`), RequestDigest: hex64("b"), Digest: "sha256:" + hex64("e"),
+			OpKey: op(string(tc.call) + string(tc.state)), Card: proposalCard(uuid.New()),
+			SourceRevision: uuid.NewString(), ExpiresAt: monday.Add(15 * time.Minute),
+		}); err != nil {
+			t.Fatalf("record the %s call: %v", tc.call, err)
+		}
+		if tc.state == wire.ProposalApproved {
+			if _, err := n.writer.Approve(t.Context(), fresh(c), call); err != nil {
+				t.Fatalf("send the %s call: %v", tc.call, err)
+			}
+		}
+		if _, err := n.writer.ParkTurn(t.Context(), fresh(c), turn, []byte(`[{"role":"user"}]`), 1); err != nil {
+			t.Fatalf("park the turn: %v", err)
+		}
+		if got := needs(conversation); got != tc.want {
+			t.Errorf("a run parked on %s %s needs the person %v, want %v", tc.call, tc.state, got, tc.want)
+		}
 	}
 }
 
