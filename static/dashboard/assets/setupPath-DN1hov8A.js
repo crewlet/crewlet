@@ -1,1 +1,0 @@
-function e(e){let t=e.toLowerCase().replace(/[:/]/g,`.`).replace(/[^a-z0-9_.]/g,`_`);return(/^[a-z]/.test(t)?t:`f_${t}`).slice(0,64)}export{e as t};
