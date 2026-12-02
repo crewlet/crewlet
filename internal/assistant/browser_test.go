@@ -531,3 +531,30 @@ func TestAStopEndsATurnWaitingOnAHandOffAndItsLateReportResumesNothing(t *testin
 		t.Errorf("the model was asked %d more times after the Stop", got-asked)
 	}
 }
+
+// GUIDE ME OFFERS NO BROWSER: a plan the person chose to be guided through
+// binds no turn to its outside step, whatever a tab asks, and Let Crewlet do
+// it binds it again. Mutation: bind a step whatever the plan's mode, and this
+// fails.
+func TestAGuidedPlanBindsNoBrowserStep(t *testing.T) {
+	t.Parallel()
+	f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserReadTool, map[string]any{}))
+	c, err := f.Svc.PlanCardOf(t.Context(), f.Person, card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Svc.Plan(t.Context(), f.Person, c, f.Grant("guide"), assistant.PlanChooseMode,
+		"", wire.PlanGuide, "key-guide"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inBrowser(f, "guided", card, keyStep); !errors.Is(err, assistant.ErrBrowserStep) {
+		t.Errorf("a browser step of a guided plan answered %v, want ErrBrowserStep", err)
+	}
+	if _, err := f.Svc.Plan(t.Context(), f.Person, c, f.Grant("auto"), assistant.PlanChooseMode,
+		"", wire.PlanAuto, "key-auto"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inBrowser(f, "auto", card, keyStep); err != nil {
+		t.Errorf("a browser step once Crewlet works the plan answered %v", err)
+	}
+}
