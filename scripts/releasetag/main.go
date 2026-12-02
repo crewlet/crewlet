@@ -2,13 +2,15 @@
 // what goreleaser built for it. release.yml runs it in every job; RELEASING.md
 // is the runbook.
 //
-//	git tag --list 'v*' | releasetag check <tag>       refuse a tag that is not the next release
-//	git tag --list 'v*' | releasetag next minor|patch  print the tag the next release takes
-//	releasetag verify [-tag <tag>] <dist>              check goreleaser's output in <dist>
+//	git tag --list 'v*' | releasetag check [-gomod <file>] <tag>       refuse a tag that is not the next release
+//	git tag --list 'v*' | releasetag next [-gomod <file>] minor|patch  print the tag the next release takes
+//	releasetag verify [-tag <tag>] <dist>                              check goreleaser's output in <dist>
 //
 // The existing tags arrive on stdin, one per line, rather than from a git this
 // command runs: the engine's only git is gitproc's pool, and a release check
-// needs no more than the list.
+// needs no more than the list. check and next read the module path from
+// -gomod, go.mod in the working directory unless named: every release job
+// runs them from the checkout's root, so the file is the tagged commit's.
 //
 // # What a release tag is
 //
@@ -20,6 +22,14 @@
 // such as v0.20.0 for v0.2.0, or a re-tag of an old number, is refused before
 // anything is built or published. A tag under `v*` that is not a version is
 // not a release (this check would have refused it) and is ignored.
+//
+// Its major must also be the one go.mod's module path carries. From v2 on a
+// Go module's major is part of its path (github.com/crewlet/crewlet/v2), and
+// below v2 the path has no such suffix. A tag the path disagrees with builds
+// and publishes like any other, and then `go install …@<tag>` refuses it, so
+// check refuses it first. next follows the path too: once go.mod names a
+// major above the newest stable release, no minor or patch of the older one
+// can be tagged at this commit, and the next release is that major's first.
 //
 // # Why verify runs the binary
 //
@@ -62,7 +72,7 @@ func main() {
 	}
 }
 
-const usage = "usage: releasetag check <tag> | next minor|patch | verify [-tag <tag>] <dist>"
+const usage = "usage: releasetag check [-gomod <file>] <tag> | next [-gomod <file>] minor|patch | verify [-tag <tag>] <dist>"
 
 func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	tags := func() ([]string, error) { return readTags(in) }
@@ -70,28 +80,29 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return errors.New(usage)
 	}
 	switch args[0] {
-	case "check":
-		if len(args) != 2 {
+	case "check", "next":
+		fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		gomod := fs.String("gomod", "go.mod", "the go.mod whose module path names the major")
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 1 {
 			return errors.New(usage)
+		}
+		module, err := readModulePath(*gomod)
+		if err != nil {
+			return err
 		}
 		existing, err := tags()
 		if err != nil {
 			return err
 		}
-		if err := Check(args[1], existing); err != nil {
+		if args[0] == "check" {
+			err = Check(fs.Arg(0), existing, module)
+			if err == nil {
+				fmt.Fprintf(out, "%s is the next release\n", fs.Arg(0))
+			}
 			return err
 		}
-		fmt.Fprintf(out, "%s is the next release\n", args[1])
-		return nil
-	case "next":
-		if len(args) != 2 {
-			return errors.New(usage)
-		}
-		existing, err := tags()
-		if err != nil {
-			return err
-		}
-		next, err := Next(args[1], existing)
+		next, err := Next(fs.Arg(0), existing, module)
 		if err != nil {
 			return err
 		}
@@ -115,6 +126,81 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return nil
 	}
 	return errors.New(usage)
+}
+
+// readModulePath reads the module path from the go.mod at path.
+func readModulePath(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("reading the module path: %w (run releasetag from the module's root, or name its go.mod with -gomod)", err)
+	}
+	module, err := ModulePath(b)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", path, err)
+	}
+	return module, nil
+}
+
+// ModulePath is the path a go.mod's module directive declares.
+func ModulePath(gomod []byte) (string, error) {
+	for line := range strings.Lines(string(gomod)) {
+		if i := strings.Index(line, "//"); i >= 0 {
+			line = line[:i]
+		}
+		f := strings.Fields(line)
+		if len(f) == 0 || f[0] != "module" {
+			continue
+		}
+		if len(f) != 2 {
+			return "", fmt.Errorf("malformed module directive %q", strings.TrimSpace(line))
+		}
+		if !strings.HasPrefix(f[1], `"`) && !strings.HasPrefix(f[1], "`") {
+			return f[1], nil
+		}
+		p, err := strconv.Unquote(f[1])
+		if err != nil {
+			return "", fmt.Errorf("malformed module path %s: %w", f[1], err)
+		}
+		return p, nil
+	}
+	return "", errors.New("no module directive")
+}
+
+// PathMajor splits a module path into the path below its major version suffix
+// and the major that suffix names: 0 for a path with none, as a module below
+// v2 has. It follows the go command's rule (golang.org/x/mod/module's
+// SplitPathVersion): the suffix is a final /vN with N 2 or more and no leading
+// zero, and a final /v0, /v1, /v01 or /v2.0 makes the path invalid.
+func PathMajor(path string) (prefix string, major uint64, err error) {
+	i := strings.LastIndex(path, "/v")
+	if i < 0 || i+2 == len(path) || strings.Trim(path[i+2:], "0123456789.") != "" {
+		return path, 0, nil
+	}
+	n := path[i+2:]
+	major, perr := strconv.ParseUint(n, 10, 64)
+	if perr != nil || n[0] == '0' || major < 2 {
+		return "", 0, fmt.Errorf("module path %s ends in /v%s, which is no major version suffix: "+
+			"below v2 the path has none, and from v2 on it ends in /v2, /v3 and so on", path, n)
+	}
+	return path[:i], major, nil
+}
+
+// checkModule refuses a release whose major the module path does not carry.
+func checkModule(v Version, module string) error {
+	prefix, major, err := PathMajor(module)
+	if err != nil {
+		return fmt.Errorf("go.mod: %w", err)
+	}
+	if (v.Major < 2 && major == 0) || (v.Major >= 2 && v.Major == major) {
+		return nil
+	}
+	want := prefix
+	if v.Major >= 2 {
+		want = fmt.Sprintf("%s/v%d", prefix, v.Major)
+	}
+	return fmt.Errorf("%s is major %d, so go.mod's module path must be %s, not %s: from v2 on a Go "+
+		"module's major is part of its path, and `go install` refuses a tag the path disagrees with "+
+		"(RELEASING.md, \"Cutting a release\")", v, v.Major, want, module)
 }
 
 // readTags reads the existing tags, one per line. The workflow checks out with
@@ -260,10 +346,10 @@ func successors(stable Version) []Version {
 }
 
 // Check refuses a tag that is not a well-formed release one step after the
-// newest stable release, or that does not sort above an existing pre-release
-// of its own version. A patch of the stable line stays open while the next
-// minor is in release candidates.
-func Check(tag string, existing []string) error {
+// newest stable release, that does not sort above an existing pre-release of
+// its own version, or whose major the module path does not carry. A patch of
+// the stable line stays open while the next minor is in release candidates.
+func Check(tag string, existing []string, module string) error {
 	v, err := Parse(tag)
 	if err != nil {
 		return err
@@ -285,20 +371,31 @@ func Check(tag string, existing []string) error {
 		return fmt.Errorf("%s skips versions: after %s the next release is %s "+
 			"(a pre-release of one of them is fine)", tag, stable, strings.Join(names, ", "))
 	}
-	return nil
+	return checkModule(v, module)
 }
 
-// Next is the tag the next minor or patch release takes.
-func Next(bump string, existing []string) (string, error) {
+// Next is the tag the next minor or patch release takes, or the first of the
+// major the module path names when that is above the newest stable release's.
+// It never names a tag Check refuses.
+func Next(bump string, existing []string, module string) (string, error) {
 	stable := newestStable(releases(existing, ""))
 	next := successors(stable)
+	var v Version
 	switch bump {
 	case "patch":
-		return next[0].String(), nil
+		v = next[0]
 	case "minor":
-		return next[1].String(), nil
+		v = next[1]
+	default:
+		return "", fmt.Errorf("next takes minor or patch, not %q", bump)
 	}
-	return "", fmt.Errorf("next takes minor or patch, not %q", bump)
+	if _, major, err := PathMajor(module); err == nil && major > stable.Major {
+		v = Version{Major: major}
+	}
+	if err := Check(v.String(), existing, module); err != nil {
+		return "", err
+	}
+	return v.String(), nil
 }
 
 // artifact is the part of goreleaser's dist/artifacts.json verify reads.

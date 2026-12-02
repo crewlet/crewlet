@@ -72,7 +72,7 @@ func TestOnlyTheNextVersionIsARelease(t *testing.T) {
 		{"0.2.0", "not a release tag"},
 	}
 	for _, c := range cases {
-		err := Check(c.tag, existing)
+		err := Check(c.tag, existing, module)
 		switch {
 		case c.want == "" && err != nil:
 			t.Errorf("Check(%s) = %v, want it accepted", c.tag, err)
@@ -85,16 +85,16 @@ func TestOnlyTheNextVersionIsARelease(t *testing.T) {
 // The publish job checks the tag that triggered it, which is already in the
 // checkout's tag list: it must not be compared with itself.
 func TestTheTagBeingCheckedIsNotItsOwnPredecessor(t *testing.T) {
-	if err := Check("v0.2.0", []string{"v0.1.0", "v0.2.0"}); err != nil {
+	if err := Check("v0.2.0", []string{"v0.1.0", "v0.2.0"}, module); err != nil {
 		t.Fatalf("Check(v0.2.0) with itself tagged = %v, want it accepted", err)
 	}
 }
 
 func TestTheFirstReleaseIsOneStepFromNothing(t *testing.T) {
-	if err := Check("v0.1.0", nil); err != nil {
+	if err := Check("v0.1.0", nil, module); err != nil {
 		t.Errorf("Check(v0.1.0) with no tags = %v, want it accepted", err)
 	}
-	if err := Check("v0.4.0", nil); err == nil {
+	if err := Check("v0.4.0", nil, module); err == nil {
 		t.Error("Check(v0.4.0) with no tags succeeded, want it refused as skipping versions")
 	}
 }
@@ -102,16 +102,134 @@ func TestTheFirstReleaseIsOneStepFromNothing(t *testing.T) {
 func TestNextIsAStepAfterTheNewestStableRelease(t *testing.T) {
 	existing := []string{"v0.1.0", "v0.1.1", "v0.2.0-rc.1"}
 	for bump, want := range map[string]string{"minor": "v0.2.0", "patch": "v0.1.2"} {
-		got, err := Next(bump, existing)
+		got, err := Next(bump, existing, module)
 		if err != nil || got != want {
 			t.Errorf("Next(%s) = %q, %v, want %s", bump, got, err, want)
 		}
-		if err := Check(got, existing); err != nil {
+		if err := Check(got, existing, module); err != nil {
 			t.Errorf("the next %s release %s is refused by Check: %v", bump, got, err)
 		}
 	}
-	if _, err := Next("major", existing); err == nil {
+	if _, err := Next("major", existing, module); err == nil {
 		t.Error("Next(major) succeeded, want it refused")
+	}
+}
+
+// module is this repository's module path below v2.
+const module = "github.com/crewlet/crewlet"
+
+// goMod writes a go.mod declaring path, for run to read with -gomod.
+func goMod(t *testing.T, path string) string {
+	t.Helper()
+	f := filepath.Join(t.TempDir(), "go.mod")
+	if err := os.WriteFile(f, []byte("module "+path+"\n\ngo 1.27.2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// From v2 on a Go module's major is part of its path, and `go install`
+// refuses a tag the path disagrees with, after the release has published.
+func TestAReleaseIsTheMajorTheModulePathCarries(t *testing.T) {
+	cases := []struct {
+		tag      string
+		existing []string
+		path     string
+		want     string // empty when the tag is accepted
+	}{
+		{"v1.1.0", []string{"v1.0.0"}, module, ""},
+		{"v1.0.1", []string{"v1.0.0"}, module, ""},
+		{"v1.1.0-rc.1", []string{"v1.0.0"}, module, ""},
+		{"v1.1.0", []string{"v1.0.0"}, module + "/v2", "must be " + module + ", not"},
+		{"v1.0.1", []string{"v1.0.0"}, module + "/v2", "must be " + module + ", not"},
+		{"v0.2.0", []string{"v0.1.0"}, module + "/v2", "must be " + module + ", not"},
+		{"v2.0.0", []string{"v1.0.0"}, module + "/v2", ""},
+		{"v2.0.0-rc.1", []string{"v1.0.0"}, module + "/v2", ""},
+		{"v2.0.0", []string{"v1.0.0"}, module, "must be " + module + "/v2, not"},
+		{"v2.0.0-rc.1", []string{"v1.0.0"}, module, "must be " + module + "/v2, not"},
+		{"v2.1.0", []string{"v1.0.0", "v2.0.0"}, module + "/v2", ""},
+		{"v3.0.0", []string{"v2.0.0"}, module + "/v2", "must be " + module + "/v3, not"},
+		{"v3.0.0", []string{"v2.0.0"}, module + "/v3", ""},
+		{"v2.0.1", []string{"v2.0.0"}, module + "/v3", "must be " + module + "/v2, not"},
+		{"v1.1.0", []string{"v1.0.0"}, module + "/v1", "no major version suffix"},
+		{"v3.0.0", []string{"v1.0.0"}, module + "/v3", "skips versions"},
+	}
+	for _, c := range cases {
+		err := Check(c.tag, c.existing, c.path)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("Check(%s) on %s = %v, want it accepted", c.tag, c.path, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("Check(%s) on %s = %v, want a refusal saying %q", c.tag, c.path, err, c.want)
+		}
+	}
+}
+
+// The go command's own rule: a final /vN with N 2 or more and no leading zero.
+func TestAModulePathEndsInAMajorSuffixOrInNone(t *testing.T) {
+	for path, want := range map[string]uint64{
+		module: 0, module + "/v2": 2, module + "/v10": 10,
+		"example.com/v2/sub": 0, "example.com/vendor": 0, "example.com/v": 0,
+	} {
+		prefix, major, err := PathMajor(path)
+		if err != nil || major != want || (major >= 2) != (prefix != path) {
+			t.Errorf("PathMajor(%s) = %q, %d, %v, want major %d", path, prefix, major, err, want)
+		}
+	}
+	for _, path := range []string{module + "/v0", module + "/v1", module + "/v02", module + "/v2.0"} {
+		if _, major, err := PathMajor(path); err == nil {
+			t.Errorf("PathMajor(%s) = major %d, want it refused as no major version suffix", path, major)
+		}
+	}
+}
+
+func TestTheModulePathIsGoModsModuleDirective(t *testing.T) {
+	for gomod, want := range map[string]string{
+		"module " + module + "\n\ngo 1.27.2\n":                  module,
+		"// a comment\nmodule " + module + "/v2 // the major\n": module + "/v2",
+		"module \"" + module + "\"\n":                           module,
+		"go 1.27.2\nmodule `" + module + "`":                    module,
+	} {
+		if got, err := ModulePath([]byte(gomod)); err != nil || got != want {
+			t.Errorf("ModulePath(%q) = %q, %v, want %s", gomod, got, err, want)
+		}
+	}
+	for _, gomod := range []string{"go 1.27.2\n", "// module " + module + "\n", "module\n", "module a b\n", "module \"a\n"} {
+		if got, err := ModulePath([]byte(gomod)); err == nil {
+			t.Errorf("ModulePath(%q) = %q, want it refused", gomod, got)
+		}
+	}
+	// The publish job reads this repository's own go.mod.
+	b, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := ModulePath(b)
+	if err != nil {
+		t.Fatalf("ModulePath(go.mod) = %v", err)
+	}
+	if prefix, _, err := PathMajor(path); err != nil || prefix != module {
+		t.Errorf("go.mod's module path %s splits to %q, %v, want %s below its major", path, prefix, err, module)
+	}
+}
+
+// The tag dry run tags what next prints, so on the change that moves go.mod to
+// the next major, next must print that major's first release.
+func TestNextFollowsTheModulePathToItsMajor(t *testing.T) {
+	existing := []string{"v1.0.0", "v1.1.0"}
+	for _, bump := range []string{"minor", "patch"} {
+		if got, err := Next(bump, existing, module+"/v2"); err != nil || got != "v2.0.0" {
+			t.Errorf("Next(%s) on /v2 after v1.1.0 = %q, %v, want v2.0.0", bump, got, err)
+		}
+	}
+	if got, err := Next("minor", existing, module); err != nil || got != "v1.2.0" {
+		t.Errorf("Next(minor) after v1.1.0 = %q, %v, want v1.2.0", got, err)
+	}
+	if got, err := Next("minor", existing, module+"/v3"); err == nil {
+		t.Errorf("Next(minor) on /v3 after v1.1.0 = %q, want it refused as skipping v2", got)
+	}
+	if got, err := Next("minor", []string{"v2.0.0"}, module); err == nil {
+		t.Errorf("Next(minor) after v2.0.0 on a path without /v2 = %q, want it refused", got)
 	}
 }
 
@@ -187,7 +305,10 @@ func TestVerifyHoldsTheBuildToItsTag(t *testing.T) {
 
 func TestEverySubcommandRefusesAMalformedCall(t *testing.T) {
 	ctx := t.Context()
-	for _, args := range [][]string{nil, {"tag"}, {"check"}, {"check", "a", "b"}, {"next"}, {"verify"}, {"verify", "-x", "dist"}} {
+	for _, args := range [][]string{
+		nil, {"tag"}, {"check"}, {"check", "a", "b"}, {"check", "-gomod"}, {"next"}, {"next", "-x", "minor"},
+		{"verify"}, {"verify", "-x", "dist"},
+	} {
 		if err := run(ctx, args, strings.NewReader("v0.1.0\n"), &bytes.Buffer{}); err == nil {
 			t.Errorf("run(%q) succeeded, want the usage", args)
 		}
@@ -197,11 +318,32 @@ func TestEverySubcommandRefusesAMalformedCall(t *testing.T) {
 // The tags arrive as `git tag --list` prints them, one per line.
 func TestTheExistingTagsAreReadFromStdin(t *testing.T) {
 	ctx := t.Context()
+	gomod := goMod(t, module)
 	var out bytes.Buffer
-	if err := run(ctx, []string{"next", "minor"}, strings.NewReader("v0.1.0\nv0.1.1\n"), &out); err != nil || out.String() != "v0.2.0\n" {
+	if err := run(ctx, []string{"next", "-gomod", gomod, "minor"}, strings.NewReader("v0.1.0\nv0.1.1\n"), &out); err != nil || out.String() != "v0.2.0\n" {
 		t.Errorf("run(next minor) = %q, %v, want v0.2.0", out.String(), err)
 	}
-	if err := run(ctx, []string{"check", "v0.1.1"}, strings.NewReader("v0.1.0\nv0.1.1\nv0.1.2\n"), &out); err == nil {
+	if err := run(ctx, []string{"check", "-gomod", gomod, "v0.1.1"}, strings.NewReader("v0.1.0\nv0.1.1\nv0.1.2\n"), &out); err == nil {
 		t.Error("run(check v0.1.1) after v0.1.2 succeeded, want it refused")
+	}
+}
+
+// Every release job runs check and next from the checkout's root, so go.mod
+// there is the tagged commit's; -gomod names another.
+func TestCheckAndNextReadTheModulePathFromGoMod(t *testing.T) {
+	ctx := t.Context()
+	var out bytes.Buffer
+	if err := run(ctx, []string{"check", "-gomod", goMod(t, module+"/v2"), "v2.0.0"}, strings.NewReader("v1.0.0\n"), &out); err != nil {
+		t.Errorf("run(check v2.0.0) on /v2 = %v, want it accepted", err)
+	}
+	if err := run(ctx, []string{"check", "-gomod", goMod(t, module), "v2.0.0"}, strings.NewReader("v1.0.0\n"), &out); err == nil ||
+		!strings.Contains(err.Error(), "must be "+module+"/v2") {
+		t.Errorf("run(check v2.0.0) on a path without /v2 = %v, want it refused naming the path", err)
+	}
+	// The package directory holds no go.mod, so the default names a missing file.
+	for _, args := range [][]string{{"check", "v1.1.0"}, {"next", "minor"}} {
+		if err := run(ctx, args, strings.NewReader("v1.0.0\n"), &out); err == nil || !strings.Contains(err.Error(), "-gomod") {
+			t.Errorf("run(%q) with no go.mod = %v, want a refusal naming -gomod", args, err)
+		}
 	}
 }
