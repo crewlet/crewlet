@@ -44,7 +44,7 @@ func TestASecondBackupWhileOneRunsIsRefused(t *testing.T) {
 	})
 	root := t.TempDir()
 	done := takeAsync(t, svc, filepath.Join(root, "first"))
-	g.waitArrival(t)
+	g.waitHeld(t, 1)
 
 	second := filepath.Join(root, "second")
 	// BOUNDED, so a backup that is not refused fails here rather than
