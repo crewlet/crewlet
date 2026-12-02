@@ -162,6 +162,9 @@ package backup
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -182,6 +185,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/references"
 	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
@@ -273,10 +277,11 @@ type Manifest struct {
 	// what lets an operator see that before trying.
 	EngineVersion string `json:"engine_version"`
 
-	// KeyIDs names every key of the taking node's keyring (secrets.keys): what
-	// its sealed values and signed records may be under, so a restore refuses a
-	// node whose keyring lacks one. Never the key material.
-	KeyIDs []string `json:"key_ids,omitempty"`
+	// Keys names every key of the taking node's keyring (secrets.keys), each
+	// with a fingerprint ([KeyFingerprint]), never the material: what its sealed
+	// values and signed records may be under, so a restore refuses a node whose
+	// keyring lacks one or holds other material under its id.
+	Keys []KeyRef `json:"keys,omitempty"`
 
 	// Stores describes the database copies, one per estate: the node's own
 	// store and the replicated estate beside it, which every node opens
@@ -665,7 +670,7 @@ func (s *Service) Take(ctx context.Context, dir string) (Manifest, error) {
 		TakenAt:       started,
 		NodeID:        s.nodeID,
 		EngineVersion: version.String(),
-		KeyIDs:        keyIDs(s.ring),
+		Keys:          keyRefs(s.ring),
 	}
 
 	// EVERY ESTATE THE NODE HOLDS, and none of them is optional. A data
@@ -1085,14 +1090,39 @@ func writeManifest(dir string, manifest Manifest) error {
 	return nil
 }
 
-// keyIDs is ring's key ids, sorted.
-func keyIDs(ring recordseal.Keyring) []string {
-	ids := make([]string, 0, len(ring.Keys))
-	for _, k := range ring.Keys {
-		ids = append(ids, k.ID)
+// KeyRef is one key a backup's node held: its id and [KeyFingerprint].
+type KeyRef struct {
+	ID          string `json:"id"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+// keyFingerprintLabel keys the fingerprint's HMAC, so it is a value nothing
+// else derives from the key.
+const keyFingerprintLabel = "crewlet backup key fingerprint"
+
+// KeyFingerprint is a non-secret fingerprint of a key's material: an HMAC of a
+// fixed label under the key, so two keyrings are compared without either key
+// leaving its node, and the fingerprint opens nothing.
+func KeyFingerprint(material string) (string, error) {
+	key, err := secrets.DecodeKey(material)
+	if err != nil {
+		return "", err
 	}
-	slices.Sort(ids)
-	return ids
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(keyFingerprintLabel))
+	return hex.EncodeToString(mac.Sum(nil)[:16]), nil
+}
+
+// keyRefs is ring's keys as a manifest names them, sorted by id. A key whose
+// material does not decode (refused at boot) keeps an empty fingerprint.
+func keyRefs(ring recordseal.Keyring) []KeyRef {
+	refs := make([]KeyRef, 0, len(ring.Keys))
+	for _, k := range ring.Keys {
+		fp, _ := KeyFingerprint(k.Material)
+		refs = append(refs, KeyRef{ID: k.ID, Fingerprint: fp})
+	}
+	slices.SortFunc(refs, func(a, b KeyRef) int { return strings.Compare(a.ID, b.ID) })
+	return refs
 }
 
 // storeBytes reports the size of every database copy, or 0 when there is none.

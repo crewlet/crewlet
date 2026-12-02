@@ -6,18 +6,24 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/kv"
+	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -406,9 +412,11 @@ func TestARestoreThatFailsPartWayKeepsTheNodeFromStarting(t *testing.T) {
 	restored.Stop(context.Background())
 }
 
-// ON AN EXTERNAL BROKER A RESTORE TOUCHES ONLY THE STREAMS THE BACKUP NAMES: a
-// stream of somebody else's on the same broker survives every restore, forced
-// ones included, and a refusal says every node using the streams must stop.
+// ON AN EXTERNAL BROKER A FORCED RESTORE REPLACES THE BACKUP'S STREAMS AND
+// THIS ENGINE'S, AND NO OTHER: a stream named as the engine names its own that
+// the backup does not hold (a later timeline's) goes, one of somebody else's
+// on the same broker survives, the refusal and the dry run list both, and the
+// refusal says every node using the streams must stop.
 func TestARestoreOntoAnExternalBrokerTouchesOnlyTheBackupsStreams(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -436,10 +444,23 @@ func TestARestoreOntoAnExternalBrokerTouchesOnlyTheBackupsStreams(t *testing.T) 
 	if _, err := Restore(ctx, target, RestoreOptions{From: dir}); err != nil {
 		t.Fatalf("restore onto the external broker: %v", err)
 	}
+	if _, err := js.CreateStream(ctx, natsjs.StreamConfig{Name: "CREWLET_LATER", Subjects: []string{"crewlet.later.>"}}); err != nil {
+		t.Fatalf("create a later timeline's stream: %v", err)
+	}
+	report, err := Restore(ctx, target, RestoreOptions{From: dir, DryRun: true})
+	if !errors.Is(err, ErrNotEmpty) {
+		t.Fatalf("a dry run onto the restored node = %v, want ErrNotEmpty", err)
+	}
+	want := []Leftover{{Name: "ACME_OTHER"}, {Name: "CREWLET_LATER", Replaced: true}}
+	if !slices.Equal(report.Leftover, want) {
+		t.Errorf("the dry run lists the streams the backup does not name as %+v, want %+v",
+			report.Leftover, want)
+	}
 	_, err = Restore(ctx, target, RestoreOptions{From: dir})
 	if !errors.Is(err, ErrNotEmpty) || !strings.Contains(err.Error(), "every node using them must be stopped") ||
-		strings.Contains(err.Error(), "ACME_OTHER") {
-		t.Fatalf("a second restore = %v, want ErrNotEmpty naming the backup's streams alone and "+
+		!strings.Contains(err.Error(), `"ACME_OTHER", which are not this engine's`) ||
+		!strings.Contains(err.Error(), `"CREWLET_LATER", which the backup does not name and -force deletes`) {
+		t.Fatalf("a second restore = %v, want ErrNotEmpty listing the leftover streams and "+
 			"saying every node using them must stop", err)
 	}
 	if _, err := Restore(ctx, target, RestoreOptions{From: dir, Force: true}); err != nil {
@@ -448,9 +469,190 @@ func TestARestoreOntoAnExternalBrokerTouchesOnlyTheBackupsStreams(t *testing.T) 
 	if _, err := js.Stream(ctx, "ACME_OTHER"); err != nil {
 		t.Fatalf("somebody else's stream did not survive the forced restore: %v", err)
 	}
+	if _, err := js.Stream(ctx, "CREWLET_LATER"); !errors.Is(err, natsjs.ErrStreamNotFound) {
+		t.Fatalf("the later timeline's stream survived the forced restore: %v", err)
+	}
 	for _, s := range manifest.Streams {
 		if _, err := js.Stream(ctx, s.Name); err != nil {
 			t.Errorf("the backup's stream %s is not on the external broker: %v", s.Name, err)
 		}
+	}
+}
+
+// ON THE NODE'S OWN BROKER A FORCED RESTORE REPLACES EVERY STREAM: whatever the
+// replaced company's broker held, named by the backup or not, goes, so nothing
+// of its timeline survives the restore.
+func TestAForcedRestoreOntoTheNodesOwnBrokerReplacesEveryStream(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e := mixedNode(t)
+	dir, _ := backUp(t, e)
+	boot := *e.boot
+	e.Stop(context.Background())
+
+	target := restoreTarget(t, boot)
+	if _, err := Restore(ctx, target, RestoreOptions{From: dir}); err != nil {
+		t.Fatalf("the first restore: %v", err)
+	}
+	broker, err := openRestoreBroker(ctx, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := broker.JetStream().CreateStream(ctx, natsjs.StreamConfig{Name: "ACME_STALE",
+		Subjects: []string{"acme.stale.>"}}); err != nil {
+		t.Fatalf("create a stream the backup does not name: %v", err)
+	}
+	broker.Close()
+
+	report, err := Restore(ctx, target, RestoreOptions{From: dir, DryRun: true})
+	if !errors.Is(err, ErrNotEmpty) || !slices.Equal(report.Leftover, []Leftover{{Name: "ACME_STALE", Replaced: true}}) {
+		t.Fatalf("a dry run = %v listing %+v, want ErrNotEmpty listing ACME_STALE as deleted", err, report.Leftover)
+	}
+	if _, err := Restore(ctx, target, RestoreOptions{From: dir, Force: true}); err != nil {
+		t.Fatalf("the forced restore: %v", err)
+	}
+	if broker, err = openRestoreBroker(ctx, target); err != nil {
+		t.Fatal(err)
+	}
+	defer broker.Close()
+	if _, err := broker.JetStream().Stream(ctx, "ACME_STALE"); !errors.Is(err, natsjs.ErrStreamNotFound) {
+		t.Fatalf("a stream of the replaced company survived the forced restore: %v", err)
+	}
+}
+
+// A RESTORE INTO A STORE DIRECTORY THAT DOES NOT EXIST YET takes both store
+// locks, the node's and the replicated estate's in the one new directory, and
+// the node boots; a restore -rename-node boots it under its new id.
+func TestARestoreIntoANewDirectoryUnderAnotherIDBoots(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e := mixedNode(t)
+	dir, _ := backUp(t, e)
+	boot := *e.boot
+	e.Stop(context.Background())
+
+	target := restoreTarget(t, boot)
+	target.Store.Path = filepath.Join(filepath.Dir(target.Store.Path), "not", "yet", "crewlet.db")
+	target.Node.ID = "renamed-node"
+	if _, err := Restore(ctx, target, RestoreOptions{From: dir}); !errors.Is(err, ErrNodeRenamed) {
+		t.Fatalf("a restore under another node id without -rename-node = %v, want ErrNodeRenamed", err)
+	}
+	if _, err := os.Stat(filepath.Dir(target.Store.Path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused restore created the store directory (%v)", err)
+	}
+	if _, err := Restore(ctx, target, RestoreOptions{From: dir, RenameNode: true}); err != nil {
+		t.Fatalf("restore -rename-node into a new directory: %v", err)
+	}
+	restored, err := New(ctx, Options{Bootstrap: target, Company: directoryConfig(t)})
+	if err != nil {
+		t.Fatalf("boot the renamed node: %v", err)
+	}
+	defer restored.Stop(context.Background())
+	if got := restored.Node().ID(); got != "renamed-node" {
+		t.Fatalf("the restored node runs as %q, want its new id renamed-node", got)
+	}
+}
+
+// A WRONG OBJECT STORE REFUSES BEFORE THE MARKER: the restore reaches the
+// bucket before its first write, so a store it cannot reach leaves the node
+// without a marker and able to take a corrected restore.
+func TestARestoreThatCannotReachItsObjectStoreLeavesNoMarker(t *testing.T) {
+	t.Parallel()
+	e := mixedNode(t)
+	dir, _ := backUp(t, e)
+	boot := *e.boot
+	e.Stop(context.Background())
+
+	bucket := s3fake.Start(t, "acme-files")
+	target := restoreTarget(t, boot)
+	target.Store.Objects = config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.ObjectsS3{
+		Endpoint: bucket.URL, Region: "us-east-1", Bucket: "no-such-bucket", PathStyle: true,
+		AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret",
+	}}
+	_, err := Restore(t.Context(), target, RestoreOptions{From: dir})
+	if err == nil || errors.Is(err, ErrPartlyRestored) || !strings.Contains(err.Error(), "store.objects.s3") {
+		t.Fatalf("a restore onto an unreachable bucket = %v, want the object store's refusal "+
+			"before the first write", err)
+	}
+	if _, err := os.Stat(RestoreMarker(target)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refusal before the first write left a marker (%v)", err)
+	}
+}
+
+// A BACKUP WITHOUT STREAMS STILL POINTS THE OBJECT STORE RECORD: a node on an
+// external broker backs up its store files alone, the cluster's streams are
+// restored there (here, they never left), and a restore onto a node whose
+// bucket is another points the record the cluster holds at it. While a node
+// still holds a presence lease on that broker, the restore is refused.
+func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	srv := externaltest.Start(t, queue.MaxPayloadBytes)
+	bucketA, bucketB := s3fake.Start(t, "acme-files"), s3fake.Start(t, "acme-files")
+	onBucket := func(b *config.Bootstrap, url string) {
+		b.Store.Objects = config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.ObjectsS3{
+			Endpoint: url, Region: "us-east-1", Bucket: "acme-files", PathStyle: true,
+			AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret",
+		}}
+	}
+	e := bootDirectoryNodeWith(t, nil, func(b *config.Bootstrap) {
+		b.Node.ID = coverageNodeID
+		b.Stream = config.Stream{Type: config.StreamNATS, URL: srv.URL(), Token: externaltest.Token}
+		b.Coordination.Type = config.CoordinationEmbeddedKV
+		onBucket(b, bucketA.URL)
+	})
+	written, err := e.IAMWriter().InvalidateAll(ctx, statelog.NewOpID(time.Now(), "restore-record"),
+		"a record on one log")
+	if err != nil {
+		t.Fatalf("write a record to the identity log: %v", err)
+	}
+	if err := e.WaitReached(ctx, written.Position); err != nil {
+		t.Fatalf("apply the identity record: %v", err)
+	}
+	dir, manifest := backUp(t, e)
+	if len(manifest.Streams) != 0 {
+		t.Fatalf("a node on an external broker backed up %d streams, want none", len(manifest.Streams))
+	}
+	boot := *e.boot
+	target := restoreTarget(t, boot)
+	target.Stream = boot.Stream
+	onBucket(target, bucketB.URL)
+	e.Stop(context.Background())
+
+	// WHILE A NODE HOLDS A PRESENCE LEASE ON THE BROKER it is using the
+	// streams, and the restore is refused naming it.
+	nc, err := nats.Connect(srv.URL(), nats.Token(externaltest.Token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	js, err := natsjs.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leases, err := kv.Open(ctx, js, js, coordinationStoresOf(target).leases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, _, err := leases.TryAcquire(ctx, coord.NodeResource("acme-node"),
+		coord.AcquireOptions{Owner: "acme-node", TTL: leaseTTL(target)})
+	if err != nil || lease == nil {
+		t.Fatalf("take a presence lease: %v", err)
+	}
+	if _, err := Restore(ctx, target, RestoreOptions{From: dir, DryRun: true}); !errors.Is(err, ErrNodesRunning) ||
+		!strings.Contains(err.Error(), "acme-node") {
+		t.Fatalf("a restore while a node holds a presence lease = %v, want ErrNodesRunning naming it", err)
+	}
+	if _, err := leases.Release(ctx, lease.Resource, lease.Owner, lease.Epoch); err != nil {
+		t.Fatalf("release the presence lease: %v", err)
+	}
+
+	report, err := Restore(ctx, target, RestoreOptions{From: dir})
+	if err != nil {
+		t.Fatalf("restore a backup without streams: %v", err)
+	}
+	if old := boot.Store.Objects.Identity(); report.MovedObjectStore != old {
+		t.Fatalf("the restore moved the object store record from %q, want the backed-up node's %q",
+			report.MovedObjectStore, old)
 	}
 }

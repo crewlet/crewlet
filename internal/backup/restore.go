@@ -92,6 +92,11 @@ func Verify(ctx context.Context, dir string, logs []string, progress Progress) (
 	return Verified{dir: dir, manifest: m}, nil
 }
 
+// ReadManifest is dir's manifest, decoded strictly as [Verify] reads it, for a
+// caller checking what the backup asks of its target before every byte is
+// hashed. It verifies nothing else.
+func ReadManifest(dir string) (Manifest, error) { return readManifest(dir) }
+
 // readManifest decodes dir's manifest STRICTLY: a field this build does not
 // know is a newer build's, describing something this one would leave behind.
 func readManifest(dir string) (Manifest, error) {

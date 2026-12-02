@@ -265,12 +265,15 @@ that does not verify:
   engine version that took the backup. Restore it with that build or a newer
   one. An older backup restores, and the engine migrates its copies forward
   when it starts.
-- **Fit.** The backup's files must be on the kind of object store the node is
-  configured with (`store.objects.backend`); the node's `secrets.keys` must
-  hold every key id the backed-up node held (the manifest's `key_ids`; only
-  the ids, never the keys), or its sealed values and signed records would not
-  open; and the node's id (`node.id`, else `CREWLET_NODE_ID`) must be the
-  backed-up node's (the manifest's `node_id`).
+- **Fit.** The node's id (`node.id`, else `CREWLET_NODE_ID`) must be the
+  backed-up node's (the manifest's `node_id`), and its `secrets.keys` must hold
+  every key the backed-up node held, with the same material: the manifest's
+  `keys` lists each id with a fingerprint (an HMAC of a fixed label under the
+  key, which opens nothing), and the node's key under that id must give the
+  same fingerprint, or its sealed values and signed records would not open.
+  Both are checked from the manifest before a byte of the backup is hashed.
+  The backup's files must also be on the kind of object store the node is
+  configured with (`store.objects.backend`).
 
 **Restoring under another node id** takes `-rename-node`. On a node whose broker
 is its own and solo, nothing in the streams is placed by the server's name, so
@@ -281,20 +284,33 @@ once the restored node runs. A member of a clustered broker is placed by name
 and is restored by hand under its own id.
 
 **It refuses a node that already holds a company**, naming what it holds: a
-store file at `store.path` or the replicated path, a stream the backup names on
-the node's broker, or the marker of an unfinished restore. `-force` replaces
-them: both store files, and the streams the backup names. A stream the backup
-does not name is never considered or touched.
+store file at `store.path` or the replicated path, a stream it would replace,
+or the marker of an unfinished restore. `-force` replaces them. Which streams a
+forced restore replaces depends on whose broker it is:
 
-**On an external broker** (`stream.url`), the streams the backup names are
-shared by every node that dials it: stop every one of them before restoring.
-The refusal and the progress say so.
+- **The node's own broker** (`stream.store_dir`) holds nothing but the
+  replaced company, so every stream on it goes, named by the backup or not:
+  nothing of the replaced timeline survives the restore.
+- **An external broker** (`stream.url`) may carry other things. A forced
+  restore replaces the streams the backup names and the streams named as this
+  engine names its own (`CREWLET_…`, `KV_crewlet_…`, `OBJ_crewlet_…`), and
+  never any other.
+
+The refusal and the dry run list every stream the broker holds that the backup
+does not name, saying which `-force` deletes and which it leaves untouched.
+
+**On an external broker** the streams are shared by every node that dials it:
+stop every one of them before restoring. The restore is refused while any node
+holds a presence lease there, naming it, and the refusal and the progress say
+so. A backup without streams (taken on such a broker) is refused until the
+cluster holds every state log the manifest places, restored there first.
 
 **`-dry-run`** verifies the whole backup (every byte is read and hashed) and
-that it fits the node, reports what the restore would replace, and fails where
-the restore would. It writes nothing, opens no bucket and restores no stream; to
-see which of the backup's streams the node holds it starts the node's own
-broker when its store directory holds anything, or dials the external one.
+that it fits the node, reports what the restore would replace and the streams
+the backup does not name, and fails where the restore would. It writes
+nothing, opens no bucket and restores no stream; to see what the broker holds
+it starts the node's own broker when its store directory holds anything, or
+dials the external one.
 
 It also refuses while the node's engine runs (the store's and the broker's
 locks), on a node without the `data` role, and on a member of a clustered
@@ -303,16 +319,19 @@ broker, which started alone never reaches its quorum: restore a cluster
 
 It restores, a line of progress for each step:
 
-1. **The marker** `<store.path>.restore-incomplete` is written first. While it
-   exists the node is partly restored and `crewlet run` refuses to start it,
-   naming `crewlet restore -force`. Any failure from here on says the node is
-   partly restored; run the restore again with `-force`. An interrupt
+1. **The marker** `<store.path>.restore-incomplete` is written once the
+   object store and the broker have been reached, before the first write, so a
+   wrong credential or an unreachable broker refuses with the node untouched.
+   While it exists the node is partly restored and `crewlet run` refuses to
+   start it, naming `crewlet restore -force`. Any failure from here on says the
+   node is partly restored; run the restore again with `-force`. An interrupt
    (`Ctrl+C`, `SIGTERM`) stops it at its next read or write, the same way.
 2. **The objects**, on `s3`: every object in `objects/` is written into the
    configured bucket under its prefix, checked against its digest as it goes,
    and one the bucket already holds at that size is left (a key never names
    other bytes). On `nats` they ride the `OBJ_crewlet_files` snapshot.
-3. **The streams**: every snapshot into the node's broker (its own on
+3. **The streams**: with `-force`, the streams named above are deleted first;
+   then every snapshot goes into the node's broker (its own on
    `stream.store_dir`, or the external cluster `stream.url` dials), each with
    the configuration it recorded, so every log keeps its identity, and each
    checked to end where its snapshot ended.

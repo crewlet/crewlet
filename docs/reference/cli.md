@@ -1233,19 +1233,24 @@ object must match the size and SHA-256 the backup recorded, read inside the
 backup directory only; the backup must be one this build can restore (a schema
 version, state log or manifest field it does not know is refused, naming the
 engine version that took it); the node's object store must be the backup's
-kind; its keyring must hold every key id the backed-up node held; and its node
-id must be the backed-up node's, unless `-rename-node`. A refusal exits
-non-zero and says which file, field or setting.
+kind; its keyring must hold every key the backed-up node held, compared by id
+and a non-secret fingerprint; and its node id must be the backed-up node's,
+unless `-rename-node`. A refusal exits non-zero and says which file, field or
+setting.
 
 **A node that already holds a company is refused**, naming its store files,
-the backup's streams its broker holds and an unfinished restore's marker.
-`-force` replaces them; a stream the backup does not name is never touched. On
-an external broker, every node using those streams must be stopped first.
-`-dry-run` verifies and reports what would be replaced, writing nothing,
-opening no bucket and restoring no stream; it fails wherever the restore would.
+the streams a forced restore would replace and an unfinished restore's marker,
+and listing every stream the backup does not name. `-force` replaces them: on
+the node's own broker every stream, on an external one the backup's streams
+and those named as this engine names its own, never others. On an external
+broker every node using those streams must be stopped first, and the restore
+is refused while any holds a presence lease there. `-dry-run` verifies and
+reports what would be replaced, writing nothing, opening no bucket and
+restoring no stream; it fails wherever the restore would.
 
-It writes a marker beside the store first (`crewlet run` refuses to start the
-node while it exists), then restores the objects into an `s3` bucket, the
+Once it has reached the object store and the broker it writes a marker beside
+the store (`crewlet run` refuses to start the node while it exists), then
+restores the objects into an `s3` bucket, the
 streams, the object store's record (pointed at the configured store when the
 backup came from another) and the store files, printing a line per step, and
 removes the marker. A failure or an interrupt after the marker leaves the node

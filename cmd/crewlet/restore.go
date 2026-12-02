@@ -85,6 +85,13 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 		for _, h := range report.Held {
 			fmt.Fprintf(stdout, "  replacing %s\n", h)
 		}
+		for _, l := range report.Leftover {
+			if l.Replaced {
+				fmt.Fprintf(stdout, "  the backup does not name the stream %s; -force deletes it\n", l.Name)
+			} else {
+				fmt.Fprintf(stdout, "  the stream %s is not this engine's; left untouched\n", l.Name)
+			}
+		}
 		return nil
 	}
 	fmt.Fprintf(stdout, "\nRestored %s onto %s.\n", *from, bootstrapPath)

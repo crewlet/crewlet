@@ -109,8 +109,9 @@ func TestRestoreDryRunsRestoresAndRefusesANodeThatHoldsACompany(t *testing.T) {
 }
 
 // `crewlet restore` REFUSES A NODE IT DOES NOT FIT, before writing anything: one
-// named otherwise than the backed-up node (unless -rename-node), and one whose
-// keyring lacks a key the backed-up node held.
+// named otherwise than the backed-up node (unless -rename-node), one whose
+// keyring lacks a key the backed-up node held, and one holding other material
+// under that key's id.
 func TestRestoreRefusesAnotherNodeIdAndAMissingKey(t *testing.T) {
 	t.Parallel()
 	dir, m, boot := takeTestBackup(t, t.TempDir())
@@ -134,11 +135,19 @@ func TestRestoreRefusesAnotherNodeIdAndAMissingKey(t *testing.T) {
 	other.Secrets.ActiveKeyID = "other"
 	other.Secrets.Keys[0].ID = "other"
 	otherKeys, _ := freshNodeConfig(t, m.NodeID, other)
-	if len(m.KeyIDs) == 0 {
+	if len(m.Keys) == 0 {
 		t.Fatal("the manifest names no key, so this case shows nothing")
 	}
 	_, _, err = cli(t, "restore", otherKeys, "-from", dir, "-dry-run")
 	if !errors.Is(err, engine.ErrKeyMissing) {
 		t.Fatalf("a dry run onto a node lacking the backup's key = %v, want ErrKeyMissing", err)
+	}
+
+	// THE SAME ID OVER OTHER MATERIAL: the fingerprints differ.
+	sameID, _ := freshNodeConfig(t, m.NodeID, bootstrapFor(t, 0))
+	_, _, err = cli(t, "restore", sameID, "-from", dir, "-dry-run")
+	if !errors.Is(err, engine.ErrKeyMissing) || !strings.Contains(err.Error(), "fingerprints differ") {
+		t.Fatalf("a dry run onto a node holding other material under the backup's key id = %v, "+
+			"want ErrKeyMissing saying the fingerprints differ", err)
 	}
 }
