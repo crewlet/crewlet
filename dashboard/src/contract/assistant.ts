@@ -884,6 +884,10 @@ export const ASSISTANT_PLAN_LABEL_APPROVE = "Approve";
 export const ASSISTANT_PLAN_LABEL_DO_IT = "Do it";
 export const ASSISTANT_PLAN_LABEL_CHECK = "Check";
 export const ASSISTANT_PLAN_LABEL_OPEN = "Open";
+export const ASSISTANT_PLAN_LABEL_COPY_FILE = "Save a copy to Downloads";
+export const ASSISTANT_PLAN_LABEL_SAVE_KEY = "Save the key";
+export const ASSISTANT_PLAN_LABEL_AUTO = "Let Crewlet do it";
+export const ASSISTANT_PLAN_LABEL_GUIDE = "Guide me";
 
 /** A value the person copies to the vendor. */
 interface AssistantPlanCopy {
@@ -1098,6 +1102,20 @@ export interface AssistantTurnRequest {
   browser?: AssistantBrowserRequest;
   /** Asked from the desktop app, whose browser works a plan step from its button: words only, never tools. */
   desktop_browser?: boolean;
+  /** Where the files the conversation's plan steps downloaded are now, as the desktop app says it. */
+  held_files?: AssistantHeldFile[];
+}
+
+/** The most files a question reports (`wire.HeldFilesMax`). */
+export const ASSISTANT_HELD_FILES_MAX = 4;
+
+/** Where a file one of the conversation's plan steps downloaded is now: never its name or bytes. */
+export interface AssistantHeldFile {
+  plan_id: string;
+  step: string;
+  where: "app" | "downloads";
+  /** While the app holds it: when it moves to Downloads. */
+  until?: string;
 }
 
 /** A plan card, one outside step on it, and the desktop scope the step is worked under. */

@@ -42,6 +42,7 @@ import {
   ASSISTANT_PLAN_LABEL_APPROVE,
   ASSISTANT_PLAN_LABEL_BROWSER,
   ASSISTANT_PLAN_LABEL_CHECK,
+  ASSISTANT_PLAN_LABEL_COPY_FILE,
   ASSISTANT_PLAN_LABEL_DO_IT,
   ASSISTANT_PLAN_LABEL_DONE,
   ASSISTANT_PLAN_LABEL_OPEN,
@@ -66,12 +67,15 @@ import { setupPath } from "~/lib/setupPath.ts";
 import { hasDesktop, invokeDesktop, isDesktopError } from "~/lib/desktop/desktop.ts";
 import {
   armFile,
+  copyToDownloads,
   identitySlot,
   letGoPlan,
   onHandedFile,
   waitingFile,
   type HandedFile,
 } from "~/lib/desktop/handoff.ts";
+import { fmtClock } from "~/lib/format.ts";
+import { useNow } from "~/lib/clock.ts";
 import { holdScope, type StepUpload } from "~/lib/desktop/scopes.ts";
 import type { CardHandlers } from "./blocks.tsx";
 import { openInApp, type InAppTarget } from "./openInApp.ts";
@@ -600,6 +604,55 @@ export function Plan({
   );
 }
 
+/**
+ * Where the file a browser step downloaded for this step is, as the desktop
+ * app says it: held by the app until a time, with a copy to Downloads offered,
+ * or in the person's Downloads under the name it was saved as.
+ */
+function HeldFileNote({ file }: { file: HandedFile }) {
+  const now = useNow();
+  const [copying, setCopying] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (file.where.at === "downloads") {
+    const as = file.where.savedAs;
+    return (
+      <Callout variant="neutral" title="In your Downloads">
+        {as && as !== file.name
+          ? `${file.name} went to your Downloads as ${as}. `
+          : `${file.name} went to your Downloads. `}
+        Choose it from there on the page this step opens.
+      </Callout>
+    );
+  }
+  const copy = async () => {
+    setCopying(true);
+    setFailed(false);
+    const name = await copyToDownloads(file);
+    setCopying(false);
+    if (name === null) setFailed(true);
+  };
+  return (
+    <Callout
+      variant="info"
+      title="Downloaded in your browser"
+      action={
+        hasDesktop("file.export") ? (
+          <Button size="small" variant="secondary" loading={copying} onClick={() => void copy()}>
+            {ASSISTANT_PLAN_LABEL_COPY_FILE}
+          </Button>
+        ) : undefined
+      }
+    >
+      {`${file.name} is held by the Crewlet app until ${fmtClock(
+        new Date(file.where.until).toISOString(),
+        now,
+      )}. This step opens it on its page, where you check it and save it.`}
+      {file.copiedAs ? ` A copy is in your Downloads as ${file.copiedAs}.` : null}
+      {failed ? " The app could not save a copy; try again." : null}
+    </Callout>
+  );
+}
+
 /** What a step's controls do. */
 interface StepActs {
   do: () => void;
@@ -672,13 +725,8 @@ function StepBody({
       </span>
     ) : null;
   }
-  // A FILE THE BROWSER STEP DOWNLOADED waits here, unsaved, for this step's page.
-  const ready = held && (
-    <Callout variant="info" title="Downloaded in your browser">
-      {held.name} is ready: this step opens it on its page, where you check it and save it with that
-      page's own button.
-    </Callout>
-  );
+  // A FILE THE BROWSER STEP DOWNLOADED: where it is, as the app says.
+  const ready = held && <HeldFileNote file={held} />;
   const active = state !== "waiting";
   const text = step.text && <Caption>{step.text}</Caption>;
   const verify = step.verify && (

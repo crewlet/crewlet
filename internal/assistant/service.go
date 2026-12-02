@@ -340,6 +340,9 @@ type TurnStart struct {
 	// browser works a plan step from its button: words only, never a tool
 	// ([wire.TurnRequest.DesktopBrowser]).
 	DesktopBrowser bool
+	// HeldFiles are where the files the conversation's plan steps downloaded
+	// are now ([wire.TurnRequest.HeldFiles]): words only.
+	HeldFiles []wire.HeldFile
 }
 
 // TurnID is the turn a question asked under the operation key starts: the
@@ -414,6 +417,9 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		return wire.TurnAccepted{}, err
 	}
 	input := strings.TrimSpace(ts.Input)
+	if err := wire.ValidateHeldFiles(ts.HeldFiles); err != nil {
+		return wire.TurnAccepted{}, invalid("held_files: %v", err)
+	}
 	switch {
 	case ts.Browser != nil && (input != "" || len(ts.Attachments) > 0 ||
 		(ts.Mode != "" && ts.Mode != wire.TurnAsk)):
@@ -633,7 +639,8 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	}
 	if !briefing {
 		var active *wire.PlanCard
-		in.Plan, active = s.planNow(ctx, ts.Read, history, ts.DesktopBrowser, browser != nil)
+		in.Plan, active = s.planNow(ctx, ts.Read, history, planAsked{desktop: ts.DesktopBrowser,
+			bound: browser != nil, held: ts.HeldFiles})
 		t.onPlan(active)
 	}
 	if c != nil {

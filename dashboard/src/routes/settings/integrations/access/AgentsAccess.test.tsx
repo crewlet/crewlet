@@ -16,7 +16,8 @@ import { join } from "node:path";
 import { Profiler, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { armFile, handFile, identitySlot, resetHandoffForTest } from "~/lib/desktop/handoff.ts";
+import { armFile, identitySlot, resetHandoffForTest, waitingFile } from "~/lib/desktop/handoff.ts";
+import { installDesktop, removeDesktop, routeFile } from "~/test/desktopApp.ts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost } from "@crewlethq/ui";
 import { PencilGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
@@ -2965,18 +2966,11 @@ test("an action the row does not offer, a removal and an unknown agent open no s
 // same file; the row's own Set up never takes it. Mutation: hand the file to
 // any open of the sheet, or tell the app on any passing check, and this fails.
 test("a key a plan step offered is handed to the sheet its step opened, and only its own save tells the app", async () => {
-  const saved = vi.fn();
-  const handed = {
-    kind: "app_store_connect",
-    field: identitySlot("growth"),
-    name: "AuthKey_7KQ4M2ZX9P.p8",
-    text: "-----BEGIN PRIVATE KEY-----",
-    conversation: "c1",
-    plan: "p1",
-    step: "hand-in",
-    saved,
-  };
-  handFile(handed);
+  const app = installDesktop(["file.taken", "file.get"]);
+  routeFile(
+    { kind: "app_store_connect", field: identitySlot("growth") },
+    "-----BEGIN PRIVATE KEY-----",
+  );
   armFile("app_store_connect", identitySlot("growth"), "p1", "hand-in");
   draw(appStoreConnectIdentityAnswer("none"));
   details("Growth", "App Store Connect");
@@ -2989,29 +2983,22 @@ test("a key a plan step offered is handed to the sheet its step opened, and only
   const sheet = await screen.findByRole("dialog");
   expect(await within(sheet).findByText(/Handed over by your browser/)).toBeTruthy();
   await waitFor(() => expect(within(sheet).getByDisplayValue("7KQ4M2ZX9P")).toBeTruthy());
-  expect(saved).not.toHaveBeenCalled();
+  expect(app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
   fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
   await waitFor(() => expect(calls.identity).toHaveLength(1));
-  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+  await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
+  removeDesktop();
 });
 
 // A FILE THE PERSON CHOSE OVER THE HANDED ONE is theirs: the sheet saves it,
 // the app keeps its own copy of the handed file, and the handed file is let
 // go. Mutation: tell the app on any passing check, and this fails.
 test("a sheet saved with another file than the one handed keeps the app's copy", async () => {
-  const saved = vi.fn();
-  const dropped = vi.fn();
-  handFile({
-    kind: "app_store_connect",
-    field: identitySlot("growth"),
-    name: "AuthKey_7KQ4M2ZX9P.p8",
-    text: "-----BEGIN PRIVATE KEY-----",
-    conversation: "c1",
-    plan: "p1",
-    step: "hand-in",
-    saved,
-    dropped,
-  });
+  const app = installDesktop(["file.taken", "file.get"]);
+  routeFile(
+    { kind: "app_store_connect", field: identitySlot("growth") },
+    "-----BEGIN PRIVATE KEY-----",
+  );
   armFile("app_store_connect", identitySlot("growth"), "p1", "hand-in");
   draw(appStoreConnectIdentityAnswer("none"), { arrive: agentArrivalOf("growth", "identity") });
   const sheet = await screen.findByRole("dialog");
@@ -3023,6 +3010,9 @@ test("a sheet saved with another file than the one handed keeps the app's copy",
   await waitFor(() => expect(within(sheet).queryByText(/Handed over by your browser/)).toBeNull());
   fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
   await waitFor(() => expect(calls.identity).toHaveLength(1));
-  await waitFor(() => expect(dropped).toHaveBeenCalledOnce());
-  expect(saved).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(waitingFile("app_store_connect", identitySlot("growth"), "p1", "hand-in")).toBeNull(),
+  );
+  expect(app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
+  removeDesktop();
 });

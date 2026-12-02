@@ -37,6 +37,9 @@ type TurnRequest struct {
 	// button. It changes the words the model is given, never its tools: a
 	// browser tool is offered only on a turn bound by [Browser].
 	DesktopBrowser bool `json:"desktop_browser,omitempty"`
+	// HeldFiles are where the files the conversation's plan steps downloaded
+	// are now, as the desktop app says it, so the model can tell the person.
+	HeldFiles []HeldFile `json:"held_files,omitempty"`
 }
 
 // TurnInput is the person's question.

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -155,6 +156,57 @@ func (r *BrowserRequest) Validate() error {
 	if r.CardID == uuid.Nil || r.ScopeID == uuid.Nil || r.Step == "" ||
 		len(r.Step) > PageIDMaxBytes {
 		return fmt.Errorf("%w: browser names its plan card, its step and its scope", ErrInvalid)
+	}
+	return nil
+}
+
+// HeldFilesMax is the most files a question reports: a plan's file steps,
+// with room to spare.
+const HeldFilesMax = 4
+
+// HeldFileWhere is where a file a plan step downloaded is now.
+type HeldFileWhere string
+
+const (
+	// HeldInApp is a file the desktop app holds for its plan step, until a time.
+	HeldInApp HeldFileWhere = "app"
+	// HeldInDownloads is one the app saved to the person's Downloads folder.
+	HeldInDownloads HeldFileWhere = "downloads"
+)
+
+// Valid reports whether w is a place this build knows.
+func (w HeldFileWhere) Valid() bool { return w == HeldInApp || w == HeldInDownloads }
+
+// HeldFile is where a file one of the conversation's plan steps downloaded
+// is now, as the person's tab reads it from the desktop app ([TurnRequest]'s
+// `held_files`): never its name or its bytes, so nothing of the site's
+// reaches the model through it.
+type HeldFile struct {
+	// PlanID and Step are the plan step whose page takes the file.
+	PlanID uuid.UUID     `json:"plan_id"`
+	Step   string        `json:"step"`
+	Where  HeldFileWhere `json:"where"`
+	// Until is when the app moves a file it holds to Downloads.
+	Until *time.Time `json:"until,omitempty"`
+}
+
+// ValidateHeldFiles holds a question's held files to their bound, a plan
+// step each, a known place, and a time for a file the app holds.
+func ValidateHeldFiles(files []HeldFile) error {
+	if len(files) > HeldFilesMax {
+		return fmt.Errorf("%w: a question reports at most %d held files", ErrInvalid, HeldFilesMax)
+	}
+	for _, f := range files {
+		switch {
+		case f.PlanID == uuid.Nil || f.Step == "" || len(f.Step) > PageIDMaxBytes:
+			return fmt.Errorf("%w: a held file names its plan and its step", ErrInvalid)
+		case !f.Where.Valid():
+			return fmt.Errorf("%w: a held file is in the app or in Downloads, not %q", ErrInvalid,
+				f.Where)
+		case (f.Where == HeldInApp) != (f.Until != nil):
+			return fmt.Errorf("%w: a held file says until when exactly while the app holds it",
+				ErrInvalid)
+		}
 	}
 	return nil
 }

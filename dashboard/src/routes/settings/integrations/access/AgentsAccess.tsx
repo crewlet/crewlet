@@ -96,6 +96,7 @@ import {
   heldFile,
   identitySlot,
   letGo,
+  readFile,
   type HandedFile,
 } from "~/lib/desktop/handoff.ts";
 import {
@@ -319,13 +320,18 @@ export const AgentsAccess = memo(function AgentsAccess({
     takes = false,
   ) => {
     const held = takes ? heldFile(kind, identitySlot(seat.handle)) : null;
-    if (held) fileFilled(held);
-    setIdentifying({
-      seat,
-      lane,
-      identity,
-      back,
-      handed: held ? { held, file: new File([held.text], held.name) } : null,
+    setIdentifying({ seat, lane, identity, back, handed: null });
+    if (!held) return;
+    // THE FILE'S TEXT IS THE APP'S (`file.get` after a reload): the sheet takes
+    // it once it answers, as if the person had chosen it.
+    void readFile(held).then((text) => {
+      if (text === null) return;
+      fileFilled(held);
+      setIdentifying((was) =>
+        was?.seat.handle === seat.handle && was.lane.key === lane.key
+          ? { ...was, handed: { held, file: new File([text], held.name) } }
+          : was,
+      );
     });
   };
   // EVERY ROW'S RUNNING CHECKS, so one finishing never clears another's.

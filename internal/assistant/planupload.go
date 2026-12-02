@@ -3,7 +3,11 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -154,32 +158,70 @@ func (s *Service) keptBy(ctx context.Context, read exec.Grant, page *wire.Link) 
 	return ""
 }
 
+// planAsked is what a question says about the conversation's active plan:
+// asked from the desktop app, bound to one of its steps, and where the files
+// its steps downloaded are now.
+type planAsked struct {
+	desktop, bound bool
+	held           []wire.HeldFile
+}
+
 // planNow is the conversation's active plan as it stands now, as the model
 // reads it beside the question: each step's state and what the person does
-// next, in the card's own words. desktop is a person in the desktop app. ""
-// for no plan, one with no current step, and a turn bound to a step, whose
+// next, in the card's own words, and where a file its steps downloaded is.
+// "" for no plan, one with no current step, and a turn bound to a step, whose
 // own block says what it works.
 func (s *Service) planNow(ctx context.Context, read exec.Grant, t assistantdomain.Transcript,
-	desktop, bound bool) (string, *wire.PlanCard) {
+	asked planAsked) (string, *wire.PlanCard) {
 
 	id := plan.Active(t)
-	if bound || id == uuid.Nil {
+	if asked.bound || id == uuid.Nil {
 		return "", nil
 	}
 	card, err := s.evaluate(ctx, read, t, plan.LatestCard(t, id), t.Plans[id])
 	if err != nil {
 		return "", nil
 	}
-	next := plan.Next(card, desktop)
+	next := plan.Next(card, asked.desktop)
 	if next == "" {
 		return "", &card
 	}
 	where := ""
-	if desktop {
+	if asked.desktop {
 		where = " The person asks from the Crewlet desktop app."
 	}
 	return "The plan on the card now, as it stands (it replaces the plan's earlier states in " +
-		"this conversation): " + plan.Said(card) + "\n" + next + where, &card
+		"this conversation): " + plan.Said(card) + "\n" + next + where + heldSaid(card, asked.held), &card
+}
+
+// heldSaid is where the files card's steps downloaded are now, as the
+// person's tab says the desktop app holds them, in the words the step shows;
+// "" for none. A file is named by the step it is for, never by its own name,
+// which is the site's.
+func heldSaid(card wire.PlanCard, held []wire.HeldFile) string {
+	var b strings.Builder
+	for _, f := range held {
+		if f.PlanID != card.PlanID {
+			continue
+		}
+		i := slices.IndexFunc(card.Steps, func(s wire.PlanStep) bool { return s.ID == f.Step })
+		if i < 0 {
+			continue
+		}
+		step := card.Steps[i].Title
+		switch f.Where {
+		case wire.HeldInApp:
+			fmt.Fprintf(&b, "\nThe file a browser step downloaded for step “%s” is held by the "+
+				"Crewlet app until %s, not in their Downloads; that step shows it, and its “%s” "+
+				"button saves a copy to Downloads.", step, f.Until.UTC().Format(time.RFC3339),
+				wire.PlanLabelCopyFile)
+		case wire.HeldInDownloads:
+			fmt.Fprintf(&b, "\nThe file a browser step downloaded for step “%s” is in the "+
+				"person's Downloads folder; they choose it from there on the page that step opens.",
+				step)
+		}
+	}
+	return b.String()
 }
 
 // onPlan notes the conversation's active plan as the turn began: its pages

@@ -8,7 +8,7 @@
  * so; and an earlier revision folded under the latest.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { TurnView } from "./turn.ts";
 import type {
@@ -44,8 +44,9 @@ const { proposalMoved } = await import("./planFill.ts");
 const { clearSpotlight } = await import("../spotlight.ts");
 const { SpotlitFields } = await import("~/components/Spotlit.tsx");
 const { SCREEN_SCROLL_ID } = await import("~/lib/scroller.ts");
-const { fileSaved, handFile, resetHandoffForTest, waitingFile } =
+const { fileReleased, fileSaved, resetHandoffForTest, waitingFile } =
   await import("~/lib/desktop/handoff.ts");
+const { installDesktop, removeDesktop, routeFile } = await import("~/test/desktopApp.ts");
 const { bindTurn, holdScope } = await import("~/lib/desktop/scopes.ts");
 const { noteWaiting, resetWaitingForTest } = await import("~/lib/desktop/waiting.ts");
 
@@ -820,16 +821,16 @@ test("a handed file saved on its page reads the plan again", async () => {
   call.mockResolvedValue(plan);
   draw(plan);
   await waitFor(() => expect(call).toHaveBeenCalledTimes(1));
-  const file = {
-    kind: "google_play",
-    field: "api_key",
-    name: "key.json",
-    text: "{}",
-    conversation: "c1",
-    plan: plan.plan_id,
-    step: "api_key",
-  };
-  handFile(file);
+  const file = routeFile(
+    {
+      kind: "google_play",
+      field: "api_key",
+      name: "key.json",
+      plan: plan.plan_id,
+      step: "api_key",
+    },
+    "{}",
+  );
   await waitFor(() => expect(call).toHaveBeenCalledTimes(2));
   fileSaved(file);
   await waitFor(() => expect(call).toHaveBeenCalledTimes(3));
@@ -896,17 +897,76 @@ test("a done step whose run waits on a change still draws the run and its Your t
 test("a stopped plan lets go of a file held for its step", async () => {
   const stopped = { ...plan, stopped: true };
   call.mockResolvedValue(stopped);
-  handFile({
-    kind: "google_play",
-    field: "api_key",
-    name: "key.json",
-    text: "{}",
-    conversation: "c1",
-    plan: plan.plan_id,
-    step: "api_key",
-  });
+  routeFile(
+    {
+      kind: "google_play",
+      field: "api_key",
+      name: "key.json",
+      plan: plan.plan_id,
+      step: "api_key",
+    },
+    "{}",
+  );
   draw(stopped);
   await waitFor(() =>
     expect(waitingFile("google_play", "api_key", plan.plan_id, "api_key")).toBeNull(),
   );
+});
+
+// THE STEP SAYS WHERE ITS DOWNLOADED FILE IS, as the app says it: held by the
+// app until a time, with a copy to Downloads the person can ask for, and in
+// Downloads under the name it went there with once the app lets it go.
+// Mutation: say the file is ready whatever the app holds, or drop the copy,
+// and this fails.
+test("a key step says where its downloaded file is: held by the app, copied, or in Downloads", async () => {
+  const keyPlan: AssistantPlanCard = {
+    ...plan,
+    steps: plan.steps.map((s) =>
+      s.id === "reader"
+        ? {
+            ...s,
+            state: "done" as const,
+            browser: {
+              sites: ["play.google.com"],
+              url: users,
+              upload: "api_key",
+              field: "api_key",
+            },
+          }
+        : s.id === "api_key"
+          ? { ...s, state: "next" as const, open: plan.open }
+          : s,
+    ),
+  };
+  call.mockResolvedValue(keyPlan);
+  const app = installDesktop(["file.export"], () => ({ saved: true, name: "key (2).json" }));
+  routeFile(
+    {
+      kind: "google_play",
+      field: "api_key",
+      name: "key.json",
+      plan: plan.plan_id,
+      step: "api_key",
+    },
+    "{}",
+  );
+  draw(keyPlan);
+  await waitFor(() => expect(call).toHaveBeenCalled());
+  const step = stepItem("API key");
+  expect(
+    within(step).getByText(/key\.json is held by the Crewlet app until \d\d:\d\d/),
+  ).toBeTruthy();
+  fireEvent.click(within(step).getByRole("button", { name: "Save a copy to Downloads" }));
+  await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.export", { fileId: "f-1" }));
+  expect(
+    await within(step).findByText(/A copy is in your Downloads as key \(2\)\.json/),
+  ).toBeTruthy();
+  act(() =>
+    fileReleased({ fileId: "f-1", name: "key.json", reason: "downloads", savedAs: "key (3).json" }),
+  );
+  expect(
+    await within(step).findByText(/key\.json went to your Downloads as key \(3\)\.json/),
+  ).toBeTruthy();
+  expect(within(step).queryByRole("button", { name: "Save a copy to Downloads" })).toBeNull();
+  removeDesktop();
 });

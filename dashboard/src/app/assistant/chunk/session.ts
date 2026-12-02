@@ -39,6 +39,8 @@ import {
   type AssistantBrowserRequest,
   type AssistantTurnBrowser,
   type AssistantTurnMode,
+  ASSISTANT_HELD_FILES_MAX,
+  type AssistantHeldFile,
 } from "~/contract/assistant.ts";
 import { SESSION_QUERIES } from "~/contract/domains.ts";
 import {
@@ -66,6 +68,7 @@ import { withView } from "../view.ts";
 import { endScopesOf, isBrowserCall, takeBrowserAction } from "./browserActions.ts";
 import { bindTurn, endScope, scopesBesides } from "~/lib/desktop/scopes.ts";
 import { hasDesktop } from "~/lib/desktop/desktop.ts";
+import { filesOf } from "~/lib/desktop/handoff.ts";
 import { takeAction } from "./pageActions.ts";
 import { emit } from "../bus.ts";
 import { openInApp } from "./openInApp.ts";
@@ -452,6 +455,23 @@ function stopped(reason: StreamStop): TurnEvent {
   }
 }
 
+/** Where the files `conversation`'s plan steps downloaded are now, as a question reports it. */
+function heldReport(conversation: string): { held_files?: AssistantHeldFile[] } {
+  const files = filesOf(conversation)
+    .slice(-ASSISTANT_HELD_FILES_MAX)
+    .map((f): AssistantHeldFile =>
+      f.where.at === "app"
+        ? {
+            plan_id: f.plan,
+            step: f.step,
+            where: "app",
+            until: new Date(f.where.until).toISOString(),
+          }
+        : { plan_id: f.plan, step: f.step, where: "downloads" },
+    );
+  return files.length > 0 ? { held_files: files } : {};
+}
+
 /** Read the turn at `streamUrl`, resuming after `lastEventId` where one is held. */
 function follow(streamUrl: string, lastEventId: string | undefined): void {
   stream?.close();
@@ -617,6 +637,9 @@ export async function send(
           : hasDesktop("browser.begin")
             ? { desktop_browser: true }
             : {}),
+        // WHERE THE PLAN'S DOWNLOADED FILES ARE NOW, as the app holds them: the
+        // model tells the person, never by a file's name.
+        ...heldReport(id),
         page_context: page ? withView(page.context) : null,
         ...(mode === "ask" ? {} : { mode }),
         ...(attachments.length > 0 ? { attachments: attachments.map((a) => a.file_id) } : {}),
