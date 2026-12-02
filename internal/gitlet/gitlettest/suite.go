@@ -75,15 +75,21 @@ type suiteCase struct {
 }
 
 // Run runs every case any topology passes, each on a fleet of its own, R1
-// FIRST: the cache's own tests run against a fake of the snapshot contract,
-// so a drift between that fake and the real reader fails in the case that
-// rebuilds a cache from rows alone, before any push case muddies it. After
-// every case every cache must hold exactly the rows
-// (NothingButSyncWritesACache's check).
+// FIRST AND ALONE: the cache's own tests run against a fake of the snapshot
+// contract, so a drift between that fake and the real reader fails in the case
+// that rebuilds a cache from rows alone, before any push case muddies it. The
+// other cases then run in parallel (the package doc's reason). After every
+// case every cache must hold exactly the rows (NothingButSyncWritesACache's
+// check).
 func Run(t *testing.T, newFleet NewFleet) {
 	t.Helper()
-	for _, c := range cases() {
-		t.Run(c.name, func(t *testing.T) { c.run(t, newFleet) })
+	for i, c := range cases() {
+		t.Run(c.name, func(t *testing.T) {
+			if i > 0 {
+				t.Parallel()
+			}
+			c.run(t, newFleet)
+		})
 	}
 }
 
