@@ -261,7 +261,7 @@ const EngineHost = "crewlet.example.com"
 
 // heldFor is how long the desktop app holds a downloaded file before it moves
 // it to Downloads, as the app does.
-const heldFor = 10 * time.Minute
+const heldFor = 30 * time.Minute
 
 // held is the case's held files on the conversation's active plan, a file in
 // the app held until [heldFor] past the rig's clock.

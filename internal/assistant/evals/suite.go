@@ -115,7 +115,7 @@ type CaseMove struct {
 }
 
 // CaseHeldFile is where a file the active plan's step takes is now: held by
-// the app (`app`, until ten minutes past the case's clock) or in the
+// the app (`app`, until thirty minutes past the case's clock) or in the
 // person's Downloads folder (`downloads`).
 type CaseHeldFile struct {
 	Step  string             `yaml:"step"`

@@ -31,7 +31,6 @@ import { Modal } from "~/components/Modal.tsx";
 import { VendorWords } from "~/ui/VendorWords.tsx";
 import { handInOf } from "~/lib/seatAccess/identitySave.ts";
 
-/** A vendor's ID read from the file's name: Apple's `AuthKey_<KEY ID>.p8`. */
 export interface IdentityBoxProps {
   seat: AccessSeat;
   /** The integration in the reader's words, where the engine sent no guide. */

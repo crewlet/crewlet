@@ -2820,7 +2820,7 @@ moves:                            # optional: presses on the active plan's card 
   - {move: mode, mode: auto}      #   mode (auto or guide), check, skip or stop, each on its step
   - {move: check, step: make-key}
 held_files:                       # optional: where the desktop app has a file a plan step takes:
-  - {step: hand-in-key, where: app}  #   app (held ten minutes past the case's clock) or downloads
+  - {step: hand-in-key, where: app}  #   app (held thirty minutes past the case's clock) or downloads
 search: true                      # optional: the model can search the web (search_web)
 scripted_only: true               # optional: -model skips it (below)
 mode: ask                         # ask (default) or brief, which needs the page

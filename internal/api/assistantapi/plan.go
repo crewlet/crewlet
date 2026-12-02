@@ -25,7 +25,8 @@ func (s *Surface) planRead(w http.ResponseWriter, r *http.Request) {
 }
 
 // planMove serves `POST /assistant/cards/{id}/plan/{move}`: a step checked as
-// the caller, an optional step skipped, or the plan stopped.
+// the caller, an optional step skipped, the plan stopped, or how the person
+// works it chosen (`mode`).
 func (s *Surface) planMove(w http.ResponseWriter, r *http.Request) {
 	move := assistant.PlanMove(r.PathValue("move"))
 	if !slices.Contains(assistant.PlanMoves, move) {
