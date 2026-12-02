@@ -135,6 +135,29 @@
 // the store lost whose file such a record touched is counted as replaced rather
 // than lost. It needs an eviction and a store loss on one file inside one
 // backup; the collector's daily audit reports the object either way.
+//
+// # Restoring
+//
+// [Verify] reads a backup back and refuses it unless every file is the one the
+// backup wrote (each store copy's and snapshot's SHA-256, each object against
+// the directory's [ObjectIndexName], which the manifest's digest covers) and
+// this build can restore it: a manifest decoded STRICTLY, since a field this
+// build does not know describes something it would leave behind, and no schema
+// version or state log the build does not carry. Every restore step is a method
+// of what it answers ([Verified]), so nothing restores an unverified backup.
+// Which node it goes onto, and in what order, is internal/engine's Restore.
+//
+// A stream comes back by the server's own protocol, as its snapshot was taken:
+// a restore request naming the stream with the manifest's configuration and
+// state VERBATIM, raw JSON, then the snapshot in chunks, each answered with the
+// server's credit or refusal, then an empty message answered with the restored
+// stream. Verbatim because a field this build does not know must survive, and
+// because the instant a node's rows are keyed to is the one the stream's
+// creator stamped into its configuration (statelog.CreatedAtKey): handed back
+// changed, every node refuses the log as recreated. The server rebuilds the
+// stream's duplicate window from its records' operation ids before it answers
+// the restore (nats-server 2.15.3); TestARestoredStreamHoldsWhatWasSnapshotted
+// pins it.
 package backup
 
 import (
@@ -720,6 +743,7 @@ func (s *Service) Take(ctx context.Context, dir string) (Manifest, error) {
 		if pass, err = s.newObjectPass(ctx, dir, path); err != nil {
 			return Manifest{}, err
 		}
+		defer pass.dropIndex()
 		if err := pass.carryCopy(ctx); err != nil {
 			return Manifest{}, err
 		}

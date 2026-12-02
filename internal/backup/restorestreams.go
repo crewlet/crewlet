@@ -1,0 +1,160 @@
+package backup
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+
+	"github.com/crewlet/crewlet/internal/jsapi"
+)
+
+// RestoreStreams restores every stream snapshot the backup holds through conn,
+// in the JetStream API api addresses, in the manifest's order, by the server's
+// own protocol (package doc, "Restoring").
+//
+// A stream the broker already holds is an error naming it: a restore creates
+// its stream, and the server refuses one over a stream of the same name. So is
+// a restored stream that does not end at the sequence its snapshot ended at,
+// the one figure the manifest records that any restore must keep.
+func (v Verified) RestoreStreams(ctx context.Context, conn *nats.Conn, api jsapi.API, progress Progress) error {
+	for _, artifact := range v.manifest.Streams {
+		if err := restoreStream(ctx, conn, api, v.dir, artifact); err != nil {
+			return err
+		}
+		progress.Say("restored stream %s: %d messages", artifact.Name, artifact.Messages)
+	}
+	return nil
+}
+
+// restoreChunkSize is how much of a snapshot one chunk carries: 128 KiB, the
+// snapshot side's own ([snapshotChunkSize]) and the server's default.
+const restoreChunkSize = snapshotChunkSize
+
+// restoreChunkWait bounds each chunk's round trip and the final message's:
+// the snapshot side's own bound ([snapshotChunkWait]), far past a healthy write,
+// and the server's stall watchdog gives up after five seconds anyway.
+const restoreChunkWait = snapshotChunkWait
+
+// restoreRequest is server.JSApiStreamRestoreRequest with its two fields kept
+// raw, so the manifest's configuration and state reach the server byte for
+// byte. The tags are the server's own, and request_internal_test.go holds the
+// two shapes to one another.
+type restoreRequest struct {
+	Config json.RawMessage `json:"config"`
+	State  json.RawMessage `json:"state"`
+}
+
+// restoreStream restores one stream from its snapshot.
+func restoreStream(ctx context.Context, conn *nats.Conn, api jsapi.API, dir string, a StreamArtifact) error {
+	var snapshotted server.StreamState
+	if err := json.Unmarshal(a.State, &snapshotted); err != nil {
+		return fmt.Errorf("restore: read %s's recorded state: %w", a.Name, err)
+	}
+	path, err := inside(dir, a.File)
+	if err != nil {
+		return err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("restore: open %s's snapshot: %w", a.Name, err)
+	}
+	defer func() { _ = file.Close() }()
+
+	request, err := json.Marshal(restoreRequest{Config: a.Config, State: a.State})
+	if err != nil {
+		return fmt.Errorf("restore: encode the restore of %s: %w", a.Name, err)
+	}
+	// IN THE API THE CLIENT SPEAKS, as the snapshot was asked for: the
+	// library has no restore call, and a raw subject formed against the
+	// account's own API is answered by nothing on a broker serving its
+	// JetStream under a domain.
+	subject, err := api.Subject(fmt.Sprintf(server.JSApiStreamRestoreT, a.Name))
+	if err != nil {
+		return fmt.Errorf("restore: address the restore of %s: %w", a.Name, err)
+	}
+	reply, err := ask(ctx, conn, subject, request)
+	if err != nil {
+		return fmt.Errorf("restore: ask to restore %s: %w", a.Name, err)
+	}
+	var started server.JSApiStreamRestoreResponse
+	if decodeErr := json.Unmarshal(reply, &started); decodeErr != nil {
+		return fmt.Errorf("restore: read the answer to restoring %s: %w", a.Name, decodeErr)
+	}
+	if started.Error != nil {
+		return fmt.Errorf("restore: the broker refused to restore %s: %s", a.Name, started.Error.Description)
+	}
+
+	buf := make([]byte, restoreChunkSize)
+	for {
+		n, readErr := io.ReadFull(file, buf)
+		if n > 0 {
+			credit, sendErr := ask(ctx, conn, started.DeliverSubject, buf[:n])
+			if sendErr != nil {
+				return fmt.Errorf("restore: send %s's snapshot: %w", a.Name, sendErr)
+			}
+			// AN EMPTY REPLY IS THE CREDIT; one with a body is the
+			// server's refusal of the chunk, after which it reads no
+			// more of the restore.
+			if len(credit) > 0 {
+				if _, refusal := restored(credit, a.Name); refusal != nil {
+					return refusal
+				}
+				return fmt.Errorf("restore: the broker answered %s's chunk with a stream "+
+					"before the restore was ended", a.Name)
+			}
+		}
+		if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+			break
+		}
+		if readErr != nil {
+			return fmt.Errorf("restore: read %s's snapshot: %w", a.Name, readErr)
+		}
+	}
+	// THE EMPTY MESSAGE ENDS IT, and its reply is the verdict.
+	end, err := ask(ctx, conn, started.DeliverSubject, nil)
+	if err != nil {
+		return fmt.Errorf("restore: end the restore of %s: %w", a.Name, err)
+	}
+	info, err := restored(end, a.Name)
+	if err != nil {
+		return err
+	}
+	if info.State.LastSeq != snapshotted.LastSeq {
+		return fmt.Errorf("restore: %s was restored ending at sequence %d and its snapshot "+
+			"ended at %d", a.Name, info.State.LastSeq, snapshotted.LastSeq)
+	}
+	return nil
+}
+
+// restored reads the server's answer to the end of a restore: the restored
+// stream's information, or its refusal.
+func restored(reply []byte, name string) (*server.StreamInfo, error) {
+	var answer server.JSApiStreamCreateResponse
+	if err := json.Unmarshal(reply, &answer); err != nil {
+		return nil, fmt.Errorf("restore: read the end of restoring %s: %w", name, err)
+	}
+	if answer.Error != nil {
+		return nil, fmt.Errorf("restore: the broker could not restore %s: %s", name, answer.Error.Description)
+	}
+	if answer.StreamInfo == nil {
+		return nil, fmt.Errorf("restore: the broker ended the restore of %s naming no stream", name)
+	}
+	return answer.StreamInfo, nil
+}
+
+// ask sends one request and waits, bounded, for its reply.
+func ask(ctx context.Context, conn *nats.Conn, subject string, data []byte) ([]byte, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, restoreChunkWait)
+	defer cancel()
+	reply, err := conn.RequestWithContext(waitCtx, subject, data)
+	if err != nil {
+		return nil, err
+	}
+	return reply.Data, nil
+}

@@ -14,6 +14,7 @@ subcommand below is served by it.
 | `crewlet migrate [config.yaml]` | Apply pending schema migrations (Tier A file, default `./crewlet.yaml`) without starting a process (every process migrates on open, so a CI step may run `crewlet migrate` alone). `-check` reports pending work, exits non-zero, applies nothing |
 | `crewlet budgets show [config]` | Each scope's day, ISO week and month on the company clock: spend, ceiling (`unlimited` where none), `STATE` (`ok`, `near`, `refusing`), when the window turns over, `LAST REFUSED`. Read from a running node (the counters are the fleet's); any token reads it. No reset: an allowance returns when the window turns over |
 | `crewlet backup -dir PATH [config]` | Copy a running node's store files **and** stream estate into one verified directory on the *engine's* host, the only way to copy either (the store is locked to that process; the embedded broker binds no socket). Token takes `admin`. See [Backups & Restore](../guides/backup.md) |
+| `crewlet restore -from PATH [config] [-dry-run] [-force]` | Put a backup back onto a node whose engine is stopped, after verifying every file's digest and that this build can restore it; refuses a node that already holds a company unless `-force`. Talks to no node. See [`crewlet restore`](#crewlet-restore) |
 | `crewlet retention status [config]` | Every `retention` command that talks to a node takes `admin`, reads included. Shows what each domain's log holds, the trim's conclusion and which of the six terms stops it, every data node's position, and this node's replacement cost. **Exits non-zero when any alarm is active**, printing each one's measurement and remedy on stderr (a cron hook) |
 | `crewlet retention snapshots [config]` | Per-node snapshot inventory: what each machine holds per domain, how old and large, or why none. Use it when a join fails |
 | `crewlet retention ack -stream NAME -position N -taken-at TIME` | Publish an operator backup floor, for `backup_floor: operator`, with when the copy was taken (the engine cannot see a copy that left the host) |
@@ -1213,6 +1214,36 @@ objects_unreachable` (take it again: the node's `Retry-After` is one second
 See [Backups & Restore](../guides/backup.md) for the directory's contents, what
 the copy is a copy *of*, and how a restore uses it.
 
+---
+
+## `crewlet restore`
+
+```
+crewlet restore [<config.yaml>] -from <backup dir> [-dry-run] [-force]
+```
+
+Puts a backup `crewlet backup` wrote back onto the node the config describes,
+**with its engine stopped**: it opens the store files and starts the node's own
+broker on `stream.store_dir` (or dials the external cluster in `stream.url`),
+which only a stopped node allows, so it talks to no node and needs no token.
+
+**Nothing is written until the whole backup verifies.** The manifest must be
+present; every store copy, stream snapshot and (on `s3`) object must match the
+size and SHA-256 the backup recorded; and the backup must be one this build can
+restore: a schema version, state log or manifest field it does not know is
+refused, naming the engine version that took the backup. A refusal exits
+non-zero and says which file or field.
+
+**A node that already holds a company is refused**, naming its store files and
+streams. `-force` replaces them. `-dry-run` verifies and reports what would be
+replaced, writing nothing; it fails wherever the restore would.
+
+It restores the objects into an `s3` bucket, the streams, the object store's
+record (pointed at the configured store when the backup came from another) and
+the store files, in that order, printing a line per step. Refused on a node
+without the `data` role and on a member of a clustered broker, which is
+restored by hand. Finish with `crewlet iam invalidate-all` once the node runs.
+See [Backups & Restore](../guides/backup.md#restoring).
 ---
 
 ## `crewlet worklet`
