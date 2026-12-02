@@ -15,9 +15,11 @@
  * press to try again. A step made current again by anything else (Ask
  * Crewlet's own reopen), and one a revision added or changed after the
  * person's Proceed, waits for their Continue, as the engine marks it and as
- * this view saw it: the model never starts a step or saves a key. What ran lives in this page view's memory: the
- * drawer closing and opening keeps it, and a reload, or another tab, starts
- * with nothing pressed, the step offering Continue.
+ * this view saw it: the model never starts a step or saves a key. A mark this
+ * view saw holds the step until a press on it, whatever a later answer says.
+ * What ran lives in this page view's memory: the drawer closing and opening
+ * keeps it, and a reload, or another tab, starts with nothing pressed, the
+ * step offering Continue.
  */
 
 import type { AssistantPlanBrowserIdentity, AssistantPlanStep } from "~/contract/assistant.ts";
@@ -109,6 +111,11 @@ interface Runs {
   revision: number;
   /** The steps made current again by anything but a press here, which wait for one. */
   held: Set<string>;
+  /**
+   * The steps this view saw the engine hold for the person's press: held
+   * until a press on the step itself, or a new Proceed, lifts it here.
+   */
+  marked: Set<string>;
   /** The steps last seen done, null before the plan was first seen. */
   seen: Set<string> | null;
   /** Why a step's last action did not finish, by step. */
@@ -132,6 +139,7 @@ function runsOf(plan: string): Runs {
       asked: new Map(),
       revision: 0,
       held: new Set(),
+      marked: new Set(),
       seen: null,
       failed: new Map(),
       busy: new Map(),
@@ -166,6 +174,7 @@ export function arm(
       r.ran.delete(step);
       r.failed.delete(step);
       r.held.delete(step);
+      if (how === "own") r.marked.delete(step);
       r.asked.set(step, how);
     }
   }
@@ -178,11 +187,27 @@ export function onRevision(plan: string, revision: number): void {
   if (r.revision === revision) return;
   r.revision = revision;
   r.asked.clear();
+  changed();
+}
+
+/**
+ * The engine holds `steps` for the person's press: remembered here, so an
+ * answer that no longer carries a mark (a move landing between two reads)
+ * never lets the runner start a step the person has not pressed on.
+ */
+export function sawMarked(plan: string, steps: readonly string[]): void {
+  const r = runsOf(plan);
+  const before = r.marked.size;
+  for (const step of steps) r.marked.add(step);
+  if (r.marked.size !== before) changed();
 }
 
 /** The person proceeded with Let Ask Crewlet do it on `revision` of the plan. */
 export function proceededOn(plan: string, revision: number): void {
-  runsOf(plan).proceeded = revision;
+  const r = runsOf(plan);
+  r.proceeded = revision;
+  // THE PROCEED TAKES THE PLAN AS IT STANDS, as the engine clears its marks.
+  r.marked.clear();
   changed();
 }
 
@@ -215,15 +240,15 @@ export function sawDone(plan: string, done: readonly string[]): void {
 /**
  * Whether `step`'s one-shot action may run now: a press armed the plan, the
  * step has not run since a press asked for it, and nothing holds it back
- * (`waits`: the engine holds it for a press, which only a press on the step
- * itself lifts; or this view saw it made current again, which any press that
- * asked for it lifts).
+ * (`waits`, or a mark this view saw: the engine holds it for a press, which
+ * only a press on the step itself lifts; or this view saw it made current
+ * again, which any press that asked for it lifts).
  */
 export function mayRun(plan: string, step: string, waits: boolean): boolean {
   const r = plans.get(plan);
   if (!r?.pressed || r.ran.has(step)) return false;
   const asked = r.asked.get(step);
-  return waits ? asked === "own" : asked !== undefined || !r.held.has(step);
+  return waits || r.marked.has(step) ? asked === "own" : asked !== undefined || !r.held.has(step);
 }
 
 /** Take `step`'s one-shot action where it [mayRun]: true once until a press asks again. */

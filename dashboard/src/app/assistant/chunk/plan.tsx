@@ -104,6 +104,7 @@ import {
   proceededAt,
   proceededOn,
   sawDone,
+  sawMarked,
   runnerAct,
   runnerVersion,
   watchDelay,
@@ -354,19 +355,30 @@ export function Plan({
   const auto = mode === "auto";
 
   // ONE PLAN AS IT STANDS: the engine counts each move on the plan's
-  // version, and an answer older than one drawn is not drawn, so a read or a
-  // check in flight never draws back a plan a Stop or a switch moved on.
-  const shown = useRef(card.version ?? 0);
-  const take = useCallback((next: AssistantPlanCard) => {
+  // version, and an answer is drawn only after every one drawn, by version and
+  // then by when its request was sent, so a read or a check in flight never
+  // draws back a plan a Stop or a switch moved on, even at the same version.
+  const sent = useRef(0);
+  const shown = useRef({ version: card.version ?? 0, sent: 0 });
+  const send = () => ++sent.current;
+  const take = useCallback((next: AssistantPlanCard, at: number) => {
     const version = next.version ?? 0;
-    if (!alive.current || version < shown.current) return;
-    shown.current = version;
+    const drawn = shown.current;
+    if (
+      !alive.current ||
+      version < drawn.version ||
+      (version === drawn.version && at < drawn.sent)
+    ) {
+      return;
+    }
+    shown.current = { version, sent: at };
     setPlan(next);
   }, []);
 
   const reload = useCallback(async () => {
+    const at = send();
     try {
-      take(await call("GET /assistant/cards/{id}/plan", null, { id: cardId }));
+      take(await call("GET /assistant/cards/{id}/plan", null, { id: cardId }), at);
     } catch {
       // THE CARD AS DRAWN stays: a plan that cannot be read now is read again
       // on the next change or focus.
@@ -403,10 +415,11 @@ export function Plan({
     };
   }, [reload]);
 
-  // A STOPPED PLAN lets go of every file held for its steps.
+  // A STOPPED PLAN, OR ONE THE PERSON WALKS THROUGH, lets go of every file
+  // held for its steps: the runner saves no key on it.
   useEffect(() => {
-    if (plan.stopped) letGoPlan(plan.plan_id);
-  }, [plan.stopped, plan.plan_id]);
+    if (plan.stopped || plan.mode === "guide") letGoPlan(plan.plan_id);
+  }, [plan.stopped, plan.mode, plan.plan_id]);
 
   // A STEP THE ENGINE NOW SAYS IS DONE ends what the drawer was doing to it,
   // and takes the ring off its field.
@@ -471,8 +484,12 @@ export function Plan({
     );
   }
 
-  /** Make move `m` on `step`; `answered` runs once the engine took it, before it is drawn. */
-  async function move(m: Move, step = "", answered?: () => void) {
+  /**
+   * Make move `m` on `step`; `answered` runs once the engine took it, before
+   * it is drawn. True where the engine took it.
+   */
+  async function move(m: Move, step = "", answered?: () => void): Promise<boolean> {
+    const at = send();
     setRefused("");
     if (m === "check") setLocal({ step, state: "checking" });
     // A STOPPED PLAN POINTS AT NOTHING.
@@ -490,10 +507,12 @@ export function Plan({
       );
       if (m === "stop" || m === "reopen") endRuns();
       answered?.();
-      take(next);
+      take(next, at);
+      return true;
     } catch (err) {
       if (alive.current)
         setRefused(err instanceof RestError ? err.message : "This could not be done.");
+      return false;
     } finally {
       if (alive.current && m === "check") setLocal(null);
     }
@@ -511,6 +530,7 @@ export function Plan({
       return;
     }
     sending.current = true;
+    const at = send();
     setRefused("");
     try {
       // MADE ON THE REVISION THE PERSON SAW: an older one is refused, and the
@@ -527,7 +547,7 @@ export function Plan({
         proceededOn(plan.plan_id, chosen.revision);
         arm(plan.plan_id, { later: current ? [current.id] : [] });
       }
-      take(chosen);
+      take(chosen, at);
     } catch (err) {
       if (alive.current) {
         setRefused(err instanceof RestError ? err.message : "This could not be done.");
@@ -708,6 +728,15 @@ export function Plan({
    * The person's Continue or Try again on a step the runner works, acted on
    * now; a step the engine held for their press is told it was pressed.
    */
+  /**
+   * The person's own Prepare or Do it on `step`: a step the engine holds for
+   * their press is told it was pressed first, so its change may be prepared.
+   */
+  async function pressChange(step: AssistantPlanStep, then: () => void) {
+    if (step.awaits_press && !(await move("resume", step.id))) return;
+    then();
+  }
+
   function resume(step: AssistantPlanStep, act: OneShot) {
     arm(plan.plan_id, { own: [step.id] });
     focusStep.current = true;
@@ -801,7 +830,8 @@ export function Plan({
   /**
    * Whether step `s` waits for the person's press before the runner works
    * it: the engine says so (the model's reopen made it current), or a
-   * revision after the person's Proceed added or changed it.
+   * revision after the person's Proceed added or changed it. The second is
+   * read here too, for a revision drawn before the engine's mark reached it.
    */
   const waits = (s: AssistantPlanStep): boolean => {
     if (s.awaits_press) return true;
@@ -814,10 +844,15 @@ export function Plan({
     .filter((s) => s.state === "done")
     .map((s) => s.id)
     .join("\u0000");
+  const markedIds = plan.steps
+    .filter((s) => s.awaits_press)
+    .map((s) => s.id)
+    .join("\u0000");
   useEffect(() => {
     onRevision(plan.plan_id, plan.revision);
     sawDone(plan.plan_id, doneIds === "" ? [] : doneIds.split("\u0000"));
-  }, [plan.plan_id, plan.revision, doneIds]);
+    sawMarked(plan.plan_id, markedIds === "" ? [] : markedIds.split("\u0000"));
+  }, [plan.plan_id, plan.revision, doneIds, markedIds]);
   const upload = current ? uploadOf(plan, current, setup) : null;
   const held = useWaiting(upload);
   // WHAT THE RUNNER DOES ON THE CURRENT STEP, on a plan proceeded with Let Ask
@@ -854,9 +889,11 @@ export function Plan({
     act?.kind === "watch" && current ? { plan: plan.plan_id, step: current.id } : null,
     control.open,
     async (step) => {
+      const at = send();
       try {
         take(
           await call(MOVE_ROUTE.check, { ...versioned, step }, { id: cardId, opKey: newActOpID() }),
+          at,
         );
         return 0;
       } catch (err) {
@@ -1017,7 +1054,7 @@ export function Plan({
                   mode={mode}
                   runner={runnerOf(s)}
                   act={{
-                    do: () => doIt(s),
+                    do: () => void pressChange(s, () => doIt(s)),
                     show: () => showField(s),
                     open: (link) => {
                       offer(s);
@@ -1025,7 +1062,7 @@ export function Plan({
                     },
                     check: () => void move("check", s.id),
                     skip: () => void move("skip", s.id),
-                    prepare: () => on.ask(prepareQuestion(s)),
+                    prepare: () => void pressChange(s, () => on.ask(prepareQuestion(s))),
                     approve: (proposal) => approve(proposal, s),
                     reopen: () => again(s),
                   }}

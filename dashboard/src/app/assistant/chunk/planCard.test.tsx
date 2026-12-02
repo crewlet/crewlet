@@ -2938,3 +2938,203 @@ test("Proceed names the revision it was pressed on, and a stale one reads the pl
     removeDesktop();
   }
 });
+
+// A HOLD THIS VIEW SAW OUTLASTS AN ANSWER WITHOUT IT: a step the engine held
+// from an earlier revision, on a plan at a later one that no longer marks it
+// as revised, does not start by itself after the person's Do it again on an
+// earlier step, even where an answer drops the mark. Mutation: read the hold
+// from the latest answer alone, and the browser is asked a second time.
+test("a Do it again on an earlier step does not start a later step the engine held", async () => {
+  const reader = browserPlan.steps.find((s) => s.id === "reader")!;
+  const card = (o: { readerDone: boolean; marked: boolean }): AssistantPlanCard => ({
+    ...browserPlan,
+    mode: "auto",
+    proceeded: 1,
+    revision: 3,
+    revised: { reason: "another note" },
+    steps: browserPlan.steps.flatMap((s) =>
+      s.id === "reader"
+        ? [
+            o.readerDone
+              ? {
+                  ...s,
+                  reopenable: true,
+                  state: "done" as const,
+                  run: { turn_id: "t", outcome: "done" as const, said: "Invited.", at: "" },
+                }
+              : { ...s, state: "next" as const },
+            {
+              ...reader,
+              id: "second",
+              title: "Invite the second reader",
+              state: o.readerDone ? ("next" as const) : ("waiting" as const),
+              ...(o.marked ? { awaits_press: true } : {}),
+            },
+          ]
+        : [s],
+    ),
+  });
+  let now = card({ readerDone: true, marked: true });
+  call.mockImplementation(async (route: string) => {
+    if (route === "POST /assistant/cards/{id}/plan/reopen") {
+      now = card({ readerDone: false, marked: false });
+    }
+    return now;
+  });
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const begins = () => app.invoke.mock.calls.filter(([m]) => m === "browser.begin").length;
+  try {
+    draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    await within(stepItem("Invite the second reader")).findByRole("button", { name: "Continue" });
+    const item = stepItem("Invite the company reader");
+    const fold = within(item).queryByRole("button", { name: /Invite the company reader/ });
+    if (fold && fold.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
+    fireEvent.click(
+      await within(stepItem("Invite the company reader")).findByRole("button", {
+        name: "Do it again",
+      }),
+    );
+    const dialog = screen.queryByRole("dialog", { name: "Do this step again?" });
+    if (dialog) fireEvent.click(within(dialog).getByRole("button", { name: "Do it again" }));
+    await waitFor(() => expect(begins()).toBe(1));
+    now = card({ readerDone: true, marked: false });
+    await act(async () => {
+      for (const told of turnDone) told();
+    });
+    expect(
+      await within(stepItem("Invite the second reader")).findByRole("button", { name: "Continue" }),
+    ).toBeTruthy();
+    await act(async () => {});
+    expect(begins()).toBe(1);
+  } finally {
+    removeDesktop();
+  }
+});
+
+// AN ANSWER TIED WITH A STOP NEVER UNDOES IT: a check sent before Stop plan
+// that the engine answers at the Stop's own version is older than the Stop by
+// when it was sent, and is not drawn. Mutation: order answers by version
+// alone, and the stopped plan is drawn running again.
+test("a check sent before Stop and answered at its version keeps the card stopped", async () => {
+  vi.useFakeTimers();
+  const running = { ...watchPlan("next"), version: 1 };
+  const halted = { ...running, stopped: true, version: 2 };
+  let stopped = false;
+  let release: (() => void) | null = null;
+  call.mockImplementation(async (route: string) => {
+    if (route === "POST /assistant/cards/{id}/plan/stop") {
+      stopped = true;
+      return halted;
+    }
+    if (route === "POST /assistant/cards/{id}/plan/check") {
+      return new Promise((resolve) => {
+        release = () => resolve({ ...running, version: 2 });
+      });
+    }
+    return stopped ? halted : running;
+  });
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(running, true);
+    await wait(0);
+    expect(release).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Stop plan" }));
+    await wait(0);
+    expect(screen.getByText("Plan stopped")).toBeTruthy();
+    await act(async () => release!());
+    await wait(0);
+    expect(screen.queryByText("Plan stopped")).not.toBeNull();
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// WALK ME THROUGH IT LETS THE KEY GO (ADR-0186): a switch made while the plan
+// saves the key the app holds saves nothing, as Stop plan would. Mutation:
+// keep the key on a switch, or save a key the plan let go of, and the
+// identity is saved after the person took the plan into their own hands.
+test("a switch to Walk me through it while the key is being saved saves nothing", async () => {
+  let now = keyPlanOf(undefined);
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = keyPlanOf(body.mode);
+    return now;
+  });
+  installDesktop(["browser.begin", "file.taken", "file.get"]);
+  routeFile(
+    {
+      kind: "app_store_connect",
+      field: "identity:growth:app_store_connect",
+      plan: plan.plan_id,
+      step: "hand-in",
+    },
+    "-----BEGIN PRIVATE KEY-----",
+  );
+  let answer: (() => void) | null = null;
+  const saves: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://engine.test").pathname;
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "GET" && path === "/setup/integrations/app_store_connect/access") {
+        // THE SHEET'S READ is under way when the person switches.
+        await new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        return new Response(JSON.stringify(appStoreConnectIdentityAnswer("none")), { status: 200 });
+      }
+      if (method === "POST" && path.endsWith("/identity")) saves.push(String(init?.body));
+      return new Response(JSON.stringify({}), { status: 200 });
+    }),
+  );
+  try {
+    draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    fireEvent.click(await screen.findByRole("button", { name: "Proceed" }));
+    await waitFor(() => expect(answer).not.toBeNull());
+    fireEvent.click(screen.getByRole("radio", { name: /Walk me through it/ }));
+    await waitFor(() =>
+      expect(
+        waitingFile(
+          "app_store_connect",
+          "identity:growth:app_store_connect",
+          plan.plan_id,
+          "hand-in",
+        ),
+      ).toBeNull(),
+    );
+    await act(async () => answer!());
+    await act(async () => {});
+    expect(saves).toHaveLength(0);
+  } finally {
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
+// A HELD CHANGE IS PREPARED AT THE PERSON'S OWN PRESS: Prepare on a change step
+// the engine holds tells the engine it was pressed before asking, so the
+// change may be prepared. Mutation: ask without lifting the hold, and the
+// engine refuses the preparation.
+test("Prepare on a change step the engine holds lifts the hold before asking", async () => {
+  const held = {
+    ...capNext(),
+    mode: "auto" as const,
+    steps: capNext().steps.map((s) => (s.id === "cap" ? { ...s, awaits_press: true } : s)),
+  };
+  const order: string[] = [];
+  call.mockImplementation(async (route: string) => {
+    order.push(route);
+    return held;
+  });
+  const using = handlers();
+  using.ask.mockImplementation(() => order.push("ask"));
+  draw(held, { using });
+  fireEvent.click(await screen.findByRole("button", { name: "Prepare" }));
+  await waitFor(() => expect(using.ask).toHaveBeenCalledOnce());
+  expect(order.filter((r) => r !== "GET /assistant/cards/{id}/plan")).toEqual([
+    "POST /assistant/cards/{id}/plan/resume",
+    "ask",
+  ]);
+});

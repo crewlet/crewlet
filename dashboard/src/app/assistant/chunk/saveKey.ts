@@ -13,7 +13,7 @@
  */
 
 import type { AssistantPlanBrowserIdentity } from "~/contract/assistant.ts";
-import { fileSaved, readFile, type HandedFile } from "~/lib/desktop/handoff.ts";
+import { fileSaved, holds, readFile, type HandedFile } from "~/lib/desktop/handoff.ts";
 import { accessApi, refusalWords } from "~/lib/seatAccess/api.ts";
 import { broughtFromFile, saveIdentity } from "~/lib/seatAccess/identitySave.ts";
 import { RestError } from "~/protocol/rest.ts";
@@ -50,6 +50,9 @@ export async function saveHeldKey(
     }
     const brought = broughtFromFile(guide.back, guide.vendor, new File([text], file.name));
     if (!brought.ok) return { saved: false, said: `${brought.message} ${FINISH}` };
+    // A PLAN STOPPED OR WALKED THROUGH MEANWHILE let the key go: nothing is saved.
+    if (!holds(file))
+      return { saved: false, said: "The plan let go of the key, so it was not saved." };
     const { verdict } = await saveIdentity(
       { kind: file.kind, seat, lane: identity.lane },
       brought.brought,

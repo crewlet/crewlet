@@ -228,16 +228,21 @@ export function fileFilled(file: HandedFile): void {
   if (armed.delete(file.fileId)) for (const listener of listeners) listener();
 }
 
+/** Whether this tab still holds `file`: not saved, and not let go. */
+export function holds(file: HandedFile): boolean {
+  return read().some((f) => f.fileId === file.fileId);
+}
+
 /** `file`'s page saved it: the app drops its copy, and this tab lets it go. */
 export function fileSaved(file: HandedFile): void {
-  if (!read().some((f) => f.fileId === file.fileId)) return;
+  if (!holds(file)) return;
   void invokeDesktop("file.taken", { fileId: file.fileId }).catch(() => {});
   update(file.fileId, () => null);
 }
 
 /** Let go of `file` unsaved: the app lets its held copy go when its hold ends. */
 export function letGo(file: HandedFile): void {
-  if (!read().some((f) => f.fileId === file.fileId)) return;
+  if (!holds(file)) return;
   noteFile(file.scopeId, "downloaded", file.name);
   update(file.fileId, () => null);
 }

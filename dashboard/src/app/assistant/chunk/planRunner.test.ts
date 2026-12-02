@@ -14,9 +14,13 @@ import {
   mayRun,
   noteFailed,
   onRevision,
+  onRunner,
+  proceededOn,
   resetRunnerForTest,
   runnerAct,
+  runnerVersion,
   sawDone,
+  sawMarked,
   watchDelay,
   type StepFacts,
 } from "./planRunner.ts";
@@ -151,6 +155,37 @@ test("only a press on the step itself lifts the engine's hold, and a new revisio
   sawDone("p1", []);
   expect(mayRun("p1", "u", true)).toBe(false);
   expect(mayRun("p1", "v", false)).toBe(false);
+});
+
+// A MARK SEEN HOLDS THE STEP: once this view saw the engine hold a step for
+// the person's press, an answer without the mark lifts nothing; only a press
+// on the step itself or a new Proceed does. Mutation: read the hold from the
+// latest answer alone, or let a later ask lift it, and this fails.
+test("a step this view saw the engine hold waits for a press on it, whatever a later answer says", () => {
+  arm("p1", { later: ["u", "w"] });
+  sawMarked("p1", ["u", "w"]);
+  expect(mayRun("p1", "u", false)).toBe(false);
+  arm("p1", { later: ["u"] });
+  expect(mayRun("p1", "u", false)).toBe(false);
+  arm("p1", { own: ["u"] });
+  expect(mayRun("p1", "u", false)).toBe(true);
+  proceededOn("p1", 2);
+  arm("p1", { later: ["w"] });
+  expect(mayRun("p1", "w", false)).toBe(true);
+});
+
+// A NEW REVISION IS HEARD AT ONCE: forgetting the asks redraws the card, so a
+// Continue the revision calls for shows without waiting for another change.
+// Mutation: forget the asks quietly, and this fails.
+test("a new revision tells the card to draw again", () => {
+  onRevision("p1", 1);
+  let heard = 0;
+  const off = onRunner(() => heard++);
+  const before = runnerVersion();
+  onRevision("p1", 2);
+  off();
+  expect(heard).toBe(1);
+  expect(runnerVersion()).toBe(before + 1);
 });
 
 // A STEP SEEN MADE CURRENT AGAIN WAITS FOR A PRESS: a step this view saw done
