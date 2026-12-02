@@ -30,12 +30,13 @@ import {
   Button,
   Callout,
   Card,
-  ChoiceButtons,
+  ChoiceList,
   Clamp,
   Copyable,
   Stepper,
   Text,
   useMediaMatch,
+  type ChoiceListOption,
   type StepperPlanMark,
   type StepperPlanState,
 } from "@crewlethq/ui";
@@ -148,18 +149,19 @@ const MOVE_ROUTE = {
 const PLAN_FOLD = "26rem";
 
 /** The two ways to work a plan the desktop browser can do, the first recommended there. */
-const MODE_OPTIONS = [
+const MODE_OPTIONS: readonly ChoiceListOption[] = [
   {
     value: "auto",
     label: ASSISTANT_PLAN_LABEL_AUTO,
     detail: "Crewlet works each step in your browser or in Crewlet. You approve and sign in.",
+    tag: "Recommended",
   },
   {
     value: "guide",
     label: ASSISTANT_PLAN_LABEL_GUIDE,
     detail: "Step-by-step instructions and links. You do each step.",
   },
-] as const;
+];
 
 type Link = NonNullable<AssistantPlanStep["open"]>;
 
@@ -288,6 +290,11 @@ export function Plan({
   // A DONE STEP ASKED AGAIN WHILE LATER STEPS HOLD WHAT THEY RECORDED, which
   // doing it again clears: the person confirms first.
   const [reopening, setReopening] = useState<AssistantPlanStep | null>(null);
+  // Guide me asked for while a run of the plan goes on, waiting on the person's say.
+  const [leaving, setLeaving] = useState(false);
+  // The mode choice being sent, and the one made meanwhile, sent once it is answered.
+  const sending = useRef(false);
+  const queued = useRef<AssistantPlanMode | null>(null);
   const phone = useMediaMatch(PHONE_QUERY);
   const control = useAssistantControl();
   // READ LIVE in a timer: the click's closure holds the panel as it was then.
@@ -377,14 +384,29 @@ export function Plan({
       setLocal(null);
   }, [plan, local, setup]);
 
+  /** This plan's runs in the desktop browser that are still going. */
+  function liveRuns(): TurnView[] {
+    return [...runs.values()].filter(
+      (run) => run.browser?.plan_id === plan.plan_id && isOpen(run.phase),
+    );
+  }
+
   /**
    * A PLAN TAKEN BACK (Guide me, or stopped) ends its runs in progress: the
    * engine stopped them, and the app's page for each ends here.
    */
   function endRuns() {
-    for (const run of runs.values()) {
-      if (run.browser?.plan_id === plan.plan_id && isOpen(run.phase)) on.stopRun?.(run.id);
-    }
+    for (const run of liveRuns()) on.stopRun?.(run.id);
+  }
+
+  /**
+   * GUIDE ME ASKS FIRST WHILE A RUN GOES ON: a radio moves with the arrow keys,
+   * so a run is never ended by a key passing over the choice. With no run in
+   * progress the switch is immediate.
+   */
+  function pick(next: AssistantPlanMode) {
+    if (next === "guide" && mode !== "guide" && liveRuns().length > 0) setLeaving(true);
+    else void choose(next);
   }
 
   /** Do a done step again, first asking when later steps would be cleared. */
@@ -423,11 +445,20 @@ export function Plan({
     }
   }
 
-  /** Record how the person works the plan; they may change it at any time. */
+  /**
+   * Record how the person works the plan; they may change it at any time.
+   * ONE CHOICE IN FLIGHT: a choice made while one is sent waits, the latest
+   * kept, and is sent once the first is answered; the list shows it chosen.
+   */
   async function choose(next: AssistantPlanMode) {
+    setChoosing(next);
+    if (sending.current) {
+      queued.current = next;
+      return;
+    }
+    sending.current = true;
     pressed.current = true;
     setRefused("");
-    setChoosing(next);
     try {
       const chosen = await call(
         "POST /assistant/cards/{id}/plan/mode",
@@ -440,7 +471,11 @@ export function Plan({
       if (alive.current)
         setRefused(err instanceof RestError ? err.message : "This could not be done.");
     } finally {
-      if (alive.current) setChoosing(null);
+      sending.current = false;
+      const after = queued.current;
+      queued.current = null;
+      if (after !== null && after !== next && alive.current) void choose(after);
+      else if (alive.current) setChoosing(null);
     }
   }
 
@@ -586,6 +621,11 @@ export function Plan({
   const required = plan.steps.filter((s) => s.state !== "optional" && s.state !== "skipped");
   const done = required.filter((s) => s.state === "done" || s.state === "not_needed").length;
   const complete = done === required.length;
+  // A PLAN THAT STOPPED OR FINISHED asks nothing more about its mode.
+  const over = plan.stopped || complete;
+  useEffect(() => {
+    if (over) setLeaving(false);
+  }, [over]);
   const current = plan.steps.find((s) =>
     ["next", "failed", "in_progress", "checking"].includes(stateOf(s)),
   );
@@ -652,16 +692,16 @@ export function Plan({
       </div>
       {plan.revised && <Text as="p">Updated: {plan.revised.reason}</Text>}
       {browsable && !plan.stopped && !complete ? (
-        <ChoiceButtons
-          size="sm"
-          label="How to work this plan"
-          options={MODE_OPTIONS}
-          recommended="auto"
-          recommendedLabel="Recommended"
-          chosen={mode}
-          pending={choosing}
-          onChoose={(value) => void choose(value as AssistantPlanMode)}
-        />
+        // BUSY WHILE A CHOICE IS SENT, said on a box of its own: the kit's
+        // list takes no attributes beyond its own.
+        <div aria-busy={choosing !== null || undefined}>
+          <ChoiceList
+            label="How to work this plan"
+            options={MODE_OPTIONS}
+            value={choosing ?? mode}
+            onChange={(value) => pick(value as AssistantPlanMode)}
+          />
+        </div>
       ) : null}
       <Clamp height={PLAN_FOLD}>
         <Stepper
@@ -768,6 +808,19 @@ export function Plan({
           const step = reopening;
           setReopening(null);
           if (step) await move("reopen", step.id);
+        }}
+      />
+      <ConfirmModal
+        open={leaving && !over}
+        size="sm"
+        title={`Switch to ${ASSISTANT_PLAN_LABEL_GUIDE}?`}
+        message="Crewlet stops working in your browser on this step."
+        confirmLabel="Switch"
+        cancelLabel="Keep going"
+        onClose={() => setLeaving(false)}
+        onConfirm={async () => {
+          setLeaving(false);
+          if (!over) await choose("guide");
         }}
       />
     </Card>

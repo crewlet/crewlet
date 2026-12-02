@@ -12,13 +12,14 @@
 import { readFileSync } from "node:fs";
 import { AppAnnouncer } from "~/app/announcer.tsx";
 import { join } from "node:path";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
 
 import { relTime } from "~/lib/format.ts";
 import { repoRoot } from "~/test/engineFiles.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
+import { expectConsole } from "~/test/console.ts";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { FrameReadings } from "~/app/Shell.tsx";
@@ -44,13 +45,15 @@ import { conversation, reconnect, resetSessionForTest } from "./session.ts";
  * that types a follow-up asserts the thread under it was not rendered at all.
  * The real component draws everything; the wrapper only counts.
  */
-const threadRenders = vi.hoisted(() => ({ count: 0 }));
+const threadRenders = vi.hoisted(() => ({ count: 0, throws: false }));
 vi.mock("./Thread.tsx", async (importOriginal) => {
   const real = await importOriginal<typeof import("./Thread.tsx")>();
   return {
     ...real,
     Thread: (props: Parameters<typeof real.Thread>[0]) => {
       threadRenders.count += 1;
+      // A THREAD A CASE BREAKS, as a render error anywhere in it would.
+      if (threadRenders.throws) throw new Error("a thread this build cannot draw");
       return real.Thread(props);
     },
   };
@@ -75,6 +78,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  threadRenders.throws = false;
 });
 
 const json = (body: unknown, status = 200) =>
@@ -206,6 +210,66 @@ test("a question is sent with its page, streamed, and drawn with every card the 
   expect(screen.getAllByText("No open task covers it yet.").length).toBeGreaterThan(0);
   // A CHANGE WAITS ON THE PERSON, and the Ask button would say so.
   expect(assistantActivity()).toBe("waiting");
+});
+
+// A THREAD THAT CANNOT BE DRAWN keeps the panel, its composer and the ways
+// out: Try again, New conversation, and the details to copy. Mutation: take
+// the thread's boundary away, and the whole panel goes with it.
+test("a conversation that cannot be drawn says so in the panel, which starts a new one", async () => {
+  expectConsole("error", /a thread this build cannot draw/);
+  engine();
+  mount();
+  threadRenders.throws = true;
+  const box = screen.getByRole("textbox", { name: "Ask Crewlet" });
+  fireEvent.change(box, { target: { value: "Fix the flaky sign-in test" } });
+  await act(async () => {
+    fireEvent.keyDown(box, { key: "Enter" });
+  });
+  const title = await screen.findByText("This conversation could not be shown");
+  const failed = title.closest<HTMLElement>('[role="alert"]')!;
+  expect(screen.getByRole("textbox", { name: "Ask Crewlet" })).toBeTruthy();
+  expect(within(failed).getByRole("button", { name: "Copy details" })).toBeTruthy();
+  expect(within(failed).getByRole("button", { name: "Try again" })).toBeTruthy();
+
+  threadRenders.throws = false;
+  await act(async () => {
+    fireEvent.click(within(failed).getByRole("button", { name: "New conversation" }));
+  });
+  expect(screen.queryByText("This conversation could not be shown")).toBeNull();
+  expect(
+    screen.getByRole("heading", { name: /^(Hello|Good (morning|afternoon|evening)), Ada$/ }),
+  ).toBeDefined();
+});
+
+// A CONVERSATION NOT YET CREATED has no id, so New conversation changes no
+// key: the press draws the thread again itself, and focus lands on it.
+// Mutation: leave New conversation to the key, and the failure stays up.
+test("a conversation that failed before it was created starts a new one, focused", async () => {
+  expectConsole("error", /a thread this build cannot draw/);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise<Response>(() => {})),
+  );
+  mount();
+  threadRenders.throws = true;
+  const box = screen.getByRole("textbox", { name: "Ask Crewlet" });
+  fireEvent.change(box, { target: { value: "Fix the flaky sign-in test" } });
+  await act(async () => {
+    fireEvent.keyDown(box, { key: "Enter" });
+  });
+  const title = await screen.findByText("This conversation could not be shown");
+  expect(conversation().id).toBeNull();
+  const failed = title.closest<HTMLElement>('[role="alert"]')!;
+
+  threadRenders.throws = false;
+  await act(async () => {
+    fireEvent.click(within(failed).getByRole("button", { name: "New conversation" }));
+  });
+  expect(screen.queryByText("This conversation could not be shown")).toBeNull();
+  expect(
+    screen.getByRole("heading", { name: /^(Hello|Good (morning|afternoon|evening)), Ada$/ }),
+  ).toBeDefined();
+  expect(document.activeElement?.classList.contains("ask-thread-body")).toBe(true);
 });
 
 test("a follow-up typed fast under a turn with cards keeps every keystroke and renders only the composer", async () => {

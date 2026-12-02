@@ -57,14 +57,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import {
-  AppShell,
-  LayerHost,
-  SectionFrame,
-  returnFocus,
-  useMediaMatch,
-  useStoredWidth,
-} from "@crewlethq/ui";
+import { AppShell, SectionFrame, returnFocus, useMediaMatch, useStoredWidth } from "@crewlethq/ui";
 import {
   DESTINATIONS,
   WORKSPACES,
@@ -936,19 +929,7 @@ function Frame({ children, standalone }: { children: ReactNode; standalone: bool
                       : 0
                   }
                 >
-                  {/* A SHEET THE PAGE OPENS BESIDE ASK CREWLET'S COLUMN stands in
-                      the page's region, modal to the page alone, so the column
-                      the person is working a plan in stays in view and usable
-                      (`LayerHost scope="region"`). With the column closed, or
-                      over the page, a dialog is the whole window's, as ever. */}
-                  <LayerHost
-                    scope="region"
-                    label="Page"
-                    className="page-region"
-                    takes={assistantColumn ? "all" : "anchored"}
-                  >
-                    {children}
-                  </LayerHost>
+                  {children}
                 </PageCover>
               </PageContextValue.Provider>
             </PageRefusals.Provider>
@@ -985,6 +966,13 @@ function Frame({ children, standalone }: { children: ReactNode; standalone: bool
               )
             }
             peekShape={peekShape}
+            // A SHEET THE PAGE OPENS BESIDE ASK CREWLET'S COLUMN stands in the
+            // page's region, modal to the page alone, so the column the person
+            // is working a plan in stays usable. With the column closed, or
+            // over the page, a dialog is the whole window's. The kit's region
+            // wraps the content column, so a screen stays its direct child.
+            pageLabel="Page"
+            pageScope={assistantColumn ? "region" : "document"}
             // THE ASSISTANT, a third track of the frame mirroring the rail,
             // over the page's end edge below that, and the whole window on a
             // phone; see the arithmetic above. Only the whole window is a

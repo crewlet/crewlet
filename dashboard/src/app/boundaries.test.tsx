@@ -344,4 +344,33 @@ describe("the assistant's boundary", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close Ask Crewlet" }));
     expect(closed).toBe(1);
   });
+
+  // A PANEL THAT THREW HAS A WAY ON, never a raw message and a Close alone:
+  // Try again draws it afresh, Close puts it away, and the details are one
+  // press from a report. Mutation: drop the reset, and the panel stays down.
+  test("a panel that threw says so in plain words, tries again, and copies its details", async () => {
+    expectCaught(THROWN);
+    let breaks = true;
+    function Panel() {
+      if (breaks) throw new Error("model is an object, not a string");
+      return <p>The panel</p>;
+    }
+    let closed = 0;
+    render(
+      <AsideBoundary onClose={() => closed++}>
+        <Panel />
+      </AsideBoundary>,
+    );
+    const failed = screen.getByRole("alert");
+    expect(failed.textContent).toContain("Ask Crewlet could not be drawn");
+    expect(failed.textContent).not.toContain("model is an object");
+    expect(screen.getByRole("button", { name: "Copy details" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(closed).toBe(1);
+    breaks = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("The panel")).toBeTruthy();
+    // FOCUS LANDS ON THE PANEL TRY AGAIN DREW, never on the body.
+    expect(document.activeElement?.classList.contains("assistant-region")).toBe(true);
+  });
 });
