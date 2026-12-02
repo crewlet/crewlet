@@ -324,3 +324,25 @@ test("a held file is offered only by its own plan step, taken once, and let go w
   expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")).toBeNull();
   expect(takeFiles(scope).downloaded).toEqual(["AuthKey_ABC123.p8"]);
 });
+
+// A FILE ROUTED WHILE THE APP'S LIST IS ON ITS WAY is not taken for one that
+// left: the list was asked for before the app held it, so its absence there
+// says nothing. Mutation: read every routed file missing from any list as gone
+// to Downloads, and this fails.
+test("a file routed while the app's list is on its way stays held by the app", async () => {
+  let answer: (v: unknown) => void = () => {};
+  app(["file.list", "file.hold"], (method: string) =>
+    method === "file.list"
+      ? new Promise((done) => (answer = done))
+      : Promise.resolve({ held: true, until: Date.now() + FILE_HOLD_MS }),
+  );
+  keyStep();
+  const listing = readHeld();
+  receiveFile(file());
+  await eventually(() => waitingFile("app_store_connect", "private_key", "p1", "private_key"));
+  answer({ files: [] });
+  await listing;
+  expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")?.where.at).toBe(
+    "app",
+  );
+});

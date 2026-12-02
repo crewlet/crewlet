@@ -288,6 +288,9 @@ export function Plan({
   const panelOpen = useRef(control.open);
   panelOpen.current = control.open;
   const alive = useRef(true);
+  // A PRESS IN THIS CARD that may make a check step current, which the
+  // automatic check below answers once.
+  const pressed = useRef(false);
   // The integration a setup plan sets up; null for a goal plan.
   const setup = plan.source === "setup" ? (plan.kind ?? "") : null;
 
@@ -360,6 +363,7 @@ export function Plan({
   }, [plan, local, setup]);
 
   async function move(m: Move, step = "") {
+    if (m !== "check") pressed.current = true;
     setRefused("");
     if (m === "check") setLocal({ step, state: "checking" });
     // A STOPPED PLAN POINTS AT NOTHING.
@@ -386,6 +390,7 @@ export function Plan({
 
   /** Record how the person works the plan; they may change it at any time. */
   async function choose(next: AssistantPlanMode) {
+    pressed.current = true;
     setRefused("");
     setChoosing(next);
     try {
@@ -414,6 +419,7 @@ export function Plan({
 
   function doIt(step: AssistantPlanStep) {
     if (setup === null || !step.field || !step.value) return;
+    pressed.current = true;
     setLocal({ step: step.id, state: "in_progress" });
     beginFill(setup, step.field);
     goTo(step.open);
@@ -471,6 +477,7 @@ export function Plan({
     const b = step.browser;
     const ask = on.askInBrowser;
     if (!b || !ask) return;
+    pressed.current = true;
     setRefused("");
     // THE APP NEEDS THIS CLICK: the scope is asked for before anything is awaited.
     // THE BRIDGE TAKES A TITLE OF AT MOST 120 CHARACTERS.
@@ -562,15 +569,17 @@ export function Plan({
     return run && drawRun ? drawRun(run, s.run) : undefined;
   };
   // CHECKS RUN ON THEIR OWN when Crewlet works the plan: a check step that
-  // becomes current is checked once, at the press that made it current; a
-  // failed one waits for the person's Check again.
+  // becomes current is checked once, for the press in this card that made it
+  // current. A card drawn again (a reopen, a reload, another tab) never checks
+  // by itself, and a failed check waits for the person's Check again.
   const autoChecked = useRef(new Set<string>());
   const autoCheck =
     mode === "auto" && !plan.stopped && current?.kind === "check" && current.state === "next"
       ? current.id
       : null;
   useEffect(() => {
-    if (autoCheck === null || autoChecked.current.has(autoCheck)) return;
+    if (autoCheck === null || !pressed.current || autoChecked.current.has(autoCheck)) return;
+    pressed.current = false;
     autoChecked.current.add(autoCheck);
     void move("check", autoCheck);
     // `move` is this render's; the step id alone decides a check.
@@ -640,7 +649,10 @@ export function Plan({
                   plan.steps.find((f) => f.browser?.upload === s.id)?.browser?.identity ?? null
                 }
                 mode={mode}
-                onKeySaved={() => void reload()}
+                onKeySaved={() => {
+                  pressed.current = true;
+                  void reload();
+                }}
                 act={{
                   do: () => doIt(s),
                   show: () => showField(s),

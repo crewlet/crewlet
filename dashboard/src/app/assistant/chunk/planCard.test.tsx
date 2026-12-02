@@ -1199,3 +1199,54 @@ test("a live run says it needs the person, shows its page and lists what it did"
     resetPagesForTest();
   }
 });
+
+// AN AUTOMATIC CHECK ANSWERS A PRESS IN ITS CARD: choosing Let Crewlet do it
+// with a check step current checks it once, and a card drawn again on such a
+// plan (a reopen, a reload, another tab) checks nothing by itself, so no
+// throttled "Not done" follows a reopen. Mutation: check on every mount, and
+// the redrawn card checks.
+test("an automatic check runs for the press that made its step current, never on a card drawn again", async () => {
+  const checking: AssistantPlanCard = {
+    ...plan,
+    source: "goal",
+    kind: undefined,
+    steps: [
+      {
+        id: "make",
+        title: "Add the reader",
+        where: "Google Play",
+        kind: "outside",
+        state: "done",
+        outside: plan.steps[2]!.outside!,
+        browser: { sites: ["play.google.com"], url: users },
+      },
+      { id: "works", title: "The reader works", where: "Crewlet", kind: "check", state: "next" },
+    ],
+  };
+  const checks = () =>
+    call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/check").length;
+  let now: AssistantPlanCard = { ...checking, mode: "auto" };
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = { ...checking, mode: body.mode };
+    return now;
+  });
+  installDesktop(["browser.begin"]);
+  try {
+    const using = { ...handlers(), askInBrowser: vi.fn() } as typeof on;
+    draw(now, { using });
+    await waitFor(() =>
+      expect(call).toHaveBeenCalledWith("GET /assistant/cards/{id}/plan", null, expect.anything()),
+    );
+    await act(async () => {});
+    expect(checks()).toBe(0);
+    cleanup();
+
+    now = { ...checking, mode: undefined };
+    draw(now, { using });
+    const choice = await screen.findByRole("group", { name: "How to work this plan" });
+    fireEvent.click(within(choice).getByRole("button", { name: /Let Crewlet do it/ }));
+    await waitFor(() => expect(checks()).toBe(1));
+  } finally {
+    removeDesktop();
+  }
+});

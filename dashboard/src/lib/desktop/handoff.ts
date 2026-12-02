@@ -62,6 +62,13 @@ const listeners = new Set<() => void>();
 
 /** One read of the routes, shared until they change, so a render reads them as one value. */
 let cache: readonly HandedFile[] | null = null;
+/**
+ * When this page last routed a file or heard its hold, by a count that a list
+ * of the app's files is read against: a list asked for before then cannot
+ * say the file left.
+ */
+const heard = new Map<string, number>();
+let heardAt = 0;
 
 const slot = (f: Pick<HandedFile, "kind" | "field">) => `${f.kind}\u0000${f.field}`;
 
@@ -165,11 +172,13 @@ export function handFile(file: HandedFile, text?: string | null): void {
     letGo(older);
   }
   if (typeof text === "string") texts.set(file.fileId, text);
+  heard.set(file.fileId, ++heardAt);
   write([...read().filter((f) => f.fileId !== file.fileId), file]);
 }
 
 /** The app keeps `fileId` until `until` (`file.hold`'s answer). */
 export function heldUntil(fileId: string, until: number): void {
+  heard.set(fileId, ++heardAt);
   update(fileId, (f) => ({ ...f, where: { at: "app", until } }));
 }
 
@@ -261,16 +270,19 @@ export function filesOf(conversation: string): readonly HandedFile[] {
 }
 
 /**
- * The app's own list of what it holds (`file.list`): a routed file it still
- * holds keeps its time, and one it holds no more went to Downloads unseen
- * (released while this page was away).
+ * The app's own list of what it holds (`file.list`), asked for when the count
+ * of what this page had heard was `asked`: a routed file it still holds keeps
+ * its time, and one it holds no more went to Downloads unseen (released while
+ * this page was away), unless this page routed it or heard its hold after the
+ * list was asked for, which the list could not show.
  */
-export function syncHeld(files: readonly HeldFile[]): void {
+export function syncHeld(files: readonly HeldFile[], asked: number): void {
   const held = new Map(files.map((f) => [f.fileId, f]));
   let moved = false;
   const next = read().map((f): HandedFile => {
     if (f.where.at !== "app") return f;
     const now = held.get(f.fileId);
+    if (!now && (heard.get(f.fileId) ?? 0) > asked) return f;
     moved = true;
     return now
       ? { ...f, where: { at: "app", until: now.until } }
@@ -282,9 +294,10 @@ export function syncHeld(files: readonly HeldFile[]): void {
 /** Ask the app what it holds now, where it can say (`file.list`). */
 export async function readHeld(): Promise<void> {
   if (!hasDesktop("file.list")) return;
+  const asked = heardAt;
   try {
     const { files } = await invokeDesktop("file.list", {});
-    syncHeld(files);
+    syncHeld(files, asked);
   } catch {
     // THE APP COULD NOT SAY: what this tab last knew stands.
   }
@@ -339,6 +352,7 @@ export function fileText(base64: string): string | null {
 export function reloadHandoffForTest(): void {
   armed.clear();
   texts.clear();
+  heard.clear();
   cache = null;
 }
 
@@ -346,6 +360,7 @@ export function reloadHandoffForTest(): void {
 export function resetHandoffForTest(): void {
   armed.clear();
   texts.clear();
+  heard.clear();
   listeners.clear();
   cache = null;
   try {
