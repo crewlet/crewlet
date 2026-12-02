@@ -230,6 +230,9 @@
         "limits": {
           "$ref": "#/$defs/SignInLimits"
         },
+        "oidc": {
+          "$ref": "#/$defs/APIOIDC"
+        },
         "tokens": {
           "description": "The deployment's machine credentials. At least one is required once the API is served, unless founder seeds the first person.",
           "items": {
@@ -237,6 +240,49 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "APIOIDC": {
+      "additionalProperties": false,
+      "properties": {
+        "client_id": {
+          "anyOf": [
+            {
+              "maxLength": 255
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "This company's client id at the issuer: a public client with no secret, whose one redirect URI is api.external_url followed by /auth/oidc/callback. At most 255 characters.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "issuer": {
+          "anyOf": [
+            {
+              "maxLength": 2048
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The OpenID Connect issuer people sign in through, exactly as its ID tokens name it, e.g. https://id.example.com. An https URL with no query or fragment. Needs an https api.external_url.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
             "null"
           ]
         }

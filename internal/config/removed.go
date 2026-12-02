@@ -21,8 +21,6 @@ var removedKeys = map[string]string{
 	"APIAuth.disabled": "`api.auth.disabled` was removed. Remove it; every " +
 		"request now needs a credential. For local development, use " +
 		"`crewlet run -dev-principal`",
-	"APIAuth.oidc": "`api.auth.oidc` was removed. Remove it; people sign in " +
-		"with a password and two-step verification instead",
 	"APIAuth.bootstrap": "`api.auth.bootstrap` was removed. Remove it, and " +
 		"invite the first person with an `api.auth.tokens` token " +
 		"(`crewlet iam invite <address> -seat <handle>`)",

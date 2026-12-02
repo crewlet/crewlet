@@ -1728,7 +1728,7 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 			return append(config.TierWarnings(boot, c), engine.BoxCredentialWarnings(c)...)
 		},
 		// The operator's sign-in limits, refused at this node's door (ADR-0152).
-		SignInLimits: boot.API.Auth.Limits,
+		SignInLimits: boot.API.Auth.SignInLimits(),
 		// The agent seat limit set through the operate grant, which a
 		// written document is held to.
 		AgentSeatLimit: e.AgentSeatLimit,

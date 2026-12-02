@@ -77,7 +77,7 @@ func SignInPolicyOf(node string, auth *config.APIAuth, c *config.Company) SignIn
 	if c != nil {
 		company = *c
 	}
-	l := auth.Limits
+	l := auth.SignInLimits()
 	rows := limitRows(&company, signInRows)
 	for i := range rows {
 		if r, ok := l.Range(rows[i].Key); ok {
