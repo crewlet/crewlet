@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -458,7 +459,7 @@ func TestARestoreOntoAnExternalBrokerTouchesOnlyTheBackupsStreams(t *testing.T) 
 	}
 	_, err = Restore(ctx, target, RestoreOptions{From: dir})
 	if !errors.Is(err, ErrNotEmpty) || !strings.Contains(err.Error(), "every node using them must be stopped") ||
-		!strings.Contains(err.Error(), `"ACME_OTHER", which are not this engine's`) ||
+		!strings.Contains(err.Error(), `"ACME_OTHER", which is not this engine's and is left untouched`) ||
 		!strings.Contains(err.Error(), `"CREWLET_LATER", which the backup does not name and -force deletes`) {
 		t.Fatalf("a second restore = %v, want ErrNotEmpty listing the leftover streams and "+
 			"saying every node using them must stop", err)
@@ -507,6 +508,10 @@ func TestAForcedRestoreOntoTheNodesOwnBrokerReplacesEveryStream(t *testing.T) {
 	report, err := Restore(ctx, target, RestoreOptions{From: dir, DryRun: true})
 	if !errors.Is(err, ErrNotEmpty) || !slices.Equal(report.Leftover, []Leftover{{Name: "ACME_STALE", Replaced: true}}) {
 		t.Fatalf("a dry run = %v listing %+v, want ErrNotEmpty listing ACME_STALE as deleted", err, report.Leftover)
+	}
+	// ONCE: among the leftovers, not again among what the node holds.
+	if slices.Contains(report.Held, "the stream ACME_STALE") || strings.Count(err.Error(), "ACME_STALE") != 1 {
+		t.Errorf("the dry run lists ACME_STALE more than once: held %v, refusal %v", report.Held, err)
 	}
 	if _, err := Restore(ctx, target, RestoreOptions{From: dir, Force: true}); err != nil {
 		t.Fatalf("the forced restore: %v", err)
@@ -647,6 +652,17 @@ func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T)
 		t.Fatalf("release the presence lease: %v", err)
 	}
 
+	// A CLUSTER WHOSE STREAMS WERE NOT RESTORED FIRST is refused, naming them.
+	empty := restoreTarget(t, boot)
+	empty.Stream = config.Stream{Type: config.StreamNATS, URL: externaltest.Start(t, queue.MaxPayloadBytes).URL(),
+		Token: externaltest.Token}
+	onBucket(empty, bucketB.URL)
+	if _, err := Restore(ctx, empty, RestoreOptions{From: dir}); !errors.Is(err, ErrRestoreTarget) ||
+		!strings.Contains(err.Error(), "CREWLET_IAM_LOG") || !strings.Contains(err.Error(), "nats account restore") {
+		t.Fatalf("a backup without streams onto a cluster without its logs = %v, want ErrRestoreTarget "+
+			"naming the logs", err)
+	}
+
 	report, err := Restore(ctx, target, RestoreOptions{From: dir})
 	if err != nil {
 		t.Fatalf("restore a backup without streams: %v", err)
@@ -655,4 +671,89 @@ func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T)
 		t.Fatalf("the restore moved the object store record from %q, want the backed-up node's %q",
 			report.MovedObjectStore, old)
 	}
+}
+
+// BOTH STORE LOCKS ARE TAKEN IN A DIRECTORY THAT DID NOT EXIST, the node's and
+// the replicated estate's beside it: the second path's directory exists once
+// the first is made, and must not be read as one already held.
+func TestARestoreHoldsBothStoreLocksInANewDirectory(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "not", "yet")
+	node, replicated := filepath.Join(dir, "crewlet.db"), filepath.Join(dir, "crewlet-replicated.db")
+	locks := &storeLocks{held: map[string]func(){}}
+	defer locks.release()
+	if err := locks.holdExisting(false, node, replicated); err != nil {
+		t.Fatal(err)
+	}
+	if err := locks.holdNew(node, replicated); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{node, replicated} {
+		if _, held := locks.held[path]; !held {
+			t.Errorf("the restore does not hold the lock of %s", path)
+		}
+	}
+}
+
+// A DRY RUN CHANGES NOTHING ON AN EXTERNAL BROKER: reading the presence leases
+// creates no coordination bucket and leaves the lease bucket's age as it was.
+func TestADryRunOntoAnExternalBrokerChangesNothing(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e := mixedNode(t)
+	dir, _ := backUp(t, e)
+	boot := *e.boot
+	e.Stop(context.Background())
+
+	srv := externaltest.Start(t, queue.MaxPayloadBytes)
+	nc, err := nats.Connect(srv.URL(), nats.Token(externaltest.Token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	js, err := natsjs.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.CreateKeyValue(ctx, natsjs.KeyValueConfig{Bucket: kv.LeasesBucket(""), TTL: time.Minute}); err != nil {
+		t.Fatalf("create a lease bucket: %v", err)
+	}
+	streamsOn := func() map[string]time.Duration {
+		out := map[string]time.Duration{}
+		for info := range js.ListStreams(ctx).Info() {
+			out[info.Config.Name] = info.Config.MaxAge
+		}
+		return out
+	}
+	before := streamsOn()
+	target := restoreTarget(t, boot)
+	target.Stream = config.Stream{Type: config.StreamNATS, URL: srv.URL(), Token: externaltest.Token}
+	// Refused, since the lease bucket is named as the engine names its own:
+	// what is asked is that reading it changed nothing.
+	if _, err := Restore(ctx, target, RestoreOptions{From: dir, DryRun: true}); !errors.Is(err, ErrNotEmpty) {
+		t.Fatalf("a dry run onto the external broker = %v, want ErrNotEmpty over the lease bucket", err)
+	}
+	if after := streamsOn(); !maps.Equal(before, after) {
+		t.Fatalf("the dry run changed the broker's streams from %v to %v", before, after)
+	}
+}
+
+// A MANIFEST REWRITTEN WHILE THE BACKUP IS VERIFIED IS REFUSED: the checks made
+// on its first read must hold for the manifest every later step reads.
+func TestAManifestChangedDuringVerificationIsRefused(t *testing.T) {
+	t.Parallel()
+	e := mixedNode(t)
+	dir, _ := backUp(t, e)
+	boot := *e.boot
+	e.Stop(context.Background())
+
+	changed := copyBackup(t, dir)
+	target := restoreTarget(t, boot)
+	_, err := Restore(t.Context(), target, RestoreOptions{From: changed, manifestRead: func() {
+		editManifest(t, changed, func(m map[string]any) { m["node_id"] = "another-node" })
+	}})
+	if !errors.Is(err, backup.ErrUnverified) || !strings.Contains(err.Error(), "changed") {
+		t.Fatalf("a manifest changed during verification = %v, want ErrUnverified", err)
+	}
+	wroteNothing(t, target)
 }

@@ -9,9 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	natsjs "github.com/nats-io/nats.go/jetstream"
+
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
@@ -149,5 +152,41 @@ func TestRestoreRefusesAnotherNodeIdAndAMissingKey(t *testing.T) {
 	if !errors.Is(err, engine.ErrKeyMissing) || !strings.Contains(err.Error(), "fingerprints differ") {
 		t.Fatalf("a dry run onto a node holding other material under the backup's key id = %v, "+
 			"want ErrKeyMissing saying the fingerprints differ", err)
+	}
+}
+
+// THE DRY RUN LISTS A STREAM THE BACKUP DOES NOT NAME ONCE, saying what -force
+// does with it: on the node's own broker, deletes it.
+func TestRestoreDryRunListsALeftoverStreamOnce(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dir, m, boot := takeTestBackup(t, t.TempDir())
+	cfg, storePath := freshNodeConfig(t, m.NodeID, boot)
+	if _, _, err := cli(t, "restore", cfg, "-from", dir); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	broker, err := jetstream.OpenCoordination(ctx, jetstream.Config{
+		StoreDir: filepath.Join(filepath.Dir(storePath), "stream"), StoreMaxBytes: brokertest.StoreMaxBytes,
+		ServerName: m.NodeID, Replicas: 1,
+	})
+	if err != nil {
+		t.Fatalf("start the node's broker: %v", err)
+	}
+	_, err = broker.JetStream().CreateStream(ctx, natsjs.StreamConfig{Name: "ACME_STALE", Subjects: []string{"acme.stale.>"}})
+	broker.Close()
+	if err != nil {
+		t.Fatalf("create a stream the backup does not name: %v", err)
+	}
+
+	stdout, _, err := cli(t, "restore", cfg, "-from", dir, "-dry-run", "-force")
+	if err != nil {
+		t.Fatalf("restore -dry-run -force: %v", err)
+	}
+	if want := "the backup does not name the stream ACME_STALE; -force deletes it"; strings.Count(stdout, want) != 1 ||
+		strings.Count(stdout, "ACME_STALE") != 1 {
+		t.Errorf("the dry run does not list ACME_STALE once as %q:\n%s", want, stdout)
+	}
+	if !strings.Contains(stdout, "replacing the stream "+m.Streams[0].Name) {
+		t.Errorf("the dry run does not say it replaces the backup's streams:\n%s", stdout)
 	}
 }

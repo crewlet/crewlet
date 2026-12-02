@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -13,7 +14,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -77,6 +77,10 @@ type RestoreOptions struct {
 	RenameNode bool
 	// Progress receives a line per finished step; nil reports nothing.
 	Progress backup.Progress
+
+	// manifestRead, when set, runs between the manifest's first read and the
+	// verification: the seam a case rewrites the manifest through.
+	manifestRead func()
 }
 
 // RestoreReport is what a restore found and did.
@@ -144,10 +148,21 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 	if err = keysHeld(b, m); err != nil {
 		return report, err
 	}
+	if opts.manifestRead != nil {
+		opts.manifestRead()
+	}
 	v, err := VerifyBackup(ctx, opts.From, opts.Progress)
 	if err != nil {
 		return report, err
 	}
+	// EVERY LATER STEP READS THE VERIFIED MANIFEST, and the one checked above
+	// must be it: a manifest rewritten between the two reads is refused.
+	if !reflect.DeepEqual(m, v.Manifest()) {
+		return report, fmt.Errorf("%w: %s changed while the backup was being verified",
+			backup.ErrUnverified, backup.ManifestName)
+	}
+	m = v.Manifest()
+	report.Manifest = m
 	if err = fits(b, m); err != nil {
 		return report, err
 	}
@@ -176,7 +191,7 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 			return report, err
 		}
 		if broker.External() {
-			if err = noLiveNodes(ctx, b, broker); err != nil {
+			if err = noLiveNodes(ctx, broker); err != nil {
 				return report, err
 			}
 		}
@@ -184,17 +199,25 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 			if replace, report.Leftover, err = streamsToReplace(ctx, broker, m); err != nil {
 				return report, err
 			}
+			// THE BACKUP'S OWN STREAMS here; a replaced stream it does not
+			// name is listed once, among the leftovers.
 			for _, name := range replace {
-				report.Held = append(report.Held, "the stream "+name)
+				if backupNames(m, name) {
+					report.Held = append(report.Held, "the stream "+name)
+				}
 			}
 		} else if err = logsRestored(ctx, broker, m); err != nil {
 			return report, err
 		}
 	}
-	if len(report.Held) > 0 && !opts.Force {
-		return report, fmt.Errorf("%w: it holds %s. Restore onto a fresh node, or pass "+
-			"-force to replace what it holds with the backup%s%s", ErrNotEmpty,
-			words.And(report.Held), leftoverNote(report.Leftover), externalNote(broker))
+	if (len(report.Held) > 0 || len(replace) > 0) && !opts.Force {
+		holds := "its broker holds streams the backup does not name"
+		if len(report.Held) > 0 {
+			holds = "it holds " + words.And(report.Held)
+		}
+		return report, fmt.Errorf("%w: %s. Restore onto a fresh node, or pass -force to "+
+			"replace what it holds with the backup%s%s", ErrNotEmpty, holds,
+			leftoverNote(report.Leftover), externalNote(broker))
 	}
 	if opts.DryRun {
 		return report, nil
@@ -330,9 +353,23 @@ func leftoverNote(leftover []Leftover) string {
 			"name and -force deletes"
 	}
 	if len(kept) > 0 {
-		out += ". It holds " + words.And(kept) + ", which are not this engine's and are left untouched"
+		out += ". It holds " + words.And(kept) + ", which " + agree(len(kept), "is", "are") +
+			" not this engine's and " + agree(len(kept), "is", "are") + " left untouched"
 	}
 	return out
+}
+
+// agree is one or many, by n.
+func agree(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// backupNames reports whether the backup holds a snapshot of the stream name.
+func backupNames(m backup.Manifest, name string) bool {
+	return slices.ContainsFunc(m.Streams, func(s backup.StreamArtifact) bool { return s.Name == name })
 }
 
 // externalNote is what a refusal and the progress say on an external broker
@@ -543,12 +580,12 @@ func streamsToReplace(ctx context.Context, broker *jetstream.Coordination, m bac
 	replace []string, leftover []Leftover, err error) {
 	list := broker.JetStream().StreamNames(ctx)
 	for name := range list.Name() {
-		named := slices.ContainsFunc(m.Streams, func(s backup.StreamArtifact) bool { return s.Name == name })
-		goes := named || !broker.External() || enginesStream(name)
+		ours := backupNames(m, name)
+		goes := ours || !broker.External() || enginesStream(name)
 		if goes {
 			replace = append(replace, name)
 		}
-		if !named {
+		if !ours {
 			leftover = append(leftover, Leftover{Name: name, Replaced: goes})
 		}
 	}
@@ -597,28 +634,13 @@ func logsRestored(ctx context.Context, broker *jetstream.Coordination, m backup.
 
 // noLiveNodes refuses a restore onto an external broker while any node holds
 // a presence lease on it: that node is using the streams the restore replaces.
-func noLiveNodes(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination) error {
-	stores := coordinationStoresOf(b)
-	// A cluster no node ever used has no lease bucket, and opening one would
-	// create it.
-	if _, err := broker.JetStream().KeyValue(ctx, leaseBucket); errors.Is(err, natsjs.ErrBucketNotFound) {
-		return nil
-	} else if err != nil {
-		return fmt.Errorf("engine: read the presence leases on %s: %w", broker.Where(), err)
-	}
-	leases, err := kv.Open(ctx, broker.JetStream(), broker.JetStream(), stores.leases)
+// Read-only ([kv.LivePresences]), so a dry run changes nothing on the broker.
+func noLiveNodes(ctx context.Context, broker *jetstream.Coordination) error {
+	ids, err := kv.LivePresences(ctx, broker.JetStream(), "")
 	if err != nil {
 		return fmt.Errorf("engine: read the presence leases on %s: %w", broker.Where(), err)
 	}
-	live, err := leases.ListLive(ctx, coord.ClassNode)
-	if err != nil {
-		return fmt.Errorf("engine: read the presence leases on %s: %w", broker.Where(), err)
-	}
-	if len(live) > 0 {
-		ids := make([]string, 0, len(live))
-		for _, l := range live {
-			ids = append(ids, l.Owner)
-		}
+	if len(ids) > 0 {
 		slices.Sort(ids)
 		return fmt.Errorf("%w: %s holds a live presence lease for %s. Stop every node using %s "+
 			"and restore once their leases have lapsed", ErrNodesRunning, broker.Where(),
@@ -626,10 +648,6 @@ func noLiveNodes(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coo
 	}
 	return nil
 }
-
-// leaseBucket is the coordination bucket holding every node's presence lease,
-// under the prefix the engine always uses.
-const leaseBucket = "crewlet_leases"
 
 // pointObjectStore makes the restored record of which object store holds the
 // fleet's files name this node's, answering the one it named before, or empty
