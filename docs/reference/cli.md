@@ -2539,9 +2539,11 @@ every node. See
 crewlet retention verify --restore -dir /var/backups/crewlet [-cadence 720h]
 ```
 
-**The one verb here that talks to no node.** It restores the newest artefact
-under `-dir` and opens the copy, to establish that the artefact alone is enough; a running engine
-would be the thing under test testing itself.
+**The one verb here that talks to no node.** It verifies the newest artefact
+under `-dir` as [`crewlet restore`](#crewlet-restore) does (every digest, and
+whether this build can restore it), restores its store copies into a temporary
+directory and opens them, to establish that the artefact alone is enough; a
+running engine would be the thing under test testing itself.
 It writes nothing to the live store and takes no lock on it, so it is safe
 beside a running node.
 

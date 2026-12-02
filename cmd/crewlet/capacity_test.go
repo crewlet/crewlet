@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/httpx"
 )
@@ -1042,21 +1044,21 @@ func TestAReanchorThatWouldDiscardSaysSoAndOffersTheFlag(t *testing.T) {
 
 // TestVerifyRestoreExitsNonZeroPastItsCadence is what turns a lapsed restore
 // test into a failing check somebody's cron notices, rather than a paragraph
-// in a runbook nobody read.
+// in a runbook nobody read. The artefact is a real backup, verified and its
+// store copies opened.
 func TestVerifyRestoreExitsNonZeroPastItsCadence(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	taken := time.Date(2031, 3, 1, 3, 0, 0, 0, time.UTC)
-	writeArtefact(t, filepath.Join(root, "nightly"), taken)
+	_, m := takeTestBackup(t, root)
 
 	// INSIDE THE CADENCE.
 	var out strings.Builder
-	if err := verifyRestore(root, 30*24*time.Hour, taken.Add(72*time.Hour), &out); err != nil {
+	if err := verifyRestore(root, 30*24*time.Hour, m.FinishedAt.Add(72*time.Hour), &out); err != nil {
 		t.Fatalf("a three-day-old artefact was refused: %v", err)
 	}
-	// THE STORE COPY BY ITS ESTATE, as `crewlet backup` names it.
-	for _, want := range []string{"CREWLET_TRACKER_LOG", "generation 2", "sequence 918280001",
-		"STORE replicated"} {
+	// THE STORE COPY BY ITS ESTATE, as `crewlet backup` names it, opened.
+	for _, want := range []string{"CREWLET_TRACKER_LOG", "STORE replicated",
+		"opened store (replicated): integrity checked"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report never mentions %q:\n%s", want, out.String())
 		}
@@ -1064,7 +1066,7 @@ func TestVerifyRestoreExitsNonZeroPastItsCadence(t *testing.T) {
 
 	// PAST IT.
 	out.Reset()
-	err := verifyRestore(root, 30*24*time.Hour, taken.Add(40*24*time.Hour), &out)
+	err := verifyRestore(root, 30*24*time.Hour, m.FinishedAt.Add(40*24*time.Hour), &out)
 	if err == nil {
 		t.Fatal("a forty-day-old artefact passed a thirty-day cadence — a lapsed " +
 			"restore test that exits zero is a paragraph in a runbook")
@@ -1074,27 +1076,25 @@ func TestVerifyRestoreExitsNonZeroPastItsCadence(t *testing.T) {
 	}
 }
 
-// TestAnArtefactWithNoDomainPositionCannotBeVerified: a restore replays from
-// that sequence, so an artefact without one is not restorable whatever else it
-// contains.
-func TestAnArtefactWithNoDomainPositionCannotBeVerified(t *testing.T) {
+// AN ARTEFACT THAT DOES NOT VERIFY FAILS THE CHECK, however new: a store copy
+// damaged in place keeps its size, so only its digest tells.
+func TestAnArtefactThatDoesNotVerifyFailsTheCheck(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dir := filepath.Join(root, "nightly")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	dir, m := takeTestBackup(t, root)
+	path := filepath.Join(dir, m.Stores[0].File)
+	body, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ := json.Marshal(map[string]any{
-		"taken_at": time.Now().UTC(), "finished_at": time.Now().UTC(),
-		"node_id": "node-0", "engine_version": "dev",
-	})
-	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), body, 0o600); err != nil {
+	body[len(body)/2] ^= 0xff
+	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	if err := verifyRestore(root, time.Hour, time.Now().UTC(), &out); err == nil {
-		t.Fatal("an artefact naming no domain position was verified — a restore " +
-			"has no sequence to replay from")
+	err = verifyRestore(root, time.Hour, m.FinishedAt, &out)
+	if !errors.Is(err, backup.ErrUnverified) {
+		t.Fatalf("a damaged artefact = %v, want backup.ErrUnverified", err)
 	}
 }
 
@@ -1112,33 +1112,6 @@ func TestADirectoryWithNoManifestIsDebrisRatherThanABackup(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "debris") {
 		t.Errorf("the refusal does not say what such a directory is: %v", err)
-	}
-}
-
-// writeArtefact lays down one finished backup.
-func writeArtefact(t *testing.T, dir string, at time.Time) {
-	t.Helper()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	body, err := json.Marshal(map[string]any{
-		"taken_at": at, "finished_at": at.Add(2 * time.Minute),
-		"node_id": "node-0", "engine_version": "dev",
-		"stores": []map[string]any{{
-			"estate": "replicated", "bytes": 10415140864,
-			"migrations": []string{"0001_the_state_log_lands.sql"},
-		}},
-		"domains": map[string]any{
-			"CREWLET_TRACKER_LOG": map[string]any{
-				"stream": "CREWLET_TRACKER_LOG", "generation": 2, "seq": 918280001,
-			},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), body, 0o600); err != nil {
-		t.Fatal(err)
 	}
 }
 

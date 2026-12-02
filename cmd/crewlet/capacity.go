@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -1003,7 +1004,10 @@ func retentionVerify(args []string, stdout, stderr io.Writer) error {
 // Monthly gives four of those windows of margin.
 const defaultRestoreCadence = 30 * 24 * time.Hour
 
-// verifyRestore opens the newest artefact under root and reports what it found.
+// verifyRestore verifies the newest artefact under root as a restore would
+// ([engine.VerifyBackup]: every digest, and whether this build can restore it),
+// restores its store copies into a temporary directory and opens them, and
+// reports what it found.
 func verifyRestore(root string, cadence time.Duration, now time.Time,
 	stdout io.Writer) error {
 
@@ -1016,13 +1020,24 @@ func verifyRestore(root string, cadence time.Duration, now time.Time,
 			"directory without one is the debris of a run that did not finish "+
 			"rather than a partial backup", root)
 	}
-	manifest, err := readManifest(newest)
+	ctx := context.Background()
+	progress := func(line string) { fmt.Fprintln(stdout, line) }
+	v, err := engine.VerifyBackup(ctx, newest, progress)
 	if err != nil {
 		return err
 	}
+	scratch, err := os.MkdirTemp("", "crewlet-restore-verify-")
+	if err != nil {
+		return fmt.Errorf("make a temporary directory to restore the store copies into: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	if err := v.OpenStores(ctx, scratch, progress); err != nil {
+		return err
+	}
+	manifest := v.Manifest()
 
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(w, "ARTEFACT\t%s\t\n", newest)
+	fmt.Fprintf(w, "\nARTEFACT\t%s\t\n", newest)
 	fmt.Fprintf(w, "TAKEN\t%s\tby %s\n", stampOrDash(manifest.TakenAt), manifest.NodeID)
 	fmt.Fprintf(w, "ENGINE\t%s\t\n", manifest.EngineVersion)
 	for _, store := range manifest.Stores {
@@ -1039,11 +1054,6 @@ func verifyRestore(root string, cadence time.Duration, now time.Time,
 
 	age := now.Sub(finished)
 	fmt.Fprintf(stdout, "\nThe newest artefact is %s old.\n", age.Round(time.Minute))
-	if len(manifest.Domains) == 0 {
-		return errors.New("the manifest names no domain position, so a restore " +
-			"has no sequence to replay from, so this artefact cannot be verified " +
-			"as restorable")
-	}
 	if age > cadence {
 		// NON-ZERO PAST THE CADENCE, which is what turns a lapsed
 		// restore test into a failing check somebody's cron notices
@@ -1056,22 +1066,10 @@ func verifyRestore(root string, cadence time.Duration, now time.Time,
 	return nil
 }
 
-// restoreManifest is the manifest as this command reads it.
+// restoreManifest is what this command reads of a manifest to find the newest
+// artefact; [engine.VerifyBackup] reads the rest.
 type restoreManifest struct {
-	TakenAt       time.Time `json:"taken_at"`
-	FinishedAt    time.Time `json:"finished_at"`
-	NodeID        string    `json:"node_id"`
-	EngineVersion string    `json:"engine_version"`
-	Stores        []struct {
-		Estate     string   `json:"estate"`
-		Bytes      int64    `json:"bytes"`
-		Migrations []string `json:"migrations"`
-	} `json:"stores"`
-	Domains map[string]struct {
-		Stream     string `json:"stream"`
-		Generation uint32 `json:"generation"`
-		Seq        uint64 `json:"seq"`
-	} `json:"domains"`
+	FinishedAt time.Time `json:"finished_at"`
 }
 
 // newestArtefact is the most recently finished backup under root.
