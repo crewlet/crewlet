@@ -2,7 +2,23 @@
 
 - **Status:** accepted
 - **Authority:** `internal/api/authapi`
-- **Enforced-by:** nothing
+- **Enforced-by:**
+  - `internal/oidc.TestAnIDTokenIsRefusedForEachReason`
+  - `internal/oidc.TestTheAuthorizationRequestCarriesTheS256ChallengeOfTheFlightsVerifier`
+  - `internal/oidc.TestAPlainChallengeIsRefusedAtTheTokenEndpoint`
+  - `internal/oidc.TestDiscoveryRefusesAnIssuerThisEngineCannotSignInWith`
+  - `internal/api/authapi.TestEveryReturnThatIsNotTheFlightsSignsNobodyIn`
+  - `internal/api/authapi.TestASignInThroughTheIssuerOpensThePasswordsSession`
+  - `internal/api/authapi.TestASubjectNoPersonHoldsSignsNobodyIn`
+  - `internal/api/authapi.TestAnInvitationRedeemedThroughTheIssuerLinksItsSubjectForItsOwnAddress`
+  - `internal/api/authapi.TestTwoCompaniesUnderOneIssuerNeverResolveEachOthersSubject`
+  - `internal/api/authapi.TestAStepUpAfterAnIssuersSignInAsksTheEnginesOwnFactor`
+  - `internal/api/authapi.TestAnIssuersSessionCannotEnrolOrReplaceASecondFactor`
+  - `internal/api/authapi.TestAPersonLinksTheirOwnAccountThroughTheSessionThatAsked`
+  - `internal/iamdomain.TestARedemptionThroughTheIssuerHoldsItsLink`
+  - `internal/iamdomain.TestALinkIsADirectoryValueWithOneHolder`
+  - `internal/config.TestAnIssuerBlockThatCannotBeTrustedIsRefused`
+  - `internal/config.TestAnIssuerHoldsEverySessionToAWeek`
 - **Cost-when-tried:** the provider sign-in this engine carried until September 2026 trusted the provider for more than identity (a group claim mapped to grants, the provider's `acr` and `auth_time` taken as a step-up, a deactivation probe and refresh-token custody per person), and its removal deleted about 14,700 lines across `internal/oidc`, `internal/api/authapi`, `internal/iamdomain` and `internal/config`
 - **Tag-status:** unreleased
 
