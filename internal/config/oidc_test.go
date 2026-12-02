@@ -63,6 +63,8 @@ func TestAnIssuerBlockThatCannotBeTrustedIsRefused(t *testing.T) {
 			func(b *Bootstrap) {
 				b.API.Auth.OIDC.Issuer = "https://id.example.com/" + strings.Repeat("a", MaxExternalURLLength)
 			}},
+		{"an internationalized host not in its ASCII form", "api.auth.oidc.issuer", "ASCII form",
+			func(b *Bootstrap) { b.API.Auth.OIDC.Issuer = "https://émetteur.example.com" }},
 		{"client id alone", "api.auth.oidc.issuer", "required",
 			func(b *Bootstrap) { b.API.Auth.OIDC.Issuer = "" }},
 		{"issuer alone", "api.auth.oidc.client_id", "required",

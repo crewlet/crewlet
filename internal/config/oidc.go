@@ -1,10 +1,13 @@
 package config
 
 import (
+	"errors"
 	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/oidc"
 )
 
 // APIOIDC is the one OpenID Connect issuer this node signs people in through
@@ -17,7 +20,7 @@ import (
 type APIOIDC struct {
 	// Issuer is the issuer's identifier, exactly as its ID tokens carry it in
 	// `iss`. It is compared byte for byte, so it is never normalised.
-	Issuer string `yaml:"issuer,omitempty" json:"issuer,omitempty" js:"maxlen=2048" desc:"The OpenID Connect issuer people sign in through, exactly as its ID tokens name it, e.g. https://id.example.com. An https URL with no query or fragment. Needs an https api.external_url."`
+	Issuer string `yaml:"issuer,omitempty" json:"issuer,omitempty" js:"maxlen=2048" desc:"The OpenID Connect issuer people sign in through, exactly as its ID tokens name it, e.g. https://id.example.com. An https URL in printable ASCII with no query or fragment (an internationalized host in its ASCII form). Needs an https api.external_url."`
 
 	// ClientID is this company's client at the issuer: a public client with no
 	// secret, which redirects only to api.external_url + /auth/oidc/callback.
@@ -91,28 +94,13 @@ func (o APIOIDC) validate(path, apiPath Path, api API) error {
 	return p.err()
 }
 
-// checkIssuer holds the issuer to OpenID Connect's shape for it: an https URL
-// with a host and no query, fragment or user information.
+// checkIssuer holds the issuer to OpenID Connect's shape for it, through the
+// relying party's own check ([oidc.CheckIssuer]), so the file and the engine
+// can never disagree on an issuer.
 func checkIssuer(p *problems, path Path, raw string) {
-	if n := utf8.RuneCountInString(raw); n > MaxExternalURLLength {
-		p.add(path, ErrOutOfRange, "is %d characters, past %d", n, MaxExternalURLLength)
-		return
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		p.add(path, ErrShape, "%q is not a URL: %v", raw, err)
-		return
-	}
-	if u.Scheme != "https" || u.Hostname() == "" {
-		p.add(path, ErrShape, "%q must be an https URL with a host, as OpenID Connect "+
-			"requires of an issuer", raw)
-	}
-	if u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(raw, "?#") {
-		p.add(path, ErrShape, "%q has a query or fragment, which an issuer never "+
-			"carries", raw)
-	}
-	if u.User != nil {
-		p.add(path, ErrShape, "%q carries user information. Remove it", raw)
+	var refused *oidc.IssuerRefusal
+	if err := oidc.CheckIssuer(raw); errors.As(err, &refused) {
+		p.add(path, ErrShape, "%q %s", raw, refused.Said)
 	}
 }
 

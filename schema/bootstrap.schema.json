@@ -278,7 +278,7 @@
               "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
             }
           ],
-          "description": "The OpenID Connect issuer people sign in through, exactly as its ID tokens name it, e.g. https://id.example.com. An https URL with no query or fragment. Needs an https api.external_url.",
+          "description": "The OpenID Connect issuer people sign in through, exactly as its ID tokens name it, e.g. https://id.example.com. An https URL in printable ASCII with no query or fragment (an internationalized host in its ASCII form). Needs an https api.external_url.",
           "type": [
             "string",
             "number",

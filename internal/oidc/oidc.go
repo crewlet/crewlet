@@ -17,7 +17,10 @@
 // returns with its flight's ([Flight.StateMatches], constant time) before it
 // redeems anything, and [RelyingParty.Redeem] exchanges the code with the
 // verifier at the token endpoint and verifies the ID token in the answer. The
-// access and refresh tokens in that answer are neither kept nor logged.
+// access and refresh tokens in that answer are neither kept nor logged. A code
+// is redeemed once because the issuer spends it (RFC 6749 section 4.1.2): this
+// package keeps no record of the codes it redeemed, so a replayed return is
+// refused by the issuer's invalid_grant, and the caller spends its flight.
 //
 // # What an ID token must be
 //
@@ -194,7 +197,7 @@ type RelyingParty struct {
 // New builds a relying party, refusing settings it could never sign in with.
 // It reads nothing from the issuer.
 func New(s Settings) (*RelyingParty, error) {
-	if err := checkIssuer(s.Issuer); err != nil {
+	if err := CheckIssuer(s.Issuer); err != nil {
 		return nil, err
 	}
 	if s.ClientID == "" {
@@ -220,13 +223,41 @@ func New(s Settings) (*RelyingParty, error) {
 	}, nil
 }
 
-// checkIssuer holds an issuer to Core 1.0's shape: https, a host, and no
-// query, fragment or user information.
-func checkIssuer(issuer string) error {
+// MaxIssuerLength bounds an issuer: the 2048 characters every external address
+// the engine takes is held to (internal/config's MaxExternalURLLength).
+const MaxIssuerLength = 2048
+
+// IssuerRefusal is an issuer refused for its shape, Said in words a
+// configuration refusal quotes after the issuer.
+type IssuerRefusal struct{ Issuer, Said string }
+
+func (e *IssuerRefusal) Error() string {
+	return fmt.Sprintf("oidc: the issuer %q %s", e.Issuer, e.Said)
+}
+
+// CheckIssuer holds an issuer to Core 1.0's shape (section 2): https, a host,
+// no query, fragment or user information, and printable ASCII, since `iss` is
+// compared byte for byte: an internationalized host is written in its ASCII
+// form, as the issuer's own tokens carry it. The one check, which config uses.
+func CheckIssuer(issuer string) error {
+	refuse := func(said string) error { return &IssuerRefusal{Issuer: issuer, Said: said} }
+	if len(issuer) > MaxIssuerLength {
+		return refuse(fmt.Sprintf("is %d characters, past %d", len(issuer), MaxIssuerLength))
+	}
+	for i := 0; i < len(issuer); i++ {
+		if issuer[i] <= ' ' || issuer[i] > '~' {
+			return refuse("holds a space or a character outside printable ASCII: write an " +
+				"internationalized host in its ASCII form, as the issuer's tokens name it")
+		}
+	}
 	u, err := url.Parse(issuer)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil ||
-		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return fmt.Errorf("oidc: the issuer %q is not an https URL without a query or fragment", issuer)
+	switch {
+	case err != nil || u.Scheme != "https" || u.Hostname() == "":
+		return refuse("must be an https URL with a host, as OpenID Connect requires of an issuer")
+	case u.User != nil:
+		return refuse("carries user information, which an issuer never does")
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(issuer, "?#"):
+		return refuse("has a query or fragment, which an issuer never carries")
 	}
 	return nil
 }
@@ -281,9 +312,22 @@ func challengeOf(verifier string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
+// Prompt is what the issuer is asked of the person (Core 1.0 section 3.1.2.1).
+type Prompt string
+
+const (
+	// PromptDefault asks nothing: the issuer may answer from a session it
+	// already holds for the browser.
+	PromptDefault Prompt = ""
+	// PromptLogin asks the issuer to have the person sign in again, so an
+	// account linked is one they prove now, not whichever the browser holds.
+	PromptLogin Prompt = "login"
+)
+
 // AuthorizationURL is where a flight sends the person: the issuer's
-// authorization endpoint, carrying the flight's state, nonce and challenge.
-func (rp *RelyingParty) AuthorizationURL(ctx context.Context, f Flight) (string, error) {
+// authorization endpoint, carrying the flight's state, nonce and challenge,
+// and prompt where one is asked.
+func (rp *RelyingParty) AuthorizationURL(ctx context.Context, f Flight, prompt Prompt) (string, error) {
 	if !f.wellFormed() {
 		return "", &Refusal{Reason: ReasonFlight}
 	}
@@ -304,6 +348,9 @@ func (rp *RelyingParty) AuthorizationURL(ctx context.Context, f Flight) (string,
 	q.Set("nonce", f.Nonce)
 	q.Set("code_challenge", challengeOf(f.Verifier))
 	q.Set("code_challenge_method", MethodS256)
+	if prompt != PromptDefault {
+		q.Set("prompt", string(prompt))
+	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil
 }

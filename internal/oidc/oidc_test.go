@@ -69,7 +69,7 @@ func (r rig) begin(t *testing.T, p oidctest.Person) (oidc.Flight, oidctest.Callb
 	if err != nil {
 		t.Fatal(err)
 	}
-	at, err := r.rp.AuthorizationURL(context.Background(), f)
+	at, err := r.rp.AuthorizationURL(context.Background(), f, oidc.PromptDefault)
 	if err != nil {
 		t.Fatalf("AuthorizationURL: %v", err)
 	}
@@ -351,7 +351,7 @@ func TestDiscoveryRefusesAnIssuerThisEngineCannotSignInWith(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			at, err := r.rp.AuthorizationURL(context.Background(), f)
+			at, err := r.rp.AuthorizationURL(context.Background(), f, oidc.PromptDefault)
 			if !errors.Is(err, oidc.ErrUnusable) || !errors.Is(err, oidc.ErrUnreachable) {
 				t.Errorf("AuthorizationURL answered %q, %v; want ErrUnusable, which is ErrUnreachable", at, err)
 			}
@@ -374,18 +374,18 @@ func TestAFailedDiscoveryIsReadAgainOnlyAfterItsFloor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.rp.AuthorizationURL(context.Background(), f); !errors.Is(err, oidc.ErrUnusable) {
+	if _, err := r.rp.AuthorizationURL(context.Background(), f, oidc.PromptDefault); !errors.Is(err, oidc.ErrUnusable) {
 		t.Fatalf("a wrong document answered %v", err)
 	}
 	r.issuer.Document(nil)
-	if _, err := r.rp.AuthorizationURL(context.Background(), f); !errors.Is(err, oidc.ErrUnusable) {
+	if _, err := r.rp.AuthorizationURL(context.Background(), f, oidc.PromptDefault); !errors.Is(err, oidc.ErrUnusable) {
 		t.Errorf("within the floor answered %v, want the kept failure", err)
 	}
 	if n := r.issuer.Served("/.well-known/openid-configuration"); n != 1 {
 		t.Errorf("discovery read %d times within the floor, want once", n)
 	}
 	r.clock.advance(10 * time.Second)
-	if _, err := r.rp.AuthorizationURL(context.Background(), f); err != nil {
+	if _, err := r.rp.AuthorizationURL(context.Background(), f, oidc.PromptDefault); err != nil {
 		t.Errorf("past the floor answered %v, want the corrected document", err)
 	}
 }
@@ -446,7 +446,7 @@ func TestTheAuthorizationRequestCarriesTheS256ChallengeOfTheFlightsVerifier(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	at, err := r.rp.AuthorizationURL(context.Background(), f)
+	at, err := r.rp.AuthorizationURL(context.Background(), f, oidc.PromptDefault)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,6 +468,30 @@ func TestTheAuthorizationRequestCarriesTheS256ChallengeOfTheFlightsVerifier(t *t
 	}
 	if strings.Contains(at, f.Verifier) || strings.Contains(strings.ToLower(at), "plain") {
 		t.Errorf("the authorization request carries the verifier or plain: %s", at)
+	}
+	if q.Has("prompt") {
+		t.Errorf("a request that asks nothing carries prompt=%q", q.Get("prompt"))
+	}
+}
+
+// A REQUEST THAT ASKS THE PERSON TO SIGN IN AGAIN SAYS SO, as linking an
+// account does: prompt=login, so the account linked is the one proved now.
+func TestARequestThatAsksASignInAgainCarriesPromptLogin(t *testing.T) {
+	r := newRig(t)
+	f, err := oidc.NewFlight(r.clock.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, err := r.rp.AuthorizationURL(context.Background(), f, oidc.PromptLogin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := u.Query().Get("prompt"); got != "login" {
+		t.Errorf("prompt = %q, want login", got)
 	}
 }
 
@@ -548,7 +572,7 @@ func TestAFlightTheEngineDidNotMintIsRefusedBeforeAnythingIsSent(t *testing.T) {
 			if _, err := r.rp.Redeem(context.Background(), f, cb.Code); reasonOf(err) != oidc.ReasonFlight {
 				t.Errorf("Redeem answered %v, want the flight refused", err)
 			}
-			if _, err := r.rp.AuthorizationURL(context.Background(), f); reasonOf(err) != oidc.ReasonFlight {
+			if _, err := r.rp.AuthorizationURL(context.Background(), f, oidc.PromptDefault); reasonOf(err) != oidc.ReasonFlight {
 				t.Errorf("AuthorizationURL answered %v, want the flight refused", err)
 			}
 			if n := r.issuer.Served("/token"); n != 0 {
@@ -626,7 +650,7 @@ func TestAnUnreachableIssuerIsAFaultAndARefusalIsNot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := rp.AuthorizationURL(context.Background(), f); !errors.Is(err, oidc.ErrUnreachable) ||
+		if _, err := rp.AuthorizationURL(context.Background(), f, oidc.PromptDefault); !errors.Is(err, oidc.ErrUnreachable) ||
 			errors.Is(err, oidc.ErrUnusable) {
 			t.Errorf("AuthorizationURL answered %v, want ErrUnreachable alone", err)
 		}
@@ -705,6 +729,10 @@ func TestNewRefusesSettingsItCouldNeverSignInWith(t *testing.T) {
 		{"an issuer with a query", func(s *oidc.Settings) { s.Issuer = "https://issuer.example.com/?realm=acme" }},
 		{"an issuer with a fragment", func(s *oidc.Settings) { s.Issuer = "https://issuer.example.com/#x" }},
 		{"an issuer with user information", func(s *oidc.Settings) { s.Issuer = "https://u@issuer.example.com" }},
+		{"an internationalized host not in its ASCII form", func(s *oidc.Settings) { s.Issuer = "https://émetteur.example.com" }},
+		{"an issuer too long", func(s *oidc.Settings) {
+			s.Issuer = "https://issuer.example.com/" + strings.Repeat("a", oidc.MaxIssuerLength)
+		}},
 		{"no client id", func(s *oidc.Settings) { s.ClientID = "" }},
 		{"an http redirect", func(s *oidc.Settings) { s.RedirectURL = "http://acme.example.com/auth/oidc/callback" }},
 		{"no client", func(s *oidc.Settings) { s.Client = nil }},
