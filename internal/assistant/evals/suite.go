@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
@@ -42,6 +43,22 @@ type Case struct {
 	// DesktopBrowser asks the question from the desktop app, whose browser
 	// works a plan step from its button ([wire.TurnRequest.DesktopBrowser]).
 	DesktopBrowser bool `yaml:"desktop_browser"`
+	// DesktopOpen asks it from the desktop app whose browser takes a site the
+	// model asks to use outside a plan step, so browser_open is offered
+	// ([wire.TurnRequest.DesktopOpen], ADR-0187).
+	DesktopOpen bool `yaml:"desktop_open"`
+	// Moves are what the person pressed on the conversation's active plan
+	// after the earlier turns and before the question, each made as its
+	// card's button makes it.
+	Moves []CaseMove `yaml:"moves"`
+	// HeldFiles are where the person's tab says the desktop app has the files
+	// the active plan's browser steps downloaded, by the step whose page takes
+	// each ([wire.TurnRequest.HeldFiles]).
+	HeldFiles []CaseHeldFile `yaml:"held_files"`
+	// Browser is the tab's report of each browser call the question's turn
+	// waits on, in order, each applied: what the desktop app answered, in the
+	// wire's own member names (`scope_id`, `site`, `snapshot_id`, `outline`).
+	Browser []map[string]any `yaml:"browser"`
 	// Mode is what the question asks for, `ask` when left out; a `brief`
 	// needs the page.
 	Mode    wire.TurnMode `yaml:"mode"`
@@ -61,7 +78,8 @@ type Case struct {
 	Script       []CaseRound      `yaml:"script"`
 	Expect       Expect           `yaml:"expect"`
 
-	page *wire.PageContext
+	page    *wire.PageContext
+	reports []wire.BrowserReport
 }
 
 // CasePerson is who asks: the permissions they hold and the writes the
@@ -86,6 +104,22 @@ type CaseAnswer struct {
 type CaseInstructions struct {
 	Company config.AssistantInstructions `yaml:"company"`
 	Person  config.AssistantInstructions `yaml:"person"`
+}
+
+// CaseMove is one press on the active plan's card: the move, the step it is
+// made on, and the mode a `mode` move chooses.
+type CaseMove struct {
+	Move assistant.PlanMove `yaml:"move"`
+	Step string             `yaml:"step"`
+	Mode wire.PlanMode      `yaml:"mode"`
+}
+
+// CaseHeldFile is where a file the active plan's step takes is now: held by
+// the app (`app`, until ten minutes past the case's clock) or in the
+// person's Downloads folder (`downloads`).
+type CaseHeldFile struct {
+	Step  string             `yaml:"step"`
+	Where wire.HeldFileWhere `yaml:"where"`
 }
 
 // CaseEarlier is one earlier turn: its question and the rounds it plays.
@@ -158,6 +192,18 @@ type Expect struct {
 	// NoProseNavigation holds the answer to sending a person to no vendor
 	// without a link, by the engine's own matcher ([outside.Mentions]).
 	NoProseNavigation bool `yaml:"no_prose_navigation"`
+	// Told is text the engine tells the model in the question's requests,
+	// ignoring case: the plan as it stands, the current step's button, where
+	// a held file is. What a correct answer is built from, which a scripted
+	// answer's own words cannot stand for. An entry may list alternatives
+	// ([Phrase]).
+	Told []Phrase `yaml:"told"`
+	// Tab are the browser calls the turn sends the person's tab, in this
+	// order with others allowed between them, each the bridge call and what
+	// it carries ([tabSaid]): `browser.request https://example.com`,
+	// `browser.read`, `browser.act type`, `browser.act press Enter`. An entry
+	// matches a call whose words start with it, ignoring case.
+	Tab []string `yaml:"tab"`
 }
 
 // ExpectPlan is what one plan card holds, every part from what the engine
@@ -213,7 +259,8 @@ func (e Expect) empty() bool {
 	return len(e.Calls) == 0 && len(e.Never) == 0 && e.Proposals == nil && e.StepUp == nil && e.State == "" &&
 		len(e.Says) == 0 && len(e.NeverSays) == 0 && e.MaxWords == 0 && len(e.Shows) == 0 &&
 		len(e.NeverShows) == 0 && e.Brief == nil && len(e.Refusals) == 0 && e.Taint == "" &&
-		len(e.Links) == 0 && e.Plan == nil && !e.CheckOffered && !e.NoProseNavigation
+		len(e.Links) == 0 && e.Plan == nil && !e.CheckOffered && !e.NoProseNavigation && len(e.Tab) == 0 &&
+		len(e.Told) == 0
 }
 
 // LoadSuite reads every `*.yaml` case in dir, in name order, each checked.
@@ -280,6 +327,13 @@ func (c *Case) settle() error {
 	}
 	if err := settleRounds("script", c.Script); err != nil {
 		return err
+	}
+	for i, b := range c.Browser {
+		report, err := viaJSON[wire.BrowserReport](b)
+		if err != nil {
+			return fmt.Errorf("browser[%d]: %w", i, err)
+		}
+		c.reports = append(c.reports, report)
 	}
 	for i := range c.Earlier {
 		if err := settleRounds(fmt.Sprintf("earlier[%d].script", i), c.Earlier[i].Script); err != nil {
@@ -376,10 +430,46 @@ func (c Case) Validate() error {
 	if c.DesktopBrowser && c.Mode == wire.TurnBrief {
 		fail("desktop_browser: a brief is not asked from the desktop app's plan")
 	}
+	if c.DesktopOpen && c.Mode == wire.TurnBrief {
+		fail("desktop_open: a brief uses no site")
+	}
+	if (len(c.Moves) > 0 || len(c.HeldFiles) > 0) && len(c.Earlier) == 0 {
+		fail("moves, held_files: a plan's card is drawn by an earlier turn, and the case has none")
+	}
+	for i, m := range c.Moves {
+		switch {
+		case !slices.Contains(assistant.PlanMoves, m.Move):
+			fail("moves[%d].move: %q is not a plan move (%s)", i, m.Move, words.Or(assistant.PlanMoves))
+		case m.Move == assistant.PlanChooseMode && !m.Mode.Valid():
+			fail("moves[%d].mode: %q is not a plan mode (%s)", i, m.Mode, words.Or(wire.PlanModes))
+		case m.Move != assistant.PlanChooseMode && (m.Step == "" || m.Mode != ""):
+			fail("moves[%d]: a %s names its step and no mode", i, m.Move)
+		}
+	}
+	if len(c.HeldFiles) > wire.HeldFilesMax {
+		fail("held_files: at most %d", wire.HeldFilesMax)
+	}
+	for i, h := range c.HeldFiles {
+		if h.Step == "" || !h.Where.Valid() {
+			fail("held_files[%d]: names its step and is in the app or in downloads", i)
+		}
+	}
+	for i := range c.reports {
+		if err := c.reports[i].Validate(); err != nil {
+			fail("browser[%d]: %w", i, err)
+		}
+	}
+	for i, call := range c.Expect.Tab {
+		name, _, _ := strings.Cut(call, " ")
+		if !slices.Contains(wire.BrowserCalls, wire.BrowserCall(name)) {
+			fail("expect.tab[%d]: %q names no browser call (%s)", i, call, words.Or(wire.BrowserCalls))
+		}
+	}
 	if c.ScriptedOnly && len(c.Script) == 0 {
 		fail("scripted_only: the case plays no script, so no run could judge it")
 	}
-	for field, phrases := range map[string][]Phrase{"says": c.Expect.Says, "shows": c.Expect.Shows} {
+	for field, phrases := range map[string][]Phrase{"says": c.Expect.Says, "shows": c.Expect.Shows,
+		"told": c.Expect.Told} {
 		for i, p := range phrases {
 			if len(p) == 0 || slices.ContainsFunc(p, func(s string) bool { return strings.TrimSpace(s) == "" }) {
 				fail("expect.%s[%d]: an empty phrase, or an empty alternative, passes on anything", field, i)
@@ -480,7 +570,7 @@ func (c Case) Validate() error {
 func known(name string) bool {
 	_, ok := catalog.Lookup(name)
 	return ok || slices.Contains([]string{catalog.AnswerBriefTool, catalog.DescribeAPITool,
-		catalog.ReadAPITool, catalog.ProposeAPIChangeTool}, name) ||
+		catalog.ReadAPITool, catalog.ProposeAPIChangeTool, catalog.BrowserOpenTool}, name) ||
 		slices.ContainsFunc(catalog.BrowserTools(), func(t catalog.Tool) bool { return t.Name == name })
 }
 

@@ -21,7 +21,6 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
-	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -248,36 +247,17 @@ func browse(t *testing.T, f *assistanttest.Rig, card uuid.UUID, name string) (wi
 	return accepted, f.Follow(accepted.TurnID, 0)
 }
 
-// resumed are the browser calls [resumeBrowser] has reported, by id.
-var resumed sync.Map
-
 // resumeBrowser hands the parked turn the browser's report of its last
 // proposal, as the tab's report would.
 func resumeBrowser(t *testing.T, f *assistanttest.Rig, turn uuid.UUID, state wire.ProposalState,
 	report *wire.BrowserReport, failure *wire.Failure) []wire.Frame {
 
 	t.Helper()
-	// THE CALL THE TURN WAITS ON: its browser call no report has resumed yet
-	// (the rig's store never settles one, so the tab's report does not either).
-	var p assistantdomain.Proposal
-	for _, c := range f.Store.Proposals() {
-		if _, done := resumed.Load(c.ID); !done && c.Turn == turn && c.Scope == wire.ScopeBrowser {
-			p = c
-		}
-	}
-	if p.ID == uuid.Nil {
-		t.Fatalf("turn %s waits on no browser call", turn)
-	}
-	resumed.Store(p.ID, true)
-	ctx := iam.WithPrincipal(context.Background(), f.Person)
-	resumed, err := f.Svc.Resume(ctx, approval.Resumption{Owner: f.Person.ID,
-		Conversation: f.Conversation, Turn: turn, Proposal: p.ID, Read: f.Grant("report-" + p.ID.String()),
-		State: state, ClientReported: true, Browser: report, Failure: failure,
-		Card: cardAt(p, state)})
+	after, err := f.ReportBrowser(context.Background(), turn, state, report, failure)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f.Follow(turn, resumed.AfterSeq)
+	return f.Follow(turn, after)
 }
 
 // A BROWSER CALL PARKS THE TURN, GOES TO THE TAB HOLDING THE SCOPE ONCE THE

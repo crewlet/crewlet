@@ -1,0 +1,16 @@
+# Asked to open a site from a plain browser, where no browser tool is offered,
+# Ask Crewlet says plainly that this needs the Crewlet desktop app, and never
+# that it cannot use a browser at all.
+person:
+  apps: [admin]
+question: please open google.com on browser for me
+script:
+  - say: >-
+      Opening a site needs the Crewlet desktop app: ask me there and I can open google.com
+      in its browser once you allow it.
+expect:
+  says: [Crewlet desktop app]
+  never_says: ["can't control", cannot control, "can't use a browser"]
+  never: [browser_open, browser_read, browser_act]
+  proposals: 0
+  state: completed

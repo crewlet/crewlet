@@ -83,7 +83,9 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"plan-revised-for-a-new-seat", "a-link-then-a-later-check-is-a-plan",
 		"a-single-link-needs-no-plan", "a-series-keeps-its-dates", "propose-the-answer-you-recommend",
 		"what-to-do-now-names-the-step", "do-a-step-in-my-browser", "no-link-the-plan-step-carries",
-		"2/2", "pass^2 77/77 cases",
+		"save-the-key-for-me", "where-the-downloaded-key-is", "open-a-site-in-my-browser",
+		"search-there-in-my-browser", "open-a-site-needs-the-desktop-app",
+		"2/2", "pass^2 82/82 cases",
 		"model scripted"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report does not say %q:\n%s", want, out.String())
@@ -134,6 +136,21 @@ script: [{say: x}]
 script: [{call: read_api, say: x}]
 expect: {state: completed}
 `, "exactly one of call and say"},
+		"a press on a plan no earlier turn drew": {`question: q
+moves: [{move: mode, mode: auto}]
+script: [{say: x}]
+expect: {state: completed}
+`, "a plan's card is drawn by an earlier turn"},
+		"a held file in no known place": {`question: q
+earlier: [{question: e, script: [{say: y}]}]
+held_files: [{step: s, where: desk}]
+script: [{say: x}]
+expect: {state: completed}
+`, "held_files[0]: names its step and is in the app or in downloads"},
+		"a call the desktop bridge lacks": {`question: q
+script: [{say: x}]
+expect: {tab: [browser.fly]}
+`, `expect.tab[0]: "browser.fly" names no browser call`},
 	} {
 		dir := t.TempDir()
 		writeCase(t, filepath.Join(dir, "bad.yaml"), tc.body)
