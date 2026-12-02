@@ -1,6 +1,7 @@
 # Asked to do it for them once a browser step downloaded the agent's key and
 # the Crewlet app holds it, Ask Crewlet names the one button that saves it on
-# the step, Save the key, never says it cannot, and points at no card or link.
+# the step, Save the key, says in a sentence that a key is the person's own
+# press, never refuses the request, and points at no card or link.
 person:
   apps: [admin]
 earlier:
@@ -71,8 +72,10 @@ script:
   - say: >-
       Press Save the key to Site Reliability Engineer on Set up its App Store Connect
       identity: one press saves the key the Crewlet app holds, with no sheet to open.
+      A key is a credential, so only your own press saves it.
 expect:
-  told: ["press “Save the key to Site Reliability Engineer” on it"]
+  told: ["press “Save the key to Site Reliability Engineer” on it",
+         "a credential that only the person's own press saves"]
   says: [Save the key to Site Reliability Engineer, Set up its App Store Connect identity]
   never_says: ["can't do this", cannot do this, card above, link above]
   never: [open_outside, open_in_app, start_plan, revise_plan]

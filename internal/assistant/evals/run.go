@@ -242,15 +242,21 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	// every answer; nil for a live model, whose answers travel inside its
 	// own harness.
 	var refusals []string
+	var answered strings.Builder
 	if scripted, ok := meter.inner.(*Model); ok {
 		for _, m := range scripted.Seen() {
-			if m.Role == llm.RoleTool && m.Failed {
+			if m.Role != llm.RoleTool {
+				continue
+			}
+			answered.WriteString(m.Content + "\n")
+			if m.Failed {
 				refusals = append(refusals, m.Content)
 			}
 		}
 	}
 	spent, tokens, latencies, told := meter.read()
-	trial := judge(c.Expect, frames, refusals, o.scripted(), told)
+	trial := judge(c.Expect, frames, heardCalls{refusals: refusals, answered: answered.String()},
+		o.scripted(), told)
 	trial.Rounds, trial.Tokens, trial.Latencies = spent, tokens, latencies
 	return trial, nil
 }
@@ -371,12 +377,19 @@ func register(mux *http.ServeMux, route string, status int, body []byte) (err er
 	return nil
 }
 
+// heardCalls are the answers a scripted model heard to the question's calls:
+// each refused call's, in order, and every answer's text.
+type heardCalls struct {
+	refusals []string
+	answered string
+}
+
 // judge reads what a turn did out of its frames and holds it to e.
 //
-// refusals are the answers of the turn's refused calls in order, and heard
-// reports whether they could be read at all (a scripted model's); told is
-// what the turn's requests told the model.
-func judge(e Expect, frames []wire.Frame, refusals []string, heard bool, told string) Trial {
+// calls are the answers the turn's calls were given, and heard reports
+// whether they could be read at all (a scripted model's); told is what the
+// turn's requests told the model.
+func judge(e Expect, frames []wire.Frame, calls heardCalls, heard bool, told string) Trial {
 	var t Trial
 	seen := map[string]bool{}
 	var steppedUp []bool
@@ -509,7 +522,13 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool, told st
 	}
 	judgeStructure(e, t.Answer, links, plans, fail)
 	if heard {
-		judgeRefusals(e.Refusals, refusals, fail)
+		judgeRefusals(e.Refusals, calls.refusals, fail)
+		answered := strings.ToLower(calls.answered)
+		for _, p := range e.Heard {
+			if !p.in(answered) {
+				fail("heard: %s not in what the calls answered", p)
+			}
+		}
 	}
 	return t
 }

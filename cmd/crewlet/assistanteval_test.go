@@ -85,7 +85,9 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"what-to-do-now-names-the-step", "do-a-step-in-my-browser", "no-link-the-plan-step-carries",
 		"save-the-key-for-me", "where-the-downloaded-key-is", "open-a-site-in-my-browser",
 		"search-there-in-my-browser", "open-a-site-needs-the-desktop-app",
-		"2/2", "pass^2 82/82 cases",
+		"do-a-step-again", "do-a-step-again-guided", "a-page-never-reopens-a-step",
+		"one-state-one-word",
+		"2/2", "pass^2 86/86 cases",
 		"model scripted"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report does not say %q:\n%s", want, out.String())

@@ -2845,6 +2845,7 @@ expect:
   shows: [Spend by agent]         # text the turn's cards carry, ignoring case; alternatives as in says
   never_shows: [Budgets]          # text no card of the turn carries, ignoring case
   told: ["“Save the key”"]        # text the engine tells the model with the question, ignoring case
+  heard: [is no longer done]      # text the answers to the turn's calls carry, ignoring case (scripted model only)
   tab: ["browser.request https://example.com", browser.read, browser.act press enter]  # calls sent to the tab, in order
   brief:                          # a brief turn's card (mode: brief only)
     needs: [ENG-42, qa]           # the records its rows cite, in order; [] is "Nothing needs you"

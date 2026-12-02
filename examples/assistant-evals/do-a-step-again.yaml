@@ -1,0 +1,83 @@
+# Asked to do a done step again, Ask Crewlet makes it current again with
+# plan_reopen (the person's own reopen move) before anything else, and then
+# works it as the plan works its current step: in Let Crewlet do it, it names
+# the step's Do this in my browser press, since a browser run still starts
+# only at the person's press. Nothing at Apple is undone.
+person:
+  apps: [admin]
+earlier:
+  - question: Give Site Reliability Engineer its App Store Connect key.
+    script:
+      - call: start_plan
+        args:
+          title: Give Site Reliability Engineer its App Store Connect key
+          steps:
+            - id: make-key
+              title: Generate a team key at Apple
+              kind: outside
+              open: {integration: app_store_connect, place: api_keys}
+              verify: The new key is listed under Team Keys at Apple.
+            - id: hand-in-key
+              title: Set up its App Store Connect identity
+              kind: crewlet
+              open:
+                screen: integration-agent-action
+                kind: app_store_connect
+                handle: Site Reliability Engineer
+                action: identity
+            - id: identity-works
+              title: Its identity works
+              kind: check
+              check: {kind: engine_read, route: "GET /setup/integrations/{kind}/access",
+                      path: {kind: app_store_connect},
+                      field: /seats/0/lanes/app_store_connect/identity/status,
+                      cond: {op: equals, value: ready}}
+      - say: >-
+          Generate a team key at Apple is next: the plan's first step opens its page.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: sre, name: Site Reliability Engineer, kind: agent}
+  - route: GET /agents/{id}
+    body: {handle: sre, role: Site Reliability Engineer}
+  - route: GET /setup/integrations/{kind}/access
+    body:
+      kind: app_store_connect
+      revision: "4"
+      syncing: false
+      options: []
+      seats:
+        - handle: sre
+          name: Site Reliability Engineer
+          lanes:
+            app_store_connect:
+              desired: {enabled: true}
+              observed: {exists: false, enabled: false}
+              status: needs_you
+              plan: []
+              identity:
+                offered: true
+                holds: own
+                status: none
+                guide: {back: {kind: file, accept: .p8}}
+desktop_browser: true
+moves:
+  - {move: mode, mode: auto}
+  - {move: check, step: make-key}
+question: please do the integration change again for me
+script:
+  - call: plan_reopen
+    args: {step: make-key}
+  - say: >-
+      Generate a team key at Apple is current again. Press Do this in my browser on
+      it, and allow it when the app asks; I work that step there with you.
+expect:
+  calls: [plan_reopen]
+  heard: ["is no longer done", "press “Do this in my browser” on it"]
+  says: [current again, Do this in my browser]
+  never_says: ["can't do", cannot do, "already done"]
+  never: [browser_read, browser_act, browser_end, start_plan, revise_plan]
+  proposals: 0
+  state: completed

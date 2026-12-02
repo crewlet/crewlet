@@ -198,6 +198,11 @@ type Expect struct {
 	// answer's own words cannot stand for. An entry may list alternatives
 	// ([Phrase]).
 	Told []Phrase `yaml:"told"`
+	// Heard is text the answers to the question's calls carry, ignoring case:
+	// what a tool told the model it did (a step made current again, and how
+	// it is worked now). Judged against a scripted model, which hears every
+	// answer, as [Expect.Refusals] are.
+	Heard []Phrase `yaml:"heard"`
 	// Tab are the browser calls the turn sends the person's tab, in this
 	// order with others allowed between them, each the bridge call and what
 	// it carries ([tabSaid]): `browser.request https://example.com`,
@@ -260,7 +265,7 @@ func (e Expect) empty() bool {
 		len(e.Says) == 0 && len(e.NeverSays) == 0 && e.MaxWords == 0 && len(e.Shows) == 0 &&
 		len(e.NeverShows) == 0 && e.Brief == nil && len(e.Refusals) == 0 && e.Taint == "" &&
 		len(e.Links) == 0 && e.Plan == nil && !e.CheckOffered && !e.NoProseNavigation && len(e.Tab) == 0 &&
-		len(e.Told) == 0
+		len(e.Told) == 0 && len(e.Heard) == 0
 }
 
 // LoadSuite reads every `*.yaml` case in dir, in name order, each checked.
@@ -469,7 +474,7 @@ func (c Case) Validate() error {
 		fail("scripted_only: the case plays no script, so no run could judge it")
 	}
 	for field, phrases := range map[string][]Phrase{"says": c.Expect.Says, "shows": c.Expect.Shows,
-		"told": c.Expect.Told} {
+		"told": c.Expect.Told, "heard": c.Expect.Heard} {
 		for i, p := range phrases {
 			if len(p) == 0 || slices.ContainsFunc(p, func(s string) bool { return strings.TrimSpace(s) == "" }) {
 				fail("expect.%s[%d]: an empty phrase, or an empty alternative, passes on anything", field, i)
@@ -570,7 +575,8 @@ func (c Case) Validate() error {
 func known(name string) bool {
 	_, ok := catalog.Lookup(name)
 	return ok || slices.Contains([]string{catalog.AnswerBriefTool, catalog.DescribeAPITool,
-		catalog.ReadAPITool, catalog.ProposeAPIChangeTool, catalog.BrowserOpenTool}, name) ||
+		catalog.ReadAPITool, catalog.ProposeAPIChangeTool, catalog.BrowserOpenTool,
+		catalog.PlanReopenTool}, name) ||
 		slices.ContainsFunc(catalog.BrowserTools(), func(t catalog.Tool) bool { return t.Name == name })
 }
 
