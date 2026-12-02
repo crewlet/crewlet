@@ -114,7 +114,29 @@ export function StepUpHost() {
   return <StepUpDialog onDone={done} />;
 }
 
-function StepUpDialog({ onDone }: { onDone: (confirmed: boolean) => void }) {
+/** The step-up ceremony's state: the person's answers, its wait, and the engine's refusal. */
+interface Ceremony {
+  password: string;
+  setPassword: (v: string) => void;
+  code: string;
+  setCode: (v: string) => void;
+  busy: boolean;
+  refusal: string | null;
+  needsCode: boolean;
+  showCode: boolean;
+  ready: boolean;
+  login: string;
+  confirm: () => Promise<void>;
+}
+
+/**
+ * THE ONE CEREMONY, wherever it is drawn: the global dialog (the default for
+ * every refused request) and a surface that asks inline for its own request
+ * (a plan step saving a key, `RequestOptions.confirmStepUp`). `onDone` hears
+ * true once the engine accepted the proof, false once there is nothing left
+ * to confirm (the session itself was refused).
+ */
+function useCeremony(onDone: (confirmed: boolean) => void): Ceremony {
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -159,38 +181,34 @@ function StepUpDialog({ onDone }: { onDone: (confirmed: boolean) => void }) {
       setBusy(false);
     }
   }
+  return {
+    password,
+    setPassword,
+    code,
+    setCode,
+    busy,
+    refusal,
+    needsCode,
+    showCode,
+    ready,
+    login,
+    confirm,
+  };
+}
 
+/** The ceremony's fields: the account, the password, the code where one is held, and the refusal. */
+function CeremonyFields({ c }: { c: Ceremony }) {
   return (
-    <Modal
-      open
-      title="Confirm it’s you"
-      icon={<ShieldUserGlyph size="md" />}
-      onClose={() => onDone(false)}
-      dismissable={!busy}
-      closeDisabledReason={STILL_WORKING}
-      size="sm"
-      stackBody
-      onSubmit={() => void confirm()}
-      footer={
-        <>
-          <Button variant="ghost" onClick={() => onDone(false)} disabled={busy}>
-            Cancel
-          </Button>
-          <Button type="submit" variant="primary" disabled={busy || !ready}>
-            {busy ? "Confirming" : "Confirm"}
-          </Button>
-        </>
-      }
-    >
+    <>
       {/* THE ACCOUNT THIS PASSWORD BELONGS TO, for a password manager. A
           password form with no username field reads to one as a new login,
           and it offers to save it. Bitwarden's offer is a bar over the top
           right of the page that renders blank here, so it sat invisible over
           the assistant's drawer and took every press there. Named, the
           confirmation matches the login the manager already holds. */}
-      <input hidden readOnly type="text" name="username" autoComplete="username" value={login} />
+      <input hidden readOnly type="text" name="username" autoComplete="username" value={c.login} />
       <Text as="p" variant="body">
-        Enter your password{needsCode ? " and a code from your app" : ""} to continue.
+        Enter your password{c.needsCode ? " and a code from your app" : ""} to continue.
       </Text>
       <FormField label="Password">
         {(field) => (
@@ -201,15 +219,15 @@ function StepUpDialog({ onDone }: { onDone: (confirmed: boolean) => void }) {
             autoComplete="current-password"
             autoFocus
             width="full"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            value={c.password}
+            onChange={(e) => c.setPassword(e.target.value)}
           />
         )}
       </FormField>
-      {showCode && (
+      {c.showCode && (
         <FormField
           label="Code"
-          optional={!needsCode}
+          optional={!c.needsCode}
           helper="The current code from your app, or a recovery code."
         >
           {(field) => (
@@ -219,17 +237,83 @@ function StepUpDialog({ onDone }: { onDone: (confirmed: boolean) => void }) {
               autoComplete="one-time-code"
               spellCheck={false}
               width="full"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
+              value={c.code}
+              onChange={(e) => c.setCode(e.target.value)}
             />
           )}
         </FormField>
       )}
-      {refusal && (
+      {c.refusal && (
         <Callout variant="danger" role="alert">
-          {refusal}
+          {c.refusal}
         </Callout>
       )}
+    </>
+  );
+}
+
+/** The ceremony's two buttons, Cancel and Confirm. */
+function CeremonyButtons({
+  c,
+  onCancel,
+  size,
+}: {
+  c: Ceremony;
+  onCancel: () => void;
+  size?: "small";
+}) {
+  return (
+    <>
+      <Button variant="ghost" size={size} onClick={onCancel} disabled={c.busy}>
+        Cancel
+      </Button>
+      <Button type="submit" variant="primary" size={size} disabled={c.busy || !c.ready}>
+        {c.busy ? "Confirming" : "Confirm"}
+      </Button>
+    </>
+  );
+}
+
+/**
+ * The ceremony inline, for the one request a surface confirms where it is
+ * (`RequestOptions.confirmStepUp`): a plan step saving a key asks here rather
+ * than opening a dialog over the panel it is in. `onDone` as [useCeremony].
+ */
+export function StepUpForm({ onDone }: { onDone: (confirmed: boolean) => void }) {
+  const c = useCeremony(onDone);
+  return (
+    <form
+      className="step-up-form"
+      aria-label="Confirm it’s you"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void c.confirm();
+      }}
+    >
+      <CeremonyFields c={c} />
+      <span className="step-up-form-actions">
+        <CeremonyButtons c={c} onCancel={() => onDone(false)} size="small" />
+      </span>
+    </form>
+  );
+}
+
+function StepUpDialog({ onDone }: { onDone: (confirmed: boolean) => void }) {
+  const c = useCeremony(onDone);
+  return (
+    <Modal
+      open
+      title="Confirm it’s you"
+      icon={<ShieldUserGlyph size="md" />}
+      onClose={() => onDone(false)}
+      dismissable={!c.busy}
+      closeDisabledReason={STILL_WORKING}
+      size="sm"
+      stackBody
+      onSubmit={() => void c.confirm()}
+      footer={<CeremonyButtons c={c} onCancel={() => onDone(false)} />}
+    >
+      <CeremonyFields c={c} />
     </Modal>
   );
 }
