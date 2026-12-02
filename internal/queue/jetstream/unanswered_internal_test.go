@@ -34,8 +34,8 @@ type stallingJS struct {
 	err    error
 }
 
-// speak stops stalling and reports how many times it was asked: the
-// fall-through is reached by EXHAUSTION, so more than one request went out.
+// speak stops stalling and reports how many times it was asked: at least one
+// unanswered probe reached the fake before the create decided.
 func (s *stallingJS) speak() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
