@@ -131,11 +131,11 @@ func TestAStepsMarksLastAsLongAsThePlanNamesIt(t *testing.T) {
 // how a step is verified is the plan's sentence, never the model's memory of
 // it. On a plan the person proceeded with Let Ask Crewlet do it, a key the app
 // holds is saved by the dashboard itself, the model never handling it, so
-// asked to do it for them the model says so and names no press; a plan
-// written after outside text saves it only at the person's Continue; and
-// walked through, it is the person's own press. Mutation: drop the verify,
-// name a press for the plan's own save, or let a tainted plan save by
-// itself, and this fails.
+// asked to do it for them the model says so and names no press; a step the
+// model's own reopen made current, and a plan written after outside text,
+// save it only at the person's Continue; and walked through, it is the
+// person's own press. Mutation: drop the verify, name a press for the plan's
+// own save, or let a reopen or a tainted plan save by itself, and this fails.
 func TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey(t *testing.T) {
 	t.Parallel()
 	card := wire.PlanCard{Title: "Fix the key", Mode: wire.PlanAuto, Steps: []wire.PlanStep{
@@ -161,6 +161,12 @@ func TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey(t *testing.T) {
 	}
 	if strings.Contains(next, "press “"+wire.PlanLabelOpen) || strings.Contains(next, "“"+wire.PlanLabelDone+"”") {
 		t.Errorf("the key's step names a press the running plan does not show: %q", next)
+	}
+	reopened := held
+	reopened.Reopened = true
+	if next := plan.Next(card, reopened); !strings.Contains(next, "press “"+wire.PlanLabelContinue+"” on it") ||
+		strings.Contains(next, "by itself, asking") {
+		t.Errorf("a key step the model made current again reads %q, want the person's Continue", next)
 	}
 	tainted := card
 	tainted.Taint = provenance.SourceWebPage

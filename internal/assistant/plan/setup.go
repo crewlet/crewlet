@@ -554,6 +554,10 @@ func Current(plan wire.PlanCard) (wire.PlanStep, bool) {
 type Asked struct {
 	Desktop bool
 	Held    map[string]wire.HeldFileWhere
+	// Reopened says the model's own plan_reopen just made the current step
+	// current again, which arms no step the dashboard works by itself: it
+	// waits for the person's Continue.
+	Reopened bool
 }
 
 // Next is what the person does now on plan, in the card's own words, as the
@@ -642,7 +646,14 @@ func running(plan wire.PlanCard, s wire.PlanStep, at Asked, identity *wire.PlanB
 	resume := "; where the step offers " + quote(wire.PlanLabelContinue) + " or " +
 		quote(wire.PlanLabelRetry) + " instead (it was stopped, refused, or the page was opened " +
 		"again), that one press picks it up"
+	waits := "press " + quote(wire.PlanLabelContinue) + " on it: a step you made current again " +
+		"starts only at the person's own press"
 	switch {
+	case at.Reopened && s.Kind == wire.PlanOutside && s.Browser != nil:
+		return waits + ", and the app then asks them to allow it", true
+	case at.Reopened && identity != nil && at.Held[s.ID] == wire.HeldInApp:
+		return waits + ", which saves the key the browser step downloaded as " + identity.Agent +
+			"'s " + identity.LaneName + " identity. You never see or handle the key", true
 	case s.Kind == wire.PlanOutside && s.Browser != nil:
 		return "the dashboard works it in the person's desktop browser by itself, with nothing to " +
 			"press: the app asks them to allow the step and every risky action in it, and they " +
