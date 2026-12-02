@@ -7,12 +7,15 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
+	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/oidc"
@@ -25,8 +28,9 @@ type RelyingParty interface {
 	// Issuer is the issuer exactly as configured.
 	Issuer() string
 
-	// AuthorizationURL is where a browser is sent to sign in for f.
-	AuthorizationURL(ctx context.Context, f oidc.Flight) (string, error)
+	// AuthorizationURL is where a browser is sent to sign in for f, asked
+	// prompt of the issuer.
+	AuthorizationURL(ctx context.Context, f oidc.Flight, prompt oidc.Prompt) (string, error)
 
 	// Redeem exchanges the code the issuer returned for f and verifies the
 	// ID token, answering who the issuer says is at the keyboard.
@@ -73,6 +77,11 @@ func (s *Service) StartIssuer(w http.ResponseWriter, r *http.Request) {
 		noIssuer(w)
 		return
 	}
+	adm, admitted := s.admitIssuer(w, r)
+	if !admitted {
+		return
+	}
+	defer adm.ticket.Release()
 	body, err := httpjson.ReadBody(w, r, MaxLoginBodyBytes)
 	if err != nil {
 		httpjson.Refuse(w, err)
@@ -94,7 +103,7 @@ func (s *Service) StartIssuer(w http.ResponseWriter, r *http.Request) {
 		if !iam.ValidLoginFor(iam.KindPerson, invited.Login) || len(invited.Name) > iamdomain.MaxName {
 			httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody,
 				map[string]string{"detail": "Choose a login of lowercase words joined " +
-					"by dots, like jane.doe, and a name of at most 256 characters."})
+					"by dots, like jane.doe, and a name of at most 256 bytes."})
 			return
 		}
 		// A LOGIN SOMEBODY HOLDS is refused now, in the words a redemption by
@@ -113,7 +122,19 @@ func (s *Service) StartIssuer(w http.ResponseWriter, r *http.Request) {
 		f = flight{Purpose: purposeInvite, Invitation: held.ID, Secret: invited.Secret,
 			Login: invited.Login, Name: invited.Name}
 	}
-	s.beginFlight(w, r, f)
+	s.beginFlight(w, r, f, oidc.PromptDefault)
+}
+
+// issuerAttempt is the subject a sign-in through the issuer meets the curve
+// under: it names nobody, so the curve is its source's attempts through the
+// issuer, the per-source admission a password's sign-in meets.
+const issuerAttempt = "(sign-in through the issuer)"
+
+// admitIssuer runs the sign-in curve for a start or a return through the
+// issuer, answering its admission or false once it has written the refusal.
+func (s *Service) admitIssuer(w http.ResponseWriter, r *http.Request) (admission, bool) {
+	return s.admit(w, r, credential.Attempt{Source: s.sourceOf(r), Subject: issuerAttempt},
+		types.FailIssuer)
 }
 
 // LinkIssuer begins linking the signed-in person's own account at the issuer
@@ -139,13 +160,16 @@ func (s *Service) LinkIssuer(w http.ResponseWriter, r *http.Request) {
 				"signed in as yourself."})
 		return
 	}
+	// PROMPT=LOGIN: the account linked is the one the person proves now, never
+	// whichever the browser already holds a session at the issuer for.
 	s.beginFlight(w, r, flight{Purpose: purposeLink, Person: principal.ID.String(),
-		Lineage: v.Bearer.Lineage.String()})
+		Lineage: v.Bearer.Lineage.String()}, oidc.PromptLogin)
 }
 
 // beginFlight mints f's protocol values, seals it in the browser and answers
 // the issuer's address.
-func (s *Service) beginFlight(w http.ResponseWriter, r *http.Request, f flight) {
+func (s *Service) beginFlight(w http.ResponseWriter, r *http.Request, f flight,
+	prompt oidc.Prompt) {
 	minted, err := oidc.NewFlight(s.now())
 	if err != nil {
 		log.ErrorContext(r.Context(), "api_issuer_flight_failed", "error", err)
@@ -153,7 +177,7 @@ func (s *Service) beginFlight(w http.ResponseWriter, r *http.Request, f flight) 
 		return
 	}
 	f.State, f.Nonce, f.Verifier, f.Began = minted.State, minted.Nonce, minted.Verifier, minted.Began
-	where, err := s.issuer.AuthorizationURL(r.Context(), minted)
+	where, err := s.issuer.AuthorizationURL(r.Context(), minted, prompt)
 	if err != nil {
 		issuerUnavailable(w, r, err)
 		return
@@ -226,50 +250,50 @@ const (
 // the browser on a dashboard screen whatever happened.
 //
 // UNGUARDED: the flight cookie and the ID token are its credential, and the
-// state binds the two. Its query carries the code and state and is logged
-// nowhere; the answer sets no Referer anywhere. The flight is spent whatever
-// the outcome, so a code is redeemed at most once per flight.
+// state binds the two. It meets the sign-in curve before anything is read. Its
+// query carries the code and state and is logged nowhere; the answer sends no
+// Referer. A return whose state is not the flight's leaves the flight in place,
+// so a stray or forged one cannot end a sign-in in progress; once the state
+// matches the flight is spent, so a code is redeemed at most once per flight.
 func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	if s.issuer == nil {
 		land(w, r, landSignIn, outcomeFlightLost)
 		return
 	}
-	f, held := s.takeFlight(w, r)
+	gate := newNavigation()
+	adm, admitted := s.admitIssuer(gate, r)
+	if !admitted {
+		gate.arrive(w, r, landSignIn, landSignIn)
+		return
+	}
+	defer adm.ticket.Release()
+	f, held := s.readFlight(r)
 	landing := landSignIn
 	if held && f.Purpose == purposeLink {
 		landing = landAccount
 	}
 	query := r.URL.Query()
-	switch {
-	case !held:
-		s.issuerFailed(r)
-		land(w, r, landing, outcomeFlightLost)
+	if !held || !f.protocol().StateMatches(query.Get("state")) {
+		s.refuseReturn(w, r, adm, landing, outcomeFlightLost, "no flight, or not the flight's state")
 		return
+	}
+	http.SetCookie(w, flightCookie(""))
+	switch {
 	case query.Get("error") != "":
 		log.InfoContext(r.Context(), "api_issuer_returned_error", "purpose", string(f.Purpose))
 		land(w, r, landing, outcomeCancelled)
 		return
 	case query.Get("iss") != "" && query.Get("iss") != s.issuer.Issuer():
 		// RFC 9207: an answer naming another issuer is not this flight's.
-		s.issuerFailed(r)
-		log.WarnContext(r.Context(), "api_issuer_answer_refused", "reason", "iss parameter")
-		land(w, r, landing, outcomeRefused)
-		return
-	case !f.protocol().StateMatches(query.Get("state")):
-		s.issuerFailed(r)
-		log.WarnContext(r.Context(), "api_issuer_answer_refused", "reason", "state")
-		land(w, r, landing, outcomeFlightLost)
+		s.refuseReturn(w, r, adm, landing, outcomeRefused, "iss parameter")
 		return
 	}
 	identity, err := s.issuer.Redeem(r.Context(), f.protocol(), query.Get("code"))
 	var refused *oidc.Refusal
 	switch {
 	case errors.As(err, &refused):
-		s.issuerFailed(r)
-		log.WarnContext(r.Context(), "api_issuer_answer_refused",
-			"reason", string(refused.Reason), "issuer_error", refused.IssuerError)
-		land(w, r, landing, outcomeRefused)
+		s.refuseReturn(w, r, adm, landing, outcomeRefused, string(refused.Reason)+" "+refused.IssuerError)
 		return
 	case err != nil:
 		if errors.Is(err, oidc.ErrUnusable) {
@@ -289,7 +313,7 @@ func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 	nav := newNavigation()
 	switch f.Purpose {
 	case purposeSignIn:
-		s.signInThroughIssuer(nav, r, blind)
+		s.signInThroughIssuer(nav, r, adm, blind)
 		nav.arrive(w, r, landSignedIn, landing)
 	case purposeInvite:
 		s.redeemThroughIssuer(nav, r, f, identity, blind)
@@ -298,22 +322,35 @@ func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 		s.linkThroughIssuer(nav, r, f, blind)
 		nav.arrive(w, r, landAccount+"?issuer=linked", landing)
 	default:
-		s.issuerFailed(r)
-		land(w, r, landing, outcomeFlightLost)
+		s.refuseReturn(w, r, adm, landing, outcomeFlightLost, "a flight of no purpose this build knows")
+		return
+	}
+	if nav.status == http.StatusOK {
+		adm.ticket.Succeed()
 	}
 }
 
-// issuerFailed counts a sign-in through the issuer that opened no session,
-// against its source, as every failed sign-in is counted.
-func (s *Service) issuerFailed(r *http.Request) {
-	s.audit.Failed(r.Context(), authevents.Failure{Source: s.sourceOf(r), Method: types.FailIssuer})
+// refuseReturn lands a return the callback refused on its screen, counted as
+// a failed sign-in.
+func (s *Service) refuseReturn(w http.ResponseWriter, r *http.Request, adm admission,
+	landing, outcome, reason string) {
+
+	s.issuerRefused(r, adm)
+	log.WarnContext(r.Context(), "api_issuer_answer_refused", "reason", reason)
+	land(w, r, landing, outcome)
 }
 
-// takeFlight opens the flight this browser holds and deletes its cookie,
-// whatever it held: a flight is spent by the return that reads it.
-func (s *Service) takeFlight(w http.ResponseWriter, r *http.Request) (flight, bool) {
+// issuerRefused counts a sign-in through the issuer that opened no session,
+// on the curve and against its source, as every failed sign-in is counted.
+func (s *Service) issuerRefused(r *http.Request, adm admission) {
+	adm.ticket.Fail()
+	s.audit.Failed(r.Context(), authevents.Failure{Source: adm.source, Method: types.FailIssuer})
+}
+
+// readFlight opens the flight this browser holds, or false for none this node
+// can open.
+func (s *Service) readFlight(r *http.Request) (flight, bool) {
 	c, err := r.Cookie(flightCookieName)
-	http.SetCookie(w, flightCookie(""))
 	if err != nil || c.Value == "" {
 		return flight{}, false
 	}
@@ -336,7 +373,12 @@ func (s *Service) issuerBlind(ctx context.Context, identity oidc.Identity) (stri
 // signInThroughIssuer opens the session of the person the subject is linked
 // to: the session a password opens, under the same deadlines and epoch. A
 // subject nobody holds signs nobody in and creates nobody (ADR-0185).
-func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind string) {
+//
+// THE SESSION CARRIES NO DATABLE PROOF: the issuer said who is at the
+// keyboard, which is no step-up, so every gesture asking one goes through the
+// engine's own factor ([Service.stepUpWithFactor]).
+func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, adm admission,
+	blind string) {
 
 	held, err := s.directory.PersonByIssuer(r.Context(), blind)
 	switch {
@@ -345,17 +387,18 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind st
 		nav.refuse(outcomeUnavailable)
 		return
 	case held.ID == "":
-		s.issuerFailed(r)
+		s.issuerRefused(r, adm)
 		log.InfoContext(r.Context(), "api_issuer_sign_in_refused", "reason", "no person holds the subject")
 		nav.refuse(outcomeNotMember)
 		return
 	case !stageAdmits(held.Stage):
-		s.issuerFailed(r)
+		s.issuerRefused(r, adm)
 		log.InfoContext(r.Context(), "api_issuer_sign_in_refused", "reason", "stage "+string(held.Stage))
 		nav.refuse(string(httpjson.CodeSignInRefused))
 		return
 	}
-	if _, ok := s.openSignIn(nav, r, held, signIn{method: types.SignInIssuer, issuer: true}); ok {
+	if _, ok := s.openSignIn(nav, r, held, signIn{method: types.SignInIssuer, issuer: true,
+		provedAt: &time.Time{}}); ok {
 		nav.WriteHeader(http.StatusOK)
 	}
 }
@@ -376,7 +419,9 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 		nav.refuse(outcomeUnavailable)
 		return
 	}
-	if iam.NormalizeEmail(email) == "" || iam.NormalizeEmail(email) != iam.NormalizeEmail(identity.Email) {
+	// THE SAME ADDRESS, compared exactly but for case (ADR-0185: it must
+	// equal the invitation's); no fold a mailbox provider might make.
+	if email == "" || !strings.EqualFold(email, identity.Email) {
 		log.InfoContext(r.Context(), "api_issuer_redemption_refused",
 			"reason", "the issuer's address is not the invitation's", "invitation", held.ID)
 		nav.refuse(outcomeAddressMismatch)
@@ -504,8 +549,9 @@ func (n *navigation) arrive(w http.ResponseWriter, r *http.Request, done, failed
 		land(w, r, failed, n.outcome)
 		return
 	}
+	// THE ENVELOPE'S OWN CODE ([httpjson.Fail]): every refusal names it.
 	var refusal struct {
-		Code string `json:"code"`
+		Code string `json:"error"`
 	}
 	if json.Unmarshal(n.body.Bytes(), &refusal) != nil || refusal.Code == "" {
 		refusal.Code = outcomeUnavailable

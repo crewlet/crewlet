@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,10 +18,13 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/oidc"
@@ -238,9 +242,6 @@ func (r *issuerRig) returned(t *testing.T, query url.Values, flight, cookie stri
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("the callback answered %d (%s), want a redirect", rec.Code, rec.Body)
 	}
-	if got := cookieOf(rec, flightCookie); got == nil || got.MaxAge >= 0 {
-		t.Error("the callback left the flight cookie in place: a flight is spent by its return")
-	}
 	if rec.Header().Get("Referrer-Policy") != "no-referrer" {
 		t.Error("the callback's answer lets the browser send its address, code and all, as a Referer")
 	}
@@ -256,6 +257,12 @@ func (r *issuerRig) signIn(t *testing.T, p oidctest.Person) *httptest.ResponseRe
 		t.Fatalf("authorize: %v", err)
 	}
 	return r.returned(t, url.Values{"code": {back.Code}, "state": {back.State}}, flight, "")
+}
+
+// spent reports whether a callback's answer deleted the flight cookie.
+func spent(rec *httptest.ResponseRecorder) bool {
+	got := cookieOf(rec, flightCookie)
+	return got != nil && got.MaxAge < 0
 }
 
 // landedOn is where a callback sent the browser, and the outcome it named.
@@ -308,8 +315,12 @@ func TestASignInThroughTheIssuerOpensThePasswordsSession(t *testing.T) {
 	r.estate.mu.Lock()
 	starts := slices.Clone(r.estate.starts)
 	r.estate.mu.Unlock()
-	if len(starts) != 1 || starts[0].Person != r.estate.person.ID || starts[0].ProvedAt.IsZero() {
-		t.Errorf("opened %+v, want one session for the person, proved now", starts)
+	if len(starts) != 1 || starts[0].Person != r.estate.person.ID || !starts[0].ProvedAt.IsZero() {
+		t.Errorf("opened %+v, want one session for the person with no datable proof: "+
+			"the issuer saying who is at the keyboard is no step-up", starts)
+	}
+	if !spent(rec) {
+		t.Error("the return left its flight in place: a flight is spent once its state matches")
 	}
 	emitted, _ := r.audit.snapshot()
 	if !slices.ContainsFunc(emitted, func(p events.Payload) bool {
@@ -451,6 +462,11 @@ func TestEveryReturnThatIsNotTheFlightsSignsNobodyIn(t *testing.T) {
 				t.Errorf("landed on %q naming %q, want the sign-in naming %q",
 					screen, outcome, tc.outcome)
 			}
+			// A RETURN THAT IS NOT THE FLIGHT'S LEAVES IT IN PLACE, so a stray
+			// or forged one cannot end a sign-in in progress; any other spends it.
+			if keep := tc.outcome == "issuer_flight_lost"; spent(rec) == keep {
+				t.Errorf("spent the flight %v, want %v", spent(rec), !keep)
+			}
 			r.estate.mu.Lock()
 			defer r.estate.mu.Unlock()
 			if len(r.estate.starts) != 0 {
@@ -551,6 +567,27 @@ func TestAnInvitationRedeemedThroughTheIssuerLinksItsSubjectForItsOwnAddress(t *
 			t.Error("a forwarded link enrolled somebody")
 		}
 	})
+	for _, tc := range []struct{ name, invited, signedIn string }{
+		{"the issuer's address with a tag the invitation lacks", "Dana@Example.com", "dana+crewlet@example.com"},
+		{"the invitation's address with a tag the issuer's lacks", "dana+crewlet@example.com", "dana@example.com"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newIssuerRig(t, func(o *authapi.Options) {
+				o.Directory = invitedEstate{o.Directory.(*estate)}
+				o.Sealer = stubSealer{address: tc.invited}
+			})
+			where, flight := r.start(t, auth.PathAuthOIDCStart, form, "")
+			back, err := r.issuer.Authorize(where, oidctest.Person{Key: "dana", Email: tc.signedIn})
+			if err != nil {
+				t.Fatalf("authorize: %v", err)
+			}
+			rec := r.returned(t, url.Values{"code": {back.Code}, "state": {back.State}}, flight, "")
+			if _, outcome := landedOn(t, rec); outcome != "issuer_address_mismatch" {
+				t.Errorf("named %q, want issuer_address_mismatch: an address is equal or it is not", outcome)
+			}
+		})
+	}
 	t.Run("a subject somebody holds", func(t *testing.T) {
 		t.Parallel()
 		r := rig(t)
@@ -568,6 +605,25 @@ func TestAnInvitationRedeemedThroughTheIssuerLinksItsSubjectForItsOwnAddress(t *
 		defer r.estate.mu.Unlock()
 		if len(r.estate.redemptions) != 0 {
 			t.Error("a subject somebody holds enrolled a second person")
+		}
+	})
+	t.Run("a link spent before the return", func(t *testing.T) {
+		// THE GESTURE'S OWN REFUSAL reaches the screen by its code: the
+		// redemption's record refused the link, answered as a password's
+		// redemption answers it.
+		t.Parallel()
+		r := rig(t)
+		r.estate.mu.Lock()
+		r.estate.refuse = map[string]error{"Redeem": fmt.Errorf("%w: spent", iamdomain.ErrRefused)}
+		r.estate.mu.Unlock()
+		where, flight := r.start(t, auth.PathAuthOIDCStart, form, "")
+		back, err := r.issuer.Authorize(where, dana)
+		if err != nil {
+			t.Fatalf("authorize: %v", err)
+		}
+		rec := r.returned(t, url.Values{"code": {back.Code}, "state": {back.State}}, flight, "")
+		if _, outcome := landedOn(t, rec); outcome != "invite_spent" {
+			t.Errorf("named %q, want invite_spent", outcome)
 		}
 	})
 	t.Run("a link that does not open", func(t *testing.T) {
@@ -780,5 +836,133 @@ func TestANodeWithNoIssuerOffersNone(t *testing.T) {
 	}
 	if !posture(t, newIssuerRig(t, nil).handler) {
 		t.Error("a node with an issuer does not say so")
+	}
+}
+
+// stepUpRoutes is the rig's guarded handler with two step-up routes beside the
+// surface, each mounted on its real verb through the authority router: a
+// machine token's mint (POST /iam/credentials) and a company document write
+// (PATCH /config).
+func stepUpRoutes(t *testing.T, r *issuerRig) http.Handler {
+	t.Helper()
+	b := bootstrapFor(t)
+	arm, err := auth.NewSessions(auth.SessionsDeps{
+		Signer: fixtureSigner(t), Directory: r.estate, Applier: r.estate,
+		Chart: seatless{}, External: b.API.ExternalBase(),
+		Now: func() time.Time { return clock },
+	})
+	if err != nil {
+		t.Fatalf("build the session arm: %v", err)
+	}
+	mux := http.NewServeMux()
+	r.svc.Routes(mux)
+	// DECIDED AT THE RIG'S INSTANT, as the surface decides its own gestures,
+	// so a proof is fresh or stale by the rig's clock and never the wall's.
+	atClock := func(r *http.Request, p authz.Policy) authz.Decision {
+		principal, how := iam.From(r.Context())
+		if how == iam.Unknown {
+			return authz.Decision{Err: iam.Reason(r.Context())}
+		}
+		var object authz.Object
+		if p.Object != nil {
+			object = p.Object(r)
+		}
+		return authz.Decide(r.Context(), principal, p.Action, object, authz.NoChart{}, clock)
+	}
+	router := authz.NewRouter(mux, atClock)
+	reached := func(w http.ResponseWriter, _ *http.Request) {
+		httpjson.Write(w, http.StatusOK, map[string]string{"reached": "yes"})
+	}
+	for pattern, policy := range map[string]authz.Policy{
+		"POST /iam/credentials": authz.Policy{Action: authz.ActionCredentialWrite,
+			Object: func(*http.Request) authz.Object {
+				return authz.Object{Kind: authz.KindPerson, Owner: r.estate.person.ID}
+			}}.Creating(),
+		"PATCH /config": {Action: authz.ActionConfigWrite},
+	} {
+		if err := router.Handle(pattern, policy, http.HandlerFunc(reached)); err != nil {
+			t.Fatalf("mount %s: %v", pattern, err)
+		}
+	}
+	return auth.New(&b).WithSessions(arm).Middleware(mux)
+}
+
+// A SIGN-IN THROUGH THE ISSUER IS NO STEP-UP: a session it opened is asked to
+// confirm on every step-up route, an administrator's included, until the
+// engine's own factor confirms it (ADR-0185). The issuer said who is at the
+// keyboard; it proved nothing the engine asks a fresh proof of.
+//
+// Mutation: open the issuer's session proved now and both routes are served
+// on the sign-in alone.
+func TestASignInThroughTheIssuerIsNoStepUp(t *testing.T) {
+	t.Parallel()
+	r := newIssuerRig(t, nil)
+	r.link(t, dana)
+	r.estate.mu.Lock()
+	r.estate.person.Grants = iam.AllGrants
+	r.estate.mu.Unlock()
+	h := stepUpRoutes(t, r)
+	signedIn := cookieOf(r.signIn(t, dana), session.HostCookieName)
+	if signedIn == nil {
+		t.Fatal("the sign-in set no session cookie")
+	}
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, "/iam/credentials"}, {http.MethodPatch, "/config"},
+	} {
+		rec, _ := send(t, h, route.method, route.path, "{}", signedIn.Value)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "step_up_required") {
+			t.Errorf("%s %s on a fresh issuer sign-in answered %d (%s), want step_up_required",
+				route.method, route.path, rec.Code, rec.Body)
+		}
+	}
+	rec, confirmed := send(t, h, http.MethodPost, "/auth/step-up", `{"code":"`+appCode(t, clock)+`"}`,
+		signedIn.Value)
+	if rec.Code != http.StatusOK || confirmed == "" {
+		t.Fatalf("the step-up answered %d (%s)", rec.Code, rec.Body)
+	}
+	if rec, _ := send(t, h, http.MethodPatch, "/config", "{}", confirmed); rec.Code != http.StatusOK {
+		t.Errorf("a write after the factor's step-up answered %d (%s)", rec.Code, rec.Body)
+	}
+}
+
+// RETURNS THROUGH THE ISSUER MEET THE SIGN-IN CURVE, per source, before
+// anything is read: each refused return costs the next a wait, a wait past
+// five seconds is the throttle's answer, and the start meets the same curve.
+// The person retrying is slowed, never locked out.
+//
+// Mutation: drop the admission from the callback and every return lands on
+// its own refusal however many came before.
+func TestReturnsThroughTheIssuerMeetTheSignInCurve(t *testing.T) {
+	t.Parallel()
+	r := newIssuerRig(t, nil)
+	refused := 0
+	for ; refused <= credential.CurveSteps; refused++ {
+		_, outcome := landedOn(t, r.returned(t, url.Values{"state": {"not-a-flights"}}, "", ""))
+		if outcome == "throttled" {
+			break
+		}
+		if outcome != "issuer_flight_lost" {
+			t.Fatalf("return %d named %q, want issuer_flight_lost", refused+1, outcome)
+		}
+	}
+	if refused == 0 || refused > credential.CurveSteps {
+		t.Fatalf("throttled after %d refused returns, want a wait past five seconds within the curve", refused)
+	}
+	if rec := r.post(t, auth.PathAuthOIDCStart, "", ""); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("a start on the same curve answered %d, want 429", rec.Code)
+	}
+	_, failures := r.audit.snapshot()
+	throttled := 0
+	for _, f := range failures {
+		if f.Method != types.FailIssuer {
+			t.Errorf("counted a failure as %q, want issuer", f.Method)
+		}
+		if f.Throttled {
+			throttled++
+		}
+	}
+	if len(failures)-throttled != refused || throttled != 2 {
+		t.Errorf("counted %d refusals and %d throttled, want %d and 2", len(failures)-throttled,
+			throttled, refused)
 	}
 }

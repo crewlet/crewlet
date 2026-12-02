@@ -21,15 +21,18 @@
 // and for nothing else; internal/oidc speaks the protocol. A browser begins at
 // POST /auth/oidc/start (a sign-in, or an invitation's redemption) or POST
 // /auth/oidc/link (linking the signed-in person's own account, after a
-// step-up), which seal a flight in a `__Host-` cookie ([flight]) and answer
-// the issuer's address; the issuer returns it to GET /auth/oidc/callback,
-// which spends the flight, verifies the answer and completes what it began
-// through the same code a password's gesture runs, landing the browser on a
-// dashboard screen. A subject is found by its link alone, a blind of (`iss`,
-// `sub`), and a subject nobody holds signs nobody in and creates nobody. The
-// session is a password's, its bearer marked ([session.Bearer.Issuer]): its
-// step-up asks the engine's own factor alone, and it never enrols or replaces
-// one. A redemption through the issuer opens a session that may only enrol.
+// step-up, asking the issuer for a fresh sign-in), which seal a flight in a
+// `__Host-` cookie ([flight]) and answer the issuer's address; the issuer
+// returns it to GET /auth/oidc/callback, which meets the sign-in curve,
+// compares the state (a return that is not the flight's leaves it in place),
+// spends the flight, verifies the answer and completes what it began through
+// the same code a password's gesture runs, landing the browser on a dashboard
+// screen. A subject is found by its link alone, a blind of (`iss`, `sub`), and
+// a subject nobody holds signs nobody in and creates nobody. The session is a
+// password's with NO DATABLE PROOF, since the issuer's word is no step-up, its
+// bearer marked ([session.Bearer.Issuer]): its step-up asks the engine's own
+// factor alone, and it never enrols or replaces one. A redemption through the
+// issuer, proved by the invitation, opens a session that may only enrol.
 //
 // # The rule that shapes every refusal on this surface
 //
