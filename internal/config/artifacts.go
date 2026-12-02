@@ -11,6 +11,7 @@ import (
 	"golang.org/x/net/publicsuffix"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/httpx"
 )
 
 // ---- api.artifacts --------------------------------------------------------- //
@@ -150,7 +151,7 @@ func (a *APIArtifacts) validate(path Path, api *API, ingress bool) error {
 			"scheme://host[:port]", raw)
 	}
 	host := strings.ToLower(parsed.Hostname())
-	if parsed.Scheme == "http" && !loopbackHost(host) {
+	if parsed.Scheme == "http" && !httpx.LoopbackHost(host) {
 		p.add(urlPath, ErrShape, "%q uses plain http on a routable host: an "+
 			"artifact's frame and every byte it loads would travel in the "+
 			"clear. Use https, or a loopback address for local development", raw)
@@ -260,23 +261,12 @@ func artifactHostShape(host, template, apex string) bool {
 	return len(first) == artifacts.LabelLen+len(suffix) && strings.HasSuffix(first, suffix)
 }
 
-// loopbackHost reports whether a browser reaches host on this machine: a
-// loopback address, localhost, or a name under localhost.
-func loopbackHost(host string) bool {
-	host = strings.ToLower(strings.Trim(host, "[]"))
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
 // siteOf is a host's registrable domain, or the host itself where none can be
 // derived (an address, localhost): two such hosts are one site only when they
 // are equal, which errs toward the opaque origin.
 func siteOf(host string) string {
 	host = strings.ToLower(strings.Trim(host, "[]"))
-	if loopbackHost(host) {
+	if httpx.LoopbackHost(host) {
 		return "localhost"
 	}
 	if site, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil {
