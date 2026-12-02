@@ -415,6 +415,17 @@
   color: var(--color-text-secondary);
 }
 
+/* ASK CREWLET'S PANEL IN A BOX OF ITS OWN (`AsideBoundary`), so focus has
+   somewhere to land once Try again draws it again: it fills the aside's sheet
+   as the panel did. */
+.assistant-region {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
 /* A SCREEN WHOSE CHUNK NEVER CAME: Reload and Try again, side by side in the
    callout's action slot. */
 .boundary-actions {
@@ -1006,19 +1017,4 @@
 .code-query__field .crewlet-tag__label {
   font-family: var(--font-family-mono);
   font-size: var(--font-size-2xs);
-}
-
-/*
- * THE PAGE'S REGION (Shell.tsx's `LayerHost scope="region"`): a sheet the page
- * opens beside Ask Crewlet's column stands in it. It is the content column's
- * own flex column, gap included, so a screen lays out as it did with no box
- * between it and the column.
- */
-.page-region {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: inherit;
-  min-width: 0;
-  min-height: 0;
 }

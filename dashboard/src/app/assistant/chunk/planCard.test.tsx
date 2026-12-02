@@ -1007,16 +1007,22 @@ test("a plan the desktop browser can work asks how to work it first, and each mo
   installDesktop(["browser.begin"]);
   try {
     draw(unchosen, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
-    const choice = await screen.findByRole("group", { name: "How to work this plan" });
+    const choice = await screen.findByRole("radiogroup", { name: "How to work this plan" });
+    // ONE LIST OF TWO RADIOS, the recommended one first and tagged in words,
+    // and neither chosen until the person chooses.
+    const radios = within(choice).getAllByRole("radio") as HTMLInputElement[];
+    expect(radios.map((r) => r.value)).toEqual(["auto", "guide"]);
+    expect(radios.every((r) => !r.checked)).toBe(true);
     expect(
-      within(choice).getByRole("button", { name: /Let Crewlet do it.*Recommended/ }),
+      within(choice).getByRole("radio", { name: /Let Crewlet do it.*Recommended/ }),
     ).toBeTruthy();
+    expect(within(choice).getByText("Recommended")).toBeTruthy();
     const step = stepItem("Invite the company reader");
     expect(within(step).queryByRole("button", { name: "Do this in my browser" })).toBeNull();
     expect(within(step).queryByRole("button", { name: /I've done it/ })).toBeNull();
     expect(within(step).queryByRole("link", { name: /Open in new tab/ })).toBeNull();
 
-    fireEvent.click(within(choice).getByRole("button", { name: /Let Crewlet do it/ }));
+    fireEvent.click(within(choice).getByRole("radio", { name: /Let Crewlet do it/ }));
     await waitFor(() =>
       expect(call).toHaveBeenCalledWith(
         "POST /assistant/cards/{id}/plan/mode",
@@ -1026,14 +1032,66 @@ test("a plan the desktop browser can work asks how to work it first, and each mo
     );
     const auto = stepItem("Invite the company reader");
     expect(await within(auto).findByRole("button", { name: "Do this in my browser" })).toBeTruthy();
+    expect(
+      (within(choice).getByRole("radio", { name: /Let Crewlet do it/ }) as HTMLInputElement)
+        .checked,
+    ).toBe(true);
     expect(within(auto).queryByRole("link", { name: /Open in new tab/ })).toBeNull();
     expect(within(auto).queryByRole("button", { name: /I've done it/ })).toBeNull();
 
-    fireEvent.click(within(choice).getByRole("button", { name: /Guide me/ }));
+    fireEvent.click(within(choice).getByRole("radio", { name: /Guide me/ }));
     const guided = stepItem("Invite the company reader");
     expect(await within(guided).findByRole("link", { name: /Open in new tab/ })).toBeTruthy();
     expect(within(guided).getByRole("button", { name: /I've done it/ })).toBeTruthy();
     expect(within(guided).queryByRole("button", { name: "Do this in my browser" })).toBeNull();
+  } finally {
+    removeDesktop();
+  }
+});
+
+// ONE CHOICE IN FLIGHT: the list shows the chosen mode at once and says it is
+// busy, and a choice made before the engine answers waits, the latest kept,
+// and is sent once the first is answered. Mutation: send both at once, or drop
+// the second, and the route sees two at once or only one.
+test("a mode being recorded is shown chosen, and a later choice is sent once it is answered", async () => {
+  const unchosen: AssistantPlanCard = {
+    ...plan,
+    steps: plan.steps.map((s) =>
+      s.id === "reader" ? { ...s, browser: { sites: ["play.google.com"], url: users } } : s,
+    ),
+  };
+  const answers: (() => void)[] = [];
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) =>
+    route === "POST /assistant/cards/{id}/plan/mode"
+      ? new Promise<AssistantPlanCard>((resolve) => {
+          answers.push(() => resolve({ ...unchosen, mode: body.mode }));
+        })
+      : unchosen,
+  );
+  installDesktop(["browser.begin"]);
+  try {
+    draw(unchosen, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    const choice = await screen.findByRole("radiogroup", { name: "How to work this plan" });
+    const busy = () => choice.closest("[aria-busy]")?.getAttribute("aria-busy") ?? null;
+    const auto = within(choice).getByRole("radio", { name: /Let Crewlet do it/ });
+    const guide = within(choice).getByRole("radio", { name: /Guide me/ });
+    const modes = () =>
+      call.mock.calls
+        .filter(([route]) => route === "POST /assistant/cards/{id}/plan/mode")
+        .map(([, body]) => (body as { mode: string }).mode);
+    expect(busy()).toBeNull();
+    fireEvent.click(auto);
+    expect((auto as HTMLInputElement).checked).toBe(true);
+    expect(busy()).toBe("true");
+    fireEvent.click(guide);
+    expect((guide as HTMLInputElement).checked).toBe(true);
+    expect(modes()).toEqual(["auto"]);
+    await act(async () => answers[0]!());
+    await waitFor(() => expect(modes()).toEqual(["auto", "guide"]));
+    expect(busy()).toBe("true");
+    await act(async () => answers[1]!());
+    await waitFor(() => expect(busy()).toBeNull());
+    expect((guide as HTMLInputElement).checked).toBe(true);
   } finally {
     removeDesktop();
   }
@@ -1062,21 +1120,98 @@ test("Guide me, Stop plan or Do it again while a step runs in the browser ends t
       if (fold && fold.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
       return within(stepItem("Turn Google Play on")).findByRole("button", { name: "Do it again" });
     };
-    for (const press of [
-      () => screen.findByRole("button", { name: /Guide me/ }),
-      () => screen.findByRole("button", { name: /Stop plan/ }),
-      again,
+    // GUIDE ME ASKS FIRST while the run goes on, and Switch takes it back.
+    const guide = async () => {
+      fireEvent.click(await screen.findByRole("radio", { name: /Guide me/ }));
+      const asked = await screen.findByRole("dialog", { name: "Switch to Guide me?" });
+      fireEvent.click(within(asked).getByRole("button", { name: "Switch" }));
+    };
+    const press = (find: () => Promise<HTMLElement>) => async () => fireEvent.click(await find());
+    for (const takeBack of [
+      guide,
+      press(() => screen.findByRole("button", { name: /Stop plan/ })),
+      press(again),
     ]) {
       const stopRun = vi.fn();
       const view = draw(auto, {
         using: { ...handlers(), askInBrowser: vi.fn(), stopRun } as typeof on,
         turns: [over, live],
       });
-      fireEvent.click(await press());
+      await takeBack();
       await waitFor(() => expect(stopRun).toHaveBeenCalledWith(live.id));
       expect(stopRun).toHaveBeenCalledTimes(1);
       view.unmount();
     }
+  } finally {
+    removeDesktop();
+  }
+});
+
+// A KEY PASSING OVER THE CHOICE NEVER ENDS A RUN: the mode is a radio list,
+// which the arrow keys move through, so Guide me while a step runs in the
+// browser asks first, and Keep going leaves the mode and the run as they
+// were. Mutation: switch at once, and the run is ended with no question.
+test("Guide me while a step runs in the browser asks first, and Keep going changes nothing", async () => {
+  const auto: AssistantPlanCard = { ...browserPlan, mode: "auto" };
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) =>
+    route === "POST /assistant/cards/{id}/plan/mode" ? { ...auto, mode: body.mode } : auto,
+  );
+  const live = runTurn("reader", "browsing", [{}]);
+  const modes = () =>
+    call.mock.calls.filter(([route]) => route === "POST /assistant/cards/{id}/plan/mode");
+  installDesktop(["browser.begin"]);
+  try {
+    const stopRun = vi.fn();
+    draw(auto, {
+      using: { ...handlers(), askInBrowser: vi.fn(), stopRun } as typeof on,
+      turns: [live],
+    });
+    const choice = await screen.findByRole("radiogroup", { name: "How to work this plan" });
+    const crewlet = within(choice).getByRole("radio", { name: /Let Crewlet do it/ });
+    fireEvent.click(within(choice).getByRole("radio", { name: /Guide me/ }));
+    const asked = await screen.findByRole("dialog", { name: "Switch to Guide me?" });
+    expect(
+      within(asked).getByText("Crewlet stops working in your browser on this step."),
+    ).toBeTruthy();
+    expect(modes()).toHaveLength(0);
+    expect((crewlet as HTMLInputElement).checked).toBe(true);
+
+    fireEvent.click(within(asked).getByRole("button", { name: "Keep going" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((crewlet as HTMLInputElement).checked).toBe(true);
+    expect(modes()).toHaveLength(0);
+    expect(stopRun).not.toHaveBeenCalled();
+  } finally {
+    removeDesktop();
+  }
+});
+
+// THE QUESTION GOES WITH THE CHOICE: a plan that stops while Switch to Guide
+// me is asked closes the question, and nothing is sent for it. Mutation: keep
+// the question open past the stop, and it still offers Switch.
+test("Switch to Guide me closes once the plan stops, and sends nothing", async () => {
+  const auto: AssistantPlanCard = { ...browserPlan, mode: "auto" };
+  let now = auto;
+  call.mockImplementation(async (route: string) =>
+    route === "GET /assistant/cards/{id}/plan" ? now : auto,
+  );
+  const live = runTurn("reader", "browsing", [{}]);
+  const modes = () =>
+    call.mock.calls.filter(([route]) => route === "POST /assistant/cards/{id}/plan/mode");
+  installDesktop(["browser.begin"]);
+  try {
+    draw(auto, {
+      using: { ...handlers(), askInBrowser: vi.fn(), stopRun: vi.fn() } as typeof on,
+      turns: [live],
+    });
+    fireEvent.click(await screen.findByRole("radio", { name: /Guide me/ }));
+    expect(await screen.findByRole("dialog", { name: "Switch to Guide me?" })).toBeTruthy();
+    now = { ...auto, stopped: true };
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(modes()).toHaveLength(0);
   } finally {
     removeDesktop();
   }
@@ -1306,8 +1441,8 @@ test("an automatic check runs for the press that made its step current, never on
 
     now = { ...checking, mode: undefined };
     draw(now, { using });
-    const choice = await screen.findByRole("group", { name: "How to work this plan" });
-    fireEvent.click(within(choice).getByRole("button", { name: /Let Crewlet do it/ }));
+    const choice = await screen.findByRole("radiogroup", { name: "How to work this plan" });
+    fireEvent.click(within(choice).getByRole("radio", { name: /Let Crewlet do it/ }));
     await waitFor(() => expect(checks()).toBe(1));
   } finally {
     removeDesktop();
@@ -1401,8 +1536,8 @@ test("a check step made current again checks on its own again, from the card or 
   installDesktop(["browser.begin"]);
   try {
     draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
-    const choice = await screen.findByRole("group", { name: "How to work this plan" });
-    fireEvent.click(within(choice).getByRole("button", { name: /Let Crewlet do it/ }));
+    const choice = await screen.findByRole("radiogroup", { name: "How to work this plan" });
+    fireEvent.click(within(choice).getByRole("radio", { name: /Let Crewlet do it/ }));
     await waitFor(() => expect(checks()).toBe(1));
 
     // FROM THE CARD: Do it again on the checked step.
@@ -1521,8 +1656,8 @@ test("an automatic check the engine refuses leaves the step its Check, with no r
   installDesktop(["browser.begin"]);
   try {
     draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
-    const choice = await screen.findByRole("group", { name: "How to work this plan" });
-    fireEvent.click(within(choice).getByRole("button", { name: /Let Crewlet do it/ }));
+    const choice = await screen.findByRole("radiogroup", { name: "How to work this plan" });
+    fireEvent.click(within(choice).getByRole("radio", { name: /Let Crewlet do it/ }));
     await waitFor(() => expect(checks()).toBe(1));
     expect(
       await within(stepItem("The reader works")).findByRole("button", { name: /Check/ }),

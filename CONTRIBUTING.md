@@ -1911,9 +1911,15 @@ caller nobody found.
 
 Check rather than assume: `git tag --merged` lists the tags, and
 `git log <newest tag>..HEAD -- <path>` says whether what you are changing is
-inside one. As of the only release, `v0.1.0`, the answer is *nothing*: the tag
-sits on the initial commit, which contains no Go, so no package, config field,
-CLI command, event type, API route or schema file has been in a release.
+inside one. `v0.1.0` sits on the initial commit, which contains no Go;
+`v1.0.0` is the first release of the engine, so every config field, CLI
+command, event type, API route and schema file it carried has shipped.
+
+A surface a tag has shipped changes additively (a new optional field, command,
+route or event type) in a minor release. **Breaking it** takes the `!` and the
+`BREAKING CHANGE:` footer ([Summary](#summary)), and the release that carries
+it is the next major, whose Go module path takes the `/vN` suffix
+([RELEASING.md](RELEASING.md#cutting-a-release)).
 
 No compatibility is kept with an older build no tag shipped: none is upgraded in
 place, none joins this fleet or shares its broker, and nothing it wrote (rows,
@@ -1921,10 +1927,10 @@ records, blobs, bucket keys, coordination documents, event payloads) is read,
 migrated, swept or tolerated. Code that exists only for such a build (a reader
 for a version this tree never writes, a fallback for a field it always sets, a
 gate waiting for an older build's era to end, a sweep of a bucket only an older
-build created) is deleted. The first tag that carries Go code is the first build
-anything is owed to: from it on, the next release reads what that tag wrote and
-runs beside it in one fleet; a build between two tags is owed nothing (see
-[RELEASING.md](RELEASING.md)).
+build created) is deleted. `v1.0.0`, the first tag that carries Go code, is the
+first build anything is owed to: from it on, the next release reads what that
+tag wrote and runs beside it in one fleet; a build between two tags is owed
+nothing (see [RELEASING.md](RELEASING.md)).
 
 Two things a missing tag still does **not** excuse, because neither is about an
 older build:
