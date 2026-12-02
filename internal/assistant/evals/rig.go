@@ -92,6 +92,8 @@ type RigOptions struct {
 	// Search is a model whose harness has a search-only run, so search_web
 	// is offered.
 	Search bool
+	// OwnURLs are the deployment's own addresses ([assistant.Deps.OwnURLs]).
+	OwnURLs []string
 }
 
 // Assemble builds a rig over o. Its person is grace, holding Worklet, on
@@ -146,7 +148,7 @@ func Assemble(o RigOptions) (*Rig, error) {
 	svc, err := assistant.New(assistant.Deps{
 		Sessions: sessions,
 		Node:     node, Company: o.Company, Remote: o.Remote, Rate: o.Rate, Files: files,
-		Instructions: o.Instructions, Checks: o.Checks,
+		Instructions: o.Instructions, Checks: o.Checks, OwnURLs: o.OwnURLs,
 		Acts:   func(context.Context, iam.Principal) ([]string, error) { return o.Acts, nil },
 		Models: models, Budget: o.Budget, Catalogue: offered,
 		Transcripts: r.Store, Records: r.Store, Dispatcher: dispatcher, Revoker: revoker,

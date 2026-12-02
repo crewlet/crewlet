@@ -5,7 +5,10 @@
 - **Enforced-by:**
   - `internal/assistant.TestBrowserOpenIsOfferedOnlyFromTheDesktopAppAndNeverOnABoundTurn`
   - `internal/assistant.TestAnAllowedSiteBindsTheRestOfTheTurn`
+  - `internal/assistant.TestARefusedSiteBindsNothingAndIsNotAskedAgain`
+  - `internal/assistant.TestASiteAskedAfterAPagesTextIsMarkedUntrusted`
   - `internal/assistant/catalog.TestBrowserOpenOpensOnlyAPublicSite`
+  - `internal/assistant/catalog.TestAHostKeyIsTheHostABrowserReads`
   - `internal/assistantdomain.TestAListingReadsABrowserRunAsOneStateUntilItEnds`
 - **Tag-status:** unreleased
 
@@ -27,12 +30,26 @@ holds for a browser run holds for it.
   `browser.request`, and the app asks the person in its own area (allow once,
   always for this site, or no), never in a page. A site the person always
   allows is granted without asking again, under the app's Allowed sites, which
-  they take back there. A refusal or a closed question binds nothing.
-- **The engine holds the address first.** Before it reaches the tab the
-  address is https on a public site's host: no credentials, no loopback,
-  private-network or link-local host (an IP literal or a local name), never
-  the engine's own host, and at most 2048 bytes (`catalog.OpenURL`).
-- **One site, one scope.** An allowed site's scope binds the rest of the turn:
+  they take back there. A refusal or a closed question binds nothing, and
+  after a refusal `browser_open` is neither offered nor taken again in that
+  turn.
+- **Text from outside asks again.** A turn that has read text the company
+  cannot vouch for (a page, a vendor's answer) sends its request marked
+  `untrusted`: the app then asks the person even for a site they always
+  allow, and shows them the whole address, since the text may have chosen it
+  and put data in it.
+- **The address is held in layers.** The engine holds its FORM before it
+  reaches the tab (`catalog.OpenURL`): https, no credentials, at most 2048
+  bytes, and a host that, mapped as a browser maps it (UTS-46), names a site
+  by name: no trailing dot, never a number in any form a browser reads as an
+  address, never one label, never a local or reserved name, and never the
+  engine's own host however it is written (port, case, trailing dots, width;
+  the host the question was asked on and the deployment's configured
+  addresses). The desktop app applies the same form rules and, when it asks,
+  resolves the name and refuses an answer that is not a public address. What
+  remains is a name whose DNS answer changes after that check.
+- **One site, one scope.** An allowed site's scope binds the rest of the turn,
+  and only a scope on the very site asked for:
   `browser_read`, `browser_act`, `browser_handoff` and `browser_end` work in it
   under a plan step's rules (risky steps ask the person in the app, a password
   is never typed, page text is fenced at external trust and taints the turn,

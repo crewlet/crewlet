@@ -151,8 +151,10 @@ type turn struct {
 	desktopOpen bool
 	origin      string
 	// opening is the address browser_open asked to use, which the app's
-	// allowed scope opens at ([openedScope]).
-	opening string
+	// allowed scope opens at ([openedScope]); declined is the person said no
+	// to a site in this turn, after which browser_open is not offered again.
+	opening  string
+	declined bool
 }
 
 // asked is what this turn's question says about where the person works card
@@ -927,8 +929,10 @@ type parked struct {
 	// host refused, across a resumed segment ([turn.desktopOpen]).
 	DesktopOpen bool   `json:"desktop_open,omitempty"`
 	Origin      string `json:"origin,omitempty"`
-	// Opening is the address a browser_open the segment parked on asked to use.
-	Opening string `json:"opening,omitempty"`
+	// Opening is the address a browser_open the segment parked on asked to
+	// use, and Declined that the person said no to a site in this turn.
+	Opening  string `json:"opening,omitempty"`
+	Declined bool   `json:"declined,omitempty"`
 }
 
 // parkedTail is how many frames a segment tells after its park record has
@@ -946,7 +950,7 @@ func (t *turn) park(ctx context.Context, res *toolloop.Result) error {
 		Boundary: string(t.boundary), Seq: t.log.Last() + parkedTail + uint64(len(t.afterPark)),
 		Page: t.page, Outside: string(t.outside), Subjects: t.subjects, Planned: t.planned,
 		Browser: t.browser, BrowserCalls: t.browserCalls, DesktopOpen: t.desktopOpen,
-		Origin: t.origin, Opening: t.opening}
+		Origin: t.origin, Opening: t.opening, Declined: t.declined}
 	if t.anchor != uuid.Nil {
 		keep.Anchor = t.anchor.String()
 	}

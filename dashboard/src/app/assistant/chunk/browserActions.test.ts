@@ -312,3 +312,53 @@ test("a site the person allows is reported as its scope, held for the turn that 
   );
   expect(reports.at(-1)).toMatchObject({ state: "blocked", browser: { code: "denied" } });
 });
+
+// A TURN THAT READ A PAGE'S TEXT asks the app as untrusted, so the person is
+// asked even for a site they always allow; any other turn does not say so.
+// Mutation: drop the flag on its way to the app, and this fails.
+test("a request the engine marks untrusted reaches the app as untrusted", async () => {
+  const invoke = app(["browser.request"], async () => ({
+    scopeId: "8b1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f",
+    site: "example.com",
+    always: true,
+  }));
+  await takeBrowserAction(
+    action(
+      "browser.request",
+      { url: "https://example.com/?q=1", reason: "r", untrusted: true },
+      "o-3",
+    ),
+    { report, wait, turn: { conversation: "c1", turn: "t-u" } },
+  );
+  expect(invoke).toHaveBeenCalledWith("browser.request", {
+    url: "https://example.com/?q=1",
+    reason: "r",
+    untrusted: true,
+  });
+});
+
+// AN ALLOW PAST THE REPORT WINDOW reaches nobody, so the scope it opened ends
+// at once and is bound to no turn. Mutation: keep the late scope, and the app
+// is left with a scope nothing will end.
+test("a site allowed after the report window is ended at once", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const late = "9c1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+    let allow: (v: unknown) => void = () => {};
+    const invoke = app(["browser.request", "browser.end"], async (method: unknown) =>
+      method === "browser.request" ? new Promise((done) => (allow = done)) : { ended: true },
+    );
+    const taking = takeBrowserAction(
+      action("browser.request", { url: "https://example.com/", reason: "r" }, "o-4"),
+      { report, wait, turn: { conversation: "c1", turn: "t-late" } },
+    );
+    await vi.advanceTimersByTimeAsync(ASSISTANT_BROWSER_HANDOFF_WINDOW_MS + 1);
+    await taking;
+    expect(reports.at(-1)).toMatchObject({ state: "blocked", browser: { code: "cancelled" } });
+    allow({ scopeId: late, site: "example.com", always: false });
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: late }));
+    expect(scopeOf(late)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});

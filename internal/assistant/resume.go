@@ -173,7 +173,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	t.subjects = keep.Subjects
 	t.workOn(keep.Browser)
 	t.browserCalls = keep.BrowserCalls
-	t.desktopOpen, t.origin = keep.DesktopOpen, keep.Origin
+	t.desktopOpen, t.origin, t.declined = keep.DesktopOpen, keep.Origin, keep.Declined
 	var decision, screen, said string
 	call, browsing := browserCall(r)
 	switch {
@@ -194,17 +194,25 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 		free := !t.browser.stepBound()
 		var over bool
 		decision, over = browserResult(r, t.boundary, upload, free, t.readAnswer)
-		// AN ALLOWED SITE BINDS THE REST OF THE TURN to the app's scope on it.
+		// AN ALLOWED SITE BINDS THE REST OF THE TURN to the app's scope on it,
+		// and only a scope on the very site asked for; a "no" ends asking.
 		if call == wire.BrowserOpen {
-			allowed := "Allowed a site"
-			if r.Browser != nil && r.Browser.Site != "" {
-				allowed = "Allowed " + clipName(r.Browser.Site)
-			}
-			said = browserSaid(allowed, r)
-			if opened := openedScope(r.Browser, keep.Opening); opened != nil &&
-				r.State == wire.ProposalApplied {
+			opened := openedScope(r.Browser, keep.Opening)
+			switch {
+			case r.State == wire.ProposalApplied && opened != nil:
+				said = browserSaid("Allowed "+clipName(opened.Sites[0]), r)
 				t.workOn(opened)
 				over = false
+			case r.State == wire.ProposalApplied:
+				said = "No site opened"
+				decision = "The app answered without a scope on the site you asked for, so " +
+					"nothing is open in the browser. Tell the person it was not opened."
+				over = true
+			case r.Browser != nil && r.Browser.Code == wire.BrowserDenied:
+				said = browserSaid("Not allowed", r)
+				t.declined = true
+			default:
+				said = browserSaid("Not opened", r)
 			}
 		}
 		if call == wire.BrowserEnd {

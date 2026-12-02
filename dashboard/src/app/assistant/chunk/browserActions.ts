@@ -136,23 +136,35 @@ async function withinWindow(
   }
 }
 
-/** Run `call` through the bridge in `scopeId`, answering what the report carries. */
+/**
+ * Run `call` through the bridge in `scopeId`, answering what the report
+ * carries; `late` says its report window has passed, and its report with it.
+ */
 async function run(
   call: AssistantBrowserCall,
   scopeId: string,
   payload: Record<string, unknown>,
   turn: BrowserActionDeps["turn"],
+  late: () => boolean,
 ): Promise<AssistantBrowserReport> {
   try {
     switch (call) {
       case "browser.request": {
         // THE APP ASKS THE PERSON, in its own area: allowed, its scope on the
-        // one site is this tab's, for the turn that asked (ADR-0187).
+        // one site is this tab's, for the turn that asked (ADR-0187). A turn
+        // that read a page's text asks even for a site they always allow.
         const url = String(payload.url);
         const allowed = await invokeDesktop("browser.request", {
           url,
           reason: String(payload.reason),
+          ...(payload.untrusted === true ? { untrusted: true } : {}),
         });
+        // AN ALLOW PAST THE REPORT WINDOW reaches nobody: the engine settled
+        // the call already, so the scope it opened ends at once.
+        if (late()) {
+          void endScope(allowed.scopeId);
+          return { code: "cancelled" };
+        }
         holdScope({ scopeId: allowed.scopeId, kind: "", upload: null });
         if (turn) {
           // ANOTHER SITE IS ANOTHER SCOPE: the turn's earlier one is over.
@@ -258,9 +270,14 @@ export async function takeBrowserAction(
       ? (action.payload as Record<string, unknown>)
       : {};
   // A SCOPE THIS TAB SAW END is over for the engine too, never run again.
+  let reported = false;
   const answered = scopeEnded(scopeId)
     ? { code: "unavailable" as const }
-    : await withinWindow(run(action.name, scopeId, payload, deps.turn), windowOf(action.name));
+    : await withinWindow(
+        run(action.name, scopeId, payload, deps.turn, () => reported),
+        windowOf(action.name),
+      );
+  reported = true;
   // PAST THE REPORT WINDOW the tab ends the step's scope, which cancels a
   // hand-off or a question still waiting in the app, and reports that.
   const answer: AssistantBrowserReport = answered ?? { code: "cancelled" };

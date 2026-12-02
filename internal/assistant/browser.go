@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -461,7 +462,7 @@ func browserTools(b *browserScope) []catalog.Tool {
 // desktop app whose browser takes a site and no plan step's press bound it.
 func resumedBrowserTools(t *turn) []catalog.Tool {
 	tools := browserTools(t.browser)
-	if t.desktopOpen && !t.browser.stepBound() {
+	if t.desktopOpen && !t.browser.stepBound() && !t.declined {
 		tools = append(tools, catalog.OpenTool())
 	}
 	return tools
@@ -476,7 +477,7 @@ func resumedBrowserTools(t *turn) []catalog.Tool {
 func (s *surface) openSite(ctx context.Context, tool catalog.Tool, args map[string]any) (toolloop.ToolResult, error) {
 	s.t.mu.Lock()
 	bound := s.t.browser.stepBound()
-	offered, origin := s.t.desktopOpen, s.t.origin
+	offered, origin, declined := s.t.desktopOpen, s.t.origin, s.t.declined
 	s.t.browserCalls++
 	calls := s.t.browserCalls
 	s.t.mu.Unlock()
@@ -490,6 +491,9 @@ func (s *surface) openSite(ctx context.Context, tool catalog.Tool, args map[stri
 			"this needs; say so plainly")
 	case bound:
 		return refuse("this turn works a plan step in the browser; finish it there")
+	case declined:
+		return refuse("the person said no to a site in this answer; do not ask again, tell " +
+			"them it was not opened")
 	case calls > BrowserCallsPerTurn:
 		return refuse(fmt.Sprintf("this turn has made %d browser calls, the most one turn "+
 			"makes; tell the person what is left", BrowserCallsPerTurn))
@@ -498,7 +502,7 @@ func (s *surface) openSite(ctx context.Context, tool catalog.Tool, args map[stri
 	if err != nil {
 		return refuse(err.Error())
 	}
-	if origin != "" && strings.EqualFold(u.Host, origin) {
+	if s.t.svc.ownHost(u.Host, origin) {
 		return refuse("that is Crewlet's own address, which Ask Crewlet moves through with " +
 			"open_in_app, never the browser")
 	}
@@ -506,6 +510,13 @@ func (s *surface) openSite(ctx context.Context, tool catalog.Tool, args map[stri
 	preview, err := tool.Preview(ctx, nil, s.t.svc.now(), args)
 	if err != nil {
 		return s.unprepared(ctx, step, tool, fmt.Errorf("%w: %w", catalog.ErrInvalidArguments, err))
+	}
+	// A TURN THAT READ OUTSIDE TEXT asks the person even for a site they always
+	// allow, with the whole address shown: the text may have chosen it.
+	if s.t.taint() != "" {
+		if preview.Request, err = catalog.Untrusted(preview.Request); err != nil {
+			return s.unprepared(ctx, step, tool, err)
+		}
 	}
 	asked, err := uuid.NewV7()
 	if err != nil {
@@ -525,13 +536,47 @@ func (s *surface) openSite(ctx context.Context, tool catalog.Tool, args map[stri
 	return s.applyAtOnce(ctx, step, drafted, true)
 }
 
+// ownHosts are the host keys ([catalog.HostKey]) of the deployment's own
+// addresses, those that name one.
+func ownHosts(urls []string) []string {
+	var out []string
+	for _, raw := range urls {
+		if u, err := url.Parse(strings.TrimSpace(raw)); err == nil && u.Host != "" {
+			if key := catalog.HostKey(u.Host); key != "" {
+				out = append(out, key)
+			}
+		}
+	}
+	return out
+}
+
+// ownHost reports whether hostport is the engine's own host, however it is
+// written (a port, a case, trailing dots, a width): the host the question was
+// asked on, origin, or one of the deployment's own addresses.
+func (s *Service) ownHost(hostport, origin string) bool {
+	key := catalog.HostKey(hostport)
+	if key == "" {
+		return false
+	}
+	return key == catalog.HostKey(origin) || slices.Contains(s.ownHosts, key)
+}
+
 // openedScope is the scope an allowed browser_open binds the rest of the turn
 // to: the app's answer, on its one site, worked under a plan step's rules
-// with no plan. Nil for a report that names no scope or site.
-func openedScope(report *wire.BrowserReport, url string) *browserScope {
-	if report == nil || report.ScopeID == nil || *report.ScopeID == uuid.Nil || report.Site == "" {
+// with no plan. Nil for a report that names no scope, or a site other than
+// the host opening asked for.
+func openedScope(report *wire.BrowserReport, opening string) *browserScope {
+	if report == nil || report.ScopeID == nil || *report.ScopeID == uuid.Nil {
 		return nil
 	}
-	return &browserScope{Scope: *report.ScopeID, Title: "Use " + report.Site,
-		Sites: []string{report.Site}, URL: url}
+	asked, err := url.Parse(opening)
+	if err != nil {
+		return nil
+	}
+	site := catalog.HostKey(report.Site)
+	if site == "" || site != catalog.HostKey(asked.Host) {
+		return nil
+	}
+	return &browserScope{Scope: *report.ScopeID, Title: "Use " + site, Sites: []string{site},
+		URL: opening}
 }

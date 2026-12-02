@@ -162,11 +162,15 @@
 // # A site the person allows, outside a plan step (ADR-0187)
 //
 // A question from the desktop app whose browser takes a site is offered
-// browser_open, never on a turn a plan step bound: the address is held to a
-// public site's https host ([catalog.OpenURL], never the engine's own), the
-// call parks the turn on the app's browser.request, and the person's answer
-// in the app is the gate. An allowed site's scope binds the rest of the turn
-// (openedScope) under a plan step's rules, with no plan to record on.
+// browser_open, never on a turn a plan step bound and never again in a turn
+// after the person said no: the address's form is held to a site's public
+// name ([catalog.OpenURL], never the engine's own host however written,
+// [catalog.HostKey]), the call parks the turn on the app's browser.request,
+// and the person's answer in the app is the gate. A tainted turn's request is
+// marked untrusted ([catalog.Untrusted]), so the app asks even for a site the
+// person always allows. An allowed scope on the very site asked for binds the
+// rest of the turn (openedScope) under a plan step's rules, with no plan to
+// record on.
 //
 // # The active plan
 //

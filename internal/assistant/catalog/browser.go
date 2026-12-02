@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -12,12 +13,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/net/idna"
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
-	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
 )
@@ -52,16 +53,41 @@ const OpenURLMaxBytes = 2048
 // openWhyMaxChars is the longest reason browser_open shows the person.
 const openWhyMaxChars = 200
 
-// localSuffixes are host name endings that name a machine on the person's own
-// network, never a site.
-var localSuffixes = []string{".localhost", ".local", ".internal", ".lan", ".home.arpa", ".corp"}
+// localNames are the names, and the endings of names, that never name a
+// public site: a machine on the person's own network or a name reserved for
+// none (special-use and private-use domains).
+var localNames = []string{"localhost", "local", "internal", "intranet", "lan", "home", "corp",
+	"private", "home.arpa", "arpa", "test", "invalid"}
 
-// OpenURL is raw as browser_open may open it, or why not: an https address on
-// a public site's host, with no credentials, no address [httpx.Public]
-// refuses (loopback, private-network, link-local and the rest) and no local
-// name, and at most
-// [OpenURLMaxBytes]. The engine's own origin is the caller's to refuse, since
-// only it knows which that is.
+// HostKey is hostport's host as two addresses of one site compare: the name
+// without its port, mapped as a browser maps it (UTS-46, [idna.Lookup]), in
+// lower case, every trailing dot trimmed; an IP literal in its canonical form.
+// "" for a host that maps to no name.
+func HostKey(hostport string) string {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.String()
+	}
+	ascii, err := idna.Lookup.ToASCII(strings.TrimRight(host, "."))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimRight(strings.ToLower(ascii), ".")
+}
+
+// OpenURL is raw as browser_open may open it, with its host as a browser maps
+// it, or why not. It holds the address's FORM (ADR-0187): https, no
+// credentials, at most [OpenURLMaxBytes], and a host that names a public site
+// by name: mapped by UTS-46, with no trailing dot, never a number (an IP
+// literal of any form, or a last label all digits or `0x`, which a browser
+// reads as an IPv4 address), never one label, and never a local or reserved
+// name ([localNames]). The desktop app resolves the name when it asks the
+// person and refuses a non-public answer. The engine's own host is the
+// caller's to refuse, since only it knows which that is.
 func OpenURL(raw string) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > OpenURLMaxBytes {
@@ -74,16 +100,34 @@ func OpenURL(raw string) (*url.URL, error) {
 	if u.User != nil {
 		return nil, fmt.Errorf("url carries no user name or password")
 	}
-	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	if addr, err := netip.ParseAddr(host); err == nil {
-		if !httpx.Public(addr) {
-			return nil, fmt.Errorf("url names a machine on a private or local network, never a site")
-		}
-		return u, nil
+	numeric := fmt.Errorf("url names an address, never a site: name the site")
+	host := u.Hostname()
+	if _, err := netip.ParseAddr(host); err == nil || strings.HasPrefix(u.Host, "[") {
+		return nil, numeric
 	}
-	if host == "localhost" || !strings.Contains(host, ".") ||
-		slices.ContainsFunc(localSuffixes, func(s string) bool { return strings.HasSuffix(host, s) }) {
-		return nil, fmt.Errorf("url names a machine on the person's own network, never a site")
+	ascii, err := idna.Lookup.ToASCII(host)
+	if err != nil {
+		return nil, fmt.Errorf("url's host is not a site's name")
+	}
+	ascii = strings.ToLower(ascii)
+	if strings.HasSuffix(ascii, ".") {
+		return nil, fmt.Errorf("url's host ends in a dot; name the site without it")
+	}
+	labels := strings.Split(ascii, ".")
+	if last := labels[len(labels)-1]; strings.HasPrefix(last, "0x") ||
+		strings.Trim(last, "0123456789") == "" {
+		return nil, numeric
+	}
+	if len(labels) < 2 || slices.ContainsFunc(localNames, func(n string) bool {
+		return ascii == n || strings.HasSuffix(ascii, "."+n)
+	}) {
+		return nil, fmt.Errorf("url names a machine on the person's own network or a reserved " +
+			"name, never a site")
+	}
+	if port := u.Port(); port != "" {
+		u.Host = net.JoinHostPort(ascii, port)
+	} else {
+		u.Host = ascii
 	}
 	return u, nil
 }
@@ -134,8 +178,31 @@ var openTool = sync.OnceValues(func() (Tool, error) {
 	t.Source, t.Trust, t.Fence = provenance.SourceBrowserPage, provenance.TrustExternal, true
 	t.Parameters = t.schema.JSON()
 	t.Preview = browserPreview(t)
+	if err := t.validate(); err != nil {
+		return Tool{}, err
+	}
 	return t, nil
 })
+
+// Untrusted marks browser_open's request as asked by a turn that read text
+// from outside the company (ADR-0187): the app asks the person even for a site
+// they always allow, and shows them the whole address.
+func Untrusted(req exec.Request) (exec.Request, error) {
+	if req.Path != proposal.BrowserActionPath+string(wire.BrowserOpen) {
+		return exec.Request{}, fmt.Errorf("only a browser.request is marked untrusted, not %s", req.Path)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(req.Body, &body); err != nil {
+		return exec.Request{}, err
+	}
+	body["untrusted"] = true
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return exec.Request{}, err
+	}
+	req.Body = raw
+	return req, nil
+}
 
 // browserKeys are the keys a press may send: the bridge's own list.
 var browserKeys = []string{"Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft",
