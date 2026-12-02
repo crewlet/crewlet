@@ -629,7 +629,6 @@ var allowed = []Entry{
 	{File: "internal/engine/statelogpassed_internal_test.go", Func: "awaitDonor", ExemptWait: 1, ElapsedBound: 1, Piece: 17},
 	{File: "internal/engine/statelogperlog_internal_test.go", Func: "claimHeld", ExemptWait: 1, Piece: 17},
 	{File: "internal/engine/statelogprogress_internal_test.go", Func: "TestAHeldRecordIsNotAWedge", ExemptElapsed: 2, Piece: 17},
-	{File: "internal/engine/statelogrejoin_internal_test.go", Func: "TestALoneNodesJoinEndsOnItsOwnDonorsAnswer", ElapsedBound: 1, Piece: 17},
 	{File: "internal/engine/statelogrejoin_internal_test.go", Func: "TestALostEstateIsReopenedAtOnceAndTheFleetAskedOnItsInterval", ElapsedBound: 1, Piece: 17},
 	{File: "internal/engine/statelogrejoin_internal_test.go", Func: "TestARestoreWaitsForARecoveryInProgress", NegativeWindow: 1, Piece: 17},
 	{File: "internal/engine/statelogrejoin_internal_test.go", Func: "TestAStopMidRejoinEndsTheJoinAndWaitsForItsAppliers", HeadStart: 1, ExemptWait: 1, ElapsedBound: 1, Piece: 17},
