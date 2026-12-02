@@ -211,6 +211,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return runBudgets(environ, rest, stdout, stderr)
 	case "backup":
 		return runBackup(environ, rest, stdout, stderr)
+	case "restore":
+		return runRestore(rest, stdout, stderr)
 	case "retention":
 		return runRetention(environ, rest, stdout, stderr)
 	case "worklet":
@@ -269,6 +271,8 @@ Usage:
                               week and month, its ceiling and its state
   crewlet backup -dir PATH    Copy this node's store and stream estate, through
                               the running engine, to a path on ITS host
+  crewlet restore -from PATH  Put a verified backup back onto this node with its
+                              engine stopped (-dry-run reports, -force replaces)
   crewlet retention <cmd>     What the state log is holding, why it is not
                               shrinking, and the gestures that change it
   crewlet worklet <cmd>       The gestures on Worklet's work items that belong to

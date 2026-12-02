@@ -1,4 +1,4 @@
-package backuptest
+package backup
 
 import (
 	"encoding/json"

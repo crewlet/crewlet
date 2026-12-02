@@ -1,0 +1,681 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+
+	natsjs "github.com/nats-io/nats.go/jetstream"
+
+	"github.com/crewlet/crewlet/internal/backup"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord/kv"
+	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/objstore/s3obj"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// ErrNoRestoreHere refuses a restore onto a node that cannot take one alone: a
+// node holding no data, and a member of a clustered broker, which started alone
+// never reaches the quorum its streams need. Its message names the way round.
+var ErrNoRestoreHere = errors.New("engine: a backup cannot be restored onto this node alone")
+
+// ErrRestoreTarget refuses a restore whose backup does not fit the node's
+// configuration: its files on another kind of object store, or its stream
+// estate where the node has none to put it.
+var ErrRestoreTarget = errors.New("engine: the backup does not fit this node's configuration")
+
+// ErrNotEmpty refuses a restore onto a node that already holds a company: a
+// store file, a stream a forced restore replaces, or an unfinished restore's
+// marker.
+// [RestoreOptions.Force] replaces it.
+var ErrNotEmpty = errors.New("engine: the node already holds a company")
+
+// ErrNodeRenamed refuses a backup taken on another node id than the target's,
+// unless [RestoreOptions.RenameNode] says so.
+var ErrNodeRenamed = errors.New("engine: the backup was taken on another node")
+
+// ErrKeyMissing refuses a restore onto a node whose keyring lacks a key the
+// backup's sealed values and signed records may be under.
+var ErrKeyMissing = errors.New("engine: the node's keyring lacks a key the backup needs")
+
+// ErrNodesRunning refuses a restore onto an external broker while a node using
+// it holds a live presence lease.
+var ErrNodesRunning = errors.New("engine: a node is still using the broker")
+
+// ErrPartlyRestored wraps every failure after a restore's first write: the
+// node holds part of the backup and its marker ([RestoreMarker]) keeps it from
+// starting until a restore completes.
+var ErrPartlyRestored = errors.New("engine: the node is partly restored; do not start it; " +
+	"run `crewlet restore -force` again")
+
+// ErrRestoreIncomplete refuses to start a node whose last restore did not
+// finish ([RestoreMarker]).
+var ErrRestoreIncomplete = errors.New("engine: a restore onto this node did not finish")
+
+// RestoreOptions is one restore of a backup onto a stopped node.
+type RestoreOptions struct {
+	// From is the backup directory.
+	From string
+	// DryRun verifies the backup and reports what the restore would replace,
+	// writing nothing.
+	DryRun bool
+	// Force replaces what the node already holds: its store files and the
+	// streams [streamsToReplace] names.
+	Force bool
+	// RenameNode restores a backup taken on another node id under this
+	// node's own (docs/guides/backup.md, "Restoring").
+	RenameNode bool
+	// Progress receives a line per finished step; nil reports nothing.
+	Progress backup.Progress
+
+	// manifestRead, when set, runs between the manifest's first read and the
+	// verification: the seam a case rewrites the manifest through.
+	manifestRead func()
+}
+
+// RestoreReport is what a restore found and did.
+type RestoreReport struct {
+	// Manifest is the backup's.
+	Manifest backup.Manifest
+	// Held is what the node held before the restore: its store files, the
+	// streams the backup names that its broker holds, and an unfinished
+	// restore's marker, each named. A forced restore replaced them.
+	Held []string
+	// Leftover is every stream the broker held that the backup does not
+	// name, and whether a forced restore deletes it.
+	Leftover []Leftover
+	// Broker names where the streams went, empty when the backup has none.
+	Broker string
+	// Objects is what the restore wrote into an `s3` object store.
+	Objects backup.ObjectsRestored
+	// MovedObjectStore is the object store the backup's record named, when
+	// the restore pointed that record at this node's store instead.
+	MovedObjectStore string
+}
+
+// RestoreMarker is the file a restore writes beside the node's store before
+// its first write and removes once it completes: while it exists the node is
+// partly restored, and its engine refuses to start.
+func RestoreMarker(b *config.Bootstrap) string { return b.Store.Path + ".restore-incomplete" }
+
+// refuseUnfinishedRestore is the start's check of [RestoreMarker].
+func refuseUnfinishedRestore(b *config.Bootstrap) error {
+	if b.Store.Scratch || b.Store.Path == "" {
+		return nil
+	}
+	if _, err := os.Stat(RestoreMarker(b)); err == nil {
+		return fmt.Errorf("%w: %s says so, and the node holds part of a backup. Run "+
+			"`crewlet restore -force` with the backup again, and start the node once it completes",
+			ErrRestoreIncomplete, RestoreMarker(b))
+	}
+	return nil
+}
+
+// Restore puts the backup in opts.From back onto the node configured as b,
+// whose engine is stopped: it checks what the backup asks of the node (node
+// id, keyring), verifies the whole backup and that it fits, refuses a node
+// already holding a company unless forced, reaches the object store and the
+// broker, and only then writes: the marker, the objects, the streams, the
+// object store's record and, last, the store files. docs/guides/backup.md,
+// "Restoring", is the procedure.
+//
+// THE NODE'S STORE LOCKS ARE HELD THROUGHOUT and its broker's directory lock
+// while the streams are restored, so an engine starting part way is refused,
+// and so is a start after a failure, by the marker.
+func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (RestoreReport, error) {
+	if err := restorable(b); err != nil {
+		return RestoreReport{}, err
+	}
+	// WHAT THE BACKUP ASKS OF THE NODE, before every byte is hashed.
+	m, err := backup.ReadManifest(opts.From)
+	if err != nil {
+		return RestoreReport{}, err
+	}
+	report := RestoreReport{Manifest: m}
+	if err = sameNode(b, m, opts.RenameNode); err != nil {
+		return report, err
+	}
+	if err = keysHeld(b, m); err != nil {
+		return report, err
+	}
+	if opts.manifestRead != nil {
+		opts.manifestRead()
+	}
+	v, err := VerifyBackup(ctx, opts.From, opts.Progress)
+	if err != nil {
+		return report, err
+	}
+	// EVERY LATER STEP READS THE VERIFIED MANIFEST, and the one checked above
+	// must be it: a manifest rewritten between the two reads is refused.
+	if !reflect.DeepEqual(m, v.Manifest()) {
+		return report, fmt.Errorf("%w: %s changed while the backup was being verified",
+			backup.ErrUnverified, backup.ManifestName)
+	}
+	m = v.Manifest()
+	report.Manifest = m
+	if err = fits(b, m); err != nil {
+		return report, err
+	}
+
+	nodePath := b.Store.Path
+	replicatedPath := store.ReplicatedPath(nodePath, b.Store.ReplicatedPath)
+	locks := &storeLocks{held: map[string]func(){}}
+	defer locks.release()
+	if err = locks.holdExisting(opts.DryRun, nodePath, replicatedPath); err != nil {
+		return report, err
+	}
+	for _, path := range []string{nodePath, replicatedPath} {
+		if databaseAt(path) {
+			report.Held = append(report.Held, "the store file "+path)
+		}
+	}
+	if _, statErr := os.Stat(RestoreMarker(b)); statErr == nil {
+		report.Held = append(report.Held, "an unfinished restore ("+RestoreMarker(b)+")")
+	}
+
+	var broker *jetstream.Coordination
+	defer func() { broker.Close() }()
+	var replace []string
+	if brokerMayHold(b) {
+		if broker, err = openRestoreBroker(ctx, b); err != nil {
+			return report, err
+		}
+		if broker.External() {
+			if err = noLiveNodes(ctx, broker); err != nil {
+				return report, err
+			}
+		}
+		if len(m.Streams) > 0 {
+			if replace, report.Leftover, err = streamsToReplace(ctx, broker, m); err != nil {
+				return report, err
+			}
+			// THE BACKUP'S OWN STREAMS here; a replaced stream it does not
+			// name is listed once, among the leftovers.
+			for _, name := range replace {
+				if backupNames(m, name) {
+					report.Held = append(report.Held, "the stream "+name)
+				}
+			}
+		} else if err = logsRestored(ctx, broker, m); err != nil {
+			return report, err
+		}
+	}
+	if (len(report.Held) > 0 || len(replace) > 0) && !opts.Force {
+		holds := "its broker holds streams the backup does not name"
+		if len(report.Held) > 0 {
+			holds = "it holds " + words.And(report.Held)
+		}
+		return report, fmt.Errorf("%w: %s. Restore onto a fresh node, or pass -force to "+
+			"replace what it holds with the backup%s%s", ErrNotEmpty, holds,
+			leftoverNote(report.Leftover), externalNote(broker))
+	}
+	if opts.DryRun {
+		return report, nil
+	}
+
+	// EVERYTHING THE RESTORE WRITES TO IS REACHED BEFORE THE MARKER: a wrong
+	// credential or an unreachable broker refuses with the node untouched.
+	var objects objstore.Backend
+	if b.Store.Objects.BackendOrDefault() == config.ObjectBackendS3 {
+		s3 := b.Store.Objects.S3
+		if objects, err = s3obj.Open(ctx, s3obj.Config{
+			Endpoint: s3.Endpoint, Region: s3.Region, Bucket: s3.Bucket, Prefix: s3.Prefix,
+			PathStyle: s3.PathStyle, AccessKeyID: s3.AccessKeyID, SecretAccessKey: s3.SecretAccessKey,
+		}); err != nil {
+			return report, fmt.Errorf("engine: the object store (store.objects.s3): %w", err)
+		}
+	}
+	if broker == nil {
+		if broker, err = openRestoreBroker(ctx, b); err != nil {
+			return report, err
+		}
+	}
+
+	// THE FIRST WRITE: the directories, then the marker, which only a
+	// completed restore removes.
+	if err = locks.holdNew(nodePath, replicatedPath); err != nil {
+		return report, err
+	}
+	if err = writeMarker(b, opts.From); err != nil {
+		return report, err
+	}
+	if note := externalNote(broker); note != "" {
+		opts.Progress.Say("%s", strings.TrimPrefix(note, ". "))
+	}
+	if err = restoreAll(ctx, b, v, &report, objects, broker, replace, opts.Progress); err != nil {
+		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
+	}
+	if err = v.PlaceStores(ctx, nodePath, replicatedPath, opts.Progress); err != nil {
+		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
+	}
+	if err = os.Remove(RestoreMarker(b)); err != nil {
+		return report, fmt.Errorf("%w: remove %s: %w", ErrPartlyRestored, RestoreMarker(b), err)
+	}
+	return report, nil
+}
+
+// restoreAll restores the objects, the streams and the object store's record.
+func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, report *RestoreReport,
+	objects objstore.Backend, broker *jetstream.Coordination, replace []string, progress backup.Progress) error {
+	var err error
+	if objects != nil {
+		if report.Objects, err = v.RestoreObjects(ctx, objects, progress); err != nil {
+			return err
+		}
+	}
+	if len(v.Manifest().Streams) > 0 {
+		report.Broker = broker.Where()
+		for _, name := range replace {
+			if err = broker.JetStream().DeleteStream(ctx, name); err != nil {
+				return fmt.Errorf("engine: delete the stream %s the node held: %w", name, err)
+			}
+			progress.Say("deleted the stream %s the node held", name)
+		}
+		if err = v.RestoreStreams(ctx, broker.Conn(), broker.API(), progress); err != nil {
+			return err
+		}
+	}
+	// WITH OR WITHOUT STREAMS IN THE BACKUP: on an external broker the record
+	// came back with the cluster's own restore, done before this one.
+	if report.MovedObjectStore, err = pointObjectStore(ctx, b, broker); err != nil {
+		return err
+	}
+	if report.MovedObjectStore != "" {
+		progress.Say("pointed the fleet's object store record at %s (the backup named %s)",
+			b.Store.Objects.Identity(), report.MovedObjectStore)
+	}
+	return nil
+}
+
+// writeMarker writes [RestoreMarker], naming the backup it came from.
+func writeMarker(b *config.Bootstrap, from string) error {
+	path := RestoreMarker(b)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("engine: write the restore marker %s: %w", path, err)
+	}
+	_, err = fmt.Fprintf(f, "a restore from %s has not completed; run `crewlet restore -force`\n", from)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = syncDir(filepath.Dir(path))
+	}
+	if err != nil {
+		return fmt.Errorf("engine: write the restore marker %s: %w", path, err)
+	}
+	return nil
+}
+
+// syncDir makes a file just created in dir survive a crash: its directory
+// entry is durable only once the directory is synced.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	err = d.Sync()
+	if cerr := d.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// leftoverNote names the streams the broker holds that the backup does not.
+func leftoverNote(leftover []Leftover) string {
+	if len(leftover) == 0 {
+		return ""
+	}
+	var replaced, kept []string
+	for _, l := range leftover {
+		if l.Replaced {
+			replaced = append(replaced, l.Name)
+		} else {
+			kept = append(kept, l.Name)
+		}
+	}
+	var out string
+	if len(replaced) > 0 {
+		out += ". The broker also holds " + words.And(replaced) + ", which the backup does not " +
+			"name and -force deletes"
+	}
+	if len(kept) > 0 {
+		out += ". It holds " + words.And(kept) + ", which " + agree(len(kept), "is", "are") +
+			" not this engine's and " + agree(len(kept), "is", "are") + " left untouched"
+	}
+	return out
+}
+
+// agree is one or many, by n.
+func agree(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// backupNames reports whether the backup holds a snapshot of the stream name.
+func backupNames(m backup.Manifest, name string) bool {
+	return slices.ContainsFunc(m.Streams, func(s backup.StreamArtifact) bool { return s.Name == name })
+}
+
+// externalNote is what a refusal and the progress say on an external broker
+// (always open by then), whose streams other nodes may be using.
+func externalNote(broker *jetstream.Coordination) string {
+	if broker == nil || !broker.External() {
+		return ""
+	}
+	return ". The streams are on " + broker.Where() + ": every node using them must be " +
+		"stopped before restoring"
+}
+
+// keysHeld refuses a node whose keyring lacks a key the backup's node held,
+// or holds other material under its id, compared by fingerprint.
+func keysHeld(b *config.Bootstrap, m backup.Manifest) error {
+	var missing, other []string
+	for _, want := range m.Keys {
+		i := slices.IndexFunc(b.Secrets.Keys, func(k config.SecretKey) bool { return k.ID == want.ID })
+		if i < 0 {
+			missing = append(missing, want.ID)
+			continue
+		}
+		if fp, err := backup.KeyFingerprint(b.Secrets.Keys[i].Material); err != nil || fp != want.Fingerprint {
+			other = append(other, want.ID)
+		}
+	}
+	switch {
+	case len(missing) > 0:
+		return fmt.Errorf("%w: the backup's node held the key(s) %s, which secrets.keys does not, "+
+			"so values sealed and records signed under them would not open. Add them to secrets.keys",
+			ErrKeyMissing, words.And(missing))
+	case len(other) > 0:
+		return fmt.Errorf("%w: secrets.keys holds other material under %s than the backup's node "+
+			"did (the fingerprints differ), so values sealed under them would not open. Put the "+
+			"backed-up node's keys under those ids", ErrKeyMissing, words.And(other))
+	}
+	return nil
+}
+
+// sameNode refuses a backup taken on another node id than b's, unless renaming.
+func sameNode(b *config.Bootstrap, m backup.Manifest, rename bool) error {
+	id, err := config.ResolveNodeID(b, nil)
+	if err != nil {
+		return fmt.Errorf("engine: %w", err)
+	}
+	if id == m.NodeID || rename {
+		return nil
+	}
+	return fmt.Errorf("%w: it was taken on %q and this node is %q. Set node.id to %q, or pass "+
+		"-rename-node to restore it under %q (docs/guides/backup.md, \"Restoring\")",
+		ErrNodeRenamed, m.NodeID, id, m.NodeID, id)
+}
+
+// restorable refuses a node a restore cannot complete alone, by the rule
+// [OpenFleetStore] applies to reaching the fleet's store.
+func restorable(b *config.Bootstrap) error {
+	switch {
+	case !HoldsEstate(b) || b.BrokerKind() == placement.BrokerLeaf:
+		return fmt.Errorf("%w: it holds no data, so a backup's estates are not its to hold; "+
+			"restore onto a node with the data role", ErrNoRestoreHere)
+	case b.BrokerKind() == placement.BrokerMember && b.Stream.Cluster.Name != "":
+		return fmt.Errorf("%w: it is a member of the cluster %q, and a member started alone "+
+			"never reaches the quorum its streams need. Restore a cluster by the procedure in "+
+			"the backup guide (\"Restoring\"), every member stopped",
+			ErrNoRestoreHere, b.Stream.Cluster.Name)
+	}
+	return nil
+}
+
+// fits refuses a backup this node's configuration cannot take whole.
+func fits(b *config.Bootstrap, m backup.Manifest) error {
+	backend := b.Store.Objects.BackendOrDefault()
+	if o := m.Objects; o != nil {
+		switch {
+		case o.Stream != "" && backend != config.ObjectBackendNATS:
+			return fmt.Errorf("%w: the backup's files ride the broker's bucket (%s) and "+
+				"store.objects.backend is %s. Restore onto store.objects.backend: nats, then move "+
+				"the files with `crewlet objects migrate`", ErrRestoreTarget, o.Stream, backend)
+		case o.Dir != "" && backend != config.ObjectBackendS3:
+			return fmt.Errorf("%w: the backup's files are in its %s directory, from an s3 "+
+				"object store, and store.objects.backend is %s. Restore onto store.objects.backend: s3",
+				ErrRestoreTarget, o.Dir, backend)
+		}
+	}
+	if len(m.Streams) == 0 && b.Stream.URL == "" {
+		return fmt.Errorf("%w: the backup holds no stream snapshots, since it was taken on a "+
+			"node of an external NATS cluster, whose streams are backed up at the cluster. "+
+			"Restore those there and set stream.url to that cluster", ErrRestoreTarget)
+	}
+	return nil
+}
+
+// storeLocks holds the node's two store locks for a restore, refusing while
+// its engine runs; held is each locked path's release.
+type storeLocks struct{ held map[string]func() }
+
+func (l *storeLocks) release() {
+	for path, r := range l.held {
+		r()
+		delete(l.held, path)
+	}
+}
+
+// holdExisting takes the lock of each path whose directory exists (a dry run
+// only asks), creating nothing: a directory that does not exist holds nothing.
+func (l *storeLocks) holdExisting(dryRun bool, paths ...string) error {
+	for _, path := range paths {
+		if _, err := os.Stat(filepath.Dir(path)); err != nil {
+			continue
+		}
+		var err error
+		if dryRun {
+			err = store.Probe(path)
+		} else {
+			err = l.hold(path)
+		}
+		if err != nil {
+			return lockRefusal(err)
+		}
+	}
+	return nil
+}
+
+// holdNew creates each path's directory and takes every lock not yet held.
+func (l *storeLocks) holdNew(paths ...string) error {
+	for _, path := range paths {
+		if _, held := l.held[path]; held {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return fmt.Errorf("engine: create the directory of %s: %w", path, err)
+		}
+		if err := l.hold(path); err != nil {
+			return lockRefusal(err)
+		}
+	}
+	return nil
+}
+
+func (l *storeLocks) hold(path string) error {
+	if _, held := l.held[path]; held {
+		return nil
+	}
+	r, err := store.Hold(path)
+	if err == nil {
+		l.held[path] = r
+	}
+	return err
+}
+
+func lockRefusal(err error) error {
+	if errors.Is(err, store.ErrLocked) {
+		return fmt.Errorf("%w. Stop the node's engine before restoring onto it", err)
+	}
+	return err
+}
+
+// databaseAt reports whether a database file, or the write-ahead log of one, is at path.
+func databaseAt(path string) bool {
+	for _, p := range []string{path, path + "-wal"} {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// brokerMayHold reports whether the node's broker may hold a stream: an
+// external one always may, and an embedded one only where its store directory
+// holds anything, so a fresh node's is never started to be asked.
+func brokerMayHold(b *config.Bootstrap) bool {
+	if b.Stream.URL != "" {
+		return true
+	}
+	entries, err := os.ReadDir(b.Stream.StoreDir)
+	return err != nil && !errors.Is(err, os.ErrNotExist) || len(entries) > 0
+}
+
+// openRestoreBroker reaches the node's broker as [OpenFleetStore] does: its
+// own embedded one on its store directory, with no leaf listener, or the
+// external one it dials.
+func openRestoreBroker(ctx context.Context, b *config.Bootstrap) (*jetstream.Coordination, error) {
+	cfg, err := streamConfig(b)
+	if err != nil {
+		return nil, err
+	}
+	cfg.LeafPort, cfg.LeafHost, cfg.LeafAdvertise = 0, "", ""
+	broker, err := jetstream.OpenCoordination(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("engine: reach the broker to restore into: %w", err)
+	}
+	return broker, nil
+}
+
+// Leftover is a stream the broker holds that the backup does not name, and
+// whether a forced restore deletes it.
+type Leftover struct {
+	Name     string
+	Replaced bool
+}
+
+// streamsToReplace is what a forced restore deletes before restoring, and the
+// streams the backup does not name. On the node's OWN broker every stream is
+// the replaced company's, so all go and nothing of its timeline survives. On
+// an EXTERNAL one only the backup's streams and those named as this engine
+// names its own ([enginesStream]) go; any other is somebody else's.
+func streamsToReplace(ctx context.Context, broker *jetstream.Coordination, m backup.Manifest) (
+	replace []string, leftover []Leftover, err error) {
+	list := broker.JetStream().StreamNames(ctx)
+	for name := range list.Name() {
+		ours := backupNames(m, name)
+		goes := ours || !broker.External() || enginesStream(name)
+		if goes {
+			replace = append(replace, name)
+		}
+		if !ours {
+			leftover = append(leftover, Leftover{Name: name, Replaced: goes})
+		}
+	}
+	if err = list.Err(); err != nil {
+		return nil, nil, fmt.Errorf("engine: list the streams on %s: %w", broker.Where(), err)
+	}
+	slices.Sort(replace)
+	slices.SortFunc(leftover, func(a, b Leftover) int { return strings.Compare(a.Name, b.Name) })
+	return replace, leftover, nil
+}
+
+// enginesStream reports whether name is one this engine gives its own
+// streams: its logs and mailboxes (CREWLET_), its coordination buckets and
+// its object bucket, under the coordination prefix it always uses.
+func enginesStream(name string) bool {
+	for _, prefix := range []string{"CREWLET_", "KV_crewlet_", "OBJ_crewlet_"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// logsRestored refuses a backup without streams until the cluster holds every
+// state log the manifest places: restored there first, as the guide says, or
+// the record would be pointed on a cluster about to be replaced.
+func logsRestored(ctx context.Context, broker *jetstream.Coordination, m backup.Manifest) error {
+	var missing []string
+	for log := range m.Domains {
+		_, err := broker.JetStream().Stream(ctx, log)
+		switch {
+		case errors.Is(err, natsjs.ErrStreamNotFound):
+			missing = append(missing, log)
+		case err != nil:
+			return fmt.Errorf("engine: ask %s for the stream %s: %w", broker.Where(), log, err)
+		}
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		return fmt.Errorf("%w: the backup holds no streams and %s does not hold %s. Restore the "+
+			"cluster's streams from the same moment first (`nats account restore`)",
+			ErrRestoreTarget, broker.Where(), words.And(missing))
+	}
+	return nil
+}
+
+// noLiveNodes refuses a restore onto an external broker while any node holds
+// a presence lease on it: that node is using the streams the restore replaces.
+// Read-only ([kv.LivePresences]), so a dry run changes nothing on the broker.
+func noLiveNodes(ctx context.Context, broker *jetstream.Coordination) error {
+	ids, err := kv.LivePresences(ctx, broker.JetStream(), "")
+	if err != nil {
+		return fmt.Errorf("engine: read the presence leases on %s: %w", broker.Where(), err)
+	}
+	if len(ids) > 0 {
+		slices.Sort(ids)
+		return fmt.Errorf("%w: %s holds a live presence lease for %s. Stop every node using %s "+
+			"and restore once their leases have lapsed", ErrNodesRunning, broker.Where(),
+			words.And(ids), broker.Where())
+	}
+	return nil
+}
+
+// pointObjectStore makes the restored record of which object store holds the
+// fleet's files name this node's, answering the one it named before, or empty
+// when it already did. A backup restored into another bucket carries the old
+// one's record, which every node would otherwise refuse to boot against.
+func pointObjectStore(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination) (string, error) {
+	openCtx, cancel := context.WithTimeout(ctx, jsprovision.Clustered(clusteredStream(b)).SequenceBudget())
+	defer cancel()
+	fleet, err := kv.OpenFleet(openCtx, broker.JetStream(), coordinationStoresOf(b).fleet)
+	if err != nil {
+		return "", fmt.Errorf("engine: open the restored fleet store: %w", err)
+	}
+	identity := b.Store.Objects.Identity()
+	recorded, err := fleet.AgreeObjectBackend(ctx, identity)
+	if err != nil {
+		return "", fmt.Errorf("engine: read the restored object store record: %w", err)
+	}
+	if recorded == identity {
+		return "", nil
+	}
+	if err := fleet.MoveObjectBackend(ctx, recorded, identity); err != nil {
+		return "", fmt.Errorf("engine: point the restored object store record at %s: %w", identity, err)
+	}
+	return recorded, nil
+}
+
+// VerifyBackup is [backup.Verify] against the state logs this build registers:
+// whether this binary can restore the backup in dir, read without a node.
+func VerifyBackup(ctx context.Context, dir string, progress backup.Progress) (backup.Verified, error) {
+	return backup.Verify(ctx, dir, registeredLogs(), progress)
+}

@@ -1,4 +1,4 @@
-package backuptest_test
+package backup_test
 
 import (
 	"bytes"
@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,7 +19,6 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/backup"
-	"github.com/crewlet/crewlet/internal/backup/backuptest"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -28,13 +28,13 @@ import (
 )
 
 const (
-	logStream = "CREWLET_PROBE_LOG"
-	bucket    = "crewlet_probe"
-	// bucketStream is the stream JetStream keeps bucket in, the name a
+	logStream   = "CREWLET_PROBE_LOG"
+	probeBucket = "crewlet_probe"
+	// probeBucketStream is the stream JetStream keeps the bucket in, the name a
 	// manifest lists it under.
-	bucketStream = "KV_" + bucket
-	records      = 1000
-	consumed     = 300
+	probeBucketStream = "KV_" + probeBucket
+	records           = 1000
+	consumed          = 300
 	// probeHeader is a header every record carries beside its operation id,
 	// so a restore that kept the id and lost the rest of a record's headers
 	// is seen.
@@ -182,7 +182,7 @@ func source(t *testing.T, conn *nats.Conn) uint64 {
 		t.Fatalf("the reader was handed %d records, want %d", read, consumed)
 	}
 
-	kv, err := js.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: bucket})
+	kv, err := js.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: probeBucket})
 	if err != nil {
 		t.Fatalf("create the bucket: %v", err)
 	}
@@ -219,7 +219,7 @@ func backUp(t *testing.T, conn *nats.Conn) (string, backup.Manifest) {
 	return dir, manifest
 }
 
-func stream(ctx context.Context, t *testing.T, conn *nats.Conn, name string) *jetstream.StreamInfo {
+func snapshotted(ctx context.Context, t *testing.T, conn *nats.Conn, name string) *jetstream.StreamInfo {
 	t.Helper()
 	s, err := client(t, conn).Stream(ctx, name)
 	if err != nil {
@@ -250,11 +250,11 @@ func TestARestoredStreamHoldsWhatWasSnapshotted(t *testing.T) {
 	dstDir := brokertest.TempDir(t)
 	restored := brokerIn(t, "restored", dstDir)
 	dst := restored.conn
-	if err := backuptest.RestoreStreams(ctx, dst, jsapi.Embedded(), dir, manifest); err != nil {
+	if err := backup.Unverified(dir, manifest).RestoreStreams(ctx, dst, jsapi.Embedded(), nil); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
 
-	before, after := stream(ctx, t, src, logStream), stream(ctx, t, dst, logStream)
+	before, after := snapshotted(ctx, t, src, logStream), snapshotted(ctx, t, dst, logStream)
 	if after.State.FirstSeq != before.State.FirstSeq || after.State.LastSeq != before.State.LastSeq ||
 		after.State.Msgs != before.State.Msgs {
 		t.Fatalf("the restored log holds %d..%d (%d records), the snapshotted one %d..%d (%d)",
@@ -311,7 +311,7 @@ func TestARestoredStreamHoldsWhatWasSnapshotted(t *testing.T) {
 		t.Fatalf("a new operation on the restored log answered sequence %d (duplicate "+
 			"%v), want %d", ack.Sequence, ack.Duplicate, records+1)
 	}
-	if again, err := statelog.StreamCreatedAt(stream(ctx, t, dst, logStream)); err != nil ||
+	if again, err := statelog.StreamCreatedAt(snapshotted(ctx, t, dst, logStream)); err != nil ||
 		!again.Equal(original) {
 		t.Fatalf("started again, the restored log is identified as created at %v (%v), "+
 			"the snapshotted one at %v", again, err, original)
@@ -326,7 +326,7 @@ func TestARestoredStreamHoldsWhatWasSnapshotted(t *testing.T) {
 			"mailbox would deliver what it had already handed over", got, consumed)
 	}
 
-	kv, err := client(t, dst).KeyValue(ctx, bucket)
+	kv, err := client(t, dst).KeyValue(ctx, probeBucket)
 	if err != nil {
 		t.Fatalf("the restored broker has no bucket: %v", err)
 	}
@@ -385,14 +385,12 @@ func sameRecords(ctx context.Context, t *testing.T, a, b jetstream.JetStream, la
 	}
 }
 
-// WHAT A RESTORE REFUSES, and what it leaves out when told to.
+// WHAT A RESTORE REFUSES.
 //
 // A restore creates its streams, so one into a broker already holding the
-// stream is refused by name; a skip is a runbook step, so one naming a stream
-// the manifest does not hold — a misspelling — is refused before anything is
-// restored, and a right one leaves exactly its stream out; and a stream that
-// does not end where the manifest says its snapshot ended is refused naming
-// both, since that figure is the one any restore must keep.
+// stream is refused by name; and a stream that does not end where the manifest
+// says its snapshot ended is refused naming both, since that figure is the one
+// any restore must keep.
 func TestARestoreRefusesWhatItCannotRestoreWhole(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -403,35 +401,45 @@ func TestARestoreRefusesWhatItCannotRestoreWhole(t *testing.T) {
 	t.Run("a stream the broker already holds", func(t *testing.T) {
 		t.Parallel()
 		dst := broker(t, "occupied")
-		if err := backuptest.RestoreStreams(ctx, dst, jsapi.Embedded(), dir, manifest); err != nil {
+		if err := backup.Unverified(dir, manifest).RestoreStreams(ctx, dst, jsapi.Embedded(), nil); err != nil {
 			t.Fatalf("the first restore: %v", err)
 		}
-		err := backuptest.RestoreStreams(ctx, dst, jsapi.Embedded(), dir, manifest)
+		err := backup.Unverified(dir, manifest).RestoreStreams(ctx, dst, jsapi.Embedded(), nil)
 		if err == nil || !strings.Contains(err.Error(), manifest.Streams[0].Name) {
 			t.Fatalf("a restore over a stream the broker holds = %v, want a refusal naming %s",
 				err, manifest.Streams[0].Name)
 		}
 	})
 
-	t.Run("a skip", func(t *testing.T) {
+	t.Run("a snapshot changed since it was verified", func(t *testing.T) {
 		t.Parallel()
-		dst := broker(t, "skipping")
-		err := backuptest.RestoreStreams(ctx, dst, jsapi.Embedded(), dir, manifest,
-			backuptest.Skip("KV_crewlet_prob"))
-		if err == nil || !strings.Contains(err.Error(), "KV_crewlet_prob") {
-			t.Fatalf("a skip naming no snapshot = %v, want a refusal naming it", err)
+		dst := broker(t, "changed")
+		changed := filepath.Join(t.TempDir(), "backup")
+		if err := os.CopyFS(changed, os.DirFS(dir)); err != nil {
+			t.Fatal(err)
+		}
+		var file string
+		for _, a := range manifest.Streams {
+			if a.Name == logStream {
+				file = filepath.Join(changed, a.File)
+			}
+		}
+		body, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body[len(body)/2] ^= 0xff
+		if err := os.WriteFile(file, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err = backup.Unverified(changed, manifest).RestoreStreams(ctx, dst, jsapi.Embedded(), nil)
+		if !errors.Is(err, backup.ErrUnverified) || !strings.Contains(err.Error(), logStream) {
+			t.Fatalf("a restore of a snapshot changed since it was verified = %v, want "+
+				"ErrUnverified naming %s", err, logStream)
 		}
 		if _, err := client(t, dst).Stream(ctx, logStream); !errors.Is(err, jetstream.ErrStreamNotFound) {
-			t.Fatalf("a refused skip restored the log anyway: %v", err)
+			t.Fatalf("the broker kept the changed snapshot's stream: %v", err)
 		}
-		if err := backuptest.RestoreStreams(ctx, dst, jsapi.Embedded(), dir, manifest,
-			backuptest.Skip(bucketStream)); err != nil {
-			t.Fatalf("a restore leaving the bucket out: %v", err)
-		}
-		if _, err := client(t, dst).KeyValue(ctx, bucket); !errors.Is(err, jetstream.ErrBucketNotFound) {
-			t.Fatalf("the skipped bucket = %v, want ErrBucketNotFound", err)
-		}
-		stream(ctx, t, dst, logStream)
 	})
 
 	t.Run("a stream ending elsewhere than its snapshot", func(t *testing.T) {
@@ -454,7 +462,7 @@ func TestARestoreRefusesWhatItCannotRestoreWhole(t *testing.T) {
 			}
 			tampered.Streams[i].State = raw
 		}
-		err := backuptest.RestoreStreams(ctx, dst, jsapi.Embedded(), dir, tampered)
+		err := backup.Unverified(dir, tampered).RestoreStreams(ctx, dst, jsapi.Embedded(), nil)
 		want := fmt.Sprintf("its snapshot ended at %d", records+1)
 		if err == nil || !strings.Contains(err.Error(), logStream) || !strings.Contains(err.Error(), want) {
 			t.Fatalf("a restore ending short of its recorded snapshot = %v, want a refusal "+
