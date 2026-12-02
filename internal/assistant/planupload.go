@@ -190,8 +190,8 @@ type planAsked struct {
 // planNow is the conversation's active plan as it stands now, as the model
 // reads it beside the question: each step's state and what the person does
 // next, in the card's own words, and where a file its steps downloaded is.
-// "" for no plan, one with no current step, and a turn bound to a step, whose
-// own block says what it works.
+// "" for no plan and for a turn bound to a step, whose own block says what it
+// works.
 func (s *Service) planNow(ctx context.Context, read exec.Grant, t assistantdomain.Transcript,
 	asked planAsked) (string, *wire.PlanCard) {
 
@@ -203,16 +203,22 @@ func (s *Service) planNow(ctx context.Context, read exec.Grant, t assistantdomai
 	if err != nil {
 		return "", nil
 	}
+	// THE PLAN IS TOLD WHETHER OR NOT A STEP IS CURRENT: a plan every step of
+	// which is done is still the one the person asks about, and an answer
+	// about it reads its recorded words rather than an earlier answer's.
 	next := plan.Next(card, askedOf(asked.desktop, asked.held, card))
-	if next == "" {
-		return "", &card
+	if next == "" && !card.Stopped {
+		next = "No step is current: every step the plan needs is done."
+	}
+	if next != "" {
+		next = "\n" + next
 	}
 	where := ""
 	if asked.desktop {
 		where = " The person asks from the Crewlet desktop app."
 	}
 	return "The plan on the card now, as it stands (it replaces the plan's earlier states in " +
-		"this conversation): " + plan.Said(card) + "\n" + next + where + heldSaid(card, asked.held), &card
+		"this conversation): " + plan.Said(card) + next + where + heldSaid(card, asked.held), &card
 }
 
 // heldSaid is where the files card's steps downloaded are now, as the

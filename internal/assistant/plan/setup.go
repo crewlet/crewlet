@@ -497,7 +497,8 @@ func Step(plan wire.PlanCard, id string) (wire.PlanStep, bool) {
 }
 
 // Said is plan as the model reads it: each step's id, title, where and state,
-// and a change's proposal, never a value to copy or an address.
+// a change's proposal, and how the step is verified and its last check in the
+// words the plan recorded, never a value to copy or an address.
 func Said(plan wire.PlanCard) string {
 	var b strings.Builder
 	b.WriteString(plan.Title)
@@ -510,6 +511,9 @@ func Said(plan wire.PlanCard) string {
 			string(s.Kind) + "): " + string(s.State))
 		if s.Change != nil && s.Change.ProposalState != "" {
 			b.WriteString("; its proposal is " + string(s.Change.ProposalState))
+		}
+		if s.Verify != "" {
+			b.WriteString("; verified when: " + s.Verify)
 		}
 		if s.Check != nil && s.Check.Said != "" {
 			b.WriteString("; last check: " + s.Check.Said)
@@ -616,7 +620,15 @@ func Next(plan wire.PlanCard, at Asked) string {
 	default:
 		act = "do it, then press " + quote(wire.PlanLabelDone)
 	}
-	return fmt.Sprintf("The person is on step “%s” (%s): %s.", s.Title, s.Where, act)
+	said := fmt.Sprintf("The person is on step “%s” (%s): %s.", s.Title, s.Where, act)
+	if identity != nil {
+		// A CREDENTIAL IS THE PERSON'S PRESS: asked to do it for them, the
+		// model names that press and why, and refuses nothing else.
+		said += " The step hands over a key, a credential that only the person's own press " +
+			"saves and you never handle: asked to do it for them, name that press and say so " +
+			"in one sentence, and refuse nothing else they asked."
+	}
+	return said
 }
 
 // stateKey carries a plan's state into a step's preview.

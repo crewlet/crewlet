@@ -1,6 +1,7 @@
 package plan_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -61,5 +62,36 @@ func TestAReopenClearsOnlyWhatThePlanRecordedFromTheStepOn(t *testing.T) {
 	}
 	if len(state.Checks) != 2 || len(state.Runs) != 1 || len(state.Prepared) != 3 || len(state.NotNeeded) != 1 {
 		t.Error("the reopen wrote through to the state it read")
+	}
+}
+
+// THE PLAN AS THE MODEL READS IT CARRIES ITS RECORDED WORDS, AND A KEY'S STEP
+// SAYS WHY IT IS THE PERSON'S PRESS: how a step is verified is the plan's own
+// sentence, never the model's memory of it, and the step a downloaded key is
+// saved on names its press and the credential that makes it the person's,
+// so asked to do it for them the model names that press rather than refusing.
+// Mutation: drop the verify from the plan's words, or the reason from the
+// step's, and this fails.
+func TestThePlanTheModelReadsCarriesItsRecordedWordsAndTheKeysReason(t *testing.T) {
+	t.Parallel()
+	card := wire.PlanCard{Title: "Fix the key", Mode: wire.PlanAuto, Steps: []wire.PlanStep{
+		{ID: "make-key", Title: "Generate a team key at Apple", Where: "App Store Connect",
+			Kind: wire.PlanOutside, State: wire.PlanDone, Verify: "The row no longer reads Refused.",
+			Browser: &wire.PlanBrowser{Sites: []string{"appstoreconnect.apple.com"}, Upload: "hand-in",
+				Identity: &wire.PlanBrowserIdentity{Seat: "sre", Agent: "Site Reliability Engineer",
+					Lane: "app_store_connect", LaneName: "App Store Connect"}}},
+		{ID: "hand-in", Title: "Set up its identity", Where: "Crewlet", Kind: wire.PlanCrewlet,
+			State: wire.PlanNext},
+	}}
+	if said := plan.Said(card); !strings.Contains(said, "verified when: The row no longer reads Refused.") {
+		t.Errorf("the plan reads %q, want the step's recorded verify", said)
+	}
+	next := plan.Next(card, plan.Asked{Desktop: true,
+		Held: map[string]wire.HeldFileWhere{"hand-in": wire.HeldInApp}})
+	for _, want := range []string{"“Save the key to Site Reliability Engineer”",
+		"a credential that only the person's own press saves", "refuse nothing else"} {
+		if !strings.Contains(next, want) {
+			t.Errorf("the key's step reads %q, want %q", next, want)
+		}
 	}
 }
