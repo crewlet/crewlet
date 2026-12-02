@@ -364,6 +364,9 @@ type fakeWriter struct {
 	// identity is every identity change the surface asked for.
 	identity []iamdomain.IdentityEdit
 
+	// links is every issuer link change the surface asked for.
+	links []iamdomain.IssuerLinkEdit
+
 	// reasons is the reason the last call of each kind carried.
 	reasons map[string]string
 
@@ -561,6 +564,15 @@ func (w *fakeWriter) SetIdentity(_ context.Context, in iamdomain.IdentityEdit) (
 	w.identity = append(w.identity, in)
 	w.op("identity", in.OpID)
 	return w.did("identity")
+}
+
+func (w *fakeWriter) SetIssuerLink(_ context.Context, in iamdomain.IssuerLinkEdit) (
+	statelog.Result, error) {
+
+	w.links = append(w.links, in)
+	w.reason("link", in.Reason)
+	w.op("link", in.OpID)
+	return w.did("link")
 }
 
 func (w *fakeWriter) Invite(_ context.Context, in iamdomain.InviteMint) (
