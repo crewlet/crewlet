@@ -301,7 +301,6 @@ var allowed = []Entry{
 	{File: "internal/backup/bounds_test.go", Func: "TestABackupAsksTheStreamStoreAtMostItsBoundAtOnce", NegativeWindow: 1, Piece: 9},
 	{File: "internal/backup/bounds_test.go", Func: "TestABackupReadsAtMostItsBoundAtOnce", NegativeWindow: 1, Piece: 9},
 	{File: "internal/backup/bounds_test.go", Func: "TestABackupStopsAtTheFirstObjectTheStoreDoesNotAnswerFor", HeadStart: 1, Piece: 9},
-	{File: "internal/backup/bounds_test.go", Func: "gate.waitHeld", ExemptWait: 1, ExemptElapsed: 1, Piece: 9},
 	{File: "internal/backup/window_test.go", Func: "TestALogLookupNobodyAnswersEndsAtTheClientsDefault", PositiveDeadline: 1, ElapsedBound: 1, Piece: 9},
 	{File: "internal/changefeed/broker_test.go", Func: "TestAFeedWhoseConsumerTheBrokerTookAwayGoesOnWaking", NegativeWindow: 1, ExemptWait: 2, ExemptElapsed: 1, Piece: 11},
 	{File: "internal/changefeed/changefeed_test.go", Func: "TestAChangeThatWakesNobodyIsAckedRatherThanRetried", NegativeWindow: 1, Piece: 11},
