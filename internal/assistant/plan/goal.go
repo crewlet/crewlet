@@ -159,6 +159,9 @@ type Goal struct {
 	// Taint is the surface whose words the turn had read, "" for none.
 	Taint  provenance.Source
 	Binder Binder
+	// Retired are the step ids an earlier revision dropped ([Retired]),
+	// which a revision never names again.
+	Retired []string
 }
 
 // Compose is a goal plan's first card, each step bound or the whole refused,
@@ -210,6 +213,15 @@ func Revise(ctx context.Context, prev wire.PlanCard, g Goal, reason string) (wir
 			}
 		}
 	})
+	// A DROPPED STEP'S ID IS NEVER NAMED AGAIN: the marks the plan kept for
+	// it (its reopen round, its check time) are gone, and a new step under
+	// its id would read them as never set.
+	for _, id := range named {
+		if slices.Contains(g.Retired, id) {
+			faults = append(faults, fmt.Sprintf("%s: an earlier revision dropped a step by this id; "+
+				"name a new step by a new id", id))
+		}
+	}
 	var kept []string
 	for _, was := range prev.Steps {
 		if !Happened(was) {

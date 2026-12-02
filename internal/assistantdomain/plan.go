@@ -76,9 +76,10 @@ type Plans map[uuid.UUID]PlanState
 
 // PlansMaxBytes bounds a conversation's plan states as stored: a few dozen
 // plans of a dozen steps each, every check a sentence. A step's reopen round
-// and check time are kept only while the plan's latest revision names it
-// (plan.PruneMarks), so they grow with its steps, never with its moves, and
-// add a few dozen bytes a step.
+// and check time are kept only while a goal plan's latest revision names it
+// (plan.PruneMarks, and a revision never names a dropped id again), and a
+// setup plan's step ids are bounded by its guide and its seats, so they grow
+// with the steps, never with the moves, and add a few dozen bytes a step.
 const PlansMaxBytes = 32 << 10
 
 // readPlans is conversation id's plan states, opened.

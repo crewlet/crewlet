@@ -163,11 +163,15 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 	default:
 		return wire.PlanCard{}, fmt.Errorf("%w: %q is no move", ErrPlanStep, move)
 	}
-	// A STEP'S MARKS LAST AS LONG AS THE PLAN NAMES IT ([plan.PruneMarks]).
-	moved := apply
-	apply = func(st *assistantdomain.PlanState) {
-		moved(st)
-		plan.PruneMarks(built, st)
+	// A GOAL PLAN STEP'S MARKS LAST AS LONG AS THE PLAN NAMES IT
+	// ([plan.PruneMarks]); a setup plan's step ids are bounded by its guide
+	// and its seats, and need none.
+	if built.Source == wire.PlanFromGoal {
+		moved := apply
+		apply = func(st *assistantdomain.PlanState) {
+			moved(st)
+			plan.PruneMarks(built, st)
+		}
 	}
 	if err := s.records.MovePlan(ctx, w, card.Conversation, latest.PlanID, apply); err != nil {
 		return wire.PlanCard{}, s.writeFailure(err)

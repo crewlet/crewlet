@@ -62,8 +62,9 @@ func MarkReopenable(card wire.PlanCard, state assistantdomain.PlanState,
 }
 
 // PruneMarks drops from st each step's reopen round and check time for a step
-// card, the plan's latest revision, no longer names: they are kept per step,
-// so a plan's record grows with its steps and never with its moves.
+// card, a goal plan's latest revision, no longer names: they are kept per
+// step, so a plan's record grows with its steps and never with its moves, and
+// [Revise] never names a dropped id again, so none comes back as unset.
 func PruneMarks(card wire.PlanCard, st *assistantdomain.PlanState) {
 	on := func(id string) bool {
 		return !slices.ContainsFunc(card.Steps, func(s wire.PlanStep) bool { return s.ID == id })

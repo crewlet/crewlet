@@ -1,6 +1,7 @@
 package assistant_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/assistant"
@@ -193,5 +194,105 @@ func TestAPlanStepsRunIsLabelledByItsPlan(t *testing.T) {
 	proposed := f.Store.Proposals()
 	if len(proposed) == 0 || proposed[len(proposed)-1].Card.Proposal.Taint != card.Taint {
 		t.Errorf("the run's change is labelled %v, want its plan's taint %q", proposed, card.Taint)
+	}
+}
+
+// olderPagePlanRig is a conversation whose older goal plan, a comment on
+// ENG-99, was written after a web page, and whose active plan is a clean
+// Google Play setup whose reader step the person checked done; the model then
+// plays rounds on the next question.
+func olderPagePlanRig(t *testing.T, rounds ...evals.Round) (*assistanttest.Rig, int) {
+	t.Helper()
+	comment := assistanttest.Tool(t, "comment_on_task")
+	task := assistanttest.Tool(t, "create_task")
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	setup := &planRig{check: "done"}
+	routes := pageRoutes()
+	f := assistanttest.NewRig(t, evals.RigOptions{
+		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
+			assistanttest.Tool(t, catalog.DoPlanStepTool), assistanttest.Tool(t, catalog.RevisePlanTool),
+			assistanttest.Tool(t, catalog.StartSetupPlanTool), comment, task},
+		Acts: []string{comment.Act, task.Act}, Person: &admin,
+		Handler: func(r exec.Request) exec.Response {
+			if answer, ok := routes[r.Method+" "+r.Path]; ok {
+				return answer
+			}
+			return setup.handle(r)
+		},
+		Rounds: append([]evals.Round{
+			evals.Call("f", catalog.FetchWebPageToolName, map[string]any{"url": "https://docs.example.com/rules"}),
+			evals.Call("p1", catalog.StartPlanTool, map[string]any{"title": "Note what the docs say",
+				"steps": pagePlan["steps"].([]any)[1:]}),
+			evals.Say("Planned."),
+			evals.Call("s1", catalog.StartSetupPlanTool, map[string]any{"integration": "google_play"}),
+			evals.Say("Next is Turn Google Play on."),
+		}, rounds...)})
+	f.Store.Seed(f.Person.ID, f.Conversation, "Note the docs")
+	for _, q := range []string{"Plan what this page says: https://docs.example.com/rules",
+		"Help me finish the Google Play setup"} {
+		accepted, err := f.Ask(q[:4], q, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Follow(accepted.TurnID, 0)
+	}
+	if _, err := f.MovePlan(t.Context(), "said", assistant.PlanCheckStep, "reader", ""); err != nil {
+		t.Fatal(err)
+	}
+	return f, len(f.Model.Requests())
+}
+
+// A TURN TOLD A SHAPED PLAN MID-TURN REOPENS NOTHING, AND SAYS WHY TRULY: the
+// question was offered plan_reopen (a clean active plan with a done step), but
+// do_plan_step then named an older plan written after a web page (for a step
+// it does not have, so nothing parks), so the reopen that follows is refused
+// as told such a plan, never as a page read.
+// Mutation: drop the told refusal, and the step is reopened.
+func TestATurnToldAShapedPlanMidTurnReopensNothing(t *testing.T) {
+	t.Parallel()
+	f, before := olderPagePlanRig(t,
+		evals.Call("d1", catalog.DoPlanStepTool, map[string]any{"step": "review"}),
+		evals.Call("r1", catalog.PlanReopenTool, map[string]any{"step": "reader"}),
+		evals.Say("Press Do it again on the step."))
+	accepted, err := f.Ask("both", "prepare the note, then do the reader step again", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(accepted.TurnID, 0)
+	if !offeredAt(f, before, catalog.PlanReopenTool) {
+		t.Fatal("plan_reopen was not offered on the question")
+	}
+	answer, _ := lastToolAnswer(f, "r1")
+	if !answer.Failed || !strings.Contains(answer.Content, "a plan this turn was told") ||
+		strings.Contains(answer.Content, "this turn has read") {
+		t.Errorf("plan_reopen after a shaped plan was named answered %q, want the told refusal",
+			answer.Content)
+	}
+}
+
+// A REVISION OF A SHAPED PLAN LABELS ITS TURN: revising an older plan written
+// after a web page labels the changes the turn proposes after it, whichever
+// plan is on the card. Mutation: revise without the plan's label, and the
+// later change is clean.
+func TestARevisionOfAShapedPlanLabelsItsTurn(t *testing.T) {
+	t.Parallel()
+	f, _ := olderPagePlanRig(t,
+		evals.Call("v1", catalog.RevisePlanTool, map[string]any{"reason": "Word the note better.",
+			"steps": []any{map[string]any{"id": "note", "title": "Note it on ENG-99", "kind": "change",
+				"tool": "comment_on_task", "args": map[string]any{"item": "ENG-99", "body": "Noted, thanks."}}}}),
+		evals.Call("c1", "create_task", map[string]any{"title": "Follow the note up"}),
+		evals.Say("Revised and proposed."))
+	accepted, err := f.Ask("revise", "word the note on the earlier plan better, and file a follow-up", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(accepted.TurnID, 0)
+	if answer, _ := lastToolAnswer(f, "v1"); answer.Failed {
+		t.Fatalf("the revision was refused: %q", answer.Content)
+	}
+	proposed := f.Store.Proposals()
+	if len(proposed) != 1 || proposed[0].Card.Proposal.Taint != provenance.SourceWebPage {
+		t.Errorf("the change after revising a page-shaped plan = %+v, want it labelled %q", proposed,
+			provenance.SourceWebPage)
 	}
 }

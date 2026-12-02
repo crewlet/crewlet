@@ -686,6 +686,26 @@ func LatestCard(t assistantdomain.Transcript, id uuid.UUID) wire.PlanCard {
 	return latest
 }
 
+// Retired are the step ids an earlier revision of plan id drawn in t named
+// and its latest revision no longer does: a revision never names one again
+// ([Revise]).
+func Retired(t assistantdomain.Transcript, id uuid.UUID) []string {
+	latest := LatestCard(t, id)
+	var out []string
+	for _, c := range t.Cards {
+		p := c.Card.Plan
+		if p == nil || p.PlanID != id {
+			continue
+		}
+		for _, s := range p.Steps {
+			if _, now := Step(latest, s.ID); !now && !slices.Contains(out, s.ID) {
+				out = append(out, s.ID)
+			}
+		}
+	}
+	return out
+}
+
 // LatestGoal is the latest revision of id's goal plan drawn in t, or of the
 // latest goal plan drawn where id is ""; the zero card for none.
 func LatestGoal(t assistantdomain.Transcript, id string) wire.PlanCard {

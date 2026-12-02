@@ -477,3 +477,36 @@ func TestOnePageTakesOneBrowserStepsFile(t *testing.T) {
 		t.Errorf("the key steps' uploads are %+v and %+v, want the sheet claimed once", first, again)
 	}
 }
+
+// A DROPPED STEP'S ID IS NEVER NAMED AGAIN: once a revision drops a step, the
+// conversation's cards name it among the plan's retired ids, and a later
+// revision naming a step by it is refused, so a step's pruned marks never
+// come back as unset for a step they were not. Mutation: let a revision reuse
+// the id, or read retired ids from the latest card alone, and this fails.
+func TestADroppedStepsIDIsNeverNamedAgain(t *testing.T) {
+	t.Parallel()
+	card, err := plan.Compose(t.Context(), goal(variable()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := plan.Revise(t.Context(), card, goal(variable()[:1]), "no cap after all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := assistantdomain.Transcript{Cards: []assistantdomain.Card{
+		{Card: wire.Card{Type: wire.CardPlan, Plan: &card}},
+		{Card: wire.Card{Type: wire.CardPlan, Plan: &next}},
+	}}
+	retired := plan.Retired(history, card.PlanID)
+	if !slices.Equal(retired, []string{"cap"}) {
+		t.Fatalf("the retired ids = %v, want the dropped cap step's", retired)
+	}
+	again := goal(variable())
+	again.Retired = retired
+	_, err = plan.Revise(t.Context(), next, again, "the cap after all")
+	if got := faults(t, err); !slices.ContainsFunc(got, func(f string) bool {
+		return strings.HasPrefix(f, "cap: an earlier revision dropped a step by this id")
+	}) {
+		t.Errorf("a revision reusing a dropped id was refused for %v, want the id named", got)
+	}
+}

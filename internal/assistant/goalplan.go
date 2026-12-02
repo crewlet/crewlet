@@ -73,6 +73,7 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 			s.t.toldOf(prev.Taint)
 			goal.Taint = s.t.taint()
 			goal.ID, goal.Title, state = prev.PlanID, prev.Title, t.Plans[prev.PlanID]
+			goal.Retired = plan.Retired(t, prev.PlanID)
 			if prev, err = s.t.svc.evaluate(ctx, s.t.read, t, prev, state); err == nil {
 				card, err = plan.Revise(ctx, prev, goal, catalog.Args(args).String("reason"))
 			}
@@ -194,9 +195,9 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 // reopenPlanStep makes a done step of the conversation's active plan current
 // again through the person's own reopen move ([Service.movePlan]), under the
 // turn's operation, and tells the model how the step is worked now. A turn
-// that has read text from outside the company is refused (ADR-0186): what a
-// page or a vendor wrote never reopens a step, and the person's own press on
-// the card still does.
+// that has read text from outside the company, or is told or names a plan
+// such text shaped, is refused (ADR-0186): what a page or a vendor wrote never
+// reopens a step, and the person's own press on the card still does.
 func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args map[string]any) (toolloop.ToolResult, error) {
 	refuse := func(format string, v ...any) (toolloop.ToolResult, error) {
 		return s.refuseBefore(ctx, tool, args, "Not reopened",

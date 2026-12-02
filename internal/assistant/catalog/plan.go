@@ -36,9 +36,10 @@ const (
 )
 
 // ReopenTool is plan_reopen: offered only on a question that has read no text
-// from outside the company, when the conversation's active plan has a done
-// step, never in [Tools]; the call is refused once the turn has read such
-// text, so a page or a vendor's words never reopen a step (ADR-0186).
+// from outside the company and is told no plan such text shaped, when the
+// conversation's active plan has a step to reopen, never in [Tools]; the call
+// is refused once the turn has read such text or named such a plan, so a page
+// or a vendor's words never reopen a step (ADR-0186).
 func ReopenTool() Tool {
 	t, err := reopenTool()
 	if err != nil {

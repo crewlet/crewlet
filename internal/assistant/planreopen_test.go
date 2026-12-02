@@ -404,3 +404,83 @@ func TestAPlanWrittenAfterOutsideTextTaintsTheTurnsItIsToldTo(t *testing.T) {
 		t.Errorf("the later turn's proposal is clean, want it tainted by the plan's source: %+v", proposed)
 	}
 }
+
+// marksOf are the per-step marks the record keeps for the active plan.
+func marksOf(t *testing.T, f *assistanttest.Rig) (map[string]int, map[string]string) {
+	t.Helper()
+	id, err := f.ActivePlan(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := f.Store.Transcript(t.Context(), f.Person.ID, f.Conversation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tr.Plans[id].Reopened, tr.Plans[id].CheckedAt
+}
+
+// markGone records marks for a step the active plan does not name, as an
+// earlier revision that had it would have left them.
+func markGone(t *testing.T, f *assistanttest.Rig) {
+	t.Helper()
+	id, err := f.ActivePlan(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Store.MovePlan(t.Context(), assistant.Write{Owner: f.Person.ID, Key: "gone"},
+		f.Conversation, id, func(st *assistantdomain.PlanState) {
+			st.Reopened = map[string]int{"gone": 1}
+			st.CheckedAt = map[string]string{"gone": "2026-10-24T09:40:00Z"}
+		}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// EVERY MOVE OF A GOAL PLAN PRUNES ITS MARKS, AND NO MOVE OF A SETUP PLAN
+// DOES: a goal plan's step a revision dropped loses its round and check time
+// on the next move, whatever the move; a setup plan's ids are bounded by its
+// guide and seats, and keep theirs. Mutation: move without pruning, or prune
+// a setup plan too, and this fails.
+func TestEveryMoveOfAGoalPlanPrunesItsMarks(t *testing.T) {
+	t.Parallel()
+	t.Run("goal plan", func(t *testing.T) {
+		t.Parallel()
+		admin := evals.Person("ada", "ada", iam.GrantAdmin)
+		f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin,
+			Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool)},
+			Handler: assistanttest.Routes(map[string]exec.Response{
+				"GET /org": evals.JSON(map[string]any{"timezone": "UTC", "roles": []any{
+					map[string]any{"handle": "sre", "name": "Site Reliability Engineer", "kind": "agent"}}}),
+				"GET /agents/sre": evals.JSON(map[string]any{"handle": "sre", "role": "Site Reliability Engineer"}),
+			}),
+			Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, map[string]any{
+				"title": "See the row", "steps": []any{map[string]any{"id": "row",
+					"title": "See it on the Agents tab", "kind": "crewlet",
+					"open": map[string]any{"screen": "integration-agent", "kind": "app_store_connect",
+						"handle": "Site Reliability Engineer"}}}}), evals.Say("Planned.")}})
+		accepted, err := f.Ask("plan", "See the SRE row", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Follow(accepted.TurnID, 0)
+		markGone(t, f)
+		if _, err := f.MovePlan(t.Context(), "said", assistant.PlanCheckStep, "row", ""); err != nil {
+			t.Fatal(err)
+		}
+		if rounds, checked := marksOf(t, f); rounds["gone"] != 0 || checked["gone"] != "" {
+			t.Errorf("a goal plan's move kept a dropped step's marks: %v, %v", rounds, checked)
+		}
+	})
+	t.Run("setup plan", func(t *testing.T) {
+		t.Parallel()
+		f, _, _ := reopenRig(t)
+		markGone(t, f)
+		if _, err := f.MovePlan(t.Context(), "skip", assistant.PlanSkipStep,
+			"guide-invite-each-agents-account", ""); err != nil {
+			t.Fatal(err)
+		}
+		if rounds, _ := marksOf(t, f); rounds["gone"] != 1 {
+			t.Errorf("a setup plan's move pruned its marks: %v", rounds)
+		}
+	})
+}

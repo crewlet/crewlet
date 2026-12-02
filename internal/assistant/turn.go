@@ -104,7 +104,8 @@ type turn struct {
 	// after (D25), and what holds them to the person's subject ([onSubject]).
 	// told is a plan's taint the turn is told, its words shaped by such text
 	// in an earlier turn: a label only, named on a proposal where outside is
-	// none, and never the subject rule, since this turn read nothing.
+	// none, and never the subject rule, which holds only what the turn itself
+	// read.
 	outside, told provenance.Source
 	// linked are the integrations this segment's cards link ([turn.linkedByLocked]).
 	linked map[string]bool

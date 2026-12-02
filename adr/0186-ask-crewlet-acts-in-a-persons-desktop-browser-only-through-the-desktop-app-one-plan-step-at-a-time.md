@@ -47,6 +47,10 @@
   - `internal/assistant.TestAPlanStepsRunIsLabelledByItsPlan`
   - `internal/assistant/plan.TestACardsReopenableMarksAreItsOwn`
   - `internal/assistant/plan.TestAStepsMarksLastAsLongAsThePlanNamesIt`
+  - `internal/assistant/plan.TestADroppedStepsIDIsNeverNamedAgain`
+  - `internal/assistant.TestEveryMoveOfAGoalPlanPrunesItsMarks`
+  - `internal/assistant.TestATurnToldAShapedPlanMidTurnReopensNothing`
+  - `internal/assistant.TestARevisionOfAShapedPlanLabelsItsTurn`
   - `internal/assistant/plan.TestAGoalPlansBrowserStepHandsItsFileToTheStepWhosePageTakesIt`
   - `internal/assistant.TestTheModelIsToldWhereAStepsDownloadedFileIs`
   - `internal/assistant.TestABrowserRunsRowsSayWhatEachCallDid`
