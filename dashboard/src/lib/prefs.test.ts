@@ -20,6 +20,7 @@ import { dateTimeFormat, keptFormattersForTest } from "./formatters.ts";
 import { fmtDate } from "./format.ts";
 import { targetLabel } from "./work.ts";
 import { shortWhen } from "~/routes/inbox/model.ts";
+import { installDesktop, removeDesktop } from "~/test/desktopApp.ts";
 
 beforeEach(() => {
   localStorage.clear();
@@ -48,6 +49,41 @@ describe("the preference is one fact with one home", () => {
     act(() => b.result.current[1]("compact"));
     expect(a.result.current[0]).toBe("compact");
     expect(b.result.current[0]).toBe("compact");
+  });
+});
+
+describe("the desktop app's frame", () => {
+  afterEach(removeDesktop);
+
+  it("is told the mode and theme in effect at boot and on each change of either, once", () => {
+    const app = installDesktop(["appearance.set"], () => ({ applied: true }));
+    const told = () =>
+      app.invoke.mock.calls.filter(([m]) => m === "appearance.set").map(([, a]) => a);
+    bootTheme();
+    expect(told()).toEqual([{ mode: "system", palette: "crewlet" }]);
+    setTheme("dark");
+    expect(told().at(-1)).toEqual({ mode: "dark", palette: "crewlet" });
+    setPalette("iris");
+    expect(told().at(-1)).toEqual({ mode: "dark", palette: "iris" });
+    // A PREVIEW IS NO CHOICE, and neither a density nor the same mode again changes the look.
+    previewPalette("abyss");
+    previewPalette(null);
+    setDensity("compact");
+    setTheme("dark");
+    expect(told()).toHaveLength(3);
+    // ANOTHER TAB'S CHOICE is the look in effect here too.
+    localStorage.setItem(STORAGE_KEYS.theme, "light");
+    window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEYS.theme }));
+    expect(told().at(-1)).toEqual({ mode: "light", palette: "iris" });
+  });
+
+  it("is never told by an app that does not take it, or in a plain browser", () => {
+    const app = installDesktop(["layout.changed"]);
+    bootTheme();
+    setTheme("light");
+    expect(app.invoke).not.toHaveBeenCalled();
+    removeDesktop();
+    expect(() => setTheme("dark")).not.toThrow();
   });
 });
 

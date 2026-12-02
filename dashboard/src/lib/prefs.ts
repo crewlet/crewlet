@@ -40,6 +40,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import { DEFAULT_THEME_ID, isThemeId, type ThemeId } from "@crewlethq/tokens";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
 import { forgetFormatters } from "~/lib/formatters.ts";
+import { hasDesktop, invokeDesktop } from "~/lib/desktop/desktop.ts";
 
 export type ThemeChoice = "system" | "light" | "dark";
 export type Density = "compact" | "normal" | "comfortable";
@@ -237,6 +238,24 @@ function paintPalette(): void {
   applyPalette(previewing ?? palette);
 }
 
+/** The look the desktop app was last told, so it is told each change once. */
+let told = "";
+
+/**
+ * Tell the Crewlet desktop app the mode and theme in effect, so its own frame
+ * matches the page; a preview is no choice, so the app is not told one.
+ */
+function tellDesktop(): void {
+  if (!hasDesktop("appearance.set")) return;
+  const look = `${theme} ${palette}`;
+  if (look === told) return;
+  told = look;
+  // A LOOK THE APP REFUSES leaves its frame as it was, and is told again on the next change.
+  invokeDesktop("appearance.set", { mode: theme, palette }).catch(() => {
+    if (told === look) told = "";
+  });
+}
+
 /**
  * A zone a suite pins the formatters to, or empty for the browser's. A TEST
  * SEAM ONLY: a date-line edge (Kiritimati, a midnight that moves) cannot be
@@ -274,6 +293,7 @@ export function setTheme(next: ThemeChoice): void {
   theme = next;
   applyTheme(next);
   write(THEME_KEY, next);
+  tellDesktop();
   announce();
 }
 
@@ -289,6 +309,7 @@ export function setPalette(next: ThemeId | null): void {
   if (next === null) forget(PALETTE_KEY);
   else write(PALETTE_KEY, next);
   paintPalette();
+  tellDesktop();
   announce();
 }
 
@@ -406,6 +427,7 @@ function watch(): void {
     applyTheme(theme);
     applyDensity(density);
     paintPalette();
+    tellDesktop();
     announce();
   });
   try {
@@ -413,6 +435,7 @@ function watch(): void {
       if (chosenPalette !== null) return;
       palette = systemPalette();
       paintPalette();
+      tellDesktop();
       announce();
     });
   } catch {
@@ -425,6 +448,7 @@ export function bootTheme(): void {
   applyTheme(theme);
   applyDensity(density);
   paintPalette();
+  tellDesktop();
   watch();
 }
 
@@ -432,5 +456,6 @@ export function bootTheme(): void {
 export function reloadForTest(): void {
   reread();
   previewing = null;
+  told = "";
   announce();
 }
