@@ -697,7 +697,7 @@ func TestAMuseRunsArtifactsAreItsOwnFiles(t *testing.T) {
 // Mutation: judge it by a window.
 func TestAMuseSessionIsJudgedOnTheSafeSide(t *testing.T) {
 	got := SessionTraits(MuseName)
-	if got.FirstRequest != sandbox.FirstRequestBox || got.CallKeying != sandbox.CallKeyingNone || got.Charge != 1 {
+	if got.FirstRequest != harnessprofile.FirstRequestBox || got.CallKeying != sandbox.CallKeyingNone || got.Charge != 1 {
 		t.Fatalf("traits = %+v", got)
 	}
 }

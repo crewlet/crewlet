@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -1413,8 +1414,9 @@ func TestACopilotInboxIDIsTheJobsAndTheNotes(t *testing.T) {
 // Mutation: judge it by no rule (FirstRequestNone), which holds it whole
 // whatever its brief, or give it a point reader — the case fails.
 func TestACopilotSessionIsJudgedOnTheSafeSide(t *testing.T) {
-	got := (Copilot{}).sessionTraits()
-	want := sandbox.SessionTraits{FirstRequest: sandbox.FirstRequestBox, CallKeying: sandbox.CallKeyingNone, Charge: 1}
+	got := SessionTraits(CopilotName)
+	want := sandbox.SessionTraits{FirstRequest: harnessprofile.FirstRequestBox, CallKeying: sandbox.CallKeyingNone,
+		Charge: 1}
 	if got != want {
 		t.Fatalf("sessionTraits = %+v, want %+v", got, want)
 	}

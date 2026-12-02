@@ -747,6 +747,5 @@ const cursorChargeBytes sandbox.Charge = 1
 // that never under-counts its next request, as Pi's ([Pi.sessionTraits]):
 // Cursor reports no window, and compacts where its service decides.
 func (CursorAgent) sessionTraits() sandbox.SessionTraits {
-	return sandbox.SessionTraits{FirstRequest: sandbox.FirstRequestBox, CallKeying: sandbox.CallKeyingNone,
-		Charge: cursorChargeBytes}
+	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingNone, Charge: cursorChargeBytes}
 }

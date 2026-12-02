@@ -29,17 +29,20 @@ func TestAnOverrideCannotSetTheExecutorBlock(t *testing.T) {
 	}
 }
 
-// AN EXECUTOR BLOCK SAYS IT IS A RUNNER, and the blocks are read in the
-// table's order, whatever its names sort to. Every other fact of a block is
-// optional: a runner whose harness refuses no root flag, roots no temporary
-// directory of its own and states no floor says nothing more.
+// AN EXECUTOR BLOCK SAYS IT IS A RUNNER AND HOW A CONTINUED SESSION OF IT IS
+// JUDGED, and the blocks are read in the table's order, whatever its names sort
+// to. Every other fact of a block is optional: a runner whose harness refuses no
+// root flag, roots no temporary directory of its own and states no floor says
+// nothing more. The first request is never left to a default: the relaunch and
+// the issue report both read it, and neither has one to fall back on.
 //
-// Mutation: read the blocks in sorted order, take a block with runner unset,
-// or refuse one saying nothing but runner, and a case goes red.
+// Mutation: read the blocks in sorted order, take a block with runner unset or
+// first_request unset, or refuse one saying nothing but those, and a case goes
+// red.
 func TestAnExecutorBlockSaysItIsARunner(t *testing.T) {
 	t.Parallel()
-	got, err := decodeExecutors([]byte("zed:\n  executor: {runner: true, floor: 1.0.0}\nplain:\n  binary: p\n" +
-		"alpha:\n  executor: {runner: true, temp_env: A_TMP}\n"))
+	got, err := decodeExecutors([]byte("zed:\n  executor: {runner: true, first_request: box, floor: 1.0.0}\n" +
+		"plain:\n  binary: p\nalpha:\n  executor: {runner: true, first_request: window, temp_env: A_TMP}\n"))
 	if err != nil {
 		t.Fatalf("a table of two runners: %v", err)
 	}
@@ -47,15 +50,24 @@ func TestAnExecutorBlockSaysItIsARunner(t *testing.T) {
 	for _, e := range got {
 		names = append(names, e.name)
 	}
-	if !slices.Equal(names, []string{"zed", "alpha"}) || got[1].block.TempEnv != "A_TMP" {
-		t.Errorf("the runners read as %+v, want zed then alpha, alpha's temp variable kept", got)
+	if !slices.Equal(names, []string{"zed", "alpha"}) || got[1].block.TempEnv != "A_TMP" ||
+		got[0].block.FirstRequest != FirstRequestBox || got[1].block.FirstRequest != FirstRequestWindow {
+		t.Errorf("the runners read as %+v, want zed then alpha, each first request and alpha's temp variable kept", got)
 	}
-	if _, err := decodeExecutors([]byte("x:\n  executor: {temp_env: X_TMP}\n")); err == nil {
+	if _, err := decodeExecutors([]byte("x:\n  executor: {first_request: box, temp_env: X_TMP}\n")); err == nil {
 		t.Error("a block with runner unset was taken")
 	}
-	if got, err := decodeExecutors([]byte("x:\n  executor: {runner: true}\n")); err != nil ||
-		len(got) != 1 || !reflect.DeepEqual(got[0].block, Executor{Runner: true}) {
+	if _, err := decodeExecutors([]byte("x:\n  executor: {runner: true}\n")); err == nil {
+		t.Error("a block with first_request unset was taken")
+	}
+	if got, err := decodeExecutors([]byte("x:\n  executor: {runner: true, first_request: box}\n")); err != nil ||
+		len(got) != 1 || !reflect.DeepEqual(got[0].block, Executor{Runner: true, FirstRequest: FirstRequestBox}) {
 		t.Errorf("a runner saying nothing more reads as %+v, %v; want it, with every other fact unset", got, err)
+	}
+	for _, name := range ExecutorRunners() {
+		if block, _ := ExecutorOf(name); !slices.Contains(StatedFirstRequests(), block.FirstRequest) {
+			t.Errorf("the built-in runner %s states its first request as %q", name, block.FirstRequest)
+		}
 	}
 	for _, name := range []string{"claude-code", "codex", "opencode"} {
 		if runners := ExecutorRunners(); !slices.Contains(runners, name) {
@@ -77,9 +89,12 @@ func TestAnExecutorBlocksFaultNamesItsProfileAndField(t *testing.T) {
 		"{temp_env: t}":                 `profile "x": executor.runner: must be true where the block is set`,
 		"{runner: 3}":                   `profile "x": executor.runner: yaml: unmarshal errors`,
 		"{runner: true, temp_env: [a]}": `profile "x": executor.temp_env: yaml: unmarshal errors`,
-		"{runner: true, template: t}": `profile "x": executor.template: is no field of the block: use "floor", ` +
-			`"probe_args", "refuses_root", "runner" or "temp_env"`,
-		"true": `profile "x": executor: is not a mapping of the block's fields`,
+		"{runner: true, template: t}": `profile "x": executor.template: is no field of the block: use ` +
+			`"first_request", "floor", "probe_args", "refuses_root", "runner" or "temp_env"`,
+		"{runner: true}": `profile "x": executor.first_request: must be "window" or "box": how a relaunch ` +
+			`judges a continued session's first request on the harness`,
+		"{runner: true, first_request: acme}": `profile "x": executor.first_request: must be "window" or "box"`,
+		"true":                                `profile "x": executor: is not a mapping of the block's fields`,
 	} {
 		raw := []byte("x:\n  binary: x\n  executor: " + block + "\n")
 		if _, err := decodeExecutors(raw); err == nil || !strings.HasPrefix(err.Error(), want) {

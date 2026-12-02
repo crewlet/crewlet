@@ -349,7 +349,11 @@ func (r *Reporter) onCollected(ctx context.Context, rec types.ExecutorCollected)
 		FactSessionSizeBucket: enumFact(SizeBucket(rec.SessionTakenBytes)),
 		FactSessionContinued:  boolFact(rec.HarnessSessionContinued),
 	}
-	// The window the run was pinned to, which only a Claude Code record carries.
+	// A harness this build runs no executor on has none, which stops the report.
+	if judged, ok := firstRequestOf(rec.Harness); ok {
+		facts[FactFirstRequest] = judged
+	}
+	// The window the run was pinned to, which only a pinned harness's record carries.
 	if rec.ContextWindowTokens > 0 {
 		facts[FactContextWindowTokens] = intFact(int64(rec.ContextWindowTokens))
 	}

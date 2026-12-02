@@ -17,6 +17,7 @@
 claude-code:
   executor:
     runner: true
+    first_request: window
     refuses_root: "--permission-mode bypassPermissions"
     temp_env: CLAUDE_CODE_TMPDIR
   binary: claude
@@ -675,6 +676,7 @@ claude-code:
 codex:
   executor:
     runner: true
+    first_request: window
     # The release the runner was measured on (the app-server's unix socket,
     # `turn/steer`, `exec --remote`): older is refused by the run's script and
     # `crewlet llm doctor`, newer runs with fresh sessions only. And the
@@ -1223,6 +1225,7 @@ gemini-cli:
   # takes the system's).
   executor:
     runner: true
+    first_request: box
   binary: gemini
   written_for: "Gemini CLI 0.70.x, measured on 0.70.0 (`gemini --version`)"
   version_args: ["--version"]
@@ -1561,6 +1564,7 @@ qwen-code:
   # measured refuses root under --approval-mode yolo.
   executor:
     runner: true
+    first_request: box
   binary: qwen
   written_for: "Qwen Code 0.28.x, measured on 0.28.4 (`qwen --version`)"
   version_args: ["--version"]
@@ -1896,6 +1900,7 @@ qwen-code:
 opencode:
   executor:
     runner: true
+    first_request: box
   binary: opencode
   # OPENCODE 2 ONLY — the `@opencode/cli` package. 1.x (npm's `opencode-ai`)
   # cannot run this profile and is not meant to: it rejects `--standalone`
@@ -2364,6 +2369,7 @@ cursor-agent:
   # 2026.11.22-e9042b2, the one release it supports.
   executor:
     runner: true
+    first_request: box
   binary: cursor-agent
   written_for: "Cursor Agent 2026.11.22-e9042b2, measured on 2026.11.22-e9042b2 (`cursor-agent --version`), which versions by DATE and build"
   version_args: ["--version"]
@@ -2628,6 +2634,7 @@ copilot:
   # release below 1.0.114.
   executor:
     runner: true
+    first_request: box
   binary: copilot
   written_for: "GitHub Copilot CLI 1.0.114 (`copilot --version`)"
   version_args: ["--version"]
@@ -2995,6 +3002,7 @@ grok:
   # release is refused, a newer one runs sessions of its own only.
   executor:
     runner: true
+    first_request: box
   binary: grok
   # xAI'S OWN HARNESS (github.com/xai-org/grok-build, installed from x.ai/cli),
   # NOT the same-named community package on npm. Both put a `grok` on PATH
@@ -3404,6 +3412,7 @@ muse-code:
   # container, as uid 0).
   executor:
     runner: true
+    first_request: box
   binary: muse
   # Meta's own family, and the field is an open set for exactly this case:
   # writing `openai` because Meta's Model API also speaks chat-completions
@@ -3802,6 +3811,7 @@ kimi-code:
   # release below 2.7.2.
   executor:
     runner: true
+    first_request: box
   binary: kimi
   # MOONSHOT'S OWN HARNESS, `@moonshot-ai/kimi-code` — NOT the unscoped `kimi-code`
   # package on npm, which is a community wrapper that starts an
@@ -4407,6 +4417,7 @@ kimi-code:
 hermes:
   executor:
     runner: true
+    first_request: box
     # The one release the runner was measured on (`chat --format stream-json`,
     # the gateway's session.steer, its plugin hooks and its session store):
     # older is refused by the run's script and `crewlet llm doctor`, newer runs
@@ -4864,6 +4875,7 @@ pi:
   # node:24-bookworm container).
   executor:
     runner: true
+    first_request: box
   binary: pi
   # `@earendil-works/pi-coding-agent`. The project moved from Mario Zechner's
   # `@mariozechner` scope to Earendil Works, so the older package name is a
