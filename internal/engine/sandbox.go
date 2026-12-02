@@ -217,6 +217,11 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 	case config.PlacementDirect, config.PlacementContainer:
 		return sandbox.NewLocal(localOptions(spec, env, placement, homes))
 	case config.PlacementRemote:
+		if owner == "" {
+			return nil, errors.New("providers.sandbox.remote: this node has no name unique to its fleet " +
+				"to make remote boxes under, since its keyring (secrets.keys) derives none: give the " +
+				"keyring an active key, as every node's must have")
+		}
 		// The token is resolved here, at the edge, as runtime_env is
 		// ([localOptions]): Tier B keeps its reference verbatim.
 		return sandbox.NewBoxService(sandbox.BoxServiceOptions{

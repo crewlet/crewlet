@@ -52,10 +52,12 @@ const remoteBoxOwnerInfo = "crewlet.remote-box-owner.v1"
 // one fleet derives alike from its keyring, and the node's id, since node ids
 // repeat across fleets (each defaults to node-0) and a box service may serve
 // several. A key rotation renames it: boxes made before are still reached by id,
-// and one no run names is bounded by its lease.
+// and one no run names is bounded by its lease. "" where the keyring derives no
+// tag, which the remote cell's build refuses rather than fall back to the
+// node's id alone.
 func remoteBoxOwner(fleet []byte, node string) string {
-	if len(fleet) < 8 {
-		return node
+	if len(fleet) < 8 || node == "" {
+		return ""
 	}
 	return hex.EncodeToString(fleet[:8]) + "/" + node
 }

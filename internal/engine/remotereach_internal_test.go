@@ -93,3 +93,21 @@ func TestARemoteBoxOwnerIsUniquePerFleet(t *testing.T) {
 		t.Errorf("the owner moved between derivations: %q then %q", a, again)
 	}
 }
+
+// A NODE WITH NO FLEET TAG MAKES NO REMOTE BOX: where the keyring derives none,
+// the owner is empty and the remote cell's build is refused naming why, never
+// the node's id alone, which another fleet's node may share. Mutation: fall
+// back to the node's id, and node-1 builds a backend two fleets would share.
+func TestARemoteOwnerWithoutAFleetTagRefusesTheBuild(t *testing.T) {
+	t.Parallel()
+	for _, fleet := range [][]byte{nil, []byte("short")} {
+		if owner := remoteBoxOwner(fleet, "node-1"); owner != "" {
+			t.Errorf("remoteBoxOwner(%q, node-1) = %q, want none", fleet, owner)
+		}
+	}
+	spec := &config.SandboxProvider{Remote: &config.RemoteSandbox{URL: "https://boxes.example.com", Token: "a-token"}}
+	_, err := buildSandboxProvider(spec, nil, config.PlacementRemote, nil, remoteBoxOwner(nil, "node-1"))
+	if err == nil || !strings.Contains(err.Error(), "secrets.keys") {
+		t.Fatalf("building the remote cell with no fleet tag = %v, want a refusal naming the keyring", err)
+	}
+}
