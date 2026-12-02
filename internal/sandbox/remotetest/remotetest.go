@@ -112,6 +112,7 @@ func (s *Service) Expire(ctx context.Context) []string {
 		if b.meta.State == boxproto.StatePaused {
 			lease = b.paused
 		}
+		//fixedwait:stated the service's own clock (Service.Now), which a test sets
 		if now.Sub(b.touched) > lease {
 			lapsed = append(lapsed, id)
 		}
