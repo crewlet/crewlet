@@ -362,3 +362,34 @@ test("a site allowed after the report window is ended at once", async () => {
     vi.useRealTimers();
   }
 });
+
+// A SCOPE ON ANOTHER HOST than the one asked for is never held: the tab ends
+// it at once and reports that no site opened. Mutation: hold and bind what the
+// app answered, and the turn works on a site nobody asked for.
+test("a site allowed on another host is ended at once and opens nothing", async () => {
+  const other = "ad1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+  for (const site of ["evil.com", "example.com.evil.com", "evil.com/@example.com"]) {
+    reports.length = 0;
+    resetBrowserActionsForTest();
+    const invoke = app(["browser.request", "browser.end"], async (method: unknown) =>
+      method === "browser.request" ? { scopeId: other, site, always: false } : { ended: true },
+    );
+    await takeBrowserAction(
+      action("browser.request", { url: "https://Example.com:443/a", reason: "r" }, "o-5"),
+      { report, wait, turn: { conversation: "c1", turn: "t-other" } },
+    );
+    await eventually(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: other }));
+    expect(scopeOf(other)).toBeNull();
+    const done = reports.at(-1)!;
+    expect(done.state).toBe("applied");
+    expect(done.browser?.scope_id).toBeUndefined();
+  }
+  const same = "be1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+  resetBrowserActionsForTest();
+  app(["browser.request"], async () => ({ scopeId: same, site: "EXAMPLE.com.", always: false }));
+  await takeBrowserAction(
+    action("browser.request", { url: "https://example.com/a", reason: "r" }, "o-6"),
+    { report, wait, turn: { conversation: "c1", turn: "t-same" } },
+  );
+  expect(scopeOf(same)?.turn).toBe("t-same");
+});

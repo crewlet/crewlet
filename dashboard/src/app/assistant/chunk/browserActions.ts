@@ -101,6 +101,19 @@ export interface BrowserActionDeps {
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
+/**
+ * A host as a browser reads it (ASCII, lower case, no port, no trailing dot),
+ * from a bare host or, with `isURL`, an address; null for neither.
+ */
+function hostKey(raw: string, isURL = false): string | null {
+  if (!isURL && /[/?#@\\\s]/.test(raw)) return null;
+  try {
+    return new URL(isURL ? raw : `https://${raw}/`).hostname.replace(/\.$/, "") || null;
+  } catch {
+    return null;
+  }
+}
+
 /** The page's address and title as a report carries them. */
 function page(url: string, title: string): Pick<AssistantBrowserReport, "url" | "title"> {
   return { url: clipUtf8(url, URL_MAX_BYTES), title: clipUtf8(title, TITLE_MAX_BYTES) };
@@ -164,6 +177,13 @@ async function run(
         if (late()) {
           void endScope(allowed.scopeId);
           return { code: "cancelled" };
+        }
+        // A SCOPE ON ANOTHER HOST is not the site asked for: it ends at once,
+        // and no site opened.
+        const site = hostKey(allowed.site);
+        if (site === null || site !== hostKey(url, true)) {
+          void endScope(allowed.scopeId);
+          return {};
         }
         holdScope({ scopeId: allowed.scopeId, kind: "", upload: null });
         if (turn) {
