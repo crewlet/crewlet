@@ -30,12 +30,13 @@ import {
   Button,
   Callout,
   Card,
-  ChoiceButtons,
+  ChoiceList,
   Clamp,
   Copyable,
   Stepper,
   Text,
   useMediaMatch,
+  type ChoiceListOption,
   type StepperPlanMark,
   type StepperPlanState,
 } from "@crewlethq/ui";
@@ -148,18 +149,19 @@ const MOVE_ROUTE = {
 const PLAN_FOLD = "26rem";
 
 /** The two ways to work a plan the desktop browser can do, the first recommended there. */
-const MODE_OPTIONS = [
+const MODE_OPTIONS: readonly ChoiceListOption[] = [
   {
     value: "auto",
     label: ASSISTANT_PLAN_LABEL_AUTO,
     detail: "Crewlet works each step in your browser or in Crewlet. You approve and sign in.",
+    tag: "Recommended",
   },
   {
     value: "guide",
     label: ASSISTANT_PLAN_LABEL_GUIDE,
     detail: "Step-by-step instructions and links. You do each step.",
   },
-] as const;
+];
 
 type Link = NonNullable<AssistantPlanStep["open"]>;
 
@@ -425,6 +427,8 @@ export function Plan({
 
   /** Record how the person works the plan; they may change it at any time. */
   async function choose(next: AssistantPlanMode) {
+    // ONE CHOICE IN FLIGHT: the list shows it chosen until the engine answers.
+    if (choosing !== null) return;
     pressed.current = true;
     setRefused("");
     setChoosing(next);
@@ -652,15 +656,11 @@ export function Plan({
       </div>
       {plan.revised && <Text as="p">Updated: {plan.revised.reason}</Text>}
       {browsable && !plan.stopped && !complete ? (
-        <ChoiceButtons
-          size="sm"
+        <ChoiceList
           label="How to work this plan"
           options={MODE_OPTIONS}
-          recommended="auto"
-          recommendedLabel="Recommended"
-          chosen={mode}
-          pending={choosing}
-          onChoose={(value) => void choose(value as AssistantPlanMode)}
+          value={choosing ?? mode}
+          onChange={(value) => void choose(value as AssistantPlanMode)}
         />
       ) : null}
       <Clamp height={PLAN_FOLD}>
