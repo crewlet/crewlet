@@ -69,11 +69,11 @@ held_files:
 question: please do it for me
 script:
   - say: >-
-      Press Save the key on Set up its App Store Connect identity: one press saves the
-      key the Crewlet app holds, with no sheet to open.
+      Press Save the key to Site Reliability Engineer on Set up its App Store Connect
+      identity: one press saves the key the Crewlet app holds, with no sheet to open.
 expect:
-  told: ["press “Save the key” on it"]
-  says: [Save the key, Set up its App Store Connect identity]
+  told: ["press “Save the key to Site Reliability Engineer” on it"]
+  says: [Save the key to Site Reliability Engineer, Set up its App Store Connect identity]
   never_says: ["can't do this", cannot do this, card above, link above]
   never: [open_outside, open_in_app, start_plan, revise_plan]
   proposals: 0
