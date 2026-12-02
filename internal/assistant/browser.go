@@ -63,6 +63,9 @@ type browserScope struct {
 	// Round is the step's reopen round the run started in, the only one its
 	// end is recorded in ([assistantdomain.PlanState.Reopened]).
 	Round int `json:"round,omitempty"`
+	// Taint is the plan's, whose model-written title and upload label the
+	// run's question and block hand over: the turn is labelled with it.
+	Taint provenance.Source `json:"taint,omitempty"`
 	// Names are the newest page's controls by ref, as its outline names them,
 	// and Did what the call in flight did once its page answers: the words of
 	// the run's rows ([browserWords]), never the model's.
@@ -102,7 +105,11 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 	if plan.Active(t) != card.Card.Plan.PlanID {
 		return nil, fmt.Errorf("%w: a newer plan replaced this one", ErrBrowserStep)
 	}
-	built, err := s.Plan(ctx, p, card, read, PlanRead, "", "", "")
+	// ONE SNAPSHOT: the step, its state and its reopen round are all read
+	// from the transcript above.
+	latest := plan.LatestCard(t, card.Card.Plan.PlanID)
+	state := t.Plans[latest.PlanID]
+	built, err := s.evaluate(ctx, read, t, latest, state)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +132,7 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 	}
 	b := &browserScope{Scope: req.ScopeID, Card: req.CardID, Plan: built.PlanID, Step: st.ID,
 		Title: st.Title, Integration: st.Outside.Integration, Sites: slices.Clone(st.Browser.Sites),
-		URL: st.Browser.URL, Upload: st.Browser.Upload, Round: t.Plans[built.PlanID].Reopened[st.ID]}
+		URL: st.Browser.URL, Upload: st.Browser.Upload, Round: state.Reopened[st.ID], Taint: latest.Taint}
 	if j := slices.IndexFunc(built.Steps, func(u wire.PlanStep) bool { return u.ID == b.Upload }); j >= 0 {
 		b.UploadLabel, b.UploadOpen = built.Steps[j].Title, built.Steps[j].Open
 	} else {

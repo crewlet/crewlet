@@ -170,6 +170,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	// the turn as a read does: a proposal this segment makes after it names
 	// the outside source its model holds, whichever segment read it (D25).
 	t.taintedBy(provenance.Source(keep.Outside))
+	t.toldOf(provenance.Source(keep.Told))
 	t.subjects = keep.Subjects
 	t.workOn(keep.Browser)
 	t.browserCalls = keep.BrowserCalls

@@ -68,6 +68,10 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 			err = fmt.Errorf("%w: %q is no goal plan of this conversation; revise one by its id as "+
 				"its result named it", plan.ErrStep, named)
 		} else {
+			// A PLAN NAMED IS A PLAN TOLD: its taint labels this turn, and so
+			// the revision, whatever plan is on the card.
+			s.t.toldOf(prev.Taint)
+			goal.Taint = s.t.taint()
 			goal.ID, goal.Title, state = prev.PlanID, prev.Title, t.Plans[prev.PlanID]
 			if prev, err = s.t.svc.evaluate(ctx, s.t.read, t, prev, state); err == nil {
 				card, err = plan.Revise(ctx, prev, goal, catalog.Args(args).String("reason"))
@@ -140,6 +144,8 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 	if card.Revision == 0 {
 		return refuse("%q is no goal plan of this conversation", a.String("plan"))
 	}
+	// A PLAN NAMED IS A PLAN TOLD: its taint labels the change it prepares.
+	s.t.toldOf(card.Taint)
 	state := t.Plans[card.PlanID]
 	card, err = s.t.svc.evaluate(ctx, s.t.read, t, card, state)
 	if err != nil {
@@ -199,23 +205,25 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 	if err := tool.Check(args); err != nil {
 		return s.refuseBefore(ctx, tool, args, "Not reopened", err), nil
 	}
-	if src := s.t.taint(); src != "" {
-		return refuse("this turn has read text from outside the company (%s), which never "+
-			"reopens a step; tell the person to press “%s” on the step themselves", src,
-			wire.PlanLabelReopen)
-	}
 	t, err := s.t.svc.transcripts.Transcript(ctx, s.t.person.ID, s.t.conversation)
 	if err != nil {
 		return toolloop.ToolResult{}, err
 	}
 	card, ok := activePlanCard(t)
-	switch {
+	if ok {
+		s.t.toldOf(card.Card.Plan.Taint)
+	}
+	// EACH REFUSAL SAYS WHY TRULY: a page this turn read, or a plan's words.
+	press := "tell the person to press “" + wire.PlanLabelReopen + "” on the step themselves"
+	switch read, told := s.t.readOutside(), s.t.taint(); {
 	case !ok:
 		return refuse("no plan is on the card in this conversation")
-	case card.Card.Plan.Taint != "":
-		return refuse("the plan on the card was written after reading text from outside the "+
-			"company (%s), so it is never reopened from a turn; tell the person to press “%s” "+
-			"on the step themselves", card.Card.Plan.Taint, wire.PlanLabelReopen)
+	case read != "":
+		return refuse("this turn has read text from outside the company (%s), which never "+
+			"reopens a step; %s", read, press)
+	case told != "":
+		return refuse("a plan this turn was told was written after reading text from outside "+
+			"the company (%s), so no step is reopened from a turn; %s", told, press)
 	}
 	step := catalog.Args(args).String("step")
 	clock := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
@@ -246,12 +254,13 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 		"press on the card, which you name."}, nil
 }
 
-// offersReopen reports whether plan_reopen has a step to reopen on card: one
-// the reopen move makes current again ([wire.PlanStep.Reopenable]), on a plan
-// whose words no outside text shaped (its Taint).
+// offersReopen reports whether plan_reopen has a step to reopen on card: a
+// done one the reopen move makes current again ([wire.PlanStep.Reopenable]),
+// on a plan not stopped. Whether outside text shaped the plan is the turn's
+// taint, which gates the offer beside this.
 func offersReopen(card *wire.PlanCard) bool {
-	return card != nil && card.Taint == "" && slices.ContainsFunc(card.Steps, func(s wire.PlanStep) bool {
-		return s.Reopenable
+	return card != nil && !card.Stopped && slices.ContainsFunc(card.Steps, func(s wire.PlanStep) bool {
+		return s.State == wire.PlanDone && s.Reopenable
 	})
 }
 

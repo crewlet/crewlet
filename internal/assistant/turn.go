@@ -101,8 +101,11 @@ type turn struct {
 	shown bool
 	// outside is the source of the last answer this turn read that somebody
 	// the company cannot vouch for wrote, named on any proposal it makes
-	// after (D25).
-	outside provenance.Source
+	// after (D25), and what holds them to the person's subject ([onSubject]).
+	// told is a plan's taint the turn is told, its words shaped by such text
+	// in an earlier turn: a label only, named on a proposal where outside is
+	// none, and never the subject rule, since this turn read nothing.
+	outside, told provenance.Source
 	// linked are the integrations this segment's cards link ([turn.linkedByLocked]).
 	linked map[string]bool
 	// drewPage and prepared are a vendor page drawn and a change prepared in
@@ -303,11 +306,34 @@ func (t *turn) taintedBy(source provenance.Source) {
 	t.outside = source
 }
 
-// taint is the outside source a proposal made now names, "" for none.
+// taint is the outside source a proposal made now names: what the turn read,
+// else a plan's taint it was told; "" for none.
 func (t *turn) taint() provenance.Source {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.outside != "" {
+		return t.outside
+	}
+	return t.told
+}
+
+// readOutside is the outside source the turn itself read, "" for none.
+func (t *turn) readOutside() provenance.Source {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	return t.outside
+}
+
+// toldOf labels the turn with the taint of a plan it is told or names: its
+// words were shaped by outside text in an earlier turn. A label only
+// ([turn.told]).
+func (t *turn) toldOf(source provenance.Source) {
+	if source == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.told = source
 }
 
 // stepStart opens one tool step: numbered, labelled from the call's safe
@@ -922,6 +948,8 @@ type parked struct {
 	// none: the loop a resumed segment continues still holds that answer
 	// ([turn.taintedBy]).
 	Outside string `json:"outside,omitempty"`
+	// Told is a plan's taint the segment was told ([turn.told]), a label only.
+	Told string `json:"told,omitempty"`
 	// Browser is the plan step the turn works in the person's browser,
 	// which a resumed segment keeps working, and BrowserCalls the calls the
 	// turn has made of it so far.
@@ -950,7 +978,8 @@ func (t *turn) park(ctx context.Context, res *toolloop.Result) error {
 	keep := parked{V: parkedVersion, Messages: spentReads(res.Messages), PendingCall: res.PendingToolCallID,
 		PendingTool: res.PendingToolName, Steps: t.steps, Cards: t.cards, Count: t.messages,
 		Boundary: string(t.boundary), Seq: t.log.Last() + parkedTail + uint64(len(t.afterPark)),
-		Page: t.page, Outside: string(t.outside), Subjects: t.subjects, Planned: t.planned,
+		Page: t.page, Outside: string(t.outside), Told: string(t.told), Subjects: t.subjects,
+		Planned: t.planned,
 		Browser: t.browser, BrowserCalls: t.browserCalls, DesktopOpen: t.desktopOpen,
 		Origin: t.origin, Opening: t.opening, Declined: t.declined}
 	if t.anchor != uuid.Nil {

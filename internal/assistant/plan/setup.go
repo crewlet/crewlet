@@ -498,8 +498,9 @@ func Step(plan wire.PlanCard, id string) (wire.PlanStep, bool) {
 
 // Said is plan as the model reads it: each step's id, title, where and state,
 // a change's proposal, how the step is verified and its last check, never a
-// value to copy. A goal plan's title and verify are its author's words, so a
-// plan written after outside text taints the turn it is told to.
+// value to copy. A goal plan's titles, its steps' where and verify are its
+// author's words, so a plan written after outside text labels the turn it is
+// told to.
 func Said(plan wire.PlanCard) string {
 	var b strings.Builder
 	b.WriteString(plan.Title)
@@ -600,7 +601,8 @@ func Next(plan wire.PlanCard, at Asked) string {
 			"the form's own button"
 	case s.Kind == wire.PlanCheckStep && auto:
 		act = "press " + quote(wire.PlanLabelCheck) + " on it, unless the card is already " +
-			"checking it on its own (it does right after a press on the card)"
+			"checking it on its own (it does right after a press on the card, and once the " +
+			"step is made current again)"
 	case s.Kind == wire.PlanCheckStep:
 		act = "press " + quote(wire.PlanLabelCheck)
 	case s.Kind == wire.PlanChangeStep && plan.Source == wire.PlanFromSetup:
@@ -625,7 +627,7 @@ func Next(plan wire.PlanCard, at Asked) string {
 	said := fmt.Sprintf("The person is on step “%s” (%s): %s.", s.Title, s.Where, act)
 	if identity != nil {
 		// A CREDENTIAL IS THE PERSON'S PRESS: asked to do it for them, the
-		// model names that press and why, and refuses nothing else.
+		// model names that press and why, and still helps with the rest.
 		said += " The step hands over a key, a credential that only the person's own press " +
 			"saves and you never handle: asked to do it for them, name that press and say so " +
 			"in one sentence, and still help with the rest of the request."

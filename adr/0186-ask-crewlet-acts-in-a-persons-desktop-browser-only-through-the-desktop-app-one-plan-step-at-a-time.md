@@ -42,6 +42,11 @@
   - `internal/assistant.TestAReopenKeepsTheGapBetweenChecks`
   - `internal/assistant.TestAResumedSegmentIsNeverOfferedPlanReopen`
   - `internal/assistant.TestAPlanWrittenAfterOutsideTextTaintsTheTurnsItIsToldTo`
+  - `internal/assistant.TestAPlansTaintLabelsALaterTurnWithoutThePageRule`
+  - `internal/assistant.TestAPlanATurnNamesLabelsItWhicheverPlanIsOnTheCard`
+  - `internal/assistant.TestAPlanStepsRunIsLabelledByItsPlan`
+  - `internal/assistant/plan.TestACardsReopenableMarksAreItsOwn`
+  - `internal/assistant/plan.TestAStepsMarksLastAsLongAsThePlanNamesIt`
   - `internal/assistant/plan.TestAGoalPlansBrowserStepHandsItsFileToTheStepWhosePageTakesIt`
   - `internal/assistant.TestTheModelIsToldWhereAStepsDownloadedFileIs`
   - `internal/assistant.TestABrowserRunsRowsSayWhatEachCallDid`
@@ -153,14 +158,19 @@ the person's say over every risky step there.
   model makes the same move with `plan_reopen`, offered only on a question's
   first segment whose turn has read no text from outside the company and
   refused once the turn has (taint is per turn, as for every proposal). A
-  goal plan written after such text carries that taint into every turn it is
-  told to, since its title and verify are its author's words, so a page or a
-  vendor's words never reopen a step. A
+  goal plan written after such text labels every turn it is told to or names
+  (a later question, a plan step's run, do_plan_step or a revision), since
+  its titles and verify are its author's words, so a page or a vendor's
+  words never reopen a step. The label is not the page rule: a turn that
+  read a web page itself is held to the question's subject, but a turn only
+  told such a plan is not, so the plan's own changes can still be prepared;
+  each carries the label on its approval card. A
   reopened step is then worked as the plan's current step is: a change is
   prepared for approval again, and a browser run still starts only at the
   person's press on the step, which the model names. A step that hands over a
   credential is always the person's own press; asked to do it for them, the
-  model names that press and why, and refuses nothing else.
+  model names that press and why, and still helps with the rest of the
+  request.
 
 ## Why the obvious alternatives are wrong
 

@@ -578,6 +578,9 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		// page read leads to is held to it.
 		t.workOn(browser)
 		t.subjects = append(t.subjects, browser.Integration)
+		// THE STEP'S WORDS ARE THE PLAN'S, its author's: the plan's taint
+		// labels the run, as it labels every turn it is told to.
+		t.toldOf(browser.Taint)
 	}
 	t.question, t.desktop, t.held = ts.Input, ts.DesktopBrowser, ts.HeldFiles
 	// A PLAN STEP'S RUN ASKS FOR NO OTHER SITE, EVER: desktop_open beside a
@@ -670,14 +673,15 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		in.Plan, active = s.planNow(ctx, ts.Read, history, planAsked{desktop: ts.DesktopBrowser,
 			bound: browser != nil, held: ts.HeldFiles})
 		t.onPlan(active)
-		// A PLAN WRITTEN AFTER OUTSIDE TEXT carries that text's taint into
-		// every turn it is told to: its title and verify are its author's
-		// words, which the text may have shaped.
-		if active != nil && active.Taint != "" {
-			t.taintedBy(active.Taint)
+		// A PLAN WRITTEN AFTER OUTSIDE TEXT labels every turn it is told to:
+		// its titles and verify are its author's words, which the text may
+		// have shaped (ADR-0186).
+		if active != nil {
+			t.toldOf(active.Taint)
 		}
 		// A DONE STEP IS DONE AGAIN ONLY AT THE PERSON'S OWN QUESTION: offered
-		// on a question's first segment, which no outside text has reached.
+		// on a question's first segment, which no outside text has reached and
+		// whose plan no outside text shaped.
 		if offersReopen(active) && t.taint() == "" {
 			tools = append(tools, catalog.ReopenTool())
 		}

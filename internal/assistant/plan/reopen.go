@@ -41,18 +41,17 @@ func Reopen(card wire.PlanCard, state assistantdomain.PlanState, step string) as
 	return out
 }
 
-// MarkReopenable sets [wire.PlanStep.Reopenable] on each done step of card,
-// the plan as evaluated at state, that a reopen makes no longer done, as again
-// derives the plan at a state from what was read for card, reading nothing
-// more. A stopped plan has none.
+// MarkReopenable sets [wire.PlanStep.Reopenable] on every step of card, the
+// plan as evaluated at state: true for a done step a reopen makes no longer
+// done, as again derives the plan at a state from what was read for card
+// (reading nothing more), and false for every other, whatever an earlier
+// revision's card carried. A stopped plan has none.
 func MarkReopenable(card wire.PlanCard, state assistantdomain.PlanState,
 	again func(assistantdomain.PlanState) wire.PlanCard) wire.PlanCard {
 
-	if card.Stopped {
-		return card
-	}
 	for i, s := range card.Steps {
-		if s.State != wire.PlanDone {
+		card.Steps[i].Reopenable = false
+		if card.Stopped || s.State != wire.PlanDone {
 			continue
 		}
 		if after, ok := Step(again(Reopen(card, state, s.ID)), s.ID); ok && after.State != wire.PlanDone {
@@ -60,6 +59,17 @@ func MarkReopenable(card wire.PlanCard, state assistantdomain.PlanState,
 		}
 	}
 	return card
+}
+
+// PruneMarks drops from st each step's reopen round and check time for a step
+// card, the plan's latest revision, no longer names: they are kept per step,
+// so a plan's record grows with its steps and never with its moves.
+func PruneMarks(card wire.PlanCard, st *assistantdomain.PlanState) {
+	on := func(id string) bool {
+		return !slices.ContainsFunc(card.Steps, func(s wire.PlanStep) bool { return s.ID == id })
+	}
+	maps.DeleteFunc(st.Reopened, func(id string, _ int) bool { return on(id) })
+	maps.DeleteFunc(st.CheckedAt, func(id string, _ string) bool { return on(id) })
 }
 
 // clonePlanState is state with maps and lists of its own.

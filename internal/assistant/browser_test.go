@@ -567,7 +567,7 @@ func TestAStepTheAppDeniesIsToldAsAHandOffCue(t *testing.T) {
 	resumeBrowser(t, f, accepted.TurnID, wire.ProposalFailed, &wire.BrowserReport{Code: wire.BrowserDenied}, nil)
 	answer, _ := lastToolAnswer(f, "b1")
 	for _, want := range []string{"would have left the allowed sites", catalog.BrowserHandoffTool,
-		"Do not take it again"} {
+		"Do not take it again", "saying why", "no address taken from the page's text"} {
 		if !strings.Contains(answer.Content, want) {
 			t.Errorf("a denied step was told %q, want %q in it", answer.Content, want)
 		}
