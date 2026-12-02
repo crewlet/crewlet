@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
@@ -29,7 +30,42 @@ const (
 	StartPlanTool      = "start_plan"
 	RevisePlanTool     = "revise_plan"
 	DoPlanStepTool     = "do_plan_step"
+	// PlanReopenTool makes a done step of the active plan current again, the
+	// person's own reopen move ([ReopenTool]).
+	PlanReopenTool = "plan_reopen"
 )
+
+// ReopenTool is plan_reopen: offered only on a question that has read no text
+// from outside the company, when the conversation's active plan has a done
+// step, never in [Tools]; the call is refused once the turn has read such
+// text, so a page or a vendor's words never reopen a step (ADR-0186).
+func ReopenTool() Tool {
+	t, err := reopenTool()
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+var reopenTool = sync.OnceValues(func() (Tool, error) {
+	t := Tool{
+		Name: PlanReopenTool, Kind: KindPlan, Tier: TierRead, Phrase: "do a plan's step again",
+		Composes: true, PerTurn: 1,
+		Description: "Make a done step of the plan on the card current again, when the person " +
+			"asks to do it again: what the plan recorded of it and of every later step is " +
+			"cleared, nothing outside Crewlet is undone, and the step is then worked as the " +
+			"plan works its current step. Call it before any read in the turn.",
+		schema: object([]string{"step"}, map[string]*schema{
+			"step": text("The done step's id, as the plan on the card names it.", 40),
+		}),
+		Label: func(map[string]any) string { return "Making the plan's step current again" },
+	}
+	t.Parameters = t.schema.JSON()
+	if err := t.validate(); err != nil {
+		return Tool{}, err
+	}
+	return t, nil
+})
 
 // settingsRoute writes an integration's settings that hold no credential.
 const settingsRoute = "POST /setup/integrations/{kind}/settings"

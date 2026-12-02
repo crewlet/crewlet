@@ -903,6 +903,7 @@ export const ASSISTANT_PLAN_LABEL_COPY_FILE = "Save a copy to Downloads";
 export const ASSISTANT_PLAN_LABEL_SAVE_KEY = "Save the key";
 export const ASSISTANT_PLAN_LABEL_AUTO = "Let Crewlet do it";
 export const ASSISTANT_PLAN_LABEL_GUIDE = "Guide me";
+export const ASSISTANT_PLAN_LABEL_REOPEN = "Do it again";
 
 /** A value the person copies to the vendor. */
 interface AssistantPlanCopy {

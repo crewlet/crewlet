@@ -127,6 +127,7 @@ func TestTheDashboardBoundsTheAssistantAtTheEnginesLimits(t *testing.T) {
 		"ASSISTANT_PLAN_LABEL_SAVE_KEY":         wire.PlanLabelSaveKey,
 		"ASSISTANT_PLAN_LABEL_AUTO":             wire.PlanLabelAuto,
 		"ASSISTANT_PLAN_LABEL_GUIDE":            wire.PlanLabelGuide,
+		"ASSISTANT_PLAN_LABEL_REOPEN":           wire.PlanLabelReopen,
 		"ASSISTANT_BROWSER_CLAIM_WINDOW_MS":     strconv.FormatInt(proposal.BrowserClaimWindow.Milliseconds(), 10),
 		"ASSISTANT_BROWSER_STEP_WINDOW_MS":      strconv.FormatInt(proposal.BrowserStepWindow.Milliseconds(), 10),
 		"ASSISTANT_BROWSER_HANDOFF_WINDOW_MS":   strconv.FormatInt(proposal.BrowserHandoffWindow.Milliseconds(), 10),

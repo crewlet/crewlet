@@ -32,6 +32,8 @@ func (s *surface) plan(ctx context.Context, tool catalog.Tool, args map[string]a
 		return s.composePlan(ctx, tool, args, true)
 	case catalog.DoPlanStepTool:
 		return s.doPlanStep(ctx, tool, args)
+	case catalog.PlanReopenTool:
+		return s.reopenPlanStep(ctx, tool, args)
 	}
 	return s.startPlan(ctx, tool, args)
 }
@@ -181,6 +183,81 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 			})
 		},
 	})
+}
+
+// reopenPlanStep makes a done step of the conversation's active plan current
+// again through the person's own reopen move ([Service.movePlan]), under the
+// turn's operation, and tells the model how the step is worked now. A turn
+// that has read text from outside the company is refused (ADR-0186): what a
+// page or a vendor wrote never reopens a step, and the person's own press on
+// the card still does.
+func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args map[string]any) (toolloop.ToolResult, error) {
+	refuse := func(format string, v ...any) (toolloop.ToolResult, error) {
+		return s.refuseBefore(ctx, tool, args, "Not reopened",
+			fmt.Errorf("%w: "+format, append([]any{catalog.ErrInvalidArguments}, v...)...)), nil
+	}
+	if err := tool.Check(args); err != nil {
+		return s.refuseBefore(ctx, tool, args, "Not reopened", err), nil
+	}
+	if src := s.t.taint(); src != "" {
+		return refuse("this turn has read text from outside the company (%s), which never "+
+			"reopens a step; tell the person to press “%s” on the step themselves", src,
+			wire.PlanLabelReopen)
+	}
+	t, err := s.t.svc.transcripts.Transcript(ctx, s.t.person.ID, s.t.conversation)
+	if err != nil {
+		return toolloop.ToolResult{}, err
+	}
+	card, ok := activePlanCard(t)
+	if !ok {
+		return refuse("no plan is on the card in this conversation")
+	}
+	step := catalog.Args(args).String("step")
+	clock := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
+	built, err := s.t.svc.movePlan(ctx, s.t.person, card, s.t.read, PlanReopenStep, step, "",
+		s.t.write())
+	if err != nil {
+		if !errors.Is(err, ErrPlanStep) {
+			s.t.stepEnd(ctx, clock, wire.StepFailed, "Not reopened", nil, 0, 0)
+			return toolloop.ToolResult{}, err
+		}
+		message := redact.Secrets(strings.TrimPrefix(err.Error(), ErrPlanStep.Error()+": "))
+		s.t.stepEnd(ctx, clock, wire.StepRefused, "Not reopened", &wire.Refusal{Code: cards.CodeInvalidCall,
+			Message: message}, 0, 0)
+		return failed(mcp.Classify(mcp.RefusalInvalid, err), "Refused, so the plan is as it was: "+
+			message+"."), nil
+	}
+	title := step
+	if st, ok := plan.Step(built, step); ok {
+		title = st.Title
+	}
+	s.t.stepEnd(ctx, clock, wire.StepDone, "Made current again", nil, 0, 0)
+	s.t.onPlan(&built)
+	return toolloop.ToolResult{Output: "“" + oneLine(title) + "” is no longer done: the plan " +
+		"cleared what it recorded of it and of every later step, and nothing outside Crewlet " +
+		"was undone. The plan on the card now: " + plan.Said(built) + "\n" +
+		plan.Next(built, s.t.asked(built)) + "\nWork the step as the plan works its current " +
+		"step: a change is prepared with do_plan_step; every other step is the person's own " +
+		"press on the card, which you name."}, nil
+}
+
+// reopenable reports whether plan_reopen has a step to reopen on card: a plan
+// not stopped with a done step.
+func reopenable(card *wire.PlanCard) bool {
+	return card != nil && !card.Stopped && slices.ContainsFunc(card.Steps, func(s wire.PlanStep) bool {
+		return s.State == wire.PlanDone
+	})
+}
+
+// activePlanCard is the card that drew the conversation's active plan last.
+func activePlanCard(t assistantdomain.Transcript) (assistantdomain.Card, bool) {
+	id := plan.Active(t)
+	for i := len(t.Cards) - 1; i >= 0; i-- {
+		if p := t.Cards[i].Card.Plan; p != nil && p.PlanID == id && id != uuid.Nil {
+			return t.Cards[i], true
+		}
+	}
+	return assistantdomain.Card{}, false
 }
 
 // alreadySo ends a plan step's preparation whose preview found nothing to

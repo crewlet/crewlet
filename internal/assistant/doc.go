@@ -161,6 +161,11 @@
 // switched to Guide me ends its run in progress (endRuns), and a segment that
 // resumes on it anyway is offered no browser (runOver).
 //
+// A done step is made current again by the plan's reopen move ([plan.Reopen]),
+// the person's "Do it again" or the model's plan_reopen on a question whose
+// turn has read no outside text (reopenPlanStep), through one path
+// (movePlan).
+//
 // # A site the person allows, outside a plan step (ADR-0187)
 //
 // A question from the desktop app whose browser takes a site is offered

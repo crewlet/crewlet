@@ -31,6 +31,12 @@
   - `internal/assistant.TestAGuidedPlanBindsNoBrowserStep`
   - `internal/assistant.TestGuideMeEndsABrowserRunInProgress`
   - `internal/assistant.TestASegmentResumedOnAGuidedPlanIsOfferedNoBrowser`
+  - `internal/assistant.TestReopeningAStepClearsWhatThePlanRecordedOfItAndEveryLaterStep`
+  - `internal/assistant.TestReopeningAStepEndsARunOfThePlanInProgress`
+  - `internal/assistant.TestAQuestionToDoAStepAgainReopensItThroughThePersonsOwnMove`
+  - `internal/assistant.TestATurnHoldingOutsideTextNeverReopensAStep`
+  - `internal/assistant.TestPlanReopenIsOfferedOnlyOnAQuestionWithADoneStep`
+  - `internal/assistant/plan.TestAReopenClearsOnlyWhatThePlanRecordedFromTheStepOn`
   - `internal/assistant/plan.TestAGoalPlansBrowserStepHandsItsFileToTheStepWhosePageTakesIt`
   - `internal/assistant.TestTheModelIsToldWhereAStepsDownloadedFileIs`
   - `internal/assistant.TestABrowserRunsRowsSayWhatEachCallDid`
@@ -125,6 +131,21 @@ the person's say over every risky step there.
   progress as the person's Stop would; a segment that resumes on such a plan
   anyway is offered no browser call.
   The model is told the step's button in the mode chosen.
+- **A done step can be done again, and only at the person's word.** The
+  plan's `reopen` move clears what the plan recorded of the step and of every
+  later step (a check, a browser run's end, a settled change), keeps what the
+  person chose and a change still waiting on their approval, undoes nothing
+  outside Crewlet, and ends a run of the plan in progress first; a step
+  Crewlet reads from what is set up now stays as that read says. The person
+  makes it with the step's "Do it again". The model makes the same move with
+  `plan_reopen`, offered only on a question whose turn has read no text from
+  outside the company and refused once the turn has (taint is per turn, as
+  for every proposal), so a page or a vendor's words never reopen a step. A
+  reopened step is then worked as the plan's current step is: a change is
+  prepared for approval again, and a browser run still starts only at the
+  person's press on the step, which the model names. A step that hands over a
+  credential is always the person's own press; asked to do it for them, the
+  model names that press and why, and refuses nothing else.
 
 ## Why the obvious alternatives are wrong
 

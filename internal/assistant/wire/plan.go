@@ -292,6 +292,7 @@ const (
 	PlanLabelSaveKey   = "Save the key"
 	PlanLabelAuto      = "Let Crewlet do it"
 	PlanLabelGuide     = "Guide me"
+	PlanLabelReopen    = "Do it again"
 )
 
 // PlanSetupIntegration is [PlanCard.Setup] for an integration.
