@@ -208,8 +208,12 @@ func TestALinkThePlansCurrentStepCarriesIsNotShownAgain(t *testing.T) {
 		}
 	}
 	answer, _ := lastToolAnswer(f, "o1")
-	if !strings.Contains(answer.Content, "already links that") {
-		t.Errorf("the model was told %q, want the step named instead", answer.Content)
+	// THE MODEL IS TOLD NOTHING NEW IS ON SCREEN and which button of the step
+	// to name, in the card's own words: never a card to point at.
+	for _, want := range []string{"none is on screen", "“I've done it”", "never point at a link"} {
+		if !strings.Contains(answer.Content, want) {
+			t.Errorf("the model was told %q, want %q in it", answer.Content, want)
+		}
 	}
 	if done := evals.Last(frames, wire.EventDone); done == nil || done.Done.State != wire.TurnCompleted {
 		t.Errorf("the turn ended %+v, want completed without a review round", done)

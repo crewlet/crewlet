@@ -639,8 +639,8 @@ func (s *surface) navigate(ctx context.Context, tool catalog.Tool, args map[stri
 	if permitted && s.t.openedAsked(append(names, link.Label), setup) {
 		card.OpenInApp.Asked = true
 	}
-	if title := s.t.planCarries(link.Href); permitted && !card.OpenInApp.Asked && title != "" {
-		return s.onThePlan(ctx, step, title, status, size), nil
+	if next := s.t.planCarries(link.Href); permitted && !card.OpenInApp.Asked && next != "" {
+		return s.onThePlan(ctx, step, next, status, size), nil
 	}
 	s.t.stepEnd(ctx, step, wire.StepDone, summary, nil, status, size)
 	s.t.emitCard(ctx, card, nil)
@@ -657,8 +657,8 @@ func (s *surface) navigate(ctx context.Context, tool catalog.Tool, args map[stri
 	// link was shown, since "I've added a link above" was once a whole reply
 	// to a question the turn had read the facts for.
 	return toolloop.ToolResult{Output: "A link to " + said + " is shown to the " +
-		"person. It does not answer their question: still state in your reply the facts " +
-		"they asked for."}, nil
+		"person under this reply. It does not answer their question: still state in your " +
+		"reply the facts they asked for."}, nil
 }
 
 // openOutside answers an open_outside call: a vendor page built from the
@@ -718,12 +718,12 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 	if why == "" {
 		why = fallback
 	}
-	if title := s.t.planCarries(link.URL); title != "" {
-		return s.onThePlan(ctx, step, title, status, size), nil
+	if next := s.t.planCarries(link.URL); next != "" {
+		return s.onThePlan(ctx, step, next, status, size), nil
 	}
 	s.t.stepEnd(ctx, step, wire.StepDone, "Ready to open", nil, status, size)
 	s.t.emitCard(ctx, catalog.OutsideCard(link), nil)
-	said := "A card opening " + catalog.OutsideSaid(link) + " in a new tab is shown to the person"
+	said := "A card opening " + catalog.OutsideSaid(link) + " in a new tab is shown to the person under this reply"
 	if catalog.FellBack(place, link) {
 		said += ", in place of the page you asked for, because " + why +
 			"; say in one sentence that this page has no link, and name it as the vendor does"

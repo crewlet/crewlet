@@ -442,18 +442,24 @@ const answered = (key: string, message: string, cards: AssistantCardEvent[]): Tu
   cards,
 });
 
-// THE PLAN IS WHERE THE PERSON ACTS: a vendor link the active plan's step
-// already carries is not drawn as a card of its own, and the same link drawn
-// twice in a thread is drawn once. Mutation: draw every link card, and the
-// count goes up.
-test("a link the active plan carries is not drawn again, and a repeated link is drawn once", () => {
+// EVERY LINK CARD THE ENGINE DREW IS DRAWN: the engine alone decides which
+// links an answer carries (none for a target the active plan's current step
+// carries) and tells the model what is on screen, so a card the model was told
+// is shown is never hidden here. Mutation: hide a repeated link, or one the
+// plan's step carries, and the count goes down.
+test("every link card the engine drew is drawn, repeats included", () => {
   const other = "https://appstoreconnect.apple.com/access/users";
   drawTurns([
     answered("t1", "m0", [linkTo("l0", "m0", other)]),
     answered("t2", "m1", [keyPlan]),
     answered("t3", "m3", [linkTo("l1", "m3", keysPage), linkTo("l2", "m3", other)]),
   ]);
-  expect(screen.getAllByRole("link", { name: /Open in new tab/ })).toHaveLength(2);
+  const hrefs = screen
+    .getAllByRole("link", { name: /Open in new tab/ })
+    .map((l) => l.getAttribute("href"));
+  expect(hrefs.filter((h) => h === other)).toHaveLength(2);
+  // THE PLAN STEP'S OWN LINK, and the card the engine drew for it.
+  expect(hrefs.filter((h) => h === keysPage)).toHaveLength(2);
 });
 
 // A RUN IN THE DESKTOP BROWSER IS ITS STEP'S: the thread draws no bubble and no
@@ -495,43 +501,6 @@ test("a plan revision a browser run drew stays in the thread", () => {
   drawTurns([answered("t2", "m1", [keyPlan]), run]);
   expect(screen.getByText("Updated below")).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Give the SRE agent its own key" })).toBeTruthy();
-});
-
-// THE DRAWER HIDES WHAT THE ENGINE DOES: only the current step's link of the
-// active plan as last drawn, so a link to a later step's page, which the
-// engine still shows, is drawn. Mutation: hide every step's links, and the
-// later step's link card is gone.
-test("only the active plan's current step's links are hidden", () => {
-  const usersPage = "https://appstoreconnect.apple.com/access/users";
-  const twoSteps = {
-    ...keyPlan,
-    card: {
-      ...keyPlan.card,
-      plan: {
-        ...keyPlan.card.plan!,
-        steps: [
-          keyPlan.card.plan!.steps[0]!,
-          {
-            ...keyPlan.card.plan!.steps[0]!,
-            id: "invite",
-            title: "Invite the agent",
-            state: "waiting",
-            outside: { ...keyPlan.card.plan!.steps[0]!.outside!, url: usersPage },
-          },
-        ],
-      },
-    },
-  } as AssistantCardEvent;
-  drawTurns([
-    answered("t2", "m1", [twoSteps]),
-    answered("t3", "m3", [linkTo("l1", "m3", keysPage), linkTo("l2", "m3", usersPage)]),
-  ]);
-  const hrefs = screen
-    .getAllByRole("link", { name: /Open in new tab/ })
-    .map((l) => l.getAttribute("href"));
-  // THE KEY PAGE ONCE, in its current step; THE LATER STEP'S PAGE as its own card.
-  expect(hrefs.filter((h) => h === keysPage)).toHaveLength(1);
-  expect(hrefs.filter((h) => h === usersPage)).toHaveLength(1);
 });
 
 // A BROWSER RUN WAITING ON A HAND-OFF NEEDS THE PERSON, never a finished turn

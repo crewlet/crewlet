@@ -59,9 +59,7 @@ import {
   type AssistantBriefCard,
   type AssistantCardEvent,
   type AssistantErrorCard,
-  type AssistantPlanCard,
   type AssistantPlanRun,
-  type AssistantPlanStep,
   type AssistantProposalCard,
   type AssistantStepEvent,
   type AssistantTableCard,
@@ -878,28 +876,6 @@ export interface ThreadPlans {
   active: string | null;
   /** The newest turn worked in the desktop browser for each plan step, by [runKey]. */
   runs: ReadonlyMap<string, TurnView>;
-  /**
-   * The vendor pages and screens the active plan's current step links, by
-   * [linkKey], as the plan was last drawn: the engine's own rule
-   * (`turn.planCarries`), none for a plan stopped or done.
-   */
-  carried: ReadonlySet<string>;
-}
-
-/** A link card's target, by which one link is told from another; null for any other card. */
-export function linkKey(card: AssistantCardEvent["card"]): string | null {
-  if (card.type === "open_outside" && card.open_outside) return `outside:${card.open_outside.url}`;
-  if (card.type === "open_in_app" && card.open_in_app) return `app:${card.open_in_app.link.href}`;
-  return null;
-}
-
-/** The targets a plan step links: its vendor page, its screen and its change's screen. */
-function stepLinks(step: AssistantPlanStep): string[] {
-  return [
-    step.outside && `outside:${step.outside.url}`,
-    step.open && `app:${step.open.href}`,
-    step.change?.screen && `app:${step.change.screen.href}`,
-  ].filter((k): k is string => typeof k === "string");
 }
 
 /** The thread's plans, runs and proposals, from its cards and turns in the order they came. */
@@ -909,7 +885,6 @@ export function threadPlansOf(
 ): ThreadPlans {
   const latest = new Map<string, string>();
   const revision = new Map<string, number>();
-  const plansBy = new Map<string, AssistantPlanCard>();
   const proposals = new Map<string, AssistantProposalCard>();
   let active: string | null = null;
   for (const event of cards) {
@@ -919,7 +894,6 @@ export function threadPlansOf(
       if (plan.revision >= (revision.get(plan.plan_id) ?? 0)) {
         latest.set(plan.plan_id, event.card_id);
         revision.set(plan.plan_id, plan.revision);
-        plansBy.set(plan.plan_id, plan);
       }
     }
     if (event.card.type === "proposal" && proposal) proposals.set(proposal.proposal_id, proposal);
@@ -928,35 +902,7 @@ export function threadPlansOf(
   for (const turn of turns) {
     if (turn.browser) runs.set(runKey(turn.browser.plan_id, turn.browser.step), turn);
   }
-  const drawn = active === null ? undefined : plansBy.get(active);
-  const current = drawn?.stopped
-    ? undefined
-    : drawn?.steps.find(
-        (s) => s.state === "next" || s.state === "failed" || s.state === "checking",
-      );
-  const carried = new Set(current ? stepLinks(current) : []);
-  return { latest, proposals, active, runs, carried };
-}
-
-/**
- * The link cards a thread does not draw: one whose target the active plan's
- * steps link (the plan is where the person acts), and a repeat of a link
- * drawn earlier in the thread. Read from the thread's own cards alone, so a
- * reload, a second tab and the live stream hide the same ones.
- */
-export function hiddenLinks(
-  cards: Iterable<AssistantCardEvent>,
-  plans: ThreadPlans,
-): ReadonlySet<string> {
-  const seen = new Set<string>();
-  const hidden = new Set<string>();
-  for (const event of cards) {
-    const key = linkKey(event.card);
-    if (key === null) continue;
-    if (plans.carried.has(key) || seen.has(key)) hidden.add(event.card_id);
-    seen.add(key);
-  }
-  return hidden;
+  return { latest, proposals, active, runs };
 }
 
 /** The tools a turn works the desktop browser with. */

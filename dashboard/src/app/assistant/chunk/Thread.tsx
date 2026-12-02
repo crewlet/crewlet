@@ -20,9 +20,12 @@
  * first step, and stays closed while the turn runs, its steps one press away.
  *
  * A TURN WORKED IN THE DESKTOP BROWSER IS ITS PLAN STEP'S (ADR-0186): no
- * bubble and no turn of its own here; the step draws it. A link card the
- * conversation's active plan already carries, or one drawn earlier in the
- * thread, is not drawn again (`hiddenLinks`).
+ * bubble and no turn of its own here; the step draws it.
+ *
+ * EVERY CARD THE ENGINE DREW IS DRAWN. Which links an answer carries is the
+ * engine's decision alone (it draws none for a target the active plan's
+ * current step carries, and tells the model so), so the model's words about
+ * what is on screen are always about what is drawn here.
  *
  * THE THREAD IS A LOG WITH ITS LIVE REGION OFF: a streaming answer is not
  * read out token by token. What is announced, once, through the one polite
@@ -63,7 +66,6 @@ import {
   CardBlock,
   ReplyProse,
   RunInStep,
-  hiddenLinks,
   runChipOf,
   stepsOf,
   thinkingOf,
@@ -190,7 +192,6 @@ function Turn({
   on,
   opened,
   plans,
-  hidden,
   onRetry,
   retryDisabledReason,
   inBox,
@@ -201,8 +202,6 @@ function Turn({
   on: CardHandlers;
   opened: ReadonlySet<string>;
   plans: ThreadPlans;
-  /** The link cards the thread does not draw ([hiddenLinks]). */
-  hidden: ReadonlySet<string>;
   onRetry: (
     text: string,
     attachments: readonly AssistantFileRef[],
@@ -222,12 +221,8 @@ function Turn({
   // never on every render (a running turn's clock renders it every second).
   const replyIds = turn.replies.map((r) => r.id).join("\n");
   const { cardsOf, loose } = useMemo(
-    () =>
-      cardsByMessage(
-        turn.cards.filter((c) => !hidden.has(c.card_id)),
-        new Set(replyIds.split("\n")),
-      ),
-    [turn.cards, replyIds, hidden],
+    () => cardsByMessage(turn.cards, new Set(replyIds.split("\n"))),
+    [turn.cards, replyIds],
   );
   // A PAGE CHANGE WITH NO CARD of its own (a pure view change, D11) is drawn
   // as its receipt; one a card proposed is drawn on that card.
@@ -368,17 +363,15 @@ function RunCards({
   on,
   opened,
   plans,
-  hidden,
 }: {
   turn: TurnView;
   on: CardHandlers;
   opened: ReadonlySet<string>;
   plans: ThreadPlans;
-  hidden: ReadonlySet<string>;
 }) {
   const inStep = turn.browser?.plan_id === plans.active;
   const others = turn.cards
-    .filter((c) => proposalOf(c) === null && !hidden.has(c.card_id))
+    .filter((c) => proposalOf(c) === null)
     .map((event) => (
       <CardBlock
         key={event.card_id}
@@ -486,14 +479,6 @@ export function Thread({
       ),
     [view.turns],
   );
-  const hidden = useMemo(
-    () =>
-      hiddenLinks(
-        view.turns.flatMap((t) => t.cards),
-        plans,
-      ),
-    [view.turns, plans],
-  );
   // A FILE HELD FOR A PLAN'S STEP goes with that plan: another conversation,
   // or a newer plan in this one, lets it go.
   const conversation = view.id;
@@ -509,14 +494,7 @@ export function Thread({
         // THE STEP DRAWS ITS RUN, where the thread holds its plan; any other
         // card the run drew (a plan it revised) stays where it came.
         turn.browser && plans.latest.has(turn.browser.plan_id) ? (
-          <RunCards
-            key={turn.key}
-            turn={turn}
-            on={on}
-            opened={opened}
-            plans={plans}
-            hidden={hidden}
-          />
+          <RunCards key={turn.key} turn={turn} on={on} opened={opened} plans={plans} />
         ) : (
           <Turn
             key={turn.key}
@@ -525,7 +503,6 @@ export function Thread({
             on={on}
             opened={opened}
             plans={plans}
-            hidden={hidden}
             onRetry={onRetry}
             retryDisabledReason={retryDisabledReason}
             inBox={turn.key === inBox}

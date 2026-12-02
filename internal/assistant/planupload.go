@@ -194,11 +194,12 @@ func (t *turn) onPlan(card *wire.PlanCard) {
 	t.linkedByLocked(wire.Card{Type: wire.CardPlan, Plan: card})
 }
 
-// planCarries is the title of the active plan's current step where that step
-// already links target (a vendor page's address, or a screen's), "" otherwise.
+// planCarries is what the person does on the active plan's current step,
+// in the card's own words ([plan.Next]), where that step already links target
+// (a vendor page's address, or a screen's); "" otherwise.
 func (t *turn) planCarries(target string) string {
 	t.mu.Lock()
-	card := t.activePlan
+	card, desktop := t.activePlan, t.desktop
 	t.mu.Unlock()
 	if card == nil {
 		return ""
@@ -209,15 +210,17 @@ func (t *turn) planCarries(target string) string {
 		return ""
 	case s.Outside != nil && s.Outside.URL == target, s.Open != nil && s.Open.Href == target,
 		s.Change != nil && s.Change.Screen != nil && s.Change.Screen.Href == target:
-		return s.Title
+		return plan.Next(*card, desktop)
 	}
 	return ""
 }
 
 // onThePlan answers a link the active plan's current step already carries:
-// no card, and the model told to name the step instead.
-func (s *surface) onThePlan(ctx context.Context, step stepClock, title string, status, size int) toolloop.ToolResult {
+// no card is drawn, so the model is told that nothing new is on screen and
+// which of the step's buttons to name, never a card to point at.
+func (s *surface) onThePlan(ctx context.Context, step stepClock, next string, status, size int) toolloop.ToolResult {
 	s.t.stepEnd(ctx, step, wire.StepDone, "Already on the plan", nil, status, size)
-	return toolloop.ToolResult{Output: "No card is shown: the plan's current step “" + title +
-		"” already links that, on the card. Name that step and what to press on it instead."}
+	return toolloop.ToolResult{Output: "No card is shown for it, and none is on screen: the " +
+		"plan's current step carries it. " + next + " Name that button; never point at a " +
+		"link or a card."}
 }
