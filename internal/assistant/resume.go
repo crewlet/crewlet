@@ -230,7 +230,8 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 				said = browserSaid("Not opened", r)
 			}
 		}
-		if call == wire.BrowserEnd {
+		// A PLAN THAT TAKES NO BROWSER NOW records no run's end on its step.
+		if call == wire.BrowserEnd && ended == "" {
 			decision = joinBlocks(decision, s.settleRun(ctx, t, t.browser, r.State))
 		}
 		if over {
@@ -244,7 +245,9 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	default:
 		decision = resultOf(r, t.boundary, t.readAnswer)
 	}
-	if ended != "" && t.browser != nil {
+	// ENDED WHATEVER THE REPORT DID: a report that itself ended the scope
+	// (unavailable, cancelled, browser_end) ends asking for the turn too.
+	if ended != "" {
 		t.browser, t.declined = nil, true
 		decision = joinBlocks(decision, ended)
 	}

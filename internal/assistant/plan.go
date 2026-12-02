@@ -159,8 +159,11 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 	if err := s.records.MovePlan(ctx, w, card.Conversation, latest.PlanID, apply); err != nil {
 		return wire.PlanCard{}, s.writeFailure(err)
 	}
+	// THE MOVE THAT TAKES THE PLAN BACK ends its runs, once: any later move
+	// of a plan already guided or stopped stops nothing.
+	took := takesBrowser(state)
 	apply(&state)
-	if !takesBrowser(state) {
+	if took && !takesBrowser(state) {
 		s.endRuns(ctx, p, t, latest.PlanID, w)
 	}
 	return s.evaluate(ctx, read, t, latest, state)

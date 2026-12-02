@@ -573,7 +573,10 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		t.subjects = append(t.subjects, browser.Integration)
 	}
 	t.question, t.desktop, t.held = ts.Input, ts.DesktopBrowser, ts.HeldFiles
-	t.desktopOpen, t.origin = ts.DesktopOpen, ts.Origin
+	// A PLAN STEP'S RUN ASKS FOR NO OTHER SITE, EVER: desktop_open beside a
+	// browser binding is not taken, whatever the client sent, or the run's
+	// later segments would be offered browser_open.
+	t.desktopOpen, t.origin = ts.DesktopOpen && browser == nil, ts.Origin
 	t.seePerson(history.Messages, input, ts.Page)
 	t.brief.on = briefing
 	var chip *wire.PageChip
