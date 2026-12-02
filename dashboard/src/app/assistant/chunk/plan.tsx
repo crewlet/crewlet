@@ -413,6 +413,9 @@ export function Plan({
       if (m === "stop" || m === "reopen") endRuns();
       if (alive.current) setPlan(next);
     } catch (err) {
+      // A CHECK REFUSED (its gap, say) is not one the card ran: the step keeps
+      // its Check, and nothing tries again by itself.
+      if (m === "check") autoChecked.current.delete(step);
       if (alive.current)
         setRefused(err instanceof RestError ? err.message : "This could not be done.");
     } finally {
@@ -603,8 +606,9 @@ export function Plan({
   };
   // CHECKS RUN ON THEIR OWN when Crewlet works the plan: a check step that
   // becomes current is checked once, for the press in this card that made it
-  // current. A card drawn again (a reopen, a reload, another tab) never checks
-  // by itself, and a failed check waits for the person's Check again.
+  // current or a reopen this card saw. A card drawn again (the conversation
+  // opened again, a reload, another tab) never checks by itself, and a failed
+  // or refused check waits for the person's Check again.
   const autoChecked = useRef(new Set<string>());
   // A STEP MADE CURRENT AGAIN (Do it again here, or a turn's reopen) is
   // checked on its own again, as one a press made current: it and every step

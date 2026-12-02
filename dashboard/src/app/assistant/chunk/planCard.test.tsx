@@ -1470,3 +1470,87 @@ test("Do it again shows only on reopenable steps and counts only what a reopen c
   );
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+/** A goal plan whose check step follows a done outside step, in Let Crewlet do it. */
+function checkPlan(works: "next" | "done"): AssistantPlanCard {
+  return {
+    ...plan,
+    source: "goal",
+    kind: undefined,
+    mode: "auto",
+    steps: [
+      {
+        id: "make",
+        title: "Add the reader",
+        where: "Google Play",
+        kind: "outside",
+        state: "done",
+        reopenable: true,
+        outside: plan.steps[2]!.outside!,
+        browser: { sites: ["play.google.com"], url: users },
+      },
+      {
+        id: "works",
+        title: "The reader works",
+        where: "Crewlet",
+        kind: "check",
+        state: works,
+        reopenable: works === "done",
+      },
+    ],
+  };
+}
+
+// A REFUSED AUTOMATIC CHECK GIVES THE STEP ITS CHECK BACK: a check the card
+// ran on its own and the engine refused (its gap, say) is not one it ran, so
+// the step offers Check again, and nothing tries again by itself. Mutation:
+// keep the refused step among those checked, and it is left with no button.
+test("an automatic check the engine refuses leaves the step its Check, with no retry", async () => {
+  const { RestError } = await import("~/protocol/rest.ts");
+  const checks = () =>
+    call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/check").length;
+  let now: AssistantPlanCard = { ...checkPlan("next"), mode: undefined };
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode")
+      now = { ...checkPlan("next"), mode: body.mode };
+    if (route === "POST /assistant/cards/{id}/plan/check") {
+      throw new RestError(429, { error: "step_check_budget", message: "Checked a moment ago." }, 9);
+    }
+    return now;
+  });
+  installDesktop(["browser.begin"]);
+  try {
+    draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    const choice = await screen.findByRole("group", { name: "How to work this plan" });
+    fireEvent.click(within(choice).getByRole("button", { name: /Let Crewlet do it/ }));
+    await waitFor(() => expect(checks()).toBe(1));
+    expect(
+      await within(stepItem("The reader works")).findByRole("button", { name: /Check/ }),
+    ).toBeTruthy();
+    await act(async () => {});
+    expect(checks()).toBe(1);
+  } finally {
+    removeDesktop();
+  }
+});
+
+// THE CARD'S FIRST READ IS WHERE THE PLAN STOOD, NEVER A REOPEN IT SAW: a step
+// done on the card it was drawn from and current in its first read (reopened
+// elsewhere before it was drawn) is not checked on its own, and offers Check.
+// Mutation: count the first read as a reopen, and the card checks by itself.
+test("a card's first read never counts as a reopen it saw", async () => {
+  const checks = () =>
+    call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/check").length;
+  call.mockImplementation(async () => checkPlan("next"));
+  installDesktop(["browser.begin"]);
+  try {
+    draw(checkPlan("done"), { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    expect(
+      await within(stepItem("The reader works")).findByRole("button", { name: /Check/ }),
+    ).toBeTruthy();
+    await act(async () => {});
+    expect(checks()).toBe(0);
+  } finally {
+    removeDesktop();
+  }
+});
