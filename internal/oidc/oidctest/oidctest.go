@@ -169,6 +169,10 @@ type Issuer struct {
 	srv *httptest.Server
 	now func() time.Time
 
+	// hold, arrived and release are [Issuer.HoldTokens]'s barrier.
+	hold, arrived int
+	release       chan struct{}
+
 	mu            sync.Mutex
 	public        bool
 	codes         map[string]*grant
@@ -217,6 +221,35 @@ func New(tb testing.TB, opts ...Option) *Issuer {
 	i.URL = i.srv.URL
 	keys()
 	return i
+}
+
+// HoldTokens makes the token endpoint answer no request until n are in flight
+// at once, so a test proves n exchanges run together rather than one after
+// another; 0 releases every request held.
+func (i *Issuer) HoldTokens(n int) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.release != nil && i.hold > 0 {
+		close(i.release)
+	}
+	i.hold, i.arrived, i.release = n, 0, make(chan struct{})
+}
+
+// held counts one token request against the barrier and answers what to wait
+// on, or nil with no barrier.
+func (i *Issuer) held() chan struct{} {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.hold == 0 {
+		return nil
+	}
+	i.arrived++
+	release := i.release
+	if i.arrived >= i.hold {
+		close(release)
+		i.hold = 0
+	}
+	return release
 }
 
 // Client is the server's own client, which trusts its certificate.
@@ -387,6 +420,13 @@ func jwk(k Key, kid, use string) map[string]any {
 
 func (i *Issuer) serveToken(w http.ResponseWriter, r *http.Request) {
 	i.count(r)
+	if release := i.held(); release != nil {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+	}
 	if err := r.ParseForm(); err != nil {
 		oauthError(w, http.StatusBadRequest, "invalid_request")
 		return

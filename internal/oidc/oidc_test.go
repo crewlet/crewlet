@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -756,5 +758,95 @@ func TestEveryReasonIsValidAndSaysItself(t *testing.T) {
 	}
 	if oidc.Reason("made_up").Valid() {
 		t.Error("an unknown reason is valid")
+	}
+}
+
+// EXCHANGES RUN TOGETHER UP TO THEIR BOUND, AND THE NEXT IS REFUSED AT ONCE:
+// sixteen sign-ins exchange their codes at the same moment (the issuer answers
+// none until all sixteen are in flight, so exchanges taken one at a time would
+// never finish), and a seventeenth while they are held is ErrBusy, never
+// queued behind them.
+//
+// Mutation: hold the exchanges to one at a time and the first sixteen time
+// out; queue the seventeenth and it waits for the release.
+func TestExchangesRunTogetherUpToTheirBound(t *testing.T) {
+	r := newRig(t)
+	flights := make([]oidc.Flight, oidc.ExchangeConcurrency+1)
+	callbacks := make([]oidctest.Callback, len(flights))
+	for i := range flights {
+		flights[i], callbacks[i] = r.begin(t, oidctest.Person{Key: fmt.Sprint("p", i), Email: "p@example.com"})
+	}
+	r.issuer.HoldTokens(oidc.ExchangeConcurrency + 1)
+	errs := make(chan error, oidc.ExchangeConcurrency)
+	for i := range oidc.ExchangeConcurrency {
+		go func() {
+			_, err := r.rp.Redeem(context.Background(), flights[i], callbacks[i].Code)
+			errs <- err
+		}()
+	}
+	for r.issuer.Served("/token") < oidc.ExchangeConcurrency {
+		runtime.Gosched()
+	}
+	last := oidc.ExchangeConcurrency
+	if _, err := r.rp.Redeem(context.Background(), flights[last], callbacks[last].Code); !errors.Is(err, oidc.ErrBusy) {
+		t.Errorf("an exchange past the bound answered %v, want ErrBusy", err)
+	}
+	r.issuer.HoldTokens(0)
+	for range oidc.ExchangeConcurrency {
+		if err := <-errs; err != nil {
+			t.Errorf("a held exchange answered %v", err)
+		}
+	}
+
+	r.issuer.HoldTokens(oidc.ExchangeConcurrency)
+	for i := range oidc.ExchangeConcurrency {
+		flights[i], callbacks[i] = r.begin(t, oidctest.Person{Key: fmt.Sprint("q", i), Email: "q@example.com"})
+	}
+	r.clock.advance(time.Minute)
+	for i := range oidc.ExchangeConcurrency {
+		go func() {
+			_, err := r.rp.Redeem(context.Background(), flights[i], callbacks[i].Code)
+			errs <- err
+		}()
+	}
+	for range oidc.ExchangeConcurrency {
+		if err := <-errs; err != nil {
+			t.Errorf("an exchange among sixteen together answered %v: they were not run at once", err)
+		}
+	}
+}
+
+// EXCHANGES START AT A BOUNDED RATE, NODE-WIDE: a burst of thirty is taken at
+// once, the next is ErrBusy before anything reaches the issuer, and a second
+// later ten more may start. Refused codes count as exchanges, since each was
+// a request to the issuer.
+//
+// Mutation: drop the bucket and the thirty-first reaches the issuer.
+func TestExchangesStartAtABoundedRate(t *testing.T) {
+	r := newRig(t)
+	f, err := oidc.NewFlight(r.clock.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range oidc.ExchangeBurst {
+		if _, err := r.rp.Redeem(context.Background(), f, "not-a-code"); reasonOf(err) != oidc.ReasonIssuerRefused {
+			t.Fatalf("exchange %d answered %v, want the issuer's refusal", i+1, err)
+		}
+	}
+	served := r.issuer.Served("/token")
+	if _, err := r.rp.Redeem(context.Background(), f, "not-a-code"); !errors.Is(err, oidc.ErrBusy) {
+		t.Errorf("an exchange past the burst answered %v, want ErrBusy", err)
+	}
+	if r.issuer.Served("/token") != served {
+		t.Error("an exchange past the burst reached the issuer")
+	}
+	r.clock.advance(time.Second)
+	for i := range oidc.ExchangeRate {
+		if _, err := r.rp.Redeem(context.Background(), f, "not-a-code"); errors.Is(err, oidc.ErrBusy) {
+			t.Fatalf("exchange %d a second later was refused as busy", i+1)
+		}
+	}
+	if _, err := r.rp.Redeem(context.Background(), f, "not-a-code"); !errors.Is(err, oidc.ErrBusy) {
+		t.Errorf("an exchange past the second's rate answered %v, want ErrBusy", err)
 	}
 }

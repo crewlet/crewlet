@@ -158,6 +158,27 @@ var ErrUnreachable = errors.New("oidc: the issuer could not be reached")
 var ErrUnusable = fmt.Errorf("%w: its discovery document is not one this engine signs in with",
 	ErrUnreachable)
 
+// ErrBusy is a code exchange past the node's bounds ([ExchangeConcurrency],
+// [ExchangeRate]): a fault waiting clears, so it wraps [ErrUnreachable].
+var ErrBusy = fmt.Errorf("%w: this node is exchanging as many codes as it allows", ErrUnreachable)
+
+// The bounds on the code exchanges one node makes, node-wide and never per
+// caller: a caller can mint flights at will, and each matched return is an
+// exchange this node sends the issuer.
+const (
+	// ExchangeConcurrency is how many exchanges run at once: one is a round
+	// trip of well under a second, and people sign in one at a time, so a
+	// morning's rush overlaps a handful; sixteen holds it with room and
+	// bounds the connections a caller can hold open toward the issuer.
+	ExchangeConcurrency = 16
+	// ExchangeRate is how many exchanges start a second, sustained, and
+	// ExchangeBurst how many at once: a company signs in a few people a
+	// second at its busiest, and ten a second keeps what a caller minting
+	// flights can send the issuer to 600 requests a minute from one node.
+	ExchangeRate  = 10
+	ExchangeBurst = 30
+)
+
 // Settings are what a relying party is built from.
 type Settings struct {
 	// Issuer is the issuer exactly as configured: an https URL, no query or
@@ -182,6 +203,14 @@ type RelyingParty struct {
 
 	// reading admits one read of the issuer at a time.
 	reading chan struct{}
+
+	// exchanging admits [ExchangeConcurrency] code exchanges at once, and
+	// spent and filled are the token bucket that starts [ExchangeRate] a
+	// second, [ExchangeBurst] at once ([RelyingParty.mayExchange]).
+	exchanging chan struct{}
+	bucketMu   sync.Mutex
+	spent      float64
+	filled     time.Time
 
 	mu          sync.Mutex
 	doc         *document
@@ -220,6 +249,7 @@ func New(s Settings) (*RelyingParty, error) {
 	return &RelyingParty{
 		issuer: s.Issuer, clientID: s.ClientID, redirect: s.RedirectURL,
 		client: &client, now: now, reading: make(chan struct{}, 1),
+		exchanging: make(chan struct{}, ExchangeConcurrency),
 	}, nil
 }
 
@@ -376,6 +406,17 @@ func (rp *RelyingParty) Redeem(ctx context.Context, f Flight, code string) (Iden
 	if code == "" || len(code) > maxCode || strings.ContainsFunc(code, notPrintable) {
 		return Identity{}, &Refusal{Reason: ReasonCode}
 	}
+	// REFUSED AT ONCE PAST EITHER BOUND, never queued: a person retries, and
+	// a waiting exchange is a request held open for whoever minted it.
+	if !rp.mayExchange() {
+		return Identity{}, ErrBusy
+	}
+	select {
+	case rp.exchanging <- struct{}{}:
+		defer func() { <-rp.exchanging }()
+	default:
+		return Identity{}, ErrBusy
+	}
 	doc, err := rp.discovered(ctx)
 	if err != nil {
 		return Identity{}, err
@@ -385,6 +426,23 @@ func (rp *RelyingParty) Redeem(ctx context.Context, f Flight, code string) (Iden
 		return Identity{}, err
 	}
 	return rp.verify(ctx, doc, raw, f)
+}
+
+// mayExchange takes one exchange from the token bucket, refilled at
+// [ExchangeRate] a second up to [ExchangeBurst], or answers false.
+func (rp *RelyingParty) mayExchange() bool {
+	rp.bucketMu.Lock()
+	defer rp.bucketMu.Unlock()
+	now := rp.now()
+	if !rp.filled.IsZero() {
+		rp.spent = max(0, rp.spent-now.Sub(rp.filled).Seconds()*ExchangeRate)
+	}
+	rp.filled = now
+	if rp.spent+1 > ExchangeBurst {
+		return false
+	}
+	rp.spent++
+	return true
 }
 
 // notPrintable reports a rune outside printable ASCII.
