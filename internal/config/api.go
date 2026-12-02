@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net"
 	"net/netip"
 	"net/url"
@@ -508,6 +510,15 @@ type APIAuth struct {
 	CompanyWriters []string `yaml:"company_writers,omitempty" json:"company_writers,omitempty" desc:"Ids of the Tier A tokens that alone may change the company document. Empty = whoever the authority table admits."`
 }
 
+// Digest is the token's lowercase hex SHA-256, from its value or as given.
+func (t APIToken) Digest() string {
+	if t.TokenSHA256 != "" {
+		return t.TokenSHA256
+	}
+	sum := sha256.Sum256([]byte(t.Token))
+	return hex.EncodeToString(sum[:])
+}
+
 // CompanyManaged reports whether the company document is managed: some Tier A
 // token ids are named as its only writers.
 func (a *APIAuth) CompanyManaged() bool { return len(a.CompanyWriters) > 0 }
@@ -642,8 +653,14 @@ type APIToken struct {
 	ID string `yaml:"id" json:"id" js:"required;pattern=^[a-z0-9]+(-[a-z0-9]+)*(:[a-z0-9]+(-[a-z0-9]+)*)*$;maxlen=58" desc:"Short label; the token acts under the login token:<id>, which is recorded as the author of its writes. Lowercase letters, digits and hyphens, optionally joined by colons, at most 58 characters so the login stays within 64."`
 
 	// Token is the value, or a ${VAR} reference to it. Resolved once at
-	// startup and never stored.
-	Token string `secret:"true" yaml:"token" json:"token" js:"required" desc:"Token value or ${VAR} reference."`
+	// startup and never stored. Exactly one of Token and TokenSHA256 is set.
+	Token string `secret:"true" yaml:"token,omitempty" json:"token,omitempty" desc:"Token value or ${VAR} reference. Exactly one of token and token_sha256."`
+
+	// TokenSHA256 is the lowercase hex SHA-256 of the token, for a node that
+	// must verify a token it should not hold: its file, its renders and its
+	// backups then carry a value that opens nothing. A presented bearer is
+	// admitted when its digest matches and it passes the token floor.
+	TokenSHA256 string `yaml:"token_sha256,omitempty" json:"token_sha256,omitempty" js:"pattern=^[0-9a-f]{64}$" desc:"Lowercase hex SHA-256 of the token, in place of token: the node verifies a presented bearer against it and never holds the token. Exactly one of token and token_sha256."`
 
 	// Grants is what this credential may do: `admin`, `worklet`, `doclet`,
 	// `artifacts`, `chatlet`, `gitlet`, `atlas`. REQUIRED and non-empty: a
@@ -767,10 +784,19 @@ func (a *APIAuth) validateTokens(path Path, serving bool) error {
 		// being the way around this rule — which is exactly how a
 		// 16-byte webhook key once got in.
 		switch {
+		case t.Token != "" && t.TokenSHA256 != "":
+			p.add(at(tp, "token_sha256"), ErrConflict,
+				"set either token or token_sha256, not both")
+		case t.TokenSHA256 != "" && !isSHA256Hex(t.TokenSHA256):
+			// THE VALUE NEVER REACHES THE MESSAGE, as for a token.
+			p.add(at(tp, "token_sha256"), ErrShape,
+				"this isn't a SHA-256 digest. Write the 64 lowercase hex "+
+					"characters `printf '%%s' \"$TOKEN\" | sha256sum` prints")
+		case t.TokenSHA256 != "":
 		case t.Token == "":
 			p.add(at(tp, "token"), ErrMissing,
 				"token is empty. If it's a ${VAR}, that variable isn't set in "+
-					"this node's environment")
+					"this node's environment, or give token_sha256 instead")
 		default:
 			if err := secrets.CheckOperatorToken(t.Token); err != nil {
 				// THE VALUE NEVER REACHES THE MESSAGE. This

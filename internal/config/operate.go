@@ -166,10 +166,9 @@ func (o *Operate) validateAgainst(path Path, tokens []APIToken, founder FounderS
 				"credential of its own")
 	}
 	for i, t := range tokens {
-		sum := sha256.Sum256([]byte(t.Token))
-		if hex.EncodeToString(sum[:]) == o.CredentialSHA256 {
+		if t.Digest() == o.CredentialSHA256 {
 			p.add(at(path, "credential_sha256"), ErrConflict,
-				"is the SHA-256 of api.auth.tokens[%d]'s value. Give the operate "+
+				"is the SHA-256 of api.auth.tokens[%d]'s token. Give the operate "+
 					"grant a credential of its own", i)
 		}
 	}

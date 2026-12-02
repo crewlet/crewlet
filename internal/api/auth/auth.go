@@ -104,7 +104,9 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"maps"
 	"net/http"
 	"slices"
@@ -116,6 +118,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/secrets"
 )
 
 var log = logging.Get("api.auth")
@@ -531,9 +534,20 @@ func (g *Guard) entry(candidate string) (config.APIToken, bool) {
 	if candidate == "" {
 		return config.APIToken{}, false
 	}
+	// A TOKEN HELD AS ITS DIGEST is matched on the candidate's digest, and
+	// only for a candidate config would have taken as a token: past the
+	// floor and not in the assistant grant's shape.
+	sum := sha256.Sum256([]byte(candidate))
+	digestable := secrets.CheckOperatorToken(candidate) == nil && !strings.HasPrefix(candidate, iam.AssistBearerPrefix)
 	var matched config.APIToken
 	for _, held := range g.tokens {
-		if subtle.ConstantTimeCompare([]byte(candidate), []byte(held.Token)) == 1 {
+		var match bool
+		if held.TokenSHA256 == "" {
+			match = subtle.ConstantTimeCompare([]byte(candidate), []byte(held.Token)) == 1
+		} else if want, err := hex.DecodeString(held.TokenSHA256); err == nil && len(want) == sha256.Size {
+			match = subtle.ConstantTimeCompare(sum[:], want) == 1 && digestable
+		}
+		if match {
 			matched = held
 		}
 	}
