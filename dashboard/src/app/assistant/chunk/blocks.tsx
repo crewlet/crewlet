@@ -591,6 +591,11 @@ export interface CardHandlers extends ProposalHandlers {
    */
   askInBrowser?: (request: AssistantBrowserRequest, step: AssistantTurnBrowser) => void;
   /**
+   * Ask a plan's own question (its runner preparing a change): the
+   * composer's draft and attachments stay; absent where only `ask` is.
+   */
+  askForPlan?: (question: string) => void;
+  /**
    * End a plan step's browser run its plan took back (Walk me through it, or
    * the plan stopped): the app's page there ends, and the run is drawn stopped.
    */

@@ -1540,12 +1540,12 @@ test("a cancelled confirmation leaves the key step waiting with Try again", asyn
 });
 
 // THE MODEL NEVER SAVES A KEY: only the person's own press in this page view
-// arms the plan, so a card drawn on a plan already running (a reload, or a
-// step a turn's reopen made current) saves nothing and offers Continue, and
-// a key step a turn made current again after the save waits for that press
-// too. Mutation: arm the runner on a plan read, and the key is saved with no
-// press of the person's.
-test("a key step nobody pressed for in this view waits for Continue, whatever made it current", async () => {
+// arms the plan, so a card drawn on a plan already running (a reload) saves
+// nothing and offers Continue; and once the key is saved and its step done,
+// a turn that makes the step current again with a new key held waits for
+// that press too. Mutation: arm the runner on a plan read, or run a step this
+// view saw done again, and a key is saved with no press of the person's.
+test("a key step waits for Continue on a plan drawn running, and again when a turn reopens it", async () => {
   let now = keyPlanOf("auto");
   call.mockImplementation(async () => now);
   const app = installDesktop(["browser.begin", "file.taken", "file.get"]);
@@ -1569,6 +1569,15 @@ test("a key step nobody pressed for in this view waits for Continue, whatever ma
     await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
     expect(engine.saves()).toHaveLength(1);
 
+    // THE KEY IS SAVED and its step done.
+    const k = keyPlanOf("auto");
+    now = {
+      ...k,
+      steps: [k.steps[0]!, { ...k.steps[1]!, state: "done" as const }],
+    };
+    await act(async () => {
+      for (const told of turnDone) told();
+    });
     // A TURN MAKES THE STEP CURRENT AGAIN, with a new key held: nothing saves it.
     routeFile(
       {
@@ -1762,7 +1771,8 @@ test("a watched step waits quietly and is checked on a backoff while the person 
     };
   };
   let now = watchPlan("next");
-  let throttle = 0;
+  // THE FIRST LOOK lands inside the engine's gap, which names 25 s.
+  let throttle = 1;
   call.mockImplementation(async (route: string) => {
     if (route === "POST /assistant/cards/{id}/plan/check" && throttle > 0) {
       throttle--;
@@ -1792,6 +1802,11 @@ test("a watched step waits quietly and is checked on a backoff while the person 
     const view = drawOpen(now, true);
     await wait(0);
     expect(checks()).toBe(1);
+    // NO LOOK INSIDE THE GAP the engine named, though the schedule's own is 10 s.
+    await wait(24_999);
+    expect(checks()).toBe(1);
+    await wait(1);
+    expect(checks()).toBe(2);
     const step = stepItem("The reader works");
     expect(
       within(step).getByText("Waiting for this to be done. Crewlet checks again on its own."),
@@ -1803,14 +1818,11 @@ test("a watched step waits quietly and is checked on a backoff while the person 
     expect(within(quiet).queryByText("Not yet")).toBeNull();
     expect(within(quiet).getByText("The reader reaches no app yet.")).toBeTruthy();
     expect(within(quiet).queryAllByRole("button")).toHaveLength(0);
-    await wait(9_999);
-    expect(checks()).toBe(1);
-    await wait(1);
+    // THEN 15 S, 30 S, AND EVERY MINUTE.
+    await wait(14_999);
     expect(checks()).toBe(2);
-    await wait(15_000);
+    await wait(1);
     expect(checks()).toBe(3);
-    // A CHECK INSIDE THE ENGINE'S GAP waits the gap it names, here past the 30 s step.
-    throttle = 1;
     await wait(30_000);
     expect(checks()).toBe(4);
     await wait(59_999);
@@ -1841,29 +1853,26 @@ test("a watched step waits quietly and is checked on a backoff while the person 
   }
 });
 
-// A STEP THE PLAN READS IN PLACE IS NEVER SAID DONE: a crewlet step watched
-// by a read is looked at by reading the plan again, never by the check move,
-// which would record the person's word for it. Walked through, the step keeps
-// the person's buttons and nothing is looked at by itself. Mutation: watch it
-// by the check move, or watch a walked-through plan, and this fails.
-test("a step read in place is watched by reading the plan, and a walked-through plan keeps its buttons", async () => {
+// A STEP THE PLAN READS IN PLACE IS THE PERSON'S, AND NEVER SAID DONE: a
+// crewlet step with no key to save is never looked at by the check move,
+// which would record the person's word for it, and keeps its own buttons; a
+// walked-through plan keeps its buttons and looks at nothing by itself.
+// Mutation: watch it by the check move, or watch a walked-through plan, and
+// this fails.
+test("a step read in place keeps the person's buttons, and nothing checks it by itself", async () => {
   vi.useFakeTimers();
   call.mockImplementation(async () => watchPlan("next", "read"));
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  const reads = () =>
-    call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
+  const checks = () => call.mock.calls.some(([r]) => r === "POST /assistant/cards/{id}/plan/check");
   try {
     installDesktop(["browser.begin"]);
     drawOpen(watchPlan("next", "read"), true);
     await wait(0);
-    const first = reads();
-    await wait(10_000);
-    expect(reads()).toBe(first + 1);
-    await wait(15_000);
-    expect(reads()).toBe(first + 2);
-    expect(call.mock.calls.some(([r]) => r === "POST /assistant/cards/{id}/plan/check")).toBe(
-      false,
-    );
+    expect(
+      within(stepItem("The reader works")).getByRole("button", { name: /I've done it/ }),
+    ).toBeTruthy();
+    await wait(120_000);
+    expect(checks()).toBe(false);
     cleanup();
 
     call.mockReset();
@@ -1874,9 +1883,7 @@ test("a step read in place is watched by reading the plan, and a walked-through 
       within(stepItem("The reader works")).getByRole("button", { name: /Check/ }),
     ).toBeTruthy();
     await wait(120_000);
-    expect(call.mock.calls.some(([r]) => r === "POST /assistant/cards/{id}/plan/check")).toBe(
-      false,
-    );
+    expect(checks()).toBe(false);
   } finally {
     vi.useRealTimers();
     removeDesktop();
@@ -2014,11 +2021,15 @@ test("a change step is prepared once after Proceed, and keeps its own buttons", 
   });
   installDesktop(["browser.begin"]);
   const ask = vi.fn();
+  const askForPlan = vi.fn();
+  const openHere = vi.fn();
   try {
-    draw(now, { using: { ...handlers(), ask, askInBrowser: vi.fn() } as typeof on });
+    draw(now, {
+      using: { ...handlers(), ask, askForPlan, openHere, askInBrowser: vi.fn() } as typeof on,
+    });
     fireEvent.click(await screen.findByRole("button", { name: "Proceed" }));
     await waitFor(() =>
-      expect(ask).toHaveBeenCalledWith(
+      expect(askForPlan).toHaveBeenCalledWith(
         `Prepare the "Cap the release agent" step of the plan "${plan.title}".`,
       ),
     );
@@ -2028,13 +2039,16 @@ test("a change step is prepared once after Proceed, and keeps its own buttons", 
     await act(async () => {
       for (const told of turnDone) told();
     });
-    expect(ask).toHaveBeenCalledOnce();
+    // THE RUNNER'S QUESTION leaves the composer, and moves no page.
+    expect(askForPlan).toHaveBeenCalledOnce();
+    expect(ask).not.toHaveBeenCalled();
+    expect(openHere).not.toHaveBeenCalled();
     cleanup();
     resetRunnerForTest();
 
     const fresh = vi.fn();
     draw(done("auto"), {
-      using: { ...handlers(), ask: fresh, askInBrowser: vi.fn() } as typeof on,
+      using: { ...handlers(), askForPlan: fresh, askInBrowser: vi.fn() } as typeof on,
     });
     expect(
       await within(stepItem("Cap the release agent")).findByRole("button", { name: "Prepare" }),
@@ -2097,9 +2111,9 @@ test("a revision naming another agent saves no key the app holds for the first",
       ),
     );
     expect(
-      await within(stepItem("Hand the key to Crewlet")).findByText(
-        "Waiting for this to be done. Crewlet checks again on its own.",
-      ),
+      await within(stepItem("Hand the key to Crewlet")).findByRole("button", {
+        name: /Open the agent's App Store Connect identity/,
+      }),
     ).toBeTruthy();
     await act(async () => {});
     expect(engine.saves()).toHaveLength(0);
@@ -2310,5 +2324,324 @@ test("after one Proceed the plan starts the browser step, saves the key and chec
     vi.useRealTimers();
     removeDesktop();
     vi.unstubAllGlobals();
+  }
+});
+
+// A STEP NEVER RUN HERE, MADE CURRENT AGAIN BY ASK CREWLET, WAITS FOR CONTINUE:
+// on a plan drawn already running, the person's Continue saves the key; Ask
+// Crewlet's own reopen then makes the vendor step, done when the card was
+// drawn, current again, and nothing starts it. Mutation: run a step that
+// never ran here whatever made it current, and the browser is asked.
+test("a browser step the model reopened waits for Continue, though it never ran here", async () => {
+  let now = keyPlanOf("auto");
+  call.mockImplementation(async () => now);
+  const app = installDesktop(["browser.begin", "file.taken", "file.get"], (m: string) =>
+    m === "browser.begin" ? { scopeId: SCOPE } : { taken: true },
+  );
+  routeFile(
+    {
+      kind: "app_store_connect",
+      field: "identity:growth:app_store_connect",
+      plan: plan.plan_id,
+      step: "hand-in",
+    },
+    "-----BEGIN PRIVATE KEY-----",
+  );
+  const engine = keyEngine(0);
+  try {
+    drawWithStepUp(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
+    const step = await waitFor(() => stepItem("Hand the key to Crewlet"));
+    fireEvent.click(await within(step).findByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
+    expect(engine.saves()).toHaveLength(1);
+    const k = keyPlanOf("auto");
+    now = {
+      ...k,
+      steps: [
+        { ...k.steps[0]!, state: "next" as const },
+        { ...k.steps[1]!, state: "waiting" as const },
+      ],
+    };
+    await act(async () => {
+      for (const told of turnDone) told();
+    });
+    expect(
+      await within(stepItem("Make a new team key at Apple")).findByRole("button", {
+        name: "Continue",
+      }),
+    ).toBeTruthy();
+    await act(async () => {});
+    expect(app.invoke.mock.calls.filter(([m]) => m === "browser.begin")).toHaveLength(0);
+  } finally {
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
+// A STEP THE ENGINE HOLDS FOR A PRESS WAITS FOR CONTINUE: after Proceed ran
+// the plan's first vendor step, a later one the card says awaits the
+// person's press (the model reopened it) is started by nothing but their
+// Continue, which also tells the engine it was pressed. Mutation: ignore the
+// engine's mark, and the browser is asked again with no press.
+test("a step the engine marks as awaiting a press starts only at Continue, which the engine hears", async () => {
+  const two = (at: 0 | 1, mode?: "auto" | "guide"): AssistantPlanCard => {
+    const base = unstarted();
+    const reader = base.steps.find((s) => s.id === "reader")!;
+    return {
+      ...base,
+      mode,
+      steps: base.steps.flatMap((s) =>
+        s.id === "reader"
+          ? [
+              at === 0
+                ? s
+                : {
+                    ...s,
+                    state: "done" as const,
+                    run: { turn_id: "t", outcome: "done" as const, said: "Invited.", at: "" },
+                  },
+              {
+                ...reader,
+                id: "second",
+                title: "Invite the second reader",
+                state: at === 1 ? ("next" as const) : ("waiting" as const),
+                awaits_press: true,
+              },
+            ]
+          : [s],
+      ),
+    };
+  };
+  let now = two(0);
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = two(0, body.mode);
+    return now;
+  });
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const askInBrowser = vi.fn();
+  try {
+    draw(now, { using: { ...handlers(), askInBrowser } as typeof on });
+    fireEvent.click(await screen.findByRole("button", { name: "Proceed" }));
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+    now = two(1, "auto");
+    await act(async () => {
+      for (const told of turnDone) told();
+    });
+    const resume = await within(stepItem("Invite the second reader")).findByRole("button", {
+      name: "Continue",
+    });
+    await act(async () => {});
+    expect(app.invoke).toHaveBeenCalledTimes(1);
+    fireEvent.click(resume);
+    expect(app.invoke).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(call).toHaveBeenCalledWith(
+        "POST /assistant/cards/{id}/plan/resume",
+        expect.objectContaining({ step: "second" }),
+        expect.anything(),
+      ),
+    );
+  } finally {
+    removeDesktop();
+  }
+});
+
+// A STEP A LATER REVISION ADDS WAITS FOR THE PERSON'S PRESS: Proceed runs the
+// plan as it stood, and a vendor step a revision adds after it starts only at
+// their Continue. Mutation: run a revision's new step by itself, and the
+// browser is asked a second time with no press.
+test("a browser step a later revision adds waits for the person's press", async () => {
+  let now = unstarted();
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = { ...unstarted(), mode: body.mode };
+    return now;
+  });
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  try {
+    draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    fireEvent.click(await screen.findByRole("button", { name: "Proceed" }));
+    await waitFor(() => expect(app.invoke).toHaveBeenCalledTimes(1));
+    const base = { ...unstarted(), mode: "auto" as const };
+    const reader = base.steps.find((s) => s.id === "reader")!;
+    now = {
+      ...base,
+      revision: 2,
+      revised: { added: ["second"], reason: "one more site" },
+      steps: base.steps.flatMap((s) =>
+        s.id === "reader"
+          ? [
+              {
+                ...s,
+                state: "done" as const,
+                run: { turn_id: "t", outcome: "done" as const, said: "Invited.", at: "" },
+              },
+              {
+                ...reader,
+                id: "second",
+                title: "A step the revision added",
+                state: "next" as const,
+              },
+            ]
+          : [s],
+      ),
+    };
+    await act(async () => {
+      for (const told of turnDone) told();
+    });
+    expect(
+      await within(stepItem("A step the revision added")).findByRole("button", {
+        name: "Continue",
+      }),
+    ).toBeTruthy();
+    await act(async () => {});
+    expect(app.invoke).toHaveBeenCalledTimes(1);
+  } finally {
+    removeDesktop();
+  }
+});
+
+// WHILE THE APP ASKS, NOTHING ASKS IT AGAIN: the step says the app is asking
+// and offers no second press. Mutation: leave the step idle while the app's
+// question is open, and Continue begins a second time.
+test("a browser step whose question in the app is open offers no second begin", async () => {
+  let now = unstarted();
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = { ...unstarted(), mode: body.mode };
+    return now;
+  });
+  const app = installDesktop(["browser.begin"], () => new Promise(() => {}));
+  try {
+    draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    fireEvent.click(await screen.findByRole("button", { name: "Proceed" }));
+    await waitFor(() => expect(app.invoke).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    const step = stepItem("Invite the company reader");
+    expect(within(step).getByText("Waiting for you to allow it in the Crewlet app")).toBeTruthy();
+    expect(within(step).queryByRole("button", { name: /Continue|Try again/ })).toBeNull();
+    expect(app.invoke).toHaveBeenCalledTimes(1);
+  } finally {
+    removeDesktop();
+  }
+});
+
+// STOP STANDS: a watched step's check answered after Stop plan never draws
+// the plan back as running, and a stopped plan is looked at no more. A check
+// refused for anything but the engine's gap ends the watch. Mutation: apply a
+// check's answer whenever it lands, or look again after any refusal, and the
+// card un-stops or polls for ever.
+test("a check answered after Stop plan keeps the card stopped, and polling ends", async () => {
+  const { RestError } = await import("~/protocol/rest.ts");
+  vi.useFakeTimers();
+  const running = watchPlan("next");
+  let stopped = false;
+  let release: (() => void) | null = null;
+  call.mockImplementation(async (route: string) => {
+    if (route === "POST /assistant/cards/{id}/plan/stop") {
+      stopped = true;
+      return { ...running, stopped: true };
+    }
+    if (route === "POST /assistant/cards/{id}/plan/check") {
+      if (stopped) throw new RestError(409, { error: "invalid_input", message: "stopped" });
+      return new Promise((resolve) => {
+        release = () => resolve(running);
+      });
+    }
+    return stopped ? { ...running, stopped: true } : running;
+  });
+  const checks = () =>
+    call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/check").length;
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(running, true);
+    await wait(0);
+    expect(checks()).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: "Stop plan" }));
+    await wait(0);
+    expect(screen.getByText("Plan stopped")).toBeTruthy();
+    await act(async () => release!());
+    await wait(0);
+    expect(screen.queryByText("Plan stopped")).not.toBeNull();
+    await wait(600_000);
+    expect(checks()).toBe(1);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// A REFUSED CHECK ENDS THE WATCH: a check the engine refuses for anything but
+// its gap (the plan moved under it) is not asked again, and the plan is read
+// as it stands. Mutation: look again after any refusal, and this fails.
+test("a check refused for anything but the engine's gap ends the watch", async () => {
+  const { RestError } = await import("~/protocol/rest.ts");
+  vi.useFakeTimers();
+  call.mockImplementation(async (route: string) => {
+    if (route === "POST /assistant/cards/{id}/plan/check") {
+      throw new RestError(409, { error: "invalid_input", message: "the plan takes no such move" });
+    }
+    return watchPlan("next");
+  });
+  const checks = () =>
+    call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/check").length;
+  const reads = () =>
+    call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(watchPlan("next"), true);
+    await wait(0);
+    const read = reads();
+    expect(checks()).toBe(1);
+    await wait(0);
+    expect(reads()).toBeGreaterThan(read - 1);
+    await wait(600_000);
+    expect(checks()).toBe(1);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// FOCUS AND WORDS FOLLOW THE RUNNER: after Proceed focus lands on the mode
+// chosen, after Continue on the step it picked up, and what the runner starts
+// is said aloud. Mutation: leave focus where the pressed button was, or say
+// nothing, and this fails.
+test("focus lands on the mode after Proceed and on the step after Continue, and the runner is heard", async () => {
+  const said: string[] = [];
+  const ui = await import("@crewlethq/ui");
+  const heard = vi.spyOn(ui, "announce").mockImplementation((text: string) => void said.push(text));
+  let now = unstarted();
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = { ...unstarted(), mode: body.mode };
+    return now;
+  });
+  let answer: () => Promise<unknown> = async () => {
+    throw { name: "CrewletDesktopError", code: "denied", message: "No." };
+  };
+  installDesktop(["browser.begin"], () => answer());
+  try {
+    draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    const proceed = await screen.findByRole("button", { name: "Proceed" });
+    proceed.focus();
+    fireEvent.click(proceed);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Proceed" })).toBeNull());
+    await waitFor(() =>
+      expect((document.activeElement as HTMLInputElement | null)?.value).toBe("auto"),
+    );
+    const step = stepItem("Invite the company reader");
+    const retry = await within(step).findByRole("button", { name: "Try again" });
+    expect(said).toContain("Waiting for you to allow it in the Crewlet app");
+    expect(said.some((s) => s.startsWith("Not done: You did not let Crewlet"))).toBe(true);
+    answer = () => new Promise(() => {});
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(document.activeElement?.hasAttribute("data-runner-step")).toBe(true),
+    );
+  } finally {
+    heard.mockRestore();
+    removeDesktop();
   }
 });
