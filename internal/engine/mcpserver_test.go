@@ -93,6 +93,11 @@ func TestMain(m *testing.M) {
 	if os.Getenv(toolServerModeEnv) != "" {
 		os.Exit(runToolServer())
 	}
+	// A SECOND PROCESS asking whether a store is locked: the only kind of
+	// asker a store lock refuses (restore_internal_test.go).
+	if path := os.Getenv(engine.ProbeStoreEnv); path != "" {
+		os.Exit(engine.RunStoreProbe(path))
+	}
 	os.Exit(m.Run())
 }
 
