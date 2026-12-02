@@ -1215,8 +1215,16 @@ jobs:
         run: |
           du -sh "$GOCACHE"
           echo "compressed: $(tar -cf - -C "$GOCACHE" . | zstd -T0 --long=30 -q | wc -c) bytes"
-      - *gobuild-prune
-      - *gobuild-save
+      - name: keep only what this job used of the build cache (this pull request's measurement)
+        run: |
+          find "$GOCACHE" -mindepth 2 -maxdepth 2 \( -name '*-a' -o -name '*-d' \) \
+            ! -newer "$RUNNER_TEMP/gocache-epoch" -exec rm -rf {} +
+          du -sh "$GOCACHE"
+      - name: save it for this pull request's next run (this pull request's measurement)
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.GOCACHE }}
+          key: gobuild-${{ runner.os }}-${{ github.job }}-${{ strategy.job-index }}-${{ github.sha }}
 
   # THE CHECK `main`'s RULESET REQUIRES for the solo half, by its exact name:
   # the `test (race)` aggregate's steps over this half's plan and shards, and
