@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // PlanMove is what the person does to a plan from its card.
@@ -132,12 +133,56 @@ func (s *Service) Plan(ctx context.Context, p iam.Principal, card assistantdomai
 	default:
 		return wire.PlanCard{}, fmt.Errorf("%w: %q is no move", ErrPlanStep, move)
 	}
-	if err := s.records.MovePlan(ctx, Write{Owner: p.ID, By: iam.ActorFor(p), Key: key,
-		Steps: []string{"plan", string(move), step}}, card.Conversation, latest.PlanID, apply); err != nil {
+	w := Write{Owner: p.ID, By: iam.ActorFor(p), Key: key, Steps: []string{"plan", string(move), step}}
+	if err := s.records.MovePlan(ctx, w, card.Conversation, latest.PlanID, apply); err != nil {
 		return wire.PlanCard{}, s.writeFailure(err)
 	}
 	apply(&state)
+	if !takesBrowser(state) {
+		s.endRuns(ctx, p, t, latest.PlanID, w)
+	}
 	return s.evaluate(ctx, read, t, latest, state)
+}
+
+// takesBrowser reports whether a plan at state may be worked in the person's
+// desktop browser: not stopped, and not one they chose to be guided through,
+// which is their own hands (ADR-0186).
+func takesBrowser(state assistantdomain.PlanState) bool { return runOver(state) == "" }
+
+// runOver is what a run's next segment is told once its plan at state takes
+// no browser, "" while it does.
+func runOver(state assistantdomain.PlanState) string {
+	const over = " so its browser run is over and this turn makes no more browser calls. "
+	switch {
+	case state.Stopped:
+		return "The person stopped this plan," + over + "Tell them where the step was left."
+	case state.Mode == wire.PlanGuide:
+		return "The person chose to be guided through this plan," + over +
+			"Tell them what is left to do on the page themselves."
+	}
+	return ""
+}
+
+// endRuns stops every run of planID in t still in progress, as the person's own
+// Stop would, once the plan takes no browser: its tab ends the step there. A
+// run that cannot be stopped now is logged, and its next segment is offered
+// no browser ([Service.Resume]).
+func (s *Service) endRuns(ctx context.Context, p iam.Principal, t assistantdomain.Transcript,
+	planID uuid.UUID, w Write) {
+
+	for _, seen := range t.Turns {
+		if seen.Browser == nil || seen.Browser.PlanID != planID || seen.State.Final() {
+			continue
+		}
+		row, err := s.transcripts.Turn(ctx, p.ID, seen.ID)
+		if err == nil {
+			_, err = s.stopRow(ctx, p, row, w.Step("end", row.ID.String()))
+		}
+		if err != nil {
+			s.log.WarnContext(ctx, "assistant_plan_run_unstopped", "turn", seen.ID,
+				"error", redact.Secrets(err.Error()))
+		}
+	}
 }
 
 // evaluate is card's plan at state, each step's state computed now as the

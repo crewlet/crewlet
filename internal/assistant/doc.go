@@ -157,7 +157,9 @@
 // step downloads reaches the model by name only. The turn's record names its
 // plan step, so the drawer draws the run inside it; browser_end's outcome is
 // recorded on the plan's state once validated (settleRun), and an answer that
-// leaves the step open is sent back once (reviewBrowser).
+// leaves the step open is sent back once (reviewBrowser). A plan stopped or
+// switched to Guide me ends its run in progress (endRuns), and a segment that
+// resumes on it anyway is offered no browser (runOver).
 //
 // # A site the person allows, outside a plan step (ADR-0187)
 //

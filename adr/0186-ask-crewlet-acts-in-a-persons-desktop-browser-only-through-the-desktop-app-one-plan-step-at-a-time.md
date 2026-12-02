@@ -29,6 +29,8 @@
   - `internal/assistant.TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool`
   - `internal/assistant.TestAReplacedPlanIsNotWorkedInTheBrowser`
   - `internal/assistant.TestAGuidedPlanBindsNoBrowserStep`
+  - `internal/assistant.TestGuideMeEndsABrowserRunInProgress`
+  - `internal/assistant.TestASegmentResumedOnAGuidedPlanIsOfferedNoBrowser`
   - `internal/assistant/plan.TestAGoalPlansBrowserStepHandsItsFileToTheStepWhosePageTakesIt`
   - `internal/assistant.TestTheModelIsToldWhereAStepsDownloadedFileIs`
   - `internal/assistant.TestABrowserRunsRowsSayWhatEachCallDid`
@@ -118,7 +120,10 @@ the person's say over every risky step there.
   can work asks once, Let Crewlet do it or Guide me, kept in the plan's state
   and switchable; each mode draws its own actions, and neither weakens a gate:
   every browser step starts at the person's press and every change waits on
-  its approval. A plan the person is guided through binds no browser step.
+  its approval. A plan the person is guided through binds no browser step,
+  and switching to Guide me, or stopping the plan, ends a run of it in
+  progress as the person's Stop would; a segment that resumes on such a plan
+  anyway is offered no browser call.
   The model is told the step's button in the mode chosen.
 
 ## Why the obvious alternatives are wrong

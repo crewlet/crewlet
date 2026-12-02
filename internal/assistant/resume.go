@@ -174,6 +174,12 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	t.workOn(keep.Browser)
 	t.browserCalls = keep.BrowserCalls
 	t.desktopOpen, t.origin, t.declined = keep.DesktopOpen, keep.Origin, keep.Declined
+	// A PLAN THAT TAKES NO BROWSER NOW (stopped, or Guide me chosen while its
+	// step ran) ends the run: this segment is offered no browser at all.
+	var ended string
+	if t.browser.stepBound() {
+		ended = runOver(transcript.Plans[t.browser.Plan])
+	}
 	var decision, screen, said string
 	// settled is how the call's step ends: the report's state, but failed for
 	// a site the app answered with no scope on it.
@@ -237,6 +243,10 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 		}
 	default:
 		decision = resultOf(r, t.boundary, t.readAnswer)
+	}
+	if ended != "" && t.browser != nil {
+		t.browser, t.declined = nil, true
+		decision = joinBlocks(decision, ended)
 	}
 	if fresh {
 		screen = screenNow(t.boundary, page)

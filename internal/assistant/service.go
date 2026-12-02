@@ -989,6 +989,22 @@ func (s *Service) Stop(ctx context.Context, owner, turnID uuid.UUID, key string)
 	if err != nil {
 		return wire.StopAnswer{}, s.readFailure(err)
 	}
+	p, how := iam.From(ctx)
+	if row.State == wire.TurnWaitingForApproval && (how != iam.Resolved || p.ID != owner) {
+		return wire.StopAnswer{}, errors.New("assistant: a parked turn is stopped by " +
+			"its owner's own request")
+	}
+	return s.stopRow(ctx, p, row, Write{Owner: owner, By: iam.ActorFor(p), Key: key,
+		Steps: []string{"stop"}})
+}
+
+// stopRow stops row as [Service.Stop] does, a parked turn's close and its
+// declines published as w. p is the person asking, whose own request the
+// caller has established for a parked turn.
+func (s *Service) stopRow(ctx context.Context, p iam.Principal, row assistantdomain.Turn,
+	w Write) (wire.StopAnswer, error) {
+
+	owner, turnID, key := w.Owner, row.ID, w.Key
 	// THE ROW DECIDES FIRST: a runner that has just parked or ended its turn
 	// is still tearing down on this node for a moment after its record
 	// landed, and cancelling it then stops nothing while the turn stays
@@ -997,12 +1013,6 @@ func (s *Service) Stop(ctx context.Context, owner, turnID uuid.UUID, key string)
 	case row.State.Final():
 		return wire.StopAnswer{State: row.State}, nil
 	case row.State == wire.TurnWaitingForApproval:
-		p, how := iam.From(ctx)
-		if how != iam.Resolved || p.ID != owner {
-			return wire.StopAnswer{}, errors.New("assistant: a parked turn is stopped by " +
-				"its owner's own request")
-		}
-		w := Write{Owner: owner, By: iam.ActorFor(p), Key: key, Steps: []string{"stop"}}
 		err := s.records.CloseTurn(ctx, w, turnID, assistantdomain.TurnEnd{
 			State: wire.TurnStopped, Steps: row.Steps})
 		var moved *assistantdomain.TurnMoved

@@ -152,7 +152,9 @@ type turn struct {
 	origin      string
 	// opening is the address browser_open asked to use, which the app's
 	// allowed scope opens at ([openedScope]); declined is the person said no
-	// to a site in this turn, after which browser_open is not offered again.
+	// to a site in this turn, its question closed unanswered, or the plan its
+	// step ran on took no more browser, after which browser_open is not
+	// offered again.
 	opening  string
 	declined bool
 }

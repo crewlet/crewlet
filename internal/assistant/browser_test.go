@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -556,5 +557,81 @@ func TestAGuidedPlanBindsNoBrowserStep(t *testing.T) {
 	}
 	if _, err := inBrowser(f, "auto", card, keyStep); err != nil {
 		t.Errorf("a browser step once Crewlet works the plan answered %v", err)
+	}
+}
+
+// GUIDE ME ENDS A RUN IN PROGRESS (ADR-0186): the person taking a plan into
+// their own hands, or stopping it, while its step runs in the browser stops
+// that run, as their Stop would, and the call it waited on resumes nothing.
+// Mutation: record the move and leave the run, and the turn stays parked and
+// its report resumes it.
+func TestGuideMeEndsABrowserRunInProgress(t *testing.T) {
+	t.Parallel()
+	for name, move := range map[string]struct {
+		move assistant.PlanMove
+		mode wire.PlanMode
+	}{
+		"guide me":     {assistant.PlanChooseMode, wire.PlanGuide},
+		"plan stopped": {assistant.PlanStop, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserReadTool, map[string]any{}),
+				evals.Say("Read."))
+			accepted, _ := browse(t, f, card, "read")
+			asked := len(f.Model.Requests())
+			if _, err := f.MovePlan(t.Context(), "move", move.move, "", move.mode); err != nil {
+				t.Fatal(err)
+			}
+			row, err := f.Store.Turn(t.Context(), f.Person.ID, accepted.TurnID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row.State != wire.TurnStopped {
+				t.Errorf("the run's turn is %s after the move, want stopped", row.State)
+			}
+			if _, err := f.ReportBrowser(t.Context(), accepted.TurnID, wire.ProposalApplied,
+				&wire.BrowserReport{URL: ascKeysURL, Title: "Keys"}, nil); err == nil {
+				t.Error("the read's report resumed a run the person ended")
+			}
+			if got := len(f.Model.Requests()); got != asked {
+				t.Errorf("the model was asked %d more times after the move", got-asked)
+			}
+		})
+	}
+}
+
+// A SEGMENT RESUMED ON A PLAN THAT TAKES NO BROWSER IS OFFERED NONE: Guide me
+// chosen while the step's segment ran, so no Stop reached it, ends the run at
+// its next segment, which is told so, offered no browser call (browser_open
+// included) and never sent back to a step it can no longer end. Mutation:
+// keep the step's scope on resume, and the browser is offered again.
+func TestASegmentResumedOnAGuidedPlanIsOfferedNoBrowser(t *testing.T) {
+	t.Parallel()
+	f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserReadTool, map[string]any{}),
+		evals.Say("Generate the key yourself on that page."))
+	accepted, _ := browse(t, f, card, "read")
+	planID, err := f.ActivePlan(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Store.MovePlan(t.Context(), assistant.Write{Owner: f.Person.ID, Key: "raced"},
+		f.Conversation, planID, func(st *assistantdomain.PlanState) { st.Mode = wire.PlanGuide }); err != nil {
+		t.Fatal(err)
+	}
+	resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied,
+		&wire.BrowserReport{URL: ascKeysURL, Title: "Keys"}, nil)
+	last := len(f.Model.Requests()) - 1
+	for _, tool := range []string{catalog.BrowserReadTool, catalog.BrowserEndTool,
+		catalog.BrowserOpenTool} {
+		if offeredAt(f, last, tool) {
+			t.Errorf("a segment of a guided plan was offered %s", tool)
+		}
+	}
+	if got, _ := lastToolAnswer(f, "b1"); !strings.Contains(got.Content, "chose to be guided") {
+		t.Errorf("the segment was told %q, want the run over", got.Content)
+	}
+	if strings.Contains(f.Model.Prompts(), "is still open, and answering now ends it") {
+		t.Error("a segment of a guided plan was sent back to a step it cannot end")
 	}
 }
