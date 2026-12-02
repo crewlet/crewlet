@@ -4501,7 +4501,7 @@
           "x-crewlet-secret": true
         },
         "url": {
-          "description": "The box service's base URL: https, or http to a loopback host.",
+          "description": "The box service's base URL: https, or http to a loopback IP address or localhost.",
           "type": [
             "string",
             "number",

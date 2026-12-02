@@ -9,10 +9,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/net/http/httpguts"
 
@@ -43,8 +45,9 @@ type BoxServiceOptions struct {
 	// service removes it ([DefaultHostGrace] where zero): the cutoff the
 	// orphan reaper applies to a local box.
 	HostGrace time.Duration
-	// Client sends every request; nil takes the shared transport
-	// ([httpx.Client]). Its redirects are never followed.
+	// Client sends every request, as given, but that its redirects are never
+	// followed; nil takes the shared transport's settings with plain http sent
+	// direct ([directPlainHTTP]).
 	Client *http.Client
 }
 
@@ -121,7 +124,7 @@ func NewBoxService(opts BoxServiceOptions) (*BoxService, error) {
 	if opts.HostGrace <= 0 {
 		opts.HostGrace = DefaultHostGrace
 	}
-	client := httpx.Client(0)
+	client := httpx.Customized(0, directPlainHTTP)
 	if opts.Client != nil {
 		copied := *opts.Client
 		client = &copied
@@ -131,6 +134,20 @@ func NewBoxService(opts BoxServiceOptions) (*BoxService, error) {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &BoxService{base: base, token: opts.Token, owner: opts.Owner, grace: opts.HostGrace, client: client,
 		callBudget: remoteCallBudget, headerBudget: remoteHeaderBudget}, nil
+}
+
+// directPlainHTTP makes t send a plain http request direct, never through a
+// proxy the environment names: the URL rule admits plain http to this machine
+// alone, and a proxy would carry the token and every run's credentials in the
+// clear. https keeps t's proxy, as every other operator-configured client does.
+func directPlainHTTP(t *http.Transport) {
+	proxy := t.Proxy
+	t.Proxy = func(r *http.Request) (*url.URL, error) {
+		if r.URL.Scheme == "http" || proxy == nil {
+			return nil, nil
+		}
+		return proxy(r)
+	}
 }
 
 // Service asks the box service which protocol versions it speaks, and refuses
@@ -360,7 +377,7 @@ func (r *BoxService) send(ctx, caller context.Context, method, route string, seg
 				", which the engine never follows",
 		}, what)
 	}
-	return nil, remoteRefusal(resp.StatusCode, readProblem(resp), what)
+	return nil, remoteRefusal(resp.StatusCode, r.scrubbed(readProblem(resp)), what)
 }
 
 // remoteRefusalBytes is how much of a refusal is read to find its code: past
@@ -382,6 +399,32 @@ func readProblem(resp *http.Response) boxproto.ProblemBody {
 		text = strings.TrimSpace(text + " (the body could not be read whole: " + err.Error() + ")")
 	}
 	return boxproto.ProblemBody{Message: text}
+}
+
+// remoteSaidBytes caps a service's own sentence in a refusal: it is stored as
+// a probe's detail on the node status record and shown on the Models page, so
+// a line is what a person reads, never a body a service chose to return.
+const remoteSaidBytes = 512
+
+// credentialEcho is a credential a service's sentence may echo back: a bearer
+// token, or an Authorization header's value.
+var credentialEcho = regexp.MustCompile(`(?i)(bearer\s+|authorization\s*[:=]\s*(?:bearer\s+)?)[^\s"',;]+`)
+
+// scrubbed is p with the engine's token, and any credential its sentence
+// echoes, taken out, the sentence cut to [remoteSaidBytes]: a refusal reaches
+// logs, the status record and a person's screen.
+func (r *BoxService) scrubbed(p boxproto.ProblemBody) boxproto.ProblemBody {
+	text := strings.ReplaceAll(p.Message, r.token, "[token]")
+	text = credentialEcho.ReplaceAllString(text, "${1}[redacted]")
+	if len(text) > remoteSaidBytes {
+		cut := remoteSaidBytes
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		text = text[:cut] + "..."
+	}
+	p.Message = text
+	return p
 }
 
 // redactedLocation is a redirect's target as an error may name it: without a

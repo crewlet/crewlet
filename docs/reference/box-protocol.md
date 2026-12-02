@@ -6,7 +6,7 @@ This page is for the author of a service. Why the engine drives boxes this way i
 
 ## Requests
 
-- **Base URL.** Every route is relative to the service's base URL, which must be `https`, or `http` to a loopback host alone: every request carries the engine's token, and every box is made with its run's credentials. The engine never follows a redirect: a `3xx` is a refusal.
+- **Base URL.** Every route is relative to the service's base URL, which must be `https`, or `http` to a loopback IP address or exactly `localhost` (never a name under it, which nothing guarantees resolves to loopback): every request carries the engine's token, and every box is made with its run's credentials. The engine never follows a redirect: a `3xx` is a refusal.
 - **Authentication.** Every request carries `Authorization: Bearer <token>`. A missing or wrong token is `401 unauthorized`; a token the service knows and will not serve is `403 forbidden`. The token names the engine to the service. It is never handed to a box, and it opens nothing of the engine.
 - **A box belongs to the account whose token made it.** Every route naming a box answers `404 box_gone` to any other account, and a listing shows that account's boxes alone. To rotate a token, accept a second one for the same account until the engine's configuration carries it, so running boxes stay reachable.
 - **Trust.** A box is made with its run's environment, which holds the credential its harness signs in with and others the engine's configuration hands it. Run the service, and keep its logs, as you would keep those credentials.

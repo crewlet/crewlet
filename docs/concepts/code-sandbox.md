@@ -118,7 +118,7 @@ providers:
     # THE REMOTE CELL: a box service on other machines (Remote sandboxes, below),
     # refused where no run is placed in it.
     # remote:
-    #   url: https://boxes.example.com # https, or http to a loopback host
+    #   url: https://boxes.example.com # https, or http to a loopback IP or localhost
     #   token: "${BOX_SERVICE_TOKEN}"  # the bearer token the service knows this engine by
 
     default_run_in: direct        # direct | container | remote: where a run on a

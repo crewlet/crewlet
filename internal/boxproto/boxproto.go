@@ -43,20 +43,21 @@ package boxproto
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
-	"github.com/crewlet/crewlet/internal/httpx"
 )
 
 // Version is the protocol's version, the first segment of every route.
 const Version = "v1"
 
 // ServiceURL is raw as a box service's base URL, or why it cannot be one:
-// absolute, https, or http to a loopback host alone, since every request
-// carries the engine's token and every box is made with its run's credentials.
+// absolute, https, or http to this machine alone ([PlainHTTPHost]), since every
+// request carries the engine's token and every box is made with its run's
+// credentials.
 func ServiceURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err == nil {
@@ -72,15 +73,29 @@ func ServiceURL(raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("the box service URL does not parse: %w", err)
 	case u.Host == "" || (u.Scheme != "https" && u.Scheme != "http"):
 		return nil, fmt.Errorf("the box service URL %q is not an absolute http or https URL", raw)
-	case u.Scheme == "http" && !httpx.LoopbackHost(u.Hostname()):
-		return nil, fmt.Errorf("the box service URL %q is plain http to another machine, which would "+
-			"send the engine's token and every run's credentials in the clear: use https", raw)
+	case u.Scheme == "http" && !PlainHTTPHost(u.Hostname()):
+		return nil, fmt.Errorf("the box service URL %q is plain http to a host that is not a loopback "+
+			"address or localhost, which would send the engine's token and every run's credentials in "+
+			"the clear: use https", raw)
 	case u.RawQuery != "" || u.Fragment != "" || u.User != nil:
 		return nil, fmt.Errorf("the box service URL %q carries a query, a fragment or a user, which "+
 			"the protocol's routes would not keep", raw)
 	}
 	u.Path = strings.TrimSuffix(u.Path, "/")
 	return u, nil
+}
+
+// PlainHTTPHost reports whether host may be reached over plain http: a loopback
+// IP literal, or exactly localhost. Not a name under localhost, which nothing
+// guarantees resolves to loopback, and which a proxy from the environment
+// would be sent.
+func PlainHTTPHost(host string) bool {
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // Routes, as Go 1.22 patterns, relative to the service's base URL. Each is one

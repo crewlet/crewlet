@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -618,5 +619,63 @@ func TestARemoteIdPastItsBoundIsRefused(t *testing.T) {
 	_, err := f.backend.Create(t.Context(), sandbox.Spec{Placement: sandbox.Remote, TurnID: "turn-1"})
 	if whyOf(err) != sandbox.WhyConfiguration {
 		t.Fatalf("a 257-byte box id = %v (%q), want configuration", err, whyOf(err))
+	}
+}
+
+// PLAIN HTTP NEVER GOES THROUGH A PROXY: the URL rule admits it to this machine
+// alone, and a proxy from the environment would carry the token and every run's
+// credentials in the clear; https keeps the proxy the transport names.
+// Mutation: leave the transport's proxy as it was, and the http request is
+// proxied.
+func TestAPlainHTTPBoxServiceIsNeverProxied(t *testing.T) {
+	t.Parallel()
+	proxy, _ := url.Parse("http://proxy.example.com:3128")
+	transport := &http.Transport{Proxy: http.ProxyURL(proxy)}
+	sandbox.DirectPlainHTTP(transport)
+	for raw, want := range map[string]*url.URL{
+		"http://localhost:8480/v1/service":     nil,
+		"http://127.0.0.1:8480/v1/service":     nil,
+		"https://boxes.example.com/v1/service": proxy,
+	} {
+		req := httptest.NewRequest(http.MethodGet, raw, nil)
+		got, err := transport.Proxy(req)
+		if err != nil || (got == nil) != (want == nil) || (got != nil && got.String() != want.String()) {
+			t.Errorf("proxy for %s = %v, %v; want %v", raw, got, err, want)
+		}
+	}
+	backend, err := sandbox.NewBoxService(sandbox.BoxServiceOptions{
+		URL: "http://localhost:8480", Token: remoteToken, Owner: "acme/node-a",
+	})
+	if err != nil {
+		t.Fatalf("NewBoxService: %v", err)
+	}
+	if got, _ := sandbox.BoxServiceProxy(backend, httptest.NewRequest(http.MethodGet,
+		"http://localhost:8480/v1/service", nil)); got != nil {
+		t.Errorf("the backend's own client proxies a plain http request through %v", got)
+	}
+}
+
+// A REFUSAL NEVER CARRIES THE TOKEN ONWARD: a service that echoes it, or an
+// Authorization header, has it taken out before the refusal reaches a log, the
+// probe's detail on the node status record or a person's screen, and its
+// sentence is cut to a line. Mutation: keep the service's sentence as written,
+// and the token reaches the probe's detail.
+func TestARemoteRefusalNeverCarriesTheToken(t *testing.T) {
+	t.Parallel()
+	echo := `{"error":{"code":"unauthorized","message":"token ` + remoteToken +
+		` refused; got Authorization: Bearer leaked-value-123 ` + strings.Repeat("x", 3000) + `"}}`
+	f := newRemote(t, "acme/node-a", on(boxproto.RouteService, refusing(http.StatusUnauthorized, echo)))
+	err := f.backend.Service(t.Context())
+	if err == nil {
+		t.Fatal("Service took a refusal")
+	}
+	probe := sandbox.ProbeRemote(t.Context(), f.backend)
+	for name, text := range map[string]string{"the error": err.Error(), "the probe's detail": probe.Detail} {
+		if strings.Contains(text, remoteToken) || strings.Contains(text, "leaked-value-123") {
+			t.Errorf("%s carries a credential: %s", name, text)
+		}
+		if len(text) > 1<<10 {
+			t.Errorf("%s runs %d bytes, want the service's sentence cut to a line", name, len(text))
+		}
 	}
 }

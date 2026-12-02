@@ -8,7 +8,8 @@ import (
 )
 
 // THE SERVICE'S ADDRESS CARRIES THE ENGINE'S TOKEN AND EVERY RUN'S
-// CREDENTIALS, so plain http is admitted to a loopback host alone.
+// CREDENTIALS, so plain http is admitted to a loopback IP or exactly localhost
+// alone: a name under localhost may resolve anywhere, and a proxy takes it.
 func TestABoxServiceIsReachedOverTLSOffThisHost(t *testing.T) {
 	t.Parallel()
 	for raw, ok := range map[string]bool{
@@ -17,6 +18,10 @@ func TestABoxServiceIsReachedOverTLSOffThisHost(t *testing.T) {
 		"http://127.0.0.1:8080":           true,
 		"http://[::1]:8080":               true,
 		"http://localhost:8080":           true,
+		"http://LOCALHOST:8080":           true,
+		"http://127.1.2.3:8080":           true,
+		"http://boxes.localhost:8080":     false,
+		"http://a.b.localhost":            false,
 		"http://boxes.example.com":        false,
 		"boxes.example.com":               false,
 		"ftp://boxes.example.com":         false,

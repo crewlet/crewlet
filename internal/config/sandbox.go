@@ -378,10 +378,10 @@ func (s *SandboxProvider) localBlock() *LocalSandbox {
 // RemoteSandbox is the `remote:` block: the box service the remote cell's
 // boxes run on, driven over the remote box protocol (internal/boxproto).
 type RemoteSandbox struct {
-	// URL is the service's base URL: https, or http to a loopback host alone
-	// ([boxproto.ServiceURL]), since every request carries Token and every box
-	// is made with its run's credentials.
-	URL string `yaml:"url" json:"url" desc:"The box service's base URL: https, or http to a loopback host."`
+	// URL is the service's base URL: https, or http to a loopback IP or exactly
+	// localhost alone ([boxproto.ServiceURL]), since every request carries Token
+	// and every box is made with its run's credentials.
+	URL string `yaml:"url" json:"url" desc:"The box service's base URL: https, or http to a loopback IP address or localhost."`
 
 	// Token is the bearer credential the service knows this engine by. It
 	// names the engine to the service and is never handed to a box.
