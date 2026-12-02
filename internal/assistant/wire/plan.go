@@ -58,8 +58,11 @@ const (
 	PlanGuide PlanMode = "guide"
 )
 
+// PlanModes are the two, in declaration order.
+var PlanModes = []PlanMode{PlanAuto, PlanGuide}
+
 // Valid reports whether m is a mode this build knows.
-func (m PlanMode) Valid() bool { return m == PlanAuto || m == PlanGuide }
+func (m PlanMode) Valid() bool { return slices.Contains(PlanModes, m) }
 
 // PlanSource is where a plan's steps come from.
 type PlanSource string

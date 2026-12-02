@@ -41,6 +41,7 @@ func closedSets() map[string][]string {
 		"AssistantPlanRunOutcome":   strs(wire.PlanRunOutcomes),
 		"AssistantPlanSource":       strs(wire.PlanSources),
 		"AssistantPlanCopyOrigin":   strs(wire.PlanCopyOrigins),
+		"AssistantPlanMode":         strs(wire.PlanModes),
 		"AssistantErrorCode":        strs(wire.ErrorCodes),
 		"AssistantResourceKind":     strs(wire.ResourceKinds),
 		"AssistantViewerReason":     strs(wire.ViewerReasons),
