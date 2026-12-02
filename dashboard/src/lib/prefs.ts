@@ -40,7 +40,6 @@ import { useCallback, useSyncExternalStore } from "react";
 import { DEFAULT_THEME_ID, isThemeId, type ThemeId } from "@crewlethq/tokens";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
 import { forgetFormatters } from "~/lib/formatters.ts";
-import { hasDesktop, invokeDesktop } from "~/lib/desktop/desktop.ts";
 
 export type ThemeChoice = "system" | "light" | "dark";
 export type Density = "compact" | "normal" | "comfortable";
@@ -244,16 +243,24 @@ let told = "";
 /**
  * Tell the Crewlet desktop app the mode and theme in effect, so its own frame
  * matches the page; a preview is no choice, so the app is not told one.
+ *
+ * ONLY INSIDE THE APP is its bridge's module fetched: most readers never run
+ * it, and every one of them downloads this module before the first paint.
  */
 function tellDesktop(): void {
-  if (!hasDesktop("appearance.set")) return;
+  if (typeof window === "undefined" || window.crewletDesktop === undefined) return;
   const look = `${theme} ${palette}`;
   if (look === told) return;
   told = look;
+  const appearance = { mode: theme, palette };
   // A LOOK THE APP REFUSES leaves its frame as it was, and is told again on the next change.
-  invokeDesktop("appearance.set", { mode: theme, palette }).catch(() => {
-    if (told === look) told = "";
-  });
+  import("~/lib/desktop/desktop.ts")
+    .then(({ hasDesktop, invokeDesktop }) =>
+      hasDesktop("appearance.set") ? invokeDesktop("appearance.set", appearance) : undefined,
+    )
+    .catch(() => {
+      if (told === look) told = "";
+    });
 }
 
 /**
