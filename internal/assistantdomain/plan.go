@@ -43,6 +43,9 @@ type PlanState struct {
 	// Version counts the moves recorded on the plan, so a client draws an
 	// answer only if no later move's answer was drawn already.
 	Version int `json:"version,omitempty"`
+	// Revision is a goal plan's latest revision as its revisions recorded it,
+	// 0 before any: the one a choice of mode must have been made on.
+	Revision int `json:"revision,omitempty"`
 	// Reopened counts each step's reopens: a browser run records its end
 	// only in the round it started in, so an end that arrives late never
 	// lands on a step made current again since.
@@ -79,12 +82,15 @@ func (p PlanState) MarshalJSON() ([]byte, error) {
 	return jsoncarry.Encode(known(p), p.Extra)
 }
 
-// Moved is state after move, counted on its version: every store records a
-// plan's move through this one rule.
-func Moved(state PlanState, move func(*PlanState)) PlanState {
-	move(&state)
+// Moved is state after move, counted on its version first, so the move sees
+// the version it records: every store records a plan's move by this one rule,
+// and a move that refuses records nothing.
+func Moved(state PlanState, move func(*PlanState) error) (PlanState, error) {
 	state.Version++
-	return state
+	if err := move(&state); err != nil {
+		return PlanState{}, err
+	}
+	return state, nil
 }
 
 // Skips reports whether the person skipped step.
@@ -123,9 +129,9 @@ func readPlans(ctx context.Context, tx *sql.Tx, s *Sealer, id uuid.UUID) (Plans,
 
 // MovePlan records move made to plan in one of the owner's conversations,
 // read and written in one arbitrated decision so two moves made at once both
-// land.
+// land; a move that refuses on the plan as stored records nothing.
 func (w *Writer) MovePlan(ctx context.Context, c Call, id, plan uuid.UUID,
-	move func(*PlanState)) (statelog.Result, error) {
+	move func(*PlanState) error) (statelog.Result, error) {
 
 	if err := c.validate(true); err != nil {
 		return statelog.Result{}, err
@@ -140,7 +146,11 @@ func (w *Writer) MovePlan(ctx context.Context, c Call, id, plan uuid.UUID,
 			if err != nil {
 				return statelog.Decision{}, err
 			}
-			plans[plan] = Moved(plans[plan], move)
+			moved, err := Moved(plans[plan], move)
+			if err != nil {
+				return statelog.Decision{}, err
+			}
+			plans[plan] = moved
 			text, err := json.Marshal(plans)
 			if err != nil {
 				return statelog.Decision{}, fmt.Errorf("assistantdomain: encode plans: %w", err)

@@ -207,7 +207,13 @@ func TestAHeldChangeStepWaitsForThePersonsPrepare(t *testing.T) {
 	}
 	card.Steps[1].AwaitsPress = true
 	if next := plan.Next(card, at); !strings.Contains(next, "press “"+wire.PlanLabelPrepare+"” on it") ||
-		strings.Contains(next, "prepares its change by itself") {
+		strings.Contains(next, "prepares its change by itself") || !strings.Contains(next, "do_plan_step refuses it") {
 		t.Errorf("a held change step reads %q, want the person's Prepare", next)
+	}
+	// A SETUP PLAN'S HELD CHANGE waits for its own press, Do it.
+	card.Source, card.Kind = wire.PlanFromSetup, "app_store_connect"
+	if next := plan.Next(card, at); !strings.Contains(next, "press “"+wire.PlanLabelDoIt+"” on it") ||
+		strings.Contains(next, "prepares its change by itself") {
+		t.Errorf("a held setup change step reads %q, want the person's Do it", next)
 	}
 }

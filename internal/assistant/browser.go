@@ -303,14 +303,15 @@ func (s *Service) settleRun(ctx context.Context, t *turn, b *browserScope, state
 	// A STEP MADE CURRENT AGAIN SINCE THE RUN STARTED keeps no end of it.
 	stale := false
 	if err := s.records.MovePlan(ctx, t.write().Step("plan", "run", b.Step), t.conversation, b.Plan,
-		func(st *assistantdomain.PlanState) {
+		func(st *assistantdomain.PlanState) error {
 			if stale = st.Reopened[b.Step] != b.Round; stale {
-				return
+				return nil
 			}
 			if st.Runs == nil {
 				st.Runs = map[string]wire.PlanRun{}
 			}
 			st.Runs[b.Step] = run
+			return nil
 		}); err != nil {
 		s.log.WarnContext(ctx, "assistant_record_failed", "turn", t.id, "record", "plan run",
 			"error", redact.Secrets(err.Error()))

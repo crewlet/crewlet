@@ -85,21 +85,23 @@ func Hold(st *assistantdomain.PlanState, steps ...string) {
 	}
 }
 
-// AwaitFrom marks every step of card from step on as waiting for the
-// person's press ([assistantdomain.PlanState.AwaitPress]) where await is
-// true, and clears the mark where it is false: the model's reopen makes them
-// current again, the person's own reopen asks for them.
-func AwaitFrom(card wire.PlanCard, st *assistantdomain.PlanState, step string, await bool) {
+// HoldFrom marks every step of card from step on as waiting for the person's
+// press ([assistantdomain.PlanState.AwaitPress]): the model's reopen makes
+// them current again.
+func HoldFrom(card wire.PlanCard, st *assistantdomain.PlanState, step string) {
 	from := slices.IndexFunc(card.Steps, func(s wire.PlanStep) bool { return s.ID == step })
 	if from < 0 {
 		return
 	}
 	for _, s := range card.Steps[from:] {
-		st.AwaitPress = slices.DeleteFunc(st.AwaitPress, func(id string) bool { return id == s.ID })
-		if await {
-			st.AwaitPress = append(st.AwaitPress, s.ID)
-		}
+		Hold(st, s.ID)
 	}
+}
+
+// Release clears step's mark: the person's own move on that step, and on no
+// other, whatever holds a later step.
+func Release(st *assistantdomain.PlanState, step string) {
+	st.AwaitPress = slices.DeleteFunc(st.AwaitPress, func(id string) bool { return id == step })
 }
 
 // CloneState is state with maps and lists of its own.

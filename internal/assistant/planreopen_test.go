@@ -262,8 +262,9 @@ func TestALateRunEndNeverLandsOnAReopenedStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.Store.MovePlan(t.Context(), assistant.Write{Owner: f.Person.ID, Key: "again"},
-		f.Conversation, planID, func(st *assistantdomain.PlanState) {
+		f.Conversation, planID, func(st *assistantdomain.PlanState) error {
 			st.Reopened = map[string]int{keyStep: 1}
+			return nil
 		}); err != nil {
 		t.Fatal(err)
 	}
@@ -429,9 +430,10 @@ func markGone(t *testing.T, f *assistanttest.Rig) {
 		t.Fatal(err)
 	}
 	if err := f.Store.MovePlan(t.Context(), assistant.Write{Owner: f.Person.ID, Key: "gone"},
-		f.Conversation, id, func(st *assistantdomain.PlanState) {
+		f.Conversation, id, func(st *assistantdomain.PlanState) error {
 			st.Reopened = map[string]int{"gone": 1}
 			st.CheckedAt = map[string]string{"gone": "2026-10-24T09:40:00Z"}
+			return nil
 		}); err != nil {
 		t.Fatal(err)
 	}
@@ -490,8 +492,9 @@ func TestEveryMoveOfAGoalPlanPrunesItsMarks(t *testing.T) {
 // plan_reopen marks the step and every later one, so the dashboard starts none
 // of them by itself and the model is told to name Continue; the person's
 // Continue (resume) clears its own step's mark, and their own Do it again
-// clears the marks it reopens. Mutation: reopen without the mark, or keep it
-// past the person's own move, and this fails.
+// clears that step's mark alone, so a later step held keeps waiting for its
+// own press. Mutation: reopen without the mark, keep it past the person's own
+// move, or clear a later step's with it, and this fails.
 func TestAStepTheModelReopenedWaitsForThePersonsPress(t *testing.T) {
 	t.Parallel()
 	f, _, _ := reopenRig(t, evals.Call("r1", catalog.PlanReopenTool,
@@ -546,9 +549,13 @@ func TestAStepTheModelReopenedWaitsForThePersonsPress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, m := range marks(again) {
-		if m {
-			t.Errorf("after the person's own Do it again %s still awaits a press", id)
+	for i, s := range again.Steps {
+		if s.AwaitsPress != (i > at) {
+			t.Errorf("after the person's own Do it again %s awaits a press %v, want %v", s.ID,
+				s.AwaitsPress, i > at)
 		}
+	}
+	if at+1 >= len(again.Steps) {
+		t.Fatal("the plan has no step after the reader to keep its hold")
 	}
 }

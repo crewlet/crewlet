@@ -59,9 +59,10 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 		Said: s.personSaid(t), Taint: s.t.taint(), Binder: &binder{s: s, values: map[string]outside.Values{}}}
 	var card wire.PlanCard
 	var state assistantdomain.PlanState
-	// THE STEPS A REVISION OF A RUNNING PLAN ADDS OR CHANGES wait for the
-	// person's press: their Proceed took the plan as it stood (ADR-0186).
-	var held []string
+	// THE STEPS A REVISION ADDS OR CHANGES, which wait for the person's press
+	// where it lands on a running plan: their Proceed took the plan as it
+	// stood (ADR-0186).
+	var changed []string
 	if !revising {
 		card, err = plan.Compose(ctx, goal)
 	} else {
@@ -80,10 +81,8 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 			if prev, err = s.t.svc.evaluate(ctx, s.t.read, t, prev, state); err == nil {
 				card, err = plan.Revise(ctx, prev, goal, catalog.Args(args).String("reason"))
 			}
-			if err == nil && state.Mode == wire.PlanAuto {
-				held = plan.ChangedSince(prev, card)
-				state = plan.CloneState(state)
-				plan.Hold(&state, held...)
+			if err == nil {
+				changed = plan.ChangedSince(prev, card)
 			}
 		}
 	}
@@ -93,9 +92,24 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 	if err == nil {
 		err = (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate()
 	}
-	if err == nil && len(held) > 0 {
+	// THE REVISION IS RECORDED ON THE PLAN AS STORED, in the one decision a
+	// choice of mode is made in, so a Proceed on the revision before it is
+	// refused, and one recorded first sees what this revision changed held.
+	if err == nil && revising {
+		var stored *assistantdomain.PlanState
 		err = s.t.svc.records.MovePlan(ctx, s.t.write().Step("plan", "revise"), s.t.conversation,
-			card.PlanID, func(st *assistantdomain.PlanState) { plan.Hold(st, held...) })
+			card.PlanID, func(st *assistantdomain.PlanState) error {
+				st.Revision = card.Revision
+				if st.Mode == wire.PlanAuto {
+					plan.Hold(st, changed...)
+				}
+				kept := plan.CloneState(*st)
+				stored = &kept
+				return nil
+			})
+		if stored != nil {
+			card = withStored(card, *stored)
+		}
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -115,7 +129,8 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 		card.PlanID.String() + ". " + plan.Said(card) + "\n" + plan.Next(card, s.t.asked(card)) +
 		"\nSay in a sentence where it stands and its " +
 		"next step by its title; never list the steps. When the next step is a change, prepare it " +
-		"with do_plan_step; every other step is the person's, and the card shows them how."}, nil
+		"with do_plan_step, unless the plan says it waits for the person's press; every other " +
+		"step is the person's, and the card shows them how."}, nil
 }
 
 // personSaid is everything the person wrote in the conversation, this
@@ -176,6 +191,12 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 		return refuse("%q is %s; prepare only the plan's next change", step.Title, step.State)
 	case step.Change.ProposalState != "" && !step.Change.ProposalState.Settled():
 		return refuse("%q is already proposed and waits on the person", step.Title)
+	case step.AwaitsPress:
+		// A STEP HELD FOR THE PERSON'S PRESS (ADR-0186) is prepared only once
+		// they press on it, which lifts the hold.
+		return refuse("%q waits for the person's own press of “%s” on the card: it was made "+
+			"current again after they proceeded, so its change is prepared only at that press; "+
+			"name it", step.Title, wire.PlanLabelPrepare)
 	}
 	change, offered := s.byName[step.Change.Tool]
 	if !offered {
@@ -183,7 +204,7 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 	}
 	move := func(ctx context.Context, apply func(*assistantdomain.PlanState)) error {
 		return s.t.svc.records.MovePlan(ctx, s.t.write().Step("plan", step.ID), s.t.conversation,
-			card.PlanID, apply)
+			card.PlanID, func(st *assistantdomain.PlanState) error { apply(st); return nil })
 	}
 	return s.proposeFor(ctx, change, step.Change.Args, &planStepHooks{
 		prepared: func(ctx context.Context, proposal uuid.UUID) error {
@@ -263,8 +284,9 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 		"cleared what it recorded of it and of every later step, and nothing outside Crewlet " +
 		"was undone. The plan on the card now: " + plan.Said(built) + "\n" +
 		plan.Next(built, s.t.asked(built)) + "\nWork the step as the plan works its current " +
-		"step: a change is prepared with do_plan_step; every other step is the person's own " +
-		"press on the card, which you name."}, nil
+		"step: a change is prepared with do_plan_step unless the plan says it waits for the " +
+		"person's press; every other step is the person's own press on the card, which you " +
+		"name."}, nil
 }
 
 // offersReopen reports whether plan_reopen has a step to reopen on card: a

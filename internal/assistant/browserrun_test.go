@@ -190,12 +190,12 @@ func TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Svc.Plan(t.Context(), f.Person, c, f.Grant("fast"), assistant.PlanChooseMode,
-		"", "fast", "key-fast"); !errors.Is(err, assistant.ErrPlanStep) {
+	if _, err := f.Svc.ChooseMode(t.Context(), f.Person, c, f.Grant("fast"), "fast", 1,
+		"key-fast"); !errors.Is(err, assistant.ErrPlanStep) {
 		t.Errorf("a mode the plan has no word for answers %v, want ErrPlanStep", err)
 	}
-	chosen, err := f.Svc.Plan(t.Context(), f.Person, c, f.Grant("mode"), assistant.PlanChooseMode,
-		"", wire.PlanAuto, "key-mode")
+	chosen, err := f.Svc.ChooseMode(t.Context(), f.Person, c, f.Grant("mode"), wire.PlanAuto, 1,
+		"key-mode")
 	if err != nil || chosen.Mode != wire.PlanAuto {
 		t.Fatalf("proceed with Let Ask Crewlet do it: %+v, %v", chosen.Mode, err)
 	}

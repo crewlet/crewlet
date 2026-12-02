@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/assistant"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 )
@@ -44,6 +45,10 @@ type Store struct {
 	// the turn runs.
 	afterOpen func()
 	onSummary func()
+	// beforeMove, when set, is called with each plan move's write before the
+	// move is decided, outside the lock, so a suite can land another move
+	// between a move's read and its decision.
+	beforeMove func(assistant.Write)
 }
 
 type storedConversation struct {
@@ -326,21 +331,33 @@ func (s *Store) SummarizeConversation(_ context.Context, w assistant.Write, id u
 }
 
 // MovePlan implements [assistant.Records].
-func (s *Store) MovePlan(_ context.Context, w assistant.Write, conversation, plan uuid.UUID,
-	move func(*assistantdomain.PlanState)) error {
+func (s *Store) MovePlan(_ context.Context, w assistant.Write, conversation, id uuid.UUID,
+	move func(*assistantdomain.PlanState) error) error {
+	s.mu.Lock()
+	before := s.beforeMove
+	s.mu.Unlock()
+	if before != nil {
+		before(w)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.keep(w, "conversation_planned", plan); err != nil {
-		return err
-	}
 	c, err := s.owned(w.Owner, conversation)
 	if err != nil {
+		return err
+	}
+	// A MOVE DECIDES ON A COPY, as the engine's decides on the plans it
+	// decoded, so one that refuses leaves the stored plan as it was.
+	moved, err := assistantdomain.Moved(plan.CloneState(c.plans[id]), move)
+	if err != nil {
+		return err
+	}
+	if err := s.keep(w, "conversation_planned", id); err != nil {
 		return err
 	}
 	if c.plans == nil {
 		c.plans = assistantdomain.Plans{}
 	}
-	c.plans[plan] = assistantdomain.Moved(c.plans[plan], move)
+	c.plans[id] = moved
 	return nil
 }
 
@@ -361,6 +378,13 @@ func (s *Store) ClearConversation(_ context.Context, w assistant.Write, id uuid.
 	}
 	delete(s.conversations, id)
 	return assistant.Written{Outcome: "applied", Position: "CREWLET_ASSISTANT_LOG@1:1"}, nil
+}
+
+// BeforeMove makes every plan move call fn with its write before it is decided.
+func (s *Store) BeforeMove(fn func(assistant.Write)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.beforeMove = fn
 }
 
 // OnSummary makes every recorded summary call fn once it is stored.

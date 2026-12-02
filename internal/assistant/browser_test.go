@@ -142,8 +142,8 @@ func proceeded(ctx context.Context, f *assistanttest.Rig, name string, card uuid
 	if err != nil || now.Mode.Valid() {
 		return err
 	}
-	_, err = f.Svc.Plan(ctx, f.Person, c, f.Grant(name+"-proceed"), assistant.PlanChooseMode,
-		"", wire.PlanAuto, evals.Key(name+"-proceed"))
+	_, err = f.Svc.ChooseMode(ctx, f.Person, c, f.Grant(name+"-proceed"), wire.PlanAuto, now.Revision,
+		evals.Key(name+"-proceed"))
 	return err
 }
 
@@ -491,7 +491,10 @@ func guideRaced(t *testing.T, f *assistanttest.Rig) uuid.UUID {
 		t.Fatal(err)
 	}
 	if err := f.Store.MovePlan(t.Context(), assistant.Write{Owner: f.Person.ID, Key: "raced"},
-		f.Conversation, planID, func(st *assistantdomain.PlanState) { st.Mode = wire.PlanGuide }); err != nil {
+		f.Conversation, planID, func(st *assistantdomain.PlanState) error {
+			st.Mode = wire.PlanGuide
+			return nil
+		}); err != nil {
 		t.Fatal(err)
 	}
 	return planID
@@ -702,8 +705,8 @@ func TestABrowserStepBindsOnlyOnAPlanThePersonProceeded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Svc.Plan(t.Context(), f.Person, c, f.Grant("proceed"), assistant.PlanChooseMode,
-		"", wire.PlanAuto, "key-proceed"); err != nil {
+	if _, err := f.Svc.ChooseMode(t.Context(), f.Person, c, f.Grant("proceed"), wire.PlanAuto, 1,
+		"key-proceed"); err != nil {
 		t.Fatal(err)
 	}
 	if err := start("proceeded"); err != nil {
@@ -722,15 +725,15 @@ func TestAGuidedPlanBindsNoBrowserStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Svc.Plan(t.Context(), f.Person, c, f.Grant("guide"), assistant.PlanChooseMode,
-		"", wire.PlanGuide, "key-guide"); err != nil {
+	if _, err := f.Svc.ChooseMode(t.Context(), f.Person, c, f.Grant("guide"), wire.PlanGuide, 1,
+		"key-guide"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := inBrowser(f, "guided", card, keyStep); !errors.Is(err, assistant.ErrBrowserStep) {
 		t.Errorf("a browser step of a guided plan answered %v, want ErrBrowserStep", err)
 	}
-	if _, err := f.Svc.Plan(t.Context(), f.Person, c, f.Grant("auto"), assistant.PlanChooseMode,
-		"", wire.PlanAuto, "key-auto"); err != nil {
+	if _, err := f.Svc.ChooseMode(t.Context(), f.Person, c, f.Grant("auto"), wire.PlanAuto, 1,
+		"key-auto"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := inBrowser(f, "auto", card, keyStep); err != nil {
@@ -794,7 +797,10 @@ func TestASegmentResumedOnAGuidedPlanIsOfferedNoBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.Store.MovePlan(t.Context(), assistant.Write{Owner: f.Person.ID, Key: "raced"},
-		f.Conversation, planID, func(st *assistantdomain.PlanState) { st.Mode = wire.PlanGuide }); err != nil {
+		f.Conversation, planID, func(st *assistantdomain.PlanState) error {
+			st.Mode = wire.PlanGuide
+			return nil
+		}); err != nil {
 		t.Fatal(err)
 	}
 	resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied,

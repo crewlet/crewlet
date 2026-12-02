@@ -102,10 +102,6 @@ func (s *Service) Plan(ctx context.Context, p iam.Principal, card assistantdomai
 func (s *Service) ChooseMode(ctx context.Context, p iam.Principal, card assistantdomain.Card,
 	read exec.Grant, mode wire.PlanMode, seen int, key string) (wire.PlanCard, error) {
 
-	if seen < 1 {
-		return wire.PlanCard{}, fmt.Errorf("%w: name the plan's revision the choice was made on",
-			ErrPlanStep)
-	}
 	return s.movePlan(ctx, p, card, read, PlanChooseMode, "", mode,
 		Write{Owner: p.ID, By: iam.ActorFor(p), Key: key}, false, seen)
 }
@@ -114,7 +110,7 @@ func (s *Service) ChooseMode(ctx context.Context, p iam.Principal, card assistan
 // key on a card's route, or a turn's own operation for plan_reopen, which
 // makes the person's move through this same path. byModel is plan_reopen's:
 // the steps it makes current wait for the person's press (ADR-0186). seen is
-// the revision a mode move was made on, 0 for one that names none.
+// the revision a mode move was made on, which it must name.
 func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantdomain.Card,
 	read exec.Grant, move PlanMove, step string, mode wire.PlanMode, base Write,
 	byModel bool, seen int) (wire.PlanCard, error) {
@@ -132,47 +128,58 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 	at := built.Steps
 	i := slices.IndexFunc(at, func(x wire.PlanStep) bool { return x.ID == step })
 	if state.Stopped {
-		return wire.PlanCard{}, fmt.Errorf("%w: the plan is stopped; ask again to start it anew", ErrPlanStep)
+		return wire.PlanCard{}, errPlanStopped
 	}
 	if move != PlanStop && move != PlanChooseMode && i < 0 {
 		return wire.PlanCard{}, fmt.Errorf("%w: the plan has no step %q", ErrPlanStep, step)
 	}
 	w := base.Step("plan", string(move), step)
-	var apply func(*assistantdomain.PlanState)
+	var apply func(*assistantdomain.PlanState) error
 	switch move {
 	case PlanStop:
-		apply = func(st *assistantdomain.PlanState) { st.Stopped = true }
+		apply = func(st *assistantdomain.PlanState) error { st.Stopped = true; return nil }
 	case PlanChooseMode:
 		switch {
 		case !mode.Valid():
 			return wire.PlanCard{}, fmt.Errorf("%w: mode is %q or %q, not %q", ErrPlanStep,
 				wire.PlanAuto, wire.PlanGuide, mode)
-		case seen > 0 && seen != latest.Revision:
-			return wire.PlanCard{}, fmt.Errorf("%w: the plan changed since revision %d (it is at "+
-				"revision %d now); read it again and choose on it", ErrPlanStep, seen, latest.Revision)
+		case seen < 1:
+			return wire.PlanCard{}, fmt.Errorf("%w: name the plan's revision the choice was made on",
+				ErrPlanStep)
+		}
+		if err := staleChoice(seen, latest.Revision); err != nil {
+			return wire.PlanCard{}, err
 		}
 		// LET ASK CREWLET DO IT TAKES THE PLAN AS IT STANDS: every step waits
-		// on nothing more, and a later revision's steps wait for a press.
-		apply = func(st *assistantdomain.PlanState) {
+		// on nothing more, and a later revision's steps wait for a press. The
+		// revision is judged again on the plan as stored, in the one decision
+		// a revision records itself in.
+		apply = func(st *assistantdomain.PlanState) error {
+			if err := staleChoice(seen, max(st.Revision, latest.Revision)); err != nil {
+				return err
+			}
 			st.Mode = mode
 			if mode == wire.PlanAuto {
-				st.Proceeded, st.AwaitPress = latest.Revision, nil
+				st.Proceeded, st.AwaitPress = seen, nil
 			}
+			return nil
 		}
 	case PlanResumeStep:
-		apply = func(st *assistantdomain.PlanState) {
-			st.AwaitPress = slices.DeleteFunc(st.AwaitPress, func(id string) bool { return id == step })
+		apply = func(st *assistantdomain.PlanState) error {
+			plan.Release(st, step)
+			return nil
 		}
 	case PlanSkipStep:
 		if at[i].State != wire.PlanOptional {
 			return wire.PlanCard{}, fmt.Errorf("%w: %q is needed, so it cannot be skipped",
 				ErrPlanStep, at[i].Title)
 		}
-		apply = func(st *assistantdomain.PlanState) {
+		apply = func(st *assistantdomain.PlanState) error {
 			if !st.Skips(step) {
 				st.Skipped = append(st.Skipped, step)
 			}
-			st.AwaitPress = slices.DeleteFunc(st.AwaitPress, func(id string) bool { return id == step })
+			plan.Release(st, step)
+			return nil
 		}
 	case PlanCheckStep:
 		check, err := s.checkStep(ctx, read, latest, at[i], state)
@@ -180,18 +187,19 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 			return wire.PlanCard{}, err
 		}
 		ran := at[i].CheckSpec != nil
-		apply = func(st *assistantdomain.PlanState) {
+		apply = func(st *assistantdomain.PlanState) error {
 			if st.Checks == nil {
 				st.Checks = map[string]wire.PlanCheck{}
 			}
 			st.Checks[step] = check
-			st.AwaitPress = slices.DeleteFunc(st.AwaitPress, func(id string) bool { return id == step })
+			plan.Release(st, step)
 			if ran {
 				if st.CheckedAt == nil {
 					st.CheckedAt = map[string]string{}
 				}
 				st.CheckedAt[step] = check.At
 			}
+			return nil
 		}
 	case PlanReopenStep:
 		if err := reopenRefusal(at[i]); err != nil {
@@ -200,34 +208,75 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 		// A RUN OF THE PLAN IN PROGRESS ENDS FIRST, as Stop ends it, so no
 		// late end it reports lands on the step reopened.
 		s.endRuns(ctx, p, t, latest.PlanID, w)
-		apply = func(st *assistantdomain.PlanState) {
+		apply = func(st *assistantdomain.PlanState) error {
 			*st = plan.Reopen(built, *st, step)
-			plan.AwaitFrom(built, st, step, byModel)
+			// THE MODEL'S REOPEN HOLDS the step and those after it; the
+			// person's own lifts the hold on that step alone.
+			if byModel {
+				plan.HoldFrom(built, st, step)
+			} else {
+				plan.Release(st, step)
+			}
+			return nil
 		}
 	default:
 		return wire.PlanCard{}, fmt.Errorf("%w: %q is no move", ErrPlanStep, move)
 	}
-	// A GOAL PLAN STEP'S MARKS LAST AS LONG AS THE PLAN NAMES IT
+	// THE PLAN AS STORED DECIDES: a plan a Stop landed on first takes no
+	// later move. A goal plan step's marks last as long as the plan names it
 	// ([plan.PruneMarks]); a setup plan's step ids are bounded by its guide
-	// and its seats, and need none.
-	if built.Source == wire.PlanFromGoal {
-		moved := apply
-		apply = func(st *assistantdomain.PlanState) {
-			moved(st)
+	// and its seats, and need none. The state the move records is the one
+	// answered, its version counted, so no answer ties a later move's.
+	var stored *assistantdomain.PlanState
+	record := func(st *assistantdomain.PlanState) error {
+		if st.Stopped {
+			return errPlanStopped
+		}
+		if err := apply(st); err != nil {
+			return err
+		}
+		if built.Source == wire.PlanFromGoal {
 			plan.PruneMarks(built, st)
 		}
+		kept := plan.CloneState(*st)
+		stored = &kept
+		return nil
 	}
-	if err := s.records.MovePlan(ctx, w, card.Conversation, latest.PlanID, apply); err != nil {
+	if err := s.records.MovePlan(ctx, w, card.Conversation, latest.PlanID, record); err != nil {
+		if errors.Is(err, ErrPlanStep) {
+			return wire.PlanCard{}, err
+		}
 		return wire.PlanCard{}, s.writeFailure(err)
+	}
+	// A MOVE ANSWERED FROM ITS FIRST COPY (the same operation sent again) was
+	// not decided here, so the plan is read as it is stored now.
+	if stored == nil {
+		again, err := s.transcripts.Transcript(ctx, p.ID, card.Conversation)
+		if err != nil {
+			return wire.PlanCard{}, s.readFailure(err)
+		}
+		now := again.Plans[latest.PlanID]
+		stored = &now
 	}
 	// THE MOVE THAT TAKES THE PLAN BACK ends its runs, once: any later move
 	// of a plan already guided or stopped stops nothing.
-	took := takesBrowser(state)
-	state = assistantdomain.Moved(state, apply)
-	if took && !takesBrowser(state) {
+	if takesBrowser(state) && !takesBrowser(*stored) {
 		s.endRuns(ctx, p, t, latest.PlanID, w)
 	}
-	return s.evaluate(ctx, read, t, latest, state)
+	return s.evaluate(ctx, read, t, latest, *stored)
+}
+
+// errPlanStopped refuses a move on a stopped plan.
+var errPlanStopped = fmt.Errorf("%w: the plan is stopped; ask again to start it anew", ErrPlanStep)
+
+// staleChoice refuses a choice of mode made on revision seen of a plan at
+// revision now.
+func staleChoice(seen, now int) error {
+	if seen == now {
+		return nil
+	}
+	return fmt.Errorf("%w: the plan changed since revision %d (it is at revision %d now); "+
+		"read it again and choose on it", ErrPlanStep, seen, now)
 }
 
 // reopenRefusal is why a reopen of step would change nothing, nil where it
@@ -301,8 +350,7 @@ func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdoma
 			again.State = st
 			return plan.Build(again)
 		})
-		built.Mode = state.Mode
-		return withState(built, state), nil
+		return withStored(built, state), nil
 	}
 	facts := plan.Facts{Proposals: proposalStates(t), Setups: map[string]bool{},
 		Ready: s.readyFacts(ctx, read, card, state)}
@@ -322,16 +370,15 @@ func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdoma
 	}
 	out := plan.MarkReopenable(plan.Evaluate(card, state, facts), state,
 		func(st assistantdomain.PlanState) wire.PlanCard { return plan.Evaluate(card, st, facts) })
-	out.Mode = state.Mode
-	return withState(out, state), nil
+	return withStored(out, state), nil
 }
 
-// withState is built, a plan evaluated at state, with the state's version,
-// the revision the person last proceeded with and each step that waits for
-// their press, as state records it: one the model's reopen made current, or
-// one a revision of the running plan added or changed (ADR-0186).
-func withState(built wire.PlanCard, state assistantdomain.PlanState) wire.PlanCard {
-	built.Version, built.Proceeded = state.Version, state.Proceeded
+// withStored is built, a plan evaluated at state, with the state's mode, its
+// version, the revision the person last proceeded with and each step that
+// waits for their press, as state records it: one the model's reopen made
+// current, or one a revision of the running plan added or changed (ADR-0186).
+func withStored(built wire.PlanCard, state assistantdomain.PlanState) wire.PlanCard {
+	built.Mode, built.Version, built.Proceeded = state.Mode, state.Version, state.Proceeded
 	for i := range built.Steps {
 		built.Steps[i].AwaitsPress = slices.Contains(state.AwaitPress, built.Steps[i].ID)
 	}
