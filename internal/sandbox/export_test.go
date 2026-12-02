@@ -41,8 +41,10 @@ func CapReads(box Sandbox, n int) Sandbox {
 		b.readCap = n
 	case *containerBox:
 		b.readCap = n
+	case *remoteBox:
+		b.readCap = n
 	default:
-		panic(fmt.Sprintf("CapReads: %T is not a local box", box))
+		panic(fmt.Sprintf("CapReads: %T is not a local or remote box", box))
 	}
 	return box
 }
@@ -59,6 +61,8 @@ func ReadLimit(box Sandbox) int {
 	case *directBox:
 		return readLimit(b.readCap)
 	case *containerBox:
+		return readLimit(b.readCap)
+	case *remoteBox:
 		return readLimit(b.readCap)
 	case *FakeSandbox:
 		return b.ReadCap()
