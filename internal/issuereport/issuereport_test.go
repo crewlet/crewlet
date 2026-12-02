@@ -2302,8 +2302,8 @@ func shapeDrift(frozen, live exportedCatalogue) []string {
 	return drift
 }
 
-// THE GATE ITSELF: no tag has frozen anything yet, so this is what shows the rule
-// above would catch each way a release's reports could start being refused.
+// THE GATE ITSELF: this case shows each way the rule above catches a release's
+// reports starting to be refused, without depending on any frozen catalogue.
 func TestAShapeChangeIsCaughtAndAnAdditionIsNot(t *testing.T) {
 	t.Parallel()
 	mutated := func(change func(c *exportedCatalogue)) exportedCatalogue {
