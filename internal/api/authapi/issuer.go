@@ -235,10 +235,6 @@ func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 		land(w, r, landSignIn, outcomeFlightLost)
 		return
 	}
-	source := s.sourceOf(r)
-	failed := func() {
-		s.audit.Failed(r.Context(), authevents.Failure{Source: source, Method: types.FailIssuer})
-	}
 	f, held := s.takeFlight(w, r)
 	landing := landSignIn
 	if held && f.Purpose == purposeLink {
@@ -247,7 +243,7 @@ func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	switch {
 	case !held:
-		failed()
+		s.issuerFailed(r)
 		land(w, r, landing, outcomeFlightLost)
 		return
 	case query.Get("error") != "":
@@ -256,12 +252,12 @@ func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	case query.Get("iss") != "" && query.Get("iss") != s.issuer.Issuer():
 		// RFC 9207: an answer naming another issuer is not this flight's.
-		failed()
+		s.issuerFailed(r)
 		log.WarnContext(r.Context(), "api_issuer_answer_refused", "reason", "iss parameter")
 		land(w, r, landing, outcomeRefused)
 		return
 	case !f.protocol().StateMatches(query.Get("state")):
-		failed()
+		s.issuerFailed(r)
 		log.WarnContext(r.Context(), "api_issuer_answer_refused", "reason", "state")
 		land(w, r, landing, outcomeFlightLost)
 		return
@@ -270,7 +266,7 @@ func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 	var refused *oidc.Refusal
 	switch {
 	case errors.As(err, &refused):
-		failed()
+		s.issuerFailed(r)
 		log.WarnContext(r.Context(), "api_issuer_answer_refused",
 			"reason", string(refused.Reason), "issuer_error", refused.IssuerError)
 		land(w, r, landing, outcomeRefused)
@@ -293,7 +289,7 @@ func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 	nav := newNavigation()
 	switch f.Purpose {
 	case purposeSignIn:
-		s.signInThroughIssuer(nav, r, blind, failed)
+		s.signInThroughIssuer(nav, r, blind)
 		nav.arrive(w, r, landSignedIn, landing)
 	case purposeInvite:
 		s.redeemThroughIssuer(nav, r, f, identity, blind)
@@ -302,9 +298,15 @@ func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 		s.linkThroughIssuer(nav, r, f, blind)
 		nav.arrive(w, r, landAccount+"?issuer=linked", landing)
 	default:
-		failed()
+		s.issuerFailed(r)
 		land(w, r, landing, outcomeFlightLost)
 	}
+}
+
+// issuerFailed counts a sign-in through the issuer that opened no session,
+// against its source, as every failed sign-in is counted.
+func (s *Service) issuerFailed(r *http.Request) {
+	s.audit.Failed(r.Context(), authevents.Failure{Source: s.sourceOf(r), Method: types.FailIssuer})
 }
 
 // takeFlight opens the flight this browser holds and deletes its cookie,
@@ -334,8 +336,7 @@ func (s *Service) issuerBlind(ctx context.Context, identity oidc.Identity) (stri
 // signInThroughIssuer opens the session of the person the subject is linked
 // to: the session a password opens, under the same deadlines and epoch. A
 // subject nobody holds signs nobody in and creates nobody (ADR-0185).
-func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request,
-	blind string, failed func()) {
+func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind string) {
 
 	held, err := s.directory.PersonByIssuer(r.Context(), blind)
 	switch {
@@ -344,12 +345,12 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request,
 		nav.refuse(outcomeUnavailable)
 		return
 	case held.ID == "":
-		failed()
+		s.issuerFailed(r)
 		log.InfoContext(r.Context(), "api_issuer_sign_in_refused", "reason", "no person holds the subject")
 		nav.refuse(outcomeNotMember)
 		return
 	case !stageAdmits(held.Stage):
-		failed()
+		s.issuerFailed(r)
 		log.InfoContext(r.Context(), "api_issuer_sign_in_refused", "reason", "stage "+string(held.Stage))
 		nav.refuse(string(httpjson.CodeSignInRefused))
 		return

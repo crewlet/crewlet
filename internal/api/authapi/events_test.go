@@ -55,7 +55,6 @@ var cheap = credential.Params{Memory: 64, Time: 1, Threads: 1, KeyLen: 32}
 // the next time the surface looks, the way a real node's own rows are.
 type estate struct {
 	stubDirectory
-	stubWriter
 
 	mu     sync.Mutex
 	person iamdomain.Sighting
