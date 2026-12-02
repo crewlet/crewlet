@@ -456,6 +456,30 @@ func TestTheStepEndsWhereverTheTabLetsGoOfItsScope(t *testing.T) {
 	}
 }
 
+// A STEP THE APP DENIES IS A HAND-OFF CUE (ADR-0186): the app answers a plain
+// denied both for the person's no and for its own fence on a step that would
+// leave the allowed sites, so the model is told not to take it again and to
+// hand the page to the person where it must go elsewhere, with the hand-off
+// still offered. Mutation: tell it only that the person said no, and this
+// fails.
+func TestAStepTheAppDeniesIsToldAsAHandOffCue(t *testing.T) {
+	t.Parallel()
+	f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserActTool, map[string]any{
+		"snapshot_id": uuid.NewString(), "action": "click", "ref": 1}), evals.Say("Over to you."))
+	accepted, _ := browse(t, f, card, "fenced")
+	resumeBrowser(t, f, accepted.TurnID, wire.ProposalFailed, &wire.BrowserReport{Code: wire.BrowserDenied}, nil)
+	answer, _ := lastToolAnswer(f, "b1")
+	for _, want := range []string{"would have left the allowed sites", catalog.BrowserHandoffTool,
+		"Do not take it again"} {
+		if !strings.Contains(answer.Content, want) {
+			t.Errorf("a denied step was told %q, want %q in it", answer.Content, want)
+		}
+	}
+	if !offeredAt(f, len(f.Model.Requests())-1, catalog.BrowserHandoffTool) {
+		t.Error("the hand-off was not offered after a denied step")
+	}
+}
+
 // A BOUND TURN KEEPS ITS STEP ACROSS EVERY RESUME, READS ONLY THE PAGE AS IT
 // IS NOW, AND STOPS AT ITS CALL BUDGET. Each browser call parks and resumes
 // the turn; the binding rides the park, an earlier read's page is replaced by

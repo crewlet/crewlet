@@ -31,6 +31,7 @@
   - `internal/assistant.TestAGuidedPlanBindsNoBrowserStep`
   - `internal/assistant.TestGuideMeEndsABrowserRunInProgress`
   - `internal/assistant.TestASegmentResumedOnAGuidedPlanIsOfferedNoBrowser`
+  - `internal/assistant.TestAStepTheAppDeniesIsToldAsAHandOffCue`
   - `internal/assistant.TestReopeningAStepClearsWhatThePlanRecordedOfItAndEveryLaterStep`
   - `internal/assistant.TestReopeningAStepEndsARunOfThePlanInProgress`
   - `internal/assistant.TestAQuestionToDoAStepAgainReopensItThroughThePersonsOwnMove`
@@ -105,6 +106,10 @@ the person's say over every risky step there.
   engine's secret redaction alone, so a token a vendor shows once in page text
   can reach the model; the vendor steps this targets deliver their secrets as
   downloads, which never reach it, and the app withholds password fields.
+  The app also fences the step to its sites: a link, form, redirect or popup
+  a step would take to another site is cancelled and answered `denied`, which
+  the engine tells the model as a hand-off cue (do not take it again; hand the
+  page to the person, saying where), as it tells the person's own no.
 - **A file the step downloads goes to the plan's next page that takes it,
   never the model.** The engine names that step from the page's own setup as
   the person reads it (a setup form's file field, an agent's identity sheet),

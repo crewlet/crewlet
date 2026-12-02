@@ -412,8 +412,13 @@ func browserRefusal(code wire.BrowserCode, r approval.Resumption) (string, bool)
 	var text string
 	switch code {
 	case wire.BrowserDenied:
-		text = "The person said no to that step in their browser. Do not take it again: ask " +
-			"them how to go on, or guide them in words."
+		// A PLAIN DENIED is the person's no, or the app's own fence: a step
+		// that would leave the allowed sites is cancelled and answered so.
+		text = "The app refused that step: the person said no to it, or it would have left " +
+			"the allowed sites (a link, a form, a redirect or a popup to another site). Do " +
+			"not take it again. Where the page has to go elsewhere, hand it to the person with " +
+			catalog.BrowserHandoffTool + " (kind other), saying where and why; otherwise ask " +
+			"them how to go on."
 	case wire.BrowserStale:
 		text = "The page moved or the snapshot was spent before the step. Read the page again."
 	case wire.BrowserUnavailable:

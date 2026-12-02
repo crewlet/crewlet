@@ -54,8 +54,10 @@ holds for a browser run holds for it.
 - **One site, one scope.** An allowed site's scope binds the rest of the turn,
   and only a scope on the very site asked for:
   `browser_read`, `browser_act`, `browser_handoff` and `browser_end` work in it
-  under a plan step's rules (risky steps ask the person in the app, a password
-  is never typed, page text is fenced at external trust and taints the turn,
+  under a plan step's rules (risky steps ask the person in the app, a step
+  that would leave the site is refused by the app and handed to the person, a
+  password is never typed, page text is fenced at external trust and taints
+  the turn,
   only a downloaded file's name reaches the model, at most sixty browser calls
   a turn, the report windows). Another site is another `browser_open`, and so
   another question; the tab ends the turn's earlier scope.

@@ -171,7 +171,9 @@ export interface MethodArgs {
    * A site the person always allows is granted without asking again; they
    * take it back under Manage allowed sites. `untrusted` says the request
    * follows text read from a web page: the app then asks even for a site the
-   * person always allows, and shows the full address.
+   * person always allows, and shows the full address. A request for the site
+   * of the step in progress returns that step without a question, since a
+   * step there may open any of its addresses anyway.
    */
   "browser.request": { url: string; reason: string; untrusted?: boolean };
 }
