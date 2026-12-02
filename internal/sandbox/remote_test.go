@@ -679,3 +679,32 @@ func TestARemoteRefusalNeverCarriesTheToken(t *testing.T) {
 		}
 	}
 }
+
+// A SERVICE'S OWN WORDS NEVER CARRY THE TOKEN ONWARD, wherever they stand: a
+// refusal code this build does not know is shown as unknown, and a version
+// list names only versions as the protocol spells them. Mutation: show the
+// service's code or versions as written, and the token reaches the probe.
+func TestAServicesCodeAndVersionsNeverCarryTheToken(t *testing.T) {
+	t.Parallel()
+	for name, route := range map[string]func(http.Handler) http.Handler{
+		"an unknown code": on(boxproto.RouteService, refusing(http.StatusUnauthorized,
+			`{"error":{"code":"echo-`+remoteToken+`","message":"refused"}}`)),
+		"a version list": on(boxproto.RouteService, refusing(http.StatusOK,
+			`{"versions":["v0","echo-`+remoteToken+`"]}`)),
+	} {
+		f := newRemote(t, "acme/node-a", route)
+		err := f.backend.Service(t.Context())
+		if err == nil {
+			t.Fatalf("%s: Service took it", name)
+		}
+		probe := sandbox.ProbeRemote(t.Context(), f.backend)
+		for what, text := range map[string]string{"the error": err.Error(), "the probe's detail": probe.Detail} {
+			if strings.Contains(text, remoteToken) {
+				t.Errorf("%s: %s carries the token: %s", name, what, text)
+			}
+		}
+		if name == "a version list" && !strings.Contains(err.Error(), "v0 and 1 more") {
+			t.Errorf("%s: %v, want the named version and a count of the rest", name, err)
+		}
+	}
+}

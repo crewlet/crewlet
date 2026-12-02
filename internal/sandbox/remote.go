@@ -159,7 +159,7 @@ func (r *BoxService) Service(ctx context.Context) error {
 	}
 	if !answer.Speaks() {
 		return Because(WhyConfiguration, fmt.Errorf("sandbox: the box service speaks %s of the remote box "+
-			"protocol, and this engine speaks %s", strings.Join(answer.Versions, ", "), boxproto.Version))
+			"protocol, and this engine speaks %s", versionsSaid(answer.Versions), boxproto.Version))
 	}
 	return nil
 }
@@ -413,18 +413,65 @@ var credentialEcho = regexp.MustCompile(`(?i)(bearer\s+|authorization\s*[:=]\s*(
 // scrubbed is p with the engine's token, and any credential its sentence
 // echoes, taken out, the sentence cut to [remoteSaidBytes]: a refusal reaches
 // logs, the status record and a person's screen.
+//
+// ITS CODE IS SHOWN ONLY WHERE THIS BUILD KNOWS IT: any other is a word the
+// service chose, so it is replaced by [unknownCode]; the class falls to the
+// status, as it would for any code this build does not know.
 func (r *BoxService) scrubbed(p boxproto.ProblemBody) boxproto.ProblemBody {
-	text := strings.ReplaceAll(p.Message, r.token, "[token]")
+	p.Message = r.scrub(p.Message, remoteSaidBytes)
+	p.Kind = r.scrub(p.Kind, remoteKindBytes)
+	if p.Code != "" && !p.Code.Valid() {
+		p.Code = unknownCode
+	}
+	return p
+}
+
+// unknownCode stands for a refusal code this build does not know.
+const unknownCode boxproto.Code = "an unknown code"
+
+// remoteKindBytes caps what a service says a path is ("a named pipe").
+const remoteKindBytes = 64
+
+// scrub is text with the engine's token and any credential it echoes taken
+// out, cut to most bytes.
+func (r *BoxService) scrub(text string, most int) string {
+	text = strings.ReplaceAll(text, r.token, "[token]")
 	text = credentialEcho.ReplaceAllString(text, "${1}[redacted]")
-	if len(text) > remoteSaidBytes {
-		cut := remoteSaidBytes
+	if len(text) > most {
+		cut := most
 		for cut > 0 && !utf8.RuneStart(text[cut]) {
 			cut--
 		}
 		text = text[:cut] + "..."
 	}
-	p.Message = text
-	return p
+	return text
+}
+
+// versionName is a version as the protocol spells one; anything else a service
+// lists is counted, never repeated, since its words may be anything.
+var versionName = regexp.MustCompile(`^v[0-9]{1,3}$`)
+
+// versionsSaid is the versions a service listed, as a person reads them: each
+// spelled as the protocol spells one, at most eight, and a count of the rest.
+func versionsSaid(versions []string) string {
+	var named []string
+	others := 0
+	for _, v := range versions {
+		if versionName.MatchString(v) && len(named) < 8 {
+			named = append(named, v)
+			continue
+		}
+		others++
+	}
+	switch {
+	case len(named) == 0 && others == 0:
+		return "no version"
+	case others == 0:
+		return strings.Join(named, ", ")
+	case len(named) == 0:
+		return fmt.Sprintf("%d versions this build cannot name", others)
+	}
+	return fmt.Sprintf("%s and %d more this build cannot name", strings.Join(named, ", "), others)
 }
 
 // redactedLocation is a redirect's target as an error may name it: without a
