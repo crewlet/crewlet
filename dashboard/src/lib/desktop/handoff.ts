@@ -27,8 +27,8 @@ import { hasDesktop, invokeDesktop } from "./desktop.ts";
 import { noteFile } from "./scopes.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
 
-/** Where a routed file is now: held by the app until a time, or in the person's Downloads. */
-export type FileWhere = { at: "app"; until: number } | { at: "downloads"; savedAs: string | null };
+/** Where a routed file is now: held by the app until a time, or only in the person's Downloads. */
+export type FileWhere = { at: "app"; until: number } | { at: "downloads" };
 
 /** A downloaded file, routed to one plan step's page. */
 export interface HandedFile {
@@ -72,11 +72,9 @@ let heardAt = 0;
 const slot = (f: Pick<HandedFile, "kind" | "field">) => `${f.kind}\u0000${f.field}`;
 
 function whereOf(v: unknown): FileWhere | null {
-  const w = v as Partial<{ at: string; until: unknown; savedAs: unknown }> | null;
+  const w = v as Partial<{ at: string; until: unknown }> | null;
   if (w?.at === "app" && typeof w.until === "number") return { at: "app", until: w.until };
-  if (w?.at === "downloads" && (w.savedAs === null || typeof w.savedAs === "string")) {
-    return { at: "downloads", savedAs: w.savedAs };
-  }
+  if (w?.at === "downloads") return { at: "downloads" };
   return null;
 }
 
@@ -278,7 +276,7 @@ export function syncHeld(files: readonly HeldFile[], asked: number): void {
     moved = true;
     return now
       ? { ...f, where: { at: "app", until: now.until } }
-      : { ...f, where: { at: "downloads", savedAs: null } };
+      : { ...f, where: { at: "downloads" } };
   });
   if (moved) write(next);
 }
@@ -295,11 +293,9 @@ export async function readHeld(): Promise<void> {
   }
 }
 
-/** The app let a file go (`file.released`): taken, or saved to Downloads under `savedAs`. */
-export function fileReleased({ fileId, reason, savedAs }: EventPayloads["file.released"]): void {
-  update(fileId, (f) =>
-    reason === "taken" ? null : { ...f, where: { at: "downloads", savedAs } },
-  );
+/** The app let a file go (`file.released`): taken, or left to the copy in Downloads. */
+export function fileReleased({ fileId, reason }: EventPayloads["file.released"]): void {
+  update(fileId, (f) => (reason === "taken" ? null : { ...f, where: { at: "downloads" } }));
 }
 
 /** Hear a file routed, offered, moved, saved or let go; returns the function that stops listening. */

@@ -46,7 +46,7 @@ const file = (at: "app" | "downloads"): HandedFile => ({
   conversation: "c1",
   plan: "p1",
   step: "s",
-  where: at === "app" ? { at: "app", until: 1 } : { at: "downloads", savedAs: null },
+  where: at === "app" ? { at: "app", until: 1 } : { at: "downloads" },
 });
 
 const facts = (over: Partial<StepFacts> = {}): StepFacts => ({

@@ -145,15 +145,14 @@ test("a hold the app refuses is read back from the app, which no longer holds th
   await eventually(() =>
     expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")?.where).toEqual({
       at: "downloads",
-      savedAs: null,
     }),
   );
   expect(armFile("app_store_connect", "private_key", "p1", "private_key")).toBe(false);
 });
 
-// THE APP SAYS WHERE A FILE WENT (file.released): saved to Downloads under a
-// name the step says, or taken; and a file goes with its plan or conversation.
-// Mutation: keep a released file offered, or forget its name there, and this fails.
+// THE APP SAYS WHERE A FILE WENT (file.released): left to its copy in
+// Downloads, or taken; and a file goes with its plan or conversation.
+// Mutation: keep a released file offered, and this fails.
 test("a file the app releases says where it went, and a file goes with its plan or conversation", async () => {
   app(["file.taken", "file.hold"], async () => ({ held: true, until: Date.now() + FILE_HOLD_MS }));
   keyStep();
@@ -166,7 +165,6 @@ test("a file the app releases says where it went, and a file goes with its plan 
   });
   expect(waitingFile("app_store_connect", "private_key", "p1", "private_key")?.where).toEqual({
     at: "downloads",
-    savedAs: "AuthKey_ABC123 (2).p8",
   });
   expect(armFile("app_store_connect", "private_key", "p1", "private_key")).toBe(false);
   fileReleased({ fileId: "f-1", name: "AuthKey_ABC123.p8", reason: "taken", savedAs: null });
