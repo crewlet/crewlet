@@ -51,3 +51,16 @@ func TestAPathFillsItsWildcardsInOrder(t *testing.T) {
 		t.Errorf("EscapedPath = %q", got)
 	}
 }
+
+// A SEGMENT HOLDING BRACES IS NEVER TAKEN FOR A WILDCARD: each wildcard is
+// found in the route's own text, left to right. Mutation: search the filled
+// path for the next brace, and the job lands inside the box id.
+func TestASegmentHoldingBracesStaysItsOwn(t *testing.T) {
+	t.Parallel()
+	if got := boxproto.Path(boxproto.RouteJob, "a{x}", "j1"); got != "/v1/boxes/a{x}/jobs/j1" {
+		t.Errorf("Path = %q", got)
+	}
+	if got := boxproto.EscapedPath(boxproto.RouteJob, "a{x}", "j1"); got != "/v1/boxes/a%7Bx%7D/jobs/j1" {
+		t.Errorf("EscapedPath = %q", got)
+	}
+}

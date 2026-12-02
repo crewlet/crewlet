@@ -626,7 +626,7 @@ func (p *FakeProvider) RunBoxes(context.Context) ([]HostBox, error) {
 
 // CheckBoxes lists the boxes made for a check attempt that have been neither
 // killed nor closed, as [Local.CheckBoxes] does: either removes a local box.
-func (p *FakeProvider) CheckBoxes() ([]CheckBox, error) {
+func (p *FakeProvider) CheckBoxes(context.Context) ([]CheckBox, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var out []CheckBox

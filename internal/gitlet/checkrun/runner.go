@@ -48,7 +48,7 @@ type Boxes interface {
 	AcquireBox(ctx context.Context, spec sandbox.Spec, setup []sandbox.SetupStep) (sandbox.Sandbox, error)
 	Placements() []sandbox.Placement
 	EngineHost(placement sandbox.Placement) sandbox.EngineHost
-	CheckBoxes() ([]sandbox.CheckBox, error)
+	CheckBoxes(ctx context.Context) ([]sandbox.CheckBox, error)
 	Provider(placement sandbox.Placement) (sandbox.Provider, error)
 }
 

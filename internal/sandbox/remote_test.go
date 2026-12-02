@@ -127,7 +127,7 @@ func whyOf(err error) sandbox.Why {
 func TestARemoteBoxKeepsTheFileContract(t *testing.T) {
 	t.Parallel()
 	sandboxtest.Box(t, func(t *testing.T) sandbox.Sandbox {
-		return sandbox.CapReads(newRemote(t, "node-a").create(t, "turn-1"), sandboxtest.ReadCap)
+		return sandbox.CapReads(newRemote(t, "acme/node-a").create(t, "turn-1"), sandboxtest.ReadCap)
 	})
 }
 
@@ -137,7 +137,7 @@ func TestARemoteBoxKeepsTheFileContract(t *testing.T) {
 // the first word is empty.
 func TestARemoteBoxRunsCommandsAndJobsInItsHome(t *testing.T) {
 	t.Parallel()
-	f := newRemote(t, "node-a")
+	f := newRemote(t, "acme/node-a")
 	box := f.create(t, "turn-1", map[string]string{"FIRST": "box", "SECOND": "box"})
 	if box.Home() != boxproto.Home {
 		t.Fatalf("Home = %q, want the protocol's %q", box.Home(), boxproto.Home)
@@ -176,7 +176,7 @@ func TestARemoteBoxRunsCommandsAndJobsInItsHome(t *testing.T) {
 // error, and the poll never settles.
 func TestAJobItsRemoteBoxDoesNotKnowIsLost(t *testing.T) {
 	t.Parallel()
-	f := newRemote(t, "node-a", on(boxproto.RouteJob,
+	f := newRemote(t, "acme/node-a", on(boxproto.RouteJob,
 		refusing(http.StatusNotFound, `{"error":{"code":"job_gone","message":"no such job"}}`)))
 	box := f.create(t, "turn-1")
 	if state, err := box.Job(t.Context(), "42"); err != nil || state != sandbox.JobLost {
@@ -188,7 +188,7 @@ func TestAJobItsRemoteBoxDoesNotKnowIsLost(t *testing.T) {
 // run is settled rather than polled for good.
 func TestARemoteBoxRemovedMidRunIsGone(t *testing.T) {
 	t.Parallel()
-	f := newRemote(t, "node-a")
+	f := newRemote(t, "acme/node-a")
 	box := f.create(t, "turn-1")
 	id, err := box.StartBackground(t.Context(), "sleep 60", sandbox.ExecOptions{})
 	if err != nil {
@@ -211,7 +211,7 @@ func TestARemoteBoxRemovedMidRunIsGone(t *testing.T) {
 // back a paused box, and the first assertion fails.
 func TestAPausedRemoteBoxIsWokenOnlyByConnect(t *testing.T) {
 	t.Parallel()
-	f := newRemote(t, "node-a")
+	f := newRemote(t, "acme/node-a")
 	box := f.create(t, "turn-1")
 	for range 2 {
 		if err := box.Pause(t.Context()); err != nil {
@@ -250,9 +250,9 @@ func TestAPausedRemoteBoxIsWokenOnlyByConnect(t *testing.T) {
 // node's. Mutation: list without the owner, and node-b's box is swept by node-a.
 func TestANodeListsOnlyTheRemoteBoxesItMade(t *testing.T) {
 	t.Parallel()
-	f := newRemote(t, "node-a")
+	f := newRemote(t, "acme/node-a")
 	mine := f.create(t, "turn-1")
-	theirs := f.backendAs(t, "node-b", remoteToken)
+	theirs := f.backendAs(t, "acme/node-b", remoteToken)
 	other, err := theirs.Create(t.Context(), sandbox.Spec{Placement: sandbox.Remote, TurnID: "turn-2"})
 	if err != nil {
 		t.Fatalf("Create as node-b: %v", err)
@@ -274,9 +274,9 @@ func TestANodeListsOnlyTheRemoteBoxesItMade(t *testing.T) {
 // the other account reads the box.
 func TestARemoteBoxBelongsToTheCredentialThatMadeIt(t *testing.T) {
 	t.Parallel()
-	f := newRemote(t, "node-a")
+	f := newRemote(t, "acme/node-a")
 	box := f.create(t, "turn-1")
-	stranger := f.backendAs(t, "node-a", otherToken)
+	stranger := f.backendAs(t, "acme/node-a", otherToken)
 	if _, err := stranger.Attach(t.Context(), box.ID()); !errors.Is(err, sandbox.ErrBoxGone) {
 		t.Errorf("Attach by another account = %v, want ErrBoxGone", err)
 	}
@@ -296,7 +296,7 @@ func TestARemoteBoxBelongsToTheCredentialThatMadeIt(t *testing.T) {
 // sweep reclaims it.
 func TestARemoteBoxWhoseCreateWasNotAnsweredIsStillBounded(t *testing.T) {
 	t.Parallel()
-	f := newRemote(t, "node-a", func(next http.Handler) http.Handler {
+	f := newRemote(t, "acme/node-a", func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodPost && r.URL.Path == boxproto.Path(boxproto.RouteCreate) {
 				next.ServeHTTP(httptest.NewRecorder(), r)
@@ -326,7 +326,7 @@ func TestARemoteBoxWhoseCreateWasNotAnsweredIsStillBounded(t *testing.T) {
 // with the running one.
 func TestARemoteBoxNobodyTouchesIsBoundedByItsLeases(t *testing.T) {
 	t.Parallel()
-	f := newRemote(t, "node-a")
+	f := newRemote(t, "acme/node-a")
 	running := f.create(t, "turn-1")
 	paused := f.create(t, "turn-2")
 	if err := paused.Pause(t.Context()); err != nil {
@@ -361,11 +361,11 @@ func TestARemoteBoxNobodyTouchesIsBoundedByItsLeases(t *testing.T) {
 // launch instead of holding it.
 func TestARemoteRefusalIsClassedByWhatClearsIt(t *testing.T) {
 	t.Parallel()
-	f := newRemote(t, "node-a")
+	f := newRemote(t, "acme/node-a")
 	spec := sandbox.Spec{Placement: sandbox.Remote, TurnID: "turn-1"}
 
 	for token, want := range map[string]string{"not-the-token": "401", suspendedToken: "403"} {
-		_, err := f.backendAs(t, "node-a", token).Create(t.Context(), spec)
+		_, err := f.backendAs(t, "acme/node-a", token).Create(t.Context(), spec)
 		if whyOf(err) != sandbox.WhyConfiguration || !strings.Contains(err.Error(), want) {
 			t.Errorf("token %q = %v (%q), want a %s classed configuration", token, err, whyOf(err), want)
 		}
@@ -391,7 +391,7 @@ func TestARemoteRefusalIsClassedByWhatClearsIt(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close()
 	unreachable, err := sandbox.NewBoxService(sandbox.BoxServiceOptions{URL: srv.URL, Token: remoteToken,
-		Owner: "node-a", Client: srv.Client()})
+		Owner: "acme/node-a", Client: srv.Client()})
 	if err != nil {
 		t.Fatalf("NewBoxService: %v", err)
 	}
@@ -404,7 +404,7 @@ func TestARemoteRefusalIsClassedByWhatClearsIt(t *testing.T) {
 // wait changes.
 func TestARemoteServiceOfAnotherVersionIsRefused(t *testing.T) {
 	t.Parallel()
-	f := newRemote(t, "node-a", on(boxproto.RouteService, refusing(http.StatusOK, `{"versions":["v0"]}`)))
+	f := newRemote(t, "acme/node-a", on(boxproto.RouteService, refusing(http.StatusOK, `{"versions":["v0"]}`)))
 	if why := whyOf(f.backend.Service(t.Context())); why != sandbox.WhyConfiguration {
 		t.Errorf("Service against a service without v1 = %q, want configuration", why)
 	}
@@ -430,7 +430,7 @@ func TestAnUnknownRemoteRefusalIsClassedByItsStatus(t *testing.T) {
 		http.StatusTeapot:              sandbox.WhyConfiguration,
 		http.StatusFound:               sandbox.WhyConfiguration,
 	} {
-		f := newRemote(t, "node-a", on(boxproto.RouteService, func(w http.ResponseWriter, r *http.Request) {
+		f := newRemote(t, "acme/node-a", on(boxproto.RouteService, func(w http.ResponseWriter, r *http.Request) {
 			if status == http.StatusFound {
 				http.Redirect(w, r, elsewhere.URL, status)
 				return
@@ -453,9 +453,9 @@ func TestAnUnknownRemoteRefusalIsClassedByItsStatus(t *testing.T) {
 // service reads the escapes.
 func TestARemoteBoxIdIsEscapedOnce(t *testing.T) {
 	t.Parallel()
-	const id = "pool/a b%c"
+	const id = "pool/a b%c{x}"
 	got := make(chan string, 1)
-	f := newRemote(t, "node-a", on(boxproto.RouteBox, func(w http.ResponseWriter, r *http.Request) {
+	f := newRemote(t, "acme/node-a", on(boxproto.RouteBox, func(w http.ResponseWriter, r *http.Request) {
 		got <- r.PathValue("box")
 		refusing(http.StatusNotFound, `{"error":{"code":"box_gone","message":"no such box"}}`)(w, r)
 	}))
@@ -472,7 +472,7 @@ func TestARemoteBoxIdIsEscapedOnce(t *testing.T) {
 func TestARemoteAnswerOutsideTheProtocolIsRefused(t *testing.T) {
 	t.Parallel()
 	removed := make(chan string, 1)
-	f := newRemote(t, "node-a",
+	f := newRemote(t, "acme/node-a",
 		on(boxproto.RouteCreate, refusing(http.StatusCreated,
 			`{"id":"b-1","state":"running","home":"/root","owner":"node-a","turn":"turn-1"}`)),
 		on(boxproto.RouteRemove, func(w http.ResponseWriter, r *http.Request) {
@@ -487,7 +487,7 @@ func TestARemoteAnswerOutsideTheProtocolIsRefused(t *testing.T) {
 		t.Fatalf("removed %q, want the box the service answered, b-1", id)
 	}
 
-	g := newRemote(t, "node-a", on(boxproto.RouteReadFile, func(w http.ResponseWriter, _ *http.Request) {
+	g := newRemote(t, "acme/node-a", on(boxproto.RouteReadFile, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("bytes"))
 	}))
 	box := g.create(t, "turn-1")
@@ -502,7 +502,7 @@ func TestARemoteAnswerOutsideTheProtocolIsRefused(t *testing.T) {
 func TestAHangingRemoteServiceIsCutOffAndACallersCancelIsItsOwn(t *testing.T) {
 	t.Parallel()
 	hang := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
-	f := newRemote(t, "node-a", on(boxproto.RouteService, hang), on(boxproto.RouteReadFile, hang))
+	f := newRemote(t, "acme/node-a", on(boxproto.RouteService, hang), on(boxproto.RouteReadFile, hang))
 	box := f.create(t, "turn-1")
 	sandbox.ShortenBoxServiceBudgets(f.backend, 50*time.Millisecond, 50*time.Millisecond)
 	if err := f.backend.Service(t.Context()); whyOf(err) != sandbox.WhyProviderUnavailable {
@@ -517,5 +517,106 @@ func TestAHangingRemoteServiceIsCutOffAndACallersCancelIsItsOwn(t *testing.T) {
 	if err := f.backend.Service(ctx); err == nil || whyOf(err) == sandbox.WhyProviderUnavailable {
 		t.Errorf("a call its caller cancelled = %v (%q), want an error not classed provider_unavailable",
 			err, whyOf(err))
+	}
+}
+
+// A LONG REFUSAL KEEPS ITS CODE: the envelope is read whole to find it and only
+// its message is cut, so a box gone with a long sentence is still gone, and its
+// removal is no error. Mutation: read the envelope to the message's cut, and
+// the code is lost and Kill fails.
+func TestALongRemoteRefusalKeepsItsCode(t *testing.T) {
+	t.Parallel()
+	gone := `{"error":{"code":"box_gone","message":"` + strings.Repeat("x", 3000) + `"}}`
+	f := newRemote(t, "acme/node-a", on(boxproto.RouteRemove, refusing(http.StatusNotFound, gone)),
+		on(boxproto.RouteBox, refusing(http.StatusNotFound, gone)))
+	if _, err := f.backend.Attach(t.Context(), "b-1"); !errors.Is(err, sandbox.ErrBoxGone) {
+		t.Errorf("Attach under a long refusal = %v, want ErrBoxGone", err)
+	} else if len(err.Error()) > 4<<10 {
+		t.Errorf("the refusal's sentence runs %d bytes, want its message cut", len(err.Error()))
+	}
+	if err := f.backend.Kill(t.Context(), "b-1"); err != nil {
+		t.Errorf("Kill of a box gone under a long refusal = %v, want nil", err)
+	}
+}
+
+// A REMOTE BOX'S LISTINGS ARE THIS NODE'S ALONE, its check boxes among them,
+// whatever owner the service answers each under. Mutation: list check boxes
+// without the owner filter, and the stranger's box is reclaimed here.
+func TestANodeListsOnlyTheCheckBoxesItMade(t *testing.T) {
+	t.Parallel()
+	f := newRemote(t, "acme/node-a", on(boxproto.RouteList, refusing(http.StatusOK, `{"boxes":[`+
+		`{"id":"mine","state":"running","home":"/home/user","owner":"acme/node-a","check":"attempt-1"},`+
+		`{"id":"theirs","state":"running","home":"/home/user","owner":"acme/node-b","check":"attempt-2"},`+
+		`{"id":"run","state":"running","home":"/home/user","owner":"acme/node-a","turn":"turn-1"}]}`)))
+	checks, err := f.backend.CheckBoxes(t.Context())
+	if err != nil || len(checks) != 1 || checks[0].SandboxID != "mine" || checks[0].Check != "attempt-1" {
+		t.Fatalf("CheckBoxes = %+v, %v; want this node's one check box", checks, err)
+	}
+	runs, err := f.backend.RunBoxes(t.Context())
+	if err != nil || len(runs) != 1 || runs[0].SandboxID != "run" {
+		t.Fatalf("RunBoxes = %+v, %v; want this node's one run box", runs, err)
+	}
+}
+
+// A WRITE TO A SERVICE THAT TAKES NO BYTES is cut off once it goes the header
+// budget without progress, never left to the caller's deadline. Mutation: start
+// the timer only at the body's end, and the write hangs.
+func TestAWriteToAServiceThatTakesNoBytesIsCutOff(t *testing.T) {
+	t.Parallel()
+	// A handler that reads no body never sees its client leave, so the test
+	// releases it before the server closes.
+	release := make(chan struct{})
+	f := newRemote(t, "acme/node-a", on(boxproto.RouteWriteFile, func(http.ResponseWriter, *http.Request) {
+		<-release
+	}))
+	t.Cleanup(func() { close(release) })
+	box := f.create(t, "turn-1")
+	sandbox.ShortenBoxServiceBudgets(f.backend, time.Minute, 100*time.Millisecond)
+	err := box.WriteFile(t.Context(), box.Home()+"/big.bin", make([]byte, 64<<20))
+	if whyOf(err) != sandbox.WhyProviderUnavailable {
+		t.Fatalf("a write the service never reads = %v (%q), want provider_unavailable", err, whyOf(err))
+	}
+}
+
+// A REDIRECT'S TARGET IS NAMED WITHOUT ITS PASSWORD OR QUERY.
+func TestARemoteRedirectNamesNoSecret(t *testing.T) {
+	t.Parallel()
+	f := newRemote(t, "acme/node-a", on(boxproto.RouteService, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://user:hunter2@elsewhere.example.com/x?token=abc", http.StatusFound)
+	}))
+	err := f.backend.Service(t.Context())
+	if whyOf(err) != sandbox.WhyConfiguration || strings.Contains(err.Error(), "hunter2") ||
+		strings.Contains(err.Error(), "abc") {
+		t.Fatalf("a redirect = %v (%q), want configuration naming no password or query", err, whyOf(err))
+	}
+}
+
+// THE BACKEND IS REFUSED A TOKEN NO BEARER HOLDS AND AN OWNER EVERY FLEET SHARES.
+func TestABoxServiceIsRefusedABadTokenOrASharedOwner(t *testing.T) {
+	t.Parallel()
+	for name, opts := range map[string]sandbox.BoxServiceOptions{
+		"a control character": {Token: "tok\x01en", Owner: "acme/node-a"},
+		"a tab":               {Token: "tok\ten", Owner: "acme/node-a"},
+		"a trailing newline":  {Token: "token\n", Owner: "acme/node-a"},
+		"no owner":            {Token: "token"},
+		"the default node id": {Token: "token", Owner: "node-0"},
+	} {
+		opts.URL = "https://boxes.example.com"
+		if _, err := sandbox.NewBoxService(opts); err == nil {
+			t.Errorf("%s: NewBoxService took it", name)
+		}
+	}
+}
+
+// AN ID PAST THE PROTOCOL'S BOUND never reaches a run's row: the box is refused
+// as configuration, and removed again.
+func TestARemoteIdPastItsBoundIsRefused(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("b", 257)
+	f := newRemote(t, "acme/node-a", on(boxproto.RouteCreate, refusing(http.StatusCreated,
+		`{"id":"`+long+`","state":"running","home":"/home/user","owner":"acme/node-a","turn":"turn-1"}`)))
+	_, err := f.backend.Create(t.Context(), sandbox.Spec{Placement: sandbox.Remote, TurnID: "turn-1"})
+	if whyOf(err) != sandbox.WhyConfiguration {
+		t.Fatalf("a 257-byte box id = %v (%q), want configuration", err, whyOf(err))
 	}
 }

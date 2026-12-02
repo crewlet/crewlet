@@ -283,13 +283,14 @@ func (s *Service) resume(w http.ResponseWriter, r *http.Request) {
 	paused := b.meta.State == boxproto.StatePaused
 	s.mu.Unlock()
 	if paused {
-		woken, err := s.Backend.Connect(r.Context(), b.meta.ID)
-		if err != nil {
+		// Connect resumes the backing box; the handle the service holds
+		// drives it as before, so it is never replaced under a request.
+		if _, err := s.Backend.Connect(r.Context(), b.meta.ID); err != nil {
 			fail(w, err)
 			return
 		}
 		s.mu.Lock()
-		b.Sandbox, b.meta.State = woken, boxproto.StateRunning
+		b.meta.State = boxproto.StateRunning
 		s.mu.Unlock()
 	}
 	s.mu.Lock()
@@ -300,7 +301,7 @@ func (s *Service) resume(w http.ResponseWriter, r *http.Request) {
 }
 
 // pause freezes a running box; a paused one is already where it was asked to
-// be, so pausing it again answers the same.
+// be, so pausing it again answers the same. Either touches its lease.
 func (s *Service) pause(w http.ResponseWriter, r *http.Request) {
 	b, ok := s.lookup(w, r)
 	if !ok {
@@ -314,10 +315,10 @@ func (s *Service) pause(w http.ResponseWriter, r *http.Request) {
 			fail(w, err)
 			return
 		}
-		s.mu.Lock()
-		b.meta.State, b.touched = boxproto.StatePaused, s.now()
-		s.mu.Unlock()
 	}
+	s.mu.Lock()
+	b.meta.State, b.touched = boxproto.StatePaused, s.now()
+	s.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
 }
 

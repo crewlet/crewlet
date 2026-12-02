@@ -1578,7 +1578,7 @@ func (l *Local) RunBoxes(context.Context) ([]HostBox, error) {
 // attempt they were made for ([boxRun]), each with the cell its record names,
 // as [Local.RunBoxes] lists a run's. A box whose record cannot be used is not
 // listed, and not said again: RunBoxes says it, and it is the orphan reaper's.
-func (l *Local) CheckBoxes() ([]CheckBox, error) {
+func (l *Local) CheckBoxes(context.Context) ([]CheckBox, error) {
 	records, err := l.recordedBoxes(nil)
 	var out []CheckBox
 	for _, r := range records {

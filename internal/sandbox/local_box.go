@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/boxproto"
 	"github.com/crewlet/crewlet/internal/browser/hostreach"
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/procgroup"
@@ -42,7 +43,8 @@ type hostCommand struct {
 // pathological case (a pull progress bar, an entrypoint flooding stderr), on
 // both cells: a direct and a container box's commands ([runHost]). A launched
 // job's output never comes through here: it goes to files in the box.
-const captureLimit = 256 << 10
+// The same bound a box service clips an exec's streams to ([boxproto.OutputBytes]).
+const captureLimit = boxproto.OutputBytes
 
 // capture is a bounded io.Writer. Once full it keeps the HEAD, because a
 // command's first output is its error message and its last is progress noise.

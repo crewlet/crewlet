@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/http/httpguts"
+
 	"github.com/crewlet/crewlet/internal/boxproto"
 	"github.com/crewlet/crewlet/internal/httpx"
 )
@@ -34,6 +36,8 @@ type BoxServiceOptions struct {
 	// Owner names the node that makes and drives a box, unique across every
 	// engine the token's account serves: a node lists and sweeps the boxes
 	// made under it, so two nodes sharing a name would reclaim each other's.
+	// The engine derives it from an id unique to its fleet and the node's id;
+	// a bare node id, which every fleet's first node shares, is refused.
 	Owner string
 	// HostGrace is how long a running box may go untouched before its
 	// service removes it ([DefaultHostGrace] where zero): the cutoff the
@@ -60,6 +64,14 @@ type BoxService struct {
 
 var _ Provider = (*BoxService)(nil)
 
+// defaultNodeID is the node id a node takes when it names none
+// (config.DefaultNodeID, which this package cannot import).
+const defaultNodeID = "node-0"
+
+// remoteIDBytes is the longest box or job id the engine takes from a service:
+// each is written onto a run's row, which every node reads.
+const remoteIDBytes = 256
+
 // remoteAnswerBytes bounds a JSON answer read into memory: an exec's two
 // streams, each clipped by the service at [boxproto.OutputBytes], at JSON's
 // worst escaping (six bytes for one), with room for the rest of the answer.
@@ -71,9 +83,10 @@ const remoteAnswerBytes = 2*6*boxproto.OutputBytes + 64<<10
 // and the run waits as for one that did not answer.
 const remoteCallBudget = time.Minute
 
-// remoteHeaderBudget bounds how long a file read or write waits for the
-// answer's header once its own bytes are sent; the body then streams for as
-// long as the caller's context lasts.
+// remoteHeaderBudget bounds how long a file transfer goes without progress: a
+// write whose service takes no bytes for this long, or whose answer does not
+// begin this long after its last byte, and a read whose answer does not begin.
+// A transfer that keeps moving streams for as long as the caller's context.
 const remoteHeaderBudget = 30 * time.Second
 
 // remoteLeaseMargin is how far a box's lease runs past the host grace, so a
@@ -95,11 +108,15 @@ func NewBoxService(opts BoxServiceOptions) (*BoxService, error) {
 	switch {
 	case opts.Token == "":
 		return nil, errors.New("sandbox: a remote box service needs the token it knows this engine by")
-	case strings.TrimSpace(opts.Token) != opts.Token:
-		return nil, errors.New("sandbox: the box service's token begins or ends with white space, which a " +
-			"bearer token never holds: check the secret it is read from")
+	case strings.TrimSpace(opts.Token) != opts.Token || !httpguts.ValidHeaderFieldValue(opts.Token) ||
+		strings.ContainsAny(opts.Token, "\t"):
+		return nil, errors.New("sandbox: the box service's token holds white space at an end or a control " +
+			"character, which a bearer token never holds: check the secret it is read from")
 	case strings.TrimSpace(opts.Owner) == "":
 		return nil, errors.New("sandbox: a remote box is made under the name of the node that drives it, and none was given")
+	case opts.Owner == defaultNodeID:
+		return nil, fmt.Errorf("sandbox: a remote box's owner %q is the id every fleet's first node takes, so "+
+			"two fleets on one service would sweep each other's boxes: name it after the fleet as well", opts.Owner)
 	}
 	if opts.HostGrace <= 0 {
 		opts.HostGrace = DefaultHostGrace
@@ -199,15 +216,47 @@ func (r *BoxService) Kill(ctx context.Context, sandboxID string) error {
 // ([Manager.HostBoxes]), as [Local.RunBoxes] lists a box root's. A box the
 // service lists under another owner is not this node's, whatever it answered.
 func (r *BoxService) RunBoxes(ctx context.Context) ([]HostBox, error) {
+	boxes, err := r.list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []HostBox
+	for _, b := range boxes {
+		if b.Turn != "" {
+			out = append(out, HostBox{SandboxID: b.ID, TurnID: b.Turn, Placement: Remote})
+		}
+	}
+	return out, nil
+}
+
+// CheckBoxes lists the boxes this node made for a check attempt, as
+// [Local.CheckBoxes] lists a box root's, under this node's owner alone.
+func (r *BoxService) CheckBoxes(ctx context.Context) ([]CheckBox, error) {
+	boxes, err := r.list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []CheckBox
+	for _, b := range boxes {
+		if b.Check != "" {
+			out = append(out, CheckBox{SandboxID: b.ID, Check: b.Check, Placement: Remote})
+		}
+	}
+	return out, nil
+}
+
+// list is every box the service lists under this node's owner, a box listed
+// under another owner dropped whatever the service answered.
+func (r *BoxService) list(ctx context.Context) ([]boxproto.Box, error) {
 	var answer boxproto.BoxList
 	query := url.Values{boxproto.ParamOwner: {r.owner}}
 	if err := r.call(ctx, r.callBudget, http.MethodGet, boxproto.RouteList, nil, query, nil, &answer); err != nil {
 		return nil, err
 	}
-	var out []HostBox
+	out := answer.Boxes[:0]
 	for _, b := range answer.Boxes {
-		if b.Owner == r.owner && b.Turn != "" && b.ID != "" {
-			out = append(out, HostBox{SandboxID: b.ID, TurnID: b.Turn, Placement: Remote})
+		if b.Owner == r.owner && b.ID != "" && len(b.ID) <= remoteIDBytes {
+			out = append(out, b)
 		}
 	}
 	return out, nil
@@ -218,8 +267,9 @@ func (r *BoxService) RunBoxes(ctx context.Context) ([]HostBox, error) {
 // does not know or not the one asked for, or a home elsewhere.
 func (r *BoxService) box(b boxproto.Box, want boxproto.BoxState) (*remoteBox, error) {
 	switch {
-	case b.ID == "":
-		return nil, Because(WhyConfiguration, errors.New("sandbox: the box service answered a box with no id"))
+	case b.ID == "" || len(b.ID) > remoteIDBytes:
+		return nil, Because(WhyConfiguration, fmt.Errorf("sandbox: the box service answered a box id of %d "+
+			"bytes, where the protocol's is 1 to %d", len(b.ID), remoteIDBytes))
 	case b.State != want:
 		return nil, Because(WhyConfiguration, fmt.Errorf("sandbox: the box service answered box %s in state "+
 			"%q, where the protocol answers %q", b.ID, b.State, want))
@@ -293,7 +343,7 @@ func (r *BoxService) send(ctx, caller context.Context, method, route string, seg
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	what := method + " " + route
+	what := route
 	resp, err := r.client.Do(req)
 	if err != nil {
 		return nil, unanswered(caller, fmt.Errorf("sandbox: the box service did not answer %s: %w", what, err))
@@ -302,17 +352,51 @@ func (r *BoxService) send(ctx, caller context.Context, method, route string, seg
 		return resp, nil
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, httpx.RefusalBytes+1))
-	var problem boxproto.Problem
-	if json.Unmarshal(raw, &problem) != nil || problem.Error.Code == "" {
-		problem.Error = boxproto.ProblemBody{Message: httpx.Refusal(resp.Header.Get("Content-Type"), raw)}
-	} else {
-		problem.Error.Message = httpx.Refusal("text/plain", []byte(problem.Error.Message))
-	}
+	// A REDIRECT IS CLASSED BEFORE ANY CODE IS READ: its body is not the
+	// protocol's, and where it points is told cut and without a password.
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		problem.Error.Message = "a redirect to " + resp.Header.Get("Location") + ", which the engine never follows"
+		return nil, remoteRefusal(resp.StatusCode, boxproto.ProblemBody{
+			Message: "a redirect to " + redactedLocation(resp.Header.Get("Location")) +
+				", which the engine never follows",
+		}, what)
 	}
-	return nil, remoteRefusal(resp.StatusCode, problem.Error, what)
+	return nil, remoteRefusal(resp.StatusCode, readProblem(resp), what)
+}
+
+// remoteRefusalBytes is how much of a refusal is read to find its code: past
+// any envelope a service writes, so a long message never hides the code. Only
+// the message is cut to what a person reads ([httpx.RefusalBytes]).
+const remoteRefusalBytes = 64 << 10
+
+// readProblem is a refusal's envelope, its message cut, or, for a body that is
+// not one, the body as a person reads it; a body that failed mid-read says so.
+func readProblem(resp *http.Response) boxproto.ProblemBody {
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, remoteRefusalBytes))
+	var problem boxproto.Problem
+	if json.Unmarshal(raw, &problem) == nil && problem.Error.Code != "" {
+		problem.Error.Message = httpx.Refusal("text/plain", []byte(problem.Error.Message))
+		return problem.Error
+	}
+	text := httpx.Refusal(resp.Header.Get("Content-Type"), raw)
+	if err != nil {
+		text = strings.TrimSpace(text + " (the body could not be read whole: " + err.Error() + ")")
+	}
+	return boxproto.ProblemBody{Message: text}
+}
+
+// redactedLocation is a redirect's target as an error may name it: without a
+// password, query or fragment, cut to a line.
+func redactedLocation(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "an address that does not parse"
+	}
+	u.RawQuery, u.Fragment = "", ""
+	shown := u.Redacted()
+	if len(shown) > 200 {
+		shown = shown[:200] + "..."
+	}
+	return shown
 }
 
 // remoteRefusal is a service's refusal as the error its code names, else, for
@@ -396,8 +480,9 @@ func (b *remoteBox) StartBackground(ctx context.Context, cmd string, opts ExecOp
 	if err != nil {
 		return "", err
 	}
-	if job.ID == "" {
-		return "", Because(WhyConfiguration, fmt.Errorf("sandbox: remote box %s started a job with no id", b.id))
+	if job.ID == "" || len(job.ID) > remoteIDBytes {
+		return "", Because(WhyConfiguration, fmt.Errorf("sandbox: remote box %s started a job with an id of %d "+
+			"bytes, where the protocol's is 1 to %d", b.id, len(job.ID), remoteIDBytes))
 	}
 	return job.ID, nil
 }
@@ -445,7 +530,7 @@ func (b *remoteBox) WriteFile(ctx context.Context, path string, content []byte) 
 // WriteStream sends content as the request's body, which the service stages
 // and renames over path only once it is whole. The body is read only until the
 // call returns ([heldReader]), as the interface promises the caller, and the
-// answer is waited for [remoteHeaderBudget] once it is sent.
+// transfer is cut off once it goes [remoteHeaderBudget] without progress.
 func (b *remoteBox) WriteStream(ctx context.Context, path string, content io.Reader) error {
 	held := &heldReader{r: content}
 	defer held.release()
@@ -458,10 +543,10 @@ func (b *remoteBox) WriteStream(ctx context.Context, path string, content io.Rea
 	return resp.Body.Close()
 }
 
-// stream sends a request whose bytes may take as long as the caller's
-// context lasts, and waits [remoteHeaderBudget] for its answer's header once
-// they are sent (once it is sent, for a read): a service that hangs is cut
-// off, a slow transfer is not.
+// stream sends a request whose bytes may take as long as the caller's context
+// lasts, cut off once it goes [remoteHeaderBudget] with no byte of its body
+// taken and no answer begun: a service that hangs is cut off, a slow transfer
+// is not.
 func (r *BoxService) stream(ctx context.Context, body *heldReader, method, route, box string,
 	query url.Values) (*http.Response, error) {
 	caller := ctx
@@ -469,8 +554,13 @@ func (r *BoxService) stream(ctx context.Context, body *heldReader, method, route
 	timer := time.AfterFunc(r.headerBudget, cancel)
 	var payload any
 	if body != nil {
-		timer.Stop()
-		body.sent = func() { timer.Reset(r.headerBudget) }
+		body.progress = func(reading bool) {
+			if reading {
+				timer.Stop()
+				return
+			}
+			timer.Reset(r.headerBudget)
+		}
 		payload = io.Reader(body)
 	}
 	resp, err := r.send(ctx, caller, method, route, []string{box}, query, payload)
@@ -497,13 +587,14 @@ func (t closeThen) Close() error {
 }
 
 // heldReader reads its source only until released, and never closes it: a
-// transport may go on reading a request's body after its answer arrives. sent
-// is told once the source is exhausted.
+// transport may go on reading a request's body after its answer arrives.
+// progress is told as each read of the source starts and ends, so time spent
+// waiting on the source is never counted against the service.
 type heldReader struct {
 	mu       sync.Mutex
 	r        io.Reader
 	released bool
-	sent     func()
+	progress func(reading bool)
 }
 
 func (h *heldReader) Read(p []byte) (int, error) {
@@ -512,10 +603,12 @@ func (h *heldReader) Read(p []byte) (int, error) {
 	if h.released {
 		return 0, errors.New("sandbox: the write already returned")
 	}
+	if h.progress != nil {
+		h.progress(true)
+	}
 	n, err := h.r.Read(p)
-	if errors.Is(err, io.EOF) && h.sent != nil {
-		h.sent()
-		h.sent = nil
+	if h.progress != nil {
+		h.progress(false)
 	}
 	return n, err
 }

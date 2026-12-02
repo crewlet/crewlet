@@ -260,10 +260,10 @@ type runBoxLister interface {
 	RunBoxes(ctx context.Context) ([]HostBox, error)
 }
 
-// checkBoxLister is a backend that keeps its boxes on this node's own host and
-// can list them with the check attempt each was made for ([Local.CheckBoxes]).
+// checkBoxLister is a backend that can list the boxes this node made with the
+// check attempt each was made for ([Local.CheckBoxes], [BoxService.CheckBoxes]).
 type checkBoxLister interface {
-	CheckBoxes() ([]CheckBox, error)
+	CheckBoxes(ctx context.Context) ([]CheckBox, error)
 }
 
 // HostBoxes is every box this node made that records its run, through every
@@ -300,22 +300,25 @@ func (m *Manager) HostBoxes(ctx context.Context) ([]HostBox, error) {
 	return out, errors.Join(unlisted...)
 }
 
-// CheckBoxes is every box on this node's own host that records its check
-// attempt ([Spec.Check]), as [Manager.HostBoxes] lists those recording a run:
-// through every backend this manager reaches, retired cells included, each
-// once. An error is a host that could not be listed.
-func (m *Manager) CheckBoxes() ([]CheckBox, error) {
+// CheckBoxes is every box this node made that records its check attempt
+// ([Spec.Check]), as [Manager.HostBoxes] lists those recording a run: through
+// every backend this manager reaches, retired cells included, each once, a
+// backend that cannot list holding back only its own boxes, which the error
+// names.
+func (m *Manager) CheckBoxes(ctx context.Context) ([]CheckBox, error) {
 	seen := map[string]bool{}
 	var out []CheckBox
+	var unlisted []error
 	for _, providers := range []map[Placement]Provider{m.providers, m.retired} {
 		for _, placement := range slices.Sorted(maps.Keys(providers)) {
 			lister, ok := providers[placement].(checkBoxLister)
 			if !ok {
 				continue
 			}
-			boxes, err := lister.CheckBoxes()
+			boxes, err := lister.CheckBoxes(ctx)
 			if err != nil {
-				return nil, err
+				unlisted = append(unlisted, fmt.Errorf("the %s cell's boxes: %w", placement, err))
+				continue
 			}
 			for _, box := range boxes {
 				if !seen[box.SandboxID] {
@@ -325,7 +328,7 @@ func (m *Manager) CheckBoxes() ([]CheckBox, error) {
 			}
 		}
 	}
-	return out, nil
+	return out, errors.Join(unlisted...)
 }
 
 // DefaultPlacement is where a seat that names none runs. Empty when the

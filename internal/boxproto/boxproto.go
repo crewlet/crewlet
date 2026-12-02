@@ -121,20 +121,27 @@ func EscapedPath(route string, segments ...string) string {
 	return fill(route, segments, url.PathEscape)
 }
 
+// fill fills route's wildcards left to right, each searched for only in the
+// route's own text past the last one filled, so a segment holding braces is
+// never mistaken for a wildcard.
 func fill(route string, segments []string, escape func(string) string) string {
-	_, path, _ := strings.Cut(route, " ")
+	_, rest, _ := strings.Cut(route, " ")
+	var b strings.Builder
 	for _, s := range segments {
-		start := strings.IndexByte(path, '{')
-		end := strings.IndexByte(path, '}')
+		start := strings.IndexByte(rest, '{')
+		end := strings.IndexByte(rest, '}')
 		if start < 0 || end < start {
 			break
 		}
 		if escape != nil {
 			s = escape(s)
 		}
-		path = path[:start] + s + path[end+1:]
+		b.WriteString(rest[:start])
+		b.WriteString(s)
+		rest = rest[end+1:]
 	}
-	return path
+	b.WriteString(rest)
+	return b.String()
 }
 
 // Query parameters.

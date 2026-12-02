@@ -11,7 +11,7 @@ This page is for the author of a service. Why the engine drives boxes this way i
 - **A box belongs to the account whose token made it.** Every route naming a box answers `404 box_gone` to any other account, and a listing shows that account's boxes alone. To rotate a token, accept a second one for the same account until the engine's configuration carries it, so running boxes stay reachable.
 - **Trust.** A box is made with its run's environment, which holds the credential its harness signs in with and others the engine's configuration hands it. Run the service, and keep its logs, as you would keep those credentials.
 - **Bodies** are JSON (`Content-Type: application/json`), except a file's bytes, which are raw.
-- **Ids** of boxes and jobs are the service's, opaque to the engine, and sent back as one escaped path segment.
+- **Ids** of boxes and jobs are the service's, 1 to 256 bytes, opaque to the engine, and sent back as one escaped path segment.
 
 ## Routes
 
@@ -23,7 +23,7 @@ This page is for the author of a service. Why the engine drives boxes this way i
 | `GET /v1/boxes/{box}` | | `200` [a box](#a-box), without waking or touching it |
 | `DELETE /v1/boxes/{box}` | | `204`; the box and its files are gone, running or paused |
 | `POST /v1/boxes/{box}/resume` | | `200` [a box](#a-box), resumed where it was paused, and touched |
-| `POST /v1/boxes/{box}/pause` | | `204`; its processes are frozen and its files kept. Pausing a paused box answers `204` too |
+| `POST /v1/boxes/{box}/pause` | | `204`; its processes are frozen and its files kept. Pausing a paused box answers `204` too, and touches it |
 | `POST /v1/boxes/{box}/touch` | | `204`; its lease starts again |
 | `POST /v1/boxes/{box}/exec` | [a command](#commands) | `200` `{"exit_code", "stdout", "stderr"}` once it exits, whatever its code |
 | `POST /v1/boxes/{box}/jobs` | [a command](#commands) | `201` `{"id", "state": "running"}` once it has started, detached |
@@ -123,11 +123,11 @@ Every refusal is one envelope:
 | `at_capacity` | 429 | no box can be made now |
 | `unavailable` | 503 | a failure on the service's side that a wait may clear |
 
-The engine acts on the code. For a code it does not know, `429` and `5xx` are a service that may answer later, and any other status is a configuration a person has to change. A refusal's message is read to its first 2 KiB.
+The engine acts on the code. For a code it does not know, `429` and `5xx` are a service that may answer later, and any other status is a configuration a person has to change. A refusal is read to its first 64 KiB to find its code, and its message to its first 2 KiB. A box or job id is at most 256 bytes.
 
 ## How long the engine waits
 
-The engine bounds what it waits for, so a service that hangs holds no run: a minute for each route that is bookkeeping (make, get, list, pause, resume, touch, start, end or kill a job), an exec's own timeout and 30 seconds, and 30 seconds for a file read's or write's answer to begin once its request is sent. A route cut off by these bounds is a service that did not answer, which the engine waits out like a `503`.
+The engine bounds what it waits for, so a service that hangs holds no run: a minute for each route that is bookkeeping (make, get, list, pause, resume, touch, start or end a job), a minute and ten seconds for a job's kill (its SIGTERM, five seconds, SIGKILL and five more), an exec's own timeout and 30 seconds, and 30 seconds without progress on a file transfer: no byte of a write's body taken, or no answer begun once a request is whole. A transfer that keeps moving runs as long as its caller waits. A route cut off by these bounds is a service that did not answer, which the engine waits out like a `503`.
 
 ## What a box reaches
 
