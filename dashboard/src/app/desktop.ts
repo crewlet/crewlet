@@ -8,13 +8,16 @@
  *   reader's again when it closes (`sidebar/railShape.ts`).
  * - `ask.open`: the app's shortcut or menu asked for Ask Crewlet.
  * - `file.received`: a file a plan step downloaded, after the person said
- *   yes in the app, which goes onto the step's setup form field
+ *   yes in the app, held for the plan's step whose page takes it
  *   (`desktopSteps.ts`, ADR-0186).
+ * - `browser.changed`: the person's turn in the browser (`waiting`), which
+ *   the step's run says (`lib/desktop/waiting.ts`).
  * - `browser.stopped`: the step's scope is over.
  */
 
 import { receiveFile, stepStopped } from "./desktopSteps.ts";
 import { onDesktop } from "~/lib/desktop/desktop.ts";
+import { noteWaiting } from "~/lib/desktop/waiting.ts";
 
 /**
  * What the frame does for the app. Handed in rather than imported, so this
@@ -23,8 +26,6 @@ import { onDesktop } from "~/lib/desktop/desktop.ts";
 export interface DesktopFrame {
   /** Open Ask Crewlet. */
   openAssistant: () => void;
-  /** Go to one of this dashboard's pages. */
-  openPage: (path: string[], query: Record<string, string>) => void;
   /** Fold the rail when the app's browser opens, and unfold it when it closes (`sidebar/railShape.ts`). */
   fold: (browserOpen: boolean) => void;
 }
@@ -38,12 +39,13 @@ export interface DesktopFrame {
  * downloads the frame.
  */
 export function listenToDesktop(frame: DesktopFrame): () => void {
-  const { openAssistant, openPage, fold } = frame;
+  const { openAssistant, fold } = frame;
   const offs = [
     onDesktop("layout.changed", ({ browserOpen }) => fold(browserOpen)),
     onDesktop("ask.open", () => openAssistant()),
+    onDesktop("browser.changed", ({ scopeId, waiting }) => noteWaiting(scopeId, waiting)),
     onDesktop("browser.stopped", ({ scopeId }) => stepStopped(scopeId)),
-    onDesktop("file.received", (file) => void receiveFile(file, openPage)),
+    onDesktop("file.received", (file) => void receiveFile(file)),
   ];
   return () => {
     for (const off of offs) off();

@@ -10,9 +10,22 @@
  * IN THE DESKTOP APP, a step at the vendor is also offered in the app's own
  * browser (ADR-0186): the click asks the app to start the step's scope on the
  * sites the engine named, then asks Ask Crewlet to work that step under it.
+ * The run is drawn inside the step, from the turn the engine bound to it, and
+ * a file it downloads is held for the step whose page takes it.
+ *
+ * ONE NEXT ACTION: only the current step shows its body and buttons; the
+ * others fold to their title and state, and a plan a newer one replaced folds
+ * to a line (`blocks.tsx`).
  */
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import {
   Button,
   Callout,
@@ -26,7 +39,17 @@ import {
 } from "@crewlethq/ui";
 import {
   ASSISTANT_BROWSER_MAX_SITES,
+  ASSISTANT_PLAN_LABEL_APPROVE,
+  ASSISTANT_PLAN_LABEL_BROWSER,
+  ASSISTANT_PLAN_LABEL_CHECK,
+  ASSISTANT_PLAN_LABEL_DO_IT,
+  ASSISTANT_PLAN_LABEL_DONE,
+  ASSISTANT_PLAN_LABEL_OPEN,
+  ASSISTANT_PLAN_LABEL_PREPARE,
+  ASSISTANT_PLAN_LABEL_SHOW_FIELD,
   type AssistantPlanCard,
+  type AssistantPlanRun,
+  type AssistantPlanRunOutcome,
   type AssistantPlanStep,
   type AssistantPlanStepState,
   type AssistantProposalCard,
@@ -41,11 +64,20 @@ import { draftPaths, fillDraft } from "../context.ts";
 import { clearSpotlight, spotlight } from "../spotlight.ts";
 import { setupPath } from "~/lib/setupPath.ts";
 import { hasDesktop, invokeDesktop, isDesktopError } from "~/lib/desktop/desktop.ts";
-import { holdScope } from "~/lib/desktop/scopes.ts";
+import {
+  armFile,
+  identitySlot,
+  letGoPlan,
+  onHandedFile,
+  waitingFile,
+  type HandedFile,
+} from "~/lib/desktop/handoff.ts";
+import { holdScope, type StepUpload } from "~/lib/desktop/scopes.ts";
 import type { CardHandlers } from "./blocks.tsx";
 import { openInApp, type InAppTarget } from "./openInApp.ts";
 import { OutsideCard } from "./outside.tsx";
 import { onTurnDone, onWritten } from "./session.ts";
+import { isOpen, type TurnView } from "./turn.ts";
 import { writtenAfterOf } from "./taint.ts";
 import {
   beginFill,
@@ -101,6 +133,59 @@ const MOVE_ROUTE = {
 type Link = NonNullable<AssistantPlanStep["open"]>;
 
 const NO_PROPOSALS: ReadonlyMap<string, AssistantProposalCard> = new Map();
+const NO_RUNS: ReadonlyMap<string, TurnView> = new Map();
+
+/** A plan step's key among a thread's browser runs. */
+export const runKey = (plan: string, step: string): string => `${plan}\u0000${step}`;
+
+/** The outcome of a browser run that did its step, as the engine records it. */
+export const RAN: AssistantPlanRunOutcome = "done";
+
+/** What a step's buttons say while its browser run is live. */
+const RUNNING = "Working in your browser";
+
+/** The finished states whose body folds behind the step's title. */
+const FINISHED: ReadonlySet<AssistantPlanStepState> = new Set(["done", "not_needed", "skipped"]);
+
+/**
+ * Where step `into` takes a file a browser step downloads: the slot the file is
+ * held in and the page that takes it, from the engine's own binding (the setup
+ * field it names, or the agent its identity sheet's link names). Null for a
+ * step no browser step uploads into.
+ */
+function uploadOf(
+  plan: AssistantPlanCard,
+  into: AssistantPlanStep,
+  setup: string | null,
+): (StepUpload & { kind: string }) | null {
+  const from = plan.steps.find((s) => s.browser?.upload === into.id);
+  const target = into.open ? openInApp(into.open.href) : null;
+  if (!from?.browser || !target) return null;
+  const seat = target.query.seat;
+  const field = from.browser.field ?? (seat ? identitySlot(seat) : undefined);
+  const kind = setup ?? from.outside?.integration;
+  return field && kind
+    ? { kind, field, path: target.path, query: target.query, plan: plan.plan_id, step: into.id }
+    : null;
+}
+
+/** The file waiting for `slot`'s plan step, read again whenever one is handed over, saved or let go. */
+function useWaiting(
+  slot: { kind: string; field: string; plan: string; step: string } | null,
+): HandedFile | null {
+  return useSyncExternalStore(onHandedFile, () =>
+    slot ? waitingFile(slot.kind, slot.field, slot.plan, slot.step) : null,
+  );
+}
+
+/** Whether a step's run is drawn even where its body is not: live, or a change of it waiting. */
+export function runNeedsYou(run: TurnView | undefined): boolean {
+  return (
+    run !== undefined &&
+    (isOpen(run.phase) ||
+      run.cards.some((c) => c.card.type === "proposal" && c.card.proposal?.state === "proposed"))
+  );
+}
 
 /** The draft path a setup step's field is held under on its setup form. */
 function pathOf(kind: string, field: string): string | undefined {
@@ -123,18 +208,28 @@ function tainted(plan: AssistantPlanCard, id: string): boolean {
   return plan.taint !== undefined && (plan.revision === 1 || markOf(plan, id) !== undefined);
 }
 
-/** An earlier revision of a plan the thread also holds a later one of. */
-export function PlanUpdated({ title }: { title: string }) {
+/** A plan folded to one line: its title, and why it offers nothing. */
+function FoldedPlan({ title, why }: { title: string; why: string }) {
   return (
     <span className="plan-card-updated">
       <Text variant="caption" as="span">
         {title}
       </Text>
       <Text variant="caption" tone="secondary" as="span">
-        Updated below
+        {why}
       </Text>
     </span>
   );
+}
+
+/** An earlier revision of a plan the thread also holds a later one of. */
+export function PlanUpdated({ title }: { title: string }) {
+  return <FoldedPlan title={title} why="Updated below" />;
+}
+
+/** A plan a newer plan of the conversation replaced: one line, nothing to press. */
+export function PlanReplaced({ title }: { title: string }) {
+  return <FoldedPlan title={title} why="Replaced by a newer plan" />;
 }
 
 export function Plan({
@@ -142,12 +237,18 @@ export function Plan({
   card,
   on,
   proposals = NO_PROPOSALS,
+  runs = NO_RUNS,
+  drawRun,
 }: {
   cardId: string;
   card: AssistantPlanCard;
   on: CardHandlers;
   /** The proposals the thread holds, by id: a goal step's change is approved through its own. */
   proposals?: ReadonlyMap<string, AssistantProposalCard>;
+  /** The thread's newest browser run of each step, by [runKey]. */
+  runs?: ReadonlyMap<string, TurnView>;
+  /** Draws a step's browser run inside the step, with how the engine recorded its end. */
+  drawRun?: (turn: TurnView, run: AssistantPlanRun | undefined) => ReactNode;
 }) {
   const [plan, setPlan] = useState(card);
   const [local, setLocal] = useState<Local>(null);
@@ -185,6 +286,9 @@ export function Plan({
       setLocal((was) => (was?.state === "in_progress" ? null : was));
       void reload();
     });
+    // A HANDED FILE SAVED ON ITS PAGE (an agent's key on its identity sheet)
+    // may have done its step, which the engine reads in place.
+    const offHanded = onHandedFile(() => void reload());
     const focus = () => void reload();
     window.addEventListener("focus", focus);
     return () => {
@@ -193,9 +297,15 @@ export function Plan({
       offWritten();
       offDone();
       offFill();
+      offHanded();
       window.removeEventListener("focus", focus);
     };
   }, [reload]);
+
+  // A STOPPED PLAN lets go of every file held for its steps.
+  useEffect(() => {
+    if (plan.stopped) letGoPlan(plan.plan_id);
+  }, [plan.stopped, plan.plan_id]);
 
   // A STEP THE ENGINE NOW SAYS IS DONE ends what the drawer was doing to it,
   // and takes the ring off its field.
@@ -273,15 +383,25 @@ export function Plan({
     if (phone) window.setTimeout(() => !panelOpen.current && control.toggle(), FILL_SHOWN_MS);
   }
 
+  /** Offer the file a browser step downloaded for `step` to the page `step` opens. */
+  function offer(step: AssistantPlanStep): boolean {
+    const upload = uploadOf(plan, step, setup);
+    return upload !== null && armFile(upload.kind, upload.field, upload.plan, upload.step);
+  }
+
   function showField(step: AssistantPlanStep) {
     if (setup === null || !step.field) return;
+    // A FILE THE BROWSER STEP DOWNLOADED fills the field as the form opens.
+    const held = offer(step);
     goTo(step.open);
     spotlight({
       kind: setup,
       field: step.field,
-      label: "Ask Crewlet: paste your key here",
+      label: held
+        ? "Downloaded in your browser: check it, then save"
+        : "Ask Crewlet: paste your key here",
       tone: "accent",
-      pulse: false,
+      pulse: held,
       focus: true,
     });
   }
@@ -301,20 +421,25 @@ export function Plan({
       url: b.url,
     });
     const into = b.upload ? plan.steps.find((s) => s.id === b.upload) : undefined;
-    const target = into?.open ? openInApp(into.open.href) : null;
+    const upload = into ? uploadOf(plan, into, setup) : null;
     begun.then(
       ({ scopeId }) => {
         holdScope({
           scopeId,
-          kind: setup ?? step.outside?.integration ?? "",
-          upload:
-            into && target
-              ? { field: into.field ?? into.id, path: target.path, query: target.query }
-              : null,
+          kind: upload?.kind ?? setup ?? step.outside?.integration ?? "",
+          upload: upload
+            ? {
+                field: upload.field,
+                path: upload.path,
+                query: upload.query,
+                plan: upload.plan,
+                step: upload.step,
+              }
+            : null,
         });
         ask(
           { card_id: cardId, step: step.id, scope_id: scopeId },
-          `Do the plan step “${step.title}” in my browser.`,
+          { plan_id: plan.plan_id, step: step.id },
         );
       },
       (err: unknown) => {
@@ -340,8 +465,16 @@ export function Plan({
   const waiting = pendingFill();
   const proposalOf = (s: AssistantPlanStep) =>
     s.change?.proposal_id ? proposals.get(s.change.proposal_id) : undefined;
+  // A STEP'S BROWSER RUN, from the turn the engine bound to it: live while
+  // that turn is, and its buttons wait meanwhile.
+  const runOf = (s: AssistantPlanStep) => runs.get(runKey(plan.plan_id, s.id));
+  const running = (s: AssistantPlanStep) => {
+    const run = runOf(s);
+    return run !== undefined && isOpen(run.phase);
+  };
   const stateOf = (s: AssistantPlanStep): AssistantPlanStepState => {
     if (s.state === "done" || s.state === "not_needed") return s.state;
+    if (running(s)) return "in_progress";
     if (local?.step === s.id) return local.state;
     if (APPLYING.has(proposalOf(s)?.state ?? "")) return "in_progress";
     return setup !== null && waiting?.kind === setup && waiting.field === s.field
@@ -354,6 +487,21 @@ export function Plan({
   const current = plan.steps.find((s) =>
     ["next", "failed", "in_progress", "checking"].includes(stateOf(s)),
   );
+  // ONLY THE CURRENT STEP IS OPEN: a finished one folds behind its title, an
+  // optional one opens only once nothing else is left, and the rest are a line.
+  const opens = (s: AssistantPlanStep) => {
+    const state = stateOf(s);
+    return (
+      s.id === current?.id ||
+      FINISHED.has(state) ||
+      (current === undefined && state === "optional") ||
+      runNeedsYou(runOf(s))
+    );
+  };
+  const runIn = (s: AssistantPlanStep) => {
+    const run = runOf(s);
+    return run && drawRun ? drawRun(run, s.run) : undefined;
+  };
 
   return (
     <Card as="article" padding="md" className="plan-card" aria-label={plan.title}>
@@ -377,8 +525,19 @@ export function Plan({
           label: s.title,
           state: STATE[stateOf(s)],
           mark: markOf(plan, s.id),
-          description: s.where === "Crewlet" ? "In Crewlet" : `Outside · ${s.where}`,
-          body: plan.stopped ? undefined : (
+          description:
+            s.id !== current?.id
+              ? undefined
+              : s.where === "Crewlet"
+                ? "In Crewlet"
+                : `Outside · ${s.where}`,
+          // A STOPPED PLAN SHOWS NOTHING TO DO, but a run of it that needs the
+          // person (a hand-off, a change to approve) is still drawn.
+          body: plan.stopped ? (
+            runNeedsYou(runOf(s)) ? (
+              runIn(s)
+            ) : undefined
+          ) : !opens(s) ? undefined : (
             <StepBody
               step={s}
               state={stateOf(s)}
@@ -386,10 +545,16 @@ export function Plan({
               goal={setup === null}
               taint={plan.taint && tainted(plan, s.id) ? writtenAfterOf(plan.taint) : undefined}
               proposal={proposalOf(s)}
+              run={FINISHED.has(stateOf(s)) && !runNeedsYou(runOf(s)) ? undefined : runIn(s)}
+              inert={running(s) ? RUNNING : undefined}
+              upload={uploadOf(plan, s, setup)}
               act={{
                 do: () => doIt(s),
                 show: () => showField(s),
-                open: (link) => void goTo(link),
+                open: (link) => {
+                  offer(s);
+                  void goTo(link);
+                },
                 check: () => void move("check", s.id),
                 skip: () => void move("skip", s.id),
                 prepare: () => on.ask(`Prepare the "${s.title}" step of the plan "${plan.title}".`),
@@ -468,6 +633,9 @@ function StepBody({
   goal,
   taint,
   proposal,
+  run,
+  inert,
+  upload,
   act,
 }: {
   step: AssistantPlanStep;
@@ -480,18 +648,37 @@ function StepBody({
   taint: string | undefined;
   /** The thread's card for the step's prepared change. */
   proposal: AssistantProposalCard | undefined;
+  /** The step's browser run, drawn in the step. */
+  run: ReactNode;
+  /** Why the step's buttons wait (its browser run is live), or undefined. */
+  inert: string | undefined;
+  /** Where a file a browser step downloaded for this step is held, or null for none. */
+  upload: { kind: string; field: string; plan: string; step: string } | null;
   act: StepActs;
 }): ReactNode {
+  const held = useWaiting(upload);
   const written = taint && <Caption tone="secondary">{taint}</Caption>;
   if (state === "done" || state === "skipped" || state === "not_needed") {
     const said = step.check?.said && <Caption tone="secondary">{step.check.said}</Caption>;
-    return written || said ? (
+    const ran = step.run?.outcome === RAN && (
+      <Caption tone="secondary">Done in your browser: {step.run.said}</Caption>
+    );
+    return written || said || ran || run ? (
       <span className="plan-card-task">
         {written}
+        {ran}
         {said}
+        {run}
       </span>
     ) : null;
   }
+  // A FILE THE BROWSER STEP DOWNLOADED waits here, unsaved, for this step's page.
+  const ready = held && (
+    <Callout variant="info" title="Downloaded in your browser">
+      {held.name} is ready: this step opens it on its page, where you check it and save it with that
+      page's own button.
+    </Callout>
+  );
   const active = state !== "waiting";
   const text = step.text && <Caption>{step.text}</Caption>;
   const verify = step.verify && (
@@ -499,31 +686,42 @@ function StepBody({
   );
   const open = (link: Link | undefined) =>
     link && (
-      <Button size="small" variant="secondary" wrap onClick={() => act.open(link)}>
-        Open {link.label}
+      <Button
+        size="small"
+        variant={held ? "primary" : "secondary"}
+        wrap
+        onClick={() => act.open(link)}
+      >
+        {ASSISTANT_PLAN_LABEL_OPEN} {link.label}
       </Button>
     );
   // CHECKED BEFORE: the engine's state, which the drawer's own checking hides.
   const checked = step.state === "failed" || step.state === "checking";
   const check = (
-    <Button size="small" variant="secondary" loading={busy} onClick={act.check}>
+    <Button
+      size="small"
+      variant="secondary"
+      loading={busy}
+      disabledReason={inert}
+      onClick={act.check}
+    >
       {checked
-        ? "Check again"
+        ? `${ASSISTANT_PLAN_LABEL_CHECK} again`
         : step.kind === "check"
-          ? "Check"
+          ? ASSISTANT_PLAN_LABEL_CHECK
           : goal && step.check_spec
-            ? "I've done it, check"
+            ? `${ASSISTANT_PLAN_LABEL_DONE}, check`
             : goal
-              ? "I've done it"
+              ? ASSISTANT_PLAN_LABEL_DONE
               : step.kind === "outside"
-                ? "I've done it, check"
+                ? `${ASSISTANT_PLAN_LABEL_DONE}, check`
                 : step.field
-                  ? "Check"
-                  : "I've done it"}
+                  ? ASSISTANT_PLAN_LABEL_CHECK
+                  : ASSISTANT_PLAN_LABEL_DONE}
     </Button>
   );
   const skip = state === "optional" && (
-    <Button size="small" variant="ghost" onClick={act.skip}>
+    <Button size="small" variant="ghost" disabledReason={inert} onClick={act.skip}>
       Skip
     </Button>
   );
@@ -550,7 +748,7 @@ function StepBody({
                   loading={state === "in_progress"}
                   onClick={act.do}
                 >
-                  Do it
+                  {ASSISTANT_PLAN_LABEL_DO_IT}
                 </Button>
                 {skip}
               </Actions>
@@ -563,7 +761,7 @@ function StepBody({
       const decide =
         prepared === undefined || PREPARE_AGAIN.has(prepared) ? (
           <Button size="small" variant="primary" onClick={act.prepare}>
-            Prepare
+            {ASSISTANT_PLAN_LABEL_PREPARE}
           </Button>
         ) : prepared === "proposed" || APPLYING.has(prepared) ? (
           <Button
@@ -573,7 +771,7 @@ function StepBody({
             disabledReason={proposal ? undefined : "Its change is not in this conversation"}
             onClick={() => proposal && act.approve(proposal)}
           >
-            Approve
+            {ASSISTANT_PLAN_LABEL_APPROVE}
           </Button>
         ) : null;
       return (
@@ -598,10 +796,11 @@ function StepBody({
             Crewlet never sees the value.
           </Caption>
           {failed}
+          {ready}
           {active && (
             <Actions>
               <Button size="small" variant="primary" onClick={act.show}>
-                Show me the field
+                {ASSISTANT_PLAN_LABEL_SHOW_FIELD}
               </Button>
               {check}
               {skip}
@@ -633,11 +832,18 @@ function StepBody({
           {verify}
           {failed}
           {pending}
+          {run}
           {active && (
             <Actions>
               {act.inBrowser && (
-                <Button size="small" variant="primary" onClick={act.inBrowser}>
-                  Do this in my browser
+                <Button
+                  size="small"
+                  variant="primary"
+                  disabledReason={inert}
+                  loading={inert !== undefined}
+                  onClick={act.inBrowser}
+                >
+                  {ASSISTANT_PLAN_LABEL_BROWSER}
                 </Button>
               )}
               {check}
@@ -675,6 +881,7 @@ function StepBody({
           {verify}
           {failed}
           {pending}
+          {ready}
           {active && (
             <Actions>
               {open(step.open)}

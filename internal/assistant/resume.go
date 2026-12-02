@@ -174,15 +174,22 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	t.workOn(keep.Browser)
 	t.browserCalls = keep.BrowserCalls
 	var decision, screen string
-	_, browsing := browserCall(r)
+	call, browsing := browserCall(r)
 	switch {
 	case browsing:
 		upload := ""
-		if t.browser != nil {
-			upload = t.browser.UploadLabel
+		if b := t.browser; b != nil {
+			upload = b.UploadLabel
+			if r.Browser != nil {
+				b.Files += r.Browser.Held()
+			}
 		}
 		var over bool
-		if decision, over = browserResult(r, t.boundary, upload, t.readAnswer); over {
+		decision, over = browserResult(r, t.boundary, upload, t.readAnswer)
+		if call == wire.BrowserEnd {
+			decision = joinBlocks(decision, s.settleRun(ctx, t, t.browser, r.State))
+		}
+		if over {
 			t.browser = nil
 		}
 	case readsScreen(r):

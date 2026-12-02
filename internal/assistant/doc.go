@@ -154,7 +154,18 @@
 // turn approves itself and sends to the tab holding the scope once parked,
 // claimed once within [proposal.BrowserClaimWindow], and resumed by the tab's
 // report, the page fenced as a browser page at external trust. A file the
-// step downloads reaches the model by name only.
+// step downloads reaches the model by name only. The turn's record names its
+// plan step, so the drawer draws the run inside it; browser_end's outcome is
+// recorded on the plan's state once validated (settleRun), and an answer that
+// leaves the step open is sent back once (reviewBrowser).
+//
+// # The active plan
+//
+// A conversation's active plan is the plan of its newest plan card
+// ([plan.Active]). Each question reads it as it stands now (planNow): the
+// model is told the current step and its button in the card's own words, a
+// link that step already carries is answered without a card, and only that
+// plan's steps are worked in the browser.
 //
 // # The web, only through the engine (ADR-0151)
 //

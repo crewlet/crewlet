@@ -353,3 +353,39 @@ test("each entry's add link waits until Google can find the identity", () => {
     vi.useRealTimers();
   }
 });
+
+// A KEY A PLAN STEP DOWNLOADED IN THE DESKTOP BROWSER is handed to the sheet,
+// which takes it as if the person chose it, at the step that shows it, and
+// says who handed it over: saving it stays the person's press. Mutation: drop
+// `handed`, and the sheet opens at its first step with nothing chosen.
+test("a file a plan step downloaded is handed to the sheet, at the step that shows it", async () => {
+  const guide: AccessIdentityGuide = {
+    ...PLAY_GUIDE,
+    vendor: "Apple",
+    back: {
+      kind: "file",
+      accept: ".p8",
+      hint: [{ text: "The file Apple offered" }],
+      label: "Key ID",
+    },
+    make: undefined,
+  };
+  const onCheck = vi.fn();
+  render(
+    <LayerHost>
+      <IdentitySheet
+        seat={SEAT}
+        identity={{ ...NOT_ADDED, guide }}
+        guide={guide}
+        handed={{
+          file: new File(["-----BEGIN PRIVATE KEY-----"], "AuthKey_ABCDE12345.p8"),
+          from: "your browser",
+        }}
+        onClose={() => {}}
+        onCheck={onCheck}
+      />
+    </LayerHost>,
+  );
+  expect(await screen.findByText(/Handed over by your browser/)).toBeTruthy();
+  expect(onCheck).not.toHaveBeenCalled();
+});

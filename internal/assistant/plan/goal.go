@@ -138,6 +138,10 @@ type Binder interface {
 	// Check is a check as internal/check spells it, held to the company's
 	// targets and what the person may read, in its canonical form.
 	Check(ctx context.Context, spec map[string]any) (map[string]any, error)
+	// Upload reports whether step's page takes a file integration's vendor
+	// gives, as the engine reads that page's setup: an agent's identity
+	// sheet that takes one file (field ""), or the setup form's file field.
+	Upload(ctx context.Context, integration string, step wire.PlanStep) (field string, ok bool)
 	// Available refuses a kind this build cannot bind yet.
 	Available(kind wire.PlanStepKind) error
 }
@@ -348,7 +352,32 @@ func bindAll(ctx context.Context, g Goal, revision int) ([]wire.PlanStep, error)
 	if len(faults) > 0 {
 		return nil, &Faults{List: faults}
 	}
+	uploads(ctx, g.Binder, out)
 	return out, nil
+}
+
+// uploads names, on each outside step worked in a browser, the first later
+// step not yet claimed whose page takes the file that step's vendor gives
+// (ADR-0186), as the engine reads that page: a step's own words never name
+// where a file goes, and one page takes one step's file.
+func uploads(ctx context.Context, b Binder, steps []wire.PlanStep) {
+	claimed := map[string]bool{}
+	for i := range steps {
+		s := &steps[i]
+		if s.Browser == nil || s.Outside == nil {
+			continue
+		}
+		for _, later := range steps[i+1:] {
+			if claimed[later.ID] {
+				continue
+			}
+			if field, ok := b.Upload(ctx, s.Outside.Integration, later); ok {
+				s.Browser.Upload, s.Browser.Field = later.ID, field
+				claimed[later.ID] = true
+				break
+			}
+		}
+	}
 }
 
 // bind is s bound to what the engine holds, and its faults.
@@ -481,13 +510,18 @@ type Facts struct {
 	Proposals map[uuid.UUID]wire.ProposalState
 	// Setups are the integrations whose setup has every required step done.
 	Setups map[string]bool
+	// Ready are the crewlet steps whose page's outcome the engine reads in
+	// place now (an agent's identity that works), by step id.
+	Ready map[string]bool
 }
 
 // Evaluate is a goal plan's card with each step's state computed from where
 // the person took it and from facts read now. A change is done once its
 // proposal applied and failed when it failed; one declined, expired or
 // stale is next again. A check still in progress at the vendor is checking.
-// The first step not done, skipped or already so is next.
+// A step with no check is done by the person's word, a browser run that
+// ended it done, or, for a crewlet step, its outcome read in place. The
+// first step not done, skipped or already so is next.
 func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire.PlanCard {
 	out := card
 	out.Stopped = state.Stopped
@@ -495,9 +529,12 @@ func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire
 	next := false
 	for i := range out.Steps {
 		s := &out.Steps[i]
-		s.Check = nil
+		s.Check, s.Run = nil, nil
 		if c, ok := state.Checks[s.ID]; ok {
 			s.Check = &c
+		}
+		if r, ok := state.Runs[s.ID]; ok && s.Browser != nil {
+			s.Run = &r
 		}
 		done, failed, pending := false, false, false
 		switch s.Kind {
@@ -513,11 +550,13 @@ func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire
 		case wire.PlanCheckStep:
 			done, failed, pending = checked(s.Check)
 		case wire.PlanOutside, wire.PlanCrewlet:
-			// A STEP WITH A CHECK IS DONE BY IT; one with none by the person's word.
+			// A STEP WITH A CHECK IS DONE BY IT; one with none by the person's
+			// word, its browser run's validated end, or what it sets up read now.
 			if s.CheckSpec != nil {
 				done, failed, pending = checked(s.Check)
 			} else {
-				done = s.Check != nil && s.Check.Outcome == wire.PlanCheckAttested
+				done = (s.Check != nil && s.Check.Outcome == wire.PlanCheckAttested) ||
+					(s.Run != nil && s.Run.Outcome == wire.PlanRunDone) || f.Ready[s.ID]
 			}
 		case wire.PlanSetup:
 			done = f.Setups[s.Integration]

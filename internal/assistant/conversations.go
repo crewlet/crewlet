@@ -149,7 +149,7 @@ func (s *Service) render(t assistantdomain.Transcript, reader iam.Principal) wir
 	}
 	out.Turns = make([]wire.TurnOutcome, 0, len(t.Turns))
 	for _, turn := range t.Turns {
-		outcome := wire.TurnOutcome{TurnID: turn.ID, State: turn.State}
+		outcome := wire.TurnOutcome{TurnID: turn.ID, State: turn.State, Browser: turn.Browser}
 		if code := wire.ErrorCode(turn.ErrorCode); code.Valid() {
 			outcome.Error = &wire.ErrorEvent{Code: code, Message: code.Sentence()}
 		}

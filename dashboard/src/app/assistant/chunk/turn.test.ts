@@ -754,7 +754,7 @@ describe("a reloaded transcript's ended turns", () => {
               retryable: false,
             },
           },
-          { turn_id: "t3", state: "completed" },
+          { turn_id: "t3", state: "completed", browser: { plan_id: "p1", step: "make-key" } },
         ],
       },
     });
@@ -762,6 +762,12 @@ describe("a reloaded transcript's ended turns", () => {
       ["awdwad", "stopped", null],
       ["Add a role", "failed", "model_timeout"],
       ["Agents?", "completed", null],
+    ]);
+    // THE ENGINE'S RECORD OF A BROWSER RUN'S STEP, which the live send carried too.
+    expect(view.turns.map((t) => t.browser ?? null)).toEqual([
+      null,
+      null,
+      { plan_id: "p1", step: "make-key" },
     ]);
   });
 });

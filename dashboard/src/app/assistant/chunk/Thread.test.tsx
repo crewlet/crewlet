@@ -357,3 +357,272 @@ test("an answer works out its reads and mentions once while its words and cards 
   expect(newest.openHere).toHaveBeenCalledOnce();
   expect(first.openHere).not.toHaveBeenCalled();
 });
+
+/** A conversation of `turns`, drawn. */
+function drawTurns(turns: TurnView[]) {
+  return render(
+    <Router>
+      <Thread
+        view={{ ...EMPTY, id: "c1", turns }}
+        now={Date.parse("2026-10-24T09:41:05Z")}
+        on={on}
+        opened={new Set()}
+        onRetry={() => {}}
+        onReconnect={() => {}}
+      />
+    </Router>,
+  );
+}
+
+const keysPage = "https://appstoreconnect.apple.com/access/integrations/api";
+
+/** A goal plan whose one step at the vendor links the key page. */
+const keyPlan = {
+  card_id: "plan-card",
+  message_id: "m1",
+  card: {
+    type: "plan",
+    plan: {
+      plan_id: "plan-1",
+      source: "goal",
+      title: "Give the SRE agent its key",
+      from: "Composed by Ask Crewlet",
+      revision: 1,
+      stopped: false,
+      steps: [
+        {
+          id: "make-key",
+          title: "Generate a team key at Apple",
+          where: "App Store Connect",
+          kind: "outside",
+          state: "next",
+          outside: {
+            integration: "app_store_connect",
+            place: "api_keys",
+            root: "console",
+            path: "access/integrations/api",
+            declared: true,
+            label: ["App Store Connect", "Integrations"],
+            url: keysPage,
+            host: "appstoreconnect.apple.com",
+          },
+        },
+      ],
+    },
+  },
+} as AssistantCardEvent;
+
+/** A vendor link card to `url`, on the turn's message `message`. */
+const linkTo = (id: string, message: string, url: string) =>
+  ({
+    card_id: id,
+    message_id: message,
+    card: {
+      type: "open_outside",
+      open_outside: {
+        integration: "app_store_connect",
+        place: "api_keys",
+        root: "console",
+        path: "access/integrations/api",
+        declared: true,
+        label: ["App Store Connect", "Integrations"],
+        url,
+        host: "appstoreconnect.apple.com",
+      },
+    },
+  }) as AssistantCardEvent;
+
+const answered = (key: string, message: string, cards: AssistantCardEvent[]): TurnView => ({
+  ...turn,
+  key,
+  id: key,
+  phase: "completed",
+  question: `Question ${key}`,
+  replies: [{ id: message, text: `Answer ${key}.` }],
+  cards,
+});
+
+// THE PLAN IS WHERE THE PERSON ACTS: a vendor link the active plan's step
+// already carries is not drawn as a card of its own, and the same link drawn
+// twice in a thread is drawn once. Mutation: draw every link card, and the
+// count goes up.
+test("a link the active plan carries is not drawn again, and a repeated link is drawn once", () => {
+  const other = "https://appstoreconnect.apple.com/access/users";
+  drawTurns([
+    answered("t1", "m0", [linkTo("l0", "m0", other)]),
+    answered("t2", "m1", [keyPlan]),
+    answered("t3", "m3", [linkTo("l1", "m3", keysPage), linkTo("l2", "m3", other)]),
+  ]);
+  expect(screen.getAllByRole("link", { name: /Open in new tab/ })).toHaveLength(2);
+});
+
+// A RUN IN THE DESKTOP BROWSER IS ITS STEP'S: the thread draws no bubble and no
+// turn for it, and the step draws it. Mutation: draw it as a turn, and its
+// question's bubble is back.
+test("a turn worked in the desktop browser is drawn in its plan step, never as a question", () => {
+  const run: TurnView = {
+    ...answered("t3", "m3", []),
+    question: "Do the plan step in my browser.",
+    browser: { plan_id: "plan-1", step: "make-key" },
+  };
+  drawTurns([answered("t2", "m1", [keyPlan]), run]);
+  expect(screen.queryByText("Do the plan step in my browser.")).toBeNull();
+  expect(screen.queryByText("Answer t3.")).not.toBeNull();
+});
+
+// A RUN'S OTHER CARDS STAY WHERE THEY CAME: a plan the run revised is the
+// plan's newest card, drawn whole, while the earlier one folds. Mutation:
+// draw nothing of a run outside its step, and the plan disappears.
+test("a plan revision a browser run drew stays in the thread", () => {
+  const revised = {
+    ...keyPlan,
+    card_id: "plan-card-2",
+    message_id: "m3",
+    card: {
+      ...keyPlan.card,
+      plan: {
+        ...keyPlan.card.plan!,
+        revision: 2,
+        revised: { reason: "the key is per agent" },
+        title: "Give the SRE agent its own key",
+      },
+    },
+  } as AssistantCardEvent;
+  const run: TurnView = {
+    ...answered("t3", "m3", [revised]),
+    browser: { plan_id: "plan-1", step: "make-key" },
+  };
+  drawTurns([answered("t2", "m1", [keyPlan]), run]);
+  expect(screen.getByText("Updated below")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Give the SRE agent its own key" })).toBeTruthy();
+});
+
+// THE DRAWER HIDES WHAT THE ENGINE DOES: only the current step's link of the
+// active plan as last drawn, so a link to a later step's page, which the
+// engine still shows, is drawn. Mutation: hide every step's links, and the
+// later step's link card is gone.
+test("only the active plan's current step's links are hidden", () => {
+  const usersPage = "https://appstoreconnect.apple.com/access/users";
+  const twoSteps = {
+    ...keyPlan,
+    card: {
+      ...keyPlan.card,
+      plan: {
+        ...keyPlan.card.plan!,
+        steps: [
+          keyPlan.card.plan!.steps[0]!,
+          {
+            ...keyPlan.card.plan!.steps[0]!,
+            id: "invite",
+            title: "Invite the agent",
+            state: "waiting",
+            outside: { ...keyPlan.card.plan!.steps[0]!.outside!, url: usersPage },
+          },
+        ],
+      },
+    },
+  } as AssistantCardEvent;
+  drawTurns([
+    answered("t2", "m1", [twoSteps]),
+    answered("t3", "m3", [linkTo("l1", "m3", keysPage), linkTo("l2", "m3", usersPage)]),
+  ]);
+  const hrefs = screen
+    .getAllByRole("link", { name: /Open in new tab/ })
+    .map((l) => l.getAttribute("href"));
+  // THE KEY PAGE ONCE, in its current step; THE LATER STEP'S PAGE as its own card.
+  expect(hrefs.filter((h) => h === keysPage)).toHaveLength(1);
+  expect(hrefs.filter((h) => h === usersPage)).toHaveLength(1);
+});
+
+// A TURN PARKED ON A BROWSER CALL IS THE PERSON'S TURN, never a finished one:
+// with no plan in the thread to draw it, its chip says so. Mutation: draw a
+// parked browser turn as waiting for an approval it has no card for.
+test("a turn parked on a browser hand-off reads as the person's turn in the browser", () => {
+  drawTurns([
+    {
+      ...turn,
+      phase: "awaiting_approval",
+      steps: [
+        {
+          ...running,
+          tool: "browser_handoff",
+          label: "Your turn in your browser: Sign in to Apple.",
+          state: "waiting",
+        },
+      ],
+    },
+  ]);
+  expect(screen.getByText("Your turn in your browser")).toBeTruthy();
+  expect(screen.queryByText(/^Done/)).toBeNull();
+});
+
+// A REPLACED PLAN'S RUN KEEPS ITS CHANGE APPROVABLE: no step draws it, so the
+// thread does. Mutation: leave a run's proposals to its step whatever its
+// plan, and the card is gone.
+test("a browser run of a replaced plan keeps its change in the thread", () => {
+  const newer = {
+    ...keyPlan,
+    card_id: "plan-card-2",
+    message_id: "m5",
+    card: {
+      ...keyPlan.card,
+      plan: { ...keyPlan.card.plan!, plan_id: "plan-2", title: "A newer plan" },
+    },
+  } as AssistantCardEvent;
+  const change = {
+    card_id: "prop-1",
+    message_id: "m3",
+    card: {
+      type: "proposal",
+      proposal: {
+        proposal_id: "p-run",
+        scope: "company",
+        tool: "create_task",
+        title: "File the follow-up",
+        changes: [],
+        digest: `sha256:${"0".repeat(64)}`,
+        expires_at: "2099-01-01T00:00:00Z",
+        state: "proposed",
+        approve_label: "Approve",
+      },
+    },
+  } as unknown as AssistantCardEvent;
+  const run: TurnView = {
+    ...answered("t3", "m3", [change]),
+    browser: { plan_id: "plan-1", step: "make-key" },
+  };
+  drawTurns([answered("t2", "m1", [keyPlan]), run, answered("t5", "m5", [newer])]);
+  expect(screen.getByText("Replaced by a newer plan")).toBeTruthy();
+  expect(screen.getByText("File the follow-up")).toBeTruthy();
+});
+
+// A REPLACED PLAN'S LIVE RUN STILL SAYS THE PERSON'S TURN: no step draws it, so
+// the thread draws its hand-off. Mutation: draw only its cards, and the
+// hand-off is gone.
+test("a live browser run of a replaced plan still shows its hand-off", () => {
+  const newer = {
+    ...keyPlan,
+    card_id: "plan-card-2",
+    message_id: "m5",
+    card: {
+      ...keyPlan.card,
+      plan: { ...keyPlan.card.plan!, plan_id: "plan-2", title: "A newer plan" },
+    },
+  } as AssistantCardEvent;
+  const run: TurnView = {
+    ...answered("t3", "m3", []),
+    phase: "awaiting_approval",
+    steps: [
+      {
+        ...running,
+        tool: "browser_handoff",
+        label: "Your turn in your browser: Sign in to Apple.",
+        state: "waiting",
+      },
+    ],
+    browser: { plan_id: "plan-1", step: "make-key" },
+  };
+  drawTurns([answered("t2", "m1", [keyPlan]), answered("t5", "m5", [newer]), run]);
+  expect(screen.getByText("Replaced by a newer plan")).toBeTruthy();
+  expect(screen.getByText("Sign in to Apple.")).toBeTruthy();
+});

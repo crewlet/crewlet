@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/assistant"
@@ -149,6 +150,18 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	if !o.scripted() {
 		meter.inner, meter.key = o.Model, o.ModelKey
 	}
+	var before []Round
+	for i, e := range c.Earlier {
+		for j, r := range e.Script {
+			id := fmt.Sprintf("earlier-%d-%d-%s", i, j, r.Call)
+			if r.Call != "" {
+				before = append(before, Call(id, r.Call, r.Args))
+			} else {
+				before = append(before, Say(r.Say))
+			}
+		}
+	}
+	model := &phased{earlier: NewModel(before...), final: meter}
 	handler, err := c.handler()
 	if err != nil {
 		return Trial{}, err
@@ -158,7 +171,7 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 		return Trial{}, err
 	}
 	rig, err := Assemble(RigOptions{Person: &person, Company: c.Instructions.under(company),
-		Models: &Models{Provider: meter, Key: meter.key, Search: c.Search}, Catalogue: tools,
+		Models: &Models{Provider: model, Key: meter.key, Search: c.Search}, Catalogue: tools,
 		Acts: c.Person.Acts, Handler: handler, Instructions: c.Instructions.person()})
 	if err != nil {
 		return Trial{}, err
@@ -174,9 +187,21 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	// TITLED, so the turn's only rounds are its own: an untitled
 	// conversation asks the model for a title once it is answered.
 	rig.Store.Seed(rig.Person.ID, rig.Conversation, c.Name)
+	for i, e := range c.Earlier {
+		name := fmt.Sprintf("%s-earlier-%d", c.Name, i)
+		earlier, startErr := rig.Svc.Start(ctx, assistant.TurnStart{Person: rig.Person,
+			Conversation: rig.Conversation, Key: Key(name), Input: e.Question, Read: rig.Grant(name)})
+		if startErr != nil {
+			return Trial{}, fmt.Errorf("earlier[%d]: %w", i, startErr)
+		}
+		if _, awaitErr := rig.Await(ctx, earlier.TurnID, 0, turnPatience); awaitErr != nil {
+			return Trial{}, fmt.Errorf("earlier[%d]: %w", i, awaitErr)
+		}
+	}
+	model.on.Store(true)
 	accepted, err := rig.Svc.Start(ctx, assistant.TurnStart{Person: rig.Person,
 		Conversation: rig.Conversation, Key: Key(c.Name), Input: c.Question, Page: c.page,
-		Read: rig.Grant(c.Name), Mode: c.Mode})
+		Read: rig.Grant(c.Name), Mode: c.Mode, DesktopBrowser: c.DesktopBrowser})
 	if err != nil {
 		return Trial{}, err
 	}
@@ -510,6 +535,23 @@ func (m *measured) Complete(ctx context.Context, req llm.Request) (*llm.Completi
 		m.tokens += c.InputTokens + c.OutputTokens
 	}
 	return c, err
+}
+
+// phased answers the earlier turns from their scripts, then the case's own
+// question from final, which alone is measured.
+type phased struct {
+	earlier *Model
+	final   llm.Provider
+	on      atomic.Bool
+}
+
+func (p *phased) Model() string { return p.final.Model() }
+
+func (p *phased) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
+	if !p.on.Load() {
+		return p.earlier.Complete(ctx, req)
+	}
+	return p.final.Complete(ctx, req)
 }
 
 func (m *measured) read() (int, int, []time.Duration) {

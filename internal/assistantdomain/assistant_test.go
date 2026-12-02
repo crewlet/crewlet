@@ -2,6 +2,7 @@ package assistantdomain_test
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -227,6 +228,39 @@ func TestAPageTitleTheWireTakesIsOneATurnStores(t *testing.T) {
 		Conversation: n.conversation(c, ""), Turn: uuid.New(), Page: over,
 	}); !errors.Is(err, assistantdomain.ErrInvalid) {
 		t.Errorf("a chip title past the wire's bound opens a turn: %v", err)
+	}
+}
+
+// A TURN NAMES THE PLAN STEP IT WORKED IN A BROWSER, AND ONLY THAT TURN
+// (ADR-0186): the binding is applied with the turn's open and read back with
+// its row, so a reload draws the turn inside its step; an ordinary turn names
+// none, and a binding with no step is refused. Mutation: drop the columns from
+// the applier or the reader, and this fails.
+func TestATurnNamesThePlanStepItWorkedInABrowser(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	conversation := n.conversation(c, "")
+	bound, plan := uuid.New(), uuid.New()
+	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
+		Conversation: conversation, Turn: bound, Node: n.id,
+		Browser: &wire.TurnBrowser{PlanID: plan, Step: "make-key"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := n.reader.Turn(t.Context(), c.Owner, bound); err != nil || row.Browser == nil ||
+		*row.Browser != (wire.TurnBrowser{PlanID: plan, Step: "make-key"}) {
+		t.Errorf("the bound turn reads back %+v, %v; want its plan step", row.Browser, err)
+	}
+	plain := n.openTurn(c, n.conversation(c, ""))
+	if row, err := n.reader.Turn(t.Context(), c.Owner, plain); err != nil || row.Browser != nil {
+		t.Errorf("an ordinary turn reads back %+v, %v; want no plan step", row.Browser, err)
+	}
+	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
+		Conversation: n.conversation(c, ""), Turn: uuid.New(),
+		Browser: &wire.TurnBrowser{PlanID: plan},
+	}); !errors.Is(err, assistantdomain.ErrInvalid) {
+		t.Errorf("a binding with no step opens a turn: %v", err)
 	}
 }
 
@@ -1016,5 +1050,31 @@ func TestACardInAnEarlierShapeIsReadAsANotice(t *testing.T) {
 	}
 	if types["brief"] != 2 || types["proposal"] != 1 || len(adds) != 3 {
 		t.Fatalf("counted %+v, want the earlier brief once per read and the proposal once", adds)
+	}
+}
+
+// A PLAN STATE KEEPS WHAT A NEWER BUILD WROTE: the plans are sealed text no
+// record version sees, so a move this build makes during a rolling upgrade
+// writes back every key it cannot read, and a key it knows wins over a
+// carried copy. Mutation: decode into the struct alone, and the newer key is
+// dropped on the next write.
+func TestAPlanStateCarriesTheKeysANewerBuildWrote(t *testing.T) {
+	t.Parallel()
+	var state assistantdomain.PlanState
+	if err := json.Unmarshal([]byte(`{"stopped":true,"later":{"step":"a"}}`), &state); err != nil {
+		t.Fatal(err)
+	}
+	state.Skipped = []string{"b"}
+	out, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back map[string]json.RawMessage
+	if err := json.Unmarshal(out, &back); err != nil {
+		t.Fatal(err)
+	}
+	if string(back["later"]) != `{"step":"a"}` || string(back["stopped"]) != "true" ||
+		string(back["skipped"]) != `["b"]` {
+		t.Errorf("the plan state wrote back %s, want the newer key kept beside the known ones", out)
 	}
 }

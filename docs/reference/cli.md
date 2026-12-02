@@ -2809,7 +2809,12 @@ page:                             # optional: the page chip, as the dashboard se
   screen: spend
   title: Spend
   source_revision: spend@1
+earlier:                          # optional: turns asked first, each played from its own
+  - question: Show me the plan    #   script whatever -model says, so the question follows
+    script:                       #   the same history every time
+      - say: Here is the plan.
 question: Who spent the most tokens this week?
+desktop_browser: true             # optional: asked from the desktop app, whose browser works a plan step
 search: true                      # optional: the model can search the web (search_web)
 scripted_only: true               # optional: -model skips it (below)
 mode: ask                         # ask (default) or brief, which needs the page

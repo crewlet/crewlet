@@ -96,8 +96,10 @@ type PlanStep struct {
 	// Outside is the vendor page an outside step is taken at.
 	Outside *OpenOutsideCard `json:"outside,omitempty"`
 	// Browser is how the outside step is worked in the person's desktop
-	// browser, absent for any other step.
+	// browser, absent for any other step; Run is how its latest run there
+	// ended it, absent before one ended it through browser_end.
 	Browser *PlanBrowser `json:"browser,omitempty"`
+	Run     *PlanRun     `json:"run,omitempty"`
 	// Copy are the values the person copies to the vendor (an identity's
 	// email and the role to give it).
 	Copy []PlanCopy `json:"copy,omitempty"`
@@ -251,6 +253,20 @@ var PlanCheckOutcomes = []PlanCheckOutcome{PlanCheckDone, PlanCheckMissing, Plan
 // Valid reports whether o is an outcome this build knows.
 func (o PlanCheckOutcome) Valid() bool { return slices.Contains(PlanCheckOutcomes, o) }
 
+// The plan card's own words for a step's buttons, which the model names when
+// it tells the person what to press; the drawer draws exactly these
+// (contract/assistant.ts). Open is followed by the link's label.
+const (
+	PlanLabelBrowser   = "Do this in my browser"
+	PlanLabelDone      = "I've done it"
+	PlanLabelShowField = "Show me the field"
+	PlanLabelPrepare   = "Prepare"
+	PlanLabelApprove   = "Approve"
+	PlanLabelDoIt      = "Do it"
+	PlanLabelCheck     = "Check"
+	PlanLabelOpen      = "Open"
+)
+
 // PlanSetupIntegration is [PlanCard.Setup] for an integration.
 const PlanSetupIntegration = "integration"
 
@@ -306,6 +322,14 @@ func (p *PlanCard) validate() error {
 		}
 		if s.Browser != nil {
 			if err := s.Browser.validate(); err != nil {
+				return err
+			}
+		}
+		if s.Run != nil && s.Browser == nil {
+			return fmt.Errorf("%w: only a step worked in a browser has a run", ErrInvalid)
+		}
+		if s.Run != nil {
+			if err := s.Run.Validate(); err != nil {
 				return err
 			}
 		}

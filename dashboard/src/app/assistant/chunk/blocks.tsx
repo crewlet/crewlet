@@ -27,7 +27,9 @@
  * this build cannot draw is a sentence saying so.
  */
 
-import { type ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
+import { scopesOfTurn } from "~/lib/desktop/scopes.ts";
+import { onWaiting, waitingIn, type BrowserWaiting } from "~/lib/desktop/waiting.ts";
 import {
   BriefCard,
   Button,
@@ -38,6 +40,9 @@ import {
   Prose,
   ReceiptStrip,
   RefusalCard,
+  StepList,
+  Text,
+  ThinkingIndicator,
   type ChangeListRow,
   type ProposalState,
   type ReceiptStripTone,
@@ -54,13 +59,17 @@ import {
   type AssistantBriefCard,
   type AssistantCardEvent,
   type AssistantErrorCard,
+  type AssistantPlanCard,
+  type AssistantPlanRun,
+  type AssistantPlanStep,
   type AssistantProposalCard,
   type AssistantStepEvent,
   type AssistantTableCard,
+  type AssistantTurnBrowser,
 } from "~/contract/assistant.ts";
 import { narrowCard } from "~/protocol/assistantWire.ts";
 import { OutsideCard } from "./outside.tsx";
-import { Plan, PlanUpdated } from "./plan.tsx";
+import { Plan, PlanReplaced, PlanUpdated, RAN, runKey } from "./plan.tsx";
 import { statusLabel } from "~/lib/work.ts";
 import { ASSISTANT_WORDS, renderMarkdown } from "~/lib/markdown.ts";
 import { fmtCount, fmtDateTime, fmtDuration, fmtElapsed, fmtExact, fmtTime } from "~/lib/format.ts";
@@ -75,7 +84,7 @@ import { DraftFile } from "./DraftFile.tsx";
 import { drawPhrase, drawValue } from "./changeValue.tsx";
 import { phraseText } from "./phrase.ts";
 import { Phrase, Phrases } from "./refs.tsx";
-import type { ProposalLocal, TurnPhase, TurnView } from "./turn.ts";
+import { isOpen, proposalOf, type ProposalLocal, type TurnPhase, type TurnView } from "./turn.ts";
 import { cautionOf } from "./taint.ts";
 import { recordWord } from "../brief.ts";
 
@@ -226,8 +235,21 @@ export function runChipOf(
       return { state, title: "Working", meta: fmtElapsed(elapsed) };
     case "applying":
       return { state, title: "Applying", meta: stepMeta(taken) };
-    case "awaiting_approval":
+    case "awaiting_approval": {
+      // PARKED ON A BROWSER CALL, with no card to approve: the person's turn
+      // is in the browser, never a finished turn.
+      const browser = turn.steps.findLast(
+        (s) => s.state === "waiting" && BROWSER_TOOLS.has(s.tool),
+      );
+      if (browser && !turn.cards.some((c) => proposalOf(c)?.state === "proposed")) {
+        const title =
+          browser.tool === "browser_handoff"
+            ? "Your turn in your browser"
+            : "Waiting for your browser";
+        return { state, title, meta: stepMeta(taken) };
+      }
       return { state, title: "Waiting for your approval", meta: stepMeta(taken) };
+    }
     case "completed": {
       // A TURN READ BACK FROM ITS TRANSCRIPT carries no duration; the time
       // since it was asked is not how long it ran, so it says Done alone.
@@ -516,10 +538,10 @@ export interface CardHandlers extends ProposalHandlers {
   /** Ask a question in this conversation: a brief's follow-up, or its ask action. */
   ask: (question: string) => void;
   /**
-   * Work one outside plan step in the desktop browser (ADR-0186), shown in
-   * the thread as `words`; absent where the drawer cannot ask one.
+   * Work one outside plan step in the desktop browser (ADR-0186), drawn inside
+   * that step; absent where the drawer cannot ask one.
    */
-  askInBrowser?: (request: AssistantBrowserRequest, words: string) => void;
+  askInBrowser?: (request: AssistantBrowserRequest, step: AssistantTurnBrowser) => void;
   /** Undo a page change from its receipt. */
   undo: (actionId: string) => void;
 }
@@ -802,8 +824,8 @@ function Brief({ brief, on }: { brief: AssistantBriefCard; on: CardHandlers }) {
 
 /**
  * An open in app card, opened while its page is the one showing: "Opened" once
- * pressed, and said to be open already where the person was there before, so
- * Open here is never a press that changes nothing.
+ * pressed, and not drawn where the person was there before, so Open here is
+ * never a press that changes nothing.
  */
 function OpenTarget({
   title,
@@ -819,6 +841,9 @@ function OpenTarget({
   // A PAGE THAT TAKES ITS ARRIVAL OFF THE ADDRESS (a form's `open=`) is still
   // the one opened, so an opened card asks for its path alone.
   const showing = useIsShowing(target.path, opened ? {} : target.query);
+  // ALREADY OPEN BESIDE THE CONVERSATION before anything was pressed: a card
+  // that would only say so offers nothing, and is not drawn.
+  if (showing && !opened) return null;
   return (
     <OpenInAppCard
       icon={<LayoutDashboardGlyph size="md" />}
@@ -827,36 +852,214 @@ function OpenTarget({
       href={hrefOf(target.path, target.query)}
       onOpenHere={onOpenHere}
       state={showing ? "opened" : "ready"}
-      labels={showing && !opened ? ALREADY_OPEN : undefined}
     />
   );
 }
 
-/** The card's words for a page that was showing before anything was pressed. */
-const ALREADY_OPEN = { opened: "Open", openedNotice: "Already open beside this conversation." };
-
-/** What a plan card reads from the whole thread: each plan's latest card, and the proposals. */
+/** What a plan card reads from the whole thread: each plan's latest card, its runs, and the proposals. */
 export interface ThreadPlans {
   /** The card holding each plan's highest revision, by plan id. */
   latest: ReadonlyMap<string, string>;
   /** Every proposal card the thread holds, by proposal id. */
   proposals: ReadonlyMap<string, AssistantProposalCard>;
+  /**
+   * The conversation's active plan: the plan of its newest plan card, by the
+   * engine's own rule (`plan.Active`). Every other plan is replaced.
+   */
+  active: string | null;
+  /** The newest turn worked in the desktop browser for each plan step, by [runKey]. */
+  runs: ReadonlyMap<string, TurnView>;
+  /**
+   * The vendor pages and screens the active plan's current step links, by
+   * [linkKey], as the plan was last drawn: the engine's own rule
+   * (`turn.planCarries`), none for a plan stopped or done.
+   */
+  carried: ReadonlySet<string>;
 }
 
-/** The thread's plans and proposals, from its cards in the order they came. */
-export function threadPlansOf(cards: Iterable<AssistantCardEvent>): ThreadPlans {
+/** A link card's target, by which one link is told from another; null for any other card. */
+export function linkKey(card: AssistantCardEvent["card"]): string | null {
+  if (card.type === "open_outside" && card.open_outside) return `outside:${card.open_outside.url}`;
+  if (card.type === "open_in_app" && card.open_in_app) return `app:${card.open_in_app.link.href}`;
+  return null;
+}
+
+/** The targets a plan step links: its vendor page, its screen and its change's screen. */
+function stepLinks(step: AssistantPlanStep): string[] {
+  return [
+    step.outside && `outside:${step.outside.url}`,
+    step.open && `app:${step.open.href}`,
+    step.change?.screen && `app:${step.change.screen.href}`,
+  ].filter((k): k is string => typeof k === "string");
+}
+
+/** The thread's plans, runs and proposals, from its cards and turns in the order they came. */
+export function threadPlansOf(
+  cards: Iterable<AssistantCardEvent>,
+  turns: readonly TurnView[] = [],
+): ThreadPlans {
   const latest = new Map<string, string>();
   const revision = new Map<string, number>();
+  const plansBy = new Map<string, AssistantPlanCard>();
   const proposals = new Map<string, AssistantProposalCard>();
+  let active: string | null = null;
   for (const event of cards) {
     const { plan, proposal } = event.card;
-    if (event.card.type === "plan" && plan && plan.revision >= (revision.get(plan.plan_id) ?? 0)) {
-      latest.set(plan.plan_id, event.card_id);
-      revision.set(plan.plan_id, plan.revision);
+    if (event.card.type === "plan" && plan) {
+      active = plan.plan_id;
+      if (plan.revision >= (revision.get(plan.plan_id) ?? 0)) {
+        latest.set(plan.plan_id, event.card_id);
+        revision.set(plan.plan_id, plan.revision);
+        plansBy.set(plan.plan_id, plan);
+      }
     }
     if (event.card.type === "proposal" && proposal) proposals.set(proposal.proposal_id, proposal);
   }
-  return { latest, proposals };
+  const runs = new Map<string, TurnView>();
+  for (const turn of turns) {
+    if (turn.browser) runs.set(runKey(turn.browser.plan_id, turn.browser.step), turn);
+  }
+  const drawn = active === null ? undefined : plansBy.get(active);
+  const current = drawn?.stopped
+    ? undefined
+    : drawn?.steps.find(
+        (s) => s.state === "next" || s.state === "failed" || s.state === "checking",
+      );
+  const carried = new Set(current ? stepLinks(current) : []);
+  return { latest, proposals, active, runs, carried };
+}
+
+/**
+ * The link cards a thread does not draw: one whose target the active plan's
+ * steps link (the plan is where the person acts), and a repeat of a link
+ * drawn earlier in the thread. Read from the thread's own cards alone, so a
+ * reload, a second tab and the live stream hide the same ones.
+ */
+export function hiddenLinks(
+  cards: Iterable<AssistantCardEvent>,
+  plans: ThreadPlans,
+): ReadonlySet<string> {
+  const seen = new Set<string>();
+  const hidden = new Set<string>();
+  for (const event of cards) {
+    const key = linkKey(event.card);
+    if (key === null) continue;
+    if (plans.carried.has(key) || seen.has(key)) hidden.add(event.card_id);
+    seen.add(key);
+  }
+  return hidden;
+}
+
+/** The tools a turn works the desktop browser with. */
+const BROWSER_TOOLS: ReadonlySet<string> = new Set([
+  "browser_read",
+  "browser_act",
+  "browser_handoff",
+  "browser_end",
+]);
+
+/** What a browser hand-off's step says before the person's cue. */
+const HANDOFF_CUE = /^Your turn in your browser: /;
+
+/** What the desktop app says the person's turn in its browser is, for a turn's scope in this tab. */
+function useBrowserWaiting(turn: string): BrowserWaiting | null {
+  return useSyncExternalStore(onWaiting, () => {
+    const scope = scopesOfTurn(turn)[0];
+    return scope ? waitingIn(scope) : null;
+  });
+}
+
+/**
+ * A plan step's run in the desktop browser, drawn inside the step (ADR-0186)
+ * from the turn the engine bound to it: what it did as its steps, a wait on
+ * the person as Your turn, a change it prepared as its card, and how it ended,
+ * by the engine's record of its end where it made one, else in the turn's words.
+ */
+export function RunInStep({
+  turn,
+  run,
+  on,
+  plans,
+}: {
+  turn: TurnView;
+  run: AssistantPlanRun | undefined;
+  on: CardHandlers;
+  plans: ThreadPlans | undefined;
+}) {
+  const live = isOpen(turn.phase);
+  const steps = stepListOf(turn.steps, false);
+  const waiting = live
+    ? turn.steps.findLast((s) => s.state === "waiting" || s.state === "running")
+    : undefined;
+  // THE PERSON'S TURN IN THE BROWSER, as the app says it for this run's scope;
+  // the hand-off's own step says it where the app does not.
+  const app = useBrowserWaiting(turn.id);
+  const cue = waiting?.tool === "browser_handoff" ? waiting.label.replace(HANDOFF_CUE, "") : null;
+  const handoff =
+    live && app === "approval"
+      ? "Allow the step in your browser."
+      : cue !== null
+        ? cue
+        : live && app === "handoff"
+          ? "Finish in your browser, then press Continue there."
+          : null;
+  const asking = turn.cards.filter((c) => {
+    const p = proposalOf(c);
+    return p !== null && p.scope !== "browser";
+  });
+  const waitsOn = asking.map(proposalOf).find((p) => p?.state === "proposed");
+  const recorded = run?.turn_id === turn.id ? run : undefined;
+  const words = turn.replies.at(-1)?.text.trim() ?? "";
+  return (
+    <span className="plan-card-run">
+      {steps.length > 0 ? <StepList label="In your browser" steps={steps} /> : null}
+      {handoff !== null ? (
+        <Callout variant="info" title="Your turn">
+          {handoff}
+        </Callout>
+      ) : waitsOn ? (
+        <Callout variant="info" title="Your turn">
+          {`Approve “${waitsOn.title}” below.`}
+        </Callout>
+      ) : live ? (
+        <ThinkingIndicator
+          status={turn.stopping ? "Stopping" : (waiting?.label ?? "Working in your browser")}
+        />
+      ) : null}
+      {asking.map((event) => (
+        <CardBlock
+          key={event.card_id}
+          event={event}
+          local={turn.proposals[proposalOf(event)!.proposal_id]}
+          on={on}
+          opened={false}
+          plans={plans}
+        />
+      ))}
+      {live ? null : recorded?.outcome === RAN ? (
+        <Text variant="caption" tone="secondary" as="span">
+          Done in your browser: {recorded.said}
+        </Text>
+      ) : turn.refusal ? (
+        <Callout variant="warning" title="Not started in your browser">
+          {turn.refusal.sentence}
+        </Callout>
+      ) : turn.error ? (
+        <Callout variant="danger" title="Not done in your browser">
+          {turn.error.message}
+        </Callout>
+      ) : turn.phase === "stopped" || turn.phase === "expired" ? (
+        <Callout variant="neutral" title="Stopped in your browser">
+          {words || "Nothing more was done there. Press the step's button to start it again."}
+        </Callout>
+      ) : (
+        <Callout variant="warning" title="Not done in your browser">
+          {recorded?.said ??
+            (words || "The step needs you: do it here, or try it in your browser again.")}
+        </Callout>
+      )}
+    </span>
+  );
 }
 
 /** One card of an answer, drawn as the design system's component for its kind. */
@@ -923,12 +1126,25 @@ export function CardBlock({
     case "open_outside":
       return <OutsideCard card={card.open_outside} />;
     case "plan": {
-      // A LATER REVISION IN THE THREAD replaces this one, which folds to a line.
+      // A LATER REVISION IN THE THREAD replaces this one, which folds to a line,
+      // as does a plan a newer plan of the conversation replaced.
       const latest = plans?.latest.get(card.plan.plan_id);
       if (latest !== undefined && latest !== event.card_id) {
         return <PlanUpdated title={card.plan.title} />;
       }
-      return <Plan cardId={event.card_id} card={card.plan} on={on} proposals={plans?.proposals} />;
+      if (plans && plans.active !== null && plans.active !== card.plan.plan_id) {
+        return <PlanReplaced title={card.plan.title} />;
+      }
+      return (
+        <Plan
+          cardId={event.card_id}
+          card={card.plan}
+          on={on}
+          proposals={plans?.proposals}
+          runs={plans?.runs}
+          drawRun={(turn, run) => <RunInStep turn={turn} run={run} on={on} plans={plans} />}
+        />
+      );
     }
     case "error": {
       const { refusal, phrase } = card.error;

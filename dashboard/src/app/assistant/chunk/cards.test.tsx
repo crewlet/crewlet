@@ -702,12 +702,13 @@ test("Open here on another page goes there, naming the card it was pressed on", 
   );
 });
 
-// A CARD WHOSE PAGE IS ALREADY SHOWING says so, with no button that would
-// change nothing. Mutation: draw it ready and Open here is back.
-test("a card whose page is already showing says it is open, with no Open here", () => {
+// A CARD WHOSE PAGE IS ALREADY SHOWING is not drawn: it could only say so, and
+// no button on it would change anything. Mutation: draw it, and this fails.
+test("a card whose page is already showing is not drawn: it would offer nothing", () => {
   drawOpen("#/company/integrations/google_cloud", false);
   expect(screen.queryByRole("button", { name: "Open here" })).toBeNull();
-  expect(screen.getByText("Already open beside this conversation.")).toBeDefined();
+  expect(screen.queryByText(/beside this conversation/)).toBeNull();
+  expect(screen.queryByText(/Google Cloud/)).toBeNull();
 });
 
 // A PRESSED CARD READS OPENED WHILE ITS PAGE SHOWS, and offers Open here again

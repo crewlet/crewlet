@@ -45,6 +45,7 @@ import type {
   AssistantStatusEvent,
   AssistantStepEvent,
   AssistantTranscript,
+  AssistantTurnBrowser,
 } from "~/contract/assistant.ts";
 import { ASSISTANT_ACTION_CONTEXT_INVALIDATE } from "~/contract/assistant.ts";
 import type { AssistantNarrowFrame } from "~/protocol/assistantWire.ts";
@@ -184,6 +185,12 @@ export interface TurnView {
   refusal: SendRefusal | null;
   /** A stop is on its way. */
   stopping: boolean;
+  /**
+   * The plan step the turn works in the desktop browser, from the request
+   * this tab sent or the engine's record of it: the drawer draws the turn
+   * inside that step, never as a question of the person's.
+   */
+  browser?: AssistantTurnBrowser;
 }
 
 /** Why the conversation's stream stopped for good, as the drawer says it. */
@@ -246,6 +253,7 @@ export type TurnEvent =
       attachments: AssistantFileRef[];
       mode: AssistantTurnMode;
       at: string;
+      browser?: AssistantTurnBrowser;
     }
   | { type: "created"; id: string; title: string }
   | { type: "accepted"; key: string; turnId: string; afterSeq: number }
@@ -460,6 +468,7 @@ function fromTranscript(transcript: AssistantTranscript): TurnView[] {
         error: open?.turn_id === message.turn_id ? null : (ended?.error ?? null),
         refusal: null,
         stopping: false,
+        ...(ended?.browser ? { browser: ended.browser } : {}),
       };
       turns.set(message.turn_id, turn);
     }
@@ -535,6 +544,7 @@ export function reduce(view: ConversationView, event: TurnEvent): ConversationVi
             error: null,
             refusal: null,
             stopping: false,
+            ...(event.browser ? { browser: event.browser } : {}),
           },
         ],
       };

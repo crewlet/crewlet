@@ -17,8 +17,9 @@
  *
  * The page as the app answered it (its address, title, snapshot and outline,
  * cut to the engine's bound), or the app's refusal code, and the names of the
- * files the step put on its form since the last report. Never a file's bytes:
- * those went from the app to the form (`app/desktop.ts`) and nowhere else.
+ * files the step downloaded since the last report: on their page's field, held
+ * for the plan's upload step, or left for Downloads. Never a file's bytes: those
+ * went from the app to this tab (`app/desktopSteps.ts`) and nowhere else.
  */
 
 import {
@@ -38,7 +39,14 @@ import {
 import { clipUtf8 } from "~/lib/clip.ts";
 import type { BrowserAction } from "~/lib/desktop/bridge.ts";
 import { hasDesktop, invokeDesktop, isDesktopError } from "~/lib/desktop/desktop.ts";
-import { endScope, noteFile, scopeEnded, scopesOfTurn, takeFiles } from "~/lib/desktop/scopes.ts";
+import {
+  endScope,
+  noteFile,
+  scopeEnded,
+  scopesOfTurn,
+  takeFiles,
+  type FileList,
+} from "~/lib/desktop/scopes.ts";
 import { versioned } from "~/protocol/assistant.ts";
 import { RestError } from "~/protocol/rest.ts";
 import { sendOnce, sendReport } from "./pageActions.ts";
@@ -226,16 +234,18 @@ export async function takeBrowserAction(
   if (answered === null || endsStep(action.name, answer)) void endScope(scopeId);
   const named = [
     ...files.attached.map((n) => ["attached", reportedName(n)] as const),
+    ...files.ready.map((n) => ["ready", reportedName(n)] as const),
     ...files.downloaded.map((n) => ["downloaded", reportedName(n)] as const),
   ];
   for (const [list, name] of named.slice(ASSISTANT_BROWSER_MAX_FILES))
     noteFile(scopeId, list, name);
   const sent = named.slice(0, ASSISTANT_BROWSER_MAX_FILES);
-  const attached = sent.filter(([list]) => list === "attached").map(([, n]) => n);
-  const downloads = sent.filter(([list]) => list === "downloaded").map(([, n]) => n);
+  const listed = (list: FileList) => sent.filter(([l]) => l === list).map(([, n]) => n);
+  const [attached, ready, downloads] = [listed("attached"), listed("ready"), listed("downloaded")];
   const browser: AssistantBrowserReport = {
     ...answer,
     ...(attached.length > 0 ? { attached } : {}),
+    ...(ready.length > 0 ? { ready } : {}),
     ...(downloads.length > 0 ? { downloads } : {}),
   };
   // THE APP'S ANSWER IS ITS OWN STATEMENT. A report the engine never heard

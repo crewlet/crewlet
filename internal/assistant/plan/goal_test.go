@@ -56,6 +56,13 @@ func (binder) Check(_ context.Context, spec map[string]any) (map[string]any, err
 	return spec, nil
 }
 
+// Upload takes a file on an agent's identity sheet at the integration, and
+// on no other page.
+func (binder) Upload(_ context.Context, integration string, step wire.PlanStep) (string, bool) {
+	return "", step.Open != nil && step.Open.Screen == "integration-agent-action" &&
+		strings.Contains(step.Open.Href, "/"+integration+"?") && strings.HasSuffix(step.Open.Href, "do=identity")
+}
+
 func (binder) Available(kind wire.PlanStepKind) error {
 	if kind == wire.PlanWait {
 		return errors.New("not available yet")
@@ -355,5 +362,113 @@ func TestACheckDecidesItsStep(t *testing.T) {
 		if got := state(c.outside, c.check); got != c.want {
 			t.Errorf("outside %q, check %q: %s, want %s", c.outside, c.check, got, c.want)
 		}
+	}
+}
+
+// identityBinder is [binder] whose screens include an agent's identity sheet
+// at GitHub, which takes the vendor's file.
+type identityBinder struct{ binder }
+
+func (identityBinder) InApp(_ context.Context, open map[string]any) (*wire.Link, error) {
+	if open["screen"] == "integration-agent-action" {
+		return &wire.Link{Label: "Release's identity", Screen: "integration-agent-action",
+			Href: "#/company/integrations/github?tab=agents&seat=release&do=identity"}, nil
+	}
+	return &wire.Link{Label: "Budgets", Screen: "budgets", Href: "#/company/budgets"}, nil
+}
+
+// keySteps make a key at GitHub, look at budgets, then hand the key in on the
+// agent's identity sheet.
+func keySteps() []plan.GoalStep {
+	return []plan.GoalStep{
+		{ID: "make-key", Title: "Make the release agent's key", Kind: wire.PlanOutside,
+			Open:   map[string]any{"integration": "github", "root": "repo", "which": "acme/web"},
+			Verify: "The key is listed on the page."},
+		{ID: "budgets", Title: "Look at the budgets", Kind: wire.PlanCrewlet,
+			Open: map[string]any{"screen": "budgets"}, Text: "Hand the key in on the identity sheet."},
+		{ID: "hand-in", Title: "Hand the key in", Kind: wire.PlanCrewlet,
+			Open: map[string]any{"screen": "integration-agent-action", "kind": "github",
+				"handle": "release", "action": "identity"}},
+	}
+}
+
+// A GOAL PLAN'S BROWSER STEP HANDS ITS FILE TO THE LATER STEP WHOSE PAGE TAKES
+// IT, as the engine reads that page (ADR-0186): the agent's identity sheet,
+// never a step whose words only say so. Mutation: bind a goal plan's browser
+// step with no upload, or take the first later step, and this fails.
+func TestAGoalPlansBrowserStepHandsItsFileToTheStepWhosePageTakesIt(t *testing.T) {
+	t.Parallel()
+	g := goal(keySteps())
+	g.Binder = identityBinder{}
+	card, err := plan.Compose(t.Context(), g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	b := card.Steps[0].Browser
+	if b == nil || b.Upload != "hand-in" || b.Field != "" {
+		t.Errorf("the key step's browser = %+v, want its file handed to the identity sheet's step", b)
+	}
+	plain, err := plan.Compose(t.Context(), goal(keySteps()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := plain.Steps[0].Browser; b == nil || b.Upload != "" {
+		t.Errorf("with no page taking a file the key step's browser = %+v, want no upload", b)
+	}
+}
+
+// A GOAL STEP WITH NO CHECK IS DONE BY ITS BROWSER RUN'S VALIDATED END, AND A
+// CREWLET STEP BY WHAT IT SETS UP READ IN PLACE. A run that ended not done
+// leaves its step next; one that ended done moves the plan on, and the
+// identity sheet's step is done once the engine reads the identity working.
+// Mutation: ignore the run or the ready fact in Evaluate, and this fails.
+func TestAGoalStepIsDoneByItsRunOrByWhatItSetsUpReadInPlace(t *testing.T) {
+	t.Parallel()
+	g := goal(keySteps())
+	g.Binder = identityBinder{}
+	card, err := plan.Compose(t.Context(), g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := uuid.New()
+	state := func(o wire.PlanRunOutcome) assistantdomain.PlanState {
+		return assistantdomain.PlanState{Runs: map[string]wire.PlanRun{
+			"make-key": {TurnID: turn, Outcome: o, Said: "Key made."}}}
+	}
+	notDone := plan.Evaluate(card, state(wire.PlanRunNotDone), plan.Facts{})
+	if s := notDone.Steps[0]; s.State != wire.PlanNext || s.Run == nil || s.Run.Outcome != wire.PlanRunNotDone {
+		t.Errorf("after a run not done the key step is %s with %+v, want next", s.State, s.Run)
+	}
+	done := plan.Evaluate(card, state(wire.PlanRunDone), plan.Facts{})
+	if done.Steps[0].State != wire.PlanDone || done.Steps[1].State != wire.PlanNext {
+		t.Errorf("after a run done the steps are %s, %s, want done then next", done.Steps[0].State,
+			done.Steps[1].State)
+	}
+	ready := plan.Evaluate(card, state(wire.PlanRunDone), plan.Facts{Ready: map[string]bool{"hand-in": true}})
+	if ready.Steps[2].State != wire.PlanDone {
+		t.Errorf("with its identity working the hand-in step is %s, want done", ready.Steps[2].State)
+	}
+}
+
+// ONE PAGE TAKES ONE STEP'S FILE: of two key steps before one identity sheet,
+// the first claims it and the second uploads nowhere. Mutation: let every key
+// step take the first page that takes a file, and both name the one sheet.
+func TestOnePageTakesOneBrowserStepsFile(t *testing.T) {
+	t.Parallel()
+	steps := keySteps()
+	second := steps[0]
+	second.ID, second.Title = "make-second-key", "Make a second key"
+	g := goal(append([]plan.GoalStep{steps[0], second}, steps[1:]...))
+	g.Binder = identityBinder{}
+	card, err := plan.Compose(t.Context(), g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first, again := card.Steps[0].Browser, card.Steps[1].Browser; first == nil || again == nil ||
+		first.Upload != "hand-in" || again.Upload != "" {
+		t.Errorf("the key steps' uploads are %+v and %+v, want the sheet claimed once", first, again)
 	}
 }

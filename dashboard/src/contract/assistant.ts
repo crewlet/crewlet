@@ -828,6 +828,8 @@ export interface AssistantPlanStep {
   outside?: AssistantOpenOutsideCard;
   /** How an outside step is worked in the person's desktop browser. */
   browser?: AssistantPlanBrowser;
+  /** How the step's latest browser run ended it, once the engine validated its end. */
+  run?: AssistantPlanRun;
   copy?: AssistantPlanCopy[];
   check?: AssistantPlanCheck;
   /** The page in Crewlet the step is taken on. */
@@ -847,9 +849,41 @@ export interface AssistantPlanStep {
 interface AssistantPlanBrowser {
   sites: string[];
   url: string;
-  /** The plan step whose form field takes a file the step downloads. */
+  /** The plan step whose page takes a file the step downloads. */
   upload?: string;
+  /** The setup form's field there; absent where that page is an agent's identity sheet. */
+  field?: string;
 }
+
+/** How a step's browser run ended it: the turn, its outcome and its one line. */
+export interface AssistantPlanRun {
+  turn_id: string;
+  outcome: AssistantPlanRunOutcome;
+  said: string;
+  /** When the engine recorded it, RFC 3339. */
+  at: string;
+  /** The identity the step's upload page kept when a done run ended, which the new one replaces. */
+  replaces?: string;
+}
+
+/** Whether a browser run did its step. */
+export type AssistantPlanRunOutcome = "done" | "not_done";
+
+/** The plan step a turn worked in the desktop browser; the drawer draws the turn inside it. */
+export interface AssistantTurnBrowser {
+  plan_id: string;
+  step: string;
+}
+
+/** The plan card's words for a step's buttons, which Ask Crewlet names when it says what to press. */
+export const ASSISTANT_PLAN_LABEL_BROWSER = "Do this in my browser";
+export const ASSISTANT_PLAN_LABEL_DONE = "I've done it";
+export const ASSISTANT_PLAN_LABEL_SHOW_FIELD = "Show me the field";
+export const ASSISTANT_PLAN_LABEL_PREPARE = "Prepare";
+export const ASSISTANT_PLAN_LABEL_APPROVE = "Approve";
+export const ASSISTANT_PLAN_LABEL_DO_IT = "Do it";
+export const ASSISTANT_PLAN_LABEL_CHECK = "Check";
+export const ASSISTANT_PLAN_LABEL_OPEN = "Open";
 
 /** A value the person copies to the vendor. */
 interface AssistantPlanCopy {
@@ -1062,6 +1096,8 @@ export interface AssistantTurnRequest {
   attachments?: string[];
   /** Work one outside plan step in the desktop browser, under the scope the person's click started. */
   browser?: AssistantBrowserRequest;
+  /** Asked from the desktop app, whose browser works a plan step from its button: words only, never tools. */
+  desktop_browser?: boolean;
 }
 
 /** A plan card, one outside step on it, and the desktop scope the step is worked under. */
@@ -1126,6 +1162,8 @@ export interface AssistantBrowserReport {
   snapshot_id?: string;
   outline?: string;
   attached?: string[];
+  /** Files the tab holds for the plan's upload step, not yet saved there. */
+  ready?: string[];
   downloads?: string[];
 }
 
@@ -1207,6 +1245,8 @@ interface AssistantTurnOutcome {
   state: AssistantDoneEvent["state"];
   /** The turn-level failure it ended with, in its code's sentence. */
   error?: AssistantErrorEvent;
+  /** The plan step the turn worked in the desktop browser, drawn inside that step. */
+  browser?: AssistantTurnBrowser;
 }
 
 /** One message in a transcript. */

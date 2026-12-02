@@ -32,6 +32,11 @@ type TurnRequest struct {
 	// under the scope their click started; its input is empty, because the
 	// engine words the question from the step.
 	Browser *BrowserRequest `json:"browser,omitempty"`
+	// DesktopBrowser says the person asks from the Crewlet desktop app,
+	// whose browser can work a plan's outside step from that step's own
+	// button. It changes the words the model is given, never its tools: a
+	// browser tool is offered only on a turn bound by [Browser].
+	DesktopBrowser bool `json:"desktop_browser,omitempty"`
 }
 
 // TurnInput is the person's question.
@@ -204,6 +209,9 @@ type TurnOutcome struct {
 	// Error is the turn-level failure it ended with, in its code's sentence
 	// ([ErrorCode.Sentence]); absent for a turn that did not fail.
 	Error *ErrorEvent `json:"error,omitempty"`
+	// Browser is the plan step the turn worked in the person's desktop
+	// browser, absent for any other turn: the drawer draws it in that step.
+	Browser *TurnBrowser `json:"browser,omitempty"`
 }
 
 // Message is one message in a transcript.

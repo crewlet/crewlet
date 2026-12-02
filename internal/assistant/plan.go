@@ -139,7 +139,8 @@ func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdoma
 	if card.Source == wire.PlanFromSetup {
 		return s.buildPlan(ctx, read, card.PlanID, card.Kind, state)
 	}
-	facts := plan.Facts{Proposals: proposalStates(t), Setups: map[string]bool{}}
+	facts := plan.Facts{Proposals: proposalStates(t), Setups: map[string]bool{},
+		Ready: s.readyFacts(ctx, read, card, state)}
 	for _, step := range card.Steps {
 		if step.Kind != wire.PlanSetup || step.Integration == "" {
 			continue

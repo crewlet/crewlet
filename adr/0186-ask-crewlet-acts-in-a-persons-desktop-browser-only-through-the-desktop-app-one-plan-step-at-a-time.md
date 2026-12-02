@@ -23,6 +23,12 @@
   - `internal/assistant/wire.TestTheTabEndsABrowserStepOnTheEnginesEndingCodes`
   - `internal/assistant.TestABoundTurnKeepsItsStepAcrossResumesUpToItsCallBudget`
   - `internal/assistantdomain.TestTheAssistantDomainIsACertifiedDomain`
+  - `internal/assistantdomain.TestATurnNamesThePlanStepItWorkedInABrowser`
+  - `internal/assistant.TestABrowserStepIsDoneOnlyOnAnEndTheEngineValidated`
+  - `internal/assistant.TestAnAnswerLeavingItsBrowserStepOpenIsSentBack`
+  - `internal/assistant.TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool`
+  - `internal/assistant.TestAReplacedPlanIsNotWorkedInTheBrowser`
+  - `internal/assistant/plan.TestAGoalPlansBrowserStepHandsItsFileToTheStepWhosePageTakesIt`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -38,8 +44,11 @@ the person's say over every risky step there.
   the person's click started in the app (`browser.begin`). The engine reads the
   plan as the person and binds the step itself: its sites are the vendor's own
   hosts (`internal/outside`), at most five, and its first page the step's
-  engine-built page. Only a bound turn is offered the browser tools, the scope
-  is never an argument the model sees or writes, and no tool takes an address.
+  engine-built page, on the conversation's active plan (the plan of its newest
+  plan card). Only a bound turn is offered the browser tools, the scope is
+  never an argument the model sees or writes, and no tool takes an address. A
+  question asked from the desktop app may say so, which changes the words the
+  model is given about the step's button and never its tools.
 - **A browser call is the page's to run.** Each call is a browser-scope
   proposal the turn records and approves itself, sent once the turn has parked
   to the tab holding the scope, which claims it exactly once across tabs
@@ -57,6 +66,16 @@ the person's say over every risky step there.
   turn. A Stop takes back a call no tab has claimed. A turn makes at most
   sixty browser calls across its resumes, and its model reads only the
   newest page it read.
+- **The run is the step's.** The bound turn's record names its plan and step,
+  so the drawer draws the run inside that step (its calls, a wait on the
+  person, a change it prepares, how it ended), never as a question of the
+  person's. A segment that answers while its step is still open is sent back
+  once to hand the page over or end the step.
+- **A step is done only on an end the engine validated.** `browser_end` says
+  `done` or `not_done` with one line; the engine records it on the plan's
+  state, and a step that yields a file is recorded done only once a file
+  reached the person's tab during the run. Any other ending (a hand-off left,
+  a refusal, a stop, an error) leaves the step current with its buttons.
 - **The tab and the engine end a step together.** The step ends on any
   answer to `browser_end` and on a refusal whose code ends the scope
   (`unavailable`, `cancelled`, the dashboard's `ASSISTANT_BROWSER_ENDING_CODES`):
@@ -74,11 +93,17 @@ the person's say over every risky step there.
   engine's secret redaction alone, so a token a vendor shows once in page text
   can reach the model; the vendor steps this targets deliver their secrets as
   downloads, which never reach it, and the app withholds password fields.
-- **A file the step downloads goes to the form, never the model.** The desktop
-  app hands it to the dashboard alone, which puts it on the plan step's own
-  hand-off field, as a person choosing it would, and tells the app it took it;
-  the person saves it with the form's button (ADR-0183). A file no field of the
-  tab takes stays with the app, which saves it to the person's Downloads. The
+- **A file the step downloads goes to the plan's next page that takes it,
+  never the model.** The engine names that step from the page's own setup as
+  the person reads it (a setup form's file field, an agent's identity sheet),
+  never from a step's words. The desktop app hands the file to the dashboard
+  alone, which asks the app to keep its copy meanwhile and holds the file,
+  for its plan and for at most the app's hold, until that step's own button
+  opens its form or sheet with the file in place, as a person choosing it
+  would; the person saves it with that
+  page's own button (ADR-0183), and only then is the app told it was taken. A
+  file no step takes stays with the app, which saves it to the person's
+  Downloads, as it does a held one the person has not saved in time. The
   report names the file and where it went, and the model reads the name
   fenced as the site's.
 

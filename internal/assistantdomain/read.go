@@ -196,6 +196,9 @@ type Turn struct {
 	ErrorCode     string
 	TraceID       string
 	Page          *wire.PageChip
+	// Browser is the plan step the turn worked in the person's desktop
+	// browser, nil for any other turn.
+	Browser *wire.TurnBrowser
 }
 
 // Message is one message, opened.
@@ -900,7 +903,7 @@ func eachRow(ctx context.Context, tx *sql.Tx, query string, args []any,
 // order.
 const turnColumns = `id, conversation_id, owner_id, seq, state, node, started_at,
 	ended_at, prompt_version, model, provider_key, steps, input_tokens, output_tokens,
-	cache_read, error_code, trace_id, page_title_sealed, page_screen`
+	cache_read, error_code, trace_id, page_title_sealed, page_screen, browser_plan, browser_step`
 
 // scanTurn reads one turn.
 func (r *Reader) scanTurn(row rowScanner) (Turn, error) {
@@ -909,12 +912,20 @@ func (r *Reader) scanTurn(row rowScanner) (Turn, error) {
 		id, conversation, owner, state string
 		started, ended                 int64
 		pageTitle, pageScreen          string
+		browserPlan, browserStep       string
 	)
 	if err := row.Scan(&id, &conversation, &owner, &t.Seq, &state, &t.Node, &started,
 		&ended, &t.PromptVersion, &t.Model, &t.ProviderKey, &t.Steps, &t.InputTokens,
 		&t.OutputTokens, &t.CacheRead, &t.ErrorCode, &t.TraceID, &pageTitle,
-		&pageScreen); err != nil {
+		&pageScreen, &browserPlan, &browserStep); err != nil {
 		return Turn{}, err
+	}
+	if browserPlan != "" {
+		plan, err := uuid.Parse(browserPlan)
+		if err != nil {
+			return Turn{}, fmt.Errorf("assistantdomain: turn %s's browser plan: %w", id, err)
+		}
+		t.Browser = &wire.TurnBrowser{PlanID: plan, Step: browserStep}
 	}
 	var err error
 	if t.ID, t.Conversation, t.Owner, err = parseThree(id, conversation, owner); err != nil {

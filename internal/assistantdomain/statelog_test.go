@@ -252,6 +252,12 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 				Digest: "sha256:" + hex64("d"), OpKey: "suite-key", CardSealed: "sealed-card",
 				SourceRevision: "scope-1", ExpiresAt: suiteStamped,
 			})
+	case "TurnOpened.Browser":
+		return rawRecordAt(0, assistantdomain.KindConversation, "carrying", "suite", "carrying",
+			assistantdomain.OpTurnOpened, assistantdomain.TurnOpened{
+				Turn: "turn", Owner: "suite", Seq: 1,
+				Browser: &wire.TurnBrowser{PlanID: uuid.New(), Step: "make-key"},
+			})
 	}
 	return nil, fmt.Errorf("no suite record carries %s: add one here with its row", field.Name)
 }

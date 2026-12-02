@@ -336,6 +336,10 @@ type TurnStart struct {
 	// Browser works one outside plan step in the person's desktop browser
 	// ([wire.TurnRequest.Browser]); Input is then empty.
 	Browser *wire.BrowserRequest
+	// DesktopBrowser is the person asking from the desktop app, whose
+	// browser works a plan step from its button: words only, never a tool
+	// ([wire.TurnRequest.DesktopBrowser]).
+	DesktopBrowser bool
 }
 
 // TurnID is the turn a question asked under the operation key starts: the
@@ -550,7 +554,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		t.workOn(browser)
 		t.subjects = append(t.subjects, browser.Integration)
 	}
-	t.question = ts.Input
+	t.question, t.desktop = ts.Input, ts.DesktopBrowser
 	t.seePerson(history.Messages, input, ts.Page)
 	t.brief.on = briefing
 	var chip *wire.PageChip
@@ -567,9 +571,13 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		t.cancel(nil)
 		s.hub.Forget(id)
 	}
+	var bound *wire.TurnBrowser
+	if browser != nil {
+		bound = &wire.TurnBrowser{PlanID: browser.Plan, Step: browser.Step}
+	}
 	if _, openErr := s.records.OpenTurn(ctx, t.write().Step("open"), assistantdomain.NewTurn{
 		Conversation: ts.Conversation, Turn: id, Node: s.node, PromptVersion: t.promptVersion(),
-		Model: provider.Model(), ProviderKey: key, TraceID: traceOf(ctx), Page: chip,
+		Model: provider.Model(), ProviderKey: key, TraceID: traceOf(ctx), Page: chip, Browser: bound,
 	}); errors.Is(openErr, assistantdomain.ErrTurnOpen) {
 		// THE SAME KEY IS THE SAME TURN, decided by the record: an attempt
 		// that raced its first one (on another node) starts nothing.
@@ -622,6 +630,11 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		Attachments: refsOf(attached), ReadsImages: len(images) > 0}
 	if browser != nil {
 		in.Browser = browserBlock(browser)
+	}
+	if !briefing {
+		var active *wire.PlanCard
+		in.Plan, active = s.planNow(ctx, ts.Read, history, ts.DesktopBrowser, browser != nil)
+		t.onPlan(active)
 	}
 	if c != nil {
 		in.Company, in.Zone = c.Name, c.Location()

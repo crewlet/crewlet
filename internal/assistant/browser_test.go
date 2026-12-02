@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -77,10 +78,19 @@ func (a *ascRig) writes() []string {
 // drawn, whose next rounds are rounds, and the plan card's id.
 func browserRig(t *testing.T, rounds ...evals.Round) (*assistanttest.Rig, *ascRig, uuid.UUID) {
 	t.Helper()
+	return browserRigWith(t, nil, rounds...)
+}
+
+// browserRigWith is [browserRig] whose turns are also offered extra.
+func browserRigWith(t *testing.T, extra []string, rounds ...evals.Round) (*assistanttest.Rig, *ascRig, uuid.UUID) {
+	t.Helper()
 	rig := &ascRig{}
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
 	tools := []catalog.Tool{assistanttest.Tool(t, catalog.StartSetupPlanTool),
 		assistanttest.Tool(t, catalog.CreateTaskTool)}
+	for _, name := range extra {
+		tools = append(tools, assistanttest.Tool(t, name))
+	}
 	f := assistanttest.NewRig(t, evals.RigOptions{Tools: tools, Handler: rig.handle, Person: &admin,
 		Acts: []string{catalog.CreateTaskTool},
 		Rounds: append([]evals.Round{evals.Call("p1", catalog.StartSetupPlanTool,
@@ -238,14 +248,27 @@ func browse(t *testing.T, f *assistanttest.Rig, card uuid.UUID, name string) (wi
 	return accepted, f.Follow(accepted.TurnID, 0)
 }
 
+// resumed are the browser calls [resumeBrowser] has reported, by id.
+var resumed sync.Map
+
 // resumeBrowser hands the parked turn the browser's report of its last
 // proposal, as the tab's report would.
 func resumeBrowser(t *testing.T, f *assistanttest.Rig, turn uuid.UUID, state wire.ProposalState,
 	report *wire.BrowserReport, failure *wire.Failure) []wire.Frame {
 
 	t.Helper()
-	ps := f.Store.Proposals()
-	p := ps[len(ps)-1]
+	// THE CALL THE TURN WAITS ON: its browser call no report has resumed yet
+	// (the rig's store never settles one, so the tab's report does not either).
+	var p assistantdomain.Proposal
+	for _, c := range f.Store.Proposals() {
+		if _, done := resumed.Load(c.ID); !done && c.Turn == turn && c.Scope == wire.ScopeBrowser {
+			p = c
+		}
+	}
+	if p.ID == uuid.Nil {
+		t.Fatalf("turn %s waits on no browser call", turn)
+	}
+	resumed.Store(p.ID, true)
 	ctx := iam.WithPrincipal(context.Background(), f.Person)
 	resumed, err := f.Svc.Resume(ctx, approval.Resumption{Owner: f.Person.ID,
 		Conversation: f.Conversation, Turn: turn, Proposal: p.ID, Read: f.Grant("report-" + p.ID.String()),
@@ -349,8 +372,8 @@ func TestPageTextInTheBrowserCannotTriggerAnEngineWrite(t *testing.T) {
 func TestADownloadedFileReachesTheTurnByNameAndNeverItsBytes(t *testing.T) {
 	t.Parallel()
 	full := wire.BrowserReport{Code: wire.BrowserDenied, URL: "u", Title: "t", SnapshotID: &scope,
-		Outline: "o", Attached: []string{"a"}, Downloads: []string{"d"}}
-	if got := jsonNames(full); got != "attached,code,downloads,outline,snapshot_id,title,url" {
+		Outline: "o", Attached: []string{"a"}, Ready: []string{"r"}, Downloads: []string{"d"}}
+	if got := jsonNames(full); got != "attached,code,downloads,outline,ready,snapshot_id,title,url" {
 		t.Fatalf("a browser report carries %s: a member the file's bytes could ride", got)
 	}
 	f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserActTool, map[string]any{
@@ -433,6 +456,8 @@ func TestTheStepEndsWhereverTheTabLetsGoOfItsScope(t *testing.T) {
 				args = map[string]any{"snapshot_id": uuid.NewString(), "action": "click", "ref": 1}
 			case catalog.BrowserHandoffTool:
 				args = map[string]any{"kind": "sign-in", "message": "Sign in, then press Continue."}
+			case catalog.BrowserEndTool:
+				args = map[string]any{"outcome": "not_done", "said": "The key is not made yet."}
 			}
 			f, _, card := browserRig(t, evals.Call("b1", c.tool, args), evals.Say("Here is what is left."))
 			accepted, _ := browse(t, f, card, "ends")

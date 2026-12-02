@@ -1,0 +1,223 @@
+package assistant
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/agent/toolloop"
+	"github.com/crewlet/crewlet/internal/assistant/cards"
+	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
+	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/seataccess"
+	"github.com/crewlet/crewlet/internal/setup"
+)
+
+// WHERE A GOAL PLAN'S DOWNLOADED FILE GOES (ADR-0186): to the first later
+// step whose page takes that vendor's file, as the engine reads the page's
+// own setup as the person, never as a step's words say.
+
+// identityAction is the row action of [cards.ScreenAgentAction] that opens an
+// agent's identity sheet.
+const identityAction = "identity"
+
+// identityStep is the integration and agent whose identity sheet link opens.
+func identityStep(link *wire.Link) (kind, handle string, ok bool) {
+	if link == nil {
+		return "", "", false
+	}
+	screen, params, matched := cards.ScreenOf(link.Href)
+	if !matched || screen != cards.ScreenAgentAction || params["action"] != identityAction {
+		return "", "", false
+	}
+	return params["kind"], params["handle"], params["kind"] != "" && params["handle"] != ""
+}
+
+// seatIdentity is handle's identity at kind as the access route answers it
+// through read; nil where the route, the seat or its identity is not there.
+func (s *Service) seatIdentity(ctx context.Context, read exec.Grant, kind, handle string) *seataccess.IdentityAnswer {
+	resp, err := s.dispatcher.Do(ctx, read, exec.Request{Method: http.MethodGet,
+		Path: "/setup/integrations/" + kind + "/access"})
+	if err != nil || resp.Status != http.StatusOK {
+		return nil
+	}
+	var answer seataccess.Answer
+	if json.Unmarshal(resp.Body, &answer) != nil {
+		return nil
+	}
+	for _, seat := range answer.Seats {
+		if seat.Handle == handle {
+			return seat.Lanes[seataccess.Lane(kind)].Identity
+		}
+	}
+	return nil
+}
+
+// setupFileField is the field of kind's setup form that takes a file the
+// person hands over (a secret with a file type), "" for none.
+func (s *Service) setupFileField(ctx context.Context, read exec.Grant, kind string) string {
+	resp, err := s.dispatcher.Do(ctx, read, exec.Request{Method: http.MethodGet,
+		Path: "/setup/integrations/" + kind})
+	if err != nil || resp.Status != http.StatusOK {
+		return ""
+	}
+	var answer plan.Setup
+	if json.Unmarshal(resp.Body, &answer) != nil {
+		return ""
+	}
+	for _, r := range answer.Requirements {
+		if r.Kind == setup.KindSecret && r.Shape.Accept() != "" {
+			return r.Field
+		}
+	}
+	return ""
+}
+
+// uploadOf is where step's page takes a file kind's vendor gives, as read
+// through read: an agent's identity sheet whose hand-in is a file (field
+// ""), or kind's setup form with a file field (that field).
+func (s *Service) uploadOf(ctx context.Context, read exec.Grant, kind string, step wire.PlanStep) (string, bool) {
+	if step.Kind == wire.PlanSetup && step.Integration == kind {
+		field := s.setupFileField(ctx, read, kind)
+		return field, field != ""
+	}
+	if step.Kind != wire.PlanCrewlet || step.Open == nil {
+		return "", false
+	}
+	if at, handle, ok := identityStep(step.Open); ok {
+		id := s.seatIdentity(ctx, read, kind, handle)
+		return "", at == kind && id != nil && id.Guide != nil && id.Guide.Back.Kind == seataccess.BackFile
+	}
+	if screen, params, ok := cards.ScreenOf(step.Open.Href); ok && screen == "integration-setup" &&
+		params["kind"] == kind {
+		field := s.setupFileField(ctx, read, kind)
+		return field, field != ""
+	}
+	return "", false
+}
+
+// readyFacts are a goal plan's crewlet steps whose page's outcome is in place
+// now, read through read: an agent's identity sheet whose identity works and,
+// where a browser run made the file that step takes, is not the one kept when
+// that run ended (a routine check of the old key never stands for the new).
+func (s *Service) readyFacts(ctx context.Context, read exec.Grant, card wire.PlanCard,
+	state assistantdomain.PlanState) map[string]bool {
+
+	out := map[string]bool{}
+	for _, step := range card.Steps {
+		if step.Kind != wire.PlanCrewlet {
+			continue
+		}
+		kind, handle, ok := identityStep(step.Open)
+		if !ok {
+			continue
+		}
+		id := s.seatIdentity(ctx, read, kind, handle)
+		ready := id != nil && id.Status == seataccess.IdentityReady
+		if replaces, made := replacedBy(card, state, step.ID); ready && made {
+			ready = id.ID != replaces
+		}
+		out[step.ID] = ready
+	}
+	return out
+}
+
+// replacedBy is the identity a done browser run found kept on step id's page
+// when it made the file that page takes, and whether such a run ended: only
+// another identity kept there is the new one, whenever it was last checked.
+func replacedBy(card wire.PlanCard, state assistantdomain.PlanState, id string) (string, bool) {
+	for _, s := range card.Steps {
+		if s.Browser == nil || s.Browser.Upload != id {
+			continue
+		}
+		if r, ok := state.Runs[s.ID]; ok && r.Outcome == wire.PlanRunDone {
+			return r.Replaces, true
+		}
+	}
+	return "", false
+}
+
+// keptBy is the identity kept on page now, where page is an agent's identity
+// sheet, read through read; "" for none or any other page.
+func (s *Service) keptBy(ctx context.Context, read exec.Grant, page *wire.Link) string {
+	kind, handle, ok := identityStep(page)
+	if !ok {
+		return ""
+	}
+	if id := s.seatIdentity(ctx, read, kind, handle); id != nil {
+		return id.ID
+	}
+	return ""
+}
+
+// planNow is the conversation's active plan as it stands now, as the model
+// reads it beside the question: each step's state and what the person does
+// next, in the card's own words. desktop is a person in the desktop app. ""
+// for no plan, one with no current step, and a turn bound to a step, whose
+// own block says what it works.
+func (s *Service) planNow(ctx context.Context, read exec.Grant, t assistantdomain.Transcript,
+	desktop, bound bool) (string, *wire.PlanCard) {
+
+	id := plan.Active(t)
+	if bound || id == uuid.Nil {
+		return "", nil
+	}
+	card, err := s.evaluate(ctx, read, t, plan.LatestCard(t, id), t.Plans[id])
+	if err != nil {
+		return "", nil
+	}
+	next := plan.Next(card, desktop)
+	if next == "" {
+		return "", &card
+	}
+	where := ""
+	if desktop {
+		where = " The person asks from the Crewlet desktop app."
+	}
+	return "The plan on the card now, as it stands (it replaces the plan's earlier states in " +
+		"this conversation): " + plan.Said(card) + "\n" + next + where, &card
+}
+
+// onPlan notes the conversation's active plan as the turn began: its pages
+// are linked already, and its current step's are never linked again.
+func (t *turn) onPlan(card *wire.PlanCard) {
+	if card == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.activePlan = card
+	t.linkedByLocked(wire.Card{Type: wire.CardPlan, Plan: card})
+}
+
+// planCarries is the title of the active plan's current step where that step
+// already links target (a vendor page's address, or a screen's), "" otherwise.
+func (t *turn) planCarries(target string) string {
+	t.mu.Lock()
+	card := t.activePlan
+	t.mu.Unlock()
+	if card == nil {
+		return ""
+	}
+	s, ok := plan.Current(*card)
+	switch {
+	case !ok:
+		return ""
+	case s.Outside != nil && s.Outside.URL == target, s.Open != nil && s.Open.Href == target,
+		s.Change != nil && s.Change.Screen != nil && s.Change.Screen.Href == target:
+		return s.Title
+	}
+	return ""
+}
+
+// onThePlan answers a link the active plan's current step already carries:
+// no card, and the model told to name the step instead.
+func (s *surface) onThePlan(ctx context.Context, step stepClock, title string, status, size int) toolloop.ToolResult {
+	s.t.stepEnd(ctx, step, wire.StepDone, "Already on the plan", nil, status, size)
+	return toolloop.ToolResult{Output: "No card is shown: the plan's current step “" + title +
+		"” already links that, on the card. Name that step and what to press on it instead."}
+}

@@ -15,6 +15,7 @@ export const DESKTOP_METHODS = [
   "browser.end",
   "browser.handoff",
   "file.taken",
+  "file.hold",
 ] as const;
 export type DesktopMethod = (typeof DESKTOP_METHODS)[number];
 
@@ -132,8 +133,15 @@ export interface MethodArgs {
    * pass a check, type a secret. Resolves when they press Continue.
    */
   "browser.handoff": { scopeId?: string; kind: "sign-in" | "verify" | "other"; message: string };
-  /** The dashboard put a `file.received` file into a field; the app drops its own copy. */
+  /** The dashboard saved a `file.received` file where it belongs; the app drops its own copy. */
   "file.taken": { fileId: string };
+  /**
+   * The dashboard keeps a `file.received` file for a later step (a form the
+   * person saves next): the app keeps its private copy until `file.taken`, and
+   * saves it to Downloads only [FILE_HOLD_MS] after it arrived or when the app
+   * quits, instead of after [FILE_TAKE_MS].
+   */
+  "file.hold": { fileId: string };
 }
 
 export interface MethodResults {
@@ -149,19 +157,26 @@ export interface MethodResults {
   "browser.end": { ended: true };
   "browser.handoff": { done: true };
   "file.taken": { taken: true };
+  "file.hold": { held: true };
 }
 
 export interface EventPayloads {
   "ask.open": { source: "shortcut" | "menu" };
   "notification.click": { tag: string | null };
   "pin.captured": PinCapture;
-  /** The page changed. The address and title only while this engine may read the site. */
+  /**
+   * The page changed. The address and title only while this engine may read
+   * the site. `waiting` is the person's turn in the browser: a step there
+   * waits for them to allow it (`approval`) or a hand-off waits for Continue
+   * (`handoff`). An older app leaves it out.
+   */
   "browser.changed": {
     open: boolean;
     url: string | null;
     title: string | null;
     loading: boolean;
     scopeId: string | null;
+    waiting?: "approval" | "handoff" | null;
   };
   /** The person pressed Stop or closed the browser; the scope is over. */
   "browser.stopped": { scopeId: string; reason: "stop" | "closed" };
@@ -169,8 +184,10 @@ export interface EventPayloads {
    * A file a step of the scope downloaded, after the person approved it. Given
    * to the dashboard only, so it can go straight into the form that needs it;
    * it must never reach the assistant. At most 10 MB. The dashboard calls
-   * `file.taken` once the file is in a field; otherwise the app saves it to the
-   * person's Downloads folder after 15 seconds, so it is never lost.
+   * `file.taken` once the file is saved where it belongs, or `file.hold` while
+   * it keeps the file for a later step; until then the app keeps its copy, and
+   * saves it to the person's Downloads folder after [FILE_TAKE_MS] (held:
+   * [FILE_HOLD_MS]) or when the app quits, so it is never lost.
    */
   "file.received": {
     scopeId: string;
@@ -193,8 +210,10 @@ export type DesktopPermission = "granted" | "prompt" | "denied";
  * - `activation`: the method needs a click or key press first.
  * - `denied`: the person said no, or a rule forbids it (typing into a password field).
  * - `unavailable`: not possible right now (the browser is closed).
- * - `stale`: the snapshot is spent or the page moved; read it again.
- * - `cancelled`: the person closed the prompt without answering.
+ * - `stale`: the snapshot is spent or the page moved; read it again. For
+ *   `file.taken`, the file is no longer held.
+ * - `cancelled`: the person closed the prompt without answering, or the plan
+ *   step is over (Stop, `browser.end`, or the panel closed); do not retry.
  * - `failed`: anything else.
  */
 export type DesktopErrorCode =
@@ -244,6 +263,9 @@ export const NEEDS_ACTIVATION: ReadonlySet<DesktopMethod> = new Set<DesktopMetho
 
 /** How long the app waits for `file.taken` before it saves the file to Downloads. */
 export const FILE_TAKE_MS = 15_000;
+
+/** How long after it arrived the app keeps a file the dashboard holds (`file.hold`) before Downloads. */
+export const FILE_HOLD_MS = 10 * 60_000;
 
 /** The largest file `file.received` carries, in bytes. */
 export const MAX_HANDOFF_BYTES = 10 * 1024 * 1024;
