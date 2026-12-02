@@ -1029,11 +1029,11 @@ test("a plan the desktop browser can work asks how to work it first, and each mo
   }
 });
 
-// A PLAN TAKEN BACK ENDS ITS RUN IN PROGRESS (ADR-0186): Guide me, or Stop
-// plan, while a step runs in the browser ends that run's page in the app and
+// A PLAN TAKEN BACK ENDS ITS RUN IN PROGRESS (ADR-0186): Guide me, Stop plan
+// or Do it again while a step runs in the browser ends that run's page in the app and
 // draws it stopped; a run already over is left alone. Mutation: record the
 // move and leave the run, and the app keeps the page open.
-test("Guide me or Stop plan while a step runs in the browser ends that run", async () => {
+test("Guide me, Stop plan or Do it again while a step runs in the browser ends that run", async () => {
   const auto: AssistantPlanCard = { ...browserPlan, mode: "auto" };
   call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) =>
     route === "POST /assistant/cards/{id}/plan/mode"
@@ -1046,13 +1046,23 @@ test("Guide me or Stop plan while a step runs in the browser ends that run", asy
   const over = runTurn("api_key", "completed", [{}]);
   installDesktop(["browser.begin"]);
   try {
-    for (const press of [/Guide me/, /Stop plan/]) {
+    const again = async () => {
+      const item = stepItem("Turn Google Play on");
+      const fold = within(item).queryByRole("button", { name: /Turn Google Play on/ });
+      if (fold && fold.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
+      return within(stepItem("Turn Google Play on")).findByRole("button", { name: "Do it again" });
+    };
+    for (const press of [
+      () => screen.findByRole("button", { name: /Guide me/ }),
+      () => screen.findByRole("button", { name: /Stop plan/ }),
+      again,
+    ]) {
       const stopRun = vi.fn();
       const view = draw(auto, {
         using: { ...handlers(), askInBrowser: vi.fn(), stopRun } as typeof on,
         turns: [over, live],
       });
-      fireEvent.click(await screen.findByRole("button", { name: press }));
+      fireEvent.click(await press());
       await waitFor(() => expect(stopRun).toHaveBeenCalledWith(live.id));
       expect(stopRun).toHaveBeenCalledTimes(1);
       view.unmount();
@@ -1282,4 +1292,41 @@ test("an automatic check runs for the press that made its step current, never on
   } finally {
     removeDesktop();
   }
+});
+
+// A DONE STEP CAN BE DONE AGAIN, FROM ITS OWN BODY: "Do it again" makes it
+// current at once where no later step holds anything the plan recorded, and
+// asks first where one does, since doing it again clears that step's too; a
+// cancelled question moves nothing. Mutation: reopen without asking, or ask
+// for nothing, and this fails.
+test("a done step offers Do it again, asking first when later steps would be cleared", async () => {
+  call.mockResolvedValue(plan);
+  draw(plan);
+  await waitFor(() => expect(call).toHaveBeenCalled());
+  const again = async (title: string) => {
+    const item = stepItem(title);
+    const fold = within(item).queryByRole("button", { name: new RegExp(title) });
+    if (fold && fold.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
+    return within(stepItem(title)).findByRole("button", { name: "Do it again" });
+  };
+  const reopened = () =>
+    call.mock.calls.filter(([route]) => route === "POST /assistant/cards/{id}/plan/reopen");
+
+  fireEvent.click(await again("Connect Google Cloud first"));
+  const confirm = await screen.findByRole("dialog", { name: "Do this step again?" });
+  expect(within(confirm).getByText(/Nothing at the vendor or in Crewlet is undone/)).toBeTruthy();
+  fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(reopened()).toHaveLength(0);
+
+  fireEvent.click(await again("Connect Google Cloud first"));
+  const asked = await screen.findByRole("dialog", { name: "Do this step again?" });
+  fireEvent.click(within(asked).getByRole("button", { name: "Do it again" }));
+  await waitFor(() => expect(reopened()).toHaveLength(1));
+  expect(reopened()[0]![1]).toMatchObject({ step: "step-1" });
+
+  fireEvent.click(await again("Turn Google Play on"));
+  await waitFor(() => expect(reopened()).toHaveLength(2));
+  expect(reopened()[1]![1]).toMatchObject({ step: "enabled" });
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

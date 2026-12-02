@@ -51,6 +51,7 @@ import {
   ASSISTANT_PLAN_LABEL_GUIDE,
   ASSISTANT_PLAN_LABEL_OPEN,
   ASSISTANT_PLAN_LABEL_PREPARE,
+  ASSISTANT_PLAN_LABEL_REOPEN,
   ASSISTANT_PLAN_LABEL_SHOW_FIELD,
   type AssistantPlanBrowserIdentity,
   type AssistantPlanCard,
@@ -62,6 +63,7 @@ import {
   type AssistantProposalCard,
 } from "~/contract/assistant.ts";
 import { PHONE_QUERY } from "~/app/layout.ts";
+import { ConfirmModal } from "~/components/Modal.tsx";
 import { newActOpID } from "~/protocol/act.ts";
 import { call, versioned } from "~/protocol/assistant.ts";
 import { RestError } from "~/protocol/rest.ts";
@@ -133,12 +135,13 @@ const APPLYING: ReadonlySet<string> = new Set(["approved", "executing", "applyin
 type Local = { step: string; state: "in_progress" | "checking" } | null;
 
 /** The plan's moves, as the drawer sends them. */
-type Move = "check" | "skip" | "stop";
+type Move = "check" | "skip" | "stop" | "reopen";
 
 const MOVE_ROUTE = {
   check: "POST /assistant/cards/{id}/plan/check",
   skip: "POST /assistant/cards/{id}/plan/skip",
   stop: "POST /assistant/cards/{id}/plan/stop",
+  reopen: "POST /assistant/cards/{id}/plan/reopen",
 } as const;
 
 /** How tall a plan stands before it folds behind Show more: about ten compact rows. */
@@ -282,6 +285,9 @@ export function Plan({
   const [plan, setPlan] = useState(card);
   const [local, setLocal] = useState<Local>(null);
   const [refused, setRefused] = useState("");
+  // A DONE STEP ASKED AGAIN WHILE LATER STEPS HOLD WHAT THEY RECORDED, which
+  // doing it again clears: the person confirms first.
+  const [reopening, setReopening] = useState<AssistantPlanStep | null>(null);
   const phone = useMediaMatch(PHONE_QUERY);
   const control = useAssistantControl();
   // READ LIVE in a timer: the click's closure holds the panel as it was then.
@@ -372,6 +378,12 @@ export function Plan({
     }
   }
 
+  /** Do a done step again, first asking when later steps would be cleared. */
+  function again(s: AssistantPlanStep) {
+    if (laterRecorded(plan, s.id)) setReopening(s);
+    else void move("reopen", s.id);
+  }
+
   async function move(m: Move, step = "") {
     if (m !== "check") pressed.current = true;
     setRefused("");
@@ -389,7 +401,7 @@ export function Plan({
         { ...versioned, step },
         { id: cardId, opKey: newActOpID() },
       );
-      if (m === "stop") endRuns();
+      if (m === "stop" || m === "reopen") endRuns();
       if (alive.current) setPlan(next);
     } catch (err) {
       if (alive.current)
@@ -677,6 +689,7 @@ export function Plan({
                   prepare: () =>
                     on.ask(`Prepare the "${s.title}" step of the plan "${plan.title}".`),
                   approve: (proposal) => approve(proposal, s),
+                  reopen: () => again(s),
                   ...(mode === "auto" && browsing && inReach(s)
                     ? { inBrowser: () => inBrowser(s) }
                     : {}),
@@ -712,6 +725,20 @@ export function Plan({
           </Button>
         </div>
       )}
+      <ConfirmModal
+        open={reopening !== null}
+        size="sm"
+        title="Do this step again?"
+        message={`“${reopening?.title ?? ""}” and every step after it start again, and what they recorded here is cleared. Nothing at the vendor or in Crewlet is undone.`}
+        confirmLabel={ASSISTANT_PLAN_LABEL_REOPEN}
+        cancelLabel="Cancel"
+        onClose={() => setReopening(null)}
+        onConfirm={async () => {
+          const step = reopening;
+          setReopening(null);
+          if (step) await move("reopen", step.id);
+        }}
+      />
     </Card>
   );
 }
@@ -776,6 +803,8 @@ interface StepActs {
   approve: (proposal: AssistantProposalCard) => void;
   /** Work the step in the desktop app's browser; absent outside the app. */
   inBrowser?: () => void;
+  /** Make a done step current again; absent on a stopped plan. */
+  reopen?: () => void;
 }
 
 function ActionRow({ children }: { children: ReactNode }) {
@@ -796,6 +825,22 @@ function Caption({ children, tone }: { children: ReactNode; tone?: "secondary" |
 }
 
 /** One step's own content: what to do there, and its controls. */
+/** The states a step holds only by what the plan recorded of it, which a reopen clears. */
+const RECORDED: ReadonlySet<AssistantPlanStepState> = new Set([
+  "done",
+  "failed",
+  "checking",
+  "not_needed",
+]);
+
+/** Whether any step after `id` holds what the plan recorded, which reopening `id` clears. */
+function laterRecorded(plan: AssistantPlanCard, id: string): boolean {
+  const at = plan.steps.findIndex((s) => s.id === id);
+  return plan.steps
+    .slice(at + 1)
+    .some((s) => RECORDED.has(s.state) || s.check !== undefined || s.run !== undefined);
+}
+
 function StepBody({
   step,
   state,
@@ -845,12 +890,22 @@ function StepBody({
     const ran = step.run?.outcome === RAN && (
       <Caption tone="secondary">Done in your browser: {step.run.said}</Caption>
     );
-    return written || said || ran || run ? (
+    // A DONE STEP CAN BE DONE AGAIN: it is made current, and nothing it
+    // did at the vendor or in Crewlet is undone.
+    const again = state === "done" && act.reopen && (
+      <Actions>
+        <Button size="small" variant="ghost" onClick={act.reopen}>
+          {ASSISTANT_PLAN_LABEL_REOPEN}
+        </Button>
+      </Actions>
+    );
+    return written || said || ran || run || again ? (
       <span className="plan-card-task">
         {written}
         {ran}
         {said}
         {run}
+        {again}
       </span>
     ) : null;
   }

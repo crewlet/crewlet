@@ -489,6 +489,11 @@ export interface AssistantRoutes {
     body: AssistantPlanMove;
     answer: AssistantPlanCard;
   };
+  /** A done step made current again: what the plan recorded of it and every later step is cleared. */
+  "POST /assistant/cards/{id}/plan/reopen": {
+    body: AssistantPlanMove;
+    answer: AssistantPlanCard;
+  };
   /** How the person works a plan the desktop browser can do: Let Crewlet do it, or Guide me. */
   "POST /assistant/cards/{id}/plan/mode": {
     body: AssistantPlanMove;
