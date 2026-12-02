@@ -18,7 +18,7 @@ so it lives beside [CONTRIBUTING.md](CONTRIBUTING.md) rather than in `docs/`.
 ```mermaid
 flowchart TD
     T["<b>git push origin v1.1.0</b>"] --> N
-    N["<b>hold the tag</b><br/>semver, the next version, on main<br/>scripts/releasetag"] --> C
+    N["<b>hold the tag</b><br/>semver, the next version, go.mod's major, on main<br/>scripts/releasetag"] --> C
     C["<b>goreleaser check</b><br/>the config, before it builds anything"] --> B
     B["<b>build</b><br/>4 targets, CGO_ENABLED=0<br/>tag stamped in at link time"] --> A
     A["<b>archive + checksum</b><br/>tar.gz + checksums.txt"] --> S
@@ -98,11 +98,13 @@ provenance the OIDC identity carries and produces binaries nobody checksummed.
    refuses a tag that is not `v` plus a SemVer version without build metadata
    (the tag is also the image tag, which cannot hold `+`), whose
    `MAJOR.MINOR.PATCH` is not the next patch, minor or major after the newest
-   stable release, or that does not sort above an earlier pre-release of its
-   own version. So `v1.10.0` typed for `v1.1.0` is refused, and a patch of the
+   stable release, that does not sort above an earlier pre-release of its
+   own version, or whose major `go.mod`'s module path does not carry (below).
+   So `v1.10.0` typed for `v1.1.0` is refused, and a patch of the
    stable line stays open while the next minor is in release candidates.
    `git tag --list 'v*' | go run ./scripts/releasetag next minor` (or `patch`)
-   prints the next one.
+   prints the next one. Both read `go.mod` in the working directory (`-gomod`
+   names another).
 
    A **break in a surface an earlier tag shipped** takes the next major and
    a paragraph in `release.header` (see [Release notes](#release-notes)),
@@ -112,7 +114,10 @@ provenance the OIDC identity carries and produces binaries nobody checksummed.
    module's packages and the `-X` stamp in `.goreleaser.yaml` and the
    Makefile's `image-context` follow it; `go install` then names
    `github.com/crewlet/crewlet/v2/cmd/crewlet`. A later major moves the suffix
-   the same way. A change to a surface **no tag has shipped** is not a break
+   the same way. `releasetag check` refuses a tag whose major the module path
+   does not carry (`v2.0.0` without `/v2`, `v1.3.0` with it), and once `go.mod`
+   names the next major, `releasetag next` prints that major's first release.
+   A change to a surface **no tag has shipped** is not a break
    and needs no paragraph, no `!` and no `BREAKING CHANGE:` footer. Settle which
    it is by whether the previous tag carried the path:
    `git log <previous tag>..HEAD -- <path>`.
@@ -238,14 +243,15 @@ pin or its recipe (`scripts/git-pin.env`, `scripts/git.sh`) or the workflow, so
 the pipeline never first runs on the tag that publishes.
 
 **The tag path has a dry run of its own**, the `tag dry run` job, on the same
-triggers. It tags the next minor version inside the runner (never pushed),
-holds that tag to `releasetag check`, and runs goreleaser as a release, not a
-snapshot, with `--skip=publish,sign` and stand-in notes (GitHub's generated
-notes need a token that can write releases). Then `releasetag verify` checks
-that goreleaser built that tag, that the binary reports it, and that
-`checksums.txt` lists every archive, which is what the signature covers and
-what the provenance names. It builds no image (`dockers_v2` builds in the
-publish phase it skips); the snapshot job does. To run it locally:
+triggers. It tags what `releasetag next minor` prints inside the runner (never
+pushed), holds that tag to `releasetag check`, and runs goreleaser as a
+release, not a snapshot, with `--skip=publish,sign` and stand-in notes
+(GitHub's generated notes need a token that can write releases). Then
+`releasetag verify` checks that goreleaser built that tag, that the binary
+reports it, and that `checksums.txt` lists every archive, which is what the
+signature covers and what the provenance names. It builds no image
+(`dockers_v2` builds in the publish phase it skips); the snapshot job does. To
+run it locally:
 
 ```bash
 tag="$(git tag --list 'v*' | go run ./scripts/releasetag next minor)"
@@ -379,8 +385,9 @@ release pipeline does when it runs:
   unknown field in `.goreleaser.yaml` is a config error.
 - **The publish job holds a tag to its frozen issue report catalogue**: it
   refuses a tag whose export differs from `schema/issue-report-history/<schema>.json`.
-- **The publish job holds a tag to semver and to `main`**: `releasetag check`
-  refuses a malformed tag or one that is not the next version, and a tag on a
+- **The publish job holds a tag to semver, to `go.mod` and to `main`**:
+  `releasetag check` refuses a malformed tag, one that is not the next
+  version, or one whose major the module path does not carry, and a tag on a
   commit `main` has not merged is refused before anything is built. The rule
   has its own suite in `scripts/releasetag`, which `make test` runs.
 - **The tag dry run builds the tag path** on the same pull requests as the
@@ -454,11 +461,6 @@ doing the thing, or does more), so read the file when you touch it:
   publishing), and on the tag it runs after the image is pushed and signed, so
   a template error fails the run with the image public and no Release. Keep
   a template to an `if` on `.Tag`.
-- **A tag from `v2.0.0` on needs the module path's `/vN` suffix.**
-  `releasetag check` holds the tag's number, not `go.mod`: a `v2.0.0` tag on a
-  module still named `github.com/crewlet/crewlet` publishes green, and
-  `go install …@v2.0.0` refuses it (step 1 of [Cutting a
-  release](#cutting-a-release)).
 - **Exactly one workflow carries `push: tags: ["v*"]`.** Two race to create one
   Release and the loser fails after building; a trigger
   somewhere Actions ignores publishes nothing. Both `.yml` and `.yaml` count.
