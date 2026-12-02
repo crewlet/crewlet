@@ -292,6 +292,9 @@ export function Plan({
   const [reopening, setReopening] = useState<AssistantPlanStep | null>(null);
   // Guide me asked for while a run of the plan goes on, waiting on the person's say.
   const [leaving, setLeaving] = useState(false);
+  // The mode choice being sent, and the one made meanwhile, sent once it is answered.
+  const sending = useRef(false);
+  const queued = useRef<AssistantPlanMode | null>(null);
   const phone = useMediaMatch(PHONE_QUERY);
   const control = useAssistantControl();
   // READ LIVE in a timer: the click's closure holds the panel as it was then.
@@ -442,13 +445,20 @@ export function Plan({
     }
   }
 
-  /** Record how the person works the plan; they may change it at any time. */
+  /**
+   * Record how the person works the plan; they may change it at any time.
+   * ONE CHOICE IN FLIGHT: a choice made while one is sent waits, the latest
+   * kept, and is sent once the first is answered; the list shows it chosen.
+   */
   async function choose(next: AssistantPlanMode) {
-    // ONE CHOICE IN FLIGHT: the list shows it chosen until the engine answers.
-    if (choosing !== null) return;
+    setChoosing(next);
+    if (sending.current) {
+      queued.current = next;
+      return;
+    }
+    sending.current = true;
     pressed.current = true;
     setRefused("");
-    setChoosing(next);
     try {
       const chosen = await call(
         "POST /assistant/cards/{id}/plan/mode",
@@ -461,7 +471,11 @@ export function Plan({
       if (alive.current)
         setRefused(err instanceof RestError ? err.message : "This could not be done.");
     } finally {
-      if (alive.current) setChoosing(null);
+      sending.current = false;
+      const after = queued.current;
+      queued.current = null;
+      if (after !== null && after !== next && alive.current) void choose(after);
+      else if (alive.current) setChoosing(null);
     }
   }
 
@@ -607,6 +621,11 @@ export function Plan({
   const required = plan.steps.filter((s) => s.state !== "optional" && s.state !== "skipped");
   const done = required.filter((s) => s.state === "done" || s.state === "not_needed").length;
   const complete = done === required.length;
+  // A PLAN THAT STOPPED OR FINISHED asks nothing more about its mode.
+  const over = plan.stopped || complete;
+  useEffect(() => {
+    if (over) setLeaving(false);
+  }, [over]);
   const current = plan.steps.find((s) =>
     ["next", "failed", "in_progress", "checking"].includes(stateOf(s)),
   );
@@ -673,12 +692,16 @@ export function Plan({
       </div>
       {plan.revised && <Text as="p">Updated: {plan.revised.reason}</Text>}
       {browsable && !plan.stopped && !complete ? (
-        <ChoiceList
-          label="How to work this plan"
-          options={MODE_OPTIONS}
-          value={choosing ?? mode}
-          onChange={(value) => pick(value as AssistantPlanMode)}
-        />
+        // BUSY WHILE A CHOICE IS SENT, said on a box of its own: the kit's
+        // list takes no attributes beyond its own.
+        <div aria-busy={choosing !== null || undefined}>
+          <ChoiceList
+            label="How to work this plan"
+            options={MODE_OPTIONS}
+            value={choosing ?? mode}
+            onChange={(value) => pick(value as AssistantPlanMode)}
+          />
+        </div>
       ) : null}
       <Clamp height={PLAN_FOLD}>
         <Stepper
@@ -788,7 +811,7 @@ export function Plan({
         }}
       />
       <ConfirmModal
-        open={leaving}
+        open={leaving && !over}
         size="sm"
         title={`Switch to ${ASSISTANT_PLAN_LABEL_GUIDE}?`}
         message="Crewlet stops working in your browser on this step."
@@ -797,7 +820,7 @@ export function Plan({
         onClose={() => setLeaving(false)}
         onConfirm={async () => {
           setLeaving(false);
-          await choose("guide");
+          if (!over) await choose("guide");
         }}
       />
     </Card>

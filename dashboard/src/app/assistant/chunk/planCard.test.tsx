@@ -1049,21 +1049,22 @@ test("a plan the desktop browser can work asks how to work it first, and each mo
   }
 });
 
-// ONE CHOICE IN FLIGHT: the list shows the chosen mode at once, and a second
-// press before the engine answers sends nothing. Mutation: drop the guard in
-// `choose`, and both presses reach the route.
-test("a mode being recorded is shown chosen, and a second press waits for the answer", async () => {
+// ONE CHOICE IN FLIGHT: the list shows the chosen mode at once and says it is
+// busy, and a choice made before the engine answers waits, the latest kept,
+// and is sent once the first is answered. Mutation: send both at once, or drop
+// the second, and the route sees two at once or only one.
+test("a mode being recorded is shown chosen, and a later choice is sent once it is answered", async () => {
   const unchosen: AssistantPlanCard = {
     ...plan,
     steps: plan.steps.map((s) =>
       s.id === "reader" ? { ...s, browser: { sites: ["play.google.com"], url: users } } : s,
     ),
   };
-  let answer: (card: AssistantPlanCard) => void = () => {};
+  const answers: (() => void)[] = [];
   call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) =>
     route === "POST /assistant/cards/{id}/plan/mode"
       ? new Promise<AssistantPlanCard>((resolve) => {
-          answer = () => resolve({ ...unchosen, mode: body.mode });
+          answers.push(() => resolve({ ...unchosen, mode: body.mode }));
         })
       : unchosen,
   );
@@ -1071,17 +1072,26 @@ test("a mode being recorded is shown chosen, and a second press waits for the an
   try {
     draw(unchosen, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
     const choice = await screen.findByRole("radiogroup", { name: "How to work this plan" });
+    const busy = () => choice.closest("[aria-busy]")?.getAttribute("aria-busy") ?? null;
     const auto = within(choice).getByRole("radio", { name: /Let Crewlet do it/ });
     const guide = within(choice).getByRole("radio", { name: /Guide me/ });
+    const modes = () =>
+      call.mock.calls
+        .filter(([route]) => route === "POST /assistant/cards/{id}/plan/mode")
+        .map(([, body]) => (body as { mode: string }).mode);
+    expect(busy()).toBeNull();
     fireEvent.click(auto);
     expect((auto as HTMLInputElement).checked).toBe(true);
+    expect(busy()).toBe("true");
     fireEvent.click(guide);
-    const modes = () =>
-      call.mock.calls.filter(([route]) => route === "POST /assistant/cards/{id}/plan/mode");
-    expect(modes()).toHaveLength(1);
-    expect((auto as HTMLInputElement).checked).toBe(true);
-    await act(async () => answer(unchosen));
-    expect((auto as HTMLInputElement).checked).toBe(true);
+    expect((guide as HTMLInputElement).checked).toBe(true);
+    expect(modes()).toEqual(["auto"]);
+    await act(async () => answers[0]!());
+    await waitFor(() => expect(modes()).toEqual(["auto", "guide"]));
+    expect(busy()).toBe("true");
+    await act(async () => answers[1]!());
+    await waitFor(() => expect(busy()).toBeNull());
+    expect((guide as HTMLInputElement).checked).toBe(true);
   } finally {
     removeDesktop();
   }
@@ -1171,6 +1181,37 @@ test("Guide me while a step runs in the browser asks first, and Keep going chang
     expect((crewlet as HTMLInputElement).checked).toBe(true);
     expect(modes()).toHaveLength(0);
     expect(stopRun).not.toHaveBeenCalled();
+  } finally {
+    removeDesktop();
+  }
+});
+
+// THE QUESTION GOES WITH THE CHOICE: a plan that stops while Switch to Guide
+// me is asked closes the question, and nothing is sent for it. Mutation: keep
+// the question open past the stop, and it still offers Switch.
+test("Switch to Guide me closes once the plan stops, and sends nothing", async () => {
+  const auto: AssistantPlanCard = { ...browserPlan, mode: "auto" };
+  let now = auto;
+  call.mockImplementation(async (route: string) =>
+    route === "GET /assistant/cards/{id}/plan" ? now : auto,
+  );
+  const live = runTurn("reader", "browsing", [{}]);
+  const modes = () =>
+    call.mock.calls.filter(([route]) => route === "POST /assistant/cards/{id}/plan/mode");
+  installDesktop(["browser.begin"]);
+  try {
+    draw(auto, {
+      using: { ...handlers(), askInBrowser: vi.fn(), stopRun: vi.fn() } as typeof on,
+      turns: [live],
+    });
+    fireEvent.click(await screen.findByRole("radio", { name: /Guide me/ }));
+    expect(await screen.findByRole("dialog", { name: "Switch to Guide me?" })).toBeTruthy();
+    now = { ...auto, stopped: true };
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(modes()).toHaveLength(0);
   } finally {
     removeDesktop();
   }
