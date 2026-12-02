@@ -264,6 +264,72 @@ func TestATurnNamesThePlanStepItWorkedInABrowser(t *testing.T) {
 	}
 }
 
+// A LISTING READS A BROWSER RUN AS ONE STATE until it ends (ADR-0186): its
+// newest turn bound to a plan step and running or parked on a browser call is
+// browsing, never the approval wait its parks are recorded as; a change of its
+// own waiting on the person, an ended run and an ordinary parked turn are not.
+// Mutation: read the flag off the binding alone, or off the state alone, and
+// a case fails.
+func TestAListingReadsABrowserRunAsOneStateUntilItEnds(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	browsing := func(conversation uuid.UUID) bool {
+		t.Helper()
+		row, err := n.reader.Conversation(t.Context(), c.Owner, conversation)
+		if err != nil {
+			t.Fatalf("read the conversation: %v", err)
+		}
+		if row.Summary().LastTurnBrowsing != row.LastTurnBrowsing {
+			t.Fatalf("the summary says %v and the row %v", row.Summary().LastTurnBrowsing, row.LastTurnBrowsing)
+		}
+		return row.LastTurnBrowsing
+	}
+	bind := func() (uuid.UUID, uuid.UUID) {
+		t.Helper()
+		conversation, run := n.conversation(c, ""), uuid.New()
+		if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
+			Conversation: conversation, Turn: run, Node: n.id,
+			Browser: &wire.TurnBrowser{PlanID: uuid.New(), Step: "make-key"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return conversation, run
+	}
+	park := func(turn uuid.UUID) {
+		t.Helper()
+		if _, err := n.writer.ParkTurn(t.Context(), fresh(c), turn, []byte(`[{"role":"user"}]`), 1); err != nil {
+			t.Fatalf("park the turn: %v", err)
+		}
+	}
+	conversation, run := bind()
+	if !browsing(conversation) {
+		t.Error("a running browser run is not browsing")
+	}
+	park(run)
+	if !browsing(conversation) {
+		t.Error("a browser run parked on a browser call is not browsing")
+	}
+	if _, err := n.writer.CloseTurn(t.Context(), fresh(c), run,
+		assistantdomain.TurnEnd{State: wire.TurnCompleted}); err != nil {
+		t.Fatalf("close the run: %v", err)
+	}
+	if browsing(conversation) {
+		t.Error("an ended browser run still reads browsing")
+	}
+	asking, change := bind()
+	n.propose(c, change)
+	park(change)
+	if browsing(asking) {
+		t.Error("a browser run waiting on a change of its own still reads browsing")
+	}
+	plain := n.conversation(c, "")
+	park(n.openTurn(c, plain))
+	if browsing(plain) {
+		t.Error("an ordinary parked turn reads browsing")
+	}
+}
+
 // ONE TURN AT A TIME IN A CONVERSATION, decided by the broker: a second turn
 // opened while one is running or parked is refused, and closing the first
 // frees the conversation for the next. A turn closes once.

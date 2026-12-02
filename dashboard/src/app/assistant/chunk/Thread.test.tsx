@@ -534,14 +534,16 @@ test("only the active plan's current step's links are hidden", () => {
   expect(hrefs.filter((h) => h === usersPage)).toHaveLength(1);
 });
 
-// A TURN PARKED ON A BROWSER CALL IS THE PERSON'S TURN, never a finished one:
-// with no plan in the thread to draw it, its chip says so. Mutation: draw a
-// parked browser turn as waiting for an approval it has no card for.
-test("a turn parked on a browser hand-off reads as the person's turn in the browser", () => {
+// A BROWSER RUN WAITING ON A HAND-OFF NEEDS THE PERSON, never a finished turn
+// nor an approval: with no plan in the thread to draw it, its chip says so.
+// Mutation: draw a parked browser run as waiting for an approval it has no
+// card for, or as done, and this fails.
+test("a browser run waiting on a hand-off says it needs the person's input", () => {
   drawTurns([
     {
       ...turn,
-      phase: "awaiting_approval",
+      phase: "browsing",
+      browser: { plan_id: "plan-elsewhere", step: "make-key" },
       steps: [
         {
           ...running,
@@ -552,7 +554,8 @@ test("a turn parked on a browser hand-off reads as the person's turn in the brow
       ],
     },
   ]);
-  expect(screen.getByText("Your turn in your browser")).toBeTruthy();
+  expect(screen.getAllByText("Needs your input").length).toBeGreaterThan(0);
+  expect(screen.queryByText("Waiting for your approval")).toBeNull();
   expect(screen.queryByText(/^Done/)).toBeNull();
 });
 

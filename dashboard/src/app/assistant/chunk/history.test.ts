@@ -60,3 +60,15 @@ test("a row says a turn answers or waits on the reader, the open one from its st
   expect(rowState(row("b", 0, "waiting_for_approval"), open)).toBe("Waiting for you");
   expect(rowState(row("b", 0, "completed"), open)).toBeNull();
 });
+
+// A BROWSER RUN'S ROW READS ONE STATE until it ends: the open one from its
+// stream, every other from the engine's word that its newest turn is one,
+// never the approval wait its parks are recorded as. Mutation: read a parked
+// browser run's row from its wire state, and this fails.
+test("a browser run's row says it works in the browser, parked or running", () => {
+  expect(rowState(row("a", 0), viewOf("a", [turn("browsing")]))).toBe("Working in your browser");
+  const parked = { ...row("b", 0, "waiting_for_approval"), last_turn_browsing: true };
+  expect(rowState(parked, viewOf("a", [turn("working")]))).toBe("Working in your browser");
+  const running = { ...row("b", 0, "running"), last_turn_browsing: true };
+  expect(rowState(running, viewOf("a", [turn("working")]))).toBe("Working in your browser");
+});

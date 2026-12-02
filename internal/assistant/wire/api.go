@@ -176,6 +176,10 @@ type ConversationSummary struct {
 	LastTurnState *TurnState `json:"last_turn_state"`
 	// OpenTurnID is the turn still running or parked, null for none.
 	OpenTurnID *uuid.UUID `json:"open_turn_id"`
+	// LastTurnBrowsing is whether the newest turn is a plan step's browser
+	// run under way waiting on no change of its own (ADR-0186): one state
+	// for a listing, whichever of its browser calls it is parked on.
+	LastTurnBrowsing bool `json:"last_turn_browsing,omitempty"`
 }
 
 // Transcript is a conversation as its owner reads it after a reload, and as

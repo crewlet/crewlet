@@ -88,7 +88,7 @@ import {
   openConversation,
   useMovedElsewhere,
 } from "./session.ts";
-import { isOpen, openTurn, type ConversationView } from "./turn.ts";
+import { BROWSER_RUN, isOpen, openTurn, type ConversationView } from "./turn.ts";
 
 export function AskPage({ conversation }: { conversation?: string | undefined }) {
   const reading = useAskReading();
@@ -287,8 +287,11 @@ export function rowState(row: HistoryRow, view: ConversationView): string | null
   if (row.id === view.id) {
     const running = openTurn(view);
     if (running === null) return null;
-    return running.phase === "awaiting_approval" ? "Waiting for you" : "Answering";
+    if (running.phase === "awaiting_approval") return "Waiting for you";
+    return running.phase === "browsing" ? BROWSER_RUN : "Answering";
   }
+  // A BROWSER RUN IS ONE STATE, whichever of its calls it is parked on.
+  if (row.last_turn_browsing) return BROWSER_RUN;
   if (row.last_turn_state === "running") return "Answering";
   if (row.last_turn_state === "waiting_for_approval") return "Waiting for you";
   return null;

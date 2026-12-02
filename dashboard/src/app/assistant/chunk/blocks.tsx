@@ -84,7 +84,15 @@ import { DraftFile } from "./DraftFile.tsx";
 import { drawPhrase, drawValue } from "./changeValue.tsx";
 import { phraseText } from "./phrase.ts";
 import { Phrase, Phrases } from "./refs.tsx";
-import { isOpen, proposalOf, type ProposalLocal, type TurnPhase, type TurnView } from "./turn.ts";
+import {
+  BROWSER_RUN,
+  NEEDS_INPUT,
+  isOpen,
+  proposalOf,
+  type ProposalLocal,
+  type TurnPhase,
+  type TurnView,
+} from "./turn.ts";
 import { cautionOf } from "./taint.ts";
 import { recordWord } from "../brief.ts";
 
@@ -110,6 +118,7 @@ export const RUN_STATE: Record<TurnPhase, RunState> = {
   thinking: "thinking",
   working: "working",
   awaiting_approval: "waiting",
+  browsing: "working",
   applying: "applying",
   unconfirmed: "failed",
   refused: "refused",
@@ -235,21 +244,14 @@ export function runChipOf(
       return { state, title: "Working", meta: fmtElapsed(elapsed) };
     case "applying":
       return { state, title: "Applying", meta: stepMeta(taken) };
-    case "awaiting_approval": {
-      // PARKED ON A BROWSER CALL, with no card to approve: the person's turn
-      // is in the browser, never a finished turn.
-      const browser = turn.steps.findLast(
-        (s) => s.state === "waiting" && BROWSER_TOOLS.has(s.tool),
-      );
-      if (browser && !turn.cards.some((c) => proposalOf(c)?.state === "proposed")) {
-        const title =
-          browser.tool === "browser_handoff"
-            ? "Your turn in your browser"
-            : "Waiting for your browser";
-        return { state, title, meta: stepMeta(taken) };
-      }
+    case "browsing":
+      // ONE RUN FROM START TO END: a hand-off waiting on the person is said,
+      // every park on a browser call is the run still at work.
+      return handedOff(turn)
+        ? { state: RUN_STATE.awaiting_approval, title: NEEDS_INPUT, meta: stepMeta(taken) }
+        : { state, title: BROWSER_RUN, meta: fmtElapsed(elapsed) };
+    case "awaiting_approval":
       return { state, title: "Waiting for your approval", meta: stepMeta(taken) };
-    }
     case "completed": {
       // A TURN READ BACK FROM ITS TRANSCRIPT carries no duration; the time
       // since it was asked is not how long it ran, so it says Done alone.
@@ -304,7 +306,13 @@ export function runChipOf(
 }
 
 /** The phases in which the assistant itself is busy on a turn: not waiting on the person, not applying a change. */
-const BUSY: ReadonlySet<TurnPhase> = new Set(["sending", "thinking", "working"]);
+const BUSY: ReadonlySet<TurnPhase> = new Set(["sending", "thinking", "working", "browsing"]);
+
+/** Whether a bound turn's newest browser call hands the page to the person and waits for them. */
+export function handedOff(turn: TurnView): boolean {
+  const last = turn.steps.findLast((s) => BROWSER_TOOLS.has(s.tool));
+  return last?.tool === "browser_handoff" && last.state === "waiting";
+}
 
 /**
  * What the thinking indicator says under a turn, or null where it is not
@@ -320,6 +328,7 @@ export function thinkingOf(turn: TurnView, now: number): { status: string } | nu
   if (turn.stopping) return { status: "Stopping" };
   const running = turn.steps.filter((step) => step.state === "running").at(-1);
   if (running) return { status: running.label };
+  if (turn.phase === "browsing") return { status: handedOff(turn) ? NEEDS_INPUT : BROWSER_RUN };
   const writing = (turn.replies.at(-1)?.text.trim() ?? "") !== "";
   const elapsed = fmtElapsed(Math.max(0, now - Date.parse(turn.askedAt)));
   return { status: `${writing ? "Answering" : "Thinking"}, ${elapsed}` };
@@ -1022,9 +1031,7 @@ export function RunInStep({
           {`Approve “${waitsOn.title}” below.`}
         </Callout>
       ) : live ? (
-        <ThinkingIndicator
-          status={turn.stopping ? "Stopping" : (waiting?.label ?? "Working in your browser")}
-        />
+        <ThinkingIndicator status={turn.stopping ? "Stopping" : BROWSER_RUN} />
       ) : null}
       {asking.map((event) => (
         <CardBlock

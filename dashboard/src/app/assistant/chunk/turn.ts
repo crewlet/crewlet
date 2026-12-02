@@ -23,6 +23,16 @@
  *     any open           --done-->                the done's state
  *     any open           --stopped-->             stopped
  *
+ * A TURN BOUND TO A PLAN STEP'S BROWSER RUN (`browser`) reads as one state,
+ * `browsing`, from its acceptance until it ends ([asRun]). The engine parks
+ * it on every browser call and resumes it on the tab's report, so its wire
+ * state swings between running and waiting for approval once per call; none
+ * of those waits is the person's approval, and drawn as they arrive every
+ * indicator flickered between at work and waiting. Only a change of its own
+ * waiting on the person takes it to `awaiting_approval`, and an approved one
+ * to `applying`; the person's turn in the browser itself is the desktop
+ * app's to say (`browser.changed`'s `waiting`) or a hand-off step's.
+ *
  * A FRAME AT OR BELOW THE SEQ A TURN HAS IS DROPPED, so a resumed stream that
  * replays what the drawer already drew never draws a delta twice, and a
  * `snapshot` (what a resume answers when the frame log cannot fill the gap)
@@ -70,6 +80,8 @@ export type TurnPhase =
   | "working"
   /** A proposed change waits on the person. */
   | "awaiting_approval"
+  /** A plan step's browser run, from its acceptance until it ends: see the file's doc. */
+  | "browsing"
   /** An approved change is being applied. */
   | "applying"
   /** An approved change was sent and nobody can say whether it landed. */
@@ -323,9 +335,48 @@ export function proposalOf(card: AssistantCardEvent): AssistantProposalCard | nu
   return card.card.type === "proposal" ? (card.card.proposal ?? null) : null;
 }
 
-/** Whether any proposal in the turn still waits on the person. */
+/** Whether any proposal in the turn still waits on the person: a browser call's never does. */
 function waitsOnPerson(turn: TurnView): boolean {
-  return turn.cards.some((card) => proposalOf(card)?.state === "proposed");
+  return turn.cards.some((card) => {
+    const proposal = proposalOf(card);
+    return proposal?.state === "proposed" && proposal.scope !== "browser";
+  });
+}
+
+/** What a browser run says while it is at work, wherever it is drawn. */
+export const BROWSER_RUN = "Working in your browser";
+
+/** What a browser run says while it waits on the person: a hand-off, or the app asking. */
+export const NEEDS_INPUT = "Needs your input";
+
+/** The phases a bound turn reads as its one browser run. */
+const RUN_PHASES: ReadonlySet<TurnPhase> = new Set([
+  "thinking",
+  "working",
+  "awaiting_approval",
+  "browsing",
+]);
+
+/**
+ * `turn` as its browser run reads: `browsing` while it is bound to a plan
+ * step's browser and at work or parked on a browser call, `awaiting_approval`
+ * only while a change of its own waits on the person. Any other turn as it is.
+ */
+function asRun(turn: TurnView): TurnView {
+  if (!turn.browser || !RUN_PHASES.has(turn.phase)) return turn;
+  const phase: TurnPhase = waitsOnPerson(turn) ? "awaiting_approval" : "browsing";
+  return phase === turn.phase ? turn : { ...turn, phase };
+}
+
+/** Every bound turn of `view` as its run reads, the same view where none moved. */
+function asRuns(view: ConversationView): ConversationView {
+  let moved = false;
+  const turns = view.turns.map((turn) => {
+    const run = asRun(turn);
+    moved ||= run !== turn;
+    return run;
+  });
+  return moved ? { ...view, turns } : view;
 }
 
 /** Insert or replace by key, keeping arrival order for a new one. */
@@ -511,6 +562,12 @@ function fromTranscript(transcript: AssistantTranscript): TurnView[] {
 
 /** The conversation after `event`. */
 export function reduce(view: ConversationView, event: TurnEvent): ConversationView {
+  const next = move(view, event);
+  return next === view ? view : asRuns(next);
+}
+
+/** The conversation after `event`, before a bound turn is read as its run ([asRun]). */
+function move(view: ConversationView, event: TurnEvent): ConversationView {
   switch (event.type) {
     case "reset":
       return EMPTY;
@@ -559,8 +616,10 @@ export function reduce(view: ConversationView, event: TurnEvent): ConversationVi
       // if it follows that turn again), and its cards keep their own states,
       // so a proposal in it stays approvable until it expires.
       if (accepted === view) return view;
+      // A BROWSER RUN STILL OPEN HERE was parked: a running one would have
+      // refused this question.
       const turns = accepted.turns.map((t) =>
-        t.key !== event.key && t.phase === "awaiting_approval"
+        t.key !== event.key && (t.phase === "awaiting_approval" || t.phase === "browsing")
           ? { ...t, phase: "completed" as const }
           : t,
       );
