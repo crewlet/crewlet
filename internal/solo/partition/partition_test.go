@@ -725,6 +725,51 @@ func TestAPatternPastItsLimitReturnsTheLightestToTheCatchAll(t *testing.T) {
 	}
 }
 
+// EVERY RUNNER REACHES THE SAME DEAL from one file: each shard deals the whole
+// half itself and prints its own share, so a deal that differed between two
+// processes would lose some packages and run others twice. Read afresh each
+// time, so map order differs, with seconds whose sum rounds differently in
+// different orders and packages that weigh nothing, which go where loads tie.
+func TestEveryReadOfOneFileDealsAlike(t *testing.T) {
+	t.Parallel()
+
+	var text strings.Builder
+	var half []string
+	for p := range 40 {
+		name := fmt.Sprintf("x/p%02d", p)
+		half = append(half, name)
+		if p%4 == 0 {
+			fmt.Fprintf(&text, "%s\t0.000\t0.000\n", name)
+			continue
+		}
+		fmt.Fprintf(&text, "%s\t%d.100\t%d.300\n", name, 10+p*7%50, 20+p*13%90)
+		for i := range 30 {
+			fmt.Fprintf(&text, "%s\tTest%02d\t%d.%03d\n", name, i, i%4, (i*137+p*31)%1000)
+		}
+	}
+	deal1 := func() string {
+		m, err := readWeights(strings.NewReader(text.String()), "w.tsv")
+		if err != nil {
+			t.Fatal(err)
+		}
+		profs, _ := profiles(half, m, "parallel")
+		var b strings.Builder
+		for i, s := range deal(half, profs, 6, 4) {
+			fmt.Fprintf(&b, "shard %d\n", i+1)
+			if err := printUnits(&b, s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return b.String()
+	}
+	want := deal1()
+	for range 50 {
+		if got := deal1(); got != want {
+			t.Fatalf("two reads of one file dealt differently:\n%s\nthen\n%s", want, got)
+		}
+	}
+}
+
 // A SHARD'S UNITS ARE READ AS PRINTED, and a list without its closing line, or
 // with a count that disagrees, is refused: skipgate reads it from a pipe whose
 // status make discards, so a partition that failed partway shows only there.

@@ -404,6 +404,17 @@ type profile struct {
 	tests               map[string]float64
 }
 
+// sumOf adds seconds in name order: every runner deals the same file and must
+// reach the same deal, and a sum in map order differs in its last bits from
+// one process to the next, which moves a tie between two shards' loads.
+func sumOf(seconds map[string]float64) float64 {
+	var sum float64
+	for _, name := range slices.Sorted(maps.Keys(seconds)) {
+		sum += seconds[name]
+	}
+	return sum
+}
+
 // profiles weighs every package of a half, and says how many the measurement
 // did not name; see the package doc.
 func profiles(half []string, m measurement, kind string) (map[string]profile, int) {
@@ -413,10 +424,7 @@ func profiles(half []string, m measurement, kind string) (map[string]profile, in
 	for _, p := range half {
 		pr := profile{weight: weights[p], wall: walls[p]}
 		if _, measured := m.packages[p]; measured && len(m.tests[p]) > 0 && pr.wall > 0 {
-			var sum float64
-			for _, s := range m.tests[p] {
-				sum += s
-			}
+			sum := sumOf(m.tests[p])
 			scale := 1.0
 			if sum > pr.wall {
 				scale = pr.wall / sum
@@ -830,11 +838,7 @@ func merge(inputs []timings) ([]byte, error) {
 			}
 			f := strings.Split(line, "\t")
 			if !topLevelTest(f[1]) {
-				var sum float64
-				for _, s := range m.tests[f[0]] {
-					sum += s
-				}
-				parts[f[0]] = append(parts[f[0]], part{w: m.packages[f[0]], tests: sum, line: line})
+				parts[f[0]] = append(parts[f[0]], part{w: m.packages[f[0]], tests: sumOf(m.tests[f[0]]), line: line})
 				continue
 			}
 			key := f[0] + "\x00" + f[1]
