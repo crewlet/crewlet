@@ -2,6 +2,7 @@
 // fails the run when a test skipped that nobody declared could.
 //
 //	go run ./internal/skipgate -- go test -json <packages>
+//	go run ./internal/solo/partition -p 4 -units parallel | go run ./internal/skipgate -p 4 -units - -- go test -json
 //
 // IT RUNS THE COMMAND rather than reading a pipe, and that is a correctness
 // decision rather than a convenience. As a pipe consumer this program was the
@@ -37,6 +38,19 @@
 // Neither is visible in a CI log. `go test` prints nothing about a skipped
 // subtest without -v, and the suite job does not pass it.
 //
+// # Units: one command per package or piece
+//
+// With `-units FILE` the command runs once per unit the file lists, each
+// line's TAB-separated arguments appended: a package, or a piece of one with
+// its -run or -skip (internal/solo/partition, whose -units writes the list).
+// A filter is per `go test` and test names repeat across packages, so a piece
+// cannot share a command with anything else. At most `-p` units run at once,
+// each started in the order listed, which is how `go test -p` starts package
+// binaries, so a runner holds what it held as one command. Every stream is
+// judged together, as one run: one verdict, one CPU line, one -timings file.
+// The list arrives through a pipe whose status make's /bin/sh discards, so it
+// must end with the partition's `# N units`, or nothing runs.
+//
 // # Why an allowlist rather than a count or a ban
 //
 // A blanket ban is wrong, and CLAUDE.md says so about the tree's best skips:
@@ -57,9 +71,9 @@
 //
 // An entry is judged only where this run says something about ITS TEST, and
 // that is decided by [coverage], from three facts: which tests REPORTED a
-// result of their own (pass, fail or skip), which packages PASSED, and whether
-// the command NARROWED the tests of the packages it named (a non-empty -run or
-// -skip). A test that reported and did not skip is stale, whatever the
+// result of their own (pass, fail or skip), which packages PASSED, and which
+// packages' commands NARROWED their tests (a non-empty -run or -skip, read
+// from each unit's own command). A test that reported and did not skip is stale, whatever the
 // command. A test that reported nothing is stale only on an unnarrowed run of
 // its package that passed, where every test ran to its result, so one that did
 // not is a test that was renamed or deleted. On a narrowed run it is a test
@@ -86,29 +100,30 @@
 // the CPU its binary used, read at the binary through go test's -exec
 // (cpu.go) — and under each such package one
 // `importpath<TAB>Test<TAB>seconds` line for every TOP-LEVEL test that passed
-// or skipped, from that test's own record. It is the file
-// internal/solo/partition reads with -weights to deal each half across its
-// shards and start the heaviest first — the parallel half by CPU, the solo
-// half, which runs one package at a time and mostly waits, by wall time —
-// and ci.yml keeps it from each passing run on main as the next run's
-// weights; the merged file is the `test-weights` artifact, the one place a
-// person can read which tests a package's time goes to. A FAILED package is
-// left out, its tests with it: its elapsed time stops wherever the failure
-// stopped it, so it is not a measurement of the package — and ci.yml keeps
-// only a passing run's file anyway.
+// or skipped. It is the file internal/solo/partition reads with -weights to
+// deal each half across its shards, a heavy package by test (the parallel
+// half by CPU; the solo half, which runs one package at a time and mostly
+// waits, by wall time), and ci.yml keeps it from each passing run on main as
+// the next run's weights; the merged file is the `test-weights` artifact, the
+// one place a person can read which tests a package's time goes to. A FAILED
+// package is left out, its tests with it: its elapsed time stops wherever the
+// failure stopped it, so it is not a measurement of the package, and ci.yml
+// keeps only a passing run's file anyway.
 //
-// A test's seconds are its BUSY time, read from the stamps test2json puts on
-// its events ([span]): the stretches in which some part of it — its body or
-// any of its subtests — was running, merged, so neither the time t.Parallel
-// held it paused for a slot nor the time its parallel subtests sat queued
-// behind the rest of the package counts. Not the test's own Elapsed, which
-// stops when its body returns and so leaves out every parallel subtest; a
-// record with no stamp, which test2json never writes, falls back to it. So a
-// package's tests sum to MORE than the package took whenever they overlap,
-// and a test's seconds grow with the CPU share it had beside what ran with
-// it: the package line is the binary's wall time, a test line the time that
-// test held a slot within it. Subtests are inside their parent's seconds and
-// get no line of their own.
+// A test's seconds are its SHARE of its binary's wall ([shares]), read from
+// the stamps test2json puts on its events ([span]): every stretch of the run
+// is divided equally among the tests and subtests running in it, each
+// crediting its top-level test. Running means from `run` or a resuming `cont`
+// to `pause` or a result, never the time t.Parallel held a test for a slot,
+// nor a test's wait on its own subtests. So a serial test, alone in its
+// binary, weighs its whole run; a parallel one its share of what ran beside
+// it, however long contention stretched it; and a package's tests sum to its
+// wall less the time no test ran (TestMain, shared setup), which is what each
+// piece of a package dealt by test runs again. Not the test's busy time,
+// which this file held before: a parallel table's busy time grows with all
+// that runs beside it, and a test that takes 5 s alone read 883 s. Subtests are
+// inside their parent's share and get no line of their own; a record with no
+// stamp, which test2json never writes, falls back to the test's own Elapsed.
 //
 // The file is CREATED before the test command starts, so a path that cannot
 // be written fails in a second rather than after the whole suite, and a
@@ -118,16 +133,17 @@
 //
 // # What a run used, and where it went
 //
-// When the command exits, the gate prints how much CPU it and every process
-// it waited for used, against the wall time and the CPUs this process may run
-// on (`the run used 3612 CPU-seconds in 1057 s, 3.4 of 4 CPUs busy on
+// When every command has exited, the gate prints how much CPU they and every
+// process they waited for used, against the wall time and the CPUs this
+// process may run on (`the run used 3612 CPU-seconds in 1057 s, 3.4 of 4 CPUs busy on
 // average`), and then the [slowestShown] longest tests and subtests that
-// passed or skipped. The first line is how a reader of a CI log tells a shard
+// passed or skipped, each by its busy time: the stretches some part of it
+// ran, merged. The first line is how a reader of a CI log tells a shard
 // that is CPU-bound, which only another runner makes faster, from one that
 // sits waiting, which more parallelism on the same runner would. It is the
-// process's own accounting, read from the exited command (os.ProcessState's
+// processes' own accounting, read from each exited command (os.ProcessState's
 // UserTime and SystemTime, which include its waited-for children: every test
-// binary `go test` ran), never a sampler beside it. The list is the one place
+// binary `go test` ran) and summed, never a sampler beside them. The list is the one place
 // a subtest's time is seen, since the -timings file stops at the top level.
 package main
 
@@ -146,6 +162,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -212,13 +229,116 @@ func (s *span) at(action string, now time.Time) {
 // 129 s each for nine cases of a millisecond). A test's ancestors are all
 // still running while it runs, so the longest running prefix is its parent;
 // a name with no running prefix is a top-level test.
-func parentOf(spans map[string]*span, pkg, test string) *span {
+func parentOf(spans map[string]*span, pkg, test string) (string, *span) {
 	for i := strings.LastIndex(test, "/"); i > 0; i = strings.LastIndex(test[:i], "/") {
 		if p := spans[pkg+"\x00"+test[:i]]; p != nil {
-			return p
+			return test[:i], p
 		}
 	}
-	return nil
+	return "", nil
+}
+
+// node is one test or subtest that ran in a package's binary: its parent's
+// name ("" for a top-level test) and its own running stretches ([span.ran]).
+type node struct {
+	name, parent string
+	ran          []interval
+}
+
+// shares gives each top-level test of one binary its share of the binary's
+// wall: each stretch is divided equally among the tests and subtests running
+// in it, and each credits its top-level test. One waiting on a running
+// subtest is not counted, as that subtest holds its slot. A serial test is
+// alone in its binary and weighs its whole run; a parallel one, its share.
+func shares(nodes []node) map[string]float64 {
+	index := make(map[string]int, len(nodes))
+	for i, n := range nodes {
+		index[n.name] = i
+	}
+	parent := make([]int, len(nodes))
+	for i, n := range nodes {
+		parent[i] = -1
+		if p, ok := index[n.parent]; ok && n.parent != "" {
+			parent[i] = p
+		}
+	}
+	top := make([]string, len(nodes))
+	for i := range nodes {
+		r := i
+		for parent[r] >= 0 {
+			r = parent[r]
+		}
+		top[i] = nodes[r].name
+	}
+	type edge struct {
+		at    time.Time
+		node  int
+		start bool
+	}
+	var edges []edge
+	for i, n := range nodes {
+		for _, iv := range n.ran {
+			edges = append(edges, edge{iv.from, i, true}, edge{iv.to, i, false})
+		}
+	}
+	// Ends before starts at one instant, so stretches that touch never overlap.
+	slices.SortStableFunc(edges, func(a, b edge) int {
+		if c := a.at.Compare(b.at); c != 0 {
+			return c
+		}
+		switch {
+		case a.start == b.start:
+			return 0
+		case b.start:
+			return -1
+		}
+		return 1
+	})
+	running := make([]bool, len(nodes))
+	below := make([]int, len(nodes)) // running descendants
+	leaves := map[string]int{}
+	total := 0
+	out := map[string]float64{}
+	leaf := func(i int) bool { return running[i] && below[i] == 0 }
+	var last time.Time
+	for _, e := range edges {
+		if total > 0 && e.at.After(last) {
+			d := e.at.Sub(last).Seconds()
+			for t, n := range leaves {
+				out[t] += d * float64(n) / float64(total)
+			}
+		}
+		last = e.at
+		chain := []int{e.node}
+		for p := parent[e.node]; p >= 0; p = parent[p] {
+			chain = append(chain, p)
+		}
+		before := make([]bool, len(chain))
+		for j, i := range chain {
+			before[j] = leaf(i)
+		}
+		step := 1
+		if !e.start {
+			step = -1
+		}
+		running[e.node] = e.start
+		for _, p := range chain[1:] {
+			below[p] += step
+		}
+		for j, i := range chain {
+			switch after := leaf(i); {
+			case after && !before[j]:
+				leaves[top[i]]++
+				total++
+			case !after && before[j]:
+				if leaves[top[i]]--; leaves[top[i]] == 0 {
+					delete(leaves, top[i])
+				}
+				total--
+			}
+		}
+	}
+	return out
 }
 
 // childRun and childEnded read a direct subtest's `run` and its result,
@@ -230,13 +350,19 @@ func (s *span) childEnded(now time.Time, busy []interval) {
 	s.children = append(s.children, busy...)
 }
 
-// busy is the test's busy stretches, merged, once it has its result.
-func (s *span) busy() []interval {
+// ran is the test's own running stretches, merged, once it has its result:
+// never the stretch it waited on its subtests.
+func (s *span) ran() []interval {
 	own := s.own
 	if !s.lastChildRun.IsZero() && s.lastChildEnd.After(s.lastChildRun) {
 		own = without(own, interval{s.lastChildRun, s.lastChildEnd})
 	}
-	return union(append(slices.Clone(own), s.children...))
+	return union(slices.Clone(own))
+}
+
+// busy is the test's busy stretches, its own and its subtests', merged.
+func (s *span) busy() []interval {
+	return union(append(s.ran(), s.children...))
 }
 
 // seconds is the length of stretches merged by [union].
@@ -385,6 +511,155 @@ type report struct {
 	// its seconds: what the slowest-tests list at the end of a run is drawn
 	// from.
 	timed []timedTest
+
+	// narrowed is every package, by its short path, that a unit whose
+	// command narrowed its tests ran ([narrows], [coverage]).
+	narrowed map[string]bool
+}
+
+// add folds in what one unit's stream amounted to, its packages narrowed
+// when its command was.
+func (r *report) add(o report, narrowed bool) {
+	r.skipped = append(r.skipped, o.skipped...)
+	r.failed = append(r.failed, o.failed...)
+	r.failedPkgs = append(r.failedPkgs, o.failedPkgs...)
+	r.timed = append(r.timed, o.timed...)
+	r.orphaned += o.orphaned
+	r.tests += o.tests
+	maps.Copy(r.measuredSeen, o.measuredSeen)
+	maps.Copy(r.ran, o.ran)
+	maps.Copy(r.reported, o.reported)
+	maps.Copy(r.finished, o.finished)
+	maps.Copy(r.topLevel, o.topLevel)
+	if narrowed {
+		for p := range o.ran {
+			r.narrowed[p] = true
+		}
+	}
+}
+
+// lockedWriter makes each Write whole, so units read at once never interleave
+// within one: [read] renders a test's output in one Write.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(b)
+}
+
+// readUnits reads -units: each line one unit's trailing arguments,
+// TAB-separated, then `# N units`. A list without that line is one whose
+// writer failed partway, its status lost to the pipe ([main]), so it is refused.
+func readUnits(path string) ([][]string, error) {
+	in := os.Stdin
+	if path != "-" {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = f.Close() }() // read-only
+		in = f
+	}
+	var units [][]string
+	sc := bufio.NewScanner(in)
+	// A catch-all's -skip pattern can run to tens of KiB.
+	sc.Buffer(make([]byte, 0, 1<<20), 1<<20)
+	for sc.Scan() {
+		line := sc.Text()
+		if rest, ok := strings.CutPrefix(line, "# "); ok {
+			if rest != strconv.Itoa(len(units))+" units" {
+				return nil, fmt.Errorf("%q does not close a list of %d units", line, len(units))
+			}
+			if sc.Scan() {
+				return nil, fmt.Errorf("%q follows the closing line", sc.Text())
+			}
+			if len(units) == 0 {
+				return nil, errors.New("the list names no unit, so nothing would run")
+			}
+			return units, sc.Err()
+		}
+		fields := strings.Split(line, "\t")
+		if slices.Contains(fields, "") {
+			return nil, fmt.Errorf("%q has an empty argument", line)
+		}
+		units = append(units, fields)
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("the list of %d units has no closing `# N units` line: the partition that wrote it stopped "+
+		"early, and its own error is above", len(units))
+}
+
+// unitName names a unit in a message: the command and its arguments, a
+// pattern by its flag alone, since a catch-all's runs to tens of KiB.
+func unitName(argv, unit []string) string {
+	words := slices.Clone(argv[:min(2, len(argv))])
+	for i, w := range unit {
+		if i > 0 && (unit[i-1] == "-run" || unit[i-1] == "-skip") && len(w) > 80 {
+			w = w[:80] + "..."
+		}
+		words = append(words, w)
+	}
+	return strings.Join(words, " ")
+}
+
+// unitRun is one unit's run: its stream's report, its command's exit and the
+// accounting of its process.
+type unitRun struct {
+	r       report
+	err     error
+	scanErr error
+	ps      *os.ProcessState
+}
+
+// runUnits runs n units, at most atOnce at a time and each started in order,
+// as `go test -p` starts package binaries; see the package doc.
+func runUnits(n, atOnce int, run func(i int) unitRun) []unitRun {
+	runs := make([]unitRun, n)
+	slots := make(chan struct{}, atOnce)
+	var wg sync.WaitGroup
+	for i := range n {
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			runs[i] = run(i)
+		})
+	}
+	wg.Wait()
+	return runs
+}
+
+// runUnit runs one command and reads its stream. The stream is DRAINED before
+// the wait, always: a scan that stopped early (a line past the buffer's cap,
+// which a t.Log can carry) would leave the producer blocked writing into a
+// pipe nobody reads, and the gate would hang rather than answer.
+func runUnit(argv, env []string, out io.Writer) unitRun {
+	cmd := exec.CommandContext(context.Background(), argv[0], argv[1:]...)
+	cmd.Stderr = os.Stderr
+	cmd.Env = env
+	stream, err := cmd.StdoutPipe()
+	if err != nil {
+		return unitRun{err: err}
+	}
+	if err := cmd.Start(); err != nil {
+		return unitRun{err: fmt.Errorf("starting %q: %w", argv[0], err)}
+	}
+	in := bufio.NewScanner(stream)
+	// go test -json emits one object per line, and an Output field can carry
+	// a very long line (a t.Logf of a config document, say). The default 64
+	// KiB token would end the stream mid-run and take the gate's whole
+	// judgement with it.
+	in.Buffer(make([]byte, 0, 1<<20), 16<<20)
+	r := read(in, out)
+	scanErr := in.Err()
+	_, _ = io.Copy(io.Discard, stream)
+	err = cmd.Wait()
+	return unitRun{r: r, err: err, scanErr: scanErr, ps: cmd.ProcessState}
 }
 
 // timedTest is one test's own record of how long it took.
@@ -418,12 +693,13 @@ func (r report) passed() map[string]bool {
 // A line that is not JSON is passed through rather than rejected: `go test`
 // writes build errors and toolchain chatter around the stream, and a gate that
 // swallowed those would hide the one failure nobody can debug without them.
-func read(in *bufio.Scanner, out *os.File) report {
+func read(in *bufio.Scanner, out io.Writer) report {
 	r := report{ran: map[string]bool{}, reported: map[string]bool{},
 		measuredSeen: map[string]bool{}, finished: map[string]finish{},
 		topLevel: map[string]map[string]float64{}}
 	buffered := map[string][]string{}
 	spans := map[string]*span{}
+	nodes := map[string][]node{}
 
 	for in.Scan() {
 		line := in.Bytes()
@@ -452,6 +728,15 @@ func read(in *bufio.Scanner, out *os.File) report {
 			switch e.Action {
 			case "pass", "fail", "skip":
 				r.finished[e.Package] = finish{action: e.Action, elapsed: e.Elapsed}
+				// Each top-level test's share of the binary's wall, once
+				// every test of it has ended ([shares]).
+				if ran := nodes[e.Package]; len(ran) > 0 {
+					share := shares(ran)
+					for test := range r.topLevel[e.Package] {
+						r.topLevel[e.Package][test] = share[test]
+					}
+				}
+				delete(nodes, e.Package)
 			}
 			if e.Action == "fail" {
 				r.failedPkgs = append(r.failedPkgs, short(e.Package))
@@ -480,7 +765,7 @@ func read(in *bufio.Scanner, out *os.File) report {
 					spans[key] = sp
 				}
 				sp.at(e.Action, e.Time)
-				parent := parentOf(spans, e.Package, e.Test)
+				parentName, parent := parentOf(spans, e.Package, e.Test)
 				switch e.Action {
 				case "run":
 					if parent != nil {
@@ -493,6 +778,7 @@ func read(in *bufio.Scanner, out *os.File) report {
 						if parent != nil {
 							parent.childEnded(e.Time, busy)
 						}
+						nodes[e.Package] = append(nodes[e.Package], node{name: e.Test, parent: parentName, ran: sp.ran()})
 					}
 					delete(spans, key)
 				}
@@ -526,16 +812,12 @@ func read(in *bufio.Scanner, out *os.File) report {
 			// passing test's output is dropped, which is what keeps this
 			// gate's log the length `go test` would have produced.
 			if measurement(short(e.Package), e.Test) != nil {
-				for _, o := range buffered[key] {
-					fmt.Fprint(out, o)
-				}
+				fmt.Fprint(out, strings.Join(buffered[key], ""))
 			}
 			delete(buffered, key)
 		case "fail":
 			r.failed = append(r.failed, short(e.Package)+" "+e.Test)
-			for _, o := range buffered[key] {
-				fmt.Fprint(out, o)
-			}
+			fmt.Fprint(out, strings.Join(buffered[key], ""))
 			delete(buffered, key)
 		}
 	}
@@ -562,7 +844,7 @@ func read(in *bufio.Scanner, out *os.File) report {
 // the lines arrive bare. The sentence on the header is the fact the reader
 // needs first, because it is the one thing `go test`'s own output never has to
 // say: this test was RUNNING when the binary stopped.
-func flush(out *os.File, buffered map[string][]string, pkg string) int {
+func flush(out io.Writer, buffered map[string][]string, pkg string) int {
 	prefix := pkg + "\x00"
 	names := make([]string, 0, len(buffered))
 	for key := range buffered {
@@ -572,12 +854,12 @@ func flush(out *os.File, buffered map[string][]string, pkg string) int {
 	}
 	slices.Sort(names)
 	for _, key := range names {
-		fmt.Fprintf(out, "=== ORPHANED %s %s (no pass, fail or skip was ever "+
+		var b strings.Builder
+		fmt.Fprintf(&b, "=== ORPHANED %s %s (no pass, fail or skip was ever "+
 			"reported for it — the binary stopped here)\n",
 			short(pkg), strings.TrimPrefix(key, prefix))
-		for _, o := range buffered[key] {
-			fmt.Fprint(out, o)
-		}
+		b.WriteString(strings.Join(buffered[key], ""))
+		fmt.Fprint(out, b.String())
 		delete(buffered, key)
 	}
 	return len(names)
@@ -614,9 +896,11 @@ func main() {
 		os.Exit(runExec(os.Args[2:]))
 	}
 	fs := flag.NewFlagSet("skipgate", flag.ContinueOnError)
-	timingsPath := fs.String("timings", "", "write how long each package that passed took, the CPU it used, and each of its top-level tests' time, to `file`")
+	timingsPath := fs.String("timings", "", "write how long each package that passed took, the CPU it used, and each of its top-level tests' share of it, to `file`")
+	unitsPath := fs.String("units", "", "run the command once per unit the `file` lists (- is standard input), each line its trailing arguments, TAB-separated, closed by `# N units`")
+	atOnce := fs.Int("p", 1, "run at most `n` units at once")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "usage: %s [-timings FILE] -- go test -json <packages>\n", os.Args[0])
+		fmt.Fprintf(fs.Output(), "usage: %s [-timings FILE] [-units FILE [-p N]] -- go test -json [<packages>]\n", os.Args[0])
 		fs.PrintDefaults()
 	}
 	// The flag package stops at the first non-flag argument and consumes a
@@ -626,7 +910,7 @@ func main() {
 		os.Exit(2)
 	}
 	argv := fs.Args()
-	if len(argv) == 0 {
+	if len(argv) == 0 || *atOnce < 1 {
 		fs.Usage()
 		os.Exit(2)
 	}
@@ -691,43 +975,42 @@ func main() {
 		os.Exit(code)
 	}
 
-	cmd := exec.CommandContext(context.Background(), argv[0], argv[1:]...)
-	cmd.Stderr = os.Stderr
-	if cpuPath != "" {
-		cmd.Env = append(os.Environ(), cpuFileVar+"="+cpuPath)
+	units := [][]string{nil}
+	if *unitsPath != "" {
+		var err error
+		if units, err = readUnits(*unitsPath); err != nil {
+			fmt.Fprintf(os.Stderr, "skipgate: -units: %v\n", err)
+			exit(2)
+		}
 	}
-	stream, err := cmd.StdoutPipe()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "skipgate: %v\n", err)
-		exit(1)
+	var env []string
+	if cpuPath != "" {
+		env = append(os.Environ(), cpuFileVar+"="+cpuPath)
 	}
 	started := time.Now()
-	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(os.Stderr, "skipgate: starting %q: %v\n", argv[0], err)
-		exit(1)
+	out := &lockedWriter{w: os.Stdout}
+	runs := runUnits(len(units), *atOnce, func(i int) unitRun {
+		return runUnit(slices.Concat(argv, units[i]), env, out)
+	})
+
+	var producer, scanErr error
+	var used time.Duration
+	exited := true
+	r = report{ran: map[string]bool{}, reported: map[string]bool{}, measuredSeen: map[string]bool{},
+		finished: map[string]finish{}, topLevel: map[string]map[string]float64{}, narrowed: map[string]bool{}}
+	for i, run := range runs {
+		r.add(run.r, narrows(slices.Concat(argv[1:], units[i]), os.Getenv("GOFLAGS")))
+		if run.err != nil {
+			producer = errors.Join(producer, fmt.Errorf("%s: %w", unitName(argv, units[i]), run.err))
+		}
+		scanErr = errors.Join(scanErr, run.scanErr)
+		if run.ps == nil {
+			exited = false
+		} else {
+			used += run.ps.UserTime() + run.ps.SystemTime()
+		}
 	}
-
-	in := bufio.NewScanner(stream)
-	// go test -json emits one object per line, and an Output field can carry
-	// a very long line — a t.Logf of a config document, say. The default 64
-	// KiB token would end the stream mid-run and take the gate's whole
-	// judgement with it.
-	in.Buffer(make([]byte, 0, 1<<20), 16<<20)
-
-	r = read(in, os.Stdout)
-	scanErr := in.Err()
-	// DRAINED BEFORE WAITING, always. If the scan stopped early — a line past
-	// the buffer cap is the reachable case, since a t.Log can carry one — the
-	// producer is left writing into a pipe nobody reads, blocks on it, and
-	// cmd.Wait() below never returns. A gate that HANGS is worse than either
-	// answer it could have given, and it would look like a slow test run
-	// rather than a broken one. Whatever is left goes nowhere; the scan error
-	// is still what decides.
-	_, _ = io.Copy(io.Discard, stream)
-	// Waited for BEFORE anything is decided, so the producer's own verdict is
-	// in hand rather than inferred from what it managed to say.
-	producer := cmd.Wait()
-	fmt.Fprintln(os.Stderr, cpuUse(cmd.ProcessState, time.Since(started), runtime.NumCPU()))
+	fmt.Fprintln(os.Stderr, cpuUse(exited, used, time.Since(started), runtime.NumCPU()))
 	if cpuPath != "" {
 		cpu, err := readCPU(cpuPath, root, module)
 		if err != nil {
@@ -742,8 +1025,7 @@ func main() {
 		exit(1)
 	}
 
-	cov := coverage{passed: r.passed(), reported: r.reported,
-		narrowed: narrows(argv[1:], os.Getenv("GOFLAGS"))}
+	cov := coverage{passed: r.passed(), reported: r.reported, narrowed: r.narrowed}
 	unlisted, stale := Judge(r.skipped, cov)
 	staleMeasured := JudgeMeasured(r.measuredSeen, cov)
 
@@ -794,11 +1076,11 @@ func main() {
 // runner actually has. A command that never exited has no accounting
 // (ps == nil), and the line says so rather than printing a zero that reads as
 // an idle run.
-func cpuUse(ps *os.ProcessState, wall time.Duration, cpus int) string {
-	if ps == nil {
+func cpuUse(exited bool, used, wall time.Duration, cpus int) string {
+	if !exited {
 		return "skipgate: the command did not exit, so the CPU it used is unknown"
 	}
-	return cpuLine(ps.UserTime()+ps.SystemTime(), wall, cpus)
+	return cpuLine(used, wall, cpus)
 }
 
 // slowestShown is how many tests the end of a run lists, longest first.
@@ -939,10 +1221,10 @@ type coverage struct {
 	// reported is the tests that reported a result of their own
 	// ([report.reported]).
 	reported map[string]bool
-	// narrowed is whether the command chose a subset of its packages' tests
-	// (see [narrows]). Without it, a test that reported nothing in a package
-	// that passed is a test that is not there.
-	narrowed bool
+	// narrowed is each package, by its short path, whose command chose a
+	// subset of its tests (see [narrows]). Without it, a test that reported
+	// nothing in a package that passed is a test that is not there.
+	narrowed map[string]bool
 }
 
 // judges reports whether this run says anything about one declared test.
@@ -960,7 +1242,7 @@ func (c coverage) judges(pkg, test string) bool {
 	if c.reported[pkg+"\x00"+test] {
 		return true
 	}
-	return !c.narrowed && c.passed[pkg]
+	return !c.narrowed[pkg] && c.passed[pkg]
 }
 
 // narrows reports whether a `go test` command line — its arguments after the
