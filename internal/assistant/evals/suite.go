@@ -198,9 +198,6 @@ type Expect struct {
 	// answer's own words cannot stand for. An entry may list alternatives
 	// ([Phrase]).
 	Told []Phrase `yaml:"told"`
-	// NeverTold is text no request of the question tells the model, ignoring
-	// case: a key's bytes or name the dashboard holds, which no turn carries.
-	NeverTold []string `yaml:"never_told"`
 	// Heard is text the answers to the question's calls carry, ignoring case:
 	// what a tool told the model it did (a step made current again, and how
 	// it is worked now). Judged against a scripted model, which hears every
@@ -268,7 +265,7 @@ func (e Expect) empty() bool {
 		len(e.Says) == 0 && len(e.NeverSays) == 0 && e.MaxWords == 0 && len(e.Shows) == 0 &&
 		len(e.NeverShows) == 0 && e.Brief == nil && len(e.Refusals) == 0 && e.Taint == "" &&
 		len(e.Links) == 0 && e.Plan == nil && !e.CheckOffered && !e.NoProseNavigation && len(e.Tab) == 0 &&
-		len(e.Told) == 0 && len(e.NeverTold) == 0 && len(e.Heard) == 0
+		len(e.Told) == 0 && len(e.Heard) == 0
 }
 
 // LoadSuite reads every `*.yaml` case in dir, in name order, each checked.

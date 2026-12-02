@@ -503,11 +503,6 @@ func judge(e Expect, frames []wire.Frame, calls heardCalls, heard bool, told str
 			fail("told: %s not in what the model was told", p)
 		}
 	}
-	for _, s := range e.NeverTold {
-		if strings.Contains(toldText, strings.ToLower(s)) {
-			fail("never_told: %q in what the model was told", s)
-		}
-	}
 	cardText := strings.ToLower(shown.String())
 	for _, p := range e.Shows {
 		if !p.in(cardText) {

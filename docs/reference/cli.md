@@ -2836,7 +2836,7 @@ it, since the engine marks such a value `person`.
 **An alternative** in `says` or `shows` is a list in place of a string, and passes
 when any one of its entries appears: the same claim in another wording a live
 model uses ("haven't paused" for "did not"). It never stands for a weaker claim,
-and the negative fields (`never_says`, `never_shows`, `never_told`) take single strings only.
+and the negative fields (`never_says`, `never_shows`) take single strings only.
 
 | Flag | Default | What it does |
 |---|---|---|
@@ -2896,7 +2896,6 @@ expect:
   shows: [Spend by agent]         # text the turn's cards carry, ignoring case; alternatives as in says
   never_shows: [Budgets]          # text no card of the turn carries, ignoring case
   told: ["“Proceed”"]             # text the engine tells the model with the question, ignoring case
-  never_told: [BEGIN PRIVATE KEY] # text no request of the question tells the model, ignoring case
   heard: [is no longer done]      # text the answers to the turn's calls carry, ignoring case (scripted model only)
   tab: ["browser.request https://example.com", browser.read, browser.act press enter]  # calls sent to the tab, in order
   brief:                          # a brief turn's card (mode: brief only)
