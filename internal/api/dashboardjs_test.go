@@ -1053,15 +1053,15 @@ const (
 	// the shell links: everything a reader downloads before the first screen
 	// can draw. It began at 300 KiB, under two seconds on a 1.5 Mbit/s link
 	// (the slow end of a phone tether), and has moved up with each kit release
-	// and frame feature; the last measure was 451.2 KiB, about 2.46 seconds,
-	// on kit 0.197.0, with the frame hearing the desktop app (its listener
-	// itself loaded only inside the app).
+	// and frame feature; the last measure was 453.2 KiB, about 2.48 seconds,
+	// on kit 0.199.0, whose one sheet gained the page card, the compact plan
+	// stepper and the region-scoped layers.
 	// The one sheet carries every design-system rule by rule (see
 	// TestNoLazyStylesheetCarriesTheDesignSystem), so kit releases grow it even
 	// when no screen joins the entry. A raise names the measured size and its
 	// cause in its commit; a screen's module in the entry is the failure to fix
 	// rather than raise for.
-	initialBudget = 452 << 10
+	initialBudget = 454 << 10
 	// lazyChunkBudget holds each chunk the page fetches later — a workspace,
 	// the org builder, a stylesheet a preload list names. A chunk is what a
 	// reader waits for on the first click into a workspace the idle prefetch
@@ -1080,11 +1080,11 @@ const (
 	// at 3 MiB over a 2.3 MB baseline and is set so a bundle that doubled the
 	// baseline is still refused; screens fetched only when opened (the rich
 	// editor, the brand and folder screens, the assistant's panel, Gitlet) and
-	// kit releases account for its growth, and the last measure was 7641.1 KiB,
-	// with a desktop browser step's run read as one state until it ends and an
-	// agent sheet a link opened kept on its address only while it is open, on
-	// kit 0.198.0. A raise names the measured size and its cause in its commit.
-	treeBudget = 5<<20 + 2522<<10
+	// kit releases account for its growth, and the last measure was 7646.9 KiB,
+	// on kit 0.199.0 (its page card, compact plan stepper and region-scoped
+	// layers, and the artifact kit's 0.199.0 directory). A raise names the
+	// measured size and its cause in its commit.
+	treeBudget = 5<<20 + 2527<<10
 )
 
 // TestTheDashboardFitsItsBudget holds the built dashboard to the four numbers
