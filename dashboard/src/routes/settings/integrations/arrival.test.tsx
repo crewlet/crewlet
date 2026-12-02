@@ -132,8 +132,7 @@ const openHere = (query: Record<string, string>) =>
 
 const IDENTITY = { tab: "agents", seat: "growth", do: "identity" };
 
-const details = () =>
-  screen.findByRole("button", { name: /Growth's App Store Connect details/ }, { timeout: 4000 });
+const details = () => screen.findByRole("button", { name: /Growth's App Store Connect details/ });
 
 beforeEach(() => {
   Object.defineProperty(globalThis, "WebSocket", { writable: true, value: InertWebSocket });
@@ -185,7 +184,7 @@ test("a link that arrives while a sync runs opens its sheet once the sync ends",
   await act(async () => {
     window.dispatchEvent(new Event("focus"));
   });
-  expect(await screen.findByRole("dialog", {}, { timeout: 4000 })).toBeTruthy();
+  expect(await screen.findByRole("dialog")).toBeTruthy();
 });
 
 // A SHEET THE ROW WILL NOT OPEN IS SAID, and taken off the address, so a

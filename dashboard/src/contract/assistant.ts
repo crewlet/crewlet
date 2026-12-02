@@ -1240,7 +1240,7 @@ export interface AssistantConversationSummary {
   /** The turn still running or parked, null for none. */
   open_turn_id: string | null;
   /** The newest turn is a plan step's browser run under way, waiting on no change of its own. */
-  last_turn_browsing?: boolean;
+  last_turn_browsing: boolean;
 }
 
 /** Who named a conversation. */
