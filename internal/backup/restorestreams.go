@@ -2,11 +2,12 @@ package backup
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
@@ -43,7 +44,7 @@ const restoreChunkWait = snapshotChunkWait
 
 // restoreRequest is server.JSApiStreamRestoreRequest with its two fields kept
 // raw, so the manifest's configuration and state reach the server byte for
-// byte. The tags are the server's own, and request_internal_test.go holds the
+// byte. The tags are the server's own, and restorerequest_internal_test.go holds the
 // two shapes to one another.
 type restoreRequest struct {
 	Config json.RawMessage `json:"config"`
@@ -56,15 +57,15 @@ func restoreStream(ctx context.Context, conn *nats.Conn, api jsapi.API, dir stri
 	if err := json.Unmarshal(a.State, &snapshotted); err != nil {
 		return fmt.Errorf("restore: read %s's recorded state: %w", a.Name, err)
 	}
-	path, err := inside(dir, a.File)
+	file, _, err := openIn(dir, a.File)
 	if err != nil {
 		return err
 	}
-	file, err := os.Open(path)
-	if err != nil {
-		return fmt.Errorf("restore: open %s's snapshot: %w", a.Name, err)
-	}
 	defer func() { _ = file.Close() }()
+	// HASHED AS IT IS SENT: a file changed since [Verify] read it is refused
+	// before the message that ends the restore, so the broker keeps nothing.
+	sum := sha256.New()
+	var sent int64
 
 	request, err := json.Marshal(restoreRequest{Config: a.Config, State: a.State})
 	if err != nil {
@@ -93,6 +94,8 @@ func restoreStream(ctx context.Context, conn *nats.Conn, api jsapi.API, dir stri
 	buf := make([]byte, restoreChunkSize)
 	for {
 		n, readErr := io.ReadFull(file, buf)
+		sum.Write(buf[:n])
+		sent += int64(n)
 		if n > 0 {
 			credit, sendErr := ask(ctx, conn, started.DeliverSubject, buf[:n])
 			if sendErr != nil {
@@ -115,6 +118,11 @@ func restoreStream(ctx context.Context, conn *nats.Conn, api jsapi.API, dir stri
 		if readErr != nil {
 			return fmt.Errorf("restore: read %s's snapshot: %w", a.Name, readErr)
 		}
+	}
+	if got := hex.EncodeToString(sum.Sum(nil)); got != a.SHA256 || sent != a.Bytes {
+		return fmt.Errorf("%w: %s's snapshot was sent as %d bytes of SHA-256 %s, and the backup "+
+			"recorded %d of %s; the restore of it was not ended", ErrUnverified, a.Name, sent, got,
+			a.Bytes, a.SHA256)
 	}
 	// THE EMPTY MESSAGE ENDS IT, and its reply is the verdict.
 	end, err := ask(ctx, conn, started.DeliverSubject, nil)

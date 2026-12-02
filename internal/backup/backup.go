@@ -273,6 +273,11 @@ type Manifest struct {
 	// what lets an operator see that before trying.
 	EngineVersion string `json:"engine_version"`
 
+	// KeyIDs names every key of the taking node's keyring (secrets.keys): what
+	// its sealed values and signed records may be under, so a restore refuses a
+	// node whose keyring lacks one. Never the key material.
+	KeyIDs []string `json:"key_ids,omitempty"`
+
 	// Stores describes the database copies, one per estate: the node's own
 	// store and the replicated estate beside it, which every node opens
 	// together.
@@ -660,6 +665,7 @@ func (s *Service) Take(ctx context.Context, dir string) (Manifest, error) {
 		TakenAt:       started,
 		NodeID:        s.nodeID,
 		EngineVersion: version.String(),
+		KeyIDs:        keyIDs(s.ring),
 	}
 
 	// EVERY ESTATE THE NODE HOLDS, and none of them is optional. A data
@@ -1077,6 +1083,16 @@ func writeManifest(dir string, manifest Manifest) error {
 		return fmt.Errorf("backup: place %s: %w", final, err)
 	}
 	return nil
+}
+
+// keyIDs is ring's key ids, sorted.
+func keyIDs(ring recordseal.Keyring) []string {
+	ids := make([]string, 0, len(ring.Keys))
+	for _, k := range ring.Keys {
+		ids = append(ids, k.ID)
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // storeBytes reports the size of every database copy, or 0 when there is none.

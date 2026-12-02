@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -407,6 +408,37 @@ func TestARestoreRefusesWhatItCannotRestoreWhole(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), manifest.Streams[0].Name) {
 			t.Fatalf("a restore over a stream the broker holds = %v, want a refusal naming %s",
 				err, manifest.Streams[0].Name)
+		}
+	})
+
+	t.Run("a snapshot changed since it was verified", func(t *testing.T) {
+		t.Parallel()
+		dst := broker(t, "changed")
+		changed := filepath.Join(t.TempDir(), "backup")
+		if err := os.CopyFS(changed, os.DirFS(dir)); err != nil {
+			t.Fatal(err)
+		}
+		var file string
+		for _, a := range manifest.Streams {
+			if a.Name == logStream {
+				file = filepath.Join(changed, a.File)
+			}
+		}
+		body, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body[len(body)/2] ^= 0xff
+		if err := os.WriteFile(file, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err = backup.Unverified(changed, manifest).RestoreStreams(ctx, dst, jsapi.Embedded(), nil)
+		if !errors.Is(err, backup.ErrUnverified) || !strings.Contains(err.Error(), logStream) {
+			t.Fatalf("a restore of a snapshot changed since it was verified = %v, want "+
+				"ErrUnverified naming %s", err, logStream)
+		}
+		if _, err := client(t, dst).Stream(ctx, logStream); !errors.Is(err, jetstream.ErrStreamNotFound) {
+			t.Fatalf("the broker kept the changed snapshot's stream: %v", err)
 		}
 	})
 

@@ -95,7 +95,7 @@ func Verify(ctx context.Context, dir string, logs []string, progress Progress) (
 // readManifest decodes dir's manifest STRICTLY: a field this build does not
 // know is a newer build's, describing something this one would leave behind.
 func readManifest(dir string) (Manifest, error) {
-	body, err := os.ReadFile(filepath.Join(dir, ManifestName))
+	body, err := readIn(dir, ManifestName)
 	if errors.Is(err, os.ErrNotExist) {
 		return Manifest{}, fmt.Errorf("%w: %s holds no %s, so it is not a finished backup "+
 			"(a backup writes its manifest last); name the directory of a finished one",
@@ -118,6 +118,19 @@ func readManifest(dir string) (Manifest, error) {
 			ErrIncompatible, ManifestName, err, versionOf(loose))
 	}
 	return m, nil
+}
+
+// readIn reads a whole file of the backup through [openIn].
+func readIn(dir, rel string) ([]byte, error) {
+	f, err := os.OpenInRoot(dir, rel)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	if info, statErr := f.Stat(); statErr != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: %s is not a regular file", ErrUnverified, filepath.Join(dir, rel))
+	}
+	return io.ReadAll(f)
 }
 
 // versionOf names the build that took m, for a person reading a refusal.
@@ -235,17 +248,19 @@ func verifyObjects(ctx context.Context, dir string, m Manifest, progress Progres
 	case o.Dir == "":
 		return fmt.Errorf("%w: the manifest's objects name neither a directory nor a stream", ErrUnverified)
 	}
-	index, err := inside(dir, filepath.Join(o.Dir, ObjectIndexName))
+	index := filepath.Join(o.Dir, ObjectIndexName)
+	f, _, err := openIn(dir, index)
 	if err != nil {
 		return err
 	}
-	digest, err := store.FileDigest(ctx, index)
+	_, digest, err := hashFile(ctx, f)
+	_ = f.Close()
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrUnverified, err)
+		return fmt.Errorf("restore: read %s: %w", index, err)
 	}
 	if digest != o.IndexSHA256 {
 		return fmt.Errorf("%w: %s has SHA-256 %s and the backup recorded %s", ErrUnverified,
-			index, digest, o.IndexSHA256)
+			filepath.Join(dir, index), digest, o.IndexSHA256)
 	}
 	var count, total atomic.Int64
 	err = eachObject(ctx, dir, o, func(ctx context.Context, e indexEntry) error {
@@ -262,7 +277,8 @@ func verifyObjects(ctx context.Context, dir string, m Manifest, progress Progres
 	}
 	if int(count.Load()) != o.Objects || total.Load() != o.Bytes {
 		return fmt.Errorf("%w: %s lists %d objects of %s and the manifest records %d of %s",
-			ErrUnverified, index, count.Load(), sizeWords(total.Load()), o.Objects, sizeWords(o.Bytes))
+			ErrUnverified, filepath.Join(dir, index), count.Load(), sizeWords(total.Load()), o.Objects,
+			sizeWords(o.Bytes))
 	}
 	progress.Say("verified %d objects: %s", o.Objects, sizeWords(o.Bytes))
 	return nil
@@ -272,26 +288,26 @@ func verifyObjects(ctx context.Context, dir string, m Manifest, progress Progres
 // its file in the backup, and the digest it was carried at.
 type indexEntry struct {
 	name string
-	path string
+	dir  string
+	rel  string
 	hash objstore.Hash
 }
 
 // verify reads the object's file whole and answers its size, or
 // [ErrUnverified] when its digest is not the indexed one.
 func (e indexEntry) verify(ctx context.Context) (int64, error) {
-	f, err := os.Open(e.path)
+	f, _, err := openIn(e.dir, e.rel)
 	if err != nil {
-		return 0, fmt.Errorf("%w: the object %s: %w", ErrUnverified, e.name, err)
+		return 0, err
 	}
 	defer func() { _ = f.Close() }()
-	sum := sha256.New()
-	n, err := io.Copy(sum, objstore.ContextReader(ctx, f))
+	n, got, err := hashFile(ctx, f)
 	if err != nil {
-		return 0, fmt.Errorf("restore: read the object %s: %w", e.path, err)
+		return 0, fmt.Errorf("restore: read the object %s: %w", e.name, err)
 	}
-	if got := objstore.Hash(hex.EncodeToString(sum.Sum(nil))); got != e.hash {
+	if objstore.Hash(got) != e.hash {
 		return 0, fmt.Errorf("%w: the object %s has SHA-256 %s and the backup carried it at %s",
-			ErrUnverified, e.path, got, e.hash)
+			ErrUnverified, filepath.Join(e.dir, e.rel), got, e.hash)
 	}
 	return n, nil
 }
@@ -300,13 +316,10 @@ func (e indexEntry) verify(ctx context.Context) (int64, error) {
 // at once, stopping at the first error.
 func eachObject(ctx context.Context, dir string, o *ObjectArtifact,
 	fn func(context.Context, indexEntry) error) error {
-	index, err := inside(dir, filepath.Join(o.Dir, ObjectIndexName))
+	index := filepath.Join(o.Dir, ObjectIndexName)
+	f, _, err := openIn(dir, index)
 	if err != nil {
 		return err
-	}
-	f, err := os.Open(index)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrUnverified, err)
 	}
 	defer func() { _ = f.Close() }()
 	g, gctx := errgroup.WithContext(ctx)
@@ -341,40 +354,55 @@ func parseIndexLine(dir, objectsDir, line string) (indexEntry, error) {
 		return indexEntry{}, fmt.Errorf("%w: %s has the line %q, which names no object",
 			ErrUnverified, ObjectIndexName, line)
 	}
-	path, err := inside(dir, filepath.Join(objectsDir, filepath.FromSlash(name)))
-	if err != nil {
-		return indexEntry{}, err
-	}
-	return indexEntry{name: name, path: path, hash: hash}, nil
+	return indexEntry{name: name, dir: dir, rel: filepath.Join(objectsDir, filepath.FromSlash(name)),
+		hash: hash}, nil
 }
 
-// inside joins rel to dir, refusing a path that leaves it: the manifest is a
-// file anybody may have edited, and a restore reads only the backup.
-func inside(dir, rel string) (string, error) {
-	if rel == "" || filepath.IsAbs(rel) || !filepath.IsLocal(rel) {
-		return "", fmt.Errorf("%w: the manifest names %q, which is not a file inside the backup",
+// openIn opens rel inside the backup dir through [os.Root], so neither a path
+// leaving it nor a link out of it reads a file elsewhere (the manifest is a file
+// anybody may have edited), and refuses anything but a regular file.
+func openIn(dir, rel string) (*os.File, os.FileInfo, error) {
+	if rel == "" || !filepath.IsLocal(rel) {
+		return nil, nil, fmt.Errorf("%w: the manifest names %q, which is not a file inside the backup",
 			ErrUnverified, rel)
 	}
-	return filepath.Join(dir, rel), nil
+	f, err := os.OpenInRoot(dir, rel)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", ErrUnverified, err)
+	}
+	info, err := f.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("%s is not a regular file", filepath.Join(dir, rel))
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, fmt.Errorf("%w: %w", ErrUnverified, err)
+	}
+	return f, info, nil
+}
+
+// hashFile reads f to its end and answers its size and SHA-256.
+func hashFile(ctx context.Context, f *os.File) (int64, string, error) {
+	sum := sha256.New()
+	n, err := io.Copy(sum, objstore.ContextReader(ctx, f))
+	return n, hex.EncodeToString(sum.Sum(nil)), err
 }
 
 // verifyFile checks one file of the backup against its recorded size and digest.
 func verifyFile(ctx context.Context, dir, rel string, size int64, digest string) error {
-	path, err := inside(dir, rel)
+	f, info, err := openIn(dir, rel)
 	if err != nil {
 		return err
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrUnverified, err)
-	}
+	defer func() { _ = f.Close() }()
+	path := filepath.Join(dir, rel)
 	if info.Size() != size {
 		return fmt.Errorf("%w: %s is %d bytes and the backup recorded %d", ErrUnverified,
 			path, info.Size(), size)
 	}
-	got, err := store.FileDigest(ctx, path)
+	_, got, err := hashFile(ctx, f)
 	if err != nil {
-		return fmt.Errorf("restore: %w", err)
+		return fmt.Errorf("restore: read %s: %w", path, err)
 	}
 	if got != digest {
 		return fmt.Errorf("%w: %s has SHA-256 %s and the backup recorded %s", ErrUnverified,
@@ -424,10 +452,11 @@ func (v Verified) placeStore(ctx context.Context, st StoreArtifact, live string)
 // stage copies one store copy to staged, checks it against its digest again,
 // then opens and integrity-checks it at the schema the manifest records.
 func (v Verified) stage(ctx context.Context, st StoreArtifact, staged string) error {
-	src, err := inside(v.dir, st.File)
+	src, _, err := openIn(v.dir, st.File)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = src.Close() }()
 	// A crashed attempt's staged copy, with any sidecar an open left.
 	if err = store.RemoveCopy(staged); err != nil {
 		return fmt.Errorf("restore: clear %s: %w", staged, err)
@@ -438,7 +467,7 @@ func (v Verified) stage(ctx context.Context, st StoreArtifact, staged string) er
 	}
 	if digest != st.SHA256 {
 		return fmt.Errorf("%w: %s read as SHA-256 %s while it was copied, and the backup "+
-			"recorded %s", ErrUnverified, src, digest, st.SHA256)
+			"recorded %s", ErrUnverified, filepath.Join(v.dir, st.File), digest, st.SHA256)
 	}
 	if err := store.VerifyCopy(ctx, staged, st.Migrations); err != nil {
 		return fmt.Errorf("%w: %w", ErrUnverified, err)
@@ -464,14 +493,9 @@ func (v Verified) OpenStores(ctx context.Context, scratch string, progress Progr
 	return nil
 }
 
-// copyFile copies src to a new file dst, synced, and answers the SHA-256 of
+// copyFile copies in to a new file dst, synced, and answers the SHA-256 of
 // the bytes it wrote.
-func copyFile(ctx context.Context, src, dst string) (string, error) {
-	in, err := os.Open(src)
-	if err != nil {
-		return "", fmt.Errorf("restore: open %s: %w", src, err)
-	}
-	defer func() { _ = in.Close() }()
+func copyFile(ctx context.Context, in *os.File, dst string) (string, error) {
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", fmt.Errorf("restore: create %s: %w", dst, err)
@@ -485,7 +509,7 @@ func copyFile(ctx context.Context, src, dst string) (string, error) {
 		err = cerr
 	}
 	if err != nil {
-		return "", fmt.Errorf("restore: copy %s to %s: %w", src, dst, err)
+		return "", fmt.Errorf("restore: copy %s to %s: %w", in.Name(), dst, err)
 	}
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }
@@ -509,10 +533,11 @@ func (v Verified) RestoreObjects(ctx context.Context, target objstore.Backend, p
 	}
 	var put, held atomic.Int64
 	err := eachObject(ctx, v.dir, o, func(ctx context.Context, e indexEntry) error {
-		info, err := os.Stat(e.path)
+		f, info, err := openIn(e.dir, e.rel)
 		if err != nil {
-			return fmt.Errorf("%w: %w", ErrUnverified, err)
+			return err
 		}
+		defer func() { _ = f.Close() }()
 		have, err := target.Stat(ctx, e.name)
 		switch {
 		case err == nil && have.Size == info.Size():
@@ -521,12 +546,7 @@ func (v Verified) RestoreObjects(ctx context.Context, target objstore.Backend, p
 		case err != nil && !errors.Is(err, objstore.ErrNotFound):
 			return fmt.Errorf("restore: ask the object store about %s: %w", e.name, err)
 		}
-		f, err := os.Open(e.path)
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrUnverified, err)
-		}
-		defer func() { _ = f.Close() }()
-		body := &digestReader{r: f, sum: sha256.New(), want: e.hash, name: e.path}
+		body := &digestReader{r: f, sum: sha256.New(), want: e.hash, name: filepath.Join(e.dir, e.rel)}
 		if err := target.Put(ctx, e.name, body, objstore.PutMeta{}); err != nil {
 			return fmt.Errorf("restore: put %s into the object store: %w", e.name, err)
 		}
