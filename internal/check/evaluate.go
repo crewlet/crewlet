@@ -48,6 +48,19 @@ type Env struct {
 	// Hosts are the company's public hosts, held again on every redirect.
 	Hosts PublicHosts
 	Now   func() time.Time
+	// Words names a reading for a person; nil names it as the engine reads
+	// it (a route's path and field, an integration's kind and field).
+	Words Words
+}
+
+// Words names what a check reads in a person's words, built from the
+// check's own fields and never from anyone's prose: a plan's card draws its
+// result, while an agent acting on a watch reads the route itself.
+type Words interface {
+	// Reading is what s reads ("Ada's GitHub row").
+	Reading(s Spec) string
+	// Value is v, a value s compares or read, as a person reads it.
+	Value(s Spec, v string) string
 }
 
 // RequirementRoute is the route a requirement check reads.
@@ -111,33 +124,54 @@ func agentAnswer(ctx context.Context, s Spec, env Env) (Result, error) {
 		Observed: string(a.Outcome), Digest: digest(string(a.Outcome))}, nil
 }
 
-// reading is one value a check read, before its condition.
+// reading is one value a check read, before its condition, with the words
+// its result is said in: its label, and how a value is spelled (quoted where
+// word is nil).
 type reading struct {
 	present bool
 	value   any // a JSON value: string, json.Number, bool, nil, map or slice
 	label   string
+	word    func(string) string
+}
+
+// readingOf is a reading named label as the engine reads it, or in env's
+// Words where the caller handed some.
+func readingOf(s Spec, env Env, label string, present bool, value any) reading {
+	rd := reading{present: present, value: value, label: label}
+	if env.Words != nil {
+		rd.label = env.Words.Reading(s)
+		rd.word = func(v string) string { return env.Words.Value(s, v) }
+	}
+	return rd
 }
 
 func engineRead(ctx context.Context, s Spec, env Env) (Result, error) {
+	// A PERSON'S WORDS NAME NO PATH: every failure names the reading.
+	failed := func(engine string) Result {
+		if env.Words != nil {
+			return errored(env.Words.Reading(s) + " could not be read.")
+		}
+		return errored(engine)
+	}
 	path, err := fillRoute(s.Route, s.Path)
 	if err != nil {
-		return errored("The route could not be read: " + err.Error()), err
+		return failed("The route could not be read: " + err.Error()), err
 	}
 	if env.Routes == nil {
 		return errored("No route reader was handed to the check."), errors.New("check: no route reader")
 	}
 	body, err := env.Routes.Get(ctx, path)
 	if err != nil {
-		return errored("Reading " + path + " was refused or failed."), fmt.Errorf("check: read %s: %w", path, err)
+		return failed("Reading " + path + " was refused or failed."), fmt.Errorf("check: read %s: %w", path, err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var doc any
 	if err := dec.Decode(&doc); err != nil {
-		return errored(path + " did not answer JSON."), fmt.Errorf("check: read %s: %w", path, err)
+		return failed(path + " did not answer JSON."), fmt.Errorf("check: read %s: %w", path, err)
 	}
 	value, present := pointer(doc, s.Field)
-	return decide(s.Cond, reading{present: present, value: value, label: path + " " + s.Field}), nil
+	return decide(s.Cond, readingOf(s, env, path+" "+s.Field, present, value)), nil
 }
 
 // requirementAnswer is the requirement check route's answer, as setupapi
@@ -201,7 +235,9 @@ func probe(ctx context.Context, s Spec, env Env) (Result, error) {
 		field = p.Fields[0]
 	}
 	value, present := obs.Values[field]
-	r := decide(s.Cond, reading{present: present, value: value, label: s.Integration + " " + field})
+	named := s
+	named.Field = field
+	r := decide(s.Cond, readingOf(named, env, s.Integration+" "+field, present, value))
 	switch {
 	case obs.Pending && r.Outcome != OutcomePassed:
 		// NOT SETTLED YET: what the condition wants may still come.
@@ -214,9 +250,12 @@ func probe(ctx context.Context, s Spec, env Env) (Result, error) {
 
 // decide applies c to one reading.
 func decide(c Condition, rd reading) Result {
+	if rd.word == nil {
+		rd.word = strconv.Quote
+	}
 	observed, typed := typedOf(rd)
 	r := Result{Observed: observed, Digest: digestOf(rd)}
-	shown := observed
+	shown := rd.word(observed)
 	if !typed {
 		shown = "words, which a check does not show"
 	}
@@ -240,14 +279,14 @@ func decide(c Condition, rd reading) Result {
 		s, ok := scalar(rd)
 		equal := ok && s == c.Value
 		if c.Op == OpNotEquals {
-			return pass(rd.present && !equal, rd.label+" is not "+strconv.Quote(c.Value)+".",
-				rd.label+" is "+strconv.Quote(c.Value)+".")
+			return pass(rd.present && !equal, rd.label+" is not "+rd.word(c.Value)+".",
+				rd.label+" is "+rd.word(c.Value)+".")
 		}
-		return pass(equal, rd.label+" is "+strconv.Quote(c.Value)+".",
-			rd.label+" is "+shown+", not "+strconv.Quote(c.Value)+".")
+		return pass(equal, rd.label+" is "+rd.word(c.Value)+".",
+			rd.label+" is "+shown+", not "+rd.word(c.Value)+".")
 	case OpContains:
-		return pass(contains(rd, c.Value), rd.label+" contains "+strconv.Quote(c.Value)+".",
-			rd.label+" does not contain "+strconv.Quote(c.Value)+".")
+		return pass(contains(rd, c.Value), rd.label+" contains "+rd.word(c.Value)+".",
+			rd.label+" does not contain "+rd.word(c.Value)+".")
 	case OpAtLeast, OpAtMost:
 		want, _ := number(c.Value)
 		s, _ := scalar(rd)
