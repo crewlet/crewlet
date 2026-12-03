@@ -807,7 +807,7 @@ export interface AssistantPlanCard {
 }
 
 /** One agent's access a setup plan reaches for, bound by the engine. */
-export interface AssistantPlanSeat {
+interface AssistantPlanSeat {
   handle: string;
   name: string;
   lane: string;
@@ -819,7 +819,7 @@ export interface AssistantPlanSeat {
 }
 
 /** A plan's goal as the engine reads it now. */
-export interface AssistantPlanGoal {
+interface AssistantPlanGoal {
   said: string;
   met: boolean;
   /** What still blocks the goal, in one line; absent once it holds. */
