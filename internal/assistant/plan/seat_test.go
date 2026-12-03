@@ -435,3 +435,36 @@ func TestASeatGoalsStepsInheritNothingFromAnotherGoal(t *testing.T) {
 			card.Goal)
 	}
 }
+
+// AN AGENT'S APPS ARE A SET: the connection listing the same apps in another
+// order is the same change, so the proposal prepared for it stays the turn-on
+// step's, and the change names the apps in one order whatever the vendor's.
+// Mutation: hand the turn-on step the apps in the vendor's order, and this
+// fails.
+func TestAConnectionListingTheSameAppsInAnotherOrderKeepsTheSeatsProposal(t *testing.T) {
+	t.Parallel()
+	listed := func(apps ...string) plan.Input {
+		in := seated(plan.SeatRead{Identity: invited("none", "")})
+		in.SeatRead.Listed = apps
+		return in
+	}
+	first := listed("com.example.other", "com.example.app")
+	ids := plan.SeatStepsOf(*first.Seat)
+	on, _ := plan.Step(plan.Build(first), ids.On)
+	pending := uuid.New()
+	state := plan.CloneState(first.State)
+	state.Prepared = map[string]uuid.UUID{ids.On: pending}
+	state.PreparedFor = map[string]string{ids.On: plan.ChangeKey(*on.Change)}
+	proposals := map[uuid.UUID]wire.ProposalState{pending: wire.ProposalProposed}
+
+	again := listed("com.example.app", "com.example.other")
+	again.State, again.Proposals = state, proposals
+	now, _ := plan.Step(plan.Build(again), ids.On)
+	if now.Change.ProposalID == nil || *now.Change.ProposalID != pending {
+		t.Errorf("the apps listed in another order unbind the prepared proposal: the step carries %+v", now.Change)
+	}
+	if got, want := now.Change.Args["scope"], []string{"com.example.app", "com.example.other"}; !slices.Equal(
+		got.([]string), want) || !slices.Equal(on.Change.Args["scope"].([]string), want) {
+		t.Errorf("the change gives the apps as %v, then %v, want %v both times", on.Change.Args["scope"], got, want)
+	}
+}

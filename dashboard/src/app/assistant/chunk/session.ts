@@ -850,7 +850,11 @@ export function holdsMessages(): boolean {
   return turn !== null && turn.phase !== "awaiting_approval";
 }
 
-/** Whether the conversation keeps the next message ([holdsMessages]), as a value a plan re-renders on. */
+/**
+ * [holdsMessages], as a value a component re-renders on: a plan's runner
+ * starts no answer of its own while the conversation holds one, and starts
+ * it once that answer ends, as a queued message is sent.
+ */
 export function useHoldsMessages(): boolean {
   return useSyncExternalStore(subscribe, holdsMessages, () => false);
 }

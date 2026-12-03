@@ -122,6 +122,7 @@ import {
   sawMarkOn,
   ranItsStep,
   runnerAct,
+  startsAnswer,
   runnerVersion,
   watchDelay,
   watchedLong,
@@ -1301,6 +1302,7 @@ export function Plan({
   }, [plan.plan_id, plan.revision, doneIds, markedIds]);
   const upload = current ? uploadOf(plan, current, setup) : null;
   const held = useWaiting(upload);
+  const holding = useHoldsMessages();
   // WHAT THE RUNNER DOES ON THE CURRENT STEP, on a plan proceeded with Let Ask
   // Crewlet do it that is not over.
   // WALKED THROUGH, a step its browser run did that Crewlet checks is still
@@ -1314,19 +1316,19 @@ export function Plan({
   const oneShot = act !== null && isOneShot(act) ? act : null;
   // A ONE-SHOT ACTION RUNS ONCE, as its step becomes current after the
   // person's press, and again only at a press for that step; never while its
-  // run or its change is under way, nor while the conversation's answer is
-  // open, which would turn its question away.
-  const holds = useHoldsMessages();
+  // run or its change is under way.
   const idle =
     current !== undefined &&
     pressing === 0 &&
-    !holds &&
     !running(current) &&
     lineOf(current) === undefined &&
     stateOf(current) !== "in_progress";
-  // AN ACT HANDED BACK is a new try of the same act, in the same round.
+  // AN ANSWER OF THE RUNNER'S WAITS ITS TURN: while another answer runs, or
+  // the person's message waits to go after it, the engine would refuse it, so
+  // it starts once that answer ends, as the waiting message is sent. AN ACT
+  // HANDED BACK is a new try of the same act, in the same round.
   const actKey =
-    oneShot && idle
+    oneShot && idle && !(holding && startsAnswer(oneShot))
       ? `${current!.id}\u0000${leaseRound(oneShot)}\u0000${handBacks(plan.plan_id, current!.id)}`
       : null;
   // THE CHOICE THE ENGINE RECORDED arms this view as the press did the one it

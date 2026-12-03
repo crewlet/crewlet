@@ -28,6 +28,7 @@ import {
   savedHere,
   sawDone,
   sawMarked,
+  startsAnswer,
   watchDelay,
   watchedOut,
   watchKey,
@@ -91,7 +92,10 @@ test("the runner works each step, watches it, or says why it waits", () => {
   const outside = step({ kind: "outside", watch: "check", field: "reader" });
   expect(runnerAct(outside, facts({ inReach: true }))).toEqual({ kind: "browser" });
   expect(runnerAct(outside, facts())).toEqual({ kind: "watch", by: "check" });
-  const ran = { ...outside, run: { turn_id: "t", outcome: "done" as const, said: "", at: "" } };
+  const ran = {
+    ...outside,
+    run: { turn_id: "t", outcome: "done" as const, said: "", at: "", attempt: 1 },
+  };
   expect(runnerAct(ran, facts({ inReach: true }))).toEqual({ kind: "watch", by: "check" });
   // A STEP CREWLET READS, done in the browser: its identity is read again.
   expect(runnerAct({ ...ran, watch: "read" }, facts({ inReach: true }))).toEqual({
@@ -172,6 +176,7 @@ function everyStep(): AssistantPlanStep[] {
       outcome,
       said: "",
       at: "",
+      attempt: 1,
     })),
   ];
   const states = [undefined, "proposed", "approved", "applied", "declined", "failed"] as const;
@@ -544,4 +549,14 @@ test("a seat goal's revised steps are new steps to the runner", () => {
   expect(runnerAct(qaInvite, at)).toEqual({ kind: "browser" });
   arm("p1", { later: [qaInvite.id] });
   expect(claim("p1", qaInvite.id, false)).toBe(true);
+});
+
+test("every act that starts an answer waits on one under way, and saving a key does not", () => {
+  // THE ENGINE TAKES ONE ANSWER AT A TIME: a browser run, a prepared or filled
+  // change and a question are each a turn, so each waits for the open one;
+  // a key's save is no turn, and holding it would hold nothing back.
+  for (const kind of ["browser", "prepare", "fill", "ask"] as const) {
+    expect(startsAnswer({ kind }), kind).toBe(true);
+  }
+  expect(startsAnswer({ kind: "save_key", file: file("app"), identity })).toBe(false);
 });

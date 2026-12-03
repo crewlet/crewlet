@@ -948,7 +948,7 @@ export interface AssistantPlanRun {
   /** The identity the step's upload page kept when a done run ended, which the new one replaces. */
   replaces?: string;
   /** Which run of the step since it was last made current this was, from 1. */
-  attempt?: number;
+  attempt: number;
 }
 
 /** How a browser run ended its step: done, not done, or found already so. */

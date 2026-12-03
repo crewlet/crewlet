@@ -110,7 +110,7 @@ type PlanRun struct {
 	// Attempt is which run of the step since it was last made current this
 	// was, from 1: the dashboard runs a step again by itself only once after
 	// a check refuted a finished run (ADR-0186).
-	Attempt int `json:"attempt,omitempty"`
+	Attempt int `json:"attempt"`
 }
 
 // PlanRunOutcome is how a run ended its step, judged on the step's own goal
