@@ -431,6 +431,25 @@ func WidestPositionsRecords() []PositionsWidest {
 		},
 	})
 
+	series := coord.UsageTotalsSeries{
+		Source: coord.UsageTotalsMark{Value: escaped(coord.MaxUsageTotalsSource), MintedAt: widestAt},
+		Epoch:  coord.UsageTotalsMark{Value: plain(coord.MaxUsageTotalsEpoch), MintedAt: widestAt},
+	}
+	add(PositionsWidest{Class: coord.UsageTotalsClass,
+		Key:   coord.UsageTotalsEntryKey(coord.UsageTotalsSourceEntry),
+		Bound: coord.SmallValueBytes, Record: series.Source,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, err := f.AgreeUsageTotals(ctx, series)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := series
+			past.Source.Value += "a"
+			_, err := f.AgreeUsageTotals(ctx, past)
+			return err
+		},
+	})
+
 	identity := coord.GoogleIdentity{Handle: plain(coord.MaxActorBytes), UniqueID: escaped(128),
 		Email: escaped(coord.MaxEmailBytes), Disabled: true, Delegated: true, CreatedAt: widestAt}
 	add(PositionsWidest{Class: coord.GoogleIdentityClass, Key: coord.GoogleIdentityKey(identity.Handle),

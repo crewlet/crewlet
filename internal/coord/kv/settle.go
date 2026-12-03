@@ -262,6 +262,7 @@ var (
 		{keys: coord.DocumentFilter(coord.InsightRecordClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.GoogleIdentityClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.OperatorLimitsClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.UsageTotalsClass), class: smallValue},
 	}, rest: smallValue}
 
 	// The uploads bucket's classes (ADR-0175, "The uploads bucket declares

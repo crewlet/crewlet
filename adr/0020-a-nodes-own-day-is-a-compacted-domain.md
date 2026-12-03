@@ -95,3 +95,10 @@ keeps** above already decides, so the node a subject names is the node that
 kept the events, not necessarily the node whose seat spent them. Nothing else
 here moves: one writer per object, nothing arbitrated, and a reader summing
 across the nodes that have days.
+
+## Amendment: a node's day meters outlive the horizon
+
+ADR-0189 adds one record kind, `meters`, per (node, day), whose rows the
+horizon leaves in place: the usage totals are their sum. Every other row still
+goes at 181 days, and one writer per object and a reader summing across nodes
+hold for it as for every other kind.

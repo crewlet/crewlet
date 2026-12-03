@@ -189,8 +189,8 @@ func TestAPersonsDayIsPublishedWithItsDay(t *testing.T) {
 		t.Fatalf("after one tick maya's day is %+v, want her 420 tokens", rows)
 	}
 	sent := log.sent()
-	if sent != 2 {
-		t.Fatalf("the tick sent %d record(s), want the seat's day and maya's", sent)
+	if sent != 3 {
+		t.Fatalf("the tick sent %d record(s), want the seat's day, maya's and the day's meters", sent)
 	}
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)

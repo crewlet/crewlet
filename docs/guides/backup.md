@@ -340,7 +340,10 @@ It restores, a line of progress for each step:
    every node would refuse to boot against the new one. The restore points the
    record at the configured store and says so, whether the record came back
    with the backup's streams or with the cluster's own restore.
-5. **The store files**: each copied beside its destination, checked, opened,
+5. **The usage totals' epoch**: the restored [usage totals](operate.md#usage-totals)
+   are the backup's, older than any reported since, so the restore mints them
+   a new epoch in the coordination store and says so. Their source stays.
+6. **The store files**: each copied beside its destination, checked, opened,
    then renamed into place with no stale `-wal` beside it. Then the marker is
    removed.
 
@@ -415,6 +418,10 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
   restored under a running fleet hands out epochs live leaseholders outrank.
   With every node down, restore store files and stream estate from the *same*
   backup set, then start everything.
+- **Renew the usage totals' epoch** before any node starts, since the restored
+  [usage totals](operate.md#usage-totals) are the backup's:
+  `nats kv purge crewlet_statelog_positions usage_totals.epoch`. The first read
+  of the totals mints a new one; their source stays.
 - **Keep node identity.** An embedded member's replicas are placed by server
   name, the node's resolved id (`node.id`, else `CREWLET_NODE_ID`). A node
   restored under a fresh name is a new peer, its old replicas are orphaned, and

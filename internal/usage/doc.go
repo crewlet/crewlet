@@ -123,6 +123,18 @@
 // retry changes (a record too large, a full log) is logged once per object
 // and skipped until it changes.
 //
+// # The totals: a node's day as its meters (ADR-0189)
+//
+// Each derivation of a day also yields one [KindMeters] record for the node's
+// whole day ([Meters]): its seats' ended turns and their busy time, every seat's
+// and person's input and output tokens, and its seats' MCP tool calls counted
+// before a seat-day's entries are capped. It is published joined with the
+// fleet's, as every record is, and the apply replaces the node-day's row in
+// `usage_meter_days` under the head row's version. The horizon never sweeps
+// that table, so [MeterTotals], its sum, only grows. The record is version 10:
+// a build that cannot read it retains it, so no copy's rows depend on which
+// build swept a day. A day that counted nothing publishes none.
+//
 // # Reading a window, a page at a time
 //
 // The reads a window grows ([Spend], [SeatTurns], [PersonSpend], [SeatDays],
@@ -160,5 +172,5 @@
 // Not swept. The horizon ([History]) is applied by the applier from the
 // record's own day, so the rows leave on every data node in the same
 // transaction that writes the day that makes them old, and nothing but the
-// applier writes the replicated estate.
+// applier writes the replicated estate. A node-day's meters never leave.
 package usage

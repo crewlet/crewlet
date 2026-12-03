@@ -982,6 +982,7 @@ func (p *Publisher) publishDay(ctx context.Context, day string, derived store.Us
 // nothing is published.
 func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 	var out []Record
+	var toolCalls int64
 	for _, s := range d.Seats {
 		rec := Record{
 			RecordEnvelope: RecordEnvelope{
@@ -1038,6 +1039,7 @@ func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 		rec.Reads, rec.ReadsElided = capReads(reads)
 		tools := make([]ToolCalls, 0, len(s.Tools))
 		for _, t := range s.Tools {
+			toolCalls += t.Calls
 			tools = append(tools, ToolCalls{Server: t.Server, Tool: t.Tool, Calls: t.Calls,
 				Failed: t.Failed, Unavailable: t.Unavailable, Refused: t.Refused,
 				TotalMS: t.TotalMS, LastAt: t.LastAt})
@@ -1079,6 +1081,17 @@ func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 			})
 		}
 		out = append(out, rec)
+	}
+	// THE DAY AS THE TOTALS COUNT IT, from the same derivation and before any
+	// cap; a day that counted nothing publishes none.
+	if m := metersOf(out, toolCalls); !m.zero() {
+		out = append(out, Record{
+			RecordEnvelope: RecordEnvelope{
+				Subject: Subject{Kind: KindMeters, Node: p.deps.NodeID, Day: day},
+				Writer:  p.deps.NodeID,
+			},
+			Meters: &m,
+		})
 	}
 	for _, s := range d.Schedules {
 		rec := Record{
@@ -1319,7 +1332,11 @@ func (p *Publisher) publish(ctx context.Context, day string, rec Record) (bool, 
 		if plain, err = labelled.Encode(); err != nil {
 			return false, fmt.Errorf("usage: encode %s: %w", rec.Subject, err)
 		}
-		p.noteShort(ctx, key, rec, applied, joined, !bytes.Equal(body, plain))
+		// A DAY'S METERS ARE SHORT EXACTLY WHEN ITS OBJECTS ARE, which say so
+		// themselves: said again, one lost row would be two lines.
+		if rec.Subject.Kind != KindMeters {
+			p.noteShort(ctx, key, rec, applied, joined, !bytes.Equal(body, plain))
+		}
 		rec = joined
 	} else {
 		delete(p.short, key)
@@ -1517,6 +1534,10 @@ func summary(r Record) string {
 		}
 		out += fmt.Sprintf(" readers=%d repo_reads=%d repo_bytes=%d",
 			len(r.RepoReads)+r.RepoReadersElided, reads, bytes)
+	}
+	if m := r.Meters; m != nil {
+		out += fmt.Sprintf(" agent_runs=%d busy_ms=%d input_tokens=%d output_tokens=%d tool_calls=%d",
+			m.AgentRuns, m.BusyMS, m.InputTokens, m.OutputTokens, m.ToolCalls)
 	}
 	return out
 }

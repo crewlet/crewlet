@@ -262,6 +262,7 @@ type UsageReads interface {
 	ServerToolCalls(ctx context.Context, q usage.ServerToolCallsQuery) ([]usage.ServerToolCallsRow, error)
 	ToolsElided(ctx context.Context, from, to string) (int64, error)
 	TurnLedger(ctx context.Context, q usage.SpendQuery) ([]usage.TurnLedgerRow, error)
+	MeterTotals(ctx context.Context) (usage.Meters, error)
 }
 
 // usageErr is a usage read's failure as this surface reports it: an estate

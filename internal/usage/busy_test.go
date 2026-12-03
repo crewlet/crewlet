@@ -72,8 +72,10 @@ func TestASeatsBusyTimeIsTheSumOfItsTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := (41*time.Second + 7*time.Millisecond + 90*time.Minute + 333*time.Millisecond).Milliseconds()
-	if len(recs) != 2 || recs[0].Turns.BusyMS == nil || *recs[0].Turns.BusyMS != want || recs[1].Turns.BusyMS != nil {
-		t.Fatalf("the records carry %v and %v, want seat-1's %d ms and none for seat-2", recs[0].Turns.BusyMS,
-			recs[1].Turns.BusyMS, want)
+	if len(recs) != 3 || recs[0].Turns.BusyMS == nil || *recs[0].Turns.BusyMS != want || recs[1].Turns.BusyMS != nil {
+		t.Fatalf("the records carry %+v, want seat-1's %d ms, none for seat-2 and the day's meters", recs, want)
+	}
+	if m := recs[2].Meters; m == nil || m.BusyMS != want || m.AgentRuns != 3 {
+		t.Fatalf("the day's meters are %+v, want seat-1's three turns and %d ms", m, want)
 	}
 }

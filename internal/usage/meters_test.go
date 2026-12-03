@@ -1,0 +1,283 @@
+package usage_test
+
+import (
+	"database/sql"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/period"
+	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/usage"
+)
+
+// metersRecord is node's meters for day.
+func metersRecord(node, day string, m usage.Meters) usage.Record {
+	return usage.Record{
+		RecordEnvelope: usage.RecordEnvelope{Writer: node,
+			Subject: usage.Subject{Kind: usage.KindMeters, Node: node, Day: day}},
+		Meters: &m,
+	}
+}
+
+// totals reads the meter totals db holds.
+func totals(t *testing.T, db *store.DB) usage.Meters {
+	t.Helper()
+	m, err := usage.MeterTotals(t.Context(), db.Replicated())
+	if err != nil {
+		t.Fatalf("read the meter totals: %v", err)
+	}
+	return m
+}
+
+// A DAY'S METERS COUNT EVERY TURN, TOKEN AND TOOL CALL, seats' and people's,
+// tool calls before the 512-entry cap and cache reads never added to input.
+// Mutation: count tool calls off the capped record.
+func TestADaysMetersCountEveryTurnTokenAndToolCallBeforeTheCap(t *testing.T) {
+	t.Parallel()
+	into := openStore(t)
+	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Store: oneSeatDay{}, Log: &loopback{t: t, into: into, node: "node-a"}, Estate: into.Replicated(),
+		NodeID: "node-a", Caught: caught, Generations: unseen,
+		Zone: func() *time.Location { return time.UTC }, FireHistory: fireHistory,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := []store.UsageTool{{Server: "github", Tool: "github_get_issue", Calls: 5}}
+	for i := range 600 {
+		tools = append(tools, store.UsageTool{Server: "acme", Tool: fmt.Sprintf("acme_tool_%03d", i), Calls: 1})
+	}
+	recs, err := p.Records("2026-09-23", store.UsageDay{
+		Seats: []store.UsageSeat{
+			{AgentID: "seat-1", Tools: tools,
+				Tokens: []store.UsageTokens{
+					{Phase: "execute", Model: "m-1", Input: 1_000, Output: 100, CacheRead: 600, Total: 1_100, Calls: 2},
+					{Phase: "review", Model: "m-1", Input: 500, Output: 50, CacheRead: 400, Total: 550, Calls: 1},
+				},
+				Turns: store.UsageTurns{Count: 2, Failed: 1, Durations: []time.Duration{1500 * time.Millisecond,
+					2700 * time.Millisecond}}},
+			{AgentID: "seat-2", Tokens: []store.UsageTokens{{Phase: "execute", Model: "m-1", Input: 7, Output: 3,
+				Total: 10, Calls: 1}},
+				Turns: store.UsageTurns{Count: 1, Durations: []time.Duration{999 * time.Millisecond}}},
+		},
+		People: []store.UsagePerson{{Handle: "founder", Role: "Founder", Tokens: []store.UsageTokens{
+			{Phase: "auxiliary", Worker: "answer_knowledge", Model: "m-2", Input: 40, Output: 2, Total: 42, Calls: 1}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meters *usage.Meters
+	for _, r := range recs {
+		switch r.Subject.Kind {
+		case usage.KindMeters:
+			if r.Subject.Node != "node-a" || r.Subject.Day != "2026-09-23" {
+				t.Errorf("the meters name %s, want node-a's 2026-09-23", r.Subject)
+			}
+			meters = r.Meters
+		case usage.KindSeat:
+			if r.Subject.Seat == "seat-1" && (len(r.Tools) != usage.ToolsPerSeatDay || r.ToolsElided != 89) {
+				t.Errorf("seat-1's record carries %d tools and elides %d, want the cap's %d and 89",
+					len(r.Tools), r.ToolsElided, usage.ToolsPerSeatDay)
+			}
+		}
+	}
+	want := usage.Meters{AgentRuns: 3, BusyMS: 5_199, InputTokens: 1_547, OutputTokens: 155, ToolCalls: 605}
+	if meters == nil || *meters != want {
+		t.Fatalf("the day's meters are %+v, want %+v", meters, want)
+	}
+
+	none, err := p.Records("2026-09-23", store.UsageDay{Schedules: []store.UsageSchedule{{ScopeType: "role",
+		ScopeID: "Dev", Name: "standup"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range none {
+		if r.Subject.Kind == usage.KindMeters {
+			t.Errorf("a day that counted nothing publishes meters %+v", r.Meters)
+		}
+	}
+}
+
+// EACH NODE'S DAY IS COUNTED ONCE AND THE TOTALS ARE THEIR SUM, matching the
+// seat and person rows; a quiet flush adds nothing, a later turn exactly itself.
+// Mutation: apply a day's meters beside its earlier record instead of over it.
+func TestEachNodesDayIsCountedOnceAndTheTotalsAreTheirSum(t *testing.T) {
+	t.Parallel()
+	fleet := openStore(t)
+	local := func(h, m int) time.Time { return time.Date(2026, 9, 23, h, m, 0, 0, santiago) }
+	a, b := openStore(t), openStore(t)
+	onA, onB := &events{t: t, db: a}, &events{t: t, db: b}
+	onA.launch(local(9, 0), "seat-1", "t1", 1_000, 200)
+	onA.turn(local(9, 4), "seat-1", "dev", "t1", false, 4*time.Minute, "done")
+	onA.launch(local(10, 0), "seat-1", "t2", 50, 0)
+	onA.turn(local(10, 1), "seat-1", "dev", "t2", true, 30*time.Second)
+	onA.turnCalling(local(11, 0), "seat-1", "dev", "t3",
+		map[string]any{"server": "github", "tool": "github_get_issue", "calls": 3},
+		map[string]any{"server": "linear", "tool": "linear_list_issues", "calls": 1})
+	onB.launch(local(9, 30), "seat-2", "t4", 500, 50)
+	onB.turn(local(9, 32), "seat-2", "ops", "t4", false, 2*time.Minute, "done")
+
+	// ONE LOG, so every record lands at a position of its own.
+	pa, logA := newPublisher(t, "node-a", a, fleet, local(12, 0))
+	pb, logB := newPublisher(t, "node-b", b, fleet, local(12, 0))
+	logB.seq = 1_000
+	for range 2 {
+		for _, p := range []*usage.Publisher{pa, pb} {
+			if err := p.Flush(t.Context()); err != nil {
+				t.Fatalf("flush: %v", err)
+			}
+		}
+	}
+	got := totals(t, fleet)
+	if got.InputTokens != 1_550 || got.OutputTokens != 250 || got.ToolCalls != 4 {
+		t.Errorf("the totals are %+v, want 1550 input, 250 output and 4 tool calls, each counted once", got)
+	}
+	if rows := rowTotals(t, fleet); got != rows {
+		t.Errorf("the totals are %+v, and the seat and person rows the same records wrote sum to %+v", got, rows)
+	}
+
+	onA.launch(local(12, 30), "seat-1", "t5", 70, 7)
+	onA.turn(local(12, 31), "seat-1", "dev", "t5", false, 10*time.Second, "done")
+	later, logLater := newPublisher(t, "node-a", a, fleet, local(13, 0))
+	logLater.seq = 2_000
+	if logA.sent() == 0 {
+		t.Fatal("node-a published nothing")
+	}
+	if err := later.Flush(t.Context()); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	after := totals(t, fleet)
+	if after.AgentRuns != got.AgentRuns+1 || after.BusyMS != got.BusyMS+10_000 ||
+		after.InputTokens != got.InputTokens+70 || after.OutputTokens != got.OutputTokens+7 {
+		t.Errorf("one more turn moved the totals from %+v to %+v, want it counted once", got, after)
+	}
+}
+
+// rowTotals sums what the day's seat and person rows hold, as the meters count
+// it.
+func rowTotals(t *testing.T, db *store.DB) usage.Meters {
+	t.Helper()
+	var m usage.Meters
+	if err := db.Replicated().Read(t.Context(), func(tx *sql.Tx) error {
+		for _, q := range []struct {
+			sql  string
+			dest []any
+		}{
+			{`SELECT COALESCE(SUM(turns), 0), COALESCE(SUM(busy_ms), 0) FROM usage_turns`,
+				[]any{&m.AgentRuns, &m.BusyMS}},
+			{`SELECT (SELECT COALESCE(SUM(input), 0) FROM usage_tokens) +
+			         (SELECT COALESCE(SUM(input), 0) FROM usage_person_tokens),
+			         (SELECT COALESCE(SUM(output), 0) FROM usage_tokens) +
+			         (SELECT COALESCE(SUM(output), 0) FROM usage_person_tokens)`,
+				[]any{&m.InputTokens, &m.OutputTokens}},
+			{`SELECT COALESCE(SUM(calls), 0) FROM usage_tool_calls`, []any{&m.ToolCalls}},
+		} {
+			if err := tx.QueryRowContext(t.Context(), q.sql).Scan(q.dest...); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("sum the rows: %v", err)
+	}
+	return m
+}
+
+// THE TOTALS OUTLIVE THE HORIZON AND NEVER FALL: the sweep leaves the meters,
+// and an older record replayed after a newer one changes nothing. Mutation:
+// sweep usage_meter_days, or drop the head row's guard.
+func TestTheTotalsOutliveTheHorizonAndNeverFall(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	today, err := period.Parse(period.Day, "2026-09-23", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := today.Shift(-usage.HorizonDays - 1).Label
+	early := usage.Meters{AgentRuns: 1, BusyMS: 1_000, InputTokens: 10, OutputTokens: 1, ToolCalls: 1}
+	whole := usage.Meters{AgentRuns: 4, BusyMS: 9_000, InputTokens: 400, OutputTokens: 40, ToolCalls: 12}
+	for i, r := range []usage.Record{seatRecord("node-a", old, "seat-1", "m"), metersRecord("node-a", old, whole)} {
+		if err := applyRecord(t.Context(), db, recordAt(t, r, uint64(i+1))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// AN OLDER RECORD OF THE SAME NODE-DAY, replayed after the newer one.
+	if err := applyRecord(t.Context(), db, recordAt(t, metersRecord("node-a", old, early), 1)); err != nil {
+		t.Fatal(err)
+	}
+	if got := totals(t, db); got != whole {
+		t.Fatalf("after an older record replayed the totals are %+v, want the newer %+v", got, whole)
+	}
+	other := usage.Meters{AgentRuns: 2, BusyMS: 500, InputTokens: 7, OutputTokens: 3}
+	if err := applyRecord(t.Context(), db, recordAt(t, metersRecord("node-b", today.Label, other), 3)); err != nil {
+		t.Fatal(err)
+	}
+	if d := dump(t, db); len(d["usage_turns"]) != 0 || len(d["usage_meter_days"]) != 2 {
+		t.Fatalf("past the horizon the estate holds seat days %v and meter days %v, want none and both",
+			d["usage_turns"], d["usage_meter_days"])
+	}
+	want := usage.Meters{AgentRuns: 6, BusyMS: 9_500, InputTokens: 407, OutputTokens: 43, ToolCalls: 12}
+	if got := totals(t, db); got != want {
+		t.Errorf("past the horizon the totals are %+v, want %+v: the sweep lowers nothing", got, want)
+	}
+}
+
+// A RESTARTED NODE NEVER PUBLISHES ITS METERS BELOW THE FLEET'S: a short
+// derivation is joined figure by figure. Mutation: publish the derivation alone.
+func TestARestartedNodeNeverPublishesItsMetersBelowTheFleets(t *testing.T) {
+	t.Parallel()
+	own := openStore(t)
+	local := func(h, m int) time.Time { return time.Date(2026, 9, 23, h, m, 0, 0, santiago) }
+	held := usage.Meters{AgentRuns: 9, BusyMS: 90_000, InputTokens: 9_000, OutputTokens: 900, ToolCalls: 0}
+	if err := applyRecord(t.Context(), own, recordAt(t, metersRecord("node-a", "2026-09-23", held), 1)); err != nil {
+		t.Fatal(err)
+	}
+	ev := &events{t: t, db: own}
+	ev.launch(local(9, 0), "seat-1", "t1", 100, 10)
+	ev.turn(local(9, 1), "seat-1", "dev", "t1", false, time.Second, "done")
+	ev.turnCalling(local(9, 2), "seat-1", "dev", "t2",
+		map[string]any{"server": "github", "tool": "github_get_issue", "calls": 2})
+	p, log := newPublisher(t, "node-a", own, own, local(12, 0))
+	log.seq = 10
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	want := held
+	want.ToolCalls = 2
+	if got := totals(t, own); got != want {
+		t.Errorf("after a short derivation the totals are %+v, want the fleet's %+v raised by the new calls", got,
+			want)
+	}
+}
+
+// A METERS RECORD IS ONE AN OLDER BUILD RETAINS: stamped version 10, with an
+// identity below its node and day, while a seat's day stays below it.
+// Mutation: give the meters subject no segment below the day.
+func TestAMetersRecordIsOneAnOlderBuildRetains(t *testing.T) {
+	t.Parallel()
+	body, err := metersRecord("node-a", "2026-09-23", usage.Meters{AgentRuns: 1}).Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := usage.DecodeEnvelope(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.V != 10 || usage.RecordVersion != 10 {
+		t.Errorf("a meters record is stamped %d and this build reads %d, want both 10", env.V, usage.RecordVersion)
+	}
+	prefix := coord.DocumentKey("node-a", "2026-09-23") + coord.KeySeparator
+	if !strings.HasPrefix(env.SubjectID, prefix) || len(env.SubjectID) == len(prefix) {
+		t.Errorf("a meters record states identity %q, want one below %q", env.SubjectID, prefix)
+	}
+	seat, err := seatRecord("node-a", "2026-09-23", "seat-1", "m").Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env, err := usage.DecodeEnvelope(seat); err != nil || env.V >= 10 {
+		t.Errorf("a seat's day is stamped %d (%v), want it below the meters' version", env.V, err)
+	}
+}
