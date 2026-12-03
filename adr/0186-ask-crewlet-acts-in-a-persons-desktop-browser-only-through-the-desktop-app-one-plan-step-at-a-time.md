@@ -263,9 +263,9 @@ the person's say over every risky step there.
   refused, when it leaves the step's conversation or a newer turn takes the
   step's place, when the engine refuses its report, and when it sees the
   turn end in any way; a call for a scope it saw end is answered as over. A
-  report nobody answered may have landed and resumed the turn, so the tab
-  ends the scope only once its next read of the turn shows the turn where
-  the call left it, or is refused.
+  claim or report nobody answered may have landed and resumed the turn, so
+  the tab ends the scope only once its next read of the turn shows the turn
+  where the call left it, or is refused.
 - **Nothing on a page is the engine's.** What the browser reads is fenced as a
   browser page at external trust and taints the turn, so a change it proposes
   afterwards is held to what the person asked about, and every write is still

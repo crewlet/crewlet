@@ -3,9 +3,9 @@
  * handed to the bridge under the action's scope, and reported with the page
  * cut to the engine's bound and the names, never the bytes, of files the step
  * put on its form. A tab without the app waits out the claim window and says
- * no tab could; a refusal of the claim runs nothing. A report the engine
- * refused ends the step's scope, and one nobody answered leaves it to the
- * turn's next read.
+ * no tab could; a claim refused or nobody answered runs nothing. A report the
+ * engine refused ends the step's scope, and a claim or report nobody answered
+ * leaves it to the turn's next read.
  */
 
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -384,8 +384,13 @@ test("the files a step noted before it ended are named in the end's report", asy
   });
 });
 
+// ANOTHER TAB'S CLAIM IS THAT TAB'S TO RUN AND FOLLOW: nothing runs here, and
+// the engine's refusal leaves nothing for this tab's read to decide.
+// Mutation: note the scope on any failed claim, and this tab reads a turn
+// another tab drives as though its own claim may have landed.
 test("a claim another tab won runs nothing", async () => {
   const invoke = app(["browser.read"], async () => ({}));
+  holdForT1();
   const refused = vi.fn(async () => {
     throw new RestError(409, { error: "action_already_claimed" }, null, true);
   });
@@ -393,6 +398,7 @@ test("a claim another tab won runs nothing", async () => {
     await takeBrowserAction(action("browser.read", {}), { report: refused, wait, turn: t1 }),
   ).toBe(false);
   expect(invoke).not.toHaveBeenCalled();
+  expect(unconfirmedOf(t1.turn)).toEqual([]);
 });
 
 test("a claim the engine refused as too late runs nothing, and the tab reads the resumed turn", async () => {
@@ -406,20 +412,39 @@ test("a claim the engine refused as too late runs nothing, and the tab reads the
   expect(invoke).not.toHaveBeenCalled();
 });
 
-// A GATEWAY'S ANSWER NAMING A CLAIM TOO LATE IS NO WORD OF THE ENGINE'S
-// (`RestError.unanswered`): nothing settled the call that this tab knows of,
-// so it runs nothing and reads no resumed turn.
-// Mutation: read the code whoever wrote the answer, and the tab reads a turn
-// nobody resumed.
-test("a gateway naming a claim too late runs nothing and reads no resumed turn", async () => {
-  const invoke = app(["browser.read"], async () => ({}));
-  const gateway = vi.fn(async () => {
-    throw new RestError(409, { error: "proposal_already_decided", state: "failed" });
-  });
-  expect(
-    await takeBrowserAction(action("browser.read", {}), { report: gateway, wait, turn: t1 }),
-  ).toBe(false);
-  expect(invoke).not.toHaveBeenCalled();
+// A CLAIM NOBODY ANSWERED RUNS NOTHING, and may have landed: a gateway's
+// answer whatever code it names (`RestError.unanswered`), no answer at all,
+// and the engine's undecided 503 after its waits each leave the scope this tab
+// holds noted with the frame that carried the call, and the tab reads the
+// turn, whose next read decides it.
+// Mutation: answer false for a claim nobody answered, and nobody follows the
+// parked turn whose lapse ends the step unseen.
+test("a claim nobody answered runs nothing, and the turn's next read decides the step's scope", async () => {
+  const undecided = () => new RestError(503, { error: "unavailable", outcome: "unknown" }, 2, true);
+  for (const [what, lost, sent] of [
+    [
+      "a gateway naming a claim too late",
+      () => new RestError(409, { error: "proposal_already_decided", state: "failed" }),
+      1,
+    ],
+    ["no answer", () => new RestError(0, {}), 1],
+    ["the engine's undecided 503 after its waits", undecided, 3],
+  ] as const) {
+    sessionStorage.clear();
+    resetBrowserActionsForTest();
+    const invoke = app(["browser.read"], async () => ({}));
+    holdForT1();
+    const claims = vi.fn(async () => {
+      throw lost();
+    });
+    expect(
+      await takeBrowserAction(action("browser.read", {}), { report: claims, wait, turn: t1 }),
+      what,
+    ).toBe(true);
+    expect(claims, what).toHaveBeenCalledTimes(sent);
+    expect(invoke, what).not.toHaveBeenCalled();
+    expect(unconfirmedOf(t1.turn), what).toEqual([{ scopeId: scope, after: t1.seq }]);
+  }
 });
 
 test("a tab without the app waits out the claim window, then says no tab could", async () => {

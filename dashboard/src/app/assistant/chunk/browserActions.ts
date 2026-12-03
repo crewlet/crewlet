@@ -25,9 +25,10 @@
  *
  * It ends with the call that ends it (`browser.end`, a code the engine ends
  * the step on, a report window passed), and at once where the engine refuses
- * the call's report. A report nobody answered may have landed and resumed the
- * turn, so its scope is kept, noted unconfirmed, until the turn's next read
- * (`session.ts`) shows the turn moved past the call or still where it left it.
+ * the call's report. A claim or report nobody answered may have landed and
+ * resumed the turn, so its scope is kept, noted unconfirmed, until the turn's
+ * next read (`session.ts`) shows the turn moved past the call or still where
+ * it left it.
  */
 
 import {
@@ -54,6 +55,7 @@ import {
   noteFile,
   noteUnconfirmed,
   scopeEnded,
+  scopeOf,
   scopesOfTurn,
   takeFiles,
   type FileList,
@@ -104,8 +106,8 @@ export interface BrowserActionDeps {
   /**
    * The turn the call belongs to, its conversation and the seq of the frame
    * that carried the call: a site the person allows (`browser.request`) is a
-   * scope this tab holds for that turn, and a report nobody answered is left
-   * to the turn's next read past that frame.
+   * scope this tab holds for that turn, and a claim or report nobody answered
+   * is left to the turn's next read past that frame.
    */
   turn: { conversation: string; turn: string; seq: number };
 }
@@ -247,8 +249,8 @@ async function run(
 /**
  * Take a browser call the stream carried: run it where the app is here, or
  * say no tab could once its window has passed. Answers whether this tab
- * reported it, so the drawer reads the resumed turn, which also decides a
- * report nobody answered.
+ * reported it, or left a claim or report nobody answered to the turn's next
+ * read, so the drawer reads the turn again.
  */
 export async function takeBrowserAction(
   action: AssistantActionEvent,
@@ -298,7 +300,15 @@ export async function takeBrowserAction(
     // tab's request, so this tab reads the turn again; another tab's claim
     // is that tab's to follow. A gateway's answer naming the code settled
     // nothing anybody here knows of ([RestError.unanswered]).
-    return err instanceof RestError && !err.unanswered && err.code === "proposal_already_decided";
+    if (err instanceof RestError && !err.unanswered && err.code === "proposal_already_decided") {
+      return true;
+    }
+    if (tookNothing(err) || scopeOf(scopeId) === null) return false;
+    // A CLAIM NOBODY ANSWERED runs nothing here, and may have landed: whether
+    // the engine took it is the turn's next read to say, for the scope this
+    // tab holds.
+    noteUnconfirmed(scopeId, deps.turn.seq);
+    return true;
   }
   const payload =
     typeof action.payload === "object" && action.payload !== null
