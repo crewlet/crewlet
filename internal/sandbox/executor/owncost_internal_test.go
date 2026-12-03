@@ -1,7 +1,9 @@
 package executor
 
 import (
+	jsonv2 "encoding/json/v2"
 	"fmt"
+	"math"
 	"reflect"
 	"runtime"
 	"slices"
@@ -87,6 +89,78 @@ func profiledIn(within []string) (objects, bytes uint64) {
 
 // poolGet is the frame a pool's refill is made under, its New called from it.
 var poolGet = functionOf((*sync.Pool).Get)
+
+// allocationsBesidePools is [allocationsOf]'s bytes less the read's pool churn
+// ([pooledChurn]), every goroutine's: under -race a pool drops a quarter of what
+// is put back, so what a pool makes again lands at random between two reads.
+func allocationsBesidePools(t testing.TB, read func()) uint64 {
+	t.Helper()
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	ownMeasuring.Lock()
+	defer ownMeasuring.Unlock()
+	defer func(rate int) { runtime.MemProfileRate = rate }(runtime.MemProfileRate)
+	runtime.MemProfileRate = 1
+	read()
+	bytes := uint64(math.MaxUint64)
+	var before, after runtime.MemStats
+	for range 3 {
+		requireNoStrays(t)
+		churned := pooledChurn()
+		runtime.ReadMemStats(&before)
+		read()
+		runtime.ReadMemStats(&after)
+		bytes = min(bytes, after.TotalAlloc-before.TotalAlloc-(pooledChurn()-churned))
+	}
+	return bytes
+}
+
+// jsonCacheBuilders are where json v2 makes a decoder's string cache (its
+// stringCache, 256 strings), the one object either makes with new: a decoder
+// its pool made builds it on its first string, a refill's own state.
+var jsonCacheBuilders = []string{"encoding/json/v2.makeStringArshaler.func2", "encoding/json/v2.unmarshalValueAny"}
+
+// pooledChurn is the bytes the memory profile records made through a pool's
+// Get, or as a json v2 decoder's string cache, after two collections publish
+// every allocation made before them.
+func pooledChurn() (bytes uint64) {
+	runtime.GC()
+	runtime.GC()
+	var records []runtime.MemProfileRecord
+	n, ok := runtime.MemProfile(nil, true)
+	for !ok {
+		records = make([]runtime.MemProfileRecord, n+64)
+		n, ok = runtime.MemProfile(records, true)
+	}
+	for _, r := range records[:n] {
+		churn, known := churnStacks[r.Stack0]
+		if !known {
+			churn = churnedOn(r.Stack())
+			churnStacks[r.Stack0] = churn
+		}
+		if churn {
+			bytes += uint64(r.AllocBytes)
+		}
+	}
+	return bytes
+}
+
+// churnStacks is each profiled stack's [churnedOn], read under ownMeasuring.
+var churnStacks = map[[32]uintptr]bool{}
+
+// churnedOn is whether an allocation on stack is a pool's churn.
+func churnedOn(stack []uintptr) bool {
+	frames, below := runtime.CallersFrames(stack), ""
+	for {
+		f, more := frames.Next()
+		if f.Function == poolGet || below == "runtime.newobject" && slices.Contains(jsonCacheBuilders, f.Function) {
+			return true
+		}
+		if !more {
+			return false
+		}
+		below = f.Function
+	}
+}
 
 // methodsOf is the name every method of m's receiver type is compiled under
 // up to the method's own, closures inside them included
@@ -243,11 +317,12 @@ func (w *strayWitness) refusal(measure func(testing.TB)) (said string) {
 	return ""
 }
 
-// A MEASUREMENT REFUSES A GOROUTINE BESIDE IT: allocationsOf, heldBy and
-// imagepass's allocated read the process's allocation counts, where another
-// goroutine's allocations land as the measured reader's, so each fails its
-// case naming any goroutine but the test binary's own, by its stack, rather
-// than hand back a skewed figure. A goroutine the case leaves running is one.
+// A MEASUREMENT REFUSES A GOROUTINE BESIDE IT: allocationsOf,
+// allocationsBesidePools, heldBy and imagepass's allocated read the process's
+// allocation counts, where another goroutine's allocations land as the
+// measured reader's, so each fails its case naming any goroutine but the test
+// binary's own, by its stack, rather than hand back a skewed figure. A
+// goroutine the case leaves running is one.
 //
 // Mutation: drop requireNoStrays from allocationsOf — the measurement goes on.
 func TestAMeasurementRefusesAGoroutineBesideIt(t *testing.T) {
@@ -257,8 +332,9 @@ func TestAMeasurementRefusesAGoroutineBesideIt(t *testing.T) {
 		<-stop
 	}()
 	for name, measure := range map[string]func(testing.TB){
-		"allocationsOf": func(tb testing.TB) { allocationsOf(tb, func() {}) },
-		"heldBy":        func(tb testing.TB) { heldBy(tb, func() any { return nil }) },
+		"allocationsOf":          func(tb testing.TB) { allocationsOf(tb, func() {}) },
+		"allocationsBesidePools": func(tb testing.TB) { allocationsBesidePools(tb, func() {}) },
+		"heldBy":                 func(tb testing.TB) { heldBy(tb, func() any { return nil }) },
 		"allocated": func(tb testing.TB) {
 			_, _ = allocated(tb, func() error { return nil })
 		},
@@ -304,5 +380,23 @@ func TestAPartsOwnAllocationsAreItsFunctionsAlone(t *testing.T) {
 	}, functionOf(allocatingPart))
 	if bytes != 4<<10 {
 		t.Errorf("the part allocates %d bytes counted alone, want its own 4,096", bytes)
+	}
+}
+
+// A POOL'S CHURN IS LEFT OUT OF A READ'S COUNT: a json v2 decode right after
+// the collections that empty every pool takes its decoder from the pool's New
+// and builds the decoder's string cache, and [allocationsBesidePools] counts
+// neither, only the read's own.
+//
+// Mutation: count a refill, or the string cache: this goes red.
+func TestAPoolsChurnIsLeftOutOfAReadsCount(t *testing.T) {
+	in, s := []byte(`"the work so far"`), ""
+	read := func() {
+		if err := jsonv2.Unmarshal(in, &s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if bytes := allocationsBesidePools(t, read); bytes > 32 {
+		t.Errorf("a decode of a short string counts %d bytes beside its pools, want its 16-byte string alone", bytes)
 	}
 }

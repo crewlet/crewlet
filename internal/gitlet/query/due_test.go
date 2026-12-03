@@ -19,22 +19,43 @@ import (
 
 // cutPool is a query.Pool whose processes of command wait until their context
 // ends (a lane busy past it, or a run outlasting it), then end as gitproc ends
-// a run its caller ended, the cause wrapped and noted in ended, where set.
-// Every other process runs on the pool beneath.
+// a run its caller ended, the cause wrapped and noted in ended, where set. One
+// entering makes the read's answer due, where due is set. Every other process
+// runs on the pool beneath.
 type cutPool struct {
 	query.Pool
 	command string
 	ended   *endings
+	due     context.CancelCauseFunc
 }
 
 func (p cutPool) Run(ctx context.Context, c gitproc.Cmd) (gitproc.Result, error) {
 	if c.Args[0] != p.command {
 		return p.Pool.Run(ctx, c)
 	}
+	if p.due != nil {
+		p.due(gitlet.ErrAnswerDue)
+	}
 	<-ctx.Done()
 	p.ended.note(ctx)
 	return gitproc.Result{Exit: -1}, fmt.Errorf("gitproc: git %s was ended by its caller: %w", c.Args[0],
 		context.Cause(ctx))
+}
+
+// dueAfter is a query.Pool that runs every process on the pool beneath, and
+// makes the read's answer due once a process of command has returned.
+type dueAfter struct {
+	query.Pool
+	command string
+	due     context.CancelCauseFunc
+}
+
+func (p dueAfter) Run(ctx context.Context, c gitproc.Cmd) (gitproc.Result, error) {
+	res, err := p.Pool.Run(ctx, c)
+	if c.Args[0] == p.command {
+		p.due(gitlet.ErrAnswerDue)
+	}
+	return res, err
 }
 
 // endings is what ended each wait a case held until its context ended: the
@@ -71,14 +92,14 @@ func (e *endings) fellDue() error {
 }
 
 // A READ WHOSE ANSWER FALLS DUE SAYS SO WHILE ITS ASKER LISTENS. Its context
-// ends a reply's margin before the asker's deadline (gitlet.AnswerBy), and each
-// wait held past that (its copy's sync, its share unit, a check of what it
+// ends with gitlet.AnswerBy's cause, gitlet.ErrAnswerDue, on the held wait's own
+// signal (TestAReadIsServedUntilItsAnswerIsDue holds AnswerBy's instant), and
+// each wait held past it (its copy's sync, its share unit, a check of what it
 // names, its own git) answers ErrGitUnready naming the wait: a busy node, not a
 // gone one. Its own git ended so is NEVER too large: it had less than its
-// budget. A caller that goes away gets its own ending. Each wait is seen ended,
-// with no clock read (endings; the share's unready count, which skips a take
-// its caller ended), by the due instant (TestAReadIsServedUntilItsAnswerIsDue
-// holds it exactly), never its own bound (the sync's minute, gitlet.GitShareWait).
+// budget. A caller that goes away gets its own ending. Each wait is seen ended
+// by the due instant (endings; the share's unready count, which skips a take its
+// caller ended), never its own bound (the sync's minute, gitlet.GitShareWait).
 //
 // Mutations, each its row red: answer the due instant's end with the context's
 // error, or own git's run as too large; a sync or take waited to its own bound.
@@ -91,8 +112,8 @@ func TestAReadWhoseAnswerFallsDueSaysSoWhileItsAskerListens(t *testing.T) {
 	warm, cold := x.repo(gitlettest.RepoName), x.repo("beta")
 	node := x.f.Nodes()[0]
 
-	// A SHARE OF ONE UNIT, HELD: a take waits gitlet.GitShareWait, ten times
-	// what the asker leaves the read below, and counts unready if it runs out.
+	// A SHARE OF ONE UNIT, HELD: a take waits gitlet.GitShareWait, and counts
+	// unready if it runs out.
 	takes, err := metrics.New()
 	if err != nil {
 		t.Fatal(err)
@@ -114,28 +135,32 @@ func TestAReadWhoseAnswerFallsDueSaysSoWhileItsAskerListens(t *testing.T) {
 
 	syncs, checks, runs := &endings{}, &endings{}, &endings{}
 	for name, tc := range map[string]struct {
-		o     query.Options
+		// o is the read's options, handed what makes its answer due: the
+		// held wait's entry, or for the share the check that comes before it.
+		o     func(due context.CancelCauseFunc) query.Options
 		repo  string
 		want  gitlet.UnreadyReason
 		ended func() error
 	}{
-		"its copy's sync": {query.Options{Cache: &holdingCache{Cache: node.Cache(), repo: cold,
-			entered: make(chan struct{}), released: make(chan struct{}), ended: syncs}}, cold, gitlet.UnreadySyncing,
-			syncs.fellDue},
-		"its unit of the share": {query.Options{Share: held}, warm, gitlet.UnreadyShare, shareWaitedOut},
-		"a check of what it names": {query.Options{Git: cutPool{Pool: node.Pool(), command: "cat-file",
-			ended: checks}}, warm, gitlet.UnreadyShare, checks.fellDue},
-		"its own git, run or waiting": {query.Options{Git: cutPool{Pool: node.Pool(), command: "ls-tree",
-			ended: runs}}, warm, gitlet.UnreadyShare, runs.fellDue},
+		"its copy's sync": {func(due context.CancelCauseFunc) query.Options {
+			return query.Options{Cache: &holdingCache{Cache: node.Cache(), repo: cold, entered: make(chan struct{}),
+				released: make(chan struct{}), ended: syncs, due: due}}
+		}, cold, gitlet.UnreadySyncing, syncs.fellDue},
+		"its unit of the share": {func(due context.CancelCauseFunc) query.Options {
+			return query.Options{Share: held, Git: dueAfter{Pool: node.Pool(), command: "cat-file", due: due}}
+		}, warm, gitlet.UnreadyShare, shareWaitedOut},
+		"a check of what it names": {func(due context.CancelCauseFunc) query.Options {
+			return query.Options{Git: cutPool{Pool: node.Pool(), command: "cat-file", ended: checks, due: due}}
+		}, warm, gitlet.UnreadyShare, checks.fellDue},
+		"its own git, run or waiting": {func(due context.CancelCauseFunc) query.Options {
+			return query.Options{Git: cutPool{Pool: node.Pool(), command: "ls-tree", ended: runs, due: due}}
+		}, warm, gitlet.UnreadyShare, runs.fellDue},
 	} {
-		s := x.server(0, tc.o)
+		ctx, due := context.WithCancelCause(t.Context())
+		s := x.server(0, tc.o(due))
 		query.SetSyncWait(s, time.Minute)
-		// THE ASKER LEAVES THE READ A FIFTH OF A SECOND past the reply's
-		// margin: the held wait outlasts it, every other is far shorter.
-		deadline := time.Now().Add(gitlet.ReplyMargin + 200*time.Millisecond)
-		ctx, cancel := gitlet.AnswerBy(t.Context(), deadline)
 		_, err := s.Read(ctx, treeQ(tc.repo, gitlet.TreeQuery{Rev: head}))
-		cancel()
+		due(nil)
 		switch ended := tc.ended(); {
 		case errors.Is(err, gitlet.ErrSliceTooLarge):
 			t.Errorf("%s: a read the answer's due instant ended there = %v, want it unready: it had less than "+

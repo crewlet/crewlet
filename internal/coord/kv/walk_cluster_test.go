@@ -220,6 +220,9 @@ func TestATombstoneAReplicaServedIsReadFromTheLeaderOnACluster(t *testing.T) {
 	if err := kv.Delete(ctx, "recreated"); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
+	// The pass's consumer lands on any member, and one that has not applied
+	// the delete hands the key over live: every member's copy holds it first.
+	storedEverywhere(t, c, "KV_"+bucket, streamOf(ctx, t, client(0), "KV_"+bucket).State.LastSeq)
 	behind := recordPass(ctx, t, kv)
 	if !markerIn(behind, "recreated") {
 		t.Fatal("the recorded pass holds no marker for the re-created key, so " +
@@ -245,5 +248,23 @@ func TestATombstoneAReplicaServedIsReadFromTheLeaderOnACluster(t *testing.T) {
 	if want := map[string]string{"kept": "1", "recreated": "2"}; !maps.Equal(listed, want) {
 		t.Fatalf("listed %v, want %v: the re-created key is live throughout "+
 			"the listing, and a replica's tombstone for it is not its answer", listed, want)
+	}
+}
+
+// storedEverywhere waits until every member's own copy of stream holds seq,
+// so a consumer placed on any of them delivers what the write left.
+func storedEverywhere(t *testing.T, c *jetstreamtest.Cluster, stream string, seq uint64) {
+	t.Helper()
+	for i, member := range c.Servers {
+		for {
+			stored, err := member.StoredThrough(stream)
+			if err != nil {
+				t.Fatalf("member %d's copy of %s: %v", i, stream, err)
+			}
+			if stored >= seq {
+				break
+			}
+			time.Sleep(10 * time.Millisecond) //fixedwait:liveness
+		}
 	}
 }
