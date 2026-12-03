@@ -153,6 +153,7 @@
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a refuted invite runs once more by itself, then the person is asked, and Try again runs it`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a card drawn again never reads the agent's identity at the vendor again by itself`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`the runner starts its browser run and its question only once the answer under way has ended`)
+  - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`every act that starts an answer waits on one under way, and saving a key does not`)
   - `internal/assistant/plan.TestAConnectionListingTheSameAppsInAnotherOrderKeepsTheSeatsProposal`
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased

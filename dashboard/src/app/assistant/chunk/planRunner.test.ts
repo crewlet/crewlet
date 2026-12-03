@@ -28,6 +28,7 @@ import {
   savedHere,
   sawDone,
   sawMarked,
+  startsAnswer,
   watchDelay,
   watchedOut,
   watchKey,
@@ -548,4 +549,14 @@ test("a seat goal's revised steps are new steps to the runner", () => {
   expect(runnerAct(qaInvite, at)).toEqual({ kind: "browser" });
   arm("p1", { later: [qaInvite.id] });
   expect(claim("p1", qaInvite.id, false)).toBe(true);
+});
+
+test("every act that starts an answer waits on one under way, and saving a key does not", () => {
+  // THE ENGINE TAKES ONE ANSWER AT A TIME: a browser run, a prepared or filled
+  // change and a question are each a turn, so each waits for the open one;
+  // a key's save is no turn, and holding it would hold nothing back.
+  for (const kind of ["browser", "prepare", "fill", "ask"] as const) {
+    expect(startsAnswer({ kind }), kind).toBe(true);
+  }
+  expect(startsAnswer({ kind: "save_key", file: file("app"), identity })).toBe(false);
 });
