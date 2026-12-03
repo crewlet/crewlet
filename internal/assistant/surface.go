@@ -467,10 +467,12 @@ func (s *surface) proposeFor(ctx context.Context, tool catalog.Tool, args map[st
 
 // twinOf refuses drafted where this conversation holds a proposal of the
 // same change (the same tool, target and request): one still waiting on the
-// person is named, and one applied within its lifetime ([proposal.TTL]) is
-// already so where the preview read nothing it could diff, since a change
-// previewed against what is there now is decided by that read. nil where
-// there is none.
+// person, or whose outcome is not known, is named, and one applied within
+// its lifetime ([proposal.TTL]) is already so where the preview read nothing
+// it could diff, since a change previewed against what is there now is
+// decided by that read. Each is read as it stands now ([proposal.StateNow]),
+// so a card that expired unanswered holds nothing back. nil where there is
+// none.
 func (s *surface) twinOf(ctx context.Context, drafted assistantdomain.NewProposal) error {
 	t, err := s.t.svc.transcripts.Transcript(ctx, s.t.person.ID, s.t.conversation)
 	if err != nil {
@@ -486,19 +488,26 @@ func (s *surface) twinOf(ctx context.Context, drafted assistantdomain.NewProposa
 		if c := p.Card.Proposal; c != nil && c.Title != "" {
 			title = "“" + oneLine(c.Title) + "”"
 		}
-		switch p.State {
-		case wire.ProposalProposed, wire.ProposalApproved, wire.ProposalApplying, wire.ProposalUnknown:
+		switch proposal.StateNow(p, now) {
+		case wire.ProposalProposed, wire.ProposalApproved, wire.ProposalExecuting, wire.ProposalApplying,
+			wire.ProposalUnknown:
 			return fmt.Errorf("%w: the same change is already proposed in this conversation as %s, "+
 				"and it waits on the person's decision on its card; point them to it rather than "+
 				"proposing it again", catalog.ErrInvalidArguments, title)
 		case wire.ProposalApplied:
-			if drafted.SourceRevision == "" && now.Before(p.ExpiresAt) {
+			if drafted.SourceRevision == "" && withinLifetime(p, now) {
 				return fmt.Errorf("%w: the person approved %s earlier in this conversation, and "+
 					"it was applied", proposal.ErrNoChange, title)
 			}
 		}
 	}
 	return nil
+}
+
+// withinLifetime reports whether p is still within its lifetime
+// ([proposal.TTL]) at now.
+func withinLifetime(p assistantdomain.Proposal, now time.Time) bool {
+	return !proposal.Expired(p.ExpiresAt, now)
 }
 
 // unprepared ends a write's step whose change could not be prepared: NO CARD,

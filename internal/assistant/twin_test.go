@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/evals"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -59,6 +60,36 @@ func TestASecondProposalOfTheSameChangeIsRefusedNamingTheFirst(t *testing.T) {
 	}
 	if n := len(f.Store.Proposals()); n != 1 {
 		t.Errorf("the conversation holds %d proposals after the change applied, want 1", n)
+	}
+}
+
+// A CHANGE WHOSE CARD EXPIRED UNANSWERED IS PROPOSED AGAIN: a card the
+// person never decided on lapses with its lifetime, and the same change asked
+// for after it is a new card, never refused as still waiting. Mutation: judge
+// the earlier proposal by its stored state rather than its state now, and
+// this fails.
+func TestAChangeWhoseCardExpiredUnansweredIsProposedAgain(t *testing.T) {
+	t.Parallel()
+	task := map[string]any{"title": "Rotate keys"}
+	f := assistanttest.NewRig(t, evals.RigOptions{
+		Tools: []catalog.Tool{assistanttest.Tool(t, "create_task")},
+		Acts:  []string{"create_work_item"},
+		Rounds: []evals.Round{
+			evals.Call("c1", "create_task", task),
+			evals.Call("c2", "create_task", task)}})
+	for _, name := range []string{"first", "again"} {
+		accepted, err := f.Ask(name, "File a task to rotate keys", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Follow(accepted.TurnID, 0)
+		f.Clock.Advance(proposal.TTL)
+	}
+	if answer, _ := lastToolAnswer(f, "c2"); answer.Failed {
+		t.Errorf("the change asked for after its card expired was refused: %s", answer.Content)
+	}
+	if n := len(f.Store.Proposals()); n != 2 {
+		t.Errorf("the conversation holds %d proposals, want a new card after the first expired", n)
 	}
 }
 

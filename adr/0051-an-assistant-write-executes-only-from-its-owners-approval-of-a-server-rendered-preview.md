@@ -47,6 +47,7 @@
   - `internal/assistant/catalog.TestAChatChangeIsBoundToWhatItWasShownAgainst`
   - `internal/assistant.TestASecondProposalOfTheSameChangeIsRefusedNamingTheFirst`
   - `internal/assistant.TestACreateOfWhatExistsIsAlreadySo`
+  - `internal/assistant.TestAChangeWhoseCardExpiredUnansweredIsProposedAgain`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -73,12 +74,13 @@ loop suspends with the call unanswered, and the parked turn holds no grant.
   from what the change sends, and no card names a record by an opaque id.
 - **One card per change, and none for a change already so.** Before a server
   change outside a plan step is drafted, the conversation's proposals are
-  read for one with the same tool, path and request digest: one still
-  waiting refuses the call, naming its card, and one applied within its
-  lifetime whose preview read no revision (a create) makes the call already
-  so. A preview that finds its target already holds exactly what the change
-  would write answers `proposal.ErrNoChange`, which is already so in a plan
-  or not: no card, said in the engine's words.
+  read, as each stands now, for one with the same tool, path and request
+  digest: one still waiting, or whose outcome is unknown, refuses the call,
+  naming its card (one that expired unanswered holds nothing back), and one
+  applied within its lifetime whose preview read no revision (a create)
+  makes the call already so. A preview that finds its target already holds
+  exactly what the change would write answers `proposal.ErrNoChange`, which
+  is already so in a plan or not: no card, said in the engine's words.
 - **The approval is bound to what was shown.** The proposal's digest, a full
   SHA-256 over its owner, conversation, turn, scope, tool, bound request, source
   revision and expiry, is shown on the card and echoed by the approval; the
