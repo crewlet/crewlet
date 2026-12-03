@@ -1741,7 +1741,20 @@ operate:                  # optional: the operate grant, for whatever runs this
                           #   here. Required with credential_sha256
   backup_limit: 3         # most backups backup_dir holds at once (0 = 3,
                           #   at most 100); past it a backup is refused
+
+platform_mail:            # optional: the mail hook an invitation's link is
+                          #   mailed through. See the Platform Mail guide
+  url: http://mail-hook.example.internal/v1/mail
+                          # the hook's mail route, http or https. Unset, the
+                          #   engine sends no mail
+  key_id: 6f1c0a9e2b7d4c3a8e5f1b2c3d4e5f60
+                          # the id the hook knows key by (16..64 of a-z 0-9)
+  key: "${CREWLET_MAIL_HOOK_KEY}"
+                          # 32..64 bytes, standard base64: every request is
+                          #   signed with it (HMAC-SHA256)
 ```
+
+**`platform_mail` has an invitation's link mailed to the person invited** through a hook the operator runs, which renders and sends the mail; the engine sends a template's name and its fields, signed, and holds no mail credential. Set it on every node: the node that issues an invitation queues the mail, and the nodes running `workers` retry it until the hook takes it. It needs `api.external_url` to be `https` on the default port, since the links are built on it. The wire contract, the retries and the log lines are in [Platform Mail](../guides/platform-mail.md).
 
 **`operate` lets whatever runs this engine operate it with one credential and no admin token.** The credential opens the [`/operate/` routes](../guides/operate.md) and nothing else; Tier A holds only its SHA-256, so this file opens nothing. A credential under the `api.auth.tokens` length floor is never admitted, even where its digest is set, and the routes answer only the blocks `allowed_sources` lists. `crewlet validate` refuses a digest that is not 64 lowercase hex characters, a digest of any `api.auth.tokens` value, a digest without `allowed_sources` and `backup_dir` (or either without the digest), a source that is a bare address or every address, a relative `backup_dir`, and a `backup_limit` past 100.
 

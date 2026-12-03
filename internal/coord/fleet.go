@@ -1719,6 +1719,7 @@ type Fleet interface {
 	SSHTests
 	IssueReports
 	InsightRecords
+	PlatformMails
 	OAuthGrants
 	OAuthSignIns
 	GoogleIdentities

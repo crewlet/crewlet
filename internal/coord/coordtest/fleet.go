@@ -75,6 +75,7 @@ func RunFleet(t *testing.T, newFleet func(t *testing.T) (node func() coord.Fleet
 		{"ssh_tests", sshTestCases},
 		{"issue_reports", issueReportCases},
 		{"insight_records", insightRecordCases},
+		{"platform_mail", platformMailCases},
 		{coord.MCPGrantClass, oauthGrantCases(coord.MCPGrantFamily)},
 		{coord.IntegrationGrantClass, oauthGrantCases(coord.IntegrationGrantFamily)},
 		{"google_identities", googleIdentityCases},

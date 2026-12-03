@@ -415,6 +415,22 @@ func WidestPositionsRecords() []PositionsWidest {
 			return err
 		}})
 
+	mail := coord.PlatformMail{Key: plain(coord.MaxPlatformMailKeyBytes), Template: "a" + plain(63),
+		Sealed: plain(coord.MaxPlatformMailSealedBytes), QueuedAt: widestAt, Deadline: widestAt.Add(time.Hour),
+		NextAt: widestAt, Attempts: math.MaxInt, Answer: 599}
+	add(PositionsWidest{Class: coord.PlatformMailClass, Key: coord.PlatformMailKey(mail.Key),
+		Bound: coord.SmallValueBytes, Record: mail,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.QueuePlatformMail(ctx, mail)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := mail
+			past.Sealed += "a"
+			_, _, err := f.QueuePlatformMail(ctx, past)
+			return err
+		}})
+
 	widestLimit := coord.MaxOperatorLimit
 	limits := coord.OperatorLimits{MaxPeople: &widestLimit, MaxAgentSeats: &widestLimit, SetAt: widestAt}
 	add(PositionsWidest{Class: coord.OperatorLimitsClass, Key: coord.OperatorLimitsKey(),

@@ -71,6 +71,10 @@ type Bootstrap struct {
 
 	// Operate is the operate grant (operate.go).
 	Operate Operate `yaml:"operate,omitempty" json:"operate,omitzero"`
+
+	// PlatformMail is the mail hook the engine's own mail goes to
+	// (platformmail.go). Unset, the engine sends no mail.
+	PlatformMail PlatformMail `yaml:"platform_mail,omitempty" json:"platform_mail,omitzero"`
 }
 
 // Retention is what the operator owns about this deployment's history.
@@ -313,6 +317,7 @@ func (b *Bootstrap) Validate() error {
 	p.wrap(b.Dictation.validate(field("dictation")))
 	p.wrap(b.Operate.validate(field("operate")))
 	p.wrap(b.Operate.validateAgainst(field("operate"), b.API.Auth.Tokens, b.API.Auth.Founder))
+	p.wrap(b.PlatformMail.validate(field("platform_mail"), b.API.ExternalURL))
 	p.wrap(b.validateObjectReservation())
 	p.wrap(b.validateTopology())
 	p.wrap(b.ValidateListeners())
