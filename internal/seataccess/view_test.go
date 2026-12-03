@@ -1,6 +1,7 @@
 package seataccess_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -101,6 +102,48 @@ func TestALaneViewNamesOnlyAnAgentTheAnswerLists(t *testing.T) {
 	for _, handle := range []string{"gone", "nobody"} {
 		if _, ok := seataccess.ViewOf(answer, handle, seataccess.LaneGitHub, seataccess.ViewQuery{}); ok {
 			t.Errorf("%s has a lane view", handle)
+		}
+	}
+}
+
+// A LANE THAT IS NOT IN SYNC SAYS WHY, in the engine's own words: an app its
+// scope names that the company's connection does not list, else what the
+// seat's own identity's last check found, else the sync's refusal; a lane in
+// sync says nothing. Mutation: leave the reason empty for a row refused
+// through its identity, as the view did, and this fails.
+func TestALaneViewSaysWhyItIsNotInSync(t *testing.T) {
+	t.Parallel()
+	offer := seataccess.Options{Lane: seataccess.LaneGooglePlay, Scoped: true,
+		Scope: []string{"com.example.app", "com.example.other"}}
+	lane := func(id *seataccess.IdentityAnswer, scope ...string) seataccess.Answer {
+		return seataccess.Answer{Kind: integration.KindGooglePlay, Options: []seataccess.Options{offer},
+			Seats: []seataccess.SeatAnswer{{Handle: "sre", Name: "SRE",
+				Lanes: map[seataccess.Lane]seataccess.LaneAnswer{seataccess.LaneGooglePlay: {
+					Desired:  seataccess.Desired{Enabled: true, Level: "operate", Scope: scope},
+					Identity: id, Plan: []seataccess.Step{}}}}}}
+	}
+	notAdded := &seataccess.IdentityAnswer{Offered: true, Status: seataccess.IdentityRefused, Holds: seataccess.HoldsOwn,
+		Said: "Refused: Google does not let Crewlet sign in as SRE's own Google identity.",
+		Problem: &seataccess.IdentityProblem{Title: "Refused",
+			Body: "sre@example.iam.gserviceaccount.com is not added to com.example.app in Google Play yet."}}
+	for _, c := range []struct {
+		name   string
+		answer seataccess.Answer
+		want   string
+	}{
+		{"an identity not added", lane(notAdded, "com.example.app"),
+			"sre@example.iam.gserviceaccount.com is not added to com.example.app in Google Play yet."},
+		{"an app the connection does not list", lane(notAdded, "com.example.missing"),
+			"\"com.example.missing\" is not among what the company's connection lists at Google Play"},
+		{"a working identity", lane(&seataccess.IdentityAnswer{Offered: true, Status: seataccess.IdentityReady,
+			Holds: seataccess.HoldsOwn}, "com.example.app"), ""},
+	} {
+		view, ok := seataccess.ViewOf(c.answer, "sre", seataccess.LaneGooglePlay, seataccess.ViewQuery{})
+		if !ok {
+			t.Fatalf("%s: the lane was not found", c.name)
+		}
+		if (c.want == "") != (view.Reason == "") || !strings.Contains(view.Reason, c.want) {
+			t.Errorf("%s: status %s reason %q, want %q", c.name, view.Status, view.Reason, c.want)
 		}
 	}
 }
