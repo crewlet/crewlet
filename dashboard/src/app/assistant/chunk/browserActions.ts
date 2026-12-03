@@ -20,6 +20,14 @@
  * files the step downloaded since the last report: on their page's field, held
  * for the plan's upload step, or left for Downloads. Never a file's bytes: those
  * went from the app to this tab (`app/desktopSteps.ts`) and nowhere else.
+ *
+ * # The step's scope
+ *
+ * It ends with the call that ends it (`browser.end`, a code the engine ends
+ * the step on, a report window passed), and at once where the engine refuses
+ * the call's report. A report nobody answered may have landed and resumed the
+ * turn, so its scope is kept, noted unconfirmed, until the turn's next read
+ * (`session.ts`) shows the turn moved past the call or still where it left it.
  */
 
 import {
@@ -44,6 +52,7 @@ import {
   endScope,
   holdScope,
   noteFile,
+  noteUnconfirmed,
   scopeEnded,
   scopesOfTurn,
   takeFiles,
@@ -52,7 +61,7 @@ import {
 import { versioned } from "~/protocol/assistant.ts";
 import { RestError } from "~/protocol/rest.ts";
 import { notePageMoved, notePageRead } from "~/lib/desktop/pages.ts";
-import { sendOnce, sendReport } from "./pageActions.ts";
+import { sendOnce, sendReport, tookNothing } from "./pageActions.ts";
 
 const CALLS: readonly AssistantBrowserCall[] = [
   "browser.read",
@@ -93,10 +102,12 @@ export interface BrowserActionDeps {
   report?: (actionId: string, body: AssistantActionReport, opKey: string) => Promise<unknown>;
   wait?: (ms: number) => Promise<void>;
   /**
-   * The turn the call belongs to and its conversation: a site the person
-   * allows (`browser.request`) is a scope this tab holds for that turn.
+   * The turn the call belongs to, its conversation and the seq of the frame
+   * that carried the call: a site the person allows (`browser.request`) is a
+   * scope this tab holds for that turn, and a report nobody answered is left
+   * to the turn's next read past that frame.
    */
-  turn?: { conversation: string; turn: string };
+  turn: { conversation: string; turn: string; seq: number };
 }
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -186,11 +197,9 @@ async function run(
           return {};
         }
         holdScope({ scopeId: allowed.scopeId, kind: "", upload: null });
-        if (turn) {
-          // ANOTHER SITE IS ANOTHER SCOPE: the turn's earlier one is over.
-          for (const earlier of scopesOfTurn(turn.turn)) void endScope(earlier);
-          bindTurn(allowed.scopeId, turn.conversation, turn.turn);
-        }
+        // ANOTHER SITE IS ANOTHER SCOPE: the turn's earlier one is over.
+        for (const earlier of scopesOfTurn(turn.turn)) void endScope(earlier);
+        bindTurn(allowed.scopeId, turn.conversation, turn.turn);
         notePageMoved(allowed.scopeId, { url, title: allowed.site, loading: true });
         return { scope_id: allowed.scopeId, site: allowed.site, url: clipUtf8(url, URL_MAX_BYTES) };
       }
@@ -238,11 +247,12 @@ async function run(
 /**
  * Take a browser call the stream carried: run it where the app is here, or
  * say no tab could once its window has passed. Answers whether this tab
- * reported it, so the drawer reads the resumed turn.
+ * reported it, so the drawer reads the resumed turn, which also decides a
+ * report nobody answered.
  */
 export async function takeBrowserAction(
   action: AssistantActionEvent,
-  deps: BrowserActionDeps = {},
+  deps: BrowserActionDeps,
 ): Promise<boolean> {
   if (!isBrowserCall(action.name) || taken.has(action.action_id)) return false;
   taken.add(action.action_id);
@@ -309,7 +319,16 @@ export async function takeBrowserAction(
   // AT MOST WHAT ONE REPORT CARRIES, taken before the scope is let go; the
   // rest wait for the next report.
   const files = takeFiles(scopeId);
-  if (answered === null || endsStep(action.name, answer)) void endScope(scopeId);
+  const ended = answered === null || endsStep(action.name, answer);
+  if (ended) void endScope(scopeId);
+  // THE SCOPE THE STEP GOES ON IN: none once the call ended it, the one a
+  // site's allow opened (a site's question names no scope of its own), else
+  // the call's.
+  const goesOn = ended
+    ? null
+    : action.name === "browser.request"
+      ? (answer.scope_id ?? null)
+      : scopeId;
   const named = [
     ...files.attached.map((n) => ["attached", reportedName(n)] as const),
     ...files.ready.map((n) => ["ready", reportedName(n)] as const),
@@ -326,27 +345,36 @@ export async function takeBrowserAction(
     ...(ready.length > 0 ? { ready } : {}),
     ...(downloads.length > 0 ? { downloads } : {}),
   };
-  // THE APP'S ANSWER IS ITS OWN STATEMENT. A report the engine never heard
-  // leaves the turn to the backstop, so the step's scope ends here.
-  await sendOnce(
-    action.action_id,
-    {
-      ...versioned,
-      state: answer.code ? "blocked" : "applied",
-      revision: scopeId,
-      ...(answer.code
-        ? {
-            reason: clipUtf8(
-              `The browser answered ${answer.code}.`,
-              ASSISTANT_ACTION_REPORT_LINE_MAX_BYTES,
-            ),
-          }
-        : {}),
-      browser,
-    },
-    report,
-    wait,
-  ).catch(() => void endScope(scopeId));
+  // THE APP'S ANSWER IS ITS OWN STATEMENT. A report the engine refused is
+  // recorded nowhere and leaves the turn to the backstop, unseen here, so
+  // the step's scope ends; one nobody answered may have landed and resumed
+  // the turn, so the turn's next read decides it ([tookNothing]).
+  try {
+    await sendOnce(
+      action.action_id,
+      {
+        ...versioned,
+        state: answer.code ? "blocked" : "applied",
+        revision: scopeId,
+        ...(answer.code
+          ? {
+              reason: clipUtf8(
+                `The browser answered ${answer.code}.`,
+                ASSISTANT_ACTION_REPORT_LINE_MAX_BYTES,
+              ),
+            }
+          : {}),
+        browser,
+      },
+      report,
+      wait,
+    );
+  } catch (err) {
+    if (goesOn !== null) {
+      if (tookNothing(err)) void endScope(goesOn);
+      else noteUnconfirmed(goesOn, deps.turn.seq);
+    }
+  }
   return true;
 }
 

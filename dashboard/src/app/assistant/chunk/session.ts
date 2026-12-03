@@ -67,7 +67,13 @@ import { CONVERSATION_ID, writeTab } from "../tab.ts";
 import { pageSnapshot, undoPageAction, type PageSnapshot } from "../context.ts";
 import { withView } from "../view.ts";
 import { endScopesOf, isBrowserCall, takeBrowserAction } from "./browserActions.ts";
-import { bindTurn, endScope, scopesBesides } from "~/lib/desktop/scopes.ts";
+import {
+  bindTurn,
+  endScope,
+  noteConfirmed,
+  scopesBesides,
+  unconfirmedOf,
+} from "~/lib/desktop/scopes.ts";
 import { hasDesktop } from "~/lib/desktop/desktop.ts";
 import { filesOf } from "~/lib/desktop/handoff.ts";
 import { takeAction } from "./pageActions.ts";
@@ -434,9 +440,13 @@ function pageAction(frame: AssistantNarrowFrame): void {
     // (`browserActions.ts`); its report resumes the turn as a page's does.
     const at = generation;
     void takeBrowserAction(action, {
-      turn: { conversation: frame.conversation_id, turn: frame.turn_id },
+      turn: { conversation: frame.conversation_id, turn: frame.turn_id, seq: frame.seq },
     }).then((reported) => {
-      if (reported && at === generation) rejoin(frame.turn_id);
+      // A CALL NOBODY ANSWERED IS THE TURN'S NEXT READ TO DECIDE: where this
+      // tab reads the turn no more, its scope ends now.
+      if (reported && (at !== generation || !rejoin(frame.turn_id))) {
+        endUnconfirmed(frame.turn_id);
+      }
     });
     return;
   }
@@ -499,10 +509,10 @@ function heldReport(conversation: string): { held_files?: AssistantHeldFile[] } 
   return files.length > 0 ? { held_files: files } : {};
 }
 
-/** Read the turn at `streamUrl`, resuming after `lastEventId` where one is held. */
-function follow(streamUrl: string, lastEventId: string | undefined): void {
+/** Read `turn` at `streamUrl`, resuming after `lastEventId` where one is held. */
+function follow(turn: string, streamUrl: string, lastEventId: string | undefined): void {
   stream?.close();
-  stream = read(streamUrl, lastEventId, true);
+  stream = read(turn, streamUrl, lastEventId, true);
 }
 
 /**
@@ -510,27 +520,73 @@ function follow(streamUrl: string, lastEventId: string | undefined): void {
  * Its frames reduce as any turn's do; the connection state the drawer shows
  * stays the running turn's.
  */
-function followAside(streamUrl: string, lastEventId: string | undefined): void {
-  const aside = read(streamUrl, lastEventId, false, () => asides.delete(aside));
+function followAside(turn: string, streamUrl: string, lastEventId: string | undefined): void {
+  const aside = read(turn, streamUrl, lastEventId, false, () => asides.delete(aside));
   asides.add(aside);
+}
+
+/**
+ * Whether a frame numbered past a browser call's is the turn moving on from
+ * it: anything but a snapshot (what the engine can say of frames it no
+ * longer keeps, or of a turn it cannot follow) and the parked segment's own
+ * end (its `waiting_for_approval` status and `done`), which a read from
+ * before them replays.
+ */
+function movedPast(frame: AssistantNarrowFrame): boolean {
+  switch (frame.kind) {
+    case "snapshot":
+      return false;
+    case "status":
+      return frame.status.state !== "waiting_for_approval";
+    case "done":
+      return frame.done.state !== "waiting_for_approval";
+    default:
+      return true;
+  }
+}
+
+/** End the scopes of `turn` whose call nobody answered: no read of this tab's will decide them. */
+function endUnconfirmed(turn: string): void {
+  for (const { scopeId } of unconfirmedOf(turn)) void endScope(scopeId);
 }
 
 /** One turn stream, its frames dispatched while this conversation is open. */
 function read(
+  turn: string,
   streamUrl: string,
   lastEventId: string | undefined,
   own: boolean,
-  ended?: () => void,
+  closed?: () => void,
 ): TurnStream {
   const mine = generation;
   const live = (event: TurnEvent) => {
     if (mine === generation) dispatch(event);
+  };
+  // A CALL NOBODY ANSWERED, noted before this read opened, is this read's to
+  // decide (ADR-0186): the turn moving past the call's frame is the engine
+  // having taken it, and the step goes on. The engine's word that nothing
+  // follows (its 204, or a body that ends after a done) with no such frame
+  // is the turn still where the call left it, unseen here once it lapses,
+  // and a read refused for good is a turn this tab no longer follows: both
+  // end the scope. A read the tab closes itself decides nothing.
+  const undecided = new Map(unconfirmedOf(turn).map((n) => [n.scopeId, n.after]));
+  const settle = () => {
+    if (mine !== generation || undecided.size === 0) return;
+    const still = new Set(unconfirmedOf(turn).map((n) => n.scopeId));
+    for (const scopeId of undecided.keys()) if (still.has(scopeId)) void endScope(scopeId);
+    undecided.clear();
   };
   return openTurnStream(
     streamUrl,
     {
       frame: (frame) => {
         if (mine !== generation) return;
+        for (const [scopeId, after] of undecided) {
+          if (frame.seq > after && movedPast(frame)) {
+            noteConfirmed(scopeId);
+            undecided.delete(scopeId);
+          }
+        }
         invalidated(frame);
         planFrame(frame);
         dispatch({ type: "frame", frame });
@@ -547,11 +603,13 @@ function read(
       },
       state: (state, since) => {
         if (own) live({ type: "stream", state, since });
-        if (state === "closed") ended?.();
+        if (state === "closed") closed?.();
       },
       stop: (reason) => {
+        settle();
         if (own) live(stopped(reason));
       },
+      ended: settle,
     },
     lastEventId === undefined ? {} : { lastEventId },
   );
@@ -688,6 +746,7 @@ export async function send(
     dispatch({ type: "accepted", key, turnId: accepted.turn_id, afterSeq: accepted.after_seq });
     tell({ kind: "moved", conversation: id, turn: accepted.turn_id });
     follow(
+      accepted.turn_id,
       accepted.stream_url,
       accepted.after_seq > 0 ? assistantEventId(accepted.turn_id, accepted.after_seq) : undefined,
     );
@@ -803,6 +862,7 @@ function shown(transcript: AssistantTranscript): void {
   const open = transcript.open_turn;
   if (open) {
     follow(
+      open.turn_id,
       open.stream_url,
       open.after_seq > 0 ? assistantEventId(open.turn_id, open.after_seq) : undefined,
     );
@@ -877,15 +937,20 @@ export function reconnect(): void {
   rejoin();
 }
 
-/** Read the open turn again from its last frame; only `turnId`'s, where one is named. */
-function rejoin(turnId?: string): void {
+/**
+ * Read the open turn again from its last frame; only `turnId`'s, where one is
+ * named. Answers whether it opened the read.
+ */
+function rejoin(turnId?: string): boolean {
   const turn = openTurn(view);
-  if (!turn || turn.id === "" || view.id === null) return;
-  if (turnId !== undefined && turn.id !== turnId) return;
+  if (!turn || turn.id === "" || view.id === null) return false;
+  if (turnId !== undefined && turn.id !== turnId) return false;
   follow(
+    turn.id,
     `/assistant/conversations/${pathSegment(view.id)}/stream?${new URLSearchParams({ turn: turn.id })}`,
     turn.seq > 0 ? assistantEventId(turn.id, turn.seq) : undefined,
   );
+  return true;
 }
 
 /**
@@ -940,9 +1005,9 @@ function decided(proposal: AssistantProposalCard, answer: AssistantProposalAnswe
     // its receipt is read beside that turn, never in place of it.
     const current = view.turns.at(-1);
     if (current && current.id !== "" && current.id !== answer.turn_id && isOpen(current.phase)) {
-      followAside(answer.stream_url, after);
+      followAside(answer.turn_id, answer.stream_url, after);
     } else {
-      follow(answer.stream_url, after);
+      follow(answer.turn_id, answer.stream_url, after);
     }
   }
 }

@@ -25,6 +25,9 @@ const { call, openTurnStream, streams, refuseApproval } = vi.hoisted(() => {
     lastEventId?: string;
     frame: (f: unknown) => void;
     stop: (r: unknown) => void;
+    state: (s: string, since: number | null) => void;
+    ended: () => void;
+    closed: boolean;
   }[] = [];
   const refuseApproval: { error: Error | null } = { error: null };
   return {
@@ -50,16 +53,32 @@ const { call, openTurnStream, streams, refuseApproval } = vi.hoisted(() => {
     openTurnStream: vi.fn(
       (
         url: string,
-        handlers: { frame: (f: unknown) => void; stop: (r: unknown) => void },
+        handlers: {
+          frame: (f: unknown) => void;
+          stop: (r: unknown) => void;
+          state: (s: string, since: number | null) => void;
+          ended?: () => void;
+        },
         options: { lastEventId?: string } = {},
       ) => {
-        streams.push({
+        const stream = {
           url,
           lastEventId: options.lastEventId,
           frame: handlers.frame,
           stop: handlers.stop,
-        });
-        return { close: () => {} };
+          state: handlers.state,
+          ended: () => handlers.ended?.(),
+          closed: false,
+        };
+        streams.push(stream);
+        // AS THE STREAM'S OWN CLOSE DOES: it says it closed, and nothing more.
+        return {
+          close: () => {
+            if (stream.closed) return;
+            stream.closed = true;
+            handlers.state("closed", null);
+          },
+        };
       },
     ),
   };
@@ -91,6 +110,7 @@ const {
   onTurnDone,
   openConversation,
   openFailure,
+  reconnect,
   send,
   sendRefusalOf,
   resetSessionForTest,
@@ -98,7 +118,8 @@ const {
 const { readRefusal, RestError } = await import("~/protocol/rest.ts");
 const { takeAction } = await import("./pageActions.ts");
 const { takeBrowserAction } = await import("./browserActions.ts");
-const { holdScope, scopeOf } = await import("~/lib/desktop/scopes.ts");
+const { bindTurn, holdScope, noteUnconfirmed, scopeOf, unconfirmedOf } =
+  await import("~/lib/desktop/scopes.ts");
 
 afterEach(() => {
   call.mockClear();
@@ -353,6 +374,211 @@ test("a transcript read again ends the scope of a turn that ended while nobody f
     await eventually(() =>
       expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: stepScope }),
     );
+    expect(scopeOf(stepScope)).toBeNull();
+  } finally {
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+  }
+});
+
+/** A frame of the turn `t1`, numbered `seq`. */
+function t1Frame(seq: number, frame: Record<string, unknown>): AssistantNarrowFrame {
+  return {
+    v: 1,
+    conversation_id: "c1",
+    turn_id: "t1",
+    at: "2026-10-25T09:00:42Z",
+    seq,
+    ...frame,
+  } as unknown as AssistantNarrowFrame;
+}
+
+/** The browser call the turn parked on, carried by frame `seq`. */
+const browserCall = (seq: number, id = "b1") =>
+  t1Frame(seq, {
+    kind: "action",
+    action: {
+      action_id: id,
+      name: "browser.read",
+      source_revision: stepScope,
+      payload: { outline: true },
+      confirm: "read",
+    },
+  });
+const stepFrame = (seq: number, state: string) =>
+  t1Frame(seq, {
+    kind: "step",
+    step: {
+      step_id: "s1",
+      index: 1,
+      tool: "browser_read",
+      label: "Read the page",
+      state,
+      started_at: "2026-10-25T09:00:41Z",
+    },
+  });
+const parkedStatus = (seq: number) =>
+  t1Frame(seq, { kind: "status", status: { state: "waiting_for_approval", steps_done: 1 } });
+const parkedDone = (seq: number) =>
+  t1Frame(seq, {
+    kind: "done",
+    done: { state: "waiting_for_approval", duration_ms: 10, steps: 1 },
+  });
+const snapshot = (seq: number) =>
+  t1Frame(seq, { kind: "snapshot", snapshot: { messages: [], steps: [], cards: [] } });
+
+/**
+ * A browser step of `t1` in the app, its call carried by frame 7 and noted as
+ * one nobody answered (as `takeBrowserAction` does with a lost claim or
+ * report), and the read the session opened again to decide it.
+ */
+async function lostCall() {
+  const invoke = endingApp();
+  holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+  await send("Do the plan step in my browser.", null, [], "ask", inBrowser);
+  vi.mocked(takeBrowserAction).mockImplementationOnce(async (_action, deps) => {
+    noteUnconfirmed(stepScope, deps.turn.seq);
+    return true;
+  });
+  const parked = streams.at(-1)!;
+  parked.frame(browserCall(7));
+  await eventually(() => expect(streams.at(-1)).not.toBe(parked));
+  const ended = () => invoke.mock.calls.filter((c) => c[0] === "browser.end").length;
+  return { read: streams.at(-1)!, ended };
+}
+
+// THE TURN MOVING PAST THE CALL SAYS THE ENGINE TOOK IT (ADR-0186): the call's
+// step leaving `waiting` on the turn's next read clears the note, and the step
+// goes on in its scope, whatever that read says after (the next call parking
+// the turn again), and a later read with nothing new settles nothing.
+// Mutations: clear no note on movement; read a parked `done` after it as the
+// turn left where it was. Either way the scope ends with the read.
+test("a step's scope whose claim or report nobody answered goes on once the turn's next read shows the turn moved past the call", async () => {
+  try {
+    const { read, ended } = await lostCall();
+    expect(unconfirmedOf("t1")).toEqual([{ scopeId: stepScope, after: 7 }]);
+    expect(read.lastEventId).toBe("t1.7");
+    vi.mocked(takeBrowserAction).mockResolvedValueOnce(false);
+    read.frame(stepFrame(8, "done"));
+    read.frame(browserCall(11, "b2"));
+    read.frame(parkedStatus(12));
+    read.frame(parkedDone(13));
+    read.ended();
+    expect(unconfirmedOf("t1")).toEqual([]);
+    expect(scopeOf(stepScope)?.turn).toBe("t1");
+    expect(takeBrowserAction).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action_id: "b2" }),
+      expect.objectContaining({ turn: expect.objectContaining({ seq: 11 }) }),
+    );
+
+    reconnect();
+    streams.at(-1)!.ended();
+    expect(scopeOf(stepScope)).not.toBeNull();
+    expect(ended()).toBe(0);
+  } finally {
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+  }
+});
+
+// THE TURN STILL WHERE THE CALL LEFT IT SAYS THE ENGINE TOOK NOTHING: a parked
+// turn's end is never told to this tab, so the scope ends once the read ends
+// on the engine's word with nothing past the call. Its 204, a turn answered
+// from the transcript (a snapshot, then a parked done), and a reload's read
+// replaying the call's own segment, all at or below the call or its parked
+// end, each end it; a read that gets no answer and reconnects does not.
+// Mutations: end on reconnecting; ignore `ended`; read a snapshot as movement;
+// judge movement by kind alone, or the parked segment's waiting status as it.
+test("a step's scope whose claim or report nobody answered ends once the turn's next read shows the turn where the call left it, and not while that read gets no answer", async () => {
+  try {
+    // THE ENGINE'S 204, after an outage.
+    const first = await lostCall();
+    first.read.state("reconnecting", Date.parse("2026-10-25T09:00:45Z"));
+    expect(conversation().stream).toBe("reconnecting");
+    expect(scopeOf(stepScope)).not.toBeNull();
+    expect(first.ended()).toBe(0);
+    first.read.ended();
+    await eventually(() => expect(first.ended()).toBe(1));
+    expect(scopeOf(stepScope)).toBeNull();
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+    resetSessionForTest();
+
+    // ANSWERED FROM THE TRANSCRIPT: a snapshot, then the parked done.
+    const second = await lostCall();
+    second.read.frame(snapshot(8));
+    second.read.frame(parkedDone(9));
+    second.read.ended();
+    await eventually(() => expect(second.ended()).toBe(1));
+    expect(scopeOf(stepScope)).toBeNull();
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+    resetSessionForTest();
+
+    // A RELOAD: the note is the tab's storage's, and the reload's read
+    // replays the call's own segment from its start.
+    const invoke = endingApp();
+    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    bindTurn(stepScope, "c1", "t1");
+    noteUnconfirmed(stepScope, 7);
+    resetSessionForTest();
+    call.mockResolvedValueOnce({
+      conversation: { id: "c1", title: "" },
+      messages: [],
+      steps: [],
+      cards: [],
+      open_turn: {
+        turn_id: "t1",
+        state: "waiting_for_approval",
+        stream_url: "/assistant/conversations/c1/stream?turn=t1",
+        after_seq: 0,
+      },
+      audit_reads: [],
+      turns: [{ turn_id: "t1", state: "waiting_for_approval" }],
+    } as never);
+    await openConversation("c1");
+    const reload = streams.at(-1)!;
+    expect(reload.lastEventId).toBeUndefined();
+    reload.frame(t1Frame(1, { kind: "status", status: { state: "thinking", steps_done: 0 } }));
+    reload.frame(stepFrame(6, "waiting"));
+    reload.frame(parkedStatus(8));
+    reload.frame(parkedDone(9));
+    expect(scopeOf(stepScope)).not.toBeNull();
+    reload.ended();
+    await eventually(() =>
+      expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: stepScope }),
+    );
+    expect(scopeOf(stepScope)).toBeNull();
+  } finally {
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+  }
+});
+
+// A READ THE ENGINE REFUSES FOR GOOD is a turn this tab no longer follows, so
+// the scope ends; a read the tab closes itself (another read of the turn
+// replacing it) says nothing of the turn, and the read that replaces it
+// decides. Mutations: ignore `stop`; end on the tab's own close.
+test("a step's scope whose claim or report nobody answered ends when the turn's read is refused, and not when the tab closes the read itself", async () => {
+  try {
+    const first = await lostCall();
+    first.read.stop({
+      code: "refused",
+      error: new RestError(404, { error: "not_found" }, null, true),
+    });
+    await eventually(() => expect(first.ended()).toBe(1));
+    expect(scopeOf(stepScope)).toBeNull();
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+    resetSessionForTest();
+
+    const second = await lostCall();
+    reconnect();
+    expect(second.read.closed).toBe(true);
+    expect(scopeOf(stepScope)).not.toBeNull();
+    expect(second.ended()).toBe(0);
+    streams.at(-1)!.ended();
+    await eventually(() => expect(second.ended()).toBe(1));
     expect(scopeOf(stepScope)).toBeNull();
   } finally {
     delete window.crewletDesktop;

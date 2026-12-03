@@ -49,7 +49,8 @@
  *  - the stream ends when the engine closes it after the turn's `done`, or
  *    answers `204 No Content`: the segment has ended and the caller already
  *    holds all of it (a turn parked on an approval, resumed at its last
- *    frame), so nothing will follow until a decision opens the next one.
+ *    frame), so nothing will follow until a decision opens the next one. The
+ *    caller is told so (`ended`), as it is never told of its own close.
  *
  * The frames' order and their duplicates are the reducer's to judge
  * (`app/assistant/chunk/turn.ts` drops a frame at or below the seq it has).
@@ -195,6 +196,12 @@ export interface TurnStreamHandlers {
   state: (state: StreamState, reconnectingSince: number | null) => void;
   /** The stream stopped for good, for a reason no reconnect can change. */
   stop: (reason: StreamStop) => void;
+  /**
+   * The engine ended the stream: it answered `204` (nothing follows the frame
+   * named) or the segment's `done` was read. Never on [TurnStream.close] or a
+   * stop.
+   */
+  ended?: () => void;
 }
 
 export interface TurnStreamOptions {
@@ -366,6 +373,7 @@ export function openTurnStream(
         stop({ code: "malformed", detail: String(err) });
         return;
       }
+      if (done && !outer.signal.aborted && !stopped) handlers.ended?.();
       if (done || outer.signal.aborted || stopped) break;
       outageSince ??= now();
       setState("reconnecting");

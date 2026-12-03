@@ -417,6 +417,52 @@ describe("a turn's stream", () => {
     expect(w.states).toEqual(["connecting", "closed"]);
   });
 
+  // THE ENGINE'S WORD THAT NOTHING FOLLOWS is told to the caller, which reads
+  // it as the turn being where its last frame left it: a 204, or a segment
+  // read to its done. A close of the caller's own and a refusal are no such
+  // word. Mutation: tell `ended` from every close, and the closed and the
+  // refused streams say it too.
+  test("a stream says it ended on the engine's word after a 204 or a done segment, and never on a close or a refusal", async () => {
+    const endings = async (answer: () => Response, close = false) => {
+      serve(answer);
+      let told = 0;
+      let closed!: () => void;
+      const over = new Promise<void>((resolve) => {
+        closed = resolve;
+      });
+      const frames: AssistantNarrowFrame[] = [];
+      const stream = openTurnStream(
+        URL_,
+        {
+          frame: (f) => frames.push(f),
+          state: (s) => {
+            if (s === "closed") closed();
+          },
+          stop: () => {},
+          ended: () => {
+            told += 1;
+          },
+        },
+        { backoffMs: 5, maxBackoffMs: 10 },
+      );
+      if (close) {
+        await eventually(() => expect(frames).toHaveLength(1));
+        stream.close();
+      }
+      await over;
+      return told;
+    };
+    expect(await endings(() => new Response(null, { status: 204 })), "a 204").toBe(1);
+    expect(await endings(() => sse(body(FIRST))), "a done segment").toBe(1);
+    expect(await endings(() => sse(body(FIRST.slice(0, 1), "hang")), true), "closed").toBe(0);
+    const refused = () =>
+      new Response(JSON.stringify({ error: "not_found" }), {
+        status: 404,
+        headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+      });
+    expect(await endings(refused), "refused").toBe(0);
+  });
+
   // ANSWERED IS NOT PROGRESS: a connection the engine answers and closes with
   // nothing new is the same outage, so the backoff grows and the outage keeps
   // the instant it began (which is what the drawer's "Try again" measures).

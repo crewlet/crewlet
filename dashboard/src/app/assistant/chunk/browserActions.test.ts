@@ -3,7 +3,9 @@
  * handed to the bridge under the action's scope, and reported with the page
  * cut to the engine's bound and the names, never the bytes, of files the step
  * put on its form. A tab without the app waits out the claim window and says
- * no tab could; a refusal of the claim runs nothing.
+ * no tab could; a refusal of the claim runs nothing. A report the engine
+ * refused ends the step's scope, and one nobody answered leaves it to the
+ * turn's next read.
  */
 
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -15,13 +17,24 @@ import {
   type AssistantActionReport,
 } from "~/contract/assistant.ts";
 import type { CrewletDesktop } from "~/lib/desktop/bridge.ts";
-import { holdScope, noteFile, releaseScope, scopeOf } from "~/lib/desktop/scopes.ts";
+import {
+  bindTurn,
+  holdScope,
+  noteFile,
+  releaseScope,
+  scopeEnded,
+  scopeOf,
+  unconfirmedOf,
+} from "~/lib/desktop/scopes.ts";
 import { pageOf } from "~/lib/desktop/pages.ts";
 import { RestError } from "~/protocol/rest.ts";
 import { eventually } from "~/test/settle.ts";
 import { reportedName, resetBrowserActionsForTest, takeBrowserAction } from "./browserActions.ts";
 
 const scope = "6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+
+/** The turn a call belongs to, its conversation and the frame that carried the call. */
+const t1 = { conversation: "c1", turn: "t1", seq: 7 };
 
 function action(name: string, payload: unknown, id = "a-1"): AssistantActionEvent {
   return {
@@ -77,9 +90,9 @@ test("a read is claimed, run in the action's scope and reported with the page cu
   holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
   noteFile(scope, "attached", "AuthKey_ABC.p8");
   noteFile(scope, "downloaded", "AuthKey_DEF.p8");
-  expect(await takeBrowserAction(action("browser.read", { outline: true }), { report, wait })).toBe(
-    true,
-  );
+  expect(
+    await takeBrowserAction(action("browser.read", { outline: true }), { report, wait, turn: t1 }),
+  ).toBe(true);
   // THE STILL IS THE TAB'S: asked for the live page card, never reported.
   expect(invoke).toHaveBeenCalledWith("browser.read", {
     scopeId: scope,
@@ -99,9 +112,9 @@ test("a read is claimed, run in the action's scope and reported with the page cu
   expect(JSON.stringify(done)).not.toContain("BEGIN PRIVATE KEY");
   expect(JSON.stringify(reports)).not.toContain("iVBORw0KGgoSTILL");
   // A frame read twice is taken once.
-  expect(await takeBrowserAction(action("browser.read", { outline: true }), { report, wait })).toBe(
-    false,
-  );
+  expect(
+    await takeBrowserAction(action("browser.read", { outline: true }), { report, wait, turn: t1 }),
+  ).toBe(false);
 });
 
 test("the app's refusal is reported with its code, and a closed browser lets go of the scope", async () => {
@@ -111,7 +124,7 @@ test("the app's refusal is reported with its code, and a closed browser lets go 
   holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
   await takeBrowserAction(
     action("browser.act", { snapshotId: "s", action: { kind: "click", ref: 4 } }),
-    { report, wait },
+    { report, wait, turn: t1 },
   );
   expect(reports[1]).toMatchObject({ state: "blocked", browser: { code: "unavailable" } });
   expect(scopeOf(scope)).toBeNull();
@@ -131,7 +144,7 @@ test("a claimed call the app never answers ends the step's scope once its window
     holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
     const taken = takeBrowserAction(
       action("browser.handoff", { kind: "sign-in", message: "Sign in." }),
-      { report, wait },
+      { report, wait, turn: t1 },
     );
     await vi.advanceTimersByTimeAsync(ASSISTANT_BROWSER_HANDOFF_WINDOW_MS);
     expect(await taken).toBe(true);
@@ -165,6 +178,7 @@ test("an answer that ends the step ends the scope in the app, and one that does 
     await takeBrowserAction(action(name, { snapshotId: "s", action: { kind: "click", ref: 4 } }), {
       report,
       wait,
+      turn: t1,
     });
     expect(reports[1], `${name} ${code}`).toMatchObject({ state: "blocked", browser: { code } });
     const endedInApp = invoke.mock.calls.filter((c) => c[0] === "browser.end").length;
@@ -182,33 +196,179 @@ test("a call for a scope this tab saw end is reported over and never run", async
   });
   holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
   releaseScope(scope);
-  await takeBrowserAction(action("browser.read", { outline: true }), { report, wait });
+  await takeBrowserAction(action("browser.read", { outline: true }), { report, wait, turn: t1 });
   expect(invoke).not.toHaveBeenCalledWith("browser.read", expect.anything());
   expect(reports[1]).toMatchObject({ state: "blocked", browser: { code: "unavailable" } });
 });
 
-// A REPORT THE ENGINE NEVER HEARD LEAVES THE TURN TO THE BACKSTOP, so the
-// step's scope ends in the app. Mutation: drop the failure and the app keeps
-// working a step whose turn is closing.
-test("a report the engine never heard ends the step's scope", async () => {
-  const invoke = app(["browser.read", "browser.end"], async (method: unknown) =>
-    method === "browser.end"
-      ? { ended: true }
-      : {
+/** The app, answering a read, an act and an end the way a working browser does. */
+function workingApp() {
+  return app(["browser.read", "browser.act", "browser.end"], async (method: unknown) => {
+    switch (method) {
+      case "browser.end":
+        return { ended: true };
+      case "browser.read":
+        return {
           snapshotId: "s",
           url: "https://example.com/",
           title: "T",
           viewport: { width: 1, height: 1 },
-        },
-  );
-  holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
-  const refusing = vi.fn(async (_id: string, body: AssistantActionReport) => {
-    if (body.state !== "applying") throw new Error("unreachable");
-    reports.push(body);
+        };
+      default:
+        return { url: "https://example.com/next", title: "N" };
+    }
   });
-  await takeBrowserAction(action("browser.read", { outline: true }), { report: refusing, wait });
+}
+
+/** Hold the step's scope for the turn `t1` works, as a plan step's start does. */
+function holdForT1(scopeId = scope): void {
+  holdScope({ scopeId, kind: "app_store_connect", upload: null });
+  bindTurn(scopeId, t1.conversation, t1.turn);
+}
+
+/** An engine that records every report and fails the first outcome report with `lost()`. */
+function losing(lost: () => unknown) {
+  let outcomes = 0;
+  return vi.fn(async (_id: string, body: AssistantActionReport) => {
+    reports.push(body);
+    if (body.state !== "applying" && outcomes++ === 0) throw lost();
+  });
+}
+
+// A REPORT THE ENGINE REFUSED WAS RECORDED NOWHERE: the turn is left to the
+// backstop, which this tab does not see, so the step's scope ends in the app
+// at once. A gateway's answer naming the same code is nobody's: the report
+// may have landed, so the scope is kept for the turn's next read, noted with
+// the frame that carried the call.
+// Mutations: read every failure as a refusal, and the gateway's case ends the
+// scope; read none as one, and the engine's case keeps it.
+test("a report the engine refused ends the step's scope at once, and a gateway's answer naming the same refusal does not", async () => {
+  const invoke = workingApp();
+  holdForT1();
+  const engines = losing(() => new RestError(409, { error: "action_already_claimed" }, null, true));
+  await takeBrowserAction(action("browser.read", { outline: true }), {
+    report: engines,
+    wait,
+    turn: t1,
+  });
   await eventually(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: scope }));
   expect(scopeOf(scope)).toBeNull();
+  expect(unconfirmedOf(t1.turn)).toEqual([]);
+
+  sessionStorage.clear();
+  resetBrowserActionsForTest();
+  invoke.mockClear();
+  holdForT1();
+  const gateways = losing(() => new RestError(409, { error: "action_already_claimed" }));
+  await takeBrowserAction(action("browser.read", { outline: true }), {
+    report: gateways,
+    wait,
+    turn: t1,
+  });
+  expect(invoke).not.toHaveBeenCalledWith("browser.end", expect.anything());
+  expect(scopeOf(scope)?.turn).toBe(t1.turn);
+  expect(unconfirmedOf(t1.turn)).toEqual([{ scopeId: scope, after: t1.seq }]);
+});
+
+// A REPORT WHOSE ANSWER WAS LOST MAY HAVE LANDED AND RESUMED THE TURN (the
+// engine recorded each one here), so the tab keeps the step's scope, noted
+// for the turn's next read, and sends nothing again on a wait of its own: the
+// resumed turn's next call runs in the scope. The engine's undecided 503 is
+// sent again only on its own wait, and a refusal of its retry settles nothing.
+// Mutation: end the scope on any failure of the report, as before, and the
+// next call is answered unavailable without running.
+test("a report whose answer was lost keeps the step's scope for the turn's next read, and the resumed turn's next call runs in it", async () => {
+  const undecided = () => new RestError(503, { error: "unavailable", outcome: "unknown" }, 2, true);
+  for (const [what, outcome, sent, waited] of [
+    ["a gateway's 504", [() => new RestError(504, {})], 1, []],
+    ["no answer", [() => new RestError(0, {})], 1, []],
+    ["the engine's undecided 503 after its waits", [undecided], 3, [2_000, 2_000]],
+    [
+      "the engine's refusal of its retry",
+      [undecided, () => new RestError(500, { error: "internal_error" }, null, true)],
+      2,
+      [2_000],
+    ],
+  ] as const) {
+    sessionStorage.clear();
+    reports.length = 0;
+    wait.mockClear();
+    resetBrowserActionsForTest();
+    const invoke = workingApp();
+    holdForT1();
+    let failed = 0;
+    const engine = vi.fn(async (_id: string, body: AssistantActionReport) => {
+      reports.push(body);
+      if (body.state === "applying" || body.browser?.snapshot_id === undefined) return;
+      const lost = outcome[Math.min(failed, outcome.length - 1)]!;
+      failed += 1;
+      throw lost();
+    });
+    expect(
+      await takeBrowserAction(action("browser.read", { outline: true }, "a-1"), {
+        report: engine,
+        wait,
+        turn: t1,
+      }),
+      what,
+    ).toBe(true);
+    expect(reports.filter((r) => r.state === "applied").length, what).toBe(sent);
+    expect(
+      wait.mock.calls.map(([ms]) => ms),
+      what,
+    ).toEqual(waited);
+    expect(scopeEnded(scope), what).toBe(false);
+    expect(scopeOf(scope)?.turn, what).toBe(t1.turn);
+    expect(unconfirmedOf(t1.turn), what).toEqual([{ scopeId: scope, after: t1.seq }]);
+
+    // THE RESUMED TURN'S NEXT CALL, which the engine sent once it heard the read.
+    reports.length = 0;
+    await takeBrowserAction(
+      action("browser.act", { snapshotId: "s", action: { kind: "click", ref: 4 } }, "a-2"),
+      { report: engine, wait, turn: { ...t1, seq: 12 } },
+    );
+    expect(invoke, what).toHaveBeenCalledWith(
+      "browser.act",
+      expect.objectContaining({ scopeId: scope }),
+    );
+    expect(reports.at(-1), what).toMatchObject({ state: "applied" });
+  }
+});
+
+// A SITE'S QUESTION RUNS IN NO SCOPE OF ITS OWN: the scope the step goes on in
+// is the one the person's allow opened, so a refusal of its report ends that
+// scope, and a report nobody answered leaves that scope to the turn's next read.
+// Mutation: settle the action's own source_revision, the asked site's id, and
+// the allowed scope outlives a refused report and is never noted.
+test("a site's report the engine refused ends the scope its allow opened, and one nobody answered leaves that scope to the turn's next read", async () => {
+  const allowed = "c41c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+  const asked: AssistantActionEvent = {
+    ...action("browser.request", { url: "https://example.com/", reason: "r" }, "o-7"),
+    source_revision: "0193a5c0-0000-7000-8000-0000000000a7",
+  };
+  for (const [what, lost, ends] of [
+    ["refused", () => new RestError(409, { error: "action_already_claimed" }, null, true), true],
+    ["unanswered", () => new RestError(0, {}), false],
+  ] as const) {
+    sessionStorage.clear();
+    resetBrowserActionsForTest();
+    const invoke = app(["browser.request", "browser.end"], async (method: unknown) =>
+      method === "browser.request"
+        ? { scopeId: allowed, site: "example.com", always: false }
+        : { ended: true },
+    );
+    await takeBrowserAction(asked, { report: losing(lost), wait, turn: t1 });
+    if (ends) {
+      await eventually(() =>
+        expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: allowed }),
+      );
+      expect(scopeOf(allowed), what).toBeNull();
+    } else {
+      expect(invoke, what).not.toHaveBeenCalledWith("browser.end", expect.anything());
+      expect(scopeOf(allowed)?.turn, what).toBe(t1.turn);
+      expect(unconfirmedOf(t1.turn), what).toEqual([{ scopeId: allowed, after: t1.seq }]);
+    }
+  }
 });
 
 // THE STEP'S LAST REPORT CARRIES ITS FILES: they are taken before the scope is
@@ -217,7 +377,7 @@ test("the files a step noted before it ended are named in the end's report", asy
   app(["browser.end"], async () => ({ ended: true }));
   holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
   noteFile(scope, "downloaded", "AuthKey_DEF.p8");
-  await takeBrowserAction(action("browser.end", {}), { report, wait });
+  await takeBrowserAction(action("browser.end", {}), { report, wait, turn: t1 });
   expect(reports[1]).toMatchObject({
     state: "applied",
     browser: { downloads: ["AuthKey_DEF.p8"] },
@@ -229,9 +389,9 @@ test("a claim another tab won runs nothing", async () => {
   const refused = vi.fn(async () => {
     throw new RestError(409, { error: "action_already_claimed" }, null, true);
   });
-  expect(await takeBrowserAction(action("browser.read", {}), { report: refused, wait })).toBe(
-    false,
-  );
+  expect(
+    await takeBrowserAction(action("browser.read", {}), { report: refused, wait, turn: t1 }),
+  ).toBe(false);
   expect(invoke).not.toHaveBeenCalled();
 });
 
@@ -240,7 +400,9 @@ test("a claim the engine refused as too late runs nothing, and the tab reads the
   const late = vi.fn(async () => {
     throw new RestError(409, { error: "proposal_already_decided", state: "failed" }, null, true);
   });
-  expect(await takeBrowserAction(action("browser.read", {}), { report: late, wait })).toBe(true);
+  expect(
+    await takeBrowserAction(action("browser.read", {}), { report: late, wait, turn: t1 }),
+  ).toBe(true);
   expect(invoke).not.toHaveBeenCalled();
 });
 
@@ -254,14 +416,16 @@ test("a gateway naming a claim too late runs nothing and reads no resumed turn",
   const gateway = vi.fn(async () => {
     throw new RestError(409, { error: "proposal_already_decided", state: "failed" });
   });
-  expect(await takeBrowserAction(action("browser.read", {}), { report: gateway, wait })).toBe(
-    false,
-  );
+  expect(
+    await takeBrowserAction(action("browser.read", {}), { report: gateway, wait, turn: t1 }),
+  ).toBe(false);
   expect(invoke).not.toHaveBeenCalled();
 });
 
 test("a tab without the app waits out the claim window, then says no tab could", async () => {
-  expect(await takeBrowserAction(action("browser.read", {}), { report, wait })).toBe(true);
+  expect(await takeBrowserAction(action("browser.read", {}), { report, wait, turn: t1 })).toBe(
+    true,
+  );
   expect(wait.mock.calls[0]![0]).toBeGreaterThan(ASSISTANT_BROWSER_CLAIM_WINDOW_MS);
   expect(reports).toEqual([expect.objectContaining({ state: "unanswered" })]);
 });
@@ -271,7 +435,9 @@ test("a tab without the app asks again while the engine still sees the window op
     .fn()
     .mockRejectedValueOnce(new RestError(409, { error: "action_not_due" }, null, true))
     .mockResolvedValueOnce(undefined);
-  expect(await takeBrowserAction(action("browser.read", {}), { report: early, wait })).toBe(true);
+  expect(
+    await takeBrowserAction(action("browser.read", {}), { report: early, wait, turn: t1 }),
+  ).toBe(true);
   expect(early).toHaveBeenCalledTimes(2);
 });
 
@@ -283,15 +449,17 @@ test("a tab without the app does not ask again on a gateway's word that the wind
   const gateway = vi.fn(async () => {
     throw new RestError(409, { error: "action_not_due" });
   });
-  expect(await takeBrowserAction(action("browser.read", {}), { report: gateway, wait })).toBe(
-    false,
-  );
+  expect(
+    await takeBrowserAction(action("browser.read", {}), { report: gateway, wait, turn: t1 }),
+  ).toBe(false);
   expect(gateway).toHaveBeenCalledTimes(1);
 });
 
 test("a page action is not a browser call", async () => {
   app(["browser.read"], async () => ({}));
-  expect(await takeBrowserAction(action("work.filters.clear", {}), { report, wait })).toBe(false);
+  expect(
+    await takeBrowserAction(action("work.filters.clear", {}), { report, wait, turn: t1 }),
+  ).toBe(false);
   expect(report).not.toHaveBeenCalled();
 });
 
@@ -313,7 +481,7 @@ test("a site the person allows is reported as its scope, held for the turn that 
     site: "google.com",
     always: false,
   }));
-  const turn = { conversation: "c1", turn: "t-open" };
+  const turn = { conversation: "c1", turn: "t-open", seq: 7 };
   expect(
     await takeBrowserAction(
       action("browser.request", { url: "https://google.com/", reason: "To search." }, "o-1"),
@@ -358,7 +526,7 @@ test("a request the engine marks untrusted reaches the app as untrusted", async 
       { url: "https://example.com/?q=1", reason: "r", untrusted: true },
       "o-3",
     ),
-    { report, wait, turn: { conversation: "c1", turn: "t-u" } },
+    { report, wait, turn: { conversation: "c1", turn: "t-u", seq: 7 } },
   );
   expect(invoke).toHaveBeenCalledWith("browser.request", {
     url: "https://example.com/?q=1",
@@ -380,7 +548,7 @@ test("a site allowed after the report window is ended at once", async () => {
     );
     const taking = takeBrowserAction(
       action("browser.request", { url: "https://example.com/", reason: "r" }, "o-4"),
-      { report, wait, turn: { conversation: "c1", turn: "t-late" } },
+      { report, wait, turn: { conversation: "c1", turn: "t-late", seq: 7 } },
     );
     await vi.advanceTimersByTimeAsync(ASSISTANT_BROWSER_HANDOFF_WINDOW_MS + 1);
     await taking;
@@ -406,7 +574,7 @@ test("a site allowed on another host is ended at once and opens nothing", async 
     );
     await takeBrowserAction(
       action("browser.request", { url: "https://Example.com:443/a", reason: "r" }, "o-5"),
-      { report, wait, turn: { conversation: "c1", turn: "t-other" } },
+      { report, wait, turn: { conversation: "c1", turn: "t-other", seq: 7 } },
     );
     await eventually(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: other }));
     expect(scopeOf(other)).toBeNull();
@@ -419,7 +587,7 @@ test("a site allowed on another host is ended at once and opens nothing", async 
   app(["browser.request"], async () => ({ scopeId: same, site: "EXAMPLE.com.", always: false }));
   await takeBrowserAction(
     action("browser.request", { url: "https://example.com/a", reason: "r" }, "o-6"),
-    { report, wait, turn: { conversation: "c1", turn: "t-same" } },
+    { report, wait, turn: { conversation: "c1", turn: "t-same", seq: 7 } },
   );
   expect(scopeOf(same)?.turn).toBe("t-same");
 });
