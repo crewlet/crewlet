@@ -311,6 +311,8 @@ type Options struct {
 // platformmail.ErrFull) a mail it cannot queue.
 type Mailer interface {
 	MailInvitation(ctx context.Context, inv platformmail.Invitation, inviter iam.Principal) error
+	// WithdrawInvitation takes a cancelled invitation's mail off the queue.
+	WithdrawInvitation(ctx context.Context, id string) error
 }
 
 // Service is the surface.

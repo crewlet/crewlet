@@ -5,25 +5,33 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/iamapi"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/platformmail"
 )
 
 // recordingMailer is a mail hook's outbox that answers err and records what
 // it was handed.
 type recordingMailer struct {
-	err     error
-	handed  []platformmail.Invitation
-	inviter []iam.Principal
+	err       error
+	handed    []platformmail.Invitation
+	inviter   []iam.Principal
+	withdrawn []string
 }
 
 func (m *recordingMailer) MailInvitation(_ context.Context, inv platformmail.Invitation, inviter iam.Principal) error {
 	m.handed = append(m.handed, inv)
 	m.inviter = append(m.inviter, inviter)
+	return m.err
+}
+
+func (m *recordingMailer) WithdrawInvitation(_ context.Context, id string) error {
+	m.withdrawn = append(m.withdrawn, id)
 	return m.err
 }
 
@@ -109,5 +117,41 @@ func TestWithPlatformMailOffTheLinkIsTheIssuersToSend(t *testing.T) {
 	}
 	if detail, _ := got.body["detail"].(string); !strings.Contains(detail, "doesn't send email") {
 		t.Errorf("detail = %q, want the issuer told to send the link", detail)
+	}
+}
+
+// A CANCELLED INVITATION'S MAIL IS WITHDRAWN, so a link that no longer opens
+// is not sent after an outage; a cancellation that did not land withdraws
+// nothing, and a withdrawal that fails never fails the cancellation.
+//
+// Mutation: withdraw before the record's outcome is known, or not at all, and
+// this fails.
+func TestACancelledInvitationsMailIsWithdrawn(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		refuse error
+		err    error
+		status int
+		want   []string
+	}{
+		"cancelled":                   {nil, nil, http.StatusOK, []string{"inv-1"}},
+		"cancelled, withdrawal fails": {nil, errors.New("coord: the store is unavailable"), http.StatusOK, []string{"inv-1"}},
+		"never issued":                {iamdomain.ErrNoInvitation, nil, http.StatusNotFound, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mailer := &recordingMailer{err: c.err}
+			r := newRig(t, func(o *iamapi.Options) { o.Mail = mailer })
+			if c.refuse != nil {
+				r.writer.refusals = map[string]error{"cancel": c.refuse}
+			}
+			got := r.as(administrator(), http.MethodDelete, "/iam/invitations/inv-1", nil)
+			if got.status != c.status {
+				t.Fatalf("answered %d, want %d (body %v)", got.status, c.status, got.body)
+			}
+			if !slices.Equal(mailer.withdrawn, c.want) {
+				t.Errorf("withdrew %v, want %v", mailer.withdrawn, c.want)
+			}
+		})
 	}
 }

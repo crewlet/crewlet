@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -96,9 +95,14 @@ func (e *Engine) MailInvitation(ctx context.Context, inv platformmail.Invitation
 			inv.InviterName = role.Name
 		}
 	}
-	m, err := inv.Mail(time.Now())
-	if err != nil {
-		return err
+	return outbox.QueueInvitation(ctx, inv)
+}
+
+// WithdrawInvitation takes a cancelled invitation's mail off the fleet's queue.
+func (e *Engine) WithdrawInvitation(ctx context.Context, id string) error {
+	outbox := e.PlatformMail()
+	if outbox == nil {
+		return errors.New("engine: platform mail is off on this node")
 	}
-	return outbox.Queue(ctx, m, inv.ExpiresAt)
+	return outbox.Withdraw(ctx, platformmail.InvitationKey(id))
 }
