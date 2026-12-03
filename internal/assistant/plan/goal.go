@@ -312,7 +312,10 @@ func ChangedSince(then, now wire.PlanCard) []string {
 }
 
 // fingerprint is a bound step's identity for a revision: what it does,
-// never where it stands.
+// never where it stands. A browser step does where its file goes too (the
+// step, form field and identity [uploads] binds by the steps' order), so a
+// reorder that re-points a key is a change that waits for the person's
+// press, and one to a step that happened is refused.
 func fingerprint(s wire.PlanStep) string {
 	type print struct {
 		Kind                       wire.PlanStepKind
@@ -324,11 +327,18 @@ func fingerprint(s wire.PlanStep) string {
 		Open                       string
 		Integration                string
 		Check                      map[string]any
+		Upload, Field, Seat, Lane  string
 	}
 	p := print{Kind: s.Kind, Title: s.Title, Text: s.Text, Verify: s.Verify, Where: s.Where, Copy: s.Copy,
 		Integration: s.Integration, Check: s.CheckSpec}
 	if s.Change != nil {
 		p.Tool, p.Args = s.Change.Tool, s.Change.Args
+	}
+	if b := s.Browser; b != nil {
+		p.Upload, p.Field = b.Upload, b.Field
+		if b.Identity != nil {
+			p.Seat, p.Lane = b.Identity.Seat, b.Identity.Lane
+		}
 	}
 	if s.Outside != nil {
 		p.Outside = s.Outside.URL
