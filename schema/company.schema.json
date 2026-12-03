@@ -3499,6 +3499,7 @@
           "enum": [
             "direct",
             "container",
+            "remote",
             "",
             null
           ]
@@ -4477,6 +4478,34 @@
           "type": [
             "boolean",
             "string",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "RemoteSandbox": {
+      "additionalProperties": false,
+      "properties": {
+        "token": {
+          "description": "The bearer token the box service knows this engine by; ${VAR} supported.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "x-crewlet-secret": true
+        },
+        "url": {
+          "description": "The box service's base URL: https, or http to a loopback IP address or localhost.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
             "null"
           ]
         }
@@ -6744,6 +6773,7 @@
           "enum": [
             "direct",
             "container",
+            "remote",
             "",
             null
           ]
@@ -6767,7 +6797,11 @@
         },
         "local": {
           "$ref": "#/$defs/LocalSandbox",
-          "description": "The engine host's boxes, for run_in direct and container. Required unless fake is true."
+          "description": "The engine host's boxes, for run_in direct and container."
+        },
+        "remote": {
+          "$ref": "#/$defs/RemoteSandbox",
+          "description": "The box service that runs boxes for run_in remote, driven over the remote box protocol."
         },
         "setup": {
           "description": "Provisioning steps applied to every box before per-seat extras.",

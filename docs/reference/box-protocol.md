@@ -1,17 +1,17 @@
 # Remote Box Protocol
 
-The remote box protocol is the HTTP API through which the engine drives boxes on a **box service** it does not run: a service that makes an isolated box for each executor run, runs commands and detached jobs in it, reads and writes its files, and removes it. Any service that answers every route below is a box backend the engine can drive. The protocol names no runtime or scheduler: how a service isolates, sizes and places a box is its own decision.
+The remote box protocol is the HTTP API through which the engine drives boxes on a **box service** it does not run: a service that makes an isolated box for each executor run, runs commands and detached jobs in it, reads and writes its files, and removes it. Any service that answers every route below is a box backend the engine can drive: a company places runs on it with `run_in: remote` and a `providers.sandbox.remote` block ([Remote sandboxes](../concepts/code-sandbox.md#remote-sandboxes)). The protocol names no runtime or scheduler: how a service isolates, sizes and places a box is its own decision.
 
 This page is for the author of a service. Why the engine drives boxes this way is [ADR-0188](../../adr/0188-a-remote-box-is-driven-over-an-open-protocol-by-the-node-that-launched-it.md); the wire types are `internal/boxproto`, and `internal/sandbox/remotetest` is a complete reference service over the engine's own local backend.
 
 ## Requests
 
-- **Base URL.** Every route is relative to the service's base URL, which must be `https`, or `http` to a loopback host alone: every request carries the engine's token, and every box is made with its run's credentials. The engine never follows a redirect: a `3xx` is a refusal.
+- **Base URL.** Every route is relative to the service's base URL, which must be `https`, or `http` to a loopback IP address or exactly `localhost` (never a name under it, which nothing guarantees resolves to loopback): every request carries the engine's token, and every box is made with its run's credentials. The engine never follows a redirect: a `3xx` is a refusal.
 - **Authentication.** Every request carries `Authorization: Bearer <token>`. A missing or wrong token is `401 unauthorized`; a token the service knows and will not serve is `403 forbidden`. The token names the engine to the service. It is never handed to a box, and it opens nothing of the engine.
 - **A box belongs to the account whose token made it.** Every route naming a box answers `404 box_gone` to any other account, and a listing shows that account's boxes alone. To rotate a token, accept a second one for the same account until the engine's configuration carries it, so running boxes stay reachable.
 - **Trust.** A box is made with its run's environment, which holds the credential its harness signs in with and others the engine's configuration hands it. Run the service, and keep its logs, as you would keep those credentials.
 - **Bodies** are JSON (`Content-Type: application/json`), except a file's bytes, which are raw.
-- **Ids** of boxes and jobs are the service's, 1 to 256 bytes, opaque to the engine, and sent back as one escaped path segment.
+- **Ids** of boxes and jobs, and the turns and checks a listing names, are 1 to 256 bytes of printable ASCII with no space, holding the engine's token in no spelling (as written, quoted, escaped for JSON or a URL in either case, or in base64); the engine refuses any other, and a listed box carrying one is not the node's. They are opaque to the engine, and sent back as one escaped path segment. An id leaves the engine's client only as the opaque handle of its box, job, turn or check, once it passed this rule: on a run's row, in a log line and in the next request.
 
 ## Routes
 
@@ -97,7 +97,7 @@ Every read answers `200`, the header `Box-File-Size` with the file's whole size 
 | `offset=O&length=N` | at most `N` bytes from byte `O`; nothing where `O` is at or past the end |
 | none | the whole file, streamed |
 
-Each read is of the file as it stood when opened: bytes appended after that are the next read's. A read of something that is not a regular file is `409 not_regular_file`, with `kind` saying what it is (`a directory`, `a named pipe`, `a symbolic link`) and `on_the_way` set where it is a component on the way to the file.
+Each read is of the file as it stood when opened: bytes appended after that are the next read's. A read of something that is not a regular file is `409 not_regular_file`, with `kind` saying what it is, one of `a directory`, `a named pipe`, `a character device`, `a block device`, `a socket` or `a symbolic link` (the engine reads any other as `something other than a file`), and `on_the_way` set where it is a component on the way to the file.
 
 ## Refusals
 
@@ -123,7 +123,7 @@ Every refusal is one envelope:
 | `at_capacity` | 429 | no box can be made now |
 | `unavailable` | 503 | a failure on the service's side that a wait may clear |
 
-The engine acts on the code. For a code it does not know, `429` and `5xx` are a service that may answer later, and any other status is a configuration a person has to change. A refusal is read to its first 64 KiB to find its code, and its message to its first 2 KiB. A box or job id is at most 256 bytes.
+The engine acts on the code. For a code it does not know, `429` and `5xx` are a service that may answer later, and any other status is a configuration a person has to change. A refusal is read to its first 64 KiB to find its code. **No word a service writes leaves the engine.** An error the engine reports names the route, the HTTP status, and only what the engine names in closed words: the code where it knows it (any other reads as an unknown code), a file's kind as listed above, a box's or a job's state where it knows it, how many versions a service lists, and why a request went unanswered (not in time, not reached, a TLS certificate or handshake refused, a connection that broke off, an answer outside HTTP, an answer that broke off). A refusal's message, any body, header, redirect target and version name are never repeated in an error, a log, the node's status record or the Models page, and an id only as the handle the id rule above admits. Bytes a service sends on a connection no request is waiting on are logged as a fixed sentence, never as sent.
 
 ## How long the engine waits
 

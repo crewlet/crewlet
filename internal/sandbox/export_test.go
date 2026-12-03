@@ -2,6 +2,8 @@ package sandbox
 
 import (
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"testing"
 	"time"
@@ -75,4 +77,12 @@ func ReadLimit(box Sandbox) int {
 // of a service that hangs ends in milliseconds.
 func ShortenBoxServiceBudgets(s *BoxService, call, header time.Duration) {
 	s.callBudget, s.headerBudget = call, header
+}
+
+// DirectPlainHTTP is [directPlainHTTP], for a test of the proxy it leaves.
+func DirectPlainHTTP(t *http.Transport) { directPlainHTTP(t) }
+
+// BoxServiceProxy is the proxy s's client would send req through.
+func BoxServiceProxy(s *BoxService, req *http.Request) (*url.URL, error) {
+	return s.client.Transport.(*http.Transport).Proxy(req)
 }

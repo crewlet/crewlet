@@ -300,6 +300,9 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 				"cannot reach this node on its loopback: set %s to the fleet's address that "+
 				"box can reach", cell, mcpbridge.BaseURLVar))
 	}
+	if refused := e.offHostRefusal(cell); refused != nil {
+		return runner.Launched{}, refused
+	}
 
 	// The run's calls, and with each what they have cost the engine so far,
 	// for the segment that resumes from the run to pay — bound to the run's

@@ -133,6 +133,7 @@ type Input struct {
 const (
 	CellDirect    = string(config.PlacementDirect)
 	CellContainer = string(config.PlacementContainer)
+	CellRemote    = string(config.PlacementRemote)
 )
 
 // Cells is every cell a box runs in, which bounds a snapshot's boxes: derived

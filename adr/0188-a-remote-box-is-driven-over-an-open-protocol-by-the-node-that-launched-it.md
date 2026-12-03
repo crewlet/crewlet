@@ -13,6 +13,7 @@
   - `internal/sandbox.TestARemoteRefusalIsClassedByWhatClearsIt`
   - `internal/sandbox.TestAnUnknownRemoteRefusalIsClassedByItsStatus`
   - `internal/sandbox.TestAHangingRemoteServiceIsCutOffAndACallersCancelIsItsOwn`
+  - `internal/sandbox.TestAHostileServiceNeverCarriesTheTokenOut`
   - `internal/boxproto.TestABoxServiceIsReachedOverTLSOffThisHost`
 - **Tag-status:** unreleased
 
@@ -32,13 +33,20 @@ certify a local box certify the protocol too.
 **The service, and the token the engine presents to it, are trusted with
 everything a box holds.** A box is made with its run's environment, which
 carries the credential its harness signs in with and any the seat's
-configuration hands it, so whoever runs the service can read them. The token
-is a secret of the engine's configuration: it is sent only to the configured
+configuration hands it, so whoever runs the service can read them. The token is
+a secret of the engine's configuration: it is sent only to the configured
 service, over https (http to a loopback host alone), never followed through a
-redirect, never handed to a box and never logged. A box belongs to the account
-the token authenticates: every other account is told it is gone and lists none
-of it. A service rotates a token by accepting a second one for the same account
-until the engine's configuration carries it, so running boxes stay reachable.
+redirect, never handed to a box and never logged. No word the service writes
+leaves the engine's client either: its errors name the route, the status and
+what the engine says in closed words (a known code, a file's kind, a known
+state, a count of versions, why a request went unanswered), never a message,
+body, header, redirect target or version name, and an id only as an opaque
+handle holding no spelling of the token, so nothing a service echoes can carry
+the token into a log, the status record or a person's screen. A box belongs to
+the account the token authenticates: every other account is told it is gone and
+lists none of it. A service rotates a token by accepting a second one for the
+same account until the engine's configuration carries it, so running boxes stay
+reachable.
 
 **The node that launched a remote box drives it, as it drives a local one
 ([ADR-0065](0065-a-local-box-is-driven-by-the-node-that-launched-it.md)).** It
