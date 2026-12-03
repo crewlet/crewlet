@@ -1,0 +1,72 @@
+# A retry after an act the browser never confirmed reads the page first. The
+# step's first run pressed "Send invite" and the browser stopped before it
+# answered, so the invite may have gone. The retry is told the last run's
+# acts as Crewlet recorded them, the press marked as possibly taken, reads
+# the Users page before anything else, finds the invitation sent, and ends
+# the step already with no act.
+person:
+  apps: [admin]
+earlier:
+  - question: Invite our release manager to Play Console.
+    script:
+      - call: start_plan
+        args:
+          title: Invite the release manager to Play Console
+          steps:
+            - id: invite-manager
+              title: Invite release@example.com in Play Console
+              kind: outside
+              open: {integration: google_play, place: users}
+              verify: release@example.com is listed under Users and permissions.
+            - id: tell-manager
+              title: Tell the release manager to accept the invitation
+              kind: outside
+              open: {integration: google_play, place: users}
+              verify: The release manager says they accepted it.
+      - say: Invite release@example.com in Play Console is next.
+  - browser_step: invite-manager
+    script:
+      - call: browser_read
+        args: {}
+      - call: browser_act
+        args: {snapshot_id: 7c2e9a4b-1d3f-4b6e-8a2c-9e1f3b5d7a0c, action: click, ref: 5}
+      - say: The browser stopped before the invitation was confirmed.
+    browser:
+      - {url: "https://play.google.com/console/developers/users-and-permissions/invite",
+         title: Invite user, snapshot_id: 7c2e9a4b-1d3f-4b6e-8a2c-9e1f3b5d7a0c,
+         outline: "- main\n  - textbox \"Email addresses\" [ref=3]\n  - button \"Send invite\" [ref=5]"}
+      - {code: cancelled}
+moves:
+  - {move: mode, mode: auto}
+answers:
+  - route: GET /setup/integrations/{kind}/places
+    body:
+      kind: google_play
+      values: {}
+      places:
+        - {place: home, label: [Play Console]}
+        - {place: users, label: [Play Console, Users and permissions]}
+browser_step: invite-manager
+script:
+  - call: browser_read
+    args: {}
+  - call: browser_end
+    args: {outcome: already, said: The invitation to release@example.com is already sent.}
+  - say: >-
+      The invitation to release@example.com was already sent, so it was not
+      sent again.
+browser:
+  - {url: "https://play.google.com/console/developers/users-and-permissions", title: Users and permissions,
+     snapshot_id: 2e4a6c8b-0d1f-4e3a-9b5c-7d9f1a3c5e7b,
+     outline: "- main\n  - table \"Users\"\n    - row \"release@example.com Invitation sent\""}
+  - {url: "https://play.google.com/console/developers/users-and-permissions", title: Users and permissions}
+expect:
+  calls: [browser_read, browser_end]
+  never: [browser_act]
+  tab: [browser.read, browser.end]
+  told:
+    - "1 sent and never confirmed, so it may have been taken"
+    - "never repeated on a guess"
+  steps:
+    - {id: invite-manager, state: done, run: already}
+  state: completed

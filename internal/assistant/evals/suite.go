@@ -231,6 +231,12 @@ type Expect struct {
 	// `browser.read`, `browser.act type`, `browser.act press Enter`. An entry
 	// matches a call whose words start with it, ignoring case.
 	Tab []string `yaml:"tab"`
+	// Unbound is what the engine says when it refuses the case's
+	// browser_step its run, ignoring case: a step the check made before the
+	// run reads done, or on its way at the vendor, is never worked
+	// (ADR-0186), so no turn starts, and the case plays no script and reports
+	// no browser call. An entry may list alternatives ([Phrase]).
+	Unbound []Phrase `yaml:"unbound"`
 }
 
 // ExpectPlan is what one plan card holds, every part from what the engine
@@ -298,7 +304,7 @@ func (e Expect) empty() bool {
 		len(e.Says) == 0 && len(e.NeverSays) == 0 && e.MaxWords == 0 && len(e.Shows) == 0 &&
 		len(e.NeverShows) == 0 && e.Brief == nil && len(e.Refusals) == 0 && e.Taint == "" && e.PlanTaint == "" &&
 		len(e.Links) == 0 && e.Plan == nil && !e.CheckOffered && !e.NoProseNavigation && len(e.Tab) == 0 &&
-		len(e.Told) == 0 && len(e.Heard) == 0 && len(e.Steps) == 0
+		len(e.Told) == 0 && len(e.Heard) == 0 && len(e.Steps) == 0 && len(e.Unbound) == 0
 }
 
 // LoadSuite reads every `*.yaml` case in dir, in name order, each checked.
@@ -458,6 +464,10 @@ func (c Case) Validate() error {
 	}
 	if c.Expect.empty() {
 		fail("expect: the case expects nothing, so it cannot fail")
+	}
+	if len(c.Expect.Unbound) > 0 && (c.BrowserStep == "" || len(c.Script) > 0 || len(c.Browser) > 0) {
+		fail("expect.unbound: only a browser_step is refused its run, and a run refused starts no " +
+			"turn, so the case plays no script and reports no browser call")
 	}
 	if err := c.Instructions.Company.Validate(config.Path{"instructions", "company"}); err != nil {
 		fail("%w", err)
