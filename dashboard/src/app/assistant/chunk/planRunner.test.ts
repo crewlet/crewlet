@@ -91,7 +91,10 @@ test("the runner works each step, watches it, or says why it waits", () => {
   const outside = step({ kind: "outside", watch: "check", field: "reader" });
   expect(runnerAct(outside, facts({ inReach: true }))).toEqual({ kind: "browser" });
   expect(runnerAct(outside, facts())).toEqual({ kind: "watch", by: "check" });
-  const ran = { ...outside, run: { turn_id: "t", outcome: "done" as const, said: "", at: "" } };
+  const ran = {
+    ...outside,
+    run: { turn_id: "t", outcome: "done" as const, said: "", at: "", attempt: 1 },
+  };
   expect(runnerAct(ran, facts({ inReach: true }))).toEqual({ kind: "watch", by: "check" });
   // A STEP CREWLET READS, done in the browser: its identity is read again.
   expect(runnerAct({ ...ran, watch: "read" }, facts({ inReach: true }))).toEqual({
@@ -172,6 +175,7 @@ function everyStep(): AssistantPlanStep[] {
       outcome,
       said: "",
       at: "",
+      attempt: 1,
     })),
   ];
   const states = [undefined, "proposed", "approved", "applied", "declined", "failed"] as const;

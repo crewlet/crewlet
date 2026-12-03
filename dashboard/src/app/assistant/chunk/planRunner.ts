@@ -191,7 +191,7 @@ export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct {
       // A RUN A CHECK SINCE REFUTED runs once more by itself, then is asked
       // about; one no check refuted stands, and is confirmed, never run again.
       if (refuted(step)) {
-        return at.inReach && (step.run!.attempt ?? 1) < ASSISTANT_PLAN_RUNS_BY_ITSELF
+        return at.inReach && step.run!.attempt < ASSISTANT_PLAN_RUNS_BY_ITSELF
           ? { kind: "browser", again: step.run!.turn_id }
           : { kind: "ask", about: "missing", after: step.run!.turn_id, by };
       }
