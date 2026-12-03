@@ -230,7 +230,7 @@ const (
 	KindRecall Kind = "recall"
 )
 
-// Kinds are the nine, in declaration order.
+// Kinds are the ten, in declaration order.
 var Kinds = []Kind{KindRead, KindWrite, KindPageAction, KindNavigate, KindOutside, KindPlan, KindDocs,
 	KindBrief, KindBrowser, KindRecall}
 
