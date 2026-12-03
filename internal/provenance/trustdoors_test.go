@@ -126,6 +126,9 @@ var trustDoors = map[string]trustDoor{
 		"internal/assistant/catalog.TestBrowserOpenOpensOnlyAPublicSite",
 		"internal/assistant.TestASiteAskedAfterAPagesTextIsMarkedUntrusted",
 	}},
+	"internal/assistant/browserlook.go:earlierActsTrust": {vendor, []string{
+		"internal/assistant.TestAnActAfterACancelledActWaitsForARead",
+	}},
 	"internal/assistant/browser.go:browserResult": {vendor, []string{
 		"internal/assistant.TestPageTextInTheBrowserCannotTriggerAnEngineWrite",
 		"internal/assistant.TestADownloadedFileReachesTheTurnByNameAndNeverItsBytes",

@@ -29,11 +29,6 @@ import (
 // asked of each prober where held, and the probers. nil binds nothing.
 type CheckReads func(ctx context.Context, held bool) (check.Bounds, map[string]check.Prober, error)
 
-// planCheckGap is the least time between two runs of one step's check by one
-// person: a vendor probe spends the integration's allowance, and a second
-// press inside it answers what the first did.
-const planCheckGap = 10 * time.Second
-
 // routeReader reads an engine route as the person, through the turn's or the
 // plan route's grant.
 type routeReader struct {
