@@ -3,6 +3,7 @@ package assistant_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -465,6 +466,44 @@ func TestANewKeysHandInStepWaitsUntilTheNewKeyIsKept(t *testing.T) {
 	kept = "NEWKEY0002"
 	if s := stepOf(planNow(t, f, card, "r4"), "hand-in-key"); s.State != wire.PlanDone {
 		t.Errorf("with the new key kept the hand-in step is %s, want done", s.State)
+	}
+}
+
+// A HAND-IN STEP IS DONE ONCE ITS IDENTITY WORKS, whichever way it works:
+// ready, replacing an older key a person still revokes at the vendor, or
+// working at a role the vendor shows nobody. A status that does not work
+// leaves the step current. Mutation: read only ready as done, and a replaced
+// key's step is never done, though the plan saved the new key.
+func TestAHandInStepIsDoneOnceItsIdentityWorks(t *testing.T) {
+	t.Parallel()
+	status := "none"
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(true, &status, nil),
+		Tools:  []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool)},
+		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned.")}})
+	f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
+	accepted, err := f.Ask("plan", "Give the SRE agent its App Store Connect key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var card uuid.UUID
+	for _, fr := range f.Follow(accepted.TurnID, 0) {
+		if fr.Kind == wire.EventCard && fr.Card.Card.Type == wire.CardPlan {
+			card = fr.Card.CardID
+		}
+	}
+	for i, c := range []struct {
+		status string
+		done   bool
+	}{
+		{"ready", true}, {"replacing", true}, {"unchecked", true}, {"none", false},
+		{"preparing", false}, {"wrong_role", false}, {"wrong_team", false}, {"refused", false},
+	} {
+		status = c.status
+		s := stepOf(planNow(t, f, card, fmt.Sprintf("r%d", i)), "hand-in-key")
+		if got := s.State == wire.PlanDone; got != c.done {
+			t.Errorf("with its identity %s the hand-in step is %s, want done %v", c.status, s.State, c.done)
+		}
 	}
 }
 

@@ -142,7 +142,9 @@ func (s *Service) readyFacts(ctx context.Context, read exec.Grant, card wire.Pla
 			continue
 		}
 		id := s.seatIdentity(ctx, read, kind, handle)
-		ready := id != nil && id.Status == seataccess.IdentityReady
+		// AN IDENTITY THAT WORKS is the step done, one replacing an older key
+		// at the vendor or whose role the vendor shows nobody included.
+		ready := id != nil && id.Status.Works()
 		if replaces, made := replacedBy(card, state, step.ID); ready && made {
 			ready = id.ID != replaces
 		}

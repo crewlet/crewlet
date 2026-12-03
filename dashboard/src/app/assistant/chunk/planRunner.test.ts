@@ -13,12 +13,14 @@ import {
   failedOf,
   mayRun,
   noteFailed,
+  noteSaved,
   onRevision,
   onRunner,
   proceededOn,
   resetRunnerForTest,
   runnerAct,
   runnerVersion,
+  savedHere,
   sawDone,
   sawMarked,
   watchDelay,
@@ -61,16 +63,21 @@ const facts = (over: Partial<StepFacts> = {}): StepFacts => ({
   inReach: false,
   held: null,
   identity: null,
+  listed: true,
+  saved: false,
   ...over,
 });
 
 // EACH STEP IS THE RUNNER'S OR THE PERSON'S: a vendor step in reach is run in
 // the browser until a run did it, then watched where it has a check; a key the
-// app holds is saved; a change is prepared or filled once; a step the plan
+// app holds is saved, and a key step with none stays the runner's until that
+// is final (the app's list answered, no save of its own being confirmed),
+// then one it cannot do; a change is prepared or filled once; a step the plan
 // sees done is watched; and a value to paste, a change to approve and a step
 // only the person's word finishes are theirs.
 // Mutation: watch a step with no watch, save a key the app no longer holds,
-// or run a vendor step out of reach, and this fails.
+// hand a key step to the person before its list answered, or run a vendor
+// step out of reach, and this fails.
 test("the runner works only the steps it can, and leaves the rest to the person", () => {
   const outside = step({ kind: "outside", watch: "check" });
   expect(runnerAct(outside, facts({ inReach: true }))).toEqual({ kind: "browser" });
@@ -85,8 +92,23 @@ test("the runner works only the steps it can, and leaves the rest to the person"
     file: file("app"),
     identity,
   });
-  // NO KEY HELD (its hold over, the app restarted): the person's, with its Open.
-  expect(runnerAct(key, facts({ held: file("downloads"), identity }))).toBeNull();
+  // NO KEY HELD (its hold over, the app restarted): the runner waits until
+  // that is final, then says it cannot save one.
+  expect(runnerAct(key, facts({ held: file("downloads"), identity }))).toEqual({
+    kind: "key_missing",
+    identity,
+  });
+  expect(runnerAct(key, facts({ identity, listed: false }))).toEqual({
+    kind: "key_wait",
+    identity,
+    saved: false,
+  });
+  expect(runnerAct(key, facts({ identity, saved: true }))).toEqual({
+    kind: "key_wait",
+    identity,
+    saved: true,
+  });
+  // A STEP NO BROWSER STEP HANDS A KEY TO is the person's, with its Open.
   expect(runnerAct(key, facts())).toBeNull();
   expect(runnerAct(step({}), facts())).toBeNull();
 
@@ -197,6 +219,28 @@ test("a step seen done and then undone without a press here waits for one", () =
   expect(mayRun("p1", "a", false)).toBe(true);
   arm("p1", { later: ["b"] });
   expect(mayRun("p1", "b", false)).toBe(true);
+});
+
+// A KEY SAVED HERE KEEPS ITS STEP THE RUNNER'S until the plan is seen to
+// read it done, or the person presses on it; a step made current again after
+// that is a new one to work. Mutation: forget the save before the plan read
+// it done, or keep it across a done, and this fails.
+test("a key saved here is remembered until its step is seen done or pressed on", () => {
+  sawDone("p1", []);
+  noteSaved("p1", "k");
+  sawDone("p1", []);
+  expect(savedHere("p1", "k")).toBe(true);
+  sawDone("p1", ["k"]);
+  expect(savedHere("p1", "k")).toBe(false);
+  noteSaved("p1", "k");
+  arm("p1", { own: ["k"] });
+  expect(savedHere("p1", "k")).toBe(false);
+  noteSaved("p1", "k");
+  let heard = 0;
+  const off = onRunner(() => heard++);
+  sawDone("p1", ["k"]);
+  off();
+  expect(heard).toBe(1);
 });
 
 // A WATCHED STEP BACKS OFF: at once, then 10, 15 and 30 seconds, then every

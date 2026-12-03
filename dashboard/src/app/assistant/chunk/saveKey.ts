@@ -29,10 +29,15 @@ export function requestedBy(identity: AssistantPlanBrowserIdentity): string {
   return `Requested by Ask Crewlet to save the ${identity.lane_name} key for ${identity.agent}`;
 }
 
-/** Save the key the app holds for `identity`'s step, as that agent's identity at that lane. */
+/**
+ * Save the key the app holds for `identity`'s step, as that agent's identity
+ * at that lane. `saved` runs once it is saved, before the file is let go, so
+ * the step never reads as holding no key in between.
+ */
 export async function saveHeldKey(
   file: HandedFile,
   identity: AssistantPlanBrowserIdentity,
+  saved: () => void,
 ): Promise<KeySaved> {
   try {
     const text = await readFile(file);
@@ -59,6 +64,7 @@ export async function saveHeldKey(
       { stepUpRequestedBy: requestedBy(identity) },
     );
     if (verdict.outcome !== "works") return { saved: false, said: verdict.summary };
+    saved();
     fileSaved(file);
     return { saved: true };
   } catch (err) {
