@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"time"
 
 	"github.com/google/uuid"
@@ -38,8 +37,21 @@ const (
 	MaxUsageTotalsEpoch  = 63
 )
 
-// usageTotalsEpochGrammar is what an epoch may be spelled with.
-var usageTotalsEpochGrammar = regexp.MustCompile(`^[A-Za-z0-9._-]{1,63}$`)
+// epochSpelled reports an epoch of 1 to [MaxUsageTotalsEpoch] letters, digits,
+// dots, underscores and hyphens; a loop rather than a regexp compiled at init.
+func epochSpelled(epoch string) bool {
+	if epoch == "" || len(epoch) > MaxUsageTotalsEpoch {
+		return false
+	}
+	for i := 0; i < len(epoch); i++ {
+		switch c := epoch[i]; {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '.', c == '_', c == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
 
 // UsageTotalsMark is one entry's value and when it was minted.
 type UsageTotalsMark struct {
@@ -69,7 +81,7 @@ func ValidateUsageTotalsMark(entry string, m UsageTotalsMark) error {
 	case entry == UsageTotalsSourceEntry && (m.Value == "" || len(m.Value) > MaxUsageTotalsSource):
 		return fmt.Errorf("%w: a source is 1 to %d bytes, and %q is %d", ErrInvalidUsageTotals,
 			MaxUsageTotalsSource, m.Value, len(m.Value))
-	case entry == UsageTotalsEpochEntry && !usageTotalsEpochGrammar.MatchString(m.Value):
+	case entry == UsageTotalsEpochEntry && !epochSpelled(m.Value):
 		return fmt.Errorf("%w: an epoch is 1 to %d letters, digits, '.', '_' or '-', and %q is not",
 			ErrInvalidUsageTotals, MaxUsageTotalsEpoch, m.Value)
 	case entry != UsageTotalsSourceEntry && entry != UsageTotalsEpochEntry:

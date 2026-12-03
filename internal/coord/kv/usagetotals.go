@@ -51,11 +51,11 @@ func (f *FleetStore) agreeUsageTotalsMark(ctx context.Context, entry string,
 			return false, err
 		case found:
 			agreed = held
-			if err := coord.ValidateUsageTotalsMark(entry, held); err != nil {
+			if invalid := coord.ValidateUsageTotalsMark(entry, held); invalid != nil {
 				// THE REMEDY A RESTORE BY HAND USES (docs/guides/backup.md):
 				// purged, the entry is minted again by the next read.
 				return true, fmt.Errorf("%w; purge it and the next read mints one: nats kv purge %s %s",
-					err, f.positions.Bucket(), coord.UsageTotalsEntryKey(entry))
+					invalid, f.positions.Bucket(), coord.UsageTotalsEntryKey(entry))
 			}
 			return true, nil
 		}
