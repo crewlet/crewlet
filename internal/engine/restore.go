@@ -310,7 +310,7 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 }
 
 // renewUsageTotalsEpoch mints the usage totals a new epoch, since a restore
-// takes them back to the backup's (ADR-0189), and answers it with the one the
+// takes them back to the backup's (ADR-0190), and answers it with the one the
 // restored record held.
 func renewUsageTotalsEpoch(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination) (
 	minted, previous string, err error) {

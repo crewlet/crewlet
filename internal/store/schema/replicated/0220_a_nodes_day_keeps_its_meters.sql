@@ -1,4 +1,4 @@
--- A node's day keeps its meters: what the usage totals count of it, every seat and person summed (internal/usage, kind `meters`, record version 10; ADR-0189).
+-- A node's day keeps its meters: what the usage totals count of it, every seat and person summed (internal/usage, kind `meters`, record version 10; ADR-0190).
 -- WHO HAS TO AGREE ON IT: every data node, identically; written only by the usage applier from a meters record, which a build before version 10 retains rather than applies, and replaced under the head row's monotone version.
 -- NEVER SWEPT: the applier's horizon leaves this table alone, so the totals (the sum of every row) lose nothing when a day's other rows go at usage.History. One row per (node, day), a census of nodes times days.
 -- Class: DIVERGENT, like every row table of the usage domain.

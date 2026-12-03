@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// The series the company's usage totals are counted in (ADR-0189): the source,
+// The series the company's usage totals are counted in (ADR-0190): the source,
 // minted by the first read, and the epoch, which carries the largest totals any
 // node has answered under it and is minted again only when the totals go back.
 

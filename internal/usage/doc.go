@@ -123,7 +123,7 @@
 // retry changes (a record too large, a full log) is logged once per object
 // and skipped until it changes.
 //
-// # The totals: a node's day as its meters (ADR-0189)
+// # The totals: a node's day as its meters (ADR-0190)
 //
 // Each publish of a day also sends one [KindMeters] record for the node's whole
 // day ([Meters]): the sum of its seat and person records as published, each

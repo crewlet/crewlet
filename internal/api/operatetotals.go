@@ -78,7 +78,7 @@ func below(seen, held map[string]int64) bool {
 }
 
 // settleUsageTotals is what an answer from a copy makes of the epoch's
-// high-water mark (ADR-0189): the next mark, whether it must be written, and
+// high-water mark (ADR-0190): the next mark, whether it must be written, and
 // whether the copy proves the totals went back, which mints a new epoch.
 func settleUsageTotals(mark coord.UsageTotalsMark, copied usage.Totals, now time.Time) (
 	next coord.UsageTotalsMark, write, wentBack bool) {

@@ -1,4 +1,4 @@
-# ADR-0189: Usage totals are each node's day meters, kept past the horizon, under an epoch a restore renews
+# ADR-0190: Usage totals are each node's day meters, kept past the horizon, under an epoch a restore renews
 
 - **Status:** accepted
 - **Authority:** `internal/usage`

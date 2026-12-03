@@ -9,7 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// A node's day as the usage totals count it (ADR-0189): one [KindMeters]
+// A node's day as the usage totals count it (ADR-0190): one [KindMeters]
 // record per (node, day), the sum of the day's seat and person records as
 // published, applied into `usage_meter_days`, which the horizon never sweeps.
 

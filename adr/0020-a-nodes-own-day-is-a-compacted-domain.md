@@ -98,7 +98,7 @@ across the nodes that have days.
 
 ## Amendment: a node's day meters outlive the horizon
 
-ADR-0189 adds one record kind, `meters`, per (node, day), whose rows the
+ADR-0190 adds one record kind, `meters`, per (node, day), whose rows the
 horizon leaves in place: the usage totals are their sum. Every other row still
 goes at 181 days, and one writer per object and a reader summing across nodes
 hold for it as for every other kind.
