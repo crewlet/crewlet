@@ -184,3 +184,40 @@ func TestARetryToldItsEarlierActsIsNotDoneWithoutAReadOfItsOwn(t *testing.T) {
 		t.Errorf("a retry that read no page ended the step with %+v, want not done", s.Run)
 	}
 }
+
+// AN ACT REFUSED BEFORE IT WAS SENT IS NEVER TOLD AS POSSIBLY TAKEN: the
+// last run's act the engine refused as written never reached the browser, so
+// the retry is told it was not taken and starts free to act once it has read.
+// Mutation: read a row the engine refused before sending as unconfirmed, and
+// this fails.
+func TestARetryIsNotToldAnActRefusedBeforeSendingMayHaveBeenTaken(t *testing.T) {
+	t.Parallel()
+	f, card := goalBrowserRig(t, revokePlan,
+		evals.Call("r0", catalog.BrowserReadTool, map[string]any{}),
+		evals.Call("a0", catalog.BrowserActTool, map[string]any{"snapshot_id": uuid.NewString(),
+			"action": "teleport", "ref": 7}),
+		end("e0", wire.PlanRunNotDone, "The control could not be pressed."), evals.Say("Stopped."),
+		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
+		end("e1", wire.PlanRunNotDone, "Nothing to do yet."), evals.Say("Not yet."))
+	first, err := inBrowser(f, "first", card, "revoke-old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(first.TurnID, 0)
+	resumeBrowser(t, f, first.TurnID, wire.ProposalApplied, invitePage, nil)
+	if answer, _ := lastToolAnswer(f, "a0"); !answer.Failed ||
+		!strings.Contains(answer.Content, "the arguments are refused") {
+		t.Fatalf("the act as written answered %+v, want refused before it was sent", answer)
+	}
+	resumeBrowser(t, f, first.TurnID, wire.ProposalApplied, &wire.BrowserReport{}, nil)
+
+	asked := len(f.Model.Requests())
+	runStep(t, f, card, "retry", "revoke-old", invitePage, &wire.BrowserReport{})
+	told := requestsText(f.Model.Requests()[asked])
+	switch {
+	case !strings.Contains(told, "oldest first: 1 not taken."):
+		t.Errorf("the retry was not told the refused act was not taken:\n%s", told)
+	case strings.Contains(told, "may have been taken"):
+		t.Errorf("the retry was told an act refused before sending may have been taken:\n%s", told)
+	}
+}

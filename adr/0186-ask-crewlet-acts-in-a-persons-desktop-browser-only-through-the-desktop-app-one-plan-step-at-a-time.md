@@ -159,6 +159,7 @@
   - `internal/assistant.TestAnActAfterACancelledActWaitsForARead`
   - `internal/assistant.TestARetryIsToldWhichOfTheLastRunsActsWereTaken`
   - `internal/assistant.TestARetryToldItsEarlierActsIsNotDoneWithoutAReadOfItsOwn`
+  - `internal/assistant.TestARetryIsNotToldAnActRefusedBeforeSendingMayHaveBeenTaken`
   - `internal/assistant/wire.TestTheDashboardBoundsTheAssistantAtTheEnginesLimits`
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a vendor step its check reads is checked before its browser run`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a vendor step its check reads %s is checked before its browser run begins`)
@@ -274,8 +275,9 @@ the person's say over every risky step there.
   a cancelled step, no report) may have been taken: the run's next act is
   refused until a read of the page answers, and the step's next run is told
   the last run's acts from each row's state and browser refusal code, the
-  unconfirmed one marked and their control names fenced as the site's at
-  external trust, and acts only once it has read the page.
+  unconfirmed one marked (an act the engine refused before sending it is not
+  taken) and their control names fenced as the site's at external trust, and
+  acts only once it has read the page.
 - **A step's check is said in words built from its fields.** The engine
   names what a plan's check read in the person's words (`check.Env.Words`),
   never a route's path: an agent's row at an integration by the agent, the

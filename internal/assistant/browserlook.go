@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
@@ -53,10 +54,10 @@ const actRowsTold = 8
 func browserRefusalCode(c wire.BrowserCode) string { return "browser_" + string(c) }
 
 // notTakenCodes are the row refusal codes of an act the browser never took:
-// no tab claimed it, the app lacks the method or refused its arguments,
-// wanted a press first, was told no, held no scope, or found the snapshot
-// spent before the step.
-var notTakenCodes = []string{approval.CodeUnanswered,
+// the engine refused it before sending it, no tab claimed it, the app lacks
+// the method or refused its arguments, wanted a press first, was told no,
+// held no scope, or found the snapshot spent before the step.
+var notTakenCodes = []string{cards.CodeInvalidCall, approval.CodeUnanswered,
 	browserRefusalCode(wire.BrowserUnsupported), browserRefusalCode(wire.BrowserInvalid),
 	browserRefusalCode(wire.BrowserActivation), browserRefusalCode(wire.BrowserDenied),
 	browserRefusalCode(wire.BrowserUnavailable), browserRefusalCode(wire.BrowserStale)}
