@@ -76,7 +76,8 @@ type LaneView struct {
 	Refusal   string    `json:"refusal,omitempty"`
 
 	// Reason is why a lane that is on is not in sync, in the engine's own
-	// words ([reasonOf]); "" for a lane in sync, off or syncing.
+	// words ([reasonOf]), never the vendor's, which are Refusal's; "" for a
+	// lane in sync, off or syncing.
 	Reason string `json:"reason,omitempty"`
 
 	// Plan is what the next sync does for this lane as the document stands.
@@ -160,20 +161,23 @@ func ViewOf(answer Answer, handle string, lane Lane, q ViewQuery) (LaneView, boo
 	return out, true
 }
 
-// reasonOf is why lane la, worded as view, is not in sync: the last sync's
-// refusal; an entry its scope names that the company's connection does not
-// list (an app missing from the developer account); or what the seat's own
-// identity's last check found (not added to an entry, a role short of the
-// level, a sign-in the vendor refuses). "" for a lane in sync, off, or that
-// a sync is still taking.
+// reasonOf is why lane la, worded as view, is not in sync, in the engine's
+// own words: that the vendor refused the last sync, whose own words stay in
+// view.Refusal (a reader hands them to a model only fenced as the vendor's);
+// an entry its scope names that the company's connection does not list (an
+// app missing from the developer account); or what the seat's own identity's
+// last check found (not added to an entry, a role short of the level, a
+// sign-in the vendor refuses). "" for a lane in sync, off, or that a sync is
+// still taking.
 func reasonOf(la LaneAnswer, offer Options, view LaneView) string {
 	switch view.Status {
 	case StatusRefused, StatusNeedsYou, StatusPreparing, StatusRoleUnchecked, StatusChangedAtVendor:
 	default:
 		return ""
 	}
+	refused := view.Integration + " refused the last sync."
 	if view.Refusal != "" && la.Sync != nil && la.Sync.Outcome == OutcomeFailed {
-		return view.Refusal
+		return refused
 	}
 	// AN OPEN REACH ACCEPTS WHAT THE VENDOR DOES, listed or not: only a
 	// reach the document narrows says an entry is out of it.
@@ -199,7 +203,10 @@ func reasonOf(la LaneAnswer, offer Options, view LaneView) string {
 		}
 		return id.Said
 	}
-	return view.Refusal
+	if view.Refusal != "" {
+		return refused
+	}
+	return ""
 }
 
 // permissionWords is GitHub permissions in the catalogue's order and names
