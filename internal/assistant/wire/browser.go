@@ -98,7 +98,8 @@ const PlanRunSaidMaxRunes = 200
 type PlanRun struct {
 	TurnID  uuid.UUID      `json:"turn_id"`
 	Outcome PlanRunOutcome `json:"outcome"`
-	// Said is the model's one line: what the step did, or what it needs.
+	// Said is the run's one plain line, as the engine recorded it from the
+	// model's words or its own: what the step did, or what it needs.
 	Said string `json:"said"`
 	// At is when the engine recorded it, RFC 3339 in UTC.
 	At string `json:"at"`
@@ -108,7 +109,8 @@ type PlanRun struct {
 	Replaces string `json:"replaces,omitempty"`
 }
 
-// PlanRunOutcome is how a run ended its step.
+// PlanRunOutcome is how a run ended its step, judged on the step's own goal
+// alone: a later step of the plan is never part of it.
 type PlanRunOutcome string
 
 const (
@@ -116,13 +118,21 @@ const (
 	PlanRunDone PlanRunOutcome = "done"
 	// PlanRunNotDone is a step the run could not do; it stays current.
 	PlanRunNotDone PlanRunOutcome = "not_done"
+	// PlanRunAlready is a step whose goal the run found already met on the
+	// page, so it did nothing: the plan counts it done, drawn already so. A
+	// step that brings a file is never already so (ADR-0186).
+	PlanRunAlready PlanRunOutcome = "already"
 )
 
-// PlanRunOutcomes are the two.
-var PlanRunOutcomes = []PlanRunOutcome{PlanRunDone, PlanRunNotDone}
+// PlanRunOutcomes are the three.
+var PlanRunOutcomes = []PlanRunOutcome{PlanRunDone, PlanRunNotDone, PlanRunAlready}
 
 // Valid reports whether o is an outcome this build knows.
 func (o PlanRunOutcome) Valid() bool { return slices.Contains(PlanRunOutcomes, o) }
+
+// Finished reports an outcome that leaves its step's goal met: done by the
+// run, or already so.
+func (o PlanRunOutcome) Finished() bool { return o == PlanRunDone || o == PlanRunAlready }
 
 // Validate holds a run to a turn, a known outcome and one bounded line.
 func (r *PlanRun) Validate() error {

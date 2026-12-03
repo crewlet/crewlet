@@ -369,9 +369,21 @@ func bindAll(ctx context.Context, g Goal, revision int) ([]wire.PlanStep, error)
 	case len(g.Steps) == 0 || len(g.Steps) > MaxSteps:
 		faults = append(faults, fmt.Sprintf("steps: 1 to %d", MaxSteps))
 	}
+	out, bad := bindEach(ctx, g, g.Steps, revision)
+	if faults = append(faults, bad...); len(faults) > 0 {
+		return nil, &Faults{List: faults}
+	}
+	uploads(ctx, g.Binder, out, nil)
+	return out, nil
+}
+
+// bindEach binds steps of g, added at revision, each under an id of the
+// grammar used once among them, and names every fault.
+func bindEach(ctx context.Context, g Goal, steps []GoalStep, revision int) ([]wire.PlanStep, []string) {
+	var faults []string
 	seen := map[string]bool{}
-	out := make([]wire.PlanStep, 0, len(g.Steps))
-	for i, s := range g.Steps {
+	out := make([]wire.PlanStep, 0, len(steps))
+	for i, s := range steps {
 		name := s.ID
 		if name == "" {
 			name = fmt.Sprintf("step %d", i+1)
@@ -390,24 +402,30 @@ func bindAll(ctx context.Context, g Goal, revision int) ([]wire.PlanStep, error)
 		bound.Added = revision
 		out = append(out, bound)
 	}
-	if len(faults) > 0 {
-		return nil, &Faults{List: faults}
-	}
-	uploads(ctx, g.Binder, out)
-	return out, nil
+	return out, faults
 }
 
 // uploads names, on each outside step worked in a browser, the first later
 // step not yet claimed whose page takes the file that step's vendor gives
 // (ADR-0186), as the engine reads that page: a step's own words never name
-// where a file goes, and one page takes one step's file.
-func uploads(ctx context.Context, b Binder, steps []wire.PlanStep) {
+// where a file goes, and one page takes one step's file. A step in kept
+// keeps where its file goes, and claims that page.
+func uploads(ctx context.Context, b Binder, steps []wire.PlanStep, kept map[string]bool) {
 	claimed := map[string]bool{}
+	for _, s := range steps {
+		if kept[s.ID] && s.Browser != nil && s.Browser.Upload != "" {
+			claimed[s.Browser.Upload] = true
+		}
+	}
 	for i := range steps {
 		s := &steps[i]
-		if s.Browser == nil || s.Outside == nil {
+		if s.Browser == nil || s.Outside == nil || kept[s.ID] {
 			continue
 		}
+		// ITS OWN BINDING, never one a carried step shares with its card.
+		fresh := *s.Browser
+		fresh.Upload, fresh.Field, fresh.Identity = "", "", nil
+		s.Browser = &fresh
 		for _, later := range steps[i+1:] {
 			if claimed[later.ID] {
 				continue
@@ -561,8 +579,8 @@ type Facts struct {
 // proposal applied and failed when it failed; one declined, expired or
 // stale is next again. A check still in progress at the vendor is checking.
 // A step with no check is done by the person's word, a browser run that
-// ended it done, or, for a crewlet step, its outcome read in place. The
-// first step not done, skipped or already so is next.
+// ended it done or found it already so, or, for a crewlet step, its outcome
+// read in place. The first step not done, skipped or already so is next.
 func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire.PlanCard {
 	out := card
 	out.Stopped = state.Stopped
@@ -605,7 +623,7 @@ func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire
 				done, failed, pending = checked(s.Check)
 			} else {
 				done = (s.Check != nil && s.Check.Outcome == wire.PlanCheckAttested) ||
-					(s.Run != nil && s.Run.Outcome == wire.PlanRunDone) || f.Ready[s.ID]
+					(s.Run != nil && s.Run.Outcome.Finished()) || f.Ready[s.ID]
 			}
 		case wire.PlanSetup:
 			done = f.Setups[s.Integration]

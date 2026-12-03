@@ -1,0 +1,155 @@
+package assistant_test
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/assistant"
+	"github.com/crewlet/crewlet/internal/assistant/catalog"
+	"github.com/crewlet/crewlet/internal/assistant/evals"
+	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/provenance"
+)
+
+// adjust is adjust_plan's call.
+func adjust(id string, args map[string]any) evals.Round {
+	return evals.Call(id, catalog.AdjustPlanTool, args)
+}
+
+// held are the steps of plan that wait for the person's press.
+func held(plan wire.PlanCard) []string {
+	var out []string
+	for _, s := range plan.Steps {
+		if s.AwaitsPress {
+			out = append(out, s.ID)
+		}
+	}
+	return out
+}
+
+// A RUN THAT FINDS A LATER STEP UNNEEDED DROPS IT, AND THE PLAN FINISHES WITH
+// NO PRESS (ADR-0186). A revoke step's run that finds the team already told
+// adjusts the plan before it ends: the next revision drops the step and says
+// why, nothing waits for the person, and once the run ends already so every
+// step the plan keeps is done. Mutation: hold a step a drop-only revision
+// kept, or refuse the adjustment from a run, and this fails.
+func TestARunThatFindsALaterStepUnneededDropsItAndThePlanFinishesWithNoPress(t *testing.T) {
+	t.Parallel()
+	f, card := goalBrowserRig(t, revokePlan,
+		adjust("j1", map[string]any{"drop": []any{"tell-team"},
+			"reason": "finding the **team** already told\non the page"}),
+		end("e1", wire.PlanRunAlready, "Nothing to revoke."), evals.Say("Done."))
+	runStep(t, f, card, "revoke", "revoke-old", &wire.BrowserReport{})
+	if answer, _ := lastToolAnswer(f, "j1"); answer.Failed || !strings.Contains(answer.Content, "goes on by itself") {
+		t.Fatalf("the drop was answered %q, want applied with nothing held", answer.Content)
+	}
+	plan, err := f.MovePlan(t.Context(), "read", assistant.PlanRead, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	switch {
+	case plan.Revision != 2 || plan.Revised == nil:
+		t.Fatalf("the plan is at revision %d with %+v, want the run's revision", plan.Revision, plan.Revised)
+	case plan.Revised.Reason != "finding the team already told on the page":
+		t.Errorf("the revision's reason reads %q, want one plain line", plan.Revised.Reason)
+	case len(plan.Revised.Dropped) != 1 || plan.Revised.Dropped[0].ID != "tell-team":
+		t.Errorf("the revision dropped %+v, want the tell-team step", plan.Revised.Dropped)
+	case len(plan.Steps) != 1 || plan.Steps[0].State != wire.PlanDone:
+		t.Errorf("the plan's steps are %+v, want only the revoke step, done", plan.Steps)
+	case len(held(plan)) != 0:
+		t.Errorf("a drop-only revision holds %v for a press", held(plan))
+	}
+	if !strings.Contains(f.Model.Prompts(), "call adjust_plan with what you found before browser_end") {
+		t.Error("the run was not told it may adjust the rest of its plan")
+	}
+}
+
+// A RUN THAT FINDS A NEW STEP NEEDED ADDS IT, AND THE STEP WAITS FOR CONTINUE
+// (ADR-0186). A run that read the vendor's page (so its turn is tainted) and
+// found a second team holding an old key adds a step after its own: the
+// added step waits for the person's press, the steps it kept do not, the plan
+// is labelled with the page it read, and no run binds the added step until
+// the person's Continue. The run's own step and a step that happened are
+// never adjusted. Mutation: apply an added step with no hold, or let a run
+// change its own step, and this fails.
+func TestARunThatFindsANewStepNeededAddsItAndItWaitsForContinue(t *testing.T) {
+	t.Parallel()
+	second := map[string]any{"id": "revoke-second", "title": "Revoke the old key in the second team",
+		"kind": "outside", "open": map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+		"verify": "Only the new key is active in the second team."}
+	f, card := goalBrowserRig(t, revokePlan,
+		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
+		adjust("j0", map[string]any{"drop": []any{"revoke-old"}, "reason": "finding nothing"}),
+		adjust("j1", map[string]any{"add": []any{second}, "reason": "finding the old key in a second team"}),
+		end("e1", wire.PlanRunDone, "Old key revoked in the first team."), evals.Say("Revoked."),
+		adjust("j2", map[string]any{"drop": []any{"revoke-old"}, "reason": "finding it done"}),
+		end("e2", wire.PlanRunNotDone, "Not yet."), evals.Say("Not yet."))
+	runStep(t, f, card, "revoke", "revoke-old",
+		&wire.BrowserReport{URL: ascKeysURL, Title: "Integrations", Outline: "- main"}, &wire.BrowserReport{})
+	if answer, _ := lastToolAnswer(f, "j0"); !answer.Failed || !strings.Contains(answer.Content, "own step") {
+		t.Errorf("an adjustment of the run's own step was answered %q, want refused", answer.Content)
+	}
+	plan, err := f.MovePlan(t.Context(), "read", assistant.PlanRead, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, 0, len(plan.Steps))
+	for _, s := range plan.Steps {
+		ids = append(ids, s.ID)
+	}
+	switch {
+	case !slices.Equal(ids, []string{"revoke-old", "revoke-second", "tell-team"}):
+		t.Fatalf("the plan's steps are %v, want the added step after the run's own", ids)
+	case !slices.Equal(held(plan), []string{"revoke-second"}):
+		t.Errorf("the plan holds %v for a press, want only the added step", held(plan))
+	case plan.Revised == nil || !slices.Equal(plan.Revised.Added, []string{"revoke-second"}):
+		t.Errorf("the revision reads %+v, want the added step", plan.Revised)
+	case plan.Taint != provenance.SourceBrowserPage:
+		t.Errorf("an adjustment after a page read is labelled %q, want the browser page", plan.Taint)
+	}
+	if _, err := inBrowser(f, "early", card, "revoke-second"); !errors.Is(err, assistant.ErrBrowserStep) {
+		t.Errorf("a run of the added step before the person's Continue answered %v, want refused", err)
+	}
+
+	// A STEP THAT HAPPENED STAYS: a later run cannot drop the done revoke step.
+	if _, err := f.MovePlan(t.Context(), "resume", assistant.PlanResumeStep, "revoke-second", ""); err != nil {
+		t.Fatal(err)
+	}
+	runStep(t, f, card, "second", "revoke-second", &wire.BrowserReport{})
+	if answer, _ := lastToolAnswer(f, "j2"); !answer.Failed || !strings.Contains(answer.Content, "it happened") {
+		t.Errorf("an adjustment dropping a done step was answered %q, want refused", answer.Content)
+	}
+}
+
+// ADJUST_PLAN IS A GOAL PLAN STEP'S RUN'S ALONE (ADR-0186): a question in
+// words and a run of a setup plan's step are never offered it, so only what a
+// run finds on its own step's page adjusts a plan this way. Mutation: offer
+// it on every bound turn, or in the catalogue, and this fails.
+func TestAdjustPlanIsOfferedOnlyToAGoalPlanStepsRun(t *testing.T) {
+	t.Parallel()
+	f, card := goalBrowserRig(t, revokePlan, evals.Say("The plan is waiting on you."),
+		end("e1", wire.PlanRunNotDone, "Signed out."), evals.Say("Sign in."))
+	asked, err := f.Ask("words", "where does the plan stand", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(asked.TurnID, 0)
+	if offeredAt(f, len(f.Model.Requests())-1, catalog.AdjustPlanTool) {
+		t.Error("a question in words was offered adjust_plan")
+	}
+	runStep(t, f, card, "revoke", "revoke-old", &wire.BrowserReport{})
+	if !offeredAt(f, len(f.Model.Requests())-2, catalog.AdjustPlanTool) {
+		t.Error("a goal plan step's run was not offered adjust_plan")
+	}
+
+	setup, _, setupCard := browserRig(t, end("e1", wire.PlanRunNotDone, "Signed out."), evals.Say("Sign in."))
+	browse(t, setup, setupCard, "setup")
+	if offeredAt(setup, len(setup.Model.Requests())-1, catalog.AdjustPlanTool) {
+		t.Error("a setup plan step's run was offered adjust_plan")
+	}
+	if _, ok := catalog.Lookup(catalog.AdjustPlanTool); ok {
+		t.Error("adjust_plan is in the catalogue, offered beside any question")
+	}
+}

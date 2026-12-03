@@ -45,9 +45,10 @@ type browserScope struct {
 	Card  uuid.UUID `json:"card"`
 	Plan  uuid.UUID `json:"plan"`
 	Step  string    `json:"step"`
-	// Title, Integration, Sites and URL are the step's, as the engine built
-	// them; Upload and UploadLabel name the step a downloaded file goes to.
+	// Title, Verify, Integration, Sites and URL are the step's, as the engine
+	// built them; Upload and UploadLabel name the step a downloaded file goes to.
 	Title       string   `json:"title"`
+	Verify      string   `json:"verify,omitempty"`
 	Integration string   `json:"integration"`
 	Sites       []string `json:"sites"`
 	URL         string   `json:"url"`
@@ -63,6 +64,11 @@ type browserScope struct {
 	// Round is the step's reopen round the run started in, the only one its
 	// end is recorded in ([assistantdomain.PlanState.Reopened]).
 	Round int `json:"round,omitempty"`
+	// Goal says the step's plan is a goal plan, whose rest the run may
+	// adjust (adjust_plan); a setup plan is the integration's own. Steps is
+	// that plan as the run's first segment is told it.
+	Goal  bool   `json:"goal,omitempty"`
+	Steps string `json:"-"`
 	// Taint is the plan's, whose model-written title and upload label the
 	// run's question and block hand over: the turn is labelled with it.
 	Taint provenance.Source `json:"taint,omitempty"`
@@ -146,8 +152,12 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 			st.Title, wire.PlanLabelContinue)
 	}
 	b := &browserScope{Scope: req.ScopeID, Card: req.CardID, Plan: built.PlanID, Step: st.ID,
-		Title: st.Title, Integration: st.Outside.Integration, Sites: slices.Clone(st.Browser.Sites),
-		URL: st.Browser.URL, Upload: st.Browser.Upload, Round: state.Reopened[st.ID], Taint: latest.Taint}
+		Title: st.Title, Verify: st.Verify, Integration: st.Outside.Integration,
+		Sites: slices.Clone(st.Browser.Sites), URL: st.Browser.URL, Upload: st.Browser.Upload,
+		Round: state.Reopened[st.ID], Taint: latest.Taint, Goal: built.Source == wire.PlanFromGoal}
+	if b.Goal {
+		b.Steps = plan.Said(built)
+	}
 	if j := slices.IndexFunc(built.Steps, func(u wire.PlanStep) bool { return u.ID == b.Upload }); j >= 0 {
 		b.UploadLabel, b.UploadOpen = built.Steps[j].Title, built.Steps[j].Open
 	} else {
@@ -178,6 +188,27 @@ func browserBlock(b *browserScope) string {
 		fmt.Fprintf(&out, " A file the step downloads goes to the plan's step “%s”, where the "+
 			"person saves it, or the dashboard does on a plan they let Ask Crewlet work; you are "+
 			"told its name only, never its contents.", oneLine(b.UploadLabel))
+	}
+	// THE RUN JUDGES ITS OWN STEP: a later step's work is never this one's.
+	out.WriteString(" Judge the step by its own goal alone, as its title says")
+	if b.Verify != "" {
+		fmt.Fprintf(&out, " and its check (%s)", oneLine(b.Verify))
+	}
+	out.WriteString("; the plan's later steps are never part of it.")
+	if b.Upload != "" {
+		out.WriteString(" This step's goal is its file: it is done once the file is " +
+			"downloaded, and it is never already so.")
+	} else {
+		out.WriteString(" If the page shows the step's goal already met, do nothing and end " +
+			"it already.")
+	}
+	// THE PLAN ADJUSTS ITSELF to what the run finds, before the run ends.
+	if b.Goal {
+		fmt.Fprintf(&out, " The plan as it stands: %s\nIf what you find changes what the rest "+
+			"of the plan needs (a later step no longer needed, a later step that must do "+
+			"something else, or a new step), call %s with what you found before browser_end: a "+
+			"step you drop is gone at once, and one you add or change waits for the person's "+
+			"Continue.\n", b.Steps, catalog.AdjustPlanTool)
 	}
 	out.WriteString(" When the step is done, or cannot be done in the browser, call " +
 		"browser_end with its outcome; never end your answer while the step is open.")
@@ -264,12 +295,14 @@ func (s *surface) browse(ctx context.Context, tool catalog.Tool, args map[string
 }
 
 // endAsked keeps the outcome browser_end asks for, settled once the tab
-// answers the call ([Service.settleRun]).
+// answers the call ([Service.settleRun]), its line one plain line
+// ([plainText]) checked for a credential before it is cut to its bound.
 func (t *turn) endAsked(args catalog.Args) error {
-	said := oneLine(args.String("said"))
+	said := plainText(args.String("said"))
 	if redact.Contains(said) {
 		return errors.New("said: no credential, only what was done or what is left")
 	}
+	said = clipAtWord(said, wire.PlanRunSaidMaxRunes)
 	end := &wire.PlanRun{TurnID: t.id, Outcome: wire.PlanRunOutcome(args.String("outcome")), Said: said}
 	if err := end.Validate(); err != nil {
 		return err
@@ -284,26 +317,18 @@ func (t *turn) endAsked(args catalog.Args) error {
 
 // settleRun records how browser_end ended b's step, once the tab carried the
 // call out, held to what the run saw (ADR-0186): a step that yields a file is
-// done only once a file reached the person's tab for its upload step during
-// the run. It answers the engine's words for the model.
+// decided by the evidence alone, done once a file reached the person's tab
+// for its upload step during the run and not done otherwise, whatever the
+// model said. It answers the engine's words for the model.
 func (s *Service) settleRun(ctx context.Context, t *turn, b *browserScope, state wire.ProposalState) string {
 	// A RUN OUTSIDE A PLAN STEP (ADR-0187) records nothing on a plan.
 	if !b.stepBound() || b.End == nil || state != wire.ProposalApplied {
 		return ""
 	}
-	run := *b.End
+	run, note := judgedRun(*b.End, b)
 	run.At = s.now().UTC().Format(time.RFC3339)
-	note := "The plan records the step done and moves on to its next step."
-	switch {
-	case run.Outcome == wire.PlanRunDone && b.Upload != "" && b.Files == 0:
-		run.Outcome, run.Said = wire.PlanRunNotDone, "No file came from the browser, so the step is not done."
-		note = "The step yields a file and none came from the browser in this run, so the plan " +
-			"records it not done and keeps it current. Tell the person what is left."
-	case run.Outcome == wire.PlanRunDone:
+	if run.Outcome == wire.PlanRunDone {
 		run.Replaces = s.keptBy(ctx, t.read, b.UploadOpen)
-	case run.Outcome == wire.PlanRunNotDone:
-		note = "The plan records the step not done and keeps it current, with its buttons. Tell " +
-			"the person what it needs."
 	}
 	// A STEP MADE CURRENT AGAIN SINCE THE RUN STARTED keeps no end of it.
 	stale := false
@@ -327,6 +352,35 @@ func (s *Service) settleRun(ctx context.Context, t *turn, b *browserScope, state
 			"records nothing of this run and the step stays current. Tell the person so."
 	}
 	return note
+}
+
+// judgedRun is the end a run asked for as the plan records it, and the
+// engine's words for the model. A step that yields a file is judged by
+// whether one came: the model's line stays where its outcome stands, and the
+// engine's says why where the evidence overrode it.
+func judgedRun(asked wire.PlanRun, b *browserScope) (wire.PlanRun, string) {
+	run := asked
+	const kept = "The plan records the step not done and keeps it current, with its buttons. " +
+		"Tell the person what it needs."
+	switch came := b.Files > 0; {
+	case b.Upload != "" && came && run.Outcome != wire.PlanRunDone:
+		run.Outcome, run.Said = wire.PlanRunDone, "The file came from the browser, so the step is done."
+		return run, "A file for the step came from the browser in this run, which is the step's " +
+			"goal, so the plan records it done and moves on to its next step."
+	case b.Upload != "" && !came && run.Outcome == wire.PlanRunNotDone:
+		return run, kept
+	case b.Upload != "" && !came:
+		run.Outcome, run.Said = wire.PlanRunNotDone, "No file came from the browser, so the step is not done."
+		return run, "The step yields a file and none came from the browser in this run, so the " +
+			"plan records it not done and keeps it current; a step that brings a file is never " +
+			"already so. Tell the person what is left."
+	case run.Outcome == wire.PlanRunAlready:
+		return run, "The plan records the step already so, counts it done and moves on to its " +
+			"next step."
+	case run.Outcome == wire.PlanRunNotDone:
+		return run, kept
+	}
+	return run, "The plan records the step done and moves on to its next step."
 }
 
 // browserCall reports a resumption of a browser call, and which call.
@@ -494,12 +548,17 @@ func spentReads(messages []llm.Message) []llm.Message {
 	return out
 }
 
-// browserTools are the browser calls a turn bound to b is offered.
+// browserTools are the browser calls a turn bound to b is offered, and
+// adjust_plan where b is a goal plan's step.
 func browserTools(b *browserScope) []catalog.Tool {
 	if b == nil {
 		return nil
 	}
-	return catalog.BrowserTools()
+	tools := catalog.BrowserTools()
+	if b.stepBound() && b.Goal {
+		tools = append(slices.Clone(tools), catalog.AdjustTool())
+	}
+	return tools
 }
 
 // resumedBrowserTools are the browser calls a resumed segment of t is

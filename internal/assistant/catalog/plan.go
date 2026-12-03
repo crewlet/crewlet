@@ -33,7 +33,54 @@ const (
 	// PlanReopenTool makes a done step of the active plan current again, the
 	// person's own reopen move ([ReopenTool]).
 	PlanReopenTool = "plan_reopen"
+	// AdjustPlanTool changes the rest of a goal plan from a run of one of its
+	// steps ([AdjustTool]).
+	AdjustPlanTool = "adjust_plan"
 )
+
+// AdjustTool is adjust_plan: offered only to a run bound to a goal plan's
+// step in the person's browser, never in [Tools], so the plan adjusts itself
+// to what the run finds there. A step it adds or changes waits for the
+// person's press on a running plan, and one it drops needs none (ADR-0186).
+func AdjustTool() Tool {
+	t, err := adjustTool()
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+var adjustTool = sync.OnceValues(func() (Tool, error) {
+	steps := func(description string) *schema {
+		return &schema{kind: "array", maxItems: plan.MaxSteps, items: planStep(), description: description}
+	}
+	t := Tool{
+		Name: AdjustPlanTool, Kind: KindPlan, Tier: TierRead, Phrase: "adjust the plan",
+		Composes: true, PerTurn: plan.MaxRevisionsPerTurn,
+		Description: "Adjust the rest of the plan when this step's page shows something the plan " +
+			"did not know: drop later steps no longer needed, change a later step that must do " +
+			"something else, or add a step that is now needed. Call it before browser_end. Name " +
+			"steps by their ids as the plan lists them; this step and a step that happened stay " +
+			"as they are. A step you drop is gone at once; a step you add or change waits for the " +
+			"person's Continue. reason is what you found, in plain words that follow \"Updated " +
+			"after:\" (\"finding every old key already revoked\").",
+		schema: object([]string{"reason"}, map[string]*schema{
+			"reason": chars("What you found, in plain words that follow \"Updated after:\".",
+				plan.MaxTitleBytes*2),
+			"drop": {kind: "array", maxItems: plan.MaxSteps, items: text("A step's id.", 40),
+				description: "Later steps no longer needed, by id."},
+			"change": steps("Later steps that must change, each under the id it replaces."),
+			"add":    steps("New steps, in order, each under a new id."),
+			"after":  text("The step the added steps follow; this step where left out.", 40),
+		}),
+		Label: func(map[string]any) string { return "Adjusting the plan" },
+	}
+	t.Parameters = t.schema.JSON()
+	if err := t.validate(); err != nil {
+		return Tool{}, err
+	}
+	return t, nil
+})
 
 // ReopenTool is plan_reopen: offered only on a question that has read no text
 // from outside the company and is told no plan such text shaped, when the

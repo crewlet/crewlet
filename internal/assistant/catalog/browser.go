@@ -49,6 +49,11 @@ const OpenURLMaxBytes = 2048
 // openWhyMaxChars is the longest reason browser_open shows the person.
 const openWhyMaxChars = 200
 
+// browserSaidMaxChars is the longest line browser_end takes: room for a
+// model that writes a paragraph, which the engine records as one plain line
+// of at most [wire.PlanRunSaidMaxRunes] rather than refusing the step's end.
+const browserSaidMaxChars = 1000
+
 // localNames are the names, and the endings of names, that never name a
 // public site: a machine on the person's own network or a name reserved for
 // none (special-use and private-use domains).
@@ -300,16 +305,19 @@ var browserTools = sync.OnceValues(func() ([]Tool, error) {
 		{
 			Name: BrowserEndTool, Phrase: "end the step in your browser",
 			Description: "End this plan step in the person's browser once it is done or cannot " +
-				"be done there, saying which: done only when the page shows the step's own outcome " +
-				"(what it makes exists, and its file reached Crewlet where the step yields one), " +
-				"not_done for anything else (something already there, a refusal, a sign-in left). " +
-				"said is one line: what was done (\"Key ABC123 made and downloaded\"), or what the " +
-				"step still needs. No browser tool is offered after it.",
+				"be done there. outcome is about this step's own goal alone, as its title and its " +
+				"check name it; the plan's later steps are never part of it, so a step whose job " +
+				"is to make and download a file is done once that file is downloaded, whatever " +
+				"the next step does with it. done: the step did its goal. already: the page shows " +
+				"its goal already met (nothing to revoke, the setting already on), so nothing was " +
+				"done; never for a step that makes and downloads a file. not_done: anything else " +
+				"(a refusal, a sign-in left, an error). said is one plain sentence with no " +
+				"formatting: what was done (\"Key ABC123 made and downloaded\"), what was already " +
+				"so, or what the step still needs. No browser tool is offered after it.",
 			schema: object([]string{"outcome", "said"}, map[string]*schema{
-				"outcome": oneOf("Whether the step is done.", string(wire.PlanRunDone),
-					string(wire.PlanRunNotDone)),
-				"said": chars("One line: what was done, or what the step still needs.",
-					wire.PlanRunSaidMaxRunes),
+				"outcome": oneOf("How the step's own goal stands.", wordsOf(wire.PlanRunOutcomes)...),
+				"said": chars("One plain sentence: what was done, what was already so, or what "+
+					"the step still needs.", browserSaidMaxChars),
 			}),
 			Label: func(map[string]any) string { return "Ending the step in your browser" },
 			Build: func(map[string]any) (exec.Request, error) {

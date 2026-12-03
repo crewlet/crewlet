@@ -311,16 +311,7 @@ func (s *Service) nameConversation(ctx context.Context, t *turn, question, answe
 // answer completes): redacted, on one line, and at most [TitleMaxRunes], cut
 // at a word where one is near the end and marked as cut.
 func conversationTitle(text string) string {
-	title := oneLine(redact.Secrets(text))
-	runes := []rune(title)
-	if len(runes) <= TitleMaxRunes {
-		return title
-	}
-	cut := string(runes[:TitleMaxRunes-1])
-	if space := strings.LastIndexByte(cut, ' '); space > len(cut)/2 {
-		cut = cut[:space]
-	}
-	return strings.TrimRight(cut, " ,.;:") + "…"
+	return clipAtWord(oneLine(redact.Secrets(text)), TitleMaxRunes)
 }
 
 // titleInstruction is the title call's whole instruction.
