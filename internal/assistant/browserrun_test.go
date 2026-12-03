@@ -200,7 +200,7 @@ func TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool(t *testing.T) {
 	chosen, err := f.Svc.ChooseMode(t.Context(), f.Person, c, f.Grant("mode"), wire.PlanAuto, 1,
 		"key-mode")
 	if err != nil || chosen.Mode != wire.PlanAuto {
-		t.Fatalf("proceed with Let Ask Crewlet do it: %+v, %v", chosen.Mode, err)
+		t.Fatalf("choose Let Ask Crewlet do it: %+v, %v", chosen.Mode, err)
 	}
 	if again := planNow(t, f, card, "reread"); again.Mode != wire.PlanAuto {
 		t.Errorf("the plan read again is in mode %q, want the one chosen", again.Mode)
@@ -500,12 +500,12 @@ func TestARevisionAfterTheChoiceWaitsForThePersonsPress(t *testing.T) {
 			card = fr.Card.CardID
 		}
 	}
-	proceeded, err := f.MovePlan(t.Context(), "proceed", assistant.PlanChooseMode, "", wire.PlanAuto)
+	chosen, err := f.MovePlan(t.Context(), "choose", assistant.PlanChooseMode, "", wire.PlanAuto)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if proceeded.Proceeded != 1 {
-		t.Errorf("the card proceeded at revision %d, want 1", proceeded.Proceeded)
+	if chosen.Proceeded != 1 {
+		t.Errorf("the card was chosen on revision %d, want 1", chosen.Proceeded)
 	}
 	again, err := f.Ask("revise", "also have the team told", nil)
 	if err != nil {
@@ -547,7 +547,7 @@ func TestARevisionAfterTheChoiceWaitsForThePersonsPress(t *testing.T) {
 		t.Fatal(err)
 	}
 	if taken.Proceeded != 2 || slices.ContainsFunc(taken.Steps, func(s wire.PlanStep) bool { return s.AwaitsPress }) {
-		t.Errorf("Let Ask Crewlet do it again reads proceeded %d with marks %+v, want revision 2 and none",
+		t.Errorf("Let Ask Crewlet do it again reads chosen on %d with marks %+v, want revision 2 and none",
 			taken.Proceeded, taken.Steps)
 	}
 }

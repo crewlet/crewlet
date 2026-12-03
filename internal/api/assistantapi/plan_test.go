@@ -78,7 +78,7 @@ func TestTheModeRouteChoosesOnTheRevisionItsBodyNames(t *testing.T) {
 	}
 	code, plan := choose("0192f1a4-9b2d-7c03-a4e1-5f3b9d0c7a15", 1)
 	if code != http.StatusOK || plan.Mode != wire.PlanAuto || plan.Proceeded != 1 {
-		t.Errorf("a choice on the plan's own revision = %d, mode %q proceeded %d; want 200, %q on 1",
+		t.Errorf("a choice on the plan's own revision = %d, mode %q chosen on %d; want 200, %q on 1",
 			code, plan.Mode, plan.Proceeded, wire.PlanAuto)
 	}
 }

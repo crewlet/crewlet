@@ -116,13 +116,12 @@ func browserRigWith(t *testing.T, extra []string, rounds ...evals.Round) (*assis
 }
 
 // inBrowser starts a turn working step of card in the person's browser, as
-// the dashboard's plan runner does once the person proceeded: a plan with no
-// mode yet is first proceeded with Let Ask Crewlet do it, and one guided stays
-// so. The request comes from the desktop app whose browser also takes a site
+// the dashboard's plan runner does once the person chose: a plan with no mode
+// yet is first started with Let Ask Crewlet do it, and one guided stays so. The request comes from the desktop app whose browser also takes a site
 // (desktop_open), as a client may send it: a bound turn never takes it.
 func inBrowser(f *assistanttest.Rig, name string, card uuid.UUID, step string) (wire.TurnAccepted, error) {
 	ctx := context.Background()
-	if err := proceeded(ctx, f, name, card); err != nil {
+	if err := chooseAuto(ctx, f, name, card); err != nil {
 		return wire.TurnAccepted{}, err
 	}
 	return f.Svc.Start(ctx, assistant.TurnStart{Person: f.Person,
@@ -131,9 +130,9 @@ func inBrowser(f *assistanttest.Rig, name string, card uuid.UUID, step string) (
 		DesktopBrowser: true, DesktopOpen: true})
 }
 
-// proceeded is card's plan once the person pressed Let Ask Crewlet do it,
+// chooseAuto is card's plan once the person pressed Let Ask Crewlet do it,
 // where they had not started it yet; a mode chosen stays.
-func proceeded(ctx context.Context, f *assistanttest.Rig, name string, card uuid.UUID) error {
+func chooseAuto(ctx context.Context, f *assistanttest.Rig, name string, card uuid.UUID) error {
 	c, err := f.Svc.PlanCardOf(ctx, f.Person, card)
 	if err != nil {
 		return err
@@ -142,8 +141,8 @@ func proceeded(ctx context.Context, f *assistanttest.Rig, name string, card uuid
 	if err != nil || now.Mode.Valid() {
 		return err
 	}
-	_, err = f.Svc.ChooseMode(ctx, f.Person, c, f.Grant(name+"-proceed"), wire.PlanAuto, now.Revision,
-		evals.Key(name+"-proceed"))
+	_, err = f.Svc.ChooseMode(ctx, f.Person, c, f.Grant(name+"-choose"), wire.PlanAuto, now.Revision,
+		evals.Key(name+"-choose"))
 	return err
 }
 
@@ -679,12 +678,12 @@ func TestAStopEndsATurnWaitingOnAHandOffAndItsLateReportResumesNothing(t *testin
 	}
 }
 
-// THE PERSON'S PROCEED STARTS THE PLAN (ADR-0186): before it no outside step
-// binds a turn to the browser, whatever a tab asks, and once they proceeded
-// with Let Ask Crewlet do it the plan's own request binds its step with no
-// further press. Mutation: bind a step of a plan whose mode is not chosen,
+// THE PERSON'S CHOICE STARTS THE PLAN (ADR-0186): before it no outside step
+// binds a turn to the browser, whatever a tab asks, and once they chose Let
+// Ask Crewlet do it the plan's own request binds its step with no further
+// press. Mutation: bind a step of a plan whose mode is not chosen,
 // and the first request is taken.
-func TestABrowserStepBindsOnlyOnAPlanThePersonProceeded(t *testing.T) {
+func TestABrowserStepBindsOnlyOnAPlanThePersonStarted(t *testing.T) {
 	t.Parallel()
 	f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserReadTool, map[string]any{}))
 	start := func(name string) error {
@@ -696,7 +695,7 @@ func TestABrowserStepBindsOnlyOnAPlanThePersonProceeded(t *testing.T) {
 	}
 	if err := start("unstarted"); !errors.Is(err, assistant.ErrBrowserStep) ||
 		!strings.Contains(err.Error(), "has not started this plan") {
-		t.Errorf("a browser step of a plan nobody proceeded answered %v, want ErrBrowserStep", err)
+		t.Errorf("a browser step of a plan nobody started answered %v, want ErrBrowserStep", err)
 	}
 	if got := len(f.Model.Requests()); got != 1 {
 		t.Errorf("the model was asked %d times, want only the plan's own question", got)
@@ -705,12 +704,12 @@ func TestABrowserStepBindsOnlyOnAPlanThePersonProceeded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Svc.ChooseMode(t.Context(), f.Person, c, f.Grant("proceed"), wire.PlanAuto, 1,
-		"key-proceed"); err != nil {
+	if _, err := f.Svc.ChooseMode(t.Context(), f.Person, c, f.Grant("choose"), wire.PlanAuto, 1,
+		"key-choose"); err != nil {
 		t.Fatal(err)
 	}
-	if err := start("proceeded"); err != nil {
-		t.Errorf("a browser step once the person proceeded answered %v", err)
+	if err := start("started"); err != nil {
+		t.Errorf("a browser step once the person chose answered %v", err)
 	}
 }
 

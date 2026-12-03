@@ -115,7 +115,7 @@ import {
 } from "./planRunner.ts";
 import { onTurnDone, onWritten } from "./session.ts";
 import { isOpen, type TurnView } from "./turn.ts";
-import { writtenAfterOf } from "./taint.ts";
+import { planWrittenAfterOf, writtenAfterOf } from "./taint.ts";
 import {
   beginFill,
   filled,
@@ -339,6 +339,9 @@ export function Plan({
   // after a press on the way already recorded.
   const modeBox = useRef<HTMLDivElement>(null);
   const focusTo = useRef<"step" | "choices" | "record" | null>(null);
+  // THE REVISION UNDER THE PRESS: a choice binds to the plan drawn when the
+  // press began, never to a revision drawn under the pointer before it ended.
+  const pressedOn = useRef<number | null>(null);
   const phone = useMediaMatch(PHONE_QUERY);
   const control = useAssistantControl();
   // READ LIVE in a timer: the click's closure holds the panel as it was then.
@@ -464,7 +467,12 @@ export function Plan({
    * THROUGH IT ASKS FIRST WHILE A RUN GOES ON, since it ends the run.
    */
   function pick(next: AssistantPlanMode) {
-    if (next === mode) {
+    const began = pressedOn.current;
+    pressedOn.current = null;
+    if (began !== null && began !== plan.revision) {
+      setRefused("The plan changed as you chose. Check it, then choose again.");
+      void reload();
+    } else if (next === mode) {
       focusTo.current = "record";
       setChanging(false);
     } else if (next === "guide" && liveRuns().length > 0) {
@@ -536,13 +544,13 @@ export function Plan({
 
   /**
    * Record how the person works the plan, which they may change at any time;
-   * focus then goes to the step under way. One choice is sent at a time.
+   * once it is recorded focus goes to the step under way. One choice is sent
+   * at a time.
    */
   async function choose(next: AssistantPlanMode) {
     if (sending.current) return;
     sending.current = true;
     setChoosing(next);
-    focusTo.current = "step";
     const at = send();
     setRefused("");
     try {
@@ -553,6 +561,7 @@ export function Plan({
         { ...versioned, step: "", mode: next, revision: plan.revision },
         { id: cardId, opKey: newActOpID() },
       );
+      focusTo.current = "step";
       if (next === "guide") endRuns();
       // LET ASK CREWLET DO IT, RECORDED, is the person's press for the step
       // under way, on the plan as it stands.
@@ -563,7 +572,6 @@ export function Plan({
       take(chosen, at);
       if (alive.current) setChanging(false);
     } catch (err) {
-      focusTo.current = null;
       if (alive.current) {
         setRefused(err instanceof RestError ? err.message : "This could not be done.");
         void reload();
@@ -750,8 +758,8 @@ export function Plan({
    * took it, since the engine starts no held step either.
    */
   function resume(step: AssistantPlanStep, act: OneShot) {
-    focusTo.current = "step";
     afterLift(step, () => {
+      focusTo.current = "step";
       arm(plan.plan_id, { own: [step.id] });
       if (claim(plan.plan_id, step.id, waits(step))) runAct(step, act);
     });
@@ -793,6 +801,20 @@ export function Plan({
   };
   const identityOf = (s: AssistantPlanStep) =>
     plan.steps.find((f) => f.browser?.upload === s.id)?.browser?.identity ?? null;
+  /**
+   * Where the plan saves the key step `s` takes, from the engine's binding
+   * and never a step's words: drawn on the step's row from before the choice,
+   * which covers it (ADR-0186), wherever the plan may save it itself.
+   */
+  const keyTo = (s: AssistantPlanStep): string | undefined => {
+    const id = browsable && mode !== "guide" ? identityOf(s) : null;
+    return id ? `Saves the key to ${id.agent} as its ${id.lane_name} identity` : undefined;
+  };
+  const keys = [...new Set(plan.steps.map(keyTo).filter((k) => k !== undefined))];
+  /** The press beginning on a way: the revision it is made on. */
+  const notePress = () => {
+    pressedOn.current = plan.revision;
+  };
   /** What the runner knows of step `s` beside the step itself. */
   const factsOf = (s: AssistantPlanStep, held?: HandedFile | null) => {
     const slot = uploadOf(plan, s, setup);
@@ -957,21 +979,23 @@ export function Plan({
   }, [currentId]);
 
   // FOCUS NEVER FALLS TO THE PAGE when the button pressed goes: after a
-  // choice, Continue or Try again it lands on the step under way, after
-  // Change on the recorded way, and after a press on that way on Change.
+  // choice, Continue or Try again took effect it lands on the step under way,
+  // after Change on the recorded way, and after a press on that way on Change.
+  // An intent is read once, on the render its press brought, so none is left
+  // to take focus later.
   useEffect(() => {
     const want = focusTo.current;
+    if (want === null) return;
+    focusTo.current = null;
     const lost = document.activeElement === document.body || !document.activeElement?.isConnected;
-    if (want === null || !lost) return;
+    if (!lost) return;
     const target =
       want === "step"
         ? steps.current?.querySelector<HTMLElement>("[data-step-task]")
         : modeBox.current?.querySelector<HTMLElement>(
             want === "choices" ? 'button[aria-pressed="true"]' : "button",
           );
-    if (!target) return;
-    focusTo.current = null;
-    target.focus();
+    target?.focus();
   });
   // THE RUNNER IS HEARD: what it starts, saves or waits on; why it stopped
   // is its live callout's to say (`RunnerStep`), once.
@@ -1026,6 +1050,13 @@ export function Plan({
       {plan.revised && <Text as="p">Updated: {plan.revised.reason}</Text>}
       {browsable && !plan.stopped && !complete ? (
         <div ref={modeBox} className="plan-card-mode">
+          {/* WHAT THE CHOICE COVERS is in view before it: whose words wrote
+              the plan, and where each key goes (`keyTo`). */}
+          {plan.taint && (
+            <Text variant="caption" tone="secondary" as="p">
+              {planWrittenAfterOf(plan.taint)}
+            </Text>
+          )}
           {mode === null || changing ? (
             // REOPENED BY CHANGE, the recorded way is drawn chosen.
             <ChoiceButtons
@@ -1035,13 +1066,23 @@ export function Plan({
               chosen={mode ?? undefined}
               pending={choosing}
               onChoose={(value) => pick(value as AssistantPlanMode)}
+              onPointerDownCapture={notePress}
+              onKeyDownCapture={(e) => {
+                if (e.key === "Enter" || e.key === " ") notePress();
+              }}
             />
           ) : (
             <Inline gap={2} wrap>
               <Text variant="caption" tone="secondary" as="span">
                 Recorded: {modeLabel(mode)}
+                {mode === "auto" && keys.length > 0 ? `. ${keys.join(". ")}.` : null}
               </Text>
-              <Button size="small" variant="ghost" onClick={change}>
+              <Button
+                size="small"
+                variant="ghost"
+                aria-label="Change how to do this"
+                onClick={change}
+              >
                 Change
               </Button>
             </Inline>
@@ -1066,11 +1107,16 @@ export function Plan({
               state: STATE[stateOf(s)],
               mark: markOf(plan, s.id),
               description:
-                s.id !== current?.id
-                  ? undefined
-                  : s.where === "Crewlet"
-                    ? "In Crewlet"
-                    : `Outside · ${s.where}`,
+                [
+                  s.id !== current?.id
+                    ? undefined
+                    : s.where === "Crewlet"
+                      ? "In Crewlet"
+                      : `Outside · ${s.where}`,
+                  keyTo(s),
+                ]
+                  .filter((d) => d !== undefined)
+                  .join(" · ") || undefined,
               // A STOPPED PLAN SHOWS NOTHING TO DO, but a run of it that needs the
               // person (a hand-off, a change to approve) is still drawn.
               body: plan.stopped ? (

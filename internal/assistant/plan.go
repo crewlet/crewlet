@@ -383,9 +383,10 @@ func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdoma
 }
 
 // withStored is built, a plan evaluated at state, with the state's mode, its
-// version, the revision the person last proceeded with and each step that
-// waits for their press, as state records it: one the model's reopen made
-// current, or one a revision of the running plan added or changed (ADR-0186).
+// version, the revision the person last chose Let Ask Crewlet do it on and
+// each step that waits for their press, as state records it: one the model's
+// reopen made current, or one a revision of the running plan added or changed
+// (ADR-0186).
 func withStored(built wire.PlanCard, state assistantdomain.PlanState) wire.PlanCard {
 	built.Mode, built.Version, built.Proceeded = state.Mode, state.Version, state.Proceeded
 	// STEPS OF ITS OWN: a card already drawn may share built's.

@@ -54,7 +54,7 @@
   - `internal/assistant/plan.TestAGoalPlansBrowserStepHandsItsFileToTheStepWhosePageTakesIt`
   - `internal/assistant.TestTheModelIsToldWhereAStepsDownloadedFileIs`
   - `internal/assistant.TestABrowserRunsRowsSayWhatEachCallDid`
-  - `internal/assistant.TestABrowserStepBindsOnlyOnAPlanThePersonProceeded`
+  - `internal/assistant.TestABrowserStepBindsOnlyOnAPlanThePersonStarted`
   - `internal/api/setupapi.TestAnAgentsKeyIsSavedOnlyFromThePersonsOwnSession`
   - `internal/assistant/plan.TestAStepIsWatchedOnlyWhereThePlanCanSeeItDone`
   - `internal/assistant/plan.TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey`
@@ -75,7 +75,7 @@
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a key step the engine holds for a press saves nothing on a press that predates the mark`)
   - `internal/assistant.TestAMoveDecidesOnThePlanAsStored`
   - `internal/assistant.TestAChoiceOfModeNamesTheRevisionItWasMadeOn`
-  - `internal/assistant.TestARevisionHoldsWhatItChangedOnAPlanProceededMeanwhile`
+  - `internal/assistant.TestARevisionHoldsWhatItChangedOnAPlanChosenMeanwhile`
   - `internal/assistant.TestDoPlanStepRefusesAStepHeldForThePersonsPress`
   - `internal/assistant.TestEachRevisionOfAPlanIsRecordedUnderItsOwnOperation`
   - `internal/assistant.TestARevisionWhoseCardWasNotRecordedLeavesThePlanAsAReloadReadsIt`
@@ -87,8 +87,11 @@
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`the plan starts at the person's choice, and Let Ask Crewlet do it starts the vendor step at once`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`Change reopens the two ways, and the way already recorded sends nothing`)
   - `internal/assistant.TestATaintedPlanIsTakenAsChosenAndALaterRevisionsChangeWaits`
-  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`after the choice, the %s step after a browser step of a tainted plan starts with no press`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`after the choice, a tainted plan's key step after a browser step saves with no press`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a key step a revision written after outside text changed after the choice waits for Continue`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`before the choice a plan says whose words wrote it and where each key goes, and the record keeps it`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a press begun before a new revision was drawn makes no choice`)
+  - `internal/assistant/plan.TestAReorderThatRepointsAKeyIsAChange`
   - `internal/api/assistantapi.TestTheModeRouteChoosesOnTheRevisionItsBodyNames`
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a step this view saw the engine hold waits for a press on it, whatever a later answer says`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a Do it again on an earlier step does not start a later step the engine held`)
@@ -196,10 +199,17 @@ the person's say over every risky step there.
   sheet's own save, on the person's choice and with their re-authentication
   in the application's own step-up dialog, which names who asked. The choice
   is the person's consent to the plan as it stood on the revision they
-  pressed on, which they saw, written after outside text or not: a step
+  pressed on, which they saw, written after outside text or not: it covers
+  the steps and the key destinations the card drew at that revision. Before
+  it, the card says above the two ways when the plan was written after
+  outside text, and every key step's row names the agent and identity its
+  key is saved as, from the engine's binding and never a step's words; the
+  record of the choice keeps them. A press binds to the revision drawn when
+  it began, so a revision drawn under the pointer makes no choice. A step
   unchanged since runs by itself, the key's save included, and only what the
   choice did not cover (a step a later revision added or changed, tainted or
-  not, or one the model reopened) waits for their press, below. Taint still
+  not, where a browser step's file going elsewhere counts as a change, or
+  one the model reopened) waits for their press, below. Taint still
   labels the plan's steps and every proposal, and still refuses
   `plan_reopen`. The model never sees, routes or triggers it: its bytes reach no turn,
   no tool or proposal reaches the identity and credential routes (verbs Ask

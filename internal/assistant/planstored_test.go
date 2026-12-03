@@ -136,14 +136,14 @@ func TestAChoiceOfModeNamesTheRevisionItWasMadeOn(t *testing.T) {
 	}
 }
 
-// A REVISION HOLDS WHAT IT CHANGED ON A PLAN PROCEEDED MEANWHILE (ADR-0186):
+// A REVISION HOLDS WHAT IT CHANGED ON A PLAN CHOSEN MEANWHILE (ADR-0186):
 // the hold is decided on the plan as stored, once the revision's card is
 // recorded, so a choice on the revision before, landing after the revision
 // was read, still sees the steps it added wait for the person's press, and a
 // choice on the revision itself holds nothing. Mutation: decide the hold on
 // the plan the revision read first, or hold whatever revision the person
 // proceeded on, and this fails.
-func TestARevisionHoldsWhatItChangedOnAPlanProceededMeanwhile(t *testing.T) {
+func TestARevisionHoldsWhatItChangedOnAPlanChosenMeanwhile(t *testing.T) {
 	t.Parallel()
 	for name, seen := range map[string]int{"on the revision before": 1, "on this revision": 2} {
 		t.Run(name, func(t *testing.T) {
@@ -166,7 +166,7 @@ func TestARevisionHoldsWhatItChangedOnAPlanProceededMeanwhile(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.Follow(accepted.TurnID, 0)
-			// THE PERSON'S PROCEED LANDS as the revision is about to be recorded
+			// THE PERSON'S CHOICE LANDS as the revision is about to be recorded
 			// on the plan, its card already drawn.
 			raceOn(t, f, "", func(st *assistantdomain.PlanState) error {
 				st.Mode, st.Proceeded = wire.PlanAuto, seen
@@ -350,7 +350,7 @@ func TestARevisionWhoseCardWasNotRecordedLeavesThePlanAsAReloadReadsIt(t *testin
 	if read.Revision != 1 {
 		t.Fatalf("a reload reads revision %d, want the recorded 1", read.Revision)
 	}
-	chosen, err := f.MovePlan(t.Context(), "proceed", assistant.PlanChooseMode, "", wire.PlanAuto)
+	chosen, err := f.MovePlan(t.Context(), "choose", assistant.PlanChooseMode, "", wire.PlanAuto)
 	if err != nil || chosen.Mode != wire.PlanAuto {
 		t.Errorf("a choice on the revision a reload reads answered %q, %v; want it taken", chosen.Mode, err)
 	}
@@ -363,7 +363,7 @@ func TestARevisionWhoseCardWasNotRecordedLeavesThePlanAsAReloadReadsIt(t *testin
 func TestAStepHeldForThePersonsPressBindsNoBrowserRunUntilTheirContinue(t *testing.T) {
 	t.Parallel()
 	f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserReadTool, map[string]any{}))
-	if err := proceeded(t.Context(), f, "proceed", card); err != nil {
+	if err := chooseAuto(t.Context(), f, "choose", card); err != nil {
 		t.Fatal(err)
 	}
 	id, err := f.ActivePlan(t.Context())
