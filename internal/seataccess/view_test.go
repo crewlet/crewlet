@@ -122,6 +122,13 @@ func TestALaneViewSaysWhyItIsNotInSync(t *testing.T) {
 					Desired:  seataccess.Desired{Enabled: true, Level: "operate", Scope: scope},
 					Identity: id, Plan: []seataccess.Step{}}}}}}
 	}
+	// AN OPEN REACH accepts what the vendor accepts, listed or not.
+	open := func(a seataccess.Answer) seataccess.Answer {
+		a.Options = []seataccess.Options{offer}
+		a.Options[0].ScopeOpen = true
+		return a
+	}
+	const sreAddedTo = "sre@example.iam.gserviceaccount.com is not added to com.example.app in Google Play yet."
 	notAdded := &seataccess.IdentityAnswer{Offered: true, Status: seataccess.IdentityRefused, Holds: seataccess.HoldsOwn,
 		Said: "Refused: Google does not let Crewlet sign in as SRE's own Google identity.",
 		Problem: &seataccess.IdentityProblem{Title: "Refused",
@@ -137,6 +144,8 @@ func TestALaneViewSaysWhyItIsNotInSync(t *testing.T) {
 			"\"com.example.missing\" is not among what the company's connection lists at Google Play"},
 		{"a working identity", lane(&seataccess.IdentityAnswer{Offered: true, Status: seataccess.IdentityReady,
 			Holds: seataccess.HoldsOwn}, "com.example.app"), ""},
+		{"an open reach, an entry it did not list", open(lane(notAdded, "com.example.missing")),
+			sreAddedTo},
 	} {
 		view, ok := seataccess.ViewOf(c.answer, "sre", seataccess.LaneGooglePlay, seataccess.ViewQuery{})
 		if !ok {

@@ -175,7 +175,9 @@ func reasonOf(la LaneAnswer, offer Options, view LaneView) string {
 	if view.Refusal != "" && la.Sync != nil && la.Sync.Outcome == OutcomeFailed {
 		return view.Refusal
 	}
-	if listed := offer.Listing(); len(listed) > 0 && offer.ScopeUnlisted == "" {
+	// AN OPEN REACH ACCEPTS WHAT THE VENDOR DOES, listed or not: only a
+	// reach the document narrows says an entry is out of it.
+	if listed := offer.Listing(); len(listed) > 0 && offer.ScopeUnlisted == "" && !offer.ScopeOpen {
 		var missing []string
 		for _, entry := range la.Desired.Scope {
 			if !slices.Contains(listed, entry) {
