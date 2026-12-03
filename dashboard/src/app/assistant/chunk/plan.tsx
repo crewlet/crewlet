@@ -193,8 +193,7 @@ const MODE_OPTIONS = [
   {
     value: "auto",
     label: ASSISTANT_PLAN_LABEL_AUTO,
-    detail:
-      "Ask Crewlet works through every step for you automatically in the browser. You can watch it work and approve.",
+    detail: "Ask Crewlet works each step in your browser while you watch and approve.",
   },
   {
     value: "guide",
@@ -246,7 +245,7 @@ function changedAfter(plan: AssistantPlanCard, id: string): string | undefined {
 const RUNNING = "Working in your browser";
 
 /** What a step the runner watches says while it waits. */
-const WATCHING = "Waiting for this to be done. Crewlet checks again on its own.";
+const WATCHING = "Waiting for this to be done, and Crewlet checks again on its own.";
 
 /** What a step the runner watches says while one of its checks is out. */
 const CHECKING = "Checking the latest status…";
@@ -262,11 +261,11 @@ const LOOKING = "Looking for the key in the Crewlet app…";
 
 /** What a key step says once the runner saved its key, until the plan reads it done. */
 const keySaved = (identity: AssistantPlanBrowserIdentity): string =>
-  `Saved the key to ${identity.agent}. Checking that its identity works…`;
+  `Saved the key to ${identity.agent}, and checking that its identity works…`;
 
 /** What a key step the runner cannot do says: no key is held for it. */
 const KEY_MISSING =
-  "The Crewlet app holds no key from the browser step, so Ask Crewlet cannot save it. Add the key on the agent's identity.";
+  "The Crewlet app holds no key from the browser step, so add the key on the agent's identity.";
 
 /**
  * How long one phase of a running plan stays drawn at least (a key saving, a
@@ -644,7 +643,7 @@ export function Plan({
     const began = pressedOn.current;
     pressedOn.current = null;
     if (began !== null && began !== plan.revision) {
-      setRefused("The plan changed as you chose. Check it, then choose again.");
+      setRefused("The plan changed as you chose, so check it and choose again.");
       void reload();
     } else if (next === mode) {
       focusTo.current = "record";
@@ -1474,20 +1473,20 @@ export function Plan({
       )}
       {plan.stopped ? (
         <Callout variant="neutral" title="Plan stopped">
-          Nothing more will be done. What was already saved stays saved. Ask again to pick up where
-          it stands.
+          Nothing more will be done, what was saved stays saved, and you can ask again to pick up
+          from here.
         </Callout>
       ) : complete ? (
         <Callout variant="success" title="Every step is done">
           {setup !== null
-            ? `${plan.title.replace(/^Set up /, "")} is set up. Ask what your agents can do with it now.`
+            ? `${plan.title.replace(/^Set up /, "")} is set up, so ask what your agents can do with it now.`
             : "Nothing is left to do for this plan."}
         </Callout>
       ) : (
         <div className="plan-card-foot">
           <Text variant="caption" tone="tertiary">
             {auto
-              ? "Ask Crewlet works each step in turn. You approve each change and sign in yourself."
+              ? "Ask Crewlet works each step in turn, and you approve each change and sign in yourself."
               : "One approval per step. Nothing runs without you."}
           </Text>
           <Button size="small" variant="ghost" onClick={() => void move("stop")}>
@@ -2016,7 +2015,7 @@ function RunnerStep({
           {runner.held && runner.changed
             ? `The key is saved to ${act.identity.agent} only when you press ${ASSISTANT_PLAN_LABEL_CONTINUE}.`
             : runner.held
-              ? `This step changed, or Ask Crewlet made it current again, after you chose ${ASSISTANT_PLAN_LABEL_AUTO}, so the key is saved to ${act.identity.agent} only when you press ${ASSISTANT_PLAN_LABEL_CONTINUE}.`
+              ? `This step changed after you chose, so the key is saved to ${act.identity.agent} only when you press ${ASSISTANT_PLAN_LABEL_CONTINUE}.`
               : `The key the browser step downloaded is saved to ${act.identity.agent} as its ${act.identity.lane_name} identity.`}
         </Caption>
       )}

@@ -42,7 +42,10 @@ export async function saveHeldKey(
   try {
     const text = await readFile(file);
     if (text === null) {
-      return { saved: false, said: `The Crewlet app no longer holds the file. ${FINISH}` };
+      return {
+        saved: false,
+        said: "The Crewlet app no longer holds the file, so choose Walk me through it to finish on the agent's identity.",
+      };
     }
     const answer = await accessApi.read(file.kind);
     const seat = answer.seats.find((s) => s.handle === identity.seat);

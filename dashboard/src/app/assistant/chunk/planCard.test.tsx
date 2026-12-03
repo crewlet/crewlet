@@ -1213,7 +1213,7 @@ test("the plan starts at the person's choice, and Let Ask Crewlet do it starts t
     expect(within(choice).queryByRole("radio")).toBeNull();
     expect(
       within(choice).getByText(
-        "Ask Crewlet works through every step for you automatically in the browser. You can watch it work and approve.",
+        "Ask Crewlet works each step in your browser while you watch and approve.",
       ),
     ).toBeTruthy();
     expect(
@@ -1741,7 +1741,7 @@ test("a key step with no key held waits for the app's list, then says why with o
     const missing = stepItem("Hand the key to Crewlet");
     expect(
       await within(missing).findByText(
-        "The Crewlet app holds no key from the browser step, so Ask Crewlet cannot save it. Add the key on the agent's identity.",
+        "The Crewlet app holds no key from the browser step, so add the key on the agent's identity.",
       ),
     ).toBeTruthy();
     const buttons = within(missing).getAllByRole("button");
@@ -2093,7 +2093,7 @@ test("a watched step waits quietly and is checked on a backoff while the person 
     await wait(700);
     const step = stepItem("The reader works");
     expect(
-      within(step).getByText("Waiting for this to be done. Crewlet checks again on its own."),
+      within(step).getByText("Waiting for this to be done, and Crewlet checks again on its own."),
     ).toBeTruthy();
     expect(within(step).queryAllByRole("button")).toHaveLength(0);
     // A MISS IS THE WAIT: the step reads as under way, quietly, never failed.
@@ -3287,7 +3287,7 @@ async function keySaved(said: string[] = []) {
   return run;
 }
 
-const SAVED_LINE = "Saved the key to Growth. Checking that its identity works…";
+const SAVED_LINE = "Saved the key to Growth, and checking that its identity works…";
 
 // A KEY SAVED, NOT YET READ DONE, IS CHECKED: the step says the key is saved
 // and that Crewlet checks its identity works, reads as Checking, offers
@@ -4635,7 +4635,7 @@ test("a press begun before a new revision was drawn makes no choice", async () =
       await screen.findByText("Updated after: one more agent");
       fireEvent.click(auto());
       expect(
-        await screen.findByText("The plan changed as you chose. Check it, then choose again."),
+        await screen.findByText("The plan changed as you chose, so check it and choose again."),
       ).toBeTruthy();
       await act(async () => {});
       expect(modes()).toEqual([]);
