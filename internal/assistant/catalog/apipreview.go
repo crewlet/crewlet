@@ -201,6 +201,12 @@ func (g generic) preview(ctx context.Context, read proposal.Read, _ time.Time,
 		}
 	default:
 		d.diff("", before, after)
+		// WHAT IS THERE NOW ALREADY HOLDS IT: a diff of the representation
+		// read finds nothing to move, so the change is already so.
+		if len(d.c) == 0 {
+			return proposal.Preview{}, fmt.Errorf("%w: %w: %s already holds exactly this",
+				ErrInvalidArguments, proposal.ErrNoChange, req.Path)
+		}
 	}
 	if len(d.c) == 0 {
 		return proposal.Preview{}, fmt.Errorf("%w: the change leaves %s exactly as it is",
