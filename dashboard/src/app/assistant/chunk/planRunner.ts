@@ -33,34 +33,71 @@ import type {
 import type { HandedFile } from "~/lib/desktop/handoff.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
 
-/** What the runner does on a step, or null where the step is the person's own. */
+/**
+ * The one quiet way out a step that waits on the person offers: its page's
+ * Open, the form field a value is pasted in, the step's own check, or, for a
+ * step done by hand that nothing Crewlet runs can see, the person's word.
+ */
+export type WayOut = "open" | "show_field" | "check" | "done";
+
+/**
+ * What the runner does on a step. EVERY STEP IS THE RUNNER'S on a plan the
+ * person let Ask Crewlet do: it works it, watches it, or says in one line why
+ * it waits on the person (`wait`), with at most one quiet way out; it never
+ * hands a step back with the person's buttons.
+ */
 export type RunnerAct =
   | { kind: "browser" }
   | { kind: "save_key"; file: HandedFile; identity: AssistantPlanBrowserIdentity }
   | { kind: "prepare" }
   | { kind: "fill" }
-  | { kind: "watch" }
+  // A STEP IN CREWLET THAT NEEDS CHOICES (which agent, level, apps): Ask
+  // Crewlet prepares its change from the person's goal, or asks one question.
+  | { kind: "ask" }
+  // A STEP ITS BROWSER RUN DID THAT CREWLET READS (an agent's own account
+  // invited): watched, its first look reading the agent's identity at the
+  // vendor again, as its sheet's own re-read does.
+  | { kind: "confirm" }
+  // A CHANGE PREPARED, waiting on the person's approval on its own card.
+  | { kind: "approve" }
+  | { kind: "watch"; by: "check" | "read" }
   // A KEY STEP WITH NO KEY IN HAND IS STILL THE RUNNER'S while it cannot yet
   // tell: the app has not said what it holds, or this tab saved the key and
   // the plan has not read the step done since (`saved`).
   | { kind: "key_wait"; identity: AssistantPlanBrowserIdentity; saved: boolean }
   // A KEY STEP THE RUNNER CANNOT DO: the app said it holds no key for it.
-  | { kind: "key_missing"; identity: AssistantPlanBrowserIdentity };
+  | { kind: "key_missing"; identity: AssistantPlanBrowserIdentity }
+  // A STEP THAT TRULY NEEDS THE PERSON says why in one line, offers at most
+  // one quiet way out, and is read again meanwhile where the plan sees it done.
+  | { kind: "wait"; why: string; way?: WayOut; reread?: boolean };
 
 /** The kinds that run once a press; the others wait, or watch on a schedule. */
-export type OneShot = Extract<RunnerAct, { kind: "browser" | "save_key" | "prepare" | "fill" }>;
+export type OneShot = Extract<
+  RunnerAct,
+  { kind: "browser" | "save_key" | "prepare" | "fill" | "ask" }
+>;
 
 const ONE_SHOT: ReadonlySet<RunnerAct["kind"]> = new Set([
   "browser",
   "save_key",
   "prepare",
   "fill",
+  "ask",
 ]);
 
 /** Whether `act` runs once a press ([OneShot]). */
 export function isOneShot(act: RunnerAct): act is OneShot {
   return ONE_SHOT.has(act.kind);
 }
+
+/** The proposal states whose change is prepared again (declined, expired, gone nowhere). */
+export const PREPARE_AGAIN: ReadonlySet<string> = new Set([
+  "declined",
+  "expired",
+  "stale",
+  "failed",
+  "unknown",
+]);
 
 /** What the runner knows of a step beside the step itself. */
 export interface StepFacts {
@@ -86,34 +123,107 @@ export function ranItsStep(run: AssistantPlanRun | undefined): boolean {
 }
 
 /**
- * What the runner does on `step`: its browser run until one did it, a key the
- * app holds saved, a change prepared (a goal's) or filled (a setup's) when
- * none was yet, and a step the plan sees done by itself watched. A key step
- * stays the runner's until it knows no key is coming. A change to approve, a
- * value to paste and a step only the person's word finishes stay theirs.
+ * What the runner does on `step` (ADR-0186): its browser run until one did it,
+ * then its check, or for a step Crewlet reads, its identity read again; a key
+ * the app holds saved; a change prepared (or a setup form's filled), then
+ * approved by the person; a step in Crewlet that needs choices asked of Ask
+ * Crewlet; a step the plan sees done watched. Only a step that truly needs
+ * the person waits, saying why: a value only they hold, a sign-in, another
+ * integration's own setup, a step at a vendor no browser here reaches.
  */
-export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct | null {
-  if (step.kind === "outside") {
-    if (at.inReach && !ranItsStep(step.run)) return { kind: "browser" };
-    return ranItsStep(step.run) && step.watch === "check" ? { kind: "watch" } : null;
+export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct {
+  const by = step.watch === "read" ? "read" : "check";
+  switch (step.kind) {
+    case "outside":
+      if (at.inReach && !ranItsStep(step.run)) return { kind: "browser" };
+      if (ranItsStep(step.run)) {
+        if (step.watch === "read") return { kind: "confirm" };
+        return { kind: "watch", by };
+      }
+      // A REQUIREMENT AT THE VENDOR is its own check's, as a watch is.
+      if (step.watch || step.field) return { kind: "watch", by };
+      // DONE BY HAND, AND NOTHING CREWLET RUNS SEES IT: the one step whose
+      // way out is the person's word.
+      return {
+        kind: "wait",
+        why: `This step is yours at ${step.where}: the browser here cannot reach it.`,
+        way: "done",
+      };
+    case "change":
+      if (!at.goal && step.field) return { kind: "fill" };
+      const prepared = step.change?.proposal_state;
+      switch (prepared) {
+        case undefined:
+          return { kind: "prepare" };
+        case "proposed":
+          return { kind: "approve" };
+        case "applied":
+          return { kind: "watch", by: "read" };
+      }
+      return PREPARE_AGAIN.has(prepared)
+        ? { kind: "prepare" }
+        : { kind: "wait", why: "Its approved change is being applied.", reread: true };
+    case "hand_off":
+      return {
+        kind: "wait",
+        why: at.held
+          ? "The file the browser step downloaded is ready on the form: check it and save it there."
+          : "Only you hold this value: paste it on the form and save it there. Ask Crewlet never sees it.",
+        way: "show_field",
+        reread: true,
+      };
+    case "first":
+      return {
+        kind: "wait",
+        why: "This is connected on its own page, and the plan goes on by itself once it is.",
+        way: "open",
+        reread: true,
+      };
+    case "setup":
+      return {
+        kind: "wait",
+        why: "Its own setup finishes this, and the plan goes on by itself once it does.",
+        way: "open",
+        reread: true,
+      };
+    case "wait":
+      return { kind: "wait", why: "This comes back on its own." };
+    case "check":
+      return { kind: "watch", by };
   }
   if (at.held?.where.at === "app" && at.identity !== null) {
     return { kind: "save_key", file: at.held, identity: at.identity };
   }
   // A KEY STEP WITH NO KEY HELD is the runner's until that is final, and then
   // one it says it cannot do: never the person's buttons on a running plan.
-  if (step.kind === "crewlet" && at.identity !== null) {
+  if (at.identity !== null) {
     return at.saved || !at.listed
       ? { kind: "key_wait", identity: at.identity, saved: at.saved }
       : { kind: "key_missing", identity: at.identity };
   }
-  if (step.kind === "change") {
-    if (!at.goal) return { kind: "fill" };
-    return step.change?.proposal_state === undefined ? { kind: "prepare" } : null;
+  if (step.watch) return { kind: "watch", by };
+  // A SIGN-IN OR A VALUE ONLY THE PERSON GIVES, on its own page, which the
+  // plan checks once they have.
+  if (step.field) {
+    return {
+      kind: "wait",
+      why: "This is a sign-in or a value only you give, on its own page; the plan checks it once you have.",
+      way: "open",
+      reread: true,
+    };
   }
-  // A STEP WITH A REAL CHECK IS WATCHED by it.
-  if (step.watch === "check" && step.kind === "check") return { kind: "watch" };
-  return null;
+  return { kind: "ask" };
+}
+
+/**
+ * What the dashboard does on `step` while the person walks through the plan
+ * themselves: a step its browser run did that Crewlet checks or reads is
+ * confirmed by that check, never by their word, so it is watched; null
+ * otherwise, the step offering the person's own buttons.
+ */
+export function guideAct(step: AssistantPlanStep): RunnerAct | null {
+  if (step.kind !== "outside" || !ranItsStep(step.run) || !step.watch) return null;
+  return { kind: "watch", by: step.watch === "read" ? "read" : "check" };
 }
 
 /**

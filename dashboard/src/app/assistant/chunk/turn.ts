@@ -145,6 +145,13 @@ export interface DecisionRefusal {
   hint: string | null;
 }
 
+/**
+ * Who or what stopped a turn this tab stopped: the person's own Stop, or a
+ * plan taking its step's run back (stopped, walked through, a step made
+ * current again).
+ */
+export type StopCause = "you" | "plan_stopped" | "plan_guided" | "step_reopened";
+
 /** One turn, and everything the drawer draws for it. */
 export interface TurnView {
   /** The drawer's own key for it, fixed from the moment it is sent. */
@@ -197,6 +204,8 @@ export interface TurnView {
   refusal: SendRefusal | null;
   /** A stop is on its way. */
   stopping: boolean;
+  /** Who or what stopped the turn, where this tab sent the stop; absent otherwise. */
+  stoppedBy?: StopCause;
   /**
    * The plan step the turn works in the desktop browser, from the request
    * this tab sent or the engine's record of it: the drawer draws the turn
@@ -276,7 +285,7 @@ export type TurnEvent =
   | { type: "frame"; frame: AssistantNarrowFrame }
   | { type: "stream"; state: StreamState; since: number | null }
   | { type: "fault"; fault: Exclude<ConversationFault, null> }
-  | { type: "stopping"; turnId: string }
+  | { type: "stopping"; turnId: string; cause: StopCause }
   | { type: "stop_failed"; turnId: string }
   | { type: "stopped"; turnId: string; state: WireTurnState }
   | { type: "approve"; proposalId: string }
@@ -719,7 +728,7 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
       return withTurn(
         view,
         (t) => t.id === event.turnId && isOpen(t.phase),
-        (t) => ({ ...t, stopping: true }),
+        (t) => ({ ...t, stopping: true, stoppedBy: event.cause }),
       );
     case "stop_failed":
       return withTurn(

@@ -82,6 +82,7 @@ import {
   type ConversationView,
   type DecisionRefusal,
   type SendRefusal,
+  type StopCause,
   type TurnEvent,
 } from "./turn.ts";
 
@@ -723,8 +724,8 @@ export async function stop(): Promise<void> {
  * run its plan took back (Walk me through it, or the plan stopped), which the engine
  * already ended and answers as stopped.
  */
-export async function stopTurn(turnId: string): Promise<void> {
-  dispatch({ type: "stopping", turnId });
+export async function stopTurn(turnId: string, cause: StopCause = "you"): Promise<void> {
+  dispatch({ type: "stopping", turnId, cause });
   // THE APP'S BROWSER STOPS WITH THE TURN: a step it was working is ended
   // there, beside the engine taking back a call no tab has claimed.
   void endScopesOf(turnId);

@@ -210,7 +210,7 @@ test("the plan is redrawn from its route, its outside step carrying the page, th
   expect(screen.getByText("2 of 4 steps done · From Google Play's own setup")).toBeTruthy();
   expect(screen.getByRole("link", { name: /Open in new tab/ }).getAttribute("href")).toBe(users);
   expect(screen.getByText("reader@acme-id.iam.gserviceaccount.com")).toBeTruthy();
-  fireEvent.click(screen.getAllByRole("button", { name: "I've done it, check" })[0]!);
+  fireEvent.click(screen.getAllByRole("button", { name: "Check now" })[0]!);
   expect(await screen.findByText("The reader reaches no app yet.")).toBeTruthy();
   const [, body, options] = call.mock.calls.find(
     ([r]) => r === "POST /assistant/cards/{id}/plan/check",
@@ -795,7 +795,7 @@ test("a live browser run is drawn in its step, a hand-off says it needs the pers
   expect(within(step).getByText("Needs your input")).toBeTruthy();
   expect(within(step).getByText("Sign in to Play Console, then press Continue.")).toBeTruthy();
   expect(within(step).getByText("In progress")).toBeTruthy();
-  const check = within(step).getByRole("button", { name: /I've done it, check/ });
+  const check = within(step).getByRole("button", { name: /Check now/ });
   expect(check.getAttribute("aria-disabled") === "true" || check.hasAttribute("disabled")).toBe(
     true,
   );
@@ -829,7 +829,7 @@ test("a run that ended not done says what the step needs and keeps the step's bu
   expect(within(step).getByText("Not done in your browser")).toBeTruthy();
   expect(within(step).getByText("A key already exists.")).toBeTruthy();
   expect(within(step).getByText("Next")).toBeTruthy();
-  const check = within(step).getByRole("button", { name: /I've done it, check/ });
+  const check = within(step).getByRole("button", { name: /Check now/ });
   expect(check.getAttribute("aria-disabled") === "true" || check.hasAttribute("disabled")).toBe(
     false,
   );
@@ -987,18 +987,19 @@ test("Walk me through it, Stop plan or Do it again while a step runs in the brow
       fireEvent.click(within(asked).getByRole("button", { name: "Switch" }));
     };
     const press = (find: () => Promise<HTMLElement>) => async () => fireEvent.click(await find());
-    for (const takeBack of [
-      guide,
-      press(() => screen.findByRole("button", { name: /Stop plan/ })),
-      press(again),
-    ]) {
+    // EACH SAYS WHAT STOPPED THE RUN, which its stopped line says.
+    for (const [takeBack, cause] of [
+      [guide, "plan_guided"],
+      [press(() => screen.findByRole("button", { name: /Stop plan/ })), "plan_stopped"],
+      [press(again), "step_reopened"],
+    ] as const) {
       const stopRun = vi.fn();
       const view = draw(auto, {
         using: { ...handlers(), askInBrowser: vi.fn(), stopRun } as typeof on,
         turns: [over, live],
       });
       await takeBack();
-      await waitFor(() => expect(stopRun).toHaveBeenCalledWith(live.id));
+      await waitFor(() => expect(stopRun).toHaveBeenCalledWith(live.id, cause));
       expect(stopRun).toHaveBeenCalledTimes(1);
       view.unmount();
     }
@@ -1280,7 +1281,8 @@ test("the plan starts at the person's choice, and Let Ask Crewlet do it starts t
     await switchTo(GUIDE_WAY);
     const guided = stepItem("Invite the company reader");
     expect(await within(guided).findByRole("link", { name: /Open in new tab/ })).toBeTruthy();
-    expect(within(guided).getByRole("button", { name: /I've done it/ })).toBeTruthy();
+    expect(within(guided).getByRole("button", { name: "Check now" })).toBeTruthy();
+    expect(within(guided).queryByRole("button", { name: /I've done it/ })).toBeNull();
     expect(screen.getByText("Recorded: Walk me through it")).toBeTruthy();
   } finally {
     removeDesktop();
@@ -1301,7 +1303,7 @@ test("Walk me through it shows the guided steps at once, and nothing runs by its
     draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
     await pressWay(GUIDE_WAY);
     const step = stepItem("Invite the company reader");
-    expect(await within(step).findByRole("button", { name: /I've done it/ })).toBeTruthy();
+    expect(await within(step).findByRole("button", { name: "Check now" })).toBeTruthy();
     expect(call).toHaveBeenCalledWith(
       "POST /assistant/cards/{id}/plan/mode",
       expect.objectContaining({ mode: "guide" }),
@@ -1773,7 +1775,7 @@ test("a key step with no key held waits for the app's list, then says why with o
     // WALK ME THROUGH IT KEEPS THE PERSON'S BUTTONS.
     await switchTo(GUIDE_WAY);
     const guided = stepItem("Hand the key to Crewlet");
-    expect(await within(guided).findByRole("button", { name: /I've done it/ })).toBeTruthy();
+    expect(await within(guided).findByRole("button", { name: "Check now" })).toBeTruthy();
     expect(
       within(guided).getByRole("button", { name: /Open the agent's App Store Connect/ }),
     ).toBeTruthy();
@@ -2014,7 +2016,11 @@ function watchPlan(
 }
 
 /** The plan card in a frame whose Ask Crewlet is `open`. */
-function drawOpen(card: AssistantPlanCard, open: boolean) {
+function drawOpen(
+  card: AssistantPlanCard,
+  open: boolean,
+  using = { ...handlers(), askInBrowser: vi.fn() } as typeof on,
+) {
   const own = event(card);
   const tree = (now: boolean) => (
     <AssistantControlContext.Provider
@@ -2031,7 +2037,7 @@ function drawOpen(card: AssistantPlanCard, open: boolean) {
         <CardBlock
           event={own}
           local={undefined}
-          on={{ ...handlers(), askInBrowser: vi.fn() } as typeof on}
+          on={using}
           opened={false}
           plans={threadPlansOf([own], [])}
         />
@@ -2043,11 +2049,12 @@ function drawOpen(card: AssistantPlanCard, open: boolean) {
 }
 
 // A WAITING STEP HEALS ITSELF (ADR-0186): in Let Ask Crewlet do it a step the
-// plan can see done waits quietly with nothing to press, and is checked at
-// once and then after 10, 15 and 30 seconds and every minute, a check inside
-// the engine's gap waiting that gap out; paused while the panel is closed or
-// the tab hidden, and stopped once the step is done. Mutation: poll on a
-// fixed beat, poll while hidden, or draw the person's Check, and this fails.
+// plan can see done waits quietly with only a quiet Check now, and is checked
+// at once and then after 10, 15 and 30 seconds and every minute, a check
+// inside the engine's gap waiting that gap out; paused while the panel is
+// closed or the tab hidden, and stopped once the step is done. Mutation: poll
+// on a fixed beat, poll while hidden, or draw the person's own buttons, and
+// this fails.
 test("a watched step waits quietly and is checked on a backoff while the person can see it", async () => {
   const { RestError } = await import("~/protocol/rest.ts");
   const ui = await import("@crewlethq/ui");
@@ -2117,13 +2124,17 @@ test("a watched step waits quietly and is checked on a backoff while the person 
     expect(
       within(step).getByText("Crewlet checks again on its own until this is done."),
     ).toBeTruthy();
-    expect(within(step).queryAllByRole("button")).toHaveLength(0);
+    const quietOnly = (el: HTMLElement) =>
+      within(el)
+        .queryAllByRole("button")
+        .map((b) => `${b.textContent}:${/ghost/.test(b.className)}`);
+    expect(quietOnly(step)).toEqual(["Check now:true"]);
     // A MISS IS THE WAIT: the step reads as under way, quietly, never failed.
     const quiet = stepItem("The reader works");
     expect(within(quiet).queryByText("Failed")).toBeNull();
     expect(within(quiet).queryByText("Not yet")).toBeNull();
     expect(within(quiet).getByText("The reader reaches no app yet.")).toBeTruthy();
-    expect(within(quiet).queryAllByRole("button")).toHaveLength(0);
+    expect(quietOnly(quiet)).toEqual(["Check now:true"]);
     // THEN 15 S, 30 S, AND EVERY MINUTE.
     await wait(14_299);
     expect(checks()).toBe(2);
@@ -2165,26 +2176,30 @@ test("a watched step waits quietly and is checked on a backoff while the person 
   }
 });
 
-// A STEP THE PLAN READS IN PLACE IS THE PERSON'S, AND NEVER SAID DONE: a
-// crewlet step with no key to save is never looked at by the check move,
-// which would record the person's word for it, and keeps its own buttons; a
-// walked-through plan keeps its buttons and looks at nothing by itself.
-// Mutation: watch it by the check move, or watch a walked-through plan, and
+// A STEP THE PLAN READS IN PLACE IS NEVER SAID DONE: on a running plan a
+// crewlet step with no key to save is watched by reading the plan again,
+// never by the check move, which would record the person's word for it, and
+// offers only a quiet Check now, never "I've done it"; a walked-through plan
+// keeps its buttons and looks at nothing by itself. Mutation: watch it by the
+// check move, offer the person's word, or watch a walked-through plan, and
 // this fails.
-test("a step read in place keeps the person's buttons, and nothing checks it by itself", async () => {
+test("a step read in place is read again on its own, and nothing checks it", async () => {
   vi.useFakeTimers();
   call.mockImplementation(async () => watchPlan("next", "read"));
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
   const checks = () => call.mock.calls.some(([r]) => r === "POST /assistant/cards/{id}/plan/check");
+  const reads = () =>
+    call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
   try {
     installDesktop(["browser.begin"]);
     drawOpen(watchPlan("next", "read"), true);
     await wait(0);
-    expect(
-      within(stepItem("The reader works")).getByRole("button", { name: /I've done it/ }),
-    ).toBeTruthy();
+    const works = stepItem("The reader works");
+    expect(within(works).getByRole("button", { name: "Check now" })).toBeTruthy();
+    expect(within(works).queryByRole("button", { name: /I've done it/ })).toBeNull();
     await wait(120_000);
     expect(checks()).toBe(false);
+    expect(reads()).toBeGreaterThan(1);
     cleanup();
 
     call.mockReset();
@@ -3961,7 +3976,7 @@ test("focus lands on the step after a choice and after Try again, and the runner
     await switchTo(GUIDE_WAY);
     expect(
       await within(stepItem("Invite the company reader")).findByRole("button", {
-        name: /I've done it/,
+        name: "Check now",
       }),
     ).toBeTruthy();
     await waitFor(() => expect(onStep()).toBe(true));
@@ -4808,6 +4823,246 @@ test("one choice is sent at a time, whatever presses the ways", async () => {
     expect(modes()).toEqual(["auto"]);
   } finally {
     live.mockRestore();
+    removeDesktop();
+  }
+});
+
+const SRE_EMAIL = "sre@acme-id.iam.gserviceaccount.com";
+
+/** The stages of an agent's goal on Google Play's setup, the company reader invited. */
+const SEAT_STAGES = ["on", "proposed", "invite", "ran", "ready"] as const;
+
+/**
+ * Google Play's setup carrying SRE's goal, Operate like its App Store Connect
+ * access, at `stage`: SRE turned on, its change proposed, its own account to
+ * invite, invited in the browser and not yet read, and its row working.
+ */
+function seatPlan(stage: (typeof SEAT_STAGES)[number], mode?: "auto" | "guide"): AssistantPlanCard {
+  const at = SEAT_STAGES.indexOf(stage);
+  const row = "#/company/integrations/google_play/agents/sre";
+  return {
+    ...plan,
+    title: "Set up Google Play for SRE",
+    from: "From Google Play's own setup and your goal",
+    mode,
+    seat: {
+      handle: "sre",
+      name: "SRE",
+      lane: "google_play",
+      level: "operate",
+      level_name: "Operate",
+    },
+    goal:
+      at === 4
+        ? { said: "SRE works on Google Play at Operate", met: true }
+        : {
+            said: "SRE works on Google Play at Operate",
+            met: false,
+            blocks:
+              at < 2
+                ? "SRE is not turned on at Google Play yet."
+                : `SRE's Google Play row is still Refused: ${SRE_EMAIL} is not added to com.example.app in Google Play yet.`,
+          },
+    steps: [
+      plan.steps[0]!,
+      plan.steps[1]!,
+      { ...plan.steps[2]!, state: "done" },
+      {
+        id: "seat-on",
+        title: "Turn SRE on at Operate",
+        where: "Crewlet",
+        kind: "change",
+        state: at >= 2 ? "done" : "next",
+        reopenable: false,
+        open: { label: "SRE", screen: "integration-agent", href: row },
+        change: {
+          tool: "set_seat_access",
+          summary: "SRE gets Operate on Example (com.example.app).",
+          ...(at === 1 ? { proposal_id: "prop-1", proposal_state: "proposed" as const } : {}),
+        },
+      },
+      {
+        id: "seat-invite",
+        title: "Invite SRE's own account",
+        where: "Play Console",
+        kind: "outside",
+        state: at >= 4 ? "done" : at >= 2 ? "next" : "waiting",
+        reopenable: false,
+        watch: "read",
+        text: "SRE's own account is not the company reader (Crewlet's read-only account): invite it too.",
+        outside: plan.steps[2]!.outside!,
+        browser: { sites: ["play.google.com"], url: users },
+        copy: [
+          { label: "Email to invite", value: SRE_EMAIL },
+          { label: "Permissions to give", value: "View app information (read-only)" },
+        ],
+        ...(at === 3
+          ? {
+              run: {
+                turn_id: "run-1",
+                outcome: "done" as const,
+                said: "Invited SRE's own account.",
+                at: "2026-12-01T09:05:00Z",
+              },
+            }
+          : {}),
+      },
+      {
+        id: "seat-ready",
+        title: "Check SRE's Google Play row is In sync",
+        where: "Crewlet",
+        kind: "check",
+        state: at >= 4 ? "done" : "waiting",
+        reopenable: false,
+        watch: "read",
+        open: { label: "SRE", screen: "integration-agent", href: row },
+      },
+    ],
+  };
+}
+
+// LET ASK CREWLET DO IT REACHES THE PERSON'S GOAL (ADR-0186): with the company
+// reader invited and the goal SRE at Operate, the plan prepares SRE's change
+// and waits only for its approval, then invites SRE's own account in the
+// browser, reads SRE's identity at Google Play again once the run did it,
+// rather than taking anybody's word, says what still blocks the goal until
+// the row works, and ends with the goal's own words. No step offers "I've
+// done it". Mutation: hand the change step back with the person's buttons,
+// confirm the invite on the run's word, or end the plan before the row
+// works, and this fails.
+test("an agent's goal goes on past the setup to its own row, every step worked by the plan", async () => {
+  let now = seatPlan("on");
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = { ...now, mode: body.mode };
+    return now;
+  });
+  const reread: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://engine.test").pathname;
+      reread.push(`${(init?.method ?? "GET").toUpperCase()} ${path}`);
+      return new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
+        status: 200,
+      });
+    }),
+  );
+  installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const askForPlan = vi.fn();
+  const askInBrowser = vi.fn();
+  const turnEnds = () =>
+    act(async () => {
+      for (const told of turnDone) told();
+    });
+  const noWord = () => expect(screen.queryByRole("button", { name: /I've done it/ })).toBeNull();
+  try {
+    drawOpen(now, true, { ...handlers(), askForPlan, askInBrowser } as typeof on);
+    expect(screen.getByText("SRE is not turned on at Google Play yet.")).toBeTruthy();
+    await pressWay(AUTO_WAY);
+    await waitFor(() =>
+      expect(askForPlan).toHaveBeenCalledWith(
+        'Prepare the "Turn SRE on at Operate" step of the plan "Set up Google Play for SRE".',
+      ),
+    );
+    noWord();
+
+    now = seatPlan("proposed", "auto");
+    await turnEnds();
+    expect(
+      await within(stepItem("Turn SRE on at Operate")).findByRole("button", { name: "Approve" }),
+    ).toBeTruthy();
+    noWord();
+
+    now = seatPlan("invite", "auto");
+    await turnEnds();
+    await waitFor(() =>
+      expect(askInBrowser).toHaveBeenCalledWith(
+        { card_id: "plan-1", step: "seat-invite", scope_id: SCOPE },
+        { plan_id: plan.plan_id, step: "seat-invite" },
+      ),
+    );
+    expect(screen.getByText(/row is still Refused/)).toBeTruthy();
+    expect(screen.queryByText("Every step is done")).toBeNull();
+    noWord();
+
+    now = seatPlan("ran", "auto");
+    await turnEnds();
+    expect(
+      await screen.findByText(
+        "Done in your browser, not confirmed yet: Invited SRE's own account.",
+      ),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(reread).toContain(
+        "POST /setup/integrations/google_play/access/seats/sre/google_play/done",
+      ),
+    );
+    noWord();
+
+    now = seatPlan("ready", "auto");
+    await turnEnds();
+    expect(await screen.findByText("Every step is done")).toBeTruthy();
+    expect(screen.getByText("SRE works on Google Play at Operate.")).toBeTruthy();
+    expect(askForPlan).toHaveBeenCalledOnce();
+  } finally {
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
+// A STEP ITS BROWSER RUN DID IS CONFIRMED BY ITS CHECK IN EITHER MODE: walked
+// through, the company reader's step that a run ended done reads done in the
+// browser, not confirmed yet, offers no "I've done it" and is checked on its
+// own; a step at a vendor done by hand that nothing Crewlet runs can see
+// keeps "I've done it". Mutation: draw the person's word on a checked step
+// after its run, or leave it to their press, and this fails.
+test("walked through, a step its run did is checked on its own, and only a step done by hand asks the person's word", async () => {
+  const ranReader = (): AssistantPlanCard => ({
+    ...plan,
+    mode: "guide",
+    steps: plan.steps.map((s) =>
+      s.id === "reader"
+        ? {
+            ...s,
+            state: "checking",
+            watch: "check",
+            browser: { sites: ["play.google.com"], url: users },
+            run: { turn_id: "run-1", outcome: "done", said: "Invited the reader.", at: "" },
+          }
+        : s,
+    ),
+  });
+  call.mockImplementation(async () => ranReader());
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(ranReader(), true);
+    const reader = stepItem("Invite the company reader");
+    expect(
+      await within(reader).findByText(
+        "Done in your browser, not confirmed yet: Invited the reader.",
+      ),
+    ).toBeTruthy();
+    expect(within(reader).queryByRole("button", { name: /I've done it/ })).toBeNull();
+    await waitFor(() =>
+      expect(call.mock.calls.some(([r]) => r === "POST /assistant/cards/{id}/plan/check")).toBe(
+        true,
+      ),
+    );
+    cleanup();
+
+    const byHand: AssistantPlanCard = {
+      ...goal,
+      mode: "guide",
+      steps: goal.steps.map((s, i) => (i === 0 ? { ...s, state: "next" as const } : s)),
+    };
+    call.mockImplementation(async () => byHand);
+    draw(byHand);
+    const first = byHand.steps[0]!;
+    expect(first.kind === "outside" && first.check_spec === undefined && !first.watch).toBe(true);
+    expect(
+      await within(stepItem(first.title)).findByRole("button", { name: "I've done it" }),
+    ).toBeTruthy();
+  } finally {
     removeDesktop();
   }
 });

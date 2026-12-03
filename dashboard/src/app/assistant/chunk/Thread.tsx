@@ -92,6 +92,7 @@ import {
   isOpen,
   proposalOf,
   type ConversationView,
+  type StopCause,
   type TurnView,
 } from "./turn.ts";
 
@@ -165,6 +166,27 @@ export function consequenceOf(turn: TurnView): string {
   return uncertain
     ? "A change may have landed. Its card says where it stands."
     : "Nothing changed.";
+}
+
+/** Why a turn this tab stopped was stopped, in one line, by what stopped it. */
+const STOPPED_BY: Record<StopCause, string> = {
+  you: "You stopped it before it finished.",
+  plan_stopped: "The plan was stopped before it finished.",
+  plan_guided: "You switched to Walk me through it before it finished.",
+  step_reopened: "Its step was made current again before it finished.",
+};
+
+/**
+ * A stopped turn's line: why it stopped, what it left changed, and what
+ * picks it up. A STOP ALWAYS SAYS WHY: where this tab did not send it (a
+ * reload, another tab), it says only that it was stopped before it finished.
+ */
+export function stoppedLine(turn: TurnView): string {
+  const why = turn.stoppedBy ? STOPPED_BY[turn.stoppedBy] : "It was stopped before it finished.";
+  const next = turn.browser
+    ? "The step's Try again picks it up where it stands."
+    : "Ask again to pick it up where it stopped.";
+  return `Stopped. ${why} ${consequenceOf(turn)} ${next}`;
 }
 
 /** What an ended turn's foot copies: the answer as Markdown. */
@@ -343,9 +365,7 @@ function Turn({
       {thinking && !siteRun ? (
         <ThinkingIndicator status={thinking.status} elapsed={thinking.elapsed} />
       ) : null}
-      {turn.phase === "stopped" ? (
-        <ReplyProse text={`Stopped. ${consequenceOf(turn)}`} dimmed />
-      ) : null}
+      {turn.phase === "stopped" ? <ReplyProse text={stoppedLine(turn)} dimmed /> : null}
       {turn.error ? (
         <Callout
           variant="danger"
@@ -485,7 +505,7 @@ function announcement(turn: TurnView): string | null {
     case "completed":
       return "Answer ready";
     case "stopped":
-      return `Stopped. ${consequenceOf(turn)}`;
+      return stoppedLine(turn);
     case "failed":
       return turn.error?.message ?? `The answer failed. ${consequenceOf(turn)}`;
     default:

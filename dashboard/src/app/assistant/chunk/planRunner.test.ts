@@ -68,30 +68,31 @@ const facts = (over: Partial<StepFacts> = {}): StepFacts => ({
   ...over,
 });
 
-// EACH STEP IS THE RUNNER'S OR THE PERSON'S: a vendor step in reach is run in
-// the browser until a run did it, then watched where it has a check; a key the
-// app holds is saved, and a key step with none stays the runner's until that
-// is final (the app's list answered, no save of its own being confirmed),
-// then one it cannot do; a change is prepared or filled once; a step the plan
-// sees done is watched; and a value to paste, a change to approve and a step
-// only the person's word finishes are theirs. A run that found its step
-// already so finished it, as a done run did.
+// EVERY STEP IS THE RUNNER'S ON A PLAN LET ASK CREWLET DO (ADR-0186): a vendor
+// step in reach is run in the browser until a run did it, then confirmed by
+// its check, or for a step Crewlet reads, by reading its agent's identity
+// again; a key the app holds is saved, and a key step with none stays the
+// runner's until that is final; a change is prepared (a setup form's filled)
+// and then waits on its approval; a step in Crewlet that needs choices is
+// asked of Ask Crewlet; a step the plan sees done is watched. A run that found
+// its step already so finished it, as a done run did.
 // Mutation: watch a step with no watch, run again a step found already so,
-// save a key the app no longer holds,
-// hand a key step to the person before its list answered, or run a vendor
-// step out of reach, and this fails.
-test("the runner works only the steps it can, and leaves the rest to the person", () => {
-  const outside = step({ kind: "outside", watch: "check" });
+// hand a step that needs choices back to the person, or run a vendor step
+// out of reach, and this fails.
+test("the runner works each step, watches it, or says why it waits", () => {
+  const outside = step({ kind: "outside", watch: "check", field: "reader" });
   expect(runnerAct(outside, facts({ inReach: true }))).toEqual({ kind: "browser" });
-  expect(runnerAct(outside, facts())).toBeNull();
+  expect(runnerAct(outside, facts())).toEqual({ kind: "watch", by: "check" });
   const ran = { ...outside, run: { turn_id: "t", outcome: "done" as const, said: "", at: "" } };
-  expect(runnerAct(ran, facts({ inReach: true }))).toEqual({ kind: "watch" });
-  expect(runnerAct({ ...ran, watch: undefined }, facts({ inReach: true }))).toBeNull();
+  expect(runnerAct(ran, facts({ inReach: true }))).toEqual({ kind: "watch", by: "check" });
+  // A STEP CREWLET READS, done in the browser: its identity is read again.
+  expect(runnerAct({ ...ran, watch: "read" }, facts({ inReach: true }))).toEqual({
+    kind: "confirm",
+  });
   // A RUN THAT FOUND THE STEP ALREADY SO finished it as a done run did; one
   // that ended not done leaves it to run again.
   const already = { ...ran, run: { ...ran.run, outcome: "already" as const } };
-  expect(runnerAct(already, facts({ inReach: true }))).toEqual({ kind: "watch" });
-  expect(runnerAct({ ...already, watch: undefined }, facts({ inReach: true }))).toBeNull();
+  expect(runnerAct(already, facts({ inReach: true }))).toEqual({ kind: "watch", by: "check" });
   const undone = { ...ran, run: { ...ran.run, outcome: "not_done" as const } };
   expect(runnerAct(undone, facts({ inReach: true }))).toEqual({ kind: "browser" });
 
@@ -117,23 +118,107 @@ test("the runner works only the steps it can, and leaves the rest to the person"
     identity,
     saved: true,
   });
-  // A STEP NO BROWSER STEP HANDS A KEY TO is the person's, with its Open.
-  expect(runnerAct(key, facts())).toBeNull();
-  expect(runnerAct(step({}), facts())).toBeNull();
+  // A STEP READ IN PLACE is watched; ONE THAT NEEDS CHOICES is Ask Crewlet's.
+  expect(runnerAct(key, facts())).toEqual({ kind: "watch", by: "read" });
+  expect(runnerAct(step({}), facts())).toEqual({ kind: "ask" });
 
   const change = step({ kind: "change", change: { tool: "t", summary: "s" } });
   expect(runnerAct(change, facts())).toEqual({ kind: "prepare" });
-  expect(runnerAct(change, facts({ goal: false }))).toEqual({ kind: "fill" });
+  expect(runnerAct({ ...change, field: "enabled" }, facts({ goal: false }))).toEqual({
+    kind: "fill",
+  });
+  // AN AGENT'S GOAL ON A SETUP PLAN is prepared as a goal's change is.
+  expect(runnerAct(change, facts({ goal: false }))).toEqual({ kind: "prepare" });
   const proposed = {
     ...change,
     change: { ...change.change!, proposal_state: "proposed" as const },
   };
-  expect(runnerAct(proposed, facts())).toBeNull();
+  expect(runnerAct(proposed, facts())).toEqual({ kind: "approve" });
 
-  expect(runnerAct(step({ kind: "check", watch: "check" }), facts())).toEqual({ kind: "watch" });
-  expect(runnerAct(step({ kind: "check" }), facts())).toBeNull();
-  expect(runnerAct(step({ kind: "crewlet", watch: "read" }), facts())).toBeNull();
-  expect(runnerAct(step({ kind: "hand_off", watch: "check" }), facts())).toBeNull();
+  expect(runnerAct(step({ kind: "check", watch: "check" }), facts())).toEqual({
+    kind: "watch",
+    by: "check",
+  });
+  expect(runnerAct(step({ kind: "check", watch: "read" }), facts())).toEqual({
+    kind: "watch",
+    by: "read",
+  });
+});
+
+/** Every shape of step a plan draws, by its kind, words, check, run and key. */
+function everyStep(): AssistantPlanStep[] {
+  const kinds: AssistantPlanStep["kind"][] = [
+    "first",
+    "change",
+    "outside",
+    "crewlet",
+    "hand_off",
+    "check",
+    "wait",
+    "setup",
+  ];
+  const runs: AssistantPlanStep["run"][] = [
+    undefined,
+    ...(["done", "already", "not_done"] as const).map((outcome) => ({
+      turn_id: "t",
+      outcome,
+      said: "",
+      at: "",
+    })),
+  ];
+  const states = [undefined, "proposed", "approved", "applied", "declined", "failed"] as const;
+  const out: AssistantPlanStep[] = [];
+  for (const kind of kinds) {
+    for (const field of [undefined, "a_field"]) {
+      for (const watch of [undefined, "check", "read"] as const) {
+        for (const run of runs) {
+          for (const proposal_state of kind === "change" ? states : [undefined]) {
+            out.push(
+              step({
+                kind,
+                field,
+                watch,
+                run,
+                open: { label: "the page", screen: "integration", href: "#/" },
+                ...(kind === "change"
+                  ? { change: { tool: "t", summary: "s", proposal_state } }
+                  : {}),
+              }),
+            );
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// NO STEP IS HANDED BACK WITH THE PERSON'S BUTTONS ON A RUNNING PLAN: across
+// every kind and shape of step, in reach of the browser or not, with a key
+// held or not, the runner works it, watches it, or waits saying why in one
+// line, with at most one quiet way out; the person's word ("I've done it") is
+// that way out only for a step at a vendor no browser here reaches that
+// nothing Crewlet runs can see. Mutation: return nothing for a step in
+// Crewlet that needs choices, as the runner did, or offer the person's word
+// for a step Crewlet checks, and this fails.
+test("no step a running plan reaches is handed back with the person's buttons", () => {
+  for (const s of everyStep()) {
+    for (const at of [
+      facts(),
+      facts({ goal: false }),
+      facts({ inReach: true }),
+      facts({ identity }),
+      facts({ identity, held: file("app") }),
+    ]) {
+      const act = runnerAct(s, at);
+      const shape = `${s.kind} field=${s.field} watch=${s.watch} run=${s.run?.outcome} ${JSON.stringify(at)}`;
+      expect(act, shape).not.toBeNull();
+      if (act.kind === "wait") expect(act.why.length, shape).toBeGreaterThan(0);
+      if (act.kind === "wait" && act.way === "done") {
+        expect(s.kind === "outside" && !at.inReach && !s.watch && !s.field, shape).toBe(true);
+      }
+    }
+  }
 });
 
 // A STEP ACTS ONCE, AND AGAIN ONLY AT A PRESS FOR IT: nothing is claimed
