@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"strings"
 	"time"
@@ -444,6 +445,39 @@ func WidestPositionsRecords() []PositionsWidest {
 			past.MaxPeople = &over
 			_, _, err := f.SetOperatorLimits(ctx, past)
 			return err
+		},
+	})
+
+	series := coord.UsageTotalsSeries{
+		Source: coord.UsageTotalsMark{Value: escaped(coord.MaxUsageTotalsSource), MintedAt: widestAt},
+		Epoch:  coord.UsageTotalsMark{Value: plain(coord.MaxUsageTotalsEpoch), MintedAt: widestAt},
+	}
+	// THE EPOCH AT ITS WIDEST is the larger entry: every meter the contract
+	// admits, each at its longest name and largest total.
+	widestEpoch := series.Epoch
+	widestEpoch.Generation, widestEpoch.Sequence = math.MaxUint32, math.MaxUint64
+	widestEpoch.Totals = map[string]int64{}
+	for i := range coord.MaxUsageMeters {
+		widestEpoch.Totals[fmt.Sprintf("m%0*d", coord.MaxUsageMeterName-1, i)] = math.MaxInt64
+	}
+	writeEpoch := func(ctx context.Context, f coord.Fleet, epoch coord.UsageTotalsMark) error {
+		held, err := f.AgreeUsageTotals(ctx, series)
+		if err != nil {
+			return err
+		}
+		epoch.Version = held.Epoch.Version
+		_, _, err = f.SetUsageTotalsEpoch(ctx, epoch)
+		return err
+	}
+	add(PositionsWidest{Class: coord.UsageTotalsClass,
+		Key:   coord.UsageTotalsEntryKey(coord.UsageTotalsEpochEntry),
+		Bound: coord.SmallValueBytes, Record: widestEpoch,
+		Write: func(ctx context.Context, f coord.Fleet) error { return writeEpoch(ctx, f, widestEpoch) },
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := widestEpoch
+			past.Totals = maps.Clone(widestEpoch.Totals)
+			past.Totals["past"] = 1
+			return writeEpoch(ctx, f, past)
 		},
 	})
 

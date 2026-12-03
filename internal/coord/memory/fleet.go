@@ -188,6 +188,10 @@ type Fleet struct {
 	// operatorLimits is the company's operator limits, nil until written.
 	operatorLimits *coord.OperatorLimits
 
+	// usageTotals is the usage totals series by entry, each absent until
+	// minted.
+	usageTotals map[string]coord.UsageTotalsMark
+
 	// version is the one counter every versioned write draws from, sandbox
 	// runs, mailbox records, chat read records, trim holds and Home boards alike. Store-wide rather
 	// than per record, as a KV revision is, so a record deleted and created

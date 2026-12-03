@@ -528,6 +528,45 @@ func TestAForcedRestoreOntoTheNodesOwnBrokerReplacesEveryStream(t *testing.T) {
 	}
 }
 
+// A RESTORE MINTS THE USAGE TOTALS A NEW EPOCH AND KEEPS THEIR SOURCE, and a
+// boot and restart of the restored node move neither. Mutation: drop the
+// renewal from the restore.
+func TestARestoreMintsTheUsageTotalsANewEpochAndKeepsTheirSource(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e := mixedNode(t)
+	before, err := e.Backends().Fleet.AgreeUsageTotals(ctx, coord.MintUsageTotalsSeries(time.Now()))
+	if err != nil {
+		t.Fatalf("agree the usage totals series: %v", err)
+	}
+	dir, _ := backUp(t, e)
+	boot := *e.boot
+	e.Stop(context.Background())
+
+	target := restoreTarget(t, boot)
+	report, err := Restore(ctx, target, RestoreOptions{From: dir})
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if report.BackupUsageTotalsEpoch != before.Epoch.Value || report.UsageTotalsEpoch == "" ||
+		report.UsageTotalsEpoch == before.Epoch.Value {
+		t.Fatalf("the restore reports epoch %q replacing %q, want a new one replacing the backup's %q",
+			report.UsageTotalsEpoch, report.BackupUsageTotalsEpoch, before.Epoch.Value)
+	}
+	for _, step := range []string{"boot", "restart"} {
+		restored, err := New(ctx, Options{Bootstrap: target, Company: directoryConfig(t)})
+		if err != nil {
+			t.Fatalf("%s the restored node: %v", step, err)
+		}
+		series, err := restored.Backends().Fleet.AgreeUsageTotals(ctx, coord.MintUsageTotalsSeries(time.Now()))
+		restored.Stop(context.Background())
+		if err != nil || series.Source.Value != before.Source.Value || series.Epoch.Value != report.UsageTotalsEpoch {
+			t.Fatalf("after the %s the series is %+v (%v), want source %q and the restore's epoch %q", step,
+				series, err, before.Source.Value, report.UsageTotalsEpoch)
+		}
+	}
+}
+
 // A RESTORE INTO A STORE DIRECTORY THAT DOES NOT EXIST YET takes both store
 // locks, the node's and the replicated estate's in the one new directory, and
 // the node boots; a restore -rename-node boots it under its new id.

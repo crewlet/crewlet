@@ -340,7 +340,10 @@ It restores, a line of progress for each step:
    every node would refuse to boot against the new one. The restore points the
    record at the configured store and says so, whether the record came back
    with the backup's streams or with the cluster's own restore.
-5. **The store files**: each copied beside its destination, checked, opened,
+5. **The usage totals' epoch**: the restored [usage totals](operate.md#usage-totals)
+   are the backup's, older than any reported since, so the restore mints them
+   a new epoch in the coordination store and says so. Their source stays.
+6. **The store files**: each copied beside its destination, checked, opened,
    then renamed into place with no stale `-wal` beside it. Then the marker is
    removed.
 
@@ -415,6 +418,21 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
   restored under a running fleet hands out epochs live leaseholders outrank.
   With every node down, restore store files and stream estate from the *same*
   backup set, then start everything.
+- **Renew the usage totals' epoch** before any node starts, since the restored
+  [usage totals](operate.md#usage-totals) are the backup's:
+  `nats kv purge crewlet_statelog_positions usage_totals.epoch`. The first read
+  of the totals mints a new one; their source stays. The purge is required:
+  the coordination store comes back from the same backup set, the epoch's
+  largest answered totals with it, so nothing detects a purge skipped. The
+  engine detects only totals that went back under an epoch whose largest
+  answered totals survived, such as a usage log restored on its own beside a
+  coordination store that was not: the first node whose usage copy has applied
+  that log on the same generation as far as those totals were read at, yet
+  holds less, mints a new epoch and logs `operate_usage_totals_went_back`.
+  After a [re-anchor](retention.md#re-anchoring-a-recreated-or-restored-log) of
+  the usage log the copies are on a new generation and nothing is detected:
+  the answers hold at the old largest totals, meter by meter, until the usage
+  since passes them.
 - **Keep node identity.** An embedded member's replicas are placed by server
   name, the node's resolved id (`node.id`, else `CREWLET_NODE_ID`). A node
   restored under a fresh name is a new peer, its old replicas are orphaned, and

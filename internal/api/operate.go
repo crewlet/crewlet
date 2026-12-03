@@ -90,6 +90,7 @@ const (
 	FeatureOperateDrain        OperateFeature = "operate.drain"
 	FeatureOperateStopBoxes    OperateFeature = "operate.stop_boxes"
 	FeatureOperateLimits       OperateFeature = "operate.limits"
+	FeatureOperateUsageTotals  OperateFeature = "operate.usage_totals"
 )
 
 // operateFeatures is every feature this build serves, in the order the
@@ -98,7 +99,7 @@ var operateFeatures = []OperateFeature{
 	FeatureOperateHealth, FeatureOperateRevision, FeatureOperateFleet,
 	FeatureOperateIntegrations, FeatureOperateUsage, FeatureOperateMembers,
 	FeatureOperateSchedule, FeatureOperateBackup, FeatureOperateDrain,
-	FeatureOperateStopBoxes, FeatureOperateLimits,
+	FeatureOperateStopBoxes, FeatureOperateLimits, FeatureOperateUsageTotals,
 }
 
 // CapabilitiesSchema is the capabilities document's own version. Fields are
@@ -140,6 +141,9 @@ type OperateSources struct {
 	// Limits is the company's operator limits record
 	// ([coord.OperatorLimitsRecords]), written here and nowhere else.
 	Limits coord.OperatorLimitsRecords
+	// Totals is the series the usage totals are counted in
+	// ([coord.UsageTotalsRecords]).
+	Totals coord.UsageTotalsRecords
 }
 
 // operateDocument is the active company document and its revision, redacted.
@@ -171,6 +175,7 @@ func (s OperateSources) missing() []string {
 		{"Operate.People", s.People == nil},
 		{"Operate.Node", s.Node == nil},
 		{"Operate.Limits", s.Limits == nil},
+		{"Operate.Totals", s.Totals == nil},
 	} {
 		if field.absent {
 			names = append(names, "Options."+field.name)
@@ -278,6 +283,7 @@ func (a *App) operateV1(mount func(string, http.HandlerFunc)) {
 	mount("GET "+v+"fleet", a.serveOperateFleet)
 	mount("GET "+v+"integrations", a.serveOperateIntegrations)
 	mount("GET "+v+"usage", a.serveOperateUsage)
+	mount("GET "+v+"usage/totals", a.serveOperateUsageTotals)
 	mount("GET "+v+"members", a.serveOperateMembers)
 	mount("GET "+v+"schedule", a.serveOperateSchedule)
 	mount("POST "+v+"backup", a.serveOperateBackup)

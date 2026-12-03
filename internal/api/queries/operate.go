@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/tokens"
+	"github.com/crewlet/crewlet/internal/usage"
 )
 
 // The operate surface's reads (internal/api's operate.go): answers this package
@@ -97,6 +98,20 @@ func (s Sources) DailyUsage(ctx context.Context, query url.Values) (CompanyUsage
 	}
 	slices.SortFunc(out.Days, func(a, b UsageDay) int { return cmp.Compare(a.Day, b.Day) })
 	return out, nil
+}
+
+// UsageTotals is every node-day's meters the replicated estate holds, summed
+// (internal/usage's [usage.MeterTotals]) and the usage log position the copy
+// that summed them had applied.
+func (s Sources) UsageTotals(ctx context.Context) (usage.Totals, error) {
+	if s.Usage == nil {
+		return usage.Totals{}, fmt.Errorf("%w: this node reads no usage domain", ErrUnavailable)
+	}
+	m, err := s.Usage.MeterTotals(ctx)
+	if err != nil {
+		return usage.Totals{}, usageErr(err)
+	}
+	return m, nil
 }
 
 // NextScheduleFire is the soonest instant any of the company's schedules fires

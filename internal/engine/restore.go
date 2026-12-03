@@ -9,11 +9,13 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -101,6 +103,10 @@ type RestoreReport struct {
 	// MovedObjectStore is the object store the backup's record named, when
 	// the restore pointed that record at this node's store instead.
 	MovedObjectStore string
+	// UsageTotalsEpoch is the epoch the restore minted for the usage totals,
+	// which go back to the backup's; BackupUsageTotalsEpoch is the one the
+	// restored record held, empty where it held none.
+	UsageTotalsEpoch, BackupUsageTotalsEpoch string
 }
 
 // RestoreMarker is the file a restore writes beside the node's store before
@@ -126,7 +132,7 @@ func refuseUnfinishedRestore(b *config.Bootstrap) error {
 // id, keyring), verifies the whole backup and that it fits, refuses a node
 // already holding a company unless forced, reaches the object store and the
 // broker, and only then writes: the marker, the objects, the streams, the
-// object store's record and, last, the store files. docs/guides/backup.md,
+// object store's record, the usage totals' epoch and, last, the store files. docs/guides/backup.md,
 // "Restoring", is the procedure.
 //
 // THE NODE'S STORE LOCKS ARE HELD THROUGHOUT and its broker's directory lock
@@ -264,7 +270,8 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 	return report, nil
 }
 
-// restoreAll restores the objects, the streams and the object store's record.
+// restoreAll restores the objects, the streams and the object store's record,
+// and mints the usage totals a new epoch.
 func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, report *RestoreReport,
 	objects objstore.Backend, broker *jetstream.Coordination, replace []string, progress backup.Progress) error {
 	var err error
@@ -294,7 +301,30 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 		progress.Say("pointed the fleet's object store record at %s (the backup named %s)",
 			b.Store.Objects.Identity(), report.MovedObjectStore)
 	}
+	if report.UsageTotalsEpoch, report.BackupUsageTotalsEpoch, err = renewUsageTotalsEpoch(ctx, b,
+		broker); err != nil {
+		return err
+	}
+	progress.Say("minted the usage totals epoch %s: the totals are the backup's again", report.UsageTotalsEpoch)
 	return nil
+}
+
+// renewUsageTotalsEpoch mints the usage totals a new epoch, since a restore
+// takes them back to the backup's (ADR-0190), and answers it with the one the
+// restored record held.
+func renewUsageTotalsEpoch(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination) (
+	minted, previous string, err error) {
+	openCtx, cancel := context.WithTimeout(ctx, jsprovision.Clustered(clusteredStream(b)).SequenceBudget())
+	defer cancel()
+	fleet, err := kv.OpenFleet(openCtx, broker.JetStream(), coordinationStoresOf(b).fleet)
+	if err != nil {
+		return "", "", fmt.Errorf("engine: open the restored fleet store: %w", err)
+	}
+	next := coord.MintUsageTotalsSeries(time.Now()).Epoch
+	if previous, err = fleet.RenewUsageTotalsEpoch(ctx, next); err != nil {
+		return "", "", fmt.Errorf("engine: mint the usage totals a new epoch: %w", err)
+	}
+	return next.Value, previous, nil
 }
 
 // writeMarker writes [RestoreMarker], naming the backup it came from.

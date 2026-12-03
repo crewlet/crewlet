@@ -135,6 +135,19 @@ func (l *loopback) sent() int {
 	return len(l.requests)
 }
 
+// sentOf is every request about an object of kind, in order.
+func (l *loopback) sentOf(kind usage.Kind) []statelog.Request {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []statelog.Request
+	for _, r := range l.requests {
+		if r.Subject.Kind == string(kind) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // applyRecord runs the shipped applier over one record in one transaction, as
 // the framework's loop does.
 func applyRecord(ctx context.Context, db *store.DB, rec statelog.Record) error {
@@ -180,6 +193,7 @@ func dump(t *testing.T, db *store.DB) map[string][]string {
 		"usage_tool_calls":          "day, node, agent_id, server, tool",
 		"usage_repo_read_days":      "day, node, repo_id",
 		"usage_repo_reads":          "day, node, repo_id, principal_kind, principal, via, seat",
+		"usage_meter_days":          "day, node",
 	}
 	out := map[string][]string{}
 	if err := db.Replicated().Read(t.Context(), func(tx *sql.Tx) error {
