@@ -977,10 +977,15 @@ export function Plan({
     reread.current.add(step);
     if (!seat || setup === null) return;
     try {
-      await accessApi.act(setup, seat.handle, seat.lane, "done");
+      await accessApi.act(setup, seat.handle, seat.lane, "done", undefined, {
+        stepUpRequestedBy: `Requested by Ask Crewlet to check ${seat.name}'s own account at ${seat.lane_name}`,
+      });
       noteFailed(plan.plan_id, step, null);
     } catch (err) {
-      noteFailed(plan.plan_id, step, refusalWords(err));
+      // A SYNC ALREADY UNDER WAY reads the identity anyway: the watch goes on.
+      if (!(err instanceof RestError && err.status === 409)) {
+        noteFailed(plan.plan_id, step, refusalWords(err));
+      }
     }
   }
 
