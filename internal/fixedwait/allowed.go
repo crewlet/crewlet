@@ -1199,8 +1199,6 @@ var allowed = []Entry{
 	{File: "internal/nativelib/lock_test.go", Func: "TestALockThatCannotBeTakenIsGivenUpAtOnce", ElapsedBound: 1, Piece: 9},
 	{File: "internal/nativelib/lock_test.go", Func: "TestDebrisAtTheLockPathIsCleared", ElapsedBound: 1, Piece: 9},
 	{File: "internal/store/txcontext_test.go", Func: "TestACommitOnAnEndedContextReportsTheContext", ExemptWait: 1, ExemptElapsed: 1, Piece: 9},
-	{File: "internal/store/usagekept_internal_test.go", Func: "TestAnInFlightBacklogDoesNotSlowAUsageCount", ElapsedBound: 1, Piece: 9},
-	{File: "internal/store/usagekept_internal_test.go", Func: "TestAnInFlightBacklogDoesNotSlowTheKeptRows", ElapsedBound: 1, Piece: 9},
 	{File: "internal/store/writequeue_internal_test.go", Func: "waitForWaiters", ExemptWait: 1, ExemptElapsed: 1, Piece: 9},
 	{File: "internal/toolsession/toolsession_test.go", Func: "TestAnActivationsAnswerWaitsForTheClientsRelist", PositiveDeadline: 1, ElapsedBound: 2, Piece: 10},
 	{File: "internal/toolsession/toolsession_test.go", Func: "TestRetiringWaitsForARunningCallAndLeavesNoSocket", NegativeWindow: 1, ExemptWait: 1, Piece: 10},

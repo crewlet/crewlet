@@ -3,7 +3,9 @@ package store
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -45,36 +47,7 @@ func TestEveryUsageCountSeeksItsWindow(t *testing.T) {
 		{"the superseded fires", usageSupersededSQL},
 	} {
 		query, args := s.sql(w)
-		plan := planOf(t, db, query, args)
-		logSteps, probes := 0, 0
-		for _, step := range strings.Split(plan, "\n") {
-			switch {
-			case scansLog(step), strings.HasPrefix(step, "SCAN custody_"),
-				strings.HasPrefix(step, "SCAN u"), strings.Contains(step, "LIST SUBQUERY"),
-				strings.Contains(step, "custody_unsettled_rows") && !strings.HasPrefix(step, "SEARCH u "):
-				t.Errorf("%s: the plan is %q — step %q walks what it should seek", s.name, plan, step)
-			case strings.HasPrefix(step, "SEARCH e ") || strings.HasPrefix(step, "SEARCH crewlet_events"):
-				logSteps++
-				if !strings.Contains(step, "event_time>") || !strings.Contains(step, "event_time<") {
-					t.Errorf("%s: the plan is %q — step %q does not seek the window, so it "+
-						"walks every row of its kind the log holds", s.name, plan, step)
-				}
-			case strings.HasPrefix(step, "SEARCH u "):
-				probes++
-				if !strings.Contains(step, "(row_time=? AND row_id=?)") {
-					t.Errorf("%s: the plan is %q — step %q does not probe the in-flight "+
-						"key by the row's identity", s.name, plan, step)
-				}
-			}
-		}
-		if logSteps == 0 {
-			t.Errorf("%s: the plan is %q — it never seeks the log", s.name, plan)
-		}
-		if probes != logSteps {
-			t.Errorf("%s: the plan is %q — %d step(s) read the log and %d probe the "+
-				"batches in flight, so a batch two nodes hold is in both their days",
-				s.name, plan, logSteps, probes)
-		}
+		seeksWindowProbingEachRow(t, s.name, planOf(t, db, query, args))
 	}
 
 	// THE RECORDS OF A TURN WHOSE END STATES NO TALLY are found by the turn
@@ -145,12 +118,12 @@ func TestEveryUsageCountSeeksItsWindow(t *testing.T) {
 
 // AN IN-FLIGHT BATCH COSTS A COUNT A PROBE PER ROW, HOWEVER LARGE IT IS.
 //
-// What the plan above promises, measured: the fingerprint of a busy day beside
-// a backlog a coordination outage leaves — fifty thousand identities — takes
-// about what it takes beside none, where a `NOT IN` list over the batches'
-// JSON took seconds (measured).
-// The bound is generous on purpose (a loaded runner is not a benchmark): the
-// list's cost was two orders of magnitude over it.
+// Beside the backlog a coordination outage leaves (fifty thousand identities),
+// the fingerprint of a busy day counts the day's rows, and its plan on that
+// database still seeks the window and probes the in-flight key per row
+// ([TestEveryUsageCountSeeksItsWindow]), where a `NOT IN` list over the batches'
+// JSON took seconds. The plan decides it: one call timed on a loaded runner
+// measured the runner. Mutation: those of the case above, each red here.
 func TestAnInFlightBacklogDoesNotSlowAUsageCount(t *testing.T) {
 	t.Parallel()
 	db, err := OpenNode(t.Context(), filepath.Join(t.TempDir(), "node.db"), Options{})
@@ -186,15 +159,16 @@ func TestAnInFlightBacklogDoesNotSlowAUsageCount(t *testing.T) {
 			fmt.Sprintf("x-%d", i)}
 	})
 	query, args := usageMarkSQL(UsageWindow{Start: day.Add(-time.Hour), End: now()})
-	start := time.Now()
 	var count, newest int64
 	if err := db.sql.QueryRowContext(t.Context(), query, args...).Scan(&count, &newest); err != nil {
 		t.Fatal(err)
 	}
-	if took := time.Since(start); took > 500*time.Millisecond || count != 5000 {
-		t.Fatalf("the fingerprint beside fifty thousand identities in flight took %v and "+
-			"counted %d rows — want the day's 5000 in a probe per row", took, count)
+	if count != 5000 {
+		t.Fatalf("the fingerprint beside fifty thousand identities in flight counted %d rows, "+
+			"want the day's 5000", count)
 	}
+	seeksWindowProbingEachRow(t, "the fingerprint beside fifty thousand identities in flight",
+		planOf(t, db, query, args))
 }
 
 // AND A FLEET READ'S KEPT ROWS COST THE ROWS NAMED, NOT THE BACKLOG.
@@ -203,13 +177,26 @@ func TestAnInFlightBacklogDoesNotSlowAUsageCount(t *testing.T) {
 // keeps ([EventLog.KeptRows]). Read whole into a set beside the rows named, the
 // in-flight table cost each such read about 170 ms beside the fifty thousand
 // identities a coordination outage leaves; probed from each row named, the
-// answer is the same for a millisecond. The bound is generous for the reason
-// the one above is.
+// answer is the same for a millisecond. So beside that backlog the read answers
+// both rows named with ONE statement on the in-flight table, [keptSQL]'s, whose
+// plan there probes it per row: what it runs decides, not a clock.
 //
-// Mutation: read the in-flight table whole again, and this goes red on time.
+// Mutation: read the in-flight table whole again, and this goes red.
 func TestAnInFlightBacklogDoesNotSlowTheKeptRows(t *testing.T) {
 	t.Parallel()
-	db, err := OpenNode(t.Context(), filepath.Join(t.TempDir(), "node.db"), Options{})
+	var (
+		mu  sync.Mutex
+		ran []string
+	)
+	hooks := &driverHooks{query: func(q string) error {
+		if strings.Contains(q, "custody_unsettled_rows") {
+			mu.Lock()
+			ran = append(ran, q)
+			mu.Unlock()
+		}
+		return nil
+	}}
+	db, err := OpenNode(t.Context(), filepath.Join(t.TempDir(), "node.db"), Options{WrapDriver: hooks.wrap})
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -237,15 +224,30 @@ func TestAnInFlightBacklogDoesNotSlowTheKeptRows(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	start := time.Now()
+	mu.Lock()
+	ran = nil
+	mu.Unlock()
 	kept, err := db.Events().KeptRows(t.Context(), named)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if took := time.Since(start); took > 50*time.Millisecond || len(kept) != 2 {
+	mu.Lock()
+	statements := slices.Clone(ran)
+	mu.Unlock()
+	if len(kept) != 2 {
 		t.Fatalf("the kept rows of two named beside fifty thousand identities in flight "+
-			"took %v and answered %d — want both in a probe per row named", took, len(kept))
+			"answered %d, want both", len(kept))
 	}
+	query, args, err := keptSQL(named)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(statements) != 1 || statements[0] != query {
+		t.Fatalf("the kept rows ran %d statement(s) on the in-flight table, want keptSQL's "+
+			"one: %q", len(statements), statements)
+	}
+	probesInFlightPerRow(t, "the kept rows beside fifty thousand identities in flight",
+		planOf(t, db, query, args))
 }
 
 // scansLog reports a plan step that walks the event log rather than seeking it.
@@ -262,4 +264,54 @@ func scansAnyLog(plan string) bool {
 		}
 	}
 	return false
+}
+
+// seeksWindowProbingEachRow holds a usage count's plan to seeking its window
+// and probing the in-flight key once per log step, walking neither.
+func seeksWindowProbingEachRow(t *testing.T, name, plan string) {
+	t.Helper()
+	logSteps, probes := 0, 0
+	for _, step := range strings.Split(plan, "\n") {
+		switch {
+		case scansLog(step), strings.HasPrefix(step, "SCAN custody_"),
+			strings.HasPrefix(step, "SCAN u"), strings.Contains(step, "LIST SUBQUERY"),
+			strings.Contains(step, "custody_unsettled_rows") && !strings.HasPrefix(step, "SEARCH u "):
+			t.Errorf("%s: the plan is %q — step %q walks what it should seek", name, plan, step)
+		case strings.HasPrefix(step, "SEARCH e ") || strings.HasPrefix(step, "SEARCH crewlet_events"):
+			logSteps++
+			if !strings.Contains(step, "event_time>") || !strings.Contains(step, "event_time<") {
+				t.Errorf("%s: the plan is %q — step %q does not seek the window, so it "+
+					"walks every row of its kind the log holds", name, plan, step)
+			}
+		case strings.HasPrefix(step, "SEARCH u "):
+			probes++
+			if !strings.Contains(step, "(row_time=? AND row_id=?)") {
+				t.Errorf("%s: the plan is %q — step %q does not probe the in-flight "+
+					"key by the row's identity", name, plan, step)
+			}
+		}
+	}
+	if logSteps == 0 {
+		t.Errorf("%s: the plan is %q — it never seeks the log", name, plan)
+	}
+	if probes != logSteps {
+		t.Errorf("%s: the plan is %q — %d step(s) read the log and %d probe the "+
+			"batches in flight, so a batch two nodes hold is in both their days",
+			name, plan, logSteps, probes)
+	}
+}
+
+// probesInFlightPerRow holds the kept rows' plan to probing the in-flight key
+// from each row named, never reading the in-flight table whole.
+func probesInFlightPerRow(t *testing.T, name, plan string) {
+	t.Helper()
+	if !strings.Contains(plan, "SEARCH u USING COVERING INDEX") {
+		t.Errorf("%s: the plan is %q — it does not probe the in-flight key from the rows named",
+			name, plan)
+	}
+	for _, step := range strings.Split(plan, "\n") {
+		if strings.HasPrefix(step, "SCAN u") || strings.HasPrefix(step, "SCAN custody_unsettled_rows") {
+			t.Errorf("%s: the plan is %q — step %q reads the in-flight table whole", name, plan, step)
+		}
+	}
 }
