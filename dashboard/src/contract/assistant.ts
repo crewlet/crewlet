@@ -800,6 +800,30 @@ export interface AssistantPlanCard {
   proceeded?: number;
   /** How many moves the plan has recorded: an answer older than one drawn is not drawn. */
   version?: number;
+  /** The agent a setup plan sets the integration up for, the person's goal; absent for none. */
+  seat?: AssistantPlanSeat;
+  /** What the plan is for and whether it holds now, as the engine reads it. */
+  goal?: AssistantPlanGoal;
+}
+
+/** One agent's access a setup plan reaches for, bound by the engine. */
+interface AssistantPlanSeat {
+  handle: string;
+  name: string;
+  lane: string;
+  /** The lane's vendor, by its own name ("Google Play"). */
+  lane_name: string;
+  /** The level the person's words settle, by id and name; absent where none is settled yet. */
+  level?: string;
+  level_name?: string;
+}
+
+/** A plan's goal as the engine reads it now. */
+interface AssistantPlanGoal {
+  said: string;
+  met: boolean;
+  /** What still blocks the goal, in one line; absent once it holds. */
+  blocks?: string;
 }
 
 /** What one revision of a goal plan changed, and why. */
@@ -901,6 +925,8 @@ export interface AssistantPlanRun {
   at: string;
   /** The identity the step's upload page kept when a done run ended, which the new one replaces. */
   replaces?: string;
+  /** Which run of the step since it was last made current this was, from 1. */
+  attempt: number;
 }
 
 /** How a browser run ended its step: done, not done, or found already so. */
@@ -925,6 +951,17 @@ export const ASSISTANT_PLAN_LABEL_GUIDE = "Walk me through it";
 export const ASSISTANT_PLAN_LABEL_CONTINUE = "Continue";
 export const ASSISTANT_PLAN_LABEL_RETRY = "Try again";
 export const ASSISTANT_PLAN_LABEL_REOPEN = "Do it again";
+
+/**
+ * How many browser runs of one step the runner starts by itself: its first,
+ * and one more where a check after a finished run reads the step missing.
+ */
+export const ASSISTANT_PLAN_RUNS_BY_ITSELF = 2;
+/**
+ * How long the runner watches a step done in the browser, or a change
+ * applied, that no check confirms, before it asks the person, in milliseconds.
+ */
+export const ASSISTANT_PLAN_WATCH_ASK_AFTER_MS = 600000;
 
 /** A value the person copies to the vendor. */
 interface AssistantPlanCopy {

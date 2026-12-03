@@ -94,6 +94,7 @@ import {
   type ConversationView,
   type DecisionRefusal,
   type SendRefusal,
+  type StopCause,
   type TurnEvent,
 } from "./turn.ts";
 
@@ -832,6 +833,15 @@ export function holdsMessages(): boolean {
   return turn !== null && turn.phase !== "awaiting_approval";
 }
 
+/**
+ * [holdsMessages], as a value a component re-renders on: a plan's runner
+ * starts no answer of its own while the conversation holds one, and starts
+ * it once that answer ends, as a queued message is sent.
+ */
+export function useHoldsMessages(): boolean {
+  return useSyncExternalStore(subscribe, holdsMessages, () => false);
+}
+
 /** Why `images` and `text` cannot be added to `held`, or null where they can. */
 function joinRefusal(held: QueuedMessage, text: string, images: number): string | null {
   if (held.editing) return "Save or cancel your edit of the waiting message first";
@@ -1138,8 +1148,8 @@ export async function stop(): Promise<void> {
  * run its plan took back (Walk me through it, or the plan stopped), which the engine
  * already ended and answers as stopped.
  */
-export async function stopTurn(turnId: string): Promise<void> {
-  dispatch({ type: "stopping", turnId });
+export async function stopTurn(turnId: string, cause: StopCause = "you"): Promise<void> {
+  dispatch({ type: "stopping", turnId, cause });
   // THE APP'S BROWSER STOPS WITH THE TURN: a step it was working is ended
   // there, beside the engine taking back a call no tab has claimed.
   void endScopesOf(turnId);

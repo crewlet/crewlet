@@ -726,7 +726,7 @@ export function AskThread({
               ask: (question) => a.ask(question),
               askInBrowser: (request, step) => a.askInBrowser(request, step),
               askForPlan: (question) => a.askForPlan(question),
-              stopRun: (turnId) => void stopTurn(turnId),
+              stopRun: (turnId, cause) => void stopTurn(turnId, cause),
               undo: undoAction,
             }}
             retryDisabledReason={a.disabledReason}

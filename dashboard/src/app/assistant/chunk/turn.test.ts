@@ -397,7 +397,7 @@ describe("one row per move of the state machine", () => {
   });
 
   test("any open, Stop: stopping until the engine answers, then stopped", () => {
-    const stopping = after(...SENT, { type: "stopping", turnId: TURN });
+    const stopping = after(...SENT, { type: "stopping", turnId: TURN, cause: "you" });
     expect(stopping.turns[0]!.stopping).toBe(true);
     expect(phase(stopping)).toBe("thinking");
     const stopped = reduce(stopping, { type: "stopped", turnId: TURN, state: "stopped" });
@@ -408,7 +408,7 @@ describe("one row per move of the state machine", () => {
   test("a stop that failed is not a stopped turn", () => {
     const view = after(
       ...SENT,
-      { type: "stopping", turnId: TURN },
+      { type: "stopping", turnId: TURN, cause: "you" },
       { type: "stop_failed", turnId: TURN },
     );
     expect(view.turns[0]!.stopping).toBe(false);

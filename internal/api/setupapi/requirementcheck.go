@@ -152,13 +152,22 @@ func (s *Service) judgeIdentity(ctx context.Context, q AccessQuery, req setup.Re
 	if err != nil {
 		return StepMissing, "Crewlet could not read the company's access just now; check again in a moment."
 	}
+	// THE READER'S OWN LISTING DECIDES, never the document's list: a reader
+	// invited to an account that holds none of the company's entries (or to
+	// another account) lists nothing, whatever the document names.
 	for _, o := range answer.Options {
+		listed := o.Listing()
+		missing := slices.DeleteFunc(slices.Clone(o.Scope), func(e string) bool { return slices.Contains(listed, e) })
 		switch {
 		case o.ScopeUnlisted != "":
 			return StepMissing, o.ScopeUnlisted
-		case len(o.Scope) > 0:
-			return StepDone, id.Email + " reaches " + words.Count(len(o.Scope), "entry", "entries") + "."
+		case len(listed) > 0 && o.ScopeDocument && len(missing) > 0:
+			return StepMissing, id.Email + " reaches " + words.Count(len(listed), "entry", "entries") +
+				", but not " + words.And(missing) + ", which the company document names."
+		case len(listed) > 0:
+			return StepDone, id.Email + " reaches " + words.Count(len(listed), "entry", "entries") + "."
 		}
 	}
-	return StepMissing, id.Email + " reaches nothing yet: it does not hold " + id.Role.Name + "."
+	return StepMissing, id.Email + " reaches nothing yet: it does not hold " + id.Role.Name + ", or the " +
+		"account it was invited to holds none of the company's entries."
 }

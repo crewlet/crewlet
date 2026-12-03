@@ -95,6 +95,7 @@ import {
   proposalOf,
   usedBrowser,
   type ProposalLocal,
+  type StopCause,
   type TurnPhase,
   type TurnView,
 } from "./turn.ts";
@@ -600,7 +601,7 @@ export interface CardHandlers extends ProposalHandlers {
    * End a plan step's browser run its plan took back (Walk me through it, or
    * the plan stopped): the app's page there ends, and the run is drawn stopped.
    */
-  stopRun?: (turnId: string) => void;
+  stopRun?: (turnId: string, cause: StopCause) => void;
   /** Undo a page change from its receipt. */
   undo: (actionId: string) => void;
 }
@@ -1158,11 +1159,28 @@ export function RunInStep({
         </Callout>
       ) : turn.phase === "stopped" || turn.phase === "expired" ? (
         <Callout variant="neutral" title="Stopped in your browser">
-          Nothing more was done there.
+          {runStopped(turn)}
         </Callout>
       ) : null}
     </span>
   );
+}
+
+/** Why a plan step's run stopped, in one line, and what picks the step up. */
+function runStopped(turn: TurnView): string {
+  const why =
+    turn.phase === "expired"
+      ? "It waited past its time."
+      : turn.stoppedBy === "plan_stopped"
+        ? "The plan was stopped."
+        : turn.stoppedBy === "plan_guided"
+          ? "You switched to Walk me through it."
+          : turn.stoppedBy === "step_reopened"
+            ? "Its step was made current again."
+            : turn.stoppedBy === "you"
+              ? "You stopped it."
+              : "It was stopped before it finished.";
+  return `${why} Nothing more was done there; the step's Try again picks it up.`;
 }
 
 /** One card of an answer, drawn as the design system's component for its kind. */

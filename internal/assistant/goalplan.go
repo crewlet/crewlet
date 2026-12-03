@@ -3,6 +3,7 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/plan"
+	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -263,6 +265,15 @@ func (s *surface) recordRevision(ctx context.Context, card wire.PlanCard, change
 			if st.Mode == wire.PlanAuto && st.Proceeded < card.Revision {
 				plan.Hold(st, changed...)
 			}
+			// A SEAT STEP A SETUP PLAN'S REVISION REPLACED is never named again
+			// ([plan.SeatStepsOf]): what was recorded of it goes with it.
+			if card.Source == wire.PlanFromSetup && card.Revised != nil {
+				for _, d := range card.Revised.Dropped {
+					if plan.IsSeatStep(d.ID) {
+						plan.ForgetSteps(st, d.ID)
+					}
+				}
+			}
 			kept := plan.CloneState(*st)
 			stored = &kept
 			return nil
@@ -297,6 +308,58 @@ type planStepHooks struct {
 	notNeeded func(ctx context.Context) error
 }
 
+// withdrawReplaced declines each of ids' proposals still waiting on the
+// person, under the turn's operation: the plan step it was prepared for no
+// longer carries its change (a seat goal's revision replaced the step, or the
+// change moved since), so neither the step nor the proposal's own card may
+// apply it (ADR-0186). One already decided is left as it is, and the plan
+// reads what it changed from what is set up now. Each withdrawn card is
+// redrawn declined in place and its turn's waiting step settles with it. A
+// withdrawal that does not land is the answer: nothing is drawn over a
+// proposal that can still be approved.
+func (s *surface) withdrawReplaced(ctx context.Context, t assistantdomain.Transcript, ids []uuid.UUID) error {
+	for _, id := range ids {
+		i := slices.IndexFunc(t.Proposals, func(p assistantdomain.Proposal) bool { return p.ID == id })
+		if i < 0 || t.Proposals[i].State != wire.ProposalProposed {
+			continue
+		}
+		p := t.Proposals[i]
+		w := s.t.write().Step("withdraw", id.String())
+		err := s.t.svc.records.WithdrawProposal(ctx, w, id)
+		var decided *assistantdomain.AlreadyDecided
+		switch {
+		case errors.As(err, &decided):
+			continue
+		case err != nil:
+			return fmt.Errorf("withdraw proposal %s: %w", id, err)
+		}
+		s.t.svc.settleWaiting(ctx, w, waitingSteps(t, p.Turn), wire.ProposalDeclined, nil, "", nil)
+		if err := s.t.svc.showProposal(ctx, s.t, id, proposal.CardAt(p, wire.ProposalDeclined, nil, nil)); err != nil {
+			s.t.svc.log.WarnContext(ctx, "assistant_withdrawn_card_unshown", "turn", s.t.id, "proposal", id,
+				"error", redact.Secrets(err.Error()),
+				"detail", "the proposal is declined; its card reads so on the next read")
+		}
+	}
+	return nil
+}
+
+// notWithdrawn ends a plan call whose replaced proposal could not be
+// withdrawn: nothing is drawn or prepared, and the model tells the person.
+func (s *surface) notWithdrawn(ctx context.Context, step stepClock, summary string,
+	err error) (toolloop.ToolResult, error) {
+
+	if ctx.Err() != nil {
+		s.t.stepEnd(ctx, step, wire.StepStopped, "Stopped", nil, 0, 0)
+		return toolloop.ToolResult{}, context.Cause(ctx)
+	}
+	s.t.svc.log.ErrorContext(ctx, "assistant_withdraw_failed", "turn", s.t.id,
+		"error", redact.Secrets(err.Error()))
+	s.t.stepEnd(ctx, step, wire.StepFailed, summary, nil, 0, 0)
+	return failed(mcp.Classify(mcp.RefusalInternalError, err), "The change prepared earlier for this "+
+		"step could not be withdrawn, so the plan on the card is as it was and nothing was proposed. "+
+		"Tell the person it failed."), nil
+}
+
 // doPlanStep prepares the proposal of a goal plan's next change step through
 // its own tool, exactly as a call of that tool would, and records it as the
 // step's.
@@ -309,13 +372,14 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 	if err != nil {
 		return toolloop.ToolResult{}, err
 	}
-	card := plan.LatestGoal(t, a.String("plan"))
+	card := plan.LatestPreparable(t, a.String("plan"))
 	refuse := func(format string, v ...any) (toolloop.ToolResult, error) {
 		return s.refuseBefore(ctx, tool, args, "Not proposed",
 			fmt.Errorf("%w: "+format, append([]any{catalog.ErrInvalidArguments}, v...)...)), nil
 	}
 	if card.Revision == 0 {
-		return refuse("%q is no goal plan of this conversation", a.String("plan"))
+		return refuse("%q is no goal plan, or setup plan with an agent's goal, of this conversation",
+			a.String("plan"))
 	}
 	// A PLAN NAMED IS A PLAN TOLD: its taint labels the change it prepares.
 	s.t.toldOf(card.Taint)
@@ -332,6 +396,9 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 		return refuse("the plan has no step %q", a.String("step"))
 	case step.Kind != wire.PlanChangeStep:
 		return refuse("%q is the person's own step (%s): the card shows them how", step.Title, step.Kind)
+	case step.Change.Tool == catalog.DoSetupStepTool:
+		return refuse("%q is the setup form's own step: propose it with %s", step.Title,
+			catalog.DoSetupStepTool)
 	case step.State != wire.PlanNext && step.State != wire.PlanFailed:
 		return refuse("%q is %s; prepare only the plan's next change", step.Title, step.State)
 	case step.Change.ProposalState != "" && !step.Change.ProposalState.Settled():
@@ -348,17 +415,32 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 	if !offered {
 		return refuse("%s is not a tool the person may propose with now", step.Change.Tool)
 	}
+	// A PROPOSAL PREPARED FOR ANOTHER CHANGE of this step (it moved since) is
+	// withdrawn before its successor is prepared: no card applies it now.
+	if earlier, ok := state.Prepared[step.ID]; ok && step.Change.ProposalID == nil {
+		if err = s.withdrawReplaced(ctx, t, []uuid.UUID{earlier}); err != nil {
+			return s.notWithdrawn(ctx, s.t.stepStart(tool, args, s.cardOptions(ctx), nil, ""), "Not proposed", err)
+		}
+	}
+	called, err := asCalled(step.Change.Args)
+	if err != nil {
+		return toolloop.ToolResult{}, err
+	}
+	key := plan.ChangeKey(*step.Change)
 	move := func(ctx context.Context, apply func(*assistantdomain.PlanState)) error {
 		return s.t.svc.records.MovePlan(ctx, s.t.write().Step("plan", step.ID), s.t.conversation,
 			card.PlanID, func(st *assistantdomain.PlanState) error { apply(st); return nil })
 	}
-	return s.proposeFor(ctx, change, step.Change.Args, &planStepHooks{
+	return s.proposeFor(ctx, change, called, &planStepHooks{
 		prepared: func(ctx context.Context, proposal uuid.UUID) error {
 			return move(ctx, func(st *assistantdomain.PlanState) {
 				if st.Prepared == nil {
 					st.Prepared = map[string]uuid.UUID{}
 				}
-				st.Prepared[step.ID] = proposal
+				if st.PreparedFor == nil {
+					st.PreparedFor = map[string]string{}
+				}
+				st.Prepared[step.ID], st.PreparedFor[step.ID] = proposal, key
 			})
 		},
 		notNeeded: func(ctx context.Context) error {
@@ -369,6 +451,22 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 			})
 		},
 	})
+}
+
+// asCalled is a plan step's change arguments as a call of its tool carries
+// them, through JSON: a setup plan's own change is built from Go values (a
+// seat's apps a []string), and a tool's check reads only what a call decodes
+// to, so the step proposes exactly what its card shows.
+func asCalled(args map[string]any) (map[string]any, error) {
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return nil, fmt.Errorf("assistant: encode a plan step's change: %w", err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("assistant: decode a plan step's change: %w", err)
+	}
+	return out, nil
 }
 
 // reopenPlanStep makes a done step of the conversation's active plan current

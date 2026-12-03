@@ -216,7 +216,7 @@ func TestARevisionKeepsEveryStepThatHappened(t *testing.T) {
 	proposal := uuid.New()
 	now := evaluated(first, assistantdomain.PlanState{
 		Checks:   map[string]wire.PlanCheck{"add-variable": {Outcome: wire.PlanCheckAttested}},
-		Prepared: map[string]uuid.UUID{"cap": proposal}},
+		Prepared: map[string]uuid.UUID{"cap": proposal}, PreparedFor: preparedFor(first, "cap")},
 		plan.Facts{Proposals: map[uuid.UUID]wire.ProposalState{proposal: wire.ProposalProposed}})
 	if now.Steps[0].State != wire.PlanDone || !plan.Happened(now.Steps[1]) {
 		t.Fatalf("the premise: %+v", now.Steps)
@@ -307,9 +307,10 @@ func TestAGoalStepsStateIsReadNow(t *testing.T) {
 	}
 	applied, declined := uuid.New(), uuid.New()
 	state := assistantdomain.PlanState{
-		Checks:    map[string]wire.PlanCheck{"add-variable": {Outcome: wire.PlanCheckAttested}},
-		Prepared:  map[string]uuid.UUID{"cap": applied, "cap-sre": declined},
-		NotNeeded: []string{"cap-pm"}}
+		Checks:      map[string]wire.PlanCheck{"add-variable": {Outcome: wire.PlanCheckAttested}},
+		Prepared:    map[string]uuid.UUID{"cap": applied, "cap-sre": declined},
+		PreparedFor: preparedFor(card, "cap", "cap-sre"),
+		NotNeeded:   []string{"cap-pm"}}
 	facts := plan.Facts{Proposals: map[uuid.UUID]wire.ProposalState{applied: wire.ProposalApplied,
 		declined: wire.ProposalDeclined}, Setups: map[string]bool{"github": true}}
 	if got, want := states(evaluated(card, state, facts)),
@@ -660,4 +661,16 @@ func TestATaintOutlivesAnyLaterRevision(t *testing.T) {
 	if next.Taint != provenance.SourceWebPage {
 		t.Errorf("a clean revision of a tainted plan reads taint %q, want it kept", next.Taint)
 	}
+}
+
+// preparedFor is what steps' proposals were prepared for, each its step's
+// change on card as do_plan_step records it.
+func preparedFor(card wire.PlanCard, steps ...string) map[string]string {
+	out := map[string]string{}
+	for _, s := range card.Steps {
+		if slices.Contains(steps, s.ID) && s.Change != nil {
+			out[s.ID] = plan.ChangeKey(*s.Change)
+		}
+	}
+	return out
 }

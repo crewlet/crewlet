@@ -166,6 +166,13 @@ func TestAdjustPlanIsOfferedOnlyToAGoalPlanStepsRun(t *testing.T) {
 	if offeredAt(setup, len(setup.Model.Requests())-1, catalog.AdjustPlanTool) {
 		t.Error("a setup plan step's run was offered adjust_plan")
 	}
+	// NOR A SETUP PLAN'S START, whose agent's goal would re-point the run's plan.
+	if !offeredAt(setup, 0, catalog.StartSetupPlanTool) {
+		t.Fatal("a question was not offered start_setup_plan, so the run's lack of it proves nothing")
+	}
+	if offeredAt(setup, len(setup.Model.Requests())-1, catalog.StartSetupPlanTool) {
+		t.Error("a setup plan step's run was offered start_setup_plan")
+	}
 	if _, ok := catalog.Lookup(catalog.AdjustPlanTool); ok {
 		t.Error("adjust_plan is in the catalogue, offered beside any question")
 	}
