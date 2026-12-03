@@ -1,0 +1,257 @@
+package jetstream
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/crewlet/crewlet/internal/queue"
+)
+
+// An attachment reads each consumer through a standing pull its queue lends it
+// (package doc, "A pull is answered on an inbox that outlives it"); a late
+// answer waits for one take at most, and otherwise goes back through the budget.
+
+// mail is a delivery as an attachment acts on it: the verbs of jetstream.Msg
+// it uses, which a standing pull's records carry too ([inboxMail]).
+type mail interface {
+	Metadata() (*jetstream.MsgMetadata, error)
+	Data() []byte
+	Ack() error
+	Nak() error
+	NakWithDelay(delay time.Duration) error
+	InProgress() error
+	Term() error
+}
+
+// mailbox is one consumer an attachment reads: a standing pull its queue lends
+// it ([standingMailbox]), or a script in this package's tests.
+type mailbox interface {
+	// take is one fetch of up to n deliveries, waiting up to wait ([puller.ask]).
+	take(ctx context.Context, n int, wait time.Duration) ([]mail, bool, error)
+	// late is what earlier requests delivered and no take returned, taken
+	// out; held is the same, left in.
+	late() []mail
+	held() []mail
+	// lend starts the attachment's reading: a late answer past what one take
+	// hands over goes to handBack. release ends it: everything does.
+	lend(handBack func(mail))
+	release(handBack func(mail))
+}
+
+// inboxMail is a record a standing pull took, as [mail]: nats.go's own
+// acknowledgements of a JetStream delivery, on its reply subject.
+type inboxMail struct{ msg *nats.Msg }
+
+func (m inboxMail) Metadata() (*jetstream.MsgMetadata, error) {
+	md, err := m.msg.Metadata()
+	if err != nil {
+		return nil, err
+	}
+	return &jetstream.MsgMetadata{
+		Sequence:     jetstream.SequencePair{Consumer: md.Sequence.Consumer, Stream: md.Sequence.Stream},
+		NumDelivered: md.NumDelivered, NumPending: md.NumPending, Timestamp: md.Timestamp,
+		Stream: md.Stream, Consumer: md.Consumer, Domain: md.Domain,
+	}, nil
+}
+
+func (m inboxMail) Data() []byte                           { return m.msg.Data }
+func (m inboxMail) Ack() error                             { return m.msg.Ack() }
+func (m inboxMail) Nak() error                             { return m.msg.Nak() }
+func (m inboxMail) NakWithDelay(delay time.Duration) error { return m.msg.NakWithDelay(delay) }
+func (m inboxMail) InProgress() error                      { return m.msg.InProgress() }
+func (m inboxMail) Term() error                            { return m.msg.Term() }
+
+func asMail(msgs []*nats.Msg) []mail {
+	out := make([]mail, len(msgs))
+	for i, msg := range msgs {
+		out[i] = inboxMail{msg}
+	}
+	return out
+}
+
+// standingMailbox is a standing pull q lent an attachment.
+type standingMailbox struct {
+	q *Queue
+	p *puller
+}
+
+func (b standingMailbox) take(ctx context.Context, n int, wait time.Duration) ([]mail, bool, error) {
+	msgs, answered, err := b.p.ask(ctx, n, wait)
+	return asMail(msgs), answered, err
+}
+
+func (b standingMailbox) late() []mail { return asMail(b.p.drained()) }
+func (b standingMailbox) held() []mail { return asMail(b.p.held()) }
+
+func (b standingMailbox) lend(handBack func(mail)) {
+	b.p.mu.Lock()
+	defer b.p.mu.Unlock()
+	b.p.owner, b.p.lent = asOwner(handBack), true
+}
+
+func (b standingMailbox) release(handBack func(mail)) { b.q.returnPull(b.p, asOwner(handBack)) }
+
+func asOwner(handBack func(mail)) func(*nats.Msg) {
+	return func(msg *nats.Msg) { handBack(inboxMail{msg}) }
+}
+
+// pullKey names the consumer a standing pull reads.
+type pullKey struct{ stream, consumer string }
+
+// pullPool is the standing pulls no attachment holds, by consumer: at most one
+// per attachment of it this client has run at once. Each ends with its
+// consumer's deletion here ([Queue.dropPulls]) or its connection's close.
+type pullPool struct {
+	mu    sync.Mutex
+	byKey map[pullKey][]*puller
+	// deleted counts each consumer's deletions, so a pull lent before one
+	// ends when it comes back rather than waiting for the next attachment.
+	deleted map[pullKey]uint64
+}
+
+// mailboxFor finds an attachment a standing pull of consumer: an idle one,
+// handing back for its last reader until [mailbox.lend], or a new one.
+func (q *Queue) mailboxFor(stream, consumer string) (mailbox, error) {
+	key := pullKey{stream, consumer}
+	q.idlePulls.mu.Lock()
+	if idle := q.idlePulls.byKey[key]; len(idle) > 0 {
+		p := idle[len(idle)-1]
+		q.idlePulls.byKey[key] = idle[:len(idle)-1]
+		q.idlePulls.mu.Unlock()
+		return standingMailbox{q, p}, nil
+	}
+	gen := q.idlePulls.deleted[key]
+	q.idlePulls.mu.Unlock()
+	p, err := q.newPuller(stream, consumer)
+	if err != nil {
+		return nil, err
+	}
+	p.gen = gen
+	return standingMailbox{q, p}, nil
+}
+
+// returnPull keeps p, STILL SUBSCRIBED, for the consumer's next attachment, and
+// hands what it held and what still arrives to owner; a pull whose consumer was
+// deleted since it was made ends instead.
+func (q *Queue) returnPull(p *puller, owner func(*nats.Msg)) {
+	p.mu.Lock()
+	held := p.buffered
+	p.buffered, p.failure, p.owner, p.lent = nil, nil, owner, false
+	p.mu.Unlock()
+	for _, msg := range held {
+		owner(msg)
+	}
+	q.idlePulls.mu.Lock()
+	defer q.idlePulls.mu.Unlock()
+	if p.gen != q.idlePulls.deleted[p.key] {
+		p.close()
+		return
+	}
+	if q.idlePulls.byKey == nil {
+		q.idlePulls.byKey = map[pullKey][]*puller{}
+	}
+	q.idlePulls.byKey[p.key] = append(q.idlePulls.byKey[p.key], p)
+}
+
+// dropPulls ends the standing pulls of consumers the broker deleted, which will
+// be delivered nothing more: the idle ones now, a lent one when it comes back.
+func (q *Queue) dropPulls(stream string, consumers ...string) {
+	q.idlePulls.mu.Lock()
+	defer q.idlePulls.mu.Unlock()
+	if q.idlePulls.deleted == nil {
+		q.idlePulls.deleted = map[pullKey]uint64{}
+	}
+	for _, consumer := range consumers {
+		key := pullKey{stream, consumer}
+		q.idlePulls.deleted[key]++
+		for _, p := range q.idlePulls.byKey[key] {
+			p.close()
+		}
+		delete(q.idlePulls.byKey, key)
+	}
+}
+
+// mailboxesFor finds an attachment of topic and group its standing pulls: the
+// topic's, and its lane's where it carries one (nil otherwise).
+func (q *Queue) mailboxesFor(stream, topic, group string) (cons, lane mailbox, err error) {
+	if cons, err = q.mailboxFor(stream, consumerName(topic, group)); err != nil {
+		return nil, nil, err
+	}
+	if !queue.HasLane(topic) {
+		return cons, nil, nil
+	}
+	if lane, err = q.mailboxFor(stream, consumerName(queue.LaneOf(topic), group)); err != nil {
+		releaseUnread(cons)
+		return nil, nil, err
+	}
+	return cons, lane, nil
+}
+
+// releaseUnread gives back mailboxes found for an attachment that never
+// started: what still arrives goes back with a Nak, as no loop of this client
+// reads it.
+func releaseUnread(boxes ...mailbox) {
+	for _, box := range boxes {
+		if box != nil {
+			box.release(func(m mail) { _ = m.Nak() })
+		}
+	}
+}
+
+// mailboxes is every mailbox a reads.
+func (a *attachment) mailboxes() []mailbox {
+	var out []mailbox
+	for _, box := range []mailbox{a.lane, a.cons} {
+		if box != nil {
+			out = append(out, box)
+		}
+	}
+	return out
+}
+
+// setBackLate hands back what late answers left in a's mailboxes, for a loop
+// whose gate is shut: as mail a pull left open over a hold delivers is.
+func (a *attachment) setBackLate(ctx context.Context) {
+	var late []delivery
+	for _, box := range a.mailboxes() {
+		for _, m := range box.late() {
+			if d, ok := a.toDelivery(m); ok {
+				late = append(late, d)
+			}
+		}
+	}
+	if len(late) > 0 {
+		a.setBack(ctx, late, a.blockedBy())
+	}
+}
+
+// handBackIdle hands back, through the budget check, a record a's mailbox will
+// not keep for a take. It runs on a subscription's callback, which no caller's
+// context reaches.
+func (a *attachment) handBackIdle(m mail) {
+	if d, ok := a.toDelivery(m); ok {
+		a.handBackUndispatched(context.Background(), []delivery{d}, a.blockedBy())
+	}
+}
+
+// holdsLate reports whether a late answer waits in any of a's mailboxes.
+func (a *attachment) holdsLate() bool {
+	for _, box := range a.mailboxes() {
+		if len(box.held()) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// releaseMail gives a's mailboxes back to its queue once the loop has ended:
+// what they hold, and every late answer still to come, is handed back.
+func (a *attachment) releaseMail() {
+	for _, box := range a.mailboxes() {
+		box.release(a.handBackIdle)
+	}
+}
