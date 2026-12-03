@@ -500,7 +500,7 @@ func withoutRuns(entries []historyEntry, runs []uuid.UUID) []historyEntry {
 	out := slices.Clone(entries)
 	for i, e := range out {
 		if slices.Contains(runs, e.Turn) {
-			out[i] = historyEntry{Turn: e.Turn, Role: e.Role}
+			out[i] = historyEntry{Turn: e.Turn, Role: e.Role, Run: e.Run}
 		}
 	}
 	return out
@@ -867,14 +867,15 @@ func spentReads(messages []llm.Message) []llm.Message {
 // runTools are offered without what a plan step's run never calls: it adjusts
 // its plan with adjust_plan and never starts or revises one, whose whole step
 // list, or a setup plan's seat goal, could drop, change or re-point the run's
-// own step (ADR-0186).
+// own step, and it never reads back its conversation, where earlier runs'
+// words are (ADR-0186).
 func runTools(offered []catalog.Tool, stepRun bool) []catalog.Tool {
 	if !stepRun {
 		return offered
 	}
 	return slices.DeleteFunc(slices.Clone(offered), func(t catalog.Tool) bool {
 		return t.Name == catalog.StartPlanTool || t.Name == catalog.RevisePlanTool ||
-			t.Name == catalog.StartSetupPlanTool
+			t.Name == catalog.StartSetupPlanTool || t.Name == catalog.ReadConversationTool
 	})
 }
 

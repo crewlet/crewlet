@@ -206,8 +206,9 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	if err != nil {
 		return Trial{}, err
 	}
+	models := &Models{Provider: model, Key: meter.key, Search: c.Search, Summary: HeldSummary{}}
 	rig, err := Assemble(RigOptions{Person: &person, Company: c.Instructions.under(company),
-		Models: &Models{Provider: model, Key: meter.key, Search: c.Search}, Catalogue: tools,
+		Models: models, Catalogue: tools,
 		Acts: c.Person.Acts, Handler: handler, Instructions: c.Instructions.person()})
 	if err != nil {
 		return Trial{}, err
@@ -223,6 +224,7 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	// TITLED, so the turn's only rounds are its own: an untitled
 	// conversation asks the model for a title once it is answered.
 	rig.Store.Seed(rig.Person.ID, rig.Conversation, c.Name)
+	rig.Store.SeedHistory(rig.Person.ID, rig.Conversation, nil, c.History...)
 	// EARLIER QUESTIONS, THE MOVES, THEN EARLIER RUNS: a run binds only on a
 	// plan the person started, so the runs come after the moves ([Case.Validate]).
 	for i, e := range c.Earlier {

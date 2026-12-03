@@ -225,11 +225,14 @@ const (
 	// made by the tab holding the turn's scope and reported back; it writes
 	// nothing to the company (ADR-0186).
 	KindBrowser Kind = "browser"
+	// KindRecall answers from the turn's own conversation, read as its owner
+	// through the engine's own record, and sends nothing ([RecallTool]).
+	KindRecall Kind = "recall"
 )
 
-// Kinds are the nine, in declaration order.
+// Kinds are the ten, in declaration order.
 var Kinds = []Kind{KindRead, KindWrite, KindPageAction, KindNavigate, KindOutside, KindPlan, KindDocs,
-	KindBrief, KindBrowser}
+	KindBrief, KindBrowser, KindRecall}
 
 // Valid reports whether k is a kind this build knows.
 func (k Kind) Valid() bool { return slices.Contains(Kinds, k) }

@@ -2860,6 +2860,9 @@ page:                             # optional: the page chip, as the dashboard se
   screen: spend
   title: Spend
   source_revision: spend@1
+history:                          # optional: the conversation's first messages as stored, the
+  - Should the cap be 600?        #   person's and Ask Crewlet's in turn, before any earlier turn
+  - I would cap it lower.
 earlier:                          # optional: turns asked first, each played from its own
   - question: Show me the plan    #   script whatever -model says, so the question follows
     script:                       #   the same history every time
@@ -2937,6 +2940,10 @@ expect:
   `internal/assistant/evals`, the harness the engine's suites drive.
 - A request no `answers` entry matches is answered `404 not_found` in the
   engine's error envelope.
+- `history` holds a long conversation without a turn for each exchange. The
+  summary the engine writes of an older stretch in the background is answered
+  with fixed words, never a round of the script or of `-model`, so a case's
+  rounds and tokens are its turns' own.
 - Every `expect` field is optional, but a case with none is refused: a case that
   cannot fail measures nothing.
 - A write the model calls is never sent: it becomes a proposal, as in the
