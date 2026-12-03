@@ -1,8 +1,8 @@
 /**
  * The message the person sent while an answer was at work, drawn after the
  * thread: their bubble with the page and images it goes with, what becomes of
- * it ([QUEUED_WORDS]), and the ways to change that: Stop and send now (Send
- * now while the answer waits on them), Edit and Cancel (`session.ts` holds it).
+ * it ([QUEUED_WORDS]), and the ways to change that: send it now ([sendNowLabel]
+ * says what that ends), Edit and Cancel (`session.ts` holds it).
  *
  * EDITED WHERE IT STANDS, in the kit's `InlineEditor`, and held from Edit until
  * Save or Cancel (`openEdit`), so an answer that ends mid-edit never sends the
@@ -36,10 +36,26 @@ import {
   type QueuedMessage,
 } from "./session.ts";
 import { SentWith } from "./Thread.tsx";
-import { stoppable, type TurnView } from "./turn.ts";
+import { isBrowserRun, stoppable, type TurnView } from "./turn.ts";
 
 /** What a waiting message says of itself while the answer it waits on is open. */
 export const QUEUED_WORDS = "Sends when the current answer ends";
+
+/**
+ * What sending the waiting message now does to the answer it waits on, as its
+ * button says. An answer at work is stopped first. One waiting on the person
+ * is never stopped, which would decline what it waits on: the message goes
+ * past it, as a new question does, and the engine ends that turn. For a change
+ * to approve that ends nothing the person needs (the change stays approvable),
+ * but a browser run waiting on them ends with it, so the button says so.
+ */
+export function sendNowLabel(turn: TurnView | null): string {
+  if (stoppable(turn)) return "Stop and send now";
+  if (turn !== null && isBrowserRun(turn)) {
+    return turn.browser ? "End the step and send" : "End the browser run and send";
+  }
+  return "Send now";
+}
 
 /** The queued message, or its editor while the person changes it. */
 export function QueuedBubble({
@@ -81,8 +97,6 @@ export function QueuedBubble({
     );
   }
 
-  // A STOP ONLY WHILE THE ANSWER IS AT WORK: one waiting on the person would
-  // decline what it waits on, so the message goes past it instead.
   const stops = stoppable(turn);
   const nowReason = !stops
     ? undefined
@@ -117,7 +131,7 @@ export function QueuedBubble({
             disabledReason={nowReason}
             onClick={() => void sendQueuedNow()}
           >
-            {stops ? "Stop and send now" : "Send now"}
+            {sendNowLabel(turn)}
           </Button>
           <Button
             ref={editButton}

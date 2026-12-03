@@ -26,6 +26,8 @@ import { ASSISTANT_INPUT_MAX_RUNES } from "~/contract/assistant.ts";
 import { resetPageContextForTest, setFramePage } from "../context.ts";
 import { Drawer } from "./Drawer.tsx";
 import { conversation, newConversation, openConversation, resetSessionForTest } from "./session.ts";
+import { sendNowLabel } from "./Queued.tsx";
+import { EMPTY, openTurn, reduce, type TurnEvent } from "./turn.ts";
 
 const CONVERSATION = "403212ed-5a4a-586d-8af6-c62411a17c2f";
 /** The golden's turn, which parks on a change for the person to approve. */
@@ -552,7 +554,55 @@ test("a waiting message never answers a hand-off its turn waits on", async () =>
   expect(engineNow.questionsSent()).toHaveLength(1);
   expect(engineNow.sent.filter((r) => /\/(approve|decline|stop)$/.test(r.url))).toEqual([]);
   expect(within(waiting()!).queryByRole("button", { name: "Stop and send now" })).toBeNull();
-  expect(within(waiting()!).getByRole("button", { name: "Send now" })).toBeDefined();
+
+  // SENDING PAST IT ENDS THE RUN (the engine supersedes the turn), so the
+  // button says so, and pressing it is the person's own choice.
+  await act(async () => {
+    fireEvent.click(
+      within(waiting()!).getByRole("button", { name: "End the browser run and send" }),
+    );
+  });
+  await waitFor(() =>
+    expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", FOLLOW_UP]),
+  );
+  expect(engineNow.sent.filter((r) => /\/(approve|decline|stop)$/.test(r.url))).toEqual([]);
+});
+
+test("Send now names what it ends: a plan step's run, a site's run, or nothing", () => {
+  const handoff = (browser: boolean): TurnEvent[] => [
+    {
+      type: "send",
+      key: "k1",
+      text: "",
+      page: null,
+      attachments: [],
+      mode: "ask",
+      at: "2026-10-24T09:41:00Z",
+      ...(browser
+        ? { browser: { plan_id: "77777777-7777-4777-8777-777777777777", step: "keys" } }
+        : {}),
+    },
+    { type: "accepted", key: "k1", turnId: FIRST_TURN, afterSeq: 0 },
+    {
+      type: "frame",
+      frame: JSON.parse(
+        frame(FIRST_TURN, 1, "step", {
+          step: {
+            step_id: "8c43d23b-4619-5a58-9dc7-669a69af9611",
+            index: 1,
+            tool: "browser_handoff",
+            label: "Sign in",
+            state: "waiting",
+            started_at: "2026-10-24T09:41:00Z",
+          },
+        }).split("data: ")[1]!,
+      ),
+    },
+  ];
+  const turnOf = (events: TurnEvent[]) => openTurn(events.reduce(reduce, EMPTY));
+  expect(sendNowLabel(turnOf(handoff(true)))).toBe("End the step and send");
+  expect(sendNowLabel(turnOf(handoff(false)))).toBe("End the browser run and send");
+  expect(sendNowLabel(null)).toBe("Send now");
 });
 
 // THE EDITOR'S ESCAPE IS ITS OWN: it closes the edit, never the panel.
