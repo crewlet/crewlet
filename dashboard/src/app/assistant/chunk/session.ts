@@ -893,16 +893,19 @@ export function ask(message: Outgoing): "sent" | "queued" | "full" {
 
 /**
  * Send the open conversation's queued message once no answer is open in it,
- * taken before it goes so a late frame never sends it twice; while one is
- * open, arm it, since an answer this tab can see explains any refusal.
+ * taken before it goes so a late frame never sends it twice. While an answer
+ * the engine accepted is open, arm it, since an answer this tab can see
+ * explains any refusal. A question still on its way (a brief, a plan's step)
+ * explains none, and may be refused itself: it holds the message, unarmed.
  */
 function settle(): void {
   if (view.opening !== null || view.deleted) return;
   const key = view.id;
   const held = queues.get(key);
   if (held === undefined) return;
-  if (openTurn(view) !== null) {
-    if (!held.armed || held.bounced || held.rereading) {
+  const open = openTurn(view);
+  if (open !== null) {
+    if (open.id !== "" && (!held.armed || held.bounced || held.rereading)) {
       setQueued(key, { ...held, armed: true, bounced: false, rereading: false });
     }
     return;

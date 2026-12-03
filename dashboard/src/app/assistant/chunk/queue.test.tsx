@@ -855,3 +855,36 @@ test("a plan's question refused while an answer runs leaves the answer open and 
   await waitFor(() => expect(engineNow.questionsSent()).toHaveLength(3));
   expect(engineNow.questionsSent()[2]).toBe(FOLLOW_UP);
 });
+
+// ONLY AN ANSWER THE ENGINE ACCEPTED explains why it refused the waiting
+// message: a question of the tab's own still on its way (a brief, a plan's
+// step) may be refused too, and then the message stays as it was. Mutation:
+// arm the message on any open turn, a question still on its way included.
+test("a brief the engine refuses sends no waiting message it already refused twice", async () => {
+  const engineNow = engine({
+    // A LOOP IS HELD AT ITS SEVENTH QUESTION, so the case fails rather than spins.
+    question: (n) => (n > 6 ? new Promise<Response>(() => {}) : n >= 2 ? turnRunning() : null),
+    transcript: runningElsewhere(false),
+  });
+  await answering();
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() => expect(conversation().turns[0]?.phase).toBe("completed"));
+  await ask(FOLLOW_UP);
+  await waitFor(() => expect(waiting()?.textContent).toContain("Not sent yet"));
+  await act(async () => {});
+  expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", FOLLOW_UP, FOLLOW_UP]);
+
+  let refusal: string | null = null;
+  await act(async () => {
+    refusal = (await send("Brief me on this page", null, [], "brief"))?.code ?? null;
+  });
+  expect(refusal).toBe("assistant_turn_running");
+  await act(async () => {});
+  expect(engineNow.questionsSent()).toEqual([
+    "Draft the release checklist",
+    FOLLOW_UP,
+    FOLLOW_UP,
+    "Brief me on this page",
+  ]);
+  expect(waiting()?.textContent).toContain("Not sent yet");
+});
