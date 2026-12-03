@@ -2601,8 +2601,35 @@ function drawInPanel(card: AssistantPlanCard, using: typeof on, turns: TurnView[
   return { redraw: (runs: TurnView[]) => view.rerender(tree(runs)) };
 }
 
-/** The state chip a plan step is drawn with. */
-const chipOf = (title: string) => stepItem(title).querySelector(".crewlet-stepper__state")!;
+/** The state a plan step is drawn in, as the kit's class on its row names it. */
+const stateOfStep = (title: string) =>
+  /crewlet-stepper__step--([a-z-]+)/.exec(stepItem(title).className)?.[1];
+
+// A STEP STILL TO DO DRAWS NO CHIP BESIDE ITS TITLE: its mark says how it is
+// getting on, so Next and Waiting are not repeated down the plan, while a
+// done step keeps its Done and every step's name still says its state to a
+// screen reader. Mutation: draw every state's chip, or drop the state from
+// the step's name, and this fails.
+test("a plan draws no Next or Waiting chip, keeps Done, and still says every step's state", async () => {
+  const now = threeStepKeyPlan(1, "auto");
+  call.mockResolvedValue(now);
+  installDesktop(["browser.begin", "file.taken", "file.get"]);
+  try {
+    drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
+    await waitFor(() => expect(call).toHaveBeenCalled());
+    const chip = (title: string) => stepItem(title).querySelector(".crewlet-stepper__state");
+    expect(chip("Make a new team key at Apple")?.textContent).toBe("Done");
+    expect(chip("Hand the key to Crewlet")).toBeNull();
+    expect(chip("Its identity works")).toBeNull();
+    expect(screen.getByRole("listitem", { name: "Hand the key to Crewlet, Next" })).toBeTruthy();
+    expect(screen.getByRole("listitem", { name: "Its identity works, Waiting" })).toBeTruthy();
+    expect(
+      screen.getByRole("listitem", { name: /^Make a new team key at Apple, Done/ }),
+    ).toBeTruthy();
+  } finally {
+    removeDesktop();
+  }
+});
 
 // THE PERSON SEES EACH PHASE OF A RUNNING PLAN, IN ORDER: the key saving, its
 // step done with the check after it under way, then that step done, each on
@@ -2644,21 +2671,21 @@ test("a running plan draws saving, done, checking and done in turn, each long en
     // SAVING: the key is saved, and the plan's answer waits its turn.
     expect(engine.saves()).toHaveLength(1);
     expect(within(stepItem("Hand the key to Crewlet")).getByText("Saving the key to Growth…"));
-    expect(chipOf("Hand the key to Crewlet").textContent).toBe("In progress");
+    expect(stateOfStep("Hand the key to Crewlet")).toBe("in-progress");
     await wait(650);
-    expect(chipOf("Hand the key to Crewlet").textContent).toBe("In progress");
+    expect(stateOfStep("Hand the key to Crewlet")).toBe("in-progress");
     // DONE, AND THE CHECK AFTER IT CURRENT.
     await wait(50);
-    expect(chipOf("Hand the key to Crewlet").textContent).toBe("Done");
+    expect(stateOfStep("Hand the key to Crewlet")).toBe("done");
     expect(stepItem("Its identity works").getAttribute("aria-current")).toBe("step");
     // CHECKING, as the runner's first look goes out.
     await wait(1);
     const check = stepItem("Its identity works");
-    expect(chipOf("Its identity works").textContent).toBe("Checking");
+    expect(stateOfStep("Its identity works")).toBe("checking");
     expect(within(check).getByText("Checking the latest status…")).toBeTruthy();
     expect(screen.getByText("2 of 3 steps done · From Google Play's own setup")).toBeTruthy();
     await wait(650);
-    expect(chipOf("Its identity works").textContent).toBe("Checking");
+    expect(stateOfStep("Its identity works")).toBe("checking");
     // DONE.
     await wait(50);
     expect(screen.getByText("3 of 3 steps done · From Google Play's own setup")).toBeTruthy();
@@ -2738,9 +2765,9 @@ test("an answer waiting its turn gives way to a newer one, and the runner acts o
     await run.told();
     run.engine.now = threeStepKeyPlan(2, "auto");
     await run.told();
-    expect(chipOf("Hand the key to Crewlet").textContent).not.toBe("Done");
+    expect(stateOfStep("Hand the key to Crewlet")).not.toBe("done");
     await run.wait(700);
-    expect(chipOf("Hand the key to Crewlet").textContent).toBe("Done");
+    expect(stateOfStep("Hand the key to Crewlet")).toBe("done");
     await run.wait(0);
     expect(run.keys.saves()).toHaveLength(0);
     expect(run.app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());

@@ -174,8 +174,11 @@ const MOVE_ROUTE = {
   resume: "POST /assistant/cards/{id}/plan/resume",
 } as const;
 
-/** How tall a plan stands before it folds behind Show more: about ten compact rows. */
-const PLAN_FOLD = "26rem";
+/**
+ * How tall a plan stands before it folds behind Show more: about ten compact
+ * rows (26rem) and the nine 8px gaps the kit sets between them.
+ */
+const PLAN_FOLD = "30.5rem";
 
 /**
  * The two ways to work a plan the desktop browser can do, the first
@@ -1289,6 +1292,9 @@ export function Plan({
             // FINISHED STEPS RECEDE behind the one under way; a plan that is
             // over keeps them as they are, its done card unchanged.
             settled={over ? "default" : "quiet"}
+            // A STEP STILL TO DO DRAWS NO CHIP: its mark says how it is
+            // getting on, and its name still says it to a screen reader.
+            stateTags="except-progress"
             removed={plan.revised?.dropped?.map((d) => ({ id: d.id, label: d.title }))}
             steps={plan.steps.map((s) => ({
               id: s.id,
