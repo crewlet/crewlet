@@ -1325,8 +1325,9 @@ func (u Usage) ToolsElided(ctx context.Context, from, to string) (int64, error) 
 	return call(ctx, u.r, opUsageToolsElided, nil, readsElidedArgs{From: from, To: to})
 }
 
-// MeterTotals answers every node-day's meters summed: the usage totals.
-func (u Usage) MeterTotals(ctx context.Context) (usage.Meters, error) {
+// MeterTotals answers every node-day's meters summed, with the usage log
+// position the answering copy had applied.
+func (u Usage) MeterTotals(ctx context.Context) (usage.Totals, error) {
 	return call(ctx, u.r, opUsageMeterTotals, nil, struct{}{})
 }
 

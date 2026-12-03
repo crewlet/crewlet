@@ -147,10 +147,9 @@ func (Domain) Stream() statelog.StreamSpec {
 		MaxBytes:       LogMaxBytes,
 		MaxRecordBytes: LogMaxRecordBytes,
 		MaxPerSubject:  1,
-		// THE STREAM FORGETS A DAY WHEN THE ROWS DO. A message older than
-		// the history describes a day no read will ask for, and a node
-		// replaying the stream would apply it only for the next record's
-		// horizon to delete it.
+		// THE STREAM FORGETS A DAY WHEN THE ROWS DO, but for a day's meters,
+		// whose row outlives its message: a node that cannot replay from
+		// the first record adopts a peer's snapshot, rows and all.
 		MaxAge:     History,
 		Duplicates: LogDuplicates,
 		Replay:     statelog.ReplayCompacted,

@@ -101,3 +101,15 @@ func (f *FleetStore) RenewUsageTotalsEpoch(ctx context.Context, next coord.Usage
 	}
 	return previous, nil
 }
+
+// SetUsageTotalsEpoch writes the epoch entry at the version it was read at.
+func (f *FleetStore) SetUsageTotalsEpoch(ctx context.Context, next coord.UsageTotalsMark) (
+	coord.UsageTotalsMark, bool, error) {
+	if err := coord.ValidateUsageTotalsMark(coord.UsageTotalsEpochEntry, next); err != nil {
+		return coord.UsageTotalsMark{}, false, err
+	}
+	if next.Version == 0 {
+		return usageTotalsClass.create(ctx, f, coord.UsageTotalsEpochEntry, next)
+	}
+	return usageTotalsClass.update(ctx, f, coord.UsageTotalsEpochEntry, next, next.Version)
+}

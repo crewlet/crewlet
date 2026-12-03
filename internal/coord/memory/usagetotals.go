@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"maps"
 
 	"github.com/crewlet/crewlet/internal/coord"
 )
@@ -19,6 +20,7 @@ func (f *Fleet) AgreeUsageTotals(_ context.Context, proposed coord.UsageTotalsSe
 		mark  *coord.UsageTotalsMark
 	}{{coord.UsageTotalsSourceEntry, &out.Source}, {coord.UsageTotalsEpochEntry, &out.Epoch}} {
 		if held, found := f.usageTotals[slot.entry]; found {
+			held.Totals = maps.Clone(held.Totals)
 			*slot.mark = held
 			continue
 		}
@@ -47,4 +49,24 @@ func (f *Fleet) RenewUsageTotalsEpoch(_ context.Context, next coord.UsageTotalsM
 	next.MintedAt, next.Version = next.MintedAt.UTC(), f.version
 	f.usageTotals[coord.UsageTotalsEpochEntry] = next
 	return previous, nil
+}
+
+// SetUsageTotalsEpoch writes the epoch entry at the version it was read at.
+func (f *Fleet) SetUsageTotalsEpoch(_ context.Context, next coord.UsageTotalsMark) (coord.UsageTotalsMark, bool, error) {
+	if err := coord.ValidateUsageTotalsMark(coord.UsageTotalsEpochEntry, next); err != nil {
+		return coord.UsageTotalsMark{}, false, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.usageTotals[coord.UsageTotalsEpochEntry].Version != next.Version {
+		return coord.UsageTotalsMark{}, false, nil
+	}
+	if f.usageTotals == nil {
+		f.usageTotals = map[string]coord.UsageTotalsMark{}
+	}
+	f.version++
+	next.MintedAt, next.Version = next.MintedAt.UTC(), f.version
+	next.Totals = maps.Clone(next.Totals)
+	f.usageTotals[coord.UsageTotalsEpochEntry] = next
+	return next, true, nil
 }

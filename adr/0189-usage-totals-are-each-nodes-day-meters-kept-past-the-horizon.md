@@ -9,29 +9,38 @@
   - `internal/usage.TestADaysMetersCountEveryTurnTokenAndToolCallBeforeTheCap`
   - `internal/engine.TestARestoreMintsTheUsageTotalsANewEpochAndKeepsTheirSource`
   - `internal/api.TestTheUsageTotalsAreCountedUnderTheStoredSeries`
+  - `internal/api.TestAReaderMovingBetweenNodesNeverSeesATotalFall`
+  - `internal/api.TestACaughtUpCopyHoldingLessBeginsANewEpoch`
+  - `internal/usage.TestADaysMetersAreTheSumOfItsRowsAfterTheLogLostSome`
 - **Measured:** a meters record is 458 bytes encoded with eleven-digit figures, one per (node, company day), so the usage log's census grows by nodes times days and never by seats; a three-node fleet adds about 1,100 rows a year to `usage_meter_days`, which nothing sweeps.
 - **Tag-status:** unreleased
 
 ## The decision
 
 **The company's cumulative usage (`GET /operate/v1/usage/totals`) is the sum of
-every node-day's meters**: each data node's usage publisher derives, with the
-day's seat and person records and from the same derivation, one `meters` record
-for its whole day (ended turns, their busy time, input and output tokens, and
-MCP tool calls counted before a seat-day's entries are capped), publishes it
-joined with what the fleet holds as every usage record is, and every applier
-replaces the node-day's row in `usage_meter_days` under its monotone position
-guard. **The horizon never sweeps that table**, so the 181-day sweep, a restart,
-a drain and a node leaving lower nothing, and a node joining adopts the rows
-with the rest of the estate. The record is version 10: a build that cannot read
-it retains it and applies it once upgraded, so no node's rows depend on which
-build swept a day.
+every node-day's meters**: each data node's usage publisher sums the day's seat
+and person records as it publishes them, each joined with what the fleet holds
+(ended turns, their busy time, input and output tokens, and MCP tool calls
+counted before a seat-day's entries are capped), into one `meters` record for
+its whole day, published joined with the fleet's as every usage record is, and
+every applier replaces the node-day's row in `usage_meter_days` under its
+monotone position guard. **The horizon never sweeps that table**, so the
+181-day sweep, a restart, a drain and a node leaving lower nothing, and a node
+joining adopts the rows with the rest of the estate. The record is version 10:
+a build that cannot read it retains it and applies it once upgraded, so no
+node's rows depend on which build swept a day.
 
 **The totals are counted in a series the coordination store keeps**: a source
-minted once with the estate and an epoch, both create-if-absent entries of the
-positions register's `usage_totals` class. `crewlet restore` mints a new epoch,
-since a restore takes the totals back to the backup's; a restore by hand purges
-the epoch's entry and the first read mints one. Nothing else renews it.
+minted by the first read, and an epoch, both create-if-absent entries of the
+positions register's `usage_totals` class. **The epoch carries the largest
+totals answered under it** and the usage log position they were read at, raised
+by compare-and-set on every answer, and every answer is the larger of the
+answering copy's sum and those, meter by meter, so a reader moving between
+nodes never sees a total fall. A copy that has applied the log at least as far
+as that position yet holds less proves the totals went back, and it mints a new
+epoch. `crewlet restore` mints one too, since a restore takes the totals back
+to the backup's; a restore by hand purges the epoch's entry and the first read
+mints one.
 
 ## Why the obvious alternative is wrong
 
@@ -50,5 +59,7 @@ lost or repeated increment is a permanent miscount.
 ## What this does not decide
 
 Which day a unit counts on, and on which node: that is ADR-0020's, and the
-meters inherit it. It does not make the totals a linearizable read: the usage
-log grants none, and an answer trails the log by the answering copy's lag.
+meters inherit it, a day published too high included. It does not make the
+usage log's reads linearizable: the usage log grants none, so an answer can
+trail what was published by the answering copy's lag, and only the epoch's
+largest answered totals keep it from falling.

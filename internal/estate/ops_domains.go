@@ -510,9 +510,9 @@ var opUsageToolsElided = define("usage.tools_elided", opRead, usageDomain, false
 // THE USAGE TOTALS are one answer, every node-day's meters summed. NO
 // ARGUMENTS: they are the whole estate's.
 var opUsageMeterTotals = define("usage.meter_totals", opRead, usageDomain, false,
-	func(ctx context.Context, b Backend, _ *Actor, _ struct{}) (usage.Meters, error) {
+	func(ctx context.Context, b Backend, _ *Actor, _ struct{}) (usage.Totals, error) {
 		if b.Usage == nil {
-			return usage.Meters{}, errNoHalf
+			return usage.Totals{}, errNoHalf
 		}
 		return b.Usage.MeterTotals(ctx)
 	}).oneAnswer().floorless()

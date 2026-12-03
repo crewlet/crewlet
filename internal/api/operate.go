@@ -30,7 +30,6 @@ import (
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/store"
-	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/version"
 )
 
@@ -368,64 +367,6 @@ func (a *App) serveOperateUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, usage)
-}
-
-// OperateUsageTotals is GET /operate/v1/usage/totals: the company's usage
-// since its epoch began, every data node, seat and person summed. It names no
-// seat, person or model.
-type OperateUsageTotals struct {
-	Source     string         `json:"source"`
-	Epoch      string         `json:"epoch"`
-	ObservedAt time.Time      `json:"observed_at"`
-	Meters     []OperateMeter `json:"meters"`
-}
-
-// OperateMeter is one meter's total.
-type OperateMeter struct {
-	Name  string `json:"name"`
-	Total int64  `json:"total"`
-}
-
-// The meters the totals count, every one listed on every answer.
-const (
-	MeterAgentRuns       = "agent_runs"
-	MeterComputeSeconds  = "compute_seconds"
-	MeterLLMInputTokens  = "llm_input_tokens"
-	MeterLLMOutputTokens = "llm_output_tokens"
-	MeterToolCalls       = "tool_calls"
-)
-
-// operateMeters is the totals as the answer lists them, sorted by name:
-// compute_seconds is the busy time in whole seconds, rounded down.
-func operateMeters(m usage.Meters) []OperateMeter {
-	return []OperateMeter{
-		{Name: MeterAgentRuns, Total: m.AgentRuns},
-		{Name: MeterComputeSeconds, Total: m.BusyMS / 1000},
-		{Name: MeterLLMInputTokens, Total: m.InputTokens},
-		{Name: MeterLLMOutputTokens, Total: m.OutputTokens},
-		{Name: MeterToolCalls, Total: m.ToolCalls},
-	}
-}
-
-// serveOperateUsageTotals answers the totals under their series, or 503 while
-// this node can read either not at all: never a partial body.
-func (a *App) serveOperateUsageTotals(w http.ResponseWriter, r *http.Request) {
-	series, err := a.operate.Totals.AgreeUsageTotals(r.Context(), coord.MintUsageTotalsSeries(a.now()))
-	if err != nil {
-		writeQueryError(w, r, "operate usage totals",
-			fmt.Errorf("%w: the usage totals series: %w", queries.ErrUnavailable, err))
-		return
-	}
-	totals, err := a.sources.UsageTotals(r.Context())
-	if err != nil {
-		if !errors.Is(err, queries.ErrUnavailable) {
-			err = fmt.Errorf("%w: %w", queries.ErrUnavailable, err)
-		}
-		writeQueryError(w, r, "operate usage totals", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, OperateUsageTotals{Source: series.Source.Value, Epoch: series.Epoch.Value,
-		ObservedAt: a.now().UTC(), Meters: operateMeters(totals)})
 }
 
 // OperateMember is one person in the company as the operate surface reports

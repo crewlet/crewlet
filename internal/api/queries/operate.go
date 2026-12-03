@@ -101,14 +101,15 @@ func (s Sources) DailyUsage(ctx context.Context, query url.Values) (CompanyUsage
 }
 
 // UsageTotals is every node-day's meters the replicated estate holds, summed
-// (internal/usage's [usage.MeterTotals]): the company's cumulative usage.
-func (s Sources) UsageTotals(ctx context.Context) (usage.Meters, error) {
+// (internal/usage's [usage.MeterTotals]) and the usage log position the copy
+// that summed them had applied.
+func (s Sources) UsageTotals(ctx context.Context) (usage.Totals, error) {
 	if s.Usage == nil {
-		return usage.Meters{}, fmt.Errorf("%w: this node reads no usage domain", ErrUnavailable)
+		return usage.Totals{}, fmt.Errorf("%w: this node reads no usage domain", ErrUnavailable)
 	}
 	m, err := s.Usage.MeterTotals(ctx)
 	if err != nil {
-		return usage.Meters{}, usageErr(err)
+		return usage.Totals{}, usageErr(err)
 	}
 	return m, nil
 }

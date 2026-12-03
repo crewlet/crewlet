@@ -10,7 +10,8 @@ import (
 )
 
 // The series the company's usage totals are counted in (ADR-0189): the source,
-// minted once with the estate, and the epoch, minted again only by a restore.
+// minted by the first read, and the epoch, which carries the largest totals any
+// node has answered under it and is minted again only when the totals go back.
 
 // UsageTotalsClass is the class's key class in the positions register.
 const UsageTotalsClass = "usage_totals"
@@ -30,11 +31,13 @@ func UsageTotalsEntryOf(key string) (string, bool) {
 	return entry, ok && (entry == UsageTotalsSourceEntry || entry == UsageTotalsEpochEntry)
 }
 
-// MaxUsageTotalsSource and MaxUsageTotalsEpoch bound the two values: the
-// lengths the operate surface's contract states for them.
+// The bounds the operate surface's contract states: a source's and an epoch's
+// lengths, a meter name's, and how many meters an answer lists.
 const (
 	MaxUsageTotalsSource = 253
 	MaxUsageTotalsEpoch  = 63
+	MaxUsageMeterName    = 63
+	MaxUsageMeters       = 32
 )
 
 // epochSpelled reports an epoch of 1 to [MaxUsageTotalsEpoch] letters, digits,
@@ -53,10 +56,15 @@ func epochSpelled(epoch string) bool {
 	return true
 }
 
-// UsageTotalsMark is one entry's value and when it was minted.
+// UsageTotalsMark is one entry's value and when it was minted. The epoch's also
+// carries its high-water mark: the largest totals answered under it, by meter,
+// and the usage log position (generation, sequence) they were read at.
 type UsageTotalsMark struct {
-	Value    string    `json:"value"`
-	MintedAt time.Time `json:"minted_at"`
+	Value      string           `json:"value"`
+	MintedAt   time.Time        `json:"minted_at"`
+	Totals     map[string]int64 `json:"totals,omitempty"`
+	Generation uint32           `json:"generation,omitempty"`
+	Sequence   uint64           `json:"sequence,omitempty"`
 
 	// Version is the store's version of the entry as it was read. Not on
 	// the wire.
@@ -88,8 +96,36 @@ func ValidateUsageTotalsMark(entry string, m UsageTotalsMark) error {
 		return fmt.Errorf("%w: %q is no entry of the series", ErrInvalidUsageTotals, entry)
 	case m.MintedAt.IsZero():
 		return fmt.Errorf("%w: the %s needs when it was minted", ErrInvalidUsageTotals, entry)
+	case entry == UsageTotalsSourceEntry && (m.Totals != nil || m.Generation != 0 || m.Sequence != 0):
+		return fmt.Errorf("%w: the source carries no totals", ErrInvalidUsageTotals)
+	case len(m.Totals) > MaxUsageMeters:
+		return fmt.Errorf("%w: %d meters, and an epoch holds at most %d", ErrInvalidUsageTotals, len(m.Totals),
+			MaxUsageMeters)
+	}
+	for name, total := range m.Totals {
+		if !UsageMeterNamed(name) || total < 0 {
+			return fmt.Errorf("%w: meter %q at %d; a name is a lowercase letter then up to %d lowercase "+
+				"letters, digits or '_', and a total is not below zero", ErrInvalidUsageTotals, name, total,
+				MaxUsageMeterName-1)
+		}
 	}
 	return nil
+}
+
+// UsageMeterNamed reports a meter name the contract admits:
+// ^[a-z][a-z0-9_]{0,62}$.
+func UsageMeterNamed(name string) bool {
+	if name == "" || len(name) > MaxUsageMeterName || name[0] < 'a' || name[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(name); i++ {
+		switch c := name[i]; {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // MintUsageTotalsSeries is a new series minted at `at`: a random UUID for the
@@ -121,4 +157,9 @@ type UsageTotalsRecords interface {
 	// untouched, and answers the one it replaced (empty where none was):
 	// a restore's, whose totals are older than any reported before it.
 	RenewUsageTotalsEpoch(ctx context.Context, next UsageTotalsMark) (previous string, err error)
+
+	// SetUsageTotalsEpoch writes the epoch entry (a raised mark, or a new
+	// epoch over totals that went back) at next.Version, the version read,
+	// and reports false, writing nothing, where another write moved it.
+	SetUsageTotalsEpoch(ctx context.Context, next UsageTotalsMark) (UsageTotalsMark, bool, error)
 }

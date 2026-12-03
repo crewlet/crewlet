@@ -66,4 +66,34 @@ var usageTotalsCases = []fleetCase{{
 				next.Value)
 		}
 	},
+}, {
+	// THE HIGH-WATER MARK MOVES ONLY AT THE VERSION IT WAS READ AT: two nodes
+	// answering at once never both raise it, so the larger is never lost.
+	name: "the epoch's high-water mark is written only at the version read",
+	fn: func(h *fleetHarness) {
+		held, err := h.f.AgreeUsageTotals(h.ctx, coord.MintUsageTotalsSeries(h.now()))
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		raised := held.Epoch
+		raised.Totals = map[string]int64{"agent_runs": 110, "tool_calls": 4}
+		raised.Generation, raised.Sequence = 1, 100
+		stored, ok, err := h.f.SetUsageTotalsEpoch(h.ctx, raised)
+		if err != nil || !ok || stored.Version == held.Epoch.Version || stored.Totals["agent_runs"] != 110 {
+			h.t.Fatalf("SetUsageTotalsEpoch at its version = (%+v, %v, %v)", stored, ok, err)
+		}
+		if _, lost, staleErr := h.node().SetUsageTotalsEpoch(h.ctx, raised); staleErr != nil || lost {
+			h.t.Fatalf("a write at a version that moved wrote: (%v, %v)", lost, staleErr)
+		}
+		again, err := h.node().AgreeUsageTotals(h.ctx, coord.MintUsageTotalsSeries(h.now()))
+		if err != nil || again.Epoch.Totals["agent_runs"] != 110 || again.Epoch.Sequence != 100 ||
+			again.Epoch.Value != held.Epoch.Value {
+			h.t.Fatalf("another node reads the epoch as %+v (%v), want the raised mark", again.Epoch, err)
+		}
+		bad := again.Epoch
+		bad.Totals = map[string]int64{"Agent-Runs": 1}
+		if _, _, err := h.f.SetUsageTotalsEpoch(h.ctx, bad); !errors.Is(err, coord.ErrInvalidUsageTotals) {
+			h.t.Fatalf("a meter name outside the grammar = %v, want it refused", err)
+		}
+	},
 }}

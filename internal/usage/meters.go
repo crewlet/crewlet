@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // A node's day as the usage totals count it (ADR-0189): one [KindMeters]
-// record per (node, day), derived with the day's seat and person records and
-// applied into `usage_meter_days`, which the horizon never sweeps.
+// record per (node, day), the sum of the day's seat and person records as
+// published, applied into `usage_meter_days`, which the horizon never sweeps.
 
 // Meters is one node's day, every seat and person summed. Every figure only
 // grows within a day, so two of them join by max ([Meters.Join]).
@@ -36,6 +38,13 @@ func (m Meters) Join(o Meters) Meters {
 	return Meters{AgentRuns: max(m.AgentRuns, o.AgentRuns), BusyMS: max(m.BusyMS, o.BusyMS),
 		InputTokens: max(m.InputTokens, o.InputTokens), OutputTokens: max(m.OutputTokens, o.OutputTokens),
 		ToolCalls: max(m.ToolCalls, o.ToolCalls)}
+}
+
+// plus is m and o summed, figure by figure.
+func (m Meters) plus(o Meters) Meters {
+	return Meters{AgentRuns: m.AgentRuns + o.AgentRuns, BusyMS: m.BusyMS + o.BusyMS,
+		InputTokens: m.InputTokens + o.InputTokens, OutputTokens: m.OutputTokens + o.OutputTokens,
+		ToolCalls: m.ToolCalls + o.ToolCalls}
 }
 
 // zero reports a day that counted nothing, which publishes no record.
@@ -67,22 +76,31 @@ func (r Record) validateMeters() error {
 	return nil
 }
 
-// metersOf is the day a derivation's seat and person records count, with the
-// tool calls its seats made before their entries were capped: every turn, its
-// busy time as the seat's record states it, and every spend entry.
-func metersOf(records []Record, toolCalls int64) Meters {
-	m := Meters{ToolCalls: toolCalls}
-	for _, r := range records {
+// countOf is what one seat or person record counts toward its day's meters:
+// its turns, their busy time and its spend, and a seat's tool calls, the larger
+// of `uncapped` (counted before the entries were capped) and its entries' sum.
+func countOf(r Record, uncapped int64) Meters {
+	var m Meters
+	switch r.Subject.Kind {
+	case KindSeat:
 		if r.Turns != nil {
-			m.AgentRuns += r.Turns.Count
+			m.AgentRuns = r.Turns.Count
 			if r.Turns.BusyMS != nil {
-				m.BusyMS += *r.Turns.BusyMS
+				m.BusyMS = *r.Turns.BusyMS
 			}
 		}
-		for _, t := range r.Tokens {
-			m.InputTokens += t.Input
-			m.OutputTokens += t.Output
+		var calls int64
+		for _, t := range r.Tools {
+			calls += t.Calls
 		}
+		m.ToolCalls = max(uncapped, calls)
+	case KindPerson:
+	default:
+		return Meters{}
+	}
+	for _, t := range r.Tokens {
+		m.InputTokens += t.Input
+		m.OutputTokens += t.Output
 	}
 	return m
 }
@@ -114,20 +132,38 @@ func appliedMeters(ctx context.Context, tx *sql.Tx, s Subject) (Meters, bool, er
 	return m, true, nil
 }
 
-// MeterTotals is every node-day's meters the estate holds, summed: the usage
-// totals, which only grow, since no row of `usage_meter_days` is ever swept
-// and every apply replaces a day with one at least as large ([Join]).
-func MeterTotals(ctx context.Context, estate Estate) (Meters, error) {
-	var m Meters
-	err := estate.Read(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, meterTotalsSQL).Scan(&m.AgentRuns, &m.BusyMS, &m.InputTokens,
-			&m.OutputTokens, &m.ToolCalls)
-	})
-	if err != nil {
-		return Meters{}, fmt.Errorf("usage: read the meter totals: %w", err)
-	}
-	return m, nil
+// Totals are the meters every node-day the estate holds sums to, and the
+// usage log position the copy had applied when it summed them.
+type Totals struct {
+	Meters
+	At statelog.Position
 }
 
+// MeterTotals sums every node-day's meters the estate holds, with the copy's
+// checkpoint read in the same transaction: no row of `usage_meter_days` is
+// ever swept, and an apply replaces a day only with one at least as large.
+func MeterTotals(ctx context.Context, estate Estate) (Totals, error) {
+	var out Totals
+	err := estate.Read(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, meterTotalsSQL).Scan(&out.AgentRuns, &out.BusyMS, &out.InputTokens,
+			&out.OutputTokens, &out.ToolCalls); err != nil {
+			return err
+		}
+		cp, _, err := statelog.CheckpointOf(ctx, txEstate{tx}, Domain{}.Stream().Name)
+		out.At = cp.At
+		return err
+	})
+	if err != nil {
+		return Totals{}, fmt.Errorf("usage: read the meter totals: %w", err)
+	}
+	return out, nil
+}
+
+// txEstate reads inside a transaction already open, so a checkpoint and the
+// rows it covers are one state of the estate.
+type txEstate struct{ tx *sql.Tx }
+
+func (e txEstate) Read(_ context.Context, fn func(*sql.Tx) error) error { return fn(e.tx) }
+
 // MeterTotals is [MeterTotals] over r's estate.
-func (r Reader) MeterTotals(ctx context.Context) (Meters, error) { return MeterTotals(ctx, r.Estate) }
+func (r Reader) MeterTotals(ctx context.Context) (Totals, error) { return MeterTotals(ctx, r.Estate) }

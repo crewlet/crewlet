@@ -14,18 +14,26 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
 )
 
-// stateTotals answers the meter totals a case states, or the error it names.
-// Every other usage read is the embedded nil's, which no totals case asks.
+// stateTotals answers the totals a case states for one copy, at the usage log
+// position it states, or the error it names. No totals case asks any other
+// usage read.
 type stateTotals struct {
 	queries.UsageReads
-	meters usage.Meters
+	totals usage.Totals
 	err    error
 }
 
-func (s *stateTotals) MeterTotals(context.Context) (usage.Meters, error) { return s.meters, s.err }
+func (s *stateTotals) MeterTotals(context.Context) (usage.Totals, error) { return s.totals, s.err }
+
+// copyAt is a copy holding m, having applied the usage log through seq.
+func copyAt(seq uint64, m usage.Meters) *stateTotals {
+	return &stateTotals{totals: usage.Totals{Meters: m,
+		At: statelog.Position{Stream: "CREWLET_USAGE_LOG", Generation: 1, Seq: seq}}}
+}
 
 // failingSeries is a coordination store this node cannot reach.
 type failingSeries struct{ coord.UsageTotalsRecords }
@@ -78,7 +86,7 @@ func totalsAnswer(t *testing.T, got operateCall) api.OperateUsageTotals {
 	}
 	name := regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 	if len(out.Meters) > 32 {
-		t.Errorf("%d meters, past the 32 a reader takes", len(out.Meters))
+		t.Errorf("%d meters, past the 32 the contract allows", len(out.Meters))
 	}
 	if !slices.IsSortedFunc(out.Meters, func(a, b api.OperateMeter) int {
 		if a.Name == b.Name {
@@ -136,7 +144,7 @@ func TestTheUsageTotalsListEveryMeterAndCarryTheEstatesFigures(t *testing.T) {
 		t.Errorf("the answer lists %d meters, want %d: %+v", len(before.Meters), len(want), before.Meters)
 	}
 
-	totals.meters = usage.Meters{AgentRuns: 7, BusyMS: 12_999, InputTokens: 40_000, OutputTokens: 900,
+	totals.totals.Meters = usage.Meters{AgentRuns: 7, BusyMS: 12_999, InputTokens: 40_000, OutputTokens: 900,
 		ToolCalls: 600}
 	after := totalsAnswer(t, do(t, w.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
 	for name, want := range map[string]int64{api.MeterAgentRuns: 7, api.MeterComputeSeconds: 12,
@@ -194,5 +202,60 @@ func TestUsageTotalsANodeCannotReadAreUnavailable(t *testing.T) {
 				t.Errorf("%s: the refusal carries %q: %s", name, member, got.body)
 			}
 		}
+	}
+}
+
+// A READER MOVING BETWEEN NODES NEVER SEES A TOTAL FALL: a copy behind the one
+// that answered last answers the epoch's high-water mark, and a copy ahead of
+// it raises the mark. Mutation: answer the copy's own sum.
+func TestAReaderMovingBetweenNodesNeverSeesATotalFall(t *testing.T) {
+	t.Parallel()
+	fleet := coordmemory.NewFleet()
+	ahead := copyAt(100, usage.Meters{AgentRuns: 110, BusyMS: 5_000, InputTokens: 900})
+	behind := copyAt(90, usage.Meters{AgentRuns: 100, BusyMS: 4_000, InputTokens: 800})
+	a, b := totalsWorld(t, ahead, fleet), totalsWorld(t, behind, fleet)
+
+	first := totalsAnswer(t, do(t, a.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	second := totalsAnswer(t, do(t, b.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	if second.Epoch != first.Epoch || totalOf(t, second, api.MeterAgentRuns) != 110 ||
+		totalOf(t, second, api.MeterComputeSeconds) != 5 || totalOf(t, second, api.MeterLLMInputTokens) != 900 {
+		t.Fatalf("a node whose copy is behind answered %+v after %+v, want the larger totals under one epoch",
+			second, first)
+	}
+	behind.totals = copyAt(130, usage.Meters{AgentRuns: 125, BusyMS: 5_000, InputTokens: 950}).totals
+	third := totalsAnswer(t, do(t, b.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	fourth := totalsAnswer(t, do(t, a.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	if third.Epoch != first.Epoch || totalOf(t, fourth, api.MeterAgentRuns) != 125 ||
+		totalOf(t, fourth, api.MeterLLMInputTokens) != 950 {
+		t.Fatalf("after a copy moved ahead the nodes answered %+v then %+v, want 125 runs and 950 tokens from both",
+			third, fourth)
+	}
+}
+
+// A COPY THAT HAS APPLIED THE LOG PAST THE MARK'S POSITION YET HOLDS LESS PROVES
+// THE TOTALS WENT BACK, and a new epoch begins at what it holds; a copy merely
+// behind never does. Mutation: answer the mark there, or mint on any copy below.
+func TestACaughtUpCopyHoldingLessBeginsANewEpoch(t *testing.T) {
+	t.Parallel()
+	fleet := coordmemory.NewFleet()
+	ahead := copyAt(100, usage.Meters{AgentRuns: 110, InputTokens: 900})
+	a := totalsWorld(t, ahead, fleet)
+	first := totalsAnswer(t, do(t, a.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+
+	restored := copyAt(120, usage.Meters{AgentRuns: 100, InputTokens: 950})
+	b := totalsWorld(t, restored, fleet)
+	after := totalsAnswer(t, do(t, b.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	if after.Epoch == first.Epoch || after.Source != first.Source || totalOf(t, after, api.MeterAgentRuns) != 100 ||
+		totalOf(t, after, api.MeterLLMInputTokens) != 950 {
+		t.Fatalf("a caught-up copy holding less answered %+v after %+v, want a new epoch at its own totals",
+			after, first)
+	}
+	held, err := fleet.AgreeUsageTotals(context.Background(), coord.MintUsageTotalsSeries(time.Now()))
+	if err != nil || held.Epoch.Value != after.Epoch || held.Epoch.Sequence != 120 {
+		t.Fatalf("the store holds %+v (%v), want the new epoch and its position", held.Epoch, err)
+	}
+	again := totalsAnswer(t, do(t, b.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	if again.Epoch != after.Epoch {
+		t.Errorf("the next answer names epoch %s, want %s: the totals went back once", again.Epoch, after.Epoch)
 	}
 }

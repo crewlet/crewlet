@@ -1,6 +1,7 @@
 package usage_test
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -29,7 +30,48 @@ func totals(t *testing.T, db *store.DB) usage.Meters {
 	if err != nil {
 		t.Fatalf("read the meter totals: %v", err)
 	}
-	return m
+	return m.Meters
+}
+
+// fixedDay is a node's store whose every day derives to the one it holds.
+type fixedDay struct {
+	oneSeatDay
+	day store.UsageDay
+}
+
+func (f fixedDay) UsageForDay(context.Context, store.UsageWindow) (store.UsageDay, error) {
+	return f.day, nil
+}
+
+// flushFixed publishes a node's day, derived as d, into a fresh estate and
+// answers that estate.
+func flushFixed(t *testing.T, d store.UsageDay) *store.DB {
+	t.Helper()
+	into := openStore(t)
+	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Store: fixedDay{day: d}, Log: &loopback{t: t, into: into, node: "node-a"}, Estate: into.Replicated(),
+		NodeID: "node-a", Caught: caught, Generations: unseen,
+		Zone: func() *time.Location { return time.UTC }, FireHistory: fireHistory,
+		Now: func() time.Time { return time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	return into
+}
+
+// applied reads what an estate holds of one of node-a's objects on 2026-09-23.
+func applied(t *testing.T, db *store.DB, s usage.Subject) (usage.Record, bool) {
+	t.Helper()
+	s.Node, s.Day = "node-a", "2026-09-23"
+	rec, held, err := usage.Applied(t.Context(), db.Replicated(), s)
+	if err != nil {
+		t.Fatalf("read %s: %v", s, err)
+	}
+	return rec, held
 }
 
 // A DAY'S METERS COUNT EVERY TURN, TOKEN AND TOOL CALL, seats' and people's,
@@ -37,20 +79,11 @@ func totals(t *testing.T, db *store.DB) usage.Meters {
 // Mutation: count tool calls off the capped record.
 func TestADaysMetersCountEveryTurnTokenAndToolCallBeforeTheCap(t *testing.T) {
 	t.Parallel()
-	into := openStore(t)
-	p, err := usage.NewPublisher(usage.PublisherDeps{
-		Store: oneSeatDay{}, Log: &loopback{t: t, into: into, node: "node-a"}, Estate: into.Replicated(),
-		NodeID: "node-a", Caught: caught, Generations: unseen,
-		Zone: func() *time.Location { return time.UTC }, FireHistory: fireHistory,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	tools := []store.UsageTool{{Server: "github", Tool: "github_get_issue", Calls: 5}}
 	for i := range 600 {
 		tools = append(tools, store.UsageTool{Server: "acme", Tool: fmt.Sprintf("acme_tool_%03d", i), Calls: 1})
 	}
-	recs, err := p.Records("2026-09-23", store.UsageDay{
+	db := flushFixed(t, store.UsageDay{
 		Seats: []store.UsageSeat{
 			{AgentID: "seat-1", Tools: tools,
 				Tokens: []store.UsageTokens{
@@ -66,38 +99,61 @@ func TestADaysMetersCountEveryTurnTokenAndToolCallBeforeTheCap(t *testing.T) {
 		People: []store.UsagePerson{{Handle: "founder", Role: "Founder", Tokens: []store.UsageTokens{
 			{Phase: "auxiliary", Worker: "answer_knowledge", Model: "m-2", Input: 40, Output: 2, Total: 42, Calls: 1}}}},
 	})
-	if err != nil {
-		t.Fatal(err)
+	if seat, _ := applied(t, db, usage.Subject{Kind: usage.KindSeat, Seat: "seat-1"}); len(seat.Tools) !=
+		usage.ToolsPerSeatDay || seat.ToolsElided != 89 {
+		t.Errorf("seat-1's day holds %d tools and elides %d, want the cap's %d and 89", len(seat.Tools),
+			seat.ToolsElided, usage.ToolsPerSeatDay)
 	}
-	var meters *usage.Meters
-	for _, r := range recs {
-		switch r.Subject.Kind {
-		case usage.KindMeters:
-			if r.Subject.Node != "node-a" || r.Subject.Day != "2026-09-23" {
-				t.Errorf("the meters name %s, want node-a's 2026-09-23", r.Subject)
-			}
-			meters = r.Meters
-		case usage.KindSeat:
-			if r.Subject.Seat == "seat-1" && (len(r.Tools) != usage.ToolsPerSeatDay || r.ToolsElided != 89) {
-				t.Errorf("seat-1's record carries %d tools and elides %d, want the cap's %d and 89",
-					len(r.Tools), r.ToolsElided, usage.ToolsPerSeatDay)
-			}
-		}
-	}
+	meters, held := applied(t, db, usage.Subject{Kind: usage.KindMeters})
 	want := usage.Meters{AgentRuns: 3, BusyMS: 5_199, InputTokens: 1_547, OutputTokens: 155, ToolCalls: 605}
-	if meters == nil || *meters != want {
-		t.Fatalf("the day's meters are %+v, want %+v", meters, want)
+	if !held || *meters.Meters != want {
+		t.Fatalf("the day's meters are %+v (held %v), want %+v", meters.Meters, held, want)
 	}
 
-	none, err := p.Records("2026-09-23", store.UsageDay{Schedules: []store.UsageSchedule{{ScopeType: "role",
-		ScopeID: "Dev", Name: "standup"}}})
-	if err != nil {
-		t.Fatal(err)
+	none := flushFixed(t, store.UsageDay{Schedules: []store.UsageSchedule{{ScopeType: "role", ScopeID: "Dev",
+		Name: "standup", Fires: []store.UsageFire{{At: time.Date(2026, 9, 23, 9, 0, 0, 0, time.UTC)}}}}})
+	if m, held := applied(t, none, usage.Subject{Kind: usage.KindMeters}); held {
+		t.Errorf("a day that counted nothing holds meters %+v", m.Meters)
 	}
-	for _, r := range none {
-		if r.Subject.Kind == usage.KindMeters {
-			t.Errorf("a day that counted nothing publishes meters %+v", r.Meters)
-		}
+}
+
+// A DAY'S METERS ARE THE SUM OF ITS ROWS AS PUBLISHED, even after the node's log
+// lost part of the day: the lost part stays counted and new usage is added.
+// Mutation: build the meters from the node's own derivation.
+func TestADaysMetersAreTheSumOfItsRowsAfterTheLogLostSome(t *testing.T) {
+	t.Parallel()
+	fleet := openStore(t)
+	local := func(h, m int) time.Time { return time.Date(2026, 9, 23, h, m, 0, 0, santiago) }
+	before := openStore(t)
+	whole := &events{t: t, db: before}
+	whole.launch(local(9, 0), "seat-1", "t1", 1_000, 100)
+	whole.turn(local(9, 1), "seat-1", "dev", "t1", false, 2*time.Minute, "done")
+	whole.launch(local(10, 0), "seat-1", "t2", 500, 50)
+	whole.turn(local(10, 1), "seat-1", "dev", "t2", false, time.Minute, "done")
+	first, _ := newPublisher(t, "node-a", before, fleet, local(11, 0))
+	if err := first.Flush(t.Context()); err != nil {
+		t.Fatalf("flush the whole day: %v", err)
+	}
+	if got := totals(t, fleet); got.AgentRuns != 2 || got.InputTokens != 1_500 {
+		t.Fatalf("the premise: the whole day counts %+v, want 2 runs and 1500 input tokens", got)
+	}
+
+	// THE NODE'S LOG LOST t1, and a turn of another seat ran since.
+	after := openStore(t)
+	short := &events{t: t, db: after}
+	short.launch(local(10, 0), "seat-1", "t2", 500, 50)
+	short.turn(local(10, 1), "seat-1", "dev", "t2", false, time.Minute, "done")
+	short.launch(local(11, 30), "seat-2", "t3", 300, 30)
+	short.turn(local(11, 31), "seat-2", "ops", "t3", false, 30*time.Second, "done")
+	restarted, log := newPublisher(t, "node-a", after, fleet, local(12, 0))
+	log.seq = 1_000
+	if err := restarted.Flush(t.Context()); err != nil {
+		t.Fatalf("flush the short day: %v", err)
+	}
+	got, rows := totals(t, fleet), rowTotals(t, fleet)
+	if got != rows || got.AgentRuns != 3 || got.InputTokens != 1_800 {
+		t.Errorf("after the loss the meters are %+v and the rows sum to %+v, want both 3 runs and 1800 input "+
+			"tokens", got, rows)
 	}
 }
 

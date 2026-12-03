@@ -259,7 +259,7 @@ type Publisher struct {
 	// day — keyed by [objectKey], for every day the event log's floor still
 	// lets it derive, so an unchanged derivation costs no read of the
 	// fleet's rows. See the file's header.
-	published map[string]string
+	published map[string]publishedObject
 
 	// refused is the content this process last saw refused for good for
 	// each object, keyed as [Publisher.published] is: the object is skipped
@@ -314,6 +314,14 @@ type Publisher struct {
 
 	// nudge wakes [Publisher.Run] before its next tick ([Publisher.Nudge]).
 	nudge chan struct{}
+}
+
+// publishedObject is what this process last published for one object: the
+// derivation's digest, and what the object counts toward its day's meters as
+// published, joined with the fleet's ([Publisher.publishDay]).
+type publishedObject struct {
+	digest  string
+	counted Meters
 }
 
 // refusal is one object's content the log refused, and why.
@@ -407,7 +415,7 @@ func NewPublisher(d PublisherDeps) (*Publisher, error) {
 		d.Logger = log
 	}
 	return &Publisher{deps: d, marks: map[string]store.UsageMark{},
-		published: map[string]string{}, refused: map[string]refusal{},
+		published: map[string]publishedObject{}, refused: map[string]refusal{},
 		short: map[string]bool{}, reopened: map[string]bool{},
 		nudge: make(chan struct{}, 1)}, nil
 }
@@ -964,10 +972,34 @@ func (p *Publisher) publishDay(ctx context.Context, day string, derived store.Us
 	if err != nil {
 		return false, err
 	}
-	var failed []error
+	uncapped := map[string]int64{}
+	for _, s := range derived.Seats {
+		for _, t := range s.Tools {
+			uncapped[s.AgentID] += t.Calls
+		}
+	}
+	var (
+		failed []error
+		meters Meters
+	)
 	settled := true
 	for _, rec := range records {
-		sent, err := p.publish(ctx, day, rec)
+		sent, counted, err := p.publish(ctx, day, rec, uncapped[rec.Subject.Seat])
+		failed = append(failed, err)
+		settled = settled && sent
+		meters = meters.plus(counted)
+	}
+	// THE DAY'S METERS ARE ITS OBJECTS AS PUBLISHED, each joined with the
+	// fleet's, so a day whose log lost rows still adds what it does hold;
+	// the meters' own join keeps the larger of that and the fleet's.
+	if !meters.zero() {
+		sent, _, err := p.publish(ctx, day, Record{
+			RecordEnvelope: RecordEnvelope{
+				Subject: Subject{Kind: KindMeters, Node: p.deps.NodeID, Day: day},
+				Writer:  p.deps.NodeID,
+			},
+			Meters: &meters,
+		}, 0)
 		failed = append(failed, err)
 		settled = settled && sent
 	}
@@ -982,7 +1014,6 @@ func (p *Publisher) publishDay(ctx context.Context, day string, derived store.Us
 // nothing is published.
 func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 	var out []Record
-	var toolCalls int64
 	for _, s := range d.Seats {
 		rec := Record{
 			RecordEnvelope: RecordEnvelope{
@@ -1039,7 +1070,6 @@ func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 		rec.Reads, rec.ReadsElided = capReads(reads)
 		tools := make([]ToolCalls, 0, len(s.Tools))
 		for _, t := range s.Tools {
-			toolCalls += t.Calls
 			tools = append(tools, ToolCalls{Server: t.Server, Tool: t.Tool, Calls: t.Calls,
 				Failed: t.Failed, Unavailable: t.Unavailable, Refused: t.Refused,
 				TotalMS: t.TotalMS, LastAt: t.LastAt})
@@ -1081,17 +1111,6 @@ func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 			})
 		}
 		out = append(out, rec)
-	}
-	// THE DAY AS THE TOTALS COUNT IT, from the same derivation and before any
-	// cap; a day that counted nothing publishes none.
-	if m := metersOf(out, toolCalls); !m.zero() {
-		out = append(out, Record{
-			RecordEnvelope: RecordEnvelope{
-				Subject: Subject{Kind: KindMeters, Node: p.deps.NodeID, Day: day},
-				Writer:  p.deps.NodeID,
-			},
-			Meters: &m,
-		})
 	}
 	for _, s := range d.Schedules {
 		rec := Record{
@@ -1296,29 +1315,32 @@ func compareReadKey(a, b Read) int {
 // WHAT IT SENDS IS THE JOIN of the derivation and what the fleet already holds
 // of the object ([Applied], [Join]): never below the fleet's record in any
 // figure, and — the ordinary case — the derivation itself. See join.go.
-func (p *Publisher) publish(ctx context.Context, day string, rec Record) (bool, error) {
+//
+// It answers what the object counts toward its day's meters as sent ([countOf]),
+// `uncapped` being a seat's tool calls before its entries were capped.
+func (p *Publisher) publish(ctx context.Context, day string, rec Record, uncapped int64) (bool, Meters, error) {
 	derived, err := rec.Encode()
 	if err != nil {
-		return false, fmt.Errorf("usage: encode %s: %w", rec.Subject, err)
+		return false, Meters{}, fmt.Errorf("usage: encode %s: %w", rec.Subject, err)
 	}
 	derivedSum := contentDigest(derived)
 	key := objectKey(day, rec.Subject)
-	if p.published[key] == derivedSum {
-		return true, nil
+	if held, ok := p.published[key]; ok && held.digest == derivedSum {
+		return true, held.counted, nil
 	}
 	// WHAT THE FLEET HOLDS OF IT, read before anything is sent: the join is
 	// taken against it, and whether it holds the subject at all is the one
 	// proof a full log has room again (below).
 	applied, held, err := Applied(ctx, p.deps.Estate, rec.Subject)
 	if err != nil {
-		return false, fmt.Errorf("usage: read what the fleet holds of %s before "+
+		return false, Meters{}, fmt.Errorf("usage: read what the fleet holds of %s before "+
 			"publishing it: %w", rec.Subject, err)
 	}
 	body := derived
 	if held {
 		joined := Join(rec, applied)
 		if body, err = joined.Encode(); err != nil {
-			return false, fmt.Errorf("usage: encode %s: %w", rec.Subject, err)
+			return false, Meters{}, fmt.Errorf("usage: encode %s: %w", rec.Subject, err)
 		}
 		// SHORT IS A FIGURE, NEVER A LABEL: a handle or a role the join
 		// carried from the fleet's record where the derivation states none
@@ -1330,7 +1352,7 @@ func (p *Publisher) publish(ctx context.Context, day string, rec Record) (bool, 
 		labelled.Handle, labelled.Role, labelled.RepoName = joined.Handle, joined.Role, joined.RepoName
 		var plain []byte
 		if plain, err = labelled.Encode(); err != nil {
-			return false, fmt.Errorf("usage: encode %s: %w", rec.Subject, err)
+			return false, Meters{}, fmt.Errorf("usage: encode %s: %w", rec.Subject, err)
 		}
 		// A DAY'S METERS ARE SHORT EXACTLY WHEN ITS OBJECTS ARE, which say so
 		// themselves: said again, one lost row would be two lines.
@@ -1355,7 +1377,7 @@ func (p *Publisher) publish(ctx context.Context, day string, rec Record) (bool, 
 	if p.refused[key].opID == opID {
 		// REFUSED FOR GOOD AT THIS CONTENT, and logged when it was: see
 		// the file's header.
-		return true, nil
+		return true, countOf(rec, uncapped), nil
 	}
 	rec.OpID = opID
 	// THE REQUEST IS FORMED FROM THE RECORD'S OWN ENVELOPE, encoded once
@@ -1363,11 +1385,11 @@ func (p *Publisher) publish(ctx context.Context, day string, rec Record) (bool, 
 	// are the record's rather than a second spelling of them. The stamp
 	// moves none of the three.
 	if body, err = rec.Encode(); err != nil {
-		return false, fmt.Errorf("usage: encode %s: %w", rec.Subject, err)
+		return false, Meters{}, fmt.Errorf("usage: encode %s: %w", rec.Subject, err)
 	}
 	env, err := Domain{}.Envelope(body)
 	if err != nil {
-		return false, fmt.Errorf("usage: the record this node just wrote for %s "+
+		return false, Meters{}, fmt.Errorf("usage: the record this node just wrote for %s "+
 			"does not decode: %w", rec.Subject, err)
 	}
 	// WHETHER THE SUBJECT IS NEW TO THE LOG is the replicated rows' answer
@@ -1411,9 +1433,9 @@ func (p *Publisher) publish(ctx context.Context, day string, rec Record) (bool, 
 				"err", err, "detail", "this object is not sent again until its "+
 					"content changes"+refusalRemedy(reason))
 			p.refused[key] = refusal{opID: opID, reason: reason}
-			return true, fmt.Errorf("usage: publish %s: %w", rec.Subject, err)
+			return true, countOf(rec, uncapped), fmt.Errorf("usage: publish %s: %w", rec.Subject, err)
 		}
-		return false, fmt.Errorf("usage: publish %s: %w", rec.Subject, err)
+		return false, Meters{}, fmt.Errorf("usage: publish %s: %w", rec.Subject, err)
 	}
 	if res.Outcome == statelog.OutcomeUnknown {
 		// UNRESOLVED IS NOT SENT. The object's day is derived again next
@@ -1425,12 +1447,13 @@ func (p *Publisher) publish(ctx context.Context, day string, rec Record) (bool, 
 		// the end of every day.
 		p.deps.Logger.InfoContext(ctx, "usage_publish_unresolved",
 			"subject", rec.Subject.String(), "op_id", opID)
-		return false, nil
+		return false, countOf(rec, uncapped), nil
 	}
-	p.published[key] = derivedSum
+	counted := countOf(rec, uncapped)
+	p.published[key] = publishedObject{digest: derivedSum, counted: counted}
 	delete(p.refused, key)
 	if !fresh {
-		return true, nil
+		return true, counted, nil
 	}
 	// THE LOG TOOK A NEW SUBJECT, so it is not full any more: every object
 	// skipped for a full log goes back in line. Only a NEW subject proves
@@ -1448,7 +1471,7 @@ func (p *Publisher) publish(ctx context.Context, day string, rec Record) (bool, 
 		delete(p.refused, skipped)
 		p.reopened[dayOf(skipped)] = true
 	}
-	return true, nil
+	return true, counted, nil
 }
 
 // contentDigest is the digest a record's bytes are known by: what this process

@@ -422,8 +422,9 @@ func (f fakeUsage) ServerToolCalls(_ context.Context, q usage.ServerToolCallsQue
 
 func (f fakeUsage) ToolsElided(context.Context, string, string) (int64, error) { return 7, nil }
 
-func (f fakeUsage) MeterTotals(context.Context) (usage.Meters, error) {
-	return usage.Meters{AgentRuns: 11, BusyMS: 12_000, InputTokens: 1_300, OutputTokens: 140, ToolCalls: 15}, nil
+func (f fakeUsage) MeterTotals(context.Context) (usage.Totals, error) {
+	return usage.Totals{Meters: usage.Meters{AgentRuns: 11, BusyMS: 12_000, InputTokens: 1_300, OutputTokens: 140,
+		ToolCalls: 15}, At: statelog.Position{Stream: "CREWLET_USAGE_LOG", Generation: 1, Seq: 40}}, nil
 }
 
 // fakeReaders are the readers every node's fake usage half holds of a
@@ -2868,8 +2869,9 @@ func TestAWrongUsageCopyAnswersNoSpendScreen(t *testing.T) {
 		t.Fatalf("tools elided = (%d, %v), want 7", toolsElided, err)
 	}
 	totals, err := u.MeterTotals(ctx)
-	if want := (usage.Meters{AgentRuns: 11, BusyMS: 12_000, InputTokens: 1_300, OutputTokens: 140,
-		ToolCalls: 15}); err != nil || totals != want || local.askedFor("usage.meter_totals") {
+	if want := (usage.Totals{Meters: usage.Meters{AgentRuns: 11, BusyMS: 12_000, InputTokens: 1_300,
+		OutputTokens: 140, ToolCalls: 15}, At: statelog.Position{Stream: "CREWLET_USAGE_LOG", Generation: 1,
+		Seq: 40}}); err != nil || totals != want || local.askedFor("usage.meter_totals") {
 		t.Fatalf("meter totals = (%+v, %v), want a peer's %+v whole", totals, err, want)
 	}
 	for name, read := range map[string]func() (int, error){

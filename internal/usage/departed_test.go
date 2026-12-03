@@ -235,6 +235,36 @@ func TestADepartedNodesSpendIsStillAnswered(t *testing.T) {
 		t.Fatalf("a node that joined after node-a left answers %+v, and the fleet "+
 			"answered %+v", after, before)
 	}
+	// AND SO ARE ITS USAGE TOTALS, each read at the position its copy had
+	// applied, in the copy's own transaction.
+	for _, n := range []*fleetNode{staying, joiner} {
+		totals := n.totalsOf(t, 750)
+		if at := totals.At; at.Stream != spec.Name || at.Generation != 1 || at.Seq == 0 ||
+			at.Seq > n.runner.Committed().Seq {
+			t.Errorf("%s summed its totals at %s, want a position on %s its applier has reached", n.id, at,
+				spec.Name)
+		}
+	}
+}
+
+// totalsOf waits until a node's copy sums to `input` input tokens and returns
+// its totals.
+func (n *fleetNode) totalsOf(t *testing.T, input int64) usage.Totals {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		totals, err := usage.MeterTotals(t.Context(), n.db.Replicated())
+		if err != nil {
+			t.Fatalf("%s: read the totals: %v", n.id, err)
+		}
+		if totals.InputTokens == input {
+			return totals
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s sums to %+v after 30s, want %d input tokens", n.id, totals, input)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // testSigner is this suite's record signer.
