@@ -833,6 +833,15 @@ export function holdsMessages(): boolean {
   return turn !== null && turn.phase !== "awaiting_approval";
 }
 
+/**
+ * [holdsMessages], as a value a component re-renders on: a plan's runner
+ * starts no answer of its own while the conversation holds one, and starts
+ * it once that answer ends, as a queued message is sent.
+ */
+export function useHoldsMessages(): boolean {
+  return useSyncExternalStore(subscribe, holdsMessages, () => false);
+}
+
 /** Why `images` and `text` cannot be added to `held`, or null where they can. */
 function joinRefusal(held: QueuedMessage, text: string, images: number): string | null {
   if (held.editing) return "Save or cancel your edit of the waiting message first";

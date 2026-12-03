@@ -126,6 +126,7 @@ import {
   ranItsStep,
   roundOf,
   runnerAct,
+  startsAnswer,
   runnerVersion,
   runsAfterCheck,
   watchDelay,
@@ -137,7 +138,7 @@ import {
   type RunnerAct,
   type StepFacts,
 } from "./planRunner.ts";
-import { onTurnDone, onWritten } from "./session.ts";
+import { onTurnDone, onWritten, useHoldsMessages } from "./session.ts";
 import { isOpen, type StopCause, type TurnView } from "./turn.ts";
 import { planWrittenAfterOf, TAINTED_STEP } from "./taint.ts";
 import {
@@ -1236,6 +1237,7 @@ export function Plan({
   }, [plan.plan_id, plan.revision, doneIds, markedIds]);
   const upload = current ? uploadOf(plan, current, setup) : null;
   const held = useWaiting(upload);
+  const holding = useHoldsMessages();
   // WHAT THE RUNNER DOES ON THE CURRENT STEP, on a plan proceeded with Let Ask
   // Crewlet do it that is not over.
   // WALKED THROUGH, a step its browser run did that Crewlet checks is still
@@ -1256,8 +1258,13 @@ export function Plan({
     !running(current) &&
     lineOf(current) === undefined &&
     stateOf(current) !== "in_progress";
+  // AN ANSWER OF THE RUNNER'S WAITS ITS TURN: while another answer runs, or
+  // the person's message waits to go after it, the engine would refuse it, so
+  // it starts once that answer ends, as the waiting message is sent.
   const actKey =
-    oneShot && idle ? `${current!.id}\u0000${oneShot.kind}\u0000${roundOf(oneShot)}` : null;
+    oneShot && idle && !(holding && startsAnswer(oneShot))
+      ? `${current!.id}\u0000${oneShot.kind}\u0000${roundOf(oneShot)}`
+      : null;
   useEffect(() => {
     if (
       actKey === null ||

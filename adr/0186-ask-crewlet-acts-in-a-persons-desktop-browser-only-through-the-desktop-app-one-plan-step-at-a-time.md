@@ -162,6 +162,9 @@
   - `internal/assistant/wire.TestTheDashboardBoundsTheAssistantAtTheEnginesLimits`
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a vendor step its check reads is checked before its browser run`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a vendor step its check reads %s is checked before its browser run begins`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`the runner starts its browser run and its question only once the answer under way has ended`)
+  - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`every act that starts an answer waits on one under way, and saving a key does not`)
+  - `internal/assistant/plan.TestAConnectionListingTheSameAppsInAnotherOrderKeepsTheSeatsProposal`
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
@@ -393,7 +396,11 @@ the person's say over every risky step there.
   vendor's own grant settle window) asks the same way and keeps watching, so
   no plan watches forever in silence. Each act is claimed once per step and
   round in the tab, and an agent's identity is re-read at the vendor once per
-  run in the tab's session, so a card drawn again repeats neither. The model
+  run in the tab's session, so a card drawn again repeats neither. A browser
+  run or a question is an answer of Ask Crewlet's, which the engine takes
+  only while no other runs, so the runner starts one only once the answer
+  under way ends and no message of the person's waits to go after it (the
+  signal a queued message is sent on). The model
   is told what a running plan does or waits for, never a press it does not
   show; walked through, the step's button.
 - **Let Ask Crewlet do it reaches the person's goal.** On a running plan
@@ -421,7 +428,9 @@ the person's say over every risky step there.
   that inherit no mark of the old goal's; the revision withdraws, in the same
   act, a change prepared for a step it replaced that still waits on approval,
   and one already applied is judged from the agent's row as it reads now.
-  Approving applies only a change prepared for the step's own change. A bound
+  Approving applies only a change prepared for the step's own change, and the
+  agent's apps are a set, so the connection listing them in another order is
+  the same change. A bound
   run is never offered start_setup_plan, and the values a setup step's run
   enters are the engine's, so no page's words re-point them. A vendor's
   refusal of the agent's last sync reaches the run only in the vendor's own

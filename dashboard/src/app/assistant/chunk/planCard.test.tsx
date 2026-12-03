@@ -9,6 +9,7 @@
  */
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useSyncExternalStore } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { TurnView } from "./turn.ts";
 import type {
@@ -18,9 +19,11 @@ import type {
   AssistantStepEvent,
 } from "~/contract/assistant.ts";
 
-const { call, turnDone } = vi.hoisted(() => ({
+const { call, turnDone, holding } = vi.hoisted(() => ({
   call: vi.fn(),
   turnDone: new Set<() => void>(),
+  // Whether the conversation holds an answer under way, as the session says it.
+  holding: { now: false, listeners: new Set<() => void>() },
 }));
 
 vi.mock("~/protocol/assistant.ts", async (importOriginal) => ({
@@ -35,7 +38,21 @@ vi.mock("./session.ts", async (importOriginal) => ({
     turnDone.add(listener);
     return () => turnDone.delete(listener);
   },
+  useHoldsMessages: () =>
+    useSyncExternalStore(
+      (listener) => {
+        holding.listeners.add(listener);
+        return () => holding.listeners.delete(listener);
+      },
+      () => holding.now,
+    ),
 }));
+
+/** Says the conversation holds an answer under way, or no longer does. */
+function holdAnswer(now: boolean) {
+  holding.now = now;
+  for (const told of holding.listeners) told();
+}
 
 const { Announcer } = await import("@crewlethq/ui");
 const { Router } = await import("~/app/router.tsx");
@@ -817,6 +834,7 @@ test("a run that ended not done says what the step needs and keeps the step's bu
               outcome: "not_done" as const,
               said: "A key already exists.",
               at: "2026-12-01T09:01:00Z",
+              attempt: 1,
             },
           }
         : s,
@@ -1954,7 +1972,10 @@ test("a key step a revision written after outside text changed after the choice 
       proceeded: 1,
       revised: { edited: ["hand-in"], reason: "the key goes to a new sheet" },
       steps: [
-        { ...p.steps[0]!, run: { turn_id: "t", outcome: "done" as const, said: "Made.", at: "" } },
+        {
+          ...p.steps[0]!,
+          run: { turn_id: "t", outcome: "done" as const, said: "Made.", at: "", attempt: 1 },
+        },
         { ...p.steps[1]!, title: "Hand the new key to Crewlet", awaits_press: held },
       ],
     };
@@ -2388,7 +2409,13 @@ test("a change step is prepared once after the choice, and keeps its own buttons
         reopenable: false,
         outside: plan.steps[2]!.outside!,
         browser: { sites: ["play.google.com"], url: users },
-        run: { turn_id: "t", outcome: "done", said: "Added.", at: "2026-12-01T09:00:00Z" },
+        run: {
+          turn_id: "t",
+          outcome: "done",
+          said: "Added.",
+          at: "2026-12-01T09:00:00Z",
+          attempt: 1,
+        },
         watch: "check",
       },
       {
@@ -2634,7 +2661,7 @@ function threeStepKeyPlan(at: 0 | 1 | 2 | 3, mode?: "auto" | "guide"): Assistant
         ...p.steps[0]!,
         state: state(0),
         ...(at > 0
-          ? { run: { turn_id: "t", outcome: "done" as const, said: "Made.", at: "" } }
+          ? { run: { turn_id: "t", outcome: "done" as const, said: "Made.", at: "", attempt: 1 } }
           : {}),
       },
       { ...p.steps[1]!, state: state(1) },
@@ -3006,7 +3033,10 @@ test("a browser step whose run ended offers no press until the plan is read agai
       ...now,
       steps: now.steps.map((s) =>
         s.id === "make-key"
-          ? { ...s, run: { turn_id: "t", outcome: "not_done" as const, said: "", at: "" } }
+          ? {
+              ...s,
+              run: { turn_id: "t", outcome: "not_done" as const, said: "", at: "", attempt: 1 },
+            }
           : s,
       ),
     };
@@ -3074,7 +3104,9 @@ function recordedOn(turn: TurnView, outcome: "done" | "not_done", said: string):
   return {
     ...p,
     steps: p.steps.map((s) =>
-      s.id === "make-key" ? { ...s, run: { turn_id: turn.id, outcome, said, at: "" } } : s,
+      s.id === "make-key"
+        ? { ...s, run: { turn_id: turn.id, outcome, said, at: "", attempt: 1 } }
+        : s,
     ),
   };
 }
@@ -3611,7 +3643,13 @@ test("a step the engine marks as awaiting a press starts only at Continue, which
                 : {
                     ...s,
                     state: "done" as const,
-                    run: { turn_id: "t", outcome: "done" as const, said: "Invited.", at: "" },
+                    run: {
+                      turn_id: "t",
+                      outcome: "done" as const,
+                      said: "Invited.",
+                      at: "",
+                      attempt: 1,
+                    },
                   },
               {
                 ...reader,
@@ -3685,7 +3723,13 @@ test("a browser step a later revision adds waits for the person's press", async 
               {
                 ...s,
                 state: "done" as const,
-                run: { turn_id: "t", outcome: "done" as const, said: "Invited.", at: "" },
+                run: {
+                  turn_id: "t",
+                  outcome: "done" as const,
+                  said: "Invited.",
+                  at: "",
+                  attempt: 1,
+                },
               },
               {
                 ...reader,
@@ -3740,6 +3784,7 @@ test("a browser step its run found already so reads Already so, and the plan goe
                   outcome: "already" as const,
                   said: "Nothing to invite: the reader is already there.",
                   at: "",
+                  attempt: 1,
                 },
               },
               {
@@ -3791,7 +3836,7 @@ test("a run's adjustment says what it was updated after, goes on past a drop, an
     const ran = {
       ...reader,
       state: "done" as const,
-      run: { turn_id: "t", outcome: "done" as const, said: "Invited.", at: "" },
+      run: { turn_id: "t", outcome: "done" as const, said: "Invited.", at: "", attempt: 1 },
     };
     // A DROP: the kept browser step after it starts by itself.
     now = {
@@ -4077,7 +4122,13 @@ test("a Do it again press does not start a step a later revision changed", async
                   ...s,
                   reopenable: true,
                   state: "done" as const,
-                  run: { turn_id: "t", outcome: "done" as const, said: "Invited.", at: "" },
+                  run: {
+                    turn_id: "t",
+                    outcome: "done" as const,
+                    said: "Invited.",
+                    at: "",
+                    attempt: 1,
+                  },
                 }
               : { ...s, state: "next" as const },
             {
@@ -4185,7 +4236,7 @@ test("a setup change step is asked for by the plan's own question, and a refusal
         ? {
             ...s,
             state: "done" as const,
-            run: { turn_id: "t", outcome: "done" as const, said: "", at: "" },
+            run: { turn_id: "t", outcome: "done" as const, said: "", at: "", attempt: 1 },
           }
         : s.id === "enabled"
           ? { ...s, state: "next" as const }
@@ -4234,7 +4285,7 @@ test("a Do it again the engine refuses asks for nothing later", async () => {
             ...s,
             reopenable: true,
             state: "done" as const,
-            run: { turn_id: "t", outcome: "done" as const, said: "Invited.", at: "" },
+            run: { turn_id: "t", outcome: "done" as const, said: "Invited.", at: "", attempt: 1 },
           }
         : s,
     ),
@@ -4333,7 +4384,13 @@ test("a Do it again on an earlier step does not start a later step the engine he
                   ...s,
                   reopenable: true,
                   state: "done" as const,
-                  run: { turn_id: "t", outcome: "done" as const, said: "Invited.", at: "" },
+                  run: {
+                    turn_id: "t",
+                    outcome: "done" as const,
+                    said: "Invited.",
+                    at: "",
+                    attempt: 1,
+                  },
                 }
               : { ...s, state: "next" as const },
             {
@@ -4535,7 +4592,7 @@ function heldSecond(held: { marked: boolean; revised: boolean }): AssistantPlanC
             {
               ...s,
               state: "done" as const,
-              run: { turn_id: "t", outcome: "done" as const, said: "Invited.", at: "" },
+              run: { turn_id: "t", outcome: "done" as const, said: "Invited.", at: "", attempt: 1 },
             },
             {
               ...reader,
@@ -4628,7 +4685,9 @@ function taintedAfterBrowser(
   const first = {
     ...p.steps[0]!,
     state: (at === 0 ? "next" : "done") as "next",
-    ...(at === 1 ? { run: { turn_id: "t", outcome: "done" as const, said: "Made.", at: "" } } : {}),
+    ...(at === 1
+      ? { run: { turn_id: "t", outcome: "done" as const, said: "Made.", at: "", attempt: 1 } }
+      : {}),
   };
   const state = (at === 1 ? "next" : "waiting") as "next";
   const second =
@@ -4980,6 +5039,7 @@ function seatPlan(stage: (typeof SEAT_STAGES)[number], mode?: "auto" | "guide"):
                 outcome: "done" as const,
                 said: "Invited SRE's own account.",
                 at: "2026-12-01T09:05:00Z",
+                attempt: 1,
               },
             }
           : {}),
@@ -5165,6 +5225,57 @@ test("a refuted invite runs once more by itself, then the person is asked, and T
   }
 });
 
+// THE RUNNER'S OWN ANSWER WAITS FOR THE ONE UNDER WAY: while another answer
+// runs (which the engine refuses a second beside), the runner starts neither
+// the step's browser run nor its question, sends nothing, and starts each
+// once that answer ends, with no press. Mutation: start the runner's answer
+// whatever the conversation holds, and this fails.
+test("the runner starts its browser run and its question only once the answer under way has ended", async () => {
+  let now = refutedSeat(1);
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = { ...now, mode: body.mode };
+    return now;
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
+          status: 200,
+        }),
+    ),
+  );
+  installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const askForPlan = vi.fn();
+  const askInBrowser = vi.fn();
+  const turnEnds = () =>
+    act(async () => {
+      for (const told of turnDone) told();
+    });
+  holdAnswer(true);
+  try {
+    drawOpen(now, true, { ...handlers(), askForPlan, askInBrowser } as typeof on);
+    await pressWay(AUTO_WAY);
+    await act(async () => {});
+    expect(askInBrowser).not.toHaveBeenCalled();
+    await act(async () => holdAnswer(false));
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+
+    now = refutedSeat(2, "auto");
+    holdAnswer(true);
+    await turnEnds();
+    await act(async () => {});
+    expect(askForPlan).not.toHaveBeenCalled();
+    await act(async () => holdAnswer(false));
+    await waitFor(() => expect(askForPlan).toHaveBeenCalledOnce());
+    expect(askInBrowser).toHaveBeenCalledOnce();
+  } finally {
+    holdAnswer(false);
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
 // AN AGENT'S IDENTITY IS READ AT THE VENDOR ONCE AFTER THE RUN THAT DID ITS
 // STEP: the card drawn again, and the tab reloaded, read the plan again but
 // never the vendor, which may ask the person to confirm who they are; only
@@ -5233,7 +5344,13 @@ test("walked through, a step its run did is checked on its own, and only a step 
             state: "checking",
             watch: "check",
             browser: { sites: ["play.google.com"], url: users },
-            run: { turn_id: "run-1", outcome: "done", said: "Invited the reader.", at: "" },
+            run: {
+              turn_id: "run-1",
+              outcome: "done",
+              said: "Invited the reader.",
+              at: "",
+              attempt: 1,
+            },
           }
         : s,
     ),

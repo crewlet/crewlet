@@ -672,7 +672,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	if browser != nil {
 		in.Browser = browserBlock(browser, t.boundary)
 		if browser.Refusal != "" {
-			t.readAnswer(provenance.SourceAPIAnswer, provenance.TrustExternal)
+			t.readAnswer(provenance.SourceAPIAnswer, refusalTrust)
 		}
 		// THE LAST RUN'S ROWS NAME THE PAGE'S CONTROLS, fenced as the site's.
 		if len(browser.Rows) > 0 {
