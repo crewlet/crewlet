@@ -540,10 +540,20 @@ func WithReach(o Options, v Vendor, c *config.Company, roster *org.Organization)
 	}
 	r := doc.Reach(c, roster, o.Lane)
 	if !r.Open {
+		o.ScopeListed, o.ScopeDocument = o.Scope, true
 		o.Scope = slices.Clone(r.Scope)
 	}
 	o.ScopeOpen, o.ScopeLive = r.Open, true
 	return o
+}
+
+// Listing is what the vendor's session itself listed for the lane, whatever
+// the company document's list made of Scope: what a company reader reaches.
+func (o Options) Listing() []string {
+	if o.ScopeDocument {
+		return o.ScopeListed
+	}
+	return o.Scope
 }
 
 // BoxSet is what a vendor supplies to one seat's box.
@@ -631,6 +641,12 @@ type Options struct {
 	// Scoped is [LaneSpec.Scoped], set whatever Scope holds, so a lane whose
 	// scope is open or unread is still a scoped lane.
 	Scoped bool `json:"scoped,omitempty"`
+
+	// ScopeDocument is a Scope the company document's list replaced
+	// ([WithReach]), and ScopeListed then what the vendor's session listed
+	// itself; with ScopeDocument false, Scope is that listing ([Options.Listing]).
+	ScopeDocument bool     `json:"scope_document,omitempty"` //wiregate:absent-is-false Scope is the listing unless the document replaced it
+	ScopeListed   []string `json:"scope_listed,omitempty"`
 
 	// ScopeNames is each Scope entry's name where the vendor names one apart
 	// from its id, for the pickers; nil where the entry is its own name.

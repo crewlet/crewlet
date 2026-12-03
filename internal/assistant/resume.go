@@ -168,8 +168,9 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	t.used(keep.Apps)
 	// THE TAINT RIDES THE PARK, and what the decision hands the model taints
 	// the turn as a read does: a proposal this segment makes after it names
-	// the outside source its model holds, whichever segment read it (D25).
-	t.taintedBy(provenance.Source(keep.Outside))
+	// the outside source its model holds, whichever segment read it (D25),
+	// and a page either read holds it to the person's subject.
+	t.taintedBy(provenance.Source(keep.Outside), provenance.Source(keep.PageRead))
 	t.toldOf(provenance.Source(keep.Told))
 	t.subjects = keep.Subjects
 	t.workOn(keep.Browser)

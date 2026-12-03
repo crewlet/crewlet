@@ -1,10 +1,12 @@
 package seataccess
 
 import (
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // LaneView is one agent's lane at one integration as a person reads its
@@ -72,6 +74,11 @@ type LaneView struct {
 	AppliedAt time.Time `json:"applied_at,omitzero"`
 	Outcome   string    `json:"outcome,omitempty"`
 	Refusal   string    `json:"refusal,omitempty"`
+
+	// Reason is why a lane that is on is not in sync, in the engine's own
+	// words ([reasonOf]), never the vendor's, which are Refusal's; "" for a
+	// lane in sync, off or syncing.
+	Reason string `json:"reason,omitempty"`
 
 	// Plan is what the next sync does for this lane as the document stands.
 	Plan []Step `json:"plan"`
@@ -150,7 +157,56 @@ func ViewOf(answer Answer, handle string, lane Lane, q ViewQuery) (LaneView, boo
 			}
 		}
 	}
+	out.Reason = reasonOf(la, offer, out)
 	return out, true
+}
+
+// reasonOf is why lane la, worded as view, is not in sync, in the engine's
+// own words: that the vendor refused the last sync, whose own words stay in
+// view.Refusal (a reader hands them to a model only fenced as the vendor's);
+// an entry its scope names that the company's connection does not list (an
+// app missing from the developer account); or what the seat's own identity's
+// last check found (not added to an entry, a role short of the level, a
+// sign-in the vendor refuses). "" for a lane in sync, off, or that a sync is
+// still taking.
+func reasonOf(la LaneAnswer, offer Options, view LaneView) string {
+	switch view.Status {
+	case StatusRefused, StatusNeedsYou, StatusPreparing, StatusRoleUnchecked, StatusChangedAtVendor:
+	default:
+		return ""
+	}
+	refused := view.Integration + " refused the last sync."
+	if view.Refusal != "" && la.Sync != nil && la.Sync.Outcome == OutcomeFailed {
+		return refused
+	}
+	// AN OPEN REACH ACCEPTS WHAT THE VENDOR DOES, listed or not: only a
+	// reach the document narrows says an entry is out of it.
+	if listed := offer.Listing(); len(listed) > 0 && offer.ScopeUnlisted == "" && !offer.ScopeOpen {
+		var missing []string
+		for _, entry := range la.Desired.Scope {
+			if !slices.Contains(listed, entry) {
+				missing = append(missing, entry)
+			}
+		}
+		if len(missing) > 0 {
+			is, it := "is", "it"
+			if len(missing) > 1 {
+				is, it = "are", "them"
+			}
+			return words.And(missing) + " " + is + " not among what the company's connection lists at " +
+				view.Integration + ", so " + view.Name + " cannot reach " + it + " there."
+		}
+	}
+	if id := la.Identity; id != nil && id.Offered {
+		if id.Problem != nil && id.Problem.Body != "" {
+			return id.Problem.Body
+		}
+		return id.Said
+	}
+	if view.Refusal != "" {
+		return refused
+	}
+	return ""
 }
 
 // permissionWords is GitHub permissions in the catalogue's order and names

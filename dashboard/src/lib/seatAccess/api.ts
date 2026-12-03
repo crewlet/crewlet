@@ -64,6 +64,8 @@ export const accessApi = {
   /**
    * One action on one seat's lane. Keep writes the vendor's setting into the
    * company document, so it states the revision it read, as a save does.
+   * `stepUpRequestedBy` names who asked, where it was not the person's own
+   * press (a plan Ask Crewlet works reading an identity again).
    */
   act: async (
     kind: string,
@@ -71,12 +73,19 @@ export const accessApi = {
     lane: string,
     action: AccessSeatAction,
     revision?: string,
+    options: { stepUpRequestedBy?: string } = {},
   ) =>
-    (await rest.post(
-      `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/${pathSegment(action)}`,
-      {},
-      revision === undefined ? undefined : ifMatch(revision),
-    )) as AccessAnswer,
+    (
+      await rest.request(
+        "POST",
+        `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/${pathSegment(action)}`,
+        {
+          body: {},
+          headers: revision === undefined ? undefined : ifMatch(revision),
+          ...options,
+        },
+      )
+    ).body as AccessAnswer,
   /**
    * A credential a person made at the vendor for a seat (Expo's robot token),
    * for the engine to check and seal. A refusal says why beside the field; the

@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -100,13 +101,15 @@ type turn struct {
 	audit []types.AssistantAuditStep
 	shown bool
 	// outside is the source of the last answer this turn read that somebody
-	// the company cannot vouch for wrote, named on any proposal it makes
-	// after (D25), and what holds them to the person's subject ([onSubject]).
-	// told is a plan's taint the turn is told, its words shaped by such text
-	// in an earlier turn: a label only, named on a proposal where outside is
-	// none, and never the subject rule, which holds only what the turn itself
-	// read.
-	outside, told provenance.Source
+	// the company cannot vouch for wrote (D25). pageRead is the page's source
+	// once the turn has read a web or browser page, kept for the rest of the
+	// turn and its resumed segments whatever it reads after: what holds its
+	// proposals to the person's subject ([turn.onSubject]). A proposal names
+	// the page, else outside ([turn.taint]). told is a plan's taint the turn
+	// is told, its words shaped by such text in an earlier turn: a label only,
+	// named on a proposal where the turn read none, and never the subject
+	// rule, which holds only what the turn itself read.
+	outside, pageRead, told provenance.Source
 	// linked are the integrations this segment's cards link ([turn.linkedByLocked]).
 	linked map[string]bool
 	// drewPage and prepared are a vendor page drawn and a change prepared in
@@ -227,13 +230,12 @@ func subjectsOf(question string, page *wire.PageContext) []string {
 }
 
 // onSubject reports whether a proposal stays on what the person asked about,
-// as a turn that read a web page must: a change to the page itself, or one whose
-// target is a record they named.
+// as a turn that has read a web page must for the rest of the turn: a change to
+// the page itself, or one whose target is a record they named.
 func (t *turn) onSubject(scope wire.ProposalScope, p proposal.Preview) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if (t.outside != provenance.SourceWebPage && t.outside != provenance.SourceBrowserPage) ||
-		scope == wire.ScopePage || scope == wire.ScopeBrowser {
+	if t.pageRead == "" || scope == wire.ScopePage || scope == wire.ScopeBrowser {
 		return true
 	}
 	return p.Target != "" && slices.ContainsFunc(t.subjects, func(s string) bool {
@@ -284,7 +286,16 @@ func (t *turn) tainted(src provenance.Source, trust provenance.Trust) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.readLocked(src)
+}
+
+// readLocked notes src as the newest outside source the turn read, and as the
+// page it read when src is a page's ([turn.pageRead]).
+func (t *turn) readLocked(src provenance.Source) {
 	t.outside = src
+	if src == provenance.SourceWebPage || src == provenance.SourceBrowserPage {
+		t.pageRead = src
+	}
 }
 
 // readAnswer notes an answer the turn's model is handed outside a step, a
@@ -295,34 +306,34 @@ func (t *turn) readAnswer(src provenance.Source, trust provenance.Trust) {
 }
 
 // taintedBy carries the taint the turn's earlier segment parked with
-// ([parked.Outside]) onto this one: the loop it continues still holds the
-// answer that tainted it, so a proposal it makes names that answer's source as
-// the earlier segment's would have.
-func (t *turn) taintedBy(source provenance.Source) {
-	if source == "" {
-		return
-	}
+// ([parked.Outside], [parked.PageRead]) onto this one: the loop it continues
+// still holds the answers that tainted it, so a proposal it makes is named and
+// held to the subject as the earlier segment's would have been.
+func (t *turn) taintedBy(outside, page provenance.Source) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.outside = source
+	if page != "" {
+		t.pageRead = page
+	}
+	if outside != "" {
+		t.readLocked(outside)
+	}
 }
 
-// taint is the outside source a proposal made now names: what the turn read,
-// else a plan's taint it was told; "" for none.
+// taint is the outside source a proposal made now names: what the turn read
+// ([turn.readOutside]), else a plan's taint it was told; "" for none.
 func (t *turn) taint() provenance.Source {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.outside != "" {
-		return t.outside
-	}
-	return t.told
+	return cmp.Or(t.pageRead, t.outside, t.told)
 }
 
-// readOutside is the outside source the turn itself read, "" for none.
+// readOutside is the outside source the turn itself read: the page, once it
+// has read one, else the newest outside answer; "" for none.
 func (t *turn) readOutside() provenance.Source {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.outside
+	return cmp.Or(t.pageRead, t.outside)
 }
 
 // toldOf labels the turn with the taint of a plan it is told or names: its
@@ -954,10 +965,12 @@ type parked struct {
 	// replaces it ([Service.Resume]).
 	Page *wire.PageContext `json:"page,omitempty"`
 	// Outside is the source of the last answer the segment read that
-	// somebody the company cannot vouch for wrote ([turn.taint]), empty for
-	// none: the loop a resumed segment continues still holds that answer
+	// somebody the company cannot vouch for wrote, and PageRead the page's
+	// source once the turn has read a page ([turn.pageRead]), each empty for
+	// none: the loop a resumed segment continues still holds those answers
 	// ([turn.taintedBy]).
-	Outside string `json:"outside,omitempty"`
+	Outside  string `json:"outside,omitempty"`
+	PageRead string `json:"page_read,omitempty"`
 	// Told is a plan's taint the segment was told ([turn.told]), a label only.
 	Told string `json:"told,omitempty"`
 	// Browser is the plan step the turn works in the person's browser,
@@ -988,7 +1001,8 @@ func (t *turn) park(ctx context.Context, res *toolloop.Result) error {
 	keep := parked{V: parkedVersion, Messages: spentReads(res.Messages), PendingCall: res.PendingToolCallID,
 		PendingTool: res.PendingToolName, Steps: t.steps, Cards: t.cards, Count: t.messages,
 		Boundary: string(t.boundary), Seq: t.log.Last() + parkedTail + uint64(len(t.afterPark)),
-		Page: t.page, Outside: string(t.outside), Told: string(t.told), Subjects: t.subjects,
+		Page: t.page, Outside: string(t.outside), PageRead: string(t.pageRead),
+		Told: string(t.told), Subjects: t.subjects,
 		Planned: t.planned,
 		Browser: t.browser, BrowserCalls: t.browserCalls, DesktopOpen: t.desktopOpen,
 		Origin: t.origin, Opening: t.opening, Declined: t.declined}

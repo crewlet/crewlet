@@ -349,17 +349,33 @@ func (s *Service) endRuns(ctx context.Context, p iam.Principal, t assistantdomai
 func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdomain.Transcript,
 	card wire.PlanCard, state assistantdomain.PlanState) (wire.PlanCard, error) {
 
+	built, _, err := s.evaluateSeat(ctx, read, t, card, state)
+	return built, err
+}
+
+// evaluateSeat is [Service.evaluate] with the seat read the plan was built
+// on: a setup plan's agent goal's, zero for any other plan.
+func (s *Service) evaluateSeat(ctx context.Context, read exec.Grant, t assistantdomain.Transcript,
+	card wire.PlanCard, state assistantdomain.PlanState) (wire.PlanCard, plan.SeatRead, error) {
+
 	if card.Source == wire.PlanFromSetup {
 		in, err := s.planInput(ctx, read, card.PlanID, card.Kind, state)
 		if err != nil {
-			return wire.PlanCard{}, err
+			return wire.PlanCard{}, plan.SeatRead{}, err
+		}
+		// THE CARD'S OWN GOAL AND REVISION, the seat read as it stands now.
+		in.Revision, in.Revised, in.Proposals = card.Revision, card.Revised, proposalStates(t)
+		if card.Seat != nil {
+			in.Seat, in.SeatRead = card.Seat, s.readSeat(ctx, read, card.Kind, *card.Seat)
 		}
 		built := plan.MarkReopenable(plan.Build(in), state, func(st assistantdomain.PlanState) wire.PlanCard {
 			again := in
 			again.State = st
 			return plan.Build(again)
 		})
-		return withStored(built, state), nil
+		// A GOAL THE MODEL NAMED AFTER OUTSIDE TEXT keeps saying so.
+		built.Taint = card.Taint
+		return withStored(built, state), in.SeatRead, nil
 	}
 	facts := plan.Facts{Proposals: proposalStates(t), Setups: map[string]bool{},
 		Ready: s.readyFacts(ctx, read, card, state)}
@@ -373,13 +389,13 @@ func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdoma
 			if errors.As(err, &refused) {
 				continue
 			}
-			return wire.PlanCard{}, err
+			return wire.PlanCard{}, plan.SeatRead{}, err
 		}
 		facts.Setups[step.Integration] = plan.SetupDone(setup)
 	}
 	out := plan.MarkReopenable(plan.Evaluate(card, state, facts), state,
 		func(st assistantdomain.PlanState) wire.PlanCard { return plan.Evaluate(card, st, facts) })
-	return withStored(out, state), nil
+	return withStored(out, state), plan.SeatRead{}, nil
 }
 
 // withStored is built, a plan evaluated at state, with the state's mode, its

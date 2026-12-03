@@ -196,8 +196,14 @@
 // link that step already carries is answered without a card, and only that
 // plan's steps are worked in the browser.
 //
-// # The web, only through the engine (ADR-0151)
+// # The web, only through the engine (ADR-0163)
 //
-// A turn reads the web only through the engine's own reads, from hosts the
-// company lists; the harness's own web tools stay denied.
+// A turn reads the web only through the engine's own reads, at addresses the
+// turn saw from somebody other than the model; the harness's own web tools
+// stay denied. Once a turn has read a page (a web page, or one in the
+// person's browser), every change it proposes for the rest of the turn, its
+// resumed segments included, stays on the person's subject and names the
+// page, whatever outside answer it reads after. So the page read is a fact of
+// the turn kept apart from the newest outside source ([turn.pageRead]), which
+// a later read replaces.
 package assistant

@@ -175,6 +175,13 @@ var shippedKits = []string{
 	"0.195.0",
 	"0.196.0",
 	"0.197.0",
+	"0.198.0",
+	"0.199.0",
+	"0.200.0",
+	"0.201.0",
+	"0.202.0",
+	"0.203.0",
+	"0.204.0",
 }
 
 // TestEveryShippedKitVersionStaysEmbedded: each version in the ledger is still

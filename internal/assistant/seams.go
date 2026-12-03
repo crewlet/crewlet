@@ -121,6 +121,11 @@ type Records interface {
 	// is applied at once with an Undo receipt rather than asked of the
 	// person, and is recorded as a proposal all the same.
 	ApproveProposal(ctx context.Context, w Write, proposal uuid.UUID) error
+	// WithdrawProposal declines a proposal still waiting on the person
+	// because the plan step it was prepared for no longer carries its change
+	// (a revision replaced the step), so no card applies it; one already
+	// decided answers [assistantdomain.AlreadyDecided].
+	WithdrawProposal(ctx context.Context, w Write, proposal uuid.UUID) error
 	// MovePlan records move made to plan in the conversation, read and
 	// written in one decision; a move that refuses records nothing, and its
 	// refusal is the answer.

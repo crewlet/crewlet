@@ -36,6 +36,7 @@ func Reopen(card wire.PlanCard, state assistantdomain.PlanState, step string) as
 		out.NotNeeded = slices.DeleteFunc(out.NotNeeded, func(id string) bool { return id == s.ID })
 		if s.Change == nil || s.Change.ProposalState == "" || s.Change.ProposalState.Settled() {
 			delete(out.Prepared, s.ID)
+			delete(out.PreparedFor, s.ID)
 		}
 	}
 	return out
@@ -72,6 +73,25 @@ func PruneMarks(card wire.PlanCard, st *assistantdomain.PlanState) {
 	maps.DeleteFunc(st.Reopened, func(id string, _ int) bool { return on(id) })
 	maps.DeleteFunc(st.CheckedAt, func(id string, _ string) bool { return on(id) })
 	st.AwaitPress = slices.DeleteFunc(st.AwaitPress, on)
+}
+
+// ForgetSteps drops from st everything recorded of steps: their checks,
+// runs, proposals, reopen rounds, check times, skips and holds. A seat goal's
+// revision forgets the seat steps it replaces, whose ids no plan names again
+// ([SeatStepsOf]).
+func ForgetSteps(st *assistantdomain.PlanState, steps ...string) {
+	gone := func(id string) bool { return slices.Contains(steps, id) }
+	for _, id := range steps {
+		delete(st.Checks, id)
+		delete(st.Runs, id)
+		delete(st.Prepared, id)
+		delete(st.PreparedFor, id)
+		delete(st.Reopened, id)
+		delete(st.CheckedAt, id)
+	}
+	st.Skipped = slices.DeleteFunc(st.Skipped, gone)
+	st.NotNeeded = slices.DeleteFunc(st.NotNeeded, gone)
+	st.AwaitPress = slices.DeleteFunc(st.AwaitPress, gone)
 }
 
 // Hold marks steps as waiting for the person's press
@@ -112,6 +132,7 @@ func CloneState(state assistantdomain.PlanState) assistantdomain.PlanState {
 	out.Checks = maps.Clone(state.Checks)
 	out.Runs = maps.Clone(state.Runs)
 	out.Prepared = maps.Clone(state.Prepared)
+	out.PreparedFor = maps.Clone(state.PreparedFor)
 	out.Reopened = maps.Clone(state.Reopened)
 	out.CheckedAt = maps.Clone(state.CheckedAt)
 	out.AwaitPress = slices.Clone(state.AwaitPress)

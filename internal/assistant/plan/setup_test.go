@@ -47,9 +47,20 @@ func play() plan.Input {
 
 // states is each step's id and state.
 func states(card wire.PlanCard) string {
+	var seat plan.SeatSteps
+	if card.Seat != nil {
+		seat = plan.SeatStepsOf(*card.Seat)
+	}
+	// A SEAT GOAL'S KEYED IDS by what each step is, so a case reads alike
+	// whatever the agent and level key them by.
+	named := map[string]string{seat.On: "seat-on", seat.Invite: "seat-invite", seat.Ready: "seat-ready"}
 	var out []string
 	for _, s := range card.Steps {
-		out = append(out, s.ID+"="+string(s.State))
+		id := s.ID
+		if n, ok := named[id]; ok && card.Seat != nil {
+			id = n
+		}
+		out = append(out, id+"="+string(s.State))
 	}
 	return strings.Join(out, " ")
 }
@@ -325,5 +336,59 @@ func TestEveryVendorStepOfAPlanOpensTheCompanysOwnPage(t *testing.T) {
 				t.Errorf("%s step %s opens %s with no values read", c.kind, s.ID, s.Outside.URL)
 			}
 		}
+	}
+}
+
+// A STEP ITS REQUIREMENT'S CHECK DECIDES IS NEVER DONE ON A RUN'S WORD: a
+// browser run that ended done leaves the company reader's step current and
+// checking, a check older than the run changes nothing, a check after it that
+// still finds the reader missing fails the step and refutes the run (which
+// alone lets it run again), and only a check that reads it done finishes it.
+// A step with no check is still done by its run. Mutation: let a run's done
+// finish a checked step, as it did, or a pending check refute it, and this
+// fails.
+func TestABrowserRunNeverFinishesAStepItsCheckDecides(t *testing.T) {
+	t.Parallel()
+	in := play()
+	in.Setup.Requirements = googleplay.Requirements(&config.Company{Integrations: config.Integrations{
+		GooglePlay: &config.GooglePlay{Enabled: true}}})
+	in.Setup.Requirements = slices.Insert(in.Setup.Requirements, 1, play().Setup.Requirements[1])
+	const before, ran, after = "2026-01-02T10:00:00Z", "2026-01-02T10:05:00Z", "2026-01-02T10:06:00Z"
+	in.State = assistantdomain.PlanState{
+		Runs:   map[string]wire.PlanRun{"reader": {Outcome: wire.PlanRunDone, Said: "Invited.", At: ran}},
+		Checks: map[string]wire.PlanCheck{"reader": {Outcome: wire.PlanCheckMissing, Said: "Nothing yet.", At: before}},
+	}
+	card := plan.Build(in)
+	reader, _ := plan.Step(card, "reader")
+	if reader.State != wire.PlanChecking || reader.Run == nil || reader.Watch != wire.PlanWatchCheck {
+		t.Fatalf("after a run done, the reader = %s run %v watch %q, want checking by its check",
+			reader.State, reader.Run, reader.Watch)
+	}
+	if current, _ := plan.Current(card); current.ID != "reader" {
+		t.Fatalf("the current step is %q, want the reader's until its check reads it", current.ID)
+	}
+	// THE RUN STANDS until a check after it refutes it: never run again before.
+	if !plan.RunStands(reader) || plan.Refuted(reader) {
+		t.Errorf("a run no check since refutes: stands %v refuted %v, want it standing",
+			plan.RunStands(reader), plan.Refuted(reader))
+	}
+	in.State.Checks["reader"] = wire.PlanCheck{Outcome: wire.PlanCheckPending, Said: "Still applying.", At: after}
+	if reader, _ = plan.Step(plan.Build(in), "reader"); !plan.RunStands(reader) {
+		t.Errorf("a check after the run that reads it pending leaves the run refuted, want it standing")
+	}
+	in.State.Checks["reader"] = wire.PlanCheck{Outcome: wire.PlanCheckMissing, Said: "Nothing yet.", At: after}
+	if reader, _ = plan.Step(plan.Build(in), "reader"); reader.State != wire.PlanFailed ||
+		!plan.Refuted(reader) || plan.RunStands(reader) {
+		t.Fatalf("a check after the run that finds it missing reads %s (refuted %v), want failed and refuted",
+			reader.State, plan.Refuted(reader))
+	}
+	in.State.Checks["reader"] = wire.PlanCheck{Outcome: wire.PlanCheckDone, Said: "It reaches 2 apps.", At: after}
+	if reader, _ = plan.Step(plan.Build(in), "reader"); reader.State != wire.PlanDone {
+		t.Fatalf("a check that reads it done leaves it %s, want done", reader.State)
+	}
+	// A CHECK THAT CANNOT ANSWER never strands it: the run's word is all there is.
+	in.State.Checks["reader"] = wire.PlanCheck{Outcome: wire.PlanCheckUnchecked, Said: "Next pass.", At: after}
+	if reader, _ = plan.Step(plan.Build(in), "reader"); reader.State != wire.PlanDone {
+		t.Fatalf("a check that cannot answer after the run leaves it %s, want done on the run", reader.State)
 	}
 }
