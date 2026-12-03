@@ -73,7 +73,8 @@ concurrency:
 # (#753: the lint job's among them, and a cold lint then ran into its timeout).
 # An entry is now kept only where it shortens the run's longest wait, or where
 # a second job shares it. As main's run 46956044107 stored them (compressed):
-#   - the suite's race build (1.30 GB), every test package of both
+#   - the suite's race build (0.95 GB, 6.2 GB unpacked, measured on pull
+#     request #2306, 511 s to compile cold), every test package of both
 #     halves, compiled by `suite build cache` alone and restored by every race
 #     and end-to-end shard, the run's longest jobs. Each shard used to keep its
 #     own, eight entries holding 3.87 GB between them, and a shard restored
@@ -88,15 +89,15 @@ concurrency:
 # 42423731626, the first without), beside shards that run ten minutes.
 # Each build cache is pruned to exactly what its job used (THE EPOCH, below),
 # and a push saves the five of them, the linter's and the test weights:
-# 2.46 GB in 7 entries. The entries keyed on what they hold rather than on
+# 2.11 GB in 7 entries. The entries keyed on what they hold rather than on
 # the commit are saved only when that changes: the modules (0.27 GB), the
 # pinned gits (0.06 GB, Linux's and macOS's), the pinned Chromiums (0.36 GB),
 # the floor Node (0.04 GB), the Playwright tree (0.01 GB), npm's cache (0.05
 # GB), the sshd test images (0.11 GB) and the browser box image (0.20 GB).
 # `caches`, at the end of the run, then deletes every entry a newer one of its
-# kind supersedes. So the repository holds one set, 3.56 GB in 16 entries,
-# and a push's saves take it to about 6.0 GB until that job runs,
-# 8.5 GB while two pushes' runs overlap: under the 10 GB.
+# kind supersedes. So the repository holds one set, 3.21 GB in 16 entries,
+# and a push's saves take it to about 5.3 GB until that job runs, 7.4 GB
+# while two pushes' runs overlap: under the 10 GB.
 #
 # Nothing here can make a test pass that should fail. A build-cache entry is
 # keyed by an action ID that hashes the inputs, the flags (-race), the
@@ -1202,6 +1203,7 @@ jobs:
   # runs after this one.
   suitebuild:
     name: suite build cache
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: *linux
     steps:
       - uses: actions/checkout@v7
@@ -1211,20 +1213,8 @@ jobs:
       - *gobuild-restore
       - *gobuild-age
       - run: make test-prebuild
-      - name: measure the entry, packed as actions/cache packs it
-        run: |
-          du -sh "$GOCACHE"
-          echo "compressed: $(tar -cf - -C "$GOCACHE" . | zstd -T0 --long=30 -q | wc -c) bytes"
-      - name: keep only what this job used of the build cache (this pull request's measurement)
-        run: |
-          find "$GOCACHE" -mindepth 2 -maxdepth 2 \( -name '*-a' -o -name '*-d' \) \
-            ! -newer "$RUNNER_TEMP/gocache-epoch" -exec rm -rf {} +
-          du -sh "$GOCACHE"
-      - name: save it for this pull request's next run (this pull request's measurement)
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ env.GOCACHE }}
-          key: gobuild-${{ runner.os }}-${{ github.job }}-${{ strategy.job-index }}-${{ github.sha }}
+      - *gobuild-prune
+      - *gobuild-save
 
   # THE CHECK `main`'s RULESET REQUIRES for the solo half, by its exact name:
   # the `test (race)` aggregate's steps over this half's plan and shards, and
