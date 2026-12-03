@@ -21,10 +21,11 @@ type settlingText struct {
 	asked      *settledAt
 }
 
-// settledAt is Settled read whole at each line end of a text it was asked at.
+// settledAt is Settled read whole at each line end of a text it was asked at,
+// each read once, by its first asker, apart from the text's other line ends.
 type settledAt struct {
 	mu sync.Mutex
-	at map[int]int
+	at map[int]func() int
 }
 
 // whole is Settled of tx's text up to at, read whole and held to the loop
@@ -34,13 +35,13 @@ type settledAt struct {
 func (tx settlingText) whole(t testing.TB, at int) int {
 	end := strings.LastIndexByte(tx.text[:at], '\n') + 1
 	tx.asked.mu.Lock()
-	defer tx.asked.mu.Unlock()
-	n, ok := tx.asked.at[end]
+	read, ok := tx.asked.at[end]
 	if !ok {
-		n = redact.SettledByBoth(t, tx.text[:end])
-		tx.asked.at[end] = n
+		read = sync.OnceValue(func() int { return redact.SettledByBoth(t, tx.text[:end]) })
+		tx.asked.at[end] = read
 	}
-	return n
+	tx.asked.mu.Unlock()
+	return read()
 }
 
 // settlingCorpus is [settlingTexts] drawn once, so the tests over it share
@@ -92,7 +93,7 @@ var counterexampleShapes = [][3]string{
 func settlingTexts(r *rand.Rand) []settlingText {
 	var texts []settlingText
 	add := func(name, text string, every bool) {
-		texts = append(texts, settlingText{name, text, every, &settledAt{at: map[int]int{}}})
+		texts = append(texts, settlingText{name, text, every, &settledAt{at: map[int]func() int{}}})
 	}
 	for i := range 300 {
 		var b strings.Builder
@@ -292,27 +293,34 @@ func (tx settlingText) sampled(r *rand.Rand, i, n, k int) bool {
 func TestSettledChainsAtItsOwnPointAndNeverFalls(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(1666, 42))
+	// Each text is its own subtest, run beside the others, its samples
+	// drawn from its own source.
 	for _, tx := range settlingCorpus() {
-		var ends []int
-		for i := range len(tx.text) {
-			if tx.text[i] == '\n' {
-				ends = append(ends, i+1)
+		seed := r.Uint64()
+		t.Run(tx.name, func(t *testing.T) {
+			t.Parallel()
+			r := rand.New(rand.NewPCG(1666, seed))
+			var ends []int
+			for i := range len(tx.text) {
+				if tx.text[i] == '\n' {
+					ends = append(ends, i+1)
+				}
 			}
-		}
-		prev := 0
-		for i, c := range ends {
-			if !tx.sampled(r, i, len(ends), 10) {
-				continue
+			prev := 0
+			for i, c := range ends {
+				if !tx.sampled(r, i, len(ends), 10) {
+					continue
+				}
+				got := tx.whole(t, c)
+				if got < prev {
+					t.Fatalf("%s, at %d: Settled fell to %d from %d", tx.name, c, got, prev)
+				}
+				if chained := prev + redact.SettledByBoth(t, tx.text[prev:c]); got != chained {
+					t.Fatalf("%s, at %d: Settled answered %d, and %d chained from %d", tx.name, c, got, chained, prev)
+				}
+				prev = got
 			}
-			got := tx.whole(t, c)
-			if got < prev {
-				t.Fatalf("%s, at %d: Settled fell to %d from %d", tx.name, c, got, prev)
-			}
-			if chained := prev + redact.SettledByBoth(t, tx.text[prev:c]); got != chained {
-				t.Fatalf("%s, at %d: Settled answered %d, and %d chained from %d", tx.name, c, got, chained, prev)
-			}
-			prev = got
-		}
+		})
 	}
 }
 
@@ -327,22 +335,29 @@ func TestSettledChainsAtItsOwnPointAndNeverFalls(t *testing.T) {
 func TestATextReadInPiecesSettlesAsItSettlesWhole(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(1666, 41))
+	// Each text is its own subtest, run beside the others, its plans and
+	// samples drawn from its own source.
 	for _, tx := range settlingCorpus() {
-		for p, plan := range settlingPlans(r, tx) {
-			var s redact.Settling
-			settled, at := 0, 0
-			for i, n := range plan {
-				s.Write([]byte(tx.text[at : at+n]))
-				at += n
-				settled += s.Settle()
-				if !tx.sampled(r, i, len(plan), 5) {
-					continue
-				}
-				if want := tx.whole(t, at); settled != want || s.Held() != at-settled {
-					t.Fatalf("%s, plan %d, after %d bytes: settled %d and held %d; Settled of the text so far is %d", tx.name, p, at, settled, s.Held(), want)
+		seed := r.Uint64()
+		t.Run(tx.name, func(t *testing.T) {
+			t.Parallel()
+			r := rand.New(rand.NewPCG(1666, seed))
+			for p, plan := range settlingPlans(r, tx) {
+				var s redact.Settling
+				settled, at := 0, 0
+				for i, n := range plan {
+					s.Write([]byte(tx.text[at : at+n]))
+					at += n
+					settled += s.Settle()
+					if !tx.sampled(r, i, len(plan), 5) {
+						continue
+					}
+					if want := tx.whole(t, at); settled != want || s.Held() != at-settled {
+						t.Fatalf("%s, plan %d, after %d bytes: settled %d and held %d; Settled of the text so far is %d", tx.name, p, at, settled, s.Held(), want)
+					}
 				}
 			}
-		}
+		})
 	}
 }
 
