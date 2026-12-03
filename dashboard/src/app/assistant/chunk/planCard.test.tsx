@@ -61,6 +61,7 @@ afterEach(() => {
   resetWaitingForTest();
   sessionStorage.clear();
   location.hash = "";
+  vi.useRealTimers();
 });
 
 const users = "https://play.google.com/console/developers/users-and-permissions";
@@ -929,10 +930,14 @@ test("a stopped plan lets go of a file held for its step", async () => {
 
 // THE STEP SAYS WHERE ITS DOWNLOADED FILE IS, as the app says it: held by the
 // app until a time, with a copy to Downloads the person can ask for, and in
-// Downloads under the name it went there with once the app lets it go.
-// Mutation: say the file is ready whatever the app holds, or drop the copy,
-// and this fails.
+// Downloads under the name it went there with once the app lets it go. The
+// case states its instant: a hold past the reader's midnight reads with its
+// weekday ("Thu 00:19"). Mutation: say the file is ready whatever the app
+// holds, or drop the copy, and this fails.
 test("a key step says where its downloaded file is: held by the app, copied, or in Downloads", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  // 11:42 in the suite's zone (Europe/Berlin), so the hold ends at 12:12 that day.
+  vi.setSystemTime(new Date("2026-10-24T09:42:00Z"));
   const keyPlan: AssistantPlanCard = {
     ...plan,
     steps: plan.steps.map((s) =>
@@ -968,7 +973,7 @@ test("a key step says where its downloaded file is: held by the app, copied, or 
   await waitFor(() => expect(call).toHaveBeenCalled());
   const step = stepItem("API key");
   expect(
-    within(step).getByText(/key\.json is held by the Crewlet app until \d\d:\d\d/),
+    within(step).getByText(/key\.json is held by the Crewlet app until 12:12\./),
   ).toBeTruthy();
   fireEvent.click(within(step).getByRole("button", { name: "Save a copy to Downloads" }));
   await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.export", { fileId: "f-1" }));
