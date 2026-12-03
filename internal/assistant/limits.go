@@ -41,7 +41,7 @@ const (
 	// PromptVersion names the system prompt's text, stamped on every turn
 	// row and audit record, so a change in behaviour can be read against a
 	// change in the prompt. A reworded section is a new version.
-	PromptVersion = "assistant.prompt.v23"
+	PromptVersion = "assistant.prompt.v24"
 
 	// ModelResultBytes is the most of one tool result the model reads:
 	// sixteen kibibytes, a quarter of what a call reads at most
@@ -55,6 +55,13 @@ const (
 	// ("now only engineering", "save that") at a few thousand tokens.
 	// Older turns are named by count only.
 	HistoryMessages = 12
+
+	// HistoryRunMessages is how many messages of plan steps' browser runs
+	// ride along inside that window without counting against it: six, the
+	// newest run's question and closing words with room for the two before
+	// it, so a follow-up reads what a run just said while a plan of many
+	// browser steps never crowds the person's exchanges out.
+	HistoryRunMessages = 6
 
 	// RunningTurnsPerPerson is how many turns one person may have running
 	// at once across their conversations: two, so one person never holds
@@ -104,6 +111,33 @@ const (
 	// conversation: it is best effort and runs after the answer, so a slow
 	// model costs a title, never the turn.
 	TitleTimeout = 30 * time.Second
+
+	// LedgerEvents and LedgerBytes bound the ledger a turn is told
+	// ([ledger.told]): forty records in six kibibytes, about 1,500 tokens.
+	// A goal plan of ten steps records about twenty-five (its card and two
+	// revisions, a change's proposal per change step, each browser run's end
+	// and each check), so forty hold such a plan whole with the changes
+	// around it; a record is one line of about 150 bytes, which the bytes
+	// bound holds forty of.
+	LedgerEvents = 40
+	LedgerBytes  = 6 << 10
+
+	// LedgerStandingLines bounds the undated lines saying where the person
+	// took each plan, newest plan first. A line runs to about 250 bytes, so
+	// eight take at most a third of [LedgerBytes] and the newest dated
+	// records always keep room; a conversation rarely works more plans.
+	LedgerStandingLines = 8
+
+	// RecallPageMessages, RecallPageBytes and RecallMessageBytes bound one
+	// page of read_conversation: twenty messages, each cut at four
+	// kibibytes (about a thousand tokens, room for a long answer), in eleven
+	// kibibytes of words. Each message's fence and heading add up to about
+	// 250 bytes, so a whole page stays inside the [ModelResultBytes] a tool
+	// result is cut to, and its closing line saying where to read on is
+	// never the part cut.
+	RecallPageMessages = 20
+	RecallPageBytes    = 11 << 10
+	RecallMessageBytes = 4 << 10
 
 	// SummaryBatch is how many messages past the history window a conversation
 	// gathers before they are folded into its summary: a call every few turns.

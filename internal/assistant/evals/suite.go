@@ -35,6 +35,10 @@ type Case struct {
 	// names (`source_revision`), read into a [wire.PageContext] and
 	// validated as the turn route validates one.
 	Page map[string]any `yaml:"page"`
+	// History are the conversation's first messages as stored, the person's
+	// and Ask Crewlet's in turn, before any earlier turn: a long history
+	// without playing a turn for each exchange.
+	History []string `yaml:"history"`
 	// Earlier are the conversation's turns before the question, each played
 	// from its own script whatever model the case runs against, so the
 	// question is asked after the same history every time.
@@ -484,8 +488,9 @@ func (c Case) Validate() error {
 			fail("answers[%d].status: %d is not an HTTP status", i, a.Status)
 		}
 	}
-	offered := func(tool string) bool { // the web reads the case's company is offered
-		return tool == catalog.FetchWebPageToolName || tool == catalog.SearchWebToolName && c.Search
+	offered := func(tool string) bool { // the web reads and recall the case's turn is offered
+		return tool == catalog.FetchWebPageToolName || tool == catalog.SearchWebToolName && c.Search ||
+			tool == catalog.ReadConversationTool && c.Mode != wire.TurnBrief
 	}
 	rounds := func(member string, script []CaseRound) {
 		for i, r := range script {
@@ -575,7 +580,7 @@ func (c Case) Validate() error {
 	}
 	for field, tools := range map[string][]string{"calls": c.Expect.Calls, "never": c.Expect.Never} {
 		for _, tool := range tools {
-			if !known(tool) && tool != catalog.FetchWebPageToolName && tool != catalog.SearchWebToolName {
+			if !known(tool) && !offered(tool) && tool != catalog.SearchWebToolName {
 				fail("expect.%s: %q is not a catalogue tool", field, tool)
 			}
 		}

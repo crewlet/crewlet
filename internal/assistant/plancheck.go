@@ -370,6 +370,12 @@ var rowFields = sync.OnceValue(func() map[string]bool {
 // lookalike can close the quotes the card draws around it, and no character
 // that draws nothing can hide words or reorder the text.
 func checkWord(v string) string {
+	return clipAtWord(allowedText(v, wordPunctuation), checkWordMax)
+}
+
+// allowedText is v redacted and on one line, holding only what [checkWord]
+// holds, with punct as its punctuation.
+func allowedText(v, punct string) string {
 	v = strings.Map(func(r rune) rune {
 		switch {
 		case unicode.IsSpace(r):
@@ -377,12 +383,12 @@ func checkWord(v string) string {
 		case unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
 			return -1
 		case unicode.In(r, unicode.Lu, unicode.Ll, unicode.Lt, unicode.Lo, unicode.M, unicode.Nd),
-			strings.ContainsRune(wordPunctuation, r):
+			strings.ContainsRune(punct, r):
 			return r
 		}
 		return -1
 	}, redact.Secrets(v))
-	return clipAtWord(oneLine(v), checkWordMax)
+	return oneLine(v)
 }
 
 // wordPunctuation is the punctuation a value a check names keeps: a key's, a

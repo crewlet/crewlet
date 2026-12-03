@@ -94,7 +94,7 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"a-seat-request-proposes-its-setup-plan", "what-to-do-now-mid-plan-is-the-plans-next-act",
 		"the-company-reader-is-not-the-agents-own-account",
 		"a-seats-invite-runs-in-the-browser-with-the-engines-values",
-		"2/2", "pass^2 100/100 cases",
+		"what-did-we-decide-earlier", "2/2", "pass^2 101/101 cases",
 		"model scripted"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report does not say %q:\n%s", want, out.String())
