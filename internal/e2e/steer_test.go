@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/opkey"
+	"github.com/crewlet/crewlet/internal/e2e/standintest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
@@ -37,7 +38,7 @@ func TestAPersonSteersALiveExecutor(t *testing.T) {
 	// works and taken at the step it makes after.
 	release := filepath.Join(t.TempDir(), "release")
 	argv := filepath.Join(stateDir, "argv.txt")
-	env := map[string]string{codingModeEnv: codingModeHeld, codingReleaseEnv: release, codingArgvEnv: argv}
+	env := map[string]string{standintest.ModeEnv: standintest.ModeHeld, standintest.ReleaseEnv: release, standintest.ArgvEnv: argv}
 	model := newScriptedModel(t)
 	n := &codingNode{node: bootCompany(t, sandboxCompany(t, model, stateDir), model, env),
 		stateDir: stateDir, argvPath: argv}
@@ -125,8 +126,8 @@ func TestAHookCallItsHarnessGaveUpServesItsNoteAtTheNextStep(t *testing.T) {
 	stateDir := t.TempDir()
 	release := filepath.Join(t.TempDir(), "release")
 	argv := filepath.Join(stateDir, "argv.txt")
-	env := map[string]string{codingModeEnv: codingModeHeld, codingReleaseEnv: release, codingArgvEnv: argv,
-		codingCancelEnv: "1"}
+	env := map[string]string{standintest.ModeEnv: standintest.ModeHeld, standintest.ReleaseEnv: release, standintest.ArgvEnv: argv,
+		standintest.CancelEnv: "1"}
 	model := newScriptedModel(t)
 	n := &codingNode{node: bootCompany(t, sandboxCompany(t, model, stateDir), model, env),
 		stateDir: stateDir, argvPath: argv}

@@ -37,6 +37,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/chromiumtest"
 	"github.com/crewlet/crewlet/internal/browser/hostreach"
 	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/e2e/standintest"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -156,8 +157,8 @@ func TestAPersonWatchesASeatsBrowserThroughItsParkInAContainer(t *testing.T) {
 			return browseCompany(model, stateDir, image, rt, runArgs)
 		},
 		boot: withSignIn, listener: ln,
-		env: map[string]string{codingModeEnv: codingModeBrowse, mcpbridge.BaseURLVar: bridge,
-			codingReleaseEnv: path.Join(sandbox.DefaultHome, browseRelease)},
+		env: map[string]string{standintest.ModeEnv: standintest.ModeBrowse, mcpbridge.BaseURLVar: bridge,
+			standintest.ReleaseEnv: path.Join(sandbox.DefaultHome, browseRelease)},
 	}), stateDir: stateDir}
 	t.Cleanup(func() { removeBoxes(context.WithoutCancel(t.Context()), rt, stateDir) })
 	waitFor(t, "the seat to be claimed", func() bool {
@@ -190,7 +191,7 @@ func TestAPersonWatchesASeatsBrowserThroughItsParkInAContainer(t *testing.T) {
 	})
 	sup := supervisorIn(t, home)
 	first.next(t, "a frame of the moving page", 0, func(r streamed) bool {
-		return r.head.Frame != nil && frameShows(t, r.payload, browseOrange, corner)
+		return r.head.Frame != nil && frameShows(t, r.payload, standintest.BrowseOrange, corner)
 	})
 	if relays := boxRelays(t, rt, box); len(relays) != 1 {
 		t.Fatalf("the running job's box runs %d relays, want its own alone: %q", len(relays), relays)
@@ -239,7 +240,7 @@ func TestAPersonWatchesASeatsBrowserThroughItsParkInAContainer(t *testing.T) {
 		return r.head.View != nil && r.head.View.Rev > firstRev
 	})
 	second.next(t, "a frame of the second still page", 0, func(r streamed) bool {
-		return r.head.Frame != nil && frameShows(t, r.payload, browseGreen, centre)
+		return r.head.Frame != nil && frameShows(t, r.payload, standintest.BrowseGreen, centre)
 	})
 	second.numbered(t, sup.Boot, firstSeq, firstRev)
 	continuedRelay(t, rt, box, home, l2)
@@ -465,7 +466,7 @@ func readsReadyWithoutThePage(t *testing.T, n *node, b *browser, run sandbox.Pen
 			t.Errorf("the browser's state carries %s: %s", key, raw)
 		}
 	}
-	for _, word := range []string{browseFirstTitle, browseMovingTitle, "data:text/html"} {
+	for _, word := range []string{standintest.BrowseFirstTitle, standintest.BrowseMovingTitle, "data:text/html"} {
 		if bytes.Contains(raw, []byte(word)) {
 			t.Errorf("the browser's state carries %q: %s", word, raw)
 		}
@@ -802,7 +803,7 @@ func centre(b image.Rectangle) image.Point {
 
 // frameShows reports whether a frame's JPEG, decoded in the test alone, is c at
 // the point at picks.
-func frameShows(t *testing.T, jpg []byte, c browseColour, at func(image.Rectangle) image.Point) bool {
+func frameShows(t *testing.T, jpg []byte, c standintest.Colour, at func(image.Rectangle) image.Point) bool {
 	t.Helper()
 	img, err := jpeg.Decode(bytes.NewReader(jpg))
 	if err != nil {
@@ -810,5 +811,5 @@ func frameShows(t *testing.T, jpg []byte, c browseColour, at func(image.Rectangl
 	}
 	r, g, b, _ := img.At(at(img.Bounds()).X, at(img.Bounds()).Y).RGBA()
 	near := func(got uint32, want uint8) bool { return int(got>>8)+40 >= int(want) && int(want)+40 >= int(got>>8) }
-	return near(r, c.r) && near(g, c.g) && near(b, c.b)
+	return near(r, c.R) && near(g, c.G) && near(b, c.B)
 }

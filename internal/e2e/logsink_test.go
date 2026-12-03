@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/e2e/standintest"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcprelay"
@@ -43,7 +44,7 @@ func TestMain(m *testing.M) {
 	//   - the relay to a seat's tools ([mcprelay.DispatchIfRelay]), on ARGV and
 	//     BEFORE the scripted harness's variable, which it inherits;
 	//   - the scripted model's harness ([scriptedHarnessEnv]);
-	//   - the executor's harness in its box ([harnessEnv]).
+	//   - the executor's harness in its `direct` box ([standintest.HarnessEnv]).
 	mcprelay.DispatchIfRelay()
 	if os.Getenv(heldToolServerEnv) != "" {
 		os.Exit(runHeldToolServer())
@@ -51,8 +52,8 @@ func TestMain(m *testing.M) {
 	if endpoint := os.Getenv(scriptedHarnessEnv); endpoint != "" {
 		os.Exit(runScriptedHarness(endpoint))
 	}
-	if endpoint := os.Getenv(harnessEnv); endpoint != "" {
-		os.Exit(runHarness(endpoint))
+	if endpoint := os.Getenv(standintest.HarnessEnv); endpoint != "" {
+		os.Exit(standintest.Run(endpoint))
 	}
 	binary, err := os.Executable()
 	if err != nil {
