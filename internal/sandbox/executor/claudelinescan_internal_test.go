@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"unsafe"
@@ -260,11 +261,11 @@ func scanReading(ctx context.Context, r *threadReader) []string {
 // reads. The lines are read as one member up to each line that ends a
 // reading, the lines after it as the next member of the same reader
 // ([threadReader.Reset]); and the last member's end is torn exactly where a
-// piece with no break ends it.
-func checkScanReadsAsDecode(t testing.TB, text []byte, chunk int) {
+// piece with no break ends it. text is read once as [scanText], for every
+// chunk it is checked at.
+func checkScanReadsAsDecode(t testing.TB, text scanText, chunk int) {
 	t.Helper()
-	pieces := bytes.Split(text, []byte("\n"))
-	lines, rest := pieces[:len(pieces)-1], pieces[len(pieces)-1]
+	lines, rest := text.lines, text.rest
 	r := newThreadReaderSize(bytes.NewReader(nil), 0, chunk)
 	r.valueMax, r.meterMax = math.MaxInt, math.MaxInt
 	for from := 0; ; {
@@ -278,7 +279,7 @@ func checkScanReadsAsDecode(t testing.TB, text []byte, chunk int) {
 		to := from
 		for ; to < len(lines) && end == ""; to++ {
 			member = append(append(member, lines[to]...), '\n')
-			want, ends := scanWant(to-from+1, lines[to])
+			want, ends := text.wants[to].want, text.wants[to].ends
 			if ends != nil {
 				end = fmt.Sprintf("ended by %v, then %v, torn false\n", ends, ends)
 				continue
@@ -313,6 +314,35 @@ func checkScanReadsAsDecode(t testing.TB, text []byte, chunk int) {
 		}
 		from = to
 	}
+}
+
+// scanText is a text [checkScanReadsAsDecode] reads: its lines, what follows
+// the last break, and what the whole decode reads of each line, its number
+// counted within its member, which a line ending a reading ends.
+type scanText struct {
+	lines [][]byte
+	rest  []byte
+	wants []scanWanted
+}
+
+// scanWanted is [scanWant]'s answer of a line.
+type scanWanted struct {
+	want string
+	ends error
+}
+
+func scanTextOf(text []byte) scanText {
+	pieces := bytes.Split(text, []byte("\n"))
+	st := scanText{lines: pieces[:len(pieces)-1], rest: pieces[len(pieces)-1]}
+	st.wants = make([]scanWanted, len(st.lines))
+	from := 0
+	for i, line := range st.lines {
+		st.wants[i].want, st.wants[i].ends = scanWant(i-from+1, line)
+		if st.wants[i].ends != nil {
+			from = i + 1
+		}
+	}
+	return st
 }
 
 // scanWant is what a reading in one pass answers of raw, line n of its
@@ -388,9 +418,14 @@ func scanPassedOver(raw []byte, frame string, types ...string) bool {
 func TestTheScanReadsEveryLineAsTheDecodeReadsIt(t *testing.T) {
 	t.Parallel()
 	lines := scanCorpus(t)
-	text := append(bytes.Join(lines, []byte("\n")), '\n')
+	text := scanTextOf(append(bytes.Join(lines, []byte("\n")), '\n'))
+	// Each piecing is its own subtest, run beside the other, over one whole
+	// decode of the corpus.
 	for _, chunk := range []int{lineChunkBytes, 17} {
-		checkScanReadsAsDecode(t, text, chunk)
+		t.Run(fmt.Sprint("in pieces of ", chunk), func(t *testing.T) {
+			t.Parallel()
+			checkScanReadsAsDecode(t, text, chunk)
+		})
 	}
 }
 
@@ -416,8 +451,9 @@ func FuzzTheScanReadsEveryLineAsTheDecodeReadsIt(f *testing.F) {
 		f.Add([]byte(seed+"\n"), uint16(i))
 	}
 	f.Fuzz(func(t *testing.T, text []byte, chunk uint16) {
-		checkScanReadsAsDecode(t, text, lineChunkBytes)
-		checkScanReadsAsDecode(t, text, 16+int(chunk%512))
+		st := scanTextOf(text)
+		checkScanReadsAsDecode(t, st, lineChunkBytes)
+		checkScanReadsAsDecode(t, st, 16+int(chunk%512))
 	})
 }
 
@@ -1395,42 +1431,50 @@ func scanEnds(ctx context.Context, r interface {
 // ends, each of which alone reads it as the member's end.
 func TestTheReaderEndsAMemberAsTheWholeReaderDoes(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
 	brief := ctBrief(ctUUID(1))
 	member := ctThread(brief, "[1]", brief, `{"type":7}`, "\x00"+brief, brief+" x", brief)
-	mismatches := 0
-	compare := func(what string, read func() io.Reader, bound int64) {
-		want := scanEnds(ctx, newWholeReader(read(), bound))
+	var mismatches atomic.Int64
+	compare := func(t *testing.T, what string, read func() io.Reader, bound int64) {
+		want := scanEnds(t.Context(), newWholeReader(read(), bound))
 		for _, chunk := range []int{16, lineChunkBytes} {
-			if got := scanEnds(ctx, newThreadReaderSize(read(), bound, chunk)); got != want {
-				if mismatches++; mismatches <= 3 {
+			if got := scanEnds(t.Context(), newThreadReaderSize(read(), bound, chunk)); got != want {
+				if mismatches.Add(1) <= 3 {
 					t.Errorf("%s, within %d bytes, in pieces of %d, reads as\n%swant it read as the whole reader "+
 						"reads it\n%s", what, bound, chunk, got, want)
 				}
 			}
 		}
 	}
-	for _, tail := range []string{"", "\x00\x00", brief, "\r", "{", " ", `{"type":"user"}`} {
-		text := member + tail
-		for bound := range int64(len(text)) + 3 {
-			compare(fmt.Sprintf("a member ending in %q", tail), func() io.Reader { return strings.NewReader(text) },
-				bound)
+	// Each tail and each failure is its own subtest, run beside the others.
+	t.Run("readings", func(t *testing.T) {
+		for _, tail := range []string{"", "\x00\x00", brief, "\r", "{", " ", `{"type":"user"}`} {
+			what := fmt.Sprintf("a member ending in %q", tail)
+			t.Run(what, func(t *testing.T) {
+				t.Parallel()
+				text := member + tail
+				for bound := range int64(len(text)) + 3 {
+					compare(t, what, func() io.Reader { return strings.NewReader(text) }, bound)
+				}
+			})
 		}
-	}
-	text := member + brief
-	for _, failure := range []error{io.ErrUnexpectedEOF, fmt.Errorf("member: %w", io.EOF),
-		fmt.Errorf("meter: %w", errScrubBound), fmt.Errorf("line: %w", errLineBound)} {
-		for cut := range len(text) + 1 {
-			read := func() io.Reader {
-				return io.MultiReader(strings.NewReader(text[:cut]), iotest.ErrReader(failure))
-			}
-			for _, bound := range []int64{threadPlainMax, int64(cut) - 1, int64(cut), int64(cut) + 1} {
-				compare(fmt.Sprintf("a member whose reader fails with %v at byte %d", failure, cut), read, bound)
-			}
+		text := member + brief
+		for _, failure := range []error{io.ErrUnexpectedEOF, fmt.Errorf("member: %w", io.EOF),
+			fmt.Errorf("meter: %w", errScrubBound), fmt.Errorf("line: %w", errLineBound)} {
+			t.Run(fmt.Sprint("a reader failing with ", failure), func(t *testing.T) {
+				t.Parallel()
+				for cut := range len(text) + 1 {
+					read := func() io.Reader {
+						return io.MultiReader(strings.NewReader(text[:cut]), iotest.ErrReader(failure))
+					}
+					for _, bound := range []int64{threadPlainMax, int64(cut) - 1, int64(cut), int64(cut) + 1} {
+						compare(t, fmt.Sprintf("a member whose reader fails with %v at byte %d", failure, cut), read, bound)
+					}
+				}
+			})
 		}
-	}
-	if mismatches > 3 {
-		t.Errorf("%d readings in all read otherwise than the whole reader's", mismatches)
+	})
+	if n := mismatches.Load(); n > 3 {
+		t.Errorf("%d readings in all read otherwise than the whole reader's", n)
 	}
 }
 

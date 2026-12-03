@@ -302,25 +302,29 @@ func TestABoundedLineAtTheLineBoundIsReadAndOnePastItSaid(t *testing.T) {
 				{"a line past the bound whose break its size shows", []string{h.note, line(bound&^(1<<20-1) + pastBreakShown),
 					h.receipt}, false},
 			} {
-				members := h.members(c.lines)
-				members[0].torn = c.torn
-				archive := boundedArchiveOf(t, members...)
-				if got, want := personReadOf(t, h.walk, archive, r), personReadOf(t, h.whole, archive, r); got != want {
-					t.Errorf("%s:\n%s", c.name, firstApart(got, want))
-				}
-				if h.held == nil {
-					continue
-				}
-				record := strings.Join(c.lines, "\n")
-				if !c.torn {
-					record += "\n"
-				}
-				takes := served("one")
-				want, wantErr := h.oracle(t.Context(), strings.NewReader(record), takes)
-				if got, err := h.held(t.Context(), strings.NewReader(record), takes); fmt.Sprint(err) != fmt.Sprint(wantErr) ||
-					!slices.Equal(got, want) {
-					t.Errorf("%s: a collection holds %v (%v), want %v (%v)", c.name, got, err, want, wantErr)
-				}
+				// Each case is its own subtest, run beside the others.
+				t.Run(c.name, func(t *testing.T) {
+					t.Parallel()
+					members := h.members(c.lines)
+					members[0].torn = c.torn
+					archive := boundedArchiveOf(t, members...)
+					if got, want := personReadOf(t, h.walk, archive, r), personReadOf(t, h.whole, archive, r); got != want {
+						t.Errorf("%s:\n%s", c.name, firstApart(got, want))
+					}
+					if h.held == nil {
+						return
+					}
+					record := strings.Join(c.lines, "\n")
+					if !c.torn {
+						record += "\n"
+					}
+					takes := served("one")
+					want, wantErr := h.oracle(t.Context(), strings.NewReader(record), takes)
+					if got, err := h.held(t.Context(), strings.NewReader(record), takes); fmt.Sprint(err) != fmt.Sprint(wantErr) ||
+						!slices.Equal(got, want) {
+						t.Errorf("%s: a collection holds %v (%v), want %v (%v)", c.name, got, err, want, wantErr)
+					}
+				})
 			}
 		})
 	}

@@ -350,8 +350,15 @@ const countReplayMaxBytes = 512 << 10
 // h, one at a time: each recording whole, each variant alone after the base,
 // torn, and after each count recording within [countReplayMaxBytes], every
 // variant at once after the base and after each larger count recording, and
-// lines at and past the bound.
-func eachChatCountRecord(h chatCountHarness, each func(name, record string)) {
+// lines at and past the bound. Each record is its own subtest of t, run beside
+// the others.
+func eachChatCountRecord(t *testing.T, h chatCountHarness, check func(t *testing.T, name, record string)) {
+	each := func(name, record string) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			check(t, name, record)
+		})
+	}
 	var replayed, larger []chatFixture
 	for _, f := range h.fixtures {
 		each(f.name, strings.Join(f.lines, "\n")+"\n")
@@ -399,7 +406,7 @@ func eachChatCountRecord(h chatCountHarness, each func(name, record string)) {
 func TestAChatCountOnTheWalkIsItsWholeLineRead(t *testing.T) {
 	t.Parallel()
 	for _, h := range chatCountHarnesses(t) {
-		eachChatCountRecord(h, func(name, record string) {
+		eachChatCountRecord(t, h, func(t *testing.T, name, record string) {
 			walk := h.walk()
 			marks, err := countChat(h.release, h.release, func() error {
 				return chatFileLines(t.Context(), strings.NewReader(record), walk, new(passBudget))
