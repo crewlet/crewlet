@@ -68,6 +68,8 @@ let cache: readonly HandedFile[] | null = null;
  */
 const heard = new Map<string, number>();
 let heardAt = 0;
+/** The app answered what it holds since this page started (`file.list`), or could not say. */
+let listed = false;
 
 const slot = (f: Pick<HandedFile, "kind" | "field">) => `${f.kind}\u0000${f.field}`;
 
@@ -296,6 +298,19 @@ export async function readHeld(): Promise<void> {
   } catch {
     // THE APP COULD NOT SAY: what this tab last knew stands.
   }
+  if (!listed) {
+    listed = true;
+    for (const listener of listeners) listener();
+  }
+}
+
+/**
+ * Whether what this tab routes is final: the app answered what it holds
+ * since this page started, or cannot be asked. Before that, a step with no
+ * file routed may yet learn of one.
+ */
+export function heldListed(): boolean {
+  return listed || !hasDesktop("file.list");
 }
 
 /** The app let a file go (`file.released`): taken, or left to the copy in Downloads. */
@@ -330,6 +345,7 @@ export function reloadHandoffForTest(): void {
   armed.clear();
   texts.clear();
   heard.clear();
+  listed = false;
   cache = null;
 }
 
@@ -338,6 +354,7 @@ export function resetHandoffForTest(): void {
   armed.clear();
   texts.clear();
   heard.clear();
+  listed = false;
   listeners.clear();
   cache = null;
   try {

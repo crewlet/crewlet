@@ -33,10 +33,28 @@ export type RunnerAct =
   | { kind: "save_key"; file: HandedFile; identity: AssistantPlanBrowserIdentity }
   | { kind: "prepare" }
   | { kind: "fill" }
-  | { kind: "watch" };
+  | { kind: "watch" }
+  // A KEY STEP WITH NO KEY IN HAND IS STILL THE RUNNER'S while it cannot yet
+  // tell: the app has not said what it holds, or this view saved the key and
+  // the plan has not read the step done since (`saved`).
+  | { kind: "key_wait"; identity: AssistantPlanBrowserIdentity; saved: boolean }
+  // A KEY STEP THE RUNNER CANNOT DO: the app said it holds no key for it.
+  | { kind: "key_missing"; identity: AssistantPlanBrowserIdentity };
 
-/** The kinds that run once a press; a watch runs on its schedule instead. */
-export type OneShot = Exclude<RunnerAct, { kind: "watch" }>;
+/** The kinds that run once a press; the others wait, or watch on a schedule. */
+export type OneShot = Extract<RunnerAct, { kind: "browser" | "save_key" | "prepare" | "fill" }>;
+
+const ONE_SHOT: ReadonlySet<RunnerAct["kind"]> = new Set([
+  "browser",
+  "save_key",
+  "prepare",
+  "fill",
+]);
+
+/** Whether `act` runs once a press ([OneShot]). */
+export function isOneShot(act: RunnerAct): act is OneShot {
+  return ONE_SHOT.has(act.kind);
+}
 
 /** What the runner knows of a step beside the step itself. */
 export interface StepFacts {
@@ -47,14 +65,18 @@ export interface StepFacts {
   /** The file the app holds for this step's page, and the identity it is saved as. */
   held: HandedFile | null;
   identity: AssistantPlanBrowserIdentity | null;
+  /** The app said what it holds (`file.list`), or cannot say: no file held is then final. */
+  listed: boolean;
+  /** This view saved the step's key, and has not seen the step done since. */
+  saved: boolean;
 }
 
 /**
  * What the runner does on `step`: its browser run until one did it, a key the
  * app holds saved, a change prepared (a goal's) or filled (a setup's) when
- * none was yet, and a step the plan sees done by itself watched. A change to
- * approve, a value to paste and a step only the person's word finishes stay
- * theirs.
+ * none was yet, and a step the plan sees done by itself watched. A key step
+ * stays the runner's until it knows no key is coming. A change to approve, a
+ * value to paste and a step only the person's word finishes stay theirs.
  */
 export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct | null {
   if (step.kind === "outside") {
@@ -64,12 +86,18 @@ export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct | n
   if (at.held?.where.at === "app" && at.identity !== null) {
     return { kind: "save_key", file: at.held, identity: at.identity };
   }
+  // A KEY STEP WITH NO KEY HELD is the runner's until that is final, and then
+  // one it says it cannot do: never the person's buttons on a running plan.
+  if (step.kind === "crewlet" && at.identity !== null) {
+    return at.saved || !at.listed
+      ? { kind: "key_wait", identity: at.identity, saved: at.saved }
+      : { kind: "key_missing", identity: at.identity };
+  }
   if (step.kind === "change") {
     if (!at.goal) return { kind: "fill" };
     return step.change?.proposal_state === undefined ? { kind: "prepare" } : null;
   }
-  // A STEP WITH A REAL CHECK IS WATCHED by it; a crewlet step with no key to
-  // save (its hold over, the app restarted) is the person's, with its Open.
+  // A STEP WITH A REAL CHECK IS WATCHED by it.
   if (step.watch === "check" && step.kind === "check") return { kind: "watch" };
   return null;
 }
@@ -116,6 +144,8 @@ interface Runs {
   failed: Map<string, string>;
   /** What the runner is doing on a step now ("Saving the key"), by step. */
   busy: Map<string, string>;
+  /** The steps whose key this view saved, until they are seen done or pressed on. */
+  saved: Set<string>;
 }
 
 const plans = new Map<string, Runs>();
@@ -137,6 +167,7 @@ function runsOf(plan: string): Runs {
       seen: null,
       failed: new Map(),
       busy: new Map(),
+      saved: new Set(),
     };
     plans.set(plan, r);
   }
@@ -168,6 +199,7 @@ export function arm(
       r.ran.delete(step);
       r.failed.delete(step);
       r.held.delete(step);
+      r.saved.delete(step);
       if (how === "own") r.marked.delete(step);
       r.asked.set(step, how);
     }
@@ -228,12 +260,16 @@ export function armed(plan: string): boolean {
 export function sawDone(plan: string, done: readonly string[]): void {
   const r = runsOf(plan);
   const now = new Set(done);
-  const before = r.held.size;
+  const held = r.held.size;
+  let moved = false;
   if (r.seen !== null) {
     for (const step of r.seen) if (!now.has(step) && !r.asked.has(step)) r.held.add(step);
   }
+  // A SAVED KEY'S STEP SEEN DONE is the plan's word on it: made current again
+  // later, it is a new step to work.
+  for (const step of now) moved = r.saved.delete(step) || moved;
   r.seen = now;
-  if (r.held.size !== before) changed();
+  if (moved || r.held.size !== held) changed();
 }
 
 /**
@@ -285,6 +321,17 @@ export function noteBusy(plan: string, step: string, doing: string | null): void
 /** What the runner does on `step` now, or undefined. */
 export function busyOf(plan: string, step: string): string | undefined {
   return plans.get(plan)?.busy.get(step);
+}
+
+/** The runner saved `step`'s key: the step is its own until the plan reads it done. */
+export function noteSaved(plan: string, step: string): void {
+  runsOf(plan).saved.add(step);
+  changed();
+}
+
+/** Whether this view saved `step`'s key and has not seen the step done since. */
+export function savedHere(plan: string, step: string): boolean {
+  return plans.get(plan)?.saved.has(step) ?? false;
 }
 
 /** Hear the runner change; returns the function that stops listening. */
