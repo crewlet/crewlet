@@ -442,7 +442,7 @@ func (s *surface) proposeFor(ctx context.Context, tool catalog.Tool, args map[st
 	// prepare again (its Do it again), so only a change outside one is held
 	// to this conversation's earlier proposals.
 	if err == nil && scope == wire.ScopeServer && hooks == nil {
-		if err = s.twinOf(ctx, drafted); errors.Is(err, proposal.ErrNoChange) {
+		if err = s.twinOf(ctx, drafted, preview.Creates); errors.Is(err, proposal.ErrNoChange) {
 			return s.alreadySo(ctx, step, nil, err)
 		}
 	}
@@ -467,13 +467,13 @@ func (s *surface) proposeFor(ctx context.Context, tool catalog.Tool, args map[st
 
 // twinOf refuses drafted where this conversation holds a proposal of the
 // same change (the same tool, target and request): one still waiting on the
-// person, or whose outcome is not known, is named, and one applied within
-// its lifetime ([proposal.TTL]) is already so where the preview read nothing
-// it could diff, since a change previewed against what is there now is
-// decided by that read. Each is read as it stands now ([proposal.StateNow]),
-// so a card that expired unanswered holds nothing back. nil where there is
+// person, or whose outcome is not known, is named, and where drafted creates
+// a record ([proposal.Preview.Creates]), one applied within its lifetime is
+// already so. Each is read as it stands now ([proposal.StateNow]), so a card
+// that expired unanswered holds nothing back; an action or a call applied
+// before may rightly be taken again, and is a new card. nil where there is
 // none.
-func (s *surface) twinOf(ctx context.Context, drafted assistantdomain.NewProposal) error {
+func (s *surface) twinOf(ctx context.Context, drafted assistantdomain.NewProposal, creates bool) error {
 	t, err := s.t.svc.transcripts.Transcript(ctx, s.t.person.ID, s.t.conversation)
 	if err != nil {
 		return err
@@ -495,19 +495,13 @@ func (s *surface) twinOf(ctx context.Context, drafted assistantdomain.NewProposa
 				"and it waits on the person's decision on its card; point them to it rather than "+
 				"proposing it again", catalog.ErrInvalidArguments, title)
 		case wire.ProposalApplied:
-			if drafted.SourceRevision == "" && withinLifetime(p, now) {
+			if creates && proposal.Within(p, now) {
 				return fmt.Errorf("%w: the person approved %s earlier in this conversation, and "+
 					"it was applied", proposal.ErrNoChange, title)
 			}
 		}
 	}
 	return nil
-}
-
-// withinLifetime reports whether p is still within its lifetime
-// ([proposal.TTL]) at now.
-func withinLifetime(p assistantdomain.Proposal, now time.Time) bool {
-	return !proposal.Expired(p.ExpiresAt, now)
 }
 
 // unprepared ends a write's step whose change could not be prepared: NO CARD,

@@ -247,6 +247,7 @@ func (g generic) preview(ctx context.Context, read proposal.Read, _ time.Time,
 		Request:        req,
 		Act:            act,
 		Removes:        d.removalLabels(removals),
+		Creates:        req.Method == http.MethodPost && route.Effect == authz.EffectCreates,
 	}, nil
 }
 
