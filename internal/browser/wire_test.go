@@ -351,7 +351,61 @@ func TestAStateIsRefusedWholeNeverTrimmed(t *testing.T) {
 // equalStates reports whether a and b say the same, no tab and none listed
 // alike.
 func equalStates(a, b browser.State) bool {
-	return a.V == b.V && a.Boot == b.Boot && a.Rev == b.Rev && a.Running == b.Running && slices.Equal(a.Tabs, b.Tabs)
+	return a.V == b.V && a.Boot == b.Boot && a.Rev == b.Rev && a.Running == b.Running &&
+		slices.Equal(a.Tabs, b.Tabs) && (a.Hold == nil) == (b.Hold == nil) && (a.Hold == nil || *a.Hold == *b.Hold)
+}
+
+// A STATE'S HOLD IS READ INTO CLOSED VALUES: the box's word on the hold it
+// keeps is taken whole, arming or held, for a job its lower-case UUID names
+// at an epoch of at least 1, and none is none whether it says null or nothing;
+// a phase this build does not know, an epoch of 0 or below, and a job that is
+// no lower-case UUID each refuse the whole state, since the seat's holder
+// counts idle from it.
+//
+// Mutations, each red: take an unknown phase; take epoch 0; take any job.
+func TestAStatesHoldIsReadIntoClosedValues(t *testing.T) {
+	t.Parallel()
+	const job = "0b7c9c2e-4a51-4a8e-9a43-3c1d2f5e6a7b"
+	held := func(h browser.StateHold) browser.State { s := state(tab("t1", true)); s.Hold = &h; return s }
+	for _, tc := range []struct {
+		name string
+		s    browser.State
+		want browser.Why
+	}{
+		{"no hold", state(tab("t1", true)), ""},
+		{"a hold arming", held(browser.StateHold{Job: job, Epoch: 1, Phase: browser.HoldArming}), ""},
+		{"a hold held", held(browser.StateHold{Job: job, Epoch: 1 << 62, Phase: browser.HoldHeld}), ""},
+		{"an unknown phase", held(browser.StateHold{Job: job, Epoch: 1, Phase: "paused"}), browser.WhyState},
+		{"no phase", held(browser.StateHold{Job: job, Epoch: 1}), browser.WhyState},
+		{"epoch 0", held(browser.StateHold{Job: job, Epoch: 0, Phase: browser.HoldHeld}), browser.WhyState},
+		{"a negative epoch", held(browser.StateHold{Job: job, Epoch: -1, Phase: browser.HoldHeld}), browser.WhyState},
+		{"no job", held(browser.StateHold{Epoch: 1, Phase: browser.HoldHeld}), browser.WhyState},
+		{"a job in capitals", held(browser.StateHold{Job: strings.ToUpper(job), Epoch: 1, Phase: browser.HoldHeld}),
+			browser.WhyState},
+		{"a job with no hyphens", held(browser.StateHold{Job: strings.ReplaceAll(job, "-", "") + "0000",
+			Epoch: 1, Phase: browser.HoldHeld}), browser.WhyState},
+		{"a job a digit short", held(browser.StateHold{Job: job[1:], Epoch: 1, Phase: browser.HoldHeld}),
+			browser.WhyState},
+	} {
+		got, err := parsed(t, tc.s)
+		refusedAs(t, tc.name, err, tc.want)
+		if err == nil && !equalStates(got, tc.s) {
+			t.Errorf("%s was read as %+v, want it as sent", tc.name, got)
+		}
+	}
+	body, err := json.Marshal(state(tab("t1", true)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsaid := strings.Replace(string(body), `,"hold":null`, "", 1)
+	if got, err := browser.ParseState([]byte(unsaid)); err != nil || got.Hold != nil || unsaid == string(body) {
+		t.Errorf("a state saying nothing of a hold was read as %+v (%v), want no hold", got.Hold, err)
+	}
+	for _, p := range browser.HoldPhases() {
+		if !p.Valid() {
+			t.Errorf("the phase %q is listed and not valid", p)
+		}
+	}
 }
 
 // AN ADDRESS CARRYING A USER IS REFUSED: a tab whose address names a user,
@@ -478,19 +532,28 @@ func TestAPollQueryCarriesOnlyWhatThisBuildDeclares(t *testing.T) {
 }
 
 // THE WIRE'S ANSWERS SAY EVERY FIELD: a poll's answer names its version, hub,
-// level and watch, and the watch whether it is on and its rate, false and 0
-// included, since a relay reads a missing field as nothing said; and a relay's
-// wiring is the v, url and job it is started on.
+// level, watch and hold, the watch whether it is on and its rate, and a hold
+// its job, epoch, lifetime and words, false, 0, "" and a null hold included,
+// since a relay reads a missing field as nothing said; and a relay's wiring
+// is the v, url and job it is started on.
 //
-// Mutation: omit a watch that is off.
+// Mutations, each red: omit a watch that is off; omit a null hold.
 func TestTheWiresAnswersSayEveryField(t *testing.T) {
 	t.Parallel()
 	answer, err := json.Marshal(browser.PollAnswer{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"v":0,"hub":"","level":0,"watch":{"on":false,"fps":0}}`; string(answer) != want {
+	if want := `{"v":0,"hub":"","level":0,"watch":{"on":false,"fps":0},"hold":null}`; string(answer) != want {
 		t.Errorf("an answer of zeros is %s, want %s", answer, want)
+	}
+	held, err := json.Marshal(browser.PollAnswer{Hold: &browser.Hold{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"v":0,"hub":"","level":0,"watch":{"on":false,"fps":0},"hold":{"job":"","epoch":0,"ttl_ms":0,` +
+		`"refusal":"","cut":"","lost":""}}`; string(held) != want {
+		t.Errorf("a hold of zeros is %s, want %s", held, want)
 	}
 	const route, job = "http://host.example:8000/mcp/x/browser", "0b7c9c2e-4a51-4a8e-9a43-3c1d2f5e6a7b"
 	wiring, err := json.Marshal(browser.RelayWiring{V: browser.RelayWiringVersion, URL: route, Job: job})

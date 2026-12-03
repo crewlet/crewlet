@@ -70,6 +70,22 @@ const (
 	RelayWiringVersion = 1
 )
 
+// The bounds of a person's hold on a box's browser (the package doc's "A
+// person's hold on the wire").
+const (
+	// ArmLimit is how long a take waits for the model's running call before
+	// the box stops it: the longest call the pinned browser server bounds, a
+	// navigation's 60 seconds and its load's 5, with 25 seconds to spare.
+	// Not every call is bounded (a script awaiting the page's own promise is
+	// not), so without it one call could keep a take waiting indefinitely.
+	ArmLimit = 90 * time.Second
+	// IdleLimit is how long past the box first saying it holds the browser
+	// the seat's holder ends a person's control as idle: the maintainer's
+	// five minutes without input, so a browser held from a forgotten tab
+	// comes back to its agent.
+	IdleLimit = 5 * time.Minute
+)
+
 // JPEGHeaderBytes is how far into a frame image/jpeg reads its header, here
 // and in the box, which drops a frame whose header lies further: the most one
 // marker segment takes, so an encoder's tables and one segment of metadata
@@ -131,6 +147,12 @@ func (e *TooFast) Error() string { return "browser: posted faster than it is tak
 // ErrScreenClosed is what a job's screen answers once the opening it served
 // has ended: the relay is to ask again, and reach the opening that serves now.
 var ErrScreenClosed = errors.New("browser: the job's screen is closed")
+
+// ErrHoldUnread is a poll a job's screen cannot answer yet, since the seat's
+// holder has not read who controls the job's browser: an answer stating no
+// hold would release one the box may keep. The bridge answers it as a 503 to
+// ask again.
+var ErrHoldUnread = errors.New("browser: who controls the job's browser is not read yet")
 
 // FrameCapture is how a frame was taken: by the screencast, or by one capture
 // of the page.
@@ -250,14 +272,42 @@ func RunStates() []RunState {
 func (s RunState) Valid() bool { return slices.Contains(RunStates(), s) }
 
 // State is the box's state of its browser: the boot it numbers under, its
-// rev, what the browser is doing, and its tabs. A report: keys it does not
-// declare are ignored.
+// rev, what the browser is doing, its tabs, and the hold it keeps for a
+// person, nil for none. A report: keys it does not declare are ignored.
 type State struct {
-	V       int      `json:"v"`
-	Boot    string   `json:"boot"`
-	Rev     int64    `json:"rev"`
-	Running RunState `json:"running"`
-	Tabs    []Tab    `json:"tabs"`
+	V       int        `json:"v"`
+	Boot    string     `json:"boot"`
+	Rev     int64      `json:"rev"`
+	Running RunState   `json:"running"`
+	Tabs    []Tab      `json:"tabs"`
+	Hold    *StateHold `json:"hold"`
+}
+
+// HoldPhase is how far a box's hold for a person has come: arming while the
+// model's running call finishes, at most [ArmLimit], then held, every call of
+// the model's refused.
+type HoldPhase string
+
+// The phases of a box's hold.
+const (
+	HoldArming HoldPhase = "arming"
+	HoldHeld   HoldPhase = "held"
+)
+
+// HoldPhases is every phase a box's hold is in.
+func HoldPhases() []HoldPhase { return []HoldPhase{HoldArming, HoldHeld} }
+
+// Valid reports whether p is a phase a box's hold is in.
+func (p HoldPhase) Valid() bool { return slices.Contains(HoldPhases(), p) }
+
+// StateHold is the box's own word on the hold it keeps: the job and the epoch
+// of the person's control it holds under, and its phase. A claim like the rest
+// of the state, which the seat's holder takes for its own job's live epoch
+// alone.
+type StateHold struct {
+	Job   string    `json:"job"`
+	Epoch int64     `json:"epoch"`
+	Phase HoldPhase `json:"phase"`
 }
 
 // Tab is one tab of a box's browser: Front is the page in view, at most one.
@@ -279,7 +329,9 @@ type Tab struct {
 // a state the browser is in; at most MaxTabs tabs, none named twice and at
 // most one in front (none when no page is in view); each title at most
 // MaxTitleChars characters, its controls aside; each address at most
-// MaxURLBytes, with no user name or password.
+// MaxURLBytes, with no user name or password; and a hold, where it names one,
+// of a job named by its lower-case UUID, at an epoch of at least 1, in a
+// phase a hold is in.
 func ParseState(body []byte) (State, error) {
 	if len(body) > MaxStateBytes {
 		return State{}, refuse(WhyState, "the state is %d bytes, past %d", len(body), MaxStateBytes)
@@ -300,6 +352,12 @@ func ParseState(body []byte) (State, error) {
 			RunStateCrashedOut)
 	case len(s.Tabs) > MaxTabs:
 		return State{}, refuse(WhyState, "the state names %d tabs, past %d", len(s.Tabs), MaxTabs)
+	case s.Hold != nil && !uuidText(s.Hold.Job):
+		return State{}, refuse(WhyState, "the hold's job is no lower-case UUID")
+	case s.Hold != nil && s.Hold.Epoch < 1:
+		return State{}, refuse(WhyState, "the hold's epoch is %d, below 1", s.Hold.Epoch)
+	case s.Hold != nil && !s.Hold.Phase.Valid():
+		return State{}, refuse(WhyState, "the hold's phase is neither %s nor %s", HoldArming, HoldHeld)
 	}
 	front := 0
 	for i, tab := range s.Tabs {
@@ -483,13 +541,30 @@ type Watch struct {
 }
 
 // PollAnswer is a poll's answer: the hub that answers and its level, which
-// the relay names in its next poll, and the watch. Every field is sent, false
-// and 0 among them.
+// the relay names in its next poll, the watch, and a person's hold on the
+// browser, null while nobody holds it. Every field is sent, false and 0 among
+// them.
 type PollAnswer struct {
 	V     int    `json:"v"`
 	Hub   string `json:"hub"`
 	Level int    `json:"level"`
 	Watch Watch  `json:"watch"`
+	Hold  *Hold  `json:"hold"`
+}
+
+// Hold is a person's hold on a box's browser, as each poll's answer restates
+// it: the job, the epoch of their control, how long past this answer the box
+// keeps it unless restated (TTLMS), and the engine's words to the model for a
+// call refused while held, for one stopped at [ArmLimit], and for an end the
+// box never heard. It names no holder and no start: the words carry both, as
+// the engine renders them. Every field is sent.
+type Hold struct {
+	Job     string `json:"job"`
+	Epoch   int64  `json:"epoch"`
+	TTLMS   int64  `json:"ttl_ms"`
+	Refusal string `json:"refusal"`
+	Cut     string `json:"cut"`
+	Lost    string `json:"lost"`
 }
 
 // RelayWiring is the one file a job's relay is started on: the version of its
@@ -508,6 +583,25 @@ func lowerHex(s string, n int) bool {
 	}
 	for i := range len(s) {
 		if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// uuidText reports whether s is a UUID as the engine writes one: 32 lower-case
+// hex digits in groups of 8, 4, 4, 4 and 12, joined by hyphens.
+func uuidText(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := range len(s) {
+		switch c := s[i]; {
+		case i == 8 || i == 13 || i == 18 || i == 23:
+			if c != '-' {
+				return false
+			}
+		case (c < '0' || c > '9') && (c < 'a' || c > 'f'):
 			return false
 		}
 	}
