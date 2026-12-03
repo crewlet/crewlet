@@ -2078,6 +2078,7 @@ func (q *Queue) Stop(ctx context.Context) error {
 		path.stop()
 	}
 
+	q.endPulls()
 	if q.nc != nil {
 		q.nc.Close()
 	}

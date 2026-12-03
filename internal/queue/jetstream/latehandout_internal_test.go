@@ -203,6 +203,18 @@ func TestEveryStandingPullHasOneOwnerAndOneEnd(t *testing.T) {
 		t.Fatalf("a seat's inbox reads %d mailboxes, want its topic's and its lane's", pulls)
 	}
 	count("attached", pulls)
+	// ONE WHOLE CYCLE, so each pull has asked once: a pull that never asked
+	// can be answered nothing, and ends as it comes back.
+	heldPullStep(t, "the loop to ask both mailboxes", func() ([]string, error) {
+		l, err := loopOf(q, first)
+		if err != nil {
+			return nil, err
+		}
+		if l.Cycles < 2 {
+			return []string{fmt.Sprintf("the loop at cycle %d", l.Cycles)}, nil
+		}
+		return nil, nil
+	})
 	if _, err := q.Detach(ctx, topic, group); err != nil {
 		t.Fatalf("Detach: %v", err)
 	}
@@ -299,5 +311,128 @@ func TestALateAnswerPastOneTakeIsHandedBack(t *testing.T) {
 	if held := len(box.held()); held != 1 || len(handedBack) != 1 {
 		t.Fatalf("the mailbox holds %d late answers and handed back %d, want 1 and 1: "+
 			"one take hands over one", held, len(handedBack))
+	}
+}
+
+// AN IDLE PULL ENDS AN ACK WINDOW PAST ITS NEWEST REQUEST, whoever deleted its
+// consumer: by then the broker has redelivered any handout to it, and it holds
+// the attachment that gave it back no longer. Read at chosen instants
+// ([Queue.expirePulls]), never by waiting the window out.
+//
+// Mutation: keep an idle pull whatever its age, and it is still subscribed,
+// holding its attachment, past the window.
+func TestAnIdlePullEndsAnAckWindowPastItsNewestRequest(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	q := newQueueWith(t, Config{AckWait: time.Hour})
+	topic, group := "idle.pull", "grp"
+	if _, err := q.EnsureSubscription(ctx, topic, group); err != nil {
+		t.Fatalf("EnsureSubscription: %v", err)
+	}
+	box, err := q.mailboxFor(q.mustStream(t, topic), consumerName(topic, group))
+	if err != nil {
+		t.Fatalf("mailbox: %v", err)
+	}
+	box.lend(func(mail) {})
+	if _, _, err := box.take(ctx, 1, 10*time.Millisecond); err != nil {
+		t.Fatalf("take: %v", err)
+	}
+	box.release(func(mail) {})
+	p := box.(standingMailbox).p
+	p.mu.Lock()
+	ends := p.lastSent.Add(q.ackWait())
+	p.mu.Unlock()
+
+	q.expirePulls(ends.Add(-time.Millisecond))
+	if !p.sub.IsValid() {
+		t.Fatal("an idle pull ended inside the ack window past its newest request")
+	}
+	q.expirePulls(ends)
+	p.mu.Lock()
+	held := p.owner != nil
+	p.mu.Unlock()
+	if p.sub.IsValid() || held {
+		t.Fatalf("an idle pull an ack window past its newest request is subscribed %v and "+
+			"holds its attachment %v, want neither", p.sub.IsValid(), held)
+	}
+	q.idlePulls.mu.Lock()
+	kept := len(q.idlePulls.byKey)
+	q.idlePulls.mu.Unlock()
+	if kept != 0 {
+		t.Errorf("the queue still keeps %d consumers' idle pulls", kept)
+	}
+}
+
+// A STOPPED ATTACHMENT'S OWN PULL TAKES NONE OF THE ASIDE MAIL IT HANDS BACK:
+// its pulls end before what it held goes back, so the next reader is handed it
+// at one delivery. Stopped alone on a queue that stays open, as Stop stops each
+// attachment, so the hand-back always meets the pull that stood a minute open.
+//
+// Mutation: keep a stopping attachment's pulls for the next attachment, and its
+// standing request takes the event back, at a second delivery.
+func TestAStoppedAttachmentsPullTakesNoneOfWhatItHandsBack(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	q := openForTest(t, Config{FetchWait: time.Minute})
+	const topic = "aside.stop"
+	lefts := make(chan int, 4)
+	byKey := func(*events.Event) string { return "k" }
+	subscribe := func(res queue.Result) {
+		t.Helper()
+		if err := q.SubscribeBatch(ctx, topic, "grp", func(hctx context.Context, evs []*events.Event) queue.Result {
+			left, _ := queue.DeliveriesLeftFor(hctx, evs[0].ID)
+			lefts <- left
+			return res
+		}, byKey, queue.DefaultBatchOptions()); err != nil {
+			t.Fatalf("SubscribeBatch: %v", err)
+		}
+	}
+	next := func(what string) int {
+		t.Helper()
+		select {
+		case left := <-lefts:
+			return left
+		case <-time.After(heldPullStepWithin): //fixedwait:liveness
+			t.Fatalf("%s: the handler was never called", what)
+			return 0
+		}
+	}
+	subscribe(queue.Aside("k", "held by the attachment that stops"))
+	if err := q.Publish(ctx, topic, ev(1)); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	was := next("set aside")
+	cons, err := q.js.Consumer(ctx, q.mustStream(t, topic), consumerName(topic, "grp"))
+	if err != nil {
+		t.Fatalf("Consumer: %v", err)
+	}
+	heldPullStep(t, "the attachment's next pull to be open", func() ([]string, error) {
+		info, err := cons.Info(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("consumer info: %w", err)
+		}
+		if info.NumWaiting < 1 {
+			return []string{"no pull waiting"}, nil
+		}
+		return nil, nil
+	})
+	a := attachmentOf(t, q, topic)
+	a.stop()
+	awaitLoopEnded(t, a)
+	if _, err := q.Detach(ctx, topic, "grp"); err != nil {
+		t.Fatalf("Detach: %v", err)
+	}
+	subscribe(queue.Ack())
+	if now := next("handed back"); now != was-1 {
+		t.Fatalf("the event had %d deliveries left aside and %d after the stop, want one fewer: "+
+			"the stopped attachment's own pull took back what it handed back", was, now)
+	}
+	info, err := cons.Info(ctx)
+	if err != nil {
+		t.Fatalf("consumer info: %v", err)
+	}
+	if info.Delivered.Consumer != 2 {
+		t.Errorf("the consumer made %d deliveries, want 2: the one set aside and the next reader's",
+			info.Delivered.Consumer)
 	}
 }

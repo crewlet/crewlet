@@ -93,6 +93,10 @@ type puller struct {
 	// had deleted it when the pull was made ([pullPool]).
 	key pullKey
 	gen uint64
+	// lastSent is when the newest request was sent; idle ends the pull an ack
+	// window past it while no attachment holds it ([Queue.expirePulls]).
+	lastSent time.Time
+	idle     *time.Timer
 }
 
 // standingRequest is one request as the client counts it: what the server
@@ -134,6 +138,17 @@ func (q *Queue) newPuller(stream, consumer string) (*puller, error) {
 // going too — see [DomainConsumer.Reset]. A handle whose consumer stays is
 // [puller.release]d instead.
 func (p *puller) close() { _ = p.sub.Unsubscribe() }
+
+// closed ends an attachment's pull: unsubscribed first, so nothing it hands
+// back comes to it again, its owner dropped, and what it held returned.
+func (p *puller) closed() []*nats.Msg {
+	p.close()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	held := p.buffered
+	p.buffered, p.owner, p.lent = nil, nil, false
+	return held
+}
 
 // release gives the pull up for good, for a consumer that stays (an engine
 // stopping while the process and a new engine's handle go on). The server
@@ -210,9 +225,10 @@ func (p *puller) request(batch, maxBytes int, wait time.Duration) (*standingRequ
 	if err := p.nc.PublishRequest(p.subject, reply, body); err != nil {
 		return nil, fmt.Errorf("jetstream: send a pull: %w", err)
 	}
+	p.lastSent = time.Now()
 	r := &standingRequest{
 		reply: reply, batch: batch, bytesLeft: maxBytes, bounded: maxBytes > 0,
-		until: time.Now().Add(max(wait, 0) + pullGrace),
+		until: p.lastSent.Add(max(wait, 0) + pullGrace),
 	}
 	p.requests = append(p.requests, r)
 	return r, nil

@@ -37,9 +37,11 @@ type mailbox interface {
 	late() []mail
 	held() []mail
 	// lend starts the attachment's reading: a late answer past what one take
-	// hands over goes to handBack. release ends it: everything does.
+	// hands over goes to handBack. release ends it: everything does. end, for
+	// a stop, unsubscribes first and hands back what it held.
 	lend(handBack func(mail))
 	release(handBack func(mail))
+	end(handBack func(mail))
 }
 
 // inboxMail is a record a standing pull took, as [mail]: nats.go's own
@@ -95,6 +97,13 @@ func (b standingMailbox) lend(handBack func(mail)) {
 
 func (b standingMailbox) release(handBack func(mail)) { b.q.returnPull(b.p, asOwner(handBack)) }
 
+func (b standingMailbox) end(handBack func(mail)) {
+	held := b.p.closed()
+	for _, m := range asMail(held) {
+		handBack(m)
+	}
+}
+
 func asOwner(handBack func(mail)) func(*nats.Msg) {
 	return func(msg *nats.Msg) { handBack(inboxMail{msg}) }
 }
@@ -103,8 +112,8 @@ func asOwner(handBack func(mail)) func(*nats.Msg) {
 type pullKey struct{ stream, consumer string }
 
 // pullPool is the standing pulls no attachment holds, by consumer: at most one
-// per attachment of it this client has run at once. Each ends with its
-// consumer's deletion here ([Queue.dropPulls]) or its connection's close.
+// per attachment of it this client has run at once. Each ends an ack window
+// past its newest request, at its consumer's deletion here, or at the stop.
 type pullPool struct {
 	mu    sync.Mutex
 	byKey map[pullKey][]*puller
@@ -121,6 +130,7 @@ func (q *Queue) mailboxFor(stream, consumer string) (mailbox, error) {
 	if idle := q.idlePulls.byKey[key]; len(idle) > 0 {
 		p := idle[len(idle)-1]
 		q.idlePulls.byKey[key] = idle[:len(idle)-1]
+		p.idle.Stop()
 		q.idlePulls.mu.Unlock()
 		return standingMailbox{q, p}, nil
 	}
@@ -141,6 +151,7 @@ func (q *Queue) returnPull(p *puller, owner func(*nats.Msg)) {
 	p.mu.Lock()
 	held := p.buffered
 	p.buffered, p.failure, p.owner, p.lent = nil, nil, owner, false
+	expires := p.lastSent.Add(q.ackWait())
 	p.mu.Unlock()
 	for _, msg := range held {
 		owner(msg)
@@ -148,13 +159,42 @@ func (q *Queue) returnPull(p *puller, owner func(*nats.Msg)) {
 	q.idlePulls.mu.Lock()
 	defer q.idlePulls.mu.Unlock()
 	if p.gen != q.idlePulls.deleted[p.key] {
-		p.close()
+		p.closed()
 		return
 	}
 	if q.idlePulls.byKey == nil {
 		q.idlePulls.byKey = map[pullKey][]*puller{}
 	}
 	q.idlePulls.byKey[p.key] = append(q.idlePulls.byKey[p.key], p)
+	p.idle = time.AfterFunc(time.Until(expires), func() { q.expirePulls(time.Now()) })
+}
+
+// expirePulls ends every idle pull whose newest request is an ack window old
+// at now: a handout to it the broker has redelivered by then, so ending it
+// loses nothing, and it stops holding the attachment that returned it.
+func (q *Queue) expirePulls(now time.Time) {
+	ackWait := q.ackWait()
+	q.idlePulls.mu.Lock()
+	defer q.idlePulls.mu.Unlock()
+	for key, idle := range q.idlePulls.byKey {
+		kept := idle[:0]
+		for _, p := range idle {
+			p.mu.Lock()
+			expired := !now.Before(p.lastSent.Add(ackWait))
+			p.mu.Unlock()
+			if !expired {
+				kept = append(kept, p)
+				continue
+			}
+			p.idle.Stop()
+			p.closed()
+		}
+		if len(kept) == 0 {
+			delete(q.idlePulls.byKey, key)
+			continue
+		}
+		q.idlePulls.byKey[key] = kept
+	}
 }
 
 // dropPulls ends the standing pulls of consumers the broker deleted, which will
@@ -169,7 +209,8 @@ func (q *Queue) dropPulls(stream string, consumers ...string) {
 		key := pullKey{stream, consumer}
 		q.idlePulls.deleted[key]++
 		for _, p := range q.idlePulls.byKey[key] {
-			p.close()
+			p.idle.Stop()
+			p.closed()
 		}
 		delete(q.idlePulls.byKey, key)
 	}
@@ -249,9 +290,27 @@ func (a *attachment) holdsLate() bool {
 }
 
 // releaseMail gives a's mailboxes back to its queue once the loop has ended:
-// what they hold, and every late answer still to come, is handed back.
+// what they hold, and every late answer still to come, is handed back. A stop
+// ends them instead, before what a holds aside goes back to its own pull.
 func (a *attachment) releaseMail() {
 	for _, box := range a.mailboxes() {
+		if a.fetching.Err() != nil {
+			box.end(a.handBackIdle)
+			continue
+		}
 		box.release(a.handBackIdle)
 	}
+}
+
+// endPulls ends every idle pull at q's stop, timers and all.
+func (q *Queue) endPulls() {
+	q.idlePulls.mu.Lock()
+	defer q.idlePulls.mu.Unlock()
+	for _, idle := range q.idlePulls.byKey {
+		for _, p := range idle {
+			p.idle.Stop()
+			p.closed()
+		}
+	}
+	q.idlePulls.byKey = nil
 }

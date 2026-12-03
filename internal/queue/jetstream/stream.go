@@ -125,13 +125,13 @@
 // serves pulls the client gave up, still holding their inbox's interest across
 // a leaf, which drops the delivery unseen: spent until the ack window. So no
 // pull here is the library's Fetch, whose inbox ends a second after it.
-// [DomainConsumer.Fetch] pulls by hand, count and bytes together (that Fetch
-// sizes for a million records), on ONE standing inbox, drained at close, which
-// its in-process member orders. An attachment pulls on inboxes its queue lends
-// it and keeps until the consumer's deletion or the connection's close
-// ([puller.ask], mailbox.go). pullrequest.go says why not the library's
-// Messages iterator, which a domain group ([DomainLog.Group]) reads; a live
-// feed and a watch read its Consume.
+// [DomainConsumer.Fetch] pulls by hand, bounding bytes without Fetch's
+// million-record buffer, on ONE standing inbox, drained at close, which its
+// in-process member orders. An attachment pulls on inboxes its queue lends it
+// ([puller.ask], mailbox.go); one given back stays subscribed until a stop, the
+// consumer's deletion here, or an ack window past its last request, when a
+// handout to it is redelivered anyway. A domain group, a feed and a watch read
+// the library's iterators.
 //
 // # A linger window ends on a clock the conformance suite can move
 //
