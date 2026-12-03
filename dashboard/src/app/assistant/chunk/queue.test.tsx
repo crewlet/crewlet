@@ -810,6 +810,32 @@ test("an edit left as its conversation fails to be created goes back in the box 
   await waitFor(() => expect(box().value).toBe("Create the app on the Apps page"));
 });
 
+// AN EDIT WITH NO WORDS IN IT IS NO MESSAGE TO HAND BACK: the message goes
+// back with its own words, never as an empty box. Mutation: hand back the
+// edit's words whatever they hold.
+for (const [name, typed] of [
+  ["emptied", ""],
+  ["left with only spaces", "  \n "],
+] as const) {
+  test(`an edit ${name} as its conversation fails to be created goes back as the message`, async () => {
+    let fail: (reason: Error) => void = () => {};
+    engine({ created: new Promise<void>((_, rejected) => (fail = rejected)) });
+    mount();
+    await ask("Draft the release checklist");
+    await ask(FOLLOW_UP);
+    await act(async () => {
+      fireEvent.click(within(waiting()!).getByRole("button", { name: "Edit" }));
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Your waiting message" }), {
+      target: { value: typed },
+    });
+
+    await act(async () => newConversation());
+    await act(async () => fail(new Error("the engine could not be reached")));
+    await waitFor(() => expect(box().value).toBe(FOLLOW_UP));
+  });
+}
+
 // A MESSAGE WAITING IN A CONVERSATION THAT NEVER CAME TO BE goes back in the
 // box with the reason, never dropped. Mutation: drop it when the creation fails.
 test("a waiting message whose conversation could not be created goes back in the box", async () => {

@@ -789,6 +789,9 @@ export interface QueuedMessage extends Outgoing {
    * The words of the open edit as last typed ([typeEdit]). Kept here rather
    * than in the editor, so they go wherever the message goes: to its
    * conversation once created, back to the box, or to an editor opened again.
+   * An editor opens again on them as typed, even emptied, since the message
+   * keeps its own words and Cancel restores them. The box takes them only
+   * where they hold words ([handBack]).
    */
   draft?: string;
   /** The conversation is being read again after a refusal: it waits for that read. */
@@ -1075,8 +1078,14 @@ function parkPending(): void {
 /** Words handed back to the composer, and why, until a composer takes them. */
 let handedBack: { text: string; reason: string } | null = null;
 
+/**
+ * Hand `message` back to the box: its open edit's words as typed, or its own
+ * where the edit holds none. Handed back, the message is gone, so an emptied
+ * edit would lose the only copy of its words.
+ */
 function handBack(message: QueuedMessage, reason: string): void {
-  const text = message.draft ?? message.text;
+  const { draft } = message;
+  const text = draft !== undefined && draft.trim() !== "" ? draft : message.text;
   handedBack = { text: handedBack ? `${handedBack.text}\n\n${text}` : text, reason };
   for (const listener of listeners) listener();
 }
