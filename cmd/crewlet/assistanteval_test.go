@@ -87,8 +87,10 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"search-there-in-my-browser", "open-a-site-needs-the-desktop-app",
 		"do-a-step-again", "do-a-step-again-guided", "a-page-never-reopens-a-step",
 		"one-state-one-word", "do-it-for-me-once-chosen", "the-model-never-receives-the-key",
-		"save-the-key-for-me-after-outside-text",
-		"2/2", "pass^2 89/89 cases",
+		"save-the-key-for-me-after-outside-text", "a-step-already-so-in-my-browser",
+		"make-and-download-a-key-in-my-browser", "a-step-run-drops-a-step-it-finds-unneeded",
+		"a-step-run-adds-a-step-it-finds-needed",
+		"2/2", "pass^2 93/93 cases",
 		"model scripted"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report does not say %q:\n%s", want, out.String())
