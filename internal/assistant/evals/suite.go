@@ -371,7 +371,7 @@ func (c *Case) settle() error {
 		return err
 	}
 	for i := range c.Earlier {
-		if err := settleRounds(fmt.Sprintf("earlier[%d].script", i), c.Earlier[i].Script); err != nil {
+		if err = settleRounds(fmt.Sprintf("earlier[%d].script", i), c.Earlier[i].Script); err != nil {
 			return err
 		}
 		if c.Earlier[i].reports, err = settleReports(fmt.Sprintf("earlier[%d].browser", i),
