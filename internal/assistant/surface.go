@@ -790,7 +790,7 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 			plan.Name(kind)+"'s setup, so no plan is shown; say so."), nil
 	}
 	var setup plan.Setup
-	if err := json.Unmarshal(resp.Body, &setup); err != nil {
+	if err = json.Unmarshal(resp.Body, &setup); err != nil {
 		s.t.stepEnd(ctx, step, wire.StepFailed, "Not started", nil, resp.Status, len(resp.Body))
 		return failed(mcp.Classify(mcp.RefusalInvalid, err), "Refused: the setup answered "+
 			"nothing a plan reads."), nil
@@ -798,15 +798,16 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 	in := catalog.PlanInput(kind)
 	in.ID, in.Setup = uuid.New(), setup
 	if places := catalog.PlacesRead(kind); places != nil {
-		if got, err := s.t.svc.dispatcher.Do(ctx, s.t.read, *places); err == nil && cards.Permitted(got.Status) {
+		got, placesErr := s.t.svc.dispatcher.Do(ctx, s.t.read, *places)
+		if placesErr == nil && cards.Permitted(got.Status) {
 			in.Values, _ = catalog.PlacesValues(got.Body)
 		}
 	}
 	a := catalog.Args(args)
 	if agent := a.String("agent"); agent != "" {
-		seat, err := s.t.svc.bindSeat(ctx, s.t.read, kind, agent, a.String("access"))
-		if err != nil {
-			return s.notPlanned(ctx, step, "Not started", err)
+		seat, bindErr := s.t.svc.bindSeat(ctx, s.t.read, kind, agent, a.String("access"))
+		if bindErr != nil {
+			return s.notPlanned(ctx, step, "Not started", bindErr)
 		}
 		in.Seat, in.SeatRead = &seat, s.t.svc.readSeat(ctx, s.t.read, kind, seat)
 	}
