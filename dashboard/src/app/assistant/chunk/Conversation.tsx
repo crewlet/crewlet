@@ -716,7 +716,12 @@ export function AskThread({
           />
         )}
         {a.queued ? (
-          <QueuedBubble conversation={a.view.id} message={a.queued} turn={openTurn(a.view)} />
+          <QueuedBubble
+            key={a.view.id ?? ""}
+            conversation={a.view.id}
+            message={a.queued}
+            turn={openTurn(a.view)}
+          />
         ) : null}
       </RecoveringBoundary>
       {a.view.deleted ? (

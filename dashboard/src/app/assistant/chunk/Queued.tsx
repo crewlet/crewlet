@@ -4,9 +4,11 @@
  * it ([QUEUED_WORDS]), and the ways to change that: Stop and send now (Send
  * now while the answer waits on them), Edit and Cancel (`session.ts` holds it).
  *
- * EDITED WHERE IT STANDS, in the kit's `InlineEditor`, and held while it is
- * open (`editingQueued`), so an answer that ends mid-edit never sends the
- * words the person was still changing.
+ * EDITED WHERE IT STANDS, in the kit's `InlineEditor`, and held from Edit until
+ * Save or Cancel (`openEdit`), so an answer that ends mid-edit never sends the
+ * words the person was still changing. An editor that closes otherwise (the
+ * panel closed, another conversation opened) keeps the edit open with its
+ * words (`leaveEdit`), and the bubble opens on it again.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -25,9 +27,11 @@ import { usePageSnapshot } from "../context.ts";
 import { ASSISTANT_COMPOSER_ID } from "../control.ts";
 import { SentAttachments } from "./files.tsx";
 import {
+  cancelEdit,
   cancelQueued,
-  editQueued,
-  editingQueued,
+  leaveEdit,
+  openEdit,
+  saveEdit,
   sendQueuedNow,
   type QueuedMessage,
 } from "./session.ts";
@@ -49,7 +53,8 @@ export function QueuedBubble({
   /** The answer it waits on, or null where none is in view. */
   turn: TurnView | null;
 }) {
-  const [editing, setEditing] = useState(false);
+  // AN EDIT LEFT OPEN is drawn open again, on the words it was left with.
+  const [editing, setEditing] = useState(message.editing);
   // THE PAGE GOES WITH IT only while it is still the page on screen (`session.pageNow`).
   const screen = usePageSnapshot();
   const page = message.page !== null && screen?.key === message.page.key ? message.page : null;
@@ -67,6 +72,7 @@ export function QueuedBubble({
       <QueuedEditor
         conversation={conversation}
         text={message.text}
+        draft={message.draft ?? message.text}
         onClose={() => {
           closed.current = true;
           setEditing(false);
@@ -113,7 +119,15 @@ export function QueuedBubble({
           >
             {stops ? "Stop and send now" : "Send now"}
           </Button>
-          <Button ref={editButton} size="small" variant="ghost" onClick={() => setEditing(true)}>
+          <Button
+            ref={editButton}
+            size="small"
+            variant="ghost"
+            onClick={() => {
+              openEdit(conversation);
+              setEditing(true);
+            }}
+          >
             Edit
           </Button>
           <Button
@@ -136,20 +150,26 @@ export function QueuedBubble({
   );
 }
 
-/** The waiting message's words, edited in place; it waits while this is open. */
+/** The waiting message's words, edited in place; it waits from Edit until Save or Cancel. */
 function QueuedEditor({
   conversation,
   text,
+  draft: left,
   onClose,
 }: {
   conversation: string | null;
+  /** The words the message holds. */
   text: string;
+  /** The words the editor opens on: an edit left open keeps its own. */
+  draft: string;
   onClose: () => void;
 }) {
-  const [draft, setDraft] = useState(text);
+  const [draft, setDraft] = useState(left);
+  // THE WORDS AS LAST TYPED, for an editor that closes before Save or Cancel.
+  const latest = useRef(left);
   useEffect(() => {
-    editingQueued(conversation, true);
-    return () => editingQueued(conversation, false);
+    openEdit(conversation);
+    return () => leaveEdit(conversation, latest.current);
   }, [conversation]);
   const words = draft.trim();
   const problem =
@@ -161,14 +181,20 @@ function QueuedEditor({
       invalid={problem !== null}
       labels={problem === null ? undefined : { invalid: problem }}
       onSave={() => {
-        if (editQueued(conversation, draft)) onClose();
+        if (saveEdit(conversation, draft)) onClose();
       }}
-      onCancel={onClose}
+      onCancel={() => {
+        cancelEdit(conversation);
+        onClose();
+      }}
     >
       <Textarea
         aria-label="Your waiting message"
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => {
+          latest.current = event.target.value;
+          setDraft(event.target.value);
+        }}
         error={problem !== null}
         autoResize
         rows={2}

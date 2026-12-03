@@ -774,8 +774,13 @@ export interface QueuedMessage extends Outgoing {
   armed: boolean;
   /** The engine refused it once for an answer this tab did not show. */
   bounced: boolean;
-  /** The person is editing it, so it waits for them. */
+  /**
+   * The person is editing it, so it waits for them. Only Save or Cancel ends
+   * the edit: an editor closed with the panel leaves its words in `draft`.
+   */
   editing: boolean;
+  /** The words of an edit whose editor closed before Save or Cancel. */
+  draft?: string;
   /** The conversation is being read again after a refusal: it waits for that read. */
   rereading: boolean;
 }
@@ -961,22 +966,40 @@ export async function sendQueuedNow(): Promise<void> {
   });
 }
 
-/** Hold conversation `key`'s queued message while the person edits it, or let it go again. */
-export function editingQueued(key: string | null, editing: boolean): void {
+/** Hold conversation `key`'s queued message while the person edits it. */
+export function openEdit(key: string | null): void {
   const held = queues.get(key);
-  if (held === undefined || held.editing === editing) return;
-  setQueued(key, { ...held, editing });
-  if (!editing) settle();
+  if (held !== undefined && !held.editing) setQueued(key, { ...held, editing: true });
 }
 
-/** Replace the queued message's words with the person's edit; false for words no question takes. */
-export function editQueued(key: string | null, text: string): boolean {
+/** The person's Cancel of an edit: the message waits with its words as they were. */
+export function cancelEdit(key: string | null): void {
+  const held = queues.get(key);
+  if (held === undefined || !held.editing) return;
+  const { draft: _left, ...kept } = held;
+  setQueued(key, { ...kept, editing: false });
+  settle();
+}
+
+/** The person's Save of an edit; false for words no question takes. */
+export function saveEdit(key: string | null, text: string): boolean {
   const held = queues.get(key);
   const words = text.trim();
   if (held === undefined || words === "" || !questionFits(words)) return false;
-  setQueued(key, { ...held, text: words, editing: false });
+  const { draft: _left, ...kept } = held;
+  setQueued(key, { ...kept, text: words, editing: false });
   settle();
   return true;
+}
+
+/**
+ * An editor closed before Save or Cancel (the panel closed, or the tab left
+ * the conversation): the edit stays open with its words, so nothing the
+ * person was still changing is sent, and the editor opens on them again.
+ */
+export function leaveEdit(key: string | null, draft: string): void {
+  const held = queues.get(key);
+  if (held?.editing) queues.set(key, { ...held, draft });
 }
 
 /** Drop conversation `key`'s queued message unsent. */

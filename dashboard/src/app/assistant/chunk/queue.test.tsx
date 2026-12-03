@@ -661,3 +661,36 @@ test("an engine that keeps refusing is asked at most twice more, with a message 
     "First message\n\nSecond message",
   ]);
 });
+
+// AN EDIT LEFT OPEN IS STILL AN EDIT: closing the panel never sends the words
+// being changed, and the editor is back, with them, when it opens again.
+// Mutation: let the editor's unmount release the hold.
+test("a panel closed mid-edit sends nothing, and opens again on the edit", async () => {
+  const engineNow = engine();
+  const drawn = await answering();
+  await ask(FOLLOW_UP);
+  await act(async () => {
+    fireEvent.click(within(waiting()!).getByRole("button", { name: "Edit" }));
+  });
+  fireEvent.change(screen.getByRole("textbox", { name: "Your waiting message" }), {
+    target: { value: "Changed words" },
+  });
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() => expect(conversation().turns[0]?.phase).toBe("completed"));
+
+  drawn.unmount();
+  await act(async () => {});
+  expect(engineNow.questionsSent()).toHaveLength(1);
+
+  mount();
+  const field = screen.getByRole("textbox", {
+    name: "Your waiting message",
+  }) as HTMLTextAreaElement;
+  expect(field.value).toBe("Changed words");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  });
+  await waitFor(() =>
+    expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", "Changed words"]),
+  );
+});
