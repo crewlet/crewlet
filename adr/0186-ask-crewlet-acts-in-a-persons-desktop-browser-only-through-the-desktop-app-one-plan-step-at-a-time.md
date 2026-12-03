@@ -125,6 +125,10 @@
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a plan's caution is said once above its steps, and each step it covers is tagged beside any hold line`)
   - `internal/assistant.TestAnEarlierRunLeftOutKeepsTheSummaryInLine`
   - `internal/check.TestAWatchIsSaidInTheEnginesOwnWords`
+  - `internal/assistant.TestASummaryNeverCarriesARunsConclusion`
+  - `internal/assistant.TestARetryReadsTheLedgerAndNeverTheEarlierRunsWords`
+  - `internal/assistant.TestAPlanStepsRunsLeaveThePersonsExchangesInTheWindow`
+  - `internal/assistant.TestAPlanStepsRunIsNeverOfferedRecall`
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
@@ -212,7 +216,11 @@ the person's say over every risky step there.
   may have changed since; the earlier runs' messages are left blank where
   they stand in its conversation, so what they saw or said is history, not
   a fact about now, and a summary of the conversation's first messages
-  still covers exactly those. A
+  still covers exactly those. No summary ever folds in a run's words, a run
+  is never offered `read_conversation`, and how each earlier run ended
+  reaches it only as the engine recorded it, in the ledger told beside its
+  instruction. A run's messages take none of the history's places for the
+  person's exchanges, so many runs never push the person's words out. A
   retry loosens nothing: what it adds or changes is held as any run's is.
 - **A step's check is said in words built from its fields.** The engine
   names what a plan's check read in the person's words (`check.Env.Words`),
@@ -416,7 +424,9 @@ choice did not cover is held whatever its source.
 **A retry handed the earlier runs' conversation.** A retry read its own
 earlier run's answer as fact: a key that run had made showed revoked, it
 guessed a new one would be revoked too, and it refused. The page is the
-evidence, and the earlier run's words are only what it saw then.
+evidence, and the earlier run's words are only what it saw then. A summary
+that folded those words in, or a read back of the conversation, would hand
+them over again by another road.
 
 **The run's own words until the engine's record comes.** The run's end
 reaches the drawer before the plan read that carries its record, so every
