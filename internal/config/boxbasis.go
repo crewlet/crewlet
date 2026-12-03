@@ -15,7 +15,8 @@ import (
 )
 
 // BoxBasis is the fingerprint of what seat's box in cell is made from: the
-// cell, its backend's settings (image, runtime, network and run arguments) and
+// cell, its backend's settings (a container's image, runtime, network and run
+// arguments, a remote box's service) and
 // the setup steps the box is given, in order. A run's
 // reading of a box is kept under it, so a changed image, size or recipe is
 // read again rather than told from an older box. Empty where the company runs
@@ -41,8 +42,12 @@ func (c *Company) BoxBasis(seat *Role, cell Placement) string {
 		Runtime string      `json:"runtime,omitempty"`
 		Network string      `json:"network,omitempty"`
 		RunArgs []string    `json:"run_args,omitempty"`
+		Service string      `json:"service,omitempty"`
 		Steps   []stepBasis `json:"steps,omitempty"`
 	}{Cell: cell}
+	if r := catalogue.Remote; cell == PlacementRemote && r != nil {
+		basis.Service = r.URL
+	}
 	if l := catalogue.Local; cell == PlacementContainer && l != nil {
 		basis.Image, basis.Runtime, basis.Network, basis.RunArgs = l.Image, string(l.Runtime), l.Network, l.RunArgs
 	}

@@ -37,26 +37,29 @@
 //
 // Every refusal is one envelope ([Problem]) whose code ([Code]) the client acts
 // on; the status alone decides only for a code this build does not know: 429 and
-// 5xx clear with a wait, other 4xx do not.
+// 5xx clear with a wait, other 4xx do not. No word a service writes leaves the
+// engine's client: its errors name the route, the status, and the code, a
+// file's kind ([FileKindSaid]) or a state only where this build knows them.
 package boxproto
 
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
-	"github.com/crewlet/crewlet/internal/httpx"
 )
 
 // Version is the protocol's version, the first segment of every route.
 const Version = "v1"
 
 // ServiceURL is raw as a box service's base URL, or why it cannot be one:
-// absolute, https, or http to a loopback host alone, since every request
-// carries the engine's token and every box is made with its run's credentials.
+// absolute, https, or http to this machine alone ([PlainHTTPHost]), since every
+// request carries the engine's token and every box is made with its run's
+// credentials.
 func ServiceURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err == nil {
@@ -72,15 +75,29 @@ func ServiceURL(raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("the box service URL does not parse: %w", err)
 	case u.Host == "" || (u.Scheme != "https" && u.Scheme != "http"):
 		return nil, fmt.Errorf("the box service URL %q is not an absolute http or https URL", raw)
-	case u.Scheme == "http" && !httpx.LoopbackHost(u.Hostname()):
-		return nil, fmt.Errorf("the box service URL %q is plain http to another machine, which would "+
-			"send the engine's token and every run's credentials in the clear: use https", raw)
+	case u.Scheme == "http" && !PlainHTTPHost(u.Hostname()):
+		return nil, fmt.Errorf("the box service URL %q is plain http to a host that is not a loopback "+
+			"address or localhost, which would send the engine's token and every run's credentials in "+
+			"the clear: use https", raw)
 	case u.RawQuery != "" || u.Fragment != "" || u.User != nil:
 		return nil, fmt.Errorf("the box service URL %q carries a query, a fragment or a user, which "+
 			"the protocol's routes would not keep", raw)
 	}
 	u.Path = strings.TrimSuffix(u.Path, "/")
 	return u, nil
+}
+
+// PlainHTTPHost reports whether host may be reached over plain http: a loopback
+// IP literal, or exactly localhost. Not a name under localhost, which nothing
+// guarantees resolves to loopback, and which a proxy from the environment
+// would be sent.
+func PlainHTTPHost(host string) bool {
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // Routes, as Go 1.22 patterns, relative to the service's base URL. Each is one
@@ -361,20 +378,40 @@ func (c Code) Status() int {
 	return 400
 }
 
+// FileKinds are the kinds a refusal of a path that is not a regular file may
+// name ([ProblemBody.Kind]), the words the engine's own boxes use.
+var FileKinds = []string{
+	"a directory", "a named pipe", "a character device", "a block device", "a socket", "a symbolic link",
+}
+
+// FileKindOther stands for any kind outside [FileKinds].
+const FileKindOther = "something other than a file"
+
+// FileKindSaid is kind where it is one of [FileKinds], else [FileKindOther]:
+// a service's own word is never repeated.
+func FileKindSaid(kind string) string {
+	if slices.Contains(FileKinds, kind) {
+		return kind
+	}
+	return FileKindOther
+}
+
 // Problem is every refusal's body.
 type Problem struct {
 	Error ProblemBody `json:"error"`
 }
 
-// ProblemBody is a refusal's code and the service's own sentence.
+// ProblemBody is a refusal's code and the service's own sentence. The engine
+// acts on the code, size and kind alone, and never repeats the message: it is
+// for the service's own logs and a person reading the wire.
 type ProblemBody struct {
 	Code    Code   `json:"code"`
 	Message string `json:"message"`
 	// Size is the file's size, on [CodeFileTooLarge] alone.
 	Size int64 `json:"size,omitempty"`
-	// Kind is what the path is, as a reader says it ("a directory", "a named
-	// pipe", "a symbolic link"), on [CodeNotRegularFile] alone; OnTheWay is
-	// whether it is a component on the way to the file rather than the file.
+	// Kind is what the path is, one of [FileKinds], on [CodeNotRegularFile]
+	// alone; OnTheWay is whether it is a component on the way to the file
+	// rather than the file.
 	Kind     string `json:"kind,omitempty"`
 	OnTheWay bool   `json:"on_the_way,omitempty"`
 }

@@ -468,7 +468,7 @@ func TestAnEntrysRunInIsACatalogueCell(t *testing.T) {
 	if !errors.Is(err, ErrUnknownValue) {
 		t.Fatalf("want ErrUnknownValue, got %v", err)
 	}
-	if want := `"self" (want "direct" or "container")`; !strings.Contains(err.Error(), want) {
+	if want := `"self" (want "direct", "container" or "remote")`; !strings.Contains(err.Error(), want) {
 		t.Errorf("the refusal does not offer the cells as %s:\n%v", want, err)
 	}
 	for _, cell := range Placements {
