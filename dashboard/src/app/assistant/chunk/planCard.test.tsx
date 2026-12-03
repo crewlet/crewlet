@@ -453,6 +453,26 @@ test("a plan's caution is said once above its steps, each step it covers tagged 
   expect(screen.queryByText(/Written after reading|answered with/)).toBeNull();
 });
 
+// A FINISHED PLAN STILL SAYS WHOSE WORDS WROTE IT, without asking the person
+// to check steps nothing waits on, and its steps keep their tags. Mutation:
+// hide the caution once the plan is done, or keep asking for checks, and
+// this fails.
+test("a finished plan still says whose words wrote it, and asks for no more checks", async () => {
+  const finished: AssistantPlanCard = {
+    ...goal,
+    taint: "api_answer",
+    steps: goal.steps.map((s) => ({ ...s, state: "done" as const })),
+  };
+  call.mockResolvedValue(finished);
+  draw(finished);
+  await waitFor(() => expect(call).toHaveBeenCalled());
+  expect(
+    screen.getByText("This plan was written after reading the company's records."),
+  ).toBeTruthy();
+  expect(screen.queryByText(/Check each step/)).toBeNull();
+  expect(within(stepItem("Cap the release agent")).getByText("Check this step")).toBeTruthy();
+});
+
 test("every step of a first revision written after reading outside text says so", async () => {
   const first = { ...goal, revision: 1, revised: undefined };
   expect(await writtenAfter(first, "add-variable", "Add the repository variable")).toBe(true);
@@ -2092,7 +2112,7 @@ test("a watched step waits quietly and is checked on a backoff while the person 
     await wait(700);
     const step = stepItem("The reader works");
     expect(
-      within(step).getByText("Waiting for this to be done, and Crewlet checks again on its own."),
+      within(step).getByText("Crewlet checks again on its own until this is done."),
     ).toBeTruthy();
     expect(within(step).queryAllByRole("button")).toHaveLength(0);
     // A MISS IS THE WAIT: the step reads as under way, quietly, never failed.
@@ -3356,7 +3376,7 @@ async function keySaved(said: string[] = []) {
   return run;
 }
 
-const SAVED_LINE = "Saved the key to Growth, and checking that its identity works…";
+const SAVED_LINE = "Saved the key to Growth and checking that it works…";
 
 // A KEY SAVED, NOT YET READ DONE, IS CHECKED: the step says the key is saved
 // and that Crewlet checks its identity works, reads as Checking, offers
@@ -4704,7 +4724,7 @@ test("a press begun before a new revision was drawn makes no choice", async () =
       await screen.findByText("Updated after: one more agent");
       fireEvent.click(auto());
       expect(
-        await screen.findByText("The plan changed as you chose, so check it and choose again."),
+        await screen.findByText("The plan changed as you chose, so choose again."),
       ).toBeTruthy();
       await act(async () => {});
       expect(modes()).toEqual([]);

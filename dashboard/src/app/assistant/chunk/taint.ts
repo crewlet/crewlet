@@ -48,9 +48,13 @@ export function cautionOf(taint: AssistantTaintSource): string {
   return `Prepared after reading ${TAINT_SOURCE_WORDS[taint]}, which may hold words written outside the company. Check that this is the change you asked for.`;
 }
 
-/** The caution for a whole plan written after reading outside text, said above its steps. */
-export function planWrittenAfterOf(taint: AssistantTaintSource): string {
-  return `This plan was written after reading ${TAINT_SOURCE_WORDS[taint]}. Check each step before you allow it.`;
+/**
+ * The caution for a whole plan written after reading outside text, said above
+ * its steps; while the plan is `underway` it asks the person to check each step.
+ */
+export function planWrittenAfterOf(taint: AssistantTaintSource, underway: boolean): string {
+  const read = `This plan was written after reading ${TAINT_SOURCE_WORDS[taint]}.`;
+  return underway ? `${read} Check each step before you allow it.` : read;
 }
 
 /** The quiet tag each step the plan's caution covers carries, where no hold line says why it waits. */

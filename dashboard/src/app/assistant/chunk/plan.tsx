@@ -245,7 +245,7 @@ function changedAfter(plan: AssistantPlanCard, id: string): string | undefined {
 const RUNNING = "Working in your browser";
 
 /** What a step the runner watches says while it waits. */
-const WATCHING = "Waiting for this to be done, and Crewlet checks again on its own.";
+const WATCHING = "Crewlet checks again on its own until this is done.";
 
 /** What a step the runner watches says while one of its checks is out. */
 const CHECKING = "Checking the latest status…";
@@ -258,7 +258,7 @@ const LOOKING = "Looking for the key in the Crewlet app…";
 
 /** What a key step says once the runner saved its key, until the plan reads it done. */
 const keySaved = (identity: AssistantPlanBrowserIdentity): string =>
-  `Saved the key to ${identity.agent}, and checking that its identity works…`;
+  `Saved the key to ${identity.agent} and checking that it works…`;
 
 /** What a key step the runner cannot do says: no key is held for it. */
 const KEY_MISSING =
@@ -640,7 +640,7 @@ export function Plan({
     const began = pressedOn.current;
     pressedOn.current = null;
     if (began !== null && began !== plan.revision) {
-      setRefused("The plan changed as you chose, so check it and choose again.");
+      setRefused("The plan changed as you chose, so choose again.");
       void reload();
     } else if (next === mode) {
       focusTo.current = "record";
@@ -1344,9 +1344,9 @@ export function Plan({
       {plan.revised && <Text as="p">Updated after: {plan.revised.reason}</Text>}
       {/* WHAT THE CHOICE COVERS is in view before it: whose words wrote the
           plan, and where each key goes (`keyTo`). */}
-      {plan.taint && !plan.stopped && !complete && (
+      {plan.taint && (
         <Text variant="caption" tone="secondary" as="p">
-          {planWrittenAfterOf(plan.taint)}
+          {planWrittenAfterOf(plan.taint, !plan.stopped && !complete)}
         </Text>
       )}
       {browsable && !plan.stopped && !complete ? (
@@ -1468,20 +1468,19 @@ export function Plan({
       )}
       {plan.stopped ? (
         <Callout variant="neutral" title="Plan stopped">
-          Nothing more will be done, what was saved stays saved, and you can ask again to pick up
-          from here.
+          Nothing more will be done, and what was already saved stays saved.
         </Callout>
       ) : complete ? (
         <Callout variant="success" title="Every step is done">
           {setup !== null
-            ? `${plan.title.replace(/^Set up /, "")} is set up, so ask what your agents can do with it now.`
+            ? `${plan.title.replace(/^Set up /, "")} is set up and ready for your agents.`
             : "Nothing is left to do for this plan."}
         </Callout>
       ) : (
         <div className="plan-card-foot">
           <Text variant="caption" tone="tertiary">
             {auto
-              ? "Ask Crewlet works each step in turn, and you approve each change and sign in yourself."
+              ? "You approve each change and sign in yourself."
               : "One approval per step. Nothing runs without you."}
           </Text>
           <Button size="small" variant="ghost" onClick={() => void move("stop")}>
@@ -2010,7 +2009,7 @@ function RunnerStep({
           {runner.held && runner.changed
             ? `The key is saved to ${act.identity.agent} only when you press ${ASSISTANT_PLAN_LABEL_CONTINUE}.`
             : runner.held
-              ? `This step changed after you chose, so the key is saved to ${act.identity.agent} only when you press ${ASSISTANT_PLAN_LABEL_CONTINUE}.`
+              ? `This step changed or was reopened after you chose, so press ${ASSISTANT_PLAN_LABEL_CONTINUE} to save the key to ${act.identity.agent}.`
               : `The key the browser step downloaded is saved to ${act.identity.agent} as its ${act.identity.lane_name} identity.`}
         </Caption>
       )}
