@@ -109,7 +109,10 @@
   - `internal/assistant.TestARunAdjustsItsPlanAtMostThreeTimesAcrossItsSegments`
   - `internal/assistant/plan.TestAnAdjustmentChangesOnlyLaterWorkAndAFilesDestinationIsPartOfAStep`
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a run's adjustment says what it was updated after, goes on past a drop, and holds what it added`)
-  - `dashboard/src/app/assistant/chunk/Thread.test.tsx` (`a live run that adjusted its plan is drawn in the revised card's step`)
+  - `dashboard/src/app/assistant/chunk/Thread.test.tsx` (`a live run that adjusted its plan is drawn in the revised card's step, with every drop's reason`)
+  - `internal/assistant/plan.TestARunDropsOnlyAStepItsOwnOutcomeCouldHaveFinished`
+  - `internal/assistant/plan.TestTheStepsDroppedSinceTheChoiceStayListedWithTheirReasons`
+  - `internal/assistant.TestAHeldStepIsNeverReadDoneInPlaceUntilThePersonsPress`
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
@@ -170,7 +173,8 @@ the person's say over every risky step there.
   goal (its title and its check, never a later step's work); the engine
   records it on the plan's state. `already` is a goal the run found met on
   the page, so it did nothing: the plan counts the step done and the card
-  draws it already so. A step that yields a file is decided by the
+  draws it already so. It rests on what the page showed, so a run that read
+  no page in its run is recorded not done. A step that yields a file is decided by the
   evidence alone: done once a file reached the person's tab during the
   run, whatever the model said (the engine's line replaces the model's
   where it overrode it), and not done with "No file came from the browser"
@@ -190,13 +194,22 @@ the person's say over every risky step there.
   so a step whose file now goes elsewhere counts as changed. The run's own
   step, a step that happened and the page that takes their file are never
   dropped or changed, and a setup plan is never adjusted. The adjustment is
-  a revision, recorded as one: a revision that only drops steps applies
-  with no press, since removing work never needs consent; a step it adds or
-  changes waits for the person's press on a running plan, the card saying
-  "Ask Crewlet added (or changed) this step after <reason>", whatever the
-  run read (a run that read a page always has, so its revision is labelled
-  with that page and every step it adds or changes is held). The runner
-  goes on by itself after a drop and stops at the first held step.
+  a revision, recorded as one. A run drops with no press only what its own
+  outcome could have finished: an outside step with no check that neither
+  brings nor takes a file. Every other step (a check, an outside step with
+  a check, a change, a setup, a step in Crewlet, a step that brings or takes
+  a file) Crewlet decides itself, so a run's drop of it is refused, saying
+  what decides it, and it finishes when that reads it done. A step a run
+  adds or changes waits for the person's press on a running plan, the card
+  saying "Ask Crewlet added (or changed) this step after <reason>",
+  whatever the run read (a run that read a page always has, so its revision
+  is labelled with that page and every step it adds or changes is held). A
+  held step is never done by a read in place (an identity that already
+  works) until the person's press lifts the hold. The card lists every step
+  dropped since the person's choice, each with the revision and the reason
+  that took it out, and the reason is one plain line of at most 160
+  characters with no credential. The runner goes on by itself after a drop
+  and stops at the first held step.
 - **The tab and the engine end a step together.** The step ends on any
   answer to `browser_end` and on a refusal whose code ends the scope
   (`unavailable`, `cancelled`, the dashboard's `ASSISTANT_BROWSER_ENDING_CODES`):
@@ -367,8 +380,10 @@ engine sees, so it decides.
 **A press for a run's drop.** A drop removes work the person already chose,
 and holding it would stall a plan whose next step the run just found
 needless. The cost is that a page the run read can talk it into dropping a
-step (a revoke step, say): the card lists the step removed with the reason,
-the person can ask for it back, and nothing a drop does reaches outside the
+step at the vendor (a revoke step, say), so only a step no check, no file
+and no setting of Crewlet's decides can be dropped this way, the card
+keeps every step dropped since the choice in view with its reason, the
+person can ask for one back, and nothing a drop does reaches outside the
 plan. An addition or a change does new work, which is why it waits.
 
 **Approval cards in the dashboard for browser steps.** A browser step changes
