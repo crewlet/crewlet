@@ -127,18 +127,15 @@ func TestAStepsMarksLastAsLongAsThePlanNamesIt(t *testing.T) {
 	}
 }
 
-// THE PLAN THE MODEL READS CARRIES EACH STEP'S VERIFY, AND WHO SAVES A KEY:
-// how a step is verified is the plan's sentence, never the model's memory of
-// it. On a plan the person started with Let Ask Crewlet do it, a key the app
-// holds is saved by the dashboard itself, the model never handling it, so
-// asked to do it for them the model says so and names no press; a plan
-// written after outside text saves it the same way, since the person's
-// choice took the plan as they saw it; a step held for their press (the
-// model's own reopen, or a revision after the choice, tainted or not) saves
-// it only at their Continue; and walked through, it is the person's own
-// press. Mutation: drop the verify, name a press for the plan's own save,
-// hold a tainted plan's key, or let a held step save by itself, and this
-// fails.
+// THE PLAN THE MODEL READS CARRIES EACH STEP'S VERIFY, AND WHO SAVES A KEY.
+// On a plan started with Let Ask Crewlet do it, a key the app holds is saved
+// by the dashboard, the model naming no press, a tainted plan's the same way
+// (the choice took the plan as seen); with no key held the card offers the
+// identity's Open alone, never the person's word; a step held for a press
+// (the model's reopen, a later revision) saves only at Continue; walked
+// through, the press is the person's. Mutation: drop the verify, name a press
+// for the plan's own save or I've done it with no key, hold a tainted plan's
+// key, or let a held step save by itself, and this fails.
 func TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey(t *testing.T) {
 	t.Parallel()
 	card := wire.PlanCard{Title: "Fix the key", Mode: wire.PlanAuto, Steps: []wire.PlanStep{
@@ -165,10 +162,19 @@ func TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey(t *testing.T) {
 	if strings.Contains(next, "press “"+wire.PlanLabelOpen) || strings.Contains(next, "“"+wire.PlanLabelDone+"”") {
 		t.Errorf("the key's step names a press the running plan does not show: %q", next)
 	}
-	// NO KEY HELD (its hold over, the app restarted): the step is the person's.
-	if next := plan.Next(card, plan.Asked{Desktop: true}); strings.Contains(next, "nothing to press") ||
-		!strings.Contains(next, "a credential that only the person's own press saves") {
-		t.Errorf("a key step with no key held reads %q, want the person's own press", next)
+	// NO KEY HELD (its hold over, the app restarted): the running card offers
+	// the identity's Open alone, and the step is done once the identity works.
+	none := card
+	none.Steps = slices.Clone(card.Steps)
+	none.Steps[1].Open = &wire.Link{Label: "the agent's App Store Connect identity",
+		Screen: "integration-agent-action",
+		Href:   "#/company/integrations/app_store_connect?do=identity&seat=sre&tab=agents"}
+	if next := plan.Next(none, plan.Asked{Desktop: true}); !strings.Contains(next, "The plan is running") ||
+		!strings.Contains(next, "offers “"+wire.PlanLabelOpen+" the agent's App Store Connect identity” alone") ||
+		!strings.Contains(next, "done once that identity works") ||
+		!strings.Contains(next, "You never see or handle the key") ||
+		strings.Contains(next, "“"+wire.PlanLabelDone+"”") {
+		t.Errorf("a running plan's key step with no key held reads %q, want its Open alone", next)
 	}
 	reopened := card
 	reopened.Steps = slices.Clone(card.Steps)

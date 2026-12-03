@@ -664,6 +664,19 @@ func running(plan wire.PlanCard, s wire.PlanStep, at Asked, identity *wire.PlanB
 			"them where Crewlet needs that; nothing to press, and you never see or handle the " +
 			"key: asked to do it for them, say the plan saves it, and still help with the rest " +
 			"of the request" + resume, true
+	case identity != nil && s.Kind == wire.PlanCrewlet:
+		// NO KEY THE APP HOLDS: the running card says it cannot save one and
+		// offers the identity's Open alone, never the person's word for it.
+		offers := "nothing to press"
+		if s.Open != nil {
+			offers = quote(wire.PlanLabelOpen+" "+s.Open.Label) + " alone"
+		}
+		return "the app holds no key from the browser step, so the dashboard cannot save it: the " +
+			"step says so and offers " + offers + ", where the person adds the key on " +
+			identity.Agent + "'s " + identity.LaneName + " identity themselves (choosing it from " +
+			"their Downloads where it went there), and the plan reads the step done once that " +
+			"identity works. You never see or handle the key: asked to do it for them, name that " +
+			"press and say so in one sentence, and still help with the rest of the request", true
 	case s.Watch.Valid() && s.Kind == wire.PlanCheckStep:
 		return "nothing to press: the plan checks it on its own every so often and moves on " +
 			"once it is done", true
