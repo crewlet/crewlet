@@ -29,8 +29,9 @@ import (
 //  5. The history window ([historyWindow]), each card a one-line summary.
 //  6. The question, after the page context fenced under the turn's boundary
 //     (source `page_context`, trust colleague: a screen's labels are names
-//     other people chose). It is not in the system prompt: it changes every
-//     question and would invalidate every cached byte after it.
+//     other people chose) and the ledger ([ledger.told]). It is not in the
+//     system prompt: it changes every question and would invalidate every
+//     cached byte after it.
 
 // identityRules is the assistant's standing instruction. A reworded sentence
 // is a behaviour change, and takes a new [PromptVersion].
@@ -284,8 +285,10 @@ type promptInput struct {
 	// browser, in the engine's words ([browserBlock]); "" for none.
 	Browser string
 	// Plan is the conversation's active plan as it stands now ([Service.planNow]);
-	// "" for none.
-	Plan string
+	// "" for none. Ledger is what the engine recorded in the conversation
+	// ([ledger.told]), told beside the question.
+	Plan   string
+	Ledger string
 }
 
 // historyEntry is one earlier message as a turn re-reads it.
@@ -568,6 +571,9 @@ func questionBlock(in promptInput) string {
 	question := in.Question
 	if block := attachmentsBlock(in.Attachments, in.ReadsImages); block != "" {
 		question = block + "\n\n" + question
+	}
+	if in.Ledger != "" {
+		question = in.Ledger + "\n\n" + question
 	}
 	if in.Plan != "" {
 		question = in.Plan + "\n\n" + question

@@ -154,3 +154,37 @@ func TestAPlanStepsRunsLeaveThePersonsExchangesInTheWindow(t *testing.T) {
 		}
 	}
 }
+
+// A RETRY READS THE LEDGER, NEVER THE EARLIER RUN'S WORDS (ADR-0186). A
+// revoke step's first run ended not done on a conclusion; the retry is told
+// from the engine's record that the step's run began, ended and was recorded
+// not done, and nothing that run said, its recorded line included.
+// Mutation: tell a run the ledger's records without the plan's record of a
+// run, or hand it the earlier run's words, and this fails.
+func TestARetryReadsTheLedgerAndNeverTheEarlierRunsWords(t *testing.T) {
+	t.Parallel()
+	const line = "Apple showed the old key as compromised."
+	f, card := goalBrowserRig(t, revokePlan,
+		evals.Call("r0", "browser_read", map[string]any{}),
+		end("e0", wire.PlanRunNotDone, line), evals.Say(guessed),
+		evals.Call("r1", "browser_read", map[string]any{}),
+		end("e1", wire.PlanRunDone, "Old key revoked."), evals.Say("Revoked."))
+	page := &wire.BrowserReport{URL: ascKeysURL, Title: "Integrations", Outline: "- main"}
+	runStep(t, f, card, "first", "revoke-old", page, &wire.BrowserReport{})
+	asked := len(f.Model.Requests())
+	runStep(t, f, card, "retry", "revoke-old", page, &wire.BrowserReport{})
+	requests := f.Model.Requests()
+	if len(requests) <= asked {
+		t.Fatal("the retry never asked the model")
+	}
+	told := promptOf(requests[asked])
+	if !strings.Contains(told, "the browser run of step revoke-old of the plan “Retire the SRE agent's "+
+		"old key”, begun ") || !strings.Contains(told, "the plan recorded the step not done") {
+		t.Errorf("the retry was not told the earlier run from the ledger:\n%s", told)
+	}
+	for _, gone := range []string{guessed, line} {
+		if strings.Contains(told, gone) {
+			t.Errorf("the retry was handed the earlier run's words %q:\n%s", gone, told)
+		}
+	}
+}

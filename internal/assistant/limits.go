@@ -41,7 +41,7 @@ const (
 	// PromptVersion names the system prompt's text, stamped on every turn
 	// row and audit record, so a change in behaviour can be read against a
 	// change in the prompt. A reworded section is a new version.
-	PromptVersion = "assistant.prompt.v22"
+	PromptVersion = "assistant.prompt.v23"
 
 	// ModelResultBytes is the most of one tool result the model reads:
 	// sixteen kibibytes, a quarter of what a call reads at most
@@ -111,6 +111,16 @@ const (
 	// conversation: it is best effort and runs after the answer, so a slow
 	// model costs a title, never the turn.
 	TitleTimeout = 30 * time.Second
+
+	// LedgerEvents and LedgerBytes bound the ledger a turn is told
+	// ([ledger.told]): forty records in six kibibytes, about 1,500 tokens.
+	// A goal plan of ten steps records about twenty-five (its card and two
+	// revisions, a change's proposal per change step, each browser run's end
+	// and each check), so forty hold such a plan whole with the changes
+	// around it; a record is one line of about 150 bytes, which the bytes
+	// bound holds forty of.
+	LedgerEvents = 40
+	LedgerBytes  = 6 << 10
 
 	// SummaryBatch is how many messages past the history window a conversation
 	// gathers before they are folded into its summary: a call every few turns.

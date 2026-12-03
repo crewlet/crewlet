@@ -672,7 +672,14 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	if browser != nil {
 		in.Browser = browserBlock(browser)
 	}
+	if c != nil {
+		in.Company, in.Zone = c.Name, c.Location()
+		in.CompanyInstructions = c.Assistant.Instructions
+	}
 	if !briefing {
+		told := ledgerOf(history, ts.Person).told(in.Zone)
+		in.Ledger = told.block
+		t.used(told.apps)
 		var active *wire.PlanCard
 		in.Plan, active = s.planNow(ctx, ts.Read, history, planAsked{desktop: ts.DesktopBrowser,
 			bound: browser != nil, held: ts.HeldFiles})
@@ -689,10 +696,6 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		if offersReopen(active) && t.taint() == "" {
 			tools = append(tools, catalog.ReopenTool())
 		}
-	}
-	if c != nil {
-		in.Company, in.Zone = c.Name, c.Location()
-		in.CompanyInstructions = c.Assistant.Instructions
 	}
 	in.Instructions = s.instructionsOf(ctx, ts.Person)
 	if organization != nil {

@@ -9,7 +9,7 @@ import "strings"
 // [HistoryRunMessages] of its messages inside that span ride along, so a
 // follow-up reads what a run just said and many browser steps never crowd the
 // person out. A run's words, written after a page's text, are never folded
-// into the summary; the ledger ([ledgerBlock]) records how each run ended.
+// into the summary; the ledger ([ledger.told]) records how each run ended.
 // Entries stay aligned with the transcript, so a summary's count holds.
 
 // window is what a turn's prompt carries of its conversation's history.
