@@ -296,7 +296,7 @@ func setupFacts(card wire.PlanCard, st wire.PlanStep) string {
 	}
 	var out strings.Builder
 	switch {
-	case st.ID == plan.SeatInviteStep:
+	case st.ID == plan.SeatStepsOf(*seat).Invite:
 		fmt.Fprintf(&out, "This step invites %s's own account, not the company reader (Crewlet's "+
 			"read-only account), which is a separate identity invited on its own; say so as you start, "+
 			"and when the company reader is already there, say that it is and that %s needs its own "+

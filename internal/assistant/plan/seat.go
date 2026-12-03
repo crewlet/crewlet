@@ -1,10 +1,17 @@
 package plan
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
@@ -12,12 +19,55 @@ import (
 // Agents tab's own save, for one agent's lane.
 const SeatTool = "set_seat_access"
 
-// The seat goal's own steps, by id.
-const (
-	SeatOnStep     = "seat-on"
-	SeatInviteStep = "seat-invite"
-	SeatReadyStep  = "seat-ready"
-)
+// SeatSteps are a seat goal's own steps' ids: its agent turned on, its own
+// account invited, and its row read until it works.
+type SeatSteps struct{ On, Invite, Ready string }
+
+// seatStepPrefixes begin every seat goal's step id, and nothing else's: a
+// colon is no handle's ([agentSteps]' "seat-<handle>").
+var seatStepPrefixes = []string{"seat-on:", "seat-invite:", "seat-ready:"}
+
+// SeatStepsOf are seat's step ids, KEYED BY THE AGENT, ITS LANE AND ITS
+// LEVEL: a goal for another agent or level is new steps, which inherit no
+// check, run, proposal or hold an earlier goal's steps recorded (ADR-0186).
+// The key is a digest, so an id stays within what a tool's step argument
+// takes (40 bytes) whatever the handle's length.
+func SeatStepsOf(seat wire.PlanSeat) SeatSteps {
+	sum := sha256.Sum256([]byte(seat.Handle + "\x00" + seat.Lane + "\x00" + seat.Level))
+	key := hex.EncodeToString(sum[:5])
+	return SeatSteps{On: seatStepPrefixes[0] + key, Invite: seatStepPrefixes[1] + key,
+		Ready: seatStepPrefixes[2] + key}
+}
+
+// IsSeatStep reports whether id is a seat goal's step, of any agent or level.
+func IsSeatStep(id string) bool {
+	return slices.ContainsFunc(seatStepPrefixes, func(p string) bool { return strings.HasPrefix(id, p) })
+}
+
+// ChangeKey is what a change step's proposal is prepared for: its tool and
+// its arguments, digested. A step whose change moves since (a revision, the
+// connection listing other apps) carries that proposal no more.
+func ChangeKey(c wire.PlanChange) string {
+	raw, err := json.Marshal(struct {
+		Tool string         `json:"tool"`
+		Args map[string]any `json:"args"`
+	}{c.Tool, c.Args})
+	if err != nil {
+		// A CHANGE THAT DOES NOT ENCODE matches no proposal, so none is bound.
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:16])
+}
+
+// PreparedFor is the proposal state records for step, where it was prepared
+// for change exactly ([ChangeKey]); false for none, or for one prepared for
+// another change, which no Approve on the step may apply.
+func PreparedFor(state assistantdomain.PlanState, step string, change wire.PlanChange) (uuid.UUID, bool) {
+	id, ok := state.Prepared[step]
+	key := ChangeKey(change)
+	return id, ok && key != "" && state.PreparedFor[step] == key
+}
 
 // AgentsOnStep is the guide step, shared by the integrations whose agents
 // are turned on from the Agents tab, that a seat goal's turn-on step takes
@@ -39,7 +89,8 @@ type SeatRead struct {
 	Scope   []string
 	// Status, StatusLabel and Reason are the row as the Agents tab says it
 	// (seataccess.LaneView).
-	Status, StatusLabel, Reason string
+	Status              seataccess.LaneStatus
+	StatusLabel, Reason string
 	// Integration is the vendor's name for the lane.
 	Integration string
 	// Identity is the agent's own identity at the vendor where a person
@@ -63,21 +114,30 @@ type SeatIdentity struct {
 	Email string
 	Needs string
 	Pages []string
-	// Status is the identity's status (seataccess.IdentityStatus) and Said
-	// the sheet's line for it.
-	Status string
+	// Status is the identity's status and Said the sheet's line for it.
+	Status seataccess.IdentityStatus
 	Said   string
-}
-
-// works reports an identity status whose identity signs the agent's calls.
-func works(status string) bool {
-	return status == "ready" || status == "replacing" || status == "unchecked"
 }
 
 // reached reports a row whose agent reaches what it is granted: in sync, or
 // with a role the vendor shows only to an admin (Google Play without an
 // admin sign-in), which the row says.
-func reached(status string) bool { return status == "in_sync" || status == "role_unchecked" }
+func reached(status seataccess.LaneStatus) bool {
+	return status == seataccess.StatusInSync || status == seataccess.StatusRoleUnchecked
+}
+
+// holds reports whether seat's goal holds as read: its row works, on, at the
+// level the goal names. A row in sync at another level (an earlier goal's
+// change applied) is not this goal's.
+func holds(seat wire.PlanSeat, read SeatRead) bool {
+	return reached(read.Status) && read.Enabled && (seat.Level == "" || read.Level == seat.Level)
+}
+
+// otherLevel reports a row that works at a level other than the one seat's
+// goal names.
+func otherLevel(seat wire.PlanSeat, read SeatRead) bool {
+	return reached(read.Status) && read.Enabled && !holds(seat, read)
+}
 
 // seatApps are the entries the turn-on step gives the agent: its scope where
 // the document names one, else everything the company's connection lists;
@@ -117,7 +177,8 @@ func seatSteps(in Input, name, where string) (on, invite, ready *step) {
 	if in.Agent != nil {
 		agentRow = in.Agent(seat.Handle, seat.Name)
 	}
-	on = &step{PlanStep: wire.PlanStep{ID: SeatOnStep, Where: setup.Here}, required: true, live: true}
+	ids := SeatStepsOf(*seat)
+	on = &step{PlanStep: wire.PlanStep{ID: ids.On, Where: setup.Here}, required: true, live: true}
 	if agentRow.Href != "" {
 		on.Open = &agentRow
 	}
@@ -144,18 +205,18 @@ func seatSteps(in Input, name, where string) (on, invite, ready *step) {
 		}
 		on.Text = who + " gets " + grant + " on " + reach + "."
 		on.Change = &wire.PlanChange{Tool: SeatTool, Summary: on.Text, Args: args}
-		if id, ok := in.State.Prepared[SeatOnStep]; ok {
+		if id, ok := PreparedFor(in.State, ids.On, *on.Change); ok {
 			on.Change.ProposalID, on.Change.ProposalState = &id, in.Proposals[id]
 		}
 		on.done = read.Enabled && read.Level == seat.Level &&
 			!slices.ContainsFunc(apps, func(a string) bool { return !slices.Contains(read.Scope, a) })
 	}
 	if id := read.Identity; id != nil {
-		invite = &step{PlanStep: wire.PlanStep{ID: SeatInviteStep, Title: "Invite " + who + "'s own account",
+		invite = &step{PlanStep: wire.PlanStep{ID: ids.Invite, Title: "Invite " + who + "'s own account",
 			Where: where, Kind: wire.PlanOutside,
 			Text: who + "'s own account is not the company reader (Crewlet's read-only account): invite " +
 				"it too, with the permissions below, on " + entryWords(apps, read.Names) + "."},
-			required: true, live: true, done: works(id.Status)}
+			required: true, live: true, done: id.Status.Works()}
 		// READ, NEVER SAID: the row's own check reads the identity at the vendor.
 		invite.Watch = wire.PlanWatchRead
 		invite.Copy = []wire.PlanCopy{{Label: "Email to invite", Value: id.Email}}
@@ -168,24 +229,27 @@ func seatSteps(in Input, name, where string) (on, invite, ready *step) {
 		invite.Outside = pageOf(in, in.Setup.Kind, id.Pages)
 		// NOT ADDABLE YET: the vendor cannot find an identity made a moment
 		// ago, so no browser run starts until it can; the plan reads it again.
-		if id.Status == "preparing" {
+		if id.Status == seataccess.IdentityPreparing {
 			invite.Text = id.Said
 		} else {
 			invite.Browser = BrowserOf(invite.Outside, "")
 		}
-		if !invite.done && id.Status != "none" && id.Status != "preparing" && id.Said != "" {
+		if !invite.done && id.Status != seataccess.IdentityNone && id.Status != seataccess.IdentityPreparing &&
+			id.Said != "" {
 			invite.Text = id.Said
 		}
 	}
-	ready = &step{PlanStep: wire.PlanStep{ID: SeatReadyStep, Kind: wire.PlanCheckStep, Where: setup.Here,
+	ready = &step{PlanStep: wire.PlanStep{ID: ids.Ready, Kind: wire.PlanCheckStep, Where: setup.Here,
 		Title: "Check " + who + "'s " + name + " row is In sync"}, required: true, live: true,
-		done: reached(read.Status)}
+		done: holds(*seat, read)}
 	ready.Watch = wire.PlanWatchRead
 	if agentRow.Href != "" {
 		ready.Open = &agentRow
 	}
 	switch {
-	case read.Status == "role_unchecked":
+	case otherLevel(*seat, read):
+		ready.Text = who + " works on " + name + " at another level than " + seat.LevelName + " yet."
+	case read.Status == seataccess.StatusRoleUnchecked:
 		// MET, SAID PLAINLY: the vendor shows roles only to an admin.
 		ready.Text = "Invited. " + name + " shows roles only to an admin, so Crewlet cannot confirm " +
 			who + "'s permissions."
@@ -208,10 +272,12 @@ func seatGoal(in Input, name string) *wire.PlanGoal {
 	if seat.LevelName != "" {
 		said += " at " + seat.LevelName
 	}
-	goal := &wire.PlanGoal{Said: said, Met: reached(read.Status)}
+	goal := &wire.PlanGoal{Said: said, Met: holds(*seat, read)}
 	switch {
 	case goal.Met:
-	case read.StatusLabel == "" || read.Status == "off":
+	case otherLevel(*seat, read):
+		goal.Blocks = seat.Name + " works on " + name + " at another level than " + seat.LevelName + " yet."
+	case read.StatusLabel == "" || read.Status == seataccess.StatusOff:
 		goal.Blocks = seat.Name + " is not turned on at " + name + " yet."
 	default:
 		goal.Blocks = seat.Name + "'s " + name + " row is still " + read.StatusLabel
@@ -240,6 +306,21 @@ func SeatNamed(seats []wire.PlanSeat, named string) (wire.PlanSeat, bool) {
 		}
 	}
 	return wire.PlanSeat{}, false
+}
+
+// DroppedProposals are the proposals state records for the steps rev
+// dropped: what a revision that replaced them withdraws.
+func DroppedProposals(rev *wire.PlanRevision, state assistantdomain.PlanState) []uuid.UUID {
+	if rev == nil {
+		return nil
+	}
+	var out []uuid.UUID
+	for _, d := range rev.Dropped {
+		if id, ok := state.Prepared[d.ID]; ok {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // Revised is what card, the next revision of prev, changed: the steps it

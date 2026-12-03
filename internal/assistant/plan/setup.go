@@ -732,7 +732,7 @@ func Next(plan wire.PlanCard, at Asked) string {
 		if open != "" {
 			act += "; " + open + " shows it"
 		}
-	case s.Kind == wire.PlanCrewlet && s.ID == SeatOnStep:
+	case s.Kind == wire.PlanCrewlet && plan.Seat != nil && s.ID == SeatStepsOf(*plan.Seat).On:
 		then := "then name the level with start_setup_plan's access"
 		if plan.Seat != nil && plan.Seat.Level != "" {
 			then = "then propose set_seat_access with the entries they choose"

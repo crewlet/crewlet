@@ -136,10 +136,10 @@ func (s *Service) readSeat(ctx context.Context, read exec.Grant, kind string, se
 	la := answer.Seats[i].Lanes[lane]
 	out.Enabled, out.Level, out.Scope = la.Desired.Enabled, la.Desired.Level, slices.Clone(la.Desired.Scope)
 	if view, ok := seataccess.ViewOf(answer, seat.Handle, lane, seataccess.ViewQuery{}); ok && la.Desired.Enabled {
-		out.Status, out.StatusLabel, out.Reason = string(view.Status), view.StatusLabel, view.Reason
+		out.Status, out.StatusLabel, out.Reason = view.Status, view.StatusLabel, view.Reason
 	}
 	if id := la.Identity; id != nil && id.Offered && invitedAtVendor(kind, lane) {
-		out.Identity = &plan.SeatIdentity{Status: string(id.Status), Said: id.Said}
+		out.Identity = &plan.SeatIdentity{Status: id.Status, Said: id.Said}
 		if g := id.Guide; g != nil {
 			out.Identity.Email, out.Identity.Needs = g.Name, g.Role
 			for _, step := range g.Steps {

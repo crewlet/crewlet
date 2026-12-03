@@ -47,9 +47,20 @@ func play() plan.Input {
 
 // states is each step's id and state.
 func states(card wire.PlanCard) string {
+	var seat plan.SeatSteps
+	if card.Seat != nil {
+		seat = plan.SeatStepsOf(*card.Seat)
+	}
+	// A SEAT GOAL'S KEYED IDS by what each step is, so a case reads alike
+	// whatever the agent and level key them by.
+	named := map[string]string{seat.On: "seat-on", seat.Invite: "seat-invite", seat.Ready: "seat-ready"}
 	var out []string
 	for _, s := range card.Steps {
-		out = append(out, s.ID+"="+string(s.State))
+		id := s.ID
+		if n, ok := named[id]; ok && card.Seat != nil {
+			id = n
+		}
+		out = append(out, id+"="+string(s.State))
 	}
 	return strings.Join(out, " ")
 }

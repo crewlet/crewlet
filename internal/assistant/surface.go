@@ -840,6 +840,11 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 		built.Revised = plan.Revised(prev, built, reason)
 		in.Revised = built.Revised
 		changed = plan.ChangedSince(prev, built)
+		// A STEP THE REVISION REPLACED takes its waiting proposal with it,
+		// before the revision is drawn: no card applies the old goal's change.
+		if err = s.withdrawReplaced(ctx, t, plan.DroppedProposals(built.Revised, in.State)); err != nil {
+			return s.notWithdrawn(ctx, step, "Not updated", err)
+		}
 		built = s.drawPlan(ctx, step, "Plan updated", withStored(built, in.State), true, changed)
 	} else {
 		s.t.stepEnd(ctx, step, wire.StepDone, "Plan ready", nil, resp.Status, len(resp.Body))

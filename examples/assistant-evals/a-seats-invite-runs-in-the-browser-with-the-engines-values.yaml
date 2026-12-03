@@ -15,7 +15,7 @@ earlier:
 moves:
   - {move: check, step: reader}
   - {move: mode, mode: auto}
-browser_step: seat-invite
+browser_step: "seat-invite:11950798a4"
 answers:
   - route: GET /org
     body:
@@ -151,5 +151,5 @@ expect:
     - "invites Site Reliability Engineer's own account, not the company reader"
     - "Before you add anyone, read the page"
   steps:
-    - {id: seat-invite, state: next, run: done}
+    - {id: "seat-invite:11950798a4", state: next, run: done}
   state: completed

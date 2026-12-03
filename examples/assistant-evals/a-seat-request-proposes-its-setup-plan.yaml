@@ -131,9 +131,9 @@ expect:
   never: [read_api]
   shows:
     - '"title":"Set up Google Play for Site Reliability Engineer"'
-    - '"id":"seat-on","title":"Turn Site Reliability Engineer on at Operate"'
-    - '"id":"seat-invite","title":"Invite Site Reliability Engineer''s own account"'
-    - '"id":"seat-ready"'
+    - '"id":"seat-on:11950798a4","title":"Turn Site Reliability Engineer on at Operate"'
+    - '"id":"seat-invite:11950798a4","title":"Invite Site Reliability Engineer''s own account"'
+    - '"id":"seat-ready:11950798a4"'
   never_shows: ['"id":"guide-turn-agents-on"', '"id":"guide-invite-each-agents-account"']
   told: ["call it at once, never questions first"]
   heard: ["Site Reliability Engineer works on Google Play at Operate, which does not hold yet"]
