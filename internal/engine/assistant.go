@@ -349,7 +349,7 @@ func (a assistantRecords) SummarizeConversation(ctx context.Context, w assistant
 }
 
 func (a assistantRecords) MovePlan(ctx context.Context, w assistant.Write, conversation, plan uuid.UUID,
-	move func(*assistantdomain.PlanState)) error {
+	move func(*assistantdomain.PlanState) error) error {
 	c, err := a.call(w)
 	if err != nil {
 		return err

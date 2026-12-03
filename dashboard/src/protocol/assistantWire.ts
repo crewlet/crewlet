@@ -437,10 +437,14 @@ export function isProposalDigest(digest: string): boolean {
  * gives: the one table the drawer's requests are typed by, so a route and its
  * shapes are named together once.
  */
-/** A move on a plan's step; `step` is empty for a stop and a mode, which names `mode`. */
+/**
+ * A move on a plan's step; `step` is empty for a stop and a mode, which names
+ * `mode` and the plan's `revision` the choice was made on.
+ */
 export interface AssistantPlanMove extends AssistantVersioned {
   step: string;
   mode?: AssistantPlanMode;
+  revision?: number;
 }
 
 export interface AssistantRoutes {
@@ -494,7 +498,15 @@ export interface AssistantRoutes {
     body: AssistantPlanMove;
     answer: AssistantPlanCard;
   };
-  /** How the person works a plan the desktop browser can do: Let Crewlet do it, or Guide me. */
+  /** The person's Continue on a step that waits for their press: its mark is cleared. */
+  "POST /assistant/cards/{id}/plan/resume": {
+    body: AssistantPlanMove;
+    answer: AssistantPlanCard;
+  };
+  /**
+   * How the person works a plan the desktop browser can do: Let Ask Crewlet do
+   * it, or Walk me through it. The first is their Proceed, which starts the plan.
+   */
   "POST /assistant/cards/{id}/plan/mode": {
     body: AssistantPlanMove;
     answer: AssistantPlanCard;

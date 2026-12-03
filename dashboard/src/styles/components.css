@@ -508,17 +508,3 @@ a.list-row:focus-visible,
   gap: var(--spacing-1);
   font-size: var(--font-size-xs);
 }
-
-/* THE STEP-UP CEREMONY INLINE (app/StepUp.tsx's StepUpForm), in the plan step
-   that saves a key: the dialog's fields in a column, its two buttons at the end. */
-.step-up-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-3);
-}
-
-.step-up-form-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--spacing-2);
-}

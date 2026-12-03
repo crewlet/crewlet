@@ -45,13 +45,19 @@ import { conversation, reconnect, resetSessionForTest } from "./session.ts";
  * that types a follow-up asserts the thread under it was not rendered at all.
  * The real component draws everything; the wrapper only counts.
  */
-const threadRenders = vi.hoisted(() => ({ count: 0, throws: false }));
+const threadRenders = vi.hoisted(() => ({
+  count: 0,
+  throws: false,
+  // THE HANDLERS THE THREAD WAS GIVEN, so a case can ask as a card would.
+  on: null as null | { askForPlan?: (question: string) => Promise<string | null> },
+}));
 vi.mock("./Thread.tsx", async (importOriginal) => {
   const real = await importOriginal<typeof import("./Thread.tsx")>();
   return {
     ...real,
     Thread: (props: Parameters<typeof real.Thread>[0]) => {
       threadRenders.count += 1;
+      threadRenders.on = props.on;
       // A THREAD A CASE BREAKS, as a render error anywhere in it would.
       if (threadRenders.throws) throw new Error("a thread this build cannot draw");
       return real.Thread(props);
@@ -1492,4 +1498,51 @@ test("an asked card of a turn this tab did not ask never opens by itself", async
   await afterMicrotasks();
   expect(moves).toEqual([]);
   off();
+});
+
+// A PLAN'S OWN QUESTION IS NOT THE PERSON'S: asked while they type, it is sent
+// as itself and leaves their draft; turned away with the box empty, it is
+// said back to the plan and never put in the box. Mutation: ask it through
+// the person's own ask, or bounce it, and the box changes.
+test("a plan's own question leaves the person's draft, and one turned away stays out of the box", async () => {
+  let n = 0;
+  const sent = engine(() =>
+    n++ === 0
+      ? json(
+          {
+            turn_id: TURN,
+            stream_url: `/assistant/conversations/403212ed-5a4a-586d-8af6-c62411a17c2f/stream?turn=${TURN}`,
+            after_seq: 0,
+          },
+          202,
+        )
+      : json({ error: "assistant_busy", message: "Ask Crewlet is busy." }, 429),
+  );
+  mount();
+  const box = screen.getByRole("textbox", { name: "Ask Crewlet" }) as HTMLTextAreaElement;
+  fireEvent.change(box, { target: { value: "What is set up?" } });
+  await act(async () => {
+    fireEvent.keyDown(box, { key: "Enter" });
+  });
+  await waitFor(() => expect(threadRenders.on?.askForPlan).toBeDefined());
+  // REFUSED WITH THE BOX EMPTY: back to the plan, never into the box.
+  let refused: string | null = null;
+  await act(async () => {
+    refused = await threadRenders.on!.askForPlan!('Prepare the "Cap" step of the plan "Cap it".');
+  });
+  expect(refused).toBe("Question limit reached.");
+  await act(async () => {});
+  expect(box.value).toBe("");
+  // ASKED WHILE THE PERSON TYPES: their words stay where they are.
+  n = 0;
+  fireEvent.change(box, { target: { value: "my own words" } });
+  await act(async () => {
+    refused = await threadRenders.on!.askForPlan!('Prepare the "Cap" step of the plan "Cap it".');
+  });
+  expect(refused).toBeNull();
+  const asked = sent.filter((r) => new URL(r.url).pathname.endsWith("/turns")).at(-1)!;
+  expect(JSON.parse(String(asked.init.body)).input.text).toBe(
+    'Prepare the "Cap" step of the plan "Cap it".',
+  );
+  expect(box.value).toBe("my own words");
 });

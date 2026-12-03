@@ -599,7 +599,8 @@ export async function uploadAttachment(
  * again rather than replaying the turn that failed, which the same key would
  * answer. A question whose answer was lost and is sent again cannot run
  * twice, since a conversation holds one running turn (409
- * `assistant_turn_running`).
+ * `assistant_turn_running`). Answers the refusal of a question turned away
+ * unsent, null for one sent. `fromPlan` marks a plan's own question.
  */
 export async function send(
   text: string,
@@ -607,7 +608,8 @@ export async function send(
   attachments: readonly AssistantFileRef[] = [],
   mode: AssistantTurnMode = "ask",
   browser?: { request: AssistantBrowserRequest; step: AssistantTurnBrowser },
-): Promise<void> {
+  fromPlan = false,
+): Promise<SendRefusal | null> {
   const key = newActOpID();
   const mine = generation;
   // A STEP'S SCOPE IS ENDED unless its turn is bound to it here: a refused
@@ -622,6 +624,7 @@ export async function send(
     mode,
     at: new Date().toISOString(),
     ...(browser ? { browser: browser.step } : {}),
+    ...(fromPlan ? { fromPlan: true } : {}),
   });
   try {
     const id = await ensureConversation();
@@ -650,7 +653,7 @@ export async function send(
       },
       { id, opKey: key },
     );
-    if (mine !== generation) return;
+    if (mine !== generation) return null;
     if (browser) bindTurn(browser.request.scope_id, id, accepted.turn_id);
     bound = true;
     // THE CONVERSATION'S EARLIER TURN IS OVER (superseded, or ended unseen).
@@ -663,15 +666,16 @@ export async function send(
       accepted.stream_url,
       accepted.after_seq > 0 ? assistantEventId(accepted.turn_id, accepted.after_seq) : undefined,
     );
+    return null;
   } catch (err) {
-    if (mine !== generation || isAbort(err)) return;
+    if (mine !== generation || isAbort(err)) return null;
     // THE CONVERSATION IS GONE (deleted in another tab or on another device):
     // said as that, and the conversation takes no more questions.
     if (err instanceof RestError && err.status === 404 && view.id !== null) {
       const id = view.id;
       dispatch({ type: "refused", key, refusal: DELETED_REFUSAL });
       dispatch({ type: "deleted", id });
-      return;
+      return DELETED_REFUSAL;
     }
     const refusal =
       err instanceof RestError
@@ -687,6 +691,7 @@ export async function send(
     // A MODEL THE ENGINE KNOWS IS NOT READY: the drawer's notice is drawn now,
     // not at the next poll.
     if (refusal.code === "assistant_model_not_ready") rereadViewer();
+    return refusal;
   } finally {
     if (browser && !bound) void endScope(browser.request.scope_id);
   }
@@ -715,7 +720,7 @@ export async function stop(): Promise<void> {
 
 /**
  * Stop one turn of this conversation: the open one, or a plan step's browser
- * run its plan took back (Guide me, or the plan stopped), which the engine
+ * run its plan took back (Walk me through it, or the plan stopped), which the engine
  * already ended and answers as stopped.
  */
 export async function stopTurn(turnId: string): Promise<void> {

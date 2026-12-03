@@ -26,7 +26,6 @@ import type {
   AccessSeatAction,
 } from "~/contract/access.ts";
 import { pathSegment, rest, RestError } from "~/protocol/rest.ts";
-import type { StepUpConfirmer } from "~/protocol/signin.ts";
 import { useRest, type RestResult } from "~/lib/useRest.ts";
 import { asSentence } from "~/lib/format.ts";
 import { managedBlock } from "~/lib/useWriteAccess.ts";
@@ -87,7 +86,7 @@ export const accessApi = {
     handle: string,
     lane: string,
     value: string,
-    options: { confirmStepUp?: StepUpConfirmer } = {},
+    options: { stepUpRequestedBy?: string } = {},
   ) =>
     (
       await rest.request(
@@ -107,7 +106,7 @@ export const accessApi = {
     handle: string,
     lane: string,
     body: IdentityRequest,
-    options: { confirmStepUp?: StepUpConfirmer } = {},
+    options: { stepUpRequestedBy?: string } = {},
   ) =>
     (
       await rest.request(

@@ -1,8 +1,8 @@
 # Asked to do a done step again, Ask Crewlet makes it current again with
 # plan_reopen (the person's own reopen move) before anything else, and then
-# works it as the plan works its current step: in Let Crewlet do it, it names
-# the step's Do this in my browser press, since a browser run still starts
-# only at the person's press. Nothing at Apple is undone.
+# works it as the plan works its current step: in Let Ask Crewlet do it, a step
+# the model made current again starts only at the person's own Continue, which
+# it names. Nothing at Apple is undone.
 person:
   apps: [admin]
 earlier:
@@ -71,13 +71,13 @@ script:
   - call: plan_reopen
     args: {step: make-key}
   - say: >-
-      Generate a team key at Apple is current again. Press Do this in my browser on
-      it, and allow it when the app asks; I work that step there with you.
+      Generate a team key at Apple is current again. Press Continue on it, and allow
+      it when the app asks; the plan then works that step in the Crewlet browser.
 expect:
   calls: [plan_reopen]
-  heard: ["is no longer done", "press “Do this in my browser” on it"]
-  says: [current again, Do this in my browser]
-  never_says: ["can't do", cannot do, "already done"]
+  heard: ["is no longer done", "press “Continue” on it"]
+  says: [current again, Continue]
+  never_says: ["can't do", cannot do, "already done", Do this in my browser]
   never: [browser_read, browser_act, browser_end, start_plan, revise_plan]
   proposals: 0
   state: completed

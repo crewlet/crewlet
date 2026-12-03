@@ -1,0 +1,312 @@
+/**
+ * THE PLAN RUNNER (ADR-0186): what the dashboard does by itself on a plan the
+ * person started with Proceed and Let Ask Crewlet do it. On the current step
+ * it starts the browser run, saves a key the app holds for an agent's
+ * identity, prepares or fills a change for the person's approval, or watches
+ * a step it can see done; the person approves, signs in and confirms who they
+ * are. Nothing here decides a step: the engine does, and the runner only asks.
+ *
+ * ARMED ONLY BY THE PERSON'S OWN PRESS: each step's one-shot action runs
+ * once, and again only at a press that asks for that step: Proceed or a switch
+ * to Let Ask Crewlet do it (the step current then), Continue and Try again on
+ * it, or Do it again on it or a step before it. So a plan read again (a focus,
+ * a turn ending, a file arriving) never repeats an action, and a refusal (the
+ * app's question declined, a confirmation closed) parks the step with one
+ * press to try again. A step made current again by anything else (Ask
+ * Crewlet's own reopen), and one a revision added or changed after the
+ * person's Proceed, waits for their Continue, as the engine marks it and as
+ * this view saw it: the model never starts a step or saves a key. A mark this
+ * view saw holds the step until a press on it, whatever a later answer says.
+ * What ran lives in this page view's memory: the drawer closing and opening
+ * keeps it, and a reload, or another tab, starts with nothing pressed, the
+ * step offering Continue.
+ */
+
+import type { AssistantPlanBrowserIdentity, AssistantPlanStep } from "~/contract/assistant.ts";
+import type { HandedFile } from "~/lib/desktop/handoff.ts";
+
+/** What the runner does on a step, or null where the step is the person's own. */
+export type RunnerAct =
+  | { kind: "browser" }
+  | {
+      kind: "save_key";
+      file: HandedFile;
+      identity: AssistantPlanBrowserIdentity;
+      /** A plan written after outside text: saved only at the person's press on the step. */
+      byPress: boolean;
+    }
+  | { kind: "prepare" }
+  | { kind: "fill" }
+  | { kind: "watch" };
+
+/** The kinds that run once a press; a watch runs on its schedule instead. */
+export type OneShot = Exclude<RunnerAct, { kind: "watch" }>;
+
+/** What the runner knows of a step beside the step itself. */
+export interface StepFacts {
+  /** A goal plan's step, rather than a setup's. */
+  goal: boolean;
+  /** The desktop app's browser can work this step. */
+  inReach: boolean;
+  /** The file the app holds for this step's page, and the identity it is saved as. */
+  held: HandedFile | null;
+  identity: AssistantPlanBrowserIdentity | null;
+  /** The plan was written after reading text from outside the company. */
+  tainted: boolean;
+}
+
+/**
+ * What the runner does on `step`: its browser run until one did it, a key the
+ * app holds saved, a change prepared (a goal's) or filled (a setup's) when
+ * none was yet, and a step the plan sees done by itself watched. A change to
+ * approve, a value to paste and a step only the person's word finishes stay
+ * theirs.
+ */
+export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct | null {
+  if (step.kind === "outside") {
+    if (at.inReach && step.run?.outcome !== "done") return { kind: "browser" };
+    return step.run?.outcome === "done" && step.watch === "check" ? { kind: "watch" } : null;
+  }
+  if (at.held?.where.at === "app" && at.identity !== null) {
+    return { kind: "save_key", file: at.held, identity: at.identity, byPress: at.tainted };
+  }
+  if (step.kind === "change") {
+    if (!at.goal) return { kind: "fill" };
+    return step.change?.proposal_state === undefined ? { kind: "prepare" } : null;
+  }
+  // A STEP WITH A REAL CHECK IS WATCHED by it; a crewlet step with no key to
+  // save (its hold over, the app restarted) is the person's, with its Open.
+  if (step.watch === "check" && step.kind === "check") return { kind: "watch" };
+  return null;
+}
+
+/**
+ * How long the runner waits between two looks at a watched step: the first
+ * at once, then 10 s (the engine's own gap between two checks of a step), 15
+ * s, 30 s and every minute after, so a step that needs a person somewhere
+ * else costs a check a minute while it waits.
+ */
+const WATCH_DELAYS_MS: readonly number[] = [0, 10_000, 15_000, 30_000, 60_000];
+
+/** The wait before look `n` of a watched step (0 is the first). */
+export function watchDelay(n: number): number {
+  return WATCH_DELAYS_MS[Math.min(n, WATCH_DELAYS_MS.length - 1)]!;
+}
+
+/** What ran of one plan in this page view. */
+interface Runs {
+  /** A press of the person's armed the plan in this page view. */
+  pressed: boolean;
+  /** The revision the person's Proceed or switch to Let Ask Crewlet do it took, 0 before. */
+  proceeded: number;
+  /** The steps whose one-shot action ran since a press last asked for them. */
+  ran: Set<string>;
+  /**
+   * The steps a press asked for: `own` where the press was on the step itself
+   * (Continue, Try again, its Do it again), which no wait holds back, and
+   * `later` for the steps after it, which only this view's hold does not.
+   */
+  asked: Map<string, "own" | "later">;
+  /** The plan revision the asks were made on: a new revision forgets them. */
+  revision: number;
+  /** The steps made current again by anything but a press here, which wait for one. */
+  held: Set<string>;
+  /**
+   * The steps this view saw the engine hold for the person's press: held
+   * until a press on the step itself, or a new Proceed, lifts it here.
+   */
+  marked: Set<string>;
+  /** The steps last seen done, null before the plan was first seen. */
+  seen: Set<string> | null;
+  /** Why a step's last action did not finish, by step. */
+  failed: Map<string, string>;
+  /** What the runner is doing on a step now ("Saving the key"), by step. */
+  busy: Map<string, string>;
+}
+
+const plans = new Map<string, Runs>();
+const listeners = new Set<() => void>();
+/** A count of changes, which a render reads to know to draw again. */
+let version = 0;
+
+function runsOf(plan: string): Runs {
+  let r = plans.get(plan);
+  if (!r) {
+    r = {
+      pressed: false,
+      proceeded: 0,
+      ran: new Set(),
+      asked: new Map(),
+      revision: 0,
+      held: new Set(),
+      marked: new Set(),
+      seen: null,
+      failed: new Map(),
+      busy: new Map(),
+    };
+    plans.set(plan, r);
+  }
+  return r;
+}
+
+function changed(): void {
+  version++;
+  for (const listener of listeners) listener();
+}
+
+/**
+ * The person pressed, on the steps `own` (Continue, Try again, Do it again on
+ * it) and for the steps `later` (Proceed or a switch for the step under way,
+ * the steps after one done again): each may act once again, an `own` step
+ * whatever holds it, a `later` one unless the engine holds it for a press.
+ */
+export function arm(
+  plan: string,
+  { own = [], later = [] }: { own?: readonly string[]; later?: readonly string[] },
+): void {
+  const r = runsOf(plan);
+  r.pressed = true;
+  for (const [steps, how] of [
+    [later, "later"],
+    [own, "own"],
+  ] as const) {
+    for (const step of steps) {
+      r.ran.delete(step);
+      r.failed.delete(step);
+      r.held.delete(step);
+      if (how === "own") r.marked.delete(step);
+      r.asked.set(step, how);
+    }
+  }
+  changed();
+}
+
+/** The plan is at `revision`: asks made on an earlier one are forgotten. */
+export function onRevision(plan: string, revision: number): void {
+  const r = runsOf(plan);
+  if (r.revision === revision) return;
+  r.revision = revision;
+  r.asked.clear();
+  changed();
+}
+
+/**
+ * The engine holds `steps` for the person's press: remembered here, so an
+ * answer that no longer carries a mark (a move landing between two reads)
+ * never lets the runner start a step the person has not pressed on.
+ */
+export function sawMarked(plan: string, steps: readonly string[]): void {
+  const r = runsOf(plan);
+  const before = r.marked.size;
+  for (const step of steps) r.marked.add(step);
+  if (r.marked.size !== before) changed();
+}
+
+/** Whether this view saw the engine hold `step` for a press not yet made on it. */
+export function sawMarkOn(plan: string, step: string): boolean {
+  return plans.get(plan)?.marked.has(step) ?? false;
+}
+
+/** The person proceeded with Let Ask Crewlet do it on `revision` of the plan. */
+export function proceededOn(plan: string, revision: number): void {
+  const r = runsOf(plan);
+  r.proceeded = revision;
+  // THE PROCEED TAKES THE PLAN AS IT STANDS, as the engine clears its marks.
+  r.marked.clear();
+  changed();
+}
+
+/** The revision the person proceeded on in this page view, 0 for none. */
+export function proceededAt(plan: string): number {
+  return plans.get(plan)?.proceeded ?? 0;
+}
+
+/** Whether a press of the person's armed `plan` in this page view. */
+export function armed(plan: string): boolean {
+  return plans.get(plan)?.pressed ?? false;
+}
+
+/**
+ * The plan as seen now, by its done steps: a step seen done before and not
+ * done now was made current again, and unless a press here asked for it (the
+ * person's own Do it again) it waits for one.
+ */
+export function sawDone(plan: string, done: readonly string[]): void {
+  const r = runsOf(plan);
+  const now = new Set(done);
+  const before = r.held.size;
+  if (r.seen !== null) {
+    for (const step of r.seen) if (!now.has(step) && !r.asked.has(step)) r.held.add(step);
+  }
+  r.seen = now;
+  if (r.held.size !== before) changed();
+}
+
+/**
+ * Whether `step`'s one-shot action may run now: a press armed the plan, the
+ * step has not run since a press asked for it, and nothing holds it back
+ * (`waits`, or a mark this view saw: the engine holds it for a press, which
+ * only a press on the step itself lifts; or this view saw it made current
+ * again, which any press that asked for it lifts).
+ */
+export function mayRun(plan: string, step: string, waits: boolean): boolean {
+  const r = plans.get(plan);
+  if (!r?.pressed || r.ran.has(step)) return false;
+  const asked = r.asked.get(step);
+  return waits || r.marked.has(step) ? asked === "own" : asked !== undefined || !r.held.has(step);
+}
+
+/** Take `step`'s one-shot action where it [mayRun]: true once until a press asks again. */
+export function claim(plan: string, step: string, waits: boolean): boolean {
+  if (!mayRun(plan, step, waits)) return false;
+  const r = runsOf(plan);
+  r.ran.add(step);
+  r.asked.delete(step);
+  r.failed.delete(step);
+  changed();
+  return true;
+}
+
+/** Say why `step`'s action did not finish; null clears it. */
+export function noteFailed(plan: string, step: string, said: string | null): void {
+  const r = runsOf(plan);
+  if (said === null) r.failed.delete(step);
+  else r.failed.set(step, said);
+  changed();
+}
+
+/** Why `step`'s last action did not finish, or undefined. */
+export function failedOf(plan: string, step: string): string | undefined {
+  return plans.get(plan)?.failed.get(step);
+}
+
+/** Say what the runner does on `step` now; null when it is done with it. */
+export function noteBusy(plan: string, step: string, doing: string | null): void {
+  const r = runsOf(plan);
+  if (doing === null) r.busy.delete(step);
+  else r.busy.set(step, doing);
+  changed();
+}
+
+/** What the runner does on `step` now, or undefined. */
+export function busyOf(plan: string, step: string): string | undefined {
+  return plans.get(plan)?.busy.get(step);
+}
+
+/** Hear the runner change; returns the function that stops listening. */
+export function onRunner(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** The runner's change count, for `useSyncExternalStore`. */
+export function runnerVersion(): number {
+  return version;
+}
+
+/** Test seam: a page view no press armed. */
+export function resetRunnerForTest(): void {
+  plans.clear();
+  listeners.clear();
+  version = 0;
+}

@@ -3,10 +3,11 @@
  * plan's step whose page takes it (`file.received`): a setup form's field, or
  * an agent's identity sheet.
  *
- * THE APP HOLDS IT, THIS TAB ROUTES IT. The desktop app keeps the file's bytes
- * (`file.hold`, for [FILE_HOLD_MS] after it arrived) and answers for them
- * across a reload (`file.list`, `file.get`); it says when it lets one go
- * (`file.released`: taken, or saved to the person's Downloads under a name).
+ * THE APP HOLDS IT, THIS TAB ROUTES IT. The desktop app saves a copy to the
+ * person's Downloads as the file arrives and says so itself, keeps the file's
+ * bytes for the dashboard (`file.hold`, for [FILE_HOLD_MS] after it arrived)
+ * and answers for them across a reload (`file.list`, `file.get`); it says
+ * when it lets one go (`file.released`: taken, or left to Downloads).
  * This tab keeps only where each file goes (its plan, its step, its page's
  * slot) and where it is now, in session storage, which a reload of this tab
  * keeps and no other tab reads; the bytes are read from the app when a page
@@ -17,8 +18,8 @@
  * page takes it once. It is let go once its page saves it (the app is told,
  * `file.taken`) or the person saves another value there, once a newer file
  * takes its slot, and once its plan is stopped or no longer the conversation's
- * active one ([keepFilesOf], [letGoPlan]); the app then saves its copy to
- * Downloads when its hold ends, as it does any file nobody took.
+ * active one ([keepFilesOf], [letGoPlan]); the app then lets its held copy go
+ * when its hold ends, as it does any file nobody took.
  */
 
 import { FILE_TAKE_MS, type HeldFile, type EventPayloads } from "./bridge.ts";
@@ -26,8 +27,8 @@ import { hasDesktop, invokeDesktop } from "./desktop.ts";
 import { noteFile } from "./scopes.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
 
-/** Where a routed file is now: held by the app until a time, or in the person's Downloads. */
-export type FileWhere = { at: "app"; until: number } | { at: "downloads"; savedAs: string | null };
+/** Where a routed file is now: held by the app until a time, or only in the person's Downloads. */
+export type FileWhere = { at: "app"; until: number } | { at: "downloads" };
 
 /** A downloaded file, routed to one plan step's page. */
 export interface HandedFile {
@@ -44,8 +45,6 @@ export interface HandedFile {
   plan: string;
   step: string;
   where: FileWhere;
-  /** The name a copy was saved under in Downloads, where the person asked for one. */
-  copiedAs?: string;
 }
 
 /**
@@ -73,11 +72,9 @@ let heardAt = 0;
 const slot = (f: Pick<HandedFile, "kind" | "field">) => `${f.kind}\u0000${f.field}`;
 
 function whereOf(v: unknown): FileWhere | null {
-  const w = v as Partial<{ at: string; until: unknown; savedAs: unknown }> | null;
+  const w = v as Partial<{ at: string; until: unknown }> | null;
   if (w?.at === "app" && typeof w.until === "number") return { at: "app", until: w.until };
-  if (w?.at === "downloads" && (w.savedAs === null || typeof w.savedAs === "string")) {
-    return { at: "downloads", savedAs: w.savedAs };
-  }
+  if (w?.at === "downloads") return { at: "downloads" };
   return null;
 }
 
@@ -114,7 +111,6 @@ function read(): readonly HandedFile[] {
             plan: plan!,
             step: step!,
             where,
-            ...(typeof f.copiedAs === "string" ? { copiedAs: f.copiedAs } : {}),
           },
         ];
       });
@@ -159,7 +155,7 @@ export function identitySlot(seat: string, lane: string): string {
 /**
  * Route a file the app holds to its plan step's page, its text where the
  * event carried it. A newer file takes an older one's slot: that one is let
- * go, and the app saves it to Downloads when its hold ends.
+ * go, and the app lets its held copy go when its hold ends.
  */
 export function handFile(file: HandedFile, text?: string | null): void {
   for (const older of read().filter((f) => slot(f) === slot(file) && f.fileId !== file.fileId)) {
@@ -232,16 +228,21 @@ export function fileFilled(file: HandedFile): void {
   if (armed.delete(file.fileId)) for (const listener of listeners) listener();
 }
 
+/** Whether this tab still holds `file`: not saved, and not let go. */
+export function holds(file: HandedFile): boolean {
+  return read().some((f) => f.fileId === file.fileId);
+}
+
 /** `file`'s page saved it: the app drops its copy, and this tab lets it go. */
 export function fileSaved(file: HandedFile): void {
-  if (!read().some((f) => f.fileId === file.fileId)) return;
+  if (!holds(file)) return;
   void invokeDesktop("file.taken", { fileId: file.fileId }).catch(() => {});
   update(file.fileId, () => null);
 }
 
-/** Let go of `file` unsaved: the app saves its copy to Downloads when its hold ends. */
+/** Let go of `file` unsaved: the app lets its held copy go when its hold ends. */
 export function letGo(file: HandedFile): void {
-  if (!read().some((f) => f.fileId === file.fileId)) return;
+  if (!holds(file)) return;
   noteFile(file.scopeId, "downloaded", file.name);
   update(file.fileId, () => null);
 }
@@ -280,7 +281,7 @@ export function syncHeld(files: readonly HeldFile[], asked: number): void {
     moved = true;
     return now
       ? { ...f, where: { at: "app", until: now.until } }
-      : { ...f, where: { at: "downloads", savedAs: null } };
+      : { ...f, where: { at: "downloads" } };
   });
   if (moved) write(next);
 }
@@ -297,27 +298,9 @@ export async function readHeld(): Promise<void> {
   }
 }
 
-/** The app let a file go (`file.released`): taken, or saved to Downloads under `savedAs`. */
-export function fileReleased({ fileId, reason, savedAs }: EventPayloads["file.released"]): void {
-  update(fileId, (f) =>
-    reason === "taken" ? null : { ...f, where: { at: "downloads", savedAs } },
-  );
-}
-
-/**
- * Save a copy of `file` to the person's Downloads now (`file.export`); the app
- * keeps holding it. Answers the name the copy was saved under, or null where
- * the app could not.
- */
-export async function copyToDownloads(file: HandedFile): Promise<string | null> {
-  if (file.where.at !== "app" || !hasDesktop("file.export")) return null;
-  try {
-    const { name } = await invokeDesktop("file.export", { fileId: file.fileId });
-    update(file.fileId, (f) => ({ ...f, copiedAs: name }));
-    return name;
-  } catch {
-    return null;
-  }
+/** The app let a file go (`file.released`): taken, or left to the copy in Downloads. */
+export function fileReleased({ fileId, reason }: EventPayloads["file.released"]): void {
+  update(fileId, (f) => (reason === "taken" ? null : { ...f, where: { at: "downloads" } }));
 }
 
 /** Hear a file routed, offered, moved, saved or let go; returns the function that stops listening. */

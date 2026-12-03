@@ -757,8 +757,11 @@ export type AssistantPlanStepState =
 /** What a step's check came to; `pending` is a thing still in progress at the vendor. */
 type AssistantPlanCheckOutcome = "done" | "missing" | "unchecked" | "pending" | "attested";
 
-/** Let Crewlet do it (`auto`) or Guide me (`guide`): how the person works a plan. */
+/** Let Ask Crewlet do it (`auto`) or Walk me through it (`guide`): how the person works a plan. */
 export type AssistantPlanMode = "auto" | "guide";
+
+/** How a plan sees a step done without the person's word: its own check run again, or a read of what is set up. */
+type AssistantPlanWatch = "check" | "read";
 
 /** Where a plan's steps come from: an integration's own setup, or a goal Ask Crewlet composed. */
 type AssistantPlanSource = "setup" | "goal";
@@ -788,8 +791,15 @@ export interface AssistantPlanCard {
   stopped: boolean;
   /** The surface whose words the turn had read before it wrote these steps. */
   taint?: AssistantTaintSource;
-  /** How the person chose to work a plan the desktop browser can do; absent before they choose. */
+  /**
+   * How the person chose to work a plan the desktop browser can do; absent
+   * until their Proceed, which records the first and starts the plan.
+   */
   mode?: AssistantPlanMode;
+  /** The revision the person last chose Let Ask Crewlet do it on; absent before. */
+  proceeded?: number;
+  /** How many moves the plan has recorded: an answer older than one drawn is not drawn. */
+  version?: number;
 }
 
 /** What one revision of a goal plan changed, and why. */
@@ -850,6 +860,13 @@ export interface AssistantPlanStep {
   added?: number;
   /** A done step the reopen move makes current again (Do it again). */
   reopenable: boolean;
+  /** How the plan sees the step done when nobody acts on it in the plan; absent for none. */
+  watch?: AssistantPlanWatch;
+  /**
+   * The dashboard works the step only at the person's own press: the model's
+   * reopen made it current again, or a revision after their Proceed changed it.
+   */
+  awaits_press?: boolean;
 }
 
 /** The sites, first page and upload field an outside step is worked with in the desktop browser. */
@@ -892,8 +909,7 @@ export interface AssistantTurnBrowser {
   step: string;
 }
 
-/** The plan card's words for a step's buttons, which Ask Crewlet names when it says what to press. */
-export const ASSISTANT_PLAN_LABEL_BROWSER = "Do this in my browser";
+/** The plan card's words for its buttons and modes, which Ask Crewlet names when it says what to press. */
 export const ASSISTANT_PLAN_LABEL_DONE = "I've done it";
 export const ASSISTANT_PLAN_LABEL_SHOW_FIELD = "Show me the field";
 export const ASSISTANT_PLAN_LABEL_PREPARE = "Prepare";
@@ -901,10 +917,11 @@ export const ASSISTANT_PLAN_LABEL_APPROVE = "Approve";
 export const ASSISTANT_PLAN_LABEL_DO_IT = "Do it";
 export const ASSISTANT_PLAN_LABEL_CHECK = "Check";
 export const ASSISTANT_PLAN_LABEL_OPEN = "Open";
-export const ASSISTANT_PLAN_LABEL_COPY_FILE = "Save a copy to Downloads";
-export const ASSISTANT_PLAN_LABEL_SAVE_KEY = "Save the key";
-export const ASSISTANT_PLAN_LABEL_AUTO = "Let Crewlet do it";
-export const ASSISTANT_PLAN_LABEL_GUIDE = "Guide me";
+export const ASSISTANT_PLAN_LABEL_AUTO = "Let Ask Crewlet do it";
+export const ASSISTANT_PLAN_LABEL_GUIDE = "Walk me through it";
+export const ASSISTANT_PLAN_LABEL_PROCEED = "Proceed";
+export const ASSISTANT_PLAN_LABEL_CONTINUE = "Continue";
+export const ASSISTANT_PLAN_LABEL_RETRY = "Try again";
 export const ASSISTANT_PLAN_LABEL_REOPEN = "Do it again";
 
 /** A value the person copies to the vendor. */

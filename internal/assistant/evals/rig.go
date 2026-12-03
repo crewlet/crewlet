@@ -244,7 +244,8 @@ func (r *Rig) ReportBrowser(ctx context.Context, turn uuid.UUID, state wire.Prop
 }
 
 // MovePlan makes move on the conversation's active plan, as its card's button
-// makes it, and answers the plan as it then stands.
+// makes it (a choice of mode on the revision the card shows), and answers the
+// plan as it then stands.
 func (r *Rig) MovePlan(ctx context.Context, name string, move assistant.PlanMove, step string,
 	mode wire.PlanMode) (wire.PlanCard, error) {
 
@@ -252,7 +253,14 @@ func (r *Rig) MovePlan(ctx context.Context, name string, move assistant.PlanMove
 	if err != nil {
 		return wire.PlanCard{}, err
 	}
-	return r.Svc.Plan(ctx, r.Person, card, r.Grant(name), move, step, mode, Key(name))
+	if move != assistant.PlanChooseMode {
+		return r.Svc.Plan(ctx, r.Person, card, r.Grant(name), move, step, mode, Key(name))
+	}
+	shown, err := r.Svc.Plan(ctx, r.Person, card, r.Grant(name+"-read"), assistant.PlanRead, "", "", "")
+	if err != nil {
+		return wire.PlanCard{}, err
+	}
+	return r.Svc.ChooseMode(ctx, r.Person, card, r.Grant(name), mode, shown.Revision, Key(name))
 }
 
 // ActivePlan is the id of the conversation's active plan, uuid.Nil for none.

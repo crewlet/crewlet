@@ -40,21 +40,29 @@ type PlanCard struct {
 	// each step that revision wrote says so.
 	Taint provenance.Source `json:"taint,omitempty"`
 	// Mode is how the person chose to work a plan whose steps the desktop
-	// browser can do, absent before they choose.
+	// browser can do, absent until they press Proceed, which records the
+	// first one and starts the plan (ADR-0186).
 	Mode PlanMode `json:"mode,omitempty"`
+	// Proceeded is the revision the person last chose [PlanAuto] on.
+	Proceeded int `json:"proceeded,omitempty"` //wiregate:absent-is-zero no revision was proceeded with Let Ask Crewlet do it
+	// Version counts the moves recorded on the plan: a client draws an answer
+	// only where its version is no older than the one it drew.
+	Version int `json:"version,omitempty"` //wiregate:absent-is-zero a plan nobody moved yet
 }
 
-// PlanMode is how the person works a plan: Crewlet works each step it can in
-// the desktop browser or in Crewlet, the person approving and signing in
-// ([PlanAuto]), or the person does each step, guided by its words and links
-// ([PlanGuide]). Neither weakens a gate: every browser step still starts at
-// the person's press, and every change still waits on its approval.
+// PlanMode is how the person works a plan: the dashboard works each step in
+// turn, a browser step in the desktop browser and a key the browser step
+// downloaded saved where the plan names, the person approving, signing in
+// and confirming who they are ([PlanAuto]); or the person does each step,
+// guided by its words and links ([PlanGuide]). Neither weakens a gate: the
+// desktop app asks before each browser step and every risky action in it,
+// and every change still waits on its approval.
 type PlanMode string
 
 const (
-	// PlanAuto is "Let Crewlet do it".
+	// PlanAuto is [PlanLabelAuto].
 	PlanAuto PlanMode = "auto"
-	// PlanGuide is "Guide me".
+	// PlanGuide is [PlanLabelGuide].
 	PlanGuide PlanMode = "guide"
 )
 
@@ -147,7 +155,34 @@ type PlanStep struct {
 	// the reopen move makes it current again; a step Crewlet reads from what
 	// is set up now is done by that read, and reopening it changes nothing.
 	Reopenable bool `json:"reopenable"`
+	// Watch is how the plan sees the step done when nobody acts on it in the
+	// plan, absent for a step only the person's word or its own action does.
+	Watch PlanWatch `json:"watch,omitempty"`
+	// AwaitsPress says the dashboard works the step only at the person's own
+	// press: the model's reopen made it current again, or a revision after
+	// the person's Proceed added or changed it (ADR-0186).
+	AwaitsPress bool `json:"awaits_press,omitempty"` //wiregate:absent-is-false the runner may start most steps by itself
 }
+
+// PlanWatch is how a plan sees a step done without the person's word: its
+// own check, run again ([PlanWatchCheck]), or a read of what is set up now,
+// on each read of the plan ([PlanWatchRead]). A step the person acts on in
+// the plan itself (a change to approve, a value to paste) has none.
+type PlanWatch string
+
+const (
+	// PlanWatchCheck is a step whose check move runs a real check: a goal
+	// step's check_spec, or a setup step's requirement.
+	PlanWatchCheck PlanWatch = "check"
+	// PlanWatchRead is a step the plan reads from what is set up now.
+	PlanWatchRead PlanWatch = "read"
+)
+
+// PlanWatches are the two.
+var PlanWatches = []PlanWatch{PlanWatchCheck, PlanWatchRead}
+
+// Valid reports whether w is a watch this build knows.
+func (w PlanWatch) Valid() bool { return slices.Contains(PlanWatches, w) }
 
 // PlanChange is a change step's proposal (ADR-0051): prepared only once the
 // step is next, previewed from the object as it is then.
@@ -280,11 +315,12 @@ var PlanCheckOutcomes = []PlanCheckOutcome{PlanCheckDone, PlanCheckMissing, Plan
 // Valid reports whether o is an outcome this build knows.
 func (o PlanCheckOutcome) Valid() bool { return slices.Contains(PlanCheckOutcomes, o) }
 
-// The plan card's own words for a step's buttons, which the model names when
-// it tells the person what to press; the drawer draws exactly these
-// (contract/assistant.ts). Open is followed by the link's label.
+// The plan card's own words for its buttons and its two modes, which the
+// model names when it tells the person what to press; the drawer draws
+// exactly these (contract/assistant.ts). Open is followed by the link's
+// label. Continue and Try again pick up a step the plan works itself, where
+// nothing started it in this view or what did came back undone.
 const (
-	PlanLabelBrowser   = "Do this in my browser"
 	PlanLabelDone      = "I've done it"
 	PlanLabelShowField = "Show me the field"
 	PlanLabelPrepare   = "Prepare"
@@ -292,10 +328,11 @@ const (
 	PlanLabelDoIt      = "Do it"
 	PlanLabelCheck     = "Check"
 	PlanLabelOpen      = "Open"
-	PlanLabelCopyFile  = "Save a copy to Downloads"
-	PlanLabelSaveKey   = "Save the key"
-	PlanLabelAuto      = "Let Crewlet do it"
-	PlanLabelGuide     = "Guide me"
+	PlanLabelAuto      = "Let Ask Crewlet do it"
+	PlanLabelGuide     = "Walk me through it"
+	PlanLabelProceed   = "Proceed"
+	PlanLabelContinue  = "Continue"
+	PlanLabelRetry     = "Try again"
 	PlanLabelReopen    = "Do it again"
 )
 
@@ -337,6 +374,9 @@ func (p *PlanCard) validate() error {
 		case s.Check != nil && !s.Check.Outcome.Valid():
 			return fmt.Errorf("%w: plan check outcome %q is not one of %s", ErrInvalid,
 				s.Check.Outcome, words.Or(PlanCheckOutcomes))
+		case s.Watch != "" && !s.Watch.Valid():
+			return fmt.Errorf("%w: plan step watch %q is not one of %s", ErrInvalid, s.Watch,
+				words.Or(PlanWatches))
 		}
 		for _, c := range s.Copy {
 			if (c.Origin != "" || p.Source == PlanFromGoal) && !c.Origin.Valid() {

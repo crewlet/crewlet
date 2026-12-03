@@ -81,7 +81,8 @@ function useSignedInLogin(): string {
 }
 
 export function StepUpHost() {
-  const [asking, setAsking] = useState(false);
+  // ASKING, and who asked where it was not the person's own press ("" for them).
+  const [asking, setAsking] = useState<{ requestedBy: string } | null>(null);
   // THE ANSWER THE TRANSPORT IS WAITING ON. A ref rather than state, because
   // settling it is a side effect of closing the dialog, not something to
   // render — and it must be settled whichever way the dialog goes, the host
@@ -90,10 +91,10 @@ export function StepUpHost() {
 
   useEffect(() => {
     const uninstall = setStepUpConfirmer(
-      () =>
+      (requestedBy) =>
         new Promise<boolean>((resolve) => {
           settle.current = resolve;
-          setAsking(true);
+          setAsking({ requestedBy: requestedBy ?? "" });
         }),
     );
     return () => {
@@ -108,10 +109,10 @@ export function StepUpHost() {
   const done = (confirmed: boolean) => {
     settle.current?.(confirmed);
     settle.current = null;
-    setAsking(false);
+    setAsking(null);
   };
 
-  return <StepUpDialog onDone={done} />;
+  return <StepUpDialog requestedBy={asking.requestedBy} onDone={done} />;
 }
 
 /** The step-up ceremony's state: the person's answers, its wait, and the engine's refusal. */
@@ -130,11 +131,9 @@ interface Ceremony {
 }
 
 /**
- * THE ONE CEREMONY, wherever it is drawn: the global dialog (the default for
- * every refused request) and a surface that asks inline for its own request
- * (a plan step saving a key, `RequestOptions.confirmStepUp`). `onDone` hears
- * true once the engine accepted the proof, false once there is nothing left
- * to confirm (the session itself was refused).
+ * THE CEREMONY: the person's answers, the engine's refusal and its wait.
+ * `onDone` hears true once the engine accepted the proof, false once there is
+ * nothing left to confirm (the session itself was refused).
  */
 function useCeremony(onDone: (confirmed: boolean) => void): Ceremony {
   const [password, setPassword] = useState("");
@@ -253,52 +252,27 @@ function CeremonyFields({ c }: { c: Ceremony }) {
 }
 
 /** The ceremony's two buttons, Cancel and Confirm. */
-function CeremonyButtons({
-  c,
-  onCancel,
-  size,
-}: {
-  c: Ceremony;
-  onCancel: () => void;
-  size?: "small";
-}) {
+function CeremonyButtons({ c, onCancel }: { c: Ceremony; onCancel: () => void }) {
   return (
     <>
-      <Button variant="ghost" size={size} onClick={onCancel} disabled={c.busy}>
+      <Button variant="ghost" onClick={onCancel} disabled={c.busy}>
         Cancel
       </Button>
-      <Button type="submit" variant="primary" size={size} disabled={c.busy || !c.ready}>
+      <Button type="submit" variant="primary" disabled={c.busy || !c.ready}>
         {c.busy ? "Confirming" : "Confirm"}
       </Button>
     </>
   );
 }
 
-/**
- * The ceremony inline, for the one request a surface confirms where it is
- * (`RequestOptions.confirmStepUp`): a plan step saving a key asks here rather
- * than opening a dialog over the panel it is in. `onDone` as [useCeremony].
- */
-export function StepUpForm({ onDone }: { onDone: (confirmed: boolean) => void }) {
-  const c = useCeremony(onDone);
-  return (
-    <form
-      className="step-up-form"
-      aria-label="Confirm it’s you"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void c.confirm();
-      }}
-    >
-      <CeremonyFields c={c} />
-      <span className="step-up-form-actions">
-        <CeremonyButtons c={c} onCancel={() => onDone(false)} size="small" />
-      </span>
-    </form>
-  );
-}
-
-function StepUpDialog({ onDone }: { onDone: (confirmed: boolean) => void }) {
+function StepUpDialog({
+  requestedBy,
+  onDone,
+}: {
+  /** Who asked, said in one line; "" for the person's own press. */
+  requestedBy: string;
+  onDone: (confirmed: boolean) => void;
+}) {
   const c = useCeremony(onDone);
   return (
     <Modal
@@ -313,6 +287,11 @@ function StepUpDialog({ onDone }: { onDone: (confirmed: boolean) => void }) {
       onSubmit={() => void c.confirm()}
       footer={<CeremonyButtons c={c} onCancel={() => onDone(false)} />}
     >
+      {requestedBy ? (
+        <Text as="p" variant="caption" tone="secondary">
+          {requestedBy}
+        </Text>
+      ) : null}
       <CeremonyFields c={c} />
     </Modal>
   );

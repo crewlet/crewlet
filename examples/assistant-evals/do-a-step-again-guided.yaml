@@ -1,4 +1,4 @@
-# Asked to do a done step again in Guide me, Ask Crewlet makes it current
+# Asked to do a done step again in Walk me through it, Ask Crewlet makes it current
 # again with plan_reopen and then guides the person through it: the step's
 # page and its I've done it press, never a browser of its own.
 person:
