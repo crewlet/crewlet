@@ -159,19 +159,30 @@ func (s *surface) adjustPlan(ctx context.Context, tool catalog.Tool, args map[st
 	if err := tool.Check(args); err != nil {
 		return refuse(err)
 	}
+	// ONE RUN, ONE CAP: a run parks on every browser call, so its adjustments
+	// are counted on its step's scope, which every segment carries.
 	s.t.mu.Lock()
 	b := s.t.browser
+	spent := b.stepBound() && b.Adjusts >= plan.MaxRevisionsPerTurn
+	if b.stepBound() && !spent {
+		b.Adjusts++
+	}
 	s.t.mu.Unlock()
-	if !b.stepBound() {
+	switch {
+	case !b.stepBound():
 		return refuse(fmt.Errorf("%w: only a plan step's run in the browser adjusts its plan",
 			catalog.ErrInvalidArguments))
+	case spent:
+		return refuse(fmt.Errorf("%w: this run has adjusted its plan %d times, the most one run "+
+			"does; end the step and say what is left", catalog.ErrInvalidArguments,
+			plan.MaxRevisionsPerTurn))
 	}
 	a := catalog.Args(args)
 	change, err := optionalSteps(args["change"])
 	if err == nil {
 		var add []plan.GoalStep
 		if add, err = optionalSteps(args["add"]); err == nil {
-			return s.adjustWith(ctx, tool, b, plan.Adjustment{Drop: a.Strings("drop"), Change: change,
+			return s.adjustWith(ctx, tool, args, b, plan.Adjustment{Drop: a.Strings("drop"), Change: change,
 				Add: add, After: cmp.Or(a.String("after"), b.Step), Reason: plainText(a.String("reason")),
 				Running: b.Step})
 		}
@@ -180,14 +191,14 @@ func (s *surface) adjustPlan(ctx context.Context, tool catalog.Tool, args map[st
 }
 
 // adjustWith adjusts b's plan by adj, read as it stands now.
-func (s *surface) adjustWith(ctx context.Context, tool catalog.Tool, b *browserScope,
-	adj plan.Adjustment) (toolloop.ToolResult, error) {
+func (s *surface) adjustWith(ctx context.Context, tool catalog.Tool, args map[string]any,
+	b *browserScope, adj plan.Adjustment) (toolloop.ToolResult, error) {
 
 	t, err := s.t.svc.transcripts.Transcript(ctx, s.t.person.ID, s.t.conversation)
 	if err != nil {
 		return toolloop.ToolResult{}, err
 	}
-	step := s.t.stepStart(tool, nil, s.cardOptions(ctx), nil, "")
+	step := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
 	prev := plan.LatestGoal(t, b.Plan.String())
 	switch {
 	case prev.Revision == 0:

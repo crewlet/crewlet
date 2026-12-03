@@ -69,6 +69,9 @@ type browserScope struct {
 	// that plan as the run's first segment is told it.
 	Goal  bool   `json:"goal,omitempty"`
 	Steps string `json:"-"`
+	// Adjusts counts the run's adjust_plan calls across its segments, held
+	// to [plan.MaxRevisionsPerTurn] as one turn's revisions are.
+	Adjusts int `json:"adjusts,omitempty"`
 	// Taint is the plan's, whose model-written title and upload label the
 	// run's question and block hand over: the turn is labelled with it.
 	Taint provenance.Source `json:"taint,omitempty"`
@@ -548,17 +551,28 @@ func spentReads(messages []llm.Message) []llm.Message {
 	return out
 }
 
+// runTools are offered without what a plan step's run never calls: it adjusts
+// its plan with adjust_plan and never starts or revises one, whose whole step
+// list could drop, change or re-point the run's own step (ADR-0186).
+func runTools(offered []catalog.Tool, stepRun bool) []catalog.Tool {
+	if !stepRun {
+		return offered
+	}
+	return slices.DeleteFunc(slices.Clone(offered), func(t catalog.Tool) bool {
+		return t.Name == catalog.StartPlanTool || t.Name == catalog.RevisePlanTool
+	})
+}
+
 // browserTools are the browser calls a turn bound to b is offered, and
 // adjust_plan where b is a goal plan's step.
 func browserTools(b *browserScope) []catalog.Tool {
 	if b == nil {
 		return nil
 	}
-	tools := catalog.BrowserTools()
 	if b.stepBound() && b.Goal {
-		tools = append(slices.Clone(tools), catalog.AdjustTool())
+		return append(slices.Clone(catalog.BrowserTools()), catalog.AdjustTool())
 	}
-	return tools
+	return catalog.BrowserTools()
 }
 
 // resumedBrowserTools are the browser calls a resumed segment of t is

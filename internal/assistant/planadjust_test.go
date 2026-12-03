@@ -125,8 +125,10 @@ func TestARunThatFindsANewStepNeededAddsItAndItWaitsForContinue(t *testing.T) {
 
 // ADJUST_PLAN IS A GOAL PLAN STEP'S RUN'S ALONE (ADR-0186): a question in
 // words and a run of a setup plan's step are never offered it, so only what a
-// run finds on its own step's page adjusts a plan this way. Mutation: offer
-// it on every bound turn, or in the catalogue, and this fails.
+// run finds on its own step's page adjusts a plan this way; and a run, in
+// every segment, is never offered start_plan or revise_plan, whose whole step
+// list could drop or change its own step. Mutation: offer it on every bound
+// turn or in the catalogue, or leave a run its plan tools, and this fails.
 func TestAdjustPlanIsOfferedOnlyToAGoalPlanStepsRun(t *testing.T) {
 	t.Parallel()
 	f, card := goalBrowserRig(t, revokePlan, evals.Say("The plan is waiting on you."),
@@ -139,9 +141,20 @@ func TestAdjustPlanIsOfferedOnlyToAGoalPlanStepsRun(t *testing.T) {
 	if offeredAt(f, len(f.Model.Requests())-1, catalog.AdjustPlanTool) {
 		t.Error("a question in words was offered adjust_plan")
 	}
+	if !offeredAt(f, len(f.Model.Requests())-1, catalog.StartPlanTool) {
+		t.Fatal("a question in words was not offered start_plan, so the run's lack of it proves nothing")
+	}
 	runStep(t, f, card, "revoke", "revoke-old", &wire.BrowserReport{})
-	if !offeredAt(f, len(f.Model.Requests())-2, catalog.AdjustPlanTool) {
+	first, resumed := len(f.Model.Requests())-2, len(f.Model.Requests())-1
+	if !offeredAt(f, first, catalog.AdjustPlanTool) {
 		t.Error("a goal plan step's run was not offered adjust_plan")
+	}
+	for _, at := range []int{first, resumed} {
+		for _, name := range []string{catalog.StartPlanTool, catalog.RevisePlanTool} {
+			if offeredAt(f, at, name) {
+				t.Errorf("a plan step's run was offered %s in request %d", name, at)
+			}
+		}
 	}
 
 	setup, _, setupCard := browserRig(t, end("e1", wire.PlanRunNotDone, "Signed out."), evals.Say("Sign in."))
@@ -151,5 +164,25 @@ func TestAdjustPlanIsOfferedOnlyToAGoalPlanStepsRun(t *testing.T) {
 	}
 	if _, ok := catalog.Lookup(catalog.AdjustPlanTool); ok {
 		t.Error("adjust_plan is in the catalogue, offered beside any question")
+	}
+}
+
+// A RUN ADJUSTS ITS PLAN AT MOST THREE TIMES, across every segment it parks
+// and resumes in, as one turn revises a plan at most three times. Mutation:
+// count a run's adjustments per segment, and the fourth is taken.
+func TestARunAdjustsItsPlanAtMostThreeTimesAcrossItsSegments(t *testing.T) {
+	t.Parallel()
+	nope := map[string]any{"drop": []any{"nope"}, "reason": "finding nothing"}
+	read := evals.Call("r", catalog.BrowserReadTool, map[string]any{})
+	f, card := goalBrowserRig(t, revokePlan,
+		adjust("j1", nope), read, adjust("j2", nope), read, adjust("j3", nope), read,
+		adjust("j4", nope), end("e1", wire.PlanRunNotDone, "Not yet."), evals.Say("Not yet."))
+	page := &wire.BrowserReport{URL: ascKeysURL, Title: "Integrations", Outline: "- main"}
+	runStep(t, f, card, "revoke", "revoke-old", page, page, page, &wire.BrowserReport{})
+	if answer, _ := lastToolAnswer(f, "j3"); strings.Contains(answer.Content, "the most one run does") {
+		t.Errorf("the third adjustment was refused for the cap: %q", answer.Content)
+	}
+	if answer, _ := lastToolAnswer(f, "j4"); !answer.Failed || !strings.Contains(answer.Content, "the most one run does") {
+		t.Errorf("a fourth adjustment across segments was answered %q, want refused for the cap", answer.Content)
 	}
 }

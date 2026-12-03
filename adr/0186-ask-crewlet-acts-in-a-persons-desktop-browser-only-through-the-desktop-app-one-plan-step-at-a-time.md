@@ -106,6 +106,7 @@
   - `internal/assistant.TestARunThatFindsALaterStepUnneededDropsItAndThePlanFinishesWithNoPress`
   - `internal/assistant.TestARunThatFindsANewStepNeededAddsItAndItWaitsForContinue`
   - `internal/assistant.TestAdjustPlanIsOfferedOnlyToAGoalPlanStepsRun`
+  - `internal/assistant.TestARunAdjustsItsPlanAtMostThreeTimesAcrossItsSegments`
   - `internal/assistant/plan.TestAnAdjustmentChangesOnlyLaterWorkAndAFilesDestinationIsPartOfAStep`
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a run's adjustment says what it was updated after, goes on past a drop, and holds what it added`)
   - `dashboard/src/app/assistant/chunk/Thread.test.tsx` (`a live run that adjusted its plan is drawn in the revised card's step`)
@@ -182,7 +183,9 @@ the person's say over every risky step there.
   step is told the plan and offered `adjust_plan`, before its
   `browser_end`, with a one-line reason the card draws as "Updated after:
   <reason>": it drops later steps no longer needed, changes a later step,
-  or adds steps after one. Kept steps are carried exactly as bound, and
+  or adds steps after one, at most three times across its segments. A run
+  is never offered `start_plan` or `revise_plan`, in any segment, since a
+  whole new step list could drop, change or re-point its own step. Kept steps are carried exactly as bound, and
   where each browser step's file goes is bound again over the new order,
   so a step whose file now goes elsewhere counts as changed. The run's own
   step, a step that happened and the page that takes their file are never
