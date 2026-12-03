@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
@@ -365,20 +364,30 @@ var rowFields = sync.OnceValue(func() map[string]bool {
 })
 
 // checkWord is one value a check names, on one line, redacted and within
-// [checkWordMax], holding no quotation mark and no character nobody sees: it
-// can neither close the quotes the card draws around it nor reorder the text.
+// [checkWordMax], holding only letters (never a modifier letter such as
+// U+02EE, which draws as a quote), marks, digits, spaces and the punctuation
+// of a key or an address ([wordPunctuation]): an allowlist, so no quote or
+// lookalike can close the quotes the card draws around it, and no character
+// that draws nothing can hide words or reorder the text.
 func checkWord(v string) string {
 	v = strings.Map(func(r rune) rune {
 		switch {
 		case unicode.IsSpace(r):
-			return r // folded to one space by oneLine
-		case unicode.Is(unicode.Quotation_Mark, r), unicode.IsControl(r), unicode.Is(unicode.Cf, r):
+			return ' ' // folded to one by oneLine
+		case unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
 			return -1
+		case unicode.In(r, unicode.Lu, unicode.Ll, unicode.Lt, unicode.Lo, unicode.M, unicode.Nd),
+			strings.ContainsRune(wordPunctuation, r):
+			return r
 		}
-		return r
+		return -1
 	}, redact.Secrets(v))
 	return clipAtWord(oneLine(v), checkWordMax)
 }
+
+// wordPunctuation is the punctuation a value a check names keeps: a key's, a
+// path's and an address's.
+const wordPunctuation = "-_./:@#+"
 
 // quotedWord is a value the model wrote, as [checkWord] between one pair of
 // quotes, cut to read whole as a request title's value.
@@ -395,11 +404,13 @@ func nameWord(v string) string {
 	return quotedWord(v)
 }
 
-// keyLike reports whether v reads as a key: letters, digits, `-`, `_` and
-// `.`, within [checkWordMax], and nothing [redact.Secrets] would hide.
+// keyLike reports whether v reads as a key: ASCII letters and digits, `-`,
+// `_` and `.`, within [checkWordMax], and nothing [redact.Secrets] would hide.
+// ASCII alone, since a letter of another script may draw nothing (U+3164).
 func keyLike(v string) bool {
-	return v != "" && utf8.RuneCountInString(v) <= checkWordMax && redact.Secrets(v) == v &&
+	return v != "" && len(v) <= checkWordMax && redact.Secrets(v) == v &&
 		!strings.ContainsFunc(v, func(r rune) bool {
-			return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-_.", r)
+			return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') &&
+				!strings.ContainsRune("-_.", r)
 		})
 }
