@@ -43,6 +43,12 @@ type PlanState struct {
 	// press: the model's own reopen made them current again, or a revision of
 	// the running plan added or changed them; until their next move on one.
 	AwaitPress []string `json:"await_press,omitempty"`
+	// Claims are the runner acts the person's tabs took on steps not yet
+	// done, by step id: the arbitrated lease that keeps two tabs, or a tab
+	// reloaded, from taking one act twice. Only the person's own press on a
+	// step, Let Ask Crewlet do it chosen again, or a reopen clears one
+	// (ADR-0186).
+	Claims map[string]wire.PlanClaim `json:"claims,omitempty"`
 	// Version counts the moves recorded on the plan, so a client draws an
 	// answer only if no later move's answer was drawn already.
 	Version int `json:"version,omitempty"`

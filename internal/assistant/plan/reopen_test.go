@@ -127,6 +127,40 @@ func TestAStepsMarksLastAsLongAsThePlanNamesIt(t *testing.T) {
 	}
 }
 
+// A PLAN KEEPS A CLAIM ONLY FOR A STEP STILL TO DO (ADR-0186): recording one
+// drops the claims of steps the plan reads finished or no longer names, so a
+// conversation's plans hold about one claim each, never one per move; and a
+// reopen, a revision dropping the step, and the person's press clear it.
+// Mutation: keep every claim, or leave one past any of the three, and this
+// fails.
+func TestAPlanKeepsAClaimOnlyForAStepStillToDo(t *testing.T) {
+	t.Parallel()
+	card := wire.PlanCard{Steps: []wire.PlanStep{
+		{ID: "done", State: wire.PlanDone}, {ID: "skipped", State: wire.PlanSkipped},
+		{ID: "so", State: wire.PlanNotNeeded}, {ID: "now", State: wire.PlanNext},
+		{ID: "later", State: wire.PlanNext},
+	}}
+	browser := wire.PlanClaim{Act: wire.PlanActBrowser, Tab: "tab-a"}
+	st := assistantdomain.PlanState{Claims: map[string]wire.PlanClaim{"done": browser,
+		"skipped": browser, "so": browser, "gone": browser, "later": browser}}
+	plan.Claim(card, &st, "now", browser)
+	if len(st.Claims) != 2 || st.Claims["now"] != browser || st.Claims["later"] != browser {
+		t.Errorf("the claims after one was recorded = %v, want the steps still to do alone", st.Claims)
+	}
+	if got := plan.Reopen(card, st, "later").Claims; len(got) != 1 || got["now"] != browser {
+		t.Errorf("a reopen left claims %v, want those before the step alone", got)
+	}
+	pruned := plan.CloneState(st)
+	plan.PruneMarks(wire.PlanCard{Steps: card.Steps[:4]}, &pruned)
+	if _, ok := pruned.Claims["later"]; ok || len(pruned.Claims) != 1 {
+		t.Errorf("a revision dropping a step left claims %v", pruned.Claims)
+	}
+	plan.Press(&st, "now")
+	if _, ok := st.Claims["now"]; ok {
+		t.Error("the person's press left the step's claim")
+	}
+}
+
 // THE PLAN THE MODEL READS CARRIES EACH STEP'S VERIFY, AND WHO SAVES A KEY.
 // On a plan started with Let Ask Crewlet do it, a key the app holds is saved
 // by the dashboard, the model naming no press, a tainted plan's the same way
