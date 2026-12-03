@@ -18,11 +18,12 @@ import (
 // verbatim, as slog would. Such a line quotes what a peer sent as freely as its
 // library likes: net/http's line about an unsolicited answer on an idle
 // connection repeats the answer's first bytes, which a peer may fill with a
-// credential it was sent. So no peer's bytes pass the bridge: a line it knows is
-// rewritten to a fixed sentence with no payload ([libraryKnown]), and any other
-// has its white space and control characters collapsed, every quoted span
-// dropped, the redaction every record passes applied, and only then is cut to
-// [libraryLineBytes].
+// credential it was sent. So a line the bridge knows is rewritten to a fixed
+// sentence with no payload ([libraryKnown]). Any other has its white space and
+// control characters collapsed and every quoted span, where a library puts what
+// a peer sent, dropped; what is left, which a library may still have written a
+// peer's words into unquoted, is redacted as every record is and only then cut
+// to [libraryLineBytes].
 
 // libraryEvent is the event a library's line is logged under, its words in
 // the line attribute.

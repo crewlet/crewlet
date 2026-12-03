@@ -10,13 +10,13 @@ import (
 	"testing"
 )
 
-// A LIBRARY'S LINE NEVER CARRIES A PEER'S BYTES INTO THE LOG: net/http's line
+// A LIBRARY'S LINE CARRIES NO PEER'S QUOTED BYTES INTO THE LOG: net/http's line
 // about an unsolicited answer on an idle connection, which quotes the answer,
 // is logged as a fixed sentence, and any other line written through the
-// standard log package has its quoted spans dropped and is one line of at most
-// libraryLineBytes. Mutation: leave the log package routed as slog.SetDefault
-// routes it, verbatim, and the peer's bytes reach the log.
-func TestALibrarysLineNeverCarriesAPeersBytes(t *testing.T) {
+// standard log package has its quoted spans dropped, is redacted and is one
+// line of at most libraryLineBytes. Mutation: leave the log package routed as
+// slog.SetDefault routes it, verbatim, and the peer's bytes reach the log.
+func TestALibrarysLineCarriesNoPeersQuotedBytes(t *testing.T) {
 	t.Cleanup(func() { Configure(slog.LevelInfo, FormatConsole, io.Discard) })
 	const secret = "opaque0123456789abcdefOPAQUE4567"
 	for name, tc := range map[string]struct {
