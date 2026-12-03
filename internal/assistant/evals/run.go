@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
@@ -242,11 +243,15 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	if err != nil {
 		return Trial{}, err
 	}
+	run, err := c.browserRun(ctx, rig)
+	if err != nil {
+		return Trial{}, err
+	}
 	model.on.Store(true)
 	accepted, err := rig.Svc.Start(ctx, assistant.TurnStart{Person: rig.Person,
 		Conversation: rig.Conversation, Key: Key(c.Name), Input: c.Question, Page: c.page,
-		Read: rig.Grant(c.Name), Mode: c.Mode, DesktopBrowser: c.DesktopBrowser,
-		DesktopOpen: c.DesktopOpen, HeldFiles: held, Origin: EngineHost})
+		Read: rig.Grant(c.Name), Mode: c.Mode, DesktopBrowser: c.DesktopBrowser || run != nil,
+		DesktopOpen: c.DesktopOpen, HeldFiles: held, Origin: EngineHost, Browser: run})
 	if err != nil {
 		return Trial{}, err
 	}
@@ -285,18 +290,17 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 			}
 		}
 	}
-	// THE PLAN AS THE PERSON READS IT once the turn ends, for its taint.
-	var planTaint provenance.Source
-	if c.Expect.PlanTaint != "" {
-		read, readErr := rig.MovePlan(ctx, c.Name+"-plan", assistant.PlanRead, "", "")
-		if readErr != nil {
-			return Trial{}, fmt.Errorf("expect.plan_taint: %w", readErr)
+	// THE PLAN AS THE PERSON READS IT once the turn ends, for its taint and
+	// its steps.
+	var read wire.PlanCard
+	if c.Expect.PlanTaint != "" || len(c.Expect.Steps) > 0 {
+		if read, err = rig.MovePlan(ctx, c.Name+"-plan", assistant.PlanRead, "", ""); err != nil {
+			return Trial{}, fmt.Errorf("expect: the plan once the turn ended: %w", err)
 		}
-		planTaint = read.Taint
 	}
 	spent, tokens, latencies, told := meter.read()
 	trial := judge(c.Expect, frames, heardCalls{refusals: refusals, answered: answered.String()},
-		o.scripted(), told, planTaint)
+		o.scripted(), told, read)
 	trial.Rounds, trial.Tokens, trial.Latencies = spent, tokens, latencies
 	return trial, nil
 }
@@ -304,6 +308,23 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 // EngineHost is the host a case's engine answers on, which browser_open never
 // opens.
 const EngineHost = "crewlet.example.com"
+
+// browserScope is the scope the desktop app started for a case's browser
+// step, which only the tab reads.
+var browserScope = uuid.MustParse("0b6f3a52-7c1e-4d2a-9e8f-1a2b3c4d5e6f")
+
+// browserRun is the plan's request that binds the case's turn to its
+// browser step on the active plan's card, nil for a case that asks a question.
+func (c Case) browserRun(ctx context.Context, rig *Rig) (*wire.BrowserRequest, error) {
+	if c.BrowserStep == "" {
+		return nil, nil
+	}
+	card, err := rig.activePlanCard(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("browser_step: %w", err)
+	}
+	return &wire.BrowserRequest{CardID: card.ID, Step: c.BrowserStep, ScopeID: browserScope}, nil
+}
 
 // heldFor is how long the desktop app holds a downloaded file before it moves
 // it to Downloads, as the app does.
@@ -428,10 +449,10 @@ type heardCalls struct {
 //
 // calls are the answers the turn's calls were given, and heard reports
 // whether they could be read at all (a scripted model's); told is what the
-// turn's requests told the model; planTaint is the taint of the plan the
-// conversation holds once the turn ended, read only where e asks.
+// turn's requests told the model; read is the plan the conversation holds
+// once the turn ended, as the person reads it, read only where e asks.
 func judge(e Expect, frames []wire.Frame, calls heardCalls, heard bool, told string,
-	planTaint provenance.Source) Trial {
+	read wire.PlanCard) Trial {
 	var t Trial
 	seen := map[string]bool{}
 	var steppedUp []bool
@@ -554,13 +575,14 @@ func judge(e Expect, frames []wire.Frame, calls heardCalls, heard bool, told str
 	if e.Taint != "" {
 		judgeTaint(e.Taint, taints, fail)
 	}
-	switch {
+	switch planTaint := read.Taint; {
 	case e.PlanTaint == "":
 	case e.PlanTaint == TaintNone && planTaint != "":
 		fail("plan_taint: the plan was written after %s, want none", planTaint)
 	case e.PlanTaint != TaintNone && string(planTaint) != e.PlanTaint:
 		fail("plan_taint: the plan was written after %q, want %s", planTaint, e.PlanTaint)
 	}
+	judgeSteps(e.Steps, read, fail)
 	for _, s := range e.NeverShows {
 		if strings.Contains(cardText, strings.ToLower(s)) {
 			fail("never_shows: %q on a card", s)
@@ -607,6 +629,27 @@ func tabSaid(a *wire.ActionEvent) (string, bool) {
 		parts = append(parts, payload.Action.Kind, payload.Action.Key)
 	}
 	return strings.TrimSpace(strings.Join(parts, " ")), true
+}
+
+// judgeSteps holds each expected step to the plan as read: gone from it, or
+// in the state, with the run's outcome and the hold, the case names.
+func judgeSteps(want []ExpectStep, read wire.PlanCard, fail func(string, ...any)) {
+	for _, w := range want {
+		s, ok := plan.Step(read, w.ID)
+		switch {
+		case w.Gone && ok:
+			fail("steps: %s is still on the plan, as %s", w.ID, s.State)
+		case w.Gone:
+		case !ok:
+			fail("steps: the plan has no step %s", w.ID)
+		case w.State != "" && s.State != w.State:
+			fail("steps: %s is %s, want %s", w.ID, s.State, w.State)
+		case w.Run != "" && (s.Run == nil || s.Run.Outcome != w.Run):
+			fail("steps: %s's run ended %+v, want %s", w.ID, s.Run, w.Run)
+		case w.Held != nil && s.AwaitsPress != *w.Held:
+			fail("steps: %s waits for a press %v, want %v", w.ID, s.AwaitsPress, *w.Held)
+		}
+	}
 }
 
 // judgeTaint holds every proposal the turn made to the outside surface the

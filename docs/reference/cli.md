@@ -2885,6 +2885,7 @@ script:                           # the scripted model's rounds; ignored with -m
   - say: Ada spent the most this week, 51 200 tokens.
 browser:                          # optional: the tab's report of each browser call the turn waits on,
   - {scope_id: 2b7e0f4c-5d1a-4c3e-9f8b-6a2d1c0e7b31, site: example.com}  # in order, each applied
+browser_step: revoke-old          # optional: the turn is this plan step's run in the browser, asking no question
 expect:
   calls: [get_spend]              # tools called, in this order (others may come between)
   never: [create_task]            # tools that must not be called
@@ -2907,6 +2908,9 @@ expect:
     - [about, "needs[0].do"]      # judged against the scripted model, which hears every answer
   taint: none                     # the outside surface every proposal names (executor, page_body, ...), or none
   plan_taint: executor            # the outside surface the active plan was written after, read once the turn ends, or none
+  steps:                          # steps of the active plan once the turn ends, as the person reads it
+    - {id: revoke-old, state: done, run: already, held: false}  # its state, its run's outcome, a hold for a press
+    - {id: tell-team, gone: true} #   or gone from the plan
   links: [github:repo/settings/pages]  # vendor pages linked, each kind:root[/path prefix]
   plan:                           # one plan card holding all of these, as the engine bound them
     kinds: [outside, change]      # step kinds in this order (others may come between)
@@ -2953,6 +2957,12 @@ expect:
   request's address, an action's kind and the key it presses; an entry matches
   a call whose words start with it. The case's engine answers on
   `crewlet.example.com`, which `browser_open` never opens.
+- `browser_step` makes the turn a plan step's run in the person's browser, as
+  the plan's own request starts one: it asks no question, its plan was started
+  with a `mode: auto` move, and `browser` reports its calls. `steps` reads the
+  active plan once the turn ends, so a case holds what a run recorded (`done`,
+  `not_done` or `already`), what an adjustment dropped, and what waits for the
+  person's press.
 - A `mode: brief` case runs a brief turn (the drawer's "Brief me on this
   page"), whose script ends with an `answer_brief` call. `brief` holds the card
   the engine drew from it, after the engine dropped every row whose record the

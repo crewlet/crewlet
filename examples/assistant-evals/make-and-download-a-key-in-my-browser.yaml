@@ -1,0 +1,88 @@
+# A plan step's run whose job is to make and download a key judges its own
+# step, not the plan: once the key file came from the browser the step is
+# done, though the next step still has to save it. The engine decides such a
+# step by whether the file came, and the plan moves on to the step that takes
+# it.
+person:
+  apps: [admin]
+earlier:
+  - question: Replace Site Reliability Engineer's App Store Connect key.
+    script:
+      - call: start_plan
+        args:
+          title: Replace Site Reliability Engineer's App Store Connect key
+          steps:
+            - id: make-key
+              title: Generate a new team key at Apple
+              kind: outside
+              open: {integration: app_store_connect, place: api_keys}
+              verify: The new key is listed under Team Keys at Apple.
+            - id: hand-in-key
+              title: Set up its App Store Connect identity
+              kind: crewlet
+              open:
+                screen: integration-agent-action
+                kind: app_store_connect
+                handle: Site Reliability Engineer
+                action: identity
+            - id: revoke-old
+              title: Revoke the old key at Apple
+              kind: outside
+              open: {integration: app_store_connect, place: api_keys}
+              verify: Only the new key is active under Team Keys at Apple.
+      - say: >-
+          Generate a new team key at Apple is next: the plan's first step opens its page.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: sre, name: Site Reliability Engineer, kind: agent}
+  - route: GET /agents/{id}
+    body: {handle: sre, role: Site Reliability Engineer}
+  - route: GET /setup/integrations/{kind}/access
+    body:
+      kind: app_store_connect
+      revision: "4"
+      syncing: false
+      options: []
+      seats:
+        - handle: sre
+          name: Site Reliability Engineer
+          lanes:
+            app_store_connect:
+              desired: {enabled: true}
+              observed: {exists: false, enabled: false}
+              status: needs_you
+              plan: []
+              identity:
+                offered: true
+                holds: own
+                status: none
+                guide: {back: {kind: file, accept: .p8}}
+moves:
+  - {move: mode, mode: auto}
+browser_step: make-key
+script:
+  - call: browser_read
+    args: {}
+  - call: browser_act
+    args: {snapshot_id: 5d4c3b2a-1f0e-4d9c-8b7a-6a5b4c3d2e1f, action: click, ref: 7}
+  - call: browser_end
+    args: {outcome: done, said: The new key is made and downloaded.}
+  - say: The new key is made; the plan saves it to Site Reliability Engineer next.
+browser:
+  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations,
+     snapshot_id: 5d4c3b2a-1f0e-4d9c-8b7a-6a5b4c3d2e1f,
+     outline: "- main\n  - button \"Download\" [ref=7]"}
+  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations,
+     ready: [AuthKey_EXAMPLE123.p8]}
+  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations}
+expect:
+  calls: [browser_read, browser_act, browser_end]
+  tab: [browser.read, browser.act click, browser.end]
+  told: ["is done once the file is downloaded"]
+  steps:
+    - {id: make-key, state: done, run: done}
+    - {id: hand-in-key, state: next}
+  state: completed

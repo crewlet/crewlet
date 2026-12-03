@@ -163,7 +163,7 @@ func TestAPlansTaintIsJudgedOnThePlanAsRead(t *testing.T) {
 		{TaintNone, "", true},
 		{TaintNone, provenance.SourceExecutor, false},
 	} {
-		trial := judge(Expect{PlanTaint: c.want}, nil, heardCalls{}, false, "", c.got)
+		trial := judge(Expect{PlanTaint: c.want}, nil, heardCalls{}, false, "", wire.PlanCard{Taint: c.got})
 		if passed := len(trial.Failures) == 0; passed != c.ok {
 			t.Errorf("plan_taint %s on a plan written after %q passed %v, want %v: %v", c.want, c.got,
 				passed, c.ok, trial.Failures)

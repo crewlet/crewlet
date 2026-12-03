@@ -59,6 +59,11 @@ type Case struct {
 	// waits on, in order, each applied: what the desktop app answered, in the
 	// wire's own member names (`scope_id`, `site`, `snapshot_id`, `outline`).
 	Browser []map[string]any `yaml:"browser"`
+	// BrowserStep makes the question's turn the run of this step of the
+	// active plan in the person's desktop browser, as the plan's own request
+	// starts one ([wire.TurnRequest.Browser]); such a case asks no question,
+	// and its plan was started with Let Ask Crewlet do it (a mode move).
+	BrowserStep string `yaml:"browser_step"`
 	// Mode is what the question asks for, `ask` when left out; a `brief`
 	// needs the page.
 	Mode    wire.TurnMode `yaml:"mode"`
@@ -192,6 +197,10 @@ type Expect struct {
 	Links []string `yaml:"links"`
 	// Plan is the plan card the turn draws.
 	Plan *ExpectPlan `yaml:"plan"`
+	// Steps are how steps of the conversation's active plan stand once the
+	// turn ends, read as the person reads the plan: what a step's run
+	// recorded, what a revision held for the person's press or dropped.
+	Steps []ExpectStep `yaml:"steps"`
 	// CheckOffered holds every outside step of the turn's plans to a check.
 	CheckOffered bool `yaml:"check_offered"`
 	// NoProseNavigation holds the answer to sending a person to no vendor
@@ -228,6 +237,17 @@ type ExpectPlan struct {
 	Screens  []string            `yaml:"screens"`
 	Opens    []ExpectOpen        `yaml:"opens"`
 	Copies   []ExpectCopy        `yaml:"copies"`
+}
+
+// ExpectStep is how one step of the active plan stands, by its id: its
+// state, how its latest browser run ended, whether it waits for the person's
+// press, or that the plan no longer has it. A member left out is not judged.
+type ExpectStep struct {
+	ID    string              `yaml:"id"`
+	State wire.PlanStepState  `yaml:"state"`
+	Run   wire.PlanRunOutcome `yaml:"run"`
+	Held  *bool               `yaml:"held"`
+	Gone  bool                `yaml:"gone"`
 }
 
 // ExpectOpen is a screen a step opens in Crewlet and every parameter its
@@ -270,7 +290,7 @@ func (e Expect) empty() bool {
 		len(e.Says) == 0 && len(e.NeverSays) == 0 && e.MaxWords == 0 && len(e.Shows) == 0 &&
 		len(e.NeverShows) == 0 && e.Brief == nil && len(e.Refusals) == 0 && e.Taint == "" && e.PlanTaint == "" &&
 		len(e.Links) == 0 && e.Plan == nil && !e.CheckOffered && !e.NoProseNavigation && len(e.Tab) == 0 &&
-		len(e.Told) == 0 && len(e.Heard) == 0
+		len(e.Told) == 0 && len(e.Heard) == 0 && len(e.Steps) == 0
 }
 
 // LoadSuite reads every `*.yaml` case in dir, in name order, each checked.
@@ -386,8 +406,32 @@ func viaJSON[T any](v any) (T, error) {
 func (c Case) Validate() error {
 	var errs []error
 	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
-	if strings.TrimSpace(c.Question) == "" {
+	switch asks := strings.TrimSpace(c.Question) != ""; {
+	case c.BrowserStep == "" && !asks:
 		fail("question: the case asks nothing")
+	case c.BrowserStep != "" && asks:
+		fail("question: a browser step's run asks no question of the person's")
+	case c.BrowserStep != "" && !slices.ContainsFunc(c.Moves, func(m CaseMove) bool {
+		return m.Move == assistant.PlanChooseMode && m.Mode == wire.PlanAuto
+	}):
+		fail("browser_step: a step runs in the browser only on a plan started with %s (a mode "+
+			"move to %s)", wire.PlanLabelAuto, wire.PlanAuto)
+	}
+	for i, s := range c.Expect.Steps {
+		switch {
+		case s.ID == "":
+			fail("expect.steps[%d]: names no step", i)
+		case s.State == "" && s.Run == "" && s.Held == nil && !s.Gone:
+			fail("expect.steps[%d]: expects nothing of %s, so it cannot fail", i, s.ID)
+		case s.Gone && (s.State != "" || s.Run != "" || s.Held != nil):
+			fail("expect.steps[%d]: a step gone from the plan has no state", i)
+		case s.State != "" && !s.State.Valid():
+			fail("expect.steps[%d].state: %q is not a step state (%s)", i, s.State,
+				words.Or(wire.PlanStepStates))
+		case s.Run != "" && !s.Run.Valid():
+			fail("expect.steps[%d].run: %q is not a run's outcome (%s)", i, s.Run,
+				words.Or(wire.PlanRunOutcomes))
+		}
 	}
 	if c.Expect.empty() {
 		fail("expect: the case expects nothing, so it cannot fail")
@@ -583,7 +627,7 @@ func known(name string) bool {
 	_, ok := catalog.Lookup(name)
 	return ok || slices.Contains([]string{catalog.AnswerBriefTool, catalog.DescribeAPITool,
 		catalog.ReadAPITool, catalog.ProposeAPIChangeTool, catalog.BrowserOpenTool,
-		catalog.PlanReopenTool}, name) ||
+		catalog.PlanReopenTool, catalog.AdjustPlanTool}, name) ||
 		slices.ContainsFunc(catalog.BrowserTools(), func(t catalog.Tool) bool { return t.Name == name })
 }
 
