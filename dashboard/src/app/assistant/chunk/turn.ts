@@ -928,9 +928,14 @@ function withProposal(
   );
 }
 
-/** The turn that is still moving, if any: the last one, while it is open. */
+/**
+ * The turn that is still moving, if any: the last one, while it is open. A
+ * refusal is an answer to a request, never a turn, so one drawn after an
+ * answer still running never hides it: the answer keeps its Stop, and nothing
+ * waiting for it to end is sent into it.
+ */
 export function openTurn(view: ConversationView): TurnView | null {
-  const last = view.turns.at(-1);
+  const last = view.turns.findLast((t) => t.phase !== "refused");
   return last && isOpen(last.phase) ? last : null;
 }
 

@@ -25,7 +25,13 @@ import { withDerived } from "~/test/org.ts";
 import { ASSISTANT_INPUT_MAX_RUNES } from "~/contract/assistant.ts";
 import { resetPageContextForTest, setFramePage } from "../context.ts";
 import { Drawer } from "./Drawer.tsx";
-import { conversation, newConversation, openConversation, resetSessionForTest } from "./session.ts";
+import {
+  conversation,
+  newConversation,
+  openConversation,
+  resetSessionForTest,
+  send,
+} from "./session.ts";
 import { sendNowLabel } from "./Queued.tsx";
 import { EMPTY, openTurn, reduce, type TurnEvent } from "./turn.ts";
 
@@ -760,4 +766,33 @@ test("a waiting message whose conversation could not be created goes back in the
   await waitFor(() => expect(box().value).toBe(FOLLOW_UP));
   // SAID ABOVE THE BOX, as well as to the announcer.
   expect(screen.getAllByText(/could not be started/).length).toBeGreaterThan(1);
+});
+
+// A REFUSAL NEVER HIDES THE ANSWER STILL RUNNING: a plan's own question the
+// engine refuses goes back to the plan, the answer still reads as at work, and
+// the waiting message is not sent into it. Mutation: read the open turn from
+// the last turn alone, refusals included.
+test("a plan's question refused while an answer runs leaves the answer open and the message waiting", async () => {
+  const engineNow = engine({ question: (n) => (n === 2 ? turnRunning() : null) });
+  await answering();
+  await ask(FOLLOW_UP);
+
+  let refused: string | null = null;
+  await act(async () => {
+    refused =
+      (await send("Prepare the plan's next step", null, [], "ask", undefined, true))?.sentence ??
+      null;
+  });
+  expect(refused).toMatch(/still running/);
+  await act(async () => {});
+  expect(openTurn(conversation())?.id).toBe(FIRST_TURN);
+  expect(screen.getByRole("button", { name: "Stop answering" })).toBeDefined();
+  expect(engineNow.questionsSent()).toEqual([
+    "Draft the release checklist",
+    "Prepare the plan's next step",
+  ]);
+
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() => expect(engineNow.questionsSent()).toHaveLength(3));
+  expect(engineNow.questionsSent()[2]).toBe(FOLLOW_UP);
 });

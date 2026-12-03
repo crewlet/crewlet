@@ -1291,8 +1291,8 @@ function decided(proposal: AssistantProposalCard, answer: AssistantProposalAnswe
     const after = answer.after_seq ? assistantEventId(answer.turn_id, answer.after_seq) : undefined;
     // A CARD OF AN EARLIER TURN, superseded by the question now running:
     // its receipt is read beside that turn, never in place of it.
-    const current = view.turns.at(-1);
-    if (current && current.id !== "" && current.id !== answer.turn_id && isOpen(current.phase)) {
+    const current = openTurn(view);
+    if (current && current.id !== "" && current.id !== answer.turn_id) {
       followAside(answer.stream_url, after);
     } else {
       follow(answer.stream_url, after);
