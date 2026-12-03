@@ -110,8 +110,8 @@ func (s Sources) executorTail(ctx context.Context, p Params) (any, error) {
 // ([authz.ActionSeatTrailRead], its lead), which only the record names and
 // never changes, so this read and the tail reader's later one agree. That verb
 // is decided FIRST on an unresolved run ([authz.Object.Unresolved], under
-// [unresolvedRunSeat]): a caller who leads nobody is refused there, and only
-// one told to resolve ([authz.ErrUnresolved]) has the record read, so a
+// [authz.UnresolvedOwner]): a caller who leads nobody is refused there, and
+// only one told to resolve ([authz.ErrUnresolved]) has the record read, so a
 // failing run store never sends them to a refusal it cannot change.
 func (s Sources) mayTail(ctx context.Context, turnID string) (gone bool, err error) {
 	principal, how := iam.From(ctx)
@@ -130,7 +130,7 @@ func (s Sources) mayTail(ctx context.Context, turnID string) (gone bool, err err
 		return false, NewRefusal("executor_tail", company)
 	}
 	first := authz.Decide(ctx, principal, authz.ActionSeatTrailRead, authz.Object{
-		Kind: authz.KindPerson, ID: turnID, Owner: unresolvedRunSeat, Unresolved: true,
+		Kind: authz.KindPerson, ID: turnID, Owner: authz.UnresolvedOwner, Unresolved: true,
 	}, s.Chart, s.clock())
 	switch {
 	case first.Allowed:
@@ -153,15 +153,6 @@ func (s Sources) mayTail(ctx context.Context, turnID string) (gone bool, err err
 	}
 	return false, s.mayRead(ctx, principal, authz.ActionSeatTrailRead, run.AgentHandle)
 }
-
-// unresolvedRunSeat is the owner a run nobody has resolved to its seat is
-// decided under. NOT EMPTY, because the owner-or-lead class refuses an empty
-// owner as unnamed before it reaches the arm that asks whether the caller
-// leads anybody; and NOT THE TURN ID, which has a seat handle's shape and so
-// could equal a caller's seat and read as their own record. Parentheses are
-// in neither a login's grammar nor a seat handle's, so nobody's login or seat
-// is ever this.
-const unresolvedRunSeat = "(unresolved)"
 
 // ExecutorBrowsers answers what state a seat's browser is in, from the run's
 // record the decision read: the one method this surface calls of
@@ -214,19 +205,19 @@ func (s Sources) executorBrowser(ctx context.Context, p Params) (any, error) {
 // browser's stream are made by, each answering from that record.
 //
 // [authz.ActionBrowserWatch] on the run's SEAT, which only the record names,
-// decided FIRST on an unresolved run ([unresolvedRunSeat]): an administrator is
-// admitted there, a caller who leads nobody is refused before anything is read,
-// and only one told to resolve has the record read and is decided on its seat
-// ([Sources.WatchDecision]). NOT mayTail's company-wide step: `audit.read` is
-// an assistant's read, so deciding it first would admit an administrator's
-// assistant to a verb no assistant takes.
+// decided FIRST on an unresolved run ([authz.UnresolvedOwner]): an
+// administrator is admitted there, a caller who leads nobody is refused before
+// anything is read, and only one told to resolve has the record read and is
+// decided on its seat ([Sources.WatchDecision]). NOT mayTail's company-wide
+// step: `audit.read` is an assistant's read, so deciding it first would admit
+// an administrator's assistant to a verb no assistant takes.
 func (s Sources) MayWatchBrowser(ctx context.Context, turnID string) (sandbox.PendingRun, bool, error) {
 	principal, how := iam.From(ctx)
 	if how == iam.Unknown {
 		return sandbox.PendingRun{}, false, unresolved(ctx, "executor_browser")
 	}
 	first := authz.Decide(ctx, principal, authz.ActionBrowserWatch, authz.Object{
-		Kind: authz.KindPerson, ID: turnID, Owner: unresolvedRunSeat, Unresolved: true,
+		Kind: authz.KindPerson, ID: turnID, Owner: authz.UnresolvedOwner, Unresolved: true,
 	}, s.Chart, s.clock())
 	switch {
 	case first.Allowed, errors.Is(first.Err, authz.ErrUnresolved):
