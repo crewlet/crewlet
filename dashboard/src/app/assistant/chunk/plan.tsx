@@ -100,12 +100,16 @@ import { accessApi, refusalWords } from "~/lib/seatAccess/api.ts";
 import {
   arm,
   busyOf,
+  checkedHere,
+  checkedWithinGap,
   claim,
   claimReread,
   failedOf,
+  FINISHED,
   guideAct,
   isOneShot,
   noteBusy,
+  noteChecked,
   noteFailed,
   noteSaved,
   noteWatching,
@@ -123,6 +127,7 @@ import {
   roundOf,
   runnerAct,
   runnerVersion,
+  runsAfterCheck,
   watchDelay,
   watchedLong,
   watchedOut,
@@ -298,9 +303,6 @@ const KEY_MISSING =
  * reduced motion keeps it.
  */
 const PHASE_MS = 700;
-
-/** The finished states whose body folds behind the step's title. */
-const FINISHED: ReadonlySet<AssistantPlanStepState> = new Set(["done", "not_needed", "skipped"]);
 
 /**
  * Where step `into` takes a file a browser step downloads: the slot the file is
@@ -927,6 +929,46 @@ export function Plan({
   }
 
   /**
+   * Check `step` before its browser run (ADR-0186): a step the check reads
+   * done, or on its way at the vendor, asks the person nothing, and one it
+   * leaves to do starts its run as the runner's next act, held by every gate
+   * an act is. A check the engine ran within its gap is read off the plan; a
+   * check refused starts nothing, and the step waits on Try again.
+   */
+  async function checkFirst(step: AssistantPlanStep) {
+    let at = send();
+    phaseAt.current = Date.now();
+    setLocal({ step: step.id, state: "checking" });
+    let answer: AssistantPlanCard | null = null;
+    let refused: string | null = null;
+    try {
+      answer = await call(
+        MOVE_ROUTE.check,
+        { ...versioned, step: step.id },
+        { id: cardId, opKey: newActOpID() },
+      );
+    } catch (err) {
+      if (err instanceof RestError && err.status === 429) {
+        at = send();
+        answer = await call("GET /assistant/cards/{id}/plan", null, { id: cardId }).catch(
+          () => null,
+        );
+      }
+      if (!answer) refused = refusalWords(err);
+    }
+    if (!alive.current) return;
+    setLocal((was) => (was?.step === step.id ? null : was));
+    if (answer) void take(answer, at, true);
+    const now = answer?.steps.find((s) => s.id === step.id);
+    noteChecked(
+      plan.plan_id,
+      step.id,
+      !answer?.stopped && now !== undefined && runsAfterCheck(now),
+    );
+    if (refused !== null) noteFailed(plan.plan_id, step.id, refused);
+  }
+
+  /**
    * Save the key the app holds for `step` where the plan names, through the
    * identity sheet's own save. SAVED, THE STEP STAYS THE RUNNER'S, saying it
    * saves, until the plan read after the save is drawn: the key is let go
@@ -951,6 +993,9 @@ export function Plan({
     switch (act.kind) {
       case "browser":
         inBrowser(step);
+        return;
+      case "check":
+        void checkFirst(step);
         return;
       case "save_key":
         void saveKey(step, act);
@@ -1111,6 +1156,7 @@ export function Plan({
       listed,
       saved: savedHere(plan.plan_id, s.id),
       watchedOut: watchedOut(plan.plan_id, watchKey(s), Date.now()),
+      checkedNow: checkedWithinGap(s, Date.now()) || checkedHere(plan.plan_id, s.id),
     };
   };
   const stateOf = (s: AssistantPlanStep): AssistantPlanStepState => {

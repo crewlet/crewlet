@@ -962,6 +962,12 @@ export const ASSISTANT_PLAN_RUNS_BY_ITSELF = 2;
  * applied, that no check confirms, before it asks the person, in milliseconds.
  */
 export const ASSISTANT_PLAN_WATCH_ASK_AFTER_MS = 600000;
+/**
+ * The least time between two checks of one step, in milliseconds: a check
+ * this recent is the step's state, so the runner starts a browser run on it
+ * without checking again.
+ */
+export const ASSISTANT_PLAN_CHECK_GAP_MS = 10000;
 
 /** A value the person copies to the vendor. */
 interface AssistantPlanCopy {
