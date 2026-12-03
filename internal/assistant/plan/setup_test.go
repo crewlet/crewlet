@@ -327,3 +327,39 @@ func TestEveryVendorStepOfAPlanOpensTheCompanysOwnPage(t *testing.T) {
 		}
 	}
 }
+
+// A STEP ITS REQUIREMENT'S CHECK DECIDES IS NEVER DONE ON A RUN'S WORD: a
+// browser run that ended done leaves the company reader's step current and
+// checking, a check older than the run changes nothing, a check after it that
+// still finds the reader missing fails the step, and only a check that reads
+// it done finishes it. A step with no check is still done by its run.
+// Mutation: let a run's done finish a checked step, as it did, and this fails.
+func TestABrowserRunNeverFinishesAStepItsCheckDecides(t *testing.T) {
+	t.Parallel()
+	in := play()
+	in.Setup.Requirements = googleplay.Requirements(&config.Company{Integrations: config.Integrations{
+		GooglePlay: &config.GooglePlay{Enabled: true}}})
+	in.Setup.Requirements = slices.Insert(in.Setup.Requirements, 1, play().Setup.Requirements[1])
+	const before, ran, after = "2026-01-02T10:00:00Z", "2026-01-02T10:05:00Z", "2026-01-02T10:06:00Z"
+	in.State = assistantdomain.PlanState{
+		Runs:   map[string]wire.PlanRun{"reader": {Outcome: wire.PlanRunDone, Said: "Invited.", At: ran}},
+		Checks: map[string]wire.PlanCheck{"reader": {Outcome: wire.PlanCheckMissing, Said: "Nothing yet.", At: before}},
+	}
+	card := plan.Build(in)
+	reader, _ := plan.Step(card, "reader")
+	if reader.State != wire.PlanChecking || reader.Run == nil || reader.Watch != wire.PlanWatchCheck {
+		t.Fatalf("after a run done, the reader = %s run %v watch %q, want checking by its check",
+			reader.State, reader.Run, reader.Watch)
+	}
+	if current, _ := plan.Current(card); current.ID != "reader" {
+		t.Fatalf("the current step is %q, want the reader's until its check reads it", current.ID)
+	}
+	in.State.Checks["reader"] = wire.PlanCheck{Outcome: wire.PlanCheckMissing, Said: "Nothing yet.", At: after}
+	if reader, _ = plan.Step(plan.Build(in), "reader"); reader.State != wire.PlanFailed {
+		t.Fatalf("a check after the run that finds it missing reads %s, want failed", reader.State)
+	}
+	in.State.Checks["reader"] = wire.PlanCheck{Outcome: wire.PlanCheckDone, Said: "It reaches 2 apps.", At: after}
+	if reader, _ = plan.Step(plan.Build(in), "reader"); reader.State != wire.PlanDone {
+		t.Fatalf("a check that reads it done leaves it %s, want done", reader.State)
+	}
+}

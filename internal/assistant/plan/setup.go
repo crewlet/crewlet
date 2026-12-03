@@ -51,6 +51,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -134,6 +135,9 @@ type step struct {
 	live bool
 	// guided is a guide step with no field, whose done the guide answers.
 	guided bool
+	// unconfirmed is a step its requirement's check decides, which a browser
+	// run said it did and no check has confirmed since.
+	unconfirmed bool
 }
 
 // Build is the plan in.
@@ -445,17 +449,26 @@ func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 	// A GUIDE STEP IS DONE ONCE A STEP AFTER IT IS: the steps run in order.
 	// THE LIVE SETUP WINS: a stored check decides only a step the engine
 	// cannot see (an identity not yet looked at, a guide step with no field).
-	// A BROWSER RUN'S VALIDATED END counts as the person's word does.
+	// A BROWSER RUN'S VALIDATED END counts as the person's word does, except
+	// on a step its requirement's check decides: there it is done in the
+	// browser, not confirmed, until a check after it says done (ADR-0186).
 	later := false
 	for i := len(steps) - 1; i >= 0; i-- {
 		s := &steps[i]
-		if c, ok := state.Checks[s.ID]; ok && !s.live && ((s.Field != "" && c.Outcome == wire.PlanCheckDone) ||
+		c, checked := state.Checks[s.ID]
+		if checked && !s.live && ((s.Field != "" && c.Outcome == wire.PlanCheckDone) ||
 			(s.Field == "" && c.Outcome == wire.PlanCheckAttested)) {
 			s.done = true
 		}
 		if r, ok := state.Runs[s.ID]; ok && s.Browser != nil {
 			s.Run = &r
-			s.done = s.done || (!s.live && r.Outcome.Finished())
+			switch {
+			case s.live || s.done:
+			case s.Field != "":
+				s.unconfirmed = r.Outcome.Finished() && (!checked || !checkedSince(c.At, r.At))
+			default:
+				s.done = r.Outcome.Finished()
+			}
 		}
 		if s.guided && s.required && later {
 			s.done = true
@@ -480,6 +493,9 @@ func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 			s.State = wire.PlanSkipped
 		case !s.required:
 			s.State = wire.PlanOptional
+		case s.unconfirmed:
+			// DONE IN THE BROWSER, NOT CONFIRMED: current, until its check reads it.
+			s.State, next = wire.PlanChecking, true
 		case s.Check != nil && s.Check.Outcome == wire.PlanCheckMissing:
 			s.State, next = wire.PlanFailed, true
 		case !next:
@@ -490,6 +506,17 @@ func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 		out = append(out, s.PlanStep)
 	}
 	return out
+}
+
+// checkedSince reports whether a check made at checkAt came after a run that
+// ended at runAt (both RFC 3339); a time that does not parse is never after.
+func checkedSince(checkAt, runAt string) bool {
+	c, err := time.Parse(time.RFC3339, checkAt)
+	if err != nil {
+		return false
+	}
+	r, err := time.Parse(time.RFC3339, runAt)
+	return err == nil && c.After(r)
 }
 
 // Step is the step of plan id names, false for none.
