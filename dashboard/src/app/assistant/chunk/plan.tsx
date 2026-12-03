@@ -60,12 +60,12 @@ import {
   ASSISTANT_PLAN_LABEL_REOPEN,
   ASSISTANT_PLAN_LABEL_RETRY,
   ASSISTANT_PLAN_LABEL_SHOW_FIELD,
-  ASSISTANT_PLAN_WATCH_ASK_AFTER_MS,
   type AssistantPlanBrowserIdentity,
   type AssistantPlanCard,
   type AssistantPlanMode,
   type AssistantPlanRun,
   type AssistantPlanStep,
+  type AssistantPlanStepRequest,
   type AssistantPlanStepState,
   type AssistantProposalCard,
 } from "~/contract/assistant.ts";
@@ -91,7 +91,7 @@ import {
   waitingFile,
   type HandedFile,
 } from "~/lib/desktop/handoff.ts";
-import { holdScope, type StepUpload } from "~/lib/desktop/scopes.ts";
+import { endScope, holdScope, type StepUpload } from "~/lib/desktop/scopes.ts";
 import type { CardHandlers } from "./blocks.tsx";
 import { openInApp, type InAppTarget } from "./openInApp.ts";
 import { OutsideCard } from "./outside.tsx";
@@ -115,24 +115,34 @@ import {
   PREPARE_AGAIN,
   proceededAt,
   proceededOn,
+  rearm,
   savedHere,
   sawDone,
   sawMarked,
   sawMarkOn,
   ranItsStep,
-  roundOf,
   runnerAct,
   runnerVersion,
   watchDelay,
   watchedLong,
   watchedOut,
   watchKey,
-  type AskAbout,
+  unclaim,
   type OneShot,
   type RunnerAct,
   type StepFacts,
 } from "./planRunner.ts";
-import { onTurnDone, onWritten } from "./session.ts";
+import {
+  claimedElsewhere,
+  claimedOn,
+  claimOf,
+  handBacks,
+  handedBack,
+  leaseRound,
+  startedOver,
+  turnedAway,
+} from "./planLease.ts";
+import { holdsMessages, onTurnDone, onWritten, useHoldsMessages } from "./session.ts";
 import { isOpen, type StopCause, type TurnView } from "./turn.ts";
 import { planWrittenAfterOf, TAINTED_STEP } from "./taint.ts";
 import {
@@ -177,6 +187,12 @@ const MOVE_ROUTE = {
   stop: "POST /assistant/cards/{id}/plan/stop",
   reopen: "POST /assistant/cards/{id}/plan/reopen",
   resume: "POST /assistant/cards/{id}/plan/resume",
+} as const;
+
+/** The runner's claim on a step's act, and its hand-back unstarted ([planLease.ts]). */
+const LEASE_ROUTE = {
+  claim: "POST /assistant/cards/{id}/plan/claim",
+  release: "POST /assistant/cards/{id}/plan/release",
 } as const;
 
 /**
@@ -252,6 +268,19 @@ const ASKING = "Ask Crewlet is preparing this from your goal.";
 /** What a watched step says once the runner asked how to go on with it. */
 const ASKED_HOW =
   "Ask Crewlet asks you in the chat how to go on, and Crewlet keeps checking until this is done.";
+
+/** Why a step the runner took waits after an answer kept turning its question away, naming the press that starts it. */
+const stillAnswering = (press: string): string =>
+  `An answer was still running in this conversation, so this step did not start. Press ${press} once it ends.`;
+
+/** What a step says that the runner took in another tab or window of the person's. */
+const TAKEN_ELSEWHERE = `Ask Crewlet started this step in another tab or window. Press ${ASSISTANT_PLAN_LABEL_CONTINUE} to start it here instead.`;
+
+/**
+ * Whether `act` runs only after a press made in this page view: a key's save,
+ * since the key is the desktop app's and no record of the plan covers it.
+ */
+const needsPress = (act: OneShot): boolean => act.kind === "save_key";
 
 /** Whether `s` is done because its browser run found it already so: drawn as the kit's Already so. */
 const alreadySo = (s: AssistantPlanStep): boolean =>
@@ -795,22 +824,13 @@ export function Plan({
     return target;
   }
 
-  /** The question a setup step's Do it asks. */
-  const doItQuestion = (step: AssistantPlanStep) =>
-    `Do the "${step.title}" step of the ${plan.title.replace(/^Set up /, "")} setup plan.`;
-  /** The question a goal step's Prepare asks. */
-  const prepareQuestion = (step: AssistantPlanStep) =>
-    `Prepare the "${step.title}" step of the plan "${plan.title}".`;
   /**
-   * The question the runner asks of a step in Crewlet that needs choices, or
-   * about a watched step its runs or its checks leave where it was.
+   * Ask Crewlet about `step` for `act`, in the engine's words (ADR-0186): the
+   * runner's own act, or the person's Prepare or Do it. Answers why the
+   * engine turned it away, null where it did not.
    */
-  const askQuestion = (step: AssistantPlanStep, about?: AskAbout) =>
-    about === "missing"
-      ? `The "${step.title}" step of the plan "${plan.title}" was done in my browser, but Crewlet's check since still reads it missing. Ask me one question with the recommended option first for how to go on.`
-      : about === "unconfirmed"
-        ? `The "${step.title}" step of the plan "${plan.title}" is still not confirmed after ${ASSISTANT_PLAN_WATCH_ASK_AFTER_MS / 60_000} minutes of checking. Ask me one question with the recommended option first for how to go on.`
-        : `Do the "${step.title}" step of the plan "${plan.title}" for my goal: prepare its change, or ask me one question where my goal does not settle it.`;
+  const askAbout = (step: AssistantPlanStep, act: AssistantPlanStepRequest["act"]) =>
+    on.askForPlan?.({ card_id: cardId, step: step.id, act }) ?? Promise.resolve(null);
 
   function doIt(step: AssistantPlanStep) {
     if (setup === null || !step.field || !step.value) return;
@@ -840,7 +860,9 @@ export function Plan({
       }
     };
     fill();
-    on.ask(doItQuestion(step));
+    void askAbout(step, "fill").then((refused) => {
+      if (refused && alive.current) setRefused(refused.sentence);
+    });
     if (phone) window.setTimeout(() => !panelOpen.current && control.toggle(), FILL_SHOWN_MS);
   }
 
@@ -871,9 +893,11 @@ export function Plan({
    * Start `step`'s run in the desktop app's browser: the app asks the person
    * to allow it (its own question is their consent, ADR-0186), then Ask
    * Crewlet works the step under the scope it gave. Asked before anything is
-   * awaited, so an older app that wants a press takes the press it came from.
+   * awaited, so an older app that wants a press takes the press it came from;
+   * the run starts once `taken` says the press and its claim were too, and
+   * the scope ends unused where they were not.
    */
-  function inBrowser(step: AssistantPlanStep) {
+  function inBrowser(step: AssistantPlanStep, act: OneShot, taken: Promise<boolean> | true = true) {
     const b = step.browser;
     const ask = on.askInBrowser;
     if (!b || !ask) return;
@@ -889,8 +913,13 @@ export function Plan({
     });
     const into = b.upload ? plan.steps.find((s) => s.id === b.upload) : undefined;
     const upload = into ? uploadOf(plan, into, setup) : null;
-    begun.then(
-      ({ scopeId }) => {
+    Promise.all([begun, taken]).then(
+      ([{ scopeId }, ok]) => {
+        if (!ok) {
+          noteBusy(plan.plan_id, step.id, null);
+          void endScope(scopeId);
+          return;
+        }
         holdScope({
           scopeId,
           kind: upload?.kind ?? setup ?? step.outside?.integration ?? "",
@@ -904,11 +933,16 @@ export function Plan({
               }
             : null,
         });
-        ask(
-          { card_id: cardId, step: step.id, scope_id: scopeId },
-          { plan_id: plan.plan_id, step: step.id },
-        );
         noteBusy(plan.plan_id, step.id, null);
+        void Promise.resolve(
+          ask(
+            { card_id: cardId, step: step.id, scope_id: scopeId },
+            { plan_id: plan.plan_id, step: step.id },
+          ),
+        ).then((refused) => {
+          if (refused?.code === "assistant_turn_running") void handBack(step, act);
+          else if (refused && alive.current) setRefused(refused.sentence);
+        });
       },
       (err: unknown) => {
         noteBusy(plan.plan_id, step.id, null);
@@ -950,30 +984,94 @@ export function Plan({
   function runAct(step: AssistantPlanStep, act: OneShot) {
     switch (act.kind) {
       case "browser":
-        inBrowser(step);
+        inBrowser(step, act);
         return;
       case "save_key":
         void saveKey(step, act);
         return;
       // THE RUNNER'S OWN QUESTIONS leave the composer as it is, and move no
       // page: the person's Do it fills the form beside the panel. One the
-      // engine turns away is said here, never put back in the composer.
+      // engine turns away is said here, never put back in the composer, and
+      // one turned away for an answer still running is asked again after it.
       case "prepare":
       case "fill":
       case "ask":
-        void Promise.resolve(
-          on.askForPlan?.(
-            act.kind === "fill"
-              ? doItQuestion(step)
-              : act.kind === "ask"
-                ? askQuestion(step, act.about)
-                : prepareQuestion(step),
-          ),
-        ).then((refused) => {
-          if (refused && alive.current) setRefused(refused);
-        });
+        void askAbout(step, act.kind === "ask" ? (act.about ?? "ask") : act.kind).then(
+          (refused) => {
+            if (refused?.code === "assistant_turn_running") void handBack(step, act);
+            else if (refused && alive.current) setRefused(refused.sentence);
+          },
+        );
         return;
     }
+  }
+
+  /**
+   * Claim `act` on `step` (planLease.ts), then take it. Refused, another view
+   * of the person's took it or the plan moved under it, and the plan is read
+   * again to say so; taken by a card no longer drawn, it is handed back
+   * unstarted. The claim's answer is not drawn: it says only what this view
+   * did, and the act's own run is drawn as it goes.
+   */
+  async function leased(step: AssistantPlanStep, act: OneShot) {
+    if (await claimed(step, act)) runAct(step, act);
+  }
+
+  /** Claim `act` on `step` ([leased]): true where this view took it and is still drawn. */
+  async function claimed(step: AssistantPlanStep, act: OneShot): Promise<boolean> {
+    try {
+      await call(
+        LEASE_ROUTE.claim,
+        { ...versioned, step: step.id, ...claimOf(act) },
+        { id: cardId, opKey: newActOpID() },
+      );
+    } catch (err) {
+      if (!alive.current) return false;
+      if (!(err instanceof RestError && err.status === 409)) {
+        noteFailed(
+          plan.plan_id,
+          step.id,
+          err instanceof RestError ? err.message : "This step could not be started.",
+        );
+      }
+      void reload();
+      return false;
+    }
+    if (alive.current) return true;
+    void release(step, act);
+    return false;
+  }
+
+  /** Hand `act`'s claim on `step` back unstarted; true where the engine took it back. */
+  async function release(step: AssistantPlanStep, act: OneShot): Promise<boolean> {
+    try {
+      await call(
+        LEASE_ROUTE.release,
+        { ...versioned, step: step.id, ...claimOf(act) },
+        { id: cardId, opKey: newActOpID() },
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The engine turned `act` on `step` away for an answer still running: it
+   * never started, so its claim goes back and the runner takes it again once
+   * no answer is open. Twice in a row with no answer in view, or a claim that
+   * cannot go back, and the step waits for the person's Try again.
+   */
+  async function handBack(step: AssistantPlanStep, act: OneShot) {
+    if (!turnedAway(plan.plan_id, step.id, holdsMessages()) || !(await release(step, act))) {
+      // A CHANGE KEEPS ITS OWN BUTTONS, so the card says which one starts it.
+      if (act.kind === "prepare") setRefused(stillAnswering(ASSISTANT_PLAN_LABEL_PREPARE));
+      else if (act.kind === "fill") setRefused(stillAnswering(ASSISTANT_PLAN_LABEL_DO_IT));
+      else noteFailed(plan.plan_id, step.id, stillAnswering(ASSISTANT_PLAN_LABEL_RETRY));
+      return;
+    }
+    handedBack(plan.plan_id, step.id);
+    unclaim(plan.plan_id, step.id, leaseRound(act));
   }
 
   /**
@@ -1018,11 +1116,24 @@ export function Plan({
    * took it, since the engine starts no held step either.
    */
   function resume(step: AssistantPlanStep, act: OneShot) {
-    afterLift(step, () => {
+    const held = waits(step) || sawMarkOn(plan.plan_id, step.id);
+    // THE PRESS CLEARS THE STEP'S HOLD AND ITS CLAIM on the plan, held or
+    // not, so this view may claim its act once more.
+    const taken = move("resume", step.id).then(async (took) => {
+      if (!took || !alive.current) return false;
       focusTo.current = "step";
       arm(plan.plan_id, { own: [step.id] });
-      if (claim(plan.plan_id, step.id, waits(step), roundOf(act))) runAct(step, act);
+      startedOver(plan.plan_id, step.id);
+      return (
+        claim(plan.plan_id, step.id, waits(step), leaseRound(act), needsPress(act)) &&
+        (await claimed(step, act))
+      );
     });
+    // A BROWSER STEP ASKS THE APP AT THE PRESS ITSELF ([inBrowser]), unless
+    // the step is held: the engine starts no held step, so the app is asked
+    // once the engine took the press.
+    if (act.kind === "browser" && !held) inBrowser(step, act, taken);
+    else void taken.then((ok) => ok && runAct(step, act));
   }
 
   /**
@@ -1203,28 +1314,41 @@ export function Plan({
   const oneShot = act !== null && isOneShot(act) ? act : null;
   // A ONE-SHOT ACTION RUNS ONCE, as its step becomes current after the
   // person's press, and again only at a press for that step; never while its
-  // run or its change is under way.
+  // run or its change is under way, nor while the conversation's answer is
+  // open, which would turn its question away.
+  const holds = useHoldsMessages();
   const idle =
     current !== undefined &&
     pressing === 0 &&
+    !holds &&
     !running(current) &&
     lineOf(current) === undefined &&
     stateOf(current) !== "in_progress";
+  // AN ACT HANDED BACK is a new try of the same act, in the same round.
   const actKey =
-    oneShot && idle ? `${current!.id}\u0000${oneShot.kind}\u0000${roundOf(oneShot)}` : null;
+    oneShot && idle
+      ? `${current!.id}\u0000${leaseRound(oneShot)}\u0000${handBacks(plan.plan_id, current!.id)}`
+      : null;
+  // THE CHOICE THE ENGINE RECORDED arms this view as the press did the one it
+  // was made in: a reload, or another tab, goes on with the plan.
+  const recorded = auto && !plan.stopped && (plan.proceeded ?? 0) > 0;
   useEffect(() => {
-    if (
-      actKey === null ||
-      !current ||
-      !oneShot ||
-      !claim(plan.plan_id, current.id, waits(current), roundOf(oneShot))
-    ) {
+    if (recorded) rearm(plan.plan_id);
+  }, [recorded, plan.plan_id]);
+  useEffect(() => {
+    if (actKey === null || !current || !oneShot) return;
+    const round = leaseRound(oneShot);
+    // TAKEN ALREADY, by this view or another: it runs again only at a press.
+    if (claimedOn(current, oneShot)) {
+      claim(plan.plan_id, current.id, waits(current), round, needsPress(oneShot));
       return;
     }
-    runAct(current, oneShot);
+    if (claim(plan.plan_id, current.id, waits(current), round, needsPress(oneShot))) {
+      void leased(current, oneShot);
+    }
     // `current` and `oneShot` are this render's; the key alone decides an act.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [actKey, plan.plan_id]);
+  }, [actKey, plan.plan_id, recorded]);
   // A WATCHED STEP IS LOOKED AT on its schedule while the person can see it:
   // a step with a check by its check, which reads as checking until its
   // answer is drawn, and a key step whose key was saved here by reading the
@@ -1430,6 +1554,7 @@ export function Plan({
       failed,
       held: waits(s) || sawMarkOn(plan.plan_id, s.id),
       changed: waits(s) ? changedAfter(plan, s.id) : undefined,
+      elsewhere: oneShot !== null && claimedOn(s, oneShot) && claimedElsewhere(s),
       // A PRESS PICKS THE STEP UP where nothing is about to: a step held for
       // it, before any press in this page view, after a refusal, or a round
       // that already ran it.
@@ -1437,7 +1562,7 @@ export function Plan({
         oneShot &&
         again &&
         idle &&
-        (!mayRun(plan.plan_id, s.id, waits(s), roundOf(oneShot)) || failed)
+        (!mayRun(plan.plan_id, s.id, waits(s), leaseRound(oneShot), needsPress(oneShot)) || failed)
           ? {
               label:
                 failed || undone || again !== oneShot
@@ -1570,7 +1695,14 @@ export function Plan({
                     check: () => void move("check", s.id),
                     reread: () => void rereadStep(s),
                     skip: () => void move("skip", s.id),
-                    prepare: () => pressChange(s, () => on.ask(prepareQuestion(s))),
+                    prepare: () =>
+                      pressChange(
+                        s,
+                        () =>
+                          void askAbout(s, "prepare").then((refused) => {
+                            if (refused && alive.current) setRefused(refused.sentence);
+                          }),
+                      ),
                     approve: (proposal) => approve(proposal, s),
                     reopen: () => again(s),
                   }}
@@ -1753,6 +1885,8 @@ interface StepRunner {
   changed: string | undefined;
   /** The person's press that picks the step up (Continue, Try again), where one is needed. */
   resume: { label: string; press: () => void } | undefined;
+  /** Another tab or window of the person's took the step's act. */
+  elsewhere: boolean;
 }
 
 function ActionRow({ children }: { children: ReactNode }) {
@@ -2205,6 +2339,9 @@ function RunnerStep({
         </ActionRow>
       )}
       {runner.busy && <Caption tone="secondary">{runner.busy}</Caption>}
+      {runner.elsewhere && runner.resume && !runner.failed && (
+        <Caption tone="secondary">{TAKEN_ELSEWHERE}</Caption>
+      )}
       {runner.failed && (
         <Callout variant="warning" title="Not done" live="polite">
           {runner.failed}

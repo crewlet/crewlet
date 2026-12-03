@@ -60,6 +60,7 @@ import { DiffView } from "~/components/DiffView.tsx";
 import {
   type AssistantBriefAction,
   type AssistantBrowserRequest,
+  type AssistantPlanStepRequest,
   type AssistantBriefPoint,
   type AssistantBriefCard,
   type AssistantCardEvent,
@@ -95,6 +96,7 @@ import {
   proposalOf,
   usedBrowser,
   type ProposalLocal,
+  type SendRefusal,
   type StopCause,
   type TurnPhase,
   type TurnView,
@@ -590,13 +592,16 @@ export interface CardHandlers extends ProposalHandlers {
    * Work one outside plan step in the desktop browser (ADR-0186), drawn inside
    * that step; absent where the drawer cannot ask one.
    */
-  askInBrowser?: (request: AssistantBrowserRequest, step: AssistantTurnBrowser) => void;
+  askInBrowser?: (
+    request: AssistantBrowserRequest,
+    step: AssistantTurnBrowser,
+  ) => Promise<SendRefusal | null>;
   /**
-   * Ask a plan's own question (its runner preparing a change): the
-   * composer's draft and attachments stay, and the answer is why the engine
-   * turned it away (null where it did not); absent where only `ask` is.
+   * Ask a plan's own question about one of its steps, in the engine's words:
+   * the composer's draft and attachments stay, and the answer is why the
+   * engine turned it away (null where it did not); absent where only `ask` is.
    */
-  askForPlan?: (question: string) => Promise<string | null>;
+  askForPlan?: (request: AssistantPlanStepRequest) => Promise<SendRefusal | null>;
   /**
    * End a plan step's browser run its plan took back (Walk me through it, or
    * the plan stopped): the app's page there ends, and the run is drawn stopped.
