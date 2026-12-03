@@ -12,6 +12,8 @@
  *
  *     sending            --accepted-->            thinking
  *     sending            --refused-->             refused
+ *     sending            --withdrawn-->           gone: an answer was running, so it waits
+ *                                                 to go next (`session.ts`'s queue)
  *     thinking, working  --step-->                working
  *     thinking, working  --proposal card-->       awaiting_approval
  *     thinking, working  --action, confirm none-> applying
@@ -273,6 +275,7 @@ export type TurnEvent =
   | { type: "created"; id: string; title: string }
   | { type: "accepted"; key: string; turnId: string; afterSeq: number }
   | { type: "refused"; key: string; refusal: SendRefusal }
+  | { type: "withdrawn"; key: string }
   | { type: "frame"; frame: AssistantNarrowFrame }
   | { type: "stream"; state: StreamState; since: number | null }
   | { type: "fault"; fault: Exclude<ConversationFault, null> }
@@ -695,6 +698,13 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
         (t) => t.key === event.key && t.phase === "sending",
         (t) => ({ ...t, phase: "refused", refusal: event.refusal }),
       );
+    case "withdrawn": {
+      // A QUESTION THE ENGINE TURNED AWAY FOR AN ANSWER STILL RUNNING leaves the
+      // thread rather than standing after it as a refusal, which made the
+      // running turn read as over (`openTurn` reads the last turn alone).
+      const turns = view.turns.filter((t) => t.key !== event.key || t.phase !== "sending");
+      return turns.length === view.turns.length ? view : { ...view, turns };
+    }
     case "frame": {
       const { frame } = event;
       const withTitle =

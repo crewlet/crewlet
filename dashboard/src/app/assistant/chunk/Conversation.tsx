@@ -43,6 +43,13 @@
  * Enter sends and Shift with Enter adds a line (the kit's composer, IME
  * safe). Escape in the composer stops a running answer before anything else
  * hears it. Up in an empty composer brings back the last question.
+ *
+ * # A message sent while an answer is at work
+ *
+ * It waits as the conversation's next message, drawn after the thread with
+ * what becomes of it ([QueuedBubble]), and goes once the answer ends
+ * (`session.ts`). While the answer works, Send queues the words in the box and
+ * Stop stands in for it only while the box is empty.
  */
 
 import {
@@ -121,13 +128,16 @@ import type { AssistantModelProblem, AssistantUnavailable, AttachClosed } from "
 import type { InAppTarget } from "./openInApp.ts";
 import {
   approve,
+  ask as askMessage,
   decline,
   deleteConversation,
   deleteRefusal,
+  holdsMessages,
   markOpened,
   newConversation,
   openConversation,
   pageMoved,
+  queueRefusal,
   reconnect,
   renameConversation,
   recordRestore,
@@ -138,17 +148,22 @@ import {
   undoAction,
   useConversation,
   useOpenedCards,
+  useQueued,
 } from "./session.ts";
 import { AskComposer, useDraftBox, type DraftBox } from "./AskComposer.tsx";
 import { ATTACH_ACCEPT, ATTACH_HINT, useAttachments } from "./attachments.ts";
 import { prepareAgainQuestion } from "./blocks.tsx";
 import { Home } from "./Home.tsx";
+import { QueuedBubble, QUEUED_WORDS } from "./Queued.tsx";
 import { Thread } from "./Thread.tsx";
 import { bouncedOf, locksTheBox, waitLeft } from "./bounce.ts";
 import { openTurn, stoppable, type ConversationView, type Opening } from "./turn.ts";
 
 /** Send's words, with Stop named for what it ends: the answer, not the conversation. */
 const SEND_LABELS = { send: "Send", stop: "Stop answering" } as const;
+
+/** What Send says while an answer works: the words go when it ends. */
+const QUEUE_TITLE = "Send when the current answer ends";
 
 /** Ask Crewlet's page, where every conversation is listed. */
 export const ASK_PAGE_PATH: readonly string[] = ["ask"];
@@ -195,6 +210,10 @@ interface Ask {
   /** Why no question can be sent now, or undefined where one can. */
   disabledReason: string | undefined;
   stoppable: boolean;
+  /** The message waiting to go once the answer ends, or null. */
+  queued: ReturnType<typeof useQueued>;
+  /** The composer's images uploaded and ready to go with the next message. */
+  readyImages: number;
   stopTitle: string;
   /** The key of the refused turn whose question is back in the box, or null. */
   inBox: string | null;
@@ -284,6 +303,7 @@ export function AskProvider({
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [deleteFailed, setDeleteFailed] = useState<string | null>(null);
   const opened = useOpenedCards();
+  const waiting = useQueued();
   const running = openTurn(view);
   // THE SHELL'S ONE CLOCK, as every relative time on screen reads it: an
   // answer that ended between two ticks of a clock of its own read "in 1s".
@@ -365,17 +385,29 @@ export function AskProvider({
   }, [asked]);
 
   // A QUESTION CARRIES THE IMAGES IN THE COMPOSER, or, asked again by Try
-  // again, the ones it was first sent with.
+  // again, the ones it was first sent with. One that cannot join the message
+  // already waiting stays in the box, which says why.
   const { take } = attachments;
+  const ready = attachments.drafts.filter((d) => d.state === "ready" && d.file).length;
   const ask = useCallback(
     (text: string, again?: readonly AssistantFileRef[]) => {
       const question = text.trim();
       if (question === "" || !questionFits(question)) return;
+      const refused = queueRefusal(question, again?.length ?? ready);
+      if (refused !== null) {
+        announce(refused);
+        return;
+      }
       draft.write("");
       setAsked((n) => n + 1);
-      void send(question, attached, again ?? take(), "ask");
+      const outcome = askMessage({
+        text: question,
+        page: attached,
+        attachments: [...(again ?? take())],
+      });
+      if (outcome === "queued") announce(`Queued. ${QUEUED_WORDS}.`);
     },
-    [attached, take, draft],
+    [attached, take, draft, ready],
   );
   // A PLAN STEP IN THE DESKTOP BROWSER carries no question of the person's:
   // the engine words it from the step, and the run is drawn inside that step.
@@ -505,6 +537,8 @@ export function AskProvider({
     attachments,
     disabledReason,
     stoppable: canStop,
+    queued: waiting,
+    readyImages: ready,
     stopTitle,
     inBox,
     opened,
@@ -681,6 +715,9 @@ export function AskThread({
             onReconnect={reconnect}
           />
         )}
+        {a.queued ? (
+          <QueuedBubble conversation={a.view.id} message={a.queued} turn={openTurn(a.view)} />
+        ) : null}
       </RecoveringBoundary>
       {a.view.deleted ? (
         <Callout
@@ -878,26 +915,32 @@ export function AskFoot() {
               Attach image
             </FilePickButton>
           }
-          trailing={(text) => (
-            <SendButton
-              mode={a.stoppable ? "stop" : "send"}
-              labels={SEND_LABELS}
-              title={a.stoppable ? a.stopTitle : undefined}
-              onPress={a.stoppable ? () => void stop() : () => a.ask(text)}
-              disabledReason={
-                a.stoppable
-                  ? openTurn(a.view)?.stopping
-                    ? "Stopping"
-                    : undefined
-                  : (disabledReason ??
-                    (text.trim() === ""
-                      ? "Type a question first"
-                      : attachments.uploading
-                        ? "Images are still uploading"
-                        : undefined))
-              }
-            />
-          )}
+          trailing={(text) => {
+            // STOP WHILE THE BOX IS EMPTY, SEND WHILE IT HOLDS WORDS: a pointer
+            // queues a message exactly as Enter does, and Escape still stops.
+            const stops = a.stoppable && text.trim() === "";
+            const queues = holdsMessages();
+            return (
+              <SendButton
+                mode={stops ? "stop" : "send"}
+                labels={SEND_LABELS}
+                title={stops ? a.stopTitle : queues ? QUEUE_TITLE : undefined}
+                onPress={stops ? () => void stop() : () => a.ask(text)}
+                disabledReason={
+                  stops
+                    ? openTurn(a.view)?.stopping
+                      ? "Stopping"
+                      : undefined
+                    : (disabledReason ??
+                      (text.trim() === ""
+                        ? "Type a question first"
+                        : attachments.uploading
+                          ? "Images are still uploading"
+                          : (queueRefusal(text, a.readyImages) ?? undefined)))
+                }
+              />
+            );
+          }}
         />
       </FileDrop>
       <Text as="p" variant="caption" tone="tertiary" className="assistant-disclaimer">

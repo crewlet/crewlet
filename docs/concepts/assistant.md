@@ -129,6 +129,8 @@ Only you can approve your proposals, signed in as yourself. Ask Crewlet cannot, 
 
 Select **Stop** (or `Esc`) to stop a running answer. Stopping changes nothing: a proposal it had prepared is declined.
 
+**A message sent while an answer runs waits for it.** It is shown at once after the answer, marked **Sends when the current answer ends**, and goes by itself as the conversation's next message once that answer ends, carrying the images it was sent with, and the page it was sent from while that page is still on screen. One message waits at a time: another sent meanwhile is added to it, in order, so no words are thrown away. While it waits you can **Edit** it (it waits until you save), **Cancel** it, or send it at once with **Stop and send now**. While the answer waits on you (a change to approve, a page handed to you), the message never answers it: it stays waiting, and **Send now** sends it past that answer as a new question would, leaving the change yours to approve until it expires. The waiting message is kept in the browser tab, like what you type in the box, so a reload drops it.
+
 The panel head has **New conversation**, **Conversations** (recent ones, with **Rename** and **Delete**, which deletes the open one for good after you confirm), **Open in full page** and **Close**. The page lists every conversation, each with a menu of **Rename** and **Delete**. One answer runs at a time per conversation.
 
 A conversation is named from its first question. Search by title; rename to one line of up to 60 characters; a name you give is kept and never overwritten.

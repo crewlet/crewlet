@@ -1,0 +1,605 @@
+/**
+ * A message the person sends while an answer is at work is kept, never
+ * refused: drawn after the thread as waiting, sent once the answer ends,
+ * stopped for, edited or withdrawn by the person, and never an answer to what
+ * the turn waits on. The engine's own refusal of a second turn (409
+ * `assistant_turn_running`) becomes the waiting message too.
+ *
+ * Mutation: post the person's message whatever the turn's state (the drawer
+ * before the queue), and every case here fails.
+ */
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { LayerHost, ToastProvider } from "@crewlethq/ui";
+
+import { AppAnnouncer } from "~/app/announcer.tsx";
+import { repoRoot } from "~/test/engineFiles.ts";
+import { Router } from "~/app/router.tsx";
+import { ClientContext } from "~/lib/store-hooks.ts";
+import { FrameReadings } from "~/app/Shell.tsx";
+import { LiveSocket, Store } from "~/protocol/index.ts";
+import { withDerived } from "~/test/org.ts";
+import { ASSISTANT_INPUT_MAX_RUNES } from "~/contract/assistant.ts";
+import { resetPageContextForTest, setFramePage } from "../context.ts";
+import { Drawer } from "./Drawer.tsx";
+import { conversation, newConversation, openConversation, resetSessionForTest } from "./session.ts";
+
+const CONVERSATION = "403212ed-5a4a-586d-8af6-c62411a17c2f";
+/** The golden's turn, which parks on a change for the person to approve. */
+const FIRST_TURN = "3db96f52-a891-5953-9735-0ae522cf6347";
+const SECOND_TURN = "9a0c6f1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b";
+/** A turn another tab started, which this one learns of only by reading the conversation. */
+const ELSEWHERE_TURN = "5d1f7c2a-0b4e-4c3d-9a8b-7e6f5d4c3b2a";
+const GOLDEN = readFileSync(
+  join(repoRoot(), "internal/assistant/wire/testdata/frames.sse"),
+  "utf8",
+);
+const PARKS = GOLDEN.split("\n\n")
+  .filter((block) => block.includes(`${FIRST_TURN}.`))
+  .map((block) => `${block}\n\n`)
+  .join("");
+
+const FOLLOW_UP = "Add a step for the release notes";
+
+beforeEach(() => {
+  resetSessionForTest();
+  resetPageContextForTest();
+  sessionStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+const streamOf = (turn: string) => `/assistant/conversations/${CONVERSATION}/stream?turn=${turn}`;
+
+/** One frame of `turn` as the engine writes it. */
+function frame(turn: string, seq: number, kind: string, body: Record<string, unknown>): string {
+  const data = {
+    v: 3,
+    conversation_id: CONVERSATION,
+    turn_id: turn,
+    seq,
+    at: `2026-10-24T09:41:0${seq}.0Z`,
+    kind,
+    ...body,
+  };
+  return `id: ${turn}.${seq}\nevent: ${kind}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+/** The `done` that ends `turn` for good. */
+const completed = (turn: string, seq = 1) =>
+  frame(turn, seq, "done", { done: { state: "completed", duration_ms: 10, steps: 0 } });
+
+interface EngineOptions {
+  /** How the engine answers the nth question, where not with a new turn. */
+  question?: (n: number) => Response | Promise<Response> | null;
+  /** How it answers a stop. */
+  stop?: () => Response;
+  /** The conversation, as a read of it answers. */
+  transcript?: () => unknown;
+  /** Settles when the engine answers the conversation's creation. */
+  created?: Promise<void>;
+}
+
+/**
+ * The engine: every request recorded, each question a new turn whose stream
+ * stays open until the case writes to it.
+ */
+function engine(options: EngineOptions = {}) {
+  const sent: { url: string; init: RequestInit }[] = [];
+  const streams = new Map<string, ReadableStreamDefaultController<Uint8Array>>();
+  let questions = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init: RequestInit) => {
+      sent.push({ url, init });
+      const at = new URL(url);
+      if (at.pathname === "/assistant/conversations" && init.method === "POST") {
+        await options.created;
+        const now = "2026-10-24T09:41:00Z";
+        return json(
+          {
+            conversation: {
+              id: CONVERSATION,
+              title: "",
+              created_at: now,
+              updated_at: now,
+              last_activity_at: now,
+            },
+          },
+          201,
+        );
+      }
+      if (at.pathname.endsWith("/turns")) {
+        questions += 1;
+        const answer = options.question?.(questions) ?? null;
+        if (answer) return answer;
+        const turn = questions === 1 ? FIRST_TURN : SECOND_TURN;
+        return json({ turn_id: turn, stream_url: streamOf(turn), after_seq: 0 }, 202);
+      }
+      if (at.pathname.endsWith("/stop")) {
+        return options.stop?.() ?? json({ state: "stopped" });
+      }
+      if (at.pathname.endsWith("/stream")) {
+        const turn = at.searchParams.get("turn")!;
+        return new Response(
+          new ReadableStream<Uint8Array>({ start: (c) => void streams.set(turn, c) }),
+          { status: 200, headers: { "Content-Type": "text/event-stream" } },
+        );
+      }
+      if (at.pathname === `/assistant/conversations/${CONVERSATION}` && options.transcript) {
+        return json(options.transcript());
+      }
+      return json({ error: "not_found" }, 404);
+    }),
+  );
+  const questionsSent = () =>
+    sent
+      .filter((r) => new URL(r.url).pathname.endsWith("/turns"))
+      .map((r) => (JSON.parse(String(r.init.body)) as { input: { text: string } }).input.text);
+  /** Write frames to `turn`'s stream, once the drawer reads it. */
+  const write = async (turn: string, text: string) => {
+    await waitFor(() => expect(streams.has(turn)).toBe(true));
+    await act(async () => {
+      streams.get(turn)!.enqueue(new TextEncoder().encode(text));
+    });
+  };
+  return { sent, questionsSent, write };
+}
+
+function mount(onClose: () => void = () => {}) {
+  const store = new Store();
+  store.applyOrg(withDerived({ name: "Nimbus", roles: [] }));
+  const socket = new LiveSocket(store);
+  (socket as unknown as { query: () => Promise<unknown> }).query = () => Promise.resolve({});
+  return render(
+    <ClientContext.Provider value={{ store, socket }}>
+      <Router>
+        <FrameReadings>
+          <ToastProvider>
+            <LayerHost>
+              <AppAnnouncer />
+              <Drawer
+                unavailable={null}
+                model={null}
+                attach={null}
+                admin={false}
+                onClose={onClose}
+                initialFocus="composer"
+                name="Ada Lovelace"
+                shape="column"
+              />
+            </LayerHost>
+          </ToastProvider>
+        </FrameReadings>
+      </Router>
+    </ClientContext.Provider>,
+  );
+}
+
+const box = () => screen.getByRole("textbox", { name: "Ask Crewlet" }) as HTMLTextAreaElement;
+
+async function ask(text: string) {
+  fireEvent.change(box(), { target: { value: text } });
+  await act(async () => {
+    fireEvent.keyDown(box(), { key: "Enter" });
+  });
+}
+
+/** The waiting message's bubble, or null. */
+const waiting = () => screen.queryByRole("article", { name: "Your waiting message" });
+
+/** Ask a first question, and wait until its answer is at work. */
+async function answering(onClose?: () => void) {
+  const drawn = mount(onClose);
+  await ask("Draft the release checklist");
+  await waitFor(() => expect(conversation().turns[0]?.phase).toBe("thinking"));
+  return drawn;
+}
+
+test("a follow-up sent while an answer runs waits in the thread, and goes once the answer ends", async () => {
+  const engineNow = engine();
+  await answering();
+
+  await ask(FOLLOW_UP);
+  // KEPT, NOT POSTED: the answer still holds the conversation.
+  expect(engineNow.questionsSent()).toEqual(["Draft the release checklist"]);
+  const bubble = waiting()!;
+  expect(bubble.textContent).toContain(FOLLOW_UP);
+  expect(bubble.textContent).toContain("Sends when the current answer ends");
+  expect(box().value).toBe("");
+  // THE ANSWER STILL READS AS AT WORK: no refusal stands after it.
+  expect(screen.queryByText(/still running/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Stop answering" })).toBeDefined();
+
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() =>
+    expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", FOLLOW_UP]),
+  );
+  await waitFor(() => expect(conversation().turns[1]?.id).toBe(SECOND_TURN));
+  expect(waiting()).toBeNull();
+});
+
+test("a second message joins the waiting one in order, and one that cannot fit stays in the box", async () => {
+  const engineNow = engine();
+  await answering();
+
+  await ask("First, the checklist");
+  await ask("then the release notes");
+  expect(waiting()!.textContent).toContain("First, the checklist\n\nthen the release notes");
+
+  // TOO LONG TO JOIN: the words stay in the box, and Send says why.
+  const long = "x".repeat(ASSISTANT_INPUT_MAX_RUNES - 10);
+  await ask(long);
+  expect(box().value).toBe(long);
+  expect(screen.getByRole("button", { name: "Send" }).getAttribute("aria-disabled")).toBe("true");
+
+  fireEvent.change(box(), { target: { value: "" } });
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() => expect(engineNow.questionsSent()).toHaveLength(2));
+  expect(engineNow.questionsSent()[1]).toBe("First, the checklist\n\nthen the release notes");
+});
+
+test("a waiting message never answers the change its turn waits on, and goes past it only when asked", async () => {
+  const engineNow = engine();
+  await answering();
+  await ask(FOLLOW_UP);
+
+  // THE TURN PARKS ON A CHANGE FOR THE PERSON: the message stays waiting, and
+  // nothing is approved, declined, stopped or asked on its behalf.
+  await engineNow.write(FIRST_TURN, PARKS);
+  await waitFor(() => expect(conversation().turns[0]?.phase).toBe("awaiting_approval"));
+  const decided = () =>
+    engineNow.sent.filter((r) => /\/(approve|decline|stop)$/.test(new URL(r.url).pathname));
+  expect(engineNow.questionsSent()).toHaveLength(1);
+  expect(decided()).toEqual([]);
+  const bubble = waiting()!;
+  expect(within(bubble).queryByRole("button", { name: "Stop and send now" })).toBeNull();
+
+  // SEND NOW goes past the waiting turn, as a new question does; the change
+  // stays the person's to decide.
+  await act(async () => {
+    fireEvent.click(within(bubble).getByRole("button", { name: "Send now" }));
+  });
+  await waitFor(() => expect(engineNow.questionsSent()).toEqual([expect.any(String), FOLLOW_UP]));
+  expect(decided()).toEqual([]);
+});
+
+test("Stop and send now stops the answer, then sends the waiting message", async () => {
+  const engineNow = engine();
+  await answering();
+  await ask(FOLLOW_UP);
+
+  await act(async () => {
+    fireEvent.click(within(waiting()!).getByRole("button", { name: "Stop and send now" }));
+  });
+  await waitFor(() => expect(engineNow.questionsSent()).toHaveLength(2));
+  const paths = engineNow.sent.map((r) => new URL(r.url).pathname);
+  const stopped = paths.findIndex((p) => p === `/assistant/turns/${FIRST_TURN}/stop`);
+  expect(stopped).toBeGreaterThan(-1);
+  expect(stopped).toBeLessThan(paths.lastIndexOf(`/assistant/conversations/${CONVERSATION}/turns`));
+  expect(conversation().turns[0]?.phase).toBe("stopped");
+  expect(engineNow.questionsSent()[1]).toBe(FOLLOW_UP);
+});
+
+test("a stop the engine refuses leaves the message waiting", async () => {
+  const engineNow = engine({ stop: () => json({ error: "unavailable" }, 503) });
+  await answering();
+  await ask(FOLLOW_UP);
+
+  await act(async () => {
+    fireEvent.click(within(waiting()!).getByRole("button", { name: "Stop and send now" }));
+  });
+  await waitFor(() =>
+    expect(engineNow.sent.some((r) => new URL(r.url).pathname.endsWith("/stop"))).toBe(true),
+  );
+  await act(async () => {});
+  expect(engineNow.questionsSent()).toHaveLength(1);
+  expect(waiting()).not.toBeNull();
+});
+
+test("Cancel removes the waiting message, which is never sent", async () => {
+  const engineNow = engine();
+  await answering();
+  await ask(FOLLOW_UP);
+
+  await act(async () => {
+    fireEvent.click(within(waiting()!).getByRole("button", { name: "Cancel the waiting message" }));
+  });
+  expect(waiting()).toBeNull();
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() => expect(conversation().turns[0]?.phase).toBe("completed"));
+  await act(async () => {});
+  expect(engineNow.questionsSent()).toHaveLength(1);
+});
+
+test("an edit changes the words that go, and the message waits while it is open", async () => {
+  const engineNow = engine();
+  await answering();
+  await ask(FOLLOW_UP);
+
+  await act(async () => {
+    fireEvent.click(within(waiting()!).getByRole("button", { name: "Edit" }));
+  });
+  const field = screen.getByRole("textbox", { name: "Your waiting message" });
+  fireEvent.change(field, { target: { value: "Create the app on the Apps page" } });
+
+  // THE ANSWER ENDS MID-EDIT: nothing goes until the person saves.
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() => expect(conversation().turns[0]?.phase).toBe("completed"));
+  await act(async () => {});
+  expect(engineNow.questionsSent()).toHaveLength(1);
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  });
+  await waitFor(() =>
+    expect(engineNow.questionsSent()).toEqual([
+      "Draft the release checklist",
+      "Create the app on the Apps page",
+    ]),
+  );
+});
+
+/** The conversation as another tab left it: its own question's answer still running. */
+const runningElsewhere = (open: boolean) => () => {
+  const at = "2026-10-24T09:41:00Z";
+  return {
+    conversation: {
+      id: CONVERSATION,
+      title: "Release",
+      created_at: at,
+      updated_at: at,
+      last_activity_at: at,
+    },
+    messages: [
+      {
+        id: "m1",
+        turn_id: FIRST_TURN,
+        role: "user",
+        text: "Draft the release checklist",
+        created_at: at,
+      },
+      {
+        id: "m2",
+        turn_id: ELSEWHERE_TURN,
+        role: "user",
+        text: "Asked in another tab",
+        created_at: at,
+      },
+    ],
+    steps: [],
+    cards: [],
+    open_turn: open
+      ? {
+          turn_id: ELSEWHERE_TURN,
+          state: "running",
+          stream_url: streamOf(ELSEWHERE_TURN),
+          after_seq: 0,
+        }
+      : null,
+    audit_reads: [],
+    turns: [
+      { turn_id: FIRST_TURN, state: "completed" },
+      { turn_id: ELSEWHERE_TURN, state: open ? "running" : "completed" },
+    ],
+  };
+};
+
+const turnRunning = () =>
+  json(
+    {
+      error: "assistant_turn_running",
+      message: "Ask Crewlet is still working on this conversation.",
+    },
+    409,
+  );
+
+test("an answer started elsewhere turns the message into the waiting one, sent when that answer ends", async () => {
+  const engineNow = engine({
+    question: (n) => (n === 2 ? turnRunning() : null),
+    transcript: runningElsewhere(true),
+  });
+  await answering();
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() => expect(conversation().turns[0]?.phase).toBe("completed"));
+
+  // THE ENGINE SAYS AN ANSWER RUNS that this tab never saw: the words wait,
+  // and the conversation is read again to follow that answer.
+  await ask(FOLLOW_UP);
+  await waitFor(() => expect(waiting()).not.toBeNull());
+  expect(screen.queryByText(/still running/)).toBeNull();
+  await waitFor(() =>
+    expect(conversation().turns.map((t) => t.id)).toEqual([FIRST_TURN, ELSEWHERE_TURN]),
+  );
+  expect(engineNow.questionsSent()).toHaveLength(2);
+
+  await engineNow.write(ELSEWHERE_TURN, completed(ELSEWHERE_TURN));
+  await waitFor(() => expect(engineNow.questionsSent()).toHaveLength(3));
+  expect(engineNow.questionsSent()[2]).toBe(FOLLOW_UP);
+  expect(waiting()).toBeNull();
+});
+
+test("an engine that keeps refusing with no answer in view is asked twice at most", async () => {
+  const engineNow = engine({
+    // A LOOP IS HELD AT ITS FIFTH QUESTION, so the case fails rather than spins.
+    question: (n) => (n > 4 ? new Promise<Response>(() => {}) : n >= 2 ? turnRunning() : null),
+    transcript: runningElsewhere(false),
+  });
+  await answering();
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() => expect(conversation().turns[0]?.phase).toBe("completed"));
+
+  await ask(FOLLOW_UP);
+  await waitFor(() => expect(waiting()?.textContent).toContain("Not sent yet"));
+  await act(async () => {});
+  // The person's send, and one more once the conversation showed no answer.
+  expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", FOLLOW_UP, FOLLOW_UP]);
+  expect(within(waiting()!).getByRole("button", { name: "Send now" })).toBeDefined();
+});
+
+// THE STORE SENDS IT, NOT THE PANEL: a reader who closes the panel mid answer
+// still has their message go. Mutation: send it from the panel's own effect.
+test("the waiting message goes once the answer ends with the panel closed", async () => {
+  const engineNow = engine();
+  const drawn = await answering();
+  await ask(FOLLOW_UP);
+  drawn.unmount();
+
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() =>
+    expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", FOLLOW_UP]),
+  );
+});
+
+// Mutation: key the message by the conversation's id alone, and it is lost
+// once the first question creates the conversation.
+test("a message sent before the conversation exists waits in it once it does", async () => {
+  let create: () => void = () => {};
+  const engineNow = engine({ created: new Promise<void>((done) => (create = done)) });
+  mount();
+  await ask("Draft the release checklist");
+  await ask(FOLLOW_UP);
+  expect(waiting()).not.toBeNull();
+
+  await act(async () => create());
+  await waitFor(() => expect(conversation().turns[0]?.phase).toBe("thinking"));
+  expect(engineNow.questionsSent()).toEqual(["Draft the release checklist"]);
+  expect(waiting()).not.toBeNull();
+
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() =>
+    expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", FOLLOW_UP]),
+  );
+});
+
+// Mutation: drop the waiting message as the tab leaves its conversation.
+test("a waiting message stays with its conversation, and goes on return once its answer ended", async () => {
+  const at = "2026-10-24T09:41:00Z";
+  const engineNow = engine({
+    transcript: () => ({
+      conversation: {
+        id: CONVERSATION,
+        title: "Release",
+        created_at: at,
+        updated_at: at,
+        last_activity_at: at,
+      },
+      messages: [
+        {
+          id: "m1",
+          turn_id: FIRST_TURN,
+          role: "user",
+          text: "Draft the release checklist",
+          created_at: at,
+        },
+      ],
+      steps: [],
+      cards: [],
+      open_turn: null,
+      audit_reads: [],
+      turns: [{ turn_id: FIRST_TURN, state: "completed" }],
+    }),
+  });
+  await answering();
+  await ask(FOLLOW_UP);
+
+  await act(async () => newConversation());
+  expect(waiting()).toBeNull();
+  expect(engineNow.questionsSent()).toHaveLength(1);
+
+  await act(async () => {
+    await openConversation(CONVERSATION);
+  });
+  await waitFor(() =>
+    expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", FOLLOW_UP]),
+  );
+});
+
+// A HAND-OFF WAITS ON THE PERSON IN THE BROWSER: the message never answers it,
+// and no stop is offered, which would end the run they are in the middle of.
+test("a waiting message never answers a hand-off its turn waits on", async () => {
+  const engineNow = engine();
+  await answering();
+  await ask(FOLLOW_UP);
+
+  await engineNow.write(
+    FIRST_TURN,
+    frame(FIRST_TURN, 1, "step", {
+      step: {
+        step_id: "8c43d23b-4619-5a58-9dc7-669a69af9611",
+        index: 1,
+        tool: "browser_handoff",
+        label: "Sign in to the vendor",
+        state: "waiting",
+        started_at: "2026-10-24T09:41:00Z",
+      },
+    }) +
+      frame(FIRST_TURN, 2, "done", {
+        done: { state: "waiting_for_approval", duration_ms: 10, steps: 1 },
+      }),
+  );
+  await waitFor(() => expect(conversation().turns[0]?.phase).toBe("browsing"));
+  await act(async () => {});
+  expect(engineNow.questionsSent()).toHaveLength(1);
+  expect(engineNow.sent.filter((r) => /\/(approve|decline|stop)$/.test(r.url))).toEqual([]);
+  expect(within(waiting()!).queryByRole("button", { name: "Stop and send now" })).toBeNull();
+  expect(within(waiting()!).getByRole("button", { name: "Send now" })).toBeDefined();
+});
+
+// THE EDITOR'S ESCAPE IS ITS OWN: it closes the edit, never the panel.
+test("Escape in the waiting message's editor cancels the edit and leaves the panel open", async () => {
+  const onClose = vi.fn();
+  engine();
+  await answering(onClose);
+  await ask(FOLLOW_UP);
+
+  await act(async () => {
+    fireEvent.click(within(waiting()!).getByRole("button", { name: "Edit" }));
+  });
+  const field = screen.getByRole("textbox", { name: "Your waiting message" });
+  fireEvent.change(field, { target: { value: "Something else" } });
+  await act(async () => {
+    fireEvent.keyDown(field, { key: "Escape" });
+  });
+  expect(screen.queryByRole("textbox", { name: "Your waiting message" })).toBeNull();
+  expect(waiting()!.textContent).toContain(FOLLOW_UP);
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+// A TURN'S PAGE AND THE OUTLINE OF THE SCREEN READ AS IT IS SENT ARE OF ONE
+// PAGE: a message sent after the person moved on goes with none. Mutation:
+// send it with the page it was queued on.
+test("a waiting message goes with its page only while that page is still on screen", async () => {
+  const engineNow = engine();
+  setFramePage({
+    screen: "worklet-tasks",
+    title: "Worklet › Tasks",
+    path: ["worklet", "tasks"],
+    params: {},
+    query: {},
+  });
+  await answering();
+  await ask(FOLLOW_UP);
+  expect(waiting()!.textContent).toContain("Worklet › Tasks");
+
+  act(() =>
+    setFramePage({ screen: "inbox", title: "Inbox", path: ["inbox"], params: {}, query: {} }),
+  );
+  expect(waiting()!.textContent).not.toContain("Worklet › Tasks");
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() => expect(engineNow.questionsSent()).toHaveLength(2));
+  const asked = engineNow.sent.filter((r) => new URL(r.url).pathname.endsWith("/turns"));
+  expect(JSON.parse(String(asked[0]!.init.body)).page_context).toMatchObject({
+    screen: "worklet-tasks",
+  });
+  expect(JSON.parse(String(asked[1]!.init.body)).page_context).toBeNull();
+});

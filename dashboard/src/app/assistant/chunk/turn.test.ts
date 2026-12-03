@@ -149,6 +149,19 @@ describe("one row per move of the state machine", () => {
     expect(openTurn(view)).toBeNull();
   });
 
+  // A REFUSAL STANDING AFTER THE RUNNING TURN read the conversation as idle
+  // (`openTurn` reads the last turn): Stop went, while the answer still ran.
+  test("a send withdrawn for an answer still running leaves the thread, the answer open", () => {
+    const view = after(
+      ...SENT,
+      { ...SENT[0]!, key: "k2", text: "And the week before?" } as TurnEvent,
+      { type: "withdrawn", key: "k2" },
+    );
+    expect(view.turns.map((t) => t.key)).toEqual(["k1"]);
+    expect(openTurn(view)?.id).toBe(TURN);
+    expect(activityOf(view)).toBe("working");
+  });
+
   test("thinking, step running: working", () => {
     expect(phase(after(...SENT, frame("step", 1, { ...STEP, state: "running" })))).toBe("working");
   });

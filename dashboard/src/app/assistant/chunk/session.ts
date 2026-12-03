@@ -24,6 +24,15 @@
  * claim, apply and report flow (`pageActions.ts`): this module knows which
  * changes this tab approved and which questions it asked, which is what
  * decides whether this tab is the one to apply it.
+ *
+ * A MESSAGE THE PERSON SENDS WHILE AN ANSWER IS AT WORK IS KEPT, never posted
+ * into it: the engine runs one turn per conversation and refuses a second
+ * (`409 assistant_turn_running`), and the refusal used to stand after the
+ * running turn, so the thread read as idle and the words were lost once
+ * anything else was sent. The message waits here as the conversation's next
+ * one ([QueuedMessage]) and goes through [send] once no answer is open, with
+ * the authority of a message sent then: it never approves, declines or stops
+ * anything, so an approval the turn holds is still the person's to give.
  */
 
 import { useSyncExternalStore } from "react";
@@ -39,6 +48,7 @@ import {
   type AssistantBrowserRequest,
   type AssistantTurnBrowser,
   type AssistantTurnMode,
+  ASSISTANT_ATTACHMENTS_PER_TURN,
   ASSISTANT_HELD_FILES_MAX,
   type AssistantHeldFile,
 } from "~/contract/assistant.ts";
@@ -53,6 +63,7 @@ import {
 import {
   assistantEventId,
   narrowCard,
+  questionFits,
   type AssistantNarrowFrame,
 } from "~/protocol/assistantWire.ts";
 import { newActOpID } from "~/protocol/act.ts";
@@ -79,6 +90,7 @@ import {
   isOpen,
   openTurn,
   reduce,
+  stoppable,
   type ConversationView,
   type DecisionRefusal,
   type SendRefusal,
@@ -123,6 +135,7 @@ function dispatch(event: TurnEvent): void {
     writeTab({ busy });
   }
   for (const listener of listeners) listener();
+  settle();
 }
 
 function subscribe(listener: () => void): () => void {
@@ -182,6 +195,7 @@ function heard(data: unknown): void {
   if (told === null) return;
   listMoved();
   if (told.kind === "deleted") {
+    queues.delete(told.conversation);
     if (view.id !== told.conversation && view.opening?.id !== told.conversation) return;
     generation += 1;
     closeStreams();
@@ -547,6 +561,7 @@ async function ensureConversation(): Promise<string> {
   const id = (async () => {
     const created = await call("POST /assistant/conversations", versioned);
     if (mine === generation) {
+      rekey(created.conversation.id);
       dispatch({
         type: "created",
         id: created.conversation.id,
@@ -600,7 +615,9 @@ export async function uploadAttachment(
  * answer. A question whose answer was lost and is sent again cannot run
  * twice, since a conversation holds one running turn (409
  * `assistant_turn_running`). Answers the refusal of a question turned away
- * unsent, null for one sent. `fromPlan` marks a plan's own question.
+ * unsent, null for one sent. `fromPlan` marks a plan's own question. The
+ * person's own message goes through [ask], which keeps it while an answer is
+ * at work.
  */
 export async function send(
   text: string,
@@ -610,11 +627,28 @@ export async function send(
   browser?: { request: AssistantBrowserRequest; step: AssistantTurnBrowser },
   fromPlan = false,
 ): Promise<SendRefusal | null> {
+  return post(text, page, attachments, mode, browser, fromPlan, null);
+}
+
+/**
+ * [send], and for the person's own message (`own`) the way back to the queue
+ * where the engine answers that an answer is still running ([requeue]).
+ */
+async function post(
+  text: string,
+  page: PageSnapshot | null,
+  attachments: readonly AssistantFileRef[],
+  mode: AssistantTurnMode,
+  browser: { request: AssistantBrowserRequest; step: AssistantTurnBrowser } | undefined,
+  fromPlan: boolean,
+  own: { bounced: boolean } | null,
+): Promise<SendRefusal | null> {
   const key = newActOpID();
   const mine = generation;
   // A STEP'S SCOPE IS ENDED unless its turn is bound to it here: a refused
   // start or a conversation left meanwhile leaves nobody else to end it.
   let bound = false;
+  let id: string | null = null;
   dispatch({
     type: "send",
     key,
@@ -627,7 +661,7 @@ export async function send(
     ...(fromPlan ? { fromPlan: true } : {}),
   });
   try {
-    const id = await ensureConversation();
+    id = await ensureConversation();
     const accepted = await call(
       "POST /assistant/conversations/{id}/turns",
       {
@@ -668,13 +702,29 @@ export async function send(
     );
     return null;
   } catch (err) {
+    if (
+      own !== null &&
+      id !== null &&
+      err instanceof RestError &&
+      err.code === "assistant_turn_running" &&
+      requeue(
+        key,
+        id,
+        { text, page, attachments: [...attachments] },
+        own.bounced,
+        mine === generation,
+      )
+    ) {
+      return null;
+    }
     if (mine !== generation || isAbort(err)) return null;
     // THE CONVERSATION IS GONE (deleted in another tab or on another device):
     // said as that, and the conversation takes no more questions.
     if (err instanceof RestError && err.status === 404 && view.id !== null) {
-      const id = view.id;
+      const gone = view.id;
+      queues.delete(gone);
       dispatch({ type: "refused", key, refusal: DELETED_REFUSAL });
-      dispatch({ type: "deleted", id });
+      dispatch({ type: "deleted", id: gone });
       return DELETED_REFUSAL;
     }
     const refusal =
@@ -695,6 +745,248 @@ export async function send(
   } finally {
     if (browser && !bound) void endScope(browser.request.scope_id);
   }
+}
+
+/** A message as the person sent it: the words, the page it went with, and its images. */
+export interface Outgoing {
+  text: string;
+  page: PageSnapshot | null;
+  attachments: AssistantFileRef[];
+}
+
+/**
+ * The message the person sent while the conversation's answer was open, kept
+ * to go as its next one once no answer is open ([settle]). This tab's alone,
+ * as the box's draft is: a tab keeps ids and flags, never words (`../tab.ts`),
+ * so a reload does not keep it.
+ */
+export interface QueuedMessage extends Outgoing {
+  /**
+   * Whether it goes by itself once no answer is open. Off only once the
+   * engine has twice said an answer runs that this tab cannot see, so the two
+   * never disagree in a loop; seeing an answer turns it on again.
+   */
+  armed: boolean;
+  /** The engine refused it once for an answer this tab did not show. */
+  bounced: boolean;
+  /** The person is editing it, so it waits for them. */
+  editing: boolean;
+}
+
+/** Each conversation's queued message in this tab, by id; null for one still being created. */
+const queues = new Map<string | null, QueuedMessage>();
+
+function setQueued(key: string | null, message: QueuedMessage | null): void {
+  if (message === null) queues.delete(key);
+  else queues.set(key, message);
+  for (const listener of listeners) listener();
+}
+
+/** The open conversation's queued message, drawn after its thread. */
+export function useQueued(): QueuedMessage | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => queues.get(view.id) ?? null,
+    () => null,
+  );
+}
+
+/**
+ * Whether the conversation keeps the person's next message rather than taking
+ * it now: an answer is open that is not waiting on a change of theirs, or a
+ * message already waits, which goes first. A change waiting on them is asked
+ * past by design: the engine supersedes that turn, and its cards stay
+ * approvable until they expire.
+ */
+export function holdsMessages(): boolean {
+  if (queues.has(view.id)) return true;
+  const turn = openTurn(view);
+  return turn !== null && turn.phase !== "awaiting_approval";
+}
+
+/** Why `images` and `text` cannot be added to `held`, or null where they can. */
+function joinRefusal(held: QueuedMessage, text: string, images: number): string | null {
+  if (held.editing) return "Save or cancel your edit of the waiting message first";
+  if (!questionFits(`${held.text}\n\n${text}`)) return "Too long to add to the waiting message";
+  if (held.attachments.length + images > ASSISTANT_ATTACHMENTS_PER_TURN) {
+    return `A message carries at most ${ASSISTANT_ATTACHMENTS_PER_TURN} images`;
+  }
+  return null;
+}
+
+/**
+ * Why the box's words cannot join the open conversation's waiting message, or
+ * null where they can or none waits. ONE MESSAGE WAITS, and a second is added
+ * to it rather than replacing it: replacing would throw away words the person
+ * sent, and adding keeps both in the order they were written.
+ */
+export function queueRefusal(text: string, images: number): string | null {
+  const held = queues.get(view.id);
+  return held === undefined ? null : joinRefusal(held, text.trim(), images);
+}
+
+/** `later` added after `first`, or null where one message cannot carry both. */
+function joined(first: QueuedMessage, later: Outgoing): QueuedMessage | null {
+  if (joinRefusal(first, later.text, later.attachments.length) !== null) return null;
+  return {
+    ...first,
+    text: `${first.text}\n\n${later.text}`,
+    attachments: [...first.attachments, ...later.attachments],
+    // THE PAGE AS THE PERSON LAST ATTACHED IT, as the composer's chip says.
+    page: later.page,
+  };
+}
+
+/**
+ * Ask the person's own message: sent now where the conversation takes it
+ * ([holdsMessages]), otherwise kept as its next message, added to the one
+ * already waiting. `full` where [queueRefusal] would have said why.
+ */
+export function ask(message: Outgoing): "sent" | "queued" | "full" {
+  if (!holdsMessages()) {
+    void post(message.text, message.page, message.attachments, "ask", undefined, false, {
+      bounced: false,
+    });
+    return "sent";
+  }
+  const held = queues.get(view.id);
+  const next =
+    held === undefined
+      ? { ...message, armed: true, bounced: false, editing: false }
+      : joined(held, message);
+  if (next === null) return "full";
+  setQueued(view.id, next);
+  return "queued";
+}
+
+/**
+ * Send the open conversation's queued message once no answer is open in it,
+ * taken before it goes so a late frame never sends it twice; while one is
+ * open, arm it, since an answer this tab can see explains any refusal.
+ */
+function settle(): void {
+  if (view.opening !== null || view.deleted) return;
+  const key = view.id;
+  const held = queues.get(key);
+  if (held === undefined) return;
+  if (openTurn(view) !== null) {
+    if (!held.armed || held.bounced) setQueued(key, { ...held, armed: true, bounced: false });
+    return;
+  }
+  if (!held.armed || held.editing) return;
+  setQueued(key, null);
+  void post(held.text, pageNow(held.page), held.attachments, "ask", undefined, false, {
+    bounced: held.bounced,
+  });
+}
+
+/**
+ * The page a queued message goes with: the screen as it is now, while it is
+ * still the page the message was sent from. A message sent after the person
+ * moved on goes with none, since a turn's page and the outline of the screen
+ * read as it is sent (`withView`) must be of one page.
+ */
+function pageNow(page: PageSnapshot | null): PageSnapshot | null {
+  const now = pageSnapshot();
+  return page !== null && now !== null && now.key === page.key ? now : null;
+}
+
+/**
+ * The person's message the engine refused for an answer still running (one
+ * started in another tab, or a stop not yet landed): it leaves the thread and
+ * waits at the head of the queue, and the conversation is read again where
+ * this tab shows no answer to wait on. A second such refusal with none in view
+ * disarms it ([QueuedMessage.armed]). False where it cannot join the message
+ * waiting (too long, or open in its editor), which then stands as the refusal
+ * it was.
+ */
+function requeue(
+  key: string,
+  conversationId: string,
+  message: Outgoing,
+  bounced: boolean,
+  here: boolean,
+): boolean {
+  const held = queues.get(conversationId);
+  // AN EDIT OPEN ON THE WAITING MESSAGE would save over words added under it.
+  if (held?.editing) return false;
+  const first: QueuedMessage = { ...message, armed: !bounced, bounced: true, editing: false };
+  const next = held === undefined ? first : joined(first, held);
+  if (next === null) return false;
+  // WITHDRAWN BEFORE IT WAITS, so the conversation is read again before the
+  // message is sent a second time where no answer is in view.
+  if (here) dispatch({ type: "withdrawn", key });
+  setQueued(conversationId, { ...next, armed: first.armed });
+  if (here && openTurn(view) === null && view.id === conversationId) void reread(conversationId);
+  return true;
+}
+
+/**
+ * The queued message's Stop and send now: an answer at work is stopped, and
+ * the message goes once the stop lands ([settle]); a stop that fails or leaves
+ * the turn open leaves it waiting. An answer waiting on the person (a change
+ * to approve, a hand-off) is never stopped, which would decline what it waits
+ * on: the message goes past it as Send now.
+ */
+export async function sendQueuedNow(): Promise<void> {
+  const key = view.id;
+  const held = queues.get(key);
+  if (held === undefined || held.editing) return;
+  if (stoppable(openTurn(view))) {
+    await stop();
+    return;
+  }
+  setQueued(key, null);
+  await post(held.text, pageNow(held.page), held.attachments, "ask", undefined, false, {
+    bounced: false,
+  });
+}
+
+/** Hold conversation `key`'s queued message while the person edits it, or let it go again. */
+export function editingQueued(key: string | null, editing: boolean): void {
+  const held = queues.get(key);
+  if (held === undefined || held.editing === editing) return;
+  setQueued(key, { ...held, editing });
+  if (!editing) settle();
+}
+
+/** Replace the queued message's words with the person's edit; false for words no question takes. */
+export function editQueued(key: string | null, text: string): boolean {
+  const held = queues.get(key);
+  const words = text.trim();
+  if (held === undefined || words === "" || !questionFits(words)) return false;
+  setQueued(key, { ...held, text: words, editing: false });
+  settle();
+  return true;
+}
+
+/** Drop conversation `key`'s queued message unsent. */
+export function cancelQueued(key: string | null): void {
+  if (queues.has(key)) setQueued(key, null);
+}
+
+/** Give the message queued in a conversation still being created its id. */
+function rekey(id: string): void {
+  const pending = queues.get(null);
+  if (pending === undefined) return;
+  queues.delete(null);
+  queues.set(id, pending);
+}
+
+/**
+ * Leave a queued message with its conversation as the tab leaves it: one still
+ * being created takes it once it has an id, so the next starts with none.
+ */
+function parkPending(): void {
+  const pending = queues.get(null);
+  if (pending === undefined) return;
+  queues.delete(null);
+  void creating?.id.then(
+    (id) => {
+      if (!queues.has(id)) queues.set(id, pending);
+    },
+    () => {},
+  );
 }
 
 /**
@@ -738,6 +1030,7 @@ export async function stopTurn(turnId: string): Promise<void> {
 
 /** Leave the conversation for the home; it stays in Conversations. */
 export function newConversation(): void {
+  parkPending();
   generation += 1;
   closeStreams();
   endScopesBesides({ conversation: null });
@@ -750,6 +1043,7 @@ export function newConversation(): void {
  * running in it. The view says it is opening, then why it failed; the promise rejects.
  */
 export async function openConversation(id: string): Promise<void> {
+  parkPending();
   endScopesBesides({ conversation: id });
   generation += 1;
   const mine = generation;
@@ -837,6 +1131,7 @@ export async function clearConversation(): Promise<void> {
   const id = view.id;
   if (id === null) return;
   await call("DELETE /assistant/conversations/{id}", null, { id });
+  queues.delete(id);
   newConversation();
   tell({ kind: "deleted", conversation: id });
 }
@@ -867,6 +1162,7 @@ export async function deleteConversation(id: string): Promise<void> {
     return;
   }
   await call("DELETE /assistant/conversations/{id}", null, { id });
+  queues.delete(id);
   tell({ kind: "deleted", conversation: id });
 }
 
@@ -1072,6 +1368,7 @@ export function resetSessionForTest(): void {
   movedElsewhere = 0;
   creating = null;
   restores.clear();
+  queues.clear();
   asked.clear();
   opened = new Set();
   approvals.clear();
