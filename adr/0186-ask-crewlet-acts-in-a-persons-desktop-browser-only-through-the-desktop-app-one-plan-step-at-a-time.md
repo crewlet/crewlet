@@ -178,9 +178,10 @@ the person's say over every risky step there.
   person's. A segment that answers while its step is still open is sent back
   once to hand the page over or end the step. How it ended is the engine's
   record alone, never the turn's own words: until a plan read after the
-  run's end is drawn the step says it is reading where the step stands, and
-  a run that read records nothing of (an answer that left the step open, a
-  stop, an error) ended without a result, waiting on Try again.
+  run's end is drawn the step says it is reading where the step stands, a
+  run stopped or ended on an error says so, and one that read holds no
+  record of (a step made current again since, or an answer that left the
+  step open) says nothing of its end, leaving the step its own press.
 - **A step is done only on an end the engine validated.** `browser_end` says
   `done`, `not_done` or `already` with one line, judged on the step's own
   goal (its title and its check, never a later step's work); the engine
