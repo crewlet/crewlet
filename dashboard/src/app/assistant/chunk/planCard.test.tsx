@@ -430,25 +430,26 @@ test("a step the revision wrote after reading outside text says so, and a kept o
 });
 
 // A PLAN'S CAUTION IS SAID ONCE, PLAINLY (ADR-0186): above its steps, in
-// words a person reads at a glance, and each step it covers carries a quiet
-// tag, unless the step's hold line already says why it waits for the
-// person's press. Mutation: drop the tag, draw it beside a hold line, or name
-// the source as the API's answer, and this fails.
-test("a plan's caution is said once above its steps, each step it covers tagged unless its hold says why", async () => {
+// one sentence that says outside words may be in what was read, and each step
+// it covers carries a quiet tag, beside any hold line, whose reason may be the
+// model's own words. Mutation: drop the tag, drop it where a hold line says
+// why, drop the outside words, or name the source as the API's answer, and
+// this fails.
+test("a plan's caution is said once above its steps, and each step it covers is tagged beside any hold line", async () => {
   const held = currentAt({ ...goal, taint: "api_answer", proceeded: 1 }, "cap");
   call.mockResolvedValue(held);
   draw(held);
   await waitFor(() => expect(call).toHaveBeenCalled());
   expect(
     screen.getByText(
-      "This plan was written after reading the company's records. Check each step before you allow it.",
+      "This plan was written after reading the company's records, which may hold words written outside the company, so check each step before you allow it.",
     ),
   ).toBeTruthy();
   const cap = stepItem("Cap the release agent");
   expect(
     within(cap).getByText("Ask Crewlet added this step after the variable is per repository."),
   ).toBeTruthy();
-  expect(within(cap).queryByText("Check this step")).toBeNull();
+  expect(within(cap).getByText("Check this step")).toBeTruthy();
   expect(within(stepItem("Add the repository variable")).getByText("Check this step")).toBeTruthy();
   expect(screen.queryByText(/Written after reading|answered with/)).toBeNull();
 });
@@ -467,9 +468,11 @@ test("a finished plan still says whose words wrote it, and asks for no more chec
   draw(finished);
   await waitFor(() => expect(call).toHaveBeenCalled());
   expect(
-    screen.getByText("This plan was written after reading the company's records."),
+    screen.getByText(
+      "This plan was written after reading the company's records, which may hold words written outside the company.",
+    ),
   ).toBeTruthy();
-  expect(screen.queryByText(/Check each step/)).toBeNull();
+  expect(screen.queryByText(/check each step/i)).toBeNull();
   expect(within(stepItem("Cap the release agent")).getByText("Check this step")).toBeTruthy();
 });
 
@@ -4675,7 +4678,7 @@ test("before the choice a plan says whose words wrote it and where each key goes
     draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
     const choice = await screen.findByRole("group", { name: WAYS });
     const label = screen.getByText(
-      "This plan was written after reading an agent's question. Check each step before you allow it.",
+      "This plan was written after reading an agent's question, which may hold words written outside the company, so check each step before you allow it.",
     );
     expect(label.compareDocumentPosition(choice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const key = stepItem("Hand the key to Crewlet");

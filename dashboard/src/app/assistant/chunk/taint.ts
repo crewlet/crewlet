@@ -43,9 +43,12 @@ export const TAINT_SOURCE_WORDS: Readonly<Record<AssistantTaintSource, string>> 
   assistant_instructions: "Ask Crewlet's instructions",
 };
 
+/** What outside text may hold, as each caution says it. */
+const OUTSIDE_WORDS = "which may hold words written outside the company";
+
 /** The sentence a proposal prepared after reading outside text leads with. */
 export function cautionOf(taint: AssistantTaintSource): string {
-  return `Prepared after reading ${TAINT_SOURCE_WORDS[taint]}, which may hold words written outside the company. Check that this is the change you asked for.`;
+  return `Prepared after reading ${TAINT_SOURCE_WORDS[taint]}, ${OUTSIDE_WORDS}. Check that this is the change you asked for.`;
 }
 
 /**
@@ -53,9 +56,9 @@ export function cautionOf(taint: AssistantTaintSource): string {
  * its steps; while the plan is `underway` it asks the person to check each step.
  */
 export function planWrittenAfterOf(taint: AssistantTaintSource, underway: boolean): string {
-  const read = `This plan was written after reading ${TAINT_SOURCE_WORDS[taint]}.`;
-  return underway ? `${read} Check each step before you allow it.` : read;
+  const read = `This plan was written after reading ${TAINT_SOURCE_WORDS[taint]}, ${OUTSIDE_WORDS}`;
+  return underway ? `${read}, so check each step before you allow it.` : `${read}.`;
 }
 
-/** The quiet tag each step the plan's caution covers carries, where no hold line says why it waits. */
+/** The quiet tag each step the plan's caution covers carries, beside any hold line. */
 export const TAINTED_STEP = "Check this step";

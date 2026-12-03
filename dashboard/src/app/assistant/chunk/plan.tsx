@@ -1719,8 +1719,8 @@ function StepBody({
 }): ReactNode {
   // EACH MODE DRAWS ITS OWN ACTIONS, and none before the person chooses.
   const Actions = mode === null ? NoActions : ActionRow;
-  // A STEP THE PLAN'S CAUTION COVERS is marked by a quiet tag, or by its hold
-  // line where one says why it waits.
+  // A STEP THE PLAN'S CAUTION COVERS is marked by a quiet tag, beside any hold
+  // line: a hold's reason may be the model's words, the tag never is.
   const written = tainted && (
     <span className="plan-card-tainted">
       <Tag appearance="quiet">{TAINTED_STEP}</Tag>
@@ -1847,7 +1847,8 @@ function StepBody({
         ) : null;
       return (
         <Task current={current}>
-          {held || written}
+          {written}
+          {held}
           {change?.summary && <Caption>{change.summary}</Caption>}
           {active && (
             <Actions>
@@ -2000,7 +2001,7 @@ function RunnerStep({
   return (
     // ONLY THE STEP UNDER WAY is the runner's.
     <Task current>
-      {runner.held && runner.changed ? null : written}
+      {written}
       {act.kind === "browser" && step.outside && <OutsideCard card={step.outside} link={false} />}
       {step.text && <Caption>{step.text}</Caption>}
       {runner.held && runner.changed && <Caption tone="secondary">{runner.changed}</Caption>}
