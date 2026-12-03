@@ -553,6 +553,25 @@ func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 	return out
 }
 
+// askAfter is [wire.PlanWatchAskAfter] as the model is told it.
+func askAfter() string {
+	return fmt.Sprintf("%d minutes", int(wire.PlanWatchAskAfter/time.Minute))
+}
+
+// RunStands reports whether a step's latest browser run finished it and no
+// check since reads it missing: what the run did stands until a check
+// refutes it, so the step is never run again meanwhile (ADR-0186).
+func RunStands(s wire.PlanStep) bool {
+	return s.Run != nil && s.Run.Outcome.Finished() && !Refuted(s)
+}
+
+// Refuted reports whether a check after a step's finished browser run reads
+// the step missing: the dashboard runs it again, once, then asks the person.
+func Refuted(s wire.PlanStep) bool {
+	return s.Run != nil && s.Run.Outcome.Finished() && s.Check != nil &&
+		s.Check.Outcome == wire.PlanCheckMissing && checkedSince(s.Check.At, s.Run.At)
+}
+
 // checkedSince reports whether a check made at checkAt came after a run that
 // ended at runAt (both RFC 3339); a time that does not parse is never after.
 func checkedSince(checkAt, runAt string) bool {
@@ -693,6 +712,10 @@ func Next(plan wire.PlanCard, at Asked) string {
 	seen := s.Watch.Valid() || s.Field != "" || s.CheckSpec != nil
 	var act string
 	switch {
+	case Refuted(s):
+		act = "it was done in the person's browser, but Crewlet's check since reads it missing: " +
+			"they do it again at " + s.Where + ", then press " + quote(wire.PlanLabelCheck+" again") +
+			" on it"
 	case s.Kind == wire.PlanOutside && s.Run != nil && s.Run.Outcome.Finished() && seen:
 		act = "it was done in the person's browser and is not confirmed yet: the plan confirms it with " +
 			"its own check by itself, with nothing for them to press"
@@ -778,9 +801,21 @@ func running(s wire.PlanStep, at Asked, identity *wire.PlanBrowserIdentity) (str
 	case s.AwaitsPress && identity != nil && at.Held[s.ID] == wire.HeldInApp:
 		return waits + ", which saves the key the browser step downloaded as " + identity.Agent +
 			"'s " + identity.LaneName + " identity. You never see or handle the key", true
+	case Refuted(s) && s.Run.Attempt < wire.PlanRunsByItself:
+		return "its browser run ended done, but Crewlet's check since reads it missing, so the " +
+			"dashboard runs it once more in the person's browser by itself, which reads the page " +
+			"before it adds anything" + resume, true
+	case Refuted(s):
+		return "its browser runs ended done, but Crewlet's check since the last still reads it " +
+			"missing, so the dashboard asks you to ask the person one question with the recommended " +
+			"option first: " + quote(wire.PlanLabelRetry) + " on the step runs it once more in their " +
+			"browser, or they do it themselves at " + s.Where + "; the plan keeps checking and goes on " +
+			"once it reads done", true
 	case s.Kind == wire.PlanOutside && s.Run != nil && s.Run.Outcome.Finished():
 		return "its browser run did it, and the dashboard confirms it by itself with the step's own " +
-			"check, which it runs again until it reads done: nothing for the person to press", true
+			"check, run again while the vendor applies it; still unconfirmed after " + askAfter() +
+			", it asks you to ask the person one question with the recommended option, and keeps " +
+			"checking: nothing for the person to press", true
 	case s.Kind == wire.PlanOutside && s.Browser != nil:
 		return "the dashboard works it in the person's desktop browser by itself, with nothing to " +
 			"press: the app asks them to allow the step and every risky action in it, and they " +
@@ -848,6 +883,10 @@ func running(s wire.PlanStep, at Asked, identity *wire.PlanBrowserIdentity) (str
 			"plan waits on", true
 	case wire.ProposalApproved, wire.ProposalExecuting, wire.ProposalApplying:
 		return "nothing to press: its approved change is being applied", true
+	case wire.ProposalApplied:
+		return "its change is applied and the dashboard reads the step again until it is done; " +
+			"still not done after " + askAfter() + ", it asks you to ask the person one question " +
+			"with the recommended option, and keeps reading", true
 	case "":
 		press, refuses := wire.PlanLabelPrepare, " (do_plan_step refuses it until then)"
 		if form(s) {

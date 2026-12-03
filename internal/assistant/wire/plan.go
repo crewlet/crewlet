@@ -3,6 +3,7 @@ package wire
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -368,6 +369,17 @@ const (
 	PlanLabelRetry     = "Try again"
 	PlanLabelReopen    = "Do it again"
 )
+
+// PlanRunsByItself is how many browser runs of one step the dashboard starts
+// by itself on a running plan: its first, and one more where a check after a
+// finished run reads the step missing. Past it, it asks the person (ADR-0186).
+const PlanRunsByItself = 2
+
+// PlanWatchAskAfter is how long the dashboard watches a step done in the
+// browser, or a change applied, that no check confirms, before it asks the
+// person, still watching: the engine's own wait on Google applying a grant
+// (googlecloud.GrantSettle; Google documents 2 and up to 7 minutes).
+const PlanWatchAskAfter = 10 * time.Minute
 
 // PlanSetupIntegration is [PlanCard.Setup] for an integration.
 const PlanSetupIntegration = "integration"

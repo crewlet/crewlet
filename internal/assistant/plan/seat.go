@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -114,9 +115,11 @@ type SeatIdentity struct {
 	Email string
 	Needs string
 	Pages []string
-	// Status is the identity's status and Said the sheet's line for it.
-	Status seataccess.IdentityStatus
-	Said   string
+	// Status is the identity's status and Said the sheet's line for it;
+	// CheckedAt is when Crewlet last read it at the vendor, zero for never.
+	Status    seataccess.IdentityStatus
+	Said      string
+	CheckedAt time.Time
 }
 
 // reached reports a row whose agent reaches what it is granted: in sync, or
@@ -238,6 +241,11 @@ func seatSteps(in Input, name, where string) (on, invite, ready *step) {
 			id.Said != "" {
 			invite.Text = id.Said
 		}
+		// READ AFTER ITS RUN: Crewlet's read of the identity since says what
+		// the run's word cannot, and refutes it only where none is there.
+		if run, ran := in.State.Runs[ids.Invite]; ran && run.Outcome.Finished() && !invite.done {
+			invite.Check = inviteChecked(who, where, *id, run)
+		}
 	}
 	ready = &step{PlanStep: wire.PlanStep{ID: ids.Ready, Kind: wire.PlanCheckStep, Where: setup.Here,
 		Title: "Check " + who + "'s " + name + " row is In sync"}, required: true, live: true,
@@ -262,6 +270,30 @@ func seatSteps(in Input, name, where string) (on, invite, ready *step) {
 		}
 	}
 	return on, invite, ready
+}
+
+// inviteChecked is what Crewlet's read of the agent's own identity after the
+// invite step's browser run says of it, in the engine's words: missing where
+// none is added at the vendor, pending while the vendor prepares it, and nil
+// where no read came after the run or the identity is there in another state
+// (another role, a refused token), which inviting again would not mend.
+func inviteChecked(who, where string, id SeatIdentity, run wire.PlanRun) *wire.PlanCheck {
+	if id.CheckedAt.IsZero() {
+		return nil
+	}
+	at := id.CheckedAt.UTC().Format(time.RFC3339)
+	if !checkedSince(at, run.At) {
+		return nil
+	}
+	switch id.Status {
+	case seataccess.IdentityNone:
+		return &wire.PlanCheck{Outcome: wire.PlanCheckMissing, At: at, Said: "Crewlet read " + who +
+			"'s own account at " + where + " after the browser run, and it is not added there yet."}
+	case seataccess.IdentityPreparing:
+		return &wire.PlanCheck{Outcome: wire.PlanCheckPending, At: at, Said: who +
+			"'s own account is still being prepared, so " + where + " cannot find it yet."}
+	}
+	return nil
 }
 
 // seatGoal is a seat goal's own check: its agent's row works, and where not,

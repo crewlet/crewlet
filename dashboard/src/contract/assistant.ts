@@ -925,6 +925,8 @@ export interface AssistantPlanRun {
   at: string;
   /** The identity the step's upload page kept when a done run ended, which the new one replaces. */
   replaces?: string;
+  /** Which run of the step since it was last made current this was, from 1. */
+  attempt?: number;
 }
 
 /** How a browser run ended its step: done, not done, or found already so. */
@@ -949,6 +951,17 @@ export const ASSISTANT_PLAN_LABEL_GUIDE = "Walk me through it";
 export const ASSISTANT_PLAN_LABEL_CONTINUE = "Continue";
 export const ASSISTANT_PLAN_LABEL_RETRY = "Try again";
 export const ASSISTANT_PLAN_LABEL_REOPEN = "Do it again";
+
+/**
+ * How many browser runs of one step the runner starts by itself: its first,
+ * and one more where a check after a finished run reads the step missing.
+ */
+export const ASSISTANT_PLAN_RUNS_BY_ITSELF = 2;
+/**
+ * How long the runner watches a step done in the browser, or a change
+ * applied, that no check confirms, before it asks the person, in milliseconds.
+ */
+export const ASSISTANT_PLAN_WATCH_ASK_AFTER_MS = 600000;
 
 /** A value the person copies to the vendor. */
 interface AssistantPlanCopy {

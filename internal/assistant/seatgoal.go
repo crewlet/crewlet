@@ -139,7 +139,7 @@ func (s *Service) readSeat(ctx context.Context, read exec.Grant, kind string, se
 		out.Status, out.StatusLabel, out.Reason = view.Status, view.StatusLabel, view.Reason
 	}
 	if id := la.Identity; id != nil && id.Offered && invitedAtVendor(kind, lane) {
-		out.Identity = &plan.SeatIdentity{Status: id.Status, Said: id.Said}
+		out.Identity = &plan.SeatIdentity{Status: id.Status, Said: id.Said, CheckedAt: id.CheckedAt}
 		if g := id.Guide; g != nil {
 			out.Identity.Email, out.Identity.Needs = g.Name, g.Role
 			for _, step := range g.Steps {

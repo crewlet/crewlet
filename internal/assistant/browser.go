@@ -162,6 +162,12 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 		return nil, fmt.Errorf("%w: %q is not a step at a vendor's site", ErrBrowserStep, st.Title)
 	case st.State == wire.PlanDone || st.State == wire.PlanSkipped || st.State == wire.PlanNotNeeded:
 		return nil, fmt.Errorf("%w: %q is already done", ErrBrowserStep, st.Title)
+	case plan.RunStands(st):
+		// NEVER DONE TWICE: a finished run stands until a check after it reads
+		// the step missing, so an identity present or pending is never invited again.
+		return nil, fmt.Errorf("%w: %q was done in the browser and waits for Crewlet's check; it "+
+			"runs again only once a check after that run reads it missing, or the person "+
+			"presses “%s” on it", ErrBrowserStep, st.Title, wire.PlanLabelReopen)
 	case slices.Contains(state.AwaitPress, st.ID):
 		// A STEP HELD FOR THE PERSON'S PRESS starts only once their Continue
 		// lifted the hold (ADR-0186).
@@ -469,6 +475,8 @@ func (s *Service) settleRun(ctx context.Context, t *turn, b *browserScope, state
 			if st.Runs == nil {
 				st.Runs = map[string]wire.PlanRun{}
 			}
+			// A REOPEN CLEARS THE STEP'S RUN, so the count starts again with it.
+			run.Attempt = st.Runs[b.Step].Attempt + 1
 			st.Runs[b.Step] = run
 			return nil
 		}); err != nil {

@@ -342,9 +342,11 @@ func TestEveryVendorStepOfAPlanOpensTheCompanysOwnPage(t *testing.T) {
 // A STEP ITS REQUIREMENT'S CHECK DECIDES IS NEVER DONE ON A RUN'S WORD: a
 // browser run that ended done leaves the company reader's step current and
 // checking, a check older than the run changes nothing, a check after it that
-// still finds the reader missing fails the step, and only a check that reads
-// it done finishes it. A step with no check is still done by its run.
-// Mutation: let a run's done finish a checked step, as it did, and this fails.
+// still finds the reader missing fails the step and refutes the run (which
+// alone lets it run again), and only a check that reads it done finishes it.
+// A step with no check is still done by its run. Mutation: let a run's done
+// finish a checked step, as it did, or a pending check refute it, and this
+// fails.
 func TestABrowserRunNeverFinishesAStepItsCheckDecides(t *testing.T) {
 	t.Parallel()
 	in := play()
@@ -365,9 +367,20 @@ func TestABrowserRunNeverFinishesAStepItsCheckDecides(t *testing.T) {
 	if current, _ := plan.Current(card); current.ID != "reader" {
 		t.Fatalf("the current step is %q, want the reader's until its check reads it", current.ID)
 	}
+	// THE RUN STANDS until a check after it refutes it: never run again before.
+	if !plan.RunStands(reader) || plan.Refuted(reader) {
+		t.Errorf("a run no check since refutes: stands %v refuted %v, want it standing",
+			plan.RunStands(reader), plan.Refuted(reader))
+	}
+	in.State.Checks["reader"] = wire.PlanCheck{Outcome: wire.PlanCheckPending, Said: "Still applying.", At: after}
+	if reader, _ = plan.Step(plan.Build(in), "reader"); !plan.RunStands(reader) {
+		t.Errorf("a check after the run that reads it pending leaves the run refuted, want it standing")
+	}
 	in.State.Checks["reader"] = wire.PlanCheck{Outcome: wire.PlanCheckMissing, Said: "Nothing yet.", At: after}
-	if reader, _ = plan.Step(plan.Build(in), "reader"); reader.State != wire.PlanFailed {
-		t.Fatalf("a check after the run that finds it missing reads %s, want failed", reader.State)
+	if reader, _ = plan.Step(plan.Build(in), "reader"); reader.State != wire.PlanFailed ||
+		!plan.Refuted(reader) || plan.RunStands(reader) {
+		t.Fatalf("a check after the run that finds it missing reads %s (refuted %v), want failed and refuted",
+			reader.State, plan.Refuted(reader))
 	}
 	in.State.Checks["reader"] = wire.PlanCheck{Outcome: wire.PlanCheckDone, Said: "It reaches 2 apps.", At: after}
 	if reader, _ = plan.Step(plan.Build(in), "reader"); reader.State != wire.PlanDone {

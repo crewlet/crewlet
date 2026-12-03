@@ -2,9 +2,11 @@ package assistant_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -532,5 +534,90 @@ func TestASeatGoalsRevisionReadsAnAppliedProposalFromTheSeat(t *testing.T) {
 	answer, _ := lastToolAnswer(f, "p2")
 	if want := "SRE works on Google Play at another level than Read yet."; !strings.Contains(answer.Content, want) {
 		t.Errorf("the model read %q, want %q", answer.Content, want)
+	}
+}
+
+// sreIdentity is the Agents tab with SRE's own identity at status, as
+// Crewlet last read it at at.
+func sreIdentity(status seataccess.IdentityStatus, at time.Time) func() seataccess.Answer {
+	return func() seataccess.Answer {
+		a := playAccess()
+		la := a.Seats[0].Lanes[seataccess.LaneGooglePlay]
+		id := *la.Identity
+		id.Status, id.CheckedAt = status, at
+		la.Identity = &id
+		a.Seats[0].Lanes[seataccess.LaneGooglePlay] = la
+		return a
+	}
+}
+
+// A SEAT'S INVITE RUN STANDS UNTIL CREWLET'S READ AFTER IT REFUTES IT
+// (ADR-0186): a run that ended done is never run again while no read of
+// SRE's own account came after it, or one says it is still being prepared,
+// so an identity present or on its way is never invited twice. A read after
+// it that finds none added makes the step current again in the engine's
+// words, and lets one more run start, counted as the second. Mutation: let a
+// finished run run again, take a read from before the run as refuting it, or
+// count no attempts, and this fails.
+func TestASeatsInviteRunStandsUntilCrewletsReadAfterItRefutesIt(t *testing.T) {
+	t.Parallel()
+	rig := &seatRig{}
+	f := seatPlanRigOn(t, rig,
+		evals.Call("p1", catalog.StartSetupPlanTool, map[string]any{"integration": "google_play",
+			"agent": "sre", "access": "operate"}),
+		evals.Say("The plan carries SRE's own steps."),
+		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
+		end("e1", wire.PlanRunDone, "Invited SRE's own account."), evals.Say("Invited."),
+		evals.Call("r2", catalog.BrowserReadTool, map[string]any{}),
+		end("e2", wire.PlanRunDone, "Invited SRE's own account again."), evals.Say("Invited again."))
+	asked, err := f.Ask("goal", "Prepare SRE for Google Play", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var card uuid.UUID
+	for _, fr := range f.Follow(asked.TurnID, 0) {
+		if fr.Kind == wire.EventCard && fr.Card.Card.Type == wire.CardPlan {
+			card = fr.Card.CardID
+		}
+	}
+	invite := sreAt("operate").Invite
+	page := &wire.BrowserReport{URL: usersURL, Title: "Users and permissions", Outline: "- main"}
+	runStep(t, f, card, "first", invite, page, &wire.BrowserReport{})
+	again := func(name string) error {
+		t.Helper()
+		_, err := inBrowser(f, name, card, invite)
+		return err
+	}
+	ran := f.Clock.Now()
+	for _, c := range []struct {
+		name string
+		read func() seataccess.Answer
+	}{
+		{"never read since", nil},
+		{"read before the run", sreIdentity(seataccess.IdentityNone, ran.Add(-time.Minute))},
+		{"still being prepared", sreIdentity(seataccess.IdentityPreparing, ran.Add(time.Minute))},
+		{"added at another role", sreIdentity(seataccess.IdentityWrongRole, ran.Add(time.Minute))},
+	} {
+		rig.answering(c.read)
+		if err := again(c.name); !errors.Is(err, assistant.ErrBrowserStep) {
+			t.Errorf("%s: a second run of a finished invite = %v, want refused", c.name, err)
+		}
+	}
+	rig.answering(sreIdentity(seataccess.IdentityNone, ran.Add(time.Minute)))
+	s := stepOf(activePlan(t, f), invite)
+	if s.State != wire.PlanFailed || s.Check == nil || s.Check.Outcome != wire.PlanCheckMissing ||
+		!strings.Contains(s.Check.Said, "after the browser run, and it is not added there yet") ||
+		s.Run == nil || s.Run.Attempt != 1 {
+		t.Fatalf("an invite a read after its run found missing = %s %+v %+v, want failed, missing, run 1",
+			s.State, s.Check, s.Run)
+	}
+	f.Clock.Advance(2 * time.Minute)
+	runStep(t, f, card, "second", invite, page, &wire.BrowserReport{})
+	if s := stepOf(activePlan(t, f), invite); s.Run == nil || s.Run.Attempt != 2 || s.Check != nil {
+		t.Errorf("the second run = %+v, check %+v, want attempt 2 and the earlier read not after it",
+			s.Run, s.Check)
+	}
+	if err := again("third"); !errors.Is(err, assistant.ErrBrowserStep) {
+		t.Errorf("a third run before any read after the second = %v, want refused", err)
 	}
 }
