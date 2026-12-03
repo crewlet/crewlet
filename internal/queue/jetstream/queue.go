@@ -342,6 +342,9 @@ type Queue struct {
 	retired  map[*attachment]struct{}
 	lastLoop uint64
 
+	// idlePulls keeps the standing pulls no attachment holds (mailbox.go).
+	idlePulls pullPool
+
 	// feeds is the end of consumption of every live feed this client
 	// opened ([Queue.SubscribeStream]) that had not ended when it was last
 	// read, for [Queue.StreamSubscriptions]. Pruned of the ended ones
@@ -1744,6 +1747,9 @@ func (q *Queue) DeleteSubscription(ctx context.Context, topic, group string) (bo
 		}
 	}
 	err = q.js.DeleteConsumer(ctx, stream, consumerName(topic, group))
+	if err == nil || errors.Is(err, jetstream.ErrConsumerNotFound) {
+		q.dropPulls(stream, consumerName(topic, group), consumerName(queue.LaneOf(topic), group))
+	}
 	switch {
 	case err == nil:
 		return true, nil
@@ -2072,6 +2078,7 @@ func (q *Queue) Stop(ctx context.Context) error {
 		path.stop()
 	}
 
+	q.endPulls()
 	if q.nc != nil {
 		q.nc.Close()
 	}

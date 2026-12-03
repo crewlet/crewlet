@@ -42,8 +42,7 @@ func TestConformanceThroughALeaf(t *testing.T) {
 // seconds, which a member stalled under -race outlasts (2.7 to 6.2 s in CI):
 // mail the client holds, renewed every third of the window, was redelivered.
 // A lapse now takes a pause of two thirds of it, 13 s, twice queuetest's worst
-// measured (6.59 s); and a handout lost to nats.go's one-second listening margin
-// still comes round inside stallFor (30 s).
+// measured (6.59 s).
 const leafAckWait = 20 * time.Second
 
 // openLeafForTest starts a member with a leaf listener and a leaf joined to

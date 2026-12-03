@@ -300,8 +300,8 @@ func Distant(t testing.TB, target string, rate int64) *Link {
 // twice the lag however much is sent and a rate would let small long-poll
 // requests build a growing backlog. Set it once the node has linked, since the
 // handshake keeps deadlines a lag of hundreds of milliseconds already misses.
-// SIZE EVERY WINDOW THE NODE WAITS IN TO THE ROUND TRIP: a window that ends
-// before its answer crosses back loses it (jetstream's lagging leaf says which).
+// SIZE EVERY WINDOW THE NODE WAITS IN TO THE ROUND TRIP: an ack window that
+// ends before the ack crosses redelivers (jetstream's lagging leaf says which).
 func Lagging(t testing.TB, target string) *Link {
 	t.Helper()
 	return open(t, target, carrier{lagging: true}, carrier{lagging: true})

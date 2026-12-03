@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
-	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/queue"
 )
@@ -143,7 +142,7 @@ func (a *attachment) takeReadmitted(n int) []delivery {
 
 // readmittedOne hands the oldest readmitted delivery's message, if any, to
 // take on the calling goroutine, as a fetch hands what it takes.
-func (a *attachment) readmittedOne(take func(jetstream.Msg)) {
+func (a *attachment) readmittedOne(take func(mail)) {
 	for _, d := range a.takeReadmitted(1) {
 		take(d.msg)
 	}
@@ -189,16 +188,20 @@ func (a *attachment) handBackAside(ctx context.Context) {
 	}
 }
 
-// heldMsgs is every message a holds aside or readmitted.
-func (a *attachment) heldMsgs() []jetstream.Msg {
+// heldMsgs is every message a holds aside or readmitted, or that a late answer
+// left in its mailboxes for the next cycle.
+func (a *attachment) heldMsgs() []mail {
 	a.asideMu.Lock()
-	defer a.asideMu.Unlock()
-	out := make([]jetstream.Msg, 0, len(a.aside)+len(a.readmitted))
+	out := make([]mail, 0, len(a.aside)+len(a.readmitted))
 	for _, d := range a.aside {
 		out = append(out, d.msg)
 	}
 	for _, d := range a.readmitted {
 		out = append(out, d.msg)
+	}
+	a.asideMu.Unlock()
+	for _, box := range a.mailboxes() {
+		out = append(out, box.held()...)
 	}
 	return out
 }
@@ -207,8 +210,9 @@ func (a *attachment) heldMsgs() []jetstream.Msg {
 // read ([Queue.Backlog]): the ids, which the read never returns, and per
 // mailbox how many of the consumer's unacknowledged messages they are, -1 when
 // the client holds others in hand (a drain collecting, a handler running, a
-// readmitted delivery waiting for one), which a read from the floor still
-// returns: a reader settling on an empty mailbox waits for those.
+// readmitted delivery or a late answer waiting for one), which a read from
+// the floor still returns: a reader settling on an empty mailbox waits for
+// those.
 type asideHeld struct {
 	ids              map[uuid.UUID]struct{}
 	lane, background int
@@ -221,7 +225,7 @@ func (q *Queue) heldOf(key attachKey) asideHeld {
 		var lane, background int
 		a.asideMu.Lock()
 		if a.windowed.Load() > 0 || len(a.readmitted) > 0 || a.running.priority.Load() > 0 ||
-			a.running.background.Load() > 0 {
+			a.running.background.Load() > 0 || a.holdsLate() {
 			held.lane, held.background = -1, -1
 		}
 		count := func(d delivery) {

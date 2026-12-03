@@ -2,12 +2,13 @@ package jetstream
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"reflect"
 	"testing"
 	"time"
 
-	"github.com/nats-io/nats.go/jetstream"
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -262,40 +263,37 @@ func failureEntries(q *Queue, topic, group string) int {
 	return total
 }
 
-// A FETCH EXPIRES AFTER ITS WAIT, AND A STOP ENDS IT AT ONCE: the two halves
-// of [attachment.fetch], which a client upgrade could move silently.
+// A FETCH ASKS THE BROKER TO STAND EXACTLY ITS WAIT, AND A STOP ENDS IT AT
+// ONCE: the two halves of [attachment.fetch].
 //
-// An idle fetch ends at the expiry the request carries, read off the
-// vendored client, never the machine's clock (a measured fetch failed on a
-// slow runner and passed one never sent). A stop must not spend the grace
-// on an idle fetch, so the test waits for the request to reach the broker.
+// The expiry is read off the request the broker receives, never the machine's
+// clock (a measured fetch failed on a slow runner and passed one never sent).
+// A stop must not spend the grace on an idle fetch, so the test waits for the
+// request to reach the broker.
 //
-// Mutation: drop expiryHeldBack's share from the deadline and the request
-// expires a tenth early; drop the first FetchContext and it expires at
-// thirty seconds; let a stop leave the fetch alone and the loop is still
-// in it when Stop returns.
+// Mutation: send the request with another expiry, or as a no-wait one, and the
+// first fails; ask on a context the stop does not end and the loop is still in
+// its fetch when Stop returns.
 func TestAFetchExpiresAfterItsWaitAndAStopEndsItAtOnce(t *testing.T) {
 	t.Parallel()
 
-	t.Run("an idle fetch ends at its wait", func(t *testing.T) {
+	t.Run("a fetch asks the broker to stand its wait", func(t *testing.T) {
 		t.Parallel()
-		// IN A BUBBLE, so the instant the fetch takes its deadline and the
-		// instant the client reads what is left of it are one instant: on
-		// the machine's clock the expiry is short of the wait by whatever
-		// a loaded runner spent between the two.
-		inBubble(t, func(t *testing.T) {
-			const wait = 500 * time.Millisecond
-			cons := &expiryRecorder{}
-			a := &attachment{cons: cons, fetching: t.Context()}
-			if _, err := a.fetch(1, wait, func(jetstream.Msg) {
-				t.Error("an empty mailbox handed over a message")
-			}); err != nil {
-				t.Fatalf("fetch: %v", err)
-			}
-			if len(cons.expiries) != 1 || cons.expiries[0] != wait {
-				t.Errorf("a fetch asked to wait %v asked the broker for %v", wait, cons.expiries)
-			}
-		})
+		const wait = 700 * time.Millisecond
+		q := newQueueWith(t, Config{FetchWait: wait})
+		topic, group := seatInbox("expiring"), seatGroup("expiring")
+		inFetch := fetchSent(t, q, topic, group)
+		if err := q.Subscribe(t.Context(), topic, group,
+			func(context.Context, *events.Event) queue.Result { return queue.Ack() }); err != nil {
+			t.Fatal(err)
+		}
+		var req server.JSApiConsumerGetNextRequest
+		if err := json.Unmarshal(inFetch().Data, &req); err != nil {
+			t.Fatalf("decode the pull request: %v", err)
+		}
+		if req.Expires != wait || req.NoWait || req.Batch != 1 {
+			t.Errorf("a fetch asked to wait %v for one message asked the broker for %+v", wait, req)
+		}
 	})
 
 	t.Run("a stop ends an idle fetch at once", func(t *testing.T) {
@@ -331,50 +329,6 @@ func TestAFetchExpiresAfterItsWaitAndAStopEndsItAtOnce(t *testing.T) {
 	})
 }
 
-// expiryRecorder is a consumer with nothing for a fetch: it sends no request,
-// and records the expiry the vendored client would have put on each one.
-//
-// THE CLIENT'S OWN OPTIONS, applied as its Fetch applies them. A fetch's
-// options are functions over the client's unexported request, so the request
-// is built by reflection, at the client's default expiry as Fetch starts it,
-// and each option is applied in order. What is read back is the client's own
-// arithmetic on the deadline it was handed: an upgrade that moves it moves this
-// reading, and one that reshapes the options fails here by name.
-type expiryRecorder struct {
-	jetstream.Consumer
-	expiries []time.Duration
-}
-
-func (r *expiryRecorder) Fetch(batch int, opts ...jetstream.FetchOpt) (jetstream.MessageBatch, error) {
-	var req reflect.Value
-	for _, opt := range opts {
-		apply := reflect.ValueOf(opt)
-		if !req.IsValid() {
-			req = reflect.New(apply.Type().In(0).Elem())
-			req.Elem().FieldByName("Batch").SetInt(int64(batch))
-			req.Elem().FieldByName("Expires").SetInt(int64(jetstream.DefaultExpires))
-		}
-		if err, _ := apply.Call([]reflect.Value{req})[0].Interface().(error); err != nil {
-			return nil, err
-		}
-	}
-	if !req.IsValid() {
-		r.expiries = append(r.expiries, jetstream.DefaultExpires)
-	} else {
-		r.expiries = append(r.expiries, time.Duration(req.Elem().FieldByName("Expires").Int()))
-	}
-	nothing := make(chan jetstream.Msg)
-	close(nothing)
-	return emptyBatch(nothing), nil
-}
-
-// emptyBatch is a fetch that came back with nothing.
-type emptyBatch <-chan jetstream.Msg
-
-func (b emptyBatch) Messages() <-chan jetstream.Msg { return b }
-
-func (emptyBatch) Error() error { return nil }
-
 // fetchSent subscribes to the requests the fetches of topic's consumer for
 // group send the broker, and returns the wait for the first: the moment a
 // consume loop's fetch is at the broker, with the loop parked in it.
@@ -383,74 +337,27 @@ func (emptyBatch) Error() error { return nil }
 // mapped to before any subscriber reads it, and ON THE QUEUE'S OWN CONNECTION,
 // whose protocol the broker reads in order: subscribed before the queue
 // fetches, the subscription is in place before any fetch's request arrives.
-func fetchSent(t *testing.T, q *Queue, topic, group string) func() {
+func fetchSent(t *testing.T, q *Queue, topic, group string) func() *nats.Msg {
 	t.Helper()
 	subject := "$JS.API.CONSUMER.MSG.NEXT." + q.mustStream(t, topic) + "." + consumerName(topic, group)
 	sub, err := q.nc.SubscribeSync(subject)
 	if err != nil {
 		t.Fatalf("subscribe to %s: %v", subject, err)
 	}
-	return func() {
+	return func() *nats.Msg {
 		t.Helper()
 		// LIVENESS: a loop that never fetches never sends a request, and
 		// the bound only ends that case's wait; a loop that fetches late
 		// is waited for.
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()
-		if _, err := sub.NextMsgWithContext(ctx); err != nil {
+		req, err := sub.NextMsgWithContext(ctx)
+		if err != nil {
 			t.Fatalf("no fetch reached the broker on %s: %v", subject, err)
 		}
 		if err := sub.Unsubscribe(); err != nil {
 			t.Fatalf("unsubscribe from %s: %v", subject, err)
 		}
-	}
-}
-
-// A FETCH WHOSE WINDOW LAPSED BEFORE IT WAS SENT IS AN EMPTY ONE, and the
-// message it did not ask for is still there for the next.
-//
-// The client refuses a fetch context whose deadline is already past when it
-// applies the option, so a consume loop descheduled between taking its
-// deadline and sending the request for longer than the window was handed an
-// "invalid option" — logged as fetch_failed, followed by a whole poll of
-// sleep, for a scheduler hiccup. A window of nothing has lapsed by the time
-// any request could be sent, which is the same refusal without needing a
-// scheduler to produce it.
-func TestAFetchWhoseWindowLapsedBeforeItWasSentIsAnEmptyOne(t *testing.T) {
-	t.Parallel()
-	q := newQueue(t)
-	topic, group := seatInbox("lapsed"), seatGroup("lapsed")
-	if _, err := q.EnsureSubscription(t.Context(), topic, group); err != nil {
-		t.Fatal(err)
-	}
-	if err := q.Publish(t.Context(), topic, ev(1)); err != nil {
-		t.Fatal(err)
-	}
-	cons, err := q.js.Consumer(t.Context(), q.mustStream(t, topic), consumerName(topic, group))
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := &attachment{cons: cons, fetching: t.Context()}
-	answered, err := a.fetch(1, 0, func(jetstream.Msg) {
-		t.Error("a fetch that was never sent handed over a message")
-	})
-	if err != nil {
-		t.Fatalf("a fetch whose window lapsed before it was sent answered %v, "+
-			"want an empty fetch — the loop logs and sleeps a poll on an error", err)
-	}
-	if answered {
-		t.Error("a fetch never sent reads as answered: the loop would send what it owes " +
-			"before the broker handed over the mail it goes back behind")
-	}
-	var got int
-	if _, err := a.fetch(1, 5*time.Second, func(msg jetstream.Msg) {
-		got++
-		_ = msg.Ack()
-	}); err != nil {
-		t.Fatalf("the next fetch: %v", err)
-	}
-	if got != 1 {
-		t.Errorf("the next fetch took %d message(s), want the 1 the lapsed one "+
-			"never asked for", got)
+		return req
 	}
 }
