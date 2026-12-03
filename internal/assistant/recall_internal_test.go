@@ -92,3 +92,34 @@ func TestARecalledAnswerIsFencedAsWhatItsTurnReadAcrossARecall(t *testing.T) {
 		t.Errorf("the person's own question alone taints the turn with %v:\n%s", only.sources, only.text)
 	}
 }
+
+// A RECALLED RUN LINE CARRIES ITS PLAN'S APPS AND HIDES WITH IT. The line the
+// plan recorded for a run is told from the plan's card, so the card's apps
+// are the page's, and an answer repeating it is hidden once the reader loses
+// them; a reader who already lost them is told neither the line nor the
+// plan's step, only that a run of a plan they may no longer read was there.
+// Mutation: page a run's line without its plan's apps, or name its step
+// before the plan's card is found readable, and this fails.
+func TestARecalledRunLineCarriesItsPlansAppsAndHidesWithIt(t *testing.T) {
+	t.Parallel()
+	tr, turn := recallFixture()
+	tr.Cards[0].Apps = []string{"admin"}
+	admin := iam.Principal{Kind: iam.KindPerson, Seat: "ada", Grants: []iam.Grant{iam.GrantAdmin}}
+	page, err := recallPage(tr, admin, turn, len(tr.Messages)+1, provenance.NewBoundary(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(page.text, "The key was already revoked.") || !slices.Contains(page.apps, "admin") {
+		t.Errorf("the run's line is told over %v, want admin:\n%s", page.apps, page.text)
+	}
+	member := iam.Principal{Kind: iam.KindPerson, Seat: "ada", Grants: []iam.Grant{iam.GrantWorklet}}
+	page, err = recallPage(tr, member, turn, len(tr.Messages)+1, provenance.NewBoundary(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(page.text, "already revoked") || strings.Contains(page.text, "step revoke") ||
+		!strings.Contains(page.text, "a run in the browser of a plan built from access") ||
+		slices.Contains(page.apps, "admin") {
+		t.Errorf("a run of a plan the reader lost is named or told over %v:\n%s", page.apps, page.text)
+	}
+}

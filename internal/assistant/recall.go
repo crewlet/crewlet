@@ -130,7 +130,9 @@ func recallPage(t assistantdomain.Transcript, reader iam.Principal, turn uuid.UU
 			for j+1 < end && entries[j+1].Run && entries[j+1].Turn == e.Turn {
 				j++
 			}
-			out.WriteString(runRecalled(t, reader, e.Turn, i+1, j+1, b, taint))
+			said, apps := runRecalled(t, reader, e.Turn, i+1, j+1, b, taint)
+			out.WriteString(said)
+			page.apps = append(page.apps, apps...)
 			i = j
 			continue
 		}
@@ -185,32 +187,47 @@ func personAuthor(reader iam.Principal) []provenance.Author {
 
 // runRecalled stands in for messages from to through of a plan step's run in
 // the browser: its words are left out, and only the line the plan recorded
-// for the step's latest run is told, fenced as the page's.
+// for the step's latest run is told, fenced as the page's; the apps of the
+// plan's cards that name it are the page's. A run of a plan the reader may
+// read no card of is named by nothing of the plan's.
 func runRecalled(t assistantdomain.Transcript, reader iam.Principal, turn uuid.UUID, from, through int,
-	b provenance.Boundary, taint map[provenance.Source]bool) string {
+	b provenance.Boundary, taint map[provenance.Source]bool) (string, []string) {
 
 	i := slices.IndexFunc(t.Turns, func(row assistantdomain.Turn) bool { return row.ID == turn })
 	if i < 0 || t.Turns[i].Browser == nil {
-		return ""
+		return "", nil
 	}
 	bound := t.Turns[i].Browser
+	apps, visible := planApps(t, reader, bound.PlanID)
+	if !visible {
+		return fmt.Sprintf("\nMessages %d to %d: a run in the browser of a plan built from access "+
+			"the person no longer has.\n", from, through), nil
+	}
 	out := fmt.Sprintf("\nMessages %d to %d: a run of plan step %s in the browser. Its words are "+
 		"left out; the ledger says how it ended.\n", from, through, bound.Step)
 	run, ok := t.Plans[bound.PlanID].Runs[bound.Step]
-	if !ok || run.TurnID != turn || run.Said == "" || !planVisible(t, reader, bound.PlanID) {
-		return out
+	if !ok || run.TurnID != turn || run.Said == "" {
+		return out, apps
 	}
 	taint[provenance.SourceBrowserPage] = true
 	return out + "The line the plan recorded for it, written after the page's text:\n" +
-		provenance.Fence(b, provenance.SourceBrowserPage, provenance.TrustExternal, nil, run.Said) + "\n"
+		provenance.Fence(b, provenance.SourceBrowserPage, provenance.TrustExternal, nil, run.Said) + "\n", apps
 }
 
-// planVisible reports whether reader may read a card of plan.
-func planVisible(t assistantdomain.Transcript, reader iam.Principal, plan uuid.UUID) bool {
-	return slices.ContainsFunc(t.Cards, func(c assistantdomain.Card) bool {
-		_, ok := cards.Visible(c.Apps, c.Card, reader)
-		return ok && c.Card.Plan != nil && c.Card.Plan.PlanID == plan
-	})
+// planApps is the apps of plan's cards reader may read, and whether there is
+// one.
+func planApps(t assistantdomain.Transcript, reader iam.Principal, plan uuid.UUID) ([]string, bool) {
+	var apps []string
+	visible := false
+	for _, c := range t.Cards {
+		if c.Card.Plan == nil || c.Card.Plan.PlanID != plan {
+			continue
+		}
+		if _, ok := cards.Visible(c.Apps, c.Card, reader); ok {
+			apps, visible = append(apps, c.Apps...), true
+		}
+	}
+	return apps, visible
 }
 
 // writtenAfter is the outside surface each of t's turns' words were written
