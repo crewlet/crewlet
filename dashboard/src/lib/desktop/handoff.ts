@@ -76,6 +76,8 @@ let listed = false;
  * app that will not, and a step with no file then says so rather than wait.
  */
 const LIST_WAIT_MS = 5_000;
+/** The wait on the app's list, from the first ask or the first listener, whichever is first. */
+let listWait: number | undefined;
 
 const slot = (f: Pick<HandedFile, "kind" | "field">) => `${f.kind}\u0000${f.field}`;
 
@@ -298,22 +300,42 @@ export function syncHeld(files: readonly HeldFile[], asked: number): void {
 export async function readHeld(): Promise<void> {
   if (!hasDesktop("file.list")) return;
   const asked = heardAt;
-  const late = window.setTimeout(noteListed, LIST_WAIT_MS);
+  waitOnList();
   try {
     const { files } = await invokeDesktop("file.list", {});
     syncHeld(files, asked);
   } catch {
     // THE APP COULD NOT SAY: what this tab last knew stands.
   }
-  window.clearTimeout(late);
-  noteListed();
+  settleHeldList();
 }
 
-/** What this tab routes is final from now: heard by every listener once. */
-function noteListed(): void {
+/** Start the wait on the app's list, once, where the app has one. */
+function waitOnList(): void {
+  if (listed || listWait !== undefined || !hasDesktop("file.list")) return;
+  listWait = window.setTimeout(settleHeldList, LIST_WAIT_MS);
+}
+
+/**
+ * What this tab routes is final from now, heard by every listener once: the
+ * app answered its list, its wait ran out, or nothing will ask it (the
+ * frame's desktop half could not load).
+ */
+export function settleHeldList(): void {
+  window.clearTimeout(listWait);
   if (listed) return;
   listed = true;
   for (const listener of listeners) listener();
+}
+
+/**
+ * Hear what this tab routes change, as [onHandedFile] does, starting the wait
+ * on the app's list: a page that asks whether no file is final gets its
+ * answer within the wait, whoever asks the app.
+ */
+export function onHeldList(listener: () => void): () => void {
+  waitOnList();
+  return onHandedFile(listener);
 }
 
 /**
@@ -358,6 +380,8 @@ export function reloadHandoffForTest(): void {
   texts.clear();
   heard.clear();
   listed = false;
+  window.clearTimeout(listWait);
+  listWait = undefined;
   cache = null;
 }
 
@@ -367,6 +391,8 @@ export function resetHandoffForTest(): void {
   texts.clear();
   heard.clear();
   listed = false;
+  window.clearTimeout(listWait);
+  listWait = undefined;
   listeners.clear();
   cache = null;
   try {

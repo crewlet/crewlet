@@ -21,11 +21,13 @@
  * holds the step until a press on it, whatever a later answer says.
  * What ran lives in this page view's memory: the drawer closing and opening
  * keeps it, and a reload, or another tab, starts with nothing pressed, the
- * step offering Continue.
+ * step offering Continue. A key this tab saved is the one fact a reload
+ * keeps (session storage), so its step still says it is saved.
  */
 
 import type { AssistantPlanBrowserIdentity, AssistantPlanStep } from "~/contract/assistant.ts";
 import type { HandedFile } from "~/lib/desktop/handoff.ts";
+import { STORAGE_KEYS } from "~/lib/storage.ts";
 
 /** What the runner does on a step, or null where the step is the person's own. */
 export type RunnerAct =
@@ -35,7 +37,7 @@ export type RunnerAct =
   | { kind: "fill" }
   | { kind: "watch" }
   // A KEY STEP WITH NO KEY IN HAND IS STILL THE RUNNER'S while it cannot yet
-  // tell: the app has not said what it holds, or this view saved the key and
+  // tell: the app has not said what it holds, or this tab saved the key and
   // the plan has not read the step done since (`saved`).
   | { kind: "key_wait"; identity: AssistantPlanBrowserIdentity; saved: boolean }
   // A KEY STEP THE RUNNER CANNOT DO: the app said it holds no key for it.
@@ -67,7 +69,7 @@ export interface StepFacts {
   identity: AssistantPlanBrowserIdentity | null;
   /** The app said what it holds (`file.list`), or cannot say: no file held is then final. */
   listed: boolean;
-  /** This view saved the step's key, and has not seen the step done since. */
+  /** This tab saved the step's key, and has not seen the step done since. */
   saved: boolean;
 }
 
@@ -115,6 +117,11 @@ export function watchDelay(n: number): number {
   return WATCH_DELAYS_MS[Math.min(n, WATCH_DELAYS_MS.length - 1)]!;
 }
 
+/** Whether `looks` looks have backed a watch off to its longest wait, a minute. */
+export function watchedLong(looks: number): boolean {
+  return looks >= WATCH_DELAYS_MS.length - 1;
+}
+
 /** What ran of one plan in this page view. */
 interface Runs {
   /** A press of the person's armed the plan in this page view. */
@@ -144,8 +151,6 @@ interface Runs {
   failed: Map<string, string>;
   /** What the runner is doing on a step now ("Saving the key"), by step. */
   busy: Map<string, string>;
-  /** The steps whose key this view saved, until they are seen done or pressed on. */
-  saved: Set<string>;
 }
 
 const plans = new Map<string, Runs>();
@@ -167,7 +172,6 @@ function runsOf(plan: string): Runs {
       seen: null,
       failed: new Map(),
       busy: new Map(),
-      saved: new Set(),
     };
     plans.set(plan, r);
   }
@@ -199,7 +203,7 @@ export function arm(
       r.ran.delete(step);
       r.failed.delete(step);
       r.held.delete(step);
-      r.saved.delete(step);
+      forgetSaved(plan, step);
       if (how === "own") r.marked.delete(step);
       r.asked.set(step, how);
     }
@@ -267,7 +271,7 @@ export function sawDone(plan: string, done: readonly string[]): void {
   }
   // A SAVED KEY'S STEP SEEN DONE is the plan's word on it: made current again
   // later, it is a new step to work.
-  for (const step of now) moved = r.saved.delete(step) || moved;
+  for (const step of now) moved = forgetSaved(plan, step) || moved;
   r.seen = now;
   if (moved || r.held.size !== held) changed();
 }
@@ -323,15 +327,63 @@ export function busyOf(plan: string, step: string): string | undefined {
   return plans.get(plan)?.busy.get(step);
 }
 
-/** The runner saved `step`'s key: the step is its own until the plan reads it done. */
+/**
+ * How many saved keys' steps a tab remembers: far more than one plan's key
+ * steps, so a step is never forgotten while its plan runs.
+ */
+const SAVED_MAX = 32;
+
+/** The key steps this tab saved a key for, by [savedKey]; read from session storage once. */
+let saved: Set<string> | null = null;
+
+const savedKey = (plan: string, step: string) => `${plan}\u0000${step}`;
+
+/** STORAGE IS UNTRUSTED INPUT: anything but a list of strings is none. */
+function savedSteps(): Set<string> {
+  if (saved) return saved;
+  let raw: unknown = [];
+  try {
+    raw = JSON.parse(sessionStorage.getItem(STORAGE_KEYS.planKeysSaved) ?? "[]");
+  } catch {
+    raw = [];
+  }
+  saved = new Set(Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : []);
+  return saved;
+}
+
+function keepSaved(steps: Set<string>): void {
+  saved = new Set([...steps].slice(-SAVED_MAX));
+  try {
+    sessionStorage.setItem(STORAGE_KEYS.planKeysSaved, JSON.stringify([...saved]));
+  } catch {
+    // A blocked store: the fact lives for this page view only.
+  }
+}
+
+/** Forget that `step`'s key was saved; true where it was remembered. */
+function forgetSaved(plan: string, step: string): boolean {
+  const steps = savedSteps();
+  if (!steps.has(savedKey(plan, step))) return false;
+  steps.delete(savedKey(plan, step));
+  keepSaved(steps);
+  return true;
+}
+
+/**
+ * The runner saved `step`'s key: the step is its own until the plan reads it
+ * done, across a reload of this tab.
+ */
 export function noteSaved(plan: string, step: string): void {
-  runsOf(plan).saved.add(step);
+  const steps = savedSteps();
+  steps.delete(savedKey(plan, step));
+  steps.add(savedKey(plan, step));
+  keepSaved(steps);
   changed();
 }
 
-/** Whether this view saved `step`'s key and has not seen the step done since. */
+/** Whether this tab saved `step`'s key and has not seen the step done since. */
 export function savedHere(plan: string, step: string): boolean {
-  return plans.get(plan)?.saved.has(step) ?? false;
+  return savedSteps().has(savedKey(plan, step));
 }
 
 /** Hear the runner change; returns the function that stops listening. */
@@ -345,9 +397,20 @@ export function runnerVersion(): number {
   return version;
 }
 
-/** Test seam: a page view no press armed. */
+/** Test seam: a page view no press armed, in a tab that saved no key. */
 export function resetRunnerForTest(): void {
-  plans.clear();
+  reloadRunnerForTest();
   listeners.clear();
   version = 0;
+  try {
+    sessionStorage.removeItem(STORAGE_KEYS.planKeysSaved);
+  } catch {
+    // A blocked store holds nothing to clear.
+  }
+}
+
+/** Test seam: a reload of this tab, which keeps what it saved and forgets every press. */
+export function reloadRunnerForTest(): void {
+  plans.clear();
+  saved = null;
 }

@@ -133,6 +133,7 @@ import { goSignIn } from "~/lib/session.ts";
 import type { CoverageFacts } from "~/components/work.tsx";
 import type { FleetAnswer } from "~/protocol/index.ts";
 import { capsOf, keyRow, useKeymap } from "./keymap.ts";
+import { hearDesktop } from "./desktopFrame.ts";
 import { foldForBrowser, setRailShape, useRailShape } from "./sidebar/railShape.ts";
 import { useModalLayerOpen } from "~/lib/keys.ts";
 import { runningTarget } from "~/lib/turns.ts";
@@ -639,19 +640,7 @@ function Frame({ children, standalone }: { children: ReactNode; standalone: bool
   }, [askHere, showAssistant]);
   useEffect(() => {
     if (window.crewletDesktop === undefined) return;
-    let live = true;
-    let stop = () => {};
-    void import("./desktop.ts").then((m) => {
-      if (!live) return;
-      stop = m.listenToDesktop({
-        openAssistant: openFromDesktop,
-        fold: foldForBrowser,
-      });
-    });
-    return () => {
-      live = false;
-      stop();
-    };
+    return hearDesktop({ openAssistant: openFromDesktop, fold: foldForBrowser });
   }, [openFromDesktop]);
   useEffect(() => {
     if (assistantOpen || !handBack.current) return;
