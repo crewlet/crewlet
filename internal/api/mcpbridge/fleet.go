@@ -155,19 +155,6 @@ var unverified = miss{kind: missUnexpected, reason: "the node this call reached 
 	"this node cannot: the token is signed under a key this node's secrets.keys does not hold (its id " +
 	"missing, or held with other material), or in a form this build does not read"}
 
-// The pace a waiting call reads the seat's lease again at. A takeover is
-// measured in a lease's lifetime, so the ceiling only has to keep a call from
-// waking far more often than the lease can change; the base answers the
-// common case — a holder a moment from finishing taking the seat — within a
-// round trip or two. Each pause follows an attempt, and one at a holder that
-// answers nothing first spends the relay's tries (three two-second round
-// trips, internal/httprelay), so through a dead holder's lease a call reads it
-// every six to eight seconds: still a fraction of the lifetime it waits out.
-const (
-	holderRetryBase    = 100 * time.Millisecond
-	holderRetryCeiling = 2 * time.Second
-)
-
 // forward answers a call this node holds no open session for: the session's
 // holder answers it, here or relayed, or the call waits for one that can. The
 // holder is the one its seat's lease names ([route]).
@@ -238,11 +225,17 @@ func (b *Bridge) forward(w http.ResponseWriter, r *http.Request, sub subject, f 
 		if ctx.Err() != nil {
 			return
 		}
-		pause := backoff.Jitter(backoff.Doubling(attempt, holderRetryBase, holderRetryCeiling), 0.2)
+		// Each pause follows an attempt, and one at a holder that answers
+		// nothing first spends the relay's tries (three two-second round
+		// trips, internal/httprelay), so through a dead holder's lease a call
+		// reads it every six to eight seconds: still a fraction of the
+		// lifetime it waits out.
+		pause := backoff.Jitter(backoff.Doubling(attempt, coord.HolderRetryBase, coord.HolderRetryCeiling),
+			coord.HolderRetryJitter)
 		if time.Now().Add(pause).After(deadline) {
 			log.WarnContext(ctx, "mcp_bridge_no_holder", "run_id", sub.run, "waited", f.holderWait.String(),
 				"reason", why)
-			httpjson.Unavailable(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(holderRetryCeiling))
+			httpjson.Unavailable(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(coord.HolderRetryCeiling))
 			return
 		}
 		timer := time.NewTimer(pause)
@@ -253,7 +246,7 @@ func (b *Bridge) forward(w http.ResponseWriter, r *http.Request, sub subject, f 
 			return
 		case <-b.shutdown:
 			timer.Stop()
-			httpjson.Unavailable(w, httpjson.CodeDraining, httpjson.RetrySeconds(holderRetryCeiling))
+			httpjson.Unavailable(w, httpjson.CodeDraining, httpjson.RetrySeconds(coord.HolderRetryCeiling))
 			return
 		}
 	}
