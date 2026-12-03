@@ -603,3 +603,61 @@ test("a waiting message goes with its page only while that page is still on scre
   });
   expect(JSON.parse(String(asked[1]!.init.body)).page_context).toBeNull();
 });
+
+// THE MESSAGE WAITING BEHIND A REFUSED ONE is joined to it before the refused
+// one leaves the thread, so neither goes alone, twice or out of order.
+// Mutation: withdraw the refused message before the two are joined.
+test("a 409 while a second message waits sends both once, in order, after the answer elsewhere ends", async () => {
+  let refuse: (answer: Response) => void = () => {};
+  const engineNow = engine({
+    question: (n) => (n === 2 ? new Promise<Response>((done) => (refuse = done)) : null),
+    transcript: runningElsewhere(true),
+  });
+  await answering();
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() => expect(conversation().turns[0]?.phase).toBe("completed"));
+
+  await ask("First message");
+  await ask("Second message");
+  await act(async () => refuse(turnRunning()));
+  await waitFor(() =>
+    expect(conversation().turns.map((t) => t.id)).toEqual([FIRST_TURN, ELSEWHERE_TURN]),
+  );
+  await act(async () => {});
+  expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", "First message"]);
+  expect(waiting()!.textContent).toContain("First message\n\nSecond message");
+
+  await engineNow.write(ELSEWHERE_TURN, completed(ELSEWHERE_TURN));
+  await waitFor(() => expect(engineNow.questionsSent()).toHaveLength(3));
+  expect(engineNow.questionsSent()[2]).toBe("First message\n\nSecond message");
+});
+
+// THE TWO-SEND CAP HOLDS with a message waiting behind the refused one.
+test("an engine that keeps refusing is asked at most twice more, with a message waiting behind", async () => {
+  let refuse: (answer: Response) => void = () => {};
+  const engineNow = engine({
+    question: (n) =>
+      n === 2
+        ? new Promise<Response>((done) => (refuse = done))
+        : n > 5
+          ? new Promise<Response>(() => {})
+          : n > 2
+            ? turnRunning()
+            : null,
+    transcript: runningElsewhere(false),
+  });
+  await answering();
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() => expect(conversation().turns[0]?.phase).toBe("completed"));
+
+  await ask("First message");
+  await ask("Second message");
+  await act(async () => refuse(turnRunning()));
+  await waitFor(() => expect(waiting()?.textContent).toContain("Not sent yet"));
+  await act(async () => {});
+  expect(engineNow.questionsSent()).toEqual([
+    "Draft the release checklist",
+    "First message",
+    "First message\n\nSecond message",
+  ]);
+});

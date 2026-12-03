@@ -228,9 +228,14 @@ async function reread(id: string): Promise<void> {
     const transcript = await call("GET /assistant/conversations/{id}", null, { id });
     if (mine === generation) shown(transcript);
   } catch (err) {
-    if (mine === generation && err instanceof RestError && err.status === 404) {
+    if (mine !== generation) return;
+    if (err instanceof RestError && err.status === 404) {
       dispatch({ type: "deleted", id });
+      return;
     }
+    // A READ THAT FAILED still ends the wait a refused message held for it.
+    readLanded(id);
+    settle();
   }
 }
 
@@ -771,6 +776,8 @@ export interface QueuedMessage extends Outgoing {
   bounced: boolean;
   /** The person is editing it, so it waits for them. */
   editing: boolean;
+  /** The conversation is being read again after a refusal: it waits for that read. */
+  rereading: boolean;
 }
 
 /** Each conversation's queued message in this tab, by id; null for one still being created. */
@@ -852,7 +859,7 @@ export function ask(message: Outgoing): "sent" | "queued" | "full" {
   const held = queues.get(view.id);
   const next =
     held === undefined
-      ? { ...message, armed: true, bounced: false, editing: false }
+      ? { ...message, armed: true, bounced: false, editing: false, rereading: false }
       : joined(held, message);
   if (next === null) return "full";
   setQueued(view.id, next);
@@ -870,10 +877,12 @@ function settle(): void {
   const held = queues.get(key);
   if (held === undefined) return;
   if (openTurn(view) !== null) {
-    if (!held.armed || held.bounced) setQueued(key, { ...held, armed: true, bounced: false });
+    if (!held.armed || held.bounced || held.rereading) {
+      setQueued(key, { ...held, armed: true, bounced: false, rereading: false });
+    }
     return;
   }
-  if (!held.armed || held.editing) return;
+  if (!held.armed || held.editing || held.rereading) return;
   setQueued(key, null);
   void post(held.text, pageNow(held.page), held.attachments, "ask", undefined, false, {
     bounced: held.bounced,
@@ -910,14 +919,24 @@ function requeue(
   const held = queues.get(conversationId);
   // AN EDIT OPEN ON THE WAITING MESSAGE would save over words added under it.
   if (held?.editing) return false;
-  const first: QueuedMessage = { ...message, armed: !bounced, bounced: true, editing: false };
+  const first: QueuedMessage = {
+    ...message,
+    armed: !bounced,
+    bounced: true,
+    editing: false,
+    rereading: false,
+  };
   const next = held === undefined ? first : joined(first, held);
   if (next === null) return false;
-  // WITHDRAWN BEFORE IT WAITS, so the conversation is read again before the
-  // message is sent a second time where no answer is in view.
+  // JOINED, AND HELD FOR THE READ, BEFORE THE REFUSED ONE LEAVES THE THREAD:
+  // withdrawing it first let the message waiting behind it go alone.
+  const read =
+    here &&
+    view.id === conversationId &&
+    openTurn(reduce(view, { type: "withdrawn", key })) === null;
+  setQueued(conversationId, { ...next, armed: first.armed, rereading: read });
   if (here) dispatch({ type: "withdrawn", key });
-  setQueued(conversationId, { ...next, armed: first.armed });
-  if (here && openTurn(view) === null && view.id === conversationId) void reread(conversationId);
+  if (read) void reread(conversationId);
   return true;
 }
 
@@ -987,6 +1006,12 @@ function parkPending(): void {
     },
     () => {},
   );
+}
+
+/** The end of the read a refused message waited on, landed or failed. */
+function readLanded(id: string): void {
+  const held = queues.get(id);
+  if (held?.rereading) queues.set(id, { ...held, rereading: false });
 }
 
 /**
@@ -1064,6 +1089,7 @@ export async function openConversation(id: string): Promise<void> {
 
 /** A transcript read from the engine, drawn as the conversation, its running turn followed. */
 function shown(transcript: AssistantTranscript): void {
+  readLanded(transcript.conversation.id);
   dispatch({ type: "transcript", transcript });
   planCards(transcript.cards);
   // A TURN THAT ENDED WHILE THIS TAB WAS NOT FOLLOWING IT ends its scopes too.
