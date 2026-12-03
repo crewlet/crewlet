@@ -15,6 +15,8 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
 // CheckReads are what a plan's checks read with as the person, built by the
@@ -167,6 +169,7 @@ func (s *Service) runCheck(ctx context.Context, read exec.Grant, step wire.PlanS
 		}
 		env.Probes, env.Hosts = held.Probes, held.Hosts
 	}
+	env.Words = s.planWords()
 	result, err := check.Evaluate(ctx, spec, env, nil)
 	if err != nil && result.Outcome == "" {
 		return wire.PlanCheck{}, err
@@ -177,4 +180,120 @@ func (s *Service) runCheck(ctx context.Context, read exec.Grant, step wire.PlanS
 		outcome = wire.PlanCheckUnchecked
 	}
 	return wire.PlanCheck{Outcome: outcome, Said: result.Said, At: s.now().UTC().Format(time.RFC3339)}, nil
+}
+
+// checkWordMax bounds one value or name a check's words carry: a status, a
+// handle or a field reads whole, and a value the model wrote longer is cut.
+const checkWordMax = 60
+
+// planWords names a plan check's reading for the person who reads the card:
+// an agent's row at an integration by the agent and the vendor, with its
+// status in the Agents tab's word; any other read by what its path reaches
+// and its field. Built from the check's own fields, never from a step's
+// title or verify, so a plan written after outside text cannot relabel the
+// check that decides it.
+type planWords struct {
+	// seat is a handle's seat name, "" for none the company has.
+	seat func(handle string) string
+}
+
+func (s *Service) planWords() planWords {
+	return planWords{seat: func(handle string) string {
+		if _, o := s.company(); o != nil {
+			if seat := o.SeatByHandle(handle); seat != nil {
+				return seat.Name
+			}
+		}
+		return ""
+	}}
+}
+
+// Reading names what spec reads.
+func (w planWords) Reading(spec check.Spec) string {
+	field := fieldWords(spec.Field)
+	row, onRow := rowOf(spec)
+	switch {
+	case onRow:
+		name := w.seat(row["handle"])
+		if name == "" {
+			name = checkWord(row["handle"])
+		}
+		named := name + "'s " + laneWords(row["lane"]) + " row"
+		if spec.Field == statusField {
+			return named
+		}
+		return named + "'s " + field
+	case spec.Kind == check.KindEngineRead:
+		return "The " + field + " of " + catalog.RequestTitle(spec.Route, spec.Path)
+	}
+	return cards.Humanise(checkWord(spec.Integration)) + "'s " + field
+}
+
+// Value is v as the card says it: an agent's row status in the Agents tab's
+// word, any other value quoted, within [checkWordMax].
+func (w planWords) Value(spec check.Spec, v string) string {
+	if row, onRow := rowOf(spec); onRow && spec.Field == statusField {
+		if st := seataccess.LaneStatus(v); st.Valid() {
+			return st.Label(laneWords(row["lane"]))
+		}
+	}
+	return "“" + checkWord(v) + "”"
+}
+
+// rowOf is the access route's values (kind, handle, lane) where spec reads
+// an agent's row at an integration, however its route names or fills them.
+func rowOf(spec check.Spec) (map[string]string, bool) {
+	if spec.Kind != check.KindEngineRead || !catalog.Covers(catalog.AccessSeatRoute, spec.Route) {
+		return nil, false
+	}
+	_, want, _ := strings.Cut(catalog.AccessSeatRoute, " ")
+	_, got, _ := strings.Cut(strings.TrimSpace(spec.Route), " ")
+	wants, gots := strings.Split(want, "/"), strings.Split(got, "/")
+	out := map[string]string{}
+	for i, w := range wants {
+		name, wild := strings.CutPrefix(w, "{")
+		if !wild || i >= len(gots) {
+			continue
+		}
+		value := gots[i]
+		if inner, ok := strings.CutPrefix(value, "{"); ok {
+			value = spec.Path[strings.TrimSuffix(inner, "}")]
+		}
+		out[strings.TrimSuffix(name, "}")] = value
+	}
+	return out, true
+}
+
+// statusField is an agent's row's own status, as the access route answers it.
+const statusField = "/status"
+
+// laneWords is a lane by its vendor's own name, or its key in words.
+func laneWords(lane string) string {
+	if l := seataccess.Lane(lane); l.Valid() {
+		return seataccess.LaneName(l)
+	}
+	return cards.Humanise(checkWord(lane))
+}
+
+// fieldWords is a JSON pointer as words ("/identity/status" is "identity
+// status"), an index left out; "answer" for the whole answer.
+func fieldWords(pointer string) string {
+	var parts []string
+	for _, token := range strings.Split(strings.TrimPrefix(pointer, "/"), "/") {
+		token = strings.NewReplacer("~1", "/", "~0", "~").Replace(token)
+		if token == "" || strings.Trim(token, "0123456789") == "" {
+			continue
+		}
+		parts = append(parts, strings.ToLower(cards.Humanise(checkWord(token))))
+	}
+	if len(parts) == 0 {
+		return "answer"
+	}
+	return strings.Join(parts, " ")
+}
+
+// checkWord is one value a check names, on one line, redacted and within
+// [checkWordMax].
+func checkWord(v string) string {
+	return clipAtWord(oneLine(redact.Secrets(v)), checkWordMax)
 }

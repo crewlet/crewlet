@@ -63,7 +63,7 @@ func grantAnswerPreview(ctx context.Context, read proposal.Read, req exec.Reques
 	if err = redecode(stored, &r); err != nil {
 		return proposal.Preview{}, fmt.Errorf("%w: %s: %w", ErrPreviewRead, accessRequestRoute, err)
 	}
-	doc, err := readGet(ctx, read, accessSeatRoute, map[string]string{"kind": string(r.Kind),
+	doc, err := readGet(ctx, read, AccessSeatRoute, map[string]string{"kind": string(r.Kind),
 		"handle": r.Handle, "lane": string(r.Lane)}, url.Values{"permission": {r.Permission}})
 	if err != nil && !g.grants {
 		return declineCard(req, thread, a, "the agent's request for "+r.Permission, r.Handle), nil
@@ -73,7 +73,7 @@ func grantAnswerPreview(ctx context.Context, read proposal.Read, req exec.Reques
 	}
 	var view seataccess.LaneView
 	if err = redecode(doc, &view); err != nil {
-		return proposal.Preview{}, fmt.Errorf("%w: %s: %w", ErrPreviewRead, accessSeatRoute, err)
+		return proposal.Preview{}, fmt.Errorf("%w: %s: %w", ErrPreviewRead, AccessSeatRoute, err)
 	}
 	entry, listed := lookedUp(view, r.Permission)
 	name := r.Permission
