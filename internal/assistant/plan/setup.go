@@ -678,7 +678,7 @@ func Next(plan wire.PlanCard, at Asked) string {
 		}
 	}
 	if browsable && plan.Mode == wire.PlanAuto {
-		if act, ok := running(plan, s, at, identity); ok {
+		if act, ok := running(s, at, identity); ok {
 			return fmt.Sprintf("The plan is running: the person chose %s, so the dashboard "+
 				"works each step in turn by itself. Now on step “%s” (%s): %s.",
 				quote(wire.PlanLabelAuto), s.Title, s.Where, act)
@@ -757,14 +757,14 @@ func Next(plan wire.PlanCard, at Asked) string {
 	return said
 }
 
-// running is what the dashboard does on step s of plan, which the person
-// started with [wire.PlanAuto], said for the model: the step it works by
+// running is what the dashboard does on step s of a plan the person started
+// with [wire.PlanAuto], said for the model: the step it works by
 // itself, or the press it waits on, which only a hold asks (a step the
 // model's reopen or a later revision made current, never a plan's taint:
 // their choice took the plan as they saw it, ADR-0186). False where s is the
 // person's own to do in either mode (a value to paste, a step only their word
 // finishes).
-func running(plan wire.PlanCard, s wire.PlanStep, at Asked, identity *wire.PlanBrowserIdentity) (string, bool) {
+func running(s wire.PlanStep, at Asked, identity *wire.PlanBrowserIdentity) (string, bool) {
 	quote := func(label string) string { return "“" + label + "”" }
 	resume := "; where the step offers " + quote(wire.PlanLabelContinue) + " or " +
 		quote(wire.PlanLabelRetry) + " instead (it was stopped, refused, or the page was opened " +
