@@ -185,7 +185,7 @@ These limits are fixed, not configured:
 | Conversations kept | 30 days after their last use | A transcript holds whatever the person's reads returned |
 | Running turns per person | 2 | A third answers `429 assistant_busy`, so one person cannot occupy the model slots |
 | Turns per person per minute | 20, burst of 5 | The same refusal; a browser loop cannot spend the budget in seconds |
-| One answer per conversation | 1 | A second question in the same conversation waits for the first (`409 assistant_turn_running`). A question asked while a change waits for approval is answered, and the change stays approvable until it expires, 15 minutes after it was proposed. A turn waiting on an approval ends as `expired` once every change it proposed has expired, within a minute even if nobody opens the conversation |
+| One answer per conversation | 1 | A second question in the same conversation is refused while the first runs (`409 assistant_turn_running`); the dashboard keeps it and sends it once the first ends ([concept](../concepts/assistant.md#stopping-and-starting-over)). A question asked while a change waits for approval is answered, and the change stays approvable until it expires, 15 minutes after it was proposed. A turn waiting on an approval ends as `expired` once every change it proposed has expired, within a minute even if nobody opens the conversation |
 | Open streams per person | 4 per node, 60 opens a minute (burst of 10) | A fifth stream, or a loop reopening one, answers `429 assistant_busy`, so one person cannot hold the node's connections or keep it unsealing a transcript |
 | Tool result handed to the model | 16 KiB | Larger answers are cut for the model; the card still shows the snapshot |
 | Card size | 1000 rows, 256 KiB | A larger table is cut with a notice, never presented as whole |
@@ -205,7 +205,7 @@ Ask Crewlet can search the web and read a public page to answer a question, such
 
 **Searching** runs your Ask Crewlet model's own harness once more, with its vendor's web search and no other tool, handed the query alone: no conversation, company data or access. Results are the search tool's own (a title and an address each, at most eight), never the model's prose, and the search's tokens are charged to the turn. A turn searches at most four times. A model on a harness with no measured search-only run (Claude Code has one; Pi does not) reads pages but does not search.
 
-Each read or search is a step the person sees, and its text is the site's: a change proposed after reading one says it was prepared after reading a web page, and after one it proposes changes only to records your question or open screen names (a task key such as ENG-41, the record you have open), so a page cannot steer it into changing anything else.
+Each read or search is a step the person sees, and its text is the site's. Once an answer has read one, for the rest of that answer, whatever it reads after, every change it proposes says it was prepared after reading a web page, and it proposes changes only to records your question or open screen names (a task key such as ENG-41, the record you have open), so a page cannot steer it into changing anything else.
 
 The pages a turn read are cited under its answer, under **Sources**: one link a page, with its host and when it was read, from the engine's own record. A source opens in a new tab only after a stop naming its host and whole address. A page's title is the site's words, so a mention of it in the answer stays plain text.
 

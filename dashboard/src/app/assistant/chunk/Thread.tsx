@@ -129,7 +129,7 @@ export interface ThreadProps {
 }
 
 /** The page a question carried, as the read-only chip under its bubble. */
-function SentWith({ title }: { title: string }) {
+export function SentWith({ title }: { title: string }) {
   return (
     <Tag size="xs" appearance="outline" leadingIcon={<LayoutDashboardGlyph size="xs" />}>
       <VisuallyHidden>Sent with </VisuallyHidden>

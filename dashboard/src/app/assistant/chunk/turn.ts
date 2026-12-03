@@ -12,6 +12,8 @@
  *
  *     sending            --accepted-->            thinking
  *     sending            --refused-->             refused
+ *     sending            --withdrawn-->           gone: an answer was running, so it waits
+ *                                                 to go next (`session.ts`'s queue)
  *     thinking, working  --step-->                working
  *     thinking, working  --proposal card-->       awaiting_approval
  *     thinking, working  --action, confirm none-> applying
@@ -282,6 +284,7 @@ export type TurnEvent =
   | { type: "created"; id: string; title: string }
   | { type: "accepted"; key: string; turnId: string; afterSeq: number }
   | { type: "refused"; key: string; refusal: SendRefusal }
+  | { type: "withdrawn"; key: string }
   | { type: "frame"; frame: AssistantNarrowFrame }
   | { type: "stream"; state: StreamState; since: number | null }
   | { type: "fault"; fault: Exclude<ConversationFault, null> }
@@ -704,6 +707,13 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
         (t) => t.key === event.key && t.phase === "sending",
         (t) => ({ ...t, phase: "refused", refusal: event.refusal }),
       );
+    case "withdrawn": {
+      // A QUESTION THE ENGINE TURNED AWAY FOR AN ANSWER STILL RUNNING leaves the
+      // thread: its words wait to go next (`session.ts`'s queue), and a refusal
+      // standing for them would draw them twice, once as turned away.
+      const turns = view.turns.filter((t) => t.key !== event.key || t.phase !== "sending");
+      return turns.length === view.turns.length ? view : { ...view, turns };
+    }
     case "frame": {
       const { frame } = event;
       const withTitle =
@@ -927,9 +937,14 @@ function withProposal(
   );
 }
 
-/** The turn that is still moving, if any: the last one, while it is open. */
+/**
+ * The turn that is still moving, if any: the last one, while it is open. A
+ * refusal is an answer to a request, never a turn, so one drawn after an
+ * answer still running never hides it: the answer keeps its Stop, and nothing
+ * waiting for it to end is sent into it.
+ */
 export function openTurn(view: ConversationView): TurnView | null {
-  const last = view.turns.at(-1);
+  const last = view.turns.findLast((t) => t.phase !== "refused");
   return last && isOpen(last.phase) ? last : null;
 }
 

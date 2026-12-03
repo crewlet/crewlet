@@ -149,6 +149,38 @@ describe("one row per move of the state machine", () => {
     expect(openTurn(view)).toBeNull();
   });
 
+  // A REFUSAL IS NO TURN: drawn after an answer still running, it never hides
+  // it, so the answer keeps its Stop and nothing waiting for it is sent into it.
+  test("a send refused while an answer runs leaves that answer open", () => {
+    const view = after(...SENT, { ...SENT[0]!, key: "k2" } as TurnEvent, {
+      type: "refused",
+      key: "k2",
+      refusal: {
+        code: "assistant_turn_running",
+        sentence: "An answer is still running in this conversation. Wait for it to finish.",
+        hint: null,
+        retryAfterSeconds: null,
+        remedy: null,
+      },
+    });
+    expect(phase(view)).toBe("refused");
+    expect(openTurn(view)?.id).toBe(TURN);
+    expect(activityOf(view)).toBe("working");
+  });
+
+  // ITS WORDS WAIT IN THE QUEUE, so the thread draws no refusal for them, and
+  // the answer still running keeps its Stop.
+  test("a send withdrawn for an answer still running leaves the thread, the answer open", () => {
+    const view = after(
+      ...SENT,
+      { ...SENT[0]!, key: "k2", text: "And the week before?" } as TurnEvent,
+      { type: "withdrawn", key: "k2" },
+    );
+    expect(view.turns.map((t) => t.key)).toEqual(["k1"]);
+    expect(openTurn(view)?.id).toBe(TURN);
+    expect(activityOf(view)).toBe("working");
+  });
+
   test("thinking, step running: working", () => {
     expect(phase(after(...SENT, frame("step", 1, { ...STEP, state: "running" })))).toBe("working");
   });
