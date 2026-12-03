@@ -10,6 +10,8 @@
 person:
   apps: [admin]
 history:
+  - Good morning. What needs me today?
+  - Two approvals wait for you in the inbox.
   - Set up the QA Engineer for the release.
   - The QA Engineer is set up and reports to the Agent CTO.
   - Should the QA Engineer's monthly budget be 600 dollars?
