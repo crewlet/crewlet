@@ -2,8 +2,9 @@
  * THE PAGE'S REGION KEEPS THE SCREEN THE CONTENT COLUMN'S CHILD, laid out:
  * every rule keyed on that (a screen taking the column's padding back, a
  * list and its detail reserving the detail's scrollbar gutter) still
- * matches, and the integration page with Ask Crewlet docked beside it draws
- * at every width without a render loop.
+ * matches, the integration page's agents grid takes its detail's whole
+ * width, and the integration page with Ask Crewlet docked beside it draws at
+ * every width without a render loop.
  */
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
@@ -162,6 +163,44 @@ test("the integration page's detail keeps its scrollbar gutter beside Ask Crewle
   ).toBe(true);
   expect(getComputedStyle(detail).scrollbarGutter).toBe("stable");
   expect(getComputedStyle(detail).paddingRight).not.toBe("0px");
+});
+
+/** The width `box` lays its children out in: its client width less its padding. */
+function contentWidth(box: HTMLElement): number {
+  const style = getComputedStyle(box);
+  return box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+}
+
+// THE INTEGRATION PAGE'S AGENTS GRID TAKES ITS DETAIL'S WIDTH, as the page
+// narrows and widens again: every box between the detail pane and the grid
+// stretches to the pane's content box, so the grid hides a column only where
+// the pane itself is too narrow, and gives it back once the pane widens,
+// never held narrow by a box around it. Mutation: give any of those boxes a
+// width of its own, and the grid draws narrower than its detail.
+test("the integration page's agents grid fills its detail as the page narrows and widens", async () => {
+  await page.viewport(1440, 900);
+  await mount("#/company/integrations/app_store_connect", <RoutedIntegrations />);
+  const grid = await eventually(() => {
+    const found = document.querySelector<HTMLElement>(".agent-access .crewlet-data-grid");
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  for (const width of [1440, 900, 1440]) {
+    await page.viewport(width, 900);
+    await frames(4);
+    const detail = grid.closest<HTMLElement>(".crewlet-list-detail__detail")!;
+    // THE PAGE ITSELF FILLS THE CONTENT COLUMN, whose child it is.
+    const listDetail = detail.closest<HTMLElement>(".crewlet-list-detail")!;
+    expect(listDetail.getBoundingClientRect().width, `${width}px`).toBeGreaterThanOrEqual(
+      contentWidth(listDetail.parentElement!) - 0.5,
+    );
+    for (let box: HTMLElement | null = grid; box && box !== detail; box = box.parentElement) {
+      expect(box.getBoundingClientRect().width, `${box.className} at ${width}px`).toBeCloseTo(
+        contentWidth(detail),
+        0,
+      );
+    }
+  }
 });
 
 // THE INTEGRATION PAGE WITH ASK CREWLET DOCKED DRAWS AT EVERY WIDTH, inside
