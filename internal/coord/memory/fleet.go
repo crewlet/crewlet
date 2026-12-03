@@ -172,6 +172,8 @@ type Fleet struct {
 	issueReports entryRecords[coord.IssueReport, coord.IssueReport]
 	// insightRecords are the operating insights the company shares, by class and week.
 	insightRecords entryRecords[coord.InsightRecord, coord.InsightRecord]
+	// platformMail is the queued platform mail, by idempotency key.
+	platformMail entryRecords[coord.PlatformMail, coord.PlatformMail]
 	// accepted are the definitions MCP tools' levels were decided on, by
 	// their whole key.
 	accepted entryRecords[coord.MCPAcceptedTool, coord.MCPAcceptedUpdate]
@@ -282,6 +284,7 @@ func NewFleet() *Fleet {
 		sshTests:          newSSHTestRecords(),
 		issueReports:      newIssueReportRecords(),
 		insightRecords:    newInsightRecords(),
+		platformMail:      newPlatformMail(),
 		oauth:             newGrantFamilies(),
 		googleIdentities:  newGoogleIdentityRecords(),
 		accepted:          newAcceptedRecords(),

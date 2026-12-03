@@ -260,6 +260,7 @@ var (
 		{keys: coord.DocumentFilter(coord.SSHTestClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.IssueReportClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.InsightRecordClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.PlatformMailClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.GoogleIdentityClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.OperatorLimitsClass), class: smallValue},
 	}, rest: smallValue}
