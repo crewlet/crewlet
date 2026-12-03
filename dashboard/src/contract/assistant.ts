@@ -800,6 +800,28 @@ export interface AssistantPlanCard {
   proceeded?: number;
   /** How many moves the plan has recorded: an answer older than one drawn is not drawn. */
   version?: number;
+  /** The agent a setup plan sets the integration up for, the person's goal; absent for none. */
+  seat?: AssistantPlanSeat;
+  /** What the plan is for and whether it holds now, as the engine reads it. */
+  goal?: AssistantPlanGoal;
+}
+
+/** One agent's access a setup plan reaches for, bound by the engine. */
+export interface AssistantPlanSeat {
+  handle: string;
+  name: string;
+  lane: string;
+  /** The level the person's words settle, by id and name; absent where none is settled yet. */
+  level?: string;
+  level_name?: string;
+}
+
+/** A plan's goal as the engine reads it now. */
+export interface AssistantPlanGoal {
+  said: string;
+  met: boolean;
+  /** What still blocks the goal, in one line; absent once it holds. */
+  blocks?: string;
 }
 
 /** What one revision of a goal plan changed, and why. */

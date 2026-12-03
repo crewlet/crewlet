@@ -48,6 +48,35 @@ type PlanCard struct {
 	// Version counts the moves recorded on the plan: a client draws an answer
 	// only where its version is no older than the one it drew.
 	Version int `json:"version,omitempty"` //wiregate:absent-is-zero a plan nobody moved yet
+	// Seat is the agent a setup plan sets the integration up for, the
+	// person's goal, absent where they named none: the plan then carries
+	// that agent's own steps to the end.
+	Seat *PlanSeat `json:"seat,omitempty"`
+	// Goal is what the plan is for and whether it holds now, as the engine
+	// reads it; absent on a goal plan, whose last step is its goal.
+	Goal *PlanGoal `json:"goal,omitempty"`
+}
+
+// PlanSeat is one agent's access a setup plan reaches for: the agent and the
+// level the person's words settle, which Ask Crewlet names and the engine
+// binds against the integration's own levels (ADR-0183).
+type PlanSeat struct {
+	Handle string `json:"handle"`
+	Name   string `json:"name"`
+	// Lane is the agent's lane at the integration.
+	Lane string `json:"lane"`
+	// Level is the lane's level by its id and LevelName by its name, both
+	// empty where the person's words settle none yet.
+	Level     string `json:"level,omitempty"`
+	LevelName string `json:"level_name,omitempty"`
+}
+
+// PlanGoal is a plan's goal as the engine reads it now: what it is, whether
+// it holds, and, where it does not, what still blocks it in one line.
+type PlanGoal struct {
+	Said   string `json:"said"`
+	Met    bool   `json:"met"`
+	Blocks string `json:"blocks,omitempty"`
 }
 
 // PlanMode is how the person works a plan: the dashboard works each step in
@@ -355,6 +384,12 @@ func (p *PlanCard) validate() error {
 	case p.Taint != "" && !p.Taint.Valid():
 		return fmt.Errorf("%w: plan taint %q is not one of %s", ErrInvalid, p.Taint,
 			words.Or(provenance.Sources))
+	case p.Seat != nil && (p.Source != PlanFromSetup || p.Seat.Handle == "" || p.Seat.Name == "" ||
+		p.Seat.Lane == "" || (p.Seat.Level == "") != (p.Seat.LevelName == "")):
+		return fmt.Errorf("%w: only a setup plan names a seat, by its handle, name and lane, and a "+
+			"level by both its id and its name", ErrInvalid)
+	case p.Goal != nil && p.Goal.Said == "":
+		return fmt.Errorf("%w: a plan's goal says what it is", ErrInvalid)
 	}
 	seen := map[string]bool{}
 	for _, s := range p.Steps {

@@ -354,6 +354,11 @@ func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdoma
 		if err != nil {
 			return wire.PlanCard{}, err
 		}
+		// THE CARD'S OWN GOAL AND REVISION, the seat read as it stands now.
+		in.Revision, in.Revised, in.Proposals = card.Revision, card.Revised, proposalStates(t)
+		if card.Seat != nil {
+			in.Seat, in.SeatRead = card.Seat, s.readSeat(ctx, read, card.Kind, *card.Seat)
+		}
 		built := plan.MarkReopenable(plan.Build(in), state, func(st assistantdomain.PlanState) wire.PlanCard {
 			again := in
 			again.State = st

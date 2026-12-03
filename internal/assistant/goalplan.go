@@ -309,13 +309,14 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 	if err != nil {
 		return toolloop.ToolResult{}, err
 	}
-	card := plan.LatestGoal(t, a.String("plan"))
+	card := plan.LatestPreparable(t, a.String("plan"))
 	refuse := func(format string, v ...any) (toolloop.ToolResult, error) {
 		return s.refuseBefore(ctx, tool, args, "Not proposed",
 			fmt.Errorf("%w: "+format, append([]any{catalog.ErrInvalidArguments}, v...)...)), nil
 	}
 	if card.Revision == 0 {
-		return refuse("%q is no goal plan of this conversation", a.String("plan"))
+		return refuse("%q is no goal plan, or setup plan with an agent's goal, of this conversation",
+			a.String("plan"))
 	}
 	// A PLAN NAMED IS A PLAN TOLD: its taint labels the change it prepares.
 	s.t.toldOf(card.Taint)
@@ -332,6 +333,9 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 		return refuse("the plan has no step %q", a.String("step"))
 	case step.Kind != wire.PlanChangeStep:
 		return refuse("%q is the person's own step (%s): the card shows them how", step.Title, step.Kind)
+	case step.Change.Tool == catalog.DoSetupStepTool:
+		return refuse("%q is the setup form's own step: propose it with %s", step.Title,
+			catalog.DoSetupStepTool)
 	case step.State != wire.PlanNext && step.State != wire.PlanFailed:
 		return refuse("%q is %s; prepare only the plan's next change", step.Title, step.State)
 	case step.Change.ProposalState != "" && !step.Change.ProposalState.Settled():

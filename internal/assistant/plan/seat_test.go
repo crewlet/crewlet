@@ -1,0 +1,256 @@
+package plan_test
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/admob"
+	"github.com/crewlet/crewlet/internal/adsense"
+	"github.com/crewlet/crewlet/internal/appleads"
+	"github.com/crewlet/crewlet/internal/appstoreconnect"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
+	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/aws"
+	"github.com/crewlet/crewlet/internal/cloudflare"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/datadog"
+	"github.com/crewlet/crewlet/internal/digitalocean"
+	"github.com/crewlet/crewlet/internal/expo"
+	"github.com/crewlet/crewlet/internal/github"
+	"github.com/crewlet/crewlet/internal/gitlab"
+	"github.com/crewlet/crewlet/internal/googleads"
+	"github.com/crewlet/crewlet/internal/googleanalytics"
+	"github.com/crewlet/crewlet/internal/googlecloud"
+	"github.com/crewlet/crewlet/internal/googleplay"
+	"github.com/crewlet/crewlet/internal/mattermost"
+	"github.com/crewlet/crewlet/internal/metaads"
+	"github.com/crewlet/crewlet/internal/outside"
+	"github.com/crewlet/crewlet/internal/scaleway"
+	"github.com/crewlet/crewlet/internal/searchconsole"
+	"github.com/crewlet/crewlet/internal/setup"
+	"github.com/crewlet/crewlet/internal/ssh"
+)
+
+const sreEmail = "sre@acme-id.iam.gserviceaccount.com"
+
+// seated is Google Play's setup with the company reader invited and checked,
+// and the goal SRE at Operate, like its App Store Connect access: what the
+// person asked for, read as the engine reads SRE's row with read.
+func seated(read plan.SeatRead) plan.Input {
+	in := play()
+	in.Setup.Requirements = googleplay.Requirements(&config.Company{Integrations: config.Integrations{
+		GooglePlay: &config.GooglePlay{Enabled: true}}})
+	in.Setup.Requirements = slices.Insert(in.Setup.Requirements, 1, play().Setup.Requirements[1])
+	in.State = assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
+		"reader": {Outcome: wire.PlanCheckDone, Said: "It reaches 2 apps."}}}
+	in.Agent = func(handle, name string) wire.Link {
+		return wire.Link{Label: name, Screen: "integration-agent", Href: "#/company/integrations/google_play/agents/" + handle}
+	}
+	in.Seat = &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "google_play", Level: "operate",
+		LevelName: "Operate"}
+	read.Integration = "Google Play"
+	read.Listed = []string{"com.example.app", "com.example.other"}
+	in.SeatRead = read
+	return in
+}
+
+// invited is SRE's own Google identity, at status.
+func invited(status, said string) *plan.SeatIdentity {
+	return &plan.SeatIdentity{Email: sreEmail, Needs: "View app information (read-only), Reply to reviews",
+		Pages: []string{usersURL}, Status: status, Said: said}
+}
+
+// A SETUP PLAN CARRIES THE PERSON'S SEAT GOAL TO THE END: with SRE named at
+// Operate, the steps for every agent give way to SRE's own, all required: SRE
+// turned on at Operate on the apps the company reader lists, a change
+// proposed through the Agents tab's own save; SRE's own account invited at
+// Play Console with the engine's email, permissions and apps, worked in the
+// browser; and SRE's row read until it works. Each moves only with what the
+// engine reads, and the plan's goal holds only once the row works.
+// Mutation: keep the optional "Invite each agent's account", or let the goal
+// hold while the row is Refused, and this fails.
+func TestASetupPlanCarriesTheSeatGoalToTheEnd(t *testing.T) {
+	t.Parallel()
+	card := plan.Build(seated(plan.SeatRead{Identity: invited("none", "")}))
+	if err := (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := states(card), "guide-connect-google-cloud-first=done enabled=done reader=done seat-on=next "+
+		"seat-invite=waiting google_sign_in=optional seat-ready=waiting"; got != want {
+		t.Fatalf("steps = %s, want %s", got, want)
+	}
+	on, _ := plan.Step(card, plan.SeatOnStep)
+	if on.Kind != wire.PlanChangeStep || on.Change.Tool != plan.SeatTool || on.Change.Args["handle"] != "sre" ||
+		on.Change.Args["access"] != "operate" || !slices.Equal(on.Change.Args["scope"].([]string),
+		[]string{"com.example.app", "com.example.other"}) || on.Title != "Turn SRE on at Operate" {
+		t.Errorf("the turn-on step = %+v, want SRE at Operate on every listed app", on)
+	}
+	invite, _ := plan.Step(card, plan.SeatInviteStep)
+	if invite.Kind != wire.PlanOutside || invite.Browser == nil || invite.Outside == nil ||
+		invite.Outside.URL != usersURL || len(invite.Copy) != 3 || invite.Copy[0].Value != sreEmail ||
+		!strings.Contains(invite.Text, "not the company reader") {
+		t.Errorf("the invite step = %+v, want SRE's own account at Users and permissions, in the browser", invite)
+	}
+	if card.Goal == nil || card.Goal.Met || card.Goal.Blocks != "SRE is not turned on at Google Play yet." ||
+		card.Title != "Set up Google Play for SRE" {
+		t.Errorf("the goal = %+v title %q, want SRE's not met yet", card.Goal, card.Title)
+	}
+
+	on.Change.Args["scope"] = []string{"com.example.app", "com.example.other"}
+	read := plan.SeatRead{Enabled: true, Level: "operate", Scope: []string{"com.example.app", "com.example.other"},
+		Status: "refused", StatusLabel: "Refused",
+		Reason:   sreEmail + " is not added to com.example.app in Google Play yet.",
+		Identity: invited("none", "")}
+	card = plan.Build(seated(read))
+	if got, want := states(card), "guide-connect-google-cloud-first=done enabled=done reader=done seat-on=done "+
+		"seat-invite=next google_sign_in=optional seat-ready=waiting"; got != want {
+		t.Fatalf("steps once SRE is on = %s, want %s", got, want)
+	}
+	if card.Goal.Met || !strings.Contains(card.Goal.Blocks, "row is still Refused: "+sreEmail+" is not added") {
+		t.Errorf("the goal = %+v, want it blocked by the row's reason", card.Goal)
+	}
+
+	// AN IDENTITY GOOGLE CANNOT FIND YET starts no browser run: the plan waits.
+	read.Identity = invited("preparing", "Getting ready: Crewlet made SRE's Google identity a moment ago.")
+	card = plan.Build(seated(read))
+	if invite, _ = plan.Step(card, plan.SeatInviteStep); invite.Browser != nil || invite.Watch != wire.PlanWatchRead ||
+		!strings.HasPrefix(invite.Text, "Getting ready") {
+		t.Errorf("an identity not addable yet = %+v, want no browser run and a read watch", invite)
+	}
+
+	read.Identity, read.Status, read.StatusLabel, read.Reason = invited("unchecked", ""), "role_unchecked",
+		"Role not checked", ""
+	card = plan.Build(seated(read))
+	if got, want := states(card), "guide-connect-google-cloud-first=done enabled=done reader=done seat-on=done "+
+		"seat-invite=done google_sign_in=optional seat-ready=done"; got != want || !card.Goal.Met {
+		t.Fatalf("steps once SRE works = %s goal %+v, want %s and met", got, card.Goal, want)
+	}
+	if !plan.SetupDone(card) {
+		t.Error("a plan whose goal holds is not done")
+	}
+}
+
+// A CHOICE THE GOAL DOES NOT SETTLE IS ASKED, never guessed: with no level
+// named, the turn-on step is Ask Crewlet's question, and the change is drawn
+// once a level is named. Mutation: propose a change with no level, and this
+// fails.
+func TestASeatGoalWithNoLevelAsksForIt(t *testing.T) {
+	t.Parallel()
+	in := seated(plan.SeatRead{Identity: invited("none", "")})
+	in.Seat.Level, in.Seat.LevelName = "", ""
+	card := plan.Build(in)
+	on, _ := plan.Step(card, plan.SeatOnStep)
+	if on.Kind != wire.PlanCrewlet || on.Change != nil || !strings.Contains(on.Title, "Choose SRE's level") {
+		t.Fatalf("an unsettled level = %+v, want a question, not a change", on)
+	}
+	for _, mode := range wire.PlanModes {
+		card.Mode = mode
+		if next := plan.Next(card, plan.Asked{Desktop: true}); !strings.Contains(next,
+			"one question with at most three options") {
+			t.Errorf("%s: the model is told %q, want it to ask one question", mode, next)
+		}
+	}
+}
+
+// guides are every integration's setup as a plan reads it with nothing set,
+// so a rule about steps holds for each kind of step every guide draws.
+func guides() []plan.Input {
+	nothing := func(string) (string, bool) { return "", false }
+	in := func(kind string, g setup.Guide, reqs []setup.Requirement) plan.Input {
+		return plan.Input{Setup: plan.Setup{Kind: kind, Requirements: reqs, Prepare: g.Prepare},
+			Values: outside.Values{}, Open: wire.Link{Label: "Setup", Screen: "integration-setup",
+				Href: "#/company/integrations/" + kind + "?edit=settings"},
+			Page: wire.Link{Label: "Integration", Screen: "integration", Href: "#/company/integrations/" + kind}}
+	}
+	seat := seated(plan.SeatRead{Identity: invited("none", "")})
+	seat.Seat.Level, seat.Seat.LevelName = "", ""
+	return []plan.Input{
+		play(), seated(plan.SeatRead{Identity: invited("none", "")}), seat,
+		in("google_analytics", googleanalytics.Guide(), googleanalytics.Requirements(nil)),
+		in("google_ads", googleads.Guide(), googleads.Requirements(nil)),
+		in("search_console", searchconsole.Guide(), searchconsole.Requirements(nil)),
+		in("admob", admob.Guide(), admob.Requirements(nil)),
+		in("adsense", adsense.Guide(), adsense.Requirements(nil)),
+		in("datadog", datadog.Guide(), datadog.Requirements(nil, nothing)),
+		in("gitlab", gitlab.Guide(), gitlab.Requirements(nil, nothing)),
+		in("cloudflare", cloudflare.Guide(), cloudflare.Requirements(nil, nothing)),
+		in("digitalocean", digitalocean.Guide(), digitalocean.Requirements(nil, nothing)),
+		in("expo", expo.Guide(), expo.Requirements(nil, nothing)),
+		in("ssh", ssh.Guide(), ssh.Requirements(nil, nothing)),
+		in("github", github.Guide(), github.Requirements(nil, nothing)),
+		in("scaleway", scaleway.Guide(), scaleway.Requirements(nil, nothing)),
+		in("meta_ads", metaads.Guide(), metaads.Requirements(nil, nothing)),
+		in("apple_ads", appleads.Guide(), appleads.Requirements(nil, nothing)),
+		in("google_cloud", googlecloud.Guide(), googlecloud.Requirements("Acme", nil, nothing)),
+		in("aws", aws.Guide(), aws.Requirements(nil, "Acme", nothing)),
+		in("mattermost", mattermost.Guide(), mattermost.Requirements(nil, nothing)),
+		in("app_store_connect", appstoreconnect.Guide(), appstoreconnect.Requirements(nil, nothing)),
+	}
+}
+
+// at is card with step i current: every step before it done, the rest waiting.
+func at(card wire.PlanCard, i int) wire.PlanCard {
+	out := card
+	out.Steps = slices.Clone(card.Steps)
+	for j := range out.Steps {
+		switch {
+		case j < i:
+			out.Steps[j].State = wire.PlanDone
+		case j == i:
+			out.Steps[j].State = wire.PlanNext
+		default:
+			out.Steps[j].State = wire.PlanWaiting
+		}
+	}
+	return out
+}
+
+// byHand reports a step only the person's word finishes on a running plan:
+// one at a vendor that no browser works and nothing Crewlet checks or reads
+// sees. A step in Crewlet never is: Ask Crewlet does it from the goal.
+func byHand(s wire.PlanStep) bool {
+	return s.Kind == wire.PlanOutside && s.Browser == nil && !s.Watch.Valid() && s.CheckSpec == nil &&
+		s.Field == ""
+}
+
+// THE MODEL NEVER NAMES "I'VE DONE IT" FOR A STEP SEEN BY A CHECK OR A
+// READ, and on a plan Let Ask Crewlet does, for nothing the dashboard works:
+// across every integration's guide and every step of it made current, a
+// running plan names the press only for a step only the person's word
+// finishes, and a walked-through plan never for a step Crewlet checks or
+// reads, or one its browser run already did. Mutation: drop the running
+// sentence for a step that needs choices ("Turn agents on"), as it was, and
+// this fails.
+func TestNoStepTheEngineSeesIsThePersonsWord(t *testing.T) {
+	t.Parallel()
+	press := regexp.MustCompile(`then (press(ing)? )?“` + regexp.QuoteMeta(wire.PlanLabelDone) + `”`)
+	done := func(next string) bool { return press.MatchString(next) }
+	for _, in := range guides() {
+		card := plan.Build(in)
+		// ONLY A PLAN THE BROWSER CAN WORK asks how to work it, and so runs.
+		runs := slices.ContainsFunc(card.Steps, func(s wire.PlanStep) bool { return s.Browser != nil })
+		for i, s := range card.Steps {
+			current := at(card, i)
+			current.Mode = wire.PlanAuto
+			if next := plan.Next(current, plan.Asked{Desktop: true}); runs && done(next) && !byHand(s) {
+				t.Errorf("%s step %s (%s), running: %q", in.Setup.Kind, s.ID, s.Kind, next)
+			}
+			current.Mode = wire.PlanGuide
+			seen := s.Watch.Valid() || s.CheckSpec != nil || s.Field != ""
+			if next := plan.Next(current, plan.Asked{Desktop: true}); seen && done(next) {
+				t.Errorf("%s step %s (%s), walked through: %q", in.Setup.Kind, s.ID, s.Kind, next)
+			}
+			if s.Kind == wire.PlanOutside && s.Browser != nil && s.Field != "" {
+				ran := at(card, i)
+				ran.Mode = wire.PlanGuide
+				ran.Steps[i].Run = &wire.PlanRun{Outcome: wire.PlanRunDone, Said: "Done."}
+				if next := plan.Next(ran, plan.Asked{Desktop: true}); done(next) {
+					t.Errorf("%s step %s after its run, walked through: %q", in.Setup.Kind, s.ID, next)
+				}
+			}
+		}
+	}
+}

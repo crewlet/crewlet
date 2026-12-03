@@ -802,15 +802,69 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 			in.Values, _ = catalog.PlacesValues(got.Body)
 		}
 	}
+	a := catalog.Args(args)
+	if agent := a.String("agent"); agent != "" {
+		seat, err := s.t.svc.bindSeat(ctx, s.t.read, kind, agent, a.String("access"))
+		if err != nil {
+			return s.notPlanned(ctx, step, "Not started", err)
+		}
+		in.Seat, in.SeatRead = &seat, s.t.svc.readSeat(ctx, s.t.read, kind, seat)
+	}
+	t, err := s.t.svc.transcripts.Transcript(ctx, s.t.person.ID, s.t.conversation)
+	if err != nil {
+		return toolloop.ToolResult{}, err
+	}
+	in.Proposals = proposalStates(t)
+	// A SEAT GOAL NAMED ON THE ACTIVE PLAN OF THE SAME INTEGRATION REVISES IT:
+	// the person sees why it grew ("Updated after:"), and the steps it adds
+	// after their choice wait for their press (ADR-0186).
+	prev, revising := s.revisedSetup(ctx, t, kind, in.Seat)
+	var changed []string
+	reason := ""
+	if revising {
+		in.ID, in.State, in.Revision = prev.PlanID, t.Plans[prev.PlanID], prev.Revision+1
+		reason = "your goal for " + in.Seat.Name + " on " + plan.Name(kind)
+		in.Revised = &wire.PlanRevision{Reason: reason}
+	}
 	built := plan.Build(in)
-	s.t.stepEnd(ctx, step, wire.StepDone, "Plan ready", nil, resp.Status, len(resp.Body))
-	s.t.emitCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &built}, nil)
-	s.t.onPlan(&built)
+	if revising {
+		built.Revised = plan.Revised(prev, built, reason)
+		in.Revised = built.Revised
+		changed = plan.ChangedSince(prev, built)
+		built = s.drawPlan(ctx, step, "Plan updated", withStored(built, in.State), true, changed)
+	} else {
+		s.t.stepEnd(ctx, step, wire.StepDone, "Plan ready", nil, resp.Status, len(resp.Body))
+		s.t.emitCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &built}, nil)
+		s.t.onPlan(&built)
+	}
 	return toolloop.ToolResult{Output: "A plan card is shown to the person. " + plan.Said(built) +
-		"\n" + plan.Next(built, s.t.asked(built)) + "\nSay in a sentence or two where the setup stands and what the next step is, by its " +
-		"title. Never list the steps again, add one or change one. A form step's setting you may " +
-		"propose with do_setup_step when the person asks for it; every other step is theirs, and " +
-		"the card shows them where."}, nil
+		"\n" + plan.Next(built, s.t.asked(built)) + "\nSay in a sentence or two where the setup stands and " +
+		"what the next step is, by its title. Never list the steps again, add one or change one. A " +
+		"form step's setting is proposed with do_setup_step and a seat step's change with " +
+		"do_plan_step, each once it is the plan's current step."}, nil
+}
+
+// revisedSetup is the conversation's active plan where it is a setup plan of
+// kind, running, that seat would change: the plan a seat goal named on it
+// revises; false where it starts a new plan.
+func (s *surface) revisedSetup(ctx context.Context, t assistantdomain.Transcript, kind string,
+	seat *wire.PlanSeat) (wire.PlanCard, bool) {
+
+	if seat == nil {
+		return wire.PlanCard{}, false
+	}
+	prev := plan.LatestCard(t, plan.Active(t))
+	switch {
+	case prev.Source != wire.PlanFromSetup || prev.Kind != kind || t.Plans[prev.PlanID].Stopped:
+		return wire.PlanCard{}, false
+	case prev.Seat != nil && *prev.Seat == *seat:
+		return wire.PlanCard{}, false
+	}
+	evaluated, err := s.t.svc.evaluate(ctx, s.t.read, t, prev, t.Plans[prev.PlanID])
+	if err != nil {
+		return wire.PlanCard{}, false
+	}
+	return evaluated, true
 }
 
 // failed is a call that failed, as the model reads it, carrying its class in

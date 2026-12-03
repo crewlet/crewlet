@@ -218,6 +218,8 @@ func shapes() map[string]reflect.Type {
 		"AssistantOpenOutsideCard":     reflect.TypeFor[wire.OpenOutsideCard](),
 		"AssistantPlanCard":            reflect.TypeFor[wire.PlanCard](),
 		"AssistantPlanRevision":        reflect.TypeFor[wire.PlanRevision](),
+		"AssistantPlanSeat":            reflect.TypeFor[wire.PlanSeat](),
+		"AssistantPlanGoal":            reflect.TypeFor[wire.PlanGoal](),
 		"AssistantPlanDropped":         reflect.TypeFor[wire.PlanDropped](),
 		"AssistantPlanChange":          reflect.TypeFor[wire.PlanChange](),
 		"AssistantPlanStep":            reflect.TypeFor[wire.PlanStep](),
