@@ -102,7 +102,7 @@ func TestAChangeStepActsOnlyAsItsApprovedProposal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	read, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanRead, "", "")
+	read, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanRead, "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestAPlansCheckReadsAsThePersonAndDecidesItsStep(t *testing.T) {
 	}
 	check := func(step string) wire.PlanStep {
 		t.Helper()
-		got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, step, "key-"+step)
+		got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, step, "", "key-"+step)
 		if err != nil {
 			t.Fatalf("checking %s: %v", step, err)
 		}
@@ -264,7 +264,7 @@ func TestAPlansCheckStillInProgressIsNeitherDoneNorFailed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, "deploy", "key-deploy")
+	got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, "deploy", "", "key-deploy")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +348,7 @@ func TestAPlansCheckIsBoundByTheEnginesCheckReadsAsThePerson(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, "deploy", "key-deploy")
+	got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, "deploy", "", "key-deploy")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,5 +434,59 @@ func TestACrewletStepOpensTheAgentItNames(t *testing.T) {
 		if card, said := compose(c.person, c.handle); card != nil || !strings.Contains(said, "open:") {
 			t.Errorf("%s: plan %v, answered %q, want it refused at the step's open", name, card != nil, said)
 		}
+	}
+}
+
+// A PLAN'S CHECK IS DRAWN IN WORDS, NEVER BY ITS ROUTE'S PATH (ADR-0186): the
+// Check press on a step reading an agent's row at an integration records the
+// row by agent and vendor and its status by the Agents tab's word, so the card
+// and the model read the same plain sentence. Mutation: run the plan's check
+// with the engine's own reading names, and this fails.
+func TestAPlansCheckIsRecordedInWordsNotItsPath(t *testing.T) {
+	t.Parallel()
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	api := &catalog.API{}
+	if err := api.Bind([]catalog.Route{{Pattern: catalog.AccessSeatRoute}, {Pattern: "GET /org"}}); err != nil {
+		t.Fatal(err)
+	}
+	handler := func(r exec.Request) exec.Response {
+		if r.Method+" "+r.Path == "GET /setup/integrations/app_store_connect/access/seats/ada/app_store_connect" {
+			return evals.JSON(map[string]any{"status": "refused"})
+		}
+		return assistanttest.Routes(nil)(r)
+	}
+	unrefused := map[string]any{"kind": "engine_read", "route": catalog.AccessSeatRoute,
+		"path":  map[string]any{"kind": "app_store_connect", "handle": "ada", "lane": "app_store_connect"},
+		"field": "/status", "cond": map[string]any{"op": "not_equals", "value": "refused"}}
+	f := assistanttest.NewRig(t, evals.RigOptions{Catalogue: api, Handler: handler, Person: &admin,
+		Rounds: []evals.Round{evals.Call("c1", catalog.StartPlanTool, map[string]any{
+			"title": "Fix ada's App Store Connect key", "steps": []any{
+				map[string]any{"id": "row", "title": "The row is no longer refused", "kind": "check",
+					"check": unrefused}}}), evals.Say("Planned.")}})
+	accepted, err := f.Ask("plan", "Fix my App Store Connect key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var planCard uuid.UUID
+	for _, fr := range f.Follow(accepted.TurnID, 0) {
+		if fr.Kind == wire.EventCard && fr.Card.Card.Type == wire.CardPlan {
+			planCard = fr.Card.CardID
+		}
+	}
+	if planCard == uuid.Nil {
+		answer, _ := lastToolAnswer(f, "c1")
+		t.Fatalf("no plan was drawn: %s", answer.Content)
+	}
+	card, err := f.Svc.PlanCardOf(t.Context(), admin, planCard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.Svc.Plan(t.Context(), admin, card, f.Grant("plan"), assistant.PlanCheckStep, "row", "", "key-row")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "ada's App Store Connect row is Refused."
+	if s := stepOf(got, "row"); s.Check == nil || s.Check.Said != want {
+		t.Errorf("the step's check reads %+v, want %q", s.Check, want)
 	}
 }

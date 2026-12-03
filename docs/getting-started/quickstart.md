@@ -380,7 +380,7 @@ Open the dashboard at <http://localhost:8000/>. **Opening it means signing in**:
 - **your email address**: what the invitation is held against;
 - **your access**: tick **Admin**, which ticks and locks every app (Worklet, Doclet, Artifacts, Chatlet and Gitlet) beside it. The founder token holds `admin`, and nobody can confer a permission they do not hold. Keep Admin, or nobody after you can be invited or created except with the token again.
 
-The link it shows is the credential and is shown **once**: copy it now. The engine sends no mail; getting it to anybody else you invite is yours. Until the link is redeemed, the open invitation holds the seat: the seat's page names the invitation and your address, and nobody else can be put on it.
+The link it shows is the credential and is shown **once**: copy it now. The engine sends no mail; getting it to anybody else you invite is yours, unless the deployment runs a mail hook ([Platform Mail](../guides/platform-mail.md)). Until the link is redeemed, the open invitation holds the seat: the seat's page names the invitation and your address, and nobody else can be put on it.
 
 (**Add person** is the other way onto a vacant seat: it creates the person active at once and shows a one-time **password link** that sets their first password. For yourself the invitation is shorter, since redeeming it signs you in.)
 

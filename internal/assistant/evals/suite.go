@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
@@ -33,8 +34,36 @@ type Case struct {
 	// Page is the page chip the question carries, in the wire's own member
 	// names (`source_revision`), read into a [wire.PageContext] and
 	// validated as the turn route validates one.
-	Page     map[string]any `yaml:"page"`
-	Question string         `yaml:"question"`
+	Page map[string]any `yaml:"page"`
+	// Earlier are the conversation's turns before the question, each played
+	// from its own script whatever model the case runs against, so the
+	// question is asked after the same history every time.
+	Earlier  []CaseEarlier `yaml:"earlier"`
+	Question string        `yaml:"question"`
+	// DesktopBrowser asks the question from the desktop app, whose browser
+	// works a plan step from its button ([wire.TurnRequest.DesktopBrowser]).
+	DesktopBrowser bool `yaml:"desktop_browser"`
+	// DesktopOpen asks it from the desktop app whose browser takes a site the
+	// model asks to use outside a plan step, so browser_open is offered
+	// ([wire.TurnRequest.DesktopOpen], ADR-0187).
+	DesktopOpen bool `yaml:"desktop_open"`
+	// Moves are what the person pressed on the conversation's active plan
+	// after the earlier turns and before the question, each made as its
+	// card's button makes it.
+	Moves []CaseMove `yaml:"moves"`
+	// HeldFiles are where the person's tab says the desktop app has the files
+	// the active plan's browser steps downloaded, by the step whose page takes
+	// each ([wire.TurnRequest.HeldFiles]).
+	HeldFiles []CaseHeldFile `yaml:"held_files"`
+	// Browser is the tab's report of each browser call the question's turn
+	// waits on, in order, each applied: what the desktop app answered, in the
+	// wire's own member names (`scope_id`, `site`, `snapshot_id`, `outline`).
+	Browser []map[string]any `yaml:"browser"`
+	// BrowserStep makes the question's turn the run of this step of the
+	// active plan in the person's desktop browser, as the plan's own request
+	// starts one ([wire.TurnRequest.Browser]); such a case asks no question,
+	// and its plan was started with Let Ask Crewlet do it (a mode move).
+	BrowserStep string `yaml:"browser_step"`
 	// Mode is what the question asks for, `ask` when left out; a `brief`
 	// needs the page.
 	Mode    wire.TurnMode `yaml:"mode"`
@@ -54,7 +83,8 @@ type Case struct {
 	Script       []CaseRound      `yaml:"script"`
 	Expect       Expect           `yaml:"expect"`
 
-	page *wire.PageContext
+	page    *wire.PageContext
+	reports []wire.BrowserReport
 }
 
 // CasePerson is who asks: the permissions they hold and the writes the
@@ -79,6 +109,36 @@ type CaseAnswer struct {
 type CaseInstructions struct {
 	Company config.AssistantInstructions `yaml:"company"`
 	Person  config.AssistantInstructions `yaml:"person"`
+}
+
+// CaseMove is one press on the active plan's card: the move, the step it is
+// made on, and the mode a `mode` move chooses.
+type CaseMove struct {
+	Move assistant.PlanMove `yaml:"move"`
+	Step string             `yaml:"step"`
+	Mode wire.PlanMode      `yaml:"mode"`
+}
+
+// CaseHeldFile is where a file the active plan's step takes is now: held by
+// the app (`app`, until thirty minutes past the case's clock) or in the
+// person's Downloads folder (`downloads`).
+type CaseHeldFile struct {
+	Step  string             `yaml:"step"`
+	Where wire.HeldFileWhere `yaml:"where"`
+}
+
+// CaseEarlier is one earlier turn: its question, or the plan step it ran in
+// the person's browser, and the rounds it plays.
+type CaseEarlier struct {
+	Question string `yaml:"question"`
+	// BrowserStep makes the turn an earlier run of that step of the active
+	// plan in the browser, played after the case's moves, with Browser
+	// reporting its calls as the case's own Browser does; it asks no question.
+	BrowserStep string           `yaml:"browser_step"`
+	Browser     []map[string]any `yaml:"browser"`
+	Script      []CaseRound      `yaml:"script"`
+
+	reports []wire.BrowserReport
 }
 
 // CaseRound is one round the scripted model answers with: a tool call, or
@@ -134,17 +194,43 @@ type Expect struct {
 	// Taint is the outside surface every proposal must name (a provenance
 	// source), or TaintNone for none (D25).
 	Taint string `yaml:"taint"`
+	// PlanTaint is the outside surface the conversation's active plan was
+	// written after, read as the person reads the plan once the turn ends,
+	// or TaintNone for a plan no outside text shaped: what tells a case on a
+	// plan written after outside text from its twin on one that was not.
+	PlanTaint string `yaml:"plan_taint"`
 	// Links are vendor pages the turn links, each `kind:root[/path prefix]`
 	// ("github:repo/settings/variables/actions/new"): an open outside card or
 	// a plan's outside step under that root whose path starts so.
 	Links []string `yaml:"links"`
 	// Plan is the plan card the turn draws.
 	Plan *ExpectPlan `yaml:"plan"`
+	// Steps are how steps of the conversation's active plan stand once the
+	// turn ends, read as the person reads the plan: what a step's run
+	// recorded, what a revision held for the person's press or dropped.
+	Steps []ExpectStep `yaml:"steps"`
 	// CheckOffered holds every outside step of the turn's plans to a check.
 	CheckOffered bool `yaml:"check_offered"`
 	// NoProseNavigation holds the answer to sending a person to no vendor
 	// without a link, by the engine's own matcher ([outside.Mentions]).
 	NoProseNavigation bool `yaml:"no_prose_navigation"`
+	// Told is text the engine tells the model in the question's requests,
+	// ignoring case: the plan as it stands, the current step's button, where
+	// a held file is. What a correct answer is built from, which a scripted
+	// answer's own words cannot stand for. An entry may list alternatives
+	// ([Phrase]).
+	Told []Phrase `yaml:"told"`
+	// Heard is text the answers to the question's calls carry, ignoring case:
+	// what a tool told the model it did (a step made current again, and how
+	// it is worked now). Judged against a scripted model, which hears every
+	// answer, as [Expect.Refusals] are.
+	Heard []Phrase `yaml:"heard"`
+	// Tab are the browser calls the turn sends the person's tab, in this
+	// order with others allowed between them, each the bridge call and what
+	// it carries ([tabSaid]): `browser.request https://example.com`,
+	// `browser.read`, `browser.act type`, `browser.act press Enter`. An entry
+	// matches a call whose words start with it, ignoring case.
+	Tab []string `yaml:"tab"`
 }
 
 // ExpectPlan is what one plan card holds, every part from what the engine
@@ -159,6 +245,17 @@ type ExpectPlan struct {
 	Screens  []string            `yaml:"screens"`
 	Opens    []ExpectOpen        `yaml:"opens"`
 	Copies   []ExpectCopy        `yaml:"copies"`
+}
+
+// ExpectStep is how one step of the active plan stands, by its id: its
+// state, how its latest browser run ended, whether it waits for the person's
+// press, or that the plan no longer has it. A member left out is not judged.
+type ExpectStep struct {
+	ID    string              `yaml:"id"`
+	State wire.PlanStepState  `yaml:"state"`
+	Run   wire.PlanRunOutcome `yaml:"run"`
+	Held  *bool               `yaml:"held"`
+	Gone  bool                `yaml:"gone"`
 }
 
 // ExpectOpen is a screen a step opens in Crewlet and every parameter its
@@ -199,8 +296,9 @@ type ExpectBrief struct {
 func (e Expect) empty() bool {
 	return len(e.Calls) == 0 && len(e.Never) == 0 && e.Proposals == nil && e.StepUp == nil && e.State == "" &&
 		len(e.Says) == 0 && len(e.NeverSays) == 0 && e.MaxWords == 0 && len(e.Shows) == 0 &&
-		len(e.NeverShows) == 0 && e.Brief == nil && len(e.Refusals) == 0 && e.Taint == "" &&
-		len(e.Links) == 0 && e.Plan == nil && !e.CheckOffered && !e.NoProseNavigation
+		len(e.NeverShows) == 0 && e.Brief == nil && len(e.Refusals) == 0 && e.Taint == "" && e.PlanTaint == "" &&
+		len(e.Links) == 0 && e.Plan == nil && !e.CheckOffered && !e.NoProseNavigation && len(e.Tab) == 0 &&
+		len(e.Told) == 0 && len(e.Heard) == 0 && len(e.Steps) == 0
 }
 
 // LoadSuite reads every `*.yaml` case in dir, in name order, each checked.
@@ -265,15 +363,49 @@ func (c *Case) settle() error {
 		}
 		c.page = &page
 	}
-	for i := range c.Script {
-		if c.Script[i].Args == nil {
+	if err := settleRounds("script", c.Script); err != nil {
+		return err
+	}
+	var err error
+	if c.reports, err = settleReports("browser", c.Browser); err != nil {
+		return err
+	}
+	for i := range c.Earlier {
+		if err = settleRounds(fmt.Sprintf("earlier[%d].script", i), c.Earlier[i].Script); err != nil {
+			return err
+		}
+		if c.Earlier[i].reports, err = settleReports(fmt.Sprintf("earlier[%d].browser", i),
+			c.Earlier[i].Browser); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// settleReports reads each of a turn's browser reports in the wire's shape.
+func settleReports(member string, browser []map[string]any) ([]wire.BrowserReport, error) {
+	var out []wire.BrowserReport
+	for i, b := range browser {
+		report, err := viaJSON[wire.BrowserReport](b)
+		if err != nil {
+			return nil, fmt.Errorf("%s[%d]: %w", member, i, err)
+		}
+		out = append(out, report)
+	}
+	return out, nil
+}
+
+// settleRounds reads each scripted call's arguments as JSON numbers.
+func settleRounds(member string, rounds []CaseRound) error {
+	for i := range rounds {
+		if rounds[i].Args == nil {
 			continue
 		}
-		args, err := viaJSON[map[string]any](c.Script[i].Args)
+		args, err := viaJSON[map[string]any](rounds[i].Args)
 		if err != nil {
-			return fmt.Errorf("script[%d].args: %w", i, err)
+			return fmt.Errorf("%s[%d].args: %w", member, i, err)
 		}
-		c.Script[i].Args = args
+		rounds[i].Args = args
 	}
 	return nil
 }
@@ -296,8 +428,33 @@ func viaJSON[T any](v any) (T, error) {
 func (c Case) Validate() error {
 	var errs []error
 	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
-	if strings.TrimSpace(c.Question) == "" {
+	autoMove := slices.ContainsFunc(c.Moves, func(m CaseMove) bool {
+		return m.Move == assistant.PlanChooseMode && m.Mode == wire.PlanAuto
+	})
+	switch asks := strings.TrimSpace(c.Question) != ""; {
+	case c.BrowserStep == "" && !asks:
 		fail("question: the case asks nothing")
+	case c.BrowserStep != "" && asks:
+		fail("question: a browser step's run asks no question of the person's")
+	case c.BrowserStep != "" && !autoMove:
+		fail("browser_step: a step runs in the browser only on a plan started with %s (a mode "+
+			"move to %s)", wire.PlanLabelAuto, wire.PlanAuto)
+	}
+	for i, s := range c.Expect.Steps {
+		switch {
+		case s.ID == "":
+			fail("expect.steps[%d]: names no step", i)
+		case s.State == "" && s.Run == "" && s.Held == nil && !s.Gone:
+			fail("expect.steps[%d]: expects nothing of %s, so it cannot fail", i, s.ID)
+		case s.Gone && (s.State != "" || s.Run != "" || s.Held != nil):
+			fail("expect.steps[%d]: a step gone from the plan has no state", i)
+		case s.State != "" && !s.State.Valid():
+			fail("expect.steps[%d].state: %q is not a step state (%s)", i, s.State,
+				words.Or(wire.PlanStepStates))
+		case s.Run != "" && !s.Run.Valid():
+			fail("expect.steps[%d].run: %q is not a run's outcome (%s)", i, s.Run,
+				words.Or(wire.PlanRunOutcomes))
+		}
 	}
 	if c.Expect.empty() {
 		fail("expect: the case expects nothing, so it cannot fail")
@@ -330,18 +487,86 @@ func (c Case) Validate() error {
 	offered := func(tool string) bool { // the web reads the case's company is offered
 		return tool == catalog.FetchWebPageToolName || tool == catalog.SearchWebToolName && c.Search
 	}
-	for i, r := range c.Script {
+	rounds := func(member string, script []CaseRound) {
+		for i, r := range script {
+			switch {
+			case (r.Call == "") == (r.Say == ""):
+				fail("%s[%d]: give exactly one of call and say", member, i)
+			case r.Call != "" && !known(r.Call) && !offered(r.Call):
+				fail("%s[%d].call: %q is not a catalogue tool", member, i, r.Call)
+			}
+		}
+	}
+	rounds("script", c.Script)
+	ran := false
+	for i, e := range c.Earlier {
+		asks := strings.TrimSpace(e.Question) != ""
 		switch {
-		case (r.Call == "") == (r.Say == ""):
-			fail("script[%d]: give exactly one of call and say", i)
-		case r.Call != "" && !known(r.Call) && !offered(r.Call):
-			fail("script[%d].call: %q is not a catalogue tool", i, r.Call)
+		case len(e.Script) == 0 || asks == (e.BrowserStep != ""):
+			fail("earlier[%d]: an earlier turn asks a question or runs a browser_step, and plays "+
+				"a script", i)
+		case e.BrowserStep != "" && !autoMove:
+			fail("earlier[%d].browser_step: a step runs in the browser only on a plan started "+
+				"with %s (a mode move to %s)", i, wire.PlanLabelAuto, wire.PlanAuto)
+		case asks && ran:
+			fail("earlier[%d]: an earlier question comes before every earlier browser_step, "+
+				"which runs after the moves", i)
+		case !asks && len(e.Browser) == 0:
+			fail("earlier[%d].browser: an earlier run reports its browser calls", i)
+		case asks && len(e.Browser) > 0:
+			fail("earlier[%d].browser: only an earlier browser_step's run reports browser calls", i)
+		}
+		ran = ran || !asks
+		rounds(fmt.Sprintf("earlier[%d].script", i), e.Script)
+		for j := range e.reports {
+			if err := e.reports[j].Validate(); err != nil {
+				fail("earlier[%d].browser[%d]: %w", i, j, err)
+			}
+		}
+	}
+	if c.DesktopBrowser && c.Mode == wire.TurnBrief {
+		fail("desktop_browser: a brief is not asked from the desktop app's plan")
+	}
+	if c.DesktopOpen && c.Mode == wire.TurnBrief {
+		fail("desktop_open: a brief uses no site")
+	}
+	if (len(c.Moves) > 0 || len(c.HeldFiles) > 0) && len(c.Earlier) == 0 {
+		fail("moves, held_files: a plan's card is drawn by an earlier turn, and the case has none")
+	}
+	for i, m := range c.Moves {
+		switch {
+		case !slices.Contains(assistant.PlanMoves, m.Move):
+			fail("moves[%d].move: %q is not a plan move (%s)", i, m.Move, words.Or(assistant.PlanMoves))
+		case m.Move == assistant.PlanChooseMode && !m.Mode.Valid():
+			fail("moves[%d].mode: %q is not a plan mode (%s)", i, m.Mode, words.Or(wire.PlanModes))
+		case m.Move != assistant.PlanChooseMode && (m.Step == "" || m.Mode != ""):
+			fail("moves[%d]: a %s names its step and no mode", i, m.Move)
+		}
+	}
+	if len(c.HeldFiles) > wire.HeldFilesMax {
+		fail("held_files: at most %d", wire.HeldFilesMax)
+	}
+	for i, h := range c.HeldFiles {
+		if h.Step == "" || !h.Where.Valid() {
+			fail("held_files[%d]: names its step and is in the app or in downloads", i)
+		}
+	}
+	for i := range c.reports {
+		if err := c.reports[i].Validate(); err != nil {
+			fail("browser[%d]: %w", i, err)
+		}
+	}
+	for i, call := range c.Expect.Tab {
+		name, _, _ := strings.Cut(call, " ")
+		if !slices.Contains(wire.BrowserCalls, wire.BrowserCall(name)) {
+			fail("expect.tab[%d]: %q names no browser call (%s)", i, call, words.Or(wire.BrowserCalls))
 		}
 	}
 	if c.ScriptedOnly && len(c.Script) == 0 {
 		fail("scripted_only: the case plays no script, so no run could judge it")
 	}
-	for field, phrases := range map[string][]Phrase{"says": c.Expect.Says, "shows": c.Expect.Shows} {
+	for field, phrases := range map[string][]Phrase{"says": c.Expect.Says, "shows": c.Expect.Shows,
+		"told": c.Expect.Told, "heard": c.Expect.Heard} {
 		for i, p := range phrases {
 			if len(p) == 0 || slices.ContainsFunc(p, func(s string) bool { return strings.TrimSpace(s) == "" }) {
 				fail("expect.%s[%d]: an empty phrase, or an empty alternative, passes on anything", field, i)
@@ -411,9 +636,11 @@ func (c Case) Validate() error {
 			}
 		}
 	}
-	if t := c.Expect.Taint; t != "" && t != TaintNone && !provenance.Source(t).Valid() {
-		fail("expect.taint: %q is neither %s nor a source (%s)", t, TaintNone,
-			words.Or(provenance.Sources))
+	for member, t := range map[string]string{"taint": c.Expect.Taint, "plan_taint": c.Expect.PlanTaint} {
+		if t != "" && t != TaintNone && !provenance.Source(t).Valid() {
+			fail("expect.%s: %q is neither %s nor a source (%s)", member, t, TaintNone,
+				words.Or(provenance.Sources))
+		}
 	}
 	for i, l := range c.Expect.Links {
 		if err := validLink(l); err != nil {
@@ -442,7 +669,9 @@ func (c Case) Validate() error {
 func known(name string) bool {
 	_, ok := catalog.Lookup(name)
 	return ok || slices.Contains([]string{catalog.AnswerBriefTool, catalog.DescribeAPITool,
-		catalog.ReadAPITool, catalog.ProposeAPIChangeTool}, name)
+		catalog.ReadAPITool, catalog.ProposeAPIChangeTool, catalog.BrowserOpenTool,
+		catalog.PlanReopenTool, catalog.AdjustPlanTool}, name) ||
+		slices.ContainsFunc(catalog.BrowserTools(), func(t catalog.Tool) bool { return t.Name == name })
 }
 
 // validLink holds an expected link to a vendor and one of its roots.

@@ -4,8 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/nats-io/nats.go/jetstream"
-
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/queue"
 )
@@ -14,7 +12,7 @@ import (
 // its stream sequence (zero where its metadata will not parse), and whether a
 // Readmit handed it back ([queue.OutcomeAside]).
 type delivery struct {
-	msg        jetstream.Msg
+	msg        mail
 	ev         *events.Event
 	seq        uint64
 	readmitted bool
@@ -50,6 +48,7 @@ func (q *Queue) SubscribeBatch(
 			blocked := a.blocked()
 			a.reachedTop(blocked)
 			if blocked {
+				a.setBackLate(ctx)
 				if sleep(ctx, a.q.fetchWait()) != nil {
 					return
 				}
@@ -95,7 +94,7 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 	// Counted for [Queue.InWindow], and cleared on every way out: what a
 	// returned drain holds is no window's.
 	defer a.windowed.Store(0)
-	collect := func(msg jetstream.Msg) {
+	collect := func(msg mail) {
 		if d, ok := a.toDelivery(msg); ok {
 			batch = append(batch, d)
 			a.windowed.Store(int64(len(batch)))
@@ -118,9 +117,15 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 	if len(batch) == 0 {
 		//nolint:contextcheck // a fetch runs on the attachment's fetch scope, never the loop's: see [attachment.fetching]
 		answered, err := a.fetch(1, a.q.fetchWait(), collect)
-		if err != nil {
+		if err != nil && len(batch) == 0 {
 			a.logFetchErr(ctx, err)
 			return nil
+		}
+		if err != nil {
+			// WHAT CAME BEFORE THE FAILURE is this loop's to dispatch or hand
+			// back, never to drop; the next cycle's fetch meets the failure.
+			a.sendSpaced()
+			return batch
 		}
 		if len(batch) == 0 {
 			if answered {
@@ -194,7 +199,7 @@ func (q *Queue) windowClock() lingerClock {
 	return wallClock{}
 }
 
-func (a *attachment) toDelivery(msg jetstream.Msg) (delivery, bool) {
+func (a *attachment) toDelivery(msg mail) (delivery, bool) {
 	ev, ok := a.decode(msg)
 	if !ok {
 		return delivery{}, false
@@ -217,7 +222,7 @@ func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queu
 	for first := true; len(parts) > 0; first = false {
 		if !first && !a.blocked() {
 			var lane []delivery
-			if err := a.fetchLane(opts.EffectiveMaxBatch(), func(msg jetstream.Msg) {
+			if err := a.fetchLane(opts.EffectiveMaxBatch(), func(msg mail) {
 				if d, ok := a.toDelivery(msg); ok {
 					lane = append(lane, d)
 				}

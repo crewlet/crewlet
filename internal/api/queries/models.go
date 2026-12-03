@@ -859,12 +859,13 @@ type RunnerCell struct {
 	NotReadyOn []string `json:"not_ready_on"`
 }
 
-// RunnerNode is one live node's two cells.
+// RunnerNode is one live node's cells.
 type RunnerNode struct {
 	ID        string          `json:"id"`
 	Reported  bool            `json:"reported"`
 	Direct    *RunnerNodeCell `json:"direct"`
 	Container *RunnerNodeCell `json:"container"`
+	Remote    *RunnerNodeCell `json:"remote"`
 }
 
 // RunnerNodeCell is one cell's probe on one node.
@@ -897,16 +898,20 @@ func (s Sources) llmRunners(ctx context.Context, _ Params) (any, error) {
 			node.Reported = true
 			for p, cell := range map[config.Placement]coord.RunnerCell{
 				config.PlacementDirect: record.Runners.Direct, config.PlacementContainer: record.Runners.Container,
+				config.PlacementRemote: record.Runners.Remote,
 			} {
 				view := &RunnerNodeCell{State: string(cell.State), Detail: cell.Detail, Fix: optional(cell.Fix)}
 				if !cell.CheckedAt.IsZero() {
 					at := cell.CheckedAt
 					view.CheckedAt = &at
 				}
-				if p == config.PlacementDirect {
+				switch p {
+				case config.PlacementDirect:
 					node.Direct = view
-				} else {
+				case config.PlacementContainer:
 					node.Container = view
+				case config.PlacementRemote:
+					node.Remote = view
 				}
 				summary := out.Cells[string(p)]
 				switch cell.State {

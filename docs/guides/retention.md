@@ -1114,14 +1114,16 @@ Otherwise only the most caught-up node on the stream its rows came from may re-a
 crewlet retention verify --restore -dir /var/backups/crewlet
 ```
 
-The one verb here that talks to **no node**: running it through a running engine would have the thing under test test itself. It restores the newest artefact under `-dir` and opens the copy, to establish that the artefact alone is enough. It writes nothing to the live store and takes no lock on it.
+The one verb here that talks to **no node**: running it through a running engine would have the thing under test test itself. It verifies the newest artefact under `-dir` as [`crewlet restore`](backup.md#restoring) does (every file against the digest the backup recorded, and whether this build can restore it), then restores its store copies one at a time into a scratch directory under `-dir` (or `-scratch DIR`) and opens and integrity-checks them, to establish that the artefact alone is enough. The scratch directory needs room for the largest store copy (the manifest's `stores[].bytes`), is never the system's temporary directory, and is removed when the check ends or is interrupted. It writes nothing to the live store and takes no lock on it.
 
 It prints what the artefact holds (when it was taken and by which node, each store copy, its estate as `crewlet backup` names it, with its size and migration count, and every domain's generation and sequence) and then **exits non-zero past its cadence**, default 30 days (`-cadence`). The default is derived: `min_age` is 7 days, so a restore path broken for longer than one replay window means the log can no longer bridge the gap between an artefact and the present; monthly gives four windows of margin.
 
-Two refusals:
+Its refusals are the restore's:
 
 - **A directory with no manifest is debris**, not a partial backup: the manifest is written last, so its absence means the run did not finish.
-- **An artefact naming no domain position cannot be verified**: a restore replays from that sequence, and there is none.
+- **A file that is not the one the backup wrote**: a store copy, stream snapshot or object whose size or SHA-256 differs, or a store copy that does not open or fails its integrity check.
+- **A backup a newer build took**: a schema version, state log or manifest field this build does not know.
+- **An artefact naming no domain position**: a restore replays from that sequence, and there is none.
 
 Put it in cron.
 

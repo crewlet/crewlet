@@ -230,6 +230,9 @@
         "limits": {
           "$ref": "#/$defs/SignInLimits"
         },
+        "oidc": {
+          "$ref": "#/$defs/APIOIDC"
+        },
         "tokens": {
           "description": "The deployment's machine credentials. At least one is required once the API is served, unless founder seeds the first person.",
           "items": {
@@ -237,6 +240,49 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "APIOIDC": {
+      "additionalProperties": false,
+      "properties": {
+        "client_id": {
+          "anyOf": [
+            {
+              "maxLength": 255
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "This company's client id at the issuer: a public client with no secret, whose one redirect URI is api.external_url followed by /auth/oidc/callback. At most 255 characters.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "issuer": {
+          "anyOf": [
+            {
+              "maxLength": 2048
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The OpenID Connect issuer people sign in through, exactly as its ID tokens name it, e.g. https://id.example.com. An https URL in printable ASCII with no query or fragment (an internationalized host in its ASCII form). Needs an https api.external_url.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
             "null"
           ]
         }
@@ -300,6 +346,9 @@
     },
     "APIToken": {
       "additionalProperties": false,
+      "if": {
+        "type": "object"
+      },
       "properties": {
         "grants": {
           "description": "What this credential may do: admin, worklet, doclet, artifacts, chatlet, gitlet, atlas. Required and non-empty.",
@@ -338,7 +387,7 @@
           ]
         },
         "token": {
-          "description": "Token value or ${VAR} reference.",
+          "description": "Token value or ${VAR} reference. Exactly one of token and token_sha256.",
           "type": [
             "string",
             "number",
@@ -346,12 +395,55 @@
             "null"
           ],
           "x-crewlet-secret": true
+        },
+        "token_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "const": ""
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "Lowercase hex SHA-256 of the token, in place of token: the node verifies a presented bearer against it and never holds the token. Exactly one of token and token_sha256.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
         }
       },
       "required": [
-        "id",
-        "token"
+        "id"
       ],
+      "then": {
+        "oneOf": [
+          {
+            "not": {
+              "required": [
+                "token_sha256"
+              ]
+            },
+            "required": [
+              "token"
+            ]
+          },
+          {
+            "not": {
+              "required": [
+                "token"
+              ]
+            },
+            "required": [
+              "token_sha256"
+            ]
+          }
+        ]
+      },
       "type": [
         "object",
         "null"
@@ -1233,6 +1325,62 @@
         "null"
       ]
     },
+    "PlatformMail": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "description": "The key every request is signed with (HMAC-SHA256): 32 to 64 bytes, standard base64, or a ${VAR} reference to it. Required with url.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "x-crewlet-secret": true
+        },
+        "key_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9]{16,64}$"
+            },
+            {
+              "const": ""
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The id the hook knows key by: 16 to 64 lowercase letters and digits. Required with url.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "url": {
+          "anyOf": [
+            {
+              "maxLength": 2048
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The mail hook's mail route, an http or https URL (http://mail-hook.example.internal/v1/mail). Each request carries a link that signs a person in, so plain http belongs only on a network nobody else can read. Unset turns platform mail off.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "Retention": {
       "additionalProperties": false,
       "properties": {
@@ -2096,7 +2244,7 @@
       ]
     }
   },
-  "$id": "https://docs.crewlet.ai/engine/latest/schema/bootstrap.schema.json",
+  "$id": "https://docs.crewlet.com/engine/latest/schema/bootstrap.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "allOf": [
@@ -2381,6 +2529,9 @@
     },
     "operate": {
       "$ref": "#/$defs/Operate"
+    },
+    "platform_mail": {
+      "$ref": "#/$defs/PlatformMail"
     },
     "retention": {
       "$ref": "#/$defs/Retention"

@@ -340,12 +340,15 @@ describe("the thinking indicator says what is happening now", () => {
   const at = Date.parse(base.askedAt) + 40_000;
 
   test("Thinking, with the time since the question, while nothing of the answer is written", () => {
-    expect(thinkingOf({ ...base, phase: "sending" }, at)).toEqual({ status: "Thinking, 40s" });
-    expect(thinkingOf(base, at)).toEqual({ status: "Thinking, 40s" });
+    expect(thinkingOf({ ...base, phase: "sending" }, at)).toEqual({
+      status: "Thinking",
+      elapsed: "40s",
+    });
+    expect(thinkingOf(base, at)).toEqual({ status: "Thinking", elapsed: "40s" });
     // An empty message a silent round's cards hang from is not words.
     expect(
       thinkingOf({ ...base, phase: "working", replies: [{ id: "m", text: "  " }] }, at),
-    ).toEqual({ status: "Thinking, 40s" });
+    ).toEqual({ status: "Thinking", elapsed: "40s" });
   });
 
   test("the running step's own sentence while a tool runs", () => {
@@ -367,8 +370,8 @@ describe("the thinking indicator says what is happening now", () => {
       steps: [step("done", "Listing the agents")],
       replies: [{ id: "m", text: "Both of your agents" }],
     };
-    expect(thinkingOf(streaming, at)).toEqual({ status: "Answering, 40s" });
-    expect(thinkingOf(streaming, at + 65_000)).toEqual({ status: "Answering, 1m 45s" });
+    expect(thinkingOf(streaming, at)).toEqual({ status: "Answering", elapsed: "40s" });
+    expect(thinkingOf(streaming, at + 65_000)).toEqual({ status: "Answering", elapsed: "1m 45s" });
   });
 
   test("Stopping once a stop is on its way", () => {

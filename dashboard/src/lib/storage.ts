@@ -77,6 +77,20 @@ export const STORAGE_KEYS = {
    */
   desktopScopes: "crewlet_desktop_scopes",
   /**
+   * Where each file a plan step downloaded goes and where it is now (held by
+   * the desktop app, or in the person's Downloads), by the app's id for it
+   * (`lib/desktop/handoff.ts`). Never a file's bytes, which the app holds.
+   * Session storage, so a reload keeps it and another tab never reads it.
+   */
+  desktopFiles: "crewlet_desktop_files",
+  /**
+   * The plan steps whose downloaded key this TAB's plan runner saved, until
+   * the plan reads each done (`app/assistant/chunk/planRunner.ts`), so a
+   * reload still says the key is saved rather than missing. Plan and step ids
+   * only. Session storage, so a reload keeps it and another tab never reads it.
+   */
+  planKeysSaved: "crewlet_plan_keys_saved",
+  /**
    * The PREFIX of each reader's platform notices put off on this browser,
    * each until when and as it stood (`lib/putOff.ts`): the reader's id
    * follows it.

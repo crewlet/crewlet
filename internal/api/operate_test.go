@@ -173,6 +173,9 @@ func newOperateWorld(t *testing.T, opts api.Options) operateWorld {
 	opts.Operate.People, opts.Operate.Node = w.people, w.node
 	w.limits = coordmemory.NewFleet()
 	opts.Operate.Limits = w.limits
+	if opts.Operate.Totals == nil {
+		opts.Operate.Totals = w.limits
+	}
 	if opts.Backup == nil {
 		opts.Backup = w.backup
 	}
@@ -215,6 +218,7 @@ var operatePaths = []struct{ method, path string }{
 	{http.MethodGet, "/operate/v1/fleet"},
 	{http.MethodGet, "/operate/v1/integrations"},
 	{http.MethodGet, "/operate/v1/usage"},
+	{http.MethodGet, "/operate/v1/usage/totals"},
 	{http.MethodGet, "/operate/v1/members"},
 	{http.MethodGet, "/operate/v1/schedule"},
 	{http.MethodPost, "/operate/v1/backup"},
@@ -387,7 +391,7 @@ func TestTheCapabilitiesNameTheServedVersions(t *testing.T) {
 		t.Errorf("capabilities = %+v", doc)
 	}
 	for _, want := range []api.OperateFeature{api.FeatureOperateBackup,
-		api.FeatureOperateMembers, api.FeatureOperateDrain} {
+		api.FeatureOperateMembers, api.FeatureOperateDrain, api.FeatureOperateUsageTotals} {
 		if !slices.Contains(doc.Features, want) {
 			t.Errorf("capabilities do not list %q: %v", want, doc.Features)
 		}

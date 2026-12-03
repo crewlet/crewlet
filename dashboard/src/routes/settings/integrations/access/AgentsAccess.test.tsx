@@ -16,6 +16,8 @@ import { join } from "node:path";
 import { Profiler, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { armFile, identitySlot, resetHandoffForTest, waitingFile } from "~/lib/desktop/handoff.ts";
+import { installDesktop, removeDesktop, routeFile } from "~/test/desktopApp.ts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost } from "@crewlethq/ui";
 import { PencilGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
@@ -69,7 +71,8 @@ import {
   googleAnalyticsAnswer,
   googleAnalyticsIdentityAnswer,
 } from "./fixtures.ts";
-import { laneWords, OPERATOR_MANAGED } from "./words.ts";
+import { laneWords } from "./words.ts";
+import { OPERATOR_MANAGED } from "~/lib/seatAccess/api.ts";
 import { agentArrivalOf, type AgentArrival } from "../address.ts";
 
 const identityFails = { on: false };
@@ -94,8 +97,8 @@ const calls = vi.hoisted(() => ({
   reviews: null as unknown[] | null,
 }));
 
-vi.mock("./api.ts", async (actual) => {
-  const real = await actual<typeof import("./api.ts")>();
+vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
+  const real = await actual<typeof import("~/lib/seatAccess/api.ts")>();
   return {
     ...real,
     accessApi: {
@@ -169,7 +172,7 @@ vi.mock("./api.ts", async (actual) => {
         return {
           verdict: {
             outcome: "works",
-            summary: "Key 7KQ4M2ZX9P works in the main team at the App Manager role.",
+            summary: "Key TESTKEY001 works in the main team at the App Manager role.",
             facts: [{ label: "Role", value: "App Manager" }],
           },
           access: { ...appStoreConnectIdentityAnswer("ready"), revision: "rev-8" },
@@ -210,6 +213,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 afterEach(resetPageContextForTest);
+afterEach(resetHandoffForTest);
 
 /** The shapes a glyph draws, compared as drawn: the attributes are every glyph's alike. */
 const shapes = (glyph: ReactElement) => {
@@ -2086,7 +2090,7 @@ test("a Google Cloud project reads by its name, and none set up links to prepari
   expect(screen.getAllByText(/No projects are set up for Crewlet yet/)).toHaveLength(1);
   for (const link of screen.getAllByRole("link", { name: /Prepare a project/ })) {
     expect(link.getAttribute("href")).toBe(
-      "https://docs.crewlet.ai/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet",
+      "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet",
     );
   }
 });
@@ -2525,10 +2529,10 @@ test("setting up an identity walks the engine's guide and posts the key to the i
   expect(within(sheet).queryByRole("link", { name: /Open Team Keys/ })).toBeNull();
   expect(within(sheet).getAllByText("crewlet-growth").length).toBeGreaterThan(0);
   fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have the file/ }));
-  const file = new File(["-----BEGIN PRIVATE KEY-----"], "AuthKey_7KQ4M2ZX9P.p8");
+  const file = new File(["-----BEGIN PRIVATE KEY-----"], "AuthKey_TESTKEY001.p8");
   const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
   fireEvent.change(input, { target: { files: [file] } });
-  await waitFor(() => expect(within(sheet).getByDisplayValue("7KQ4M2ZX9P")).toBeTruthy());
+  await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
   fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
   await waitFor(() => expect(calls.identity).toHaveLength(1));
   expect(calls.identity[0]).toEqual({
@@ -2538,8 +2542,8 @@ test("setting up an identity walks the engine's guide and posts the key to the i
     body: {
       way: "handed_in",
       value: "-----BEGIN PRIVATE KEY-----",
-      file_name: "AuthKey_7KQ4M2ZX9P.p8",
-      id: "7KQ4M2ZX9P",
+      file_name: "AuthKey_TESTKEY001.p8",
+      id: "TESTKEY001",
     },
   });
   expect(await within(sheet).findByText(/works in the main team/)).toBeTruthy();
@@ -2556,15 +2560,15 @@ test("a vendor number typed beside the key goes with it to the identity route", 
   const sheet = await screen.findByRole("dialog");
   fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have the file/ }));
   const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
-  fireEvent.change(input, { target: { files: [new File(["k"], "AuthKey_7KQ4M2ZX9P.p8")] } });
-  await waitFor(() => expect(within(sheet).getByDisplayValue("7KQ4M2ZX9P")).toBeTruthy());
+  fireEvent.change(input, { target: { files: [new File(["k"], "AuthKey_TESTKEY001.p8")] } });
+  await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
   const vendor = within(sheet).getByLabelText(/Vendor number/);
   expect(vendor.getAttribute("inputmode")).toBe("numeric");
   fireEvent.change(vendor, { target: { value: " 85012345 " } });
   fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
   await waitFor(() => expect(calls.identity).toHaveLength(1));
   expect(calls.identity[0]).toMatchObject({
-    body: { way: "handed_in", id: "7KQ4M2ZX9P", detail: "85012345" },
+    body: { way: "handed_in", id: "TESTKEY001", detail: "85012345" },
   });
 });
 
@@ -2613,8 +2617,8 @@ test("a check the engine never answered reloads the tab and says why", async () 
     const sheet = await screen.findByRole("dialog");
     fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have the file/ }));
     const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
-    fireEvent.change(input, { target: { files: [new File(["k"], "AuthKey_7KQ4M2ZX9P.p8")] } });
-    await waitFor(() => expect(within(sheet).getByDisplayValue("7KQ4M2ZX9P")).toBeTruthy());
+    fireEvent.change(input, { target: { files: [new File(["k"], "AuthKey_TESTKEY001.p8")] } });
+    await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
     fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
     await waitFor(() => expect(reload).toHaveBeenCalled());
   } finally {
@@ -2956,4 +2960,67 @@ test("an action the row does not offer, a removal and an unknown agent open no s
   expect(screen.queryByRole("button", { name: /^Hide / })).toBeNull();
   expect(document.querySelector('[aria-current="true"]')).toBeNull();
   expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+// A KEY A PLAN STEP DOWNLOADED IS HANDED TO THE AGENT'S SHEET ITS STEP OPENED,
+// and the app hears it was saved only once the sheet checks and saves that
+// same file; the row's own Set up never takes it. Mutation: hand the file to
+// any open of the sheet, or tell the app on any passing check, and this fails.
+test("a key a plan step offered is handed to the sheet its step opened, and only its own save tells the app", async () => {
+  const app = installDesktop(["file.taken", "file.get"]);
+  routeFile(
+    { kind: "app_store_connect", field: identitySlot("growth", "app_store_connect") },
+    "-----BEGIN PRIVATE KEY-----",
+  );
+  armFile("app_store_connect", identitySlot("growth", "app_store_connect"), "p1", "hand-in");
+  draw(appStoreConnectIdentityAnswer("none"));
+  details("Growth", "App Store Connect");
+  fireEvent.click(screen.getByRole("button", { name: "Set up identity: Growth" }));
+  const own = await screen.findByRole("dialog");
+  expect(within(own).queryByText(/Handed over by your browser/)).toBeNull();
+  cleanup();
+
+  draw(appStoreConnectIdentityAnswer("none"), { arrive: agentArrivalOf("growth", "identity") });
+  const sheet = await screen.findByRole("dialog");
+  expect(await within(sheet).findByText(/Handed over by your browser/)).toBeTruthy();
+  await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
+  expect(app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
+  fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
+  await waitFor(() => expect(calls.identity).toHaveLength(1));
+  await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
+  removeDesktop();
+});
+
+// A FILE THE PERSON CHOSE OVER THE HANDED ONE is theirs: the sheet saves it,
+// the app keeps its own copy of the handed file, and the handed file is let
+// go. Mutation: tell the app on any passing check, and this fails.
+test("a sheet saved with another file than the one handed keeps the app's copy", async () => {
+  const app = installDesktop(["file.taken", "file.get"]);
+  routeFile(
+    { kind: "app_store_connect", field: identitySlot("growth", "app_store_connect") },
+    "-----BEGIN PRIVATE KEY-----",
+  );
+  armFile("app_store_connect", identitySlot("growth", "app_store_connect"), "p1", "hand-in");
+  draw(appStoreConnectIdentityAnswer("none"), { arrive: agentArrivalOf("growth", "identity") });
+  const sheet = await screen.findByRole("dialog");
+  expect(await within(sheet).findByText(/Handed over by your browser/)).toBeTruthy();
+  const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
+  fireEvent.change(input, {
+    target: { files: [new File(["-----BEGIN PRIVATE KEY-----"], "AuthKey_TESTKEY001.p8")] },
+  });
+  await waitFor(() => expect(within(sheet).queryByText(/Handed over by your browser/)).toBeNull());
+  fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
+  await waitFor(() => expect(calls.identity).toHaveLength(1));
+  await waitFor(() =>
+    expect(
+      waitingFile(
+        "app_store_connect",
+        identitySlot("growth", "app_store_connect"),
+        "p1",
+        "hand-in",
+      ),
+    ).toBeNull(),
+  );
+  expect(app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
+  removeDesktop();
 });

@@ -107,6 +107,10 @@ func (s *Service) Routes(mux authz.Mux) error {
 		about(authz.ActionSessionEnd), s.DeleteSessions)
 	mount("POST /iam/people/{id}/mfa/reset",
 		at(authz.ActionSignInWrite).Destroying(), s.PostMFAReset)
+	// REMOVING A SINGLE SIGN-ON LINK clears how somebody proves who they are,
+	// as a second factor's reset does (ADR-0185).
+	mount("DELETE /iam/people/{id}/issuer-link",
+		at(authz.ActionSignInWrite), s.DeleteIssuerLink)
 	// THE SAME VERB AS THE SECOND FACTOR'S RESET, for its reason: both
 	// change how somebody else proves who they are, from outside.
 	mount("POST /iam/people/{id}/password-reset",

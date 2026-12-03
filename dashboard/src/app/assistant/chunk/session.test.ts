@@ -158,7 +158,10 @@ test("a browser call's frame goes to the browser runner, and the turn is read ag
     },
   } as unknown as AssistantNarrowFrame);
   await eventually(() => expect(streams).toHaveLength(2));
-  expect(takeBrowserAction).toHaveBeenCalledWith(expect.objectContaining({ name: "browser.read" }));
+  expect(takeBrowserAction).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "browser.read" }),
+    expect.objectContaining({ turn: expect.objectContaining({ turn: expect.any(String) }) }),
+  );
   expect(takeAction).not.toHaveBeenCalled();
 });
 
@@ -178,9 +181,8 @@ test("Stop ends the desktop browser scope its turn was working in", async () => 
   try {
     holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
     await send("Do the plan step in my browser.", null, [], "ask", {
-      card_id: "card-1",
-      step: "guide-1",
-      scope_id: scope,
+      request: { card_id: "card-1", step: "guide-1", scope_id: scope },
+      step: { plan_id: "plan-1", step: "guide-1" },
     });
     await stop();
     await eventually(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: scope }));
@@ -209,7 +211,10 @@ function endingApp() {
 }
 
 const stepScope = "6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
-const inBrowser = { card_id: "card-1", step: "guide-1", scope_id: stepScope };
+const inBrowser = {
+  request: { card_id: "card-1", step: "guide-1", scope_id: stepScope },
+  step: { plan_id: "plan-1", step: "guide-1" },
+};
 
 // A STEP'S SCOPE NEVER OUTLIVES ITS TURN (ADR-0186): a start the engine
 // refused, a turn that ended in any way on this tab's stream, and one a
@@ -733,4 +738,73 @@ test("the engine's invalidation raises the floor it names and asks every questio
     [null, [EVERY_QUESTION]],
   ]);
   expect(floors.floor("tracker")).toBe(invalidation.action.invalidate?.position);
+});
+
+// A QUESTION FROM THE DESKTOP APP SAYS SO, which changes the engine's words
+// about a plan step's browser button and never the turn's tools; one from a
+// plain browser, and a browser step's own request, do not. Mutation: send the
+// hint everywhere, or nowhere, and this fails.
+test("a question asked in the desktop app carries the desktop hint, and only there", async () => {
+  const body = () =>
+    call.mock.calls.findLast(
+      ([route]) => route === "POST /assistant/conversations/{id}/turns",
+    )![1] as {
+      desktop_browser?: boolean;
+      browser?: unknown;
+    };
+  await send("what should I do now?", null);
+  expect(body().desktop_browser).toBeUndefined();
+  resetSessionForTest();
+  window.crewletDesktop = {
+    protocol: 1,
+    app: { version: "1.0.0", platform: "darwin" },
+    capabilities: ["browser.begin", "browser.end"],
+    permission: vi.fn(),
+    invoke: vi.fn(async () => ({ ended: true })) as never,
+    on: vi.fn(() => () => {}) as never,
+  };
+  try {
+    await send("can you do it in my browser?", null);
+    expect(body().desktop_browser).toBe(true);
+    resetSessionForTest();
+    await send("", null, [], "ask", inBrowser);
+    expect(body().desktop_browser).toBeUndefined();
+    expect(body().browser).toEqual(inBrowser.request);
+  } finally {
+    delete window.crewletDesktop;
+  }
+});
+
+// THE MODEL NEVER RECEIVES THE KEY (ADR-0186): a question asked while the
+// desktop app holds a key a plan step downloaded, its text in this tab's
+// memory, tells the engine only which step it is held for and until when,
+// never its bytes nor its file name. Mutation: report the routed file whole,
+// and the key and its name travel in the request a model is asked from.
+test("a question asked while the app holds a downloaded key carries neither the key nor its name", async () => {
+  const { routeFile } = await import("~/test/desktopApp.ts");
+  const { resetHandoffForTest } = await import("~/lib/desktop/handoff.ts");
+  try {
+    await send("What is set up?", null);
+    routeFile(
+      {
+        kind: "app_store_connect",
+        field: "identity:growth:app_store_connect",
+        conversation: "c1",
+        plan: "0193a5c0-0000-7000-8000-00000000a001",
+        step: "hand-in",
+        name: "AuthKey_TESTKEY001.p8",
+      },
+      "-----BEGIN PRIVATE KEY-----MIGTAgEAMBMG-----END PRIVATE KEY-----",
+    );
+    call.mockClear();
+    await send("please save the key for me", null);
+    const asked = call.mock.calls.find(([r]) => r === "POST /assistant/conversations/{id}/turns");
+    const body = JSON.stringify(asked?.[1]);
+    expect(body).toContain('"held_files"');
+    expect(body).toContain('"step":"hand-in"');
+    expect(body).not.toContain("BEGIN PRIVATE KEY");
+    expect(body).not.toContain("AuthKey_TESTKEY001");
+  } finally {
+    resetHandoffForTest();
+  }
 });

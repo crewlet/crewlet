@@ -218,6 +218,7 @@ func (l *lyingPublisher) arm(on bool) {
 func aCorruptLayerFallsBack(t *testing.T, newFleet NewFleet) {
 	for _, arm := range []string{"spoiled", "lying"} {
 		t.Run(arm, func(t *testing.T) {
+			t.Parallel()
 			liar := &lyingPublisher{}
 			fleet := func(t *testing.T, s Shape) Fleet {
 				s.WrapCompactions = liar.wrap
@@ -536,7 +537,10 @@ func aLayerFromANewerGitIsNotInstalled(t *testing.T, newFleet NewFleet) {
 // loads.
 func aMaintainerKilledAtEveryPublishPoint(t *testing.T, newFleet NewFleet) {
 	for _, point := range gitletfault.PublishPath() {
-		t.Run(string(point), func(t *testing.T) { publishCrashAt(t, newFleet, point) })
+		t.Run(string(point), func(t *testing.T) {
+			t.Parallel()
+			publishCrashAt(t, newFleet, point)
+		})
 	}
 }
 

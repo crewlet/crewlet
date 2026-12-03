@@ -1325,6 +1325,12 @@ func (u Usage) ToolsElided(ctx context.Context, from, to string) (int64, error) 
 	return call(ctx, u.r, opUsageToolsElided, nil, readsElidedArgs{From: from, To: to})
 }
 
+// MeterTotals answers every node-day's meters summed, with the usage log
+// position the answering copy had applied.
+func (u Usage) MeterTotals(ctx context.Context) (usage.Totals, error) {
+	return call(ctx, u.r, opUsageMeterTotals, nil, struct{}{})
+}
+
 // RepoReadersAnswer is one page of a repository's readers, summed across every
 // node and day of the range ([usage.RepoReadsPage]).
 type RepoReadersAnswer struct {

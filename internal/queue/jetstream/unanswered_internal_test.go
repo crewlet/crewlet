@@ -3,6 +3,7 @@ package jetstream
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -33,8 +34,8 @@ type stallingJS struct {
 	err    error
 }
 
-// speak stops stalling and reports how many times it was asked: the
-// fall-through is reached by EXHAUSTION, so more than one request went out.
+// speak stops stalling and reports how many times it was asked: at least one
+// unanswered probe reached the fake before the create decided.
 func (s *stallingJS) speak() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -72,7 +73,11 @@ func (s *stallingJS) Consumer(ctx context.Context, stream, name string) (jetstre
 // rule internal/coord states); read as two, a merely slow metadata group
 // failed the boot with "context deadline exceeded". The create that follows
 // answers the question either way, so an unanswered probe costs one round
-// trip. Run over every error nats.go produces for an unanswered request.
+// trip. Run over every error nats.go produces for an unanswered request,
+// against a real broker, so the mailbox is provisioned rather than reported.
+// How many times the probe is asked is [TestAnUnansweredProbeIsAskedForItsWholeCeiling]'s,
+// in a bubble: here the ceiling is the machine's clock, which a loaded race
+// run can spend before a re-ask wakes.
 func TestAnUnansweredExistenceProbeStillProvisions(t *testing.T) {
 	t.Parallel()
 	for _, unanswered := range []error{
@@ -84,11 +89,8 @@ func TestAnUnansweredExistenceProbeStillProvisions(t *testing.T) {
 			t.Parallel()
 			q := newQueue(t)
 			// A short ceiling: what is exercised is the EXHAUSTION of a
-			// probe's whole ceiling ([Queue.timing]), not its duration.
-			// The ceiling is derived from the pause, with room for four
-			// gaps, or only one attempt fits and the more-than-one
-			// assertion below measures a single timeout. Set after the
-			// open, so the engine's own streams provisioned at
+			// probe's whole ceiling ([Queue.timing]), not its duration. Set
+			// after the open, so the engine's own streams provisioned at
 			// production timing.
 			timing := q.Clustered().Timing()
 			timing.ReAsk = 50 * time.Millisecond
@@ -117,12 +119,9 @@ func TestAnUnansweredExistenceProbeStillProvisions(t *testing.T) {
 					"must leave `existed` false and let the create decide")
 			}
 
-			// Exhausted, not answered: one request means [jsprovision.Ask]
-			// did not re-ask.
-			if asks := stalled.speak(); asks < 2 {
-				t.Errorf("the probe was sent %d time(s) before the boot carried "+
-					"on; the ceiling is meant to hold several attempts, and one "+
-					"means Ask did not re-ask", asks)
+			if asks := stalled.speak(); asks < 1 {
+				t.Errorf("the probe was never sent, so the case shows nothing about " +
+					"an unanswered one")
 			}
 
 			// A provisioned object, not merely a call that returned nil.
@@ -133,6 +132,78 @@ func TestAnUnansweredExistenceProbeStillProvisions(t *testing.T) {
 			}
 		})
 	}
+}
+
+// AN UNANSWERED PROBE IS ASKED FOR ITS WHOLE CEILING, then the create decides.
+//
+// In a synctest bubble ([inBubble]), so the re-ask cadence is exact: the probe
+// is asked once every pause its lookup ceiling holds, every answer silence, and
+// the create that follows carries the mailbox's own name and filter. On the
+// machine's clock a loaded race run could spend the ceiling before the re-ask
+// woke. Run over every error nats.go produces for an unanswered request.
+func TestAnUnansweredProbeIsAskedForItsWholeCeiling(t *testing.T) {
+	t.Parallel()
+	for _, unanswered := range []error{
+		context.DeadlineExceeded,
+		nats.ErrTimeout,
+		nats.ErrNoResponders,
+	} {
+		t.Run(unanswered.Error(), func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				js := &unansweredProbeJS{err: unanswered}
+				timing := jsprovision.Clustered(false).Timing()
+				timing.ReAsk = 50 * time.Millisecond
+				timing.Lookup = 5 * timing.ReAsk
+				q := &Queue{js: js, cfg: Config{ClusterName: "crewlet-test"},
+					log: slog.Default(), timing: timing}
+
+				const filter, name = "crewlet.agent.inbox.ceo", "agent-ceo"
+				made, err := q.ensureMailbox(t.Context(), "CREWLET_AGENT", filter, name, nil)
+				if err != nil || !made {
+					t.Fatalf("a mailbox whose probe went unanswered = (%v, %v), want it "+
+						"created: a broker that did not reply is not one that said no", made, err)
+				}
+				if got, want := js.asks.Load(), int32(timing.Lookup/timing.ReAsk); got != want {
+					t.Errorf("the probe was sent %d time(s), want the %d its %v ceiling "+
+						"holds at a %v pause: an unanswered probe is asked again until "+
+						"its ceiling is spent", got, want, timing.Lookup, timing.ReAsk)
+				}
+				js.mu.Lock()
+				defer js.mu.Unlock()
+				if len(js.created) != 1 || js.created[0].Durable != name ||
+					js.created[0].FilterSubject != filter {
+					t.Errorf("the create that followed carried %+v, want one for %s on %s",
+						js.created, name, filter)
+				}
+			})
+		})
+	}
+}
+
+// unansweredProbeJS answers every lookup with silence, at once, and takes
+// every create, recording what it was asked to make.
+type unansweredProbeJS struct {
+	jetstream.JetStream
+	err  error
+	asks atomic.Int32
+
+	mu      sync.Mutex
+	created []jetstream.ConsumerConfig
+}
+
+func (f *unansweredProbeJS) Consumer(context.Context, string, string) (jetstream.Consumer, error) {
+	f.asks.Add(1)
+	return nil, f.err
+}
+
+func (f *unansweredProbeJS) CreateConsumer(_ context.Context, _ string,
+	cfg jetstream.ConsumerConfig) (jetstream.Consumer, error) {
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.created = append(f.created, cfg)
+	return foundConsumer{}, nil
 }
 
 // AND A PROBE THAT FAILED FOR A REASON THAT IS NOT SILENCE STILL FAILS.

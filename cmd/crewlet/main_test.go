@@ -900,10 +900,12 @@ func testEngineWithBridge(t *testing.T, bridge *mcpbridge.Bridge) *engine.Engine
 }
 
 // testEngineWith is testEngine built from opts, on a bootstrap of its own and
-// the [companyYAML] company where opts names none.
+// the [companyYAML] company where opts names neither.
 func testEngineWith(t *testing.T, opts engine.Options) *engine.Engine {
 	t.Helper()
-	opts.Bootstrap = bootstrapFor(t, 0)
+	if opts.Bootstrap == nil {
+		opts.Bootstrap = bootstrapFor(t, 0)
+	}
 	seedEngineStore(t, opts.Bootstrap)
 	if opts.Company == nil {
 		company, err := config.ParseCompany([]byte(companyYAML))

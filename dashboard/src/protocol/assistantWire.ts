@@ -59,6 +59,7 @@ import type {
   AssistantOpenInAppCard,
   AssistantOpenOutsideCard,
   AssistantPlanCard,
+  AssistantPlanMode,
   AssistantPageContext,
   AssistantPageContextEvent,
   AssistantProposalAnswer,
@@ -436,9 +437,14 @@ export function isProposalDigest(digest: string): boolean {
  * gives: the one table the drawer's requests are typed by, so a route and its
  * shapes are named together once.
  */
-/** A move on a setup plan's step; `step` is empty for a stop. */
+/**
+ * A move on a plan's step; `step` is empty for a stop and a mode, which names
+ * `mode` and the plan's `revision` the choice was made on.
+ */
 export interface AssistantPlanMove extends AssistantVersioned {
   step: string;
+  mode?: AssistantPlanMode;
+  revision?: number;
 }
 
 export interface AssistantRoutes {
@@ -484,6 +490,24 @@ export interface AssistantRoutes {
     answer: AssistantPlanCard;
   };
   "POST /assistant/cards/{id}/plan/stop": {
+    body: AssistantPlanMove;
+    answer: AssistantPlanCard;
+  };
+  /** A done step made current again: what the plan recorded of it and every later step is cleared. */
+  "POST /assistant/cards/{id}/plan/reopen": {
+    body: AssistantPlanMove;
+    answer: AssistantPlanCard;
+  };
+  /** The person's Continue on a step that waits for their press: its mark is cleared. */
+  "POST /assistant/cards/{id}/plan/resume": {
+    body: AssistantPlanMove;
+    answer: AssistantPlanCard;
+  };
+  /**
+   * How the person works a plan the desktop browser can do: Let Ask Crewlet do
+   * it, or Walk me through it. The first press on either starts the plan.
+   */
+  "POST /assistant/cards/{id}/plan/mode": {
     body: AssistantPlanMove;
     answer: AssistantPlanCard;
   };

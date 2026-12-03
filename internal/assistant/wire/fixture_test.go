@@ -96,7 +96,7 @@ func vocabularyFrames() []wire.Frame {
 				Source: wire.PlanFromGoal, Title: "Set EXPERIMENT_FLAG for acme/web's deploy",
 				From: "Composed by Ask Crewlet", Revision: 2, Taint: provenance.SourceWorkComment,
 				Revised: &wire.PlanRevision{Added: []string{"cap"}, Edited: []string{"add-variable"},
-					Dropped: []wire.PlanDropped{{ID: "old", Title: "Ask the release agent"}},
+					Dropped: []wire.PlanDropped{{ID: "old", Title: "Ask the release agent", Reason: "the variable is per repository", Revision: 2}},
 					Reason:  "the variable is per repository"},
 				Steps: []wire.PlanStep{
 					{ID: "add-variable", Title: "Add the repository variable", Where: "GitHub",

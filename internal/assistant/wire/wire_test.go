@@ -2,9 +2,11 @@ package wire_test
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -486,5 +488,32 @@ func TestAPhraseReadsAsItsWords(t *testing.T) {
 	}
 	if wire.Plain("") != nil {
 		t.Error("no words is a phrase of no runs")
+	}
+}
+
+// A QUESTION'S HELD FILES ARE HELD TO THEIR SHAPE: at most HeldFilesMax, each
+// naming its plan and step, in the app with a time or in Downloads without
+// one, and never a name of the site's. Mutation: accept a held file in the
+// app with no time, or one more than the bound, and a case fails.
+func TestAQuestionsHeldFilesAreHeldToTheirShape(t *testing.T) {
+	t.Parallel()
+	until := time.Date(2026, 12, 1, 21, 32, 0, 0, time.UTC)
+	plan := uuid.New()
+	ok := wire.HeldFile{PlanID: plan, Step: "hand-in", Where: wire.HeldInApp, Until: &until}
+	gone := wire.HeldFile{PlanID: plan, Step: "hand-in", Where: wire.HeldInDownloads}
+	if err := wire.ValidateHeldFiles([]wire.HeldFile{ok, gone}); err != nil {
+		t.Fatalf("a held file and one in Downloads are refused: %v", err)
+	}
+	for name, files := range map[string][]wire.HeldFile{
+		"no plan":              {{Step: "hand-in", Where: wire.HeldInApp, Until: &until}},
+		"no step":              {{PlanID: plan, Where: wire.HeldInApp, Until: &until}},
+		"an unknown place":     {{PlanID: plan, Step: "hand-in", Where: "desk", Until: &until}},
+		"in the app, no time":  {{PlanID: plan, Step: "hand-in", Where: wire.HeldInApp}},
+		"in Downloads, a time": {{PlanID: plan, Step: "hand-in", Where: wire.HeldInDownloads, Until: &until}},
+		"more than the bound":  slices.Repeat([]wire.HeldFile{ok}, wire.HeldFilesMax+1),
+	} {
+		if err := wire.ValidateHeldFiles(files); !errors.Is(err, wire.ErrInvalid) {
+			t.Errorf("%s: ValidateHeldFiles = %v, want ErrInvalid", name, err)
+		}
 	}
 }

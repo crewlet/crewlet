@@ -121,6 +121,11 @@ var trustDoors = map[string]trustDoor{
 	"internal/assistant/catalog/browser.go:browserTools": {vendor, []string{
 		"internal/assistant/catalog.TestABrowserStepNeverTakesAnAddressACredentialOrTheScope",
 	}},
+	// A site the person allowed outside a plan step, a vendor's site (ADR-0187).
+	"internal/assistant/catalog/browser.go:openTool": {vendor, []string{
+		"internal/assistant/catalog.TestBrowserOpenOpensOnlyAPublicSite",
+		"internal/assistant.TestASiteAskedAfterAPagesTextIsMarkedUntrusted",
+	}},
 	"internal/assistant/browser.go:browserResult": {vendor, []string{
 		"internal/assistant.TestPageTextInTheBrowserCannotTriggerAnEngineWrite",
 		"internal/assistant.TestADownloadedFileReachesTheTurnByNameAndNeverItsBytes",

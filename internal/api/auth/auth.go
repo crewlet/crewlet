@@ -104,7 +104,6 @@ package auth
 
 import (
 	"context"
-	"crypto/subtle"
 	"maps"
 	"net/http"
 	"slices"
@@ -125,16 +124,17 @@ var log = logging.Get("api.auth")
 // /otlp/, /mcp/ and /box/ run tokens, reached from INSIDE a sandbox where the
 // API's own token must never go, internal/runtoken; git sends a Basic password
 // no other way, [BoxGitPrefix]) or a client needs them to obtain a token: the
-// dashboard shell, and FIVE ENTRIES UNDER /auth/: the posture read and sign-in
-// (throttle and origin check still judge them), /auth/invite/ and /auth/reset/
-// (the link is the credential), and the SIGN-OUT OF THIS SESSION, which must
-// clear the cookie even where the identity estate is unreadable (guarded, it
-// answered 503). Signing out of EVERY or a named session stays guarded. NOT A
-// /auth/ PREFIX, which would put the credential surface behind no credential;
-// /health and /ready are exact, or a future /health-admin would be exempt.
+// dashboard shell, and SEVEN under /auth/: the posture read, sign-in and the
+// issuer's start (throttle or origin check judge them), the invite and reset
+// links and the issuer's callback (each its own credential), and the SIGN-OUT
+// OF THIS SESSION, which clears the cookie where the identity estate is
+// unreadable. Every other sign-out stays guarded. NOT A /auth/ PREFIX, which
+// would put the credential surface behind no credential; /health and /ready
+// are exact, or a future /health-admin would be exempt.
 var unguardedExact = map[string]struct{}{
 	"/": {}, PathDashboard: {}, PathDashboardSlash: {}, "/favicon.ico": {}, "/health": {}, "/ready": {},
 	PathAuthConfig: {}, PathAuthLogin: {}, PathAuthLogout: {},
+	PathAuthOIDCStart: {}, PathAuthOIDCCallback: {},
 }
 
 // unguardedPrefixes is DERIVED from [publicPrefixes] rather than listed beside
@@ -202,6 +202,16 @@ const (
 	// PathAuthLogout ends THIS session. It clears the cookie whatever this
 	// node can read, which is why it is here rather than behind the guard.
 	PathAuthLogout = "/auth/logout"
+
+	// PathAuthOIDCStart begins a sign-in, or an invitation's redemption,
+	// through the issuer a node configures (ADR-0185): it sets the flight
+	// cookie and names where to send the browser.
+	PathAuthOIDCStart = "/auth/oidc/start"
+
+	// PathAuthOIDCCallback is where the issuer returns the browser, the one
+	// redirect URI a company's client holds. The flight cookie and the ID
+	// token are its credential.
+	PathAuthOIDCCallback = config.OIDCCallbackPath
 
 	// AuthInvitePrefix is the invitation pair, and a PREFIX because the
 	// id is a path segment. Holding the link is the credential — its
@@ -520,9 +530,12 @@ func (g *Guard) entry(candidate string) (config.APIToken, bool) {
 	if candidate == "" {
 		return config.APIToken{}, false
 	}
+	// A BEARER IN THE ASSISTANT GRANT'S SHAPE is a grant, never a Tier A
+	// token, which config refuses that shape for; a digest must not let it in.
+	grant := strings.HasPrefix(candidate, iam.AssistBearerPrefix)
 	var matched config.APIToken
 	for _, held := range g.tokens {
-		if subtle.ConstantTimeCompare([]byte(candidate), []byte(held.Token)) == 1 {
+		if held.Admits(candidate) && !grant {
 			matched = held
 		}
 	}

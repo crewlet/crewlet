@@ -1336,11 +1336,10 @@ const museChargeBytes sandbox.Charge = 1
 // one that never under-counts its next request, since Muse compacts at its
 // catalogue's window for the model (api.meta.ai's, behind a sign-in), which
 // the session's record does not hold (measured on 1.4.25):
-//   - FirstRequestBox, with no point its box can say: the relaunch always
-//     hands the summarized telling;
+//   - in its box (its profile's first_request), with no point its box can
+//     say: the relaunch always hands the summarized telling;
 //   - CallKeyingNone: no reading of the session thins a telling;
 //   - [museChargeBytes].
 func (Muse) sessionTraits() sandbox.SessionTraits {
-	return sandbox.SessionTraits{FirstRequest: sandbox.FirstRequestBox, CallKeying: sandbox.CallKeyingNone,
-		Charge: museChargeBytes}
+	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingNone, Charge: museChargeBytes}
 }

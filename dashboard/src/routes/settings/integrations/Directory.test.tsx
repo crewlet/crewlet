@@ -22,7 +22,7 @@ import type { OrgServices } from "~/contract/services.ts";
 import type { SetupListing, SetupToolState } from "~/protocol/types.ts";
 import { withDerived } from "~/test/org.ts";
 import { datadogAnswer } from "./access/fixtures.ts";
-import { SYNC_POLL_MS } from "./access/api.ts";
+import { SYNC_POLL_MS } from "~/lib/seatAccess/api.ts";
 import { Integrations } from "./Directory.tsx";
 import { installWindow } from "~/testing.tsx";
 import { settled } from "~/test/settle.ts";

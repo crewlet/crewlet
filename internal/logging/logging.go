@@ -13,7 +13,9 @@
 //
 // It imports nothing of the engine but internal/redact, which every record
 // passes on its way to any destination ([redacting]), so a credential a call
-// site did not know it logged reaches neither the console nor the file.
+// site did not know it logged reaches neither the console nor the file. A
+// line a library writes through the standard log package is bridged in
+// ([libraryLines]) with its quoted spans dropped, redacted and bounded.
 package logging
 
 import (
@@ -21,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"os"
 	"slices"
@@ -291,6 +294,9 @@ func install(s settings) {
 	l := slog.New(redacting{next: h})
 	root.Store(l)
 	slog.SetDefault(l)
+	// SetDefault routed the standard log package to l verbatim; a library's
+	// line goes through the bridge instead (see "A library's line").
+	log.SetOutput(libraryLines{h: l.Handler()})
 
 	if silent {
 		// NOT THROUGH THE LOGGER. The handler just built filters by

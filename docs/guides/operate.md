@@ -37,7 +37,7 @@ The routes are versioned by path, `/operate/v1/...`. An engine serves its curren
   "operate": ["v1"],
   "features": ["operate.health", "operate.revision", "operate.fleet", "operate.integrations",
                "operate.usage", "operate.members", "operate.schedule", "operate.backup",
-               "operate.drain", "operate.stop_boxes", "operate.limits"]
+               "operate.drain", "operate.stop_boxes", "operate.limits", "operate.usage_totals"]
 }
 ```
 
@@ -54,6 +54,7 @@ Every route below needs the grant. What it reads is how the company runs; what i
 | `GET /operate/v1/fleet` | The answer [`GET /fleet`](../reference/api-endpoints.md#get-fleet) gives an administrator, whole: every live node, its roles, posture, drain and the revision it runs, and which node holds each seat. |
 | `GET /operate/v1/integrations` | `integrations`: each integration tool's `key`, `state` (`connected`; `attention`, a person has to act; `not_connected`, not working yet with nobody to act; `not_in_use`) and `label`, the state in words. No ids, addresses or vendor wording. |
 | `GET /operate/v1/usage` | Model usage per company day, every seat and person summed: `since`, `until`, and `days`, each `day` with its tokens, cache share, calls and reported cost. The window is `days=N` (1 to 90) or `since` and `until` (two company dates, both inclusive), as the spend questions take it; without one, today. A day with no usage is absent. |
+| `GET /operate/v1/usage/totals` | The company's cumulative usage: `source`, `epoch`, `observed_at` and `meters`, each `{"name", "total"}` (see [Usage totals](#usage-totals)). |
 | `GET /operate/v1/members` | One page of the company's people: `members`, each `id`, `role` (`admin` or `member`), `state` (`invited`, `enrolling`, `active`, `suspended`, `retired`) and `updated_at`, and `next`, the `?after=` of the following page, absent at the end. `?limit=` is 50 by default and at most 200. Service accounts are not members and are left out. |
 | `GET /operate/v1/schedule` | `next_fire_at`: the soonest any schedule fires next, absent when none will. |
 | `POST /operate/v1/backup` | A backup, as [`POST /backup`](../reference/api-endpoints.md#post-backup) takes one, into a new directory under `operate.backup_dir` named for its UTC start (`20261201T083000.000000000Z`). The caller names no path. With `operate.backup_limit` such directories already there, it is refused `409 backup_limit` and writes nothing: move one away or remove it first. A `backup_dir` that cannot take a backup is `500 backup_failed` with a fixed hint, its path in this node's log alone. Otherwise it answers and refuses as `POST /backup` does, and is recorded in the same audit with the caller's address. |
@@ -63,6 +64,37 @@ Every route below needs the grant. What it reads is how the company runs; what i
 | `POST /operate/v1/stop-boxes` | Ends every running executor box of the seats this node holds: `seats`, the seats stopped, and `failed`, those it could not stop yet (ask again). It pauses no seat, so a seat's next turn may start a box again; after a drain, none does. A seat held by another node is that node's to stop. |
 
 A write is recorded as `operate`, of kind `operator`: a name no login can take, so nothing a person, token or service account did is ever filed under it. A drain, a stop of every box and a limits write each leave an `operator_acted` record on the runtime audit (transport `operate`, the caller's `remote` address, and for a stop the `count` of seats), and a backup its `backup_requested` record.
+
+## Usage totals
+
+`GET /operate/v1/usage/totals` answers what the company has used since its totals began, every data node, seat and person summed, for a caller that copies the figures somewhere and must never see one fall:
+
+```json
+{
+  "source": "0f8e2c4a-6a52-4f8e-9d1b-3c7a9e5b2d10",
+  "epoch": "019a3f5e-7c41-7b2a-9e6d-2f4c8a1b0e93",
+  "observed_at": "2026-12-01T08:30:00Z",
+  "meters": [{"name": "agent_runs", "total": 1840}, {"name": "compute_seconds", "total": 512330},
+             {"name": "llm_input_tokens", "total": 98213004}, {"name": "llm_output_tokens", "total": 4120577},
+             {"name": "tool_calls", "total": 22918}]
+}
+```
+
+| Meter | Counts |
+|---|---|
+| `agent_runs` | Every agent turn that ended, failed ones included: the turns a seat's day counts. |
+| `compute_seconds` | The sum of those turns' durations, in whole seconds, rounded down. |
+| `llm_input_tokens` | Every model call's input tokens, seats and people alike. The cached prefix is already part of it. |
+| `llm_output_tokens` | Every model call's output tokens. |
+| `tool_calls` | Every MCP tool call a turn made, however many tools a seat called that day. |
+
+- **Every meter is always listed**, at 0 before any use, sorted by name. A later engine may add meters; ignore names and members you do not know.
+- **What each member holds**: `source` is 1 to 253 bytes; `epoch` is 1 to 63 characters, each a letter, a digit, `.`, `_` or `-`; a meter's `name` matches `^[a-z][a-z0-9_]{0,62}$`, unique, at most 32 of them; a `total` is a whole number of at least 0. `observed_at` is the answering node's clock when it answered, never a point the totals are current to.
+- **Within one `source` and `epoch` no total ever decreases**, whichever node answers. Each data node's day is [replicated](replication.md#two-compacted-domains-the-embeddings-and-each-data-nodes-day) and kept past the 181-day history the other usage rows keep, so a restart, a drain, a node leaving or the sweep lowers nothing, and each unit is counted once, on the node that kept it. A node publishes its day every 15 seconds. The epoch also keeps the largest totals any node has answered under it, in the coordination store, and every answer is the larger, meter by meter, of what the answering node's copy holds and those, raised first where the copy holds more: a node whose copy is behind answers the largest totals already answered.
+- **`source`** names the company's estate: minted by the first read of the totals and kept from then on, it survives restarts, upgrades and changes of nodes. **`epoch`** changes only when the totals go back: a [restore](backup.md#restoring) mints a new one, since the totals return to the backup's (by hand, purge the epoch as [Restoring by hand](backup.md#restoring-by-hand) says), and so does a node whose copy has applied the usage log, on the same generation, at least as far as the copy that last raised the largest totals yet holds less, which proves they went back; it logs `operate_usage_totals_went_back`. Treat a new epoch as a new series that begins at its first answer.
+- **A total counted too high stays**: the engine never lowers one within an epoch. A day a node publishes above what it keeps ([Replication](replication.md#two-compacted-domains-the-embeddings-and-each-data-nodes-day)) keeps that figure, so whoever copies the totals corrects an over-count on its own side.
+- **On an estate that ran an earlier engine**, the totals begin with the days each data node publishes once it runs this one. A node [restored under another node id](backup.md#restoring) derives the days its event log holds again under the new id, beside the backup's rows under the old one, so those days count twice ([#2325](https://github.com/crewlet/crewlet/issues/2325)); restore under the node's own id where the totals matter.
+- A node that cannot read the totals, their series or the largest totals answered under it answers `503 unavailable`, never part of the body.
 
 ## Limits
 

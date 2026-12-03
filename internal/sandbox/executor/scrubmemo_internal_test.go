@@ -158,28 +158,38 @@ func memoVariant(t *testing.T, seed uint64, v int) (tarArchive, export []byte) {
 // bytes.
 func TestTheMemoChangesNoByteOfAKeptSession(t *testing.T) {
 	t.Parallel()
-	s := newScrubber([]string{"cloudhost"})
+	// Each seed is its own subtest, run beside the other, and a variant's
+	// take with no memo is taken once, as every take of it keeps the same.
 	for seed := uint64(1); seed <= 2; seed++ {
-		r := rand.New(rand.NewPCG(seed, 0))
-		var tars, exports [3][]byte
-		for v := range tars {
-			tars[v], exports[v] = memoVariant(t, seed, v)
-		}
-		memo := newScrubMemo()
-		for take := range 5 {
-			v := r.IntN(3)
-			for layout, archive := range map[archiveLayout][]byte{archiveTar: tars[v], archiveDocument: exports[v]} {
-				want, _ := memoTake(t, layout, archive, s, nil)
-				got, _ := memoTake(t, layout, archive, s, &memoUse{memo: memo, scope: "agent-a"})
-				switch {
-				case got != want:
-					t.Errorf("seed %d, take %d of variant %d (layout %d) kept other bytes than with no memo",
-						seed, take, v, layout)
-				case strings.Contains(got, shapedKey) || strings.Contains(want, shapedKey):
-					t.Errorf("seed %d, take %d of variant %d (layout %d) kept the key", seed, take, v, layout)
+		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
+			t.Parallel()
+			s := newScrubber([]string{"cloudhost"})
+			r := rand.New(rand.NewPCG(seed, 0))
+			var tars, exports [3][]byte
+			for v := range tars {
+				tars[v], exports[v] = memoVariant(t, seed, v)
+			}
+			unmemoized := map[[2]int]string{}
+			memo := newScrubMemo()
+			for take := range 5 {
+				v := r.IntN(3)
+				for layout, archive := range map[archiveLayout][]byte{archiveTar: tars[v], archiveDocument: exports[v]} {
+					want, ok := unmemoized[[2]int{v, int(layout)}]
+					if !ok {
+						want, _ = memoTake(t, layout, archive, s, nil)
+						unmemoized[[2]int{v, int(layout)}] = want
+					}
+					got, _ := memoTake(t, layout, archive, s, &memoUse{memo: memo, scope: "agent-a"})
+					switch {
+					case got != want:
+						t.Errorf("seed %d, take %d of variant %d (layout %d) kept other bytes than with no memo",
+							seed, take, v, layout)
+					case strings.Contains(got, shapedKey) || strings.Contains(want, shapedKey):
+						t.Errorf("seed %d, take %d of variant %d (layout %d) kept the key", seed, take, v, layout)
+					}
 				}
 			}
-		}
+		})
 	}
 }
 

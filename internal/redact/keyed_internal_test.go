@@ -195,3 +195,84 @@ func BenchmarkSecrets(b *testing.B) {
 		_ = Secrets(text)
 	}
 }
+
+// A PASSWORD KEY IS READ BY HAND AS ITS PATTERN READS IT: at every byte of
+// texts built from each spelling of the password's words and every byte the
+// pattern reads after one (the closing quotes, backslashes, whitespace,
+// operators, escaped breaks in either case) and bytes it does not,
+// [passwordKeyEnd] ends where [passwordRule]'s anchored pattern does, or
+// answers -1 where it matches none, over a string and over bytes alike.
+//
+// Mutation: take a lone `:` before `:=`, close a key with one quote at most, or
+// read `\N` as no escaped break, and a text here ends elsewhere.
+func TestAPasswordKeyIsReadByHandAsItsPatternReadsIt(t *testing.T) {
+	t.Parallel()
+	pieces := []string{
+		`\`, `"`, "'", "`", "*", "_", " ", "\t", "\n", "\r", "\f", "\v", ":", "=", ">", "<", ":=", "==", "=>",
+		`\n`, `\N`, `\r`, `\R`, `\t`, "n", "N", "x", "日", "\xff", "\xc5",
+	}
+	for _, word := range passwordKeys {
+		pieces = append(pieces, spellings(word)...)
+		pieces = append(pieces, word[:len(word)-1])
+	}
+	r := rand.New(rand.NewPCG(1170, 121))
+	for trial := range 10_000 {
+		var b strings.Builder
+		for range 1 + r.IntN(10) {
+			b.WriteString(pieces[r.IntN(len(pieces))])
+		}
+		if text := b.String(); !passwordKeyEndIsItsPattern(t, text) {
+			t.Fatalf("trial %d, %q", trial, text)
+		}
+	}
+}
+
+// FuzzAPasswordKeyIsReadByHandAsItsPatternReadsIt is
+// [TestAPasswordKeyIsReadByHandAsItsPatternReadsIt] over any text.
+func FuzzAPasswordKeyIsReadByHandAsItsPatternReadsIt(f *testing.F) {
+	for _, seed := range []string{"pwd=x", `PassWord\"*: \n\R x`, "paſſwd :=\t\\n", `password\\\'_==>`, "pwd\v=", "pwd:"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, text string) {
+		passwordKeyEndIsItsPattern(t, text)
+	})
+}
+
+// passwordKeyEndIsItsPattern is whether [passwordKeyEnd] answers as
+// [passwordRule]'s anchored pattern at every byte of text, failing t where not.
+func passwordKeyEndIsItsPattern(t *testing.T, text string) bool {
+	t.Helper()
+	for i := range len(text) + 1 {
+		want := -1
+		if loc := passwordRule().anchored.FindStringIndex(text[i:]); loc != nil {
+			want = i + loc[1]
+		}
+		if got, gotBytes := passwordKeyEnd(text, i), passwordKeyEnd([]byte(text), i); got != want || gotBytes != want {
+			t.Errorf("%q at %d: read by hand to %d (over bytes %d), the pattern to %d", text, i, got, gotBytes, want)
+			return false
+		}
+	}
+	return true
+}
+
+// BenchmarkAPasswordKeysRead is a key's end found at every key of a line dense
+// in them, read by hand ([passwordKeyEnd]) and by the pattern it reads as.
+func BenchmarkAPasswordKeysRead(b *testing.B) {
+	text := strings.Repeat("pwd=x ", 64<<10)
+	byPattern := *passwordRule()
+	byPattern.end = nil
+	for name, k := range map[string]*keyed{"by hand": passwordRule(), "by its pattern": &byPattern} {
+		b.Run(name, func(b *testing.B) {
+			b.SetBytes(int64(len(text)))
+			for b.Loop() {
+				n := 0
+				for _, end, found := keyedNext(k, text, 0); found; _, end, found = keyedNext(k, text, end) {
+					n++
+				}
+				if n != 64<<10 {
+					b.Fatalf("%s read %d keys of %d", name, n, 64<<10)
+				}
+			}
+		})
+	}
+}

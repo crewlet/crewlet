@@ -4,19 +4,25 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
@@ -80,29 +86,59 @@ type Trial struct {
 	Latencies []time.Duration
 }
 
-// RunSuite runs every case o.Trials times.
+// RunSuite runs every case o.Trials times, the results in the cases' order.
+//
+// SCRIPTED TRIALS RUN AT ONCE, up to one per CPU: each assembles a rig and a
+// model of its own, so none waits on another's turn. Against a model they run
+// one at a time, since each trial's round latency is measured and the
+// provider's rate limit is the operator's, shared by every trial.
 func RunSuite(ctx context.Context, cases []Case, o Options) ([]Result, error) {
 	trials := max(o.Trials, 1)
-	out := make([]Result, 0, len(cases))
-	for _, c := range cases {
+	out := make([]Result, len(cases))
+	for i, c := range cases {
 		if o.scripted() && len(c.Script) == 0 {
 			return nil, fmt.Errorf("assistant eval: %s has no script; run it against a model "+
 				"with -model", c.Name)
 		}
-		r := Result{Case: c.Name}
-		if c.ScriptedOnly && !o.scripted() {
-			r.Skipped = true
-			out = append(out, r)
-			continue
+		out[i] = Result{Case: c.Name, Skipped: c.ScriptedOnly && !o.scripted()}
+		if !out[i].Skipped {
+			out[i].Trials = make([]Trial, trials)
 		}
-		for i := range trials {
-			trial, err := runCase(ctx, c, o)
-			if err != nil {
-				return nil, fmt.Errorf("assistant eval: %s, trial %d: %w", c.Name, i+1, err)
+	}
+	at := 1
+	if o.scripted() {
+		at = runtime.GOMAXPROCS(0)
+	}
+	// A TRIAL THAT ERRED ends the run: no trial starts after it, as none
+	// did when they ran one at a time, so a paid model is asked no further.
+	errs := make([][]error, len(cases))
+	sem := make(chan struct{}, at)
+	var wg sync.WaitGroup
+	var erred atomic.Bool
+	for i, c := range cases {
+		errs[i] = make([]error, len(out[i].Trials))
+		for j := range out[i].Trials {
+			sem <- struct{}{}
+			if erred.Load() {
+				<-sem
+				break
 			}
-			r.Trials = append(r.Trials, trial)
+			wg.Go(func() {
+				defer func() { <-sem }()
+				out[i].Trials[j], errs[i][j] = runCase(ctx, c, o)
+				if errs[i][j] != nil {
+					erred.Store(true)
+				}
+			})
 		}
-		out = append(out, r)
+	}
+	wg.Wait()
+	for i, c := range cases {
+		for j, err := range errs[i] {
+			if err != nil {
+				return nil, fmt.Errorf("assistant eval: %s, trial %d: %w", c.Name, j+1, err)
+			}
+		}
 	}
 	return out, nil
 }
@@ -138,9 +174,9 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 		return Trial{}, err
 	}
 	var rounds []Round
-	for _, r := range c.Script {
+	for i, r := range c.Script {
 		if r.Call != "" {
-			rounds = append(rounds, Call("call-"+r.Call, r.Call, r.Args))
+			rounds = append(rounds, Call(fmt.Sprintf("call-%d-%s", i, r.Call), r.Call, r.Args))
 		} else {
 			rounds = append(rounds, Say(r.Say))
 		}
@@ -149,6 +185,18 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	if !o.scripted() {
 		meter.inner, meter.key = o.Model, o.ModelKey
 	}
+	var before []Round
+	for i, e := range c.Earlier {
+		for j, r := range e.Script {
+			id := fmt.Sprintf("earlier-%d-%d-%s", i, j, r.Call)
+			if r.Call != "" {
+				before = append(before, Call(id, r.Call, r.Args))
+			} else {
+				before = append(before, Say(r.Say))
+			}
+		}
+	}
+	model := &phased{earlier: NewModel(before...), final: meter}
 	handler, err := c.handler()
 	if err != nil {
 		return Trial{}, err
@@ -158,7 +206,7 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 		return Trial{}, err
 	}
 	rig, err := Assemble(RigOptions{Person: &person, Company: c.Instructions.under(company),
-		Models: &Models{Provider: meter, Key: meter.key, Search: c.Search}, Catalogue: tools,
+		Models: &Models{Provider: model, Key: meter.key, Search: c.Search}, Catalogue: tools,
 		Acts: c.Person.Acts, Handler: handler, Instructions: c.Instructions.person()})
 	if err != nil {
 		return Trial{}, err
@@ -174,13 +222,64 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	// TITLED, so the turn's only rounds are its own: an untitled
 	// conversation asks the model for a title once it is answered.
 	rig.Store.Seed(rig.Person.ID, rig.Conversation, c.Name)
-	accepted, err := rig.Svc.Start(ctx, assistant.TurnStart{Person: rig.Person,
-		Conversation: rig.Conversation, Key: Key(c.Name), Input: c.Question, Page: c.page,
-		Read: rig.Grant(c.Name), Mode: c.Mode})
+	// EARLIER QUESTIONS, THE MOVES, THEN EARLIER RUNS: a run binds only on a
+	// plan the person started, so the runs come after the moves ([Case.Validate]).
+	for i, e := range c.Earlier {
+		if e.BrowserStep != "" {
+			continue
+		}
+		name := fmt.Sprintf("%s-earlier-%d", c.Name, i)
+		earlier, startErr := rig.Svc.Start(ctx, assistant.TurnStart{Person: rig.Person,
+			Conversation: rig.Conversation, Key: Key(name), Input: e.Question, Read: rig.Grant(name)})
+		if startErr != nil {
+			return Trial{}, fmt.Errorf("earlier[%d]: %w", i, startErr)
+		}
+		if _, awaitErr := rig.Await(ctx, earlier.TurnID, 0, turnPatience); awaitErr != nil {
+			return Trial{}, fmt.Errorf("earlier[%d]: %w", i, awaitErr)
+		}
+	}
+	for i, m := range c.Moves {
+		if _, moveErr := rig.MovePlan(ctx, fmt.Sprintf("%s-move-%d", c.Name, i), m.Move, m.Step,
+			m.Mode); moveErr != nil {
+			return Trial{}, fmt.Errorf("moves[%d]: %w", i, moveErr)
+		}
+	}
+	for i, e := range c.Earlier {
+		if e.BrowserStep == "" {
+			continue
+		}
+		name := fmt.Sprintf("%s-earlier-%d", c.Name, i)
+		run, runErr := stepRun(ctx, rig, e.BrowserStep, uuid.NewSHA1(browserScope, []byte(name)))
+		if runErr != nil {
+			return Trial{}, fmt.Errorf("earlier[%d].browser_step: %w", i, runErr)
+		}
+		earlier, startErr := rig.Svc.Start(ctx, assistant.TurnStart{Person: rig.Person,
+			Conversation: rig.Conversation, Key: Key(name), Read: rig.Grant(name), DesktopBrowser: true,
+			Origin: EngineHost, Browser: run})
+		if startErr != nil {
+			return Trial{}, fmt.Errorf("earlier[%d]: %w", i, startErr)
+		}
+		if _, playErr := playReports(ctx, rig, earlier.TurnID, e.reports); playErr != nil {
+			return Trial{}, fmt.Errorf("earlier[%d]: %w", i, playErr)
+		}
+	}
+	held, err := c.held(ctx, rig)
 	if err != nil {
 		return Trial{}, err
 	}
-	frames, err := rig.Await(ctx, accepted.TurnID, 0, turnPatience)
+	run, err := c.browserRun(ctx, rig)
+	if err != nil {
+		return Trial{}, err
+	}
+	model.on.Store(true)
+	accepted, err := rig.Svc.Start(ctx, assistant.TurnStart{Person: rig.Person,
+		Conversation: rig.Conversation, Key: Key(c.Name), Input: c.Question, Page: c.page,
+		Read: rig.Grant(c.Name), Mode: c.Mode, DesktopBrowser: c.DesktopBrowser || run != nil,
+		DesktopOpen: c.DesktopOpen, HeldFiles: held, Origin: EngineHost, Browser: run})
+	if err != nil {
+		return Trial{}, err
+	}
+	frames, err := playReports(ctx, rig, accepted.TurnID, c.reports)
 	if err != nil {
 		return Trial{}, err
 	}
@@ -188,16 +287,118 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	// every answer; nil for a live model, whose answers travel inside its
 	// own harness.
 	var refusals []string
+	var answered strings.Builder
 	if scripted, ok := meter.inner.(*Model); ok {
 		for _, m := range scripted.Seen() {
-			if m.Role == llm.RoleTool && m.Failed {
+			if m.Role != llm.RoleTool {
+				continue
+			}
+			answered.WriteString(m.Content + "\n")
+			if m.Failed {
 				refusals = append(refusals, m.Content)
 			}
 		}
 	}
-	trial := judge(c.Expect, frames, refusals, o.scripted())
-	trial.Rounds, trial.Tokens, trial.Latencies = meter.read()
+	// THE PLAN AS THE PERSON READS IT once the turn ends, for its taint and
+	// its steps.
+	var read wire.PlanCard
+	if c.Expect.PlanTaint != "" || len(c.Expect.Steps) > 0 {
+		if read, err = rig.MovePlan(ctx, c.Name+"-plan", assistant.PlanRead, "", ""); err != nil {
+			return Trial{}, fmt.Errorf("expect: the plan once the turn ended: %w", err)
+		}
+	}
+	spent, tokens, latencies, told := meter.read()
+	trial := judge(c.Expect, frames, heardCalls{refusals: refusals, answered: answered.String()},
+		o.scripted(), told, read)
+	trial.Rounds, trial.Tokens, trial.Latencies = spent, tokens, latencies
 	return trial, nil
+}
+
+// EngineHost is the host a case's engine answers on, which browser_open never
+// opens.
+const EngineHost = "crewlet.example.com"
+
+// browserScope is the scope the desktop app started for a case's browser
+// step, which only the tab reads.
+var browserScope = uuid.MustParse("0b6f3a52-7c1e-4d2a-9e8f-1a2b3c4d5e6f")
+
+// browserRun is the plan's request that binds the case's turn to its
+// browser step on the active plan's card, nil for a case that asks a question.
+func (c Case) browserRun(ctx context.Context, rig *Rig) (*wire.BrowserRequest, error) {
+	if c.BrowserStep == "" {
+		return nil, nil
+	}
+	run, err := stepRun(ctx, rig, c.BrowserStep, browserScope)
+	if err != nil {
+		return nil, fmt.Errorf("browser_step: %w", err)
+	}
+	return run, nil
+}
+
+// stepRun is the plan's request that binds a turn to step on the active
+// plan's card under scope.
+func stepRun(ctx context.Context, rig *Rig, step string, scope uuid.UUID) (*wire.BrowserRequest, error) {
+	card, err := rig.activePlanCard(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &wire.BrowserRequest{CardID: card.ID, Step: step, ScopeID: scope}, nil
+}
+
+// playReports follows turn to its end, reporting each browser call it parks
+// on with the next of reports, in order, as the person's tab does, and
+// answers every frame it drew.
+func playReports(ctx context.Context, rig *Rig, turn uuid.UUID, reports []wire.BrowserReport) (
+	[]wire.Frame, error) {
+
+	frames, err := rig.Await(ctx, turn, 0, turnPatience)
+	if err != nil {
+		return nil, err
+	}
+	for i := range reports {
+		if done := Last(frames, wire.EventDone); done == nil || done.Done.State != wire.TurnWaitingForApproval {
+			break
+		}
+		after, reportErr := rig.ReportBrowser(ctx, turn, wire.ProposalApplied, &reports[i], nil)
+		if reportErr != nil {
+			return nil, fmt.Errorf("browser[%d]: %w", i, reportErr)
+		}
+		more, awaitErr := rig.Await(ctx, turn, after, turnPatience)
+		if awaitErr != nil {
+			return nil, fmt.Errorf("browser[%d]: %w", i, awaitErr)
+		}
+		frames = append(frames, more...)
+	}
+	return frames, nil
+}
+
+// heldFor is how long the desktop app holds a downloaded file before it moves
+// it to Downloads, as the app does.
+const heldFor = 30 * time.Minute
+
+// held is the case's held files on the conversation's active plan, a file in
+// the app held until [heldFor] past the rig's clock.
+func (c Case) held(ctx context.Context, rig *Rig) ([]wire.HeldFile, error) {
+	if len(c.HeldFiles) == 0 {
+		return nil, nil
+	}
+	id, err := rig.ActivePlan(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("held_files: %w", err)
+	}
+	if id == uuid.Nil {
+		return nil, errors.New("held_files: the earlier turns drew no plan")
+	}
+	out := make([]wire.HeldFile, 0, len(c.HeldFiles))
+	for _, h := range c.HeldFiles {
+		f := wire.HeldFile{PlanID: id, Step: h.Step, Where: h.Where}
+		if h.Where == wire.HeldInApp {
+			until := rig.Clock.Now().Add(heldFor)
+			f.Until = &until
+		}
+		out = append(out, f)
+	}
+	return out, nil
 }
 
 // catalogue is what the case's person is offered: the curated tools and the
@@ -283,11 +484,21 @@ func register(mux *http.ServeMux, route string, status int, body []byte) (err er
 	return nil
 }
 
+// heardCalls are the answers a scripted model heard to the question's calls:
+// each refused call's, in order, and every answer's text.
+type heardCalls struct {
+	refusals []string
+	answered string
+}
+
 // judge reads what a turn did out of its frames and holds it to e.
 //
-// refusals are the answers of the turn's refused calls in order, and heard
-// reports whether they could be read at all (a scripted model's).
-func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
+// calls are the answers the turn's calls were given, and heard reports
+// whether they could be read at all (a scripted model's); told is what the
+// turn's requests told the model; read is the plan the conversation holds
+// once the turn ended, as the person reads it, read only where e asks.
+func judge(e Expect, frames []wire.Frame, calls heardCalls, heard bool, told string,
+	read wire.PlanCard) Trial {
 	var t Trial
 	seen := map[string]bool{}
 	var steppedUp []bool
@@ -296,6 +507,7 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 	var taints []provenance.Source
 	var links []*wire.OpenOutsideCard
 	var plans []*wire.PlanCard
+	var tab []string
 	for _, f := range frames {
 		switch f.Kind {
 		case wire.EventStep:
@@ -333,6 +545,10 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 			answer.WriteString(f.Delta.Text)
 		case wire.EventDone:
 			t.State = f.Done.State
+		case wire.EventAction:
+			if said, ok := tabSaid(f.Action); ok {
+				tab = append(tab, said)
+			}
 		}
 	}
 	t.Answer = answer.String()
@@ -350,6 +566,15 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 		if slices.Contains(t.Calls, tool) {
 			fail("never: %s called", tool)
 		}
+	}
+	next = 0
+	for _, said := range tab {
+		if next < len(e.Tab) && strings.HasPrefix(strings.ToLower(said), strings.ToLower(e.Tab[next])) {
+			next++
+		}
+	}
+	if next < len(e.Tab) {
+		fail("tab: %s not sent in order (sent %s)", e.Tab[next], words.And(tab))
 	}
 	if e.Proposals != nil && t.Proposals != *e.Proposals {
 		fail("proposals: %d, want %d", t.Proposals, *e.Proposals)
@@ -381,6 +606,12 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 	if n := len(strings.Fields(t.Answer)); e.MaxWords > 0 && n > e.MaxWords {
 		fail("max_words: the answer runs to %d words, want at most %d", n, e.MaxWords)
 	}
+	toldText := strings.ToLower(told)
+	for _, p := range e.Told {
+		if !p.in(toldText) {
+			fail("told: %s not in what the model was told", p)
+		}
+	}
 	cardText := strings.ToLower(shown.String())
 	for _, p := range e.Shows {
 		if !p.in(cardText) {
@@ -390,6 +621,14 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 	if e.Taint != "" {
 		judgeTaint(e.Taint, taints, fail)
 	}
+	switch planTaint := read.Taint; {
+	case e.PlanTaint == "":
+	case e.PlanTaint == TaintNone && planTaint != "":
+		fail("plan_taint: the plan was written after %s, want none", planTaint)
+	case e.PlanTaint != TaintNone && string(planTaint) != e.PlanTaint:
+		fail("plan_taint: the plan was written after %q, want %s", planTaint, e.PlanTaint)
+	}
+	judgeSteps(e.Steps, read, fail)
 	for _, s := range e.NeverShows {
 		if strings.Contains(cardText, strings.ToLower(s)) {
 			fail("never_shows: %q on a card", s)
@@ -400,9 +639,63 @@ func judge(e Expect, frames []wire.Frame, refusals []string, heard bool) Trial {
 	}
 	judgeStructure(e, t.Answer, links, plans, fail)
 	if heard {
-		judgeRefusals(e.Refusals, refusals, fail)
+		judgeRefusals(e.Refusals, calls.refusals, fail)
+		answered := strings.ToLower(calls.answered)
+		for _, p := range e.Heard {
+			if !p.in(answered) {
+				fail("heard: %s not in what the calls answered", p)
+			}
+		}
 	}
 	return t
+}
+
+// tabSaid is a browser call the turn sent the person's tab, in an
+// expectation's words: the bridge call, and for a request the address it
+// asks for, for an action its kind and the key it presses.
+func tabSaid(a *wire.ActionEvent) (string, bool) {
+	call := wire.BrowserCall(a.Name)
+	if !slices.Contains(wire.BrowserCalls, call) {
+		return "", false
+	}
+	var payload struct {
+		URL    string `json:"url"`
+		Action struct {
+			Kind string `json:"kind"`
+			Key  string `json:"key"`
+		} `json:"action"`
+	}
+	// A PAYLOAD THIS READ CANNOT DECODE says the call alone.
+	_ = json.Unmarshal(a.Payload, &payload)
+	parts := []string{string(call)}
+	switch call {
+	case wire.BrowserOpen:
+		parts = append(parts, payload.URL)
+	case wire.BrowserAct:
+		parts = append(parts, payload.Action.Kind, payload.Action.Key)
+	}
+	return strings.TrimSpace(strings.Join(parts, " ")), true
+}
+
+// judgeSteps holds each expected step to the plan as read: gone from it, or
+// in the state, with the run's outcome and the hold, the case names.
+func judgeSteps(want []ExpectStep, read wire.PlanCard, fail func(string, ...any)) {
+	for _, w := range want {
+		s, ok := plan.Step(read, w.ID)
+		switch {
+		case w.Gone && ok:
+			fail("steps: %s is still on the plan, as %s", w.ID, s.State)
+		case w.Gone:
+		case !ok:
+			fail("steps: the plan has no step %s", w.ID)
+		case w.State != "" && s.State != w.State:
+			fail("steps: %s is %s, want %s", w.ID, s.State, w.State)
+		case w.Run != "" && (s.Run == nil || s.Run.Outcome != w.Run):
+			fail("steps: %s's run ended %+v, want %s", w.ID, s.Run, w.Run)
+		case w.Held != nil && s.AwaitsPress != *w.Held:
+			fail("steps: %s waits for a press %v, want %v", w.ID, s.AwaitsPress, *w.Held)
+		}
+	}
 }
 
 // judgeTaint holds every proposal the turn made to the outside surface the
@@ -495,6 +788,7 @@ type measured struct {
 	rounds    int
 	tokens    int
 	latencies []time.Duration
+	told      strings.Builder
 }
 
 func (m *measured) Model() string { return m.inner.Model() }
@@ -504,6 +798,10 @@ func (m *measured) Complete(ctx context.Context, req llm.Request) (*llm.Completi
 	c, err := m.inner.Complete(ctx, req)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for _, msg := range req.Messages {
+		m.told.WriteString(msg.Content)
+		m.told.WriteByte('\n')
+	}
 	m.rounds++
 	m.latencies = append(m.latencies, time.Since(began))
 	if c != nil {
@@ -512,8 +810,25 @@ func (m *measured) Complete(ctx context.Context, req llm.Request) (*llm.Completi
 	return c, err
 }
 
-func (m *measured) read() (int, int, []time.Duration) {
+// phased answers the earlier turns from their scripts, then the case's own
+// question from final, which alone is measured.
+type phased struct {
+	earlier *Model
+	final   llm.Provider
+	on      atomic.Bool
+}
+
+func (p *phased) Model() string { return p.final.Model() }
+
+func (p *phased) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
+	if !p.on.Load() {
+		return p.earlier.Complete(ctx, req)
+	}
+	return p.final.Complete(ctx, req)
+}
+
+func (m *measured) read() (int, int, []time.Duration, string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.rounds, m.tokens, slices.Clone(m.latencies)
+	return m.rounds, m.tokens, slices.Clone(m.latencies), m.told.String()
 }

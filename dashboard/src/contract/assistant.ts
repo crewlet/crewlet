@@ -308,7 +308,7 @@ type AssistantActionState =
 
 /** A call a browser action makes of the desktop bridge. */
 export type AssistantBrowserCall =
-  "browser.read" | "browser.act" | "browser.handoff" | "browser.end";
+  "browser.read" | "browser.act" | "browser.handoff" | "browser.end" | "browser.request";
 
 /** Why the desktop bridge refused a call: its own codes. */
 type AssistantBrowserCode =
@@ -757,6 +757,12 @@ export type AssistantPlanStepState =
 /** What a step's check came to; `pending` is a thing still in progress at the vendor. */
 type AssistantPlanCheckOutcome = "done" | "missing" | "unchecked" | "pending" | "attested";
 
+/** Let Ask Crewlet do it (`auto`) or Walk me through it (`guide`): how the person works a plan. */
+export type AssistantPlanMode = "auto" | "guide";
+
+/** How a plan sees a step done without the person's word: its own check run again, or a read of what is set up. */
+type AssistantPlanWatch = "check" | "read";
+
 /** Where a plan's steps come from: an integration's own setup, or a goal Ask Crewlet composed. */
 type AssistantPlanSource = "setup" | "goal";
 
@@ -785,20 +791,32 @@ export interface AssistantPlanCard {
   stopped: boolean;
   /** The surface whose words the turn had read before it wrote these steps. */
   taint?: AssistantTaintSource;
+  /**
+   * How the person chose to work a plan the desktop browser can do; absent
+   * until their first press on one of the two ways, which starts the plan.
+   */
+  mode?: AssistantPlanMode;
+  /** The revision the person last chose Let Ask Crewlet do it on; absent before. */
+  proceeded?: number;
+  /** How many moves the plan has recorded: an answer older than one drawn is not drawn. */
+  version?: number;
 }
 
 /** What one revision of a goal plan changed, and why. */
 interface AssistantPlanRevision {
   added?: string[];
   edited?: string[];
+  /** Every step taken out since the person chose how to work the plan, this revision's among them. */
   dropped?: AssistantPlanDropped[];
   reason: string;
 }
 
-/** A step a revision took out. */
+/** A step a revision took out: the revision that did, and why. */
 interface AssistantPlanDropped {
   id: string;
   title: string;
+  reason: string;
+  revision: number;
 }
 
 /** A change step's proposal, prepared once the step is next. */
@@ -828,6 +846,8 @@ export interface AssistantPlanStep {
   outside?: AssistantOpenOutsideCard;
   /** How an outside step is worked in the person's desktop browser. */
   browser?: AssistantPlanBrowser;
+  /** How the step's latest browser run ended it, once the engine validated its end. */
+  run?: AssistantPlanRun;
   copy?: AssistantPlanCopy[];
   check?: AssistantPlanCheck;
   /** The page in Crewlet the step is taken on. */
@@ -841,15 +861,70 @@ export interface AssistantPlanStep {
   integration?: string;
   /** The revision that added the step. */
   added?: number;
+  /** A done step the reopen move makes current again (Do it again). */
+  reopenable: boolean;
+  /** How the plan sees the step done when nobody acts on it in the plan; absent for none. */
+  watch?: AssistantPlanWatch;
+  /**
+   * The dashboard works the step only at the person's own press: the model's
+   * reopen made it current again, or a revision after their choice changed it.
+   */
+  awaits_press?: boolean;
 }
 
 /** The sites, first page and upload field an outside step is worked with in the desktop browser. */
 interface AssistantPlanBrowser {
   sites: string[];
   url: string;
-  /** The plan step whose form field takes a file the step downloads. */
+  /** The plan step whose page takes a file the step downloads. */
   upload?: string;
+  /** The setup form's field there; absent where that page is an agent's identity sheet. */
+  field?: string;
+  /** The agent and the lane whose identity takes that file, where the page is an identity sheet. */
+  identity?: AssistantPlanBrowserIdentity;
 }
+
+/** The agent identity a browser step's file is for: the agent and the lane, by key and by name. */
+export interface AssistantPlanBrowserIdentity {
+  seat: string;
+  agent: string;
+  lane: string;
+  lane_name: string;
+}
+
+/** How a step's browser run ended it: the turn, its outcome and its one line. */
+export interface AssistantPlanRun {
+  turn_id: string;
+  outcome: AssistantPlanRunOutcome;
+  said: string;
+  /** When the engine recorded it, RFC 3339. */
+  at: string;
+  /** The identity the step's upload page kept when a done run ended, which the new one replaces. */
+  replaces?: string;
+}
+
+/** How a browser run ended its step: done, not done, or found already so. */
+type AssistantPlanRunOutcome = "done" | "not_done" | "already";
+
+/** The plan step a turn worked in the desktop browser; the drawer draws the turn inside it. */
+export interface AssistantTurnBrowser {
+  plan_id: string;
+  step: string;
+}
+
+/** The plan card's words for its buttons and modes, which Ask Crewlet names when it says what to press. */
+export const ASSISTANT_PLAN_LABEL_DONE = "I've done it";
+export const ASSISTANT_PLAN_LABEL_SHOW_FIELD = "Show me the field";
+export const ASSISTANT_PLAN_LABEL_PREPARE = "Prepare";
+export const ASSISTANT_PLAN_LABEL_APPROVE = "Approve";
+export const ASSISTANT_PLAN_LABEL_DO_IT = "Do it";
+export const ASSISTANT_PLAN_LABEL_CHECK = "Check";
+export const ASSISTANT_PLAN_LABEL_OPEN = "Open";
+export const ASSISTANT_PLAN_LABEL_AUTO = "Let Ask Crewlet do it";
+export const ASSISTANT_PLAN_LABEL_GUIDE = "Walk me through it";
+export const ASSISTANT_PLAN_LABEL_CONTINUE = "Continue";
+export const ASSISTANT_PLAN_LABEL_RETRY = "Try again";
+export const ASSISTANT_PLAN_LABEL_REOPEN = "Do it again";
 
 /** A value the person copies to the vendor. */
 interface AssistantPlanCopy {
@@ -1062,6 +1137,24 @@ export interface AssistantTurnRequest {
   attachments?: string[];
   /** Work one outside plan step in the desktop browser, under the scope the person's click started. */
   browser?: AssistantBrowserRequest;
+  /** Asked from the desktop app, whose browser works a plan step from its button: words only, never tools. */
+  desktop_browser?: boolean;
+  /** Where the files the conversation's plan steps downloaded are now, as the desktop app says it. */
+  held_files?: AssistantHeldFile[];
+  /** The desktop app's browser takes a site Ask Crewlet asks to use (`browser.request`). */
+  desktop_open?: boolean;
+}
+
+/** The most files a question reports (`wire.HeldFilesMax`). */
+export const ASSISTANT_HELD_FILES_MAX = 4;
+
+/** Where a file one of the conversation's plan steps downloaded is now: never its name or bytes. */
+export interface AssistantHeldFile {
+  plan_id: string;
+  step: string;
+  where: "app" | "downloads";
+  /** While the app holds it: when it moves to Downloads. */
+  until?: string;
 }
 
 /** A plan card, one outside step on it, and the desktop scope the step is worked under. */
@@ -1126,7 +1219,12 @@ export interface AssistantBrowserReport {
   snapshot_id?: string;
   outline?: string;
   attached?: string[];
+  /** Files the tab holds for the plan's upload step, not yet saved there. */
+  ready?: string[];
   downloads?: string[];
+  /** An allowed `browser.request`: the scope the rest of the turn works in, and its one site. */
+  scope_id?: string;
+  site?: string;
 }
 
 /** A page action's state after a report. */
@@ -1178,6 +1276,10 @@ export interface AssistantConversationSummary {
   last_turn_state: AssistantTurnState | null;
   /** The turn still running or parked, null for none. */
   open_turn_id: string | null;
+  /** The newest turn is a plan step's browser run under way, waiting on no change of its own. */
+  last_turn_browsing: boolean;
+  /** Whether that browser run waits on the person: a page handed to them, or the app asking to allow a site. */
+  last_turn_needs_input: boolean;
 }
 
 /** Who named a conversation. */
@@ -1207,6 +1309,8 @@ interface AssistantTurnOutcome {
   state: AssistantDoneEvent["state"];
   /** The turn-level failure it ended with, in its code's sentence. */
   error?: AssistantErrorEvent;
+  /** The plan step the turn worked in the desktop browser, drawn inside that step. */
+  browser?: AssistantTurnBrowser;
 }
 
 /** One message in a transcript. */

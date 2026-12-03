@@ -136,6 +136,9 @@ type TurnOpened struct {
 	TraceID         string `json:"trace_id,omitempty"`
 	PageTitleSealed string `json:"page_title_sealed,omitempty"`
 	PageScreen      string `json:"page_screen,omitempty"`
+	// Browser is the plan step the turn works in the person's desktop
+	// browser (ADR-0186), nil for every other turn.
+	Browser *wire.TurnBrowser `json:"browser,omitempty"`
 }
 
 // TurnParked parks a running turn, its loop's conversation sealed beside it.

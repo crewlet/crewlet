@@ -97,7 +97,7 @@ var links = sync.OnceValue(func() map[string]screen {
 		"integration-agent": {address: "#/company/integrations/{kind}",
 			query: "tab=agents&seat={handle}", app: iam.GrantAdmin,
 			title: unnamedAgent(agentOn), named: agentOn},
-		"integration-agent-action": {address: "#/company/integrations/{kind}",
+		ScreenAgentAction: {address: "#/company/integrations/{kind}",
 			query: "tab=agents&seat={handle}&do={action}", app: iam.GrantAdmin,
 			title: unnamedAgent(agentAction), named: agentAction},
 		// THE GOOGLE PAGE: the connection, reader and sign-in client every Google
@@ -151,6 +151,10 @@ type paramGrammar interface {
 	MatchString(string) bool
 	String() string
 }
+
+// ScreenAgentAction is the screen of one of an agent's row actions on an
+// integration's Agents tab, its identity sheet among them (`do=identity`).
+const ScreenAgentAction = "integration-agent-action"
 
 // pattern is a placeholder's pattern as its grammar.
 func pattern(compiled func() *regexp.Regexp) func() paramGrammar {

@@ -530,7 +530,7 @@ func (s RunnerState) Valid() bool {
 
 // RunnerStatus is each executor cell's readiness on one node.
 type RunnerStatus struct {
-	Direct, Container RunnerCell
+	Direct, Container, Remote RunnerCell
 }
 
 // RunnerCell is one cell's probe result: its state, what the probe found, and

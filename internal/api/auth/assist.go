@@ -543,10 +543,22 @@ func AssistOf(ctx context.Context) (AssistClaims, bool) {
 
 // presentedSession is what the session a request presented says about when it
 // ends, beside its absolute deadline ([Lifetime]): the idle deadline its bearer
-// carried, and whether it may only enrol a second factor.
+// carried, whether it may only enrol a second factor, and whether an issuer's
+// sign-in proved it ([IssuerProved]).
 type presentedSession struct {
 	idle          time.Time
 	enrolmentOnly bool
+	issuer        bool
+}
+
+// IssuerProved reports whether the request presented a WHOLE session an
+// issuer's sign-in proved (ADR-0185), read off its signed bearer: its step-up
+// asks the engine's own factor alone, and it may not enrol or replace one. An
+// invitation redeemed through the issuer opens a session that may only enrol,
+// which is not one: the invitation, not the issuer, proved it.
+func IssuerProved(ctx context.Context) bool {
+	s, ok := presentedSessionOf(ctx)
+	return ok && s.issuer && !s.enrolmentOnly
 }
 
 type presentedSessionKey struct{}

@@ -27,17 +27,27 @@
  * this build cannot draw is a sentence saying so.
  */
 
-import { type ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
+import { scopesOfTurn } from "~/lib/desktop/scopes.ts";
+import { onWaiting, waitingIn, type BrowserWaiting } from "~/lib/desktop/waiting.ts";
+import { onPage, pageOf, type ScopePage } from "~/lib/desktop/pages.ts";
+import { hasDesktop, invokeDesktop } from "~/lib/desktop/desktop.ts";
 import {
   BriefCard,
   Button,
   Callout,
+  PageCard,
+  RunChip,
+  Tag,
   CopyButton,
   OpenInAppCard,
   ProposalCard,
   Prose,
   ReceiptStrip,
   RefusalCard,
+  StepList,
+  Text,
+  ThinkingIndicator,
   type ChangeListRow,
   type ProposalState,
   type ReceiptStripTone,
@@ -54,13 +64,15 @@ import {
   type AssistantBriefCard,
   type AssistantCardEvent,
   type AssistantErrorCard,
+  type AssistantPlanRun,
   type AssistantProposalCard,
   type AssistantStepEvent,
   type AssistantTableCard,
+  type AssistantTurnBrowser,
 } from "~/contract/assistant.ts";
 import { narrowCard } from "~/protocol/assistantWire.ts";
 import { OutsideCard } from "./outside.tsx";
-import { Plan, PlanUpdated } from "./plan.tsx";
+import { Plan, PlanReplaced, PlanUpdated, RUN_SETTLING, ranLine, runKey } from "./plan.tsx";
 import { statusLabel } from "~/lib/work.ts";
 import { ASSISTANT_WORDS, renderMarkdown } from "~/lib/markdown.ts";
 import { fmtCount, fmtDateTime, fmtDuration, fmtElapsed, fmtExact, fmtTime } from "~/lib/format.ts";
@@ -75,7 +87,17 @@ import { DraftFile } from "./DraftFile.tsx";
 import { drawPhrase, drawValue } from "./changeValue.tsx";
 import { phraseText } from "./phrase.ts";
 import { Phrase, Phrases } from "./refs.tsx";
-import type { ProposalLocal, TurnPhase, TurnView } from "./turn.ts";
+import {
+  BROWSER_RUN,
+  NEEDS_INPUT,
+  isOpen,
+  needsInput,
+  proposalOf,
+  usedBrowser,
+  type ProposalLocal,
+  type TurnPhase,
+  type TurnView,
+} from "./turn.ts";
 import { cautionOf } from "./taint.ts";
 import { recordWord } from "../brief.ts";
 
@@ -101,6 +123,7 @@ export const RUN_STATE: Record<TurnPhase, RunState> = {
   thinking: "thinking",
   working: "working",
   awaiting_approval: "waiting",
+  browsing: "working",
   applying: "applying",
   unconfirmed: "failed",
   refused: "refused",
@@ -205,6 +228,41 @@ const steps = (n: number) => `${n} ${n === 1 ? "step" : "steps"}`;
 /** A run's step count as the chip's meta: none for a turn that took no step. */
 const stepMeta = (n: number) => (n > 0 ? steps(n) : undefined);
 
+/** The title of a site run's chip for the turn's other steps. */
+export const OTHER_STEPS = "Steps outside the browser";
+
+/**
+ * The chip for a site run's other steps (a read, a prepared change): a
+ * neutral title, their own count, and the mark of their own state, so it never
+ * says a run state beside the one the site's run says. Once the turn has
+ * ended, a step it left running or waiting takes the turn's end, never a live
+ * mark.
+ */
+export function otherStepsChipOf(
+  list: readonly AssistantStepEvent[],
+  phase: TurnPhase,
+): {
+  state: RunState;
+  title: string;
+  meta: string;
+} {
+  const any = (state: WireStepState) => list.some((s) => s.state === state);
+  const live = any("running") ? "working" : any("waiting") ? "waiting" : null;
+  const state: RunState =
+    live !== null
+      ? isOpen(phase)
+        ? live
+        : RUN_STATE[phase]
+      : any("failed")
+        ? "failed"
+        : list.some((s) => s.state === "refused" && !s.refusal?.own_call)
+          ? "refused"
+          : any("stopped")
+            ? "stopped"
+            : "done";
+  return { state, title: OTHER_STEPS, meta: steps(list.length) };
+}
+
 /** The run chip for a turn: its state, the words it says, and what it says beside them. */
 export function runChipOf(
   turn: TurnView,
@@ -226,6 +284,12 @@ export function runChipOf(
       return { state, title: "Working", meta: fmtElapsed(elapsed) };
     case "applying":
       return { state, title: "Applying", meta: stepMeta(taken) };
+    case "browsing":
+      // ONE RUN FROM START TO END: a hand-off waiting on the person is said,
+      // every park on a browser call is the run still at work.
+      return needsInput(turn)
+        ? { state: RUN_STATE.awaiting_approval, title: NEEDS_INPUT, meta: stepMeta(taken) }
+        : { state, title: BROWSER_RUN, meta: fmtElapsed(elapsed) };
     case "awaiting_approval":
       return { state, title: "Waiting for your approval", meta: stepMeta(taken) };
     case "completed": {
@@ -282,7 +346,7 @@ export function runChipOf(
 }
 
 /** The phases in which the assistant itself is busy on a turn: not waiting on the person, not applying a change. */
-const BUSY: ReadonlySet<TurnPhase> = new Set(["sending", "thinking", "working"]);
+const BUSY: ReadonlySet<TurnPhase> = new Set(["sending", "thinking", "working", "browsing"]);
 
 /**
  * What the thinking indicator says under a turn, or null where it is not
@@ -291,16 +355,22 @@ const BUSY: ReadonlySet<TurnPhase> = new Set(["sending", "thinking", "working"])
  *
  * WHAT IS HAPPENING NOW, AND FOR HOW LONG: "Stopping", the running step's
  * sentence (the run chip counts its time), or "Thinking" then "Answering" with
- * the time since the question, so a long answer never reads as stalled.
+ * the time since the question, so a long answer never reads as stalled. The
+ * time is its own part (`elapsed`), so a tick changes the number and never
+ * the words, whose line would otherwise fade in again every second.
  */
-export function thinkingOf(turn: TurnView, now: number): { status: string } | null {
+export function thinkingOf(
+  turn: TurnView,
+  now: number,
+): { status: string; elapsed?: string } | null {
   if (!BUSY.has(turn.phase)) return null;
   if (turn.stopping) return { status: "Stopping" };
   const running = turn.steps.filter((step) => step.state === "running").at(-1);
   if (running) return { status: running.label };
+  if (turn.phase === "browsing") return { status: needsInput(turn) ? NEEDS_INPUT : BROWSER_RUN };
   const writing = (turn.replies.at(-1)?.text.trim() ?? "") !== "";
   const elapsed = fmtElapsed(Math.max(0, now - Date.parse(turn.askedAt)));
-  return { status: `${writing ? "Answering" : "Thinking"}, ${elapsed}` };
+  return { status: writing ? "Answering" : "Thinking", elapsed };
 }
 
 /**
@@ -516,10 +586,21 @@ export interface CardHandlers extends ProposalHandlers {
   /** Ask a question in this conversation: a brief's follow-up, or its ask action. */
   ask: (question: string) => void;
   /**
-   * Work one outside plan step in the desktop browser (ADR-0186), shown in
-   * the thread as `words`; absent where the drawer cannot ask one.
+   * Work one outside plan step in the desktop browser (ADR-0186), drawn inside
+   * that step; absent where the drawer cannot ask one.
    */
-  askInBrowser?: (request: AssistantBrowserRequest, words: string) => void;
+  askInBrowser?: (request: AssistantBrowserRequest, step: AssistantTurnBrowser) => void;
+  /**
+   * Ask a plan's own question (its runner preparing a change): the
+   * composer's draft and attachments stay, and the answer is why the engine
+   * turned it away (null where it did not); absent where only `ask` is.
+   */
+  askForPlan?: (question: string) => Promise<string | null>;
+  /**
+   * End a plan step's browser run its plan took back (Walk me through it, or
+   * the plan stopped): the app's page there ends, and the run is drawn stopped.
+   */
+  stopRun?: (turnId: string) => void;
   /** Undo a page change from its receipt. */
   undo: (actionId: string) => void;
 }
@@ -802,8 +883,8 @@ function Brief({ brief, on }: { brief: AssistantBriefCard; on: CardHandlers }) {
 
 /**
  * An open in app card, opened while its page is the one showing: "Opened" once
- * pressed, and said to be open already where the person was there before, so
- * Open here is never a press that changes nothing.
+ * pressed, and not drawn where the person was there before, so Open here is
+ * never a press that changes nothing.
  */
 function OpenTarget({
   title,
@@ -819,6 +900,9 @@ function OpenTarget({
   // A PAGE THAT TAKES ITS ARRIVAL OFF THE ADDRESS (a form's `open=`) is still
   // the one opened, so an opened card asks for its path alone.
   const showing = useIsShowing(target.path, opened ? {} : target.query);
+  // ALREADY OPEN BESIDE THE CONVERSATION before anything was pressed: a card
+  // that would only say so offers nothing, and is not drawn.
+  if (showing && !opened) return null;
   return (
     <OpenInAppCard
       icon={<LayoutDashboardGlyph size="md" />}
@@ -827,36 +911,258 @@ function OpenTarget({
       href={hrefOf(target.path, target.query)}
       onOpenHere={onOpenHere}
       state={showing ? "opened" : "ready"}
-      labels={showing && !opened ? ALREADY_OPEN : undefined}
     />
   );
 }
 
-/** The card's words for a page that was showing before anything was pressed. */
-const ALREADY_OPEN = { opened: "Open", openedNotice: "Already open beside this conversation." };
-
-/** What a plan card reads from the whole thread: each plan's latest card, and the proposals. */
+/** What a plan card reads from the whole thread: each plan's latest card, its runs, and the proposals. */
 export interface ThreadPlans {
   /** The card holding each plan's highest revision, by plan id. */
   latest: ReadonlyMap<string, string>;
   /** Every proposal card the thread holds, by proposal id. */
   proposals: ReadonlyMap<string, AssistantProposalCard>;
+  /**
+   * The conversation's active plan: the plan of its newest plan card, by the
+   * engine's own rule (`plan.Active`). Every other plan is replaced.
+   */
+  active: string | null;
+  /** The newest turn worked in the desktop browser for each plan step, by [runKey]. */
+  runs: ReadonlyMap<string, TurnView>;
 }
 
-/** The thread's plans and proposals, from its cards in the order they came. */
-export function threadPlansOf(cards: Iterable<AssistantCardEvent>): ThreadPlans {
+/** The thread's plans, runs and proposals, from its cards and turns in the order they came. */
+export function threadPlansOf(
+  cards: Iterable<AssistantCardEvent>,
+  turns: readonly TurnView[] = [],
+): ThreadPlans {
   const latest = new Map<string, string>();
   const revision = new Map<string, number>();
   const proposals = new Map<string, AssistantProposalCard>();
+  let active: string | null = null;
   for (const event of cards) {
     const { plan, proposal } = event.card;
-    if (event.card.type === "plan" && plan && plan.revision >= (revision.get(plan.plan_id) ?? 0)) {
-      latest.set(plan.plan_id, event.card_id);
-      revision.set(plan.plan_id, plan.revision);
+    if (event.card.type === "plan" && plan) {
+      active = plan.plan_id;
+      if (plan.revision >= (revision.get(plan.plan_id) ?? 0)) {
+        latest.set(plan.plan_id, event.card_id);
+        revision.set(plan.plan_id, plan.revision);
+      }
     }
     if (event.card.type === "proposal" && proposal) proposals.set(proposal.proposal_id, proposal);
   }
-  return { latest, proposals };
+  const runs = new Map<string, TurnView>();
+  for (const turn of turns) {
+    if (turn.browser) runs.set(runKey(turn.browser.plan_id, turn.browser.step), turn);
+  }
+  return { latest, proposals, active, runs };
+}
+
+/** What a browser hand-off's step says before the person's cue. */
+const HANDOFF_CUE = /^Your turn in your browser: /;
+
+/** What the desktop app says the person's turn in its browser is, for a turn's scope in this tab. */
+function useBrowserWaiting(turn: string): BrowserWaiting | null {
+  return useSyncExternalStore(onWaiting, () => {
+    const scope = scopesOfTurn(turn)[0];
+    return scope ? waitingIn(scope) : null;
+  });
+}
+
+/** The calls that worked the person's browser, the rows of a run's action list. */
+const ACTION_TOOLS: ReadonlySet<string> = new Set([
+  "browser_open",
+  "browser_read",
+  "browser_act",
+  "browser_handoff",
+]);
+
+/**
+ * A run's browser calls as its action list's rows: what each did once its
+ * page answered (the engine's words: "Clicked “Generate”", "Downloaded
+ * AuthKey_X.p8", "Failed: …"), what it is doing while it runs.
+ */
+export function browserRowsOf(steps: readonly AssistantStepEvent[]): StepListStep[] {
+  // ONLY WHAT RAN THERE: a call refused before it ran is no action, and a site
+  // counts once it opened, never while the app asks nor once it was declined.
+  const calls = steps.filter(
+    (s) =>
+      ACTION_TOOLS.has(s.tool) &&
+      usedBrowser(s) &&
+      (s.tool !== "browser_open" || s.state === "done"),
+  );
+  return stepListOf(calls, false).map((row, i) => {
+    const step = calls[i]!;
+    const said = step.state !== "running" && step.state !== "waiting" ? step.summary : undefined;
+    if (!said) return row;
+    // THE ROW IS WHAT IT DID, a failure's reason included in those words.
+    const { note: _, ...rest } = row;
+    return { ...rest, label: said };
+  });
+}
+
+/** Bring the desktop app's browser forward as it is (`browser.show`), where the app can. */
+function showBrowser(): void {
+  void invokeDesktop("browser.show", {}).catch(() => {});
+}
+
+/** The site a page's address is on, or the address itself where it is not one. */
+function siteOf(url: string): string {
+  try {
+    return new URL(url).host || url;
+  } catch {
+    return url;
+  }
+}
+
+/** The page a turn's scope is on, read again whenever the app shows another. */
+function useScopePage(turn: string): ScopePage | null {
+  return useSyncExternalStore(onPage, () => {
+    const scope = scopesOfTurn(turn)[0];
+    return scope ? pageOf(scope) : null;
+  });
+}
+
+/**
+ * A plan step's run in the desktop browser, drawn inside the step (ADR-0186)
+ * from the turn the engine bound to it, the way a desktop assistant draws its
+ * browser: Needs your input while the run waits on the person (the app asking
+ * to allow a step, or a hand-off), the live page with its still and a press
+ * that brings the browser forward, and Used the browser, one row per action.
+ * A change it prepared is its card. How it ended is said only where its
+ * plan step draws it, from the engine's record of its end and never the
+ * turn's own words: while the plan is read again it is being read, a run
+ * stopped says so, and one the plan holds no record of once read (a step
+ * made current again since, or an answer that left the step open) says
+ * nothing, leaving the step its own press.
+ */
+export function RunInStep({
+  turn,
+  ended,
+  on,
+  plans,
+  inPlan = true,
+}: {
+  turn: TurnView;
+  /** The plan's record of its step's run, and whether the plan is still read for it. */
+  ended?: { record: AssistantPlanRun | undefined; pending: boolean };
+  on: CardHandlers;
+  plans: ThreadPlans | undefined;
+  /** A plan step's run, which draws the changes it prepared; a site's run leaves them to its answer. */
+  inPlan?: boolean;
+}) {
+  const live = isOpen(turn.phase);
+  const rows = browserRowsOf(turn.steps);
+  const waiting = live
+    ? turn.steps.findLast((s) => s.state === "waiting" || s.state === "running")
+    : undefined;
+  // THE PERSON'S TURN IN THE BROWSER, as the app says it for this run's scope;
+  // the hand-off's own step says it where the app does not. The app draws the
+  // question itself, never the page: this points at the browser.
+  const app = useBrowserWaiting(turn.id);
+  const page = useScopePage(turn.id);
+  const cue = waiting?.tool === "browser_handoff" ? waiting.label.replace(HANDOFF_CUE, "") : null;
+  const needs =
+    live && app === "approval"
+      ? "Allow the step in your browser."
+      : cue !== null
+        ? cue
+        : waiting?.tool === "browser_open" && waiting.state === "waiting"
+          ? "Answer the Crewlet app's question about the site."
+          : live && app === "handoff"
+            ? "Finish in your browser, then press Continue there."
+            : null;
+  const shows = hasDesktop("browser.show");
+  const asking = turn.cards.filter((c) => {
+    const p = proposalOf(c);
+    return p !== null && p.scope !== "browser";
+  });
+  const waitsOn = asking.map(proposalOf).find((p) => p?.state === "proposed");
+  const recorded = ended?.record?.turn_id === turn.id ? ended.record : undefined;
+  const actions = rows.length === 1 ? "1 action" : `${rows.length} actions`;
+  return (
+    <span className="plan-card-run">
+      {needs !== null ? (
+        <span className="plan-card-needs" role="status">
+          <Tag size="sm" variant="warning">
+            {NEEDS_INPUT}
+          </Tag>
+          <Text variant="caption" as="span">
+            {needs}
+          </Text>
+          {shows ? (
+            <Button size="small" variant="secondary" onClick={showBrowser}>
+              Show the browser
+            </Button>
+          ) : null}
+        </span>
+      ) : waitsOn ? (
+        <Callout variant="info" title={NEEDS_INPUT}>
+          {`Approve “${waitsOn.title}” below.`}
+        </Callout>
+      ) : live ? (
+        <ThinkingIndicator status={turn.stopping ? "Stopping" : BROWSER_RUN} />
+      ) : null}
+      {live && page ? (
+        <PageCard
+          title={page.title || siteOf(page.url)}
+          site={siteOf(page.url)}
+          thumbnail={page.still ? { src: page.still, alt: `The page ${page.title}` } : undefined}
+          loading={page.loading}
+          action={shows ? { label: "Show the browser", onPress: showBrowser } : undefined}
+        />
+      ) : null}
+      {rows.length > 0 ? (
+        <RunChip
+          state={live ? RUN_STATE.browsing : RUN_STATE.completed}
+          title={`Used the browser (${actions})`}
+          defaultOpen={false}
+        >
+          <StepList label="In your browser" steps={rows} />
+        </RunChip>
+      ) : null}
+      {/* A PLAN STEP DRAWS ITS RUN'S CHANGES, which no answer in the thread
+          does; a site's run in its turn leaves them to the turn's answer. */}
+      {inPlan
+        ? asking.map((event) => (
+            <CardBlock
+              key={event.card_id}
+              event={event}
+              local={turn.proposals[proposalOf(event)!.proposal_id]}
+              on={on}
+              opened={false}
+              plans={plans}
+            />
+          ))
+        : null}
+      {live || !ended ? null : recorded ? (
+        ranLine(recorded) ? (
+          <Text variant="caption" tone="secondary" as="span">
+            {ranLine(recorded)}
+          </Text>
+        ) : (
+          <Callout variant="warning" title="Not done in your browser">
+            {recorded.said}
+          </Callout>
+        )
+      ) : turn.refusal ? (
+        <Callout variant="warning" title="Not started in your browser">
+          {turn.refusal.sentence}
+        </Callout>
+      ) : ended.pending ? (
+        <Text variant="caption" tone="secondary" as="span">
+          {RUN_SETTLING}
+        </Text>
+      ) : turn.error ? (
+        <Callout variant="danger" title="Stopped in your browser">
+          {turn.error.message}
+        </Callout>
+      ) : turn.phase === "stopped" || turn.phase === "expired" ? (
+        <Callout variant="neutral" title="Stopped in your browser">
+          Nothing more was done there.
+        </Callout>
+      ) : null}
+    </span>
+  );
 }
 
 /** One card of an answer, drawn as the design system's component for its kind. */
@@ -889,8 +1195,8 @@ export function CardBlock({
     case "oversize":
       // A READ IS NEVER A CARD: its answer draws it, as a chip where the
       // answer names it and on the Also looked up line where it does not
-      // (`reads.tsx`). Reaching here is a caller drawing a read as a card.
-      throw new Error(`a ${card.type} read is drawn by its answer, never as a card`);
+      // (`reads.tsx`). Reaching here is a caller that skipped `Answer`.
+      throw new Error(`The ${card.type} read is drawn by its answer, never as a card`);
     case "proposal": {
       // A BROWSER CALL IS NEVER A CARD (ADR-0186): the desktop app asks the
       // person where the step happens, and the turn's step says what it did.
@@ -923,12 +1229,27 @@ export function CardBlock({
     case "open_outside":
       return <OutsideCard card={card.open_outside} />;
     case "plan": {
-      // A LATER REVISION IN THE THREAD replaces this one, which folds to a line.
+      // A LATER REVISION IN THE THREAD replaces this one, which folds to a line,
+      // as does a plan a newer plan of the conversation replaced.
       const latest = plans?.latest.get(card.plan.plan_id);
       if (latest !== undefined && latest !== event.card_id) {
         return <PlanUpdated title={card.plan.title} />;
       }
-      return <Plan cardId={event.card_id} card={card.plan} on={on} proposals={plans?.proposals} />;
+      if (plans && plans.active !== null && plans.active !== card.plan.plan_id) {
+        return <PlanReplaced title={card.plan.title} />;
+      }
+      return (
+        <Plan
+          cardId={event.card_id}
+          card={card.plan}
+          on={on}
+          proposals={plans?.proposals}
+          runs={plans?.runs}
+          drawRun={(turn, run, pending) => (
+            <RunInStep turn={turn} ended={{ record: run, pending }} on={on} plans={plans} />
+          )}
+        />
+      );
     }
     case "error": {
       const { refusal, phrase } = card.error;

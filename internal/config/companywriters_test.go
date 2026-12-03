@@ -95,7 +95,7 @@ func TestACompanyWriterThatNamesNoTokenIsWarnedAbout(t *testing.T) {
 		b.Retention.BackupOwner = "platform-oncall"
 		b.API.Auth.Tokens = []config.APIToken{
 			{ID: "operator", Token: value, Grants: []iam.Grant{iam.GrantAdmin}},
-			{ID: "founder", Token: value, Grants: []iam.Grant{iam.GrantAdmin}},
+			{ID: "founder", Token: value + "-founder", Grants: []iam.Grant{iam.GrantAdmin}},
 		}
 		return &b
 	}

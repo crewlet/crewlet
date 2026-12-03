@@ -147,16 +147,20 @@ func applyTurnOpened(ctx context.Context, tx *sql.Tx, c applyContext, id string,
 	if row.openTurn != "" || p.Seq != row.turns+1 {
 		return 0, nil
 	}
+	var browserPlan, browserStep string
+	if p.Browser != nil {
+		browserPlan, browserStep = p.Browser.PlanID.String(), p.Browser.Step
+	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO assistant_turns
 			(id, conversation_id, owner_id, seq, state, node, started_at,
 			 prompt_version, model, provider_key, trace_id, page_title_sealed,
-			 page_screen, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 page_screen, browser_plan, browser_step, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO NOTHING`,
 		p.Turn, id, p.Owner, p.Seq, string(wire.TurnRunning), p.Node, c.at(),
 		p.PromptVersion, p.Model, p.ProviderKey, p.TraceID, p.PageTitleSealed,
-		p.PageScreen, c.packed)
+		p.PageScreen, browserPlan, browserStep, c.packed)
 	if err != nil {
 		return 0, fmt.Errorf("assistantdomain: open turn %s at %s: %w", p.Turn, c.position, err)
 	}

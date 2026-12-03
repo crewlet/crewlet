@@ -18,10 +18,12 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -199,6 +201,10 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		return nil, nil, errors.New("api: sign-in needs a keyring. Set " +
 			"`secrets.keys` in this node's config file")
 	}
+	issuer, err := issuerOf(boot)
+	if err != nil {
+		return nil, nil, err
+	}
 	surface, err := authapi.New(authapi.Options{
 		Bootstrap: boot,
 		SignIn:    policy,
@@ -236,6 +242,8 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		// bearer from one source are one count on the minute's row only
 		// because both reach the same trail.
 		Audit: e.AuthEvents(),
+		// THE ISSUER `api.auth.oidc` NAMES, or none (ADR-0185).
+		Issuer: issuer,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("api: the sign-in surface: %w", err)
@@ -262,6 +270,27 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		return nil, nil, fmt.Errorf("api: the session arm: %w", err)
 	}
 	return surface, sessions, nil
+}
+
+// issuerOf is the relying party for the issuer `api.auth.oidc` names, or nil
+// where it names none (ADR-0185). On the shared transport and not the guarded
+// one: the issuer and the endpoints it publishes are the operator's chosen root
+// of trust, which a deployment may reach over a private path; internal/oidc
+// bounds each request and follows no redirect.
+func issuerOf(boot *config.Bootstrap) (authapi.RelyingParty, error) {
+	configured := boot.API.Auth.OIDC
+	if !configured.Configured() {
+		return nil, nil
+	}
+	rp, err := oidc.New(oidc.Settings{
+		Issuer: configured.Issuer, ClientID: configured.ClientID,
+		RedirectURL: boot.API.ExternalBase() + config.OIDCCallbackPath,
+		Client:      httpx.Client(0),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("api: the issuer `api.auth.oidc` names: %w", err)
+	}
+	return rp, nil
 }
 
 // signInDirectory is the sign-in surface's [authapi.Directory]: this node's
@@ -353,11 +382,24 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 		// What an administrator did — a token minted or revoked, a
 		// session ended, a person removed — on the node's audit feed.
 		Audit: e.AuthEvents(),
+		// The mail hook an invitation's link goes to, where this node sets
+		// `platform_mail` (ADR-0189).
+		Mail: invitationMailer(e),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("api: the identity directory: %w", err)
 	}
 	return surface, nil
+}
+
+// invitationMailer is the engine where it runs a mail outbox, and nil where
+// platform mail is off: an interface holding a nil-mailing engine would mail
+// nothing and say it had.
+func invitationMailer(e *engine.Engine) iamapi.Mailer {
+	if e.PlatformMail() == nil {
+		return nil
+	}
+	return e
 }
 
 // errNoIdentityEstate is a human surface asked of an engine that holds no

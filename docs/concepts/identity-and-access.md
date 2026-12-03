@@ -715,6 +715,7 @@ A person comes to exist in one of two ways, and **both start from a vacant human
 | Who chooses the password | the person, while redeeming | the person, through their first password link |
 | When the person exists | when the link is redeemed — until then the invitation holds the address and the seat | the moment the create lands, `active` |
 | Shown once, to whoever did it | the invitation link | the first password link |
+| Mailed to the person | where the node sets [`platform_mail`](../guides/platform-mail.md) | never |
 | Good for | one week | one week |
 | On the dashboard | **Invite** on the seat | **Add person** on the seat |
 | From a shell | `crewlet iam invite EMAIL -seat SEAT` | `crewlet iam create -email EMAIL -seat SEAT` |
@@ -1317,6 +1318,8 @@ A spent invitation link that **proved itself** (redeemed, expired, its address a
 
 Every guarded route compares the bearer it is handed (a Tier A token, a machine token or a session cookie); the caller learns only `401` or the route's own answer. That comparison is answered as fast as requests arrive, on every guarded route alike. Guessing is hopeless because of the value: a machine token carries 32 bytes from `crypto/rand`, a session cookie is an HMAC under the fleet's keyring, and a Tier A value is at least 26 characters (`crewlet validate` refuses a shorter one; `crewlet secrets keygen` mints one).
 
+A Tier A token may be held as its digest alone (`token_sha256` in its [`api.auth.tokens`](../getting-started/configuration.md#tier-a) entry), for a node that must verify a token it should not hold: the presented bearer's SHA-256 is compared in constant time, and the bearer must still pass the floor above. Whoever reads that node's file, its renders or its backups learns a digest that opens nothing, provided the token is not guessable from it: mint it with `crewlet secrets keygen`, as for `operate.credential_sha256`.
+
 No curve stands in front of the comparison. A bearer names nobody until compared, so a curve could only key on the **address**, and a refusal decided on an address is one anybody sharing it holds shut for everybody else (an office behind one NAT, a VPN's egress, or the whole internet behind a proxy not named in `api.trusted_proxies`). One stranger's guess every 25 seconds kept every valid token at that address, the break-glass Tier A token included, answering `429`; a client with a dozen *valid* requests in flight met `429` with nobody guessing. A curve on `POST /auth/token` alone would slow nobody guessing (every other guarded route answers the same guess the same way) and would still let a stranger close the one route a break-glass holder uses to reach the dashboard.
 
 A guess costs the guesser **visibility**: every refused bearer on a guarded route is a failed attempt in the audit trail's per-minute count, `iam_login_failures`, naming the source and how many attempts it failed.
@@ -1414,6 +1417,38 @@ How people sign in is the company's, written in its document under `sign_in` and
 - **Requiring a second factor** applies at each person's next sign-in, and a **raised password floor** to the next password they set. To make everybody sign in again now, sign everybody out (`crewlet iam invalidate-all`).
 
 What stays in each node's file is what a node needs before it can read any company, or what a company must not change about the node that serves it: the API tokens and the keyring, `admin`, `allowed_origins`, `company_writers`, `accept_insecure` and the `audit` horizons (an administrator shortening them could erase the trail of what they did).
+
+## Signing in through an issuer
+
+A node may sign people in through **one OpenID Connect issuer its operator configures**, and trusts it for exactly one fact: which subject is at the keyboard (ADR-0185). Everything else stays the engine's: who is a member, which seat they hold, what they may do, how long a session lives, and when a gesture asks for a fresh proof. No claim the issuer sends (a group, a role, `acr`, `amr`, `auth_time`) grants anything or counts as a proof, and a token the issuer minted is never a bearer on any route. A node with no issuer behaves exactly as before; password sign-in stays either way.
+
+**Configure it** in each node's own file, `api.auth.oidc` ([Configuration § Tier A](../getting-started/configuration.md#tier-a)):
+
+```yaml
+api:
+  external_url: https://crewlet.example.com   # https: an issuer needs it
+  auth:
+    oidc:
+      issuer: https://id.example.com           # exactly as its ID tokens name it
+      client_id: ${CREWLET_OIDC_CLIENT_ID}     # this company's public client
+```
+
+Register the client at the issuer as a **public client with no secret**, whose one redirect URI is `api.external_url` followed by `/auth/oidc/callback`, matched exactly. The issuer is written exactly as its ID tokens name it, in printable ASCII: an internationalized host is refused unless written in its ASCII form. The external address must be https, because the session and sign-in cookies carry the `__Host-` prefix, and with an issuer `api.auth.limits.max_session_lifetime` defaults to, and may not exceed, 7 days, so no issuer sign-in outlives a week without the person returning to the issuer.
+
+**The flow** is the authorization code flow with PKCE (S256, never `plain`). `POST /auth/oidc/start` seals a state, a nonce and the PKCE verifier in a short-lived `__Host-` cookie and answers where to send the browser; the issuer returns it to `/auth/oidc/callback`, which compares the state first (a return that is not the flight's leaves the flight in place, and counts for nothing: any page can send one), exchanges the code and refuses the ID token unless its signature verifies under an asymmetric key the issuer publishes (never `none` or an HMAC), its `iss` is the configured issuer exactly, its `aud` names this client (and its `azp`, where present or where there are several audiences), its `nonce` is the flight's, it is unexpired, it was issued during this sign-in (60 seconds of clock skew either way) and its `email_verified` is true. A node runs at most 16 code exchanges at once and starts at most 10 a second (30 at once), node-wide, so nobody can make it flood the issuer; past either, the person is asked to try again. The discovery document and keys are read on first use, never at start, so a node whose issuer is down still starts and serves every other way in. See [API Endpoints](../reference/api-endpoints.md#routes) for each route's answers.
+
+**A subject is linked to a person, never found by an address.** The engine keys a link on the pair (`iss`, `sub`), stores only a keyed blind of it, and expects the issuer to give each company its own subject for one person (pairwise subjects), so two companies cannot join their directories on it. A subject no person holds is told it is not a member and nothing is created: there is no sign-up through the issuer. A link is made only by a credential the engine minted:
+
+- **redeeming an invitation** through the issuer: the issuer's verified address must equal the invitation's, so a forwarded link is no way in. The person is created holding the link and no password, and signs in to a session that may only enrol the engine's own second factor ([A required second factor is enrolled before anything else](#a-required-second-factor-is-enrolled-before-anything-else)). The company's [first person](#how-the-first-person-exists) joins this way too;
+- **linking your own account** from a password session, after a step-up (`POST /auth/oidc/link`); the issuer is asked to have you sign in again (`prompt=login`), and returns you through the same session.
+
+An administrator removes a link with `DELETE /iam/people/{id}/issuer-link`, which also ends the person's sessions; nobody makes one for somebody else. `GET /iam/people` says who is linked (`issuer_linked`), never the link.
+
+**An issuer's sign-in opens the session a password opens**: the same cookie, deadlines, revocation epoch and generation, ended the same ways. It is **no step-up**: the issuer says who is at the keyboard, so every gesture that asks a recent proof asks it of a session it opened. Its bearer records that the issuer proved it, so its **step-up asks the engine's own second factor alone**, never a password and never the issuer's word, and such a session can **never enrol or replace a second factor** or link an account, or a compromised issuer could mint the proof meant to stop it. A lost factor comes back through an administrator's [one-time link](#a-forgotten-password-is-a-one-time-link-from-an-administrator). Signing out of the engine ends this session only, as it always has.
+
+**A person who joined through the issuer and never enrolled their factor** (they closed the tab after the redemption) still signs in through the issuer, but holds nothing a step-up can ask, so every gesture needing one is refused until an administrator issues them a one-time link: it sets a password, and the password's session enrols the factor.
+
+**Not served yet** (each follows in its own change, [tracked here](https://github.com/crewlet/crewlet/issues/2287)): the dashboard's screens for it (signing in through the issuer, joining an invitation through it, linking from the Account page, and the screens a return lands on), so these routes are reached directly for now; disabling or signing a person out at the issuer does not end a session they already hold here before its own deadline (at most 7 days), so off-board them here too (`crewlet iam` or Settings › People); and password sign-in stays open to everybody who holds a password, so an issuer is an added way in, not yet the only one.
 
 ## The session cookie
 
@@ -1709,6 +1744,7 @@ client must reach it to obtain a credential.
 | `/operate/…` | The [operate grant](../guides/operate.md) is the credential, checked by the operate surface against the digest Tier A holds. The guard never resolves it, so it opens no other route, and no session, Tier A token or access token opens this one. Never on the public listener. |
 | `/`, `/dashboard`, `/favicon.ico`, `/static/…` | The page that prompts for a credential cannot require one. It ships no data; everything it renders comes from an authenticated fetch. |
 | `/auth/config`, `/auth/login`, `/auth/invite/…`, `/auth/reset/…` | How somebody **obtains** a credential; an invitation's link and a reset link are each the credential. Exact paths plus the two prefixes, never `/auth/`, which also ends every session a person holds and enrols second factors. Instead of the guard they get the sign-in throttle and the origin check below. |
+| `/auth/oidc/start`, `/auth/oidc/callback` | A sign-in through the [issuer](#signing-in-through-an-issuer): the start is how somebody begins to obtain a credential, origin-checked as a sign-in is, and the callback's credential is the sealed flight cookie and the issuer's ID token, bound by the state. Linking your own account (`/auth/oidc/link`) stays guarded. |
 | `/auth/logout` | Signing out of **this** session clears the cookie whatever the node can read; guarded, a node unable to read its identity estate answered `503` and left a person on a shared machine signed in. It verifies every bearer the browser holds itself, ends only a session its rows hold, and the origin check still judges it. Signing out everywhere and ending a named session stay guarded, because they act on a caller the guard resolved. |
 
 Everything else needs a credential, **reads included**: `/events`,
@@ -2422,13 +2458,15 @@ today is smaller, in three places:
   - `admin`: whether this node [serves admin](#access-admin-and-one-permission-per-app)
     at all (`serve` or `refuse`).
   - `limits`: this node's bounds on the company's sign-in policy.
+  - `oidc`: the OpenID Connect issuer this node [signs people in
+    through](#signing-in-through-an-issuer), if any.
   - `accept_insecure`: needed for an optional second factor off loopback.
   - the `audit` block under it.
 
   Password sign-in is always served; no setting turns it off.
-  `allow_anonymous_read`, `disabled` and `oidc` are retired: a file still
-  carrying one is refused (Tier A refuses unknown keys) by a message naming the
-  key as removed and what replaced it. See
+  `allow_anonymous_read` and `disabled` are retired: a file still carrying one
+  is refused (Tier A refuses unknown keys) by a message naming the key as
+  removed and what replaced it. See
   [Configuration § Auth](configuration.md#auth).
 - **Tier B, `sign_in`**: the company's sign-in policy: whether a second factor
   is required, the shortest password, how long a session lives and stays unused,

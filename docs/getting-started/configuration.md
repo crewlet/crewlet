@@ -478,7 +478,7 @@ providers:
                                         #   with the harness's own sign-in error, which names it, where
                                         #   a missing model has no such tell
       run_in: ""                        # optional — where a seat's executor runs when it launches
-                                        #   on this entry: direct | container; empty takes
+                                        #   on this entry: direct | container | remote; empty takes
                                         #   providers.sandbox.default_run_in. Only the ten harnesses
                                         #   with an in-box runner (claude-code, codex, gemini-cli,
                                         #   qwen-code, opencode, copilot, grok, muse-code, kimi-code,
@@ -588,8 +588,11 @@ providers:
       # runtime_env: {}                 # environment for the docker/podman CLI, never the box
       # chromium_sandbox: required      # or waived: Chromium's own sandbox in a browser seat's
                                         #   container box (code-sandbox.md)
+    # remote:                           # a box service for run_in remote, driven over the
+    #   url: https://boxes.example.com  #   remote box protocol (reference/box-protocol.md)
+    #   token: "${BOX_SERVICE_TOKEN}"
     # fake: true                        # the in-process double, for demonstrations;
-                                        #   never beside local:
+                                        #   never beside local: or remote:
     default_run_in: direct              # where a run on an entry with no run_in happens. direct
                                         #   runs the harness on this host as the engine's user.
                                         #   Required unless fake: true, or every entry an
@@ -1641,9 +1644,17 @@ api:
                                  #   without accept_insecure
       min_password_length: 12    # 12..256 (default 12): the lowest password
                                  #   floor the company may set
-      max_session_lifetime: 720h # 1h..720h (default 720h)
+      max_session_lifetime: 720h # 1h..720h (default 720h); with oidc,
+                                 #   at most 168h (default 168h)
       max_idle_timeout: 720h     # 15m..720h (default 720h)
       max_step_up: 24h           # 5m..24h (default 24h)
+    oidc:               # the OpenID Connect issuer this node signs people
+                        #   in through (unset: none). Needs an https
+                        #   external_url. See Identity and access
+      issuer: https://id.example.com   # exactly as its ID tokens name it
+      client_id: ${CREWLET_OIDC_CLIENT_ID}  # a public client, no secret;
+                                       #   redirect URI external_url +
+                                       #   /auth/oidc/callback
     audit:
       changes: 9600h    # 2160h..24000h (default 9600h = 400 days)
       sessions: 2160h   # 168h..9600h   (default 2160h = 90 days), and never
@@ -1659,6 +1670,8 @@ api:
                         #   by colons (ci-pipeline, ci:release), at most 58
                         #   characters so the login stays within 64
         token: "${CREWLET_API_TOKEN_FOUNDER}"   # 26+ chars, on the RESOLVED value
+        # token_sha256: <64 lowercase hex>   # instead of token: the node holds
+        #                 only the digest and never the token
         grants: [admin]  # admin, worklet, doclet, artifacts, chatlet, gitlet, atlas:
                         #   what it may do, and the most an invitation or a
                         #   create it makes may confer — the first person's
@@ -1728,7 +1741,20 @@ operate:                  # optional: the operate grant, for whatever runs this
                           #   here. Required with credential_sha256
   backup_limit: 3         # most backups backup_dir holds at once (0 = 3,
                           #   at most 100); past it a backup is refused
+
+platform_mail:            # optional: the mail hook an invitation's link is
+                          #   mailed through. See the Platform Mail guide
+  url: http://mail-hook.example.internal/v1/mail
+                          # the hook's mail route, http or https. Unset, the
+                          #   engine sends no mail
+  key_id: 6f1c0a9e2b7d4c3a8e5f1b2c3d4e5f60
+                          # the id the hook knows key by (16..64 of a-z 0-9)
+  key: "${CREWLET_MAIL_HOOK_KEY}"
+                          # 32..64 bytes, standard base64: every request is
+                          #   signed with it (HMAC-SHA256)
 ```
+
+**`platform_mail` has an invitation's link mailed to the person invited** through a hook the operator runs, which renders and sends the mail; the engine sends a template's name and its fields, signed, and holds no mail credential. Set it on every node: the node that issues an invitation queues the mail, and the nodes running `workers` retry it until the hook takes it. It needs `api.external_url` to be `https` on the default port, since the links are built on it. The wire contract, the retries and the log lines are in [Platform Mail](../guides/platform-mail.md).
 
 **`operate` lets whatever runs this engine operate it with one credential and no admin token.** The credential opens the [`/operate/` routes](../guides/operate.md) and nothing else; Tier A holds only its SHA-256, so this file opens nothing. A credential under the `api.auth.tokens` length floor is never admitted, even where its digest is set, and the routes answer only the blocks `allowed_sources` lists. `crewlet validate` refuses a digest that is not 64 lowercase hex characters, a digest of any `api.auth.tokens` value, a digest without `allowed_sources` and `backup_dir` (or either without the digest), a source that is a bare address or every address, a relative `backup_dir`, and a `backup_limit` past 100.
 
@@ -1759,6 +1785,17 @@ is `[gitlet]`) — and its value must be at least 26 characters,
 checked on what the `${VAR}` resolves to. A value may not start with `cwl_ast_`, the prefix the
 engine reserves for Ask Crewlet's in-process grants: the request
 guard reads that shape as a grant, so such a token could never authenticate.
+
+**An entry may hold `token_sha256` in place of `token`**: the lowercase hex
+SHA-256 of the token (`printf '%s' "$TOKEN" | sha256sum`), minted with `crewlet secrets keygen` so the digest gives nothing away. The node verifies a
+presented bearer by its digest, compared in constant time, and never holds the
+token, so its file, its renders and its backups carry nothing that opens the
+API. A bearer is admitted by a digest only if it would pass as a `token` value:
+at least 26 characters, no whitespace and no `cwl_ast_` prefix. `crewlet
+validate` refuses an entry with both or neither, a digest that is not 64
+lowercase hex characters, two entries that admit the same token in either
+form, a token that is the founder's invitation secret, and a digest equal to
+`operate.credential_sha256`.
 
 **`secrets.keys` is required on every node**, port or not. Every record on every state log is signed and verified under the keyring, the company document a node fetches from peers is authenticated by its seal, and once a port is set it signs every session cookie and derives the key that verifies each per-run token. `crewlet validate` refuses a Tier A file without one; see [Configuration § What Tier A must state on every node](../concepts/configuration.md#what-tier-a-must-state-on-every-node).
 

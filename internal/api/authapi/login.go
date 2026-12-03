@@ -788,6 +788,15 @@ type signIn struct {
 	// because is what the replaced session's close records as its reason,
 	// and empty for a step-up's own ("replaced after confirming it's them").
 	because string
+
+	// issuer marks a session an issuer's sign-in proved, or the replacement
+	// of one, in its bearer ([session.Bearer.Issuer]).
+	issuer bool
+
+	// enrol opens a session that may only enrol a second factor whatever the
+	// policy: an invitation redeemed through the issuer, whose person enrols
+	// the engine's own factor before anything else (ADR-0185).
+	enrol bool
 }
 
 // enrolmentOnly reports whether a sign-in opens a session that may do nothing
@@ -803,6 +812,9 @@ type signIn struct {
 func (s *Service) enrolmentOnly(how signIn) bool {
 	if how.provedAt != nil {
 		return false
+	}
+	if how.enrol {
+		return true
 	}
 	switch how.method {
 	case types.SignInPassword, types.SignInInvite:
@@ -1015,6 +1027,7 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// included — and a node serves reads on the bearer alone until it
 		// does. See [session.Bearer.EnrolmentOnly].
 		EnrolmentOnly: restricted,
+		Issuer:        how.issuer,
 	})
 	if err != nil {
 		log.ErrorContext(r.Context(), "api_sign_in_mint_failed", "error", err)
@@ -1024,7 +1037,8 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 	session.Issue(w, s.boot.API.ExternalBase(), bearer, expires)
 	log.InfoContext(r.Context(), "api_sign_in",
 		"person", held.ID, "login", held.Login, "seat", held.Seat,
-		"position", at.String(), "enrolment_only", restricted)
+		"position", at.String(), "enrolment_only", restricted,
+		"method", string(how.method))
 	if how.stepUp {
 		s.audit.Emit(r.Context(), types.IAMStepUpCompleted{
 			Person: held.ID, Login: held.Login, Lineage: lineage.String(),

@@ -818,7 +818,7 @@ test("an empty project list links to preparing one, only once the list was read"
     words: "No projects are set up for Crewlet yet",
     link: {
       label: "Prepare a project",
-      href: "https://docs.crewlet.ai/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet",
+      href: "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet",
     },
   });
   expect(scopeUnavailable({ ...none, scope_live: false }, [])).toEqual({

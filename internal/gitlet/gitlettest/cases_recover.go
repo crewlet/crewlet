@@ -17,7 +17,10 @@ import (
 // same push re-run completes.
 func aCrashAtEveryPushStepLeavesATruthfulState(t *testing.T, newFleet NewFleet) {
 	for _, point := range gitletfault.PushPath() {
-		t.Run(string(point), func(t *testing.T) { crashAt(t, newFleet, point) })
+		t.Run(string(point), func(t *testing.T) {
+			t.Parallel()
+			crashAt(t, newFleet, point)
+		})
 	}
 }
 

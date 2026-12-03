@@ -128,9 +128,11 @@ var unexposedResponse = map[string]string{
 	"Cache-Control":  "CORS-safelisted: readable without being listed",
 	"Content-Security-Policy": "the browser's to enforce, never a page's " +
 		"script's to read",
-	"X-Frame-Options":           "the browser's to enforce",
-	"X-Content-Type-Options":    "the browser's to enforce",
-	"Referrer-Policy":           "the browser's to enforce",
+	"X-Frame-Options":        "the browser's to enforce",
+	"X-Content-Type-Options": "the browser's to enforce",
+	"Referrer-Policy":        "the browser's to enforce",
+	"Set-Cookie": "a header no script may read in any origin; the issuer's " +
+		"callback carries the cookies its gesture set onto its redirect",
 	"Strict-Transport-Security": "the browser's to enforce",
 	// The artifact origin's own isolation (internal/api/pagepolicy's
 	// artifact policies), on its documents and files alike: each is the

@@ -4,10 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/net/idna"
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
@@ -17,16 +23,16 @@ import (
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
-// THE PERSON'S DESKTOP BROWSER (ADR-0186). Offered only on a turn bound to a
-// plan step's scope, which the person's click started in the desktop app.
-// Each call is sent to the tab holding that scope and run through the desktop
-// bridge; the turn waits on the tab's report. The scope is the turn's, never
-// an argument: the model names what to do on the page and nothing about where.
-//
-// NO ADDRESS IS EVER THE MODEL'S (ADR-0061): the scope opens at the step's own
-// vendor page, and a step moves only by the page's own links and controls, so
-// `navigate` is not offered. A credential is never typed: signing in and a
-// secret are the person's, through browser_handoff.
+// THE PERSON'S DESKTOP BROWSER (ADR-0186): offered on a turn bound to a plan
+// step's scope, which the app started after the person's choice; each call
+// runs in the tab holding that scope, and the scope is never an argument. NO
+// ADDRESS IS EVER THE MODEL'S IN A PLAN STEP (ADR-0061): the scope opens at
+// the step's own vendor page and moves only by the page's own links, so
+// `navigate` is not offered; signing in and a secret are the person's,
+// through browser_handoff.
+// OUTSIDE A PLAN STEP (ADR-0187) the one address the model names is the site
+// it asks to use with browser_open, held to [OpenURL] and opened only once the
+// person allows that one site in the app.
 
 // The browser tools' names.
 const (
@@ -34,7 +40,170 @@ const (
 	BrowserActTool     = "browser_act"
 	BrowserHandoffTool = "browser_handoff"
 	BrowserEndTool     = "browser_end"
+	BrowserOpenTool    = "browser_open"
 )
+
+// OpenURLMaxBytes is the longest address browser_open takes.
+const OpenURLMaxBytes = 2048
+
+// openWhyMaxChars is the longest reason browser_open shows the person.
+const openWhyMaxChars = 200
+
+// browserSaidMaxChars is the longest line browser_end takes: room for a
+// model that writes a paragraph, which the engine records as one plain line
+// of at most [wire.PlanRunSaidMaxRunes] rather than refusing the step's end.
+const browserSaidMaxChars = 1000
+
+// localNames are the names, and the endings of names, that never name a
+// public site: a machine on the person's own network or a name reserved for
+// none (special-use and private-use domains).
+var localNames = []string{"localhost", "local", "internal", "intranet", "lan", "home", "corp",
+	"private", "home.arpa", "arpa", "test", "invalid"}
+
+// HostKey is hostport's host as two addresses of one site compare: the name
+// without its port, mapped as a browser maps it (UTS-46, [idna.Lookup]), in
+// lower case, every trailing dot trimmed; an IP literal in its canonical form.
+// "" for a host that maps to no name.
+func HostKey(hostport string) string {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.String()
+	}
+	ascii, err := idna.Lookup.ToASCII(strings.TrimRight(host, "."))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimRight(strings.ToLower(ascii), ".")
+}
+
+// OpenURL is raw as browser_open may open it, with its host as a browser maps
+// it, or why not. It holds the address's FORM (ADR-0187): https, no
+// credentials, at most [OpenURLMaxBytes], and a host that names a public site
+// by name: mapped by UTS-46, with no trailing dot, never a number (an IP
+// literal of any form, or a last label all digits or `0x`, which a browser
+// reads as an IPv4 address), never one label, and never a local or reserved
+// name ([localNames]). The desktop app resolves the name when it asks the
+// person and refuses a non-public answer. The engine's own host is the
+// caller's to refuse, since only it knows which that is.
+func OpenURL(raw string) (*url.URL, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > OpenURLMaxBytes {
+		return nil, fmt.Errorf("url is an https address of at most %d bytes", OpenURLMaxBytes)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.Opaque != "" {
+		return nil, fmt.Errorf("url is an https address on a site's own host")
+	}
+	if u.User != nil {
+		return nil, fmt.Errorf("url carries no user name or password")
+	}
+	numeric := fmt.Errorf("url names an address, never a site: name the site")
+	host := u.Hostname()
+	if _, addrErr := netip.ParseAddr(host); addrErr == nil || strings.HasPrefix(u.Host, "[") {
+		return nil, numeric
+	}
+	ascii, err := idna.Lookup.ToASCII(host)
+	if err != nil {
+		return nil, fmt.Errorf("url's host is not a site's name")
+	}
+	ascii = strings.ToLower(ascii)
+	if strings.HasSuffix(ascii, ".") {
+		return nil, fmt.Errorf("url's host ends in a dot; name the site without it")
+	}
+	labels := strings.Split(ascii, ".")
+	if last := labels[len(labels)-1]; strings.HasPrefix(last, "0x") ||
+		strings.Trim(last, "0123456789") == "" {
+		return nil, numeric
+	}
+	if len(labels) < 2 || slices.ContainsFunc(localNames, func(n string) bool {
+		return ascii == n || strings.HasSuffix(ascii, "."+n)
+	}) {
+		return nil, fmt.Errorf("url names a machine on the person's own network or a reserved " +
+			"name, never a site")
+	}
+	if port := u.Port(); port != "" {
+		u.Host = net.JoinHostPort(ascii, port)
+	} else {
+		u.Host = ascii
+	}
+	return u, nil
+}
+
+// OpenTool is browser_open: offered on a question asked from the desktop app
+// whose browser takes a site (`desktop_open`), never in [Tools] or
+// [BrowserTools].
+func OpenTool() Tool {
+	t, err := openTool()
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+var openTool = sync.OnceValues(func() (Tool, error) {
+	t := Tool{
+		Name: BrowserOpenTool, Phrase: "open a site in your browser",
+		Description: "Ask to use one website in the person's Crewlet desktop browser, outside a " +
+			"plan step, when they ask you to open or use a site. The app asks them (allow " +
+			"once, always for this site, or no) and, allowed, opens url there; you then work " +
+			"the page with browser_read and browser_act, and end with browser_end. url is the " +
+			"https address on the site's own host; why is one short sentence the app shows " +
+			"them. Another site needs another browser_open.",
+		schema: object([]string{"url", "why"}, map[string]*schema{
+			"url": chars("The https address to open, on the site's own host.", OpenURLMaxBytes),
+			"why": chars("Why, in one short sentence the app shows the person.", openWhyMaxChars),
+		}),
+		Label: func(a map[string]any) string {
+			if u, err := OpenURL(Args(a).String("url")); err == nil {
+				return "Asking to use " + u.Hostname() + " in your browser"
+			}
+			return "Asking to use a site in your browser"
+		},
+		Build: func(a map[string]any) (exec.Request, error) {
+			u, err := OpenURL(Args(a).String("url"))
+			if err != nil {
+				return exec.Request{}, err
+			}
+			why := strings.Join(strings.Fields(Args(a).String("why")), " ")
+			if why == "" || redact.Secrets(why) != why {
+				return exec.Request{}, fmt.Errorf("why is one short sentence, with no credential")
+			}
+			return browserRequest(wire.BrowserOpen, map[string]any{"url": u.String(), "reason": why})
+		},
+	}
+	t.Kind, t.Tier = KindBrowser, TierPageLocal
+	t.Source, t.Trust, t.Fence = provenance.SourceBrowserPage, provenance.TrustExternal, true
+	t.Parameters = t.schema.JSON()
+	t.Preview = browserPreview(t)
+	if err := t.validate(); err != nil {
+		return Tool{}, err
+	}
+	return t, nil
+})
+
+// Untrusted marks browser_open's request as asked by a turn that read text
+// from outside the company (ADR-0187): the app asks the person even for a site
+// they always allow, and shows them the whole address.
+func Untrusted(req exec.Request) (exec.Request, error) {
+	if req.Path != wire.BrowserActionPath+string(wire.BrowserOpen) {
+		return exec.Request{}, fmt.Errorf("only a browser.request is marked untrusted, not %s", req.Path)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(req.Body, &body); err != nil {
+		return exec.Request{}, err
+	}
+	body["untrusted"] = true
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return exec.Request{}, err
+	}
+	req.Body = raw
+	return req, nil
+}
 
 // browserKeys are the keys a press may send: the bridge's own list.
 var browserKeys = []string{"Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft",
@@ -59,6 +228,8 @@ func BrowserCallOf(tool string) (wire.BrowserCall, bool) {
 		return wire.BrowserHandoff, true
 	case BrowserEndTool:
 		return wire.BrowserEnd, true
+	case BrowserOpenTool:
+		return wire.BrowserOpen, true
 	}
 	return "", false
 }
@@ -122,7 +293,10 @@ var browserTools = sync.OnceValues(func() ([]Tool, error) {
 					"other.", "sign-in", "verify", "other"),
 				"message": chars("What to do, in one short sentence.", browserMessageMaxChars),
 			}),
-			Label: func(map[string]any) string { return "Handing the page to you" },
+			// THE PERSON'S CUE, said where the step is drawn: what to do there.
+			Label: func(a map[string]any) string {
+				return "Your turn in your browser: " + strings.Join(strings.Fields(Args(a).String("message")), " ")
+			},
 			Build: func(a map[string]any) (exec.Request, error) {
 				return browserRequest(wire.BrowserHandoff, map[string]any{
 					"kind": Args(a).String("kind"), "message": Args(a).String("message")})
@@ -131,9 +305,24 @@ var browserTools = sync.OnceValues(func() ([]Tool, error) {
 		{
 			Name: BrowserEndTool, Phrase: "end the step in your browser",
 			Description: "End this plan step in the person's browser once it is done or cannot " +
-				"be done there. No browser tool is offered after it.",
-			schema: object(nil, map[string]*schema{}),
-			Label:  func(map[string]any) string { return "Ending the step in your browser" },
+				"be done there. outcome is about this step's own goal alone, as its title and its " +
+				"check name it; the plan's later steps are never part of it, so a step whose job " +
+				"is to make and download a file is done once that file is downloaded, whatever " +
+				"the next step does with it. done: the step did its goal. already: the page shows " +
+				"its goal already met (nothing to revoke, the setting already on), so nothing was " +
+				"done; never for a step that makes and downloads a file. not_done: something you saw " +
+				"blocks it (a refusal, a sign-in left, the vendor's error, a choice only the person " +
+				"can make), never a guess about what might happen; a key made earlier that now " +
+				"shows revoked is a reason to make a new one, not to stop. Read the page before " +
+				"ending, since it may have changed. said is one plain sentence with no " +
+				"formatting: what was done (\"Key ABC123 made and downloaded\"), what was already " +
+				"so, or what the step still needs. No browser tool is offered after it.",
+			schema: object([]string{"outcome", "said"}, map[string]*schema{
+				"outcome": oneOf("How the step's own goal stands.", wordsOf(wire.PlanRunOutcomes)...),
+				"said": chars("One plain sentence: what was done, what was already so, or what "+
+					"the step still needs.", browserSaidMaxChars),
+			}),
+			Label: func(map[string]any) string { return "Ending the step in your browser" },
 			Build: func(map[string]any) (exec.Request, error) {
 				return browserRequest(wire.BrowserEnd, map[string]any{})
 			},
@@ -159,7 +348,7 @@ func browserRequest(call wire.BrowserCall, args map[string]any) (exec.Request, e
 	if err != nil {
 		return exec.Request{}, err
 	}
-	return exec.Request{Method: proposal.BrowserMethod, Path: proposal.BrowserActionPath + string(call),
+	return exec.Request{Method: wire.BrowserMethod, Path: wire.BrowserActionPath + string(call),
 		Body: body}, nil
 }
 

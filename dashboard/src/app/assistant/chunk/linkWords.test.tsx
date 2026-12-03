@@ -69,6 +69,7 @@ const planOn = (link: Link): AssistantPlanCard => ({
   stopped: false,
   steps: [
     {
+      reopenable: false,
       id: "there",
       title: "Set up its App Store Connect identity",
       where: "Crewlet",

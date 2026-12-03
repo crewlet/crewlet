@@ -634,12 +634,15 @@ func (s *surface) navigate(ctx context.Context, tool catalog.Tool, args map[stri
 	if !permitted {
 		summary = "Not permitted"
 	}
-	s.t.stepEnd(ctx, step, wire.StepDone, summary, nil, status, size)
 	card := cards.OpenInApp(link, permitted)
 	names, setup := cards.Names(link.Screen, catalog.LinkParams(args))
 	if permitted && s.t.openedAsked(append(names, link.Label), setup) {
 		card.OpenInApp.Asked = true
 	}
+	if next := s.t.planCarries(link.Href); permitted && !card.OpenInApp.Asked && next != "" {
+		return s.onThePlan(ctx, step, next, status, size), nil
+	}
+	s.t.stepEnd(ctx, step, wire.StepDone, summary, nil, status, size)
 	s.t.emitCard(ctx, card, nil)
 	if !permitted {
 		return toolloop.ToolResult{Output: "The person may not open that, or it does not " +
@@ -654,8 +657,8 @@ func (s *surface) navigate(ctx context.Context, tool catalog.Tool, args map[stri
 	// link was shown, since "I've added a link above" was once a whole reply
 	// to a question the turn had read the facts for.
 	return toolloop.ToolResult{Output: "A link to " + said + " is shown to the " +
-		"person. It does not answer their question: still state in your reply the facts " +
-		"they asked for."}, nil
+		"person under this reply. It does not answer their question: still state in your " +
+		"reply the facts they asked for."}, nil
 }
 
 // openOutside answers an open_outside call: a vendor page built from the
@@ -715,9 +718,12 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 	if why == "" {
 		why = fallback
 	}
+	if next := s.t.planCarries(link.URL); next != "" {
+		return s.onThePlan(ctx, step, next, status, size), nil
+	}
 	s.t.stepEnd(ctx, step, wire.StepDone, "Ready to open", nil, status, size)
 	s.t.emitCard(ctx, catalog.OutsideCard(link), nil)
-	said := "A card opening " + catalog.OutsideSaid(link) + " in a new tab is shown to the person"
+	said := "A card opening " + catalog.OutsideSaid(link) + " in a new tab is shown to the person under this reply"
 	if catalog.FellBack(place, link) {
 		said += ", in place of the page you asked for, because " + why +
 			"; say in one sentence that this page has no link, and name it as the vendor does"
@@ -799,8 +805,9 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 	built := plan.Build(in)
 	s.t.stepEnd(ctx, step, wire.StepDone, "Plan ready", nil, resp.Status, len(resp.Body))
 	s.t.emitCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &built}, nil)
+	s.t.onPlan(&built)
 	return toolloop.ToolResult{Output: "A plan card is shown to the person. " + plan.Said(built) +
-		"\nSay in a sentence or two where the setup stands and what the next step is, by its " +
+		"\n" + plan.Next(built, s.t.asked(built)) + "\nSay in a sentence or two where the setup stands and what the next step is, by its " +
 		"title. Never list the steps again, add one or change one. A form step's setting you may " +
 		"propose with do_setup_step when the person asks for it; every other step is theirs, and " +
 		"the card shows them where."}, nil

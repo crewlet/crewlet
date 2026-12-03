@@ -1298,16 +1298,17 @@ function setStepUpConfirmer(fn) {
 	};
 }
 /**
-* Ask for a step-up, or join the one already being asked.
+* Ask for a step-up, or join the one already being asked, whose line about
+* who asked stands.
 *
 * FALSE WITH NOBODY TO ASK, so a refused request is reported as the refusal it
 * was rather than waiting for a dialog that will never open; and false for a
 * confirmer that failed, which is not a proof.
 */
-function confirmStepUp() {
+function confirmStepUp(requestedBy) {
 	if (!confirmer) return Promise.resolve(false);
 	if (!confirming) {
-		confirming = confirmer().catch(() => false).finally(() => {
+		confirming = confirmer(requestedBy).catch(() => false).finally(() => {
 			confirming = null;
 			toldAsking();
 		});
@@ -2040,7 +2041,7 @@ async function request(method, path, options = {}) {
 		return await counted(method, path, options);
 	} catch (err) {
 		if (!(err instanceof RestError && !err.unanswered && err.status === 403 && err.code === "step_up_required") || path.split("?")[0] === STEP_UP_PATH) throw err;
-		if (!await unlessAborted(confirmStepUp(), options.signal)) throw err;
+		if (!await unlessAborted(confirmStepUp(options.stepUpRequestedBy), options.signal)) throw err;
 		return counted(method, path, options);
 	}
 }

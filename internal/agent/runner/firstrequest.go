@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/steer"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -52,7 +53,8 @@ const (
 	// thins gets a third, judged on its own brief ([keptTellings.led]).
 	byBrief firstRequestVerdict = iota
 	// heldWhatever: a harness that continues no session states no first
-	// request (sandbox.FirstRequestNone): the held telling, whatever the brief.
+	// request (harnessprofile.FirstRequestNone): the held telling, whatever
+	// the brief.
 	heldWhatever
 	// compactsWhatever: a count with no bound, an unknown window, or a count
 	// alone at or past the point: the compacted telling, whatever the brief.
@@ -70,7 +72,7 @@ const (
 // judge is held whatever its brief and never handed a telling by a reading
 // (ADR-0073, a reading's caller judges the first request).
 func (f firstRequest) judges() bool {
-	return f.traits.FirstRequest == sandbox.FirstRequestWindow || f.byBox()
+	return f.traits.FirstRequest == harnessprofile.FirstRequestWindow || f.byBox()
 }
 
 // bounded reports whether the path's count has a bound
@@ -82,8 +84,8 @@ func (f firstRequest) bounded() bool {
 
 // byBox reports whether the path's first request is the launch's to judge, in
 // the box it gets: the harness compacts at a point its box sets for the run's
-// model, which only that box can say ([sandbox.FirstRequestBox]).
-func (f firstRequest) byBox() bool { return f.traits.FirstRequest == sandbox.FirstRequestBox }
+// model, which only that box can say ([harnessprofile.FirstRequestBox]).
+func (f firstRequest) byBox() bool { return f.traits.FirstRequest == harnessprofile.FirstRequestBox }
 
 // settled is the verdict before any brief is built: held for a harness this
 // build does not judge, and compacts for a session that does not send whole

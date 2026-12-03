@@ -18,8 +18,8 @@ import (
 // IT IS THE CEILING THIS BUILD READS, NOT WHAT IT WRITES: [Encode] stamps every
 // record with the lowest version that reads it, over [versionedFields], because
 // a peer defers a record it cannot read. It moves only with that table, exactly
-// to its highest version. Version 1 is every shape this domain has.
-const RecordVersion = 1
+// to its highest version. Version 2 adds the issuer link (ADR-0185).
+const RecordVersion = 2
 
 // BaseRecordVersion is version 1, the base format every build reads and the
 // stamp of a record carrying no versioned field. A gate, the read index's
@@ -43,7 +43,7 @@ const GateRecordVersion = 1
 
 // versionedFields is every field an identity record has gained since the base
 // format, with the version a reader must be at to apply a record carrying it:
-// the one table [Encode] stamps from. EMPTY: this build writes the base format.
+// the one table [Encode] stamps from.
 //
 // ADDING A FIELD TO ANY RECORD OR PAYLOAD IS ADDING A ROW HERE: an older build
 // decodes around a field it has no home for, so its rows diverge on tables the
@@ -53,7 +53,11 @@ const GateRecordVersion = 1
 // statelogtest candidate gains a record carrying it. A new predicate with no
 // field of its own (a sweep that collects more) is a marker on the record's
 // root, and the marker gets the row.
-var versionedFields = statelog.RecordFields{}
+var versionedFields = statelog.RecordFields{
+	{Name: "RecordEnvelope.Op link", Since: 2, Path: []string{"op"}, Equals: string(OpLink)},
+	{Name: "Identifiers.Issuer", Since: 2, Op: string(OpEnrol),
+		Path: []string{"mutation", "holds", "issuer"}},
+}
 
 // VersionedFields is the table, for the conformance suite and for an operator
 // surface that names why a record was held back.
@@ -98,6 +102,13 @@ const (
 	// new: there is no release step. A person is never unbound: their seat
 	// is moved, or freed by their removal ([ErrSeatRequired]).
 	OpIdentity OpKind = "identity"
+
+	// OpLink sets or clears a person's ISSUER LINK (ADR-0185), as post-state,
+	// on [KindDirectory]: the link is a directory value like a login, so the
+	// decide refuses one somebody else holds ([ErrTaken]). ITS OWN OP, not a
+	// field of [OpIdentity], so when an account was linked and who removed
+	// the link is findable, and an older build retains it whole.
+	OpLink OpKind = "link"
 
 	// OpUpdate is a person's own content (name, contacts, grants, credential
 	// set) as FULL POST-STATE, not a patch: a person is submitted whole as a
@@ -182,9 +193,9 @@ const (
 	OpGeneration OpKind = "generation"
 )
 
-// OpKinds are the seventeen, in the order they are documented.
+// OpKinds are the eighteen, in the order they are documented.
 var OpKinds = []OpKind{
-	OpInvite, OpCancel, OpEnrol, OpIdentity, OpUpdate, OpStatus, OpRevoke,
+	OpInvite, OpCancel, OpEnrol, OpIdentity, OpLink, OpUpdate, OpStatus, OpRevoke,
 	OpPassword, OpRemove, OpOpen, OpClose, OpInvalidate, OpSweep, OpBarrier,
 	OpTrimmed, OpEviction, OpGeneration,
 }

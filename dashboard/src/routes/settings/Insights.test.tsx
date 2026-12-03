@@ -70,7 +70,7 @@ function reading(over: Partial<InsightsAnswer> = {}): InsightsAnswer {
     accepted: 0,
     schema: 1,
     always: [],
-    relay: "https://reports.crewlet.ai/v1/insights",
+    relay: "https://reports.crewlet.com/v1/insights",
     catalogue: { schema: 1, classes: [NOOP] },
     records: [],
     ...over,

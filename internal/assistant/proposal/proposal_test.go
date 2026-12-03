@@ -316,20 +316,20 @@ func TestAParkedTurnLapsesWhenNoneOfItsProposalsCanMove(t *testing.T) {
 			ExpiresAt: noon.Add(proposal.TTL)}}, noon.Add(proposal.BrowserClaimWindow + proposal.BrowserLapseGrace), true},
 		{"a claimed browser step inside its report window", []assistantdomain.Proposal{{
 			Scope: wire.ScopeBrowser, State: wire.ProposalApplying, CreatedAt: noon, DecidedAt: noon,
-			Path: proposal.BrowserActionPath + "browser.act", ExpiresAt: noon.Add(proposal.TTL)}},
+			Path: wire.BrowserActionPath + "browser.act", ExpiresAt: noon.Add(proposal.TTL)}},
 			noon.Add(proposal.BrowserStepWindow + proposal.BrowserLapseGrace - time.Second), false},
 		{"a claimed browser step never reported past its report window", []assistantdomain.Proposal{{
 			Scope: wire.ScopeBrowser, State: wire.ProposalApplying, CreatedAt: noon, DecidedAt: noon,
-			Path: proposal.BrowserActionPath + "browser.act", ExpiresAt: noon.Add(proposal.TTL)}},
+			Path: wire.BrowserActionPath + "browser.act", ExpiresAt: noon.Add(proposal.TTL)}},
 			noon.Add(proposal.BrowserStepWindow + proposal.BrowserLapseGrace), true},
 		{"a hand-off the person is still signing in through, past the proposal's own expiry",
 			[]assistantdomain.Proposal{{Scope: wire.ScopeBrowser, State: wire.ProposalApplying,
 				CreatedAt: noon, DecidedAt: noon.Add(10 * time.Minute),
-				Path: proposal.BrowserActionPath + "browser.handoff", ExpiresAt: noon.Add(proposal.TTL)}},
+				Path: wire.BrowserActionPath + "browser.handoff", ExpiresAt: noon.Add(proposal.TTL)}},
 			noon.Add(20 * time.Minute), false},
 		{"a hand-off never reported past its report window", []assistantdomain.Proposal{{
 			Scope: wire.ScopeBrowser, State: wire.ProposalApplying, CreatedAt: noon,
-			DecidedAt: noon.Add(10 * time.Minute), Path: proposal.BrowserActionPath + "browser.handoff",
+			DecidedAt: noon.Add(10 * time.Minute), Path: wire.BrowserActionPath + "browser.handoff",
 			ExpiresAt: noon.Add(proposal.TTL)}},
 			noon.Add(10*time.Minute + proposal.BrowserHandoffWindow + proposal.BrowserLapseGrace), true},
 	}

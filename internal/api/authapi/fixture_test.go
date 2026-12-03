@@ -145,6 +145,10 @@ func (stubDirectory) PersonByEmailBlind(context.Context, string) (iamdomain.Sigh
 	return iamdomain.Sighting{}, nil
 }
 
+func (stubDirectory) PersonByIssuer(context.Context, string) (iamdomain.Sighting, error) {
+	return iamdomain.Sighting{}, nil
+}
+
 // InvitationByID answers nobody issued it, on rows that vouch for that — as a
 // node holding the whole identity log does.
 func (stubDirectory) InvitationByID(context.Context, string) (iamdomain.InvitationRow, error) {
@@ -196,6 +200,10 @@ func (stubWriter) SetCredentials(context.Context, iamdomain.CredentialSet) (stat
 }
 
 func (stubWriter) SetPassword(context.Context, iamdomain.PasswordSet) (statelog.Result, error) {
+	return applied(statelog.Position{}), nil
+}
+
+func (stubWriter) SetIssuerLink(context.Context, iamdomain.IssuerLinkEdit) (statelog.Result, error) {
 	return applied(statelog.Position{}), nil
 }
 

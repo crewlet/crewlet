@@ -15,6 +15,13 @@ export const DESKTOP_METHODS = [
   "browser.end",
   "browser.handoff",
   "file.taken",
+  "file.hold",
+  "file.list",
+  "file.get",
+  "file.export",
+  "appearance.set",
+  "browser.show",
+  "browser.request",
 ] as const;
 export type DesktopMethod = (typeof DESKTOP_METHODS)[number];
 
@@ -26,6 +33,7 @@ export const DESKTOP_EVENTS = [
   "browser.changed",
   "browser.stopped",
   "file.received",
+  "file.released",
   "layout.changed",
 ] as const;
 export type DesktopEvent = (typeof DESKTOP_EVENTS)[number];
@@ -132,8 +140,61 @@ export interface MethodArgs {
    * pass a check, type a secret. Resolves when they press Continue.
    */
   "browser.handoff": { scopeId?: string; kind: "sign-in" | "verify" | "other"; message: string };
-  /** The dashboard put a `file.received` file into a field; the app drops its own copy. */
+  /** The dashboard saved a `file.received` file where it belongs; the app drops its own copy. */
   "file.taken": { fileId: string };
+  /**
+   * The dashboard keeps a `file.received` file for a later step (a form the
+   * person saves next): the app keeps its private copy until `file.taken`, and
+   * saves it to Downloads only [FILE_HOLD_MS] after it arrived or when the app
+   * quits, instead of after [FILE_TAKE_MS].
+   */
+  "file.hold": { fileId: string };
+  /** The files the app holds for this engine now, so a reloaded dashboard finds them again. */
+  "file.list": Record<string, never>;
+  /** A held file's contents again, for a dashboard that lost them (a reload). */
+  "file.get": { fileId: string };
+  /** Saves a copy of a held file to the person's Downloads folder now; the app keeps holding it. */
+  "file.export": { fileId: string };
+  /**
+   * The dashboard's look, so the app's own window, browser panel and title
+   * bar match it: the mode (`system` follows the computer) and the kit theme's
+   * id (`data-palette`), as the dashboard writes them.
+   */
+  "appearance.set": Appearance;
+  /** Brings the browser forward as it is, without loading anything. */
+  "browser.show": Record<string, never>;
+  /**
+   * Asks to use the browser on one site, outside a plan step: the person
+   * answers in the app (allow once, always for this site, or no), never in a
+   * page. Allowed, the browser opens `url` and the answer is a scope on that
+   * site only, with the same rules as a plan step's (risky steps always ask).
+   * A site the person always allows is granted without asking again; they
+   * take it back under Manage allowed sites. `untrusted` says the request
+   * follows text read from a web page: the app then asks even for a site the
+   * person always allows, and shows the full address. A request for the site
+   * of the step in progress returns that step without a question, since a
+   * step there may open any of its addresses anyway.
+   */
+  "browser.request": { url: string; reason: string; untrusted?: boolean };
+}
+
+/** A dashboard's look: light, dark or the computer's, and a kit theme by its id. */
+export interface Appearance {
+  mode: "light" | "dark" | "system";
+  palette: string;
+}
+
+/** A file the app holds for a dashboard: what it is, and until when it is held before it goes to Downloads. */
+export interface HeldFile {
+  fileId: string;
+  scopeId: string;
+  name: string;
+  mime: string;
+  size: number;
+  /** When the app stops holding it, in milliseconds since the epoch. */
+  until: number;
+  /** The copy the app saved in the person's Downloads folder when it arrived, by name; null when none could be saved. */
+  savedAs: string | null;
 }
 
 export interface MethodResults {
@@ -149,19 +210,32 @@ export interface MethodResults {
   "browser.end": { ended: true };
   "browser.handoff": { done: true };
   "file.taken": { taken: true };
+  "file.hold": { held: true; until: number };
+  "file.list": { files: HeldFile[] };
+  "file.get": HeldFile & { data: string };
+  "file.export": { saved: true; name: string };
+  "appearance.set": { applied: true };
+  "browser.show": { shown: true };
+  "browser.request": { scopeId: string; site: string; always: boolean };
 }
 
 export interface EventPayloads {
   "ask.open": { source: "shortcut" | "menu" };
   "notification.click": { tag: string | null };
   "pin.captured": PinCapture;
-  /** The page changed. The address and title only while this engine may read the site. */
+  /**
+   * The page changed. The address and title only while this engine may read
+   * the site. `waiting` is the person's turn in the browser: a step there
+   * waits for them to allow it (`approval`) or a hand-off waits for Continue
+   * (`handoff`). An older app leaves it out.
+   */
   "browser.changed": {
     open: boolean;
     url: string | null;
     title: string | null;
     loading: boolean;
     scopeId: string | null;
+    waiting?: "approval" | "handoff" | null;
   };
   /** The person pressed Stop or closed the browser; the scope is over. */
   "browser.stopped": { scopeId: string; reason: "stop" | "closed" };
@@ -169,8 +243,11 @@ export interface EventPayloads {
    * A file a step of the scope downloaded, after the person approved it. Given
    * to the dashboard only, so it can go straight into the form that needs it;
    * it must never reach the assistant. At most 10 MB. The dashboard calls
-   * `file.taken` once the file is in a field; otherwise the app saves it to the
-   * person's Downloads folder after 15 seconds, so it is never lost.
+   * `file.taken` once the file is saved where it belongs, or `file.hold` while
+   * it keeps the file for a later step; until then the app keeps its copy. The
+   * app also saves a copy to the person's Downloads folder as the file arrives
+   * (`savedAs`, null when it could not), so the person always has it; the held
+   * copy goes after [FILE_TAKE_MS] (held: [FILE_HOLD_MS]) or when the app quits.
    */
   "file.received": {
     scopeId: string;
@@ -179,6 +256,17 @@ export interface EventPayloads {
     mime: string;
     size: number;
     data: string;
+    savedAs: string | null;
+  };
+  /**
+   * The app no longer holds a file: the dashboard took it (`taken`), or it went
+   * to Downloads (`downloads`, under `savedAs`, the name there).
+   */
+  "file.released": {
+    fileId: string;
+    name: string;
+    reason: "taken" | "downloads";
+    savedAs: string | null;
   };
   /** The window's layout, so the dashboard can fold its sidebar while the browser is open. */
   "layout.changed": { browserOpen: boolean; dashboardWidth: number; browserWidth: number };
@@ -193,8 +281,10 @@ export type DesktopPermission = "granted" | "prompt" | "denied";
  * - `activation`: the method needs a click or key press first.
  * - `denied`: the person said no, or a rule forbids it (typing into a password field).
  * - `unavailable`: not possible right now (the browser is closed).
- * - `stale`: the snapshot is spent or the page moved; read it again.
- * - `cancelled`: the person closed the prompt without answering.
+ * - `stale`: the snapshot is spent or the page moved; read it again. For
+ *   `file.taken`, the file is no longer held.
+ * - `cancelled`: the person closed the prompt without answering, or the plan
+ *   step is over (Stop, `browser.end`, or the panel closed); do not retry.
  * - `failed`: anything else.
  */
 export type DesktopErrorCode =
@@ -234,16 +324,24 @@ export interface CrewletDesktop {
   on<E extends DesktopEvent>(event: E, handler: (payload: EventPayloads[E]) => void): () => void;
 }
 
-/** Methods that need a click or key press in the page just before the call. */
+/**
+ * Methods that need a click or key press in the page just before the call.
+ * `browser.begin` is not among them: the app asks the person itself before a
+ * step starts, which is the consent, so a plan the person started can begin
+ * its next step without another press.
+ */
 export const NEEDS_ACTIVATION: ReadonlySet<DesktopMethod> = new Set<DesktopMethod>([
   "external.open",
   "browser.open",
   "page.pin",
-  "browser.begin",
+  "browser.show",
 ]);
 
 /** How long the app waits for `file.taken` before it saves the file to Downloads. */
 export const FILE_TAKE_MS = 15_000;
+
+/** How long after it arrived the app keeps a file the dashboard holds (`file.hold`) before Downloads. */
+export const FILE_HOLD_MS = 30 * 60_000;
 
 /** The largest file `file.received` carries, in bytes. */
 export const MAX_HANDOFF_BYTES = 10 * 1024 * 1024;

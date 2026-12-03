@@ -27,8 +27,8 @@ func browserCall(t *testing.T, f *approvaltest.Fleet, owner iam.Principal) uuid.
 	p := f.Propose(t, owner, func(d *proposal.Draft) {
 		d.Tool, d.Act, d.Scope = "browser_read", "", wire.ScopeBrowser
 		d.Preview.SourceRevision, d.PageRevision = "", browserScope
-		d.Preview.Request = exec.Request{Method: proposal.BrowserMethod,
-			Path: proposal.BrowserActionPath + string(wire.BrowserRead), Body: []byte(`{"outline":true}`)}
+		d.Preview.Request = exec.Request{Method: wire.BrowserMethod,
+			Path: wire.BrowserActionPath + string(wire.BrowserRead), Body: []byte(`{"outline":true}`)}
 	})
 	p.State, p.DecidedAt = wire.ProposalApproved, f.Now()
 	f.Store.Put(p)

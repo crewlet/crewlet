@@ -2,8 +2,11 @@ package sandbox
 
 import (
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
 )
@@ -41,8 +44,10 @@ func CapReads(box Sandbox, n int) Sandbox {
 		b.readCap = n
 	case *containerBox:
 		b.readCap = n
+	case *remoteBox:
+		b.readCap = n
 	default:
-		panic(fmt.Sprintf("CapReads: %T is not a local box", box))
+		panic(fmt.Sprintf("CapReads: %T is not a local or remote box", box))
 	}
 	return box
 }
@@ -60,8 +65,24 @@ func ReadLimit(box Sandbox) int {
 		return readLimit(b.readCap)
 	case *containerBox:
 		return readLimit(b.readCap)
+	case *remoteBox:
+		return readLimit(b.readCap)
 	case *FakeSandbox:
 		return b.ReadCap()
 	}
 	panic(fmt.Sprintf("ReadLimit: %T reads by no cap this package holds", box))
+}
+
+// ShortenBoxServiceBudgets sets s's bookkeeping and header budgets, so a test
+// of a service that hangs ends in milliseconds.
+func ShortenBoxServiceBudgets(s *BoxService, call, header time.Duration) {
+	s.callBudget, s.headerBudget = call, header
+}
+
+// DirectPlainHTTP is [directPlainHTTP], for a test of the proxy it leaves.
+func DirectPlainHTTP(t *http.Transport) { directPlainHTTP(t) }
+
+// BoxServiceProxy is the proxy s's client would send req through.
+func BoxServiceProxy(s *BoxService, req *http.Request) (*url.URL, error) {
+	return s.client.Transport.(*http.Transport).Proxy(req)
 }

@@ -58,7 +58,7 @@ func Schema(tier Tier) ([]byte, error) {
 	case TierBootstrap:
 		root = reflect.TypeOf(Bootstrap{})
 		title = "Crewlet bootstrap config (Tier A)"
-		id = "https://docs.crewlet.ai/engine/latest/schema/bootstrap.schema.json"
+		id = "https://docs.crewlet.com/engine/latest/schema/bootstrap.schema.json"
 		g = newSchemaGen(true)
 		rules = g.bootstrapRules()
 		// An empty Tier A file is a node running on every default, and
@@ -67,7 +67,7 @@ func Schema(tier Tier) ([]byte, error) {
 	case TierCompany:
 		root = reflect.TypeOf(Company{})
 		title = "Crewlet company config (Tier B)"
-		id = "https://docs.crewlet.ai/engine/latest/schema/company.schema.json"
+		id = "https://docs.crewlet.com/engine/latest/schema/company.schema.json"
 		g = newSchemaGen(false)
 		rules = companyRules()
 		// A company needs at least a name, and ParseCompanyNode refuses an
@@ -348,7 +348,20 @@ func (g *schemaGen) structSchema(t reflect.Type, secret bool) map[string]any {
 	if len(required) > 0 {
 		out["required"] = required
 	}
+	maps.Copy(out, structRules[t])
 	return out
+}
+
+// structRules are what a type's fields cannot say one at a time.
+var structRules = map[reflect.Type]map[string]any{
+	// Exactly one of the value and its digest, in an entry that is written.
+	reflect.TypeFor[APIToken](): {
+		"if": map[string]any{"type": "object"},
+		"then": map[string]any{"oneOf": []any{
+			map[string]any{"required": []any{"token"}, "not": map[string]any{"required": []any{"token_sha256"}}},
+			map[string]any{"required": []any{"token_sha256"}, "not": map[string]any{"required": []any{"token"}}},
+		}},
+	},
 }
 
 // ref registers a named struct in $defs and returns a reference to it —

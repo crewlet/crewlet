@@ -19,13 +19,29 @@
  * the run chip says nothing the indicator already says: it is drawn from the
  * first step, and stays closed while the turn runs, its steps one press away.
  *
+ * A TURN WORKED IN THE DESKTOP BROWSER IS ITS PLAN STEP'S (ADR-0186): no
+ * bubble and no turn of its own here; the step draws it.
+ *
+ * EVERY CARD THE ENGINE DREW IS DRAWN. Which links an answer carries is the
+ * engine's decision alone (it draws none for a target the active plan's
+ * current step carries, and tells the model so), so the model's words about
+ * what is on screen are always about what is drawn here. Every set of cards,
+ * a browser run's included, is drawn through `Answer` (`reads.tsx`), the one
+ * place that splits the reads, which are chips, from the cards.
+ *
+ * ONE TURN THAT CANNOT BE DRAWN COSTS THAT TURN ([TurnBoundary]): it says so,
+ * with Try again and its details to copy, and the rest of the conversation
+ * stays usable.
+ *
  * THE THREAD IS A LOG WITH ITS LIVE REGION OFF: a streaming answer is not
  * read out token by token. What is announced, once, through the one polite
  * announcer, is each transition a reader acts on: an answer ready, a change
  * waiting on them, a turn stopped.
  */
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { keepFilesOf } from "~/lib/desktop/handoff.ts";
+import { runNeedsYou } from "./plan.tsx";
 import {
   Callout,
   CopyButton,
@@ -49,13 +65,17 @@ import type {
   AssistantTurnMode,
 } from "~/contract/assistant.ts";
 import { fmtDateTime } from "~/lib/format.ts";
+import { DrawFailed, RecoveringBoundary } from "../../boundaries.tsx";
 import { LimitCallout, LimitRemedy } from "~/components/LimitRemedy.tsx";
 import { remedyOf } from "~/protocol/remedy.ts";
 import {
   ActionReceipt,
   CardBlock,
   ReplyProse,
+  RunInStep,
+  otherStepsChipOf,
   runChipOf,
+  stepListOf,
   stepsOf,
   thinkingOf,
   threadPlansOf,
@@ -66,7 +86,14 @@ import { locksTheBox, refusalLines } from "./bounce.ts";
 import { SentAttachments } from "./files.tsx";
 import { Answer } from "./reads.tsx";
 import { changedNothing } from "./pageActions.ts";
-import { isOpen, proposalOf, type ConversationView, type TurnView } from "./turn.ts";
+import {
+  isBrowserRun,
+  isBrowserTool,
+  isOpen,
+  proposalOf,
+  type ConversationView,
+  type TurnView,
+} from "./turn.ts";
 
 /** How long a reconnect may run before the drawer offers to try again by hand. */
 export const RECONNECT_PATIENCE_MS = 30_000;
@@ -205,6 +232,11 @@ function Turn({
   const chip = runChipOf(turn, now);
   const steps = stepsOf(turn, technical);
   const thinking = thinkingOf(turn, now);
+  const siteRun = !turn.browser && isBrowserRun(turn);
+  // A SITE'S RUN KEEPS THE TURN'S OTHER STEPS (a read, a prepared change) in
+  // a chip of their own beside what the browser did; the run's state is the
+  // site's alone.
+  const others = siteRun ? turn.steps.filter((s) => !isBrowserTool(s.tool)) : null;
   // EACH ANSWER'S CARDS ARE ONE ARRAY while the turn's cards are, so an
   // answer works out its reads and its mentions once per change of its cards,
   // never on every render (a running turn's clock renders it every second).
@@ -269,6 +301,17 @@ function Turn({
         >
           {refusalLines(turn, inBox, now)}
         </LimitCallout>
+      ) : siteRun && others ? (
+        // A SITE THE PERSON ALLOWED (ADR-0187) is drawn as a plan step's run
+        // is: what it needs, its page and what it did, in the turn itself.
+        <>
+          {others.length > 0 ? (
+            <RunChip {...otherStepsChipOf(others, turn.phase)} defaultOpen={false}>
+              <StepList label="Steps" steps={stepListOf(others, technical)} />
+            </RunChip>
+          ) : null}
+          <RunInStep turn={turn} on={on} plans={plans} inPlan={false} />
+        </>
       ) : turn.steps.length > 0 ? (
         <RunChip state={chip.state} title={chip.title} meta={chip.meta} defaultOpen={false}>
           {steps.length > 0 ? <StepList label="Steps" steps={steps} /> : undefined}
@@ -297,7 +340,9 @@ function Turn({
       ))}
       {/* ONE ELEMENT FOR THE WHOLE RUN, in a slot of its own, so its status
           region is announced once and only its words change. */}
-      {thinking ? <ThinkingIndicator status={thinking.status} /> : null}
+      {thinking && !siteRun ? (
+        <ThinkingIndicator status={thinking.status} elapsed={thinking.elapsed} />
+      ) : null}
       {turn.phase === "stopped" ? (
         <ReplyProse text={`Stopped. ${consequenceOf(turn)}`} dimmed />
       ) : null}
@@ -339,6 +384,92 @@ function Turn({
         </Inline>
       ) : null}
     </>
+  );
+}
+
+/**
+ * What of a browser run its step does not draw, with no bubble and no run
+ * chip: its other cards (a plan it revised, a record it read). A run of a
+ * replaced plan has no step to draw it, so it is drawn here whole, its Your
+ * turn and its changes.
+ *
+ * ITS CARDS GO THROUGH `Answer`, as a turn's do: a read the run made is a chip
+ * on the Also looked up line, never a card (`CardBlock` refuses one).
+ */
+function RunCards({
+  turn,
+  on,
+  opened,
+  plans,
+}: {
+  turn: TurnView;
+  on: CardHandlers;
+  opened: ReadonlySet<string>;
+  plans: ThreadPlans;
+}) {
+  const inStep = turn.browser?.plan_id === plans.active;
+  const others = useMemo(() => turn.cards.filter((c) => proposalOf(c) === null), [turn.cards]);
+  const card = (event: AssistantCardEvent) => (
+    <CardBlock
+      key={event.card_id}
+      event={event}
+      local={undefined}
+      on={on}
+      opened={opened.has(event.card_id)}
+      plans={plans}
+    />
+  );
+  return (
+    <>
+      {inStep || !runNeedsYou(turn) ? null : <RunInStep turn={turn} on={on} plans={plans} />}
+      {others.length > 0 ? (
+        <Answer text="" dimmed={false} cards={others} card={card} on={on} />
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * One turn's own boundary: a turn that throws is drawn as its question and a
+ * sentence saying its answer could not be shown, with Try again and its
+ * details to copy. A new card or a new phase is a fresh chance to draw it;
+ * the clock is not, so a turn that throws is not redrawn every second.
+ */
+function TurnBoundary({
+  turn,
+  bubble,
+  children,
+}: {
+  turn: TurnView;
+  /** Whether the turn draws its question: every turn but a browser run its plan step draws. */
+  bubble: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <RecoveringBoundary
+      className="ask-turn"
+      resetKey={`${turn.key}/${turn.phase}/${turn.cards.length}/${turn.replies.length}`}
+      fallback={(error, retry) => (
+        <>
+          {bubble ? <MessageBubble from="self">{turn.question}</MessageBubble> : null}
+          <DrawFailed
+            title={bubble ? "This answer could not be shown" : "This step's run could not be shown"}
+            error={error}
+            alert={false}
+            actions={
+              <Button size="small" variant="secondary" onClick={retry}>
+                Try again
+              </Button>
+            }
+          >
+            The rest of the conversation still works. If this keeps happening, copy the details for
+            a report.
+          </DrawFailed>
+        </>
+      )}
+    >
+      {children}
+    </RecoveringBoundary>
   );
 }
 
@@ -419,28 +550,51 @@ export function Thread({
   technical = false,
 }: ThreadProps) {
   useAnnouncements(view);
-  // A PLAN IS DRAWN AT ITS LATEST REVISION, and approves through the thread's proposal cards.
-  const plans = useMemo(() => threadPlansOf(view.turns.flatMap((t) => t.cards)), [view.turns]);
+  // A PLAN IS DRAWN AT ITS LATEST REVISION, approves through the thread's
+  // proposal cards, and draws its steps' browser runs.
+  const plans = useMemo(
+    () =>
+      threadPlansOf(
+        view.turns.flatMap((t) => t.cards),
+        view.turns,
+      ),
+    [view.turns],
+  );
+  // A FILE HELD FOR A PLAN'S STEP goes with that plan: another conversation,
+  // or a newer plan in this one, lets it go.
+  const conversation = view.id;
+  const active = plans.active;
+  useEffect(() => keepFilesOf(conversation, active), [conversation, active]);
   const reconnecting = view.stream === "reconnecting";
   const patient =
     view.reconnectingSince !== null && now - view.reconnectingSince > RECONNECT_PATIENCE_MS;
   return (
     <>
       <AuditReads reads={view.auditReads} />
-      {view.turns.map((turn) => (
-        <Turn
-          key={turn.key}
-          turn={turn}
-          now={now}
-          on={on}
-          opened={opened}
-          plans={plans}
-          onRetry={onRetry}
-          retryDisabledReason={retryDisabledReason}
-          inBox={turn.key === inBox}
-          technical={technical}
-        />
-      ))}
+      {view.turns.map((turn) => {
+        // THE STEP DRAWS ITS RUN, where the thread holds its plan; any other
+        // card the run drew (a plan it revised) stays where it came.
+        const inStep = turn.browser !== undefined && plans.latest.has(turn.browser.plan_id);
+        return (
+          <TurnBoundary key={turn.key} turn={turn} bubble={!inStep}>
+            {inStep ? (
+              <RunCards turn={turn} on={on} opened={opened} plans={plans} />
+            ) : (
+              <Turn
+                turn={turn}
+                now={now}
+                on={on}
+                opened={opened}
+                plans={plans}
+                onRetry={onRetry}
+                retryDisabledReason={retryDisabledReason}
+                inBox={turn.key === inBox}
+                technical={technical}
+              />
+            )}
+          </TurnBoundary>
+        );
+      })}
       {reconnecting ? (
         <Callout
           variant="info"

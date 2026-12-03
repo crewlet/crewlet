@@ -1,11 +1,13 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -20,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // plan answers a plan tool's call: a setup plan started, or a goal plan
@@ -32,6 +35,10 @@ func (s *surface) plan(ctx context.Context, tool catalog.Tool, args map[string]a
 		return s.composePlan(ctx, tool, args, true)
 	case catalog.DoPlanStepTool:
 		return s.doPlanStep(ctx, tool, args)
+	case catalog.PlanReopenTool:
+		return s.reopenPlanStep(ctx, tool, args)
+	case catalog.AdjustPlanTool:
+		return s.adjustPlan(ctx, tool, args)
 	}
 	return s.startPlan(ctx, tool, args)
 }
@@ -57,6 +64,10 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 		Said: s.personSaid(t), Taint: s.t.taint(), Binder: &binder{s: s, values: map[string]outside.Values{}}}
 	var card wire.PlanCard
 	var state assistantdomain.PlanState
+	// THE STEPS A REVISION ADDS OR CHANGES, which wait for the person's press
+	// where it lands on a running plan: their choice took the plan as it
+	// stood (ADR-0186).
+	var changed []string
 	if !revising {
 		card, err = plan.Compose(ctx, goal)
 	} else {
@@ -66,35 +77,205 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 			err = fmt.Errorf("%w: %q is no goal plan of this conversation; revise one by its id as "+
 				"its result named it", plan.ErrStep, named)
 		} else {
+			// A PLAN NAMED IS A PLAN TOLD: its taint labels this turn, and so
+			// the revision, whatever plan is on the card.
+			s.t.toldOf(prev.Taint)
+			goal.Taint = s.t.taint()
 			goal.ID, goal.Title, state = prev.PlanID, prev.Title, t.Plans[prev.PlanID]
+			goal.Retired = plan.Retired(t, prev.PlanID)
 			if prev, err = s.t.svc.evaluate(ctx, s.t.read, t, prev, state); err == nil {
-				card, err = plan.Revise(ctx, prev, goal, catalog.Args(args).String("reason"))
+				card, err = plan.Revise(ctx, prev, goal, plainText(catalog.Args(args).String("reason")))
+			}
+			card = plan.DroppedSince(prev, card, state.Proceeded)
+			if err == nil {
+				changed = plan.ChangedSince(prev, card)
 			}
 		}
 	}
 	if err == nil {
-		card, err = s.t.svc.evaluate(ctx, s.t.read, t, card, state)
+		card, err = s.settledCard(ctx, t, card, state)
 	}
+	if err != nil {
+		return s.notPlanned(ctx, step, "Not planned", err)
+	}
+	card = s.drawPlan(ctx, step, "Plan ready", card, revising, changed)
+	return toolloop.ToolResult{Output: "A plan card is shown to the person; the plan's id is " +
+		card.PlanID.String() + ". " + plan.Said(card) + "\n" + plan.Next(card, s.t.asked(card)) +
+		"\nSay in a sentence where it stands and its " +
+		"next step by its title; never list the steps. When the next step is a change, prepare it " +
+		"with do_plan_step, unless the plan says it waits for the person's press; every other " +
+		"step is the person's, and the card shows them how."}, nil
+}
+
+// settledCard is card evaluated at state, as the person reads it now, and
+// held to the card's own rules.
+func (s *surface) settledCard(ctx context.Context, t assistantdomain.Transcript, card wire.PlanCard,
+	state assistantdomain.PlanState) (wire.PlanCard, error) {
+
+	card, err := s.t.svc.evaluate(ctx, s.t.read, t, card, state)
 	if err == nil {
 		err = (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate()
 	}
-	if err != nil {
-		if ctx.Err() != nil {
-			s.t.stepEnd(ctx, step, wire.StepStopped, "Stopped", nil, 0, 0)
-			return toolloop.ToolResult{}, context.Cause(ctx)
-		}
-		message := redact.Secrets(err.Error())
-		s.t.stepEnd(ctx, step, wire.StepRefused, "Not planned", &wire.Refusal{Code: cards.CodeInvalidCall,
-			Message: message}, 0, 0)
-		return failed(mcp.Classify(mcp.RefusalInvalid, err), "Refused, so no plan is shown: "+message+
-			". Correct every fault and call it again."), nil
+	return card, err
+}
+
+// notPlanned ends a plan tool's step refused for err, every fault named for
+// the model to correct, or stopped where the turn was.
+func (s *surface) notPlanned(ctx context.Context, step stepClock, summary string, err error) (toolloop.ToolResult, error) {
+	if ctx.Err() != nil {
+		s.t.stepEnd(ctx, step, wire.StepStopped, "Stopped", nil, 0, 0)
+		return toolloop.ToolResult{}, context.Cause(ctx)
 	}
-	s.t.stepEnd(ctx, step, wire.StepDone, "Plan ready", nil, 0, 0)
-	s.t.emitCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &card}, nil)
-	return toolloop.ToolResult{Output: "A plan card is shown to the person; the plan's id is " +
-		card.PlanID.String() + ". " + plan.Said(card) + "\nSay in a sentence where it stands and its " +
-		"next step by its title; never list the steps. When the next step is a change, prepare it " +
-		"with do_plan_step; every other step is the person's, and the card shows them how."}, nil
+	message := redact.Secrets(err.Error())
+	s.t.stepEnd(ctx, step, wire.StepRefused, summary, &wire.Refusal{Code: cards.CodeInvalidCall,
+		Message: message}, 0, 0)
+	return failed(mcp.Classify(mcp.RefusalInvalid, err), "Refused, so the plan on the card is as "+
+		"it was: "+message+". Correct every fault and call it again."), nil
+}
+
+// drawPlan ends a plan tool's step done and draws card, recording a
+// revision's changed steps on the plan as stored ([recordRevision]); it
+// answers the plan as recorded.
+func (s *surface) drawPlan(ctx context.Context, step stepClock, summary string, card wire.PlanCard,
+	revising bool, changed []string) wire.PlanCard {
+
+	s.t.stepEnd(ctx, step, wire.StepDone, summary, nil, 0, 0)
+	drawn := card
+	if s.t.drawCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &drawn}, nil) == nil && revising {
+		card = s.recordRevision(ctx, card, changed)
+	}
+	s.t.onPlan(&card)
+	return card
+}
+
+// adjustPlan answers adjust_plan: the rest of the goal plan a bound run works
+// a step of, changed from what the run found ([plan.Adjust]) and drawn and
+// recorded as a revision is, so on the running plan a step it adds or
+// changes waits for the person's press and one it drops needs none
+// (ADR-0186).
+func (s *surface) adjustPlan(ctx context.Context, tool catalog.Tool, args map[string]any) (toolloop.ToolResult, error) {
+	refuse := func(err error) (toolloop.ToolResult, error) {
+		return s.refuseBefore(ctx, tool, args, "Not adjusted", err), nil
+	}
+	if err := tool.Check(args); err != nil {
+		return refuse(err)
+	}
+	// ONE RUN, ONE CAP: a run parks on every browser call, so its adjustments
+	// are counted on its step's scope, which every segment carries.
+	s.t.mu.Lock()
+	b := s.t.browser
+	spent := b.stepBound() && b.Adjusts >= plan.MaxRevisionsPerTurn
+	if b.stepBound() && !spent {
+		b.Adjusts++
+	}
+	s.t.mu.Unlock()
+	switch {
+	case !b.stepBound():
+		return refuse(fmt.Errorf("%w: only a plan step's run in the browser adjusts its plan",
+			catalog.ErrInvalidArguments))
+	case spent:
+		return refuse(fmt.Errorf("%w: this run has adjusted its plan %d times, the most one run "+
+			"does; end the step and say what is left", catalog.ErrInvalidArguments,
+			plan.MaxRevisionsPerTurn))
+	}
+	a := catalog.Args(args)
+	change, err := optionalSteps(args["change"])
+	if err == nil {
+		var add []plan.GoalStep
+		if add, err = optionalSteps(args["add"]); err == nil {
+			return s.adjustWith(ctx, tool, args, b, plan.Adjustment{Drop: a.Strings("drop"), Change: change,
+				Add: add, After: cmp.Or(a.String("after"), b.Step), Reason: plainText(a.String("reason")),
+				Running: b.Step})
+		}
+	}
+	return refuse(fmt.Errorf("%w: %w", catalog.ErrInvalidArguments, err))
+}
+
+// adjustWith adjusts b's plan by adj, read as it stands now.
+func (s *surface) adjustWith(ctx context.Context, tool catalog.Tool, args map[string]any,
+	b *browserScope, adj plan.Adjustment) (toolloop.ToolResult, error) {
+
+	t, err := s.t.svc.transcripts.Transcript(ctx, s.t.person.ID, s.t.conversation)
+	if err != nil {
+		return toolloop.ToolResult{}, err
+	}
+	step := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
+	prev := plan.LatestGoal(t, b.Plan.String())
+	switch {
+	case prev.Revision == 0:
+		return s.notPlanned(ctx, step, "Not adjusted", fmt.Errorf("%w: this step's plan is a "+
+			"setup plan, which is the integration's own and is never adjusted", plan.ErrStep))
+	case plan.Active(t) != b.Plan:
+		return s.notPlanned(ctx, step, "Not adjusted", fmt.Errorf("%w: a newer plan replaced "+
+			"this one", plan.ErrStep))
+	}
+	// A PLAN NAMED IS A PLAN TOLD: its taint labels this turn, and the run's
+	// own page read labels the adjustment.
+	s.t.toldOf(prev.Taint)
+	goal := plan.Goal{ID: prev.PlanID, Title: prev.Title, Said: s.personSaid(t), Taint: s.t.taint(),
+		Binder: &binder{s: s, values: map[string]outside.Values{}}, Retired: plan.Retired(t, prev.PlanID)}
+	state := t.Plans[prev.PlanID]
+	var card wire.PlanCard
+	var changed []string
+	if prev, err = s.t.svc.evaluate(ctx, s.t.read, t, prev, state); err == nil {
+		card, err = plan.Adjust(ctx, prev, goal, adj)
+	}
+	card = plan.DroppedSince(prev, card, state.Proceeded)
+	if err == nil {
+		changed = plan.ChangedSince(prev, card)
+		card, err = s.settledCard(ctx, t, card, state)
+	}
+	if err != nil {
+		return s.notPlanned(ctx, step, "Not adjusted", err)
+	}
+	card = s.drawPlan(ctx, step, "Plan adjusted", card, true, changed)
+	applies := "Nothing it removed waits on the person, and the plan goes on by itself after this step."
+	if len(changed) > 0 {
+		applies = "The steps it added or changed (" + words.And(changed) + ") wait for the " +
+			"person's Continue before the plan works them."
+	}
+	return toolloop.ToolResult{Output: "The plan on the card is adjusted: " + plan.Said(card) + "\n" +
+		applies + " Go on with this step and end it with browser_end."}, nil
+}
+
+// optionalSteps decodes a list of steps a call may leave out.
+func optionalSteps(raw any) ([]plan.GoalStep, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	return plan.StepsOf(raw)
+}
+
+// recordRevision records card, a revision of a goal plan whose card the
+// transcript now holds, on the plan as stored: a choice of mode made on an
+// earlier revision is refused from then on, and where the stored plan runs
+// on a choice made before this revision, the steps it changed wait for the
+// person's press (ADR-0186). It answers card with the plan as recorded; a
+// record that fails is logged, and the dashboard still holds those steps.
+func (s *surface) recordRevision(ctx context.Context, card wire.PlanCard, changed []string) wire.PlanCard {
+	var stored *assistantdomain.PlanState
+	// ONE OPERATION PER REVISION, so a second revision in the same turn is
+	// recorded rather than taken for the first one sent again.
+	w := s.t.write().Step("plan", card.PlanID.String(), "revise", strconv.Itoa(card.Revision))
+	err := s.t.svc.records.MovePlan(ctx, w, s.t.conversation, card.PlanID,
+		func(st *assistantdomain.PlanState) error {
+			st.Revision = max(st.Revision, card.Revision)
+			if st.Mode == wire.PlanAuto && st.Proceeded < card.Revision {
+				plan.Hold(st, changed...)
+			}
+			kept := plan.CloneState(*st)
+			stored = &kept
+			return nil
+		})
+	if err != nil {
+		s.t.svc.log.WarnContext(ctx, "assistant_record_failed", "turn", s.t.id, "record", "plan revision",
+			"error", redact.Secrets(err.Error()),
+			"detail", "the revision's card is drawn; the steps it changed are held by the dashboard alone")
+	}
+	if stored == nil {
+		return card
+	}
+	return withStored(card, *stored)
 }
 
 // personSaid is everything the person wrote in the conversation, this
@@ -136,6 +317,8 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 	if card.Revision == 0 {
 		return refuse("%q is no goal plan of this conversation", a.String("plan"))
 	}
+	// A PLAN NAMED IS A PLAN TOLD: its taint labels the change it prepares.
+	s.t.toldOf(card.Taint)
 	state := t.Plans[card.PlanID]
 	card, err = s.t.svc.evaluate(ctx, s.t.read, t, card, state)
 	if err != nil {
@@ -153,6 +336,13 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 		return refuse("%q is %s; prepare only the plan's next change", step.Title, step.State)
 	case step.Change.ProposalState != "" && !step.Change.ProposalState.Settled():
 		return refuse("%q is already proposed and waits on the person", step.Title)
+	case step.AwaitsPress:
+		// A STEP HELD FOR THE PERSON'S PRESS (ADR-0186) is prepared only once
+		// they press on it, which lifts the hold.
+		return refuse("%q waits for the person's own press of “%s” on the card: it was made "+
+			"current again, or added or changed by a revision, after they chose “%s”, so its "+
+			"change is prepared only at that press; name it", step.Title, wire.PlanLabelPrepare,
+			wire.PlanLabelAuto)
 	}
 	change, offered := s.byName[step.Change.Tool]
 	if !offered {
@@ -160,7 +350,7 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 	}
 	move := func(ctx context.Context, apply func(*assistantdomain.PlanState)) error {
 		return s.t.svc.records.MovePlan(ctx, s.t.write().Step("plan", step.ID), s.t.conversation,
-			card.PlanID, apply)
+			card.PlanID, func(st *assistantdomain.PlanState) error { apply(st); return nil })
 	}
 	return s.proposeFor(ctx, change, step.Change.Args, &planStepHooks{
 		prepared: func(ctx context.Context, proposal uuid.UUID) error {
@@ -179,6 +369,91 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 			})
 		},
 	})
+}
+
+// reopenPlanStep makes a done step of the conversation's active plan current
+// again through the person's own reopen move ([Service.movePlan]), under the
+// turn's operation, and tells the model how the step is worked now. A turn
+// that has read text from outside the company, or is told or names a plan
+// such text shaped, is refused (ADR-0186): what a page or a vendor wrote never
+// reopens a step, and the person's own press on the card still does.
+func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args map[string]any) (toolloop.ToolResult, error) {
+	refuse := func(format string, v ...any) (toolloop.ToolResult, error) {
+		return s.refuseBefore(ctx, tool, args, "Not reopened",
+			fmt.Errorf("%w: "+format, append([]any{catalog.ErrInvalidArguments}, v...)...)), nil
+	}
+	if err := tool.Check(args); err != nil {
+		return s.refuseBefore(ctx, tool, args, "Not reopened", err), nil
+	}
+	t, err := s.t.svc.transcripts.Transcript(ctx, s.t.person.ID, s.t.conversation)
+	if err != nil {
+		return toolloop.ToolResult{}, err
+	}
+	card, ok := activePlanCard(t)
+	if ok {
+		s.t.toldOf(card.Card.Plan.Taint)
+	}
+	// EACH REFUSAL SAYS WHY TRULY: a page this turn read, or a plan's words.
+	press := "tell the person to press “" + wire.PlanLabelReopen + "” on the step themselves"
+	switch read, told := s.t.readOutside(), s.t.taint(); {
+	case !ok:
+		return refuse("no plan is on the card in this conversation")
+	case read != "":
+		return refuse("this turn has read text from outside the company (%s), which never "+
+			"reopens a step; %s", read, press)
+	case told != "":
+		return refuse("a plan this turn was told was written after reading text from outside "+
+			"the company (%s), so no step is reopened from a turn; %s", told, press)
+	}
+	step := catalog.Args(args).String("step")
+	clock := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
+	built, err := s.t.svc.movePlan(ctx, s.t.person, card, s.t.read, PlanReopenStep, step, "",
+		s.t.write(), true, 0)
+	if err != nil {
+		if !errors.Is(err, ErrPlanStep) {
+			s.t.stepEnd(ctx, clock, wire.StepFailed, "Not reopened", nil, 0, 0)
+			return toolloop.ToolResult{}, err
+		}
+		message := redact.Secrets(strings.TrimPrefix(err.Error(), ErrPlanStep.Error()+": "))
+		s.t.stepEnd(ctx, clock, wire.StepRefused, "Not reopened", &wire.Refusal{Code: cards.CodeInvalidCall,
+			Message: message}, 0, 0)
+		return failed(mcp.Classify(mcp.RefusalInvalid, err), "Refused, so the plan is as it was: "+
+			message+"."), nil
+	}
+	title := step
+	if st, ok := plan.Step(built, step); ok {
+		title = st.Title
+	}
+	s.t.stepEnd(ctx, clock, wire.StepDone, "Made current again", nil, 0, 0)
+	s.t.onPlan(&built)
+	return toolloop.ToolResult{Output: "“" + oneLine(title) + "” is no longer done: the plan " +
+		"cleared what it recorded of it and of every later step, and nothing outside Crewlet " +
+		"was undone. The plan on the card now: " + plan.Said(built) + "\n" +
+		plan.Next(built, s.t.asked(built)) + "\nWork the step as the plan works its current " +
+		"step: a change is prepared with do_plan_step unless the plan says it waits for the " +
+		"person's press; every other step is the person's own press on the card, which you " +
+		"name."}, nil
+}
+
+// offersReopen reports whether plan_reopen has a step to reopen on card: a
+// done one the reopen move makes current again ([wire.PlanStep.Reopenable]),
+// on a plan not stopped. Whether outside text shaped the plan is the turn's
+// taint, which gates the offer beside this.
+func offersReopen(card *wire.PlanCard) bool {
+	return card != nil && !card.Stopped && slices.ContainsFunc(card.Steps, func(s wire.PlanStep) bool {
+		return s.State == wire.PlanDone && s.Reopenable
+	})
+}
+
+// activePlanCard is the card that drew the conversation's active plan last.
+func activePlanCard(t assistantdomain.Transcript) (assistantdomain.Card, bool) {
+	id := plan.Active(t)
+	for i := len(t.Cards) - 1; i >= 0; i-- {
+		if p := t.Cards[i].Card.Plan; p != nil && p.PlanID == id && id != uuid.Nil {
+			return t.Cards[i], true
+		}
+	}
+	return assistantdomain.Card{}, false
 }
 
 // alreadySo ends a plan step's preparation whose preview found nothing to
@@ -371,6 +646,13 @@ func (b *binder) Bound(ctx context.Context, kind, value string) bool {
 	pages := vendor.Built(values)
 	page, ok := vendor.Parse(value, values)
 	return ok && len(pages) > 0 && page.URL != pages[0].URL
+}
+
+// Upload implements [plan.Binder]: where step's page takes a file kind's
+// vendor gives, as the person reads that page's setup.
+func (b *binder) Upload(ctx context.Context, kind string, step wire.PlanStep) (string,
+	*wire.PlanBrowserIdentity, bool) {
+	return b.s.t.svc.uploadOf(ctx, b.s.t.read, kind, step)
 }
 
 // Available implements [plan.Binder]: a wait needs the engine's watches,

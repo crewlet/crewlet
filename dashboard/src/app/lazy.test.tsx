@@ -867,8 +867,12 @@ describe("the split", () => {
   // only the workspace's screens, the editors and the page runtime read. The
   // frame's half is `contract/artifacts.ts`, held below to what the entry
   // reads.
+  // AND AN AGENT'S ACCESS AT A VENDOR (`lib/seatAccess/`), which the Agents
+  // tab, an agent's page and the assistant's plan step share.
   const SCREEN_ONLY = [
     "lib/artifacts/api.ts",
+    "lib/seatAccess/api.ts",
+    "lib/seatAccess/identitySave.ts",
     "app/palette/Palette.tsx",
     "app/assistant/chunk/index.ts",
     "app/assistant/chunk/Drawer.tsx",

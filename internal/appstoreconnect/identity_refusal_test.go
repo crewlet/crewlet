@@ -68,9 +68,9 @@ func TestApplesRefusalsSayWhoActsAndWhere(t *testing.T) {
 func TestAnUnsignedAgreementFailsTheFirstStep(t *testing.T) {
 	t.Parallel()
 	rig := newIdentityRig(t, "operate")
-	rig.apple.roles["7KQ4M2ZX9P"] = appstoreconnect.RoleAppManager
+	rig.apple.roles["TESTKEY001"] = appstoreconnect.RoleAppManager
 	rig.apple.fixed = map[string]answer{"*": {http.StatusForbidden, agreementBody}}
-	kept, err := rig.keep(t, p8(t), "AuthKey_7KQ4M2ZX9P.p8", nil, "operate")
+	kept, err := rig.keep(t, p8(t), "AuthKey_TESTKEY001.p8", nil, "operate")
 	if err != nil {
 		t.Fatalf("Apple's refusal came back as a fault: %v", err)
 	}
@@ -104,9 +104,9 @@ func TestAnAnswerThatSaysNothingOfTheRoleIsLeftOut(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			rig := newIdentityRig(t, "operate")
-			rig.apple.roles["7KQ4M2ZX9P"] = appstoreconnect.RoleAppManager
+			rig.apple.roles["TESTKEY001"] = appstoreconnect.RoleAppManager
 			rig.apple.fixed = map[string]answer{"/v1/apps/111/accessibilityDeclarations": c.fixed}
-			kept, err := rig.keep(t, p8(t), "AuthKey_7KQ4M2ZX9P.p8", nil, "operate")
+			kept, err := rig.keep(t, p8(t), "AuthKey_TESTKEY001.p8", nil, "operate")
 			if err != nil || kept.Check.Status != seataccess.IdentityReady || kept.Check.Role != "App Manager" {
 				t.Fatalf("check %+v, %v", kept.Check, err)
 			}
@@ -136,16 +136,16 @@ func TestSeveralRolesAreKeptOnlyWhereEachFits(t *testing.T) {
 		said   string
 	}{
 		{"read", seataccess.IdentityReady, "holds the App Manager or Developer role"},
-		{"operate", seataccess.IdentityWrongRole, "Apple's answers leave key 7KQ4M2ZX9P's role as one of App " +
+		{"operate", seataccess.IdentityWrongRole, "Apple's answers leave key TESTKEY001's role as one of App " +
 			"Manager or Developer, which Crewlet cannot tell apart, and not every one of them fits this agent's level."},
 	} {
 		t.Run(c.level, func(t *testing.T) {
 			t.Parallel()
 			rig := newIdentityRig(t, c.level)
-			rig.apple.roles["7KQ4M2ZX9P"] = appstoreconnect.RoleAppManager
+			rig.apple.roles["TESTKEY001"] = appstoreconnect.RoleAppManager
 			rig.apple.fixed = map[string]answer{"/v1/apps/111/webhooks": {http.StatusNotFound,
 				`{"errors": [{"status": "404", "code": "NOT_FOUND"}]}`}}
-			kept, err := rig.keep(t, p8(t), "AuthKey_7KQ4M2ZX9P.p8", nil, c.level)
+			kept, err := rig.keep(t, p8(t), "AuthKey_TESTKEY001.p8", nil, c.level)
 			if err != nil || kept.Check.Status != c.status || !strings.Contains(kept.Check.Said, c.said) {
 				t.Fatalf("check %+v, %v", kept.Check, err)
 			}
@@ -166,10 +166,10 @@ func TestSeveralRolesAreKeptOnlyWhereEachFits(t *testing.T) {
 func TestAnswersThatFitNoRoleSayWhatCrewletCouldNotTell(t *testing.T) {
 	t.Parallel()
 	rig := newIdentityRig(t, "operate")
-	rig.apple.roles["7KQ4M2ZX9P"] = appstoreconnect.RoleAppManager
+	rig.apple.roles["TESTKEY001"] = appstoreconnect.RoleAppManager
 	rig.apple.fixed = map[string]answer{"/v1/apps/111/backgroundAssets": {http.StatusForbidden,
 		`{"errors": [{"status": "403", "code": "FORBIDDEN_ERROR"}]}`}}
-	kept, err := rig.keep(t, p8(t), "AuthKey_7KQ4M2ZX9P.p8", nil, "operate")
+	kept, err := rig.keep(t, p8(t), "AuthKey_TESTKEY001.p8", nil, "operate")
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestAnswersThatFitNoRoleSayWhatCrewletCouldNotTell(t *testing.T) {
 		t.Fatalf("check %+v, want the role read last and failed, after the apps read passed", c)
 	}
 	for got, want := range map[string]string{
-		c.Said: "Apple's answers about key 7KQ4M2ZX9P match no single role, so Crewlet cannot tell which role it " +
+		c.Said: "Apple's answers about key TESTKEY001 match no single role, so Crewlet cannot tell which role it " +
 			"holds. Apple refused it background assets, which App Manager may read.",
 		c.Remedy: "Check the key's Access in Users and Access, Integrations, Team Keys: this agent needs the App " +
 			"Manager role. Apple cannot change a key's role, so if it shows another, make a key with App Manager.",
@@ -204,13 +204,13 @@ func TestAnswersThatFitNoRoleSayWhatCrewletCouldNotTell(t *testing.T) {
 func TestSalesAndFinanceAreToldApartByTheVendorNumber(t *testing.T) {
 	t.Parallel()
 	rig := newIdentityRig(t, "read")
-	rig.apple.roles["7KQ4M2ZX9P"] = appstoreconnect.RoleSales
-	kept, err := rig.keep(t, p8(t), "AuthKey_7KQ4M2ZX9P.p8", nil, "read")
+	rig.apple.roles["TESTKEY001"] = appstoreconnect.RoleSales
+	kept, err := rig.keep(t, p8(t), "AuthKey_TESTKEY001.p8", nil, "read")
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}
 	c := kept.Check
-	if c.Status != seataccess.IdentityWrongRole || c.Said != "Apple's answers leave key 7KQ4M2ZX9P's role as one "+
+	if c.Status != seataccess.IdentityWrongRole || c.Said != "Apple's answers leave key TESTKEY001's role as one "+
 		"of Finance or Sales, which Crewlet cannot tell apart, and not every one of them fits this agent's level." ||
 		!strings.HasSuffix(c.Remedy, "If it is Sales, hand it in again with the team's vendor number, which tells "+
 			"Sales from Finance.") {
@@ -249,9 +249,9 @@ func assertNoWireWords(t *testing.T, c seataccess.IdentityCheck) {
 func TestTheAppsReadComesBeforeTheRole(t *testing.T) {
 	t.Parallel()
 	rig := newIdentityRig(t, "operate")
-	rig.apple.roles["7KQ4M2ZX9P"] = appstoreconnect.RoleAppManager
+	rig.apple.roles["TESTKEY001"] = appstoreconnect.RoleAppManager
 	rig.apple.fixed = map[string]answer{"/v1/apps": {http.StatusOK, `{"data": []}`}}
-	kept, err := rig.keep(t, p8(t), "AuthKey_7KQ4M2ZX9P.p8", nil, "operate")
+	kept, err := rig.keep(t, p8(t), "AuthKey_TESTKEY001.p8", nil, "operate")
 	if err != nil || kept.Check.Status != seataccess.IdentityWrongTeam {
 		t.Fatalf("check %+v, %v", kept.Check, err)
 	}

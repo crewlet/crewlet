@@ -149,7 +149,7 @@ func (s *Service) render(t assistantdomain.Transcript, reader iam.Principal) wir
 	}
 	out.Turns = make([]wire.TurnOutcome, 0, len(t.Turns))
 	for _, turn := range t.Turns {
-		outcome := wire.TurnOutcome{TurnID: turn.ID, State: turn.State}
+		outcome := wire.TurnOutcome{TurnID: turn.ID, State: turn.State, Browser: turn.Browser}
 		if code := wire.ErrorCode(turn.ErrorCode); code.Valid() {
 			outcome.Error = &wire.ErrorEvent{Code: code, Message: code.Sentence()}
 		}
@@ -311,16 +311,7 @@ func (s *Service) nameConversation(ctx context.Context, t *turn, question, answe
 // answer completes): redacted, on one line, and at most [TitleMaxRunes], cut
 // at a word where one is near the end and marked as cut.
 func conversationTitle(text string) string {
-	title := oneLine(redact.Secrets(text))
-	runes := []rune(title)
-	if len(runes) <= TitleMaxRunes {
-		return title
-	}
-	cut := string(runes[:TitleMaxRunes-1])
-	if space := strings.LastIndexByte(cut, ' '); space > len(cut)/2 {
-		cut = cut[:space]
-	}
-	return strings.TrimRight(cut, " ,.;:") + "…"
+	return clipAtWord(oneLine(redact.Secrets(text)), TitleMaxRunes)
 }
 
 // titleInstruction is the title call's whole instruction.

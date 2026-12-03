@@ -204,25 +204,29 @@ SKIPGATE = $(GO) run ./internal/skipgate
 # later reference is a plain lookup.
 #
 # TEST_WEIGHTS, TEST_TIMINGS AND TEST_SHARD are how ci.yml runs each half on
-# several runners, longest packages first. Left unset, a local run is the
-# whole half in go list's order, exactly as it was:
+# several runners, longest first. Left unset, a local run is the whole half,
+# every package whole, in go list's order:
 #
-#   TEST_WEIGHTS=FILE the measured weight per package (a skipgate -timings
-#                     file: its CPU for this half, its wall time for the solo
-#                     half) the partition deals and orders by. It must exist;
-#                     empty, or unset, deals by package count in go list's order.
+#   TEST_WEIGHTS=FILE the measured weight per package and top-level test (a
+#                     skipgate -timings file: its CPU for this half, its wall
+#                     time for the solo half) the partition deals and orders
+#                     by. It must exist; empty, or unset, deals by package
+#                     count in go list's order.
 #   TEST_TIMINGS=FILE write how long each package that passed took, the CPU it
-#                     used, and each of its top-level tests' time; ci.yml merges
-#                     its shards' files into the next run's TEST_WEIGHTS.
-#   TEST_SHARD=I/N    run the I-th of N shards of the half, dealt by weight.
+#                     used, and each of its top-level tests' share of that
+#                     time; ci.yml merges its shards' files into the next
+#                     run's TEST_WEIGHTS.
+#   TEST_SHARD=I/N    run the I-th of N shards of the half, dealt by weight,
+#                     a package heavier than a shard dealt by test.
 #
 # Membership of a half never depends on any of them: `go doc
-# ./internal/solo/partition` says why a weight can move a package to another
-# shard or later in one, and never drop or double one.
+# ./internal/solo/partition` says why a weight can move a package or a test to
+# another shard or later in one, and never drop or double one.
 #
-# BOTH HALVES take all three. At -p 1 the solo half's order changes nothing, as
-# cmd/go's one worker runs every binary in turn, but its deal is the whole
-# answer: a shard of it takes the sum of its packages.
+# EACH HALF RUNS AS UNITS, one `go test` per package or piece of one: the
+# partition prints the shard's units and skipgate runs them, as many at once as
+# the half's -p, each started in order (`go doc ./internal/skipgate`). The
+# package list, PARALLEL_PKGS and SOLO_PKGS, is the prebuild's.
 #
 # The TEST_ prefix is the family the other test knobs already share
 # (TEST_TIMEOUT), and it is also what keeps a variable this file takes from the
@@ -233,8 +237,10 @@ TEST_TIMINGS ?=
 TEST_SHARD   ?=
 
 PARTITION       = $(GO) run ./internal/solo/partition$(if $(TEST_WEIGHTS), -weights $(TEST_WEIGHTS))$(if $(TEST_SHARD), -shard $(TEST_SHARD))
-PARALLEL_PKGS   = $(eval PARALLEL_PKGS := $(shell $(PARTITION) parallel))$(PARALLEL_PKGS)
-SOLO_PKGS       = $(eval SOLO_PKGS := $(shell $(PARTITION) solo))$(SOLO_PKGS)
+PARALLEL_DEAL   = $(PARTITION) -p $(PARALLEL_HALF_PACKAGES)
+SOLO_DEAL       = $(PARTITION) -p 1
+PARALLEL_PKGS   = $(eval PARALLEL_PKGS := $(shell $(PARALLEL_DEAL) parallel))$(PARALLEL_PKGS)
+SOLO_PKGS       = $(eval SOLO_PKGS := $(shell $(SOLO_DEAL) solo))$(SOLO_PKGS)
 TIMED_SKIPGATE  = $(SKIPGATE)$(if $(TEST_TIMINGS), -timings $(TEST_TIMINGS))
 
 # The release targets, cross-compiled. Nothing else builds for anything but
@@ -267,7 +273,7 @@ COMPANY ?=
 
 .PHONY: help build crewlet install fmt tidy image-context schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
-        check fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross test-solo \
+        check fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross test-solo test-units test-solo-units test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test chromium node playwright-tree \
         mattermost-up mattermost-down \
         gitlab-up gitlab-down \
@@ -876,10 +882,11 @@ lint: ## run golangci-lint (ci: golangci-lint)
 # node for the same reason. (internal/e2e's dashboard replay is node's other
 # consumer, in the solo half below.)
 #
-# FOUR PACKAGES AT A TIME, whatever the machine. `go test pkgA pkgB …` runs
-# package binaries at -p=GOMAXPROCS, and each binary runs its parallel tests at
-# -parallel=GOMAXPROCS as well, so left at the defaults the half's concurrency
-# grows with the SQUARE of the cores. CI's four-vCPU runners hold four binaries
+# FOUR UNITS AT A TIME, whatever the machine: four test binaries, as `go test
+# -p 4` held, a unit being one package or one piece of one. `go test pkgA pkgB
+# …` runs package binaries at -p=GOMAXPROCS, and each binary runs its parallel
+# tests at -parallel=GOMAXPROCS as well, so left at the defaults the half's
+# concurrency grows with the SQUARE of the cores. CI's four-vCPU runners hold four binaries
 # of up to four tests each, four per core, and the suite's timing bounds are
 # measured there. An eight-core host held eight binaries of up to eight, eight
 # per core, beside eight race detectors' memory, and failed them: on 8 cores
@@ -895,14 +902,14 @@ PARALLEL_HALF_PACKAGES := 4
 test: require-node git chromium node playwright-tree ## the suite, minus the packages that run alone (ci: test (race))
 	@test -n "$(PARALLEL_PKGS)" || { echo "the parallel partition printed no packages; internal/solo/partition said why above (a TEST_WEIGHTS file it refused, a TEST_SHARD it could not deal, or go list failing)" >&2; exit 1; }
 	$(call PREBUILD,$(GOTESTBUILD),$(PARALLEL_PKGS))
-	$(SUITE_ENV) $(TIMED_SKIPGATE) -- $(GOTEST) -json -p $(PARALLEL_HALF_PACKAGES) $(PARALLEL_PKGS)
+	$(SUITE_ENV) $(PARALLEL_DEAL) -units parallel | $(TIMED_SKIPGATE) -p $(PARALLEL_HALF_PACKAGES) -units - -- $(GOTEST) -json
 
 # The solo half: every package that needs the runner to itself.
 #
-# -p 1 is not decoration. `go test pkgA pkgB …` runs package BINARIES at
-# -p=GOMAXPROCS, so handing it the packages that each stand up a multi-member
-# broker recreates precisely the contention this partition exists to remove.
-# The old target ran one package and did not need it.
+# -p 1 is not decoration: one unit at a time. `go test pkgA pkgB …` runs
+# package BINARIES at -p=GOMAXPROCS, so running these packages, or pieces of
+# them, side by side recreates precisely the contention this partition exists
+# to remove.
 #
 # BUT -p 1 IS FOR THE RUNS, and the compile it serialised with them was a side
 # effect: cmd/go runs compile, link and test actions on ONE pool of -p workers,
@@ -942,7 +949,23 @@ PREBUILD = $(GO) list -e -export -test -deps $(1) -f '{{.ImportPath}}' $(2) > /d
 test-solo: require-node git chromium node playwright-tree ## the packages that need a runner to themselves (ci: end-to-end gates)
 	@test -n "$(SOLO_PKGS)" || { echo "the solo partition printed no packages; internal/solo/partition said why above (a TEST_WEIGHTS file it refused, a TEST_SHARD it could not deal, go list failing, or no package importing internal/solo)" >&2; exit 1; }
 	$(call PREBUILD,$(GOTESTBUILD),$(SOLO_PKGS))
-	$(SUITE_ENV) $(TIMED_SKIPGATE) -- $(GOTEST) -json -p 1 $(SOLO_PKGS)
+	$(SUITE_ENV) $(SOLO_DEAL) -units solo | $(TIMED_SKIPGATE) -p 1 -units - -- $(GOTEST) -json
+
+# The units `make test` and `make test-solo` run for TEST_SHARD and
+# TEST_WEIGHTS, one `go test`'s trailing arguments a line: ci.yml's plan
+# writes every shard's and holds what each shard ran against them.
+test-units: ## print the units `make test` runs, one go test each (ci: test plan)
+	@$(PARALLEL_DEAL) -units parallel
+
+test-solo-units: ## print the units `make test-solo` runs, one go test each (ci: test plan)
+	@$(SOLO_DEAL) -units solo
+
+# Every test package of both halves compiled as `test` and `test-solo` compile
+# them, and nothing run: the one build cache ci.yml's shards all restore.
+test-prebuild: override TEST_SHARD =
+test-prebuild: ## compile every test package of both halves, running nothing (ci: suite build cache)
+	@test -n "$(PARALLEL_PKGS)" && test -n "$(SOLO_PKGS)" || { echo "a partition printed no packages; internal/solo/partition said why above" >&2; exit 1; }
+	$(call PREBUILD,$(GOTESTBUILD),$(PARALLEL_PKGS) $(SOLO_PKGS))
 
 # The suite without the detector. It is roughly twice as fast and it is NOT
 # what CI runs: a data race it cannot see is a data race that lands.

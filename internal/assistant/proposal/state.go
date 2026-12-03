@@ -41,7 +41,7 @@ func ReportBy(p assistantdomain.Proposal) time.Time {
 	if claimed.IsZero() {
 		claimed = p.CreatedAt
 	}
-	if p.Path == BrowserActionPath+string(wire.BrowserHandoff) {
+	if p.Path == wire.BrowserActionPath+string(wire.BrowserHandoff) {
 		return claimed.Add(BrowserHandoffWindow)
 	}
 	return claimed.Add(BrowserStepWindow)
@@ -64,7 +64,7 @@ func BrowserCutoffs(now time.Time) assistantdomain.BrowserCutoffs {
 		Unclaimed:   grace.Add(-BrowserClaimWindow),
 		Step:        grace.Add(-BrowserStepWindow),
 		Handoff:     grace.Add(-BrowserHandoffWindow),
-		HandoffPath: BrowserActionPath + string(wire.BrowserHandoff),
+		HandoffPath: wire.BrowserActionPath + string(wire.BrowserHandoff),
 	}
 }
 

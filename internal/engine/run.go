@@ -66,6 +66,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/origin"
+	"github.com/crewlet/crewlet/internal/platformmail"
 	"github.com/crewlet/crewlet/internal/presence"
 	"github.com/crewlet/crewlet/internal/providers/embeddings"
 	"github.com/crewlet/crewlet/internal/providers/llm/fleet"
@@ -246,6 +247,10 @@ type Engine struct {
 	// id is this node's stable identity, resolved once at construction. A
 	// placement, not a process: what registers under it survives a restart.
 	id string
+
+	// boxOwner is the name this node makes remote boxes under
+	// ([remoteBoxOwner]): its id, prefixed by the fleet's own.
+	boxOwner string
 
 	// duties names every fleet duty this engine claims, so a graceful stop
 	// can give each back. See [Engine.releaseDuties].
@@ -768,6 +773,12 @@ type Engine struct {
 	// endIssueSender stops the sender [Engine.startIssueSender] started.
 	endIssueSender func()
 	keeper         *observe.Keeper
+
+	// platformMail is the outbox the engine's own mail goes through
+	// (ADR-0189); nil where Tier A sets no `platform_mail`.
+	platformMail *platformmail.Outbox
+	// endPlatformMail stops the sender [Engine.startPlatformMail] started.
+	endPlatformMail func()
 
 	// nextStart is [Options.NextStart].
 	nextStart *issuereport.NextStart
@@ -1741,6 +1752,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		mode:                mode,
 		incarnation:         incarnation,
 		id:                  nodeID,
+		boxOwner:            remoteBoxOwner(ring.Derive(remoteBoxOwnerInfo), nodeID),
 		startedAt:           time.Now().UTC(),
 		// Before equip, which writes the company's numbers into it, and before
 		// node.New, which hands the same value to every seat attachment.
@@ -1869,6 +1881,12 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// The issue reporter, off until a revision turns it on. Its listener goes on
 	// before anything publishes, like the custody listener below.
 	e.startIssueReports(opts.Bootstrap, backends)
+	if err = e.buildPlatformMail(opts.Bootstrap, backends); err != nil {
+		if ownsBackends {
+			backends.Close(ctx)
+		}
+		return nil, err
+	}
 	if backends != nil && backends.Queue != nil {
 		// Every run this node collects, for conversations whose context does not
 		// fit (conversationhold.go).
@@ -2571,17 +2589,21 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 // starts. The first placement pass runs acquire hooks inline with no total,
 // and the caller's shutdown begins only once Start returns, so ctx ending
 // during the start begins the host's drain at once ([node.Node.BeginDrain],
-// on [Engine.stopping]'s allowance): the pass claims nothing more.
+// on [Engine.stopping]'s allowance): the pass claims nothing more. The start
+// begins with the capture stamp's write, so ctx ending there is a stop too:
+// the drain begins before presence is claimed, and Start returns as a stop.
 func (e *Engine) Start(ctx context.Context) error {
-	if err := e.recordCaptureStamp(ctx); err != nil {
-		return fmt.Errorf("engine: start: %w", err)
-	}
 	cutDone := make(chan struct{})
 	stopCut := context.AfterFunc(ctx, func() {
 		defer close(cutDone)
 		e.node.BeginDrain(seat.WithStopBudget(context.WithoutCancel(ctx), e.stopping()))
 	})
-	err := e.node.Start(context.WithoutCancel(ctx))
+	// Detached like node.Start's store calls: a stop cancelling the write
+	// would fail a start the stop only had to end.
+	err := e.recordCaptureStamp(context.WithoutCancel(ctx))
+	if err == nil {
+		err = e.node.Start(context.WithoutCancel(ctx))
+	}
 	// A drain already begun is waited for, so a Start returning after its context
 	// ended returns with the host draining, and the goroutine Start began ends
 	// inside Start: left running, its presence give-back could still ask the
@@ -2595,6 +2617,8 @@ func (e *Engine) Start(ctx context.Context) error {
 	// The issue reporter's sender, on every node: no singleton, each sends what
 	// it detected and the fleet's record decides who may.
 	e.startIssueSender(ctx)
+	// The platform mail sender, on every node that sets it (platformmail.go).
+	e.startPlatformMail(ctx)
 	// The claim gate's watch, after the host's first pass: it asks the host to
 	// sweep again once a refused pass can be answered, and before the host runs
 	// there is none to have been refused. Detached like the host (admission.go).
@@ -3213,6 +3237,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// spent none of the allowance the later give-backs are owed.
 	e.runSteers.waitSettles()
 	e.stopIssueSender()
+	e.stopPlatformMail()
 	// Then the core, last thing standing (see stopNative above).
 	e.stopCore()
 	if e.node != nil {

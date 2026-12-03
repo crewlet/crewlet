@@ -41,7 +41,7 @@ import (
 // [versionedFields]), so a field a later build adds holds back only the records
 // that carry it. It moves only with the table, and exactly to the table's
 // highest version.
-const RecordVersion = 9
+const RecordVersion = 10
 
 // baseRecordVersion is version 1, the base format: what a record carrying no
 // versioned field is stamped at.
@@ -91,6 +91,8 @@ var versionedFields = statelog.RecordFields{
 	{Name: "Turns.BusyMS", Since: 8, Path: []string{"turns", "busy_ms"}},
 	{Name: "LedgerRow.Disposition joined", Since: 9, Path: []string{"ledger", "disposition"},
 		Equals: string(types.DispositionJoined)},
+	{Name: "Subject.Kind meters", Since: 10, Path: []string{"subject", "kind"}, Equals: string(KindMeters)},
+	{Name: "Record.Meters", Since: 10, Path: []string{"meters"}},
 }
 
 // VersionedFields is the table, for the conformance suite.
@@ -130,10 +132,14 @@ const (
 	// subject index every broker member holds in memory, so its subjects are
 	// counted in repositories × nodes × days and never in readers × that.
 	KindRepoRead Kind = "repo_read"
+
+	// KindMeters is one node's whole day as the usage totals count it
+	// ([Meters]): one subject per (node, day), never swept by the horizon.
+	KindMeters Kind = "meters"
 )
 
 // Kinds is every kind this build writes.
-var Kinds = []Kind{KindSeat, KindSchedule, KindPerson, KindRepoRead}
+var Kinds = []Kind{KindSeat, KindSchedule, KindPerson, KindRepoRead, KindMeters}
 
 // Valid reports whether a kind off the wire is one this build knows.
 func (k Kind) Valid() bool { return slices.Contains(Kinds, k) }
@@ -219,6 +225,12 @@ func (s Subject) Validate() error {
 			return fmt.Errorf("usage: a repo_read record names a seat, a person or a schedule — " +
 				"its readers are its body, and its object is the repository alone")
 		}
+	case KindMeters:
+		if s.Seat != "" || s.Person != "" || s.ScopeType != "" || s.ScopeID != "" || s.Schedule != "" ||
+			s.Repo != "" {
+			return fmt.Errorf("usage: a meters record names a seat, a person, a schedule or a " +
+				"repository; its object is its node's whole day")
+		}
 	}
 	return nil
 }
@@ -264,6 +276,10 @@ func (s Subject) segments() []string {
 		return []string{s.Node, s.Day, s.Person}
 	case KindRepoRead:
 		return []string{s.Node, s.Day, s.Repo}
+	case KindMeters:
+		// A NAMED OBJECT SEGMENT, since a build that does not know the kind
+		// requires one below the node and the day ([RecordEnvelope.validateSubjectID]).
+		return []string{s.Node, s.Day, string(KindMeters)}
 	}
 	return []string{s.Node, s.Day, s.Seat}
 }
@@ -443,6 +459,10 @@ type Record struct {
 	// so.
 	RepoReads         []RepoRead `json:"repo_reads,omitempty"`
 	RepoReadersElided int        `json:"repo_readers_elided,omitempty"`
+
+	// Meters is a meters record's day as the usage totals count it, and
+	// nil on every other kind.
+	Meters *Meters `json:"meters,omitempty"`
 
 	// Code is a seat's changes and reviews on Gitlet that day, nil
 	// for a day with none of them — so a seat's day that has none stays the
@@ -668,7 +688,7 @@ var knownKeys = []string{
 	"v", "op_id", "subject", "subject_id", "created_at", "gen", "writer", "scope",
 	"handle", "role", "tokens", "turns", "reads", "reads_elided", "tools",
 	"tools_elided", "fires", "superseded",
-	"repo_name", "repo_reads", "repo_readers_elided", "code",
+	"repo_name", "repo_reads", "repo_readers_elided", "code", "meters",
 }
 
 // DecodeEnvelope is the FIRST pass, and it never fails on version.
@@ -750,6 +770,9 @@ func (r Record) validateBody() error {
 		return fmt.Errorf("usage: the %s record on %s carries a repository's readers", r.Subject.Kind, r.Subject)
 	}
 	if err := r.validateCode(); err != nil {
+		return err
+	}
+	if err := r.validateMeters(); err != nil {
 		return err
 	}
 	switch r.Subject.Kind {

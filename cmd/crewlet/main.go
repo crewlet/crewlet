@@ -211,6 +211,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return runBudgets(environ, rest, stdout, stderr)
 	case "backup":
 		return runBackup(environ, rest, stdout, stderr)
+	case "restore":
+		return runRestore(rest, stdout, stderr)
 	case "retention":
 		return runRetention(environ, rest, stdout, stderr)
 	case "worklet":
@@ -269,6 +271,8 @@ Usage:
                               week and month, its ceiling and its state
   crewlet backup -dir PATH    Copy this node's store and stream estate, through
                               the running engine, to a path on ITS host
+  crewlet restore -from PATH  Put a verified backup back onto this node with its
+                              engine stopped (-dry-run reports, -force replaces)
   crewlet retention <cmd>     What the state log is holding, why it is not
                               shrinking, and the gestures that change it
   crewlet worklet <cmd>       The gestures on Worklet's work items that belong to
@@ -1728,7 +1732,7 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 			return append(config.TierWarnings(boot, c), engine.BoxCredentialWarnings(c)...)
 		},
 		// The operator's sign-in limits, refused at this node's door (ADR-0152).
-		SignInLimits: boot.API.Auth.Limits,
+		SignInLimits: boot.API.Auth.SignInLimits(),
 		// The agent seat limit set through the operate grant, which a
 		// written document is held to.
 		AgentSeatLimit: e.AgentSeatLimit,
@@ -2167,7 +2171,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// /config masks it, the directory's people, and this node's drain and
 		// box stop. Mounted only where Tier A sets the operate grant.
 		Operate: api.OperateSources{Document: configSurface, People: e, Node: e,
-			Limits: e.Backends().Fleet},
+			Limits: e.Backends().Fleet, Totals: e.Backends().Fleet},
 		// Whether this node can answer from the estate at all, for /ready:
 		// the engine's own verdict on keeping its seats, so the two agree.
 		// [engine.Engine.SeatsServiceable] rather than

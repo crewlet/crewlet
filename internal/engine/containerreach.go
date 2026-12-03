@@ -5,6 +5,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 )
@@ -39,7 +40,7 @@ func ContainerReachWarnings(boot *config.Bootstrap, c *config.Company, goos stri
 	case boot.API.Port <= 0:
 		return nil
 	}
-	if !sandbox.LoopbackHost(host) {
+	if !httpx.LoopbackHost(host) {
 		return nil
 	}
 	return []config.Warning{config.AdvisoryAt(path, fmt.Sprintf(

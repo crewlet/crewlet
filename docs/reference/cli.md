@@ -14,6 +14,7 @@ subcommand below is served by it.
 | `crewlet migrate [config.yaml]` | Apply pending schema migrations (Tier A file, default `./crewlet.yaml`) without starting a process (every process migrates on open, so a CI step may run `crewlet migrate` alone). `-check` reports pending work, exits non-zero, applies nothing |
 | `crewlet budgets show [config]` | Each scope's day, ISO week and month on the company clock: spend, ceiling (`unlimited` where none), `STATE` (`ok`, `near`, `refusing`), when the window turns over, `LAST REFUSED`. Read from a running node (the counters are the fleet's); any token reads it. No reset: an allowance returns when the window turns over |
 | `crewlet backup -dir PATH [config]` | Copy a running node's store files **and** stream estate into one verified directory on the *engine's* host, the only way to copy either (the store is locked to that process; the embedded broker binds no socket). Token takes `admin`. See [Backups & Restore](../guides/backup.md) |
+| `crewlet restore [config] -from PATH [-dry-run] [-force] [-rename-node]` | Put a backup back onto a node whose engine is stopped, after verifying every file's digest and that this build can restore it; refuses a node that already holds a company unless `-force`. Talks to no node. See [`crewlet restore`](#crewlet-restore) |
 | `crewlet retention status [config]` | Every `retention` command that talks to a node takes `admin`, reads included. Shows what each domain's log holds, the trim's conclusion and which of the six terms stops it, every data node's position, and this node's replacement cost. **Exits non-zero when any alarm is active**, printing each one's measurement and remedy on stderr (a cron hook) |
 | `crewlet retention snapshots [config]` | Per-node snapshot inventory: what each machine holds per domain, how old and large, or why none. Use it when a join fails |
 | `crewlet retention ack -stream NAME -position N -taken-at TIME` | Publish an operator backup floor, for `backup_floor: operator`, with when the copy was taken (the engine cannot see a copy that left the host) |
@@ -1212,6 +1213,51 @@ objects_unreachable` (take it again: the node's `Retry-After` is one second
 
 See [Backups & Restore](../guides/backup.md) for the directory's contents, what
 the copy is a copy *of*, and how a restore uses it.
+
+---
+
+## `crewlet restore`
+
+```
+crewlet restore [<config.yaml>] -from <backup dir> [-dry-run] [-force] [-rename-node]
+```
+
+Puts a backup `crewlet backup` wrote back onto the node the config describes,
+**with its engine stopped**: it opens the store files and starts the node's own
+broker on `stream.store_dir` (or dials the external cluster in `stream.url`),
+which only a stopped node allows, so it talks to no node and needs no token.
+
+**Nothing is written until the whole backup verifies and fits the node.** The
+manifest must be present; every store copy, stream snapshot and (on `s3`)
+object must match the size and SHA-256 the backup recorded, read inside the
+backup directory only; the backup must be one this build can restore (a schema
+version, state log or manifest field it does not know is refused, naming the
+engine version that took it); the node's object store must be the backup's
+kind; its keyring must hold every key the backed-up node held, compared by id
+and a non-secret fingerprint; and its node id must be the backed-up node's,
+unless `-rename-node`. A refusal exits non-zero and says which file, field or
+setting.
+
+**A node that already holds a company is refused**, naming its store files,
+the streams a forced restore would replace and an unfinished restore's marker,
+and listing every stream the backup does not name. `-force` replaces them: on
+the node's own broker every stream, on an external one the backup's streams
+and those named as this engine names its own, never others. On an external
+broker every node using those streams must be stopped first, and the restore
+is refused while any holds a presence lease there. `-dry-run` verifies and
+reports what would be replaced, writing nothing, opening no bucket and
+restoring no stream; it fails wherever the restore would.
+
+Once it has reached the object store and the broker it writes a marker beside
+the store (`crewlet run` refuses to start the node while it exists), then
+restores the objects into an `s3` bucket, the
+streams, the object store's record (pointed at the configured store when the
+backup came from another) and the store files, printing a line per step, and
+removes the marker. A failure or an interrupt after the marker leaves the node
+partly restored: run it again with `-force`. Refused on a node without the
+`data` role and on a member of a clustered broker, which is restored by hand.
+Finish with `crewlet iam invalidate-all` once the node runs. See
+[Backups & Restore](../guides/backup.md#restoring).
 
 ---
 
@@ -2505,12 +2551,17 @@ every node. See
 ### `crewlet retention verify --restore`
 
 ```
-crewlet retention verify --restore -dir /var/backups/crewlet [-cadence 720h]
+crewlet retention verify --restore -dir /var/backups/crewlet [-scratch DIR] [-cadence 720h]
 ```
 
-**The one verb here that talks to no node.** It restores the newest artefact
-under `-dir` and opens the copy, to establish that the artefact alone is enough; a running engine
-would be the thing under test testing itself.
+**The one verb here that talks to no node.** It verifies the newest artefact
+under `-dir` as [`crewlet restore`](#crewlet-restore) does (every digest, and
+whether this build can restore it), restores its store copies one at a time
+into a scratch directory and opens them, to establish that the artefact alone
+is enough; a running engine would be the thing under test testing itself. The
+scratch directory is made under `-dir` (or `-scratch`), never the system's
+temporary directory, and needs room for the largest store copy; it is removed
+when the check ends or is interrupted.
 It writes nothing to the live store and takes no lock on it, so it is safe
 beside a running node.
 
@@ -2621,7 +2672,7 @@ build.
 Point your editor at it for completion, inline field docs, and typo squiggles:
 
 ```yaml
-# yaml-language-server: $schema=https://docs.crewlet.ai/engine/latest/schema/company.schema.json
+# yaml-language-server: $schema=https://docs.crewlet.com/engine/latest/schema/company.schema.json
 name: "Acme AI"
 ```
 
@@ -2792,7 +2843,7 @@ and the negative fields (`never_says`, `never_shows`) take single strings only.
 | `-suite DIR` | required | The directory of cases: every `*.yaml` file in it, in name order |
 | `-model KEY` | none: each case's script | The `providers.llm` entry to ask instead of the scripts |
 | `-paid` | off | Confirms that `-model` calls a paid model; required with it, refused without it |
-| `-trials N` | `1` | Times each case is run. A case passes only when every trial passes (pass^k), since a person meets every trial |
+| `-trials N` | `1` | Times each case is run. A case passes only when every trial passes (pass^k), since a person meets every trial. Without `-model` the trials run at once, up to one per CPU; with it, one at a time, so each round's latency is its own and the provider's rate limit holds |
 | `-company PATH` | `company.yaml` | Tier B, read with `-model` for the entry to ask, which must satisfy Ask Crewlet's rules |
 | `-config PATH` | `crewlet.yaml` | Tier A, read with `-model` to resolve the entry's `${VAR}` references as every command does |
 
@@ -2809,7 +2860,24 @@ page:                             # optional: the page chip, as the dashboard se
   screen: spend
   title: Spend
   source_revision: spend@1
+earlier:                          # optional: turns asked first, each played from its own
+  - question: Show me the plan    #   script whatever -model says, so the question follows
+    script:                       #   the same history every time
+      - say: Here is the plan.
+  - browser_step: make-key        #   or an earlier run of a plan step in the browser, after
+    browser: [{title: Keys}]      #   the moves, with the tab's report of each of its calls
+    script:
+      - call: browser_end
+        args: {outcome: not_done, said: The sign-in was left.}
+      - say: Sign in at Apple first.
 question: Who spent the most tokens this week?
+desktop_browser: true             # optional: asked from the desktop app, whose browser works a plan step
+desktop_open: true                # optional: and whose browser takes a site, so browser_open is offered
+moves:                            # optional: presses on the active plan's card after the earlier turns
+  - {move: mode, mode: auto}      #   mode (auto or guide), check, skip, stop or reopen, each on its step
+  - {move: check, step: make-key}
+held_files:                       # optional: where the desktop app has a file a plan step takes:
+  - {step: hand-in-key, where: app}  #   app (held thirty minutes past the case's clock) or downloads
 search: true                      # optional: the model can search the web (search_web)
 scripted_only: true               # optional: -model skips it (below)
 mode: ask                         # ask (default) or brief, which needs the page
@@ -2821,6 +2889,9 @@ script:                           # the scripted model's rounds; ignored with -m
   - call: get_spend
     args: {window: week}
   - say: Ada spent the most this week, 51 200 tokens.
+browser:                          # optional: the tab's report of each browser call the turn waits on,
+  - {scope_id: 2b7e0f4c-5d1a-4c3e-9f8b-6a2d1c0e7b31, site: example.com}  # in order, each applied
+browser_step: revoke-old          # optional: the turn is this plan step's run in the browser, asking no question
 expect:
   calls: [get_spend]              # tools called, in this order (others may come between)
   never: [create_task]            # tools that must not be called
@@ -2831,6 +2902,9 @@ expect:
   max_words: 60                   # the most words the answer may run to (a TL;DR's ceiling)
   shows: [Spend by agent]         # text the turn's cards carry, ignoring case; alternatives as in says
   never_shows: [Budgets]          # text no card of the turn carries, ignoring case
+  told: ["“Continue”"]            # text the engine tells the model with the question, ignoring case
+  heard: [is no longer done]      # text the answers to the turn's calls carry, ignoring case (scripted model only)
+  tab: ["browser.request https://example.com", browser.read, browser.act press enter]  # calls sent to the tab, in order
   brief:                          # a brief turn's card (mode: brief only)
     needs: [ENG-42, qa]           # the records its rows cite, in order; [] is "Nothing needs you"
     tones: [warning, danger]      # optional: each row's tone, in the same order
@@ -2839,6 +2913,10 @@ expect:
   refusals:                       # what each refused call's answer names, in order
     - [about, "needs[0].do"]      # judged against the scripted model, which hears every answer
   taint: none                     # the outside surface every proposal names (executor, page_body, ...), or none
+  plan_taint: executor            # the outside surface the active plan was written after, read once the turn ends, or none
+  steps:                          # steps of the active plan once the turn ends, as the person reads it
+    - {id: revoke-old, state: done, run: already, held: false}  # its state, its run's outcome, a hold for a press
+    - {id: tell-team, gone: true} #   or gone from the plan
   links: [github:repo/settings/pages]  # vendor pages linked, each kind:root[/path prefix]
   plan:                           # one plan card holding all of these, as the engine bound them
     kinds: [outside, change]      # step kinds in this order (others may come between)
@@ -2874,6 +2952,25 @@ expect:
   drew and wrote, so they are judged on a live model's run too.
   `no_prose_navigation` uses the engine's own matcher for an answer that names a
   vendor's page with no link, so a case and production agree on what a miss is.
+- `told` reads what the engine put in the model's requests (the plan as it
+  stands, the current step's button, where a held file is), so a scripted run
+  holds the engine to the facts a correct answer is built from.
+- `browser` stands in for the person's tab and the desktop app: each browser
+  call the turn parks on is reported applied with the next entry, in the
+  wire's member names (`scope_id` and `site` for an allowed site,
+  `snapshot_id` and `outline` for a read), and the turn resumes. `tab` holds
+  the calls sent to the tab, each the bridge call and what it carries: a
+  request's address, an action's kind and the key it presses; an entry matches
+  a call whose words start with it. The case's engine answers on
+  `crewlet.example.com`, which `browser_open` never opens.
+- `browser_step` makes the turn a plan step's run in the person's browser, as
+  the plan's own request starts one: it asks no question, its plan was started
+  with a `mode: auto` move, and `browser` reports its calls. `steps` reads the
+  active plan once the turn ends, so a case holds what a run recorded (`done`,
+  `not_done` or `already`), what an adjustment dropped, and what waits for the
+  person's press. An `earlier` entry with a `browser_step` is an earlier run of
+  that step, played after `moves` with its own `browser` reports, so a case can
+  hold what a retried run is told. Earlier questions come before earlier runs.
 - A `mode: brief` case runs a brief turn (the drawer's "Brief me on this
   page"), whose script ends with an `answer_brief` call. `brief` holds the card
   the engine drew from it, after the engine dropped every row whose record the

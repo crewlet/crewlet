@@ -72,10 +72,11 @@ func browserSummary(state wire.ProposalState) string {
 
 // settleWaiting moves steps to what became of their proposal (state), records
 // each under w and hands each to emit, where a stream tells it (nil where no
-// stream is open). A record that does not land is logged: the step was shown,
-// and a reload reads its last recorded state.
+// stream is open). A browser call's step says what it did (said, from its
+// report: [browserSaid]) where that is known. A record that does not land is
+// logged: the step was shown, and a reload reads its last recorded state.
 func (s *Service) settleWaiting(ctx context.Context, w Write, steps []wire.StepEvent,
-	state wire.ProposalState, failure *wire.Failure, emit func(wire.Frame)) {
+	state wire.ProposalState, failure *wire.Failure, said string, emit func(wire.Frame)) {
 
 	to, summary, refusal, ok := stepOutcome(state, failure)
 	if !ok {
@@ -88,6 +89,9 @@ func (s *Service) settleWaiting(ctx context.Context, w Write, steps []wire.StepE
 		}
 		if _, browsing := catalog.BrowserCallOf(st.Tool); browsing {
 			st.Summary = browserSummary(state)
+			if said != "" {
+				st.Summary = said
+			}
 		}
 		if emit != nil {
 			ev := st

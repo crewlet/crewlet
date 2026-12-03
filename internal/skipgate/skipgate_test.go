@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -93,7 +94,7 @@ func TestAnAlwaysEntryIsJudgedOnlyWhereItsPackagePassedUnnarrowed(t *testing.T) 
 	t.Run("a passing run of its package narrowed away from it", func(t *testing.T) {
 		t.Parallel()
 		cov := wholeRun(probe.Package)
-		cov.narrowed = true
+		cov.narrowed = map[string]bool{probe.Package: true}
 		_, stale := Judge(nil, cov)
 		if slices.ContainsFunc(stale, func(s Skip) bool { return s.Test == probe.Test }) {
 			t.Errorf("%s was called stale by a run of its package that a -run or "+
@@ -139,7 +140,11 @@ func stream(t *testing.T, records ...[3]string) report {
 
 // coverageOf is what main judges a read stream by.
 func coverageOf(r report, narrowed bool) coverage {
-	return coverage{passed: r.passed(), reported: r.reported, narrowed: narrowed}
+	cov := coverage{passed: r.passed(), reported: r.reported, narrowed: map[string]bool{}}
+	for p := range r.ran {
+		cov.narrowed[p] = narrowed
+	}
+	return cov
 }
 
 // firstAlways is an Always entry to exercise, and the case fails rather than
@@ -1079,8 +1084,8 @@ func TestTheCPULineSaysWhatTheCommandUsed(t *testing.T) {
 			t.Errorf("cpuLine(%v, %v, %d) =\n%q\nwant\n%q", c.used, c.wall, c.cpus, got, c.want)
 		}
 	}
-	if got, want := cpuUse(nil, time.Minute, 4), "skipgate: the command did not exit, so the CPU it used is unknown"; got != want {
-		t.Errorf("cpuUse(nil) = %q, want %q", got, want)
+	if got, want := cpuUse(false, 0, time.Minute, 4), "skipgate: the command did not exit, so the CPU it used is unknown"; got != want {
+		t.Errorf("cpuUse of a command that did not exit = %q, want %q", got, want)
 	}
 }
 
@@ -1120,17 +1125,14 @@ func TestTheSlowestListIsTheLongestFirst(t *testing.T) {
 }
 
 // A TEST IS TIMED BY WHEN SOME PART OF IT RAN, NOT BY ITS OWN ELAPSED, AND
-// NOT BY HOW LONG IT WAITED.
+// NOT BY HOW LONG IT WAITED; THE TIMINGS GIVE IT ITS SHARE OF THE WALL.
 //
-// The testing package stops a test's clock when its body returns, before its
-// parallel subtests run, so a suite of parallel cases under one test reported
-// its setup alone (internal/coord/kv's TestContract: 0.25 s). And run to
-// result, less only its own pauses, counted the time its parallel subtests
-// sat queued behind the rest of the package: a trivial table test in
-// internal/engine read 830 s. Its busy time is the union of the stretches
-// some part of it ran — its body, and each subtest as it ran — and a
-// `=== CONT` cmd/go prints only because the output switched back to a
-// running test is not a resume, and must not restart its clock.
+// Its own Elapsed stops when its body returns, before its parallel subtests
+// run, and run-to-result counts the time they sat queued. Its busy time, which
+// the slowest list prints, is the union of the stretches some part of it ran;
+// a `=== CONT` that only marks switched output is no resume. The -timings file
+// divides each second among the tests and subtests running in it ([shares]):
+// 64 of these 202 s had one running, so the shares sum to 64.
 func TestATestIsTimedByWhenSomePartOfItRan(t *testing.T) {
 	t.Parallel()
 
@@ -1202,17 +1204,23 @@ func TestATestIsTimedByWhenSomePartOfItRan(t *testing.T) {
 	if err := writeTimings(&got, r); err != nil {
 		t.Fatal(err)
 	}
+	// [0,1] three ran (TestSuite's case, TestWaited, TestInTurn's body); then
+	// two at a time, the case beside TestInTurn's body or a case of it, to 8;
+	// the case alone to 31, beside TestWaited to 41, alone to 60; then each
+	// queued case alone for its second.
 	want := pkg + "\t202.000\t0.000\n" +
-		pkg + "\tTestInTurn\t8.000\n" +
+		pkg + "\tTestInTurn\t3.833\n" +
 		pkg + "\tTestQueued\t2.000\n" +
 		pkg + "\tTestSlashed\t2.000\n" +
-		pkg + "\tTestSuite\t60.000\n" +
-		pkg + "\tTestWaited\t11.000\n"
+		pkg + "\tTestSuite\t50.833\n" +
+		pkg + "\tTestWaited\t5.333\n"
 	if got.String() != want {
 		t.Errorf("timings =\n%s\nwant\n%s", got.String(), want)
 	}
-	if list := slowest(r.timed, 3); !strings.Contains(list, "60.000s  internal/a TestSuite/case") {
-		t.Errorf("the slowest list does not time the parallel case by when it ran:\n%s", list)
+	for _, busy := range []string{"60.000s  internal/a TestSuite/case", "11.000s  internal/a TestWaited", "8.000s  internal/a TestInTurn"} {
+		if list := slowest(r.timed, 10); !strings.Contains(list, busy) {
+			t.Errorf("the slowest list does not time each test by when it ran (%q):\n%s", busy, list)
+		}
 	}
 }
 
@@ -1342,5 +1350,200 @@ func TestTheWrappersLinesAreReadByImportPath(t *testing.T) {
 	}
 	if _, err := moduleAt(t.TempDir()); err == nil {
 		t.Error("moduleAt of a directory without go.mod was not refused")
+	}
+}
+
+// EACH STRETCH OF A BINARY'S WALL IS SHARED AMONG WHAT RAN IN IT, and each
+// share credits its top-level test: a serial test alone weighs its whole run,
+// a parallel table with three cases running beside one other test three
+// quarters of that stretch, a test waiting on its running case nothing, and a
+// stretch nothing ran in nobody. The shares are what the partition splits a
+// package by, so a package's tests sum to its wall less the time no test ran.
+func TestEachStretchOfTheWallIsSharedAmongWhatRanInIt(t *testing.T) {
+	t.Parallel()
+
+	at := func(seconds int) time.Time { return time.Unix(int64(seconds), 0) }
+	iv := func(from, to int) interval { return interval{at(from), at(to)} }
+	nodes := []node{
+		// Alone, serially, before the parallel tests are released.
+		{name: "TestSerial", ran: []interval{iv(0, 10)}},
+		// A table whose three cases run at once, 20 to 30, beside TestOther.
+		{name: "TestTable", ran: []interval{iv(10, 11)}},
+		{name: "TestTable/a", parent: "TestTable", ran: []interval{iv(20, 30)}},
+		{name: "TestTable/b", parent: "TestTable", ran: []interval{iv(20, 30)}},
+		{name: "TestTable/c", parent: "TestTable", ran: []interval{iv(20, 30)}},
+		{name: "TestOther", ran: []interval{iv(10, 11), iv(20, 30)}},
+		// Its body runs 40 to 50 and waits, blocked in t.Run, on a case
+		// running 42 to 48, which has a case of its own running 44 to 46.
+		{name: "TestNested", ran: []interval{iv(40, 50)}},
+		{name: "TestNested/x", parent: "TestNested", ran: []interval{iv(42, 48)}},
+		{name: "TestNested/x/y", parent: "TestNested/x", ran: []interval{iv(44, 46)}},
+	}
+	got := shares(nodes)
+	want := map[string]float64{
+		"TestSerial": 10,
+		"TestTable":  0.5 + 7.5, // half of 10-11, three quarters of 20-30
+		"TestOther":  0.5 + 2.5,
+		"TestNested": 10, // 40-50 is all its own, whatever ran in it
+	}
+	for name, w := range want {
+		if abs := got[name] - w; abs > 1e-9 || abs < -1e-9 {
+			t.Errorf("%s's share = %.3f s, want %.3f", name, got[name], w)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("shares = %v, want only the top-level tests %v", got, slices.Sorted(maps.Keys(want)))
+	}
+	var sum float64
+	for _, v := range got {
+		sum += v
+	}
+	if sum != 10+1+10+10 {
+		t.Errorf("the shares sum to %.3f, want the 31 s some test ran (none ran 11 to 20 or 30 to 40)", sum)
+	}
+}
+
+// UNITS RUN AT MOST N AT ONCE, EACH STARTED IN ORDER: the runner holds as
+// many test binaries as `go test -p N` would, and a unit starts only once one
+// before it has ended, the next in the list.
+func TestUnitsRunAtMostNAtOnceInOrder(t *testing.T) {
+	t.Parallel()
+
+	const n, atOnce = 7, 3
+	var mu sync.Mutex
+	inFlight, most := 0, 0
+	release := make([]chan struct{}, n)
+	for i := range release {
+		release[i] = make(chan struct{})
+	}
+	started := make(chan int, n)
+	done := make(chan []unitRun)
+	go func() {
+		done <- runUnits(n, atOnce, func(i int) unitRun {
+			mu.Lock()
+			inFlight++
+			most = max(most, inFlight)
+			mu.Unlock()
+			started <- i
+			<-release[i]
+			mu.Lock()
+			inFlight--
+			mu.Unlock()
+			return unitRun{r: report{tests: i}}
+		})
+	}()
+	first := []int{<-started, <-started, <-started}
+	slices.Sort(first)
+	if !slices.Equal(first, []int{0, 1, 2}) {
+		t.Errorf("the first %d units to start were %v, want the first %d listed", atOnce, first, atOnce)
+	}
+	for next := atOnce; next < n; next++ {
+		close(release[next-atOnce])
+		if got := <-started; got != next {
+			t.Errorf("once unit %d ended, unit %d started, want %d", next-atOnce, got, next)
+		}
+	}
+	for i := n - atOnce; i < n; i++ {
+		close(release[i])
+	}
+	runs := <-done
+	if most > atOnce {
+		t.Errorf("%d units ran at once, more than the %d allowed", most, atOnce)
+	}
+	for i, r := range runs {
+		if r.r.tests != i {
+			t.Errorf("run %d holds unit %d's result", i, r.r.tests)
+		}
+	}
+}
+
+// A UNIT LIST IS READ WHOLE OR REFUSED: it comes down a pipe from the
+// partition, whose status the pipe discards, so the closing line is the only
+// sign the partition finished.
+func TestAUnitListIsReadWholeOrRefused(t *testing.T) {
+	t.Parallel()
+
+	write := func(text string) string {
+		path := filepath.Join(t.TempDir(), "units")
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	got, err := readUnits(write("x/a\n-run\t^(?:TestA)$\tx/b\n# 2 units\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := [][]string{{"x/a"}, {"-run", "^(?:TestA)$", "x/b"}}; !slices.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("read %q, want %q", got, want)
+	}
+	for name, c := range map[string]struct{ text, says string }{
+		"no closing line":   {"x/a\n", "no closing `# N units` line"},
+		"nothing":           {"", "no closing `# N units` line"},
+		"a count off":       {"x/a\n# 3 units\n", "does not close a list of 1 units"},
+		"no unit":           {"# 0 units\n", "names no unit"},
+		"a line after":      {"x/a\n# 1 units\nx/b\n", "follows the closing line"},
+		"an empty argument": {"-run\t\tx/b\n# 1 units\n", "empty argument"},
+	} {
+		if _, err := readUnits(write(c.text)); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: readUnits = %v, want an error saying %q", name, err, c.says)
+		}
+	}
+}
+
+// THE PROGRAM JUDGES EACH UNIT BY ITS OWN COMMAND, end to end: two units, the
+// declared test's package narrowed by its unit's -run, the other's not. The
+// declared test that did not run is the filter's doing, and the run passes;
+// without the -run it is a test that is not there, and the run fails. Both
+// units' streams reach the verdict.
+func TestTheGateJudgesEachUnitByItsOwnCommand(t *testing.T) {
+	t.Parallel()
+	probe := firstAlways(t)
+
+	dir := t.TempDir()
+	write := func(name string, lines ...string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	pkg := "github.com/crewlet/crewlet/" + probe.Package
+	declared := write("declared.json",
+		`{"Action":"run","Package":"`+pkg+`","Test":"TestSomethingElseEntirely"}`,
+		`{"Action":"pass","Package":"`+pkg+`","Test":"TestSomethingElseEntirely"}`,
+		`{"Action":"pass","Package":"`+pkg+`"}`)
+	other := write("other.json",
+		`{"Action":"run","Package":"github.com/crewlet/crewlet/internal/zz","Test":"TestZ"}`,
+		`{"Action":"pass","Package":"github.com/crewlet/crewlet/internal/zz","Test":"TestZ"}`,
+		`{"Action":"pass","Package":"github.com/crewlet/crewlet/internal/zz"}`)
+	gate := func(units string) (string, error) {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-p", "2", "-units", "-", "--", os.Args[0], emitStream)
+		cmd.Env = append(os.Environ(), runMain+"=1", "GOFLAGS=")
+		cmd.Stdin = strings.NewReader(units)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	out, err := gate(declared + "\t-run\tTestSomethingElseEntirely\n" + other + "\n# 2 units\n")
+	if err != nil {
+		t.Errorf("a unit narrowed with -run failed on an entry whose test it never started (%v):\n%s", err, out)
+	}
+	if !strings.Contains(out, "2 test(s)") || !strings.Contains(out, "across 2 package(s)") {
+		t.Errorf("the verdict does not count both units' tests and packages:\n%s", out)
+	}
+	out, err = gate(declared + "\n" + other + "\t-run\tTestZ\n# 2 units\n")
+	if err == nil || !strings.Contains(out, probe.Test+" is allowed as When: Always and NEVER RAN") {
+		t.Errorf("a unit running every test of %s passed without the declared %s (%v):\n%s", probe.Package, probe.Test, err, out)
+	}
+	mark := filepath.Join(dir, "a unit ran")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-units", "-", "--", "sh", "-c", `touch "$0"`)
+	cmd.Env = append(os.Environ(), runMain+"=1")
+	cmd.Stdin = strings.NewReader(mark + "\n")
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "no closing") {
+		t.Errorf("a list cut short was not refused (%v):\n%s", err, out)
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Errorf("a unit of a list cut short ran")
 	}
 }

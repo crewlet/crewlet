@@ -73,7 +73,7 @@ func (m PointMark) Valid() bool { return slices.Contains(PointMarks, m) }
 
 // BoxPoint is what a box's harness compacts a continued session's first
 // request at, read in that box at the launch ([PointReader];
-// [FirstRequestBox]).
+// [harnessprofile.FirstRequestBox]).
 type BoxPoint struct {
 	// Release is the box's harness release, as it answered it.
 	Release string

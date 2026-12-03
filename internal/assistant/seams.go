@@ -122,9 +122,10 @@ type Records interface {
 	// person, and is recorded as a proposal all the same.
 	ApproveProposal(ctx context.Context, w Write, proposal uuid.UUID) error
 	// MovePlan records move made to plan in the conversation, read and
-	// written in one decision.
+	// written in one decision; a move that refuses records nothing, and its
+	// refusal is the answer.
 	MovePlan(ctx context.Context, w Write, conversation, plan uuid.UUID,
-		move func(*assistantdomain.PlanState)) error
+		move func(*assistantdomain.PlanState) error) error
 }
 
 // Write is one record's caller: whose conversation, who acts, and the

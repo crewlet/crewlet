@@ -9,16 +9,19 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -974,7 +977,9 @@ func retentionVerify(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("retention verify", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	restore := fs.Bool("restore", false,
-		"restore the newest artefact into a temporary directory and open it")
+		"restore the newest artefact's store copies into a scratch directory and open them")
+	scratch := fs.String("scratch", "",
+		"where to restore the store copies, with room for the largest; defaults to -dir")
 	dir := fs.String("dir", "",
 		"the backup root to verify; defaults to the newest artefact under it")
 	cadence := fs.Duration("cadence", defaultRestoreCadence,
@@ -984,7 +989,7 @@ func retentionVerify(args []string, stdout, stderr io.Writer) error {
 	}
 	if !*restore {
 		fmt.Fprintln(stderr, "usage: crewlet retention verify --restore "+
-			"[-dir <backup root>] [-cadence 720h]")
+			"[-dir <backup root>] [-scratch <dir>] [-cadence 720h]")
 		return errors.New("--restore is the only verification this verb does")
 	}
 	if strings.TrimSpace(*dir) == "" {
@@ -992,7 +997,14 @@ func retentionVerify(args []string, stdout, stderr io.Writer) error {
 			"artefact from disk rather than asking a node, so there is no " +
 			"configured path for it to fall back on")
 	}
-	return verifyRestore(*dir, *cadence, time.Now().UTC(), stdout)
+	// INTERRUPTIBLE, and its scratch copy is removed either way.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	where := *scratch
+	if strings.TrimSpace(where) == "" {
+		where = *dir
+	}
+	return verifyRestore(ctx, *dir, where, *cadence, time.Now().UTC(), stdout)
 }
 
 // defaultRestoreCadence is how often a restore has to be proved.
@@ -1003,9 +1015,12 @@ func retentionVerify(args []string, stdout, stderr io.Writer) error {
 // Monthly gives four of those windows of margin.
 const defaultRestoreCadence = 30 * 24 * time.Hour
 
-// verifyRestore opens the newest artefact under root and reports what it found.
-func verifyRestore(root string, cadence time.Duration, now time.Time,
-	stdout io.Writer) error {
+// verifyRestore verifies the newest artefact under root as a restore would
+// ([engine.VerifyBackup]: every digest, and whether this build can restore it),
+// restores its store copies one at a time into a scratch directory under
+// scratchIn and opens them, and reports what it found.
+func verifyRestore(ctx context.Context, root, scratchIn string, cadence time.Duration,
+	now time.Time, stdout io.Writer) error {
 
 	newest, finished, err := newestArtefact(root)
 	if err != nil {
@@ -1016,13 +1031,27 @@ func verifyRestore(root string, cadence time.Duration, now time.Time,
 			"directory without one is the debris of a run that did not finish "+
 			"rather than a partial backup", root)
 	}
-	manifest, err := readManifest(newest)
+	progress := func(line string) { fmt.Fprintln(stdout, line) }
+	v, err := engine.VerifyBackup(ctx, newest, progress)
 	if err != nil {
 		return err
 	}
+	// BESIDE THE BACKUP, never the system's temporary directory, whose
+	// volume is rarely sized for a store copy. A dot name, so it is never
+	// read as an artefact.
+	scratch, err := os.MkdirTemp(scratchIn, ".restore-verify-")
+	if err != nil {
+		return fmt.Errorf("make a scratch directory under %s to restore the store copies into "+
+			"(-scratch names another): %w", scratchIn, err)
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	if err := v.OpenStores(ctx, scratch, progress); err != nil {
+		return err
+	}
+	manifest := v.Manifest()
 
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(w, "ARTEFACT\t%s\t\n", newest)
+	fmt.Fprintf(w, "\nARTEFACT\t%s\t\n", newest)
 	fmt.Fprintf(w, "TAKEN\t%s\tby %s\n", stampOrDash(manifest.TakenAt), manifest.NodeID)
 	fmt.Fprintf(w, "ENGINE\t%s\t\n", manifest.EngineVersion)
 	for _, store := range manifest.Stores {
@@ -1039,11 +1068,6 @@ func verifyRestore(root string, cadence time.Duration, now time.Time,
 
 	age := now.Sub(finished)
 	fmt.Fprintf(stdout, "\nThe newest artefact is %s old.\n", age.Round(time.Minute))
-	if len(manifest.Domains) == 0 {
-		return errors.New("the manifest names no domain position, so a restore " +
-			"has no sequence to replay from, so this artefact cannot be verified " +
-			"as restorable")
-	}
 	if age > cadence {
 		// NON-ZERO PAST THE CADENCE, which is what turns a lapsed
 		// restore test into a failing check somebody's cron notices
@@ -1056,22 +1080,10 @@ func verifyRestore(root string, cadence time.Duration, now time.Time,
 	return nil
 }
 
-// restoreManifest is the manifest as this command reads it.
+// restoreManifest is what this command reads of a manifest to find the newest
+// artefact; [engine.VerifyBackup] reads the rest.
 type restoreManifest struct {
-	TakenAt       time.Time `json:"taken_at"`
-	FinishedAt    time.Time `json:"finished_at"`
-	NodeID        string    `json:"node_id"`
-	EngineVersion string    `json:"engine_version"`
-	Stores        []struct {
-		Estate     string   `json:"estate"`
-		Bytes      int64    `json:"bytes"`
-		Migrations []string `json:"migrations"`
-	} `json:"stores"`
-	Domains map[string]struct {
-		Stream     string `json:"stream"`
-		Generation uint32 `json:"generation"`
-		Seq        uint64 `json:"seq"`
-	} `json:"domains"`
+	FinishedAt time.Time `json:"finished_at"`
 }
 
 // newestArtefact is the most recently finished backup under root.

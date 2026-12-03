@@ -152,8 +152,9 @@ beforeEach(() => {
     cells: {
       direct: { ready_on: ["node-1"], not_ready_on: [] },
       container: { ready_on: ["node-1"], not_ready_on: [] },
+      remote: { ready_on: [], not_ready_on: [] },
     },
-    nodes: [{ id: "node-1", reported: true, direct: null, container: null }],
+    nodes: [{ id: "node-1", reported: true, direct: null, container: null, remote: null }],
   };
   vi.mocked(getConfig).mockImplementation(async () => {
     calls.push("read");
@@ -632,6 +633,7 @@ test("a place the company never set up says so in plain words, never the configu
     cells: {
       direct: { ready_on: [], not_ready_on: [] },
       container: { ready_on: [], not_ready_on: [] },
+      remote: { ready_on: [], not_ready_on: [] },
     },
     nodes: [
       {
@@ -639,6 +641,7 @@ test("a place the company never set up says so in plain words, never the configu
         reported: true,
         direct: unconfigured("direct"),
         container: unconfigured("container"),
+        remote: unconfigured("remote"),
       },
     ],
   };
@@ -647,6 +650,9 @@ test("a place the company never set up says so in plain words, never the configu
   expect(document.body.textContent).toContain(
     "Containers aren't set up for this company. Set them up in Configuration.",
   );
+  expect(document.body.textContent).toContain(
+    "A box service isn't set up for this company. Set it up in Configuration.",
+  );
   // THIS HOST IS SET UP BY THE SAVE, so it is never said to be missing.
   expect(document.body.textContent).toContain("Set up when you save");
   expect(document.body.textContent).not.toMatch(/declares no|providers\.sandbox/);
@@ -654,6 +660,43 @@ test("a place the company never set up says so in plain words, never the configu
   expect(
     screen.queryAllByText("Ready", { selector: "dt, .crewlet-choice-card__fact-label" }),
   ).toEqual([]);
+});
+
+// A BOX SERVICE NEEDS A BLOCK OF ITS OWN: a company that sets up this host and
+// containers reports the remote place unconfigured on every node, and the card
+// says so rather than waiting for a report. Mutation: drop the unconfigured
+// check, and the card reads "Not reported yet" and is offered.
+test("a box service the company has not set up is not offered beside its host and containers", () => {
+  answers.llm_runners = {
+    default_run_in: "container",
+    declared: true,
+    cells: {
+      direct: { ready_on: ["node-1"], not_ready_on: [] },
+      container: { ready_on: ["node-1"], not_ready_on: [] },
+      remote: { ready_on: [], not_ready_on: [] },
+    },
+    nodes: [
+      {
+        id: "node-1",
+        reported: true,
+        direct: null,
+        container: null,
+        remote: {
+          state: "unconfigured",
+          detail: "providers.sandbox declares no remote cell",
+          fix: "Add providers.sandbox.remote to run executors in remote",
+          checked_at: null,
+        },
+      },
+    ],
+  };
+  show({ editing: "default", target: { step: "runs" } });
+  expect(document.body.textContent).toContain("On a box service");
+  expect(document.body.textContent).toContain(
+    "A box service isn't set up for this company. Set it up in Configuration.",
+  );
+  expect(document.body.textContent).not.toContain("Not reported yet");
+  expect(document.body.textContent).not.toMatch(/declares no|providers\.sandbox/);
 });
 
 // A HOST LOGIN BLOCKS NO PLACE: either place starts its box on the node that

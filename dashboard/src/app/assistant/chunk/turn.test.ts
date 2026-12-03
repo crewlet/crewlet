@@ -600,6 +600,8 @@ describe("a reloaded transcript's compliance reads", () => {
           title_set_by: "model",
           last_turn_state: null,
           open_turn_id: null,
+          last_turn_browsing: false,
+          last_turn_needs_input: false,
           created_at: "2026-10-24T09:00:00Z",
           updated_at: "2026-10-24T09:05:00Z",
           last_activity_at: "2026-10-24T09:05:00Z",
@@ -628,6 +630,8 @@ describe("a reloaded transcript", () => {
           title_set_by: "model",
           last_turn_state: null,
           open_turn_id: null,
+          last_turn_browsing: false,
+          last_turn_needs_input: false,
           created_at: "2026-10-24T09:00:00Z",
           updated_at: "2026-10-24T09:05:00Z",
           last_activity_at: "2026-10-24T09:05:00Z",
@@ -712,6 +716,8 @@ describe("a reloaded transcript's ended turns", () => {
           title_set_by: "model",
           last_turn_state: null,
           open_turn_id: null,
+          last_turn_browsing: false,
+          last_turn_needs_input: false,
           created_at: "2026-10-24T09:00:00Z",
           updated_at: "2026-10-24T09:05:00Z",
           last_activity_at: "2026-10-24T09:05:00Z",
@@ -754,7 +760,7 @@ describe("a reloaded transcript's ended turns", () => {
               retryable: false,
             },
           },
-          { turn_id: "t3", state: "completed" },
+          { turn_id: "t3", state: "completed", browser: { plan_id: "p1", step: "make-key" } },
         ],
       },
     });
@@ -762,6 +768,12 @@ describe("a reloaded transcript's ended turns", () => {
       ["awdwad", "stopped", null],
       ["Add a role", "failed", "model_timeout"],
       ["Agents?", "completed", null],
+    ]);
+    // THE ENGINE'S RECORD OF A BROWSER RUN'S STEP, which the live send carried too.
+    expect(view.turns.map((t) => t.browser ?? null)).toEqual([
+      null,
+      null,
+      { plan_id: "p1", step: "make-key" },
     ]);
   });
 });
@@ -787,6 +799,8 @@ describe("a reloaded transcript's steps", () => {
           title_set_by: null,
           last_turn_state: null,
           open_turn_id: null,
+          last_turn_browsing: false,
+          last_turn_needs_input: false,
           created_at: "2026-10-24T09:00:00Z",
           updated_at: "2026-10-24T09:05:00Z",
           last_activity_at: "2026-10-24T09:05:00Z",
@@ -820,5 +834,102 @@ describe("a reloaded transcript's steps", () => {
       },
     });
     expect(view.turns.map((t) => t.steps.map((s) => s.step_id))).toEqual([["s1"], ["s2", "s3"]]);
+  });
+});
+
+describe("a browser run reads as one state until it ends", () => {
+  /** The turn sent from a plan step's browser button, and accepted. */
+  const BOUND: TurnEvent[] = [
+    {
+      ...(SENT[0] as Extract<TurnEvent, { type: "send" }>),
+      browser: { plan_id: "p1", step: "make-key" },
+    },
+    SENT[1]!,
+  ];
+  /** One browser call: run, park on it, and resume on the tab's report. */
+  const call = (at: number): TurnEvent[] => [
+    frame("step", at, {
+      ...STEP,
+      tool: "browser_act",
+      label: "Pressing a control",
+      state: "running",
+    }),
+    frame("step", at + 1, {
+      ...STEP,
+      tool: "browser_act",
+      label: "Pressing a control",
+      state: "waiting",
+    }),
+    frame("status", at + 2, { state: "waiting_for_approval", steps_done: 1 }),
+    frame("done", at + 3, { state: "waiting_for_approval", steps: 1, duration_ms: 900 }),
+    frame("status", at + 4, { state: "thinking", steps_done: 1 }),
+    frame("step", at + 5, {
+      ...STEP,
+      tool: "browser_act",
+      label: "Pressing a control",
+      state: "done",
+    }),
+  ];
+
+  // EVERY PARK AND RESUME OF A BROWSER CALL IS THE SAME RUN: its phase, and
+  // so the Stop button, the Ask button and the conversation's row, never
+  // read a wait for the person's approval. Mutation: map a bound turn's park
+  // to awaiting_approval, as an unbound one is, and this fails.
+  test("parks on its browser calls and resumes without ever leaving browsing", () => {
+    let view = after(...BOUND);
+    expect(phase(view)).toBe("browsing");
+    const seen = new Set<string>();
+    for (const event of [...call(1), ...call(7), ...call(13)]) {
+      view = reduce(view, event);
+      seen.add(`${phase(view)}/${activityOf(view)}`);
+    }
+    expect([...seen]).toEqual(["browsing/working"]);
+    expect(openTurn(view)).not.toBeNull();
+  });
+
+  // A CHANGE OF ITS OWN WAITS ON THE PERSON: the one approval a run asks for
+  // reads as one, and the run is browsing again once it is applied.
+  test("waits for the person only on a change of its own, then runs on", () => {
+    const view = after(...BOUND, ...call(1), frame("card", 7, proposal("proposed")));
+    expect(phase(view)).toBe("awaiting_approval");
+    expect(activityOf(view)).toBe("waiting");
+    const applying = reduce(view, { type: "approve", proposalId: PROPOSAL_ID });
+    expect(phase(applying)).toBe("applying");
+    const settled = reduce(applying, {
+      type: "approval_settled",
+      proposalId: PROPOSAL_ID,
+      state: "applied",
+    });
+    expect(phase(settled)).toBe("browsing");
+  });
+
+  test("ends where the engine ends it, and a new question ends a parked one", () => {
+    const ended = after(
+      ...BOUND,
+      ...call(1),
+      frame("done", 7, { state: "completed", steps: 1, duration_ms: 2000 }),
+    );
+    expect(phase(ended)).toBe("completed");
+    const parked = after(...BOUND, ...call(1).slice(0, 4));
+    expect(phase(parked)).toBe("browsing");
+    const next = reduce(
+      reduce(parked, { ...(SENT[0] as Extract<TurnEvent, { type: "send" }>), key: "k2" }),
+      {
+        type: "accepted",
+        key: "k2",
+        turnId: "77777777-7777-4777-8777-777777777777",
+        afterSeq: 0,
+      },
+    );
+    expect(next.turns[0]!.phase).toBe("completed");
+  });
+
+  // AN UNBOUND TURN'S PARK IS STILL A WAIT ON THE PERSON.
+  test("a turn bound to no browser step still waits for approval when it parks", () => {
+    const view = after(
+      ...SENT,
+      frame("done", 1, { state: "waiting_for_approval", steps: 0, duration_ms: 1 }),
+    );
+    expect(phase(view)).toBe("awaiting_approval");
   });
 });

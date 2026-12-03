@@ -142,7 +142,7 @@ func qwenSummaryVariants() []string {
 // prefix, or no string's parts: a case fails.
 func TestAQwenSummaryOnEitherWalkIsItsWholeLineRead(t *testing.T) {
 	t.Parallel()
-	check := func(name, record string) {
+	check := func(t *testing.T, name, record string) {
 		got, want := qwenSummaryOnTheWalk(t.Context(), record), qwenSummaryWholeOf(record)
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: the summary on the walk reads %s, want %s", name, geminiSummaryString(got),
@@ -157,12 +157,12 @@ func TestAQwenSummaryOnEitherWalkIsItsWholeLineRead(t *testing.T) {
 		}
 	}
 	h := chatCountHarnessOf(t, "qwen")
-	eachChatCountRecord(h, check)
+	eachChatCountRecord(t, h, check)
 	earlier := qwenSummaryOf("", qwenSummaryEntry("user", "the earlier summary"))
 	for i, v := range append(qwenPersonVariants(), qwenSummaryVariants()...) {
-		check(fmt.Sprintf("line %d %.80q", i, v), h.base+"\n"+v+"\n")
-		check(fmt.Sprintf("line %d after a summary", i), h.base+"\n"+earlier+"\n"+v+"\n")
-		check(fmt.Sprintf("torn line %d after a summary", i), h.base+"\n"+earlier+"\n"+v)
+		check(t, fmt.Sprintf("line %d %.80q", i, v), h.base+"\n"+v+"\n")
+		check(t, fmt.Sprintf("line %d after a summary", i), h.base+"\n"+earlier+"\n"+v+"\n")
+		check(t, fmt.Sprintf("torn line %d after a summary", i), h.base+"\n"+earlier+"\n"+v)
 	}
 }
 

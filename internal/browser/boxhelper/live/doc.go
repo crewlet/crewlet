@@ -83,8 +83,12 @@
 // nothing else, at the quality of the capture that found the page still and
 // bounded by that capture's size, into which it fits the page as the capture
 // was fitted; its first frame, the page as it is, is sent, and every frame
-// is acknowledged to Chromium as it comes. Any later frame, or a resize, is
-// a change: the screencast is stopped at once and the captures take over,
+// is acknowledged to Chromium as it comes. Any later frame unlike the first
+// (its bytes, or the page's size, offset or scale), or a resize, is a
+// change; an alike one is not, since a scaled capture's device emulation,
+// undone as it answers, can draw the still page again once the screencast
+// runs, late where the page's main thread is busy. On a change the
+// screencast is stopped at once and the captures take over,
 // the first sent whatever it shows, until two agree again, so the last
 // picture always arrives. A capture never runs beside its page's
 // screencast, since it makes its page's compositor draw, which that

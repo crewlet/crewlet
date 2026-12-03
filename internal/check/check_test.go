@@ -209,6 +209,33 @@ func TestAnEngineReadShowsOnlyTypedValues(t *testing.T) {
 	}
 }
 
+// A WATCH IS SAID IN THE ENGINE'S OWN WORDS: with no Words, a result names
+// the route's path and field, the compared value quoted and the read one
+// bare, as an agent acting on a watch reads it. Mutation: quote the read
+// value, or name the reading any other way, and this fails.
+func TestAWatchIsSaidInTheEnginesOwnWords(t *testing.T) {
+	t.Parallel()
+	r := routes{"/worklet/items/WEB-12": `{"state":"done","points":5}`}
+	for _, c := range []struct {
+		field string
+		cond  check.Condition
+		want  string
+	}{
+		{"/state", check.Condition{Op: check.OpEquals, Value: "open"}, `/worklet/items/WEB-12 /state is done, not "open".`},
+		{"/state", check.Condition{Op: check.OpNotEquals, Value: "done"}, `/worklet/items/WEB-12 /state is "done".`},
+		{"/state", check.Condition{Op: check.OpContains, Value: "x"}, `/worklet/items/WEB-12 /state does not contain "x".`},
+		{"/points", check.Condition{Op: check.OpAtLeast, Value: "9"}, `/worklet/items/WEB-12 /points is 5, less than 9.`},
+		{"/state", check.Condition{Op: check.OpChanged}, `First reading, kept to compare with: /worklet/items/WEB-12 /state is done.`},
+	} {
+		s := check.Spec{Kind: check.KindEngineRead, Route: "GET /worklet/items/{key}",
+			Path: map[string]string{"key": "WEB-12"}, Field: c.field, Cond: c.cond}
+		res, err := check.Evaluate(context.Background(), s, env(r), nil)
+		if err != nil || res.Said != c.want {
+			t.Errorf("%s %s says %q, %v; want %q", c.field, c.cond.Op, res.Said, err, c.want)
+		}
+	}
+}
+
 // A CHANGED CHECK COMPARES WITH ITS FIRST READING, words included, without
 // keeping or showing them.
 func TestAChangedCheckComparesWithItsFirstReading(t *testing.T) {

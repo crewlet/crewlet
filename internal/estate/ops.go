@@ -232,6 +232,7 @@ type UsageReader interface {
 	ServerToolCalls(ctx context.Context, q usage.ServerToolCallsQuery) ([]usage.ServerToolCallsRow, error)
 	ToolsElided(ctx context.Context, from, to string) (int64, error)
 	TurnLedger(ctx context.Context, q usage.SpendQuery) ([]usage.TurnLedgerRow, error)
+	MeterTotals(ctx context.Context) (usage.Totals, error)
 	RepoReadsPage(ctx context.Context, q usage.RepoReadsQuery, after usage.Group, budget int) (usage.Page[usage.RepoReader], error)
 	RepoReadsElided(ctx context.Context, q usage.RepoReadsQuery) (int64, error)
 }

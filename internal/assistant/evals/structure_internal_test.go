@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // judged is what judgeStructure failed for e.
@@ -142,5 +143,30 @@ func TestABriefsNeedsAreASetOnlyWhereTheCaseSaysSo(t *testing.T) {
 		card, collect)
 	if len(f) == 0 {
 		t.Error("a need with another need's tone passed")
+	}
+}
+
+// A PLAN'S TAINT IS JUDGED ON THE PLAN AS READ ONCE THE TURN ENDS, never on
+// the turn's proposals: a case naming a source fails on a plan written after
+// another or after none, and `none` fails on a plan outside text shaped.
+// Mutation: judge plan_taint by the proposals, or not at all, and this fails.
+func TestAPlansTaintIsJudgedOnThePlanAsRead(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		want string
+		got  provenance.Source
+		ok   bool
+	}{
+		{"executor", provenance.SourceExecutor, true},
+		{"executor", "", false},
+		{"executor", provenance.SourceWebPage, false},
+		{TaintNone, "", true},
+		{TaintNone, provenance.SourceExecutor, false},
+	} {
+		trial := judge(Expect{PlanTaint: c.want}, nil, heardCalls{}, false, "", wire.PlanCard{Taint: c.got})
+		if passed := len(trial.Failures) == 0; passed != c.ok {
+			t.Errorf("plan_taint %s on a plan written after %q passed %v, want %v: %v", c.want, c.got,
+				passed, c.ok, trial.Failures)
+		}
 	}
 }

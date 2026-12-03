@@ -134,6 +134,7 @@ import { goSignIn } from "~/lib/session.ts";
 import type { CoverageFacts } from "~/components/work.tsx";
 import type { FleetAnswer } from "~/protocol/index.ts";
 import { capsOf, keyRow, useKeymap } from "./keymap.ts";
+import { hearDesktop } from "./desktopFrame.ts";
 import { foldForBrowser, setRailShape, useRailShape } from "./sidebar/railShape.ts";
 import { useModalLayerOpen } from "~/lib/keys.ts";
 import { runningTarget } from "~/lib/turns.ts";
@@ -642,24 +643,9 @@ function Frame({ children, standalone }: { children: ReactNode; standalone: bool
     if (askHere) document.getElementById(ASSISTANT_COMPOSER_ID)?.focus();
     else showAssistant(true, "composer");
   }, [askHere, showAssistant]);
-  const navTo = useRef(nav.to);
-  navTo.current = nav.to;
   useEffect(() => {
     if (window.crewletDesktop === undefined) return;
-    let live = true;
-    let stop = () => {};
-    void import("./desktop.ts").then((m) => {
-      if (!live) return;
-      stop = m.listenToDesktop({
-        openAssistant: openFromDesktop,
-        openPage: (to, query) => navTo.current(to, query),
-        fold: foldForBrowser,
-      });
-    });
-    return () => {
-      live = false;
-      stop();
-    };
+    return hearDesktop({ openAssistant: openFromDesktop, fold: foldForBrowser });
   }, [openFromDesktop]);
   useEffect(() => {
     if (assistantOpen || !handBack.current) return;
@@ -974,6 +960,13 @@ function Frame({ children, standalone }: { children: ReactNode; standalone: bool
               )
             }
             peekShape={peekShape}
+            // A SHEET THE PAGE OPENS BESIDE ASK CREWLET'S COLUMN stands in the
+            // page's region, modal to the page alone, so the column the person
+            // is working a plan in stays usable. With the column closed, or
+            // over the page, a dialog is the whole window's. The kit's region
+            // wraps the content column, so a screen stays its direct child.
+            pageLabel="Page"
+            pageScope={assistantColumn ? "region" : "document"}
             // THE ASSISTANT, a third track of the frame mirroring the rail,
             // over the page's end edge below that, and the whole window on a
             // phone; see the arithmetic above. Only the whole window is a

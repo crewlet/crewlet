@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -81,12 +82,12 @@ func TestEveryBasisTheProbeAnswersCarriesTheWindow(t *testing.T) {
 	}
 	k := newKeptLaunch(t, 40000, 0, 0)
 	if got := k.l.ProbeSession(k.ctx); !got.Continues() || !sameWindow(got.Window, unknown) ||
-		got.Traits[executor.ClaudeCodeName].FirstRequest != sandbox.FirstRequestWindow {
+		got.Traits[executor.ClaudeCodeName].FirstRequest != harnessprofile.FirstRequestWindow {
 		t.Errorf("the kept branch answers %+v, want the chain's window", got)
 	}
 	nothingKept := launcherOn(k.e, k.l.company, k.l.seat, "t-nothing-kept")
 	if got := nothingKept.ProbeSession(k.ctx); got.Continues() || !sameWindow(got.Window, unknown) ||
-		got.Traits[executor.OpenCodeName].FirstRequest != sandbox.FirstRequestBox {
+		got.Traits[executor.OpenCodeName].FirstRequest != harnessprofile.FirstRequestBox {
 		t.Errorf("a turn that kept nothing answers %+v, want the chain's window beside why", got)
 	}
 }

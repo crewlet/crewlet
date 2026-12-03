@@ -133,8 +133,9 @@ func TestBarriersReachedPastTheCheckpointAreNotTheBaseARestoredLogIsAdmittedAgai
 
 	hold.Arm()
 	defer hold.Release()
-	h.fetch.offer(4, barrierEnv())
-	h.fetch.offer(5, barrierEnv())
+	// ONE ARRIVAL: offered one at a time, a fetch between them takes 4 alone,
+	// whose held commit leaves 4, and 5 is reached in the next batch past it.
+	h.fetch.offerTogether(4, barrierEnv(), barrierEnv())
 	if err := hold.AwaitHeld(t.Context(), 1); err != nil {
 		t.Fatalf("the barriers' checkpoint never reached its commit: %v", err)
 	}
@@ -285,8 +286,7 @@ func TestAnEndReadBelowTheReachedPositionOwesAVerification(t *testing.T) {
 
 	hold.Arm()
 	defer hold.Release()
-	h.fetch.offer(4, barrierEnv())
-	h.fetch.offer(5, barrierEnv())
+	h.fetch.offerTogether(4, barrierEnv(), barrierEnv())
 	if err := hold.AwaitHeld(t.Context(), 1); err != nil {
 		t.Fatalf("the barriers' checkpoint never reached its commit: %v", err)
 	}
@@ -342,8 +342,7 @@ func TestABarrierWaitingBesideTheLoopAtADoubtIsGivenBack(t *testing.T) {
 
 	hold.Arm()
 	defer hold.Release()
-	h.fetch.offer(4, barrierEnv())
-	h.fetch.offer(5, barrierEnv())
+	h.fetch.offerTogether(4, barrierEnv(), barrierEnv())
 	if err := hold.AwaitHeld(t.Context(), 1); err != nil {
 		t.Fatalf("the barriers' checkpoint never reached its commit: %v", err)
 	}

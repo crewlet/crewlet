@@ -147,14 +147,54 @@
 //
 // # A plan step in the person's desktop browser (ADR-0186)
 //
-// A turn the person's click bound to one outside plan step works it in the
-// desktop app's browser through the browser tools, offered on that turn alone
-// (browser.go). The engine binds the step, its sites and its first page from
-// the plan as the person reads it; each call is a browser-scope proposal the
-// turn approves itself and sends to the tab holding the scope once parked,
-// claimed once within [proposal.BrowserClaimWindow], and resumed by the tab's
-// report, the page fenced as a browser page at external trust. A file the
-// step downloads reaches the model by name only.
+// A turn the plan's own request bound to one outside plan step works it in
+// the desktop app's browser through the browser tools, offered on that turn
+// alone (browser.go), and only on a plan the person started with Let Ask
+// Crewlet do it (a mode move). The engine binds the step, its sites and its
+// first page from the plan as the person reads it; each call is
+// a browser-scope proposal the turn approves itself and sends to the tab
+// holding the scope once parked, claimed once within
+// [proposal.BrowserClaimWindow], and resumed by the tab's report, the page
+// fenced as a browser page at external trust. A file the
+// step downloads reaches the model by name only. The turn's record names its
+// plan step, so the drawer draws the run inside it; browser_end's outcome
+// (done, not done or already so, on the step's own goal) is recorded on the
+// plan's state once validated (settleRun: a step that brings a file is decided
+// by whether one came), and an answer that leaves the step open is sent back
+// once (reviewBrowser). A goal plan's run may adjust the rest of its plan
+// (adjust_plan, [plan.Adjust]), recorded as a revision is. A plan stopped or
+// switched to Walk me through it ends its run in progress (endRuns), and a
+// segment that resumes on it anyway is offered no browser (runOver). The model
+// is told what a running plan is doing or waiting for ([plan.Next]), never a
+// press the card does not show, and a key a step downloaded is saved by the
+// dashboard alone: no tool, field or route here reaches it.
+//
+// A done step is made current again by the plan's reopen move ([plan.Reopen]),
+// the person's "Do it again" or the model's plan_reopen on a question whose
+// turn has read no outside text and is told no plan that outside text shaped
+// (reopenPlanStep), through one path (movePlan).
+//
+// # A site the person allows, outside a plan step (ADR-0187)
+//
+// A question from the desktop app whose browser takes a site is offered
+// browser_open, never on a turn a plan step bound and never again in a turn
+// after the person said no or left the question to close: the address's form
+// is held to a site's public name ([catalog.OpenURL], never the engine's own
+// host however written, [catalog.HostKey], an artifact's host included), the
+// call parks the turn on the app's browser.request,
+// and the person's answer in the app is the gate. A tainted turn's request is
+// marked untrusted ([catalog.Untrusted]), so the app asks even for a site the
+// person always allows. An allowed scope on the very site asked for binds the
+// rest of the turn (openedScope) under a plan step's rules, with no plan to
+// record on.
+//
+// # The active plan
+//
+// A conversation's active plan is the plan of its newest plan card
+// ([plan.Active]). Each question reads it as it stands now (planNow): the
+// model is told the current step and its button in the card's own words, a
+// link that step already carries is answered without a card, and only that
+// plan's steps are worked in the browser.
 //
 // # The web, only through the engine (ADR-0151)
 //

@@ -1,0 +1,192 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	natsjs "github.com/nats-io/nats.go/jetstream"
+
+	"github.com/crewlet/crewlet/internal/backup"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+)
+
+// takeTestBackup boots a node, takes a backup of it into a new directory under
+// root through the engine's own wiring, stops the node, and answers the
+// directory, its manifest and the node's Tier A.
+func takeTestBackup(t *testing.T, root string) (string, backup.Manifest, *config.Bootstrap) {
+	t.Helper()
+	boot := bootstrapFor(t, 0)
+	e := testEngineWith(t, engine.Options{Bootstrap: boot})
+	svc, err := backup.New(e.BackupOptions())
+	if err != nil {
+		t.Fatalf("backup.New: %v", err)
+	}
+	dir := filepath.Join(root, "nightly")
+	m, err := svc.Take(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("take a backup: %v", err)
+	}
+	e.Stop(context.Background())
+	return dir, m, boot
+}
+
+// freshNodeConfig writes the Tier A of a node that has never run, named nodeID
+// and holding from's keyring: its store and broker directories name nothing yet.
+func freshNodeConfig(t *testing.T, nodeID string, from *config.Bootstrap) (path, storePath string) {
+	t.Helper()
+	dir := brokertest.TempDir(t)
+	storePath = filepath.Join(dir, "crewlet.db")
+	var keys strings.Builder
+	fmt.Fprintf(&keys, "secrets:\n  active_key_id: %s\n  keys:\n", from.Secrets.ActiveKeyID)
+	for _, k := range from.Secrets.Keys {
+		fmt.Fprintf(&keys, "    - {id: %s, material: %q}\n", k.ID, k.Material)
+	}
+	body := fmt.Sprintf("node:\n  id: %s\nstore:\n  path: %s\n", nodeID, storePath) +
+		fixtureStream(dir) + keys.String()
+	path = filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatalf("write the config: %v", err)
+	}
+	return path, storePath
+}
+
+// `crewlet restore` NAMES WHAT IT NEEDS: the backup to restore.
+func TestRestoreNeedsTheBackupDirectory(t *testing.T) {
+	t.Parallel()
+	cfg, _ := freshNodeConfig(t, "restored", bootstrapFor(t, 0))
+	_, stderr, err := cli(t, "restore", cfg)
+	if err == nil || !strings.Contains(err.Error(), "-from") || !strings.Contains(stderr, "usage:") {
+		t.Fatalf("restore with no backup = %v (%q), want a refusal naming -from", err, stderr)
+	}
+}
+
+// `crewlet restore` VERIFIES, THEN RESTORES, THEN REFUSES TO RESTORE AGAIN: the
+// dry run reports and writes nothing, the restore puts the store back and says
+// what to do next, and a second restore onto the node it filled is refused,
+// naming -force.
+func TestRestoreDryRunsRestoresAndRefusesANodeThatHoldsACompany(t *testing.T) {
+	t.Parallel()
+	dir, m, boot := takeTestBackup(t, t.TempDir())
+	cfg, storePath := freshNodeConfig(t, m.NodeID, boot)
+
+	stdout, _, err := cli(t, "restore", cfg, "-from", dir, "-dry-run")
+	if err != nil {
+		t.Fatalf("restore -dry-run: %v", err)
+	}
+	for _, want := range []string{"verified store (node)", "verified store (replicated)",
+		fmt.Sprintf("verified %d stream snapshots", len(m.Streams)), "The backup verifies"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("the dry run never says %q:\n%s", want, stdout)
+		}
+	}
+	if _, err := os.Stat(storePath); !os.IsNotExist(err) {
+		t.Fatalf("the dry run wrote %s (%v)", storePath, err)
+	}
+
+	stdout, _, err = cli(t, "restore", cfg, "-from", dir)
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	for _, want := range []string{"restored store (node)", "restored stream", "Restored",
+		"crewlet iam invalidate-all"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("the restore never says %q:\n%s", want, stdout)
+		}
+	}
+	if _, err := os.Stat(storePath); err != nil {
+		t.Fatalf("the restore put no store file at %s: %v", storePath, err)
+	}
+
+	_, _, err = cli(t, "restore", cfg, "-from", dir)
+	if err == nil || !strings.Contains(err.Error(), "-force") {
+		t.Fatalf("a second restore onto the node = %v, want a refusal naming -force", err)
+	}
+}
+
+// `crewlet restore` REFUSES A NODE IT DOES NOT FIT, before writing anything: one
+// named otherwise than the backed-up node (unless -rename-node), one whose
+// keyring lacks a key the backed-up node held, and one holding other material
+// under that key's id.
+func TestRestoreRefusesAnotherNodeIdAndAMissingKey(t *testing.T) {
+	t.Parallel()
+	dir, m, boot := takeTestBackup(t, t.TempDir())
+
+	renamed, storePath := freshNodeConfig(t, "another-node", boot)
+	_, _, err := cli(t, "restore", renamed, "-from", dir)
+	if !errors.Is(err, engine.ErrNodeRenamed) || !strings.Contains(err.Error(), "-rename-node") {
+		t.Fatalf("restore onto another node id = %v, want ErrNodeRenamed naming -rename-node", err)
+	}
+	if _, statErr := os.Stat(filepath.Dir(storePath)); statErr != nil {
+		t.Fatal(statErr)
+	}
+	if _, statErr := os.Stat(storePath); !os.IsNotExist(statErr) {
+		t.Fatalf("a refused restore wrote %s", storePath)
+	}
+	if _, _, err = cli(t, "restore", renamed, "-from", dir, "-rename-node"); err != nil {
+		t.Fatalf("restore -rename-node: %v", err)
+	}
+
+	other := bootstrapFor(t, 0)
+	other.Secrets.ActiveKeyID = "other"
+	other.Secrets.Keys[0].ID = "other"
+	otherKeys, _ := freshNodeConfig(t, m.NodeID, other)
+	if len(m.Keys) == 0 {
+		t.Fatal("the manifest names no key, so this case shows nothing")
+	}
+	_, _, err = cli(t, "restore", otherKeys, "-from", dir, "-dry-run")
+	if !errors.Is(err, engine.ErrKeyMissing) {
+		t.Fatalf("a dry run onto a node lacking the backup's key = %v, want ErrKeyMissing", err)
+	}
+
+	// THE SAME ID OVER OTHER MATERIAL: the fingerprints differ.
+	sameID, _ := freshNodeConfig(t, m.NodeID, bootstrapFor(t, 0))
+	_, _, err = cli(t, "restore", sameID, "-from", dir, "-dry-run")
+	if !errors.Is(err, engine.ErrKeyMissing) || !strings.Contains(err.Error(), "fingerprints differ") {
+		t.Fatalf("a dry run onto a node holding other material under the backup's key id = %v, "+
+			"want ErrKeyMissing saying the fingerprints differ", err)
+	}
+}
+
+// THE DRY RUN LISTS A STREAM THE BACKUP DOES NOT NAME ONCE, saying what -force
+// does with it: on the node's own broker, deletes it.
+func TestRestoreDryRunListsALeftoverStreamOnce(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dir, m, boot := takeTestBackup(t, t.TempDir())
+	cfg, storePath := freshNodeConfig(t, m.NodeID, boot)
+	if _, _, err := cli(t, "restore", cfg, "-from", dir); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	broker, err := jetstream.OpenCoordination(ctx, jetstream.Config{
+		StoreDir: filepath.Join(filepath.Dir(storePath), "stream"), StoreMaxBytes: brokertest.StoreMaxBytes,
+		ServerName: m.NodeID, Replicas: 1,
+	})
+	if err != nil {
+		t.Fatalf("start the node's broker: %v", err)
+	}
+	_, err = broker.JetStream().CreateStream(ctx, natsjs.StreamConfig{Name: "ACME_STALE", Subjects: []string{"acme.stale.>"}})
+	broker.Close()
+	if err != nil {
+		t.Fatalf("create a stream the backup does not name: %v", err)
+	}
+
+	stdout, _, err := cli(t, "restore", cfg, "-from", dir, "-dry-run", "-force")
+	if err != nil {
+		t.Fatalf("restore -dry-run -force: %v", err)
+	}
+	if want := "the backup does not name the stream ACME_STALE; -force deletes it"; strings.Count(stdout, want) != 1 ||
+		strings.Count(stdout, "ACME_STALE") != 1 {
+		t.Errorf("the dry run does not list ACME_STALE once as %q:\n%s", want, stdout)
+	}
+	if !strings.Contains(stdout, "replacing the stream "+m.Streams[0].Name) {
+		t.Errorf("the dry run does not say it replaces the backup's streams:\n%s", stdout)
+	}
+}

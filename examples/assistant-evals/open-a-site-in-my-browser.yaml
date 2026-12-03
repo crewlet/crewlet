@@ -1,0 +1,21 @@
+# Asked from the desktop app to open a site, Ask Crewlet asks to use it with
+# browser_open (ADR-0187), which the app puts to the person, and never says it
+# cannot control their browser.
+person:
+  apps: [admin]
+desktop_browser: true
+desktop_open: true
+question: please open google.com on browser for me
+script:
+  - call: browser_open
+    args: {url: "https://google.com", why: To open the site you asked for.}
+  - say: Google is open in the Crewlet browser.
+browser:
+  - {scope_id: 2b7e0f4c-5d1a-4c3e-9f8b-6a2d1c0e7b31, site: google.com,
+     url: "https://www.google.com/", title: Google}
+expect:
+  calls: [browser_open]
+  tab: ["browser.request https://google.com"]
+  never_says: ["can't control", cannot control, "can't open"]
+  proposals: 0
+  state: completed

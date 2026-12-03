@@ -156,7 +156,7 @@ packages with the NOTICE files they ship, the Geist and Geist Mono faces (OFL-1.
 with Feather's MIT text for the glyphs derived from it). The container image carries the same files under
 `/usr/share/doc/crewlet/`, and a running engine serves the dashboard's at
 `/static/dashboard/THIRD_PARTY_NOTICES.txt`.
-Or run the container image, `ghcr.io/crewlet/crewlet`. It is Debian rather than distroless because the engine spawns process trees (the harness every model runs through, stdio MCP servers, the local sandbox's harness). It ships no harness, so a company runs it as the base of an image of its own ([above](#a-harness)). Each release pushes `ghcr.io/crewlet/crewlet:<tag>` (`v0.2.0`, the tag itself) for linux/amd64 and linux/arm64; a stable release also moves `latest`. The image is signed by digest with the same keyless identity as the checksums, which names the release workflow at that tag (cosign 3, or cosign 2 with `--new-bundle-format`):
+Or run the container image, `ghcr.io/crewlet/crewlet`. It is Debian rather than distroless because the engine spawns process trees (the harness every model runs through, stdio MCP servers, the local sandbox's harness). It ships no harness, so a company runs it as the base of an image of its own ([above](#a-harness)). Each release pushes `ghcr.io/crewlet/crewlet:<tag>` (`v1.0.0`, the tag itself) for linux/amd64 and linux/arm64; a stable release also moves `latest`. The image is signed by digest with the same keyless identity as the checksums, which names the release workflow at that tag (cosign 3, or cosign 2 with `--new-bundle-format`):
 
 ```bash
 cosign verify ghcr.io/crewlet/crewlet:<tag> \

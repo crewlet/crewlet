@@ -119,7 +119,7 @@ func TestAPlanMovesOnlyWithTheSetupOrThePersonAndStaysWithTheConversation(t *tes
 		t.Fatal(err)
 	}
 	move := func(m assistant.PlanMove, step string) (wire.PlanCard, error) {
-		return f.Svc.Plan(ctx, admin, card, grant, m, step, "key-"+string(m)+step+rig.check)
+		return f.Svc.Plan(ctx, admin, card, grant, m, step, "", "key-"+string(m)+step+rig.check)
 	}
 	plan, err := move(assistant.PlanCheckStep, "reader")
 	if s := stepOf(plan, "reader"); err != nil || s.State != wire.PlanFailed ||
@@ -141,7 +141,7 @@ func TestAPlanMovesOnlyWithTheSetupOrThePersonAndStaysWithTheConversation(t *tes
 	if _, err := move(assistant.PlanStop, ""); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := f.Svc.Plan(ctx, admin, card, grant, assistant.PlanRead, "", "")
+	reopened, err := f.Svc.Plan(ctx, admin, card, grant, assistant.PlanRead, "", "", "")
 	if err != nil || !reopened.Stopped || stepOf(reopened, "reader").State != wire.PlanDone ||
 		stepOf(reopened, "guide-invite-each-agents-account").State != wire.PlanSkipped {
 		t.Fatalf("the plan read again = %+v, %v, want stopped, the reader done and step 4 skipped", reopened, err)

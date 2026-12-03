@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"golang.org/x/net/publicsuffix"
@@ -33,6 +34,9 @@ const (
 	MaxCopyBytes = 200
 	// MaxRevisionsPerTurn keeps a model from revising in a loop.
 	MaxRevisionsPerTurn = 3
+	// MaxReasonRunes bounds a run's adjustment's reason: one line under the
+	// plan's title, as adjust_plan's schema counts it.
+	MaxReasonRunes = MaxTitleBytes * 2
 )
 
 // ErrStep is a goal plan the engine refuses, every fault named at once
@@ -138,6 +142,12 @@ type Binder interface {
 	// Check is a check as internal/check spells it, held to the company's
 	// targets and what the person may read, in its canonical form.
 	Check(ctx context.Context, spec map[string]any) (map[string]any, error)
+	// Upload reports whether step's page takes a file integration's vendor
+	// gives, as the engine reads that page's setup: an agent's identity
+	// sheet that takes one file (identity, field ""), or the setup form's
+	// file field.
+	Upload(ctx context.Context, integration string, step wire.PlanStep) (field string,
+		identity *wire.PlanBrowserIdentity, ok bool)
 	// Available refuses a kind this build cannot bind yet.
 	Available(kind wire.PlanStepKind) error
 }
@@ -153,6 +163,9 @@ type Goal struct {
 	// Taint is the surface whose words the turn had read, "" for none.
 	Taint  provenance.Source
 	Binder Binder
+	// Retired are the step ids an earlier revision dropped ([Retired]),
+	// which a revision never names again.
+	Retired []string
 }
 
 // Compose is a goal plan's first card, each step bound or the whole refused,
@@ -179,8 +192,9 @@ func Revise(ctx context.Context, prev wire.PlanCard, g Goal, reason string) (wir
 	case prev.Stopped:
 		return wire.PlanCard{}, fmt.Errorf("%w: the person stopped this plan; start a new one if "+
 			"they ask", ErrStep)
-	case reason == "" || len(reason) > MaxTitleBytes*2 || strings.ContainsAny(reason, "\n"):
-		faults = append(faults, fmt.Sprintf("reason: one line of at most %d bytes", MaxTitleBytes*2))
+	case reason == "" || utf8.RuneCountInString(reason) > MaxReasonRunes || redact.Contains(reason):
+		faults = append(faults, fmt.Sprintf("reason: what changed, at most %d characters and no "+
+			"credential", MaxReasonRunes))
 	}
 	next := prev.Revision + 1
 	steps, err := bindAll(ctx, g, next)
@@ -204,6 +218,15 @@ func Revise(ctx context.Context, prev wire.PlanCard, g Goal, reason string) (wir
 			}
 		}
 	})
+	// A DROPPED STEP'S ID IS NEVER NAMED AGAIN: the marks the plan kept for
+	// it (its reopen round, its check time) are gone, and a new step under
+	// its id would read them as never set.
+	for _, id := range named {
+		if slices.Contains(g.Retired, id) {
+			faults = append(faults, fmt.Sprintf("%s: an earlier revision dropped a step by this id; "+
+				"name a new step by a new id", id))
+		}
+	}
 	var kept []string
 	for _, was := range prev.Steps {
 		if !Happened(was) {
@@ -251,7 +274,8 @@ func Revise(ctx context.Context, prev wire.PlanCard, g Goal, reason string) (wir
 	}
 	for _, was := range prev.Steps {
 		if _, ok := byID[was.ID]; !ok {
-			rev.Dropped = append(rev.Dropped, wire.PlanDropped{ID: was.ID, Title: was.Title})
+			rev.Dropped = append(rev.Dropped, wire.PlanDropped{ID: was.ID, Title: was.Title,
+				Reason: reason, Revision: next})
 		}
 	}
 	taint := g.Taint
@@ -276,8 +300,28 @@ func Happened(s wire.PlanStep) bool {
 		(s.Kind == wire.PlanCheckStep && s.Check != nil)
 }
 
+// ChangedSince are the steps of now that then, an earlier revision of the
+// same plan, did not have or had doing something else: what a revision after
+// the person's choice added or changed, which waits for their press.
+func ChangedSince(then, now wire.PlanCard) []string {
+	was := map[string]string{}
+	for _, s := range then.Steps {
+		was[s.ID] = fingerprint(s)
+	}
+	var out []string
+	for _, s := range now.Steps {
+		if f, ok := was[s.ID]; !ok || f != fingerprint(s) {
+			out = append(out, s.ID)
+		}
+	}
+	return out
+}
+
 // fingerprint is a bound step's identity for a revision: what it does,
-// never where it stands.
+// never where it stands. A browser step does where its file goes too (the
+// step, form field and identity [uploads] binds by the steps' order), so a
+// reorder that re-points a key is a change that waits for the person's
+// press, and one to a step that happened is refused.
 func fingerprint(s wire.PlanStep) string {
 	type print struct {
 		Kind                       wire.PlanStepKind
@@ -289,11 +333,18 @@ func fingerprint(s wire.PlanStep) string {
 		Open                       string
 		Integration                string
 		Check                      map[string]any
+		Upload, Field, Seat, Lane  string
 	}
 	p := print{Kind: s.Kind, Title: s.Title, Text: s.Text, Verify: s.Verify, Where: s.Where, Copy: s.Copy,
 		Integration: s.Integration, Check: s.CheckSpec}
 	if s.Change != nil {
 		p.Tool, p.Args = s.Change.Tool, s.Change.Args
+	}
+	if b := s.Browser; b != nil {
+		p.Upload, p.Field = b.Upload, b.Field
+		if b.Identity != nil {
+			p.Seat, p.Lane = b.Identity.Seat, b.Identity.Lane
+		}
 	}
 	if s.Outside != nil {
 		p.Outside = s.Outside.URL
@@ -324,9 +375,21 @@ func bindAll(ctx context.Context, g Goal, revision int) ([]wire.PlanStep, error)
 	case len(g.Steps) == 0 || len(g.Steps) > MaxSteps:
 		faults = append(faults, fmt.Sprintf("steps: 1 to %d", MaxSteps))
 	}
+	out, bad := bindEach(ctx, g, g.Steps, revision)
+	if faults = append(faults, bad...); len(faults) > 0 {
+		return nil, &Faults{List: faults}
+	}
+	uploads(ctx, g.Binder, out, nil)
+	return out, nil
+}
+
+// bindEach binds steps of g, added at revision, each under an id of the
+// grammar used once among them, and names every fault.
+func bindEach(ctx context.Context, g Goal, steps []GoalStep, revision int) ([]wire.PlanStep, []string) {
+	var faults []string
 	seen := map[string]bool{}
-	out := make([]wire.PlanStep, 0, len(g.Steps))
-	for i, s := range g.Steps {
+	out := make([]wire.PlanStep, 0, len(steps))
+	for i, s := range steps {
 		name := s.ID
 		if name == "" {
 			name = fmt.Sprintf("step %d", i+1)
@@ -345,10 +408,41 @@ func bindAll(ctx context.Context, g Goal, revision int) ([]wire.PlanStep, error)
 		bound.Added = revision
 		out = append(out, bound)
 	}
-	if len(faults) > 0 {
-		return nil, &Faults{List: faults}
+	return out, faults
+}
+
+// uploads names, on each outside step worked in a browser, the first later
+// step not yet claimed whose page takes the file that step's vendor gives
+// (ADR-0186), as the engine reads that page: a step's own words never name
+// where a file goes, and one page takes one step's file. A step in kept
+// keeps where its file goes, and claims that page.
+func uploads(ctx context.Context, b Binder, steps []wire.PlanStep, kept map[string]bool) {
+	claimed := map[string]bool{}
+	for _, s := range steps {
+		if kept[s.ID] && s.Browser != nil && s.Browser.Upload != "" {
+			claimed[s.Browser.Upload] = true
+		}
 	}
-	return out, nil
+	for i := range steps {
+		s := &steps[i]
+		if s.Browser == nil || s.Outside == nil || kept[s.ID] {
+			continue
+		}
+		// ITS OWN BINDING, never one a carried step shares with its card.
+		fresh := *s.Browser
+		fresh.Upload, fresh.Field, fresh.Identity = "", "", nil
+		s.Browser = &fresh
+		for _, later := range steps[i+1:] {
+			if claimed[later.ID] {
+				continue
+			}
+			if field, identity, ok := b.Upload(ctx, s.Outside.Integration, later); ok {
+				s.Browser.Upload, s.Browser.Field, s.Browser.Identity = later.ID, field, identity
+				claimed[later.ID] = true
+				break
+			}
+		}
+	}
 }
 
 // bind is s bound to what the engine holds, and its faults.
@@ -481,13 +575,18 @@ type Facts struct {
 	Proposals map[uuid.UUID]wire.ProposalState
 	// Setups are the integrations whose setup has every required step done.
 	Setups map[string]bool
+	// Ready are the crewlet steps whose page's outcome the engine reads in
+	// place now (an agent's identity that works), by step id.
+	Ready map[string]bool
 }
 
 // Evaluate is a goal plan's card with each step's state computed from where
 // the person took it and from facts read now. A change is done once its
 // proposal applied and failed when it failed; one declined, expired or
 // stale is next again. A check still in progress at the vendor is checking.
-// The first step not done, skipped or already so is next.
+// A step with no check is done by the person's word, a browser run that
+// ended it done or found it already so, or, for a crewlet step, its outcome
+// read in place. The first step not done, skipped or already so is next.
 func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire.PlanCard {
 	out := card
 	out.Stopped = state.Stopped
@@ -495,9 +594,20 @@ func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire
 	next := false
 	for i := range out.Steps {
 		s := &out.Steps[i]
-		s.Check = nil
+		s.Check, s.Run = nil, nil
 		if c, ok := state.Checks[s.ID]; ok {
 			s.Check = &c
+		}
+		if r, ok := state.Runs[s.ID]; ok && s.Browser != nil {
+			s.Run = &r
+		}
+		// SEEN DONE WITHOUT THE PERSON'S WORD: by a step's own check, or a
+		// crewlet step's outcome read in place (an agent's identity).
+		s.Watch = ""
+		if _, read := f.Ready[s.ID]; s.CheckSpec != nil {
+			s.Watch = wire.PlanWatchCheck
+		} else if read && s.Kind == wire.PlanCrewlet {
+			s.Watch = wire.PlanWatchRead
 		}
 		done, failed, pending := false, false, false
 		switch s.Kind {
@@ -513,11 +623,16 @@ func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire
 		case wire.PlanCheckStep:
 			done, failed, pending = checked(s.Check)
 		case wire.PlanOutside, wire.PlanCrewlet:
-			// A STEP WITH A CHECK IS DONE BY IT; one with none by the person's word.
+			// A STEP WITH A CHECK IS DONE BY IT; one with none by the person's
+			// word, its browser run's validated end, or what it sets up read
+			// now, never while it waits for the person's press: a revision may
+			// have pointed it at an identity that already works.
 			if s.CheckSpec != nil {
 				done, failed, pending = checked(s.Check)
 			} else {
-				done = s.Check != nil && s.Check.Outcome == wire.PlanCheckAttested
+				held := slices.Contains(state.AwaitPress, s.ID)
+				done = (s.Check != nil && s.Check.Outcome == wire.PlanCheckAttested) ||
+					(s.Run != nil && s.Run.Outcome.Finished()) || (f.Ready[s.ID] && !held)
 			}
 		case wire.PlanSetup:
 			done = f.Setups[s.Integration]

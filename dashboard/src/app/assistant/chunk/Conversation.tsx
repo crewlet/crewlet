@@ -92,6 +92,7 @@ import {
   ASSISTANT_INPUT_MAX_RUNES,
   ASSISTANT_TITLE_MAX_RUNES,
   type AssistantBrowserRequest,
+  type AssistantTurnBrowser,
   type AssistantFileRef,
 } from "~/contract/assistant.ts";
 import { RestError } from "~/protocol/rest.ts";
@@ -101,6 +102,7 @@ import { useNow } from "~/lib/clock.ts";
 import { rereadViewer, useViewer } from "~/lib/viewer.ts";
 import { layersInUse } from "~/lib/instructions.ts";
 import { useQuery } from "~/lib/useQuery.ts";
+import { DrawFailed, RecoveringBoundary } from "../../boundaries.tsx";
 import { href } from "../../router.tsx";
 import { keyRow, matchesRow, pressText } from "../../keymap.ts";
 import { useKeyHints } from "../../layout.ts";
@@ -132,6 +134,7 @@ import {
   restoreOf,
   send,
   stop,
+  stopTurn,
   undoAction,
   useConversation,
   useOpenedCards,
@@ -142,7 +145,7 @@ import { prepareAgainQuestion } from "./blocks.tsx";
 import { Home } from "./Home.tsx";
 import { Thread } from "./Thread.tsx";
 import { bouncedOf, locksTheBox, waitLeft } from "./bounce.ts";
-import { openTurn, type ConversationView, type Opening } from "./turn.ts";
+import { openTurn, stoppable, type ConversationView, type Opening } from "./turn.ts";
 
 /** Send's words, with Stop named for what it ends: the answer, not the conversation. */
 const SEND_LABELS = { send: "Send", stop: "Stop answering" } as const;
@@ -202,8 +205,13 @@ interface Ask {
   /** The conversation Rename is open on, with the title it opened with, or null. */
   renaming: { id: string; title: string } | null;
   ask: (text: string, again?: readonly AssistantFileRef[]) => void;
-  /** Work one outside plan step in the desktop browser, shown in `words`. */
-  askInBrowser: (request: AssistantBrowserRequest, words: string) => void;
+  /** Work one outside plan step in the desktop browser, drawn inside that step. */
+  askInBrowser: (request: AssistantBrowserRequest, step: AssistantTurnBrowser) => void;
+  /**
+   * Ask a plan's own question, leaving the composer's draft and attachments
+   * as they are; answers why the engine turned it away, null where it did not.
+   */
+  askForPlan: (text: string) => Promise<string | null>;
   brief: () => void;
   fill: (text: string) => void;
   removePage: () => void;
@@ -323,8 +331,7 @@ export function AskProvider({
 
   const waitSeconds =
     bounced?.refusal && locksTheBox(bounced.refusal) ? (waitLeft(bounced, now) ?? 0) : 0;
-  const stoppable =
-    running !== null && running.phase !== "awaiting_approval" && running.phase !== "unconfirmed";
+  const canStop = stoppable(running);
   // STOP SAYS ITS KEY in its tooltip, as the Ask button says its own, for a
   // reader with keys: Escape in the composer stops a running answer.
   const keyHints = useKeyHints();
@@ -371,11 +378,22 @@ export function AskProvider({
     [attached, take, draft],
   );
   // A PLAN STEP IN THE DESKTOP BROWSER carries no question of the person's:
-  // the engine words it from the step, and `words` is what the thread shows.
+  // the engine words it from the step, and the run is drawn inside that step.
   const askInBrowser = useCallback(
-    (request: AssistantBrowserRequest, words: string) => {
-      setAsked((n) => n + 1);
-      void send(words, attached, [], "ask", request);
+    (request: AssistantBrowserRequest, step: AssistantTurnBrowser) => {
+      void send("", attached, [], "ask", { request, step });
+    },
+    [attached],
+  );
+  // A PLAN'S OWN QUESTION (its runner preparing a change) is not the
+  // person's: what they are typing and attaching stays in the composer, and
+  // one the engine turns away goes back to the plan, never into the box.
+  const askForPlan = useCallback(
+    async (text: string) => {
+      const question = text.trim();
+      if (question === "" || !questionFits(question)) return null;
+      const refused = await send(question, attached, [], "ask", undefined, true);
+      return refused?.sentence ?? null;
     },
     [attached],
   );
@@ -458,7 +476,7 @@ export function AskProvider({
     if (onComposerKey?.(event)) return;
     // ESCAPE STOPS A RUNNING ANSWER FIRST, and is claimed, so the holder and
     // a peek under it stay open; the next Escape is the holder's.
-    if (stoppable && matchesRow("layer.close", event.nativeEvent)) {
+    if (canStop && matchesRow("layer.close", event.nativeEvent)) {
       event.preventDefault();
       void stop();
       return;
@@ -486,7 +504,7 @@ export function AskProvider({
     attached,
     attachments,
     disabledReason,
-    stoppable,
+    stoppable: canStop,
     stopTitle,
     inBox,
     opened,
@@ -495,6 +513,7 @@ export function AskProvider({
     renaming,
     ask,
     askInBrowser,
+    askForPlan,
     brief,
     fill,
     removePage: () => {
@@ -594,36 +613,75 @@ export function AskThread({
           {a.deleteFailed}
         </Callout>
       ) : null}
-      {a.view.turns.length === 0 ? (
-        <Home
-          name={name}
-          page={a.page}
-          onBrief={a.brief}
-          onAsk={a.ask}
-          onFill={a.fill}
-          now={a.now}
-        />
-      ) : (
-        <Thread
-          view={a.view}
-          now={a.now}
-          opened={a.opened}
-          on={{
-            approve: (proposal) => void approve(proposal),
-            decline: (proposal) => void decline(proposal),
-            prepareAgain: (proposal) => a.ask(prepareAgainQuestion(proposal)),
-            openHere: (target, cardId) => a.openHere(target, cardId),
-            ask: (question) => a.ask(question),
-            askInBrowser: (request, words) => a.askInBrowser(request, words),
-            undo: undoAction,
-          }}
-          retryDisabledReason={a.disabledReason}
-          inBox={a.inBox}
-          technical={admin}
-          onRetry={(text, _attachments, mode) => (mode === "brief" ? a.brief() : a.ask(text))}
-          onReconnect={reconnect}
-        />
-      )}
+      {/* A THREAD THAT CANNOT BE DRAWN keeps the composer and its ways out: a
+          turn's failure stays in its turn (`Thread.tsx`), and anything else
+          in the thread is caught here, reset by another conversation. */}
+      <RecoveringBoundary
+        className="ask-thread-body"
+        resetKey={a.view.id ?? ""}
+        fallback={(error, retry) => (
+          <DrawFailed
+            title="This conversation could not be shown"
+            error={error}
+            alert
+            actions={
+              <>
+                <Button size="small" variant="secondary" onClick={retry}>
+                  Try again
+                </Button>
+                {/* A CONVERSATION NOT YET CREATED has no id, so a new one
+                    changes no key: the press draws the thread again itself. */}
+                <Button
+                  size="small"
+                  variant="secondary"
+                  onClick={() => {
+                    onNew();
+                    retry();
+                  }}
+                >
+                  New conversation
+                </Button>
+              </>
+            }
+          >
+            Start a new conversation to keep asking, or try again. If this keeps happening, copy the
+            details for a report.
+          </DrawFailed>
+        )}
+      >
+        {a.view.turns.length === 0 ? (
+          <Home
+            name={name}
+            page={a.page}
+            onBrief={a.brief}
+            onAsk={a.ask}
+            onFill={a.fill}
+            now={a.now}
+          />
+        ) : (
+          <Thread
+            view={a.view}
+            now={a.now}
+            opened={a.opened}
+            on={{
+              approve: (proposal) => void approve(proposal),
+              decline: (proposal) => void decline(proposal),
+              prepareAgain: (proposal) => a.ask(prepareAgainQuestion(proposal)),
+              openHere: (target, cardId) => a.openHere(target, cardId),
+              ask: (question) => a.ask(question),
+              askInBrowser: (request, step) => a.askInBrowser(request, step),
+              askForPlan: (question) => a.askForPlan(question),
+              stopRun: (turnId) => void stopTurn(turnId),
+              undo: undoAction,
+            }}
+            retryDisabledReason={a.disabledReason}
+            inBox={a.inBox}
+            technical={admin}
+            onRetry={(text, _attachments, mode) => (mode === "brief" ? a.brief() : a.ask(text))}
+            onReconnect={reconnect}
+          />
+        )}
+      </RecoveringBoundary>
       {a.view.deleted ? (
         <Callout
           variant="warning"

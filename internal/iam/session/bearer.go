@@ -15,11 +15,11 @@ import (
 
 // THE BEARER'S WIRE FORMAT.
 //
-//	v4.<key tag>.<generation>.<lineage>~<person>.<epoch>.<start position>.<signed in>.<absolute expiry>.<issued>.<idle expiry>[.<scope>].<mac>
+//	v4.<key tag>.<generation>.<lineage>~<person>.<epoch>.<start position>.<signed in>.<absolute expiry>.<issued>.<idle expiry>[.<scope>][.issuer].<mac>
 //
-// Eleven fields, the session's pair joined by `~`, plus a twelfth scope only on
-// a restricted session, each one a node must answer with: the KEY TAG; the
-// GENERATION (one write ends every session); the LINEAGE (the session's
+// Eleven fields, the session's pair joined by `~`, plus a scope on a restricted
+// session and `issuer` on one an issuer proved (ADR-0185), each one a node must
+// answer with: the KEY TAG; the GENERATION (one write ends every session); the LINEAGE (the session's
 // identity) and PERSON; the EPOCH, which with the signature proves a sign-in on
 // a node that has NOT YET APPLIED its start record; the START POSITION (ended
 // versus not yet seen); the SIGN-IN and ABSOLUTE instants, which no re-issue
@@ -86,11 +86,21 @@ type Bearer struct {
 	// applied the session's row. See the format's doc above, and
 	// [Validation.EnrolmentOnly] for the one reading of it.
 	EnrolmentOnly bool
+
+	// Issuer marks a session an issuer's sign-in proved (ADR-0185), carried
+	// through every re-issue and replacement: its step-up asks the engine's
+	// own factor alone, and it never enrols or replaces one. In the bearer
+	// for [Bearer.EnrolmentOnly]'s reason.
+	Issuer bool
 }
 
 // scopeEnrolment is the scope a bearer of a session that may only enrol a
 // second factor carries — see [Bearer.EnrolmentOnly].
 const scopeEnrolment = "enrol"
+
+// proofIssuer is the attribute a bearer of a session an issuer's sign-in
+// proved carries ([Bearer.Issuer]).
+const proofIssuer = "issuer"
 
 // ErrMalformed reports a cookie that is not a bearer of this format at all.
 //
@@ -127,6 +137,10 @@ type Mint struct {
 	// once by the sign-in — see [Bearer.EnrolmentOnly] for why the bearer
 	// carries it too.
 	EnrolmentOnly bool
+
+	// Issuer marks a session an issuer's sign-in proved, or the replacement
+	// of one ([Bearer.Issuer]).
+	Issuer bool
 }
 
 // Mint issues a bearer for a session that has just started.
@@ -154,6 +168,7 @@ func (s *Signer) Mint(m Mint) (string, error) {
 		SignedInAt:        m.SignedInAt,
 		AbsoluteExpiresAt: m.AbsoluteExpiresAt,
 		EnrolmentOnly:     m.EnrolmentOnly,
+		Issuer:            m.Issuer,
 	}, now, s.limits().Idle)
 }
 
@@ -195,6 +210,9 @@ func (b Bearer) payload() string {
 	if b.EnrolmentOnly {
 		parts = append(parts, scopeEnrolment)
 	}
+	if b.Issuer {
+		parts = append(parts, proofIssuer)
+	}
 	return strings.Join(parts, ".")
 }
 
@@ -202,8 +220,8 @@ func (b Bearer) payload() string {
 // signature included; each attribute adds one — see the format's doc.
 const fields = 11
 
-// attributes is how many a bearer may carry: a scope.
-const attributes = 1
+// attributes is how many a bearer may carry: a scope and the issuer's proof.
+const attributes = 2
 
 // parse reads a cookie's structure and verifies its signature.
 //
@@ -291,9 +309,9 @@ func (s *Signer) parse(cookie string) (Bearer, error) {
 	return b, nil
 }
 
-// readAttributes reads what a bearer carries past its fixed fields: a scope,
-// at most once — what [Bearer.payload] writes, so a bearer this engine minted
-// always reads.
+// readAttributes reads what a bearer carries past its fixed fields: a scope
+// first and the issuer's proof last, each at most once: what [Bearer.payload]
+// writes, so a bearer this engine minted always reads.
 //
 // AN ATTRIBUTE THIS BUILD CANNOT NAME IS REFUSED, never served whole: it is a
 // newer build saying this session may do less, and reading it as nothing would
@@ -303,6 +321,8 @@ func (b *Bearer) readAttributes(attrs []string) error {
 		switch {
 		case attr == scopeEnrolment && i == 0:
 			b.EnrolmentOnly = true
+		case attr == proofIssuer && i == len(attrs)-1:
+			b.Issuer = true
 		default:
 			return fmt.Errorf("%w: attribute %q is not one this build knows "+
 				"in that place", ErrMalformed, attr)

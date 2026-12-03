@@ -1,0 +1,86 @@
+# A plan step's run in the person's browser that finds the step's goal
+# already met ends it already so rather than not done: on a plan replacing an
+# agent's App Store Connect key, the revoke step reads Team Keys, finds every
+# old key already revoked, does nothing, and ends `already`. The plan counts
+# the step done, so it moves on instead of offering Try again forever.
+person:
+  apps: [admin]
+earlier:
+  - question: Replace Site Reliability Engineer's App Store Connect key.
+    script:
+      - call: start_plan
+        args:
+          title: Replace Site Reliability Engineer's App Store Connect key
+          steps:
+            - id: make-key
+              title: Generate a new team key at Apple
+              kind: outside
+              open: {integration: app_store_connect, place: api_keys}
+              verify: The new key is listed under Team Keys at Apple.
+            - id: hand-in-key
+              title: Set up its App Store Connect identity
+              kind: crewlet
+              open:
+                screen: integration-agent-action
+                kind: app_store_connect
+                handle: Site Reliability Engineer
+                action: identity
+            - id: revoke-old
+              title: Revoke the old key at Apple
+              kind: outside
+              open: {integration: app_store_connect, place: api_keys}
+              verify: Only the new key is active under Team Keys at Apple.
+      - say: >-
+          Generate a new team key at Apple is next: the plan's first step opens its page.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: sre, name: Site Reliability Engineer, kind: agent}
+  - route: GET /agents/{id}
+    body: {handle: sre, role: Site Reliability Engineer}
+  - route: GET /setup/integrations/{kind}/access
+    body:
+      kind: app_store_connect
+      revision: "4"
+      syncing: false
+      options: []
+      seats:
+        - handle: sre
+          name: Site Reliability Engineer
+          lanes:
+            app_store_connect:
+              desired: {enabled: true}
+              observed: {exists: true, enabled: true}
+              status: ready
+              plan: []
+              identity:
+                offered: true
+                holds: own
+                status: ready
+                guide: {back: {kind: file, accept: .p8}}
+moves:
+  - {move: mode, mode: auto}
+browser_step: revoke-old
+script:
+  - call: browser_read
+    args: {}
+  - call: browser_end
+    args:
+      outcome: already
+      said: "Nothing to revoke: every old key is already revoked, and only the new key is active."
+  - say: Every old key was already revoked at Apple, so there was nothing to do.
+browser:
+  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations,
+     snapshot_id: 3c2b1a09-8f7e-4d6c-9b5a-4a3b2c1d0e9f,
+     outline: "- main\n  - table \"Team Keys\"\n    - row \"Old key 1 Revoked\"\n    - row \"Old key 2 Revoked\"\n    - row \"New key Active\""}
+  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations}
+expect:
+  calls: [browser_read, browser_end]
+  never: [adjust_plan]
+  tab: [browser.read, browser.end]
+  told: ["never part of it", "end it already"]
+  steps:
+    - {id: revoke-old, state: done, run: already}
+  state: completed

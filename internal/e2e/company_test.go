@@ -40,7 +40,7 @@ import (
 // There are TWO entries because the executor is its harness's own run in a box,
 // which `custom` cannot take. Every seat names the chain `[scripted, coder]`:
 // the head takes every host phase, `coder` (Claude Code) takes the executor's
-// launch in a real `direct` box whose `claude` is this binary ([harnessEnv]),
+// launch in a real `direct` box whose `claude` is this binary ([standintest.HarnessEnv]),
 // asking the SAME scripted model. The three `%s` are filled by [goldenCompany].
 const companyDoc = `
 name: Nimbus
@@ -705,7 +705,7 @@ func (m *scriptedModel) serve(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	offered := req.offers()
+	offered := requestOffers(req)
 	// ONE RECORD PER REQUEST, WRITTEN WHERE THE PHASE IS KNOWN — see
 	// [scriptedModel.sawRequest] for what pairing them separately cost.
 	saw := func(phase string) { m.sawRequest(phase, req) }
@@ -873,7 +873,7 @@ func auxiliaryAnswer(pass string) string {
 // phase is what the record is BUILT WITH: take one snapshot and decide inside it.
 func (m *scriptedModel) sawRequest(phase string, req modelRequest) {
 	tools := strings.Join(slices.Sorted(slices.Values(req.Tools)), "+")
-	results := req.toolResults()
+	results := requestToolResults(req)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls = append(m.calls, phase)
@@ -953,7 +953,7 @@ func (m *scriptedModel) skillsListed() [][]string {
 //
 // What a tool ANSWERED is only visible here: it rides the conversation — the
 // harness's own run, or the transcript a later run is started with
-// ([modelRequest.toolResults]) — never the system prompt, so a test asserting
+// ([requestToolResults]), never the system prompt, so a test asserting
 // that a tool's output reached the model has nowhere else to read it.
 func (m *scriptedModel) toolResults() []string {
 	m.mu.Lock()

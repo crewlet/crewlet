@@ -3,6 +3,7 @@ package plan_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -54,6 +55,18 @@ func (binder) Check(_ context.Context, spec map[string]any) (map[string]any, err
 		return nil, errors.New("not one the company holds")
 	}
 	return spec, nil
+}
+
+// Upload takes a file on an agent's identity sheet at the integration, and
+// on no other page.
+func (binder) Upload(_ context.Context, integration string, step wire.PlanStep) (string,
+	*wire.PlanBrowserIdentity, bool) {
+	if step.Open == nil || step.Open.Screen != "integration-agent-action" ||
+		!strings.Contains(step.Open.Href, "/"+integration+"?") || !strings.HasSuffix(step.Open.Href, "do=identity") {
+		return "", nil, false
+	}
+	return "", &wire.PlanBrowserIdentity{Seat: "sre", Agent: "Site Reliability Engineer",
+		Lane: integration, LaneName: integration}, true
 }
 
 func (binder) Available(kind wire.PlanStepKind) error {
@@ -355,5 +368,296 @@ func TestACheckDecidesItsStep(t *testing.T) {
 		if got := state(c.outside, c.check); got != c.want {
 			t.Errorf("outside %q, check %q: %s, want %s", c.outside, c.check, got, c.want)
 		}
+	}
+}
+
+// identityBinder is [binder] whose screens include an agent's identity sheet
+// at GitHub, which takes the vendor's file.
+type identityBinder struct{ binder }
+
+func (identityBinder) InApp(_ context.Context, open map[string]any) (*wire.Link, error) {
+	if open["screen"] == "integration-agent-action" {
+		return &wire.Link{Label: "Release's identity", Screen: "integration-agent-action",
+			Href: "#/company/integrations/github?tab=agents&seat=release&do=identity"}, nil
+	}
+	return &wire.Link{Label: "Budgets", Screen: "budgets", Href: "#/company/budgets"}, nil
+}
+
+// keySteps make a key at GitHub, look at budgets, then hand the key in on the
+// agent's identity sheet.
+func keySteps() []plan.GoalStep {
+	return []plan.GoalStep{
+		{ID: "make-key", Title: "Make the release agent's key", Kind: wire.PlanOutside,
+			Open:   map[string]any{"integration": "github", "root": "repo", "which": "acme/web"},
+			Verify: "The key is listed on the page."},
+		{ID: "budgets", Title: "Look at the budgets", Kind: wire.PlanCrewlet,
+			Open: map[string]any{"screen": "budgets"}, Text: "Hand the key in on the identity sheet."},
+		{ID: "hand-in", Title: "Hand the key in", Kind: wire.PlanCrewlet,
+			Open: map[string]any{"screen": "integration-agent-action", "kind": "github",
+				"handle": "release", "action": "identity"}},
+	}
+}
+
+// A GOAL PLAN'S BROWSER STEP HANDS ITS FILE TO THE LATER STEP WHOSE PAGE TAKES
+// IT, as the engine reads that page (ADR-0186): the agent's identity sheet,
+// never a step whose words only say so. Mutation: bind a goal plan's browser
+// step with no upload, or take the first later step, and this fails.
+func TestAGoalPlansBrowserStepHandsItsFileToTheStepWhosePageTakesIt(t *testing.T) {
+	t.Parallel()
+	g := goal(keySteps())
+	g.Binder = identityBinder{}
+	card, err := plan.Compose(t.Context(), g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	b := card.Steps[0].Browser
+	if b == nil || b.Upload != "hand-in" || b.Field != "" {
+		t.Errorf("the key step's browser = %+v, want its file handed to the identity sheet's step", b)
+	}
+	plain, err := plan.Compose(t.Context(), goal(keySteps()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := plain.Steps[0].Browser; b == nil || b.Upload != "" {
+		t.Errorf("with no page taking a file the key step's browser = %+v, want no upload", b)
+	}
+}
+
+// A GOAL STEP WITH NO CHECK IS DONE BY ITS BROWSER RUN'S VALIDATED END, AND A
+// CREWLET STEP BY WHAT IT SETS UP READ IN PLACE. A run that ended not done
+// leaves its step next; one that ended done moves the plan on, and the
+// identity sheet's step is done once the engine reads the identity working.
+// Mutation: ignore the run or the ready fact in Evaluate, and this fails.
+func TestAGoalStepIsDoneByItsRunOrByWhatItSetsUpReadInPlace(t *testing.T) {
+	t.Parallel()
+	g := goal(keySteps())
+	g.Binder = identityBinder{}
+	card, err := plan.Compose(t.Context(), g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := uuid.New()
+	state := func(o wire.PlanRunOutcome) assistantdomain.PlanState {
+		return assistantdomain.PlanState{Runs: map[string]wire.PlanRun{
+			"make-key": {TurnID: turn, Outcome: o, Said: "Key made."}}}
+	}
+	notDone := plan.Evaluate(card, state(wire.PlanRunNotDone), plan.Facts{})
+	if s := notDone.Steps[0]; s.State != wire.PlanNext || s.Run == nil || s.Run.Outcome != wire.PlanRunNotDone {
+		t.Errorf("after a run not done the key step is %s with %+v, want next", s.State, s.Run)
+	}
+	done := plan.Evaluate(card, state(wire.PlanRunDone), plan.Facts{})
+	if done.Steps[0].State != wire.PlanDone || done.Steps[1].State != wire.PlanNext {
+		t.Errorf("after a run done the steps are %s, %s, want done then next", done.Steps[0].State,
+			done.Steps[1].State)
+	}
+	ready := plan.Evaluate(card, state(wire.PlanRunDone), plan.Facts{Ready: map[string]bool{"hand-in": true}})
+	if ready.Steps[2].State != wire.PlanDone {
+		t.Errorf("with its identity working the hand-in step is %s, want done", ready.Steps[2].State)
+	}
+}
+
+// ONE PAGE TAKES ONE STEP'S FILE: of two key steps before one identity sheet,
+// the first claims it and the second uploads nowhere. Mutation: let every key
+// step take the first page that takes a file, and both name the one sheet.
+func TestOnePageTakesOneBrowserStepsFile(t *testing.T) {
+	t.Parallel()
+	steps := keySteps()
+	second := steps[0]
+	second.ID, second.Title = "make-second-key", "Make a second key"
+	g := goal(append([]plan.GoalStep{steps[0], second}, steps[1:]...))
+	g.Binder = identityBinder{}
+	card, err := plan.Compose(t.Context(), g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first, again := card.Steps[0].Browser, card.Steps[1].Browser; first == nil || again == nil ||
+		first.Upload != "hand-in" || again.Upload != "" {
+		t.Errorf("the key steps' uploads are %+v and %+v, want the sheet claimed once", first, again)
+	}
+}
+
+// seatBinder takes a file on the identity sheet of the agent each step's
+// link names, so the identity a key is saved as follows the step it reaches.
+type seatBinder struct{ binder }
+
+func (seatBinder) InApp(_ context.Context, open map[string]any) (*wire.Link, error) {
+	handle, _ := open["handle"].(string)
+	return &wire.Link{Label: handle + "'s identity", Screen: "integration-agent-action",
+		Href: "#/company/integrations/github?tab=agents&seat=" + handle + "&do=identity"}, nil
+}
+
+func (seatBinder) Upload(_ context.Context, integration string, step wire.PlanStep) (string,
+	*wire.PlanBrowserIdentity, bool) {
+	_, seat, ok := strings.Cut(step.Open.Href, "seat=")
+	if !ok {
+		return "", nil, false
+	}
+	seat, _, _ = strings.Cut(seat, "&")
+	return "", &wire.PlanBrowserIdentity{Seat: seat, Agent: seat, Lane: integration, LaneName: integration}, true
+}
+
+// A REORDER THAT RE-POINTS A KEY IS A CHANGE: a browser step's file goes to
+// the first later page that takes it, so a revision that only swaps two
+// identity steps sends each key to the other agent. Both browser steps read
+// as edited (held for the person's press on a running plan), the identity
+// steps they reach as kept, and once a browser step happened the reorder is
+// refused. Mutation: leave the upload binding out of a step's fingerprint,
+// and the swap re-points both keys with nothing held or refused.
+func TestAReorderThatRepointsAKeyIsAChange(t *testing.T) {
+	t.Parallel()
+	steps := func(handles ...string) []plan.GoalStep {
+		var out []plan.GoalStep
+		for i, h := range handles {
+			out = append(out,
+				plan.GoalStep{ID: "make-" + string(rune('a'+i)), Title: "Make a key at GitHub", Kind: wire.PlanOutside,
+					Open:   map[string]any{"integration": "github", "root": "repo", "which": "acme/web"},
+					Verify: "The key is listed on the page."},
+				plan.GoalStep{ID: "hand-" + h, Title: "Hand the key in", Kind: wire.PlanCrewlet,
+					Open: map[string]any{"screen": "integration-agent-action", "kind": "github",
+						"handle": h, "action": "identity"}})
+		}
+		return out
+	}
+	g := goal(steps("release", "docs"))
+	g.Binder = seatBinder{}
+	first, err := plan.Compose(t.Context(), g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := first.Steps[0].Browser; b == nil || b.Upload != "hand-release" || b.Identity.Seat != "release" {
+		t.Fatalf("the first key goes to %+v, want release's identity", b)
+	}
+	swapped := steps("release", "docs")
+	swapped[1], swapped[3] = swapped[3], swapped[1]
+	r := goal(swapped)
+	r.Binder = seatBinder{}
+	next, err := plan.Revise(t.Context(), first, r, "the keys go the other way")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := next.Steps[0].Browser; b == nil || b.Identity.Seat != "docs" {
+		t.Fatalf("after the swap the first key goes to %+v, want docs's identity", b)
+	}
+	if got := plan.ChangedSince(first, next); !slices.Equal(got, []string{"make-a", "make-b"}) {
+		t.Errorf("a swap of two identity steps changed %v, want both browser steps", got)
+	}
+	if edited := next.Revised.Edited; !slices.Equal(edited, []string{"make-a", "make-b"}) {
+		t.Errorf("the revision marks %v edited, want both browser steps", edited)
+	}
+	made := plan.Evaluate(first, assistantdomain.PlanState{Runs: map[string]wire.PlanRun{
+		"make-a": {TurnID: uuid.New(), Outcome: wire.PlanRunDone, Said: "Made."}}}, plan.Facts{})
+	if _, err := plan.Revise(t.Context(), made, r, "the keys go the other way"); !strings.Contains(
+		strings.Join(faults(t, err), "\n"), "make-a: it happened") {
+		t.Errorf("a swap re-pointing a key already made answered %v, want it refused", err)
+	}
+}
+
+// A DROPPED STEP'S ID IS NEVER NAMED AGAIN: once a revision drops a step, the
+// conversation's cards name it among the plan's retired ids, and a later
+// revision naming a step by it is refused, so a step's pruned marks never
+// come back as unset for a step they were not. Mutation: let a revision reuse
+// the id, or read retired ids from the latest card alone, and this fails.
+func TestADroppedStepsIDIsNeverNamedAgain(t *testing.T) {
+	t.Parallel()
+	card, err := plan.Compose(t.Context(), goal(variable()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := plan.Revise(t.Context(), card, goal(variable()[:1]), "no cap after all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := assistantdomain.Transcript{Cards: []assistantdomain.Card{
+		{Card: wire.Card{Type: wire.CardPlan, Plan: &card}},
+		{Card: wire.Card{Type: wire.CardPlan, Plan: &next}},
+	}}
+	retired := plan.Retired(history, card.PlanID)
+	if !slices.Equal(retired, []string{"cap"}) {
+		t.Fatalf("the retired ids = %v, want the dropped cap step's", retired)
+	}
+	again := goal(variable())
+	again.Retired = retired
+	_, err = plan.Revise(t.Context(), next, again, "the cap after all")
+	if got := faults(t, err); !slices.ContainsFunc(got, func(f string) bool {
+		return strings.HasPrefix(f, "cap: an earlier revision dropped a step by this id")
+	}) {
+		t.Errorf("a revision reusing a dropped id was refused for %v, want the id named", got)
+	}
+}
+
+// A STEP IS WATCHED ONLY WHERE THE PLAN CAN SEE IT DONE BY ITSELF: a step
+// with a check is watched by that check, a crewlet step whose outcome is read
+// in place (an agent's identity) by a read, and every other step (a change to
+// approve, a step only the person's word finishes) is not watched, so a
+// running plan never says done for the person: the check move answers "You
+// said this is done." for a step it has no check for. A setup plan watches a
+// field at the vendor by its requirement's check. Mutation: watch a step with
+// no check by its check, or drop a watch, and this fails.
+func TestAStepIsWatchedOnlyWhereThePlanCanSeeItDone(t *testing.T) {
+	t.Parallel()
+	read := map[string]any{"kind": "engine_read", "route": "GET /agents/{id}", "path": map[string]any{"id": "release"},
+		"field": "/paused", "cond": map[string]any{"op": "equals", "value": "false"}}
+	steps := []plan.GoalStep{
+		{ID: "add-variable", Title: "Add the repository variable", Kind: wire.PlanOutside,
+			Open: map[string]any{"integration": "github"}, Check: read},
+		{ID: "by-hand", Title: "Tell the team", Kind: wire.PlanOutside,
+			Open: map[string]any{"integration": "github"}, Verify: "The team says so in the channel."},
+		{ID: "identity", Title: "Set up its identity", Kind: wire.PlanCrewlet,
+			Open: map[string]any{"screen": "budgets"}},
+		{ID: "budgets", Title: "Look at budgets", Kind: wire.PlanCrewlet, Open: map[string]any{"screen": "budgets"}},
+		{ID: "resumed", Title: "The release agent runs", Kind: wire.PlanCheckStep, Check: read},
+	}
+	card, err := plan.Compose(t.Context(), goal(steps))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]wire.PlanWatch{}
+	for _, s := range plan.Evaluate(card, assistantdomain.PlanState{},
+		plan.Facts{Ready: map[string]bool{"identity": false}}).Steps {
+		got[s.ID] = s.Watch
+		if s.Watch == wire.PlanWatchCheck && s.CheckSpec == nil && s.Field == "" {
+			t.Errorf("%s is watched by a check it does not have", s.ID)
+		}
+	}
+	want := map[string]wire.PlanWatch{"add-variable": wire.PlanWatchCheck, "by-hand": "",
+		"identity": wire.PlanWatchRead, "budgets": "", "resumed": wire.PlanWatchCheck}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("watches = %v, want %v", got, want)
+	}
+	setupWatch := map[string]wire.PlanWatch{}
+	for _, s := range plan.Build(play()).Steps {
+		setupWatch[s.ID] = s.Watch
+	}
+	if setupWatch["reader"] != wire.PlanWatchCheck || setupWatch["enabled"] != "" ||
+		setupWatch["guide-turn-agents-on"] != "" {
+		t.Errorf("a setup plan's watches = %v, want only the field at the vendor watched by its check",
+			setupWatch)
+	}
+}
+
+// A PLAN WRITTEN AFTER OUTSIDE TEXT STAYS SO THROUGH EVERY LATER REVISION: a
+// revision a clean turn makes keeps the plan's taint, so the dashboard never
+// saves a key by itself on a plan a page once shaped, however it was revised
+// since. Mutation: take a revision's taint from its own turn alone, and the
+// clean revision drops it.
+func TestATaintOutlivesAnyLaterRevision(t *testing.T) {
+	t.Parallel()
+	read := goal(variable())
+	read.Taint = provenance.SourceWebPage
+	first, err := plan.Compose(t.Context(), read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean := goal(variable()[:1])
+	clean.ID = first.PlanID
+	next, err := plan.Revise(t.Context(), first, clean, "no cap after all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Taint != provenance.SourceWebPage {
+		t.Errorf("a clean revision of a tainted plan reads taint %q, want it kept", next.Taint)
 	}
 }

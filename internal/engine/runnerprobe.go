@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -108,17 +109,27 @@ func (e *Engine) probeRunners(ctx context.Context) *coord.RunnerStatus {
 	if c := e.Company(); c != nil && c.Config != nil {
 		spec = c.Config.Providers.Sandbox
 	}
-	return probeCells(ctx, spec, time.Now().UTC())
+	var remote sandbox.Provider
+	if m := e.sandboxManager(); m != nil {
+		remote, _ = m.Provider(sandbox.Remote)
+	}
+	return probeCells(ctx, spec, remote, time.Now().UTC())
 }
 
 // probeCells probes each cell when spec configures boxes, and says every cell
-// is unconfigured when it does not: `local:` and the double each serve both.
-func probeCells(ctx context.Context, spec *config.SandboxProvider, now time.Time) *coord.RunnerStatus {
+// is unconfigured when it does not. remote is the remote cell's backend, nil
+// where none is built.
+func probeCells(ctx context.Context, spec *config.SandboxProvider, remote sandbox.Provider,
+	now time.Time) *coord.RunnerStatus {
 	cell := func(p config.Placement, probe func() sandbox.CellProbe) coord.RunnerCell {
-		if !spec.Enabled() {
+		if !slices.Contains(spec.Cells(), p) {
+			block := "local"
+			if p == config.PlacementRemote {
+				block = "remote"
+			}
 			return coord.RunnerCell{State: coord.RunnerUnconfigured, CheckedAt: now,
 				Detail: "providers.sandbox declares no " + string(p) + " cell",
-				Fix:    "Add providers.sandbox.local to run executors in " + string(p)}
+				Fix:    "Add providers.sandbox." + block + " to run executors in " + string(p)}
 		}
 		if spec.Fake {
 			return coord.RunnerCell{State: coord.RunnerReady, CheckedAt: now,
@@ -145,6 +156,9 @@ func probeCells(ctx context.Context, spec *config.SandboxProvider, now time.Time
 					Fix: "Set providers.sandbox.local.image to an image with the harness installed"}
 			}
 			return sandbox.ProbeContainer(ctx, string(local.Runtime))
+		}),
+		Remote: cell(config.PlacementRemote, func() sandbox.CellProbe {
+			return sandbox.ProbeRemote(ctx, remote)
 		}),
 	}
 }

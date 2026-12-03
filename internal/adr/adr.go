@@ -68,7 +68,7 @@ import (
 //
 // ROOT-LEVEL, beside CONTRIBUTING.md and SECURITY.md, rather than under docs/.
 // Two reasons, and the second is the one that decides it. docs/ is written for
-// people RUNNING Crewlet and is published to docs.crewlet.ai; reasoning aimed
+// people RUNNING Crewlet and is published to docs.crewlet.com; reasoning aimed
 // at people CHANGING it is maintainer material by the same test CONTRIBUTING.md
 // applies to every other page. And the documentation site is rendered by a
 // separate repository that pulls this tree, so a page's navigation requirement
@@ -125,14 +125,6 @@ var Unenforced = []Exemption{
 			"one environment is the right gate and is worth building the day " +
 			"a third reader appears; with two, it would assert what the " +
 			"variable names already do.",
-	},
-	{
-		ID: "ADR-0185",
-		Why: "The record admits a sign-in the engine does not serve yet, so " +
-			"there is no issuer flow, logout route or re-check for a gate to " +
-			"look at. Its gates are the tests the record lists, which " +
-			"land with the implementation and take this entry off the " +
-			"list in the same change.",
 	},
 }
 

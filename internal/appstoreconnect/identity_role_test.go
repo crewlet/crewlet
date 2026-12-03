@@ -34,8 +34,8 @@ func TestEachRoleReadsAsItselfFromWellFormedReads(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			rig := newIdentityRig(t, "read")
-			rig.apple.roles["7KQ4M2ZX9P"] = role
-			kept, err := rig.keepWith(t, p8(t), "AuthKey_7KQ4M2ZX9P.p8", "85012345", nil, "read")
+			rig.apple.roles["TESTKEY001"] = role
+			kept, err := rig.keepWith(t, p8(t), "AuthKey_TESTKEY001.p8", "85012345", nil, "read")
 			if err != nil {
 				t.Fatalf("KeepIdentity: %v", err)
 			}
@@ -57,8 +57,8 @@ func TestEachRoleReadsAsItselfFromWellFormedReads(t *testing.T) {
 func TestAnAppManagerKeyForAnOperateAgentIsKept(t *testing.T) {
 	t.Parallel()
 	rig := newIdentityRig(t, "operate")
-	rig.apple.roles["7KQ4M2ZX9P"] = appstoreconnect.RoleAppManager
-	kept, err := rig.keep(t, p8(t), "AuthKey_7KQ4M2ZX9P.p8", nil, "operate")
+	rig.apple.roles["TESTKEY001"] = appstoreconnect.RoleAppManager
+	kept, err := rig.keep(t, p8(t), "AuthKey_TESTKEY001.p8", nil, "operate")
 	if err != nil || kept.Check.Status != seataccess.IdentityReady || kept.Check.Role != "App Manager" ||
 		kept.Check.Broader {
 		t.Fatalf("an App Manager key for an operate agent: %+v, %v", kept.Check, err)

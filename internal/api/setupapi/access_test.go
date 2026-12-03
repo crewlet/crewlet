@@ -904,6 +904,6 @@ func (f *fakeAccess) Identity(_ context.Context, q setupapi.AccessQuery, handle 
 	if ask.Drop {
 		return seataccess.IdentityCheck{Status: seataccess.IdentityCompanys, Said: "Calls go as the company's."}, nil
 	}
-	return seataccess.IdentityCheck{Status: seataccess.IdentityReady, ID: "7KQ4M2ZX9P", Role: "Marketing",
-		Team: "main", Said: "Key 7KQ4M2ZX9P works.", Reads: []seataccess.IdentityRead{{Label: "Sign in", OK: true}}}, nil
+	return seataccess.IdentityCheck{Status: seataccess.IdentityReady, ID: "TESTKEY001", Role: "Marketing",
+		Team: "main", Said: "Key TESTKEY001 works.", Reads: []seataccess.IdentityRead{{Label: "Sign in", OK: true}}}, nil
 }

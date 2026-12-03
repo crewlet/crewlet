@@ -86,7 +86,15 @@ import type {
 import { href } from "~/app/router.tsx";
 import { useAssistantDraft, useDraftState, writeVia } from "~/app/assistant/draft.ts";
 import { clearSpotlight, useSpotlight } from "~/app/assistant/spotlight.ts";
-import { onHandedFile, takeHandedFile } from "~/lib/desktop/handoff.ts";
+import {
+  fileFilled,
+  fileSaved,
+  heldFile,
+  letGo,
+  onHandedFile,
+  readFile,
+  type HandedFile,
+} from "~/lib/desktop/handoff.ts";
 import { Spotlit } from "~/components/Spotlit.tsx";
 import { SETUP_ASSISTANT_HELP, setupDraftFields } from "./setupDraft.ts";
 import { linkSegment } from "~/lib/segment.ts";
@@ -1015,13 +1023,27 @@ export function SetupForm({
   });
 
   // A FILE THE PERSON'S BROWSER STEP DOWNLOADED (the desktop app's
-  // `file.received`, `app/desktop.ts`) goes on its field as a person choosing
-  // it would: the form holds it, and saving it stays the person's.
+  // `file.received`, `app/desktopSteps.ts`) goes on its field as a person
+  // choosing it would; it stays held until this form's save lands.
+  // Only the company's own fields take one, never an agent's section.
+  // ITS TEXT IS READ FROM THE APP, which holds the file (`file.get` after a
+  // reload), and the field is filled once it answers.
+  const handed = useRef(new Map<string, { file: HandedFile; key: string; text: string }>());
+  const taking = useRef(new Set<string>());
   const takeFiles = useRef<() => void>(() => {});
   takeFiles.current = () => {
     for (const { section, r } of onForm()) {
-      const file = takeHandedFile(section.tool.key, r.field);
-      if (file) changeValue(section, r, file.text);
+      if (section.seat) continue;
+      const file = heldFile(section.tool.key, r.field);
+      if (!file || handed.current.has(file.fileId) || taking.current.has(file.fileId)) continue;
+      taking.current.add(file.fileId);
+      void readFile(file).then((text) => {
+        taking.current.delete(file.fileId);
+        if (text === null) return;
+        handed.current.set(file.fileId, { file, key: valueKey(section, r), text });
+        changeValue(section, r, text);
+        fileFilled(file);
+      });
     }
   };
   useEffect(() => {
@@ -1266,8 +1288,16 @@ export function SetupForm({
         answers.push({ section, state: answer.state });
       }
       refused.current = undefined;
-      // A SAVE ENDS WHAT ASK CREWLET POINTED AT on this form.
+      // A SAVE ENDS WHAT ASK CREWLET POINTED AT on this form, and lets go of
+      // the files it filled.
       clearSpotlight();
+      // ONLY A FILE SAVED AS HANDED is the app's to drop; one the person
+      // replaced stays the app's, and is no longer held here.
+      for (const { file, key, text } of handed.current.values()) {
+        if (values[key] === text) fileSaved(file);
+        else letGo(file);
+      }
+      handed.current.clear();
       await onDone();
       // WHAT IS LEFT AT THE APP keeps the form open on the block, redrawn from
       // what was just saved: closing it sent the person to reopen the form

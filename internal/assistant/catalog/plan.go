@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
@@ -29,7 +30,89 @@ const (
 	StartPlanTool      = "start_plan"
 	RevisePlanTool     = "revise_plan"
 	DoPlanStepTool     = "do_plan_step"
+	// PlanReopenTool makes a done step of the active plan current again, the
+	// person's own reopen move ([ReopenTool]).
+	PlanReopenTool = "plan_reopen"
+	// AdjustPlanTool changes the rest of a goal plan from a run of one of its
+	// steps ([AdjustTool]).
+	AdjustPlanTool = "adjust_plan"
 )
+
+// AdjustTool is adjust_plan: offered only to a run bound to a goal plan's
+// step in the person's browser, never in [Tools], so the plan adjusts itself
+// to what the run finds there. A step it adds or changes waits for the
+// person's press on a running plan, and one it drops needs none (ADR-0186).
+func AdjustTool() Tool { return turnPlanTool(func(t turnTools) Tool { return t.adjust }) }
+
+// ReopenTool is plan_reopen: offered only on a question that has read no text
+// from outside the company and is told no plan such text shaped, when the
+// conversation's active plan has a step to reopen, never in [Tools]; the call
+// is refused once the turn has read such text or named such a plan, so a page
+// or a vendor's words never reopen a step (ADR-0186).
+func ReopenTool() Tool { return turnPlanTool(func(t turnTools) Tool { return t.reopen }) }
+
+// turnTools are the plan tools a turn is offered beside the catalogue, by
+// what it is asked and bound to.
+type turnTools struct{ reopen, adjust Tool }
+
+// turnPlanTool is one of [turnTools], built at first use.
+func turnPlanTool(pick func(turnTools) Tool) Tool {
+	t, err := planTurnTools()
+	if err != nil {
+		panic(err)
+	}
+	return pick(*t)
+}
+
+// planTurnTools builds both [turnTools] at once, so they cost every process
+// one holder at init (every push's hook among them), not one each, and a
+// pointer's room for what it holds until first use.
+var planTurnTools = sync.OnceValues(func() (*turnTools, error) {
+	steps := func(description string) *schema {
+		return &schema{kind: "array", maxItems: plan.MaxSteps, items: planStep(), description: description}
+	}
+	out := &turnTools{reopen: Tool{
+		Name: PlanReopenTool, Kind: KindPlan, Tier: TierRead, Phrase: "do a plan's step again",
+		Composes: true, PerTurn: 1,
+		Description: "Make a done step of the plan on the card current again, when the person " +
+			"asks to do it again: what the plan recorded of it and of every later step is " +
+			"cleared, nothing outside Crewlet is undone, and the step is then worked as the " +
+			"plan works its current step. Call it before any read in the turn.",
+		schema: object([]string{"step"}, map[string]*schema{
+			"step": text("The done step's id, as the plan on the card names it.", 40),
+		}),
+		Label: func(map[string]any) string { return "Making the plan's step current again" },
+	}, adjust: Tool{
+		Name: AdjustPlanTool, Kind: KindPlan, Tier: TierRead, Phrase: "adjust the plan",
+		Composes: true, PerTurn: plan.MaxRevisionsPerTurn,
+		Description: "Adjust the rest of the plan when this step's page shows something the plan " +
+			"did not know: drop later steps no longer needed, change a later step that must do " +
+			"something else, or add a step that is now needed. Call it before browser_end. Name " +
+			"steps by their ids as the plan lists them; this step and a step that happened stay " +
+			"as they are. You drop only a step at a vendor that no check sees and that brings or " +
+			"takes no file, and it is gone at once; Crewlet decides every other step by its own " +
+			"check. A step you add or change waits for the person's Continue. reason is what you " +
+			"found, in plain words that follow \"Updated after:\" (\"finding every old key " +
+			"already revoked\").",
+		schema: object([]string{"reason"}, map[string]*schema{
+			"reason": chars("What you found, in plain words that follow \"Updated after:\".",
+				plan.MaxReasonRunes),
+			"drop": {kind: "array", maxItems: plan.MaxSteps, items: text("A step's id.", 40),
+				description: "Later steps no longer needed, by id."},
+			"change": steps("Later steps that must change, each under the id it replaces."),
+			"add":    steps("New steps, in order, each under a new id."),
+			"after":  text("The step the added steps follow; this step where left out.", 40),
+		}),
+		Label: func(map[string]any) string { return "Adjusting the plan" },
+	}}
+	for _, t := range []*Tool{&out.reopen, &out.adjust} {
+		t.Parameters = t.schema.JSON()
+		if err := t.validate(); err != nil {
+			return nil, fmt.Errorf("catalog: %s: %w", t.Name, err)
+		}
+	}
+	return out, nil
+})
 
 // settingsRoute writes an integration's settings that hold no credential.
 const settingsRoute = "POST /setup/integrations/{kind}/settings"
@@ -200,11 +283,13 @@ func goalPlanTools() []Tool {
 		Description: "Revise the plan you started when a step's state or what the person says " +
 			"changes what is needed: the whole new list of steps, each kept step under its id. A " +
 			"step that happened (done, its change prepared, its check run) stays exactly as it was " +
-			"and in its order. Give the reason in one line.",
+			"and in its order. reason is what changed, in plain words that follow \"Updated " +
+			"after:\" (\"you asked for the team to be told\").",
 		schema: object([]string{"steps", "reason"}, map[string]*schema{
-			"plan":   text("The plan's id; the conversation's latest plan where left out.", nameBytes),
-			"steps":  steps,
-			"reason": text("Why, in one line.", plan.MaxTitleBytes*2),
+			"plan":  text("The plan's id; the conversation's latest plan where left out.", nameBytes),
+			"steps": steps,
+			"reason": chars("What changed, in plain words that follow \"Updated after:\".",
+				plan.MaxReasonRunes),
 		}),
 		Label: func(map[string]any) string { return "Revising the plan" },
 	}, {

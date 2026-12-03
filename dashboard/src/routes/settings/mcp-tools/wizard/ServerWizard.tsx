@@ -46,7 +46,7 @@ import type {
   McpValueState,
 } from "~/contract/mcp.ts";
 import { listed } from "~/lib/format.ts";
-import { useAccess } from "~/routes/settings/integrations/access/api.ts";
+import { useAccess } from "~/lib/seatAccess/api.ts";
 import { useLifetimeSignal } from "~/lib/useLifetimeSignal.ts";
 import { findOpener, firstInvalid, focusWhenShown, openerNow } from "~/lib/wizardFocus.ts";
 import {
