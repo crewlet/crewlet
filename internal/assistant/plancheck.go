@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -172,7 +175,7 @@ func (s *Service) runCheck(ctx context.Context, read exec.Grant, step wire.PlanS
 		}
 		env.Probes, env.Hosts = held.Probes, held.Hosts
 	}
-	env.Words = s.planWords()
+	env.Words = s.planWords(env.Probes)
 	result, err := check.Evaluate(ctx, spec, env, nil)
 	if err != nil && result.Outcome == "" {
 		return wire.PlanCheck{}, err
@@ -194,14 +197,19 @@ const checkWordMax = 60
 // status in the Agents tab's word; any other read by what its path reaches
 // and its field. Built from the check's own fields, never from a step's
 // title or verify, so a plan written after outside text cannot relabel the
-// check that decides it.
+// check that decides it. A name the model wrote becomes words only where the
+// engine knows it (a lane, an integration, a field its answer or probe
+// declares), and is quoted otherwise.
 type planWords struct {
 	// seat is a handle's seat name, "" for none the company has.
 	seat func(handle string) string
+	// probes are the declared vendor probes, whose fields a probe's check
+	// says in words.
+	probes check.Probes
 }
 
-func (s *Service) planWords() planWords {
-	return planWords{seat: func(handle string) string {
+func (s *Service) planWords(probes check.Probes) planWords {
+	return planWords{probes: probes, seat: func(handle string) string {
 		if _, o := s.company(); o != nil {
 			if seat := o.SeatByHandle(handle); seat != nil {
 				return seat.Name
@@ -213,7 +221,6 @@ func (s *Service) planWords() planWords {
 
 // Reading names what spec reads.
 func (w planWords) Reading(spec check.Spec) string {
-	field := fieldWords(spec.Field)
 	row, onRow := rowOf(spec)
 	switch {
 	case onRow:
@@ -225,15 +232,22 @@ func (w planWords) Reading(spec check.Spec) string {
 		if spec.Field == statusField {
 			return named
 		}
-		return named + "'s " + field
+		return named + "'s " + fieldWords(spec.Field, rowFields())
 	case spec.Kind == check.KindEngineRead:
 		values := make(map[string]string, len(spec.Path))
 		for k, v := range spec.Path {
 			values[k] = nameWord(v)
 		}
-		return "The " + field + " of " + catalog.RequestTitle(spec.Route, values)
+		return "The " + fieldWords(spec.Field, nil) + " of " + catalog.RequestTitle(spec.Route, values)
 	}
-	return keyWords(spec.Integration) + "'s " + field
+	var declared map[string]bool
+	if p, ok := w.probes.Lookup(spec.Integration, spec.Probe); ok {
+		declared = map[string]bool{}
+		for _, f := range p.Fields {
+			declared[f] = true
+		}
+	}
+	return integrationWords(spec.Integration) + "'s " + fieldWords(spec.Field, declared)
 }
 
 // Value is v as the card says it: an agent's row status in the Agents tab's
@@ -274,35 +288,81 @@ func rowOf(spec check.Spec) (map[string]string, bool) {
 // statusField is an agent's row's own status, as the access route answers it.
 const statusField = "/status"
 
-// laneWords is a lane by its vendor's own name, or its key in words.
+// laneWords is a lane in the lane catalog by its vendor's own name, and any
+// other quoted.
 func laneWords(lane string) string {
 	if l := seataccess.Lane(lane); l.Valid() {
 		return seataccess.LaneName(l)
 	}
-	return keyWords(lane)
+	return quotedWord(lane)
 }
 
-// fieldWords is a JSON pointer as words ("/identity/status" is "identity
-// status"), an index left out; "answer" for the whole answer.
-func fieldWords(pointer string) string {
-	var parts []string
+// integrationWords is an integration the engine knows by its vendor's name,
+// or its kind in words, and any other quoted.
+func integrationWords(kind string) string {
+	switch {
+	case seataccess.Lane(kind).Valid():
+		return seataccess.LaneName(seataccess.Lane(kind))
+	case integration.Kind(kind).Valid():
+		return cards.Humanise(kind)
+	}
+	return quotedWord(kind)
+}
+
+// fieldWords is a JSON pointer as words where known holds every key it names
+// ("/tool" is "tool"), an index left out; any other pointer its keys quoted;
+// "answer" for the whole answer.
+func fieldWords(pointer string, known map[string]bool) string {
+	var keys []string
 	for _, token := range strings.Split(strings.TrimPrefix(pointer, "/"), "/") {
 		token = strings.NewReplacer("~1", "/", "~0", "~").Replace(token)
-		if token == "" || strings.Trim(token, "0123456789") == "" {
-			continue
+		if token != "" && strings.Trim(token, "0123456789") != "" {
+			keys = append(keys, token)
 		}
-		if keyLike(token) {
-			token = strings.ToLower(cards.Humanise(token))
-		} else {
-			token = quotedWord(token)
-		}
-		parts = append(parts, token)
 	}
-	if len(parts) == 0 {
+	if len(keys) == 0 {
 		return "answer"
 	}
-	return strings.Join(parts, " ")
+	if slices.ContainsFunc(keys, func(k string) bool { return !known[k] }) {
+		return quotedWord(strings.Join(keys, " "))
+	}
+	words := make([]string, len(keys))
+	for i, k := range keys {
+		words[i] = strings.ToLower(cards.Humanise(k))
+	}
+	return strings.Join(words, " ")
 }
+
+// rowFields are the keys an agent's row answers with on the access route,
+// read off its answer type ([seataccess.LaneView]) and the types it nests,
+// so a row's check names in words only a field the engine itself answers.
+var rowFields = sync.OnceValue(func() map[string]bool {
+	known := map[string]bool{}
+	seen := map[reflect.Type]bool{}
+	var walk func(reflect.Type)
+	walk = func(t reflect.Type) {
+		for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Map {
+			t = t.Elem()
+		}
+		if t.Kind() != reflect.Struct || seen[t] {
+			return
+		}
+		seen[t] = true
+		for i := range t.NumField() {
+			f := t.Field(i)
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if !f.IsExported() || name == "-" {
+				continue
+			}
+			if name != "" {
+				known[name] = true
+			}
+			walk(f.Type)
+		}
+	}
+	walk(reflect.TypeFor[seataccess.LaneView]())
+	return known
+})
 
 // checkWord is one value a check names, on one line, redacted and within
 // [checkWordMax], holding no quotation mark and no character nobody sees: it
@@ -331,15 +391,6 @@ func quotedWord(v string) string {
 func nameWord(v string) string {
 	if keyLike(v) {
 		return v
-	}
-	return quotedWord(v)
-}
-
-// keyWords is a key the model wrote in words ("app_store" is "App store"),
-// else quoted as [nameWord] quotes it.
-func keyWords(v string) string {
-	if keyLike(v) {
-		return cards.Humanise(v)
 	}
 	return quotedWord(v)
 }

@@ -219,9 +219,11 @@ the person's say over every risky step there.
   never a route's path: an agent's row at an integration by the agent, the
   vendor and the Agents tab's word for its status, any other read by what its
   route reaches and its field, and a value the model wrote quoted and cut,
-  holding no quotation mark or unseen character that could close its quotes;
-  a name it wrote that is not a key is quoted the same way. A watch hands no
-  words and keeps the engine's own sentence.
+  holding no quotation mark or unseen character that could close its quotes.
+  A name it wrote becomes words only where the engine knows it (a lane in the
+  lane catalog, an integration, a field the row's answer type or the probe
+  declares), and is quoted the same way otherwise. A watch hands no words and
+  keeps the engine's own sentence.
 - **The plan adjusts itself to what a run finds.** A run of a goal plan's
   step is told the plan and offered `adjust_plan`, before its
   `browser_end`, with a one-line reason the card draws as "Updated after:
