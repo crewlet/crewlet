@@ -2893,7 +2893,7 @@ script:                           # the scripted model's rounds; ignored with -m
     args: {window: week}
   - say: Ada spent the most this week, 51 200 tokens.
 browser:                          # optional: the tab's report of each browser call the turn waits on,
-  - {scope_id: 2b7e0f4c-5d1a-4c3e-9f8b-6a2d1c0e7b31, site: example.com}  # in order, each applied
+  - {scope_id: 2b7e0f4c-5d1a-4c3e-9f8b-6a2d1c0e7b31, site: example.com}  # in order, each applied unless it carries a code
 browser_step: revoke-old          # optional: the turn is this plan step's run in the browser, asking no question
 expect:
   calls: [get_spend]              # tools called, in this order (others may come between)
@@ -2908,6 +2908,7 @@ expect:
   told: ["“Continue”"]            # text the engine tells the model with the question, ignoring case
   heard: [is no longer done]      # text the answers to the turn's calls carry, ignoring case (scripted model only)
   tab: ["browser.request https://example.com", browser.read, browser.act press enter]  # calls sent to the tab, in order
+  unbound: [already done]         # the words the browser_step's run is refused with, ignoring case
   brief:                          # a brief turn's card (mode: brief only)
     needs: [ENG-42, qa]           # the records its rows cite, in order; [] is "Nothing needs you"
     tones: [warning, danger]      # optional: each row's tone, in the same order
@@ -2963,7 +2964,9 @@ expect:
   stands, the current step's button, where a held file is), so a scripted run
   holds the engine to the facts a correct answer is built from.
 - `browser` stands in for the person's tab and the desktop app: each browser
-  call the turn parks on is reported applied with the next entry, in the
+  call the turn parks on is reported with the next entry, applied, or failed
+  as the tab reports it where the entry carries the browser's `code`
+  (`cancelled`, `failed`), in the
   wire's member names (`scope_id` and `site` for an allowed site,
   `snapshot_id` and `outline` for a read), and the turn resumes. `tab` holds
   the calls sent to the tab, each the bridge call and what it carries: a
@@ -2978,6 +2981,9 @@ expect:
   person's press. An `earlier` entry with a `browser_step` is an earlier run of
   that step, played after `moves` with its own `browser` reports, so a case can
   hold what a retried run is told. Earlier questions come before earlier runs.
+  A step its check reads done, or on its way at the vendor, is refused its run
+  before any turn starts: `unbound` holds the refusal's words, and such a case
+  plays no `script` and reports no `browser` call, with or without `-model`.
 - A `mode: brief` case runs a brief turn (the drawer's "Brief me on this
   page"), whose script ends with an `answer_brief` call. `brief` holds the card
   the engine drew from it, after the engine dropped every row whose record the
