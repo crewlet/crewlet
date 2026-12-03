@@ -555,6 +555,8 @@ func TestEveryCredentialFieldIsTagged(t *testing.T) {
 		"MCPServer.SeatCredentials": "which seat credential a server reads and " +
 			"under which key: integration, field and key names, never a value; " +
 			"the engine binds the sealed value itself",
+		"APIToken.TokenSHA256": "the SHA-256 of a Tier A token, which opens nothing: " +
+			"a node holds it in place of the token, and it is not a credential position",
 		"Operate.CredentialSHA256": "the SHA-256 of the operate credential, which " +
 			"opens nothing: the credential itself is never configured",
 		"Code.RemoteCredentials": "which variable a mirror or an import may name " +

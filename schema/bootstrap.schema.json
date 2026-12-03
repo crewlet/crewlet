@@ -346,6 +346,9 @@
     },
     "APIToken": {
       "additionalProperties": false,
+      "if": {
+        "type": "object"
+      },
       "properties": {
         "grants": {
           "description": "What this credential may do: admin, worklet, doclet, artifacts, chatlet, gitlet, atlas. Required and non-empty.",
@@ -384,7 +387,7 @@
           ]
         },
         "token": {
-          "description": "Token value or ${VAR} reference.",
+          "description": "Token value or ${VAR} reference. Exactly one of token and token_sha256.",
           "type": [
             "string",
             "number",
@@ -392,12 +395,55 @@
             "null"
           ],
           "x-crewlet-secret": true
+        },
+        "token_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "const": ""
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "Lowercase hex SHA-256 of the token, in place of token: the node verifies a presented bearer against it and never holds the token. Exactly one of token and token_sha256.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
         }
       },
       "required": [
-        "id",
-        "token"
+        "id"
       ],
+      "then": {
+        "oneOf": [
+          {
+            "not": {
+              "required": [
+                "token_sha256"
+              ]
+            },
+            "required": [
+              "token"
+            ]
+          },
+          {
+            "not": {
+              "required": [
+                "token"
+              ]
+            },
+            "required": [
+              "token_sha256"
+            ]
+          }
+        ]
+      },
       "type": [
         "object",
         "null"

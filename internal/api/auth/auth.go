@@ -104,7 +104,6 @@ package auth
 
 import (
 	"context"
-	"crypto/subtle"
 	"maps"
 	"net/http"
 	"slices"
@@ -531,9 +530,12 @@ func (g *Guard) entry(candidate string) (config.APIToken, bool) {
 	if candidate == "" {
 		return config.APIToken{}, false
 	}
+	// A BEARER IN THE ASSISTANT GRANT'S SHAPE is a grant, never a Tier A
+	// token, which config refuses that shape for; a digest must not let it in.
+	grant := strings.HasPrefix(candidate, iam.AssistBearerPrefix)
 	var matched config.APIToken
 	for _, held := range g.tokens {
-		if subtle.ConstantTimeCompare([]byte(candidate), []byte(held.Token)) == 1 {
+		if held.Admits(candidate) && !grant {
 			matched = held
 		}
 	}
