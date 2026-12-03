@@ -555,6 +555,47 @@ test("a plan revision a browser run drew stays in the thread", () => {
   expect(screen.getByRole("heading", { name: "Give the SRE agent its own key" })).toBeTruthy();
 });
 
+// A LIVE RUN THAT ADJUSTED ITS PLAN IS STILL ITS STEP'S (ADR-0186): the
+// revision it drew mid-run is the plan's newest card, the earlier one folds,
+// and the run, waiting on the person, is drawn in the new card's step once.
+// Mutation: tie a run to the card it started under, and its hand-off is lost
+// with the folded card.
+test("a live run that adjusted its plan is drawn in the revised card's step", () => {
+  const revised = {
+    ...keyPlan,
+    card_id: "plan-card-2",
+    message_id: "m3",
+    card: {
+      ...keyPlan.card,
+      plan: {
+        ...keyPlan.card.plan!,
+        revision: 2,
+        revised: { dropped: [{ id: "tell", title: "Tell the team" }], reason: "finding it done" },
+      },
+    },
+  } as AssistantCardEvent;
+  const run: TurnView = {
+    ...answered("t3", "m3", [revised]),
+    phase: "awaiting_approval",
+    replies: [],
+    steps: [
+      {
+        ...running,
+        tool: "browser_handoff",
+        label: "Your turn in your browser: Sign in to Apple.",
+        state: "waiting",
+      },
+    ],
+    browser: { plan_id: "plan-1", step: "make-key" },
+  };
+  drawTurns([answered("t2", "m1", [keyPlan]), run]);
+  expect(screen.getByText("Updated below")).toBeTruthy();
+  expect(screen.getByText("Updated after: finding it done")).toBeTruthy();
+  expect(screen.getAllByText("Sign in to Apple.")).toHaveLength(1);
+  const step = screen.getByText("Generate a team key at Apple").closest("li")!;
+  expect(within(step).getByText("Sign in to Apple.")).toBeTruthy();
+});
+
 // A RECORD A BROWSER RUN READ IS A CHIP, never a card: the run's cards go
 // through the answer's own split of reads from cards, as a turn's do, so the
 // card drawer is never handed a read (it refuses one, which once took down

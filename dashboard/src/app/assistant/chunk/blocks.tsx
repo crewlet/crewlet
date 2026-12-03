@@ -72,7 +72,7 @@ import {
 } from "~/contract/assistant.ts";
 import { narrowCard } from "~/protocol/assistantWire.ts";
 import { OutsideCard } from "./outside.tsx";
-import { Plan, PlanReplaced, PlanUpdated, RAN, runKey } from "./plan.tsx";
+import { Plan, PlanReplaced, PlanUpdated, ranLine, runKey } from "./plan.tsx";
 import { statusLabel } from "~/lib/work.ts";
 import { ASSISTANT_WORDS, renderMarkdown } from "~/lib/markdown.ts";
 import { fmtCount, fmtDateTime, fmtDuration, fmtElapsed, fmtExact, fmtTime } from "~/lib/format.ts";
@@ -1130,9 +1130,9 @@ export function RunInStep({
             />
           ))
         : null}
-      {live || !inPlan ? null : recorded?.outcome === RAN ? (
+      {live || !inPlan ? null : ranLine(recorded) ? (
         <Text variant="caption" tone="secondary" as="span">
-          Done in your browser: {recorded.said}
+          {ranLine(recorded)}
         </Text>
       ) : turn.refusal ? (
         <Callout variant="warning" title="Not started in your browser">

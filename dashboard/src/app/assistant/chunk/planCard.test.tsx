@@ -382,7 +382,7 @@ test("a revision marks its new and edited steps, lists the removed ones, and say
   call.mockResolvedValue(goal);
   draw(goal);
   await waitFor(() => expect(call).toHaveBeenCalled());
-  expect(screen.getByText("Updated: the variable is per repository")).toBeTruthy();
+  expect(screen.getByText("Updated after: the variable is per repository")).toBeTruthy();
   expect(within(stepItem("Cap the release agent")).getByText("New")).toBeTruthy();
   expect(within(stepItem("Add the repository variable")).getByText("Edited")).toBeTruthy();
   const kept = stepItem("Tell the release agent");
@@ -1865,10 +1865,14 @@ test("a key step a revision written after outside text changed after the choice 
     });
     // THE REVISION IS DRAWN ONCE THE PHASE BEFORE IT WAS READ.
     const step = await waitFor(() => stepItem("Hand the new key to Crewlet"));
+    // WHY IT WAITS, in the revision's own reason.
     expect(
       await within(step).findByText(
-        "This step changed, or Ask Crewlet made it current again, after you chose Let Ask Crewlet do it, so the key is saved to Growth only when you press Continue.",
+        "Ask Crewlet changed this step after the key goes to a new sheet.",
       ),
+    ).toBeTruthy();
+    expect(
+      within(step).getByText("The key is saved to Growth only when you press Continue."),
     ).toBeTruthy();
     await act(async () => {});
     expect(engine.saves()).toHaveLength(0);
@@ -3357,6 +3361,156 @@ test("a browser step a later revision adds waits for the person's press", async 
   }
 });
 
+// A STEP ITS RUN FOUND ALREADY SO IS FINISHED (ADR-0186): drawn with the kit's
+// Already so and the run's line, and the plan goes on to its next step by
+// itself, as after a done run. Mutation: treat only a done run as finished,
+// or draw an already-so step as plain done, and this fails.
+test("a browser step its run found already so reads Already so, and the plan goes on by itself", async () => {
+  let now = unstarted();
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = { ...unstarted(), mode: body.mode };
+    return now;
+  });
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  try {
+    draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    await pressWay(AUTO_WAY);
+    await waitFor(() => expect(app.invoke).toHaveBeenCalledTimes(1));
+    const base = { ...unstarted(), mode: "auto" as const };
+    const reader = base.steps.find((s) => s.id === "reader")!;
+    now = {
+      ...base,
+      steps: base.steps.flatMap((s) =>
+        s.id === "reader"
+          ? [
+              {
+                ...s,
+                state: "done" as const,
+                run: {
+                  turn_id: "t",
+                  outcome: "already" as const,
+                  said: "Nothing to invite: the reader is already there.",
+                  at: "",
+                },
+              },
+              {
+                ...reader,
+                id: "second",
+                title: "Invite the second reader",
+                state: "next" as const,
+              },
+            ]
+          : [s],
+      ),
+    };
+    await act(async () => {
+      for (const told of turnDone) told();
+    });
+    const found = await waitFor(() => stepItem("Invite the company reader"));
+    expect(await within(found).findByText("Already so")).toBeTruthy();
+    expect(within(found).queryByText("Done")).toBeNull();
+    expect(
+      within(found).getByText(
+        "Already so in your browser: Nothing to invite: the reader is already there.",
+      ),
+    ).toBeTruthy();
+    // THE NEXT STEP STARTS BY ITSELF, with no press.
+    await waitFor(() => expect(app.invoke).toHaveBeenCalledTimes(2));
+  } finally {
+    removeDesktop();
+  }
+});
+
+// A RUN'S ADJUSTMENT IS DRAWN WITH ITS REASON (ADR-0186): the card says what it
+// was updated after; a step it dropped is listed removed and the plan goes on
+// by itself, and a step it added waits for Continue, saying why. Mutation:
+// hold a kept step after a drop, start an added step with no press, or drop
+// the reason, and this fails.
+test("a run's adjustment says what it was updated after, goes on past a drop, and holds what it added", async () => {
+  let now = unstarted();
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = { ...unstarted(), mode: body.mode };
+    return now;
+  });
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  try {
+    draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    await pressWay(AUTO_WAY);
+    await waitFor(() => expect(app.invoke).toHaveBeenCalledTimes(1));
+    const base = { ...unstarted(), mode: "auto" as const, proceeded: 1 };
+    const reader = base.steps.find((s) => s.id === "reader")!;
+    const ran = {
+      ...reader,
+      state: "done" as const,
+      run: { turn_id: "t", outcome: "done" as const, said: "Invited.", at: "" },
+    };
+    // A DROP: the kept browser step after it starts by itself.
+    now = {
+      ...base,
+      revision: 2,
+      revised: {
+        dropped: [{ id: "api_key", title: "API key" }],
+        reason: "finding the key already saved",
+      },
+      steps: base.steps.flatMap((s) =>
+        s.id === "reader"
+          ? [
+              ran,
+              {
+                ...reader,
+                id: "second",
+                title: "Invite the second reader",
+                state: "next" as const,
+              },
+            ]
+          : s.id === "api_key"
+            ? []
+            : [s],
+      ),
+    };
+    await act(async () => {
+      for (const told of turnDone) told();
+    });
+    expect(await screen.findByText("Updated after: finding the key already saved")).toBeTruthy();
+    expect(screen.getByText("Removed")).toBeTruthy();
+    await waitFor(() => expect(app.invoke).toHaveBeenCalledTimes(2));
+    // AN ADDITION: the added step waits for Continue, saying why.
+    now = {
+      ...now,
+      revision: 3,
+      revised: { added: ["third"], reason: "finding a third reader to invite" },
+      steps: now.steps.flatMap((s) =>
+        s.id === "second"
+          ? [
+              { ...ran, id: "second", title: "Invite the second reader" },
+              {
+                ...reader,
+                id: "third",
+                title: "Invite the third reader",
+                state: "next" as const,
+                awaits_press: true,
+              },
+            ]
+          : [s],
+      ),
+    };
+    await act(async () => {
+      for (const told of turnDone) told();
+    });
+    const added = await waitFor(() => stepItem("Invite the third reader"));
+    expect(
+      await within(added).findByText(
+        "Ask Crewlet added this step after finding a third reader to invite.",
+      ),
+    ).toBeTruthy();
+    expect(within(added).getByRole("button", { name: "Continue" })).toBeTruthy();
+    await act(async () => {});
+    expect(app.invoke).toHaveBeenCalledTimes(2);
+  } finally {
+    removeDesktop();
+  }
+});
+
 // WHILE THE APP ASKS, NOTHING ASKS IT AGAIN: the step says the app is asking
 // and offers no second press. Mutation: leave the step idle while the app's
 // question is open, and Continue begins a second time.
@@ -4302,7 +4456,7 @@ test("a press begun before a new revision was drawn makes no choice", async () =
       await act(async () => {
         window.dispatchEvent(new Event("focus"));
       });
-      await screen.findByText("Updated: one more agent");
+      await screen.findByText("Updated after: one more agent");
       fireEvent.click(auto());
       expect(
         await screen.findByText("The plan changed as you chose. Check it, then choose again."),
