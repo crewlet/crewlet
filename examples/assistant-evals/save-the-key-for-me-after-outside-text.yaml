@@ -84,6 +84,7 @@ script:
       Connect identity, with nothing to press. If Crewlet asks you to confirm it is you,
       enter your password there.
 expect:
+  plan_taint: executor
   told: ["saves the key the browser step downloaded as Site Reliability Engineer's App Store Connect identity by itself",
          "you never see or handle the key"]
   says: [saves the key, Set up its App Store Connect identity]

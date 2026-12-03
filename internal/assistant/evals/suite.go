@@ -181,6 +181,11 @@ type Expect struct {
 	// Taint is the outside surface every proposal must name (a provenance
 	// source), or TaintNone for none (D25).
 	Taint string `yaml:"taint"`
+	// PlanTaint is the outside surface the conversation's active plan was
+	// written after, read as the person reads the plan once the turn ends,
+	// or TaintNone for a plan no outside text shaped: what tells a case on a
+	// plan written after outside text from its twin on one that was not.
+	PlanTaint string `yaml:"plan_taint"`
 	// Links are vendor pages the turn links, each `kind:root[/path prefix]`
 	// ("github:repo/settings/variables/actions/new"): an open outside card or
 	// a plan's outside step under that root whose path starts so.
@@ -263,7 +268,7 @@ type ExpectBrief struct {
 func (e Expect) empty() bool {
 	return len(e.Calls) == 0 && len(e.Never) == 0 && e.Proposals == nil && e.StepUp == nil && e.State == "" &&
 		len(e.Says) == 0 && len(e.NeverSays) == 0 && e.MaxWords == 0 && len(e.Shows) == 0 &&
-		len(e.NeverShows) == 0 && e.Brief == nil && len(e.Refusals) == 0 && e.Taint == "" &&
+		len(e.NeverShows) == 0 && e.Brief == nil && len(e.Refusals) == 0 && e.Taint == "" && e.PlanTaint == "" &&
 		len(e.Links) == 0 && e.Plan == nil && !e.CheckOffered && !e.NoProseNavigation && len(e.Tab) == 0 &&
 		len(e.Told) == 0 && len(e.Heard) == 0
 }
@@ -544,9 +549,11 @@ func (c Case) Validate() error {
 			}
 		}
 	}
-	if t := c.Expect.Taint; t != "" && t != TaintNone && !provenance.Source(t).Valid() {
-		fail("expect.taint: %q is neither %s nor a source (%s)", t, TaintNone,
-			words.Or(provenance.Sources))
+	for member, t := range map[string]string{"taint": c.Expect.Taint, "plan_taint": c.Expect.PlanTaint} {
+		if t != "" && t != TaintNone && !provenance.Source(t).Valid() {
+			fail("expect.%s: %q is neither %s nor a source (%s)", member, t, TaintNone,
+				words.Or(provenance.Sources))
+		}
 	}
 	for i, l := range c.Expect.Links {
 		if err := validLink(l); err != nil {
