@@ -806,14 +806,17 @@ export interface AssistantPlanCard {
 interface AssistantPlanRevision {
   added?: string[];
   edited?: string[];
+  /** Every step taken out since the person chose how to work the plan, this revision's among them. */
   dropped?: AssistantPlanDropped[];
   reason: string;
 }
 
-/** A step a revision took out. */
+/** A step a revision took out: the revision that did, and why. */
 interface AssistantPlanDropped {
   id: string;
   title: string;
+  reason: string;
+  revision: number;
 }
 
 /** A change step's proposal, prepared once the step is next. */

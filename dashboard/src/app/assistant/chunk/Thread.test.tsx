@@ -556,11 +556,12 @@ test("a plan revision a browser run drew stays in the thread", () => {
 });
 
 // A LIVE RUN THAT ADJUSTED ITS PLAN IS STILL ITS STEP'S (ADR-0186): the
-// revision it drew mid-run is the plan's newest card, the earlier one folds,
-// and the run, waiting on the person, is drawn in the new card's step once.
-// Mutation: tie a run to the card it started under, and its hand-off is lost
-// with the folded card.
-test("a live run that adjusted its plan is drawn in the revised card's step", () => {
+// revision it drew mid-run is the plan's newest card, saying what it was
+// updated after and listing every step dropped since the choice with its own
+// reason, and the run, waiting on the person, is drawn in the new card's
+// step once. Mutation: list only the latest revision's drop, drop a step's
+// reason, or tie a run to the card it started under, and this fails.
+test("a live run that adjusted its plan is drawn in the revised card's step, with every drop's reason", () => {
   const revised = {
     ...keyPlan,
     card_id: "plan-card-2",
@@ -569,8 +570,19 @@ test("a live run that adjusted its plan is drawn in the revised card's step", ()
       ...keyPlan.card,
       plan: {
         ...keyPlan.card.plan!,
-        revision: 2,
-        revised: { dropped: [{ id: "tell", title: "Tell the team" }], reason: "finding it done" },
+        revision: 3,
+        revised: {
+          dropped: [
+            { id: "tell", title: "Tell the team", reason: "finding the team told", revision: 2 },
+            {
+              id: "revoke",
+              title: "Revoke the old key",
+              reason: "finding it revoked",
+              revision: 3,
+            },
+          ],
+          reason: "finding it revoked",
+        },
       },
     },
   } as AssistantCardEvent;
@@ -590,7 +602,10 @@ test("a live run that adjusted its plan is drawn in the revised card's step", ()
   };
   drawTurns([answered("t2", "m1", [keyPlan]), run]);
   expect(screen.getByText("Updated below")).toBeTruthy();
-  expect(screen.getByText("Updated after: finding it done")).toBeTruthy();
+  expect(screen.getByText("Updated after: finding it revoked")).toBeTruthy();
+  expect(screen.getByText("Tell the team")).toBeTruthy();
+  expect(screen.getByText("after finding the team told")).toBeTruthy();
+  expect(screen.getByText("after finding it revoked")).toBeTruthy();
   expect(screen.getAllByText("Sign in to Apple.")).toHaveLength(1);
   const step = screen.getByText("Generate a team key at Apple").closest("li")!;
   expect(within(step).getByText("Sign in to Apple.")).toBeTruthy();

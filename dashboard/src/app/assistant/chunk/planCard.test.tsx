@@ -267,7 +267,14 @@ const goal: AssistantPlanCard = {
   revised: {
     added: ["cap"],
     edited: ["add-variable"],
-    dropped: [{ id: "old", title: "Ask the release agent" }],
+    dropped: [
+      {
+        id: "old",
+        title: "Ask the release agent",
+        reason: "the variable is per repository",
+        revision: 2,
+      },
+    ],
     reason: "the variable is per repository",
   },
   stopped: false,
@@ -390,6 +397,7 @@ test("a revision marks its new and edited steps, lists the removed ones, and say
   expect(within(kept).queryByText("Edited")).toBeNull();
   expect(screen.getByText("Removed")).toBeTruthy();
   expect(screen.getByText("Ask the release agent")).toBeTruthy();
+  expect(screen.getByText("after the variable is per repository")).toBeTruthy();
   expect(screen.getByText("0 of 3 steps done · Composed by Ask Crewlet")).toBeTruthy();
 });
 
@@ -3449,7 +3457,9 @@ test("a run's adjustment says what it was updated after, goes on past a drop, an
       ...base,
       revision: 2,
       revised: {
-        dropped: [{ id: "api_key", title: "API key" }],
+        dropped: [
+          { id: "api_key", title: "API key", reason: "finding the key already saved", revision: 2 },
+        ],
         reason: "finding the key already saved",
       },
       steps: base.steps.flatMap((s) =>
@@ -3473,6 +3483,7 @@ test("a run's adjustment says what it was updated after, goes on past a drop, an
     });
     expect(await screen.findByText("Updated after: finding the key already saved")).toBeTruthy();
     expect(screen.getByText("Removed")).toBeTruthy();
+    expect(screen.getByText("after finding the key already saved")).toBeTruthy();
     await waitFor(() => expect(app.invoke).toHaveBeenCalledTimes(2));
     // AN ADDITION: the added step waits for Continue, saying why.
     now = {

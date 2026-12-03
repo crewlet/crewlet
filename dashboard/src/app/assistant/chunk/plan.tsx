@@ -1389,7 +1389,15 @@ export function Plan({
             // A STEP STILL TO DO DRAWS NO CHIP: its mark says how it is
             // getting on, and its name still says it to a screen reader.
             stateTags="except-progress"
-            removed={plan.revised?.dropped?.map((d) => ({ id: d.id, label: d.title }))}
+            // EVERY STEP TAKEN OUT SINCE THE CHOICE, each with why.
+            removed={plan.revised?.dropped?.map((d) => ({
+              id: d.id,
+              label: (
+                <>
+                  <span>{d.title}</span> <Caption tone="secondary">{`after ${d.reason}`}</Caption>
+                </>
+              ),
+            }))}
             steps={plan.steps.map((s) => ({
               id: s.id,
               label: s.title,
