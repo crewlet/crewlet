@@ -113,6 +113,18 @@
   - `internal/assistant/plan.TestARunDropsOnlyAStepItsOwnOutcomeCouldHaveFinished`
   - `internal/assistant/plan.TestTheStepsDroppedSinceTheChoiceStayListedWithTheirReasons`
   - `internal/assistant.TestAHeldStepIsNeverReadDoneInPlaceUntilThePersonsPress`
+  - `internal/assistant.TestARetriedRunReadsThePageAfreshNotAnEarlierRunsWords`
+  - `internal/assistant.TestAFirstRunIsToldNoEarlierRun`
+  - `internal/assistant.TestARetriedRunsAddedStepStillWaitsForContinue`
+  - `internal/assistant.TestAPlansCheckIsSaidInWordsBuiltFromItsFields`
+  - `internal/assistant.TestAPlansCheckIsRecordedInWordsNotItsPath`
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a run's end shows no warning and none of its words before the engine's record`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a run the plan holds no record of says nothing of its end, and the step offers its press`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a step made current again shows its earlier run's words nowhere and waits for Continue`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a run stopped or ended on an error is said as stopped, in the dashboard's words`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a plan's caution is said once above its steps, and each step it covers is tagged beside any hold line`)
+  - `internal/assistant.TestAnEarlierRunLeftOutKeepsTheSummaryInLine`
+  - `internal/check.TestAWatchIsSaidInTheEnginesOwnWords`
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
@@ -167,7 +179,14 @@ the person's say over every risky step there.
   so the drawer draws the run inside that step (its calls, a wait on the
   person, a change it prepares, how it ended), never as a question of the
   person's. A segment that answers while its step is still open is sent back
-  once to hand the page over or end the step.
+  once to hand the page over or end the step. How it ended is the engine's
+  record alone, never the turn's own words. The step says it is reading
+  where the step stands for one plan read after the run's end, never
+  longer: until that read is drawn, fails (the card stays as drawn) or is
+  dropped by the person's press. A run stopped or ended on an error says
+  so, and one the card then holds no record of (a step made current again
+  since, an answer that left the step open, or a read that failed) says
+  nothing of its end, leaving the step its own press.
 - **A step is done only on an end the engine validated.** `browser_end` says
   `done`, `not_done` or `already` with one line, judged on the step's own
   goal (its title and its check, never a later step's work); the engine
@@ -183,6 +202,30 @@ the person's say over every risky step there.
   folded, cut at a word within 200 characters, checked for a credential
   before the cut. Any other ending (a hand-off left, a refusal, a stop, an
   error) leaves the step current, waiting on the person's Try again.
+- **Every run decides on the page as it is now, and never on a guess.** A
+  run reads the page first and does one thing: ends `already` where it shows
+  the goal met (never a step whose goal is its file), does the step's job
+  where it does not, adjusts the plan with a one-line reason where it must
+  change, or hands the page over or ends `not_done` for something it saw
+  block the step, never for a guess about what might happen. A run of a step
+  that ran before is told so and how the last run ended, and that the page
+  may have changed since; the earlier runs' messages are left blank where
+  they stand in its conversation, so what they saw or said is history, not
+  a fact about now, and a summary of the conversation's first messages
+  still covers exactly those. A
+  retry loosens nothing: what it adds or changes is held as any run's is.
+- **A step's check is said in words built from its fields.** The engine
+  names what a plan's check read in the person's words (`check.Env.Words`),
+  never a route's path: an agent's row at an integration by the agent, the
+  vendor and the Agents tab's word for its status, any other read by what its
+  route reaches and its field, and a value the model wrote quoted and cut,
+  holding only letters, marks, digits, spaces and a key's punctuation, so no
+  quote, lookalike or character that draws nothing can close its quotes. A
+  name it wrote reads bare only as an ASCII key, becomes words only where the
+  engine knows it (a lane in the lane catalog, an integration, a field the
+  row's answer type or the probe declares), and is quoted the same way
+  otherwise. A watch hands no words and
+  keeps the engine's own sentence.
 - **The plan adjusts itself to what a run finds.** A run of a goal plan's
   step is told the plan and offered `adjust_plan`, before its
   `browser_end`, with a one-line reason the card draws as "Updated after:
@@ -252,8 +295,11 @@ the person's say over every risky step there.
   is the person's consent to the plan as it stood on the revision they
   pressed on, which they saw, written after outside text or not: it covers
   the steps and the key destinations the card drew at that revision. Before
-  it, the card says above the two ways when the plan was written after
-  outside text, and every key step's row names the agent and identity its
+  it, the card says above its steps when the plan was written after outside
+  text, which may hold words written outside the company, and asks the
+  person to check each step, each step it covers carries a quiet tag beside
+  any hold line saying why it waits, and every key step's
+  row names the agent and identity its
   key is saved as, from the engine's binding and never a step's words; the
   record of the choice keeps them. A press binds to the revision drawn when
   it began, so a revision drawn under the pointer makes no choice. A step
@@ -366,6 +412,17 @@ person saw that plan, its steps labelled as written after outside text, when
 they chose; a hold on a step their choice took asks again what they
 answered, and stalled the plan at the step after the browser's. What the
 choice did not cover is held whatever its source.
+
+**A retry handed the earlier runs' conversation.** A retry read its own
+earlier run's answer as fact: a key that run had made showed revoked, it
+guessed a new one would be revoked too, and it refused. The page is the
+evidence, and the earlier run's words are only what it saw then.
+
+**The run's own words until the engine's record comes.** The run's end
+reaches the drawer before the plan read that carries its record, so every
+step flashed the model's closing answer, raw markdown included, under Not
+done before its real outcome, and a run that never got a record kept those
+words. Only the record says how a step went.
 
 **The model saving the key.** A key is a credential the model must never
 hold; the dashboard has it from the app and saves it as the person, so no

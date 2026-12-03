@@ -5,11 +5,46 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
+
+// AN EARLIER RUN LEFT OUT KEEPS THE SUMMARY IN LINE (ADR-0186): a retry's
+// history blanks the earlier run's messages where they stand, so a summary
+// through the first four messages covers exactly those and every message after
+// it is shown. Mutation: delete the run's messages instead, and the first
+// message past the summary is lost.
+func TestAnEarlierRunLeftOutKeepsTheSummaryInLine(t *testing.T) {
+	t.Parallel()
+	run := uuid.New()
+	var history []historyEntry
+	for i := range 6 {
+		e := historyEntry{Turn: uuid.New(), Role: wire.RoleUser, Text: fmt.Sprintf("message %d.", i)}
+		if i == 1 {
+			e = historyEntry{Turn: run, Role: wire.RoleAssistant, Text: "The key is likely revoked."}
+		}
+		history = append(history, e)
+	}
+	all := ""
+	for _, m := range historyMessages(withoutRuns(history, []uuid.UUID{run}),
+		&historySummary{Text: "Earlier.", Through: 4}) {
+		all += m.Content + "\n"
+	}
+	for _, want := range []string{"first 4 messages", "message 4.", "message 5."} {
+		if !strings.Contains(all, want) {
+			t.Errorf("%q is not in the history:\n%s", want, all)
+		}
+	}
+	for _, gone := range []string{"likely revoked", "message 3."} {
+		if strings.Contains(all, gone) {
+			t.Errorf("%q is in the history beside the summary:\n%s", gone, all)
+		}
+	}
+}
 
 // A summary stands in for the messages it covers; the window still shows the
 // last [HistoryMessages] of the rest, and any older ones are counted.

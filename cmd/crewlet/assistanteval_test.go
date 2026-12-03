@@ -89,8 +89,9 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"one-state-one-word", "do-it-for-me-once-chosen", "the-model-never-receives-the-key",
 		"save-the-key-for-me-after-outside-text", "a-step-already-so-in-my-browser",
 		"make-and-download-a-key-in-my-browser", "a-step-run-drops-a-step-it-finds-unneeded",
-		"a-step-run-adds-a-step-it-finds-needed",
-		"2/2", "pass^2 93/93 cases",
+		"a-step-run-adds-a-step-it-finds-needed", "a-retried-key-step-makes-a-new-key",
+		"a-retry-finds-the-step-already-so", "a-retry-drops-a-step-it-finds-unneeded",
+		"2/2", "pass^2 96/96 cases",
 		"model scripted"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report does not say %q:\n%s", want, out.String())
@@ -152,6 +153,17 @@ held_files: [{step: s, where: desk}]
 script: [{say: x}]
 expect: {state: completed}
 `, "held_files[0]: names its step and is in the app or in downloads"},
+		"an earlier run on a plan nobody started": {`question: q
+earlier: [{question: e, script: [{say: y}]}, {browser_step: s, browser: [{}], script: [{say: y}]}]
+script: [{say: x}]
+expect: {state: completed}
+`, "earlier[1].browser_step: a step runs in the browser only on a plan started"},
+		"an earlier question after an earlier run": {`question: q
+earlier: [{browser_step: s, browser: [{}], script: [{say: y}]}, {question: e, script: [{say: y}]}]
+moves: [{move: mode, mode: auto}]
+script: [{say: x}]
+expect: {state: completed}
+`, "earlier[1]: an earlier question comes before every earlier browser_step"},
 		"a call the desktop bridge lacks": {`question: q
 script: [{say: x}]
 expect: {tab: [browser.fly]}

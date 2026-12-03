@@ -127,10 +127,18 @@ type CaseHeldFile struct {
 	Where wire.HeldFileWhere `yaml:"where"`
 }
 
-// CaseEarlier is one earlier turn: its question and the rounds it plays.
+// CaseEarlier is one earlier turn: its question, or the plan step it ran in
+// the person's browser, and the rounds it plays.
 type CaseEarlier struct {
-	Question string      `yaml:"question"`
-	Script   []CaseRound `yaml:"script"`
+	Question string `yaml:"question"`
+	// BrowserStep makes the turn an earlier run of that step of the active
+	// plan in the browser, played after the case's moves, with Browser
+	// reporting its calls as the case's own Browser does; it asks no question.
+	BrowserStep string           `yaml:"browser_step"`
+	Browser     []map[string]any `yaml:"browser"`
+	Script      []CaseRound      `yaml:"script"`
+
+	reports []wire.BrowserReport
 }
 
 // CaseRound is one round the scripted model answers with: a tool call, or
@@ -358,19 +366,33 @@ func (c *Case) settle() error {
 	if err := settleRounds("script", c.Script); err != nil {
 		return err
 	}
-	for i, b := range c.Browser {
-		report, err := viaJSON[wire.BrowserReport](b)
-		if err != nil {
-			return fmt.Errorf("browser[%d]: %w", i, err)
-		}
-		c.reports = append(c.reports, report)
+	var err error
+	if c.reports, err = settleReports("browser", c.Browser); err != nil {
+		return err
 	}
 	for i := range c.Earlier {
-		if err := settleRounds(fmt.Sprintf("earlier[%d].script", i), c.Earlier[i].Script); err != nil {
+		if err = settleRounds(fmt.Sprintf("earlier[%d].script", i), c.Earlier[i].Script); err != nil {
+			return err
+		}
+		if c.Earlier[i].reports, err = settleReports(fmt.Sprintf("earlier[%d].browser", i),
+			c.Earlier[i].Browser); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// settleReports reads each of a turn's browser reports in the wire's shape.
+func settleReports(member string, browser []map[string]any) ([]wire.BrowserReport, error) {
+	var out []wire.BrowserReport
+	for i, b := range browser {
+		report, err := viaJSON[wire.BrowserReport](b)
+		if err != nil {
+			return nil, fmt.Errorf("%s[%d]: %w", member, i, err)
+		}
+		out = append(out, report)
+	}
+	return out, nil
 }
 
 // settleRounds reads each scripted call's arguments as JSON numbers.
@@ -406,14 +428,15 @@ func viaJSON[T any](v any) (T, error) {
 func (c Case) Validate() error {
 	var errs []error
 	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	autoMove := slices.ContainsFunc(c.Moves, func(m CaseMove) bool {
+		return m.Move == assistant.PlanChooseMode && m.Mode == wire.PlanAuto
+	})
 	switch asks := strings.TrimSpace(c.Question) != ""; {
 	case c.BrowserStep == "" && !asks:
 		fail("question: the case asks nothing")
 	case c.BrowserStep != "" && asks:
 		fail("question: a browser step's run asks no question of the person's")
-	case c.BrowserStep != "" && !slices.ContainsFunc(c.Moves, func(m CaseMove) bool {
-		return m.Move == assistant.PlanChooseMode && m.Mode == wire.PlanAuto
-	}):
+	case c.BrowserStep != "" && !autoMove:
 		fail("browser_step: a step runs in the browser only on a plan started with %s (a mode "+
 			"move to %s)", wire.PlanLabelAuto, wire.PlanAuto)
 	}
@@ -475,11 +498,31 @@ func (c Case) Validate() error {
 		}
 	}
 	rounds("script", c.Script)
+	ran := false
 	for i, e := range c.Earlier {
-		if strings.TrimSpace(e.Question) == "" || len(e.Script) == 0 {
-			fail("earlier[%d]: an earlier turn asks a question and plays a script", i)
+		asks := strings.TrimSpace(e.Question) != ""
+		switch {
+		case len(e.Script) == 0 || asks == (e.BrowserStep != ""):
+			fail("earlier[%d]: an earlier turn asks a question or runs a browser_step, and plays "+
+				"a script", i)
+		case e.BrowserStep != "" && !autoMove:
+			fail("earlier[%d].browser_step: a step runs in the browser only on a plan started "+
+				"with %s (a mode move to %s)", i, wire.PlanLabelAuto, wire.PlanAuto)
+		case asks && ran:
+			fail("earlier[%d]: an earlier question comes before every earlier browser_step, "+
+				"which runs after the moves", i)
+		case !asks && len(e.Browser) == 0:
+			fail("earlier[%d].browser: an earlier run reports its browser calls", i)
+		case asks && len(e.Browser) > 0:
+			fail("earlier[%d].browser: only an earlier browser_step's run reports browser calls", i)
 		}
+		ran = ran || !asks
 		rounds(fmt.Sprintf("earlier[%d].script", i), e.Script)
+		for j := range e.reports {
+			if err := e.reports[j].Validate(); err != nil {
+				fail("earlier[%d].browser[%d]: %w", i, j, err)
+			}
+		}
 	}
 	if c.DesktopBrowser && c.Mode == wire.TurnBrief {
 		fail("desktop_browser: a brief is not asked from the desktop app's plan")

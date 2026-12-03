@@ -515,8 +515,9 @@ test("every link card the engine drew is drawn, repeats included", () => {
 });
 
 // A RUN IN THE DESKTOP BROWSER IS ITS STEP'S: the thread draws no bubble and no
-// turn for it, and the step draws it. Mutation: draw it as a turn, and its
-// question's bubble is back.
+// turn for it, and the step draws it, saying how it ended from the plan's
+// record alone, never in the run's own words (ADR-0186). Mutation: draw it as
+// a turn, or its words in the step, and this fails.
 test("a turn worked in the desktop browser is drawn in its plan step, never as a question", () => {
   const run: TurnView = {
     ...answered("t3", "m3", []),
@@ -525,7 +526,8 @@ test("a turn worked in the desktop browser is drawn in its plan step, never as a
   };
   drawTurns([answered("t2", "m1", [keyPlan]), run]);
   expect(screen.queryByText("Do the plan step in my browser.")).toBeNull();
-  expect(screen.queryByText("Answer t3.")).not.toBeNull();
+  expect(screen.queryByText("Answer t3.")).toBeNull();
+  expect(screen.getByText("Reading where the step stands…")).toBeTruthy();
 });
 
 // A RUN'S OTHER CARDS STAY WHERE THEY CAME: a plan the run revised is the

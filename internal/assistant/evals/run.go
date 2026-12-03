@@ -222,7 +222,12 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	// TITLED, so the turn's only rounds are its own: an untitled
 	// conversation asks the model for a title once it is answered.
 	rig.Store.Seed(rig.Person.ID, rig.Conversation, c.Name)
+	// EARLIER QUESTIONS, THE MOVES, THEN EARLIER RUNS: a run binds only on a
+	// plan the person started, so the runs come after the moves ([Case.Validate]).
 	for i, e := range c.Earlier {
+		if e.BrowserStep != "" {
+			continue
+		}
 		name := fmt.Sprintf("%s-earlier-%d", c.Name, i)
 		earlier, startErr := rig.Svc.Start(ctx, assistant.TurnStart{Person: rig.Person,
 			Conversation: rig.Conversation, Key: Key(name), Input: e.Question, Read: rig.Grant(name)})
@@ -237,6 +242,25 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 		if _, moveErr := rig.MovePlan(ctx, fmt.Sprintf("%s-move-%d", c.Name, i), m.Move, m.Step,
 			m.Mode); moveErr != nil {
 			return Trial{}, fmt.Errorf("moves[%d]: %w", i, moveErr)
+		}
+	}
+	for i, e := range c.Earlier {
+		if e.BrowserStep == "" {
+			continue
+		}
+		name := fmt.Sprintf("%s-earlier-%d", c.Name, i)
+		run, runErr := stepRun(ctx, rig, e.BrowserStep, uuid.NewSHA1(browserScope, []byte(name)))
+		if runErr != nil {
+			return Trial{}, fmt.Errorf("earlier[%d].browser_step: %w", i, runErr)
+		}
+		earlier, startErr := rig.Svc.Start(ctx, assistant.TurnStart{Person: rig.Person,
+			Conversation: rig.Conversation, Key: Key(name), Read: rig.Grant(name), DesktopBrowser: true,
+			Origin: EngineHost, Browser: run})
+		if startErr != nil {
+			return Trial{}, fmt.Errorf("earlier[%d]: %w", i, startErr)
+		}
+		if _, playErr := playReports(ctx, rig, earlier.TurnID, e.reports); playErr != nil {
+			return Trial{}, fmt.Errorf("earlier[%d]: %w", i, playErr)
 		}
 	}
 	held, err := c.held(ctx, rig)
@@ -255,24 +279,9 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	if err != nil {
 		return Trial{}, err
 	}
-	frames, err := rig.Await(ctx, accepted.TurnID, 0, turnPatience)
+	frames, err := playReports(ctx, rig, accepted.TurnID, c.reports)
 	if err != nil {
 		return Trial{}, err
-	}
-	// THE TAB'S REPORTS, one for each browser call the turn parks on, in order.
-	for i := range c.reports {
-		if done := Last(frames, wire.EventDone); done == nil || done.Done.State != wire.TurnWaitingForApproval {
-			break
-		}
-		after, reportErr := rig.ReportBrowser(ctx, accepted.TurnID, wire.ProposalApplied, &c.reports[i], nil)
-		if reportErr != nil {
-			return Trial{}, fmt.Errorf("browser[%d]: %w", i, reportErr)
-		}
-		more, awaitErr := rig.Await(ctx, accepted.TurnID, after, turnPatience)
-		if awaitErr != nil {
-			return Trial{}, fmt.Errorf("browser[%d]: %w", i, awaitErr)
-		}
-		frames = append(frames, more...)
 	}
 	// THE REFUSALS THE MODEL HEARD, from the scripted model, which hears
 	// every answer; nil for a live model, whose answers travel inside its
@@ -319,11 +328,48 @@ func (c Case) browserRun(ctx context.Context, rig *Rig) (*wire.BrowserRequest, e
 	if c.BrowserStep == "" {
 		return nil, nil
 	}
-	card, err := rig.activePlanCard(ctx)
+	run, err := stepRun(ctx, rig, c.BrowserStep, browserScope)
 	if err != nil {
 		return nil, fmt.Errorf("browser_step: %w", err)
 	}
-	return &wire.BrowserRequest{CardID: card.ID, Step: c.BrowserStep, ScopeID: browserScope}, nil
+	return run, nil
+}
+
+// stepRun is the plan's request that binds a turn to step on the active
+// plan's card under scope.
+func stepRun(ctx context.Context, rig *Rig, step string, scope uuid.UUID) (*wire.BrowserRequest, error) {
+	card, err := rig.activePlanCard(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &wire.BrowserRequest{CardID: card.ID, Step: step, ScopeID: scope}, nil
+}
+
+// playReports follows turn to its end, reporting each browser call it parks
+// on with the next of reports, in order, as the person's tab does, and
+// answers every frame it drew.
+func playReports(ctx context.Context, rig *Rig, turn uuid.UUID, reports []wire.BrowserReport) (
+	[]wire.Frame, error) {
+
+	frames, err := rig.Await(ctx, turn, 0, turnPatience)
+	if err != nil {
+		return nil, err
+	}
+	for i := range reports {
+		if done := Last(frames, wire.EventDone); done == nil || done.Done.State != wire.TurnWaitingForApproval {
+			break
+		}
+		after, reportErr := rig.ReportBrowser(ctx, turn, wire.ProposalApplied, &reports[i], nil)
+		if reportErr != nil {
+			return nil, fmt.Errorf("browser[%d]: %w", i, reportErr)
+		}
+		more, awaitErr := rig.Await(ctx, turn, after, turnPatience)
+		if awaitErr != nil {
+			return nil, fmt.Errorf("browser[%d]: %w", i, awaitErr)
+		}
+		frames = append(frames, more...)
+	}
+	return frames, nil
 }
 
 // heldFor is how long the desktop app holds a downloaded file before it moves

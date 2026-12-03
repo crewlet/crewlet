@@ -69,6 +69,11 @@ type browserScope struct {
 	// that plan as the run's first segment is told it.
 	Goal  bool   `json:"goal,omitempty"`
 	Steps string `json:"-"`
+	// Earlier are the turns that worked the step before this run, oldest
+	// first, and Last how the newest of them ended where the plan recorded
+	// it: a retry is told only these, never what those runs said.
+	Earlier []uuid.UUID         `json:"-"`
+	Last    wire.PlanRunOutcome `json:"-"`
 	// Adjusts counts the run's adjust_plan calls across its segments, held
 	// to [plan.MaxRevisionsPerTurn] as one turn's revisions are; Read says a
 	// read of the page answered in this run, which an already so rests on.
@@ -160,6 +165,14 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 		Title: st.Title, Verify: st.Verify, Integration: st.Outside.Integration,
 		Sites: slices.Clone(st.Browser.Sites), URL: st.Browser.URL, Upload: st.Browser.Upload,
 		Round: state.Reopened[st.ID], Taint: latest.Taint, Goal: built.Source == wire.PlanFromGoal}
+	for _, seen := range t.Turns {
+		if seen.Browser != nil && seen.Browser.PlanID == built.PlanID && seen.Browser.Step == st.ID {
+			b.Earlier = append(b.Earlier, seen.ID)
+		}
+	}
+	if run, ok := state.Runs[st.ID]; ok && len(b.Earlier) > 0 && run.TurnID == b.Earlier[len(b.Earlier)-1] {
+		b.Last = run.Outcome
+	}
 	if b.Goal {
 		b.Steps = plan.Said(built)
 	}
@@ -203,10 +216,37 @@ func browserBlock(b *browserScope) string {
 	if b.Upload != "" {
 		out.WriteString(" This step's goal is its file: it is done once the file is " +
 			"downloaded, and it is never already so.")
-	} else {
-		out.WriteString(" If the page shows the step's goal already met, do nothing and end " +
-			"it already.")
 	}
+	// A RETRY IS A FRESH LOOK: told that earlier runs were, never what they said.
+	if n := len(b.Earlier); n > 0 {
+		times := "once"
+		if n > 1 {
+			times = strconv.Itoa(n) + " times"
+		}
+		fmt.Fprintf(&out, " This step ran in the browser %s before in this conversation", times)
+		if b.Last != "" {
+			fmt.Fprintf(&out, ", the last run ending %s", runWords(b.Last))
+		}
+		out.WriteString(". The page may have changed since, by the person's own hand too: what " +
+			"an earlier run saw or said is history, not a fact about now.")
+	}
+	// ONE DECISION, ON THE PAGE AS IT IS NOW.
+	out.WriteString(" Read the page first and decide from what it shows now, then do exactly " +
+		"one of these. If it shows the step's goal already met, do nothing and end it already")
+	if b.Upload != "" {
+		out.WriteString(" (never this step, whose goal is its file)")
+	}
+	out.WriteString(". If not, do the step's job: what an earlier attempt left behind (a key " +
+		"made earlier that now shows revoked, say) is a reason to do the job again, never a " +
+		"reason to stop.")
+	if b.Goal {
+		fmt.Fprintf(&out, " If the plan itself must change (a later step now pointless, a new "+
+			"step needed, or another order), call %s with a one-line reason.", catalog.AdjustPlanTool)
+	}
+	out.WriteString(" If something you see blocks the step (a sign-in, a code, the vendor's " +
+		"error, a choice only the person can make), hand the page over with browser_handoff, or " +
+		"end it not_done saying what blocks it. End not_done only for something you saw, never " +
+		"for a guess about what might happen.")
 	// THE PLAN ADJUSTS ITSELF to what the run finds, before the run ends.
 	if b.Goal {
 		fmt.Fprintf(&out, " The plan as it stands: %s\nIf what you find changes what the rest "+
@@ -219,6 +259,33 @@ func browserBlock(b *browserScope) string {
 	out.WriteString(" When the step is done, or cannot be done in the browser, call " +
 		"browser_end with its outcome; never end your answer while the step is open.")
 	return out.String()
+}
+
+// runWords is how a run ended its step, as a retry is told it.
+func runWords(o wire.PlanRunOutcome) string {
+	switch o {
+	case wire.PlanRunDone:
+		return "done"
+	case wire.PlanRunAlready:
+		return "already so"
+	}
+	return "not done"
+}
+
+// withoutRuns is entries with every message the turns in runs wrote left
+// blank where it stands: a retry reads the page afresh, not an earlier run's
+// conclusions, and a summary's count of the messages it covers still holds.
+func withoutRuns(entries []historyEntry, runs []uuid.UUID) []historyEntry {
+	if len(runs) == 0 {
+		return entries
+	}
+	out := slices.Clone(entries)
+	for i, e := range out {
+		if slices.Contains(runs, e.Turn) {
+			out[i] = historyEntry{Turn: e.Turn, Role: e.Role}
+		}
+	}
+	return out
 }
 
 // workOn binds the turn to b: the step's plan is drawn and its vendor's page
@@ -382,8 +449,8 @@ func judgedRun(asked wire.PlanRun, b *browserScope) (wire.PlanRun, string) {
 			"already so. Tell the person what is left."
 	case run.Outcome == wire.PlanRunAlready && !b.Read:
 		// ALREADY SO IS WHAT THE PAGE SHOWED, so a run that read none cannot say it.
-		run.Outcome, run.Said = wire.PlanRunNotDone, "The page was never read in this run, so the "+
-			"step is not found already so."
+		run.Outcome, run.Said = wire.PlanRunNotDone, "The run never read the page, so it cannot "+
+			"say the step was already done."
 		return run, "A step is already so only once you read its page and saw its goal met, and " +
 			"this run read none, so the plan records it not done and keeps it current. Tell the " +
 			"person what is left."

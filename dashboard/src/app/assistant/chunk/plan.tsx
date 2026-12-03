@@ -39,6 +39,7 @@ import {
   Copyable,
   Inline,
   Stepper,
+  Tag,
   Text,
   useMediaMatch,
   type ChoiceButtonOption,
@@ -123,7 +124,7 @@ import {
 } from "./planRunner.ts";
 import { onTurnDone, onWritten } from "./session.ts";
 import { isOpen, type TurnView } from "./turn.ts";
-import { planWrittenAfterOf, writtenAfterOf } from "./taint.ts";
+import { planWrittenAfterOf, TAINTED_STEP } from "./taint.ts";
 import {
   beginFill,
   filled,
@@ -192,8 +193,7 @@ const MODE_OPTIONS = [
   {
     value: "auto",
     label: ASSISTANT_PLAN_LABEL_AUTO,
-    detail:
-      "Ask Crewlet works through every step for you automatically in the browser. You can watch it work and approve.",
+    detail: "Ask Crewlet works each step in your browser while you watch and approve.",
   },
   {
     value: "guide",
@@ -245,24 +245,24 @@ function changedAfter(plan: AssistantPlanCard, id: string): string | undefined {
 const RUNNING = "Working in your browser";
 
 /** What a step the runner watches says while it waits. */
-const WATCHING = "Waiting for this to be done. Crewlet checks again on its own.";
+const WATCHING = "Crewlet checks again on its own until this is done.";
 
 /** What a step the runner watches says while one of its checks is out. */
 const CHECKING = "Checking the latest status…";
 
 /** What a step whose browser run ended says until the plan is read again. */
-const SETTLING = "Reading where the step stands…";
+export const RUN_SETTLING = "Reading where the step stands…";
 
 /** What a key step says while the app has not said what it holds. */
 const LOOKING = "Looking for the key in the Crewlet app…";
 
 /** What a key step says once the runner saved its key, until the plan reads it done. */
 const keySaved = (identity: AssistantPlanBrowserIdentity): string =>
-  `Saved the key to ${identity.agent}. Checking that its identity works…`;
+  `Saved the key to ${identity.agent} and checking that it works…`;
 
 /** What a key step the runner cannot do says: no key is held for it. */
 const KEY_MISSING =
-  "The Crewlet app holds no key from the browser step, so Ask Crewlet cannot save it. Add the key on the agent's identity.";
+  "The Crewlet app holds no key from the browser step, so add the key on the agent's identity.";
 
 /**
  * How long one phase of a running plan stays drawn at least (a key saving, a
@@ -406,8 +406,11 @@ export function Plan({
   proposals?: ReadonlyMap<string, AssistantProposalCard>;
   /** The thread's newest browser run of each step, by [runKey]. */
   runs?: ReadonlyMap<string, TurnView>;
-  /** Draws a step's browser run inside the step, with how the engine recorded its end. */
-  drawRun?: (turn: TurnView, run: AssistantPlanRun | undefined) => ReactNode;
+  /**
+   * Draws a step's browser run inside the step, with how the engine recorded
+   * its end, and whether that is still being read ([RUN_SETTLING]).
+   */
+  drawRun?: (turn: TurnView, run: AssistantPlanRun | undefined, pending: boolean) => ReactNode;
 }) {
   const [plan, setPlan] = useState(card);
   const [local, setLocal] = useState<Local>(null);
@@ -637,7 +640,7 @@ export function Plan({
     const began = pressedOn.current;
     pressedOn.current = null;
     if (began !== null && began !== plan.revision) {
-      setRefused("The plan changed as you chose. Check it, then choose again.");
+      setRefused("The plan changed as you chose, so choose again.");
       void reload();
     } else if (next === mode) {
       focusTo.current = "record";
@@ -984,26 +987,26 @@ export function Plan({
     const run = runOf(s);
     return run !== undefined && isOpen(run.phase);
   };
-  /**
-   * Whether step `s`'s browser run ended and this view has drawn no read
-   * since that records it: the step is the runner's meanwhile, offering no
-   * press, as it is after a remount. Derived as drawn, so no frame shows the
-   * press first; a stopped plan settles nothing.
-   */
-  const settling = (s: AssistantPlanStep): boolean => {
+  /** Whether step `s`'s browser run ended with no record of it on the plan as drawn. */
+  const unrecorded = (s: AssistantPlanStep): boolean => {
     const run = runOf(s);
-    return (
-      auto &&
-      !plan.stopped &&
-      run !== undefined &&
-      !isOpen(run.phase) &&
-      s.run?.turn_id !== run.id &&
-      !settled.has(run.id)
-    );
+    return run !== undefined && !isOpen(run.phase) && s.run?.turn_id !== run.id;
   };
+  /**
+   * Whether step `s`'s run ended unrecorded and this view has drawn no read
+   * since: how it ended is not known here yet, so its block says so and
+   * nothing else ([RUN_SETTLING]), as it is after a remount.
+   */
+  const pending = (s: AssistantPlanStep): boolean => unrecorded(s) && !settled.has(runOf(s)!.id);
+  /**
+   * Whether a pending run's step is the runner's meanwhile, offering no
+   * press. Derived as drawn, so no frame shows the press first; a stopped
+   * plan settles nothing.
+   */
+  const settling = (s: AssistantPlanStep): boolean => auto && !plan.stopped && pending(s);
   /** What the runner says it does on step `s` now, its own line or a run's settling. */
   const lineOf = (s: AssistantPlanStep): string | undefined =>
-    busyOf(plan.plan_id, s.id) ?? (settling(s) ? SETTLING : undefined);
+    busyOf(plan.plan_id, s.id) ?? (settling(s) ? RUN_SETTLING : undefined);
   const identityOf = (s: AssistantPlanStep) =>
     plan.steps.find((f) => f.browser?.upload === s.id)?.browser?.identity ?? null;
   /**
@@ -1084,7 +1087,7 @@ export function Plan({
   };
   const runIn = (s: AssistantPlanStep) => {
     const run = runOf(s);
-    return run && drawRun ? drawRun(run, s.run) : undefined;
+    return run && drawRun ? drawRun(run, s.run, pending(s)) : undefined;
   };
   /**
    * Whether step `s` waits for the person's press before the runner works
@@ -1193,14 +1196,18 @@ export function Plan({
     },
   );
 
-  // A BROWSER RUN THAT ENDED settles once a read after it is drawn ([settling]).
-  const settlingRun = current && settling(current) ? runOf(current)!.id : null;
+  // A BROWSER RUN THAT ENDED settles once a read after it is drawn
+  // ([pending]): a record the engine made before the run ended is on that
+  // read, so one missing there is never coming. Keyed by the runs' ids as a
+  // list, since a send refused before its turn began has an empty one.
+  const pendingRuns = JSON.stringify(plan.steps.filter(pending).map((s) => runOf(s)!.id));
   useEffect(() => {
-    if (settlingRun === null) return;
+    const ids = JSON.parse(pendingRuns) as string[];
+    if (ids.length === 0) return;
     void reload().then(() => {
-      if (alive.current) setSettled((was) => new Set(was).add(settlingRun));
+      if (alive.current) setSettled((was) => new Set([...was, ...ids]));
     });
-  }, [settlingRun, reload]);
+  }, [pendingRuns, reload]);
 
   // THE STEP UNDER WAY STAYS IN VIEW: followed only when it changes, never on
   // the card's first draw, so the person's own scrolling is never fought.
@@ -1304,7 +1311,8 @@ export function Plan({
     const undone = s.run?.outcome === "not_done";
     return {
       act,
-      busy: lineOf(s),
+      // A RUN'S SETTLING IS SAID IN ITS BLOCK, which says how it ended.
+      busy: busyOf(plan.plan_id, s.id),
       checking: local?.step === s.id && local.state === "checking",
       wayOut: confirmed.step === s.id && watchedLong(confirmed.looks),
       failed,
@@ -1334,15 +1342,15 @@ export function Plan({
         </Text>
       </div>
       {plan.revised && <Text as="p">Updated after: {plan.revised.reason}</Text>}
+      {/* WHAT THE CHOICE COVERS is in view before it: whose words wrote the
+          plan, and where each key goes (`keyTo`). */}
+      {plan.taint && (
+        <Text variant="caption" tone="secondary" as="p">
+          {planWrittenAfterOf(plan.taint, !plan.stopped && !complete)}
+        </Text>
+      )}
       {browsable && !plan.stopped && !complete ? (
         <div ref={modeBox} className="plan-card-mode">
-          {/* WHAT THE CHOICE COVERS is in view before it: whose words wrote
-              the plan, and where each key goes (`keyTo`). */}
-          {plan.taint && (
-            <Text variant="caption" tone="secondary" as="p">
-              {planWrittenAfterOf(plan.taint)}
-            </Text>
-          )}
           {mode === null || changing ? (
             // REOPENED BY CHANGE, the recorded way is drawn chosen.
             <ChoiceButtons
@@ -1427,7 +1435,7 @@ export function Plan({
                   busy={local?.step === s.id && local.state === "checking"}
                   goal={setup === null}
                   current={s.id === current?.id}
-                  taint={plan.taint && tainted(plan, s.id) ? writtenAfterOf(plan.taint) : undefined}
+                  tainted={tainted(plan, s.id)}
                   changed={waits(s) ? changedAfter(plan, s.id) : undefined}
                   proposal={proposalOf(s)}
                   run={FINISHED.has(stateOf(s)) && !runNeedsYou(runOf(s)) ? undefined : runIn(s)}
@@ -1460,20 +1468,19 @@ export function Plan({
       )}
       {plan.stopped ? (
         <Callout variant="neutral" title="Plan stopped">
-          Nothing more will be done. What was already saved stays saved. Ask again to pick up where
-          it stands.
+          Nothing more will be done, and what was already saved stays saved.
         </Callout>
       ) : complete ? (
         <Callout variant="success" title="Every step is done">
           {setup !== null
-            ? `${plan.title.replace(/^Set up /, "")} is set up. Ask what your agents can do with it now.`
+            ? `${plan.title.replace(/^Set up /, "")} is set up and ready for your agents.`
             : "Nothing is left to do for this plan."}
         </Callout>
       ) : (
         <div className="plan-card-foot">
           <Text variant="caption" tone="tertiary">
             {auto
-              ? "Ask Crewlet works each step in turn. You approve each change and sign in yourself."
+              ? "You approve each change and sign in yourself."
               : "One approval per step. Nothing runs without you."}
           </Text>
           <Button size="small" variant="ghost" onClick={() => void move("stop")}>
@@ -1677,7 +1684,7 @@ function StepBody({
   busy,
   goal,
   current,
-  taint,
+  tainted,
   changed,
   proposal,
   run,
@@ -1694,8 +1701,8 @@ function StepBody({
   goal: boolean;
   /** The step under way. */
   current: boolean;
-  /** The line a step written after reading outside text carries. */
-  taint: string | undefined;
+  /** Written after reading outside text: the plan's caution covers it. */
+  tainted: boolean;
   /** Why a revision after the person's choice holds the step for their press. */
   changed: string | undefined;
   /** The thread's card for the step's prepared change. */
@@ -1712,7 +1719,13 @@ function StepBody({
 }): ReactNode {
   // EACH MODE DRAWS ITS OWN ACTIONS, and none before the person chooses.
   const Actions = mode === null ? NoActions : ActionRow;
-  const written = taint && <Caption tone="secondary">{taint}</Caption>;
+  // A STEP THE PLAN'S CAUTION COVERS is marked by a quiet tag, beside any hold
+  // line: a hold's reason may be the model's words, the tag never is.
+  const written = tainted && (
+    <span className="plan-card-tainted">
+      <Tag appearance="quiet">{TAINTED_STEP}</Tag>
+    </span>
+  );
   if (state === "done" || state === "skipped" || state === "not_needed") {
     const said = step.check?.said && <Caption tone="secondary">{step.check.said}</Caption>;
     const line = ranLine(step.run);
@@ -1997,7 +2010,7 @@ function RunnerStep({
           {runner.held && runner.changed
             ? `The key is saved to ${act.identity.agent} only when you press ${ASSISTANT_PLAN_LABEL_CONTINUE}.`
             : runner.held
-              ? `This step changed, or Ask Crewlet made it current again, after you chose ${ASSISTANT_PLAN_LABEL_AUTO}, so the key is saved to ${act.identity.agent} only when you press ${ASSISTANT_PLAN_LABEL_CONTINUE}.`
+              ? `This step changed or was reopened after you chose, so press ${ASSISTANT_PLAN_LABEL_CONTINUE} to save the key to ${act.identity.agent}.`
               : `The key the browser step downloaded is saved to ${act.identity.agent} as its ${act.identity.lane_name} identity.`}
         </Caption>
       )}

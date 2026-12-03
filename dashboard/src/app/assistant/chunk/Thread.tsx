@@ -310,7 +310,7 @@ function Turn({
               <StepList label="Steps" steps={stepListOf(others, technical)} />
             </RunChip>
           ) : null}
-          <RunInStep turn={turn} run={undefined} on={on} plans={plans} inPlan={false} />
+          <RunInStep turn={turn} on={on} plans={plans} inPlan={false} />
         </>
       ) : turn.steps.length > 0 ? (
         <RunChip state={chip.state} title={chip.title} meta={chip.meta} defaultOpen={false}>
@@ -421,9 +421,7 @@ function RunCards({
   );
   return (
     <>
-      {inStep || !runNeedsYou(turn) ? null : (
-        <RunInStep turn={turn} run={undefined} on={on} plans={plans} />
-      )}
+      {inStep || !runNeedsYou(turn) ? null : <RunInStep turn={turn} on={on} plans={plans} />}
       {others.length > 0 ? (
         <Answer text="" dimmed={false} cards={others} card={card} on={on} />
       ) : null}

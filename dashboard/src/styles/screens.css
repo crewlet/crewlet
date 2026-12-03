@@ -10848,6 +10848,10 @@ ul.md-tasks > li > input[type="checkbox"] {
 .plan-card-copy-row {
   gap: var(--spacing-1);
 }
+/* A STEP THE PLAN'S CAUTION COVERS: its quiet tag keeps its own width. */
+.plan-card-tainted {
+  align-self: flex-start;
+}
 /* A RUN WAITING ON THE PERSON: the chip, the line pointing at the browser,
    and the press that brings it forward, on one wrapping row. */
 .plan-card-needs {
