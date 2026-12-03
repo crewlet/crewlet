@@ -233,6 +233,29 @@ describe("a page action", () => {
     }
   });
 
+  // A REFUSAL SETTLES NOTHING AN EARLIER ATTEMPT LEFT UNDECIDED: the engine
+  // could not decide the first claim, and its refusal of the same key sent
+  // again may be that claim's own effect, so the claim stays unconfirmed and
+  // is never said another tab's. One the engine refused outright still is.
+  // Mutation: throw the last attempt's refusal, and the change is said
+  // applied in another tab.
+  test("a claim refused after the engine could not decide it stays unconfirmed, never another tab's", async () => {
+    const claimed = () => {
+      throw new RestError(409, { error: "action_already_claimed" }, null, true);
+    };
+    const { reports, keys, settled, deps } = harness([undecided(2), claimed]);
+    await takeAction(action(), true, deps, noWait);
+    expect(applied).toEqual([]);
+    expect(reports.map((r) => r.state)).toEqual(["applying", "applying"]);
+    expect(new Set(keys).size).toBe(1);
+    expect(settled[0]?.state).toBe("unconfirmed");
+
+    resetPageActionsForTest();
+    const outright = harness([claimed]);
+    await takeAction(action(), true, outright.deps, noWait);
+    expect(outright.settled[0]?.state).toBe("elsewhere");
+  });
+
   // THE ENGINE COULD NOT DECIDE THE CLAIM and named when to ask: asked again
   // as the same claim after exactly that wait, and then applied.
   // Mutation: wait a backoff of the client's own, and the wait asked is not

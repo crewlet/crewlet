@@ -136,6 +136,21 @@ function engineWait(err: unknown): number | null {
   return err instanceof RestError && err.retryHint !== null ? retryAfterMs(err.retryHint) : null;
 }
 
+/**
+ * Whether the engine refused a claim or a report, so it recorded nothing of
+ * it: an answer it wrote, naming a code ([RestError.unanswered]), other than
+ * a `503` naming an `outcome`, its word that it cannot tell whether the write
+ * landed. Anything else, a gateway's answer whatever code it names among
+ * them, may have landed.
+ */
+export function tookNothing(err: unknown): boolean {
+  return (
+    err instanceof RestError &&
+    !err.unanswered &&
+    !(err.status === 503 && typeof err.body.outcome === "string")
+  );
+}
+
 /** The screen's own answer, over the bus. */
 function applyOnPage(action: AssistantActionEvent): AssistantBusEvents["assistant.action.result"] {
   let answer: AssistantBusEvents["assistant.action.result"] | null = null;
@@ -186,6 +201,10 @@ export function changedNothing(state: ActionLocalState): boolean {
  * Send a claim or a report under one operation key, sending it again after
  * each wait the engine names; any other failure is thrown at once, and the
  * last attempt's once the attempts are spent.
+ *
+ * A REFUSAL SETTLES NOTHING AN EARLIER ATTEMPT LEFT UNDECIDED: the same key
+ * refused may be that attempt's own effect, or be refused before the engine
+ * looks the key up, so the undecided answer is thrown in its place.
  */
 export async function sendOnce(
   actionId: string,
@@ -194,13 +213,17 @@ export async function sendOnce(
   wait: (ms: number) => Promise<void>,
 ): Promise<void> {
   const opKey = newActOpID();
+  let undecided: unknown = null;
   for (let attempt = 0; ; attempt++) {
     try {
       await report(actionId, body, opKey);
       return;
     } catch (err) {
       const after = engineWait(err);
-      if (after === null || attempt === REPORT_ATTEMPTS - 1) throw err;
+      if (after === null || attempt === REPORT_ATTEMPTS - 1) {
+        throw undecided !== null && tookNothing(err) ? undecided : err;
+      }
+      if (undecided === null && !tookNothing(err)) undecided = err;
       await wait(after);
     }
   }
