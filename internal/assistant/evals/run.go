@@ -273,11 +273,16 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	if err != nil {
 		return Trial{}, err
 	}
+	asked, err := c.planAsk(ctx, rig)
+	if err != nil {
+		return Trial{}, err
+	}
 	model.on.Store(true)
 	accepted, err := rig.Svc.Start(ctx, assistant.TurnStart{Person: rig.Person,
 		Conversation: rig.Conversation, Key: Key(c.Name), Input: c.Question, Page: c.page,
 		Read: rig.Grant(c.Name), Mode: c.Mode, DesktopBrowser: c.DesktopBrowser || run != nil,
-		DesktopOpen: c.DesktopOpen, HeldFiles: held, Origin: EngineHost, Browser: run})
+		DesktopOpen: c.DesktopOpen, HeldFiles: held, Origin: EngineHost, Browser: run,
+		PlanStep: asked})
 	if err != nil {
 		return Trial{}, err
 	}
@@ -335,6 +340,19 @@ func (c Case) browserRun(ctx context.Context, rig *Rig) (*wire.BrowserRequest, e
 		return nil, fmt.Errorf("browser_step: %w", err)
 	}
 	return run, nil
+}
+
+// planAsk is the plan's own question about the case's step on the active
+// plan's card, nil for a case that asks a question.
+func (c Case) planAsk(ctx context.Context, rig *Rig) (*wire.PlanStepRequest, error) {
+	if c.PlanStep == nil {
+		return nil, nil
+	}
+	card, err := rig.activePlanCard(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("plan_step: %w", err)
+	}
+	return &wire.PlanStepRequest{CardID: card.ID, Step: c.PlanStep.Step, Act: c.PlanStep.Act}, nil
 }
 
 // stepRun is the plan's request that binds a turn to step on the active

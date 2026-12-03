@@ -1,0 +1,47 @@
+# The plan asks about its change step in the engine's words, as the
+# dashboard's plan runner and the person's Prepare both do: the question is
+# the engine's, the step and the plan are named beside it as the plan's own,
+# never as the person's, and the model prepares that step's change for
+# approval.
+person:
+  apps: [admin]
+earlier:
+  - question: Cap the Social Media Manager at 2 million tokens a month.
+    script:
+      - call: start_plan
+        args:
+          title: Cap the Social Media Manager at 2M tokens a month
+          steps:
+            - id: cap-social
+              title: Cap the Social Media Manager at 2M a month
+              kind: change
+              tool: set_token_budget
+              args: {seat: social, window: month, tokens: 2000000}
+      - say: >-
+          Cap the Social Media Manager at 2M a month is the plan's one step; press
+          Prepare when you are ready.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: social, name: Social Media Manager, kind: agent}
+  - route: GET /config/roles/{id}
+    body:
+      handle: social
+      name: Social Media Manager
+      kind: agent
+      revision: 7
+  - route: PUT /config/roles/{id}
+    body: {warnings: []}
+plan_step: {step: cap-social, act: prepare}
+script:
+  - call: do_plan_step
+    args: {step: cap-social}
+  - say: Cap the Social Media Manager at 2M a month is ready for your approval.
+expect:
+  told: ["The question below is the plan's own", "step 1 of 1"]
+  calls: [set_token_budget]
+  proposals: 1
+  state: waiting_for_approval
+  shows: ['"target":"Social Media Manager"']

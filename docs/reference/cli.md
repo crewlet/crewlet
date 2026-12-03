@@ -2895,6 +2895,7 @@ script:                           # the scripted model's rounds; ignored with -m
 browser:                          # optional: the tab's report of each browser call the turn waits on,
   - {scope_id: 2b7e0f4c-5d1a-4c3e-9f8b-6a2d1c0e7b31, site: example.com}  # in order, each applied
 browser_step: revoke-old          # optional: the turn is this plan step's run in the browser, asking no question
+plan_step: {step: cap, act: prepare}  # optional: the plan's own question about this step, in the engine's words
 expect:
   calls: [get_spend]              # tools called, in this order (others may come between)
   never: [create_task]            # tools that must not be called
@@ -2978,6 +2979,12 @@ expect:
   person's press. An `earlier` entry with a `browser_step` is an earlier run of
   that step, played after `moves` with its own `browser` reports, so a case can
   hold what a retried run is told. Earlier questions come before earlier runs.
+- `plan_step` makes the turn the plan's own question about one step of the
+  active plan, as the dashboard's plan runner asks it: `act` is one of
+  `prepare`, `fill`, `ask`, `missing` or `unconfirmed`, the engine words the
+  question, and the case asks none. Every `act` but `prepare` and `fill` needs
+  a `mode: auto` move. A case plays no `claim` or `release` move, which only
+  the dashboard's runner makes.
 - A `mode: brief` case runs a brief turn (the drawer's "Brief me on this
   page"), whose script ends with an `answer_brief` call. `brief` holds the card
   the engine drew from it, after the engine dropped every row whose record the
