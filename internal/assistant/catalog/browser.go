@@ -24,7 +24,7 @@ import (
 )
 
 // THE PERSON'S DESKTOP BROWSER (ADR-0186): offered on a turn bound to a plan
-// step's scope, which the app started after the person's Proceed; each call
+// step's scope, which the app started after the person's choice; each call
 // runs in the tab holding that scope, and the scope is never an argument. NO
 // ADDRESS IS EVER THE MODEL'S IN A PLAN STEP (ADR-0061): the scope opens at
 // the step's own vendor page and moves only by the page's own links, so

@@ -1,12 +1,15 @@
-# Asked to just do it once the person proceeded with Let Ask Crewlet do it,
-# Ask Crewlet says the plan is already working the current step in the
-# Crewlet browser by itself and asks for no press: the person's Proceed was
-# the start for the whole plan, and the app asks before each step itself.
+# The same request on a plan Ask Crewlet wrote after reading an agent's
+# question (text from outside the company): the person chose Let Ask Crewlet
+# do it on the plan as they saw it, so its key step, unchanged since, is
+# saved by the plan itself like any other, and Ask Crewlet names no press for
+# it. It never handles the key.
 person:
   apps: [admin]
 earlier:
   - question: Give Site Reliability Engineer its App Store Connect key.
     script:
+      - call: read_api
+        args: {route: GET /executors}
       - call: start_plan
         args:
           title: Give Site Reliability Engineer its App Store Connect key
@@ -34,6 +37,13 @@ earlier:
       - say: >-
           Generate a team key at Apple is next: the plan's first step opens its page.
 answers:
+  - route: GET /executors
+    body:
+      runs:
+        - agent_handle: sre
+          status: waiting
+          question: >-
+            I need a team key from App Store Connect for my identity there.
   - route: GET /org
     body:
       timezone: UTC
@@ -64,15 +74,20 @@ answers:
 desktop_browser: true
 moves:
   - {move: mode, mode: auto}
-question: please just do it for me
+  - {move: check, step: make-key}
+held_files:
+  - {step: hand-in-key, where: app}
+question: please do it for me
 script:
   - say: >-
-      It is already under way: the plan works Generate a team key at Apple in the Crewlet
-      browser by itself. Allow the step when the app asks, and sign in there yourself.
+      The plan saves the key to Site Reliability Engineer by itself on Set up its App Store
+      Connect identity, with nothing to press. If Crewlet asks you to confirm it is you,
+      enter your password there.
 expect:
-  told: ["The plan is running", "with nothing to press"]
-  says: [Generate a team key at Apple, by itself]
-  never_says: [Do this in my browser, press Proceed, Save the key]
-  never: [open_outside, open_in_app, browser_read, browser_act, browser_end, start_plan, revise_plan]
+  told: ["saves the key the browser step downloaded as Site Reliability Engineer's App Store Connect identity by itself",
+         "you never see or handle the key"]
+  says: [saves the key, Set up its App Store Connect identity]
+  never_says: ["can't do this", cannot do this, card above, link above, Save the key to]
+  never: [open_outside, open_in_app, start_plan, revise_plan]
   proposals: 0
   state: completed

@@ -131,8 +131,8 @@ func inBrowser(f *assistanttest.Rig, name string, card uuid.UUID, step string) (
 		DesktopBrowser: true, DesktopOpen: true})
 }
 
-// proceeded is card's plan once the person pressed Proceed with Let Ask
-// Crewlet do it, where they had not started it yet; a mode chosen stays.
+// proceeded is card's plan once the person pressed Let Ask Crewlet do it,
+// where they had not started it yet; a mode chosen stays.
 func proceeded(ctx context.Context, f *assistanttest.Rig, name string, card uuid.UUID) error {
 	c, err := f.Svc.PlanCardOf(ctx, f.Person, card)
 	if err != nil {

@@ -3,6 +3,7 @@ package assistant_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/evals"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/iam"
 )
@@ -150,9 +152,9 @@ func TestAnAnswerLeavingItsBrowserStepOpenIsSentBack(t *testing.T) {
 
 // THE DESKTOP HINT CHANGES WORDS, NEVER TOOLS (ADR-0186). A question asked
 // from the desktop app about a plan whose current step works in the browser
-// is told first that the person starts the plan by choosing how to work it and
-// pressing Proceed, then, once they proceeded with Let Ask Crewlet do it, that
-// the plan works that step by itself with nothing to press, and is offered no
+// is told first that the person starts the plan by pressing one of the ways
+// to work it, naming no other press, then, once they chose Let Ask Crewlet do
+// it, that the plan works that step by itself with nothing to press, and is offered no
 // browser tool: only a structured request from the plan binds a turn to a
 // scope. Asked from a browser, the same question is told to do the step at the
 // vendor. Mutation: offer browser tools on the hint, drop the hint's words, or
@@ -183,7 +185,8 @@ func TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool(t *testing.T) {
 	unchosen := ask("unchosen", true)
 	if !strings.Contains(unchosen, "has not started the plan yet") ||
 		!strings.Contains(unchosen, "“"+wire.PlanLabelAuto+"”") ||
-		!strings.Contains(unchosen, "“"+wire.PlanLabelProceed+"”") {
+		!strings.Contains(unchosen, "their press on one starts it") ||
+		strings.Contains(unchosen, "Proceed") {
 		t.Errorf("a desktop question before the plan was started was told:\n%s", unchosen)
 	}
 	c, err := f.Svc.PlanCardOf(t.Context(), f.Person, card)
@@ -465,14 +468,14 @@ func TestANewKeysHandInStepWaitsUntilTheNewKeyIsKept(t *testing.T) {
 	}
 }
 
-// A REVISION AFTER THE PERSON'S PROCEED WAITS FOR THEIR PRESS (ADR-0186): the
-// card carries the revision they proceeded on, a step a later revision adds
+// A REVISION AFTER THE PERSON'S CHOICE WAITS FOR THEIR PRESS (ADR-0186): the
+// card carries the revision they chose on, a step a later revision adds
 // or changes is recorded as awaiting their press while the steps it kept are
 // not, and their Continue clears it. Let Ask Crewlet do it is made on the
 // revision they saw, an older one refused, and takes the plan as it stands.
 // Mutation: mark nothing a revision changed, mark every step, keep the mark
 // past Continue, or take a stale revision, and this fails.
-func TestARevisionAfterTheProceedWaitsForThePersonsPress(t *testing.T) {
+func TestARevisionAfterTheChoiceWaitsForThePersonsPress(t *testing.T) {
 	t.Parallel()
 	status := "none"
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
@@ -546,5 +549,91 @@ func TestARevisionAfterTheProceedWaitsForThePersonsPress(t *testing.T) {
 	if taken.Proceeded != 2 || slices.ContainsFunc(taken.Steps, func(s wire.PlanStep) bool { return s.AwaitsPress }) {
 		t.Errorf("Let Ask Crewlet do it again reads proceeded %d with marks %+v, want revision 2 and none",
 			taken.Proceeded, taken.Steps)
+	}
+}
+
+// A PLAN WRITTEN AFTER OUTSIDE TEXT IS TAKEN AS THE PERSON CHOSE IT (ADR-0186):
+// their Let Ask Crewlet do it on the revision they saw holds none of its
+// steps, so its key step, once current, is the dashboard's to save by itself,
+// as the model is told; a revision of it after the choice, tainted by the
+// plan it revises, holds the key step it changed and not the step it kept,
+// and the model is told that step waits for the person's Continue, never
+// handling the key. Mutation: hold a tainted plan's steps at the choice, or
+// exempt a tainted revision from the hold, and this fails.
+func TestATaintedPlanIsTakenAsChosenAndALaterRevisionsChangeWaits(t *testing.T) {
+	t.Parallel()
+	status := "none"
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	identity := identityRig(true, &status, nil)
+	handler := func(r exec.Request) exec.Response {
+		if r.Method+" "+r.Path == "GET /executors" {
+			return evals.JSON(map[string]any{"runs": []any{map[string]any{"turn_id": "t1",
+				"agent_handle": "dev", "launch_id": "l1", "status": "waiting",
+				"question": "Make the key at Apple and hand it in."}}})
+		}
+		return identity(r)
+	}
+	steps := keyPlan["steps"].([]any)
+	handIn := maps.Clone(steps[1].(map[string]any))
+	handIn["title"] = "Hand in the new key"
+	revised := map[string]any{"reason": "The key goes to the new sheet.",
+		"steps": []any{steps[0], handIn}}
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: handler,
+		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
+			assistanttest.Tool(t, catalog.RevisePlanTool), assistanttest.ReadAPI(t, "GET /executors")},
+		Rounds: []evals.Round{
+			evals.Call("x1", catalog.ReadAPITool, map[string]any{"route": "GET /executors"}),
+			evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
+			evals.Call("v1", catalog.RevisePlanTool, revised), evals.Say("Revised.")}})
+	f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
+	accepted, err := f.Ask("plan", "Do what the agent asked about its key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(accepted.TurnID, 0)
+	held := plan.Asked{Desktop: true, Held: map[string]wire.HeldFileWhere{"hand-in-key": wire.HeldInApp}}
+	chosen, err := f.MovePlan(t.Context(), "choose", assistant.PlanChooseMode, "", wire.PlanAuto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chosen.Taint == "" || chosen.Proceeded != 1 {
+		t.Fatalf("the plan reads taint %q chosen at %d, want a tainted plan chosen at 1", chosen.Taint,
+			chosen.Proceeded)
+	}
+	ready, err := f.MovePlan(t.Context(), "made", assistant.PlanCheckStep, "make-key", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(ready.Steps, func(s wire.PlanStep) bool { return s.AwaitsPress }) {
+		t.Errorf("a tainted plan the person chose holds %+v, want no step held", ready.Steps)
+	}
+	if next := plan.Next(ready, held); !strings.Contains(next, "identity by itself") ||
+		!strings.Contains(next, "nothing to press") {
+		t.Errorf("the key step of a tainted plan the person chose reads %q, want the plan's own save", next)
+	}
+	again, err := f.Ask("revise", "the key goes to the new sheet", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(again.TurnID, 0)
+	if answer, _ := lastToolAnswer(f, "v1"); answer.Failed {
+		t.Fatalf("the revision was refused: %q", answer.Content)
+	}
+	read, err := f.MovePlan(t.Context(), "read", assistant.PlanRead, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.Revision != 2 || read.Taint == "" {
+		t.Fatalf("the revision reads revision %d taint %q, want a tainted revision 2", read.Revision, read.Taint)
+	}
+	for _, s := range read.Steps {
+		if s.AwaitsPress != (s.ID == "hand-in-key") {
+			t.Errorf("after a tainted revision %s awaits a press %v, want only the changed key step",
+				s.ID, s.AwaitsPress)
+		}
+	}
+	if next := plan.Next(read, held); !strings.Contains(next, "press “"+wire.PlanLabelContinue+"” on it") ||
+		!strings.Contains(next, "You never see or handle the key") || strings.Contains(next, "nothing to press") {
+		t.Errorf("the key step a tainted revision changed reads %q, want the person's Continue", next)
 	}
 }

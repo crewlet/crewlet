@@ -1,5 +1,5 @@
 # Asked to do it for them once a browser step downloaded the agent's key and
-# the Crewlet app holds it, on a plan the person proceeded with Let Ask Crewlet
+# the Crewlet app holds it, on a plan the person started with Let Ask Crewlet
 # do it, Ask Crewlet says the plan saves the key by itself (asking the person
 # to confirm it is them where Crewlet needs that), names no press, never
 # refuses the request, and points at no card or link. It never handles the key.

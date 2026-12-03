@@ -37,8 +37,8 @@ const (
 	// PlanStop stops the plan; what was saved stays saved.
 	PlanStop PlanMove = "stop"
 	// PlanChooseMode records how the person works the plan ([wire.PlanMode]):
-	// the first is their Proceed, which starts the plan (ADR-0186), and they
-	// may change it at any time after.
+	// the first starts the plan (ADR-0186), and they may change it at any
+	// time after.
 	PlanChooseMode PlanMove = "mode"
 	// PlanReopenStep makes a done step current again: what the plan recorded
 	// of it and of every later step is cleared ([plan.Reopen]), and nothing

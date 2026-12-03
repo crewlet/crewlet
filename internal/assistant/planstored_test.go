@@ -138,9 +138,9 @@ func TestAChoiceOfModeNamesTheRevisionItWasMadeOn(t *testing.T) {
 
 // A REVISION HOLDS WHAT IT CHANGED ON A PLAN PROCEEDED MEANWHILE (ADR-0186):
 // the hold is decided on the plan as stored, once the revision's card is
-// recorded, so a Proceed on the revision before, landing after the revision
+// recorded, so a choice on the revision before, landing after the revision
 // was read, still sees the steps it added wait for the person's press, and a
-// Proceed on the revision itself holds nothing. Mutation: decide the hold on
+// choice on the revision itself holds nothing. Mutation: decide the hold on
 // the plan the revision read first, or hold whatever revision the person
 // proceeded on, and this fails.
 func TestARevisionHoldsWhatItChangedOnAPlanProceededMeanwhile(t *testing.T) {
@@ -185,7 +185,7 @@ func TestARevisionHoldsWhatItChangedOnAPlanProceededMeanwhile(t *testing.T) {
 				t.Fatal(err)
 			}
 			if read.Mode != wire.PlanAuto || read.Proceeded != seen {
-				t.Fatalf("the plan reads mode %q proceeded at %d, want the Proceed on %d", read.Mode,
+				t.Fatalf("the plan reads mode %q proceeded at %d, want the choice on %d", read.Mode,
 					read.Proceeded, seen)
 			}
 			for _, s := range read.Steps {

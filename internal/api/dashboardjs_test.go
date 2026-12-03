@@ -1079,10 +1079,10 @@ const (
 	// at 3 MiB over a 2.3 MB baseline and is set so a bundle that doubled the
 	// baseline is still refused; screens fetched only when opened (the rich
 	// editor, the brand and folder screens, the assistant's panel, Gitlet) and
-	// kit releases account for its growth, and the last measure was 7674.98 KiB,
-	// with a plan that starts at Proceed and runs its own steps, holding the
-	// ones a press must start, on kit 0.202.0. A raise names the measured size
-	// and its cause in its commit.
+	// kit releases account for its growth, and the last measure was 7674.96 KiB,
+	// with a plan that starts at the person's choice and runs its own steps,
+	// holding the ones a press must start, on kit 0.202.0. A raise names the
+	// measured size and its cause in its commit.
 	treeBudget = 5<<20 + 2555<<10
 )
 

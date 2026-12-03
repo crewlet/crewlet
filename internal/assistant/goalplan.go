@@ -61,7 +61,7 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 	var card wire.PlanCard
 	var state assistantdomain.PlanState
 	// THE STEPS A REVISION ADDS OR CHANGES, which wait for the person's press
-	// where it lands on a running plan: their Proceed took the plan as it
+	// where it lands on a running plan: their choice took the plan as it
 	// stood (ADR-0186).
 	var changed []string
 	if !revising {
@@ -121,7 +121,7 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 // recordRevision records card, a revision of a goal plan whose card the
 // transcript now holds, on the plan as stored: a choice of mode made on an
 // earlier revision is refused from then on, and where the stored plan runs
-// on a Proceed before this revision, the steps it changed wait for the
+// on a choice made before this revision, the steps it changed wait for the
 // person's press (ADR-0186). It answers card with the plan as recorded; a
 // record that fails is logged, and the dashboard still holds those steps.
 func (s *surface) recordRevision(ctx context.Context, card wire.PlanCard, changed []string) wire.PlanCard {

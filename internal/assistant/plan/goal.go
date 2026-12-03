@@ -296,7 +296,7 @@ func Happened(s wire.PlanStep) bool {
 
 // ChangedSince are the steps of now that then, an earlier revision of the
 // same plan, did not have or had doing something else: what a revision after
-// the person's Proceed added or changed, which waits for their press.
+// the person's choice added or changed, which waits for their press.
 func ChangedSince(then, now wire.PlanCard) []string {
 	was := map[string]string{}
 	for _, s := range then.Steps {

@@ -4,9 +4,9 @@
  * save (`lib/seatAccess/identitySave.ts`: the same hand-in rule, the same
  * route, the same verdict), with no sheet opened over the drawer.
  *
- * THE PLAN'S RUNNER SAVES IT, on the person's Proceed or their own press on
- * the step (ADR-0186): the model has no tool, field or route that reaches it,
- * and the identity route is a verb Ask Crewlet never takes. A step-up the
+ * THE PLAN'S RUNNER SAVES IT, on the person's Let Ask Crewlet do it or their
+ * own press on the step (ADR-0186): the model has no tool, field or route that
+ * reaches it, and the identity route is a verb Ask Crewlet never takes. A step-up the
  * engine asks for is the application's own dialog, which says who asked. The
  * key is saved to the agent and the lane the engine's binding names, never
  * the first lane that happens to take a file.
