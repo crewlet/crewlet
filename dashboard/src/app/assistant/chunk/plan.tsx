@@ -1558,8 +1558,8 @@ export function Plan({
       changed: waits(s) ? changedAfter(plan, s.id) : undefined,
       elsewhere: oneShot !== null && claimedOn(s, oneShot) && claimedElsewhere(s),
       // A PRESS PICKS THE STEP UP where nothing is about to: a step held for
-      // it, before any press in this page view, after a refusal, or a round
-      // that already ran it.
+      // it, a key's save no press in this page view armed, a step another
+      // view claimed, after a refusal, or a round that already ran it.
       resume:
         oneShot &&
         again &&

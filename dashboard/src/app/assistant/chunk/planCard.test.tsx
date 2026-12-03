@@ -5565,6 +5565,36 @@ test("a plan's question turned away for an answer still running is asked again o
   expect(engine.releases()).toHaveLength(1);
 });
 
+// A BROWSER STEP TURNED AWAY FOR AN ANSWER STILL RUNNING STARTS AGAIN ONCE IT
+// ENDS (ADR-0186): its run never started, so its claim goes back and the app
+// is asked again for a fresh scope once the answer ends. Mutation: treat the
+// browser act's refusal as final, and the app is asked once.
+test("a browser step turned away for an answer still running starts again once the answer ends", async () => {
+  const before = { ...browserPlan, mode: "auto" as const, proceeded: 1 };
+  const engine = leaseEngine(before);
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const begins = () => app.invoke.mock.calls.filter(([m]) => m === "browser.begin").length;
+  let refusals = 1;
+  const askInBrowser = vi.fn(async (): Promise<SendRefusal | null> => {
+    if (refusals === 0) return null;
+    refusals--;
+    holdAnswer(true);
+    return refusal("An answer is still running.", "assistant_turn_running");
+  });
+  try {
+    draw(before, { using: { ...handlers(), askInBrowser } as typeof on });
+    await waitFor(() => expect(engine.releases()).toHaveLength(1));
+    await act(async () => {});
+    expect(askInBrowser).toHaveBeenCalledOnce();
+    holdAnswer(false);
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledTimes(2));
+    expect(begins()).toBe(2);
+    expect(engine.claims().map((c) => c.act)).toEqual(["browser", "browser"]);
+  } finally {
+    removeDesktop();
+  }
+});
+
 test("a plan's question turned away twice with no answer in view waits for Try again", async () => {
   installDesktop(["browser.begin"]);
   const engine = leaseEngine(prepareNext());

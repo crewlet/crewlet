@@ -176,6 +176,8 @@
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a plan's question turned away twice with no answer in view waits for Try again`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a held step and a key's save still wait for a press after a reload`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a plan of every kind of step finishes with no press but the person's consents`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a browser step turned away for an answer still running starts again once the answer ends`)
+  - `cmd/crewlet.TestTheShippedAssistantEvalSuitePasses`
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
