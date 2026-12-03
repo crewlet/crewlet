@@ -110,10 +110,12 @@ func TestAnEntryStreamedPastTheValueBoundIsTheEntryHeld(t *testing.T) {
 			reads = append(reads, read{bounds, filter})
 		}
 	}
-	i := 0
-	// Each text is its own subtest, run beside the others.
+	n := 0
+	// Each text is its own subtest, run beside the others, its number taken
+	// as the loop reaches it.
 	for name, text := range shaperTexts() {
-		i++
+		n++
+		i := n
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			refused := refusesToStream(text)
