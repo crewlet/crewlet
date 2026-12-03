@@ -1325,6 +1325,62 @@
         "null"
       ]
     },
+    "PlatformMail": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "description": "The key every request is signed with (HMAC-SHA256): 32 to 64 bytes, standard base64, or a ${VAR} reference to it. Required with url.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "x-crewlet-secret": true
+        },
+        "key_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9]{16,64}$"
+            },
+            {
+              "const": ""
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The id the hook knows key by: 16 to 64 lowercase letters and digits. Required with url.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "url": {
+          "anyOf": [
+            {
+              "maxLength": 2048
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The mail hook's mail route, an http or https URL (http://mail-hook.example.internal/v1/mail). Each request carries a link that signs a person in, so plain http belongs only on a network nobody else can read. Unset turns platform mail off.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "Retention": {
       "additionalProperties": false,
       "properties": {
@@ -2473,6 +2529,9 @@
     },
     "operate": {
       "$ref": "#/$defs/Operate"
+    },
+    "platform_mail": {
+      "$ref": "#/$defs/PlatformMail"
     },
     "retention": {
       "$ref": "#/$defs/Retention"

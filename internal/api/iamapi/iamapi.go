@@ -100,6 +100,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/platformmail"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -296,8 +297,20 @@ type Options struct {
 	// silent about the writes an investigation looks for first.
 	Audit Audit
 
+	// Mail hands an issued invitation to the platform mail hook (ADR-0189).
+	// NIL-ABLE, AND NIL IS PLATFORM MAIL OFF: the link is answered for its
+	// issuer to send, as it always is.
+	Mail Mailer
+
 	// Now is the clock, injectable so a case can pin an expiry.
 	Now func() time.Time
+}
+
+// Mailer queues an invitation's mail: the engine names the company and the
+// inviter as the chart does, and refuses (platformmail.ErrRefused,
+// platformmail.ErrFull) a mail it cannot queue.
+type Mailer interface {
+	MailInvitation(ctx context.Context, inv platformmail.Invitation, inviter iam.Principal) error
 }
 
 // Service is the surface.
@@ -312,6 +325,7 @@ type Service struct {
 	tokens    func() []string
 	writers   []string
 	audit     Audit
+	mail      Mailer
 	now       func() time.Time
 }
 
@@ -351,6 +365,7 @@ func New(opts Options) (*Service, error) {
 		admin: opts.Admin, tokens: opts.TokenIDs,
 		writers: sortedWriters(opts.CompanyWriters),
 		audit:   opts.Audit,
+		mail:    opts.Mail,
 		now:     opts.Now,
 	}
 	if s.now == nil {

@@ -111,6 +111,31 @@ func serviceInstruments() []Instrument {
 				"pressed it.",
 		},
 
+		// ---- platform mail ----------------------------------------------
+		{
+			Name: PlatformMailQueued, Kind: KindGauge, Unit: UnitCount,
+			Shows: "Mail waiting for the operator's mail hook (`platform_mail`), as " +
+				"this node's last sweep of the fleet's queue read it; recorded by the " +
+				"nodes running workers. A number that climbs is a hook that is down, " +
+				"slow or answering 429, and past 1000 an invitation's mail is " +
+				"not queued and its link is its issuer's to send.",
+		},
+		{
+			Name: PlatformMailAttempts, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"outcome"},
+			Shows: "Attempts to hand a mail to the mail hook, by what came of each: " +
+				"`sent` (the hook took it), `refused` (a 400, 401, 413, 415 or 422: " +
+				"never sent; a 401 is a key the hook does not know) and `retried` (no " +
+				"answer, a cap, an outage or an unexpected status). A run of " +
+				"`retried` with no `sent` is mail waiting on the hook.",
+		},
+		{
+			Name: PlatformMailExpired, Kind: KindCounter, Unit: UnitCount,
+			Shows: "Mail dropped unsent because its link expired while the hook did " +
+				"not take it: an invitation nobody was told of. Any is worth an alarm; " +
+				"each is a `platform_mail_expired` line.",
+		},
+
 		// ---- the notification service's inbound group ------------------
 		{
 			Name: NotifyInboundDeadLetterExpired, Kind: KindCounter, Unit: UnitCount,

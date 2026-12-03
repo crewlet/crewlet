@@ -1,0 +1,113 @@
+package iamapi_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/api/iamapi"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/platformmail"
+)
+
+// recordingMailer is a mail hook's outbox that answers err and records what
+// it was handed.
+type recordingMailer struct {
+	err     error
+	handed  []platformmail.Invitation
+	inviter []iam.Principal
+}
+
+func (m *recordingMailer) MailInvitation(_ context.Context, inv platformmail.Invitation, inviter iam.Principal) error {
+	m.handed = append(m.handed, inv)
+	m.inviter = append(m.inviter, inviter)
+	return m.err
+}
+
+func inviteSarah(r *rig) answered {
+	r.t.Helper()
+	got := r.as(administrator(), http.MethodPost, "/iam/invitations",
+		map[string]any{"email": "sarah@example.com", "seat": "platform-lead", "grants": iam.Apps})
+	if got.status != http.StatusCreated {
+		r.t.Fatalf("status %d (body %v)", got.status, got.body)
+	}
+	return got
+}
+
+// WITH A MAIL HOOK, AN INVITATION'S LINK IS MAILED to the address it was
+// issued for, as issued, by whoever issued it; and the answer still carries
+// the link, so the issuer can send it should the mail not arrive.
+//
+// Mutation: hand the hook another link or expiry, or drop the link from the
+// answer, and this fails.
+func TestAnIssuedInvitationIsHandedToTheMailHook(t *testing.T) {
+	t.Parallel()
+	mailer := &recordingMailer{}
+	r := newRig(t, func(o *iamapi.Options) { o.Mail = mailer })
+	got := inviteSarah(r)
+	if len(mailer.handed) != 1 {
+		t.Fatalf("the hook was handed %d mails, want 1", len(mailer.handed))
+	}
+	inv := mailer.handed[0]
+	if inv.ID != got.body["id"] || inv.To != "sarah@example.com" || inv.Link != got.body["url"] ||
+		inv.ExpiresAt != r.writer.invited.ExpiresAt {
+		t.Errorf("the hook was handed %+v; want the issued invitation (answer %v)", inv, got.body)
+	}
+	if mailer.inviter[0].ID != alice {
+		t.Errorf("the inviter handed on is %v, want the caller", mailer.inviter[0].ID)
+	}
+	if got.body["mail"] != "queued" || got.body["mail_detail"] != nil {
+		t.Errorf("the answer says mail %v (%v), want queued", got.body["mail"], got.body["mail_detail"])
+	}
+	if detail, _ := got.body["detail"].(string); strings.Contains(detail, "doesn't send email") {
+		t.Errorf("the answer says %q while the link was mailed", detail)
+	}
+}
+
+// A MAIL THAT CANNOT BE QUEUED NEVER COSTS THE INVITATION: it is issued, its
+// link is answered for the issuer to send, and the answer says why it was
+// not mailed.
+func TestAnInvitationWhoseMailIsNotQueuedIsStillIssued(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		err  error
+		says string
+	}{
+		"a full queue": {platformmail.ErrFull, "Too many mails"},
+		"a mail the hook would refuse": {fmt.Errorf("%w: field company_name holds < or >", platformmail.ErrRefused),
+			"field company_name holds < or >"},
+		"an unreachable queue": {errors.New("coord: the store is unavailable"), "could not be reached"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, func(o *iamapi.Options) { o.Mail = &recordingMailer{err: c.err} })
+			got := inviteSarah(r)
+			if url, _ := got.body["url"].(string); url == "" {
+				t.Fatalf("the answer carries no link: %v", got.body)
+			}
+			why, _ := got.body["mail_detail"].(string)
+			if got.body["mail"] != "not_queued" || !strings.Contains(why, c.says) {
+				t.Errorf("mail %v, mail_detail %q; want not_queued saying %q", got.body["mail"], why, c.says)
+			}
+			if strings.Contains(why, "coord:") {
+				t.Errorf("mail_detail %q leaks an internal error", why)
+			}
+		})
+	}
+}
+
+// WITHOUT A MAIL HOOK NOTHING CHANGES: the answer is the link, for its issuer
+// to send, and says nothing of mail.
+func TestWithPlatformMailOffTheLinkIsTheIssuersToSend(t *testing.T) {
+	t.Parallel()
+	got := inviteSarah(newRig(t))
+	if _, said := got.body["mail"]; said {
+		t.Errorf("an answer with platform mail off speaks of mail: %v", got.body)
+	}
+	if detail, _ := got.body["detail"].(string); !strings.Contains(detail, "doesn't send email") {
+		t.Errorf("detail = %q, want the issuer told to send the link", detail)
+	}
+}

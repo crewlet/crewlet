@@ -66,6 +66,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/origin"
+	"github.com/crewlet/crewlet/internal/platformmail"
 	"github.com/crewlet/crewlet/internal/presence"
 	"github.com/crewlet/crewlet/internal/providers/embeddings"
 	"github.com/crewlet/crewlet/internal/providers/llm/fleet"
@@ -772,6 +773,12 @@ type Engine struct {
 	// endIssueSender stops the sender [Engine.startIssueSender] started.
 	endIssueSender func()
 	keeper         *observe.Keeper
+
+	// platformMail is the outbox the engine's own mail goes through
+	// (ADR-0189); nil where Tier A sets no `platform_mail`.
+	platformMail *platformmail.Outbox
+	// endPlatformMail stops the sender [Engine.startPlatformMail] started.
+	endPlatformMail func()
 
 	// nextStart is [Options.NextStart].
 	nextStart *issuereport.NextStart
@@ -1874,6 +1881,12 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// The issue reporter, off until a revision turns it on. Its listener goes on
 	// before anything publishes, like the custody listener below.
 	e.startIssueReports(opts.Bootstrap, backends)
+	if err = e.buildPlatformMail(opts.Bootstrap, backends); err != nil {
+		if ownsBackends {
+			backends.Close(ctx)
+		}
+		return nil, err
+	}
 	if backends != nil && backends.Queue != nil {
 		// Every run this node collects, for conversations whose context does not
 		// fit (conversationhold.go).
@@ -2604,6 +2617,8 @@ func (e *Engine) Start(ctx context.Context) error {
 	// The issue reporter's sender, on every node: no singleton, each sends what
 	// it detected and the fleet's record decides who may.
 	e.startIssueSender(ctx)
+	// The platform mail sender, on every node that sets it (platformmail.go).
+	e.startPlatformMail(ctx)
 	// The claim gate's watch, after the host's first pass: it asks the host to
 	// sweep again once a refused pass can be answered, and before the host runs
 	// there is none to have been refused. Detached like the host (admission.go).
@@ -3222,6 +3237,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// spent none of the allowance the later give-backs are owed.
 	e.runSteers.waitSettles()
 	e.stopIssueSender()
+	e.stopPlatformMail()
 	// Then the core, last thing standing (see stopNative above).
 	e.stopCore()
 	if e.node != nil {

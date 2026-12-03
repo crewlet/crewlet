@@ -715,6 +715,7 @@ A person comes to exist in one of two ways, and **both start from a vacant human
 | Who chooses the password | the person, while redeeming | the person, through their first password link |
 | When the person exists | when the link is redeemed — until then the invitation holds the address and the seat | the moment the create lands, `active` |
 | Shown once, to whoever did it | the invitation link | the first password link |
+| Mailed to the person | where the node sets [`platform_mail`](../guides/platform-mail.md) | never |
 | Good for | one week | one week |
 | On the dashboard | **Invite** on the seat | **Add person** on the seat |
 | From a shell | `crewlet iam invite EMAIL -seat SEAT` | `crewlet iam create -email EMAIL -seat SEAT` |

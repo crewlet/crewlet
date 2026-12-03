@@ -1193,11 +1193,12 @@ The invitation URL is the **dashboard's invitation screen**:
 
 The credential is in the fragment, which a browser never sends, so neither half reaches an access log. The screen reads `GET /auth/invite/{id}` with the secret in the `X-Crewlet-Invite-Secret` header and redeems with `POST /auth/invite/{id}` carrying it in the body.
 
-`POST /iam/invitations` takes `{email, seat, grants, reason}` and answers `201` with `{id, url, expires_at, seat, detail}` beside the `outcome`, `op_id` and `position`.
+`POST /iam/invitations` takes `{email, seat, grants, reason}` and answers `201` with `{id, url, expires_at, seat, detail}` (and `mail`, below) beside the `outcome`, `op_id` and `position`.
 - **`grants` is required**, as on `POST /iam/people`: what the link confers (any of `admin`, `worklet`, `doclet`, `artifacts`, `chatlet` and `gitlet`; `[]` for the overview alone). An omitted field or unknown name is `400 invalid_body` naming `grants`, decided before any key is read or link minted.
 - **`seat` is required**: the human seat the invitee will hold, by handle. One left out is `400 seat_required`, answered before any key is read or anything minted. It must be a **human** seat that no person and no open invitation holds:
   A seat the running company does not hold and an agent's seat are `400 invalid_body`, one a person holds is `409 invalid` naming them, one another open invitation holds is `409 invalid` naming that `invitation`, and a node that runs no company yet answers `409 no_active_revision`.
 - The link is good for **a week**.
+- **Where the node sets [`platform_mail`](../guides/platform-mail.md)**, the link is also mailed to the address through the operator's mail hook, and the answer adds `mail`: `queued`, or `not_queued` with `mail_detail` saying why (too many mails waiting, a name the hook would refuse, the queue unreachable), in which case the link is the issuer's to send. The link is answered either way. Without `platform_mail` the answer has no `mail` member and the engine sends no email.
 
 **An open invitation holds its seat** exactly as it holds its address, from issue until it is redeemed, cancelled or lapses: a create, a move or another invitation naming the seat is refused naming it, `GET /iam/seats` lists it against the seat, and a `/config` write that would take the seat out of the company is [`409 seat_held`](#what-a-write-answers) naming it. Redeeming creates the person bound to that seat in one record. A seat the company has removed, or made an agent's, since the issue (only an offline `crewlet config import` or a write racing the issue can do that, since a `/config` write refuses while the invitation holds it) is the link's `410`; the remedy is a new invitation.
 

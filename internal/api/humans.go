@@ -382,11 +382,24 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 		// What an administrator did — a token minted or revoked, a
 		// session ended, a person removed — on the node's audit feed.
 		Audit: e.AuthEvents(),
+		// The mail hook an invitation's link goes to, where this node sets
+		// `platform_mail` (ADR-0189).
+		Mail: invitationMailer(e),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("api: the identity directory: %w", err)
 	}
 	return surface, nil
+}
+
+// invitationMailer is the engine where it runs a mail outbox, and nil where
+// platform mail is off: an interface holding a nil-mailing engine would mail
+// nothing and say it had.
+func invitationMailer(e *engine.Engine) iamapi.Mailer {
+	if e.PlatformMail() == nil {
+		return nil
+	}
+	return e
 }
 
 // errNoIdentityEstate is a human surface asked of an engine that holds no

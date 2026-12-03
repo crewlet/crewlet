@@ -192,6 +192,11 @@ const (
 	// internal/objectives.
 	ArtifactsReadyDuration = "crewlet.artifacts.ready.duration"
 	ObjectivesEvents       = "crewlet.objectives.events"
+
+	// Platform mail, recorded by internal/platformmail.
+	PlatformMailQueued   = "crewlet.platform_mail.queued"
+	PlatformMailAttempts = "crewlet.platform_mail.attempts"
+	PlatformMailExpired  = "crewlet.platform_mail.expired"
 )
 
 // THE DASHBOARD ASSISTANT'S INSTRUMENTS, recorded by internal/assistant. No
