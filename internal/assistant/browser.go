@@ -272,15 +272,20 @@ func runWords(o wire.PlanRunOutcome) string {
 	return "not done"
 }
 
-// withoutRuns is entries less every message the turns in runs wrote: a
-// retry reads the page afresh, not an earlier run's conclusions.
+// withoutRuns is entries with every message the turns in runs wrote left
+// blank where it stands: a retry reads the page afresh, not an earlier run's
+// conclusions, and a summary's count of the messages it covers still holds.
 func withoutRuns(entries []historyEntry, runs []uuid.UUID) []historyEntry {
 	if len(runs) == 0 {
 		return entries
 	}
-	return slices.DeleteFunc(slices.Clone(entries), func(e historyEntry) bool {
-		return slices.Contains(runs, e.Turn)
-	})
+	out := slices.Clone(entries)
+	for i, e := range out {
+		if slices.Contains(runs, e.Turn) {
+			out[i] = historyEntry{Turn: e.Turn, Role: e.Role}
+		}
+	}
+	return out
 }
 
 // workOn binds the turn to b: the step's plan is drawn and its vendor's page
