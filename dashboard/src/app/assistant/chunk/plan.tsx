@@ -253,9 +253,6 @@ const CHECKING = "Checking the latest status…";
 /** What a step whose browser run ended says until the plan is read again. */
 export const RUN_SETTLING = "Reading where the step stands…";
 
-/** What a step's browser run says that ended with no record of how, once the plan was read again. */
-export const RUN_UNRECORDED = "The run in your browser ended without a result for this step.";
-
 /** What a key step says while the app has not said what it holds. */
 const LOOKING = "Looking for the key in the Crewlet app…";
 
@@ -1201,15 +1198,14 @@ export function Plan({
 
   // A BROWSER RUN THAT ENDED settles once a read after it is drawn
   // ([pending]): a record the engine made before the run ended is on that
-  // read, so one missing there is never coming.
-  const pendingRuns = plan.steps
-    .filter(pending)
-    .map((s) => runOf(s)!.id)
-    .join(" ");
+  // read, so one missing there is never coming. Keyed by the runs' ids as a
+  // list, since a send refused before its turn began has an empty one.
+  const pendingRuns = JSON.stringify(plan.steps.filter(pending).map((s) => runOf(s)!.id));
   useEffect(() => {
-    if (pendingRuns === "") return;
+    const ids = JSON.parse(pendingRuns) as string[];
+    if (ids.length === 0) return;
     void reload().then(() => {
-      if (alive.current) setSettled((was) => new Set([...was, ...pendingRuns.split(" ")]));
+      if (alive.current) setSettled((was) => new Set([...was, ...ids]));
     });
   }, [pendingRuns, reload]);
 
@@ -1310,10 +1306,9 @@ export function Plan({
       return undefined;
     }
     const failed = failedOf(plan.plan_id, s.id);
-    // TRY AGAIN where what ran came back undone or ended with no record;
-    // CONTINUE where nothing ran in this view or something else made the step
-    // current again.
-    const undone = s.run?.outcome === "not_done" || (unrecorded(s) && !pending(s));
+    // TRY AGAIN where what ran came back undone; CONTINUE where nothing ran in
+    // this view or something else made the step current again.
+    const undone = s.run?.outcome === "not_done";
     return {
       act,
       // A RUN'S SETTLING IS SAID IN ITS BLOCK, which says how it ended.

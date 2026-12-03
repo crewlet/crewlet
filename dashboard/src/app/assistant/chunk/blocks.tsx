@@ -72,15 +72,7 @@ import {
 } from "~/contract/assistant.ts";
 import { narrowCard } from "~/protocol/assistantWire.ts";
 import { OutsideCard } from "./outside.tsx";
-import {
-  Plan,
-  PlanReplaced,
-  PlanUpdated,
-  RUN_SETTLING,
-  RUN_UNRECORDED,
-  ranLine,
-  runKey,
-} from "./plan.tsx";
+import { Plan, PlanReplaced, PlanUpdated, RUN_SETTLING, ranLine, runKey } from "./plan.tsx";
 import { statusLabel } from "~/lib/work.ts";
 import { ASSISTANT_WORDS, renderMarkdown } from "~/lib/markdown.ts";
 import { fmtCount, fmtDateTime, fmtDuration, fmtElapsed, fmtExact, fmtTime } from "~/lib/format.ts";
@@ -1038,8 +1030,10 @@ function useScopePage(turn: string): ScopePage | null {
  * that brings the browser forward, and Used the browser, one row per action.
  * A change it prepared is its card. How it ended is said only where its
  * plan step draws it, from the engine's record of its end and never the
- * turn's own words: while the plan is read again it is being read, and a
- * run that read records nothing of ended without a result, or stopped.
+ * turn's own words: while the plan is read again it is being read, a run
+ * stopped says so, and one the plan holds no record of once read (a step
+ * made current again since, or an answer that left the step open) says
+ * nothing, leaving the step its own press.
  */
 export function RunInStep({
   turn,
@@ -1166,11 +1160,7 @@ export function RunInStep({
         <Callout variant="neutral" title="Stopped in your browser">
           Nothing more was done there.
         </Callout>
-      ) : (
-        <Text variant="caption" tone="secondary" as="span">
-          {RUN_UNRECORDED}
-        </Text>
-      )}
+      ) : null}
     </span>
   );
 }

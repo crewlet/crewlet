@@ -40,7 +40,6 @@ vi.mock("./session.ts", async (importOriginal) => ({
 const { Announcer } = await import("@crewlethq/ui");
 const { Router } = await import("~/app/router.tsx");
 const { CardBlock, threadPlansOf } = await import("./blocks.tsx");
-const { RUN_UNRECORDED } = await import("./plan.tsx");
 const { proposalMoved } = await import("./planFill.ts");
 const { clearSpotlight } = await import("../spotlight.ts");
 const { SpotlitFields } = await import("~/components/Spotlit.tsx");
@@ -2917,10 +2916,9 @@ test("a browser step whose run ended offers no press until the plan is read agai
 
 // A RUN THAT ENDED WHILE THE CARD WAS NOT DRAWN settles as one that ended
 // in view: a card drawn again (the drawer opened, the page come back) offers
-// no press until its first read is drawn, then Try again where that read
-// records nothing of the run; and a stopped plan settles nothing. Mutation:
-// settle only a run seen ending here, or settle a stopped plan's, and this
-// fails.
+// no press until its first read is drawn; and a stopped plan settles
+// nothing. Mutation: settle only a run seen ending here, or settle a stopped
+// plan's, and this fails.
 test("a run that ended unseen settles on the card's first read, and a stopped plan's never", async () => {
   let now = threeStepKeyPlan(0, "auto");
   const reads: (() => void)[] = [];
@@ -2942,7 +2940,7 @@ test("a run that ended unseen settles on the card's first read, and a stopped pl
     });
     expect(
       await within(stepItem("Make a new team key at Apple")).findByRole("button", {
-        name: "Try again",
+        name: "Continue",
       }),
     ).toBeTruthy();
     cleanup();
@@ -3021,13 +3019,13 @@ test("a run's end shows no warning and none of its words before the engine's rec
   }
 });
 
-// A RUN WHOSE RECORD NEVER COMES says so plainly once the plan read after its
-// end is drawn without one (a run that answered without ending its step, or
-// was cut short): a neutral line and Try again, never a warning and never the
-// run's words. A run the engine recorded not done says so in the record's
-// words. Mutation: fall back to the turn's words, or offer Continue, and this
-// fails.
-test("a run whose record never comes offers Try again with a neutral line, never its words", async () => {
+// A RUN THE PLAN HOLDS NO RECORD OF, once read, says nothing of how it
+// ended: the step is current again (a run that answered with its step open,
+// or one a reopen made history), so it offers its own press, and never the
+// run's words or a warning. A record read later is what the step says.
+// Mutation: fall back to the turn's words, or draw a verdict the plan does
+// not hold, and this fails.
+test("a run the plan holds no record of says nothing of its end, and the step offers its press", async () => {
   vi.useFakeTimers();
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
   let now = threeStepKeyPlan(0, "auto");
@@ -3043,8 +3041,8 @@ test("a run whose record never comes offers Try again with a neutral line, never
     view.redraw([ended]);
     await wait(700);
     const step = stepItem("Make a new team key at Apple");
-    expect(within(step).getByText(RUN_UNRECORDED)).toBeTruthy();
-    expect(within(step).getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(within(step).queryByText("Reading where the step stands…")).toBeNull();
+    expect(within(step).getByRole("button", { name: "Continue" })).toBeTruthy();
     // THE ENGINE'S RECORD, read later, is what the step says.
     now = recordedOn(ended, "not_done", "No file came from the browser, so the step is not done.");
     await act(async () => {
@@ -3057,6 +3055,77 @@ test("a run whose record never comes offers Try again with a neutral line, never
       screen.getByText("No file came from the browser, so the step is not done."),
     ).toBeTruthy();
     expect(drawn.texts.filter((t) => /What's left|Made the key and/.test(t))).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// A STEP MADE CURRENT AGAIN KEEPS ITS EARLIER RUN AS HISTORY: Ask Crewlet
+// reopened a step whose run is still the thread's newest of it, the reopen
+// cleared its record, and the step waits for Continue. No frame draws that
+// run's words, a Not done or a Try again. Mutation: draw a run with no
+// record in the turn's words, or offer Try again for it, and this fails.
+test("a step made current again shows its earlier run's words nowhere and waits for Continue", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const ended = runTurn("make-key", "completed", [{}], CLOSING);
+  const done = recordedOn(ended, "done", "Made the key.");
+  let now = done;
+  call.mockImplementation(async () => now);
+  installDesktop(["browser.begin", "file.taken", "file.get"]);
+  try {
+    drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [ended]);
+    await wait(700);
+    const drawn = drawnText();
+    const p = threeStepKeyPlan(0, "auto");
+    now = {
+      ...p,
+      steps: p.steps.map((s) => (s.id === "make-key" ? { ...s, awaits_press: true } : s)),
+    };
+    await act(async () => {
+      for (const t of turnDone) t();
+    });
+    await wait(700);
+    drawn.stop();
+    const step = stepItem("Make a new team key at Apple");
+    expect(within(step).getByRole("button", { name: "Continue" })).toBeTruthy();
+    expect(within(step).queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(drawn.texts.filter((t) => /Not done|What's left|Made the key and/.test(t))).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// A SEND REFUSED BEFORE ITS TURN BEGAN, whose run has no id yet, settles
+// like any run: the step says it was not started and offers its press.
+// Mutation: skip settling a run with an empty id, and the step reads in
+// progress for good.
+test("a browser send refused before its turn began settles, and its step offers its press", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const now = threeStepKeyPlan(0, "auto");
+  call.mockImplementation(async () => now);
+  installDesktop(["browser.begin", "file.taken", "file.get"]);
+  try {
+    const refused = {
+      ...runTurn("make-key", "refused"),
+      id: "",
+      refusal: {
+        code: "assistant_busy",
+        sentence: "Ask Crewlet is busy, so try again in a moment.",
+        hint: null,
+        retryAfterSeconds: null,
+        remedy: null,
+      },
+    } as TurnView;
+    drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [refused]);
+    await wait(700);
+    const step = stepItem("Make a new team key at Apple");
+    expect(within(step).getByText("Not started in your browser")).toBeTruthy();
+    expect(within(step).queryByText("Reading where the step stands…")).toBeNull();
+    expect(within(step).getByRole("button", { name: /Continue|Try again/ })).toBeTruthy();
   } finally {
     vi.useRealTimers();
     removeDesktop();
