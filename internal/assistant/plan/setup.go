@@ -694,12 +694,12 @@ func Next(plan wire.PlanCard, at Asked) string {
 		act = "it was done in the person's browser and is not confirmed yet: the plan confirms it with " +
 			"its own check by itself, with nothing for them to press"
 	case s.Kind == wire.PlanOutside && browsable && s.Browser != nil:
-		act = "offer first to do it in their browser (" + quote(wire.PlanLabelAuto) + " on the card), " +
-			"ahead of doing it themselves at " + s.Where + " from the page the step links"
+		act = "offer first to do it in their browser (" + quote(wire.PlanLabelAuto) + " on the card); " +
+			"otherwise, do it at " + s.Where + " from the page the step links"
 		if seen {
 			act += "; the plan checks it on its own either way, with nothing for them to press"
 		} else {
-			act += ", then pressing " + quote(wire.PlanLabelDone)
+			act += ", then press " + quote(wire.PlanLabelDone)
 		}
 	case s.Kind == wire.PlanOutside && seen:
 		act = "do it at " + s.Where + " from the page the step links; the plan checks it on its own, with " +
