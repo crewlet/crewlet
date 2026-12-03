@@ -59,6 +59,7 @@ import {
   ASSISTANT_PLAN_LABEL_REOPEN,
   ASSISTANT_PLAN_LABEL_RETRY,
   ASSISTANT_PLAN_LABEL_SHOW_FIELD,
+  type AssistantPlanBrowserIdentity,
   type AssistantPlanCard,
   type AssistantPlanMode,
   type AssistantPlanRun,
@@ -85,6 +86,7 @@ import {
   identitySlot,
   letGoPlan,
   onHandedFile,
+  onHeldList,
   waitingFile,
   type HandedFile,
 } from "~/lib/desktop/handoff.ts";
@@ -114,6 +116,7 @@ import {
   runnerAct,
   runnerVersion,
   watchDelay,
+  watchedLong,
   type OneShot,
   type RunnerAct,
   type StepFacts,
@@ -231,6 +234,10 @@ const SETTLING = "Reading where the step stands…";
 
 /** What a key step says while the app has not said what it holds. */
 const LOOKING = "Looking for the key in the Crewlet app…";
+
+/** What a key step says once the runner saved its key, until the plan reads it done. */
+const keySaved = (identity: AssistantPlanBrowserIdentity): string =>
+  `Saved the key to ${identity.agent}. Checking that its identity works…`;
 
 /** What a key step the runner cannot do says: no key is held for it. */
 const KEY_MISSING =
@@ -393,6 +400,11 @@ export function Plan({
   const sending = useRef(false);
   // CHANGE PRESSED: the line that records the choice opens to the two ways again.
   const [changing, setChanging] = useState(false);
+  // THE BROWSER RUNS whose end this view has drawn a read after, by turn.
+  const [settled, setSettled] = useState<ReadonlySet<string>>(() => new Set());
+  // LOOKS AT A STEP WHOSE KEY WAS SAVED, not yet read done: once they back
+  // off to a minute apart, the step offers the identity's Open, quietly.
+  const [confirmed, setConfirmed] = useState({ step: "", looks: 0 });
   // WHERE FOCUS GOES once a press's button leaves: the step under way after a
   // choice, Continue or Try again; the recorded way after Change; Change
   // after a press on the way already recorded.
@@ -411,7 +423,7 @@ export function Plan({
   const setup = plan.source === "setup" ? (plan.kind ?? "") : null;
   useSyncExternalStore(onRunner, runnerVersion);
   // WHETHER NO KEY HELD IS FINAL: the app said what it holds.
-  const listed = useSyncExternalStore(onHandedFile, heldListed);
+  const listed = useSyncExternalStore(onHeldList, heldListed);
 
   // A STEP IN THE DESKTOP BROWSER, where the app offers one and the drawer can ask.
   const browsing = on.askInBrowser !== undefined && hasDesktop("browser.begin");
@@ -455,7 +467,7 @@ export function Plan({
   // ONE ANSWER WAITS, THE NEWEST: the runner acts only on what is drawn, so a
   // stale one drawn first could start a step a newer answer settled. The
   // person's own moves, and an answer that holds the runner back
-  // ([restrains]), are drawn at once.
+  // ([restrains]), are drawn at once, and a press drops the waiting answer.
   const paced = useRef(false);
   const phaseAt = useRef(0);
   const queued = useRef<{ next: AssistantPlanCard; at: number; drawn: (() => void)[] } | null>(
@@ -475,6 +487,23 @@ export function Plan({
     draw(held.next, held.at);
     for (const done of held.drawn) done();
   }, [draw]);
+  /** Drop the waiting answer undrawn, settling whoever waits on it: the person pressed. */
+  const drop = () => {
+    window.clearTimeout(pacer.current);
+    const held = queued.current;
+    queued.current = null;
+    for (const done of held?.drawn ?? []) done();
+  };
+  // ONE OF THE PERSON'S MOVES IN FLIGHT holds the runner still until it is answered.
+  const [pressing, setPressing] = useState(0);
+  /** Begin one of the person's moves; the function it returns ends it. */
+  const press = () => {
+    drop();
+    setPressing((n) => n + 1);
+    return () => {
+      if (alive.current) setPressing((n) => n - 1);
+    };
+  };
   const take = useCallback(
     (next: AssistantPlanCard, at: number, pace = false): Promise<void> => {
       if (
@@ -631,6 +660,7 @@ export function Plan({
    */
   async function move(m: Move, step = "", answered?: () => void): Promise<boolean> {
     const at = send();
+    const pressed = press();
     setRefused("");
     if (m === "check") setLocal({ step, state: "checking" });
     // A STOPPED PLAN POINTS AT NOTHING.
@@ -651,11 +681,15 @@ export function Plan({
       take(next, at);
       return true;
     } catch (err) {
-      if (alive.current)
+      if (alive.current) {
         setRefused(err instanceof RestError ? err.message : "This could not be done.");
+        // THE ANSWER THE PRESS DROPPED is read again.
+        void reload();
+      }
       return false;
     } finally {
       if (alive.current && m === "check") setLocal(null);
+      pressed();
     }
   }
 
@@ -669,6 +703,7 @@ export function Plan({
     sending.current = true;
     setChoosing(next);
     const at = send();
+    const pressed = press();
     setRefused("");
     try {
       // MADE ON THE REVISION THE PERSON SAW: an older one is refused, and the
@@ -696,6 +731,7 @@ export function Plan({
     } finally {
       sending.current = false;
       if (alive.current) setChoosing(null);
+      pressed();
     }
   }
 
@@ -927,6 +963,26 @@ export function Plan({
     const run = runOf(s);
     return run !== undefined && isOpen(run.phase);
   };
+  /**
+   * Whether step `s`'s browser run ended and this view has drawn no read
+   * since that records it: the step is the runner's meanwhile, offering no
+   * press, as it is after a remount. Derived as drawn, so no frame shows the
+   * press first; a stopped plan settles nothing.
+   */
+  const settling = (s: AssistantPlanStep): boolean => {
+    const run = runOf(s);
+    return (
+      auto &&
+      !plan.stopped &&
+      run !== undefined &&
+      !isOpen(run.phase) &&
+      s.run?.turn_id !== run.id &&
+      !settled.has(run.id)
+    );
+  };
+  /** What the runner says it does on step `s` now, its own line or a run's settling. */
+  const lineOf = (s: AssistantPlanStep): string | undefined =>
+    busyOf(plan.plan_id, s.id) ?? (settling(s) ? SETTLING : undefined);
   const identityOf = (s: AssistantPlanStep) =>
     plan.steps.find((f) => f.browser?.upload === s.id)?.browser?.identity ?? null;
   /**
@@ -963,7 +1019,7 @@ export function Plan({
   const stateOf = (s: AssistantPlanStep): AssistantPlanStepState => {
     if (s.state === "done" || s.state === "not_needed") return s.state;
     if (running(s)) return "in_progress";
-    if (busyOf(plan.plan_id, s.id) !== undefined) return "in_progress";
+    if (lineOf(s) !== undefined) return "in_progress";
     if (local?.step === s.id) return local.state;
     // A KEY SAVED HERE, NOT YET READ DONE: Crewlet is confirming it.
     if (auto && !plan.stopped && savedHere(plan.plan_id, s.id)) return "checking";
@@ -1048,8 +1104,9 @@ export function Plan({
   // run or its change is under way.
   const idle =
     current !== undefined &&
+    pressing === 0 &&
     !running(current) &&
-    busyOf(plan.plan_id, current.id) === undefined &&
+    lineOf(current) === undefined &&
     stateOf(current) !== "in_progress";
   const actKey = oneShot && idle ? `${current!.id}\u0000${oneShot.kind}` : null;
   useEffect(() => {
@@ -1078,6 +1135,9 @@ export function Plan({
     async (step) => {
       if (confirming) {
         await reload();
+        if (alive.current) {
+          setConfirmed((was) => ({ step, looks: was.step === step ? was.looks + 1 : 1 }));
+        }
         return 0;
       }
       const at = send();
@@ -1111,20 +1171,14 @@ export function Plan({
     },
   );
 
-  // A BROWSER RUN THAT ENDED is the runner's until the plan is read again:
-  // its step says so and offers no press meanwhile, then Try again or
-  // Continue where the engine's read leaves it current.
-  const liveStep = current && running(current) ? current.id : null;
-  const wasLive = useRef<string | null>(null);
+  // A BROWSER RUN THAT ENDED settles once a read after it is drawn ([settling]).
+  const settlingRun = current && settling(current) ? runOf(current)!.id : null;
   useEffect(() => {
-    const was = wasLive.current;
-    wasLive.current = liveStep;
-    if (was === null || was === liveStep || !auto) return;
-    noteBusy(plan.plan_id, was, SETTLING);
-    void reload().then(() => noteBusy(plan.plan_id, was, null));
-    // `auto` and the plan are this render's; the step that left its run decides.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveStep]);
+    if (settlingRun === null) return;
+    void reload().then(() => {
+      if (alive.current) setSettled((was) => new Set(was).add(settlingRun));
+    });
+  }, [settlingRun, reload]);
 
   // THE STEP UNDER WAY STAYS IN VIEW: followed only when it changes, never on
   // the card's first draw, so the person's own scrolling is never fought.
@@ -1166,12 +1220,28 @@ export function Plan({
   });
   // THE RUNNER IS HEARD: what it starts, saves or waits on; why it stopped
   // is its live callout's to say (`RunnerStep`), once.
-  const busyNow = current ? busyOf(plan.plan_id, current.id) : undefined;
+  const busyNow = current ? lineOf(current) : undefined;
   const watching = act?.kind === "watch" ? current?.id : undefined;
   const missing = act?.kind === "key_missing" ? current?.id : undefined;
+  // A KEY STEP'S LINE, and a watched step's first check, are said once each.
+  const keyLine =
+    act?.kind === "key_wait" && !busyNow ? (act.saved ? keySaved(act.identity) : LOOKING) : "";
+  const checkingStep =
+    act?.kind === "watch" && local?.state === "checking" && local.step === current?.id
+      ? current.id
+      : "";
+  const checkSaid = useRef("");
   useEffect(() => {
     if (busyNow) announce(busyNow);
   }, [busyNow]);
+  useEffect(() => {
+    if (keyLine) announce(keyLine);
+  }, [keyLine]);
+  useEffect(() => {
+    if (checkingStep === "" || checkSaid.current === checkingStep) return;
+    checkSaid.current = checkingStep;
+    announce(CHECKING);
+  }, [checkingStep]);
   useEffect(() => {
     if (watching) announce(WATCHING);
   }, [watching]);
@@ -1212,8 +1282,9 @@ export function Plan({
     const undone = s.run?.outcome === "not_done";
     return {
       act,
-      busy: busyOf(plan.plan_id, s.id),
+      busy: lineOf(s),
       checking: local?.step === s.id && local.state === "checking",
+      wayOut: confirmed.step === s.id && watchedLong(confirmed.looks),
       failed,
       held: waits(s) || sawMarkOn(plan.plan_id, s.id),
       // A PRESS PICKS THE STEP UP where nothing is about to: a step held for
@@ -1504,6 +1575,8 @@ interface StepRunner {
   busy: string | undefined;
   /** One of its checks of the step is out. */
   checking: boolean;
+  /** Its checks of a key it saved have backed off to a minute: the identity's Open is offered. */
+  wayOut: boolean;
   /** Why its last action on the step did not finish. */
   failed: string | undefined;
   /** The step waits for the person's press on it (a revision or Ask Crewlet's reopen). */
@@ -1866,17 +1939,13 @@ function RunnerStep({
     </ActionRow>
   );
   const link = step.open;
-  const missing = act.kind === "key_missing" && (
-    <>
-      <Caption tone="secondary">{KEY_MISSING}</Caption>
-      {link && (
-        <ActionRow>
-          <Button size="small" variant="ghost" wrap onClick={() => open(link)}>
-            {ASSISTANT_PLAN_LABEL_OPEN} {link.label}
-          </Button>
-        </ActionRow>
-      )}
-    </>
+  // THE ONE QUIET WAY OUT where the runner can do no more: the identity's Open.
+  const quietOpen = link && (
+    <ActionRow>
+      <Button size="small" variant="ghost" wrap onClick={() => open(link)}>
+        {ASSISTANT_PLAN_LABEL_OPEN} {link.label}
+      </Button>
+    </ActionRow>
   );
   return (
     // ONLY THE STEP UNDER WAY is the runner's.
@@ -1892,13 +1961,11 @@ function RunnerStep({
         </Caption>
       )}
       {act.kind === "key_wait" && !runner.busy && (
-        <Caption tone="secondary">
-          {act.saved
-            ? `Saved the key to ${act.identity.agent}. Checking that its identity works…`
-            : LOOKING}
-        </Caption>
+        <Caption tone="secondary">{act.saved ? keySaved(act.identity) : LOOKING}</Caption>
       )}
-      {missing}
+      {act.kind === "key_wait" && act.saved && runner.wayOut && quietOpen}
+      {act.kind === "key_missing" && <Caption tone="secondary">{KEY_MISSING}</Caption>}
+      {act.kind === "key_missing" && quietOpen}
       {act.kind === "watch" && (
         <Caption tone="secondary">{runner.checking ? CHECKING : WATCHING}</Caption>
       )}

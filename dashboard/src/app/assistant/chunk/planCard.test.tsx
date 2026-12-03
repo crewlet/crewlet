@@ -44,7 +44,7 @@ const { proposalMoved } = await import("./planFill.ts");
 const { clearSpotlight } = await import("../spotlight.ts");
 const { SpotlitFields } = await import("~/components/Spotlit.tsx");
 const { SCREEN_SCROLL_ID } = await import("~/lib/scroller.ts");
-const { fileReleased, fileSaved, resetHandoffForTest, waitingFile } =
+const { fileReleased, fileSaved, reloadHandoffForTest, resetHandoffForTest, waitingFile } =
   await import("~/lib/desktop/handoff.ts");
 const { installDesktop, removeDesktop, routeFile } = await import("~/test/desktopApp.ts");
 const { appStoreConnectIdentityAnswer } =
@@ -52,7 +52,7 @@ const { appStoreConnectIdentityAnswer } =
 const { bindTurn, holdScope } = await import("~/lib/desktop/scopes.ts");
 const { noteWaiting, resetWaitingForTest } = await import("~/lib/desktop/waiting.ts");
 const { notePageRead, resetPagesForTest } = await import("~/lib/desktop/pages.ts");
-const { resetRunnerForTest } = await import("./planRunner.ts");
+const { reloadRunnerForTest, resetRunnerForTest } = await import("./planRunner.ts");
 const { AssistantControlContext } = await import("../control.ts");
 const { LayerHost } = await import("@crewlethq/ui");
 const { StepUpHost } = await import("~/app/StepUp.tsx");
@@ -1690,6 +1690,9 @@ test("a key step with no key held waits for the app's list, then says why with o
         })
       : {},
   );
+  const ui = await import("@crewlethq/ui");
+  const said: string[] = [];
+  vi.spyOn(ui, "announce").mockImplementation((text: string) => void said.push(text));
   try {
     // THE FRAME ASKS THE APP WHAT IT HOLDS as it starts.
     const asked = readHeld();
@@ -1697,6 +1700,7 @@ test("a key step with no key held waits for the app's list, then says why with o
     const step = await waitFor(() => stepItem("Hand the key to Crewlet"));
     expect(await within(step).findByText("Looking for the key in the Crewlet app…")).toBeTruthy();
     expect(manualButtons(step)).toEqual([]);
+    expect(said.filter((s) => s === "Looking for the key in the Crewlet app…")).toHaveLength(1);
     await act(async () => {
       listed({ files: [] });
       await asked;
@@ -1719,6 +1723,7 @@ test("a key step with no key held waits for the app's list, then says why with o
       within(guided).getByRole("button", { name: /Open the agent's App Store Connect/ }),
     ).toBeTruthy();
   } finally {
+    vi.restoreAllMocks();
     removeDesktop();
   }
 });
@@ -1986,6 +1991,9 @@ function drawOpen(card: AssistantPlanCard, open: boolean) {
 // fixed beat, poll while hidden, or draw the person's Check, and this fails.
 test("a watched step waits quietly and is checked on a backoff while the person can see it", async () => {
   const { RestError } = await import("~/protocol/rest.ts");
+  const ui = await import("@crewlethq/ui");
+  const said: string[] = [];
+  vi.spyOn(ui, "announce").mockImplementation((text: string) => void said.push(text));
   vi.useFakeTimers();
   // EACH CHECK FINDS IT MISSING: the engine answers the step failed.
   const missing = (): AssistantPlanCard => {
@@ -2088,9 +2096,12 @@ test("a watched step waits quietly and is checked on a backoff while the person 
     expect(screen.getByText("Every step is done")).toBeTruthy();
     await wait(600_000);
     expect(checks()).toBe(7);
+    // THE CHECKING LINE IS SAID ONCE, however often the step is looked at.
+    expect(said.filter((s) => s === "Checking the latest status…")).toHaveLength(1);
   } finally {
     hidden(false);
     vi.useRealTimers();
+    vi.restoreAllMocks();
     removeDesktop();
   }
 });
@@ -2806,9 +2817,10 @@ test("a revision holding the key step is drawn at once, and a key arriving meanw
 });
 
 // A BROWSER RUN THAT ENDED IS THE RUNNER'S UNTIL THE PLAN IS READ AGAIN: its
-// step says so and offers no press while the read is out, then Try again
-// where the engine recorded it not done. Mutation: let the step fall idle as
-// its run ends, and Continue shows before the engine's word.
+// step says so and offers no press while the read is out, not for one frame
+// either, then Try again where the engine recorded it not done. Mutation: let
+// the step fall idle as its run ends, or settle it in an effect after the
+// frame that drew it idle, and Continue shows before the engine's word.
 test("a browser step whose run ended offers no press until the plan is read again", async () => {
   let now = threeStepKeyPlan(0, "auto");
   const reads: (() => void)[] = [];
@@ -2827,10 +2839,20 @@ test("a browser step whose run ended offers no press until the plan is read agai
     const step = await waitFor(() => stepItem("Make a new team key at Apple"));
     await act(async () => {});
     expect(within(step).queryByRole("button", { name: /Continue|Try again/ })).toBeNull();
-    // THE RUN ENDS; the plan is read again, and the read is out.
+    // THE RUN ENDS; the plan is read again, and the read is out. No frame
+    // draws a press meanwhile.
+    const drawn: string[] = [];
+    const watch = new MutationObserver((records) => {
+      for (const r of records) {
+        for (const n of r.addedNodes) if (n instanceof HTMLElement) drawn.push(n.textContent ?? "");
+      }
+    });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
     ended = true;
     view.redraw([runTurn("make-key", "completed", [{}], "A key already exists.")]);
     await act(async () => {});
+    watch.disconnect();
+    expect(drawn.filter((t) => /Continue|Try again/.test(t))).toEqual([]);
     const settling = stepItem("Make a new team key at Apple");
     expect(within(settling).getByText("Reading where the step stands…")).toBeTruthy();
     expect(within(settling).queryByRole("button", { name: /Continue|Try again/ })).toBeNull();
@@ -2853,6 +2875,315 @@ test("a browser step whose run ended offers no press until the plan is read agai
     ).toBeTruthy();
   } finally {
     removeDesktop();
+  }
+});
+
+// A RUN THAT ENDED WHILE THE CARD WAS NOT DRAWN settles as one that ended
+// in view: a card drawn again (the drawer opened, the page come back) offers
+// no press until its first read is drawn; and a stopped plan settles nothing.
+// Mutation: settle only a run seen ending here, or settle a stopped plan's,
+// and this fails.
+test("a run that ended unseen settles on the card's first read, and a stopped plan's never", async () => {
+  let now = threeStepKeyPlan(0, "auto");
+  const reads: (() => void)[] = [];
+  call.mockImplementation(async (route: string) =>
+    route === "GET /assistant/cards/{id}/plan"
+      ? new Promise<AssistantPlanCard>((resolve) => reads.push(() => resolve(now)))
+      : now,
+  );
+  installDesktop(["browser.begin", "file.taken", "file.get"]);
+  const ended = runTurn("make-key", "completed", [{}], "A key already exists.");
+  try {
+    drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [ended]);
+    await act(async () => {});
+    const step = stepItem("Make a new team key at Apple");
+    expect(within(step).getByText("Reading where the step stands…")).toBeTruthy();
+    expect(within(step).queryByRole("button", { name: /Continue|Try again/ })).toBeNull();
+    await act(async () => {
+      for (const read of reads.splice(0)) read();
+    });
+    expect(
+      await within(stepItem("Make a new team key at Apple")).findByRole("button", {
+        name: "Continue",
+      }),
+    ).toBeTruthy();
+    cleanup();
+
+    now = { ...threeStepKeyPlan(0, "auto"), stopped: true };
+    drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [ended]);
+    await act(async () => {});
+    expect(screen.queryByText("Reading where the step stands…")).toBeNull();
+    expect(stateOfStep("Make a new team key at Apple")).toBe("next");
+  } finally {
+    removeDesktop();
+  }
+});
+
+/** The plan's revision-1 frame with its key step current and no key held, drawn and settled. */
+async function keyStepCurrent(run: Awaited<ReturnType<typeof runKeyPlan>>) {
+  run.engine.now = threeStepKeyPlan(1, "auto");
+  await run.told();
+  await run.wait(700);
+  expect(stepItem("Hand the key to Crewlet").getAttribute("aria-current")).toBe("step");
+}
+
+// EVERY ANSWER THAT HOLDS THE RUNNER BACK IS DRAWN AS IT LANDS, each read
+// through a plan read while the key step is current with no key: a Stop, a
+// switch to Walk me through it, Ask Crewlet's own reopen at the same
+// revision, and a revision naming another agent; a key arriving meanwhile
+// for the first agent is never saved. Mutation: drop any one clause of the
+// hold, and the key is saved from the older frame.
+test("a stop, a switch, a reopen or a revision read in a plan read is drawn at once", async () => {
+  const reopened = (): AssistantPlanCard => {
+    const p = threeStepKeyPlan(0, "auto");
+    return { ...p, steps: p.steps.map((s) => ({ ...s, awaits_press: true })) };
+  };
+  const repointed = (): AssistantPlanCard => {
+    const p = threeStepKeyPlan(1, "auto");
+    return {
+      ...p,
+      revision: 2,
+      proceeded: 1,
+      revised: { edited: ["make-key"], reason: "the key is for another agent" },
+      steps: p.steps.map((s) =>
+        s.browser
+          ? {
+              ...s,
+              browser: {
+                ...s.browser,
+                identity: { ...s.browser.identity!, seat: "sre", agent: "SRE" },
+              },
+            }
+          : s,
+      ),
+    };
+  };
+  for (const [what, holds] of [
+    ["a stop", () => ({ ...threeStepKeyPlan(1, "auto"), stopped: true })],
+    ["a switch to Walk me through it", () => threeStepKeyPlan(1, "guide")],
+    ["a reopen at the same revision", reopened],
+    ["a revision naming another agent", repointed],
+  ] as const) {
+    const run = await runKeyPlan();
+    try {
+      await keyStepCurrent(run);
+      run.engine.now = holds();
+      await run.told();
+      run.keyArrives();
+      await run.wait(0);
+      expect(run.keys.saves(), what).toHaveLength(0);
+      expect(run.app.invoke, what).not.toHaveBeenCalledWith("file.taken", expect.anything());
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+      vi.unstubAllGlobals();
+      cleanup();
+      call.mockReset();
+      resetHandoffForTest();
+      resetRunnerForTest();
+    }
+  }
+});
+
+// AN OLDER ANSWER NEVER TAKES A NEWER ONE'S PLACE IN WAITING: a read of an
+// older version of the plan, answered after one of a newer version is
+// already waiting, is not drawn, and the key step that older one shows
+// current is not saved. Mutation: keep whichever answer came last, and the
+// older plan is drawn and its key saved.
+test("an older version of the plan answered later never replaces a newer one waiting", async () => {
+  const run = await runKeyPlan();
+  try {
+    run.engine.now = { ...threeStepKeyPlan(2, "auto"), version: 3 };
+    await run.told();
+    run.keyArrives();
+    run.engine.now = { ...threeStepKeyPlan(1, "auto"), version: 2 };
+    await run.told();
+    await run.wait(700);
+    expect(stateOfStep("Hand the key to Crewlet")).toBe("done");
+    await run.wait(0);
+    expect(run.keys.saves()).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
+// THE PERSON'S PRESS WINS OVER A WAITING ANSWER: Stop plan drops an answer
+// waiting its turn, which is never drawn, and while their move is out the
+// runner starts nothing, a key arriving meanwhile included. Mutation: draw
+// the waiting answer anyway, or let the runner act while a move is out, and
+// this fails.
+test("a press drops the answer waiting its turn, and the runner waits on the press", async () => {
+  const stopOf = () => {
+    let answer: () => void = () => {};
+    const sent = vi.fn();
+    return {
+      sent,
+      answer: () => answer(),
+      route: (now: () => AssistantPlanCard) =>
+        new Promise<AssistantPlanCard>((resolve) => {
+          sent();
+          // THE ENGINE COUNTS THE MOVE on the plan's version.
+          answer = () => resolve({ ...now(), stopped: true, version: 1 });
+        }),
+    };
+  };
+  for (const key of ["waiting", "arriving"] as const) {
+    const run = await runKeyPlan();
+    const stop = stopOf();
+    const answered = call.getMockImplementation()!;
+    call.mockImplementation(async (route: string, body: unknown) =>
+      route === "POST /assistant/cards/{id}/plan/stop"
+        ? stop.route(() => run.engine.now)
+        : answered(route, body),
+    );
+    try {
+      if (key === "waiting") {
+        run.keyArrives();
+        run.engine.now = threeStepKeyPlan(1, "auto");
+        await run.told();
+      } else {
+        await keyStepCurrent(run);
+      }
+      fireEvent.click(screen.getByRole("button", { name: "Stop plan" }));
+      expect(stop.sent).toHaveBeenCalledOnce();
+      if (key === "arriving") run.keyArrives();
+      await run.wait(800);
+      if (key === "waiting") {
+        expect(screen.getByText(/^0 of 3 steps done/)).toBeTruthy();
+      }
+      expect(run.keys.saves(), key).toHaveLength(0);
+      await act(async () => stop.answer());
+      await run.wait(0);
+      expect(screen.getByText("Plan stopped")).toBeTruthy();
+      expect(run.keys.saves(), key).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+      vi.unstubAllGlobals();
+      cleanup();
+      call.mockReset();
+      resetHandoffForTest();
+      resetRunnerForTest();
+    }
+  }
+});
+
+// A REFUSED PRESS READS THE PLAN AGAIN: the answer it dropped is not lost,
+// and the plan as it stands is drawn. Mutation: leave the dropped answer
+// unread after a refusal, and the card stays on the older frame.
+test("a refused press reads the plan again, drawing what the dropped answer said", async () => {
+  const { RestError } = await import("~/protocol/rest.ts");
+  const run = await runKeyPlan();
+  const answered = call.getMockImplementation()!;
+  call.mockImplementation(async (route: string, body: unknown) => {
+    if (route === "POST /assistant/cards/{id}/plan/stop") {
+      throw new RestError(409, { error: "plan_moved", message: "The plan moved on." });
+    }
+    return answered(route, body);
+  });
+  try {
+    run.engine.now = threeStepKeyPlan(2, "auto");
+    await run.told();
+    fireEvent.click(screen.getByRole("button", { name: "Stop plan" }));
+    await run.wait(0);
+    expect(screen.getByText("Not done")).toBeTruthy();
+    await run.wait(700);
+    expect(screen.getByText(/^2 of 3 steps done/)).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
+/** The key plan run to its key's save, the engine not yet reading the step done. */
+async function keySaved(said: string[] = []) {
+  const ui = await import("@crewlethq/ui");
+  vi.spyOn(ui, "announce").mockImplementation((text: string) => void said.push(text));
+  const run = await runKeyPlan();
+  run.keyArrives();
+  run.engine.now = threeStepKeyPlan(1, "auto");
+  await run.told();
+  await run.wait(700);
+  await run.wait(1);
+  expect(run.keys.saves()).toHaveLength(1);
+  return run;
+}
+
+const SAVED_LINE = "Saved the key to Growth. Checking that its identity works…";
+
+// A KEY SAVED, NOT YET READ DONE, IS CHECKED: the step says the key is saved
+// and that Crewlet checks its identity works, reads as Checking, offers
+// nothing to press, and is read again on the watch's backoff until the plan
+// reads it done, which then draws the next phase. It is said aloud once.
+// Mutation: drop the saved step's line or its reads again, and this fails.
+test("a key saved and not yet read done is checked, then the plan goes on", async () => {
+  const said: string[] = [];
+  const run = await keySaved(said);
+  try {
+    const step = stepItem("Hand the key to Crewlet");
+    expect(within(step).getByText(SAVED_LINE)).toBeTruthy();
+    expect(stateOfStep("Hand the key to Crewlet")).toBe("checking");
+    expect(within(step).queryAllByRole("button")).toHaveLength(0);
+    run.engine.now = threeStepKeyPlan(2, "auto");
+    await run.wait(10_100);
+    await run.wait(700);
+    expect(stateOfStep("Hand the key to Crewlet")).toBe("done");
+    expect(stepItem("Its identity works").getAttribute("aria-current")).toBe("step");
+    expect(said.filter((s) => s === SAVED_LINE)).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
+// A SAVED KEY THE PLAN STILL DOES NOT READ DONE GETS A WAY OUT: once its checks
+// back off to a minute apart, the identity's Open is offered beside the line,
+// quietly, and never I've done it; the step is still checked. Mutation: offer
+// no way out, or offer it at once, and this fails.
+test("a saved key's step offers the identity's Open once its checks are a minute apart", async () => {
+  const run = await keySaved();
+  try {
+    await run.wait(54_000);
+    expect(within(stepItem("Hand the key to Crewlet")).queryAllByRole("button")).toHaveLength(0);
+    await run.wait(1_100);
+    const step = stepItem("Hand the key to Crewlet");
+    const buttons = within(step).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "Open the agent's App Store Connect identity",
+    ]);
+    expect(buttons[0]!.className).toMatch(/crewlet-btn--ghost/);
+    expect(within(step).getByText(SAVED_LINE)).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
+// A KEY SAVED IS STILL SAVED AFTER A RELOAD of the tab: the step says it is
+// saved and checked, never that the app holds no key. Mutation: keep the save
+// in the page's memory alone, and a reload says the key is missing.
+test("a reload keeps a saved key's step saying it is saved", async () => {
+  const run = await keySaved();
+  try {
+    cleanup();
+    reloadRunnerForTest();
+    reloadHandoffForTest();
+    drawInPanel(run.engine.now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
+    await run.wait(0);
+    expect(within(stepItem("Hand the key to Crewlet")).getByText(SAVED_LINE)).toBeTruthy();
+    expect(screen.queryByText(/holds no key/)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    removeDesktop();
+    vi.unstubAllGlobals();
   }
 });
 
