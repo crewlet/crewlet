@@ -502,20 +502,22 @@ func TestAStreamThatDecidesEarlySaysSo(t *testing.T) {
 			checkReading(t, c.name, text, got)
 		}})
 	}
-	t.Run("readings", func(t *testing.T) {
-		for _, c := range cases {
-			t.Run(c.name, func(t *testing.T) {
-				t.Parallel()
-				text := c.text()
-				cut := c.cut
-				if cut == nil {
-					cut = cuts(nil, len(text), 0)
-				}
-				c.check(t, text, readCut(text, c.hold, cut))
-			})
-		}
+	// Logged once every reading ends, as a cleanup: a sequential group around the
+	// readings would take a parallel slot again after them, behind every test queued.
+	t.Cleanup(func() {
+		t.Logf("%d of 3 random texts refused", refused.Load())
 	})
-	t.Logf("%d of 3 random texts refused", refused.Load())
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			text := c.text()
+			cut := c.cut
+			if cut == nil {
+				cut = cuts(nil, len(text), 0)
+			}
+			c.check(t, text, readCut(text, c.hold, cut))
+		})
+	}
 }
 
 // AN EARLY WINDOW'S FOOTPRINT HOLDS EVERY CLAIM ITS ANSWERS READ ([claims.asked]):
