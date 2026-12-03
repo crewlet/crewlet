@@ -455,7 +455,7 @@ func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 		}
 		if r, ok := state.Runs[s.ID]; ok && s.Browser != nil {
 			s.Run = &r
-			s.done = s.done || (!s.live && r.Outcome == wire.PlanRunDone)
+			s.done = s.done || (!s.live && r.Outcome.Finished())
 		}
 		if s.guided && s.required && later {
 			s.done = true
@@ -518,6 +518,9 @@ func Said(plan wire.PlanCard) string {
 			string(s.Kind) + "): " + string(s.State))
 		if s.Change != nil && s.Change.ProposalState != "" {
 			b.WriteString("; its proposal is " + string(s.Change.ProposalState))
+		}
+		if s.State == wire.PlanDone && s.Run != nil && s.Run.Outcome == wire.PlanRunAlready {
+			b.WriteString("; its browser run found it already so")
 		}
 		if s.Verify != "" {
 			b.WriteString("; verified when: " + s.Verify)

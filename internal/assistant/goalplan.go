@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // plan answers a plan tool's call: a setup plan started, or a goal plan
@@ -35,6 +37,8 @@ func (s *surface) plan(ctx context.Context, tool catalog.Tool, args map[string]a
 		return s.doPlanStep(ctx, tool, args)
 	case catalog.PlanReopenTool:
 		return s.reopenPlanStep(ctx, tool, args)
+	case catalog.AdjustPlanTool:
+		return s.adjustPlan(ctx, tool, args)
 	}
 	return s.startPlan(ctx, tool, args)
 }
@@ -80,42 +84,166 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 			goal.ID, goal.Title, state = prev.PlanID, prev.Title, t.Plans[prev.PlanID]
 			goal.Retired = plan.Retired(t, prev.PlanID)
 			if prev, err = s.t.svc.evaluate(ctx, s.t.read, t, prev, state); err == nil {
-				card, err = plan.Revise(ctx, prev, goal, catalog.Args(args).String("reason"))
+				card, err = plan.Revise(ctx, prev, goal, plainText(catalog.Args(args).String("reason")))
 			}
+			card = plan.DroppedSince(prev, card, state.Proceeded)
 			if err == nil {
 				changed = plan.ChangedSince(prev, card)
 			}
 		}
 	}
 	if err == nil {
-		card, err = s.t.svc.evaluate(ctx, s.t.read, t, card, state)
-	}
-	if err == nil {
-		err = (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate()
+		card, err = s.settledCard(ctx, t, card, state)
 	}
 	if err != nil {
-		if ctx.Err() != nil {
-			s.t.stepEnd(ctx, step, wire.StepStopped, "Stopped", nil, 0, 0)
-			return toolloop.ToolResult{}, context.Cause(ctx)
-		}
-		message := redact.Secrets(err.Error())
-		s.t.stepEnd(ctx, step, wire.StepRefused, "Not planned", &wire.Refusal{Code: cards.CodeInvalidCall,
-			Message: message}, 0, 0)
-		return failed(mcp.Classify(mcp.RefusalInvalid, err), "Refused, so no plan is shown: "+message+
-			". Correct every fault and call it again."), nil
+		return s.notPlanned(ctx, step, "Not planned", err)
 	}
-	s.t.stepEnd(ctx, step, wire.StepDone, "Plan ready", nil, 0, 0)
-	drawn := card
-	if s.t.drawCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &drawn}, nil) == nil && revising {
-		card = s.recordRevision(ctx, card, changed)
-	}
-	s.t.onPlan(&card)
+	card = s.drawPlan(ctx, step, "Plan ready", card, revising, changed)
 	return toolloop.ToolResult{Output: "A plan card is shown to the person; the plan's id is " +
 		card.PlanID.String() + ". " + plan.Said(card) + "\n" + plan.Next(card, s.t.asked(card)) +
 		"\nSay in a sentence where it stands and its " +
 		"next step by its title; never list the steps. When the next step is a change, prepare it " +
 		"with do_plan_step, unless the plan says it waits for the person's press; every other " +
 		"step is the person's, and the card shows them how."}, nil
+}
+
+// settledCard is card evaluated at state, as the person reads it now, and
+// held to the card's own rules.
+func (s *surface) settledCard(ctx context.Context, t assistantdomain.Transcript, card wire.PlanCard,
+	state assistantdomain.PlanState) (wire.PlanCard, error) {
+
+	card, err := s.t.svc.evaluate(ctx, s.t.read, t, card, state)
+	if err == nil {
+		err = (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate()
+	}
+	return card, err
+}
+
+// notPlanned ends a plan tool's step refused for err, every fault named for
+// the model to correct, or stopped where the turn was.
+func (s *surface) notPlanned(ctx context.Context, step stepClock, summary string, err error) (toolloop.ToolResult, error) {
+	if ctx.Err() != nil {
+		s.t.stepEnd(ctx, step, wire.StepStopped, "Stopped", nil, 0, 0)
+		return toolloop.ToolResult{}, context.Cause(ctx)
+	}
+	message := redact.Secrets(err.Error())
+	s.t.stepEnd(ctx, step, wire.StepRefused, summary, &wire.Refusal{Code: cards.CodeInvalidCall,
+		Message: message}, 0, 0)
+	return failed(mcp.Classify(mcp.RefusalInvalid, err), "Refused, so the plan on the card is as "+
+		"it was: "+message+". Correct every fault and call it again."), nil
+}
+
+// drawPlan ends a plan tool's step done and draws card, recording a
+// revision's changed steps on the plan as stored ([recordRevision]); it
+// answers the plan as recorded.
+func (s *surface) drawPlan(ctx context.Context, step stepClock, summary string, card wire.PlanCard,
+	revising bool, changed []string) wire.PlanCard {
+
+	s.t.stepEnd(ctx, step, wire.StepDone, summary, nil, 0, 0)
+	drawn := card
+	if s.t.drawCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &drawn}, nil) == nil && revising {
+		card = s.recordRevision(ctx, card, changed)
+	}
+	s.t.onPlan(&card)
+	return card
+}
+
+// adjustPlan answers adjust_plan: the rest of the goal plan a bound run works
+// a step of, changed from what the run found ([plan.Adjust]) and drawn and
+// recorded as a revision is, so on the running plan a step it adds or
+// changes waits for the person's press and one it drops needs none
+// (ADR-0186).
+func (s *surface) adjustPlan(ctx context.Context, tool catalog.Tool, args map[string]any) (toolloop.ToolResult, error) {
+	refuse := func(err error) (toolloop.ToolResult, error) {
+		return s.refuseBefore(ctx, tool, args, "Not adjusted", err), nil
+	}
+	if err := tool.Check(args); err != nil {
+		return refuse(err)
+	}
+	// ONE RUN, ONE CAP: a run parks on every browser call, so its adjustments
+	// are counted on its step's scope, which every segment carries.
+	s.t.mu.Lock()
+	b := s.t.browser
+	spent := b.stepBound() && b.Adjusts >= plan.MaxRevisionsPerTurn
+	if b.stepBound() && !spent {
+		b.Adjusts++
+	}
+	s.t.mu.Unlock()
+	switch {
+	case !b.stepBound():
+		return refuse(fmt.Errorf("%w: only a plan step's run in the browser adjusts its plan",
+			catalog.ErrInvalidArguments))
+	case spent:
+		return refuse(fmt.Errorf("%w: this run has adjusted its plan %d times, the most one run "+
+			"does; end the step and say what is left", catalog.ErrInvalidArguments,
+			plan.MaxRevisionsPerTurn))
+	}
+	a := catalog.Args(args)
+	change, err := optionalSteps(args["change"])
+	if err == nil {
+		var add []plan.GoalStep
+		if add, err = optionalSteps(args["add"]); err == nil {
+			return s.adjustWith(ctx, tool, args, b, plan.Adjustment{Drop: a.Strings("drop"), Change: change,
+				Add: add, After: cmp.Or(a.String("after"), b.Step), Reason: plainText(a.String("reason")),
+				Running: b.Step})
+		}
+	}
+	return refuse(fmt.Errorf("%w: %w", catalog.ErrInvalidArguments, err))
+}
+
+// adjustWith adjusts b's plan by adj, read as it stands now.
+func (s *surface) adjustWith(ctx context.Context, tool catalog.Tool, args map[string]any,
+	b *browserScope, adj plan.Adjustment) (toolloop.ToolResult, error) {
+
+	t, err := s.t.svc.transcripts.Transcript(ctx, s.t.person.ID, s.t.conversation)
+	if err != nil {
+		return toolloop.ToolResult{}, err
+	}
+	step := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
+	prev := plan.LatestGoal(t, b.Plan.String())
+	switch {
+	case prev.Revision == 0:
+		return s.notPlanned(ctx, step, "Not adjusted", fmt.Errorf("%w: this step's plan is a "+
+			"setup plan, which is the integration's own and is never adjusted", plan.ErrStep))
+	case plan.Active(t) != b.Plan:
+		return s.notPlanned(ctx, step, "Not adjusted", fmt.Errorf("%w: a newer plan replaced "+
+			"this one", plan.ErrStep))
+	}
+	// A PLAN NAMED IS A PLAN TOLD: its taint labels this turn, and the run's
+	// own page read labels the adjustment.
+	s.t.toldOf(prev.Taint)
+	goal := plan.Goal{ID: prev.PlanID, Title: prev.Title, Said: s.personSaid(t), Taint: s.t.taint(),
+		Binder: &binder{s: s, values: map[string]outside.Values{}}, Retired: plan.Retired(t, prev.PlanID)}
+	state := t.Plans[prev.PlanID]
+	var card wire.PlanCard
+	var changed []string
+	if prev, err = s.t.svc.evaluate(ctx, s.t.read, t, prev, state); err == nil {
+		card, err = plan.Adjust(ctx, prev, goal, adj)
+	}
+	card = plan.DroppedSince(prev, card, state.Proceeded)
+	if err == nil {
+		changed = plan.ChangedSince(prev, card)
+		card, err = s.settledCard(ctx, t, card, state)
+	}
+	if err != nil {
+		return s.notPlanned(ctx, step, "Not adjusted", err)
+	}
+	card = s.drawPlan(ctx, step, "Plan adjusted", card, true, changed)
+	applies := "Nothing it removed waits on the person, and the plan goes on by itself after this step."
+	if len(changed) > 0 {
+		applies = "The steps it added or changed (" + words.And(changed) + ") wait for the " +
+			"person's Continue before the plan works them."
+	}
+	return toolloop.ToolResult{Output: "The plan on the card is adjusted: " + plan.Said(card) + "\n" +
+		applies + " Go on with this step and end it with browser_end."}, nil
+}
+
+// optionalSteps decodes a list of steps a call may leave out.
+func optionalSteps(raw any) ([]plan.GoalStep, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	return plan.StepsOf(raw)
 }
 
 // recordRevision records card, a revision of a goal plan whose card the

@@ -93,16 +93,20 @@ type PlanRevision struct {
 	// Added and Edited are step ids of the revision's steps.
 	Added  []string `json:"added,omitempty"`
 	Edited []string `json:"edited,omitempty"`
-	// Dropped are the steps it took out, by their ids and titles.
+	// Dropped are the steps taken out since the person chose how to work the
+	// plan, this revision's among them, each with the revision and the
+	// reason that took it out.
 	Dropped []PlanDropped `json:"dropped,omitempty"`
-	// Reason is the model's one line, shown as "Updated: <reason>".
+	// Reason is the model's one plain line, shown as "Updated after: <reason>".
 	Reason string `json:"reason"`
 }
 
-// PlanDropped is a step a revision took out.
+// PlanDropped is a step a revision took out, and why.
 type PlanDropped struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Reason   string `json:"reason"`
+	Revision int    `json:"revision"`
 }
 
 // PlanStep is one step of a plan.

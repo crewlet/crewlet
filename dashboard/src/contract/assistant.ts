@@ -806,14 +806,17 @@ export interface AssistantPlanCard {
 interface AssistantPlanRevision {
   added?: string[];
   edited?: string[];
+  /** Every step taken out since the person chose how to work the plan, this revision's among them. */
   dropped?: AssistantPlanDropped[];
   reason: string;
 }
 
-/** A step a revision took out. */
+/** A step a revision took out: the revision that did, and why. */
 interface AssistantPlanDropped {
   id: string;
   title: string;
+  reason: string;
+  revision: number;
 }
 
 /** A change step's proposal, prepared once the step is next. */
@@ -900,8 +903,8 @@ export interface AssistantPlanRun {
   replaces?: string;
 }
 
-/** Whether a browser run did its step. */
-export type AssistantPlanRunOutcome = "done" | "not_done";
+/** How a browser run ended its step: done, not done, or found already so. */
+type AssistantPlanRunOutcome = "done" | "not_done" | "already";
 
 /** The plan step a turn worked in the desktop browser; the drawer draws the turn inside it. */
 export interface AssistantTurnBrowser {

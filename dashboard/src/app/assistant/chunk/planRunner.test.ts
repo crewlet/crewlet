@@ -74,8 +74,10 @@ const facts = (over: Partial<StepFacts> = {}): StepFacts => ({
 // is final (the app's list answered, no save of its own being confirmed),
 // then one it cannot do; a change is prepared or filled once; a step the plan
 // sees done is watched; and a value to paste, a change to approve and a step
-// only the person's word finishes are theirs.
-// Mutation: watch a step with no watch, save a key the app no longer holds,
+// only the person's word finishes are theirs. A run that found its step
+// already so finished it, as a done run did.
+// Mutation: watch a step with no watch, run again a step found already so,
+// save a key the app no longer holds,
 // hand a key step to the person before its list answered, or run a vendor
 // step out of reach, and this fails.
 test("the runner works only the steps it can, and leaves the rest to the person", () => {
@@ -85,6 +87,13 @@ test("the runner works only the steps it can, and leaves the rest to the person"
   const ran = { ...outside, run: { turn_id: "t", outcome: "done" as const, said: "", at: "" } };
   expect(runnerAct(ran, facts({ inReach: true }))).toEqual({ kind: "watch" });
   expect(runnerAct({ ...ran, watch: undefined }, facts({ inReach: true }))).toBeNull();
+  // A RUN THAT FOUND THE STEP ALREADY SO finished it as a done run did; one
+  // that ended not done leaves it to run again.
+  const already = { ...ran, run: { ...ran.run, outcome: "already" as const } };
+  expect(runnerAct(already, facts({ inReach: true }))).toEqual({ kind: "watch" });
+  expect(runnerAct({ ...already, watch: undefined }, facts({ inReach: true }))).toBeNull();
+  const undone = { ...ran, run: { ...ran.run, outcome: "not_done" as const } };
+  expect(runnerAct(undone, facts({ inReach: true }))).toEqual({ kind: "browser" });
 
   const key = step({ watch: "read" });
   expect(runnerAct(key, facts({ held: file("app"), identity }))).toEqual({

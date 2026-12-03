@@ -63,7 +63,6 @@ import {
   type AssistantPlanCard,
   type AssistantPlanMode,
   type AssistantPlanRun,
-  type AssistantPlanRunOutcome,
   type AssistantPlanStep,
   type AssistantPlanStepState,
   type AssistantProposalCard,
@@ -113,6 +112,7 @@ import {
   sawDone,
   sawMarked,
   sawMarkOn,
+  ranItsStep,
   runnerAct,
   runnerVersion,
   watchDelay,
@@ -217,8 +217,29 @@ const NO_RUNS: ReadonlyMap<string, TurnView> = new Map();
 /** A plan step's key among a thread's browser runs. */
 export const runKey = (plan: string, step: string): string => `${plan}\u0000${step}`;
 
-/** The outcome of a browser run that did its step, as the engine records it. */
-export const RAN: AssistantPlanRunOutcome = "done";
+/**
+ * What a step's browser run that left its goal met says under it: done, or
+ * found already so, with its one line; undefined for any other end.
+ */
+export function ranLine(run: AssistantPlanRun | undefined): string | undefined {
+  if (!run || !ranItsStep(run)) return undefined;
+  return `${run.outcome === "already" ? "Already so" : "Done"} in your browser: ${run.said}`;
+}
+
+/** Whether `s` is done because its browser run found it already so: drawn as the kit's Already so. */
+const alreadySo = (s: AssistantPlanStep): boolean =>
+  s.state === "done" && s.run?.outcome === "already";
+
+/**
+ * Why a step a revision added or changed after the person's choice waits for
+ * their press, in the revision's own reason; undefined for any other step.
+ */
+function changedAfter(plan: AssistantPlanCard, id: string): string | undefined {
+  const mark = markOf(plan, id);
+  const reason = plan.revised?.reason.replace(/[\s.]+$/, "");
+  if (!mark || !reason) return undefined;
+  return `Ask Crewlet ${mark === "new" ? "added" : "changed"} this step after ${reason}.`;
+}
 
 /** What a step's buttons say while its browser run is live. */
 const RUNNING = "Working in your browser";
@@ -1017,6 +1038,7 @@ export function Plan({
     };
   };
   const stateOf = (s: AssistantPlanStep): AssistantPlanStepState => {
+    if (alreadySo(s)) return "not_needed";
     if (s.state === "done" || s.state === "not_needed") return s.state;
     if (running(s)) return "in_progress";
     if (lineOf(s) !== undefined) return "in_progress";
@@ -1287,6 +1309,7 @@ export function Plan({
       wayOut: confirmed.step === s.id && watchedLong(confirmed.looks),
       failed,
       held: waits(s) || sawMarkOn(plan.plan_id, s.id),
+      changed: waits(s) ? changedAfter(plan, s.id) : undefined,
       // A PRESS PICKS THE STEP UP where nothing is about to: a step held for
       // it, before any press in this page view, after a refusal, or a round
       // that already ran it.
@@ -1310,7 +1333,7 @@ export function Plan({
           {done} of {required.length} steps done · {plan.from}
         </Text>
       </div>
-      {plan.revised && <Text as="p">Updated: {plan.revised.reason}</Text>}
+      {plan.revised && <Text as="p">Updated after: {plan.revised.reason}</Text>}
       {browsable && !plan.stopped && !complete ? (
         <div ref={modeBox} className="plan-card-mode">
           {/* WHAT THE CHOICE COVERS is in view before it: whose words wrote
@@ -1366,7 +1389,15 @@ export function Plan({
             // A STEP STILL TO DO DRAWS NO CHIP: its mark says how it is
             // getting on, and its name still says it to a screen reader.
             stateTags="except-progress"
-            removed={plan.revised?.dropped?.map((d) => ({ id: d.id, label: d.title }))}
+            // EVERY STEP TAKEN OUT SINCE THE CHOICE, each with why.
+            removed={plan.revised?.dropped?.map((d) => ({
+              id: d.id,
+              label: (
+                <>
+                  <span>{d.title}</span> <Caption tone="secondary">{`after ${d.reason}`}</Caption>
+                </>
+              ),
+            }))}
             steps={plan.steps.map((s) => ({
               id: s.id,
               label: s.title,
@@ -1397,6 +1428,7 @@ export function Plan({
                   goal={setup === null}
                   current={s.id === current?.id}
                   taint={plan.taint && tainted(plan, s.id) ? writtenAfterOf(plan.taint) : undefined}
+                  changed={waits(s) ? changedAfter(plan, s.id) : undefined}
                   proposal={proposalOf(s)}
                   run={FINISHED.has(stateOf(s)) && !runNeedsYou(runOf(s)) ? undefined : runIn(s)}
                   inert={running(s) ? RUNNING : undefined}
@@ -1581,6 +1613,8 @@ interface StepRunner {
   failed: string | undefined;
   /** The step waits for the person's press on it (a revision or Ask Crewlet's reopen). */
   held: boolean;
+  /** Why a revision after the person's choice holds it ([changedAfter]), undefined otherwise. */
+  changed: string | undefined;
   /** The person's press that picks the step up (Continue, Try again), where one is needed. */
   resume: { label: string; press: () => void } | undefined;
 }
@@ -1644,6 +1678,7 @@ function StepBody({
   goal,
   current,
   taint,
+  changed,
   proposal,
   run,
   inert,
@@ -1661,6 +1696,8 @@ function StepBody({
   current: boolean;
   /** The line a step written after reading outside text carries. */
   taint: string | undefined;
+  /** Why a revision after the person's choice holds the step for their press. */
+  changed: string | undefined;
   /** The thread's card for the step's prepared change. */
   proposal: AssistantProposalCard | undefined;
   /** The step's browser run, drawn in the step. */
@@ -1678,12 +1715,11 @@ function StepBody({
   const written = taint && <Caption tone="secondary">{taint}</Caption>;
   if (state === "done" || state === "skipped" || state === "not_needed") {
     const said = step.check?.said && <Caption tone="secondary">{step.check.said}</Caption>;
-    const ran = step.run?.outcome === RAN && (
-      <Caption tone="secondary">Done in your browser: {step.run.said}</Caption>
-    );
-    // A DONE STEP CAN BE DONE AGAIN: it is made current, and nothing it
-    // did at the vendor or in Crewlet is undone.
-    const again = state === "done" && step.reopenable && act.reopen && (
+    const line = ranLine(step.run);
+    const ran = line && <Caption tone="secondary">{line}</Caption>;
+    // A DONE STEP CAN BE DONE AGAIN, one found already so too: it is made
+    // current, and nothing it did at the vendor or in Crewlet is undone.
+    const again = step.state === "done" && step.reopenable && act.reopen && (
       <Actions>
         <Button size="small" variant="ghost" onClick={act.reopen}>
           {ASSISTANT_PLAN_LABEL_REOPEN}
@@ -1705,6 +1741,7 @@ function StepBody({
   if (runner) {
     return <RunnerStep step={step} written={written} run={run} runner={runner} open={act.open} />;
   }
+  const held = changed && <Caption tone="secondary">{changed}</Caption>;
   const active = state !== "waiting";
   const text = step.text && <Caption>{step.text}</Caption>;
   const verify = step.verify && (
@@ -1798,6 +1835,7 @@ function StepBody({
       return (
         <Task current={current}>
           {written}
+          {held}
           {change?.summary && <Caption>{change.summary}</Caption>}
           {active && (
             <Actions>
@@ -1953,11 +1991,14 @@ function RunnerStep({
       {written}
       {act.kind === "browser" && step.outside && <OutsideCard card={step.outside} link={false} />}
       {step.text && <Caption>{step.text}</Caption>}
+      {runner.held && runner.changed && <Caption tone="secondary">{runner.changed}</Caption>}
       {act.kind === "save_key" && (
         <Caption tone="secondary">
-          {runner.held
-            ? `This step changed, or Ask Crewlet made it current again, after you chose ${ASSISTANT_PLAN_LABEL_AUTO}, so the key is saved to ${act.identity.agent} only when you press ${ASSISTANT_PLAN_LABEL_CONTINUE}.`
-            : `The key the browser step downloaded is saved to ${act.identity.agent} as its ${act.identity.lane_name} identity.`}
+          {runner.held && runner.changed
+            ? `The key is saved to ${act.identity.agent} only when you press ${ASSISTANT_PLAN_LABEL_CONTINUE}.`
+            : runner.held
+              ? `This step changed, or Ask Crewlet made it current again, after you chose ${ASSISTANT_PLAN_LABEL_AUTO}, so the key is saved to ${act.identity.agent} only when you press ${ASSISTANT_PLAN_LABEL_CONTINUE}.`
+              : `The key the browser step downloaded is saved to ${act.identity.agent} as its ${act.identity.lane_name} identity.`}
         </Caption>
       )}
       {act.kind === "key_wait" && !runner.busy && (

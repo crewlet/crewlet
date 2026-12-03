@@ -198,7 +198,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 			b.Did = ""
 			// THE NEWEST PAGE NAMES THE CONTROLS the next call cites.
 			if call == wire.BrowserRead && r.State == wire.ProposalApplied && r.Browser != nil {
-				b.Names = outlineNames(r.Browser.Outline)
+				b.Names, b.Read = outlineNames(r.Browser.Outline), true
 			}
 		}
 		free := !t.browser.stepBound()
@@ -276,7 +276,8 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	s.track(t)
 	go t.run(loopRun{ //nolint:contextcheck // the turn's own lifetime (t.ctx, under the service's base), never the request's: a turn outlives the POST that started it
 		messages: messages, provider: provider, key: key, meter: meter,
-		tools: append(s.offeredTools(person, acts, false), resumedBrowserTools(t)...), steps: MaxRounds,
+		tools: append(runTools(s.offeredTools(person, acts, false), row.Browser != nil),
+			resumedBrowserTools(t)...), steps: MaxRounds,
 		timeout: TurnTimeout, decision: decision, screen: screen})
 	return wire.TurnAccepted{TurnID: r.Turn, StreamURL: StreamPath(r.Conversation, r.Turn),
 		AfterSeq: after}, nil

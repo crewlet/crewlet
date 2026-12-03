@@ -25,7 +25,11 @@
  * keeps (session storage), so its step still says it is saved.
  */
 
-import type { AssistantPlanBrowserIdentity, AssistantPlanStep } from "~/contract/assistant.ts";
+import type {
+  AssistantPlanBrowserIdentity,
+  AssistantPlanRun,
+  AssistantPlanStep,
+} from "~/contract/assistant.ts";
 import type { HandedFile } from "~/lib/desktop/handoff.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
 
@@ -74,6 +78,14 @@ export interface StepFacts {
 }
 
 /**
+ * Whether a step's browser run left its goal met: it did the step, or found
+ * it already so (ADR-0186). Any other end leaves the step to run again.
+ */
+export function ranItsStep(run: AssistantPlanRun | undefined): boolean {
+  return run?.outcome === "done" || run?.outcome === "already";
+}
+
+/**
  * What the runner does on `step`: its browser run until one did it, a key the
  * app holds saved, a change prepared (a goal's) or filled (a setup's) when
  * none was yet, and a step the plan sees done by itself watched. A key step
@@ -82,8 +94,8 @@ export interface StepFacts {
  */
 export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct | null {
   if (step.kind === "outside") {
-    if (at.inReach && step.run?.outcome !== "done") return { kind: "browser" };
-    return step.run?.outcome === "done" && step.watch === "check" ? { kind: "watch" } : null;
+    if (at.inReach && !ranItsStep(step.run)) return { kind: "browser" };
+    return ranItsStep(step.run) && step.watch === "check" ? { kind: "watch" } : null;
   }
   if (at.held?.where.at === "app" && at.identity !== null) {
     return { kind: "save_key", file: at.held, identity: at.identity };

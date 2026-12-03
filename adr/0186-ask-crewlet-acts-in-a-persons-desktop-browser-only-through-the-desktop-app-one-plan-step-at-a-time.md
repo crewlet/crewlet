@@ -98,6 +98,21 @@
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a check sent before Stop and answered at its version keeps the card stopped`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a switch to Walk me through it while the key is being saved saves nothing`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`Prepare on a change step the engine holds lifts the hold before asking`)
+  - `internal/assistant.TestABrowserStepWhoseGoalAlreadyHoldsIsAlreadySoAndThePlanMovesOn`
+  - `internal/assistant.TestAStepThatBringsAFileIsDecidedByWhetherOneCame`
+  - `internal/assistant.TestARunsLineIsRecordedAsOnePlainLine`
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a browser step its run found already so reads Already so, and the plan goes on by itself`)
+  - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`the runner works only the steps it can, and leaves the rest to the person`)
+  - `internal/assistant.TestARunThatFindsALaterStepUnneededDropsItAndThePlanFinishesWithNoPress`
+  - `internal/assistant.TestARunThatFindsANewStepNeededAddsItAndItWaitsForContinue`
+  - `internal/assistant.TestAdjustPlanIsOfferedOnlyToAGoalPlanStepsRun`
+  - `internal/assistant.TestARunAdjustsItsPlanAtMostThreeTimesAcrossItsSegments`
+  - `internal/assistant/plan.TestAnAdjustmentChangesOnlyLaterWorkAndAFilesDestinationIsPartOfAStep`
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a run's adjustment says what it was updated after, goes on past a drop, and holds what it added`)
+  - `dashboard/src/app/assistant/chunk/Thread.test.tsx` (`a live run that adjusted its plan is drawn in the revised card's step, with every drop's reason`)
+  - `internal/assistant/plan.TestARunDropsOnlyAStepItsOwnOutcomeCouldHaveFinished`
+  - `internal/assistant/plan.TestTheStepsDroppedSinceTheChoiceStayListedWithTheirReasons`
+  - `internal/assistant.TestAHeldStepIsNeverReadDoneInPlaceUntilThePersonsPress`
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
@@ -154,11 +169,47 @@ the person's say over every risky step there.
   person's. A segment that answers while its step is still open is sent back
   once to hand the page over or end the step.
 - **A step is done only on an end the engine validated.** `browser_end` says
-  `done` or `not_done` with one line; the engine records it on the plan's
-  state, and a step that yields a file is recorded done only once a file
-  reached the person's tab during the run. Any other ending (a hand-off left,
-  a refusal, a stop, an error) leaves the step current, waiting on the
-  person's Try again.
+  `done`, `not_done` or `already` with one line, judged on the step's own
+  goal (its title and its check, never a later step's work); the engine
+  records it on the plan's state. `already` is a goal the run found met on
+  the page, so it did nothing: the plan counts the step done and the card
+  draws it already so. It rests on what the page showed, so a run that read
+  no page in its run is recorded not done. A step that yields a file is decided by the
+  evidence alone: done once a file reached the person's tab during the
+  run, whatever the model said (the engine's line replaces the model's
+  where it overrode it), and not done with "No file came from the browser"
+  otherwise, `already` included, since such a step's goal is the file. The
+  line is recorded as one plain line: Markdown marks dropped, whitespace
+  folded, cut at a word within 200 characters, checked for a credential
+  before the cut. Any other ending (a hand-off left, a refusal, a stop, an
+  error) leaves the step current, waiting on the person's Try again.
+- **The plan adjusts itself to what a run finds.** A run of a goal plan's
+  step is told the plan and offered `adjust_plan`, before its
+  `browser_end`, with a one-line reason the card draws as "Updated after:
+  <reason>": it drops later steps no longer needed, changes a later step,
+  or adds steps after one, at most three times across its segments. A run
+  is never offered `start_plan` or `revise_plan`, in any segment, since a
+  whole new step list could drop, change or re-point its own step. Kept steps are carried exactly as bound, and
+  where each browser step's file goes is bound again over the new order,
+  so a step whose file now goes elsewhere counts as changed. The run's own
+  step, a step that happened and the page that takes their file are never
+  dropped or changed, and a setup plan is never adjusted. The adjustment is
+  a revision, recorded as one. A run drops with no press only what its own
+  outcome could have finished: an outside step with no check that neither
+  brings nor takes a file. Every other step (a check, an outside step with
+  a check, a change, a setup, a step in Crewlet, a step that brings or takes
+  a file) Crewlet decides itself, so a run's drop of it is refused, saying
+  what decides it, and it finishes when that reads it done. A step a run
+  adds or changes waits for the person's press on a running plan, the card
+  saying "Ask Crewlet added (or changed) this step after <reason>",
+  whatever the run read (a run that read a page always has, so its revision
+  is labelled with that page and every step it adds or changes is held). A
+  held step is never done by a read in place (an identity that already
+  works) until the person's press lifts the hold. The card lists every step
+  dropped since the person's choice, each with the revision and the reason
+  that took it out, and the reason is one plain line of at most 160
+  characters with no credential. The runner goes on by itself after a drop
+  and stops at the first held step.
 - **The tab and the engine end a step together.** The step ends on any
   answer to `browser_end` and on a refusal whose code ends the scope
   (`unavailable`, `cancelled`, the dashboard's `ASSISTANT_BROWSER_ENDING_CODES`):
@@ -319,6 +370,21 @@ choice did not cover is held whatever its source.
 **The model saving the key.** A key is a credential the model must never
 hold; the dashboard has it from the app and saves it as the person, so no
 page's words can move it or point it at another agent.
+
+**Trusting the model's outcome on a step that brings a file.** A run judging
+the plan rather than its step said `not_done` for a key it had made and
+downloaded, because the next step had not saved it yet, and a run can say
+`done` for a key that never arrived. Whether the file came is a fact the
+engine sees, so it decides.
+
+**A press for a run's drop.** A drop removes work the person already chose,
+and holding it would stall a plan whose next step the run just found
+needless. The cost is that a page the run read can talk it into dropping a
+step at the vendor (a revoke step, say), so only a step no check, no file
+and no setting of Crewlet's decides can be dropped this way, the card
+keeps every step dropped since the choice in view with its reason, the
+person can ask for one back, and nothing a drop does reaches outside the
+plan. An addition or a change does new work, which is why it waits.
 
 **Approval cards in the dashboard for browser steps.** A browser step changes
 nothing in the company, and a card for every click teaches the person to click
