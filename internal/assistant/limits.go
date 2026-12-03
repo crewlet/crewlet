@@ -122,6 +122,12 @@ const (
 	LedgerEvents = 40
 	LedgerBytes  = 6 << 10
 
+	// LedgerStandingLines bounds the undated lines saying where the person
+	// took each plan, newest plan first. A line runs to about 250 bytes, so
+	// eight take at most a third of [LedgerBytes] and the newest dated
+	// records always keep room; a conversation rarely works more plans.
+	LedgerStandingLines = 8
+
 	// RecallPageMessages, RecallPageBytes and RecallMessageBytes bound one
 	// page of read_conversation: twenty messages, each cut at four
 	// kibibytes (about a thousand tokens, room for a long answer), in eleven

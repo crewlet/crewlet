@@ -80,11 +80,12 @@ type ledger struct {
 }
 
 // ledgerPlan is a plan as its records name it: by its latest card the reader
-// may read, with the apps of every such card.
+// may read, with the apps of every such card and when the newest was drawn.
 type ledgerPlan struct {
 	name   string
 	apps   []string
 	latest wire.PlanCard
+	drawn  time.Time
 }
 
 // ledgerOf is t's ledger for reader: a record built from a card they may no
@@ -112,7 +113,7 @@ func ledgerOf(t assistantdomain.Transcript, reader iam.Principal) ledger {
 			plans[p.PlanID] = named
 			order = append(order, p.PlanID)
 		}
-		named.apps = append(named.apps, c.Apps...)
+		named.apps, named.drawn = append(named.apps, c.Apps...), at[c.Message]
 		if p.Revision >= named.latest.Revision {
 			named.latest, named.name = *p, planName(*p)
 		}
@@ -121,6 +122,7 @@ func ledgerOf(t assistantdomain.Transcript, reader iam.Principal) ledger {
 	}
 	l.proposals(t, reader, plans)
 	l.runs(t, plans)
+	slices.SortStableFunc(order, func(a, b uuid.UUID) int { return plans[b].drawn.Compare(plans[a].drawn) })
 	for _, id := range order {
 		l.plan(plans[id], t.Plans[id])
 	}
@@ -383,8 +385,9 @@ type ledgerTold struct {
 }
 
 // told is the ledger as the turn is told it, its times on zone's clock,
-// within [LedgerEvents] and [LedgerBytes]: the newest records first, then a
-// count of what was left out. An empty block for a conversation with
+// within [LedgerBytes]: where the person took at most [LedgerStandingLines]
+// plans, the newest first, then the newest [LedgerEvents] dated records, then
+// a count of what was left out. An empty block for a conversation with
 // nothing recorded.
 func (l ledger) told(zone *time.Location) ledgerTold {
 	var out ledgerTold
@@ -407,10 +410,11 @@ func (l ledger) told(zone *time.Location) ledgerTold {
 			b.WriteString(head)
 		}
 	}
-	left := 0
+	left, standing := 0, 0
 	for _, e := range l.standing {
-		if line := "\n- " + e.said(zone) + "."; room(line) {
+		if line := "\n- " + e.said(zone) + "."; standing < LedgerStandingLines && room(line) {
 			tell(e, line)
+			standing++
 		} else {
 			left++
 		}

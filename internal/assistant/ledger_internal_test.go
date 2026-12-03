@@ -243,3 +243,38 @@ func TestTheLedgerNamesWhatOutsideTextShapedByItsIDNeverItsWords(t *testing.T) {
 		}
 	}
 }
+
+// WHERE THE PERSON TOOK EACH PLAN NEVER CROWDS OUT THE DATED RECORDS: past
+// [LedgerStandingLines] plans, the newest plans' standing lines are told and
+// the rest counted, and the newest dated record keeps its room. Mutation: bound
+// the standing lines by bytes alone, or tell the oldest plans first, and this
+// fails.
+func TestTheLedgersStandingLinesLeaveRoomForTheNewestRecords(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	plans := LedgerStandingLines + 30
+	tr := assistantdomain.Transcript{Plans: assistantdomain.Plans{}}
+	for i := range plans {
+		id, asked := uuid.New(), uuid.New()
+		card := wire.PlanCard{PlanID: id, Source: wire.PlanFromGoal, Revision: 1,
+			Title: fmt.Sprintf("%s %d", strings.Repeat("Work the release checklist ", 4), i)}
+		tr.Messages = append(tr.Messages, assistantdomain.Message{ID: asked, Role: wire.RoleAssistant,
+			CreatedAt: t0.Add(time.Duration(i) * time.Minute)})
+		tr.Cards = append(tr.Cards, assistantdomain.Card{Message: asked,
+			Card: wire.Card{Type: wire.CardPlan, Plan: &card}})
+		tr.Plans[id] = assistantdomain.PlanState{Mode: wire.PlanAuto, Proceeded: 1, Skipped: []string{"a", "b"}}
+	}
+	block := ledgerOf(tr, iam.Principal{Kind: iam.KindPerson}).told(time.UTC).block
+	newest := fmt.Sprintf(" %d”", plans-1)
+	standing := strings.Count(block, "”: the person chose")
+	switch {
+	case standing > LedgerStandingLines:
+		t.Errorf("the ledger tells %d standing lines, past %d:\n%s", standing, LedgerStandingLines, block)
+	case !strings.Contains(block, newest+": the person chose"):
+		t.Errorf("the newest plan's standing line is not told:\n%s", block)
+	case !strings.Contains(block, newest+" was drawn"):
+		t.Errorf("the newest dated record is crowded out:\n%s", block)
+	case !strings.Contains(block, "older records are left out."):
+		t.Errorf("the ledger does not count what it left out:\n%s", block)
+	}
+}
