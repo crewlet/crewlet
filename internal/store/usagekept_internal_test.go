@@ -276,26 +276,26 @@ func seeksWindowProbingEachRow(t *testing.T, name, plan string) {
 		case scansLog(step), strings.HasPrefix(step, "SCAN custody_"),
 			strings.HasPrefix(step, "SCAN u"), strings.Contains(step, "LIST SUBQUERY"),
 			strings.Contains(step, "custody_unsettled_rows") && !strings.HasPrefix(step, "SEARCH u "):
-			t.Errorf("%s: the plan is %q — step %q walks what it should seek", name, plan, step)
+			t.Errorf("%s: the plan is %q: step %q walks what it should seek", name, plan, step)
 		case strings.HasPrefix(step, "SEARCH e ") || strings.HasPrefix(step, "SEARCH crewlet_events"):
 			logSteps++
 			if !strings.Contains(step, "event_time>") || !strings.Contains(step, "event_time<") {
-				t.Errorf("%s: the plan is %q — step %q does not seek the window, so it "+
+				t.Errorf("%s: the plan is %q: step %q does not seek the window, so it "+
 					"walks every row of its kind the log holds", name, plan, step)
 			}
 		case strings.HasPrefix(step, "SEARCH u "):
 			probes++
 			if !strings.Contains(step, "(row_time=? AND row_id=?)") {
-				t.Errorf("%s: the plan is %q — step %q does not probe the in-flight "+
+				t.Errorf("%s: the plan is %q: step %q does not probe the in-flight "+
 					"key by the row's identity", name, plan, step)
 			}
 		}
 	}
 	if logSteps == 0 {
-		t.Errorf("%s: the plan is %q — it never seeks the log", name, plan)
+		t.Errorf("%s: the plan is %q: it never seeks the log", name, plan)
 	}
 	if probes != logSteps {
-		t.Errorf("%s: the plan is %q — %d step(s) read the log and %d probe the "+
+		t.Errorf("%s: the plan is %q: %d step(s) read the log and %d probe the "+
 			"batches in flight, so a batch two nodes hold is in both their days",
 			name, plan, logSteps, probes)
 	}
@@ -306,12 +306,12 @@ func seeksWindowProbingEachRow(t *testing.T, name, plan string) {
 func probesInFlightPerRow(t *testing.T, name, plan string) {
 	t.Helper()
 	if !strings.Contains(plan, "SEARCH u USING COVERING INDEX") {
-		t.Errorf("%s: the plan is %q — it does not probe the in-flight key from the rows named",
+		t.Errorf("%s: the plan is %q: it does not probe the in-flight key from the rows named",
 			name, plan)
 	}
 	for _, step := range strings.Split(plan, "\n") {
 		if strings.HasPrefix(step, "SCAN u") || strings.HasPrefix(step, "SCAN custody_unsettled_rows") {
-			t.Errorf("%s: the plan is %q — step %q reads the in-flight table whole", name, plan, step)
+			t.Errorf("%s: the plan is %q: step %q reads the in-flight table whole", name, plan, step)
 		}
 	}
 }
