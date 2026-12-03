@@ -246,6 +246,21 @@ func callRead[T textual](f *readFunc, text T, start, end int, prior [][2]int) aV
 	panic("redact: unreachable")
 }
 
+type endFunc struct {
+	s func(string, int) int
+	b func([]byte, int) int
+}
+
+func callEnd[T textual](f *endFunc, text T, at int) int {
+	switch v := any(text).(type) {
+	case string:
+		return f.s(v, at)
+	case []byte:
+		return f.b(v, at)
+	}
+	panic("redact: unreachable")
+}
+
 type boundFunc struct {
 	s func(string, int, int) (bool, int)
 	b func([]byte, int, int) (bool, int)

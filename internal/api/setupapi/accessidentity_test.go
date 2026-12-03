@@ -275,7 +275,7 @@ func TestARefusedCheckNamesTheStepItStoppedAt(t *testing.T) {
 
 // AN AGENT'S KEY IS SAVED ONLY FROM THE PERSON'S OWN SESSION (ADR-0186). The
 // dashboard's plan saves a downloaded key through the identity route as the
-// person, after their Proceed and their confirmation; Ask Crewlet, even
+// person, after their choice and their confirmation; Ask Crewlet, even
 // carrying a request the person approved, is refused it and the credential
 // route alike, so no model's call ever reaches a key. Mutation: take the
 // connect verb and the secret write (the key in the body) off the

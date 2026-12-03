@@ -38,7 +38,9 @@ func TestContractThroughALeaf(t *testing.T) {
 	t.Parallel()
 	client := leafClient(t)
 	coordtest.Run(t, func(t *testing.T) coord.Backend {
-		return openStoreVia(t, client, AcrossLink, coordtest.LongTTL)
+		prefix := fmt.Sprintf("t%d", bucketSeq.Add(1))
+		dropAtEnd(t, client, prefix)
+		return openStoreAt(t, client, AcrossLink, coordtest.LongTTL, prefix)
 	})
 }
 
@@ -59,6 +61,7 @@ func TestFleetContractThroughALeaf(t *testing.T) {
 	}
 	coordtest.RunFleet(t, func(t *testing.T) func() coord.Fleet {
 		prefix := fmt.Sprintf("f%d", bucketSeq.Add(1))
+		dropAtEnd(t, clients[0], prefix)
 		opened := 0
 		return func() coord.Fleet {
 			client := clients[opened%len(clients)]
@@ -74,8 +77,11 @@ func TestNodeStatusRecordContractThroughALeaf(t *testing.T) {
 	t.Parallel()
 	client := leafClient(t)
 	coordtest.RunNodeStatusRecords(t, func(t *testing.T) (coord.Backend, coord.NodeStatusRecords) {
-		return openStoreVia(t, client, AcrossLink, coordtest.LongTTL),
-			openFleetVia(t, client, AcrossLink, fmt.Sprintf("f%d", bucketSeq.Add(1)))
+		leases, fleet := fmt.Sprintf("t%d", bucketSeq.Add(1)), fmt.Sprintf("f%d", bucketSeq.Add(1))
+		dropAtEnd(t, client, leases)
+		dropAtEnd(t, client, fleet)
+		return openStoreAt(t, client, AcrossLink, coordtest.LongTTL, leases),
+			openFleetVia(t, client, AcrossLink, fleet)
 	})
 }
 

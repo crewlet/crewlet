@@ -15,8 +15,9 @@ import (
 // keeps the newest record of every key of a class [coord.ProtocolGateCounts]
 // counts, indexed by protocol, made exact by a BARRIER. Before a gate is
 // judged, [Store.streamPoint] reads the bucket's last sequence and clock from
-// the stream leader and the gate waits until the view has consumed through it,
-// so it sees what a certified listing would, whatever member the watch reads.
+// the stream leader and the gate waits until the view has consumed through it
+// with no revision skipped above what it had applied when the read began, so it
+// sees what a certified listing would, whatever member the watch reads.
 // A listing per claim costs a function of the leases held, and the cheaper
 // shapes break the gate (package doc, "The protocol gate's view").
 // It runs only while this node judges gates, stopping [gateViewIdle] after the
@@ -52,6 +53,10 @@ type gateRun struct {
 	// applied is the highest stream sequence of the bucket this run has
 	// taken in, whatever class its message was.
 	applied uint64
+	// skipped is the highest sequence the watch passed without delivering:
+	// a message removed before the walk reached it, which a later write of
+	// its key may have replaced past a barrier's target ([gateView.settle]).
+	skipped uint64
 	// advanced is closed and replaced whenever applied moves or the run
 	// fails, so a barrier waits on it rather than polling.
 	advanced chan struct{}
@@ -154,12 +159,14 @@ func (c gateClock) live(e entry) bool {
 // clock from its stream leader, waits until the view has taken in every
 // message through that sequence, and hands back the run it waited on and the
 // clock. The view is started if it is not running.
+//
+// The watch walks the stream by sequence and passes over a message already
+// removed, so a record a later write replaced before the walk reached it is
+// never delivered, and that write may lie past the target. Reaching the target
+// is exact only when nothing above what the view had applied before the read
+// was skipped; otherwise the barrier reads the leader again.
 func (v *gateView) settle(ctx context.Context) (*gateRun, gateClock, error) {
 	run, err := v.ensure(ctx)
-	if err != nil {
-		return nil, gateClock{}, err
-	}
-	target, at, err := v.s.streamPoint(ctx, v.s.leases)
 	if err != nil {
 		return nil, gateClock{}, err
 	}
@@ -170,18 +177,41 @@ func (v *gateView) settle(ctx context.Context) (*gateRun, gateClock, error) {
 	}
 	for {
 		v.mu.Lock()
-		failed, advanced, caught := run.failed, run.advanced, run.applied >= target
+		seen := run.applied
+		v.mu.Unlock()
+		target, at, err := v.s.streamPoint(ctx, v.s.leases)
+		if err != nil {
+			return nil, gateClock{}, err
+		}
+		exact, err := v.reach(ctx, run, target, seen)
+		if err != nil {
+			return nil, gateClock{}, err
+		}
+		if exact {
+			return run, gateClock(at), nil
+		}
+	}
+}
+
+// reach waits until run has taken in every message through target, and
+// reports whether it skipped none above seen, what it had applied before
+// target was read.
+func (v *gateView) reach(ctx context.Context, run *gateRun, target, seen uint64) (bool, error) {
+	for {
+		v.mu.Lock()
+		failed, advanced := run.failed, run.advanced
+		caught, skipped := run.applied >= target, run.skipped
 		v.mu.Unlock()
 		switch {
 		case failed != nil:
-			return nil, gateClock{}, unavailable("judge the protocol gate", failed)
+			return false, unavailable("judge the protocol gate", failed)
 		case caught:
-			return run, gateClock(at), nil
+			return skipped <= seen, nil
 		}
 		select {
 		case <-advanced:
 		case <-ctx.Done():
-			return nil, gateClock{}, unavailable("judge the protocol gate", fmt.Errorf(
+			return false, unavailable("judge the protocol gate", fmt.Errorf(
 				"the view did not catch up with %s's last write: %w",
 				v.s.leases.kv.Bucket(), ctx.Err()))
 		}
@@ -285,8 +315,11 @@ func (v *gateView) apply(ctx context.Context, run *gateRun, l *lane, kve jetstre
 		}
 		run.byProtocol[p][k] = struct{}{}
 	}
-	if kve.Revision() > run.applied {
-		run.applied = kve.Revision()
+	if r := kve.Revision(); r > run.applied {
+		if r > run.applied+1 {
+			run.skipped = r - 1
+		}
+		run.applied = r
 		close(run.advanced)
 		run.advanced = make(chan struct{})
 	}

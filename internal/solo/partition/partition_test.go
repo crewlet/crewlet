@@ -3,6 +3,9 @@ package main
 import (
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -317,6 +320,27 @@ func TestEachHalfIsWeighedByItsOwnKind(t *testing.T) {
 	}
 }
 
+// flat weighs each package by weights alone, its weight and wall alike, with
+// no test measured: a deal of whole packages.
+func flat(half []string, weights map[string]float64) map[string]profile {
+	out := make(map[string]profile, len(half))
+	for _, p := range half {
+		out[p] = profile{weight: weights[p], wall: weights[p]}
+	}
+	return out
+}
+
+// packagesOf is each shard's packages, in its order.
+func packagesOf(shards [][]unit) [][]string {
+	out := make([][]string, len(shards))
+	for i, s := range shards {
+		for _, u := range s {
+			out[i] = append(out[i], u.pkg)
+		}
+	}
+	return out
+}
+
 // EVERY PACKAGE OF A HALF IS DEALT TO EXACTLY ONE SHARD, whatever the weights.
 //
 // Halves of 1 to 60 packages into every shard count up to the half's size,
@@ -354,26 +378,26 @@ func TestEveryPackageIsDealtToExactlyOneShard(t *testing.T) {
 				}
 			}
 			weights, _ := weigh(half, measured)
+			profs := flat(half, weights)
 			var total, longest float64
 			for _, p := range half {
 				total += weights[p]
 				longest = max(longest, weights[p])
 			}
 			for n := 1; n <= size; n++ {
-				shards := deal(half, weights, n)
+				shards := deal(half, profs, n, 4)
 				if err := dealtOnce(half, shards); err != nil {
 					t.Fatalf("%s, %d packages into %d shards: %v", name, size, n, err)
 				}
-				got := slices.Concat(shards...)
+				got := slices.Concat(packagesOf(shards)...)
 				slices.Sort(got)
-				want := slices.Sorted(slices.Values(half))
-				if !slices.Equal(got, want) {
+				if want := slices.Sorted(slices.Values(half)); !slices.Equal(got, want) {
 					t.Fatalf("%s, %d packages into %d shards: the shards hold %v, the half %v", name, size, n, got, want)
 				}
 				for i, s := range shards {
 					var load float64
-					for _, p := range s {
-						load += weights[p]
+					for _, u := range s {
+						load += u.weight
 					}
 					if bound := total/float64(n) + longest; load > bound+1e-9 {
 						t.Errorf("%s, %d into %d: shard %d carries %v, over an even split plus the longest, %v",
@@ -386,26 +410,42 @@ func TestEveryPackageIsDealtToExactlyOneShard(t *testing.T) {
 }
 
 // THE CHECK BEHIND EVERY DEAL REFUSES each way a deal can lose or double a
-// package, so a regression in deal cannot print a short shard and pass.
-func TestTheDealCheckRefusesALostADoubledOrAnEmptyShard(t *testing.T) {
+// package or a test, so a regression in deal cannot print a short shard and
+// pass.
+func TestTheDealCheckRefusesALostOrDoubledPackageOrTest(t *testing.T) {
 	t.Parallel()
 
 	half := []string{"x/a", "x/b", "x/c"}
-	for name, c := range map[string]struct {
-		shards [][]string
+	a, b, c := unit{pkg: "x/a"}, unit{pkg: "x/b"}, unit{pkg: "x/c"}
+	piece := func(flag string, tests ...string) unit {
+		return unit{pkg: "x/c", flag: flag, tests: tests, pattern: anchored(tests)}
+	}
+	for name, cc := range map[string]struct {
+		shards [][]unit
 		says   string
 	}{
-		"a lost package":    {[][]string{{"x/a"}, {"x/b"}}, "x/c is in no shard"},
-		"a doubled package": {[][]string{{"x/a", "x/b"}, {"x/b", "x/c"}}, "x/b is in shards 1 and 2"},
-		"an empty shard":    {[][]string{{"x/a", "x/b", "x/c"}, {}}, "shard 2/2 is empty"},
-		"a stranger":        {[][]string{{"x/a", "x/b"}, {"x/c", "x/z"}}, "the shards hold 4 packages, the half 3"},
+		"a lost package":            {[][]unit{{a}, {b}}, "x/c is in no shard"},
+		"a doubled package":         {[][]unit{{a, b}, {b, c}}, "x/b is whole in 2 shards"},
+		"an empty shard":            {[][]unit{{a, b, c}, {}}, "shard 2/2 is empty"},
+		"a stranger":                {[][]unit{{a, b}, {c, {pkg: "x/z"}}}, "x/z, which is not in the half"},
+		"whole beside its pieces":   {[][]unit{{a, b, c}, {piece("-run", "TestOne")}}, "whole in one shard and in pieces"},
+		"two pieces in one shard":   {[][]unit{{a, b, piece("-run", "TestOne"), piece("-skip", "TestOne")}}, "x/c is in shard 1 twice"},
+		"no catch-all":              {[][]unit{{a, b, piece("-run", "TestOne")}, {piece("-run", "TestTwo")}}, "with 0 catch-alls"},
+		"two catch-alls":            {[][]unit{{a, b, piece("-skip", "TestOne")}, {piece("-skip", "TestOne")}}, "with 2 catch-alls"},
+		"a test listed twice":       {[][]unit{{a, piece("-run", "TestOne")}, {b, piece("-run", "TestOne")}, {piece("-skip", "TestOne")}}, "x/c TestOne is listed for two pieces"},
+		"a catch-all skipping less": {[][]unit{{a, b, piece("-run", "TestOne", "TestTwo")}, {piece("-skip", "TestOne")}}, "skips other tests than its pieces list"},
 	} {
-		if err := dealtOnce(half, c.shards); err == nil || !strings.Contains(err.Error(), c.says) {
-			t.Errorf("%s: dealtOnce = %v, want an error saying %q", name, err, c.says)
+		if err := dealtOnce(half, cc.shards); err == nil || !strings.Contains(err.Error(), cc.says) {
+			t.Errorf("%s: dealtOnce = %v, want an error saying %q", name, err, cc.says)
 		}
 	}
-	if err := dealtOnce(half, [][]string{{"x/c"}, {"x/a", "x/b"}}); err != nil {
-		t.Errorf("a whole deal was refused: %v", err)
+	for _, whole := range [][][]unit{
+		{{c}, {a, b}},
+		{{a, b, piece("-run", "TestOne")}, {piece("-skip", "TestOne")}},
+	} {
+		if err := dealtOnce(half, whole); err != nil {
+			t.Errorf("a whole deal was refused: %v", err)
+		}
 	}
 }
 
@@ -428,9 +468,26 @@ func TestTheDealSpreadsTheLongestAndEachShardRunsLongestFirst(t *testing.T) {
 	}
 	for range 100 {
 		weights, _ := weigh(half, maps.Clone(measured))
-		if got := deal(half, weights, 4); !slices.EqualFunc(got, want, slices.Equal) {
+		if got := packagesOf(deal(half, flat(half, weights), 4, 4)); !slices.EqualFunc(got, want, slices.Equal) {
 			t.Fatalf("deal = %v, want %v", got, want)
 		}
+	}
+}
+
+// A SHARD STARTS ITS LONGEST UNIT FIRST BY WALL, whatever the half is dealt
+// by: a unit holds one of the shard's slots for its whole wall, so a package
+// light on CPU and long on wall, started last, would end the shard late.
+func TestEachShardStartsItsLongestUnitByWallFirst(t *testing.T) {
+	t.Parallel()
+
+	half := []string{"x/busy", "x/middle", "x/waits"}
+	profs := map[string]profile{
+		"x/busy":   {weight: 300, wall: 20},
+		"x/middle": {weight: 100, wall: 100},
+		"x/waits":  {weight: 10, wall: 400},
+	}
+	if got, want := packagesOf(deal(half, profs, 1, 4))[0], []string{"x/waits", "x/middle", "x/busy"}; !slices.Equal(got, want) {
+		t.Errorf("the shard runs %v, want the longest wall first, %v", got, want)
 	}
 }
 
@@ -442,11 +499,313 @@ func TestWithoutWeightsTheDealIsRoundRobin(t *testing.T) {
 	half := []string{"x/z", "x/m", "x/a", "x/m/b", "x/q", "x/c", "x/d"}
 	weights, _ := weigh(half, nil)
 	want := [][]string{{"x/z", "x/m/b", "x/d"}, {"x/m", "x/q"}, {"x/a", "x/c"}}
-	if got := deal(half, weights, 3); !slices.EqualFunc(got, want, slices.Equal) {
+	if got := packagesOf(deal(half, flat(half, weights), 3, 4)); !slices.EqualFunc(got, want, slices.Equal) {
 		t.Errorf("deal = %v, want %v", got, want)
 	}
-	if got := deal(half, weights, 1); !slices.EqualFunc(got, [][]string{half}, slices.Equal) {
+	if got := packagesOf(deal(half, flat(half, weights), 1, 4)); !slices.EqualFunc(got, [][]string{half}, slices.Equal) {
 		t.Errorf("one shard = %v, want the half as listed, %v", got, half)
+	}
+}
+
+// heavy is a half whose x/heavy weighs as much as the rest together, with
+// twenty-seven measured tests and 30 s of setup in its 300 s wall.
+func heavy() ([]string, map[string]profile) {
+	half := []string{"x/heavy", "x/a", "x/b", "x/c", "x/d", "x/e", "x/f"}
+	profs := map[string]profile{}
+	tests := map[string]float64{}
+	var sum float64
+	for i := range 27 {
+		s := float64(1 + i%9)
+		tests[fmt.Sprintf("Test%02d", i)] = s
+		sum += s
+	}
+	scale := 270 / sum
+	for name := range tests {
+		tests[name] *= scale
+	}
+	profs["x/heavy"] = profile{weight: 900, wall: 300, setup: 30, tests: tests}
+	for _, p := range half[1:] {
+		profs[p] = profile{weight: 50, wall: 50}
+	}
+	return half, profs
+}
+
+// piecesIn is every unit of pkg across a deal, with the shard each is in.
+func piecesIn(shards [][]unit, pkg string) (pieces []unit, in []int) {
+	for i, s := range shards {
+		for _, u := range s {
+			if u.pkg == pkg {
+				pieces, in = append(pieces, u), append(in, i)
+			}
+		}
+	}
+	return pieces, in
+}
+
+// A PACKAGE HEAVIER THAN A SHARD'S SHARE IS DEALT BY TEST, and every test of
+// it runs in exactly one piece: each listed one where it is listed, and a test
+// no measurement names (added since) in the catch-all. Read from the patterns
+// as printed, compiled here, so a pattern that does not say what the deal
+// meant fails.
+func TestAHeavyPackageIsDealtByTestAndEachTestRunsOnce(t *testing.T) {
+	t.Parallel()
+
+	half, profs := heavy()
+	shards := deal(half, profs, 3, 4)
+	if err := dealtOnce(half, shards); err != nil {
+		t.Fatal(err)
+	}
+	if err := admitOnce(shards, profs); err != nil {
+		t.Fatal(err)
+	}
+	pieces, in := piecesIn(shards, "x/heavy")
+	if len(pieces) != 3 || len(slices.Compact(slices.Sorted(slices.Values(in)))) != 3 {
+		t.Fatalf("x/heavy (900 of a half of 1200, three shards) is in %d units in shards %v, want 3 pieces in 3 shards", len(pieces), in)
+	}
+	names := append(slices.Sorted(maps.Keys(profs["x/heavy"].tests)), "TestAddedSinceTheMeasurement")
+	for _, name := range names {
+		var ran []string
+		for _, u := range pieces {
+			if admits(u.flag, regexp.MustCompile(u.pattern), name) {
+				ran = append(ran, u.flag)
+			}
+		}
+		switch {
+		case len(ran) != 1:
+			t.Errorf("%s runs in %d pieces (%v), want exactly one", name, len(ran), ran)
+		case name == "TestAddedSinceTheMeasurement" && ran[0] != "-skip":
+			t.Errorf("a test no measurement names runs in a %s piece, want the catch-all", ran[0])
+		}
+	}
+}
+
+// EACH PIECE WEIGHS THE SETUP IT RUNS AGAIN plus its tests: x/heavy's three
+// pieces weigh its 900 and two setups more, a tenth of its wall each.
+func TestEachPieceWeighsTheSetupItRunsAgain(t *testing.T) {
+	t.Parallel()
+
+	half, profs := heavy()
+	pieces, _ := piecesIn(deal(half, profs, 3, 4), "x/heavy")
+	var weight, wall float64
+	for _, u := range pieces {
+		var secs float64
+		tests := u.tests
+		if u.flag == "-skip" {
+			tests = nil
+			for name := range profs["x/heavy"].tests {
+				if !slices.Contains(u.tests, name) {
+					tests = append(tests, name)
+				}
+			}
+		}
+		for _, name := range tests {
+			secs += profs["x/heavy"].tests[name]
+		}
+		if want := 30 + secs; abs(u.wall-want) > 1e-9 {
+			t.Errorf("a %s piece of %.1f s of tests runs %.3f s, want its tests and the 30 s setup, %.3f", u.flag, secs, u.wall, want)
+		}
+		weight += u.weight
+		wall += u.wall
+	}
+	if want := 900 + 2*900*30/300.0; abs(weight-want) > 1e-9 {
+		t.Errorf("the pieces weigh %.3f, want the package's 900 and two setups more, %.3f", weight, want)
+	}
+	if want := 300 + 2*30.0; abs(wall-want) > 1e-9 {
+		t.Errorf("the pieces run %.3f s, want the package's 300 and two setups more, %.3f", wall, want)
+	}
+}
+
+func abs(x float64) float64 { return max(x, -x) }
+
+// A PACKAGE LONGER THAN A SHARD IS SPLIT EVEN WHERE IT IS LIGHT: in the
+// parallel half, dealt by CPU, a package that mostly waits weighs little and
+// would still hold one slot past every other shard's end.
+func TestAPackageLongerThanAShardIsSplitEvenWhereItIsLight(t *testing.T) {
+	t.Parallel()
+
+	half := []string{"x/waits"}
+	profs := map[string]profile{"x/waits": {weight: 10, wall: 900, setup: 100,
+		tests: map[string]float64{"TestA": 200, "TestB": 200, "TestC": 200, "TestD": 200}}}
+	for i := range 8 {
+		p := fmt.Sprintf("x/p%d", i)
+		half = append(half, p)
+		profs[p] = profile{weight: 100, wall: 100}
+	}
+	pieces, _ := piecesIn(deal(half, profs, 3, 4), "x/waits")
+	if len(pieces) != 3 {
+		t.Fatalf("x/waits, 900 s of a half's 1,700 over three shards of four slots, is in %d units, want 3", len(pieces))
+	}
+	if pieces, _ := piecesIn(deal(half, profs, 1, 4), "x/waits"); len(pieces) != 1 || pieces[0].flag != "" {
+		t.Errorf("with one shard x/waits is in %d units, want it whole: a piece only ever moves work to another runner", len(pieces))
+	}
+}
+
+// TESTS THAT SUM PAST THEIR PACKAGE'S WALL ARE SCALED TO IT, and leave no
+// setup: an older skipgate timed each test's busy span, and a parallel
+// package's spans overlap. Tests that sum under it leave the rest as setup.
+func TestTestsSummingPastTheirWallAreScaledToIt(t *testing.T) {
+	t.Parallel()
+
+	m, err := readWeights(strings.NewReader("x/over\t100\t200\nx/over\tTestA\t120\nx/over\tTestB\t40\n"+
+		"x/under\t100\t100\nx/under\tTestC\t60\n"), "w.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	profs, _ := profiles([]string{"x/over", "x/under"}, m, "parallel")
+	if got := profs["x/over"]; got.setup != 0 || abs(got.tests["TestA"]-75) > 1e-9 || abs(got.tests["TestB"]-25) > 1e-9 {
+		t.Errorf("x/over = %+v, want TestA 75 and TestB 25 (160 s scaled to 100) and no setup", got)
+	}
+	if got := profs["x/under"]; got.setup != 40 || got.tests["TestC"] != 60 || got.weight != 100 {
+		t.Errorf("x/under = %+v, want TestC 60, 40 s of setup and its CPU, 100", got)
+	}
+}
+
+// A PATTERN STAYS WITHIN ITS LIMIT, one argument of the test binary's command
+// line, by returning the lightest listed tests to the catch-all: a package of
+// three thousand long names is still dealt in pieces, each test once, and
+// every test the limit unlisted is no heavier than any it kept listed.
+func TestAPatternPastItsLimitReturnsTheLightestToTheCatchAll(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]float64{}
+	for i := range 3000 {
+		tests[fmt.Sprintf("Test%s%04d", strings.Repeat("Long", 14), i)] = float64(1 + i%50)
+	}
+	var sum float64
+	for _, s := range tests {
+		sum += s
+	}
+	pr := profile{weight: sum, wall: sum, tests: tests}
+	listedBy := func(units []unit) map[string]bool {
+		out := map[string]bool{}
+		for _, u := range units {
+			if u.flag == "-run" {
+				for _, name := range u.tests {
+					out[name] = true
+				}
+			}
+		}
+		return out
+	}
+	unbounded := listedBy(split("x/big", pr, 4, 1<<30))
+	units := split("x/big", pr, 4, maxPattern)
+	if len(units) < 2 {
+		t.Fatalf("split answered %d units, want pieces", len(units))
+	}
+	for _, u := range units {
+		if len(u.pattern) > maxPattern {
+			t.Errorf("a %s pattern holds %d bytes, over the %d a piece may", u.flag, len(u.pattern), maxPattern)
+		}
+	}
+	listed := listedBy(units)
+	lightestKept := sum
+	for name := range listed {
+		if !unbounded[name] {
+			t.Errorf("%s is listed only under the limit", name)
+		}
+		lightestKept = min(lightestKept, tests[name])
+	}
+	for name := range unbounded {
+		if !listed[name] && tests[name] > lightestKept {
+			t.Errorf("%s (%.0f s) went back to the catch-all while a %.0f s test stayed listed", name, tests[name], lightestKept)
+		}
+	}
+	if len(listed) == len(unbounded) {
+		t.Errorf("the limit unlisted nothing: this case no longer exercises it")
+	}
+	shards := make([][]unit, len(units))
+	for i, u := range units {
+		shards[i] = []unit{u}
+	}
+	if err := dealtOnce([]string{"x/big"}, shards); err != nil {
+		t.Error(err)
+	}
+	if err := admitOnce(shards, map[string]profile{"x/big": pr}); err != nil {
+		t.Error(err)
+	}
+}
+
+// EVERY RUNNER REACHES THE SAME DEAL from one file: each shard deals the whole
+// half itself and prints its own share, so a deal that differed between two
+// processes would lose some packages and run others twice. Read afresh each
+// time, so map order differs, with seconds whose sum rounds differently in
+// different orders and packages that weigh nothing, which go where loads tie.
+func TestEveryReadOfOneFileDealsAlike(t *testing.T) {
+	t.Parallel()
+
+	var text strings.Builder
+	var half []string
+	for p := range 40 {
+		name := fmt.Sprintf("x/p%02d", p)
+		half = append(half, name)
+		if p%4 == 0 {
+			fmt.Fprintf(&text, "%s\t0.000\t0.000\n", name)
+			continue
+		}
+		fmt.Fprintf(&text, "%s\t%d.100\t%d.300\n", name, 10+p*7%50, 20+p*13%90)
+		for i := range 30 {
+			fmt.Fprintf(&text, "%s\tTest%02d\t%d.%03d\n", name, i, i%4, (i*137+p*31)%1000)
+		}
+	}
+	deal1 := func() string {
+		m, err := readWeights(strings.NewReader(text.String()), "w.tsv")
+		if err != nil {
+			t.Fatal(err)
+		}
+		profs, _ := profiles(half, m, "parallel")
+		var b strings.Builder
+		for i, s := range deal(half, profs, 6, 4) {
+			fmt.Fprintf(&b, "shard %d\n", i+1)
+			if err := printUnits(&b, s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return b.String()
+	}
+	want := deal1()
+	for range 50 {
+		if got := deal1(); got != want {
+			t.Fatalf("two reads of one file dealt differently:\n%s\nthen\n%s", want, got)
+		}
+	}
+}
+
+// A SHARD'S UNITS ARE READ AS PRINTED, and a list without its closing line, or
+// with a count that disagrees, is refused: skipgate reads it from a pipe whose
+// status make discards, so a partition that failed partway shows only there.
+func TestUnitsAreReadAsPrintedAndAListCutShortIsRefused(t *testing.T) {
+	t.Parallel()
+
+	units := []unit{
+		{pkg: "x/a"},
+		{pkg: "x/b", flag: "-run", pattern: anchored([]string{"TestOne", "TestTwo"})},
+		{pkg: "x/b", flag: "-skip", pattern: anchored([]string{"TestOne", "TestTwo"})},
+	}
+	var printed strings.Builder
+	if err := printUnits(&printed, units); err != nil {
+		t.Fatal(err)
+	}
+	if want := "x/a\n-run\t^(?:TestOne|TestTwo)$\tx/b\n-skip\t^(?:TestOne|TestTwo)$\tx/b\n# 3 units\n"; printed.String() != want {
+		t.Errorf("printed\n%q\nwant\n%q", printed.String(), want)
+	}
+	got, err := readUnits(strings.NewReader(printed.String()), "units")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.EqualFunc(got, units, func(a, b unit) bool { return a.pkg == b.pkg && a.flag == b.flag && a.pattern == b.pattern }) {
+		t.Errorf("read %+v, want %+v", got, units)
+	}
+	for name, cc := range map[string]struct{ text, says string }{
+		"no closing line":       {"x/a\n", "ends without its closing"},
+		"nothing at all":        {"", "ends without its closing"},
+		"a count off":           {"x/a\n# 2 units\n", "does not close a list of 1 units"},
+		"a line after":          {"x/a\n# 1 units\nx/b\n", "a line after the closing one"},
+		"a flag and no pattern": {"-run\tx/b\n# 1 units\n", "units:1"},
+		"an empty line":         {"x/a\n\n# 2 units\n", "units:2"},
+	} {
+		if _, err := readUnits(strings.NewReader(cc.text), "units"); err == nil || !strings.Contains(err.Error(), cc.says) {
+			t.Errorf("%s: readUnits = %v, want an error saying %q", name, err, cc.says)
+		}
 	}
 }
 
@@ -466,21 +825,27 @@ func TestTheShardFlagReadsIOfN(t *testing.T) {
 	}
 }
 
-// MERGE JOINS N RUNNERS' TIMINGS into one file the strict reader accepts, and
-// refuses a package two runners timed or a file it would refuse as weights.
-func TestMergeJoinsDisjointTimingsAndRefusesOverlap(t *testing.T) {
+// MERGE JOINS N RUNNERS' TIMINGS into one file the strict reader accepts: a
+// package one runner timed as read, a package dealt by test as the one binary
+// it was split from, and a test two runners timed refused.
+func TestMergeJoinsTimingsAndRefusesATestTwoRunnersRan(t *testing.T) {
 	t.Parallel()
 
 	got, err := merge([]timings{
-		{"shard-2.tsv", []byte("x/b\t2.000\t4.000\nx/b\tTestZ\t1.000\nx/b\tTestA\t1.500\nx/d\t0.000\t0.000\n")},
-		{"shard-1.tsv", []byte("x/a\t1.500\t2.250\nx/a\tTestOnly\t1.400\n\nx/c\t3.250\t1.000\n")},
+		{"shard-2.tsv", []byte("x/b\t2.000\t4.000\nx/b\tTestZ\t1.000\nx/b\tTestA\t0.500\nx/d\t0.000\t0.000\n" +
+			"x/p\t12.000\t24.000\nx/p\tTestTwo\t8.000\n")},
+		{"shard-1.tsv", []byte("x/a\t1.500\t2.250\nx/a\tTestOnly\t1.400\n\nx/c\t3.250\t1.000\n" +
+			"x/p\t10.000\t20.000\nx/p\tTestOne\t6.000\n")},
 	})
 	if err != nil {
-		t.Fatalf("disjoint timings were refused: %v", err)
+		t.Fatalf("timings with no test twice were refused: %v", err)
 	}
+	// x/p: 14 s of tests and the pieces' mean setup, 4 s; its tests' CPU, 12
+	// and 16, and the mean of the two setups' 8.
 	want := "x/a\t1.500\t2.250\nx/a\tTestOnly\t1.400\n" +
-		"x/b\t2.000\t4.000\nx/b\tTestA\t1.500\nx/b\tTestZ\t1.000\n" +
-		"x/c\t3.250\t1.000\nx/d\t0.000\t0.000\n"
+		"x/b\t2.000\t4.000\nx/b\tTestA\t0.500\nx/b\tTestZ\t1.000\n" +
+		"x/c\t3.250\t1.000\nx/d\t0.000\t0.000\n" +
+		"x/p\t18.000\t36.000\nx/p\tTestOne\t6.000\nx/p\tTestTwo\t8.000\n"
 	if string(got) != want {
 		t.Errorf("merged\n%q\nwant\n%q", got, want)
 	}
@@ -488,15 +853,15 @@ func TestMergeJoinsDisjointTimingsAndRefusesOverlap(t *testing.T) {
 		t.Errorf("the merged file is not one the reader accepts: %v", err)
 	}
 
-	for name, c := range map[string]struct {
+	for name, cc := range map[string]struct {
 		inputs []timings
 		says   string
 	}{
-		"a package two runners timed": {
-			[]timings{{"one.tsv", []byte("x/a\t1\t1\nx/b\t2\t2\n")}, {"two.tsv", []byte("x/b\t2\t2\n")}},
-			"x/b is timed by both one.tsv and two.tsv",
+		"a test two runners timed": {
+			[]timings{{"one.tsv", []byte("x/b\t2\t2\nx/b\tTestB\t1\n")}, {"two.tsv", []byte("x/b\t2\t2\nx/b\tTestB\t1\n")}},
+			"x/b TestB is timed by both one.tsv and two.tsv",
 		},
-		"a test whose package another runner timed": {
+		"a test whose package its file does not time": {
 			[]timings{{"one.tsv", []byte("x/b\t2\t2\n")}, {"two.tsv", []byte("x/a\t1\t1\nx/b\tTestB\t2\n")}},
 			"two.tsv:2: x/b times tests of a package it does not time",
 		},
@@ -505,8 +870,101 @@ func TestMergeJoinsDisjointTimingsAndRefusesOverlap(t *testing.T) {
 			"two.tsv:1",
 		},
 	} {
-		if _, err := merge(c.inputs); err == nil || !strings.Contains(err.Error(), c.says) {
-			t.Errorf("%s: merge = %v, want an error saying %q", name, err, c.says)
+		if _, err := merge(cc.inputs); err == nil || !strings.Contains(err.Error(), cc.says) {
+			t.Errorf("%s: merge = %v, want an error saying %q", name, err, cc.says)
 		}
+	}
+}
+
+// planned is a two-shard plan of x/a and x/b whole and x/c in two pieces, as
+// the plan job writes it, and the weights it was dealt from.
+func planned(t *testing.T) (dir string, half []string, shards [][]unit) {
+	t.Helper()
+	half = []string{"x/a", "x/b", "x/c"}
+	listed := []string{"TestOne"}
+	shards = [][]unit{
+		{{pkg: "x/a"}, {pkg: "x/c", flag: "-run", pattern: anchored(listed)}},
+		{{pkg: "x/b"}, {pkg: "x/c", flag: "-skip", pattern: anchored(listed)}},
+	}
+	dir = t.TempDir()
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("parallel.txt", strings.Join(half, "\n")+"\n")
+	write("test-weights.tsv", "x/c\t10\t10\nx/c\tTestOne\t4\nx/c\tTestTwo\t4\n")
+	for i, s := range shards {
+		var b strings.Builder
+		if err := printUnits(&b, s); err != nil {
+			t.Fatal(err)
+		}
+		write(fmt.Sprintf("parallel-%d.units", i+1), b.String())
+	}
+	return dir, half, shards
+}
+
+// VERIFY HOLDS WHAT THE SHARDS RAN TO WHAT THE PLAN DEALT: every package ran
+// where it was dealt and nowhere else, each test a piece ran is one its
+// pattern admits, and a test the weights did not name is reported, once, in
+// its package's catch-all.
+func TestVerifyHoldsWhatTheShardsRanToThePlan(t *testing.T) {
+	t.Parallel()
+
+	dir, _, _ := planned(t)
+	write := func(name, text string) string {
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	one := write("one.tsv", "x/a\t1\t1\nx/a\tTestA\t1\nx/c\t5\t5\nx/c\tTestOne\t4\n")
+	two := write("two.tsv", "x/b\t1\t1\nx/b\tTestB\t1\nx/c\t6\t6\nx/c\tTestNew\t1\nx/c\tTestTwo\t4\n")
+	summary, err := verifyPlan(dir, "parallel", []string{one, two})
+	if err != nil {
+		t.Fatalf("a run as planned was refused: %v", err)
+	}
+	for _, says := range []string{"3 packages ran, 1 of them in 2 pieces", "5 top-level tests, each in exactly one shard",
+		"x/c TestNew (shard 2, -skip)", "x/a TestA (shard 1, whole)"} {
+		if !strings.Contains(summary, says) {
+			t.Errorf("the summary does not say %q:\n%s", says, summary)
+		}
+	}
+
+	for name, cc := range map[string]struct {
+		files []string
+		says  string
+	}{
+		"a test its piece does not admit": {[]string{one, write("ran-listed.tsv",
+			"x/b\t1\t1\nx/c\t6\t6\nx/c\tTestOne\t4\nx/c\tTestTwo\t4\n")}, "shard 2 ran x/c TestOne, which its -skip does not admit"},
+		"a package not dealt there": {[]string{one, write("stranger.tsv",
+			"x/a\t1\t1\nx/b\t1\t1\nx/c\t6\t6\n")}, "shard 2 ran x/a, which the plan did not deal it"},
+		"a unit that never ran": {[]string{one, write("short.tsv", "x/b\t1\t1\n")},
+			"shard 2 was dealt x/c (-skip) and timed nothing of it"},
+		"a shard missing": {[]string{one}, "the plan dealt 2 shards and 1 timed what they ran"},
+	} {
+		if _, err := verifyPlan(dir, "parallel", cc.files); err == nil || !strings.Contains(err.Error(), cc.says) {
+			t.Errorf("%s: verify = %v, want an error saying %q", name, err, cc.says)
+		}
+	}
+}
+
+// VERIFY REFUSES A TEST TWO SHARDS RAN, whatever let it through: the plan's
+// pieces are disjoint by construction, so this is the check behind that one.
+func TestVerifyRefusesATestTwoShardsRan(t *testing.T) {
+	t.Parallel()
+
+	half := []string{"x/c"}
+	shards := [][]unit{
+		{{pkg: "x/c", flag: "-run", pattern: "^(?:TestOne|TestTwo)$", tests: []string{"TestOne"}}},
+		{{pkg: "x/c", flag: "-skip", pattern: "^(?:TestOne)$", tests: []string{"TestOne"}}},
+	}
+	ran := []measurement{
+		{packages: map[string]weight{"x/c": {}}, tests: map[string]map[string]float64{"x/c": {"TestTwo": 1}}},
+		{packages: map[string]weight{"x/c": {}}, tests: map[string]map[string]float64{"x/c": {"TestTwo": 1}}},
+	}
+	if _, err := verify(half, shards, measurement{}, ran); err == nil || !strings.Contains(err.Error(), "x/c TestTwo ran in shards 1 and 2") {
+		t.Errorf("verify = %v, want it to name the test two shards ran", err)
 	}
 }

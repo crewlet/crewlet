@@ -45,8 +45,11 @@ func TestContractAcrossTheTwoClients(t *testing.T) {
 	t.Parallel()
 	ns, hold := embeddedServer(t)
 	connect := func() (*nats.Conn, error) { return nats.Connect("", nats.InProcessServer(ns)) }
+	admin := jsOf(hold)
 	coordtest.Run(t, func(t *testing.T) coord.Backend {
-		s, _ := twoClients(t, hold, connect, Config{TTL: coordtest.LongTTL})
+		prefix := fmt.Sprintf("t%d", bucketSeq.Add(1))
+		dropAtEnd(t, admin, prefix)
+		s, _ := twoClients(t, hold, connect, Config{TTL: coordtest.LongTTL, BucketPrefix: prefix})
 		return s
 	})
 }

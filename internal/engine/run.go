@@ -2576,17 +2576,21 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 // starts. The first placement pass runs acquire hooks inline with no total,
 // and the caller's shutdown begins only once Start returns, so ctx ending
 // during the start begins the host's drain at once ([node.Node.BeginDrain],
-// on [Engine.stopping]'s allowance): the pass claims nothing more.
+// on [Engine.stopping]'s allowance): the pass claims nothing more. The start
+// begins with the capture stamp's write, so ctx ending there is a stop too:
+// the drain begins before presence is claimed, and Start returns as a stop.
 func (e *Engine) Start(ctx context.Context) error {
-	if err := e.recordCaptureStamp(ctx); err != nil {
-		return fmt.Errorf("engine: start: %w", err)
-	}
 	cutDone := make(chan struct{})
 	stopCut := context.AfterFunc(ctx, func() {
 		defer close(cutDone)
 		e.node.BeginDrain(seat.WithStopBudget(context.WithoutCancel(ctx), e.stopping()))
 	})
-	err := e.node.Start(context.WithoutCancel(ctx))
+	// Detached like node.Start's store calls: a stop cancelling the write
+	// would fail a start the stop only had to end.
+	err := e.recordCaptureStamp(context.WithoutCancel(ctx))
+	if err == nil {
+		err = e.node.Start(context.WithoutCancel(ctx))
+	}
 	// A drain already begun is waited for, so a Start returning after its context
 	// ended returns with the host draining, and the goroutine Start began ends
 	// inside Start: left running, its presence give-back could still ask the

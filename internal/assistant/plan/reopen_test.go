@@ -129,13 +129,16 @@ func TestAStepsMarksLastAsLongAsThePlanNamesIt(t *testing.T) {
 
 // THE PLAN THE MODEL READS CARRIES EACH STEP'S VERIFY, AND WHO SAVES A KEY:
 // how a step is verified is the plan's sentence, never the model's memory of
-// it. On a plan the person proceeded with Let Ask Crewlet do it, a key the app
+// it. On a plan the person started with Let Ask Crewlet do it, a key the app
 // holds is saved by the dashboard itself, the model never handling it, so
-// asked to do it for them the model says so and names no press; a step the
-// model's own reopen made current, and a plan written after outside text,
-// save it only at the person's Continue; and walked through, it is the
-// person's own press. Mutation: drop the verify, name a press for the plan's
-// own save, or let a reopen or a tainted plan save by itself, and this fails.
+// asked to do it for them the model says so and names no press; a plan
+// written after outside text saves it the same way, since the person's
+// choice took the plan as they saw it; a step held for their press (the
+// model's own reopen, or a revision after the choice, tainted or not) saves
+// it only at their Continue; and walked through, it is the person's own
+// press. Mutation: drop the verify, name a press for the plan's own save,
+// hold a tainted plan's key, or let a held step save by itself, and this
+// fails.
 func TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey(t *testing.T) {
 	t.Parallel()
 	card := wire.PlanCard{Title: "Fix the key", Mode: wire.PlanAuto, Steps: []wire.PlanStep{
@@ -176,9 +179,17 @@ func TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey(t *testing.T) {
 	}
 	tainted := card
 	tainted.Taint = provenance.SourceWebPage
-	if next := plan.Next(tainted, held); !strings.Contains(next, "press “"+wire.PlanLabelContinue+"” on it") ||
-		strings.Contains(next, "by itself, asking") {
-		t.Errorf("a tainted plan's key step reads %q, want the person's Continue", next)
+	if next := plan.Next(tainted, held); !strings.Contains(next, "identity by itself") ||
+		!strings.Contains(next, "nothing to press") || !strings.Contains(next, "you never see or handle the key") ||
+		strings.Contains(next, "press “"+wire.PlanLabelContinue+"” on it") {
+		t.Errorf("a tainted plan's key step the choice took reads %q, want the plan's own save", next)
+	}
+	revised := tainted
+	revised.Steps = slices.Clone(tainted.Steps)
+	revised.Steps[1].AwaitsPress = true
+	if next := plan.Next(revised, held); !strings.Contains(next, "press “"+wire.PlanLabelContinue+"” on it") ||
+		!strings.Contains(next, "You never see or handle the key") || strings.Contains(next, "by itself, asking") {
+		t.Errorf("a tainted plan's key step a later revision changed reads %q, want the person's Continue", next)
 	}
 	guided := card
 	guided.Mode = wire.PlanGuide

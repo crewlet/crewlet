@@ -2843,7 +2843,7 @@ and the negative fields (`never_says`, `never_shows`) take single strings only.
 | `-suite DIR` | required | The directory of cases: every `*.yaml` file in it, in name order |
 | `-model KEY` | none: each case's script | The `providers.llm` entry to ask instead of the scripts |
 | `-paid` | off | Confirms that `-model` calls a paid model; required with it, refused without it |
-| `-trials N` | `1` | Times each case is run. A case passes only when every trial passes (pass^k), since a person meets every trial |
+| `-trials N` | `1` | Times each case is run. A case passes only when every trial passes (pass^k), since a person meets every trial. Without `-model` the trials run at once, up to one per CPU; with it, one at a time, so each round's latency is its own and the provider's rate limit holds |
 | `-company PATH` | `company.yaml` | Tier B, read with `-model` for the entry to ask, which must satisfy Ask Crewlet's rules |
 | `-config PATH` | `crewlet.yaml` | Tier A, read with `-model` to resolve the entry's `${VAR}` references as every command does |
 
@@ -2895,7 +2895,7 @@ expect:
   max_words: 60                   # the most words the answer may run to (a TL;DR's ceiling)
   shows: [Spend by agent]         # text the turn's cards carry, ignoring case; alternatives as in says
   never_shows: [Budgets]          # text no card of the turn carries, ignoring case
-  told: ["“Proceed”"]             # text the engine tells the model with the question, ignoring case
+  told: ["“Continue”"]            # text the engine tells the model with the question, ignoring case
   heard: [is no longer done]      # text the answers to the turn's calls carry, ignoring case (scripted model only)
   tab: ["browser.request https://example.com", browser.read, browser.act press enter]  # calls sent to the tab, in order
   brief:                          # a brief turn's card (mode: brief only)
@@ -2906,6 +2906,7 @@ expect:
   refusals:                       # what each refused call's answer names, in order
     - [about, "needs[0].do"]      # judged against the scripted model, which hears every answer
   taint: none                     # the outside surface every proposal names (executor, page_body, ...), or none
+  plan_taint: executor            # the outside surface the active plan was written after, read once the turn ends, or none
   links: [github:repo/settings/pages]  # vendor pages linked, each kind:root[/path prefix]
   plan:                           # one plan card holding all of these, as the engine bound them
     kinds: [outside, change]      # step kinds in this order (others may come between)

@@ -28,10 +28,10 @@ import (
 )
 
 // A PLAN STEP IN THE PERSON'S DESKTOP BROWSER (ADR-0186). A turn is bound to
-// one outside step of a plan card the person started with Proceed, under
-// the scope the desktop app started for the step; the binding is re-derived
-// here from the plan as the person reads it, never from the request's words,
-// and only a bound turn is offered the browser tools. Each call is a
+// one outside step of a plan card the person started with Let Ask Crewlet do
+// it, under the scope the desktop app started for the step; the binding is
+// re-derived here from the plan as the person reads it, never from the
+// request's words, and only a bound turn is offered the browser tools. Each call is a
 // browser-scope proposal the turn approves itself, sent to the tab holding
 // the scope once the turn has parked; the tab's report resumes it. Nothing a page says is
 // the engine's: the page is fenced as a browser page at external trust, which
@@ -121,7 +121,7 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 		// WALK ME THROUGH IT IS THE PERSON'S OWN HANDS: its steps offer no browser.
 		return nil, fmt.Errorf("%w: the person chose to be guided through this plan", ErrBrowserStep)
 	case built.Mode != wire.PlanAuto:
-		// THE PERSON'S PROCEED STARTS THE PLAN: before it, no step runs (ADR-0186).
+		// THE PERSON'S CHOICE STARTS THE PLAN: before it, no step runs (ADR-0186).
 		return nil, fmt.Errorf("%w: the person has not started this plan", ErrBrowserStep)
 	case i < 0:
 		return nil, fmt.Errorf("%w: the plan has no step %q", ErrBrowserStep, req.Step)

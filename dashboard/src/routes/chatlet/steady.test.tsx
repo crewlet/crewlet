@@ -3,7 +3,9 @@
  * of who is typing and the clock ticking render no message row again.
  *
  * A row's renders are counted at the one hook only a message row calls
- * (`useChatPerson`, its author's face), so the count is the transcript's.
+ * (`useChatPerson`, its author's face), so the count is the transcript's. It
+ * starts once every read the room asked is answered and drawn (`settled`): a
+ * row drawn again for a late answer is the mount's, not the case's.
  */
 
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
@@ -12,6 +14,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ChatPresencePush, QueryName } from "~/protocol/index.ts";
 import { ADA, actEngine, applied, mountChat } from "~/test/chat.tsx";
 import { healthFrame } from "~/test/health.ts";
+import { settled } from "~/test/settle.ts";
 
 import { ReadCursors } from "./cursor.ts";
 import { LoneRoom } from "./testkit.tsx";
@@ -129,9 +132,10 @@ function typing(seat: string): ChatPresencePush {
 // of the person typing. Mutation: render the transcript and its rows without
 // their memos, and the count moves.
 test("typing in the box, and a change of who is typing, render no message row", async () => {
-  const { store } = mount();
+  const { store, socket } = mount();
   await screen.findByText("line 12");
   const box = (await screen.findByLabelText(/^Message #general/)) as HTMLTextAreaElement;
+  await settled(() => socket.query.mock.calls.length);
   const before = rows.renders;
   expect(before).toBeGreaterThan(0);
   const words = "steady as she goes";
@@ -151,8 +155,9 @@ test("typing in the box, and a change of who is typing, render no message row", 
 // `useNow()` in the row again, and the count moves.
 test("a minute of the clock ticking renders no message row whose words stand", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  mount();
+  const { socket } = mount();
   await screen.findByText("line 12");
+  await settled(() => socket.query.mock.calls.length);
   const before = rows.renders;
   act(() => {
     vi.advanceTimersByTime(60_000);
@@ -166,8 +171,9 @@ test("a minute of the clock ticking renders no message row whose words stand", a
 // render, so every row redrew with each tick. Mutation: build the outbox's
 // handle as a fresh object again, and the count moves.
 test("the engine's health tick renders no message row", async () => {
-  const { store } = mount();
+  const { store, socket } = mount();
   await screen.findByText("line 12");
+  await settled(() => socket.query.mock.calls.length);
   const before = rows.renders;
   for (let tick = 0; tick < 3; tick++) {
     act(() => {

@@ -162,8 +162,15 @@ func (p *screenProbe) do(command map[string]any) screenAnswer {
 // id, as a page that changed while it is cast does.
 func (p *screenProbe) cdpFrame(id string) screenAnswer {
 	p.t.Helper()
-	return p.do(map[string]any{"op": "cdp_frame", "jpeg_b64": p.still, "session_id": id,
-		"metadata": map[string]any{"deviceWidth": 1280, "deviceHeight": 800, "offsetTop": 0, "pageScaleFactor": 1,
+	return p.cdpFrameOf(id, b64(solid(p.t, 64, 40, color.RGBA{R: 200, G: 60, B: 40, A: 255})), 1)
+}
+
+// cdpFrameOf has the session send a screencast frame of session id showing
+// jpeg, base64, of the 1280 by 800 page at scale.
+func (p *screenProbe) cdpFrameOf(id, jpeg string, scale float64) screenAnswer {
+	p.t.Helper()
+	return p.do(map[string]any{"op": "cdp_frame", "jpeg_b64": jpeg, "session_id": id,
+		"metadata": map[string]any{"deviceWidth": 1280, "deviceHeight": 800, "offsetTop": 0, "pageScaleFactor": scale,
 			"timestamp": 1764000000.25}})
 }
 
@@ -238,6 +245,30 @@ func TestAStillPageGoesQuietOnceCast(t *testing.T) {
 			f != 2 || s != 1 || st != 0 {
 			t.Errorf("twenty slots on, the still page had %d captures, %d frames sent, %d starts and %d stops, want "+
 				"2, 2, 1 and 0", c, f, s, st)
+		}
+	})
+}
+
+// A STILL PAGE DRAWN AGAIN STAYS CAST: a screencast frame alike its start's
+// first, as a scaled capture's undone emulation draws late on a busy page, is
+// acknowledged and changes nothing; one of the same bytes at another scale
+// is a change. On the probe's clock, on each Node.
+//
+// Mutation: read every frame after the first as a change.
+func TestAStillPageDrawnAgainStaysCast(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := screenOn(t, env, browser.WatchFPS)
+		slot := p.cast()
+		p.cdpFrameOf("again", p.still, 1)
+		p.advance(3 * slot)
+		if c, f, st := p.count("captured"), len(p.forwarded()), p.count("stopped"); !p.last.acked("again") ||
+			c != 2 || f != 2 || st != 0 {
+			t.Fatalf("a frame alike the first made %d captures, %d frames sent and %d stops (acknowledged %t), "+
+				"want 2, 2 and 0, acknowledged", c, f, st, p.last.acked("again"))
+		}
+		if p.cdpFrameOf("zoomed", p.still, 2); p.count("stopped") != 1 {
+			t.Errorf("a frame of the same bytes at another scale stopped the screencast %d times, want once",
+				p.count("stopped"))
 		}
 	})
 }

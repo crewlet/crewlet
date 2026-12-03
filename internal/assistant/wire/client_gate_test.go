@@ -125,7 +125,6 @@ func TestTheDashboardBoundsTheAssistantAtTheEnginesLimits(t *testing.T) {
 		"ASSISTANT_PLAN_LABEL_OPEN":             wire.PlanLabelOpen,
 		"ASSISTANT_PLAN_LABEL_AUTO":             wire.PlanLabelAuto,
 		"ASSISTANT_PLAN_LABEL_GUIDE":            wire.PlanLabelGuide,
-		"ASSISTANT_PLAN_LABEL_PROCEED":          wire.PlanLabelProceed,
 		"ASSISTANT_PLAN_LABEL_CONTINUE":         wire.PlanLabelContinue,
 		"ASSISTANT_PLAN_LABEL_RETRY":            wire.PlanLabelRetry,
 		"ASSISTANT_PLAN_LABEL_REOPEN":           wire.PlanLabelReopen,
