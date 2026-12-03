@@ -282,7 +282,7 @@ func withoutRuns(entries []historyEntry, runs []uuid.UUID) []historyEntry {
 	out := slices.Clone(entries)
 	for i, e := range out {
 		if slices.Contains(runs, e.Turn) {
-			out[i] = historyEntry{Turn: e.Turn, Role: e.Role}
+			out[i] = historyEntry{Turn: e.Turn, Role: e.Role, Run: e.Run}
 		}
 	}
 	return out

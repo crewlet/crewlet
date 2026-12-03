@@ -655,8 +655,8 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	if browser != nil {
 		earlier = withoutRuns(earlier, browser.Earlier)
 	}
-	t.used(historyApps(earlier))
 	summary := summaryOf(history, ts.Person)
+	t.used(historyApps(earlier, summary))
 	if summary != nil {
 		t.used(summary.Apps)
 	}
@@ -818,6 +818,10 @@ func proposalStates(t assistantdomain.Transcript) map[uuid.UUID]wire.ProposalSta
 func historyEntries(t assistantdomain.Transcript, reader iam.Principal) []historyEntry {
 	summaries := map[uuid.UUID][]string{}
 	apps := map[uuid.UUID][]string{}
+	runs := map[uuid.UUID]bool{}
+	for _, row := range t.Turns {
+		runs[row.ID] = row.Browser != nil
+	}
 	for _, c := range t.Cards {
 		card, visible := cards.Visible(c.Apps, c.Card, reader)
 		if card.Plan != nil {
@@ -838,16 +842,20 @@ func historyEntries(t assistantdomain.Transcript, reader iam.Principal) []histor
 	for _, m := range t.Messages {
 		m = shownMessage(m, reader)
 		out = append(out, historyEntry{Turn: m.Turn, Role: m.Role, Text: m.Text, Cards: summaries[m.ID],
-			Apps: append(slices.Clone(m.Apps), apps[m.ID]...)})
+			Apps: append(slices.Clone(m.Apps), apps[m.ID]...), Run: runs[m.Turn]})
 	}
 	return out
 }
 
-// historyApps are the apps of the history a turn's prompt carries (its last
-// [HistoryMessages] entries): what the turn knows before it reads anything.
-func historyApps(entries []historyEntry) []string {
+// historyApps are the apps of the history a turn's prompt carries past its
+// summary ([historyWindow]): what the turn knows before it reads anything.
+func historyApps(entries []historyEntry, summary *historySummary) []string {
+	from := 0
+	if summary != nil {
+		from = summary.Through
+	}
 	var out []string
-	for _, e := range entries[max(0, len(entries)-HistoryMessages):] {
+	for _, e := range historyWindow(entries, from).Shown {
 		out = append(out, e.Apps...)
 	}
 	return out

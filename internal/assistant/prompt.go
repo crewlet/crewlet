@@ -26,7 +26,7 @@ import (
 //  2. [provenance.StandingInstruction], the one sentence about fences.
 //  3. The company: its name, its clock's zone and today on it (ADR-0018).
 //  4. The person and what they may propose, then [instructionsBlock].
-//  5. The last [HistoryMessages] messages, each card a one-line summary.
+//  5. The history window ([historyWindow]), each card a one-line summary.
 //  6. The question, after the page context fenced under the turn's boundary
 //     (source `page_context`, trust colleague: a screen's labels are names
 //     other people chose). It is not in the system prompt: it changes every
@@ -299,6 +299,8 @@ type historyEntry struct {
 	Apps []string
 	// Cards are the one-line summaries of the cards shown with it.
 	Cards []string
+	// Run says a plan step's run in the browser wrote it ([historyWindow]).
+	Run bool
 }
 
 // buildMessages is the turn's conversation as the loop starts it.
@@ -436,22 +438,23 @@ func attachmentsBlock(files []wire.FileRef, readsImages bool) string {
 }
 
 // historyMessages is block 5: the summary of the conversation's first messages
-// where one is usable, then its last [HistoryMessages] messages, each card as
-// its one-line summary, and any older ones the summary does not cover counted.
+// where one is usable, then its window ([historyWindow]), each card as its
+// one-line summary, and any older ones the summary does not cover counted.
 func historyMessages(history []historyEntry, summary *historySummary) []llm.Message {
 	var out []llm.Message
+	from := 0
 	if summary != nil && summary.Through <= len(history) {
 		out = append(out, llm.Message{Role: llm.RoleUser, Content: fmt.Sprintf(
 			"(A summary you wrote of this conversation's first %d messages, which are "+
 				"not shown:)\n%s", summary.Through, summary.Text)})
-		history = history[summary.Through:]
+		from = summary.Through
 	}
-	if omitted := len(history) - HistoryMessages; omitted > 0 {
+	w := historyWindow(history, from)
+	if w.Omitted > 0 {
 		out = append(out, llm.Message{Role: llm.RoleUser, Content: fmt.Sprintf(
-			"(%d earlier messages of this conversation are not shown.)", omitted)})
-		history = history[omitted:]
+			"(%d earlier messages of this conversation are not shown.)", w.Omitted)})
 	}
-	for _, h := range history {
+	for _, h := range w.Shown {
 		role := llm.RoleUser
 		if h.Role == wire.RoleAssistant {
 			role = llm.RoleAssistant

@@ -56,6 +56,13 @@ const (
 	// Older turns are named by count only.
 	HistoryMessages = 12
 
+	// HistoryRunMessages is how many messages of plan steps' browser runs
+	// ride along inside that window without counting against it: six, the
+	// newest run's question and closing words with room for the two before
+	// it, so a follow-up reads what a run just said while a plan of many
+	// browser steps never crowds the person's exchanges out.
+	HistoryRunMessages = 6
+
 	// RunningTurnsPerPerson is how many turns one person may have running
 	// at once across their conversations: two, so one person never holds
 	// the model's slots for everybody else. Past it: 429 assistant_busy.
