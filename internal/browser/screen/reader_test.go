@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/holderask"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -684,48 +686,42 @@ func TestTheQueryTakesNoLeaseAndNoFrame(t *testing.T) {
 	})
 }
 
-// THE HOLDER THE SEAT'S LEASE NAMES DECIDES, AND A MOVE IS FOLLOWED: another
-// process of the holder's node, answering moved at once, does not decide while
-// the process the lease names answers within the budget; and a holder that
-// answers moved, its seat's lease now naming another incarnation, is followed
-// there, the new holder asked within what is left of the same budget.
+// THE VIEW'S MESSAGES TELL THE ASKING LOOP WHAT THEY CARRY
+// (internal/browser/holderask): a request is about its seat and run, and
+// takes every member of a binding, the rest kept; a reply names its version,
+// the incarnation that sent it, its answer and why; and read as another
+// build's, it keeps only its version, request and holder, undeclared, saying
+// why.
 //
-// Mutations, each red: take the first reply believed, whichever process sent
-// it, and the read is owner_silent; ask once and never again, and the moved
-// seat is owner_silent.
-func TestTheHolderTheSeatsLeaseNamesDecidesAndAMoveIsFollowed(t *testing.T) {
+// Mutations, each red: name the launch for the seat; leave the wait unbound;
+// name no holder in a reply, so another process's answer passes for the
+// incarnation's; drop why; keep another build's view.
+func TestTheViewsMessagesTellTheAskingLoopWhatTheyCarry(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		broker := memory.NewBroker()
-		leases := &seatLease{owner: viewOwner}
-		named := serveHolder(t, broker, viewOwner, func(viewRequest) *viewReply {
-			// THE PROCESS THE LEASE NAMES answers after its node's other
-			// process, which the bubble's clock orders exactly.
-			time.Sleep(askBudget / 4)
-			return &viewReply{Answer: answerReady, Hub: "hub-1", N: 1, View: &View{Outcome: OutcomeReady}}
-		})
-		serveHolder(t, broker, "node-b:another-process", says(answerMoved, nil))
-		r := newReader(t, broker, leases)
-		query := ViewQuery{Run: runOf(sandbox.StatusRunning, readyBrowser(158)), Found: true, TurnID: "turn-1",
-			LaunchID: uuid.MustParse(job), Viewer: uuid.New()}
-		if st, err := r.View(t.Context(), query); err != nil || st.Outcome != OutcomeReady {
-			t.Errorf("a read answered moved by another process of the holder's node was %s, %v; want the "+
-				"named process's ready", st.Outcome, err)
-		}
-
-		const next = "node-c:3e8a1f20-0000-4000-8000-0000000000c1"
-		time.Sleep(readReuse)
-		named.answering(func(viewRequest) *viewReply {
-			leases.set(next)
-			return &viewReply{Answer: answerMoved}
-		})
-		moved := serveHolder(t, broker, next, says(answerReady, &View{Outcome: OutcomeReady}))
-		if st, err := r.View(t.Context(), query); err != nil || st.Outcome != OutcomeReady {
-			t.Errorf("a read of a seat moving to %s was %s naming %q, %v; want the new holder's ready", next,
-				st.Outcome, st.Node, err)
-		}
-		if got := len(moved.requests()); got != 1 {
-			t.Errorf("the seat's new holder was asked %d times, want once", got)
-		}
-	})
+	q := viewRequest{Node: viewAsker, Seat: viewSeat, TurnID: "turn-1", LaunchID: uuid.MustParse(job),
+		Mode: modeWatch, Order: 7, Watchers: []Watcher{{Person: uuid.New(), Name: "kim"}}, More: 2}
+	if seat, turn := q.About(); seat != viewSeat || turn != "turn-1" {
+		t.Errorf("a request is about seat %s and run %q, want %s and turn-1", seat, turn, viewSeat)
+	}
+	deadline := time.Date(2026, time.December, 4, 9, 0, 0, 0, time.UTC)
+	want := q
+	want.V, want.ID, want.Deadline, want.BudgetMS, want.Holder = FleetWireVersion, "request-1", deadline, 1501,
+		viewOwner
+	if got := q.Bound(holderask.Binding{V: FleetWireVersion, ID: "request-1", Deadline: deadline,
+		BudgetMS: 1501, Holder: viewOwner}); !reflect.DeepEqual(got, want) {
+		t.Errorf("a request bound is %+v, want %+v", got, want)
+	}
+	invalid := viewReply{V: FleetWireVersion, Request: "request-1", Holder: viewOwner, Answer: answerInvalid,
+		Why: "more watchers than the bound"}
+	if said := invalid.Said(); said != (holderask.Said{V: FleetWireVersion, Holder: viewOwner,
+		Answer: holderask.Invalid, Why: "more watchers than the bound"}) {
+		t.Errorf("a reply tells the loop %+v; want its version, holder, answer and why", said)
+	}
+	newer := viewReply{V: FleetWireVersion + 1, Request: "request-1", Holder: viewOwner, Answer: answerReady,
+		Hub: "hub-1", N: 3, View: &View{Outcome: OutcomeReady}}
+	if got := newer.Foreign("another build's"); !reflect.DeepEqual(got, viewReply{V: FleetWireVersion + 1,
+		Request: "request-1", Holder: viewOwner, Answer: answerUndeclared, Why: "another build's"}) {
+		t.Errorf("another build's reply reads %+v; want its version, request and holder alone, undeclared, "+
+			"saying why", got)
+	}
 }
