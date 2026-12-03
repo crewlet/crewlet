@@ -115,7 +115,7 @@ func (s *surface) AnnotationsOf(name string) mcp.Annotations {
 	}
 	switch tool.Kind {
 	case catalog.KindRead, catalog.KindDocs, catalog.KindNavigate, catalog.KindOutside, catalog.KindPlan,
-		catalog.KindBrief:
+		catalog.KindBrief, catalog.KindRecall:
 		return mcp.Annotations{ReadOnly: mcp.Yes, Destructive: mcp.No}
 	}
 	return mcp.Annotations{ReadOnly: mcp.No, Destructive: mcp.No}
@@ -172,6 +172,8 @@ func (s *surface) Execute(ctx context.Context, call llm.ToolCall) (toolloop.Tool
 		return s.answerBrief(ctx, tool, call.Arguments)
 	case catalog.KindBrowser:
 		return s.browse(ctx, tool, call.Arguments)
+	case catalog.KindRecall:
+		return s.recall(ctx, tool, call.Arguments)
 	}
 	return failed(mcp.RefusalInternalError, "This tool cannot be used here."), nil
 }

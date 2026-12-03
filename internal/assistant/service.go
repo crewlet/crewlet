@@ -220,7 +220,8 @@ func New(d Deps) (*Service, error) {
 const turnRateScope = "assistant.turn"
 
 // offeredTools is what a turn of person may call: the catalogue's offer, or a
-// brief's reads, with the web where the company reads it.
+// brief's reads, with the web where the company reads it and its own
+// conversation's earlier messages.
 func (s *Service) offeredTools(person iam.Principal, acts []string, briefing bool) []catalog.Tool {
 
 	offered := s.catalogue.Offered(person, acts)
@@ -228,7 +229,7 @@ func (s *Service) offeredTools(person iam.Principal, acts []string, briefing boo
 	if briefing {
 		tools = briefTools(offered)
 	} else {
-		tools = s.withWeb(offered)
+		tools = append(s.withWeb(offered), catalog.RecallTool())
 	}
 	return tools
 }

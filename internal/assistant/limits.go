@@ -122,6 +122,17 @@ const (
 	LedgerEvents = 40
 	LedgerBytes  = 6 << 10
 
+	// RecallPageMessages, RecallPageBytes and RecallMessageBytes bound one
+	// page of read_conversation: twenty messages, each cut at four
+	// kibibytes (about a thousand tokens, room for a long answer), in eleven
+	// kibibytes of words. Each message's fence and heading add up to about
+	// 250 bytes, so a whole page stays inside the [ModelResultBytes] a tool
+	// result is cut to, and its closing line saying where to read on is
+	// never the part cut.
+	RecallPageMessages = 20
+	RecallPageBytes    = 11 << 10
+	RecallMessageBytes = 4 << 10
+
 	// SummaryBatch is how many messages past the history window a conversation
 	// gathers before they are folded into its summary: a call every few turns.
 	SummaryBatch = 8
