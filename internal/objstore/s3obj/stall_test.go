@@ -695,6 +695,12 @@ func pacedRelay(t *testing.T, target string, rate int64) (string, func() time.Ti
 			if err != nil {
 				return
 			}
+			// THE LINK TAKES THE NODE'S BYTES AT ITS PACE: a receive buffer the
+			// kernel grew would acknowledge megabytes ahead of it, and the
+			// write's last seconds would show the watch no movement at all.
+			if tc, ok := in.(*net.TCPConn); ok {
+				_ = tc.SetReadBuffer(int(max(rate/20, 1<<10)))
+			}
 			out, err := net.Dial("tcp", target)
 			if err != nil || !track(in) || !track(out) {
 				_ = in.Close()

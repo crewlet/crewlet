@@ -1142,6 +1142,11 @@ type bottleneck struct {
 	queue []segment
 	// more is signalled whenever bytes are queued.
 	more chan struct{}
+
+	// woke, where a case sets it, runs once each piece's crossing time is
+	// up, before the piece is carried: a case sleeps in it, in a bubble, as a
+	// loaded runtime wakes the pacer late.
+	woke func()
 }
 
 // flow is one connection's direction on a shared pacer.
@@ -1284,17 +1289,18 @@ func (f *flow) enqueue(p []byte) {
 	}
 }
 
-// take is the next piece the pacer carries and whose it is, waiting for one;
-// false once done is closed.
-func (b *bottleneck) take(done <-chan struct{}) (*flow, []byte, bool) {
+// take is the next piece the pacer carries and whose it is, waiting for one,
+// and whether it had to wait (the link was idle); false once done is closed.
+func (b *bottleneck) take(done <-chan struct{}) (f *flow, piece []byte, idle, ok bool) {
 	for {
 		if f, piece := b.next(); f != nil {
-			return f, piece, true
+			return f, piece, idle, true
 		}
+		idle = true
 		select {
 		case <-b.more:
 		case <-done:
-			return nil, nil, false
+			return nil, nil, idle, false
 		}
 	}
 }
@@ -1336,9 +1342,15 @@ func (b *bottleneck) next() (*flow, []byte) {
 // run carries what the pacer has queued, a piece at a time at its rate, each
 // held back first for as long as hold says where it is not nil, until done is
 // closed.
+//
+// ON THE LINK'S OWN TIMELINE: a piece is due its crossing time after the one
+// before it, so a wakeup the runtime delivers late is made up by the pieces
+// behind it rather than lost, and a loaded machine does not slow the link
+// below its rate. An idle or held link starts the timeline again from now.
 func (b *bottleneck) run(done <-chan struct{}, hold func() time.Duration) {
+	var due time.Time
 	for {
-		f, piece, ok := b.take(done)
+		f, piece, idle, ok := b.take(done)
 		if !ok {
 			return
 		}
@@ -1351,14 +1363,24 @@ func (b *bottleneck) run(done <-chan struct{}, hold func() time.Duration) {
 					late.Stop()
 					return
 				}
+				idle = true
 			}
 		}
-		crossing := time.NewTimer(time.Duration(len(piece)) * time.Second / time.Duration(b.rate)) //fixedwait:simulated a bottleneck carrying every connection's bytes at its rate
-		select {
-		case <-crossing.C:
-		case <-done:
-			crossing.Stop()
-			return
+		if idle || due.IsZero() {
+			due = time.Now()
+		}
+		due = due.Add(time.Duration(len(piece)) * time.Second / time.Duration(b.rate))
+		if wait := time.Until(due); wait > 0 { //fixedwait:measure the instant the link's timeline carries a piece at, which a late wakeup does not move
+			crossing := time.NewTimer(wait) //fixedwait:simulated a bottleneck carrying every connection's bytes at its rate
+			select {
+			case <-crossing.C:
+			case <-done:
+				crossing.Stop()
+				return
+			}
+		}
+		if b.woke != nil {
+			b.woke()
 		}
 		b.carried(f, piece)
 	}

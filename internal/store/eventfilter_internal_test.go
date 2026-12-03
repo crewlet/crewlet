@@ -315,17 +315,7 @@ func TestTheCustodyReadsSeekTheLogByIdentity(t *testing.T) {
 	// THE KEPT ROWS PROBE THE IN-FLIGHT KEY FROM EACH ROW NAMED, never read
 	// the in-flight table whole: a coordination outage leaves tens of
 	// thousands of identities there, and every fleet read asks this.
-	plan := planOf(t, db, kept, keptArgs)
-	if !strings.Contains(plan, "SEARCH u USING COVERING INDEX") {
-		t.Errorf("the kept rows: the plan is %q — it does not probe the in-flight key "+
-			"from the rows named", plan)
-	}
-	for _, step := range strings.Split(plan, "\n") {
-		if strings.HasPrefix(step, "SCAN u") || strings.HasPrefix(step, "SCAN custody_unsettled_rows") {
-			t.Errorf("the kept rows: the plan is %q — step %q reads the in-flight table "+
-				"whole", plan, step)
-		}
-	}
+	probesInFlightPerRow(t, "the kept rows", planOf(t, db, kept, keptArgs))
 }
 
 // A LOOKUP BY ID SEEKS THE ID INDEX, and only the id index.

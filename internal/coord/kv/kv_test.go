@@ -80,6 +80,33 @@ func embeddedServer(t testing.TB) (*server.Server, *nats.Conn) {
 // bucketSeq gives every store its own set of buckets.
 var bucketSeq atomic.Int64
 
+// dropAtEnd removes every bucket named under prefix once t ends. A suite that
+// opens a fresh store per case on one broker otherwise leaves every case's
+// buckets there, and the broker walks every stream it holds to create the
+// next one, so the suite's cost grows with the square of its cases.
+func dropAtEnd(t testing.TB, client jetstream.JetStream, prefix string) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx := context.Background()
+		names := client.StreamNames(ctx)
+		var mine []string
+		for name := range names.Name() {
+			if strings.HasPrefix(name, "KV_"+prefix+"_") {
+				mine = append(mine, name)
+			}
+		}
+		if err := names.Err(); err != nil {
+			t.Errorf("list the buckets under %s: %v", prefix, err)
+			return
+		}
+		for _, name := range mine {
+			if err := client.DeleteStream(ctx, name); err != nil {
+				t.Errorf("remove %s: %v", name, err)
+			}
+		}
+	})
+}
+
 func openStore(t *testing.T, nc *nats.Conn, ttl time.Duration) *Store {
 	t.Helper()
 	return openStoreVia(t, jsOf(nc), InProcess, ttl)
@@ -123,9 +150,11 @@ func TestContract(t *testing.T) {
 			return suffix == leasesSuffix || suffix == dutiesSuffix || suffix == epochsSuffix
 		})
 	})
+	admin := jsOf(nc)
 	coordtest.Run(t, func(t *testing.T) coord.Backend {
 		prefix := fmt.Sprintf("t%d", bucketSeq.Add(1))
-		s := openStoreAt(t, jsOf(nc), InProcess, coordtest.LongTTL, prefix)
+		dropAtEnd(t, admin, prefix)
+		s := openStoreAt(t, admin, InProcess, coordtest.LongTTL, prefix)
 		written.observe(t, prefix, s)
 		return s
 	})
@@ -491,13 +520,15 @@ func TestUngatedClaimsDoNotScanTheFleet(t *testing.T) {
 // fall to the runs' rest.
 func TestFleetContract(t *testing.T) {
 	t.Parallel()
-	srv, _ := embeddedServer(t)
+	srv, nc := embeddedServer(t)
 	written := recordKeyWrites(t, srv)
 	t.Cleanup(func() {
 		written.check(t, func(suffix string) bool { return suffix != nodeStatusSuffix })
 	})
+	admin := jsOf(nc)
 	coordtest.RunFleet(t, func(t *testing.T) func() coord.Fleet {
 		prefix := fmt.Sprintf("f%d", bucketSeq.Add(1))
+		dropAtEnd(t, admin, prefix)
 		return func() coord.Fleet {
 			nc, err := nats.Connect("", nats.InProcessServer(srv))
 			if err != nil {
@@ -525,9 +556,12 @@ func TestNodeStatusRecordContract(t *testing.T) {
 	t.Cleanup(func() {
 		written.check(t, func(suffix string) bool { return suffix == nodeStatusSuffix })
 	})
+	admin := jsOf(nc)
 	coordtest.RunNodeStatusRecords(t, func(t *testing.T) (coord.Backend, coord.NodeStatusRecords) {
 		leases, fleet := fmt.Sprintf("t%d", bucketSeq.Add(1)), fmt.Sprintf("f%d", bucketSeq.Add(1))
-		s := openStoreAt(t, jsOf(nc), InProcess, coordtest.LongTTL, leases)
+		dropAtEnd(t, admin, leases)
+		dropAtEnd(t, admin, fleet)
+		s := openStoreAt(t, admin, InProcess, coordtest.LongTTL, leases)
 		f := openFleetForTest(t, nc, fleet)
 		written.observe(t, leases, s)
 		written.observe(t, fleet, f)

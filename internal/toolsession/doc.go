@@ -32,7 +32,10 @@
 // ONE SOCKET PER HARNESS RUN, retired when the run ends. A run that outlives its
 // end — a harness killed past its grace whose relay was in a process group of its
 // own — finds its socket gone rather than the next run's calls. The socket goes
-// only after the calls running on it have returned.
+// only after the calls running on it have returned. A client's
+// subscriptions/listen is no call: it is ended as the session retires, one sent
+// after included, since the SDK's close waits for it and cancels only the ones
+// it had registered when it began.
 //
 // # What a dispatcher is handed of a call
 //

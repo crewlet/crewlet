@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -275,9 +276,27 @@ func readCut(text string, h int, cut []int) reading {
 // whole text's before the byte the refusal names.
 func checkReading(t *testing.T, name, text string, got reading) {
 	t.Helper()
-	whole := keySpans(text)
+	checkReadingOf(t, name, redactionOf(text), got)
+}
+
+// redaction is a text's whole redaction, read once for every reading of the
+// text checked against it: its keys' blocks, and Secrets of it when asked.
+type redaction struct {
+	spans   [][2]int
+	secrets func() string
+}
+
+func redactionOf(text string) redaction {
+	spans := keySpans(text)
+	return redaction{spans, sync.OnceValue(func() string { return secretsOver(text, spans) })}
+}
+
+// checkReadingOf is [checkReading] against the text's whole redaction.
+func checkReadingOf(t *testing.T, name string, of redaction, got reading) {
+	t.Helper()
+	whole := of.spans
 	if got.err == nil {
-		if want := Secrets(text); got.out != want {
+		if want := of.secrets(); got.out != want {
 			t.Errorf("%s: Close answered nil, and the stream wrote another text than Secrets %s", name, parted(got.out, want))
 		}
 		if !slices.Equal(got.blocks, whole) {
@@ -321,7 +340,7 @@ func TestNoTextHoldsAStreamPastItsWindowsAndItsHold(t *testing.T) {
 	t.Parallel()
 	boundText, boundEntries := streamBound()
 	const h = 128 << 10
-	check := func(name string, hold int, got reading) {
+	check := func(t *testing.T, name string, hold int, got reading) {
 		t.Helper()
 		text := boundText - lagBytes() + hold
 		switch {
@@ -337,28 +356,35 @@ func TestNoTextHoldsAStreamPastItsWindowsAndItsHold(t *testing.T) {
 	// a run of each kind, blanks, a collapsed text, and claims the
 	// password's reader decides past a run.
 	each := []string{"a1", "a3", "a5", "a6", "b1", "b2", "b3", "c1", "c6", "d1", "e1", "f3", "g1", "g2", "hc1", "hc3", "p1", "pb1", "pc1", "pd2"}
+	// Each shape is its own subtest, run beside the others.
 	short, long := holdShapes(640<<10), holdShapes(1<<20)
 	for i := range short {
 		if !slices.Contains(each, short[i].name[:strings.IndexByte(short[i].name, ' ')]) {
 			continue
 		}
-		a := readHolding(short[i].text(), h, nil, 0)
-		b := readHolding(long[i].text(), h, nil, 0)
-		check(short[i].name+", a run of 640 KiB", h, a)
-		check(long[i].name+", a run of 1 MiB", h, b)
-		if b.keysMost > a.keysMost+pieceBytes {
-			t.Errorf("%s: the keys' stage held %d KiB with a run of 640 KiB and %d KiB with one of 1 MiB, growing with the run", short[i].name, a.keysMost>>10, b.keysMost>>10)
-		}
+		t.Run(short[i].name, func(t *testing.T) {
+			t.Parallel()
+			a := readHolding(short[i].text(), h, nil, 0)
+			b := readHolding(long[i].text(), h, nil, 0)
+			check(t, short[i].name+", a run of 640 KiB", h, a)
+			check(t, long[i].name+", a run of 1 MiB", h, b)
+			if b.keysMost > a.keysMost+pieceBytes {
+				t.Errorf("%s: the keys' stage held %d KiB with a run of 640 KiB and %d KiB with one of 1 MiB, growing with the run", short[i].name, a.keysMost>>10, b.keysMost>>10)
+			}
+		})
 	}
 	if holdBytes() != lagBytes() {
 		t.Errorf("the stream decides a window once the text has run %d bytes past it, where the figure counts the claims' lag of %d", holdBytes(), lagBytes())
 	}
 	for _, s := range holdShapes(lagBytes() + 2<<20) {
 		if strings.HasPrefix(s.name, "a1 ") {
-			text := s.text()
-			got := readHolding(text, holdBytes(), nil, 0)
-			check(s.name+", a run past the hold", lagBytes(), got)
-			t.Logf("%s (%d KiB): the keys' stage held at most %d KiB, every stage %d KiB", s.name, len(text)>>10, got.keysMost>>10, got.most.text>>10)
+			t.Run(s.name+", past the hold", func(t *testing.T) {
+				t.Parallel()
+				text := s.text()
+				got := readHolding(text, holdBytes(), nil, 0)
+				check(t, s.name+", a run past the hold", lagBytes(), got)
+				t.Logf("%s (%d KiB): the keys' stage held at most %d KiB, every stage %d KiB", s.name, len(text)>>10, got.keysMost>>10, got.most.text>>10)
+			})
 		}
 	}
 }
@@ -687,23 +713,29 @@ func waitMore(k *keyStage) {
 func TestWhetherAStreamDecidesEarlyIsItsTextsAlone(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(1170, 43))
+	// Each shape is its own subtest, run beside the others, its cuts drawn
+	// before it runs.
 	alike := func(name, text string, hold int) {
-		t.Helper()
-		first := readHolding(text, hold, nil, 0)
-		if first.early == 0 {
-			t.Errorf("%s at a hold of %d KiB: no window decided early, so how it is cut decides nothing here", name, hold>>10)
-		}
-		for _, most := range []int{7 << 10, 100 << 10} {
-			got := readHolding(text, hold, r, most)
-			if got.out != first.out || fmt.Sprint(got.err) != fmt.Sprint(first.err) || !slices.Equal(got.decidedAt, first.decidedAt) {
-				t.Errorf("%s at a hold of %d KiB, in pieces of at most %d bytes: windows decided early with %v of the text handed, and %v, where in pieces of 64 KiB with %v, and %v", name, hold>>10, most, got.decidedAt, got.err, first.decidedAt, first.err)
+		mosts := []int{7 << 10, 100 << 10}
+		cut := [][]int{cuts(r, len(text), mosts[0]), cuts(r, len(text), mosts[1])}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			first := readHolding(text, hold, nil, 0)
+			if first.early == 0 {
+				t.Errorf("%s at a hold of %d KiB: no window decided early, so how it is cut decides nothing here", name, hold>>10)
 			}
-			for _, at := range got.decidedAt {
-				if at%pieceBytes != 0 && at != len(text) {
-					t.Errorf("%s at a hold of %d KiB, in pieces of at most %d bytes: a window decided early with %d bytes of the text handed, no offset a piece ends at", name, hold>>10, most, at)
+			for i, most := range mosts {
+				got := readCut(text, hold, cut[i])
+				if got.out != first.out || fmt.Sprint(got.err) != fmt.Sprint(first.err) || !slices.Equal(got.decidedAt, first.decidedAt) {
+					t.Errorf("%s at a hold of %d KiB, in pieces of at most %d bytes: windows decided early with %v of the text handed, and %v, where in pieces of 64 KiB with %v, and %v", name, hold>>10, most, got.decidedAt, got.err, first.decidedAt, first.err)
+				}
+				for _, at := range got.decidedAt {
+					if at%pieceBytes != 0 && at != len(text) {
+						t.Errorf("%s at a hold of %d KiB, in pieces of at most %d bytes: a window decided early with %d bytes of the text handed, no offset a piece ends at", name, hold>>10, most, at)
+					}
 				}
 			}
-		}
+		})
 	}
 	each := []string{"a1", "b1", "c1", "d4", "e1", "g1", "gd1", "hc5", "p1", "pb1", "pc1"}
 	for _, s := range holdShapes(768 << 10) {

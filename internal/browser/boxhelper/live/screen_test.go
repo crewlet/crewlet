@@ -29,13 +29,14 @@ func cycle(n int, last rgb) []string {
 // and so cast, paints forty colours as fast as it can and stops on a last,
 // first as soon as it is cast and then once it has been still past a slot,
 // two of the box's own title reads on, as a page at rest is clicked; each
-// time a capture showing the last colour reaches relay.sock, since a change
+// time a frame showing the last colour reaches relay.sock, since a change
 // stops the screencast and opens the slot, and the captures after it are
-// sent until two agree. On each pin, each with its Node.
+// sent until two agree: a capture, or the first frame of a screencast that
+// two captures agreeing mid-paint started. On each pin, each with its Node.
 //
 // Mutations, each red: read no screencast frame after a start's first as a
-// change (the screencast stands, and the last colour is never captured);
-// open no slot on a change (after the still stretch nothing captures).
+// change (the screencast stands, and the last colour is never sent); open no
+// slot on a change (after the still stretch nothing captures).
 func TestTheLastPicturePaintedAlwaysReachesTheRelay(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		s := newSite(t, map[string]string{"/": paintPage})
@@ -43,23 +44,26 @@ func TestTheLastPicturePaintedAlwaysReachesTheRelay(t *testing.T) {
 		w.relay.AckEach()
 		w.relay.Watch(true, browser.WatchFPS)
 		w.nextFrame(t, "the opening capture", anyFrame)
+		cast := false
 		for _, paints := range []struct {
 			name, when string
 			still      bool
 			last       rgb
 		}{{"soon", "as soon as it is cast", false, magenta}, {"still", "once still past a slot", true, yellow}} {
-			w.nextFrame(t, "the still page cast", func(f browser.FrameMeta, _ []byte) bool {
-				return f.Capture == browser.CaptureScreencast
-			})
+			if !cast {
+				w.nextFrame(t, "the still page cast", func(f browser.FrameMeta, _ []byte) bool {
+					return f.Capture == browser.CaptureScreencast
+				})
+			}
 			if paints.still {
 				titled(t, w, "Still 0")
 				titled(t, w, "Still 1")
 			}
 			paint(t, w.model, s, paints.name, cycle(40, paints.last)...)
-			w.nextFrame(t, "the last colour painted "+paints.when+", as a capture",
-				func(f browser.FrameMeta, frame []byte) bool {
-					return f.Capture == browser.CaptureScreenshot && shows(t, frame, paints.last)
-				})
+			f, _ := w.nextFrame(t, "the last colour painted "+paints.when, func(_ browser.FrameMeta, frame []byte) bool {
+				return shows(t, frame, paints.last)
+			})
+			cast = f.Capture == browser.CaptureScreencast
 		}
 	})
 }

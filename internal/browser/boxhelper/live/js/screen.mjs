@@ -3,8 +3,8 @@
 // changes it takes one capture a slot, sent unless it shows what the capture
 // before it did; once two agree a screencast stands watch over the still
 // page, which costs nothing while nothing changes: its first frame, the page
-// as it is, is sent, and any later frame, or a resize, stops it, and the
-// captures take over, the first sent whatever it shows. A capture never runs
+// as it is, is sent, and any later frame showing anything else, or a resize,
+// stops it, and the captures take over, the first sent whatever it shows. A capture never runs
 // beside its page's screencast. internal/browser/boxhelper/live's package
 // doc carries the argument.
 
@@ -73,7 +73,7 @@ export class Screen {
     if (this.run !== undefined) this.stop(this.run)
     if (record === undefined) return
     const run = { record, session: record.session, stops: [], last: undefined, held: undefined, failed: false,
-      capturing: false, casting: false, fresh: false }
+      capturing: false, casting: false, fresh: false, opened: undefined }
     this.run = run
     run.stops.push(on(run.session, "Page.screencastFrame", guarded(this.log, "screen_failed", (f) => this.frame(run, f))))
     run.stops.push(on(run.session, "Page.frameResized", guarded(this.log, "screen_failed", () => this.resized(run))))
@@ -215,16 +215,19 @@ export class Screen {
   // comes. A start's first is the page as it is, held for its slot once its
   // bytes are a JPEG the hub takes and its metadata within the wire's
   // bounds; past the byte bound it is dropped, since its replacement would
-  // be a capture beside the screencast. Any later frame is a change; one
+  // be a capture beside the screencast. A later frame is a change unless it
+  // is alike the first: a scaled capture's emulation, undone after it
+  // answers, can draw the still page again once the screencast runs. One
   // that comes once the screencast is stopping starts nothing.
   frame(run, f) {
     this.chromiumAck(run.session, f?.sessionId)
     if (this.run !== run || !run.casting) return
-    if (!run.fresh) return this.changed(run)
-    run.fresh = false
     const jpeg = Buffer.from(String(f?.data ?? ""), "base64")
-    if (jpeg.length > this.frames.max_bytes) return this.log("frame_oversize", { bytes: jpeg.length })
     const m = f?.metadata
+    if (!run.fresh) return alikeFrame(jpeg, m, run.opened) ? undefined : this.changed(run)
+    run.fresh = false
+    run.opened = { jpeg, metadata: m }
+    if (jpeg.length > this.frames.max_bytes) return this.log("frame_oversize", { bytes: jpeg.length })
     const at = typeof m?.timestamp === "number" && m.timestamp > 0 ? Math.round(m.timestamp * 1000) : this.clock.now()
     const meta = this.within(jpeg, {
       at_ms: at,
@@ -318,6 +321,15 @@ export class Screen {
       this.log("screen_failed", { call: "ack", error: describe(err) }),
     )
   }
+}
+
+// alikeFrame is whether a screencast frame shows what the start's first did:
+// the same bytes, of a page of the same size, offset and scale.
+function alikeFrame(jpeg, m, opened) {
+  if (opened === undefined || !jpeg.equals(opened.jpeg)) return false
+  return ["deviceWidth", "deviceHeight", "offsetTop", "pageScaleFactor"].every((k) =>
+    Object.is(m?.[k], opened.metadata?.[k]),
+  )
 }
 
 // alike is whether shot shows what last did: the same bytes, of a page of

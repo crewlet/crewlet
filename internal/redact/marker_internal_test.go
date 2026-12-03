@@ -193,22 +193,28 @@ func TestAMarkerIsRedactedAlikeAtEveryByteAStepCanEndBesideIt(t *testing.T) {
 		for _, at := range []int{stageAdvance, stageStep} {
 			for d := -2; d <= 1; d++ {
 				for _, n := range []int{stageStep - 1, stageStep + 2} {
+					// Each text is its own subtest, run beside the others,
+					// its cuts drawn before it runs.
 					text := block + filler[:at+d-len(block)] + shape(n) + block + testEnd + "\n" + filler
-					want := Secrets(text)
-					if got := staged(text); got != want {
-						t.Fatalf("%s, %d bytes before it and a run of %d: the stages wrote another redaction than the passes over it whole %s", name, at+d, n, parted(got, want))
-					}
-					var out bytes.Buffer
-					s := NewStream(&out)
-					for i := 0; i < len(text); {
-						k := min(len(text)-i, 1+r.IntN(96<<10))
-						_, _ = s.Write([]byte(text[i : i+k]))
-						i += k
-					}
-					_ = s.Close()
-					if got := out.String(); got != want {
-						t.Fatalf("%s, %d bytes before it and a run of %d, cut at random: %s", name, at+d, n, parted(got, want))
-					}
+					cut := cuts(r, len(text), 96<<10)
+					t.Run(fmt.Sprintf("%s, %d bytes before it and a run of %d", name, at+d, n), func(t *testing.T) {
+						t.Parallel()
+						want := Secrets(text)
+						if got := staged(text); got != want {
+							t.Fatalf("%s, %d bytes before it and a run of %d: the stages wrote another redaction than the passes over it whole %s", name, at+d, n, parted(got, want))
+						}
+						var out bytes.Buffer
+						s := NewStream(&out)
+						i := 0
+						for _, k := range cut {
+							_, _ = s.Write([]byte(text[i : i+k]))
+							i += k
+						}
+						_ = s.Close()
+						if got := out.String(); got != want {
+							t.Fatalf("%s, %d bytes before it and a run of %d, cut at random: %s", name, at+d, n, parted(got, want))
+						}
+					})
 					checked++
 				}
 			}
@@ -288,69 +294,75 @@ func TestAClaimsStageDecidesUpToTheMarkerItHolds(t *testing.T) {
 	for _, m := range ruleMarkers() {
 		longest = max(longest, len(m))
 	}
+	// Each text is its own subtest, run beside the others, its cuts drawn
+	// before it runs.
 	for name, text := range texts {
-		want := Secrets(text)
-		var out bytes.Buffer
-		s := NewStream(&out)
-		s.observe = &keyObserver{}
-		var late []string
-		var places map[*claimSource]int
-		// held is the byte a claims stage's token may end before, which
-		// it counts while it runs rather than decides: a Google token's
-		// dot.
-		var held map[*claimSource]byte
-		s.observe.changed = func(c *claimSource, place int) {
-			if places == nil {
-				// The place of each source's stage in the table: a
-				// reader is behind every rule.
-				places = map[*claimSource]int{}
-				held = map[*claimSource]byte{}
-				i := 0
-				for st := s.p.claims; ; i++ {
-					places[st.src] = i
-					if st.r.run != nil {
-						held[st.src] = st.r.run.held
+		cut := cuts(r, len(text), 128<<10)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			want := Secrets(text)
+			var out bytes.Buffer
+			s := NewStream(&out)
+			s.observe = &keyObserver{}
+			var late []string
+			var places map[*claimSource]int
+			// held is the byte a claims stage's token may end before, which
+			// it counts while it runs rather than decides: a Google token's
+			// dot.
+			var held map[*claimSource]byte
+			s.observe.changed = func(c *claimSource, place int) {
+				if places == nil {
+					// The place of each source's stage in the table: a
+					// reader is behind every rule.
+					places = map[*claimSource]int{}
+					held = map[*claimSource]byte{}
+					i := 0
+					for st := s.p.claims; ; i++ {
+						places[st.src] = i
+						if st.r.run != nil {
+							held[st.src] = st.r.run.held
+						}
+						next, ok := st.to.(*ruleStage)
+						if !ok {
+							break
+						}
+						st = next
 					}
-					next, ok := st.to.(*ruleStage)
-					if !ok {
-						break
+					for _, rd := range s.p.claims.lastTo() {
+						if rd.mode == reads {
+							places[rd.src] = -1
+							continue
+						}
+						places[rd.src] = i + 1
 					}
-					st = next
 				}
-				for _, rd := range s.p.claims.lastTo() {
-					if rd.mode == reads {
-						places[rd.src] = -1
-						continue
-					}
-					places[rd.src] = i + 1
+				i := places[c]
+				if i < 0 {
+					return
+				}
+				bound := (i + 1) * (stageStep + pieceBytes + longest)
+				// From where the dots a token's end lies before stop.
+				from := place
+				for b := held[c]; b != 0 && from < len(text) && text[from] == b; {
+					from++
+				}
+				if by := s.p.keys.arrived - from; by >= bound && len(late) < 3 {
+					late = append(late, fmt.Sprintf("the stage %d in the table changed a claim at %d, %d bytes behind the text, past its %d", i, place, by, bound))
 				}
 			}
-			i := places[c]
-			if i < 0 {
-				return
+			at := 0
+			for _, n := range cut {
+				_, _ = s.Write([]byte(text[at : at+n]))
+				at += n
 			}
-			bound := (i + 1) * (stageStep + pieceBytes + longest)
-			// From where the dots a token's end lies before stop.
-			from := place
-			for b := held[c]; b != 0 && from < len(text) && text[from] == b; {
-				from++
+			_ = s.Close()
+			if got := out.String(); got != want {
+				t.Errorf("%s (%d KiB), cut at random: %s", name, len(text)>>10, parted(got, want))
 			}
-			if by := s.p.keys.arrived - from; by >= bound && len(late) < 3 {
-				late = append(late, fmt.Sprintf("the stage %d in the table changed a claim at %d, %d bytes behind the text, past its %d", i, place, by, bound))
+			for _, l := range late {
+				t.Errorf("%s (%d KiB): %s", name, len(text)>>10, l)
 			}
-		}
-		for at := 0; at < len(text); {
-			n := min(len(text)-at, 1+r.IntN(128<<10))
-			_, _ = s.Write([]byte(text[at : at+n]))
-			at += n
-		}
-		_ = s.Close()
-		if got := out.String(); got != want {
-			t.Errorf("%s (%d KiB), cut at random: %s", name, len(text)>>10, parted(got, want))
-		}
-		for _, l := range late {
-			t.Errorf("%s (%d KiB): %s", name, len(text)>>10, l)
-		}
+		})
 	}
 }
 
