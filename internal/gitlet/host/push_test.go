@@ -1557,58 +1557,60 @@ func TestAStaleForcedPushBesideADamagedIndexIsStale(t *testing.T) {
 func TestAnOldCommitInADamagedPackIsNoStaleUpdate(t *testing.T) {
 	t.Parallel()
 	var unchecked atomic.Int32
-	t.Run("arms", func(t *testing.T) {
-		for _, tc := range []struct {
-			name   string
-			damage func(t *testing.T, pack string, start, data int64)
-		}{
-			{"its zlib stream", func(t *testing.T, pack string, _, data int64) {
-				overwriteFile(t, pack, data+4, mangled(readAt(t, pack, data+4, 6)))
-			}},
-			{"its type", func(t *testing.T, pack string, start, _ int64) {
-				b := readAt(t, pack, start, 1)[0]
-				overwriteFile(t, pack, start, []byte{b&0x8f | 5<<4}) // type 5 is reserved
-			}},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				var l logs
-				c := newCase(t, gitlettest.SoloOptions{Logger: l.logger()}, gitlettest.Settings())
-				p := gitlettest.NewPerson(t, c.Fleet, "ceo")
-				work := p.Init()
-				old := p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
-				c.MustPush(p, work, "main")
-				next := p.Commit(work, map[string]string{"README.md": "two\n"}, "two")
-				c.MustPush(p, work, "HEAD:refs/heads/side")
-				dir := maintainersBitmap(t, c, &l)
-				eventually(t, "the maintainer's commit-graph", func() bool {
-					_, err := os.Stat(filepath.Join(dir, "objects", "info", "commit-graph"))
-					return err == nil
-				})
-				pack, start, data := entryOf(t, dir, old)
-				tc.damage(t, pack, start, data)
-
-				body := pkt(old+" "+next+" refs/heads/main\x00report-status\n") + "0000" +
-					emptyPack(t, p.Git(), work)
-				resp, answer := post(t, c, 0, "ceo", "git-receive-pack", "", body)
-				if resp.StatusCode != http.StatusOK || strings.Contains(answer, "stale") ||
-					!strings.Contains(answer, "ok refs/heads/main") && !strings.Contains(answer, "ng refs/heads/main") {
-					t.Fatalf("a fast-forward of main from %s, whose pack entry is damaged: answered %d %.300q, "+
-						"want it landed from the graph or refused, never stale", old, resp.StatusCode, answer)
-				}
-				met := l.count("code_push_unchecked", `"level":"WARN"`, "git read a pack")
-				if met > 0 {
-					unchecked.Add(1)
-					if got := c.Rows().Refs["refs/heads/main"]; got != old {
-						t.Errorf("main is at %s after the unchecked push, want %s", got, old)
-					}
-				}
-				t.Logf("answered %q; the force check met the damage: %v", answer, met > 0)
-			})
+	// Judged once both arms end, as a cleanup: a sequential group around them would
+	// wait for a parallel slot again after they end, behind every test queued.
+	t.Cleanup(func() {
+		if unchecked.Load() == 0 {
+			t.Errorf("no arm's force check met the damage on this git: the case asserts nothing about it")
 		}
 	})
-	if unchecked.Load() == 0 {
-		t.Errorf("no arm's force check met the damage on this git: the case asserts nothing about it")
+	for _, tc := range []struct {
+		name   string
+		damage func(t *testing.T, pack string, start, data int64)
+	}{
+		{"its zlib stream", func(t *testing.T, pack string, _, data int64) {
+			overwriteFile(t, pack, data+4, mangled(readAt(t, pack, data+4, 6)))
+		}},
+		{"its type", func(t *testing.T, pack string, start, _ int64) {
+			b := readAt(t, pack, start, 1)[0]
+			overwriteFile(t, pack, start, []byte{b&0x8f | 5<<4}) // type 5 is reserved
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var l logs
+			c := newCase(t, gitlettest.SoloOptions{Logger: l.logger()}, gitlettest.Settings())
+			p := gitlettest.NewPerson(t, c.Fleet, "ceo")
+			work := p.Init()
+			old := p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
+			c.MustPush(p, work, "main")
+			next := p.Commit(work, map[string]string{"README.md": "two\n"}, "two")
+			c.MustPush(p, work, "HEAD:refs/heads/side")
+			dir := maintainersBitmap(t, c, &l)
+			eventually(t, "the maintainer's commit-graph", func() bool {
+				_, err := os.Stat(filepath.Join(dir, "objects", "info", "commit-graph"))
+				return err == nil
+			})
+			pack, start, data := entryOf(t, dir, old)
+			tc.damage(t, pack, start, data)
+
+			body := pkt(old+" "+next+" refs/heads/main\x00report-status\n") + "0000" +
+				emptyPack(t, p.Git(), work)
+			resp, answer := post(t, c, 0, "ceo", "git-receive-pack", "", body)
+			if resp.StatusCode != http.StatusOK || strings.Contains(answer, "stale") ||
+				!strings.Contains(answer, "ok refs/heads/main") && !strings.Contains(answer, "ng refs/heads/main") {
+				t.Fatalf("a fast-forward of main from %s, whose pack entry is damaged: answered %d %.300q, "+
+					"want it landed from the graph or refused, never stale", old, resp.StatusCode, answer)
+			}
+			met := l.count("code_push_unchecked", `"level":"WARN"`, "git read a pack")
+			if met > 0 {
+				unchecked.Add(1)
+				if got := c.Rows().Refs["refs/heads/main"]; got != old {
+					t.Errorf("main is at %s after the unchecked push, want %s", got, old)
+				}
+			}
+			t.Logf("answered %q; the force check met the damage: %v", answer, met > 0)
+		})
 	}
 }
 
