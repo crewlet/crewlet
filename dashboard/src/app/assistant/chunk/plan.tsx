@@ -313,6 +313,22 @@ function phaseOf(p: AssistantPlanCard): string {
 }
 
 /**
+ * Whether answer `next` holds the runner back from what `drawn` lets it do: a
+ * new revision, a stop, another way of working the plan, or a step newly held
+ * for the person's press. The dashboard alone holds a key's save, so such an
+ * answer is never kept waiting behind a phase.
+ */
+function restrains(next: AssistantPlanCard, drawn: AssistantPlanCard): boolean {
+  const held = new Set(drawn.steps.filter((s) => s.awaits_press).map((s) => s.id));
+  return (
+    next.revision > drawn.revision ||
+    (next.stopped && !drawn.stopped) ||
+    (next.mode ?? null) !== (drawn.mode ?? null) ||
+    next.steps.some((s) => s.awaits_press && !held.has(s.id))
+  );
+}
+
+/**
  * Whether a step was written after reading outside text: every step of a
  * first revision, and a later revision's new and edited ones.
  */
@@ -415,7 +431,7 @@ export function Plan({
   // then by when its request was sent, so a read or a check in flight never
   // draws back a plan a Stop or a switch moved on, even at the same version.
   const sent = useRef(0);
-  const shown = useRef({ version: card.version ?? 0, sent: 0, phase: phaseOf(card) });
+  const shown = useRef({ version: card.version ?? 0, sent: 0, plan: card, phase: phaseOf(card) });
   const send = () => ++sent.current;
   const draw = useCallback((next: AssistantPlanCard, at: number) => {
     const version = next.version ?? 0;
@@ -427,15 +443,16 @@ export function Plan({
     ) {
       return;
     }
-    shown.current = { version, sent: at, phase: phaseOf(next) };
+    shown.current = { version, sent: at, plan: next, phase: phaseOf(next) };
     setPlan(next);
   }, []);
 
   // A RUNNING PLAN'S PROGRESS IS DRAWN ONE PHASE AT A TIME: an answer that
   // moves a step waits until the phase on screen has been there [PHASE_MS].
   // ONE ANSWER WAITS, THE NEWEST: the runner acts only on what is drawn, so a
-  // stale one drawn first could start a step a newer answer holds. The
-  // person's own moves are drawn at once.
+  // stale one drawn first could start a step a newer answer settled. The
+  // person's own moves, and an answer that holds the runner back
+  // ([restrains]), are drawn at once.
   const paced = useRef(false);
   const phaseAt = useRef(0);
   const queued = useRef<{ next: AssistantPlanCard; at: number; drawn: (() => void)[] } | null>(
@@ -457,7 +474,12 @@ export function Plan({
   }, [draw]);
   const take = useCallback(
     (next: AssistantPlanCard, at: number, pace = false): Promise<void> => {
-      if (!pace || !paced.current || phaseOf(next) === shown.current.phase) {
+      if (
+        !pace ||
+        !paced.current ||
+        phaseOf(next) === shown.current.phase ||
+        restrains(next, shown.current.plan)
+      ) {
         draw(next, at);
         return Promise.resolve();
       }

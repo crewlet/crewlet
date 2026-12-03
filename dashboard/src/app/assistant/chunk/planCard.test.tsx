@@ -2670,36 +2670,37 @@ test("a running plan draws saving, done, checking and done in turn, each long en
   }
 });
 
-// ONE ANSWER WAITS ITS TURN, THE NEWEST: an answer that makes the key step
-// current, then a revision holding that step for the person's press, both
-// landing while the browser step's phase is still on screen, draw the
-// revision and save nothing. Mutation: draw the waiting answers in turn, and
-// the key is saved from a plan the engine already held.
-test("a revision holding the key step, landing while an older answer waits, saves nothing", async () => {
+/**
+ * The key plan in an open panel, chosen Let Ask Crewlet do it with fake
+ * timers: its browser step begun, `now` what the engine answers next.
+ */
+async function runKeyPlan() {
   vi.useFakeTimers();
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  let now = threeStepKeyPlan(0);
+  const engine = { now: threeStepKeyPlan(0) };
   call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
-    if (route === "POST /assistant/cards/{id}/plan/mode") now = threeStepKeyPlan(0, body.mode);
-    return now;
+    if (route === "POST /assistant/cards/{id}/plan/mode") {
+      engine.now = threeStepKeyPlan(0, body.mode);
+    }
+    return engine.now;
   });
   const app = installDesktop(["browser.begin", "file.taken", "file.get"], (m) =>
     m === "browser.begin" ? { scopeId: SCOPE } : { taken: true },
   );
   const askInBrowser = vi.fn();
-  const engine = keyEngine(0);
+  const keys = keyEngine(0);
+  drawInPanel(engine.now, { ...handlers(), askInBrowser } as typeof on);
+  await wait(0);
+  fireEvent.click(
+    within(screen.getByRole("group", { name: WAYS })).getByRole("button", { name: AUTO_WAY }),
+  );
+  await wait(0);
+  expect(askInBrowser).toHaveBeenCalledOnce();
   const told = () =>
     act(async () => {
       for (const t of turnDone) t();
     });
-  try {
-    drawInPanel(now, { ...handlers(), askInBrowser } as typeof on);
-    await wait(0);
-    fireEvent.click(
-      within(screen.getByRole("group", { name: WAYS })).getByRole("button", { name: AUTO_WAY }),
-    );
-    await wait(0);
-    expect(askInBrowser).toHaveBeenCalledOnce();
+  const keyArrives = () =>
     routeFile(
       {
         kind: "app_store_connect",
@@ -2709,23 +2710,67 @@ test("a revision holding the key step, landing while an older answer waits, save
       },
       "-----BEGIN PRIVATE KEY-----",
     );
-    now = threeStepKeyPlan(1, "auto");
-    await told();
-    const held = threeStepKeyPlan(1, "auto");
-    now = {
-      ...held,
-      revision: 2,
-      proceeded: 1,
-      revised: { edited: ["hand-in"], reason: "the key goes to a new sheet" },
-      steps: held.steps.map((s) => (s.id === "hand-in" ? { ...s, awaits_press: true } : s)),
-    };
-    await told();
-    await wait(700);
-    const step = stepItem("Hand the key to Crewlet");
-    expect(within(step).getByRole("button", { name: "Continue" })).toBeTruthy();
-    await wait(0);
-    expect(engine.saves()).toHaveLength(0);
-    expect(app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
+  return { engine, app, keys, wait, told, keyArrives };
+}
+
+/** The key plan's revision 2, holding its key step for the person's press. */
+function heldKeyStep(): AssistantPlanCard {
+  const held = threeStepKeyPlan(1, "auto");
+  return {
+    ...held,
+    revision: 2,
+    proceeded: 1,
+    revised: { edited: ["hand-in"], reason: "the key goes to a new sheet" },
+    steps: held.steps.map((s) => (s.id === "hand-in" ? { ...s, awaits_press: true } : s)),
+  };
+}
+
+// ONE ANSWER WAITS ITS TURN, THE NEWEST: an answer making the key step current
+// with its key held, then a newer one reading that step done, both landing
+// while the browser step's phase is still on screen, draw the newer and save
+// nothing. Mutation: draw the waiting answers in turn, or keep the older, and
+// the key is saved from a frame the engine already moved past.
+test("an answer waiting its turn gives way to a newer one, and the runner acts only on that", async () => {
+  const run = await runKeyPlan();
+  try {
+    run.keyArrives();
+    run.engine.now = threeStepKeyPlan(1, "auto");
+    await run.told();
+    run.engine.now = threeStepKeyPlan(2, "auto");
+    await run.told();
+    expect(chipOf("Hand the key to Crewlet").textContent).not.toBe("Done");
+    await run.wait(700);
+    expect(chipOf("Hand the key to Crewlet").textContent).toBe("Done");
+    await run.wait(0);
+    expect(run.keys.saves()).toHaveLength(0);
+    expect(run.app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
+// AN ANSWER THAT HOLDS THE RUNNER BACK IS DRAWN AT ONCE: a revision holding
+// the current key step for the person's press, landing inside a phase, is
+// drawn as it lands, so a key arriving meanwhile is not saved. Mutation: keep
+// it waiting behind the phase, and the key is saved from the older frame.
+test("a revision holding the key step is drawn at once, and a key arriving meanwhile is not saved", async () => {
+  const run = await runKeyPlan();
+  try {
+    run.engine.now = threeStepKeyPlan(1, "auto");
+    await run.told();
+    await run.wait(700);
+    expect(stepItem("Hand the key to Crewlet").getAttribute("aria-current")).toBe("step");
+    run.engine.now = heldKeyStep();
+    await run.told();
+    run.keyArrives();
+    await run.wait(0);
+    expect(
+      within(stepItem("Hand the key to Crewlet")).getByRole("button", { name: "Continue" }),
+    ).toBeTruthy();
+    expect(run.keys.saves()).toHaveLength(0);
+    expect(run.app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
   } finally {
     vi.useRealTimers();
     removeDesktop();
