@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -92,25 +93,6 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 	if err == nil {
 		err = (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate()
 	}
-	// THE REVISION IS RECORDED ON THE PLAN AS STORED, in the one decision a
-	// choice of mode is made in, so a Proceed on the revision before it is
-	// refused, and one recorded first sees what this revision changed held.
-	if err == nil && revising {
-		var stored *assistantdomain.PlanState
-		err = s.t.svc.records.MovePlan(ctx, s.t.write().Step("plan", "revise"), s.t.conversation,
-			card.PlanID, func(st *assistantdomain.PlanState) error {
-				st.Revision = card.Revision
-				if st.Mode == wire.PlanAuto {
-					plan.Hold(st, changed...)
-				}
-				kept := plan.CloneState(*st)
-				stored = &kept
-				return nil
-			})
-		if stored != nil {
-			card = withStored(card, *stored)
-		}
-	}
 	if err != nil {
 		if ctx.Err() != nil {
 			s.t.stepEnd(ctx, step, wire.StepStopped, "Stopped", nil, 0, 0)
@@ -123,7 +105,10 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 			". Correct every fault and call it again."), nil
 	}
 	s.t.stepEnd(ctx, step, wire.StepDone, "Plan ready", nil, 0, 0)
-	s.t.emitCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &card}, nil)
+	drawn := card
+	if s.t.drawCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &drawn}, nil) == nil && revising {
+		card = s.recordRevision(ctx, card, changed)
+	}
 	s.t.onPlan(&card)
 	return toolloop.ToolResult{Output: "A plan card is shown to the person; the plan's id is " +
 		card.PlanID.String() + ". " + plan.Said(card) + "\n" + plan.Next(card, s.t.asked(card)) +
@@ -131,6 +116,38 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 		"next step by its title; never list the steps. When the next step is a change, prepare it " +
 		"with do_plan_step, unless the plan says it waits for the person's press; every other " +
 		"step is the person's, and the card shows them how."}, nil
+}
+
+// recordRevision records card, a revision of a goal plan whose card the
+// transcript now holds, on the plan as stored: a choice of mode made on an
+// earlier revision is refused from then on, and where the stored plan runs
+// on a Proceed before this revision, the steps it changed wait for the
+// person's press (ADR-0186). It answers card with the plan as recorded; a
+// record that fails is logged, and the dashboard still holds those steps.
+func (s *surface) recordRevision(ctx context.Context, card wire.PlanCard, changed []string) wire.PlanCard {
+	var stored *assistantdomain.PlanState
+	// ONE OPERATION PER REVISION, so a second revision in the same turn is
+	// recorded rather than taken for the first one sent again.
+	w := s.t.write().Step("plan", card.PlanID.String(), "revise", strconv.Itoa(card.Revision))
+	err := s.t.svc.records.MovePlan(ctx, w, s.t.conversation, card.PlanID,
+		func(st *assistantdomain.PlanState) error {
+			st.Revision = max(st.Revision, card.Revision)
+			if st.Mode == wire.PlanAuto && st.Proceeded < card.Revision {
+				plan.Hold(st, changed...)
+			}
+			kept := plan.CloneState(*st)
+			stored = &kept
+			return nil
+		})
+	if err != nil {
+		s.t.svc.log.WarnContext(ctx, "assistant_record_failed", "turn", s.t.id, "record", "plan revision",
+			"error", redact.Secrets(err.Error()),
+			"detail", "the revision's card is drawn; the steps it changed are held by the dashboard alone")
+	}
+	if stored == nil {
+		return card
+	}
+	return withStored(card, *stored)
 }
 
 // personSaid is everything the person wrote in the conversation, this

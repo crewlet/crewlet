@@ -77,6 +77,9 @@
   - `internal/assistant.TestAChoiceOfModeNamesTheRevisionItWasMadeOn`
   - `internal/assistant.TestARevisionHoldsWhatItChangedOnAPlanProceededMeanwhile`
   - `internal/assistant.TestDoPlanStepRefusesAStepHeldForThePersonsPress`
+  - `internal/assistant.TestEachRevisionOfAPlanIsRecordedUnderItsOwnOperation`
+  - `internal/assistant.TestARevisionWhoseCardWasNotRecordedLeavesThePlanAsAReloadReadsIt`
+  - `internal/assistantdomain.TestAPlanMoveThatRefusesRecordsNothing`
   - `internal/api/assistantapi.TestTheModeRouteChoosesOnTheRevisionItsBodyNames`
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a step this view saw the engine hold waits for a press on it, whatever a later answer says`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a Do it again on an earlier step does not start a later step the engine held`)
@@ -171,9 +174,11 @@ the person's say over every risky step there.
   dashboard (thirty minutes for one it is asked to keep), answering for it
   across a reload; the dashboard keeps only where it goes and where it is now,
   reads its bytes from the app when a page takes them, and draws no notice of
-  where it is. Walked through, that step's own button opens its form or sheet
-  with the file in place, as a person choosing it would, and the save is the
-  person's press (ADR-0183). With Let Ask Crewlet do it, a key for an agent's
+  where it is. On a step that is the person's own, that step's own button
+  opens its form or sheet with the file in place, as a person choosing it
+  would, and the save is the person's press (ADR-0183); a plan stopped or
+  switched to Walk me through it lets the file go, and the person chooses it
+  from Downloads. With Let Ask Crewlet do it, a key for an agent's
   identity is saved by the dashboard's plan runner once the step that takes
   it is current: to the agent and lane the step's binding names, through that
   sheet's own save, on the person's Proceed and with their re-authentication
@@ -231,10 +236,11 @@ the person's say over every risky step there.
   again on it, Do it again on it or a step before it). The person's Proceed
   runs the plan as they saw it: it names the revision it was pressed on, and
   one older than the plan's, judged on the plan as stored in the same
-  decision a revision records itself in, is refused. The engine marks a step
+  decision a revision records itself in once its card is recorded, is
+  refused. The engine marks a step
   that waits for their press (`awaits_press`): the model's reopen marks the
-  step and every later one, and a revision of a running plan, decided on the
-  plan as stored, the steps it added or changed. The mark lasts until their
+  step and every later one, and a revision of a plan running on a Proceed
+  before it, decided on the plan as stored, the steps it added or changed. The mark lasts until their
   next move on that step (Continue, a check, a skip, Do it again on it, or
   Let Ask Crewlet do it once more, which takes the plan as it stands); their
   Do it again on an earlier step lifts no later step's mark. Only a press on

@@ -1,14 +1,13 @@
 package assistant_test
 
 import (
-	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/assistant/assistanttest"
@@ -29,10 +28,11 @@ func raceOn(t *testing.T, f *assistanttest.Rig, key string, race func(*assistant
 	}
 	var fired atomic.Bool
 	f.Store.BeforeMove(func(w assistant.Write) {
-		if w.Key != key || !fired.CompareAndSwap(false, true) {
+		ours := w.Key == key || (key == "" && slices.Contains(w.Steps, "revise"))
+		if !ours || !fired.CompareAndSwap(false, true) {
 			return
 		}
-		if err := f.Store.MovePlan(context.Background(), assistant.Write{Owner: f.Person.ID,
+		if err := f.Store.MovePlan(t.Context(), assistant.Write{Owner: f.Person.ID,
 			Key: "raced"}, f.Conversation, id, race); err != nil {
 			t.Error(err)
 		}
@@ -137,74 +137,63 @@ func TestAChoiceOfModeNamesTheRevisionItWasMadeOn(t *testing.T) {
 }
 
 // A REVISION HOLDS WHAT IT CHANGED ON A PLAN PROCEEDED MEANWHILE (ADR-0186):
-// the hold is decided on the plan as stored, in the one decision a Proceed is
-// recorded in, so a Proceed landing between the revision's read and its
-// record still sees the step it added wait for the person's press. Mutation:
-// decide the hold on the plan the revision read first, and this fails.
+// the hold is decided on the plan as stored, once the revision's card is
+// recorded, so a Proceed on the revision before, landing after the revision
+// was read, still sees the steps it added wait for the person's press, and a
+// Proceed on the revision itself holds nothing. Mutation: decide the hold on
+// the plan the revision read first, or hold whatever revision the person
+// proceeded on, and this fails.
 func TestARevisionHoldsWhatItChangedOnAPlanProceededMeanwhile(t *testing.T) {
 	t.Parallel()
-	status := "none"
-	admin := evals.Person("ada", "ada", iam.GrantAdmin)
-	revised := map[string]any{"reason": "Check the key too.", "steps": append(
-		slices.Clone(keyPlan["steps"].([]any)),
-		map[string]any{"id": "tell", "title": "Tell the team", "kind": "outside",
-			"open":   map[string]any{"integration": "app_store_connect", "place": "api_keys"},
-			"verify": "The team says so."})}
-	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(false, &status, nil),
-		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
-			assistanttest.Tool(t, catalog.RevisePlanTool)},
-		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
-			evals.Call("v1", catalog.RevisePlanTool, revised), evals.Say("Revised.")}})
-	f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
-	accepted, err := f.Ask("plan", "Give the SRE agent its App Store Connect key", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var card uuid.UUID
-	for _, fr := range f.Follow(accepted.TurnID, 0) {
-		if fr.Kind == wire.EventCard && fr.Card.Card.Type == wire.CardPlan {
-			card = fr.Card.CardID
-		}
-	}
-	c, err := f.Svc.PlanCardOf(t.Context(), f.Person, card)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// THE PERSON'S PROCEED LANDS as the revision is about to be recorded.
-	var fired atomic.Bool
-	f.Store.BeforeMove(func(w assistant.Write) {
-		if !slices.Contains(w.Steps, "revise") || !fired.CompareAndSwap(false, true) {
-			return
-		}
-		if _, err := f.Svc.ChooseMode(context.Background(), f.Person, c, f.Grant("raced"),
-			wire.PlanAuto, 1, "key-raced"); err != nil {
-			t.Errorf("the Proceed on revision 1 answered %v", err)
-		}
-	})
-	t.Cleanup(func() { f.Store.BeforeMove(nil) })
-	again, err := f.Ask("revise", "also have the team told", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.Follow(again.TurnID, 0)
-	if answer, _ := lastToolAnswer(f, "v1"); answer.Failed {
-		t.Fatalf("the revision was refused: %q", answer.Content)
-	}
-	if !fired.Load() {
-		t.Fatal("the revision recorded nothing on the plan")
-	}
-	read, err := f.MovePlan(t.Context(), "read", assistant.PlanRead, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if read.Mode != wire.PlanAuto || read.Proceeded != 1 {
-		t.Errorf("the plan reads mode %q proceeded at %d, want the Proceed on revision 1", read.Mode,
-			read.Proceeded)
-	}
-	for _, s := range read.Steps {
-		if s.AwaitsPress != (s.ID == "tell") {
-			t.Errorf("after the revision %s awaits a press %v, want only the added step", s.ID, s.AwaitsPress)
-		}
+	for name, seen := range map[string]int{"on the revision before": 1, "on this revision": 2} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			status := "none"
+			admin := evals.Person("ada", "ada", iam.GrantAdmin)
+			revised := map[string]any{"reason": "Check the key too.", "steps": append(
+				slices.Clone(keyPlan["steps"].([]any)),
+				map[string]any{"id": "tell", "title": "Tell the team", "kind": "outside",
+					"open":   map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+					"verify": "The team says so."})}
+			f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(false, &status, nil),
+				Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
+					assistanttest.Tool(t, catalog.RevisePlanTool)},
+				Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
+					evals.Call("v1", catalog.RevisePlanTool, revised), evals.Say("Revised.")}})
+			f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
+			accepted, err := f.Ask("plan", "Give the SRE agent its App Store Connect key", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.Follow(accepted.TurnID, 0)
+			// THE PERSON'S PROCEED LANDS as the revision is about to be recorded
+			// on the plan, its card already drawn.
+			raceOn(t, f, "", func(st *assistantdomain.PlanState) error {
+				st.Mode, st.Proceeded = wire.PlanAuto, seen
+				return nil
+			})
+			again, err := f.Ask("revise", "also have the team told", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.Follow(again.TurnID, 0)
+			if answer, found := lastToolAnswer(f, "v1"); !found || answer.Failed {
+				t.Fatalf("the revision was refused: %q", answer.Content)
+			}
+			read, err := f.MovePlan(t.Context(), "read", assistant.PlanRead, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if read.Mode != wire.PlanAuto || read.Proceeded != seen {
+				t.Fatalf("the plan reads mode %q proceeded at %d, want the Proceed on %d", read.Mode,
+					read.Proceeded, seen)
+			}
+			for _, s := range read.Steps {
+				if want := s.ID == "tell" && seen < read.Revision; s.AwaitsPress != want {
+					t.Errorf("after the revision %s awaits a press %v, want %v", s.ID, s.AwaitsPress, want)
+				}
+			}
+		})
 	}
 }
 
@@ -261,5 +250,108 @@ func TestDoPlanStepRefusesAStepHeldForThePersonsPress(t *testing.T) {
 	ask("pressed", "prepare the note")
 	if answer, _ := lastToolAnswer(f, "d2"); answer.Failed {
 		t.Errorf("do_plan_step after the person's press answered %q, want the change prepared", answer.Content)
+	}
+}
+
+// EACH REVISION IS RECORDED UNDER ITS OWN OPERATION: two revisions of a plan
+// in one turn are two records, so the state log never takes the second for
+// the first sent again and drops what it holds. Mutation: record every
+// revision of a turn under one operation, and this fails.
+func TestEachRevisionOfAPlanIsRecordedUnderItsOwnOperation(t *testing.T) {
+	t.Parallel()
+	status := "none"
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	tell := map[string]any{"id": "tell", "title": "Tell the team", "kind": "outside",
+		"open":   map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+		"verify": "The team says so."}
+	ask := map[string]any{"id": "ask", "title": "Ask the team", "kind": "outside",
+		"open":   map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+		"verify": "The team answers."}
+	steps := keyPlan["steps"].([]any)
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(false, &status, nil),
+		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
+			assistanttest.Tool(t, catalog.RevisePlanTool)},
+		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
+			evals.Call("v1", catalog.RevisePlanTool, map[string]any{"reason": "Tell the team.",
+				"steps": append(slices.Clone(steps), tell)}),
+			evals.Call("v2", catalog.RevisePlanTool, map[string]any{"reason": "Ask the team too.",
+				"steps": append(slices.Clone(steps), tell, ask)}),
+			evals.Say("Revised twice.")}})
+	f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
+	for i, q := range []string{"Give the SRE agent its App Store Connect key", "tell and ask the team"} {
+		accepted, err := f.Ask(fmt.Sprintf("q%d", i), q, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Follow(accepted.TurnID, 0)
+	}
+	for _, id := range []string{"v1", "v2"} {
+		if answer, found := lastToolAnswer(f, id); !found || answer.Failed {
+			t.Fatalf("revision %s was refused: %q", id, answer.Content)
+		}
+	}
+	ops := map[string]bool{}
+	for _, raw := range f.Store.Records() {
+		var rec struct {
+			Record string          `json:"record"`
+			Write  assistant.Write `json:"write"`
+		}
+		if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Record == "conversation_planned" && slices.Contains(rec.Write.Steps, "revise") {
+			op, err := json.Marshal(rec.Write)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ops[string(op)] = true
+		}
+	}
+	if len(ops) != 2 {
+		t.Errorf("two revisions in one turn were recorded under %d operations, want 2: %v", len(ops), ops)
+	}
+}
+
+// A REVISION THE TRANSCRIPT NEVER RECORDED IS NOT THE PLAN'S: its card drawn
+// live but not recorded, the plan keeps the revision a reload reads, so a
+// choice of mode made on that one is still taken. Mutation: record the
+// revision on the plan whether or not its card landed, and every choice on
+// the plan a reload shows is refused.
+func TestARevisionWhoseCardWasNotRecordedLeavesThePlanAsAReloadReadsIt(t *testing.T) {
+	t.Parallel()
+	status := "none"
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	revised := map[string]any{"reason": "Check the key too.", "steps": append(
+		slices.Clone(keyPlan["steps"].([]any)),
+		map[string]any{"id": "tell", "title": "Tell the team", "kind": "outside",
+			"open":   map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+			"verify": "The team says so."})}
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(false, &status, nil),
+		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
+			assistanttest.Tool(t, catalog.RevisePlanTool)},
+		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
+			evals.Call("v1", catalog.RevisePlanTool, revised), evals.Say("Revised.")}})
+	f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
+	accepted, err := f.Ask("plan", "Give the SRE agent its App Store Connect key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(accepted.TurnID, 0)
+	f.Store.FailCards(1)
+	again, err := f.Ask("revise", "also have the team told", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(again.TurnID, 0)
+	read, err := f.MovePlan(t.Context(), "read", assistant.PlanRead, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.Revision != 1 {
+		t.Fatalf("a reload reads revision %d, want the recorded 1", read.Revision)
+	}
+	chosen, err := f.MovePlan(t.Context(), "proceed", assistant.PlanChooseMode, "", wire.PlanAuto)
+	if err != nil || chosen.Mode != wire.PlanAuto {
+		t.Errorf("a choice on the revision a reload reads answered %q, %v; want it taken", chosen.Mode, err)
 	}
 }

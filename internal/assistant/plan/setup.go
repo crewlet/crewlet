@@ -682,15 +682,14 @@ func running(plan wire.PlanCard, s wire.PlanStep, at Asked, identity *wire.PlanB
 	case wire.ProposalApproved, wire.ProposalExecuting, wire.ProposalApplying:
 		return "nothing to press: its approved change is being applied", true
 	case "":
-		press := wire.PlanLabelPrepare
+		press, refuses := wire.PlanLabelPrepare, " (do_plan_step refuses it until then)"
 		if plan.Source == wire.PlanFromSetup {
-			press = wire.PlanLabelDoIt
+			press, refuses = wire.PlanLabelDoIt, ""
 		}
 		if s.AwaitsPress {
 			return "press " + quote(press) + " on it: you made it current again, or a revision " +
 				"changed it after the person's Proceed, so its change is prepared only at their " +
-				"press (do_plan_step refuses it until then), then approved with " +
-				quote(wire.PlanLabelApprove), true
+				"press" + refuses + ", then approved with " + quote(wire.PlanLabelApprove), true
 		}
 		return "Ask Crewlet prepares its change by itself, which the person then approves with " +
 			quote(wire.PlanLabelApprove) + "; where the step offers " + quote(press) + " instead, " +

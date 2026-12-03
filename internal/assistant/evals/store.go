@@ -40,6 +40,9 @@ type Store struct {
 	// failCloses and failConversations are how many of the next closes and
 	// conversation reads fail as a store that could not confirm them.
 	failCloses, failConversations int
+	// failCards is how many of the next card records fail as a store that
+	// could not take them.
+	failCards int
 	// afterOpen, when set, is called once a turn's opening has landed,
 	// outside the lock, so a suite can act in the moment after the row says
 	// the turn runs.
@@ -490,6 +493,10 @@ func (s *Store) RecordStep(_ context.Context, w assistant.Write, turn uuid.UUID,
 func (s *Store) RecordCard(_ context.Context, w assistant.Write, turn uuid.UUID, card wire.CardEvent, apps []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failCards > 0 {
+		s.failCards--
+		return fmt.Errorf("evals: the card %s was not recorded", card.CardID)
+	}
 	if err := s.keep(w, "card_recorded", card); err != nil {
 		return err
 	}
@@ -633,6 +640,13 @@ func (s *Store) FailCloses(n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.failCloses = n
+}
+
+// FailCards makes the next n card records fail.
+func (s *Store) FailCards(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failCards = n
 }
 
 // FailConversations makes the next n conversation and transcript reads fail

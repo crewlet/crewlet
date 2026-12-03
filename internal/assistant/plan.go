@@ -379,6 +379,8 @@ func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdoma
 // current, or one a revision of the running plan added or changed (ADR-0186).
 func withStored(built wire.PlanCard, state assistantdomain.PlanState) wire.PlanCard {
 	built.Mode, built.Version, built.Proceeded = state.Mode, state.Version, state.Proceeded
+	// STEPS OF ITS OWN: a card already drawn may share built's.
+	built.Steps = slices.Clone(built.Steps)
 	for i := range built.Steps {
 		built.Steps[i].AwaitsPress = slices.Contains(state.AwaitPress, built.Steps[i].ID)
 	}
