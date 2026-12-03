@@ -153,6 +153,7 @@
 | `nodebudget` | The lines of a node's memory budget beside Gitlet's lanes (the Go runtime's share, the page cache, the read lane), which Gitlet's reserve and the Go memory limit both read. |
 | `gitlet/gitproc` | The one wrapper that starts git: every git process the engine runs, with its built environment and configuration, lane slot, process-tree end and classified failure, plus the git version floors (ADR-0087). |
 | `gitlet/cache` | Each Gitlet node's disposable bare repositories, one a repository it serves, derived by convergence from the code log's rows and the object store, from which real git upload-pack answers clones and fetches. |
+| `gitlet/cache/cachetest`, `gitlet/cache/internal/seam` | A suite's reach into a running cache from outside package cache (its maintainer's passes run at once, as though the debounce had passed), and the seam cache hands it over through, which no other package reaches. |
 | `gitlet/compact` | The maintainer's three loops over a repository's packs: compaction bounds their count, publication writes its bitmap layers, expunge drops what no ref reaches. |
 | `gitlet/host` | Gitlet's smart-HTTP git surface for persons and boxes: admission, fetch and push serving, the one landing every push and engine write takes to an applied row, cache repair, verifies, merge chains and downloads. |
 | `gitlet/gitlettest` | The one suite every Gitlet topology passes, real git through a real code log, and the data-node and Gitlet-node blocks every topology is built from |

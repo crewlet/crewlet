@@ -1542,18 +1542,18 @@ func TestAStaleForcedPushBesideADamagedIndexIsStale(t *testing.T) {
 	}
 }
 
-// AN OLD COMMIT GIT CANNOT READ IS NO STALE UPDATE. Over an old whose pack
-// entry is damaged, merge-base reports the damage (gitproc.ErrCorrupt) and,
-// because of it, "Not a valid commit name" (gitproc.ErrMissingObject). Stale
-// would say the company never held the old and hide the damage: the update is
-// a check the engine could not make, logged code_push_unchecked, and the
-// branch stays. On a served copy, whose commit-graph passes receive-pack's
-// connectivity check; whether the force check meets the damage is git's call
-// (2.56 answers a damaged zlib stream from the graph, and lands), so one arm
-// damages the data, one the type, none may answer stale, and one must meet it.
+// AN OLD COMMIT GIT CANNOT READ IS NO STALE UPDATE. Over an old whose pack entry
+// is damaged, merge-base reports the damage (gitproc.ErrCorrupt) and, because of
+// it, "Not a valid commit name" (gitproc.ErrMissingObject). Stale would say the
+// company never held the old and hide the damage: the update is a check the
+// engine could not make, logged code_push_unchecked, and the branch stays. On a
+// served copy, whose commit-graph passes receive-pack's connectivity check;
+// whether the force check meets the damage is git's call (2.56 answers a damaged
+// zlib stream from the graph, and lands), so one arm damages the data, one the
+// type, none may answer stale, and one must meet it.
 //
-// Mutation: answer stale whenever the run named a missing object, whatever
-// else it named: the arm that meets the damage answers stale.
+// Mutations: answer stale whenever the run named a missing object (the arm that
+// meets the damage answers stale); no debounced in cache's settle (no bitmap).
 func TestAnOldCommitInADamagedPackIsNoStaleUpdate(t *testing.T) {
 	t.Parallel()
 	var unchecked atomic.Int32
