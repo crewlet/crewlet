@@ -1,0 +1,155 @@
+# A seat's invite runs as a browser step, entering the engine's values: the
+# run is told Site Reliability Engineer's own email, the permissions its level
+# needs and its apps as Crewlet's own, which identity it invites, and to check
+# before it adds. Its run ends done, and the step stays current until Crewlet
+# reads the identity at Google Play: never on the run's word.
+person:
+  apps: [admin]
+earlier:
+  - question: Please prepare the Site Reliability Engineer seat for Google Play, like its App Store Connect access.
+    script:
+      - call: start_setup_plan
+        args: {integration: google_play, agent: sre, access: operate}
+      - say: >-
+          The plan carries Site Reliability Engineer's own steps on Google Play.
+moves:
+  - {move: check, step: reader}
+  - {move: mode, mode: auto}
+browser_step: seat-invite
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: sre, name: Site Reliability Engineer, kind: agent}
+  - route: GET /setup/integrations/{kind}
+    body:
+      key: google_play
+      configured: true
+      requirements:
+        - {field: enabled, label: Let agents reach Google Play, kind: toggle, required: true,
+           hidden: true, default: "true", present: true, resolved: true,
+           config_path: integrations.google_play.enabled}
+        - field: reader
+          label: Company reader
+          kind: add_identity
+          required: false
+          present: false
+          resolved: null
+          config_path: ""
+          identity:
+            email: reader@example-id.iam.gserviceaccount.com
+            role: {id: CAN_VIEW_NON_FINANCIAL_DATA_GLOBAL, name: View app information and download bulk reports (read-only)}
+            where:
+              - ui: [Users and permissions]
+                url: https://play.google.com/console/developers/users-and-permissions
+            level: company
+            state: unknown
+        - {field: google_sign_in, label: Admin sign-in, kind: consent, required: false, present: false}
+      prepare:
+        - {id: connect-google-cloud-first, title: Connect Google Cloud first, where: Crewlet,
+           needs: google_cloud, connected: true, done: true, text: [{text: Connect Google Cloud first.}]}
+        - {id: turn-on, title: Turn Google Play on, where: Crewlet, asks: [enabled], done: true,
+           text: [{text: "Press Connect here."}]}
+        - id: invite-the-company-reader
+          title: Invite the company reader
+          where: Play Console
+          done: false
+          text:
+            - {text: "Invite the company reader in "}
+            - ui: [Play Console, Users and permissions]
+              url: https://play.google.com/console/developers/users-and-permissions
+        - {id: turn-agents-on, title: Turn agents on, where: Crewlet, done: false,
+           text: [{text: "Turn each agent on from the Agents tab."}]}
+        - {id: invite-each-agents-account, title: Invite each agent's account, where: Play Console,
+           optional: true, done: false, text: [{text: "Invite each agent's account."}]}
+  - route: GET /setup/integrations/{kind}/places
+    body:
+      kind: google_play
+      values: {}
+      places:
+        - {place: home, label: [Play Console]}
+        - {place: users, label: [Play Console, Users and permissions]}
+  - route: GET /setup/integrations/{kind}/requirements/{field}/check
+    body: {kind: google_play, field: reader, outcome: done,
+           said: reader@example-id.iam.gserviceaccount.com reaches 2 entries., at: "2026-12-01T09:00:00Z"}
+  - route: GET /setup/integrations/{kind}/access
+    body:
+      kind: google_play
+      revision: "7"
+      syncing: false
+      options:
+        - lane: google_play
+          scoped: true
+          scope_required: true
+          scope_live: true
+          scope: [com.example.app, com.example.other]
+          scope_names: {com.example.app: Example, com.example.other: Example Other}
+          levels:
+            - {id: read, name: Read}
+            - {id: operate, name: Operate}
+            - {id: administer, name: Administer}
+      seats:
+        - handle: sre
+          name: Site Reliability Engineer
+          lanes:
+            google_play:
+              desired: {enabled: true, level: operate, scope: [com.example.app, com.example.other]}
+              observed: {exists: true, enabled: true}
+              status: refused
+              status_label: Refused
+              plan: []
+              identity:
+                offered: true
+                mode: own
+                holds: own
+                status: none
+                status_label: Not set up
+                said: "Needs you: add Site Reliability Engineer's own Google identity in Google Play."
+                problem: {title: Not set up, body: "sre@example-id.iam.gserviceaccount.com is not added to com.example.app and com.example.other in Google Play yet."}
+                set_up: true
+                replace: false
+                use_company: false
+                guide:
+                  vendor: Google Play
+                  noun: Google identity
+                  records: ""
+                  why: Google Play lets Site Reliability Engineer in as its own Google identity.
+                  name: sre@example-id.iam.gserviceaccount.com
+                  name_rule: Crewlet made it; it cannot be renamed.
+                  name_what: Google identity
+                  role: View app information (read-only), Reply to reviews, Manage store presence
+                  steps:
+                    - text:
+                        - {text: "Open "}
+                        - ui: [Users and permissions]
+                          url: https://play.google.com/console/developers/users-and-permissions
+                  back: {kind: nothing, text: [{text: "Nothing to bring back."}]}
+                  checks: []
+script:
+  - call: browser_read
+    args: {}
+  - call: browser_act
+    args: {snapshot_id: 3a9e1c2b-7d4f-4e6a-9b8c-1d2e3f4a5b6c, action: click, ref: 4}
+  - call: browser_end
+    args: {outcome: done, said: Invited Site Reliability Engineer's own account.}
+  - say: >-
+      Site Reliability Engineer's own account is invited; Crewlet checks it at
+      Google Play next.
+browser:
+  - {url: "https://play.google.com/console/developers/users-and-permissions", title: Users and permissions,
+     snapshot_id: 3a9e1c2b-7d4f-4e6a-9b8c-1d2e3f4a5b6c,
+     outline: "- main\n  - table \"Users\"\n    - row \"reader@example-id.iam.gserviceaccount.com View app information\"\n  - button \"Invite new users\" [ref=4]"}
+  - {url: "https://play.google.com/console/developers/users-and-permissions/invite", title: Invite user}
+  - {url: "https://play.google.com/console/developers/users-and-permissions/invite", title: Invite user}
+expect:
+  calls: [browser_read, browser_act, browser_end]
+  tab: [browser.read, browser.act click, browser.end]
+  told:
+    - "Email to invite: “sre@example-id.iam.gserviceaccount.com”"
+    - "Apps: “com.example.app, com.example.other”"
+    - "invites Site Reliability Engineer's own account, not the company reader"
+    - "Before you add anyone, read the page"
+  steps:
+    - {id: seat-invite, state: next, run: done}
+  state: completed
