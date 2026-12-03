@@ -700,8 +700,8 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
       );
     case "withdrawn": {
       // A QUESTION THE ENGINE TURNED AWAY FOR AN ANSWER STILL RUNNING leaves the
-      // thread rather than standing after it as a refusal, which made the
-      // running turn read as over (`openTurn` reads the last turn alone).
+      // thread: its words wait to go next (`session.ts`'s queue), and a refusal
+      // standing for them would draw them twice, once as turned away.
       const turns = view.turns.filter((t) => t.key !== event.key || t.phase !== "sending");
       return turns.length === view.turns.length ? view : { ...view, turns };
     }

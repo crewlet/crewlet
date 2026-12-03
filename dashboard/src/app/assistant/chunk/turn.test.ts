@@ -168,8 +168,8 @@ describe("one row per move of the state machine", () => {
     expect(activityOf(view)).toBe("working");
   });
 
-  // A REFUSAL STANDING AFTER THE RUNNING TURN read the conversation as idle
-  // (`openTurn` reads the last turn): Stop went, while the answer still ran.
+  // ITS WORDS WAIT IN THE QUEUE, so the thread draws no refusal for them, and
+  // the answer still running keeps its Stop.
   test("a send withdrawn for an answer still running leaves the thread, the answer open", () => {
     const view = after(
       ...SENT,
