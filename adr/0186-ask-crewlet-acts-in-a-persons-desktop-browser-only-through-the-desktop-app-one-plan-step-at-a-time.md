@@ -152,6 +152,23 @@
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a seat goal's revised steps are new steps to the runner`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a refuted invite runs once more by itself, then the person is asked, and Try again runs it`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a card drawn again never reads the agent's identity at the vendor again by itself`)
+  - `internal/assistant.TestTwoTabsNeverBothTakeAStepsAct`
+  - `internal/assistant.TestAClaimStandsAcrossAReloadUntilThePersonsPress`
+  - `internal/assistant.TestAHeldStepTakesNoClaimUntilThePersonsPress`
+  - `internal/assistant.TestAClaimHandedBackIsTakenAgain`
+  - `internal/assistant/plan.TestAPlanKeepsAClaimOnlyForAStepStillToDo`
+  - `internal/assistant.TestAPlanStepsQuestionIsTheEnginesAndNeverThePersonsWords`
+  - `internal/assistant.TestAPlanStepRequestBindsOnlyAStepItsActFits`
+  - `internal/assistant.TestAPlanStepsPrepareEndsInThatStepsProposal`
+  - `internal/assistant.TestThePlansOwnQuestionsNameNothingOfThePersons`
+  - `internal/assistant/wire.TestAClaimAndAPlanStepRequestNameOnlyWhatTheEngineKnows`
+  - `internal/assistant/wire.TestTheDashboardShowsAPlansQuestionInTheEnginesWords`
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a reload goes on with the plan the person let Ask Crewlet do, and never starts a step twice`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`two tabs never both start a step: the second is refused its claim and starts nothing`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a plan's question turned away for an answer still running is asked again once the answer ends`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a plan's question turned away twice with no answer in view waits for Try again`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a held step and a key's save still wait for a press after a reload`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a plan of every kind of step finishes with no press but the person's consents`)
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
@@ -170,7 +187,9 @@ the person's say over every risky step there.
   before it no step binds and the card shows no step's action, and after it
   the choice folds to one line saying what was recorded, with Change to open
   the two ways again. With Let Ask Crewlet do it, that press is the start for
-  the whole plan: the dashboard's plan runner asks the app for
+  the whole plan, and the engine's record of it arms every view of the plan
+  the person opens (a reload, another tab), never only the one it was made
+  in: the dashboard's plan runner asks the app for
   each browser step's scope in turn (`browser.begin`, which needs no click in
   the page), and the app's own question before the step starts is the
   person's say over that step; a step whose run is live binds no second one.
@@ -338,7 +357,7 @@ the person's say over every risky step there.
   `plan_reopen`. The model never sees, routes or triggers it: its bytes reach no turn,
   no tool or proposal reaches the identity and credential routes (verbs Ask
   Crewlet never takes), and the runner does a step's action once after the
-  person's own press, and again only at their press for that step. The app is
+  person's recorded press, and again only at their press for that step. The app is
   told the file was taken only once it is saved. The
   report names the file and where it went, and the model reads the name fenced
   as the site's; a later question tells the model where a step's file is, by
@@ -361,14 +380,26 @@ the person's say over every risky step there.
   read in place; a step with neither is never said done by the plan. A step
   something stopped (the app's question declined, a confirmation cancelled, a
   run ended undone) waits on the person's Try again, and nothing retries by
-  itself, save one case: a run whose `done` a check made after it reads
+  itself, save two cases. A question the engine turned away because an answer
+  in the conversation was still running (`assistant_turn_running`) was never
+  asked: the runner hands its claim back and asks again once that answer
+  ends, and after two such refusals with no answer in view it waits on Try
+  again. A run whose `done` a check made after it reads
   missing runs once more by itself (`wire.PlanRunsByItself`, counted per
   round as the run's `attempt`), then the runner asks one question with its
   recommended option (Try again, or do it at the vendor). A watch that has
   not confirmed its step within `wire.PlanWatchAskAfter` (10 minutes, the
   vendor's own grant settle window) asks the same way and keeps watching, so
   no plan watches forever in silence. Each act is claimed once per step and
-  round in the tab, and an agent's identity is re-read at the vendor once per
+  round on the plan itself (the `claim` move, naming the act, the run it
+  follows and the tab), judged on the plan as stored like every move: a
+  reload or a second tab is refused a claim the plan holds and starts
+  nothing, so no two views run one act. A claim lasts until the person's
+  press on its step (Continue, Try again, Do it again on it or a step before
+  it), a Stop, or Let Ask Crewlet do it chosen again; only the tab holding it hands it back
+  (`release`), and the plan drops the claim of a step it finishes or no
+  longer names. A claim grants nothing: a held step takes none until the
+  person's press. An agent's identity is re-read at the vendor once per
   run in the tab's session, so a card drawn again repeats neither. The model
   is told what a running plan does or waits for, never a press it does not
   show; walked through, the step's button.
@@ -377,7 +408,14 @@ the person's say over every risky step there.
   holds, prepares a change and waits on its approval, asks Ask Crewlet to do
   a step in Crewlet that needs choices (which prepares its change from the
   goal, or asks one question with at most three options and the one it
-  recommends), and watches a step the plan sees done. Only a step that truly
+  recommends), and watches a step the plan sees done. Each such question is a
+  `plan_step` request naming the card, the step and the act (`wire.PlanAct`),
+  bound only to a step of the active plan that takes that act and is neither
+  finished nor held, and, but for the person's own Prepare and Do it, only
+  on a plan they let Ask Crewlet do. The question recorded is the engine's own
+  words for the act; the step and the plan's titles reach the model beside
+  it as the plan author's words, so no gate that reads the person's words
+  reads a title the model wrote. Only a step that truly
   needs the person waits (a value only they hold, a sign-in, another
   integration's own setup), saying why in one line with at most one quiet
   way out; the person's word ("I've done it") is that way out only for a
@@ -459,7 +497,8 @@ the person's say over every risky step there.
   come, and the dashboard keeps a mark it saw until then. The engine binds no
   browser run to a held step, so the dashboard tells it of the press (a
   `resume` move) and acts only once it is answered; a key save, which no
-  engine route ties to the plan, is held by the dashboard alone. The model
+  engine route ties to the plan, is held by the dashboard alone, so after a
+  reload it waits for a press as a held step does. The model
   names Continue on such a step, Prepare (Do it on a setup plan) on a
   change, which do_plan_step refuses until the person's press. Asked to save a key for
   them, the model says the plan saves it, or names Continue where the step
@@ -534,6 +573,19 @@ a step that truly waits must say why.
 copy are the model's words, while the agent's email, permissions and apps
 are the engine's; built on the setup plan, as ADR-0183 builds a setup, no
 page or model can point the invite at somebody else.
+
+**Arming only the view the press was made in.** A reload, or the plan
+opened in another tab, stalled a plan the person let Ask Crewlet do at its
+next step, asking again what their choice answered. The choice is recorded,
+and the claim, not the view, keeps each act to one run.
+
+**A claim kept in the tab.** Two tabs each saw the step unclaimed and both
+ran it. Judged on the plan as stored, one claim wins and the other view
+starts nothing.
+
+**Asking about a step in the model's words.** A question worded from a
+step's title put the plan author's words where a gate reads the person's
+own. The engine's words for the act carry no title.
 
 **Approval cards in the dashboard for browser steps.** A browser step changes
 nothing in the company, and a card for every click teaches the person to click
