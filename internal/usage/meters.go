@@ -105,8 +105,24 @@ func countOf(r Record, uncapped int64) Meters {
 	return m
 }
 
-// The statements a node-day's meters are read by.
+// The statements a node-day's meters, and what each of its seats and people
+// counts as the estate holds them, are read by.
 const (
+	heldSeatCountsSQL = `
+		SELECT t.agent_id, t.turns, COALESCE(t.busy_ms, 0),
+		       (SELECT COALESCE(SUM(k.input), 0) FROM usage_tokens AS k
+		         WHERE k.day = t.day AND k.node = t.node AND k.agent_id = t.agent_id),
+		       (SELECT COALESCE(SUM(k.output), 0) FROM usage_tokens AS k
+		         WHERE k.day = t.day AND k.node = t.node AND k.agent_id = t.agent_id),
+		       (SELECT COALESCE(SUM(c.calls), 0) FROM usage_tool_calls AS c
+		         WHERE c.day = t.day AND c.node = t.node AND c.agent_id = t.agent_id)
+		  FROM usage_turns AS t
+		 WHERE t.day = ? AND t.node = ?`
+	heldPersonCountsSQL = `
+		SELECT person, COALESCE(SUM(input), 0), COALESCE(SUM(output), 0)
+		  FROM usage_person_tokens
+		 WHERE day = ? AND node = ?
+		 GROUP BY person`
 	appliedMetersSQL = `
 		SELECT agent_runs, busy_ms, input_tokens, output_tokens, tool_calls
 		  FROM usage_meter_days WHERE day = ? AND node = ?`
@@ -116,6 +132,53 @@ const (
 		       COALESCE(SUM(tool_calls), 0)
 		  FROM usage_meter_days`
 )
+
+// heldCounts is what each seat and person of one node's day counts toward its
+// meters as the estate holds them ([countOf]), by subject.
+func heldCounts(ctx context.Context, estate Estate, node, day string) (map[Subject]Meters, error) {
+	out := map[Subject]Meters{}
+	err := estate.Read(ctx, func(tx *sql.Tx) error {
+		seats, err := tx.QueryContext(ctx, heldSeatCountsSQL, day, node)
+		if err != nil {
+			return err
+		}
+		for seats.Next() {
+			var (
+				seat string
+				m    Meters
+			)
+			if err = seats.Scan(&seat, &m.AgentRuns, &m.BusyMS, &m.InputTokens, &m.OutputTokens,
+				&m.ToolCalls); err != nil {
+				_ = seats.Close()
+				return err
+			}
+			out[Subject{Kind: KindSeat, Node: node, Day: day, Seat: seat}] = m
+		}
+		if err = errors.Join(seats.Err(), seats.Close()); err != nil {
+			return err
+		}
+		people, err := tx.QueryContext(ctx, heldPersonCountsSQL, day, node)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = people.Close() }()
+		for people.Next() {
+			var (
+				person string
+				m      Meters
+			)
+			if err := people.Scan(&person, &m.InputTokens, &m.OutputTokens); err != nil {
+				return err
+			}
+			out[Subject{Kind: KindPerson, Node: node, Day: day, Person: person}] = m
+		}
+		return people.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("usage: read what %s's day %s holds: %w", node, day, err)
+	}
+	return out, nil
+}
 
 // appliedMeters reads the meters the estate holds of one node-day, false where
 // it holds none.
@@ -133,15 +196,15 @@ func appliedMeters(ctx context.Context, tx *sql.Tx, s Subject) (Meters, bool, er
 }
 
 // Totals are the meters every node-day the estate holds sums to, and the
-// usage log position the copy had applied when it summed them.
+// usage log position through which the copy had applied every record.
 type Totals struct {
 	Meters
 	At statelog.Position
 }
 
 // MeterTotals sums every node-day's meters the estate holds, with the copy's
-// checkpoint read in the same transaction: no row of `usage_meter_days` is
-// ever swept, and an apply replaces a day only with one at least as large.
+// APPLIED prefix read in the same transaction ([statelog.Prefix.Applied]): the
+// checkpoint moves past a record the copy retained without applying it.
 func MeterTotals(ctx context.Context, estate Estate) (Totals, error) {
 	var out Totals
 	err := estate.Read(ctx, func(tx *sql.Tx) error {
@@ -149,8 +212,8 @@ func MeterTotals(ctx context.Context, estate Estate) (Totals, error) {
 			&out.OutputTokens, &out.ToolCalls); err != nil {
 			return err
 		}
-		cp, _, err := statelog.CheckpointOf(ctx, txEstate{tx}, Domain{}.Stream().Name)
-		out.At = cp.At
+		prefix, err := statelog.PrefixIn(ctx, tx, Domain{})
+		out.At = prefix.Applied()
 		return err
 	})
 	if err != nil {
@@ -158,12 +221,6 @@ func MeterTotals(ctx context.Context, estate Estate) (Totals, error) {
 	}
 	return out, nil
 }
-
-// txEstate reads inside a transaction already open, so a checkpoint and the
-// rows it covers are one state of the estate.
-type txEstate struct{ tx *sql.Tx }
-
-func (e txEstate) Read(_ context.Context, fn func(*sql.Tx) error) error { return fn(e.tx) }
 
 // MeterTotals is [MeterTotals] over r's estate.
 func (r Reader) MeterTotals(ctx context.Context) (Totals, error) { return MeterTotals(ctx, r.Estate) }

@@ -421,13 +421,18 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
 - **Renew the usage totals' epoch** before any node starts, since the restored
   [usage totals](operate.md#usage-totals) are the backup's:
   `nats kv purge crewlet_statelog_positions usage_totals.epoch`. The first read
-  of the totals mints a new one; their source stays. Where the restored
-  coordination store still holds an epoch whose largest answered totals are
-  newer than the restored logs (a stream or store restored on its own, or this
-  purge skipped), the first node whose usage copy has applied the log as far as
-  those totals were read at, yet holds less, mints a new epoch itself and logs
-  `operate_usage_totals_went_back`; until then the answers hold at those
-  largest totals.
+  of the totals mints a new one; their source stays. The purge is required:
+  the coordination store comes back from the same backup set, the epoch's
+  largest answered totals with it, so nothing detects a purge skipped. The
+  engine detects only totals that went back under an epoch whose largest
+  answered totals survived, such as a usage log restored on its own beside a
+  coordination store that was not: the first node whose usage copy has applied
+  that log on the same generation as far as those totals were read at, yet
+  holds less, mints a new epoch and logs `operate_usage_totals_went_back`.
+  After a [re-anchor](retention.md#re-anchoring-a-recreated-or-restored-log) of
+  the usage log the copies are on a new generation and nothing is detected:
+  the answers hold at the old largest totals, meter by meter, until the usage
+  since passes them.
 - **Keep node identity.** An embedded member's replicas are placed by server
   name, the node's resolved id (`node.id`, else `CREWLET_NODE_ID`). A node
   restored under a fresh name is a new peer, its old replicas are orphaned, and

@@ -983,15 +983,27 @@ func (p *Publisher) publishDay(ctx context.Context, day string, derived store.Us
 		meters Meters
 	)
 	settled := true
+	derivedObjects := map[Subject]bool{}
 	for _, rec := range records {
-		sent, counted, err := p.publish(ctx, day, rec, uncapped[rec.Subject.Seat])
-		failed = append(failed, err)
+		sent, counted, publishErr := p.publish(ctx, day, rec, uncapped[rec.Subject.Seat])
+		failed = append(failed, publishErr)
 		settled = settled && sent
 		meters = meters.plus(counted)
+		derivedObjects[rec.Subject] = true
 	}
 	// THE DAY'S METERS ARE ITS OBJECTS AS PUBLISHED, each joined with the
-	// fleet's, so a day whose log lost rows still adds what it does hold;
-	// the meters' own join keeps the larger of that and the fleet's.
+	// fleet's, plus every seat and person the fleet holds of the day that this
+	// derivation lost whole (an emptied store); the meters' own join keeps the
+	// larger of that and the fleet's.
+	held, heldErr := heldCounts(ctx, p.deps.Estate, p.deps.NodeID, day)
+	if heldErr != nil {
+		return false, errors.Join(append(failed, heldErr)...)
+	}
+	for subject, counted := range held {
+		if !derivedObjects[subject] {
+			meters = meters.plus(counted)
+		}
+	}
 	if !meters.zero() {
 		sent, _, err := p.publish(ctx, day, Record{
 			RecordEnvelope: RecordEnvelope{

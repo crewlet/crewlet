@@ -41,7 +41,7 @@ func TestANewerBuildsDaysOfOneKindAreAllRetained(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open the log: %v", err)
 	}
-	var last uint64
+	var first, last uint64
 	signer := testSigner(t)
 	for _, team := range []string{"payments", "search"} {
 		// SEALED, as the newer build's own writer seals it: a record is
@@ -55,6 +55,9 @@ func TestANewerBuildsDaysOfOneKindAreAllRetained(t *testing.T) {
 		seq, _, err := log.Append(t.Context(), subject, "op-"+team, nil, payload)
 		if err != nil {
 			t.Fatalf("append %s: %v", team, err)
+		}
+		if first == 0 {
+			first = seq
 		}
 		last = seq
 	}
@@ -84,5 +87,15 @@ func TestANewerBuildsDaysOfOneKindAreAllRetained(t *testing.T) {
 	}
 	if deferred, ok := node.runner.Deferred(); !ok {
 		t.Fatalf("the applier reports nothing deferred (%+v)", deferred)
+	}
+	// THE TOTALS ARE READ AT THE APPLIED PREFIX, below the first record the
+	// copy retained, never at the checkpoint that moved past it.
+	totals, err := usage.MeterTotals(t.Context(), node.db.Replicated())
+	if err != nil {
+		t.Fatalf("read the totals: %v", err)
+	}
+	if totals.At.Seq != first-1 || node.runner.Committed().Seq < last {
+		t.Errorf("a copy retaining the record at %d, checkpointed at %s, summed its totals at %s, want %d",
+			first, node.runner.Committed(), totals.At, first-1)
 	}
 }

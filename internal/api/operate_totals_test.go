@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -257,5 +258,86 @@ func TestACaughtUpCopyHoldingLessBeginsANewEpoch(t *testing.T) {
 	again := totalsAnswer(t, do(t, b.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
 	if again.Epoch != after.Epoch {
 		t.Errorf("the next answer names epoch %s, want %s: the totals went back once", again.Epoch, after.Epoch)
+	}
+}
+
+// racingSeries is the coordination store with another node's answer landing
+// between each of this node's reads and writes of the mark, `losses` times.
+type racingSeries struct {
+	*coordmemory.Fleet
+	losses, attempts int
+}
+
+func (r *racingSeries) SetUsageTotalsEpoch(ctx context.Context, next coord.UsageTotalsMark) (
+	coord.UsageTotalsMark, bool, error) {
+	r.attempts++
+	if r.losses == 0 {
+		return r.Fleet.SetUsageTotalsEpoch(ctx, next)
+	}
+	r.losses--
+	held, err := r.Fleet.AgreeUsageTotals(ctx, coord.MintUsageTotalsSeries(time.Now()))
+	if err != nil {
+		return coord.UsageTotalsMark{}, false, err
+	}
+	// THE OTHER NODE'S COPY IS AHEAD, at 115, holding five more runs.
+	raised := held.Epoch
+	raised.Totals = maps.Clone(held.Epoch.Totals)
+	raised.Totals[api.MeterAgentRuns] += 5
+	raised.Generation, raised.Sequence = 1, 115
+	if _, _, err := r.Fleet.SetUsageTotalsEpoch(ctx, raised); err != nil {
+		return coord.UsageTotalsMark{}, false, err
+	}
+	return coord.UsageTotalsMark{}, false, nil
+}
+
+// A LOST COMPARE-AND-SET IS TRIED AGAIN over what the other answer wrote, and
+// one that never lands is 503 after its eighth attempt, never an unraised
+// answer. Mutation: answer without the mark landing, or retry without a bound.
+func TestARaceForTheMarkIsTriedAgainAndThenRefused(t *testing.T) {
+	t.Parallel()
+	series := &racingSeries{Fleet: coordmemory.NewFleet()}
+	w := totalsWorld(t, copyAt(100, usage.Meters{AgentRuns: 100}), series)
+	first := totalsAnswer(t, do(t, w.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+
+	series.attempts, series.losses = 0, 1
+	w.app = totalsWorld(t, copyAt(110, usage.Meters{AgentRuns: 102}), series).app
+	raced := totalsAnswer(t, do(t, w.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	// ONE WRITE, LOST: the retry read the other answer's mark, already above
+	// this copy, and answered it without writing again.
+	if series.attempts != 1 || raced.Epoch != first.Epoch || totalOf(t, raced, api.MeterAgentRuns) != 105 {
+		t.Fatalf("after one lost race the answer is %+v over %d write(s), want 105 runs, the other answer's, "+
+			"after one", raced, series.attempts)
+	}
+
+	series.attempts, series.losses = 0, 1<<20
+	w.app = totalsWorld(t, copyAt(120, usage.Meters{AgentRuns: 200}), series).app
+	got := do(t, w.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential)
+	if got.status != http.StatusServiceUnavailable || series.attempts != 8 {
+		t.Fatalf("a mark that never lands answered %d after %d attempts, want 503 after 8: %s", got.status,
+			series.attempts, got.body)
+	}
+}
+
+// A COPY HOLDING A RECORD IT COULD NOT APPLY IS BEHIND, whatever its checkpoint:
+// it reports its applied prefix (internal/usage's MeterTotals), below the mark,
+// so it neither mints an epoch nor moves the mark. Mutation: compare its sums.
+func TestACopyHoldingARecordItCouldNotApplyNeverBeginsAnEpoch(t *testing.T) {
+	t.Parallel()
+	fleet := coordmemory.NewFleet()
+	a := totalsWorld(t, copyAt(100, usage.Meters{AgentRuns: 110, InputTokens: 900}), fleet)
+	first := totalsAnswer(t, do(t, a.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+
+	// CHECKPOINTED AT 120 past a record it retained at 95: applied through 94.
+	retaining := copyAt(94, usage.Meters{AgentRuns: 108, InputTokens: 900})
+	b := totalsWorld(t, retaining, fleet)
+	got := totalsAnswer(t, do(t, b.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	held, err := fleet.AgreeUsageTotals(context.Background(), coord.MintUsageTotalsSeries(time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Epoch != first.Epoch || totalOf(t, got, api.MeterAgentRuns) != 110 || held.Epoch.Sequence != 100 ||
+		held.Epoch.Totals[api.MeterAgentRuns] != 110 {
+		t.Fatalf("a copy retaining a record answered %+v and left the mark at %+v, want the epoch and its "+
+			"mark unchanged", got, held.Epoch)
 	}
 }

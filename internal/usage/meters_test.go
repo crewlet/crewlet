@@ -117,43 +117,62 @@ func TestADaysMetersCountEveryTurnTokenAndToolCallBeforeTheCap(t *testing.T) {
 	}
 }
 
-// A DAY'S METERS ARE THE SUM OF ITS ROWS AS PUBLISHED, even after the node's log
-// lost part of the day: the lost part stays counted and new usage is added.
-// Mutation: build the meters from the node's own derivation.
+// A DAY'S METERS ARE THE SUM OF ITS ROWS AS PUBLISHED, whatever the node's log
+// lost of the day: the loss stays counted and new usage is added. Mutation:
+// count only what the derivation produced.
 func TestADaysMetersAreTheSumOfItsRowsAfterTheLogLostSome(t *testing.T) {
 	t.Parallel()
-	fleet := openStore(t)
 	local := func(h, m int) time.Time { return time.Date(2026, 9, 23, h, m, 0, 0, santiago) }
-	before := openStore(t)
-	whole := &events{t: t, db: before}
-	whole.launch(local(9, 0), "seat-1", "t1", 1_000, 100)
-	whole.turn(local(9, 1), "seat-1", "dev", "t1", false, 2*time.Minute, "done")
-	whole.launch(local(10, 0), "seat-1", "t2", 500, 50)
-	whole.turn(local(10, 1), "seat-1", "dev", "t2", false, time.Minute, "done")
-	first, _ := newPublisher(t, "node-a", before, fleet, local(11, 0))
-	if err := first.Flush(t.Context()); err != nil {
-		t.Fatalf("flush the whole day: %v", err)
+	type turn struct {
+		seat, handle, id string
+		input            int
+		at               time.Time
+		took             time.Duration
 	}
-	if got := totals(t, fleet); got.AgentRuns != 2 || got.InputTokens != 1_500 {
-		t.Fatalf("the premise: the whole day counts %+v, want 2 runs and 1500 input tokens", got)
-	}
-
-	// THE NODE'S LOG LOST t1, and a turn of another seat ran since.
-	after := openStore(t)
-	short := &events{t: t, db: after}
-	short.launch(local(10, 0), "seat-1", "t2", 500, 50)
-	short.turn(local(10, 1), "seat-1", "dev", "t2", false, time.Minute, "done")
-	short.launch(local(11, 30), "seat-2", "t3", 300, 30)
-	short.turn(local(11, 31), "seat-2", "ops", "t3", false, 30*time.Second, "done")
-	restarted, log := newPublisher(t, "node-a", after, fleet, local(12, 0))
-	log.seq = 1_000
-	if err := restarted.Flush(t.Context()); err != nil {
-		t.Fatalf("flush the short day: %v", err)
-	}
-	got, rows := totals(t, fleet), rowTotals(t, fleet)
-	if got != rows || got.AgentRuns != 3 || got.InputTokens != 1_800 {
-		t.Errorf("after the loss the meters are %+v and the rows sum to %+v, want both 3 runs and 1800 input "+
-			"tokens", got, rows)
+	t1 := turn{"seat-1", "dev", "t1", 1_000, local(9, 0), 2 * time.Minute}
+	t2 := turn{"seat-2", "ops", "t2", 500, local(10, 0), time.Minute}
+	t2Own := turn{"seat-1", "dev", "t2", 500, local(10, 0), time.Minute}
+	for _, c := range []struct {
+		name          string
+		whole, kept   []turn
+		runs, inputTk int64
+	}{
+		{"part of a seat's day", []turn{t1, t2Own}, []turn{t2Own, {"seat-3", "qa", "t3", 300, local(11, 30), 30 * time.Second}}, 3, 1_800},
+		{"a whole seat's day", []turn{t1, t2}, []turn{t2, {"seat-2", "ops", "t3", 300, local(11, 30), 30 * time.Second}}, 3, 1_800},
+		{"every seat's day, after an empty start", []turn{t1, t2}, []turn{{"seat-3", "qa", "t3", 300, local(11, 30), 30 * time.Second}}, 3, 1_800},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			fleet := openStore(t)
+			record := func(db *store.DB, turns []turn) {
+				ev := &events{t: t, db: db}
+				for _, tr := range turns {
+					ev.launch(tr.at, tr.seat, tr.id, tr.input, tr.input/10)
+					ev.turn(tr.at.Add(time.Minute), tr.seat, tr.handle, tr.id, false, tr.took, "done")
+				}
+			}
+			before := openStore(t)
+			record(before, c.whole)
+			first, _ := newPublisher(t, "node-a", before, fleet, local(11, 0))
+			if err := first.Flush(t.Context()); err != nil {
+				t.Fatalf("flush the whole day: %v", err)
+			}
+			if got := totals(t, fleet); got.AgentRuns != 2 || got.InputTokens != 1_500 {
+				t.Fatalf("the premise: the whole day counts %+v, want 2 runs and 1500 input tokens", got)
+			}
+			after := openStore(t)
+			record(after, c.kept)
+			restarted, log := newPublisher(t, "node-a", after, fleet, local(12, 0))
+			log.seq = 1_000
+			if err := restarted.Flush(t.Context()); err != nil {
+				t.Fatalf("flush the short day: %v", err)
+			}
+			got, rows := totals(t, fleet), rowTotals(t, fleet)
+			if got != rows || got.AgentRuns != c.runs || got.InputTokens != c.inputTk {
+				t.Errorf("after the loss the meters are %+v and the rows sum to %+v, want both %d runs and %d "+
+					"input tokens", got, rows, c.runs, c.inputTk)
+			}
+		})
 	}
 }
 

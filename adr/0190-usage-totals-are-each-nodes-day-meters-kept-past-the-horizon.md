@@ -1,4 +1,4 @@
-# ADR-0190: Usage totals are each node's day meters, kept past the horizon, under an epoch a restore renews
+# ADR-0190: Usage totals are each node's day meters, kept past the horizon, under an epoch renewed whenever they go back
 
 - **Status:** accepted
 - **Authority:** `internal/usage`
@@ -12,6 +12,7 @@
   - `internal/api.TestAReaderMovingBetweenNodesNeverSeesATotalFall`
   - `internal/api.TestACaughtUpCopyHoldingLessBeginsANewEpoch`
   - `internal/usage.TestADaysMetersAreTheSumOfItsRowsAfterTheLogLostSome`
+  - `internal/api.TestACopyHoldingARecordItCouldNotApplyNeverBeginsAnEpoch`
 - **Measured:** a meters record is 458 bytes encoded with eleven-digit figures, one per (node, company day), so the usage log's census grows by nodes times days and never by seats; a three-node fleet adds about 1,100 rows a year to `usage_meter_days`, which nothing sweeps.
 - **Tag-status:** unreleased
 
@@ -19,10 +20,12 @@
 
 **The company's cumulative usage (`GET /operate/v1/usage/totals`) is the sum of
 every node-day's meters**: each data node's usage publisher sums the day's seat
-and person records as it publishes them, each joined with what the fleet holds
-(ended turns, their busy time, input and output tokens, and MCP tool calls
-counted before a seat-day's entries are capped), into one `meters` record for
-its whole day, published joined with the fleet's as every usage record is, and
+and person records as it publishes them, each joined with what the fleet holds,
+and adds what the fleet holds of every seat and person of the day its
+derivation lost whole (ended turns, their busy time, input and output tokens,
+and MCP tool calls counted before a seat-day's entries are capped), into one
+`meters` record for its whole day, published joined with the fleet's as every
+usage record is, and
 every applier replaces the node-day's row in `usage_meter_days` under its
 monotone position guard. **The horizon never sweeps that table**, so the
 181-day sweep, a restart, a drain and a node leaving lower nothing, and a node
@@ -36,9 +39,12 @@ positions register's `usage_totals` class. **The epoch carries the largest
 totals answered under it** and the usage log position they were read at, raised
 by compare-and-set on every answer, and every answer is the larger of the
 answering copy's sum and those, meter by meter, so a reader moving between
-nodes never sees a total fall. A copy that has applied the log at least as far
-as that position yet holds less proves the totals went back, and it mints a new
-epoch. `crewlet restore` mints one too, since a restore takes the totals back
+nodes never sees a total fall. A copy whose applied prefix (never its
+checkpoint, which moves past a record it retained without applying) is on the
+mark's generation and at least as far as its position, yet holds less, proves
+the totals went back, and it mints a new epoch. It cannot see a restore that
+brought the mark back with the rows, nor one across a re-anchor of the usage
+log, so a restore still renews the epoch itself. `crewlet restore` mints one too, since a restore takes the totals back
 to the backup's; a restore by hand purges the epoch's entry and the first read
 mints one.
 

@@ -127,7 +127,8 @@
 //
 // Each publish of a day also sends one [KindMeters] record for the node's whole
 // day ([Meters]): the sum of its seat and person records as published, each
-// joined with the fleet's, so a log that lost rows still adds what it holds:
+// joined with the fleet's, plus what the fleet holds of every seat and person
+// the derivation lost whole, so a log that lost rows still adds what it holds:
 // ended turns and their busy time, input and output tokens, and MCP tool calls
 // counted before a seat-day's entries are capped. It is itself joined with the
 // fleet's meters, and the apply replaces the node-day's row in

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"net/http"
 	"slices"
 	"time"
@@ -43,6 +44,11 @@ const (
 // mark: a lost one is another node's answer landing between this one's read
 // and write, so eight is eight answers racing one before this one says 503.
 const usageTotalsAttempts = 8
+
+// usageTotalsBackoff is the step of the jittered wait after a lost
+// compare-and-set (up to the step times the attempts so far): racing answers
+// land a store round trip apart, a few milliseconds, and the jitter parts them.
+const usageTotalsBackoff = 5 * time.Millisecond
 
 // meterTotals is a copy's meters by name; compute_seconds is the busy time in
 // whole seconds, rounded down.
@@ -124,7 +130,7 @@ func (a *App) serveOperateUsageTotals(w http.ResponseWriter, r *http.Request) {
 	unavailable := func(what string, err error) {
 		writeQueryError(w, r, "operate usage totals", fmt.Errorf("%w: %s: %w", queries.ErrUnavailable, what, err))
 	}
-	for range usageTotalsAttempts {
+	for attempt := range usageTotalsAttempts {
 		series, err := a.operate.Totals.AgreeUsageTotals(ctx, coord.MintUsageTotalsSeries(a.now()))
 		if err != nil {
 			unavailable("the usage totals series", err)
@@ -143,6 +149,14 @@ func (a *App) serveOperateUsageTotals(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if !landed {
+				wait := time.NewTimer(rand.N(usageTotalsBackoff * time.Duration(attempt+1)))
+				select {
+				case <-ctx.Done():
+					wait.Stop()
+					unavailable("the usage totals' high-water mark", ctx.Err())
+					return
+				case <-wait.C:
+				}
 				continue
 			}
 		}
