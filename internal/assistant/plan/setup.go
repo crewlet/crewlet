@@ -506,6 +506,9 @@ func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 			s.Run = &r
 			switch {
 			case s.live || s.done:
+			case s.Field != "" && checked && checkedSince(c.At, r.At) && c.Outcome == wire.PlanCheckUnchecked:
+				// NOTHING CREWLET RUNS CAN ANSWER: the run's word is all there is.
+				s.done = r.Outcome.Finished()
 			case s.Field != "":
 				s.unconfirmed = r.Outcome.Finished() && (!checked || !checkedSince(c.At, r.At))
 			default:
@@ -730,8 +733,12 @@ func Next(plan wire.PlanCard, at Asked) string {
 			act += "; " + open + " shows it"
 		}
 	case s.Kind == wire.PlanCrewlet && s.ID == SeatOnStep:
+		then := "then name the level with start_setup_plan's access"
+		if plan.Seat != nil && plan.Seat.Level != "" {
+			then = "then propose set_seat_access with the entries they choose"
+		}
 		act = "ask the person the one choice the step names, in one question with at most three " +
-			"options and the closest one recommended, then name it with start_setup_plan"
+			"options and the closest one recommended, " + then
 	case open != "" && s.Kind == wire.PlanCrewlet:
 		act = "press " + open + ", do it there, then " + quote(wire.PlanLabelDone)
 	case open != "":
@@ -870,12 +877,12 @@ func form(s wire.PlanStep) bool {
 	return s.Kind == wire.PlanChangeStep && s.Change != nil && s.Change.Tool == SetupStepTool
 }
 
-// firstNonEmptyText is text, or else where none.
-func firstNonEmptyText(text, else_ string) string {
+// firstNonEmptyText is text, or otherwise where it has none.
+func firstNonEmptyText(text, otherwise string) string {
 	if strings.TrimSpace(text) != "" {
 		return strings.TrimSuffix(strings.TrimSpace(text), ".")
 	}
-	return else_
+	return otherwise
 }
 
 // openLabel is a step's Open as the card labels it, "" for none.

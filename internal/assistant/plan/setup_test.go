@@ -362,4 +362,9 @@ func TestABrowserRunNeverFinishesAStepItsCheckDecides(t *testing.T) {
 	if reader, _ = plan.Step(plan.Build(in), "reader"); reader.State != wire.PlanDone {
 		t.Fatalf("a check that reads it done leaves it %s, want done", reader.State)
 	}
+	// A CHECK THAT CANNOT ANSWER never strands it: the run's word is all there is.
+	in.State.Checks["reader"] = wire.PlanCheck{Outcome: wire.PlanCheckUnchecked, Said: "Next pass.", At: after}
+	if reader, _ = plan.Step(plan.Build(in), "reader"); reader.State != wire.PlanDone {
+		t.Fatalf("a check that cannot answer after the run leaves it %s, want done on the run", reader.State)
+	}
 }

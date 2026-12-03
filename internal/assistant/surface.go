@@ -827,6 +827,14 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 		in.Revised = &wire.PlanRevision{Reason: reason}
 	}
 	built := plan.Build(in)
+	// THE MODEL NAMED THE GOAL: a turn that read outside text labels the plan,
+	// as a goal plan it composed would be (ADR-0184), and keeps an earlier label.
+	if in.Seat != nil {
+		built.Taint = s.t.taint()
+	}
+	if revising && built.Taint == "" {
+		built.Taint = prev.Taint
+	}
 	if revising {
 		built.Revised = plan.Revised(prev, built, reason)
 		in.Revised = built.Revised

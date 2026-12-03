@@ -364,6 +364,8 @@ func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdoma
 			again.State = st
 			return plan.Build(again)
 		})
+		// A GOAL THE MODEL NAMED AFTER OUTSIDE TEXT keeps saying so.
+		built.Taint = card.Taint
 		return withStored(built, state), nil
 	}
 	facts := plan.Facts{Proposals: proposalStates(t), Setups: map[string]bool{},

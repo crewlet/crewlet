@@ -4849,6 +4849,7 @@ function seatPlan(stage: (typeof SEAT_STAGES)[number], mode?: "auto" | "guide"):
       handle: "sre",
       name: "SRE",
       lane: "google_play",
+      lane_name: "Google Play",
       level: "operate",
       level_name: "Operate",
     },

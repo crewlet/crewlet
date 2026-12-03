@@ -63,8 +63,9 @@ type PlanCard struct {
 type PlanSeat struct {
 	Handle string `json:"handle"`
 	Name   string `json:"name"`
-	// Lane is the agent's lane at the integration.
-	Lane string `json:"lane"`
+	// Lane is the agent's lane at the integration, LaneName its vendor's name.
+	Lane     string `json:"lane"`
+	LaneName string `json:"lane_name"`
 	// Level is the lane's level by its id and LevelName by its name, both
 	// empty where the person's words settle none yet.
 	Level     string `json:"level,omitempty"`
@@ -385,7 +386,7 @@ func (p *PlanCard) validate() error {
 		return fmt.Errorf("%w: plan taint %q is not one of %s", ErrInvalid, p.Taint,
 			words.Or(provenance.Sources))
 	case p.Seat != nil && (p.Source != PlanFromSetup || p.Seat.Handle == "" || p.Seat.Name == "" ||
-		p.Seat.Lane == "" || (p.Seat.Level == "") != (p.Seat.LevelName == "")):
+		p.Seat.Lane == "" || p.Seat.LaneName == "" || (p.Seat.Level == "") != (p.Seat.LevelName == "")):
 		return fmt.Errorf("%w: only a setup plan names a seat, by its handle, name and lane, and a "+
 			"level by both its id and its name", ErrInvalid)
 	case p.Goal != nil && p.Goal.Said == "":

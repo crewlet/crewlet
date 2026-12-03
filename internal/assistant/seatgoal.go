@@ -66,7 +66,8 @@ func (s *Service) bindSeat(ctx context.Context, read exec.Grant, kind, agent, ac
 	seats := make([]wire.PlanSeat, 0, len(answer.Seats))
 	for _, seat := range answer.Seats {
 		if !seat.Departed {
-			seats = append(seats, wire.PlanSeat{Handle: seat.Handle, Name: seat.Name, Lane: string(lane)})
+			seats = append(seats, wire.PlanSeat{Handle: seat.Handle, Name: seat.Name, Lane: string(lane),
+				LaneName: seataccess.LaneName(lane)})
 		}
 	}
 	bound, ok := plan.SeatNamed(seats, agent)
@@ -78,14 +79,23 @@ func (s *Service) bindSeat(ctx context.Context, read exec.Grant, kind, agent, ac
 		return wire.PlanSeat{}, fmt.Errorf("%w: no agent %q at %s; the agents are %s", ErrPlanStep, agent,
 			plan.Name(kind), words.Or(handles))
 	}
-	if strings.TrimSpace(access) == "" {
-		return bound, nil
-	}
-	var levels []seataccess.Level
+	var offer seataccess.Options
 	for _, o := range answer.Options {
 		if o.Lane == lane {
-			levels = o.Levels
+			offer = o
 		}
+	}
+	levels := offer.Levels
+	switch {
+	case len(offer.Permissions) > 0:
+		// GRANTED PERMISSION BY PERMISSION: no one level a goal settles.
+		return wire.PlanSeat{}, fmt.Errorf("%w: %s grants an agent permission by permission, so set %s's "+
+			"there with set_seat_access", ErrPlanStep, plan.Name(kind), bound.Name)
+	case strings.TrimSpace(access) == "":
+		return bound, nil
+	case len(levels) == 0:
+		return wire.PlanSeat{}, fmt.Errorf("%w: %s has no levels; leave access out", ErrPlanStep,
+			plan.Name(kind))
 	}
 	names := make([]string, 0, len(levels))
 	for _, l := range levels {
@@ -111,7 +121,11 @@ func (s *Service) readSeat(ctx context.Context, read exec.Grant, kind string, se
 		return out
 	}
 	for _, o := range answer.Options {
-		if o.Lane == lane && o.ScopeUnlisted == "" {
+		if o.Lane != lane {
+			continue
+		}
+		out.Levelled, out.Scoped, out.ScopeRequired = len(o.Levels) > 0, o.Scoped, o.ScopeRequired
+		if o.ScopeUnlisted == "" {
 			out.Listed, out.Names = o.Listing(), o.ScopeNames
 		}
 	}

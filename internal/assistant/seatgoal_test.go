@@ -30,6 +30,8 @@ const sreEmail = "sre@acme-id.iam.gserviceaccount.com"
 type seatRig struct {
 	mu   sync.Mutex
 	seen []string
+	// access is the Agents tab the rig answers, playAccess where nil.
+	access func() seataccess.Answer
 }
 
 // playAccess is Google Play's Agents tab: its levels, the apps its company
@@ -60,6 +62,9 @@ func (r *seatRig) handle(req exec.Request) exec.Response {
 	case "GET /setup/integrations/google_play/places":
 		return evals.JSON(map[string]any{"kind": "google_play", "values": map[string]any{}, "places": []any{}})
 	case "GET /setup/integrations/google_play/access":
+		if r.access != nil {
+			return evals.JSON(r.access())
+		}
 		return evals.JSON(playAccess())
 	}
 	return assistanttest.Routes(nil)(req)
@@ -69,10 +74,16 @@ func (r *seatRig) handle(req exec.Request) exec.Response {
 // rounds, as an administrator.
 func seatPlanRig(t *testing.T, rounds ...evals.Round) *assistanttest.Rig {
 	t.Helper()
-	rig := &seatRig{}
+	return seatPlanRigOn(t, &seatRig{}, rounds...)
+}
+
+// seatPlanRigOn is [seatPlanRig] over rig's answers.
+func seatPlanRigOn(t *testing.T, rig *seatRig, rounds ...evals.Round) *assistanttest.Rig {
+	t.Helper()
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
 	f := assistanttest.NewRig(t, evals.RigOptions{
-		Tools:   []catalog.Tool{assistanttest.Tool(t, catalog.StartSetupPlanTool)},
+		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartSetupPlanTool),
+			assistanttest.ReadAPI(t, "GET /setup/integrations/{kind}/access")},
 		Handler: rig.handle, Person: &admin, Rounds: rounds})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Google Play for SRE")
 	return f
@@ -235,5 +246,67 @@ func TestASeatStepsRunEntersTheEnginesValuesWhateverThePageSays(t *testing.T) {
 	}
 	if seat := activePlan(t, f).Seat; seat == nil || seat.Handle != "sre" {
 		t.Errorf("the plan's goal = %+v after the run, want SRE's still", seat)
+	}
+}
+
+// A GOAL THE MODEL NAMED AFTER OUTSIDE TEXT IS LABELLED SO: the agent and the
+// level are the model's words, so a turn that read the Agents tab's answer
+// (somebody else's words about the vendor) labels the plan it names them on,
+// as a goal plan it composed would be, and the label survives every read.
+// Mutation: draw the seat goal's plan with no taint, as the setup plan was,
+// and this fails.
+func TestASeatGoalNamedAfterOutsideTextIsLabelled(t *testing.T) {
+	t.Parallel()
+	f := seatPlanRig(t,
+		evals.Call("r1", catalog.ReadAPITool, map[string]any{"route": "GET /setup/integrations/{kind}/access",
+			"path": map[string]any{"kind": "google_play"}}),
+		evals.Call("p1", catalog.StartSetupPlanTool, map[string]any{"integration": "google_play",
+			"agent": "sre", "access": "operate"}),
+		evals.Say("The plan carries SRE's own steps."))
+	asked, err := f.Ask("goal", "Prepare SRE for Google Play", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(asked.TurnID, 0)
+	if card := activePlan(t, f); card.Seat == nil || card.Taint == "" {
+		t.Errorf("a goal named after outside text = seat %+v taint %q, want it labelled", card.Seat, card.Taint)
+	}
+}
+
+// A GOAL THE LANE CANNOT EXPRESS IS REFUSED, saying where it is set: a lane
+// that grants permission by permission has no level to name, and a lane with
+// no levels takes none. Mutation: bind the level a lane does not have, and
+// the plan proposes a change its save refuses.
+func TestASeatGoalTheLaneCannotExpressIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		answer func() seataccess.Answer
+		access string
+		said   string
+	}{
+		{"permission by permission", func() seataccess.Answer {
+			a := playAccess()
+			a.Options[0].Permissions = []seataccess.PermissionSpec{{Key: "contents", Name: "Contents"}}
+			return a
+		}, "operate", "permission by permission"},
+		{"no levels", func() seataccess.Answer {
+			a := playAccess()
+			a.Options[0].Levels = nil
+			return a
+		}, "operate", "has no levels; leave access out"},
+	} {
+		f := seatPlanRigOn(t, &seatRig{access: c.answer},
+			evals.Call("p1", catalog.StartSetupPlanTool, map[string]any{"integration": "google_play",
+				"agent": "sre", "access": c.access}),
+			evals.Say("That goal cannot be set this way."))
+		asked, err := f.Ask("goal", "Prepare SRE for Google Play", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Follow(asked.TurnID, 0)
+		if answer, _ := lastToolAnswer(f, "p1"); !answer.Failed || !strings.Contains(answer.Content, c.said) {
+			t.Errorf("%s: the goal was answered %q, want refused saying %q", c.name, answer.Content, c.said)
+		}
 	}
 }

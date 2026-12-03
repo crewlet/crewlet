@@ -1,6 +1,7 @@
 package plan_test
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -31,6 +32,7 @@ import (
 	"github.com/crewlet/crewlet/internal/scaleway"
 	"github.com/crewlet/crewlet/internal/searchconsole"
 	"github.com/crewlet/crewlet/internal/setup"
+	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/ssh"
 )
 
@@ -49,10 +51,11 @@ func seated(read plan.SeatRead) plan.Input {
 	in.Agent = func(handle, name string) wire.Link {
 		return wire.Link{Label: name, Screen: "integration-agent", Href: "#/company/integrations/google_play/agents/" + handle}
 	}
-	in.Seat = &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "google_play", Level: "operate",
-		LevelName: "Operate"}
+	in.Seat = &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "google_play", LaneName: "Google Play",
+		Level: "operate", LevelName: "Operate"}
 	read.Integration = "Google Play"
 	read.Listed = []string{"com.example.app", "com.example.other"}
+	read.Levelled, read.Scoped, read.ScopeRequired = true, true, true
 	in.SeatRead = read
 	return in
 }
@@ -172,7 +175,8 @@ func guides() []plan.Input {
 	seat := seated(plan.SeatRead{Identity: invited("none", "")})
 	seat.Seat.Level, seat.Seat.LevelName = "", ""
 	return []plan.Input{
-		play(), seated(plan.SeatRead{Identity: invited("none", "")}), seat,
+		play(), seated(plan.SeatRead{Identity: invited("none", "")}), seat, datadogSeat(plan.SeatRead{}),
+		slackSeat(plan.SeatRead{}),
 		in("google_analytics", googleanalytics.Guide(), googleanalytics.Requirements(nil)),
 		in("google_ads", googleads.Guide(), googleads.Requirements(nil)),
 		in("search_console", searchconsole.Guide(), searchconsole.Requirements(nil)),
@@ -255,6 +259,67 @@ func TestNoStepTheEngineSeesIsThePersonsWord(t *testing.T) {
 					t.Errorf("%s step %s after its run, walked through: %q", in.Setup.Kind, s.ID, next)
 				}
 			}
+		}
+	}
+}
+
+// datadogSeat is Datadog's setup with SRE's goal at its Standard Role: a lane
+// granted by a level that narrows nobody, read as read.
+func datadogSeat(read plan.SeatRead) plan.Input {
+	read.Levelled, read.Integration = true, "Datadog"
+	return plan.Input{Setup: plan.Setup{Kind: "datadog", Requirements: datadog.Requirements(nil,
+		func(string) (string, bool) { return "", false }), Prepare: datadog.Guide().Prepare},
+		Values: outside.Values{},
+		Seat: &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "datadog", LaneName: "Datadog",
+			Level: "role-std", LevelName: "Datadog Standard Role"},
+		SeatRead: read}
+}
+
+// slackSeat is Slack's setup with SRE's goal: a lane that is on or off, with
+// no level and no entries, read as read.
+func slackSeat(read plan.SeatRead) plan.Input {
+	read.Integration = "Slack"
+	return plan.Input{Setup: plan.Setup{Kind: "slack", Prepare: slack.Guide().Prepare},
+		Values:   outside.Values{},
+		Seat:     &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "slack", LaneName: "Slack"},
+		SeatRead: read}
+}
+
+// A SEAT GOAL FOLLOWS ITS LANE'S SHAPE, AND EVERY SHAPE CAN FINISH: a lane
+// granted by a level that narrows nobody turns the agent on at that level
+// with no entries to choose, a lane with no level turns it on alone, and
+// each reads done, its goal holding, once its row is in sync. Mutation:
+// ask for entries on a lane that narrows nobody, or a level on one that has
+// none, and the plan never finishes.
+func TestASeatGoalFollowsItsLanesShapeAndCanFinish(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		seat  func(plan.SeatRead) plan.Input
+		title string
+		args  map[string]any
+	}{
+		{"a levelled lane", datadogSeat, "Turn SRE on at Datadog Standard Role",
+			map[string]any{"handle": "sre", "integration": "datadog", "enabled": true, "access": "role-std"}},
+		{"an on-or-off lane", slackSeat, "Turn SRE on",
+			map[string]any{"handle": "sre", "integration": "slack", "enabled": true}},
+	} {
+		on, _ := plan.Step(plan.Build(c.seat(plan.SeatRead{})), plan.SeatOnStep)
+		if on.Kind != wire.PlanChangeStep || on.Title != c.title || !maps.Equal(on.Change.Args, c.args) {
+			t.Errorf("%s: the turn-on step = %q %s %v, want %q proposing %v", c.name, on.Title, on.Kind,
+				on.Change, c.title, c.args)
+			continue
+		}
+		in := c.seat(plan.SeatRead{Enabled: true, Status: "in_sync", StatusLabel: "In sync"})
+		in.SeatRead.Level = in.Seat.Level
+		card := plan.Build(in)
+		for _, id := range []string{plan.SeatOnStep, plan.SeatReadyStep} {
+			if s, _ := plan.Step(card, id); s.State != wire.PlanDone {
+				t.Errorf("%s: %s reads %s once the row is in sync, want done", c.name, id, s.State)
+			}
+		}
+		if card.Goal == nil || !card.Goal.Met {
+			t.Errorf("%s: the goal = %+v once the row is in sync, want it met", c.name, card.Goal)
 		}
 	}
 }

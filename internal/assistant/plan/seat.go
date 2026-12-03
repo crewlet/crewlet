@@ -49,6 +49,10 @@ type SeatRead struct {
 	// reaches), Names each one's name where it has one apart from its id.
 	Listed []string
 	Names  map[string]string
+	// Levelled is a lane granted by a level; Scoped one whose agents are
+	// narrowed to entries, and ScopeRequired one where an agent that is on
+	// must name at least one.
+	Levelled, Scoped, ScopeRequired bool
 }
 
 // SeatIdentity is the agent's own identity at the vendor, as its identity
@@ -76,9 +80,13 @@ func works(status string) bool {
 func reached(status string) bool { return status == "in_sync" || status == "role_unchecked" }
 
 // seatApps are the entries the turn-on step gives the agent: its scope where
-// the document names one, else everything the company's connection lists.
+// the document names one, else everything the company's connection lists;
+// none on a lane that narrows nobody.
 func seatApps(read SeatRead) []string {
-	if len(read.Scope) > 0 {
+	switch {
+	case !read.Scoped:
+		return nil
+	case len(read.Scope) > 0:
 		return slices.Clone(read.Scope)
 	}
 	return slices.Clone(read.Listed)
@@ -114,21 +122,28 @@ func seatSteps(in Input, name, where string) (on, invite, ready *step) {
 		on.Open = &agentRow
 	}
 	switch {
-	case seat.Level == "":
+	case seat.Level == "" && read.Levelled:
 		// A CHOICE THE GOAL DID NOT SETTLE: Ask Crewlet asks it, then names
 		// the level, and the step becomes the change.
 		on.Title, on.Kind = "Choose "+who+"'s level on "+name, wire.PlanCrewlet
 		on.Text = "Ask Crewlet asks which level " + who + " needs here, with the closest one recommended."
-	case len(apps) == 0:
+	case len(apps) == 0 && read.ScopeRequired:
 		on.Title, on.Kind = "Choose "+who+"'s "+name+" entries", wire.PlanCrewlet
 		on.Text = "The company's connection lists nothing " + who + " can be given yet, so Ask Crewlet asks " +
 			"which to give once it can see them."
 	default:
-		on.Title, on.Kind = "Turn "+who+" on at "+seat.LevelName, wire.PlanChangeStep
-		on.Text = who + " gets " + seat.LevelName + " on " + entryWords(apps, read.Names) + "."
-		on.Change = &wire.PlanChange{Tool: SeatTool, Summary: on.Text, Args: map[string]any{
-			"handle": seat.Handle, "integration": seat.Lane, "enabled": true, "access": seat.Level,
-			"scope": apps}}
+		on.Title, on.Kind = "Turn "+who+" on", wire.PlanChangeStep
+		args := map[string]any{"handle": seat.Handle, "integration": seat.Lane, "enabled": true}
+		grant, reach := "access", name
+		if seat.Level != "" {
+			on.Title += " at " + seat.LevelName
+			args["access"], grant = seat.Level, seat.LevelName
+		}
+		if len(apps) > 0 {
+			args["scope"], reach = apps, entryWords(apps, read.Names)
+		}
+		on.Text = who + " gets " + grant + " on " + reach + "."
+		on.Change = &wire.PlanChange{Tool: SeatTool, Summary: on.Text, Args: args}
 		if id, ok := in.State.Prepared[SeatOnStep]; ok {
 			on.Change.ProposalID, on.Change.ProposalState = &id, in.Proposals[id]
 		}
