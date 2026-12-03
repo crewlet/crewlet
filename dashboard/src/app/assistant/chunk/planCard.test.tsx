@@ -5595,6 +5595,42 @@ test("a browser step turned away for an answer still running starts again once t
   }
 });
 
+// A CLAIM DRAWN BEFORE ITS HAND-BACK DOES NOT HOLD THE RETRY BACK (ADR-0186):
+// the plan read again while the app asks draws this view's own claim, which
+// the hand-back then releases; the release's answer is drawn with the new
+// try, so the step starts again once the answer ends. Mutation: leave the
+// release's answer undrawn, and the step stops at Continue with no caption.
+test("a claim drawn before its hand-back does not hold the retry back", async () => {
+  const before = { ...browserPlan, mode: "auto" as const, proceeded: 1 };
+  const engine = leaseEngine(before);
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const begins = () => app.invoke.mock.calls.filter(([m]) => m === "browser.begin").length;
+  let refusals = 1;
+  const askInBrowser = vi.fn(async (): Promise<SendRefusal | null> => {
+    if (refusals === 0) return null;
+    refusals--;
+    // THE WINDOW TAKES FOCUS BACK after the app's question: the plan is read again.
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(stepItem("Invite the company reader")).toBeTruthy());
+    await act(async () => {});
+    holdAnswer(true);
+    return refusal("An answer is still running.", "assistant_turn_running");
+  });
+  try {
+    draw(before, { using: { ...handlers(), askInBrowser } as typeof on });
+    await waitFor(() => expect(engine.releases()).toHaveLength(1));
+    await act(async () => {});
+    expect(askInBrowser).toHaveBeenCalledOnce();
+    holdAnswer(false);
+    // THE ANSWER'S END reads the plan again, as onTurnDone does.
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledTimes(2));
+    expect(begins()).toBe(2);
+  } finally {
+    removeDesktop();
+  }
+});
+
 test("a plan's question turned away twice with no answer in view waits for Try again", async () => {
   installDesktop(["browser.begin"]);
   const engine = leaseEngine(prepareNext());

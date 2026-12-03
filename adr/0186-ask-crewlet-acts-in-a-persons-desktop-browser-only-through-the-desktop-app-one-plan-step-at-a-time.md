@@ -178,6 +178,7 @@
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a plan of every kind of step finishes with no press but the person's consents`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a browser step turned away for an answer still running starts again once the answer ends`)
   - `cmd/crewlet.TestTheShippedAssistantEvalSuitePasses`
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a claim drawn before its hand-back does not hold the retry back`)
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 

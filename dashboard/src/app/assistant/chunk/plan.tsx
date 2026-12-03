@@ -1043,17 +1043,24 @@ export function Plan({
     return false;
   }
 
-  /** Hand `act`'s claim on `step` back unstarted; true where the engine took it back. */
-  async function release(step: AssistantPlanStep, act: OneShot): Promise<boolean> {
+  /**
+   * Hand `act`'s claim on `step` back unstarted: the plan as the engine
+   * recorded the release, to draw, or null where it did not take it back.
+   */
+  async function release(
+    step: AssistantPlanStep,
+    act: OneShot,
+  ): Promise<{ next: AssistantPlanCard; at: number } | null> {
+    const at = send();
     try {
-      await call(
+      const next = await call(
         LEASE_ROUTE.release,
         { ...versioned, step: step.id, ...claimOf(act) },
         { id: cardId, opKey: newActOpID() },
       );
-      return true;
+      return { next, at };
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -1064,7 +1071,10 @@ export function Plan({
    * cannot go back, and the step waits for the person's Try again.
    */
   async function handBack(step: AssistantPlanStep, act: OneShot) {
-    if (!turnedAway(plan.plan_id, step.id, holdsMessages()) || !(await release(step, act))) {
+    const back = turnedAway(plan.plan_id, step.id, holdsMessages())
+      ? await release(step, act)
+      : null;
+    if (back === null) {
       // A CHANGE KEEPS ITS OWN BUTTONS, so the card says which one starts it.
       if (act.kind === "prepare") setRefused(stillAnswering(ASSISTANT_PLAN_LABEL_PREPARE));
       else if (act.kind === "fill") setRefused(stillAnswering(ASSISTANT_PLAN_LABEL_DO_IT));
@@ -1073,6 +1083,9 @@ export function Plan({
     }
     handedBack(plan.plan_id, step.id);
     unclaim(plan.plan_id, step.id, leaseRound(act));
+    // THE RELEASE IS DRAWN with the new try: a claim drawn before it is this
+    // view's own, handed back, and read as taken it would hold the try back.
+    take(back.next, back.at);
   }
 
   /**
