@@ -584,9 +584,6 @@ jobs:
   plan:
     name: test plan
     runs-on: *linux
-    permissions:
-      contents: read
-      actions: read
     env:
       RACE_SHARDS: 10
       SOLO_SHARDS: 4
@@ -633,49 +630,6 @@ jobs:
             echo "::warning::$MATCHED was written by other code and this reader refuses it: this run deals by package count"
             : > "$weights"
           fi
-      - name: this pull request's own share timings (one measurement run)
-        uses: actions/download-artifact@v8
-        with:
-          pattern: test-timings-*
-          run-id: 47000282242
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/measured
-      # Its shard 7 failed, so main's lines fill what it lacks, scaled to each
-      # package's wall (one measurement run).
-      - name: deal by them (one measurement run)
-        run: |
-          go run ./internal/solo/partition merge "$RUNNER_TEMP"/measured/*/test-timings.tsv > "$RUNNER_TEMP/share.tsv"
-          awk '
-            BEGIN { FS = OFS = "\t" }
-            FNR == NR {
-              if ($2 ~ /^[0-9.]+$/) { mw[$1] = $2; mc[$1] = $3; mp[++n] = $1 }
-              else { have[$1 SUBSEP $2] = 1; ml[$1] = ml[$1] $0 "\n" }
-              next
-            }
-            {
-              if ($2 ~ /^[0-9.]+$/) { bw[$1] = $2; bc[$1] = $3; bp[++m] = $1 }
-              else { bl[$1] = bl[$1] $0 "\n"; bsum[$1] += $3; bn[$1]++; bname[$1, bn[$1]] = $2; bsec[$1, bn[$1]] = $3 }
-            }
-            END {
-              for (i = 1; i <= m; i++) {
-                p = bp[i]
-                if (!(p in mw)) { printf "%s\t%s\t%s\n%s", p, bw[p], bc[p], bl[p]; continue }
-                for (j = 1; j <= bn[p]; j++) {
-                  t = bname[p, j]
-                  if ((p SUBSEP t) in have || bsum[p] == 0) continue
-                  s = bsec[p, j] * bw[p] / bsum[p]
-                  add[p] += s
-                  extra[p] = extra[p] sprintf("%s\t%s\t%.3f\n", p, t, s)
-                }
-              }
-              for (i = 1; i <= n; i++) {
-                p = mp[i]
-                cpu = mc[p] + (mw[p] > 0 ? mc[p] * add[p] / mw[p] : 0)
-                printf "%s\t%.3f\t%.3f\n%s%s", p, mw[p] + add[p], cpu, ml[p], extra[p]
-              }
-            }
-          ' "$RUNNER_TEMP/share.tsv" "$RUNNER_TEMP/test-weights.tsv" > "$RUNNER_TEMP/filled.tsv"
-          mv "$RUNNER_TEMP/filled.tsv" "$RUNNER_TEMP/test-weights.tsv"
       # What the shards will run, dealt here first by each shard's own make
       # target: its units, one `go test` each, whose packages together must be
       # the whole half. A package lost from every shard is a line `diff`
