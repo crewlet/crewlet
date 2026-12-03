@@ -89,9 +89,11 @@ type SeatRead struct {
 	Level   string
 	Scope   []string
 	// Status, StatusLabel and Reason are the row as the Agents tab says it
-	// (seataccess.LaneView).
-	Status              seataccess.LaneStatus
-	StatusLabel, Reason string
+	// (seataccess.LaneView), in the engine's words; Refusal is the vendor's
+	// own words for its last sync's refusal, which no plan's words carry and
+	// a run is told only fenced as the vendor's.
+	Status                       seataccess.LaneStatus
+	StatusLabel, Reason, Refusal string
 	// Integration is the vendor's name for the lane.
 	Integration string
 	// Identity is the agent's own identity at the vendor where a person
