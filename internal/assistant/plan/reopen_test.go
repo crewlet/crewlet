@@ -227,8 +227,13 @@ func TestAHeldChangeStepWaitsForThePersonsPrepare(t *testing.T) {
 		strings.Contains(next, "prepares its change by itself") || !strings.Contains(next, "do_plan_step refuses it") {
 		t.Errorf("a held change step reads %q, want the person's Prepare", next)
 	}
-	// A SETUP PLAN'S HELD CHANGE waits for its own press, Do it.
+	// A SETUP FORM'S HELD CHANGE waits for its own press, Do it; a seat
+	// goal's change on a setup plan is prepared as a goal plan's is.
 	card.Source, card.Kind = wire.PlanFromSetup, "app_store_connect"
+	if next := plan.Next(card, at); !strings.Contains(next, "press “"+wire.PlanLabelPrepare+"” on it") {
+		t.Errorf("a held seat change on a setup plan reads %q, want the person's Prepare", next)
+	}
+	card.Steps[1].Change.Tool = plan.SetupStepTool
 	if next := plan.Next(card, at); !strings.Contains(next, "press “"+wire.PlanLabelDoIt+"” on it") ||
 		strings.Contains(next, "prepares its change by itself") || strings.Contains(next, "do_plan_step") {
 		t.Errorf("a held setup change step reads %q, want the person's Do it", next)

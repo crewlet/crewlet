@@ -614,7 +614,7 @@ func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire
 		case wire.PlanChangeStep:
 			change := *s.Change
 			change.ProposalID, change.ProposalState = nil, ""
-			if id, ok := state.Prepared[s.ID]; ok {
+			if id, ok := PreparedFor(state, s.ID, change); ok {
 				change.ProposalID, change.ProposalState = &id, f.Proposals[id]
 				done = change.ProposalState == wire.ProposalApplied
 				failed = change.ProposalState == wire.ProposalFailed || change.ProposalState == wire.ProposalUnknown

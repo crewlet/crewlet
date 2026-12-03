@@ -671,7 +671,10 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		Proposable: proposable(tools), Delegates: offers(tools, catalog.CreateTaskTool),
 		Attachments: refsOf(attached), ReadsImages: len(images) > 0}
 	if browser != nil {
-		in.Browser = browserBlock(browser)
+		in.Browser = browserBlock(browser, t.boundary)
+		if browser.Refusal != "" {
+			t.readAnswer(provenance.SourceAPIAnswer, refusalTrust)
+		}
 	}
 	if c != nil {
 		in.Company, in.Zone = c.Name, c.Location()
