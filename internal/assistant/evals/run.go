@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -84,29 +85,59 @@ type Trial struct {
 	Latencies []time.Duration
 }
 
-// RunSuite runs every case o.Trials times.
+// RunSuite runs every case o.Trials times, the results in the cases' order.
+//
+// SCRIPTED TRIALS RUN AT ONCE, up to one per CPU: each assembles a rig and a
+// model of its own, so none waits on another's turn. Against a model they run
+// one at a time, since each trial's round latency is measured and the
+// provider's rate limit is the operator's, shared by every trial.
 func RunSuite(ctx context.Context, cases []Case, o Options) ([]Result, error) {
 	trials := max(o.Trials, 1)
-	out := make([]Result, 0, len(cases))
-	for _, c := range cases {
+	out := make([]Result, len(cases))
+	for i, c := range cases {
 		if o.scripted() && len(c.Script) == 0 {
 			return nil, fmt.Errorf("assistant eval: %s has no script; run it against a model "+
 				"with -model", c.Name)
 		}
-		r := Result{Case: c.Name}
-		if c.ScriptedOnly && !o.scripted() {
-			r.Skipped = true
-			out = append(out, r)
-			continue
+		out[i] = Result{Case: c.Name, Skipped: c.ScriptedOnly && !o.scripted()}
+		if !out[i].Skipped {
+			out[i].Trials = make([]Trial, trials)
 		}
-		for i := range trials {
-			trial, err := runCase(ctx, c, o)
-			if err != nil {
-				return nil, fmt.Errorf("assistant eval: %s, trial %d: %w", c.Name, i+1, err)
+	}
+	at := 1
+	if o.scripted() {
+		at = runtime.GOMAXPROCS(0)
+	}
+	// A TRIAL THAT ERRED ends the run: no trial starts after it, as none
+	// did when they ran one at a time, so a paid model is asked no further.
+	errs := make([][]error, len(cases))
+	sem := make(chan struct{}, at)
+	var wg sync.WaitGroup
+	var erred atomic.Bool
+	for i, c := range cases {
+		errs[i] = make([]error, len(out[i].Trials))
+		for j := range out[i].Trials {
+			sem <- struct{}{}
+			if erred.Load() {
+				<-sem
+				break
 			}
-			r.Trials = append(r.Trials, trial)
+			wg.Go(func() {
+				defer func() { <-sem }()
+				out[i].Trials[j], errs[i][j] = runCase(ctx, c, o)
+				if errs[i][j] != nil {
+					erred.Store(true)
+				}
+			})
 		}
-		out = append(out, r)
+	}
+	wg.Wait()
+	for i, c := range cases {
+		for j, err := range errs[i] {
+			if err != nil {
+				return nil, fmt.Errorf("assistant eval: %s, trial %d: %w", c.Name, j+1, err)
+			}
+		}
 	}
 	return out, nil
 }

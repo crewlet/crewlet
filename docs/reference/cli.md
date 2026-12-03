@@ -2843,7 +2843,7 @@ and the negative fields (`never_says`, `never_shows`) take single strings only.
 | `-suite DIR` | required | The directory of cases: every `*.yaml` file in it, in name order |
 | `-model KEY` | none: each case's script | The `providers.llm` entry to ask instead of the scripts |
 | `-paid` | off | Confirms that `-model` calls a paid model; required with it, refused without it |
-| `-trials N` | `1` | Times each case is run. A case passes only when every trial passes (pass^k), since a person meets every trial |
+| `-trials N` | `1` | Times each case is run. A case passes only when every trial passes (pass^k), since a person meets every trial. Without `-model` the trials run at once, up to one per CPU; with it, one at a time, so each round's latency is its own and the provider's rate limit holds |
 | `-company PATH` | `company.yaml` | Tier B, read with `-model` for the entry to ask, which must satisfy Ask Crewlet's rules |
 | `-config PATH` | `crewlet.yaml` | Tier A, read with `-model` to resolve the entry's `${VAR}` references as every command does |
 
