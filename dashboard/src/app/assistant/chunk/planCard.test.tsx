@@ -2433,14 +2433,12 @@ test("a step the engine marks as awaiting a press starts only at Continue, which
     await act(async () => {});
     expect(app.invoke).toHaveBeenCalledTimes(1);
     fireEvent.click(resume);
-    expect(app.invoke).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(app.invoke).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(askInBrowser).toHaveBeenCalledTimes(2));
-    await waitFor(() =>
-      expect(call).toHaveBeenCalledWith(
-        "POST /assistant/cards/{id}/plan/resume",
-        expect.objectContaining({ step: "second" }),
-        expect.anything(),
-      ),
+    expect(call).toHaveBeenCalledWith(
+      "POST /assistant/cards/{id}/plan/resume",
+      expect.objectContaining({ step: "second" }),
+      expect.anything(),
     );
   } finally {
     removeDesktop();
@@ -2942,8 +2940,10 @@ test("Proceed names the revision it was pressed on, and a stale one reads the pl
 // A HOLD THIS VIEW SAW OUTLASTS AN ANSWER WITHOUT IT: a step the engine held
 // from an earlier revision, on a plan at a later one that no longer marks it
 // as revised, does not start by itself after the person's Do it again on an
-// earlier step, even where an answer drops the mark. Mutation: read the hold
-// from the latest answer alone, and the browser is asked a second time.
+// earlier step, even where an answer drops the mark, and its Continue tells
+// the engine before it starts. Mutation: read the hold from the latest
+// answer alone, and the browser is asked a second time or the engine is not
+// told.
 test("a Do it again on an earlier step does not start a later step the engine held", async () => {
   const reader = browserPlan.steps.find((s) => s.id === "reader")!;
   const card = (o: { readerDone: boolean; marked: boolean }): AssistantPlanCard => ({
@@ -3001,11 +3001,19 @@ test("a Do it again on an earlier step does not start a later step the engine he
     await act(async () => {
       for (const told of turnDone) told();
     });
-    expect(
-      await within(stepItem("Invite the second reader")).findByRole("button", { name: "Continue" }),
-    ).toBeTruthy();
+    const resume = await within(stepItem("Invite the second reader")).findByRole("button", {
+      name: "Continue",
+    });
     await act(async () => {});
     expect(begins()).toBe(1);
+    // ITS CONTINUE TELLS THE ENGINE, which may hold it still, before it starts.
+    fireEvent.click(resume);
+    await waitFor(() => expect(begins()).toBe(2));
+    expect(call).toHaveBeenCalledWith(
+      "POST /assistant/cards/{id}/plan/resume",
+      expect.objectContaining({ step: "second" }),
+      expect.anything(),
+    );
   } finally {
     removeDesktop();
   }
@@ -3123,6 +3131,104 @@ test("Prepare on a change step the engine holds lifts the hold before asking", a
     mode: "auto" as const,
     steps: capNext().steps.map((s) => (s.id === "cap" ? { ...s, awaits_press: true } : s)),
   };
+  const order: string[] = [];
+  call.mockImplementation(async (route: string) => {
+    order.push(route);
+    return held;
+  });
+  const using = handlers();
+  using.ask.mockImplementation(() => order.push("ask"));
+  draw(held, { using });
+  fireEvent.click(await screen.findByRole("button", { name: "Prepare" }));
+  await waitFor(() => expect(using.ask).toHaveBeenCalledOnce());
+  expect(order.filter((r) => r !== "GET /assistant/cards/{id}/plan")).toEqual([
+    "POST /assistant/cards/{id}/plan/resume",
+    "ask",
+  ]);
+});
+
+/** A running plan whose second reader step is current, held as `held` says. */
+function heldSecond(held: { marked: boolean; revised: boolean }): AssistantPlanCard {
+  const reader = browserPlan.steps.find((s) => s.id === "reader")!;
+  return {
+    ...browserPlan,
+    mode: "auto",
+    proceeded: 1,
+    revision: held.revised ? 2 : 1,
+    ...(held.revised ? { revised: { edited: ["second"], reason: "another site" } } : {}),
+    steps: browserPlan.steps.flatMap((s) =>
+      s.id === "reader"
+        ? [
+            {
+              ...s,
+              state: "done" as const,
+              run: { turn_id: "t", outcome: "done" as const, said: "Invited.", at: "" },
+            },
+            {
+              ...reader,
+              id: "second",
+              title: "Invite the second reader",
+              state: "next" as const,
+              ...(held.marked ? { awaits_press: true } : {}),
+            },
+          ]
+        : [s],
+    ),
+  };
+}
+
+// CONTINUE ON A HELD STEP STARTS IT ONLY ONCE THE ENGINE TOOK THE PRESS: the
+// engine binds no held step, so the dashboard begins the browser step after
+// the resume is answered, never beside it, and a held step the engine did not
+// mark (a revision after Proceed) is told the press too. Mutation: begin the
+// step beside the resume, or tell the engine only of a step it marked, and
+// this fails.
+test("Continue on a held step begins the browser step only once the engine took the press", async () => {
+  for (const held of [
+    { marked: true, revised: false },
+    { marked: false, revised: true },
+  ]) {
+    const now = heldSecond(held);
+    let answer: (() => void) | null = null;
+    call.mockImplementation(async (route: string) => {
+      if (route === "POST /assistant/cards/{id}/plan/resume") {
+        return new Promise((resolve) => {
+          answer = () =>
+            resolve({ ...now, steps: now.steps.map((s) => ({ ...s, awaits_press: undefined })) });
+        });
+      }
+      return now;
+    });
+    const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+    const begins = () => app.invoke.mock.calls.filter(([m]) => m === "browser.begin").length;
+    try {
+      draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+      fireEvent.click(
+        await within(stepItem("Invite the second reader")).findByRole("button", {
+          name: "Continue",
+        }),
+      );
+      await waitFor(() => expect(answer).not.toBeNull());
+      await act(async () => {});
+      expect(begins()).toBe(0);
+      await act(async () => answer!());
+      await waitFor(() => expect(begins()).toBe(1));
+    } finally {
+      removeDesktop();
+      cleanup();
+      resetRunnerForTest();
+      call.mockReset();
+    }
+  }
+});
+
+// PREPARE ON A CHANGE A REVISION ADDED AFTER PROCEED TELLS THE ENGINE FIRST:
+// the step is held for the person's press though the answer carries no mark,
+// so the press is told to the engine before the change is asked for.
+// Mutation: tell the engine only of a step it marked, and the question goes
+// first.
+test("Prepare on a change a revision added after Proceed lifts the hold before asking", async () => {
+  const held = { ...capNext(), mode: "auto" as const, proceeded: 1 };
   const order: string[] = [];
   call.mockImplementation(async (route: string) => {
     order.push(route);

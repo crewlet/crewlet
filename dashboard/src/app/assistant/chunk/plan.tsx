@@ -105,6 +105,7 @@ import {
   proceededOn,
   sawDone,
   sawMarked,
+  sawMarkOn,
   runnerAct,
   runnerVersion,
   watchDelay,
@@ -725,23 +726,39 @@ export function Plan({
   }
 
   /**
-   * The person's Continue or Try again on a step the runner works, acted on
-   * now; a step the engine held for their press is told it was pressed.
+   * The person's own Prepare or Do it on `step`: a step held for their press
+   * is told it was pressed first, so its change may be prepared.
    */
-  /**
-   * The person's own Prepare or Do it on `step`: a step the engine holds for
-   * their press is told it was pressed first, so its change may be prepared.
-   */
-  async function pressChange(step: AssistantPlanStep, then: () => void) {
-    if (step.awaits_press && !(await move("resume", step.id))) return;
-    then();
+  function pressChange(step: AssistantPlanStep, then: () => void) {
+    afterLift(step, then);
   }
 
+  /**
+   * The person's Continue or Try again on a step the runner works: a step
+   * held for their press is told it was pressed, and acted on once the engine
+   * took it, since the engine starts no held step either.
+   */
   function resume(step: AssistantPlanStep, act: OneShot) {
-    arm(plan.plan_id, { own: [step.id] });
     focusStep.current = true;
-    if (claim(plan.plan_id, step.id, waits(step))) runAct(step, act);
-    if (step.awaits_press) void move("resume", step.id);
+    afterLift(step, () => {
+      arm(plan.plan_id, { own: [step.id] });
+      if (claim(plan.plan_id, step.id, waits(step))) runAct(step, act);
+    });
+  }
+
+  /**
+   * Do `then` for a press on `step`: at once, or, where the step is held for
+   * the press (the engine's mark, one this view saw, or a revision after
+   * Proceed), once the engine took the press as lifting the hold.
+   */
+  function afterLift(step: AssistantPlanStep, then: () => void) {
+    if (!waits(step) && !sawMarkOn(plan.plan_id, step.id)) {
+      then();
+      return;
+    }
+    void move("resume", step.id).then((took) => {
+      if (took && alive.current) then();
+    });
   }
 
   /** Approve a goal step's change with its screen open, ringing what it changed once applied. */
@@ -1054,7 +1071,7 @@ export function Plan({
                   mode={mode}
                   runner={runnerOf(s)}
                   act={{
-                    do: () => void pressChange(s, () => doIt(s)),
+                    do: () => pressChange(s, () => doIt(s)),
                     show: () => showField(s),
                     open: (link) => {
                       offer(s);
@@ -1062,7 +1079,7 @@ export function Plan({
                     },
                     check: () => void move("check", s.id),
                     skip: () => void move("skip", s.id),
-                    prepare: () => void pressChange(s, () => on.ask(prepareQuestion(s))),
+                    prepare: () => pressChange(s, () => on.ask(prepareQuestion(s))),
                     approve: (proposal) => approve(proposal, s),
                     reopen: () => again(s),
                   }}

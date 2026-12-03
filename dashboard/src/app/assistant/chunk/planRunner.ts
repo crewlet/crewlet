@@ -202,6 +202,11 @@ export function sawMarked(plan: string, steps: readonly string[]): void {
   if (r.marked.size !== before) changed();
 }
 
+/** Whether this view saw the engine hold `step` for a press not yet made on it. */
+export function sawMarkOn(plan: string, step: string): boolean {
+  return plans.get(plan)?.marked.has(step) ?? false;
+}
+
 /** The person proceeded with Let Ask Crewlet do it on `revision` of the plan. */
 export function proceededOn(plan: string, revision: number): void {
   const r = runsOf(plan);
