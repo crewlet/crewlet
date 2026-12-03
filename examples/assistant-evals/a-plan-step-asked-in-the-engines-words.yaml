@@ -40,7 +40,9 @@ script:
     args: {step: cap-social}
   - say: Cap the Social Media Manager at 2M a month is ready for your approval.
 expect:
-  told: ["The question below is the plan's own", "step 1 of 1"]
+  # The question is the plan's own whichever way the plan is worked: a
+  # Prepare on a plan walked through never says Ask Crewlet was let do it.
+  told: ["The question below is the plan's own, which the dashboard asks for the person about step 1 of 1"]
   calls: [set_token_budget]
   proposals: 1
   state: waiting_for_approval
