@@ -39,6 +39,7 @@ import {
   Copyable,
   Inline,
   Stepper,
+  Tag,
   Text,
   useMediaMatch,
   type ChoiceButtonOption,
@@ -123,7 +124,7 @@ import {
 } from "./planRunner.ts";
 import { onTurnDone, onWritten } from "./session.ts";
 import { isOpen, type TurnView } from "./turn.ts";
-import { planWrittenAfterOf, writtenAfterOf } from "./taint.ts";
+import { planWrittenAfterOf, TAINTED_STEP } from "./taint.ts";
 import {
   beginFill,
   filled,
@@ -1347,15 +1348,15 @@ export function Plan({
         </Text>
       </div>
       {plan.revised && <Text as="p">Updated after: {plan.revised.reason}</Text>}
+      {/* WHAT THE CHOICE COVERS is in view before it: whose words wrote the
+          plan, and where each key goes (`keyTo`). */}
+      {plan.taint && !plan.stopped && !complete && (
+        <Text variant="caption" tone="secondary" as="p">
+          {planWrittenAfterOf(plan.taint)}
+        </Text>
+      )}
       {browsable && !plan.stopped && !complete ? (
         <div ref={modeBox} className="plan-card-mode">
-          {/* WHAT THE CHOICE COVERS is in view before it: whose words wrote
-              the plan, and where each key goes (`keyTo`). */}
-          {plan.taint && (
-            <Text variant="caption" tone="secondary" as="p">
-              {planWrittenAfterOf(plan.taint)}
-            </Text>
-          )}
           {mode === null || changing ? (
             // REOPENED BY CHANGE, the recorded way is drawn chosen.
             <ChoiceButtons
@@ -1440,7 +1441,7 @@ export function Plan({
                   busy={local?.step === s.id && local.state === "checking"}
                   goal={setup === null}
                   current={s.id === current?.id}
-                  taint={plan.taint && tainted(plan, s.id) ? writtenAfterOf(plan.taint) : undefined}
+                  tainted={tainted(plan, s.id)}
                   changed={waits(s) ? changedAfter(plan, s.id) : undefined}
                   proposal={proposalOf(s)}
                   run={FINISHED.has(stateOf(s)) && !runNeedsYou(runOf(s)) ? undefined : runIn(s)}
@@ -1690,7 +1691,7 @@ function StepBody({
   busy,
   goal,
   current,
-  taint,
+  tainted,
   changed,
   proposal,
   run,
@@ -1707,8 +1708,8 @@ function StepBody({
   goal: boolean;
   /** The step under way. */
   current: boolean;
-  /** The line a step written after reading outside text carries. */
-  taint: string | undefined;
+  /** Written after reading outside text: the plan's caution covers it. */
+  tainted: boolean;
   /** Why a revision after the person's choice holds the step for their press. */
   changed: string | undefined;
   /** The thread's card for the step's prepared change. */
@@ -1725,7 +1726,13 @@ function StepBody({
 }): ReactNode {
   // EACH MODE DRAWS ITS OWN ACTIONS, and none before the person chooses.
   const Actions = mode === null ? NoActions : ActionRow;
-  const written = taint && <Caption tone="secondary">{taint}</Caption>;
+  // A STEP THE PLAN'S CAUTION COVERS is marked by a quiet tag, or by its hold
+  // line where one says why it waits.
+  const written = tainted && (
+    <span className="plan-card-tainted">
+      <Tag appearance="quiet">{TAINTED_STEP}</Tag>
+    </span>
+  );
   if (state === "done" || state === "skipped" || state === "not_needed") {
     const said = step.check?.said && <Caption tone="secondary">{step.check.said}</Caption>;
     const line = ranLine(step.run);
@@ -1847,8 +1854,7 @@ function StepBody({
         ) : null;
       return (
         <Task current={current}>
-          {written}
-          {held}
+          {held || written}
           {change?.summary && <Caption>{change.summary}</Caption>}
           {active && (
             <Actions>
@@ -2001,7 +2007,7 @@ function RunnerStep({
   return (
     // ONLY THE STEP UNDER WAY is the runner's.
     <Task current>
-      {written}
+      {runner.held && runner.changed ? null : written}
       {act.kind === "browser" && step.outside && <OutsideCard card={step.outside} link={false} />}
       {step.text && <Caption>{step.text}</Caption>}
       {runner.held && runner.changed && <Caption tone="secondary">{runner.changed}</Caption>}

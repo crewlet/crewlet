@@ -421,13 +421,37 @@ async function writtenAfter(card: AssistantPlanCard, id: string, title: string):
   call.mockResolvedValue(at);
   draw(at);
   await waitFor(() => expect(call).toHaveBeenCalled());
-  return within(stepItem(title)).queryByText("Written after reading a comment on a task") !== null;
+  return within(stepItem(title)).queryByText("Check this step") !== null;
 }
 
 test("a step the revision wrote after reading outside text says so, and a kept one does not", async () => {
   expect(await writtenAfter(goal, "add-variable", "Add the repository variable")).toBe(true);
   expect(await writtenAfter(goal, "cap", "Cap the release agent")).toBe(true);
   expect(await writtenAfter(goal, "tell", "Tell the release agent")).toBe(false);
+});
+
+// A PLAN'S CAUTION IS SAID ONCE, PLAINLY (ADR-0186): above its steps, in
+// words a person reads at a glance, and each step it covers carries a quiet
+// tag, unless the step's hold line already says why it waits for the
+// person's press. Mutation: drop the tag, draw it beside a hold line, or name
+// the source as the API's answer, and this fails.
+test("a plan's caution is said once above its steps, each step it covers tagged unless its hold says why", async () => {
+  const held = currentAt({ ...goal, taint: "api_answer", proceeded: 1 }, "cap");
+  call.mockResolvedValue(held);
+  draw(held);
+  await waitFor(() => expect(call).toHaveBeenCalled());
+  expect(
+    screen.getByText(
+      "This plan was written after reading the company's records. Check each step before you allow it.",
+    ),
+  ).toBeTruthy();
+  const cap = stepItem("Cap the release agent");
+  expect(
+    within(cap).getByText("Ask Crewlet added this step after the variable is per repository."),
+  ).toBeTruthy();
+  expect(within(cap).queryByText("Check this step")).toBeNull();
+  expect(within(stepItem("Add the repository variable")).getByText("Check this step")).toBeTruthy();
+  expect(screen.queryByText(/Written after reading|answered with/)).toBeNull();
 });
 
 test("every step of a first revision written after reading outside text says so", async () => {
@@ -4561,7 +4585,9 @@ test("before the choice a plan says whose words wrote it and where each key goes
   try {
     draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
     const choice = await screen.findByRole("group", { name: WAYS });
-    const label = screen.getByText("This plan was written after reading an agent's question.");
+    const label = screen.getByText(
+      "This plan was written after reading an agent's question. Check each step before you allow it.",
+    );
     expect(label.compareDocumentPosition(choice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const key = stepItem("Hand the key to Crewlet");
     expect(within(key).getByText(where)).toBeTruthy();
