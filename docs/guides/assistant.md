@@ -200,7 +200,7 @@ Ask Crewlet can search the web and read a public page to answer a question, such
 
 **Searching** runs your Ask Crewlet model's own harness once more, with its vendor's web search and no other tool, handed the query alone: no conversation, company data or access. Results are the search tool's own (a title and an address each, at most eight), never the model's prose, and the search's tokens are charged to the turn. A turn searches at most four times. A model on a harness with no measured search-only run (Claude Code has one; Pi does not) reads pages but does not search.
 
-Each read or search is a step the person sees, and its text is the site's: a change proposed after reading one says it was prepared after reading a web page, and after one it proposes changes only to records your question or open screen names (a task key such as ENG-41, the record you have open), so a page cannot steer it into changing anything else.
+Each read or search is a step the person sees, and its text is the site's. Once an answer has read one, for the rest of that answer, whatever it reads after, every change it proposes says it was prepared after reading a web page, and it proposes changes only to records your question or open screen names (a task key such as ENG-41, the record you have open), so a page cannot steer it into changing anything else.
 
 The pages a turn read are cited under its answer, under **Sources**: one link a page, with its host and when it was read, from the engine's own record. A source opens in a new tab only after a stop naming its host and whole address. A page's title is the site's words, so a mention of it in the answer stays plain text.
 
