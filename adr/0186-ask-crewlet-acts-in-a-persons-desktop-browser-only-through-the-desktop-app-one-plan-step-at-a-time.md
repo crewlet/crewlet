@@ -281,7 +281,7 @@ the person's say over every risky step there.
   pressed on, which they saw, written after outside text or not: it covers
   the steps and the key destinations the card drew at that revision. Before
   it, the card says above its steps when the plan was written after outside
-  text and asks the person to check each step, each step that covers carries
+  text and asks the person to check each step, each step it covers carries
   a quiet tag unless its hold line says why it waits, and every key step's
   row names the agent and identity its
   key is saved as, from the engine's binding and never a step's words; the
