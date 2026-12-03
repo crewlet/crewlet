@@ -27,6 +27,21 @@ func newPlatformMail() entryRecords[coord.PlatformMail, coord.PlatformMail] {
 	}
 }
 
+// PlatformMail reads the mail queued under one key.
+func (f *Fleet) PlatformMail(_ context.Context, key string) (coord.PlatformMail, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, ok := f.platformMail.records[key]
+	return m, ok, nil
+}
+
+// CountPlatformMail counts the queued mail.
+func (f *Fleet) CountPlatformMail(context.Context) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.platformMail.records), nil
+}
+
 // ListPlatformMail returns every queued mail, ordered by key.
 func (f *Fleet) ListPlatformMail(context.Context) ([]coord.PlatformMail, error) {
 	f.mu.Lock()

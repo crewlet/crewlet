@@ -3,6 +3,8 @@ package kv
 import (
 	"context"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
@@ -23,6 +25,28 @@ var platformMailClass = entryClass[coord.PlatformMail]{
 		m.QueuedAt, m.Deadline, m.NextAt = m.QueuedAt.UTC(), m.Deadline.UTC(), m.NextAt.UTC()
 		return m
 	},
+}
+
+// PlatformMail reads the mail queued under one key.
+func (f *FleetStore) PlatformMail(ctx context.Context, key string) (coord.PlatformMail, bool, error) {
+	return platformMailClass.read(ctx, f, key)
+}
+
+// CountPlatformMail counts the class's live keys over a certified pass that
+// delivers each key's headers alone, never a sealed body.
+func (f *FleetStore) CountPlatformMail(ctx context.Context) (int, error) {
+	n := 0
+	err := listHeadersUnder(ctx, f.js, f.positions, platformMailClass.filter, platformMailClass.name,
+		func(kve jetstream.KeyValueEntry) error {
+			if _, ok := coord.PlatformMailEntryOf(kve.Key()); ok {
+				n++
+			}
+			return nil
+		})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // ListPlatformMail returns every queued mail, ordered by key.

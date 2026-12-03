@@ -100,6 +100,36 @@ var platformMailCases = []fleetCase{{
 		}
 	},
 }, {
+	// A READ AND A COUNT ARE OF THE LIVE QUEUE: a removed mail is neither read
+	// nor counted, so a cap held by the count frees its place at once.
+	name: "one mail reads by its key and the queue counts its live mail",
+	fn: func(h *fleetHarness) {
+		if n, err := h.f.CountPlatformMail(h.ctx); err != nil || n != 0 {
+			h.t.Fatalf("an empty queue counts %d, %v", n, err)
+		}
+		var queued []coord.PlatformMail
+		for _, key := range []string{"inv-a", "inv-b", "inv-c"} {
+			m, _, err := h.f.QueuePlatformMail(h.ctx, platformMail(key))
+			if err != nil {
+				h.t.Fatalf("queue %s: %v", key, err)
+			}
+			queued = append(queued, m)
+		}
+		if gone, err := h.f.DeletePlatformMail(h.ctx, queued[1]); err != nil || !gone {
+			h.t.Fatalf("delete inv-b: %v %v", gone, err)
+		}
+		if n, err := h.f.CountPlatformMail(h.ctx); err != nil || n != 2 {
+			h.t.Errorf("the queue counts %d (%v), want the two live mails", n, err)
+		}
+		read, found, err := h.f.PlatformMail(h.ctx, "inv-c")
+		if err != nil || !found || read.Key != "inv-c" || read.Version != queued[2].Version {
+			h.t.Errorf("PlatformMail(inv-c) = %+v (found %v, %v)", read, found, err)
+		}
+		if _, found, err := h.f.PlatformMail(h.ctx, "inv-b"); err != nil || found {
+			h.t.Errorf("a removed mail still reads (found %v, %v)", found, err)
+		}
+	},
+}, {
 	name: "every mail is its own record, listed by key",
 	fn: func(h *fleetHarness) {
 		for _, key := range []string{"inv-b", "inv-a:1"} {

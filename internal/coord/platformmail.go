@@ -101,8 +101,15 @@ func PlatformMailEntryOf(key string) (string, bool) {
 // "nothing queued" and "could not read" are two facts, and a sender that took
 // the second for the first would leave mail waiting with nothing said.
 type PlatformMails interface {
+	// PlatformMail reads the mail queued under one key.
+	PlatformMail(ctx context.Context, key string) (PlatformMail, bool, error)
+
 	// ListPlatformMail returns every queued mail, ordered by key.
 	ListPlatformMail(ctx context.Context) ([]PlatformMail, error)
+
+	// CountPlatformMail counts the queued mail without reading any of it,
+	// so a writer holding the queue to its bound moves no sealed body.
+	CountPlatformMail(ctx context.Context) (int, error)
 
 	// QueuePlatformMail writes m where its key holds no record, and reports
 	// whether it did; where one is held, that one is handed back unchanged,
