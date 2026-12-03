@@ -146,15 +146,17 @@ func otherLevel(seat wire.PlanSeat, read SeatRead) bool {
 
 // seatApps are the entries the turn-on step gives the agent: its scope where
 // the document names one, else everything the company's connection lists;
-// none on a lane that narrows nobody.
+// none on a lane that narrows nobody. They are a set, sorted as seataccess
+// keeps a scope, so a vendor listing them in another order changes neither
+// the change nor its key, and never unbinds the proposal prepared for it.
 func seatApps(read SeatRead) []string {
 	switch {
 	case !read.Scoped:
 		return nil
 	case len(read.Scope) > 0:
-		return slices.Clone(read.Scope)
+		return slices.Sorted(slices.Values(read.Scope))
 	}
-	return slices.Clone(read.Listed)
+	return slices.Sorted(slices.Values(read.Listed))
 }
 
 // entryWords are entries by their names where the connection names them.

@@ -153,6 +153,7 @@
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a refuted invite runs once more by itself, then the person is asked, and Try again runs it`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a card drawn again never reads the agent's identity at the vendor again by itself`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`the runner starts its browser run and its question only once the answer under way has ended`)
+  - `internal/assistant/plan.TestAConnectionListingTheSameAppsInAnotherOrderKeepsTheSeatsProposal`
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
@@ -402,7 +403,9 @@ the person's say over every risky step there.
   that inherit no mark of the old goal's; the revision withdraws, in the same
   act, a change prepared for a step it replaced that still waits on approval,
   and one already applied is judged from the agent's row as it reads now.
-  Approving applies only a change prepared for the step's own change. A bound
+  Approving applies only a change prepared for the step's own change, and the
+  agent's apps are a set, so the connection listing them in another order is
+  the same change. A bound
   run is never offered start_setup_plan, and the values a setup step's run
   enters are the engine's, so no page's words re-point them. A vendor's
   refusal of the agent's last sync reaches the run only in the vendor's own
