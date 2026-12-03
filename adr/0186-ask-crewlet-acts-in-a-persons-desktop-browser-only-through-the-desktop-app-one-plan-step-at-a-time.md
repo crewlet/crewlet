@@ -152,6 +152,7 @@
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a seat goal's revised steps are new steps to the runner`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a refuted invite runs once more by itself, then the person is asked, and Try again runs it`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a card drawn again never reads the agent's identity at the vendor again by itself`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`the runner starts its browser run and its question only once the answer under way has ended`)
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
@@ -369,7 +370,11 @@ the person's say over every risky step there.
   vendor's own grant settle window) asks the same way and keeps watching, so
   no plan watches forever in silence. Each act is claimed once per step and
   round in the tab, and an agent's identity is re-read at the vendor once per
-  run in the tab's session, so a card drawn again repeats neither. The model
+  run in the tab's session, so a card drawn again repeats neither. A browser
+  run or a question is an answer of Ask Crewlet's, which the engine takes
+  only while no other runs, so the runner starts one only once the answer
+  under way ends and no message of the person's waits to go after it (the
+  signal a queued message is sent on). The model
   is told what a running plan does or waits for, never a press it does not
   show; walked through, the step's button.
 - **Let Ask Crewlet do it reaches the person's goal.** On a running plan

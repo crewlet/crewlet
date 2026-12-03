@@ -9,6 +9,7 @@
  */
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useSyncExternalStore } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { TurnView } from "./turn.ts";
 import type {
@@ -18,9 +19,11 @@ import type {
   AssistantStepEvent,
 } from "~/contract/assistant.ts";
 
-const { call, turnDone } = vi.hoisted(() => ({
+const { call, turnDone, holding } = vi.hoisted(() => ({
   call: vi.fn(),
   turnDone: new Set<() => void>(),
+  // Whether the conversation holds an answer under way, as the session says it.
+  holding: { now: false, listeners: new Set<() => void>() },
 }));
 
 vi.mock("~/protocol/assistant.ts", async (importOriginal) => ({
@@ -35,7 +38,21 @@ vi.mock("./session.ts", async (importOriginal) => ({
     turnDone.add(listener);
     return () => turnDone.delete(listener);
   },
+  useHoldsMessages: () =>
+    useSyncExternalStore(
+      (listener) => {
+        holding.listeners.add(listener);
+        return () => holding.listeners.delete(listener);
+      },
+      () => holding.now,
+    ),
 }));
+
+/** Says the conversation holds an answer under way, or no longer does. */
+function holdAnswer(now: boolean) {
+  holding.now = now;
+  for (const told of holding.listeners) told();
+}
 
 const { Announcer } = await import("@crewlethq/ui");
 const { Router } = await import("~/app/router.tsx");
@@ -5132,6 +5149,57 @@ test("a refuted invite runs once more by itself, then the person is asked, and T
     );
     await waitFor(() => expect(askInBrowser).toHaveBeenCalledTimes(2));
   } finally {
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
+// THE RUNNER'S OWN ANSWER WAITS FOR THE ONE UNDER WAY: while another answer
+// runs (which the engine refuses a second beside), the runner starts neither
+// the step's browser run nor its question, sends nothing, and starts each
+// once that answer ends, with no press. Mutation: start the runner's answer
+// whatever the conversation holds, and this fails.
+test("the runner starts its browser run and its question only once the answer under way has ended", async () => {
+  let now = refutedSeat(1);
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = { ...now, mode: body.mode };
+    return now;
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
+          status: 200,
+        }),
+    ),
+  );
+  installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const askForPlan = vi.fn();
+  const askInBrowser = vi.fn();
+  const turnEnds = () =>
+    act(async () => {
+      for (const told of turnDone) told();
+    });
+  holdAnswer(true);
+  try {
+    drawOpen(now, true, { ...handlers(), askForPlan, askInBrowser } as typeof on);
+    await pressWay(AUTO_WAY);
+    await act(async () => {});
+    expect(askInBrowser).not.toHaveBeenCalled();
+    await act(async () => holdAnswer(false));
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+
+    now = refutedSeat(2, "auto");
+    holdAnswer(true);
+    await turnEnds();
+    await act(async () => {});
+    expect(askForPlan).not.toHaveBeenCalled();
+    await act(async () => holdAnswer(false));
+    await waitFor(() => expect(askForPlan).toHaveBeenCalledOnce());
+    expect(askInBrowser).toHaveBeenCalledOnce();
+  } finally {
+    holdAnswer(false);
     removeDesktop();
     vi.unstubAllGlobals();
   }

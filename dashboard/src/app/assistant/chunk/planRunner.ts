@@ -103,6 +103,14 @@ const ONE_SHOT: ReadonlySet<RunnerAct["kind"]> = new Set([
   "ask",
 ]);
 
+/** The one-shots that start an answer of Ask Crewlet's: a browser run or a question. */
+const ANSWERS: ReadonlySet<OneShot["kind"]> = new Set(["browser", "prepare", "fill", "ask"]);
+
+/** Whether `act` starts an answer, which the engine takes only while no other runs. */
+export function startsAnswer(act: OneShot): boolean {
+  return ANSWERS.has(act.kind);
+}
+
 /** Whether `act` runs once a press ([OneShot]). */
 export function isOneShot(act: RunnerAct): act is OneShot {
   return ONE_SHOT.has(act.kind);
