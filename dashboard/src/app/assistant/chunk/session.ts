@@ -767,6 +767,12 @@ export interface Outgoing {
  */
 export interface QueuedMessage extends Outgoing {
   /**
+   * This tab's own number for the message, which its bubble is keyed by. It
+   * stays as the message's conversation is created (no id, then one), so an
+   * edit open on it is not drawn again from scratch, and no two messages share it.
+   */
+  serial: number;
+  /**
    * Whether it goes by itself once no answer is open. Off only once the
    * engine has twice said an answer runs that this tab cannot see, so the two
    * never disagree in a loop; seeing an answer turns it on again.
@@ -779,7 +785,11 @@ export interface QueuedMessage extends Outgoing {
    * the edit: an editor closed with the panel leaves its words in `draft`.
    */
   editing: boolean;
-  /** The words of an edit whose editor closed before Save or Cancel. */
+  /**
+   * The words of the open edit as last typed ([typeEdit]). Kept here rather
+   * than in the editor, so they go wherever the message goes: to its
+   * conversation once created, back to the box, or to an editor opened again.
+   */
   draft?: string;
   /** The conversation is being read again after a refusal: it waits for that read. */
   rereading: boolean;
@@ -787,6 +797,9 @@ export interface QueuedMessage extends Outgoing {
 
 /** Each conversation's queued message in this tab, by id; null for one still being created. */
 const queues = new Map<string | null, QueuedMessage>();
+
+/** The last [QueuedMessage.serial] given. */
+let serials = 0;
 
 function setQueued(key: string | null, message: QueuedMessage | null): void {
   if (message === null) queues.delete(key);
@@ -864,7 +877,14 @@ export function ask(message: Outgoing): "sent" | "queued" | "full" {
   const held = queues.get(view.id);
   const next =
     held === undefined
-      ? { ...message, armed: true, bounced: false, editing: false, rereading: false }
+      ? {
+          ...message,
+          serial: ++serials,
+          armed: true,
+          bounced: false,
+          editing: false,
+          rereading: false,
+        }
       : joined(held, message);
   if (next === null) return "full";
   setQueued(view.id, next);
@@ -926,6 +946,8 @@ function requeue(
   if (held?.editing) return false;
   const first: QueuedMessage = {
     ...message,
+    // STILL THE WAITING MESSAGE where one waits, now with these words first.
+    serial: held?.serial ?? ++serials,
     armed: !bounced,
     bounced: true,
     editing: false,
@@ -993,11 +1015,13 @@ export function saveEdit(key: string | null, text: string): boolean {
 }
 
 /**
- * An editor closed before Save or Cancel (the panel closed, or the tab left
- * the conversation): the edit stays open with its words, so nothing the
- * person was still changing is sent, and the editor opens on them again.
+ * The words of conversation `key`'s open edit, as the person types them. An
+ * editor that closes before Save or Cancel (the panel closed, the tab left
+ * the conversation) leaves them here, so nothing they were still changing is
+ * sent, and the editor opens on them again. Kept without drawing the thread
+ * again, since the editor draws its own words.
  */
-export function leaveEdit(key: string | null, draft: string): void {
+export function typeEdit(key: string | null, draft: string): void {
   const held = queues.get(key);
   if (held?.editing) queues.set(key, { ...held, draft });
 }

@@ -738,7 +738,7 @@ export function AskThread({
         )}
         {a.queued ? (
           <QueuedBubble
-            key={a.view.id ?? ""}
+            key={a.queued.serial}
             conversation={a.view.id}
             message={a.queued}
             turn={openTurn(a.view)}

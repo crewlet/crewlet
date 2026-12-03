@@ -6,9 +6,10 @@
  *
  * EDITED WHERE IT STANDS, in the kit's `InlineEditor`, and held from Edit until
  * Save or Cancel (`openEdit`), so an answer that ends mid-edit never sends the
- * words the person was still changing. An editor that closes otherwise (the
- * panel closed, another conversation opened) keeps the edit open with its
- * words (`leaveEdit`), and the bubble opens on it again.
+ * words the person was still changing. The store keeps those words as they
+ * are typed (`typeEdit`), so they move with the message: an editor that
+ * closes otherwise (the panel closed, another conversation opened) leaves the
+ * edit open with them, and the bubble opens on it again.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -29,10 +30,10 @@ import { SentAttachments } from "./files.tsx";
 import {
   cancelEdit,
   cancelQueued,
-  leaveEdit,
   openEdit,
   saveEdit,
   sendQueuedNow,
+  typeEdit,
   type QueuedMessage,
 } from "./session.ts";
 import { SentWith } from "./Thread.tsx";
@@ -179,12 +180,6 @@ function QueuedEditor({
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState(left);
-  // THE WORDS AS LAST TYPED, for an editor that closes before Save or Cancel.
-  const latest = useRef(left);
-  useEffect(() => {
-    openEdit(conversation);
-    return () => leaveEdit(conversation, latest.current);
-  }, [conversation]);
   const words = draft.trim();
   const problem =
     words === "" ? "Write the message first" : questionFits(words) ? null : "Too long to send";
@@ -206,7 +201,7 @@ function QueuedEditor({
         aria-label="Your waiting message"
         value={draft}
         onChange={(event) => {
-          latest.current = event.target.value;
+          typeEdit(conversation, event.target.value);
           setDraft(event.target.value);
         }}
         error={problem !== null}

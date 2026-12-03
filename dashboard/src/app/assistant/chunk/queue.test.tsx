@@ -751,6 +751,65 @@ test("a panel closed mid-edit sends nothing, and opens again on the edit", async
   );
 });
 
+// THE CONVERSATION GETTING ITS ID IS NO NEW MESSAGE: the editor the person is
+// typing in stays as it is, and Save sends what they typed. Mutation: key the
+// bubble by the conversation's id, and the editor is drawn again from scratch.
+test("an edit open while the conversation is created stays open, and Save sends its words", async () => {
+  let create: () => void = () => {};
+  const engineNow = engine({ created: new Promise<void>((done) => (create = done)) });
+  mount();
+  await ask("Draft the release checklist");
+  await ask(FOLLOW_UP);
+  await act(async () => {
+    fireEvent.click(within(waiting()!).getByRole("button", { name: "Edit" }));
+  });
+  const field = screen.getByRole("textbox", { name: "Your waiting message" });
+  fireEvent.change(field, { target: { value: "Create the app on the Apps page" } });
+
+  await act(async () => create());
+  await waitFor(() => expect(conversation().turns[0]?.phase).toBe("thinking"));
+  const after = screen.getByRole("textbox", {
+    name: "Your waiting message",
+  }) as HTMLTextAreaElement;
+  expect(after).toBe(field);
+  expect(after.value).toBe("Create the app on the Apps page");
+
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() => expect(conversation().turns[0]?.phase).toBe("completed"));
+  await act(async () => {});
+  expect(engineNow.questionsSent()).toEqual(["Draft the release checklist"]);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  });
+  await waitFor(() =>
+    expect(engineNow.questionsSent()).toEqual([
+      "Draft the release checklist",
+      "Create the app on the Apps page",
+    ]),
+  );
+});
+
+// THE WORDS OF AN EDIT GO WHERE THE MESSAGE GOES, even when the tab leaves
+// the conversation before it exists. Mutation: keep them in the editor until
+// it closes, after the message has already gone back to the box.
+test("an edit left as its conversation fails to be created goes back in the box as typed", async () => {
+  let fail: (reason: Error) => void = () => {};
+  engine({ created: new Promise<void>((_, rejected) => (fail = rejected)) });
+  mount();
+  await ask("Draft the release checklist");
+  await ask(FOLLOW_UP);
+  await act(async () => {
+    fireEvent.click(within(waiting()!).getByRole("button", { name: "Edit" }));
+  });
+  fireEvent.change(screen.getByRole("textbox", { name: "Your waiting message" }), {
+    target: { value: "Create the app on the Apps page" },
+  });
+
+  await act(async () => newConversation());
+  await act(async () => fail(new Error("the engine could not be reached")));
+  await waitFor(() => expect(box().value).toBe("Create the app on the Apps page"));
+});
+
 // A MESSAGE WAITING IN A CONVERSATION THAT NEVER CAME TO BE goes back in the
 // box with the reason, never dropped. Mutation: drop it when the creation fails.
 test("a waiting message whose conversation could not be created goes back in the box", async () => {
