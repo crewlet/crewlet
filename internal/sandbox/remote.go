@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -64,6 +67,9 @@ type BoxService struct {
 	owner  string
 	grace  time.Duration
 	client *http.Client
+	// echo finds the token in a text or an id in any spelling of
+	// [tokenForms], in any case.
+	echo *regexp.Regexp
 
 	// callBudget and headerBudget are [remoteCallBudget] and
 	// [remoteHeaderBudget], fields so a test can shorten them.
@@ -138,7 +144,7 @@ func NewBoxService(opts BoxServiceOptions) (*BoxService, error) {
 	// credentials to an address nobody configured.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &BoxService{base: base, token: opts.Token, owner: opts.Owner, grace: opts.HostGrace, client: client,
-		callBudget: remoteCallBudget, headerBudget: remoteHeaderBudget}, nil
+		echo: tokenEcho(opts.Token), callBudget: remoteCallBudget, headerBudget: remoteHeaderBudget}, nil
 }
 
 // directPlainHTTP makes t send a plain http request direct, never through a
@@ -312,7 +318,8 @@ func (r *BoxService) box(b boxproto.Box, want boxproto.BoxState) (*remoteBox, er
 	switch {
 	case !r.idSaid(b.ID):
 		return nil, Because(WhyConfiguration, fmt.Errorf("sandbox: the box service answered a box id of %d "+
-			"bytes that the protocol does not admit: 1 to %d bytes of printable ASCII", len(b.ID), remoteIDBytes))
+			"bytes that the protocol does not admit: 1 to %d bytes of printable ASCII holding no spelling of "+
+			"the engine's token", len(b.ID), remoteIDBytes))
 	case b.State != want:
 		return nil, Because(WhyConfiguration, fmt.Errorf("sandbox: the box service answered a box in %s, "+
 			"where the protocol answers %s", boxStateSaid(b.State), want))
@@ -417,15 +424,17 @@ var (
 	errNotReached  = errors.New("it could not be reached")
 	errTLSRefused  = errors.New("its TLS certificate or handshake was refused")
 	errNotHTTP     = errors.New("it answered outside HTTP")
+	errBrokeOff    = errors.New("the connection broke off")
 	errStreamBroke = errors.New("its answer broke off")
 	errNotProtocol = errors.New("does not decode as the protocol's")
 )
 
 // failureSaid is why a request ended without an answer, in closed words: the
 // caller's cancel as context.Canceled, a deadline or timeout as not in time,
-// a dial as not reached, TLS as refused, and anything else as an answer
-// outside HTTP. err's own text, which may quote what the service sent, is
-// never kept.
+// a dial as not reached, TLS as refused, a connection closed or reset with no
+// answer, or failing to read, write or reach its proxy, as broken off, and
+// anything else as an answer outside HTTP. err's own text, which may quote
+// what the service sent, is never kept.
 func failureSaid(caller, ctx context.Context, err error) error {
 	var (
 		netErr  net.Error
@@ -449,6 +458,9 @@ func failureSaid(caller, ctx context.Context, err error) error {
 		return errTLSRefused
 	case errors.As(err, &dnsErr) || (errors.As(err, &opErr) && opErr.Op == "dial"):
 		return errNotReached
+	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
+		(errors.As(err, &opErr) && slices.Contains([]string{"read", "write", "proxyconnect"}, opErr.Op)):
+		return errBrokeOff
 	}
 	return errNotHTTP
 }
@@ -523,15 +535,13 @@ func (r *BoxService) boundTo(err *error) { *err = r.bound(*err) }
 // said is text as the client lets it out, in this order, so no cut can split
 // what the scrub looks for: every run of white space or control characters
 // one space, the engine's token taken out of the whole text in every spelling
-// a quoting, an escaping or a URL gives it, any credential it echoes redacted,
-// and only then cut to most bytes.
+// of [tokenForms] in any case, any credential it echoes redacted, and only
+// then cut to most bytes.
 func (r *BoxService) said(text string, most int) string {
 	text = strings.Join(strings.FieldsFunc(text, func(c rune) bool {
 		return unicode.IsSpace(c) || unicode.IsControl(c)
 	}), " ")
-	for _, form := range r.tokenForms() {
-		text = strings.ReplaceAll(text, form, "[token]")
-	}
+	text = r.echo.ReplaceAllString(text, "[token]")
 	text = credentialEcho.ReplaceAllString(text, "${1}[redacted]")
 	if len(text) > most {
 		cut := most
@@ -543,23 +553,41 @@ func (r *BoxService) said(text string, most int) string {
 	return text
 }
 
-// tokenForms are the spellings of the token a text may carry it in: as it is,
+// tokenForms are the spellings of token a text may carry it in: as it is,
 // quoted by Go's %q (as a transport quotes a line it refused), escaped as JSON,
-// and escaped into a URL's path or query.
-func (r *BoxService) tokenForms() []string {
-	quoted := strconv.Quote(r.token)
-	escaped, _ := json.Marshal(r.token)
-	forms := []string{r.token, quoted[1 : len(quoted)-1], string(escaped[1 : len(escaped)-1]),
-		url.PathEscape(r.token), url.QueryEscape(r.token)}
-	slices.SortFunc(forms, func(a, b string) int { return len(b) - len(a) })
-	return slices.Compact(forms)
+// escaped into a URL's path or query, and in base64, padded or not, standard
+// or for URLs; longest first, so a longer spelling is found before a shorter
+// one inside it.
+func tokenForms(token string) []string {
+	quoted := strconv.Quote(token)
+	escaped, _ := json.Marshal(token)
+	raw := []byte(token)
+	forms := []string{token, quoted[1 : len(quoted)-1], string(escaped[1 : len(escaped)-1]),
+		url.PathEscape(token), url.QueryEscape(token),
+		base64.StdEncoding.EncodeToString(raw), base64.RawStdEncoding.EncodeToString(raw),
+		base64.URLEncoding.EncodeToString(raw), base64.RawURLEncoding.EncodeToString(raw)}
+	slices.Sort(forms)
+	forms = slices.Compact(forms)
+	slices.SortStableFunc(forms, func(a, b string) int { return len(b) - len(a) })
+	return forms
+}
+
+// tokenEcho matches token in any of [tokenForms], in any case: a URL escape
+// may be written in lower case, and a service may fold any of it.
+func tokenEcho(token string) *regexp.Regexp {
+	forms := tokenForms(token)
+	for i, form := range forms {
+		forms[i] = regexp.QuoteMeta(form)
+	}
+	return regexp.MustCompile("(?i)" + strings.Join(forms, "|"))
 }
 
 // idSaid reports whether id, a box's, job's, turn's or check's as a service
-// answered it, may be taken onto a run's row and into a sentence: 1 to
-// [remoteIDBytes] bytes of printable ASCII, and free of the token.
+// answered it, may leave the client, as the opaque handle a run's row, a log
+// line and the next request carry: 1 to [remoteIDBytes] bytes of printable
+// ASCII, holding the token in none of [tokenForms], in any case.
 func (r *BoxService) idSaid(id string) bool {
-	if id == "" || len(id) > remoteIDBytes || strings.Contains(id, r.token) {
+	if id == "" || len(id) > remoteIDBytes || r.echo.MatchString(id) {
 		return false
 	}
 	for i := 0; i < len(id); i++ {
@@ -708,7 +736,8 @@ func (b *remoteBox) StartBackground(ctx context.Context, cmd string, opts ExecOp
 	}
 	if !b.remote.idSaid(job.ID) {
 		return "", Because(WhyConfiguration, fmt.Errorf("sandbox: a remote box started a job with an id of %d "+
-			"bytes that the protocol does not admit: 1 to %d bytes of printable ASCII", len(job.ID), remoteIDBytes))
+			"bytes that the protocol does not admit: 1 to %d bytes of printable ASCII holding no spelling of "+
+			"the engine's token", len(job.ID), remoteIDBytes))
 	}
 	return job.ID, nil
 }
@@ -767,6 +796,12 @@ func (b *remoteBox) WriteStream(ctx context.Context, path string, content io.Rea
 	defer held.release()
 	resp, err := b.remote.stream(ctx, held, http.MethodPut, boxproto.RouteWriteFile, b.id,
 		url.Values{boxproto.ParamPath: {path}})
+	if failed := held.failed.Load(); failed != nil {
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		return &contentUnread{err: *failed}
+	}
 	if err != nil {
 		return fileRefusal(err, path, true)
 	}
@@ -820,12 +855,15 @@ func (t closeThen) Close() error {
 // heldReader reads its source only until released, and never closes it: a
 // transport may go on reading a request's body after its answer arrives.
 // progress is told as each read of the source starts and ends, so time spent
-// waiting on the source is never counted against the service.
+// waiting on the source is never counted against the service. failed keeps the
+// source's own error, so a write whose content failed is never blamed on the
+// service ([remoteBox.WriteStream]).
 type heldReader struct {
 	mu       sync.Mutex
 	r        io.Reader
 	released bool
 	progress func(reading bool)
+	failed   atomic.Pointer[error]
 }
 
 func (h *heldReader) Read(p []byte) (int, error) {
@@ -841,8 +879,23 @@ func (h *heldReader) Read(p []byte) (int, error) {
 	if h.progress != nil {
 		h.progress(false)
 	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		h.failed.CompareAndSwap(nil, &err)
+	}
 	return n, err
 }
+
+// errContentUnread is a write whose own content failed to read: the engine's
+// failure, which no wait on the service clears.
+var errContentUnread = errors.New("sandbox: the content to write could not be read")
+
+// contentUnread is [errContentUnread], wrapping the source's own error so a
+// caller still finds it (its cancel among them); its text is the engine's
+// closed words alone.
+type contentUnread struct{ err error }
+
+func (e *contentUnread) Error() string   { return errContentUnread.Error() }
+func (e *contentUnread) Unwrap() []error { return []error{errContentUnread, e.err} }
 
 func (h *heldReader) release() {
 	h.mu.Lock()

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,9 +18,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/boxproto"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -55,6 +59,9 @@ func disguised(tok string) string {
 type hostileService struct {
 	mu   sync.Mutex
 	mode string
+	// hungUp is closed once a client hung up on the connection "an idle
+	// connection" wrote on, which it does only after reading what it wrote.
+	hungUp chan struct{}
 }
 
 func (h *hostileService) set(mode string) {
@@ -85,9 +92,16 @@ func (h *hostileService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			hostileOwner + `","turn":` + jt + `,"check":` + jt + `,"stdout":"","boxes":[{"id":` + jt +
 			`,"state":` + jt + `,"home":` + jt + `,"owner":"` + hostileOwner + `","turn":` + jt + `,"check":` +
 			jt + `},{"id":"b-2","state":"running","home":"/home/user","owner":"` + hostileOwner + `","turn":` +
-			jt + `}]}`
+			jt + `},` + disguisedBoxes(tok) + `]}`
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set(boxproto.HeaderFileSize, tok)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(body))
+	case "disguised ids":
+		id := strings.ToLower(url.QueryEscape(tok))
+		body := `{"versions":["v1"],"id":"` + id + `","state":"running","home":"/home/user","owner":"` +
+			hostileOwner + `","turn":"` + id + `","stdout":"","boxes":[` + disguisedBoxes(tok) + `]}`
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(body))
 	case "redirect":
@@ -97,6 +111,29 @@ func (h *hostileService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body, _ := json.Marshal(boxproto.Problem{Error: boxproto.ProblemBody{Code: boxproto.CodeUnavailable,
 			Message: disguised(tok)}})
 		refusing(http.StatusServiceUnavailable, string(body))(w, r)
+	case "a closed connection", "a reset connection":
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		if tcp, ok := conn.(*net.TCPConn); ok && mode == "a reset connection" {
+			_ = tcp.SetLinger(0)
+		}
+		_ = conn.Close()
+	case "an idle connection":
+		conn, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		answer := `{"versions":["v1"]}`
+		_, _ = fmt.Fprintf(buf, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s",
+			len(answer), answer)
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nX-Echo: " + tok + " " + hostileWord + "\r\nAuthorization: Bearer " +
+			tok + "\r\n\r\n")
+		_ = buf.Flush()
+		_, _ = io.Copy(io.Discard, conn)
+		_ = conn.Close()
+		close(h.hungUp)
 	case "a trailer":
 		raw(w, "HTTP/1.1 200 OK\r\n"+boxproto.HeaderFileSize+": 1\r\nTransfer-Encoding: chunked\r\n\r\n"+
 			"1\r\nx\r\n0\r\n"+tok+" "+hostileWord+"\r\n\r\n")
@@ -117,6 +154,101 @@ func (h *hostileService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(strings.Repeat(tok+"\n", 5000)))
 	}
+}
+
+// A WRITE WHOSE OWN CONTENT FAILS IS THE ENGINE'S FAILURE, never the service's:
+// it says so in the engine's words, is classed as nothing a wait on the service
+// clears, and still unwraps to the source's error. Mutation: return the
+// transport's error as the service not answering, and the write reads as a
+// service that broke off, to be waited out.
+func TestAWriteWhoseContentFailsIsNeverTheServices(t *testing.T) {
+	t.Parallel()
+	f := newRemote(t, hostileOwner)
+	box := f.create(t, "turn-1")
+	broken := errors.New("the disk under the content went away")
+	err := box.WriteStream(t.Context(), box.Home()+"/report.md",
+		io.MultiReader(strings.NewReader("part of it"), iotest.ErrReader(broken)))
+	if err == nil || !strings.Contains(err.Error(), "the content to write could not be read") ||
+		!errors.Is(err, broken) {
+		t.Fatalf("a write whose content failed = %v, want the engine's own failure wrapping the source's", err)
+	}
+	if why, classed := sandbox.WhyOf(err); classed {
+		t.Errorf("a write whose content failed is classed %q, want no class of the service's", why)
+	}
+}
+
+// lockedBuffer is a log destination a test reads while a transport's own
+// goroutine writes it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// A SERVICE WRITING ON AN IDLE CONNECTION NEVER LOGS THE TOKEN: net/http logs
+// the first bytes of an answer no request asked for through the standard log
+// package, and the engine's log takes that line in as a fixed sentence. The
+// service answers the probe, writes the token on the idle connection, and
+// waits for the client to hang up, which it does only once it logged.
+// Mutation: route the log package to the engine's log verbatim, and the token
+// reaches the log.
+func TestAServiceWritingOnAnIdleConnectionNeverLogsTheToken(t *testing.T) {
+	// NOT PARALLEL: it installs the process's log destination to read it.
+	var out lockedBuffer
+	logging.Configure(slog.LevelInfo, logging.FormatText, &out)
+	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+	service := &hostileService{mode: "an idle connection", hungUp: make(chan struct{})}
+	srv := httptest.NewServer(service)
+	t.Cleanup(srv.Close)
+	backend, err := sandbox.NewBoxService(sandbox.BoxServiceOptions{
+		URL: srv.URL, Token: hostileToken, Owner: hostileOwner, Client: srv.Client(),
+	})
+	if err != nil {
+		t.Fatalf("NewBoxService: %v", err)
+	}
+	if err := backend.Service(t.Context()); err != nil {
+		t.Fatalf("Service before the idle write: %v", err)
+	}
+	<-service.hungUp
+	logged := out.String()
+	if !strings.Contains(strings.ToLower(logged), "unsolicited") {
+		t.Fatalf("the client logged nothing of the idle write, so the case is not exercised: %q", logged)
+	}
+	if piece := hostileText(hostileToken)(logged); piece != "" {
+		t.Errorf("the log carries the service's %q: %s", piece, logged)
+	}
+}
+
+// disguisedIDs are tok in the spellings a service might hide it in as an id:
+// URL escapes in either case, base64 padded or not, and folded to upper case.
+func disguisedIDs(tok string) []string {
+	return []string{strings.ToLower(url.QueryEscape(tok)), strings.ToLower(url.PathEscape(tok)),
+		url.QueryEscape(tok), "b-" + base64.StdEncoding.EncodeToString([]byte(tok)),
+		base64.RawURLEncoding.EncodeToString([]byte(tok)), strings.ToUpper(url.PathEscape(tok))}
+}
+
+// disguisedBoxes are boxes under the hostile owner, each otherwise one the
+// protocol answers, holding tok as a disguised id, turn or check.
+func disguisedBoxes(tok string) string {
+	var boxes []string
+	for i, id := range disguisedIDs(tok) {
+		boxes = append(boxes, fmt.Sprintf(`{"id":%q,"state":"running","home":"/home/user","owner":%q,"turn":"t-1"}`,
+			id, hostileOwner),
+			fmt.Sprintf(`{"id":"b-t%d","state":"running","home":"/home/user","owner":%q,"turn":%q}`, i, hostileOwner, id),
+			fmt.Sprintf(`{"id":"b-c%d","state":"running","home":"/home/user","owner":%q,"check":%q}`, i, hostileOwner, id))
+	}
+	return strings.Join(boxes, ",")
 }
 
 // redirectTo is where the hostile service redirects: a URL that parses, so the
@@ -151,7 +283,7 @@ func raw(w http.ResponseWriter, s string) {
 var hostileModes = []string{
 	"status line", "header line without a colon", "status reason and header values", "answers' fields",
 	"redirect", "body code, kind and message", "a known code's kind", "a gone box's message", "plain text body",
-	"a message in disguise", "a trailer",
+	"a message in disguise", "a trailer", "disguised ids", "a closed connection", "a reset connection",
 }
 
 // hostileReaches is, for a mode whose field only one path of the client reads,
@@ -163,11 +295,22 @@ var hostileReaches = map[string]struct{ call, says string }{
 	"a message in disguise": {"Service", "(503, unavailable)"},
 	"a trailer":             {"OpenFile", "its answer broke off"},
 	"a known code's kind":   {"ReadFile", "something other than a file"},
+	"disguised ids":         {"Create", "holding no spelling of the engine's token"},
+	"a closed connection":   {"Service", "the connection broke off"},
+	"a reset connection":    {"Service", "the connection broke off"},
 }
 
 // hostileCall is one exported call of the backend or of its box: what it
 // answered, as text a test can search, and its error.
 type hostileCall func(ctx context.Context, backend *sandbox.BoxService, box sandbox.Sandbox) (string, error)
+
+// boxID is the id of the box a call answered, the handle a run's row keeps.
+func boxID(box sandbox.Sandbox, err error) (string, error) {
+	if box == nil {
+		return "", err
+	}
+	return box.ID(), err
+}
 
 func readAll(r io.ReadCloser, _ int64, err error) (string, error) {
 	if err != nil {
@@ -185,16 +328,13 @@ var hostileCalls = map[string]hostileCall{
 		return "", s.Service(ctx)
 	},
 	"Create": func(ctx context.Context, s *sandbox.BoxService, _ sandbox.Sandbox) (string, error) {
-		_, err := s.Create(ctx, sandbox.Spec{Placement: sandbox.Remote, TurnID: "t-2"})
-		return "", err
+		return boxID(s.Create(ctx, sandbox.Spec{Placement: sandbox.Remote, TurnID: "t-2"}))
 	},
 	"Connect": func(ctx context.Context, s *sandbox.BoxService, _ sandbox.Sandbox) (string, error) {
-		_, err := s.Connect(ctx, "b-1")
-		return "", err
+		return boxID(s.Connect(ctx, "b-1"))
 	},
 	"Attach": func(ctx context.Context, s *sandbox.BoxService, _ sandbox.Sandbox) (string, error) {
-		_, err := s.Attach(ctx, "b-1")
-		return "", err
+		return boxID(s.Attach(ctx, "b-1"))
 	},
 	"Kill": func(ctx context.Context, s *sandbox.BoxService, _ sandbox.Sandbox) (string, error) {
 		return "", s.Kill(ctx, "b-1")

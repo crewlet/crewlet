@@ -40,12 +40,13 @@ redirect, never handed to a box and never logged. No word the service writes
 leaves the engine's client either: its errors name the route, the status and
 what the engine says in closed words (a known code, a file's kind, a known
 state, a count of versions, why a request went unanswered), never a message,
-body, header, redirect target, version name or id, so nothing a service echoes
-can carry the token into a log, the status record or a person's screen. A box
-belongs to the account the token authenticates: every other account is told it
-is gone and lists none of it. A service rotates a token by accepting a second
-one for the same account until the engine's configuration carries it, so
-running boxes stay reachable.
+body, header, redirect target or version name, and an id only as an opaque
+handle holding no spelling of the token, so nothing a service echoes can carry
+the token into a log, the status record or a person's screen. A box belongs to
+the account the token authenticates: every other account is told it is gone and
+lists none of it. A service rotates a token by accepting a second one for the
+same account until the engine's configuration carries it, so running boxes stay
+reachable.
 
 **The node that launched a remote box drives it, as it drives a local one
 ([ADR-0065](0065-a-local-box-is-driven-by-the-node-that-launched-it.md)).** It
