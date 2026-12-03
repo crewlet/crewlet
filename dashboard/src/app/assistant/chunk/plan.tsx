@@ -933,8 +933,12 @@ export function Plan({
    * Check `step` before its browser run (ADR-0186): a step the check reads
    * done, or on its way at the vendor, asks the person nothing, and one it
    * leaves to do starts its run as the runner's next act, held by every gate
-   * an act is. A check the engine ran within its gap is read off the plan; a
-   * check refused starts nothing, and the step waits on Try again.
+   * an act is. A check the engine ran within its gap is read off the plan.
+   * The rule is the engine's: a check that could not read the step (it reads
+   * `unchecked`) lets the run start, which decides on the page, while a check
+   * the engine refuses (the plan moved on or stopped, or the engine could not
+   * be reached) starts nothing, as a run on that plan would be refused too,
+   * and the step waits on Try again.
    */
   async function checkFirst(step: AssistantPlanStep) {
     let at = send();

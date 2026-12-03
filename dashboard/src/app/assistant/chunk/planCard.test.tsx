@@ -1310,15 +1310,19 @@ test("the plan starts at the person's choice, and Let Ask Crewlet do it starts t
 // CHECKED BEFORE ITS RUN (ADR-0186): on a vendor step its own check reads,
 // Let Ask Crewlet do it checks the step before the app is asked for its
 // browser. A step the check reads done starts no run and asks the person
-// nothing; one it reads not done yet starts the run once, after the check;
-// a check the engine refuses starts nothing. Mutation: ask the app before
-// the check, or start a run on a step the check reads done or on a refused
-// check, and this fails.
-test.each(["done", "missing", "refused"] as const)(
+// nothing; one it reads not done yet, or could not read, starts the run once,
+// after the check, as the engine's own check lets it; a check the engine
+// refuses starts nothing. Mutation: ask the app before the check, start a
+// run on a step the check reads done or on a refused check, or hold one the
+// check could not read, and this fails.
+test.each(["done", "missing", "unchecked", "refused"] as const)(
   "a vendor step its check reads %s is checked before its browser run begins",
   async (outcome) => {
     const { RestError } = await import("~/protocol/rest.ts");
-    const checked = (mode?: "auto" | "guide", read?: "done" | "missing"): AssistantPlanCard => ({
+    const checked = (
+      mode?: "auto" | "guide",
+      read?: "done" | "missing" | "unchecked",
+    ): AssistantPlanCard => ({
       ...unstarted(),
       mode,
       steps: browserPlan.steps.map((s) =>
@@ -1328,7 +1332,7 @@ test.each(["done", "missing", "refused"] as const)(
               ...s,
               watch: "check",
               ...(read && {
-                state: read === "done" ? "done" : "failed",
+                state: read === "done" ? "done" : read === "missing" ? "failed" : s.state,
                 check: { outcome: read, said: "", at: new Date().toISOString() },
               }),
             },
@@ -1361,7 +1365,7 @@ test.each(["done", "missing", "refused"] as const)(
           await within(stepItem("Invite the company reader")).findByText(/The plan moved on/),
         ).toBeTruthy();
       }
-      if (outcome !== "missing") {
+      if (outcome === "done" || outcome === "refused") {
         await act(async () => {});
         expect(app.invoke).not.toHaveBeenCalledWith("browser.begin", expect.anything());
         expect(askInBrowser).not.toHaveBeenCalled();

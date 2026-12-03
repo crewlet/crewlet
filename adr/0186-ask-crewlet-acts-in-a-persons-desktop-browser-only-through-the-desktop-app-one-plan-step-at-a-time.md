@@ -269,13 +269,15 @@ the person's say over every risky step there.
   and records it; the runner checks such a step before it asks the app for
   a scope, so a step done since asks the person nothing. A step the check
   reads done binds no run, and one on its way at the vendor binds none and
-  is watched. The run is told what the check read and, on a goal plan, the
-  agent's row as Crewlet reads it, as Crewlet's record; page text never
-  decides that a step is done. An act the browser never confirmed (`failed`,
-  a cancelled step, no report) may have been taken: the run's next act is
-  refused until a read of the page answers, and the step's next run is told
-  the last run's acts from each row's state and browser refusal code, the
-  unconfirmed one marked (an act the engine refused before sending it is not
+  is watched. Both sides fail the same way: a check that could not read the
+  step lets the run start, which decides on the page, and a check move the
+  engine refuses (the plan moved on or stopped) starts nothing. The run is
+  told what the check read and, on a goal plan, the agent's row as Crewlet
+  reads it, as Crewlet's record; page text never decides that a step is
+  done. An act the browser never confirmed (`failed`, a cancelled step, no
+  report) may have been taken: the run's next act is refused until a read of
+  the page answers, and the step's next run is told the last run's acts from
+  each row's state and browser refusal code, the unconfirmed one marked (an act the engine refused before sending it is not
   taken) and their control names fenced as the site's at external trust, and
   acts only once it has read the page.
 - **A step's check is said in words built from its fields.** The engine
