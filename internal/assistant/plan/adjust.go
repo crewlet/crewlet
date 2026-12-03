@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // Adjustment is what a plan step's run changes of the rest of its goal plan
@@ -34,7 +36,8 @@ type Adjustment struct {
 // goes is bound again over the new order ([uploads]), so a step whose file
 // now goes elsewhere counts as changed. A step that happened ([Happened]) and
 // the running step are never dropped or changed, nor is the page that takes
-// their file.
+// their file, and a step Crewlet decides itself is never dropped
+// ([decidedBy]).
 // prev is the plan as evaluated now.
 func Adjust(ctx context.Context, prev wire.PlanCard, g Goal, a Adjustment) (wire.PlanCard, error) {
 	switch {
@@ -46,8 +49,9 @@ func Adjust(ctx context.Context, prev wire.PlanCard, g Goal, a Adjustment) (wire
 	}
 	var faults []string
 	reason := strings.TrimSpace(a.Reason)
-	if reason == "" || len(reason) > MaxTitleBytes*2 || strings.ContainsAny(reason, "\n") {
-		faults = append(faults, fmt.Sprintf("reason: one line of at most %d bytes", MaxTitleBytes*2))
+	if reason == "" || utf8.RuneCountInString(reason) > MaxReasonRunes || redact.Contains(reason) {
+		faults = append(faults, fmt.Sprintf("reason: what you found, at most %d characters and no "+
+			"credential", MaxReasonRunes))
 	}
 	if len(a.Drop)+len(a.Change)+len(a.Add) == 0 {
 		faults = append(faults, "name a step to drop, change or add")
@@ -75,14 +79,20 @@ func Adjust(ctx context.Context, prev wire.PlanCard, g Goal, a Adjustment) (wire
 	}
 	for _, id := range a.Drop {
 		touch(id, "drop")
+		if was, ok := byID[id]; ok && !Happened(was) && id != a.Running {
+			if by := decidedBy(prev, was); by != "" {
+				faults = append(faults, fmt.Sprintf("%s: Crewlet decides this step by %s; it "+
+					"finishes when that reads it done, so a run never drops it", id, by))
+			}
+		}
 	}
 	for _, s := range a.Change {
 		touch(s.ID, "change")
 	}
 	for _, s := range prev.Steps {
-		if settled(s, a) && s.Browser != nil && touched[s.Browser.Upload] == "drop" {
-			faults = append(faults, fmt.Sprintf("%s: it takes the file %s brings, so it stays",
-				s.Browser.Upload, s.ID))
+		if settled(s, a) && s.Browser != nil && touched[s.Browser.Upload] != "" {
+			faults = append(faults, fmt.Sprintf("%s: it takes the file %s brings, so it stays "+
+				"as it is", s.Browser.Upload, s.ID))
 		}
 	}
 	for _, s := range a.Add {
@@ -120,7 +130,8 @@ func Adjust(ctx context.Context, prev wire.PlanCard, g Goal, a Adjustment) (wire
 		}
 	}
 	for _, id := range a.Drop {
-		rev.Dropped = append(rev.Dropped, wire.PlanDropped{ID: id, Title: byID[id].Title})
+		rev.Dropped = append(rev.Dropped, wire.PlanDropped{ID: id, Title: byID[id].Title,
+			Reason: reason, Revision: next})
 	}
 	taint := g.Taint
 	if taint == "" {
@@ -129,6 +140,53 @@ func Adjust(ctx context.Context, prev wire.PlanCard, g Goal, a Adjustment) (wire
 	card := wire.PlanCard{PlanID: prev.PlanID, Source: wire.PlanFromGoal, Title: prev.Title,
 		From: prev.From, Revision: next, Revised: rev, Steps: steps, Taint: taint}
 	return Evaluate(card, assistantdomain.PlanState{}, Facts{}), nil
+}
+
+// DroppedSince is card, the revision after prev, listing every step dropped
+// since the person chose how to work the plan (on revision proceeded, 0 before
+// any choice): prev's still in that span, then card's own, so a step a run
+// dropped stays in view with its reason whatever revised the plan after it.
+func DroppedSince(prev, card wire.PlanCard, proceeded int) wire.PlanCard {
+	if card.Revised == nil || prev.Revised == nil {
+		return card
+	}
+	var dropped []wire.PlanDropped
+	for _, d := range prev.Revised.Dropped {
+		if d.Revision > proceeded {
+			dropped = append(dropped, d)
+		}
+	}
+	rev := *card.Revised
+	rev.Dropped = append(dropped, rev.Dropped...)
+	card.Revised = &rev
+	return card
+}
+
+// decidedBy is what decides s, a step of card not yet done, where Crewlet does
+// rather than a run: "" only for an outside step with no check that neither
+// brings nor takes a file, which a run's own outcome could have finished, so
+// a run drops only such a step with no press (ADR-0186).
+func decidedBy(card wire.PlanCard, s wire.PlanStep) string {
+	takes := slices.ContainsFunc(card.Steps, func(o wire.PlanStep) bool {
+		return o.Browser != nil && o.Browser.Upload == s.ID
+	})
+	switch {
+	case s.Kind == wire.PlanCheckStep || s.CheckSpec != nil:
+		return "its own check"
+	case s.Kind == wire.PlanChangeStep:
+		return "its change, which the person approves or Crewlet finds already so"
+	case s.Kind == wire.PlanSetup:
+		return "the integration's setup"
+	case s.Kind == wire.PlanWait:
+		return "the check it waits on"
+	case s.Kind != wire.PlanOutside:
+		return "what it sets up in Crewlet, read in place"
+	case s.Browser != nil && s.Browser.Upload != "":
+		return "the file it brings"
+	case takes:
+		return "the file it takes"
+	}
+	return ""
 }
 
 // settled reports whether s stays exactly as bound, where its file goes

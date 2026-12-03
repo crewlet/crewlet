@@ -70,8 +70,10 @@ type browserScope struct {
 	Goal  bool   `json:"goal,omitempty"`
 	Steps string `json:"-"`
 	// Adjusts counts the run's adjust_plan calls across its segments, held
-	// to [plan.MaxRevisionsPerTurn] as one turn's revisions are.
-	Adjusts int `json:"adjusts,omitempty"`
+	// to [plan.MaxRevisionsPerTurn] as one turn's revisions are; Read says a
+	// read of the page answered in this run, which an already so rests on.
+	Adjusts int  `json:"adjusts,omitempty"`
+	Read    bool `json:"read,omitempty"`
 	// Taint is the plan's, whose model-written title and upload label the
 	// run's question and block hand over: the turn is labelled with it.
 	Taint provenance.Source `json:"taint,omitempty"`
@@ -210,8 +212,9 @@ func browserBlock(b *browserScope) string {
 		fmt.Fprintf(&out, " The plan as it stands: %s\nIf what you find changes what the rest "+
 			"of the plan needs (a later step no longer needed, a later step that must do "+
 			"something else, or a new step), call %s with what you found before browser_end: a "+
-			"step you drop is gone at once, and one you add or change waits for the person's "+
-			"Continue.\n", b.Steps, catalog.AdjustPlanTool)
+			"step at a vendor that no check sees and that brings or takes no file is dropped at "+
+			"once, Crewlet decides every other step by its own check, and a step you add or "+
+			"change waits for the person's Continue.\n", b.Steps, catalog.AdjustPlanTool)
 	}
 	out.WriteString(" When the step is done, or cannot be done in the browser, call " +
 		"browser_end with its outcome; never end your answer while the step is open.")
@@ -377,6 +380,13 @@ func judgedRun(asked wire.PlanRun, b *browserScope) (wire.PlanRun, string) {
 		return run, "The step yields a file and none came from the browser in this run, so the " +
 			"plan records it not done and keeps it current; a step that brings a file is never " +
 			"already so. Tell the person what is left."
+	case run.Outcome == wire.PlanRunAlready && !b.Read:
+		// ALREADY SO IS WHAT THE PAGE SHOWED, so a run that read none cannot say it.
+		run.Outcome, run.Said = wire.PlanRunNotDone, "The page was never read in this run, so the "+
+			"step is not found already so."
+		return run, "A step is already so only once you read its page and saw its goal met, and " +
+			"this run read none, so the plan records it not done and keeps it current. Tell the " +
+			"person what is left."
 	case run.Outcome == wire.PlanRunAlready:
 		return run, "The plan records the step already so, counts it done and moves on to its " +
 			"next step."

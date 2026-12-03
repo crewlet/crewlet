@@ -9,9 +9,11 @@ import (
 )
 
 // A RUN'S LINE IS ONE PLAIN LINE (ADR-0186). A model that ends a step with a
-// Markdown paragraph (emphasis, a bullet, blank lines) is recorded as one
-// plain sentence under the step, cut at a word within the wire's bound and
-// marked as cut. Mutation: keep a mark, a line break or the whole length,
+// Markdown paragraph (emphasis, a bullet, a numbered item, a link, blank
+// lines) is recorded as one plain sentence under the step, cut at a word
+// within the wire's bound and marked as cut, while what only looks like a mark
+// (a power, a name in capitals or underscores) stays. Mutation: keep a mark,
+// a line break or the whole length, or strip every asterisk and underscore,
 // and this fails.
 func TestARunsLineIsRecordedAsOnePlainLine(t *testing.T) {
 	t.Parallel()
@@ -41,9 +43,15 @@ func TestARunsLineIsRecordedAsOnePlainLine(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{"Key ABC123 made and downloaded.", "Key ABC123 made and downloaded."},
 		{"## Done\nKey `ABC123` made.", "Done Key ABC123 made."},
-		{"__Already__ revoked:\n* key one\n+ key two", "Already revoked: key one key two"},
+		{"__Already revoked__:\n* key one\n+ key two", "Already revoked: key one key two"},
 		{"  -  Nothing to revoke. ", "Nothing to revoke."},
-		{"-5 degrees, #123 is fixed, a*b", "-5 degrees, #123 is fixed, a*b"},
+		{"1. Made the key\n2) Downloaded it", "Made the key Downloaded it"},
+		{"*Note:* **two** and **three** keys", "Note: two and three keys"},
+		{"See [the key's page](https://example.com/keys) there.", "See the key's page there."},
+		// WHAT IS NOT MARKDOWN STAYS: a power, names and a product.
+		{"2**10 keys, APP__DB__HOST, __init__, a*b, 2*3*4, _private",
+			"2**10 keys, APP__DB__HOST, __init__, a*b, 2*3*4, _private"},
+		{"-5 degrees, #123 is fixed", "-5 degrees, #123 is fixed"},
 		{strings.Repeat("x", 300), strings.Repeat("x", wire.PlanRunSaidMaxRunes-1) + "…"},
 	} {
 		if got := plainLine(c.in, wire.PlanRunSaidMaxRunes); got != c.want {

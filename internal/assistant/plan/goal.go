@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"golang.org/x/net/publicsuffix"
@@ -33,6 +34,9 @@ const (
 	MaxCopyBytes = 200
 	// MaxRevisionsPerTurn keeps a model from revising in a loop.
 	MaxRevisionsPerTurn = 3
+	// MaxReasonRunes bounds a run's adjustment's reason: one line under the
+	// plan's title, as adjust_plan's schema counts it.
+	MaxReasonRunes = MaxTitleBytes * 2
 )
 
 // ErrStep is a goal plan the engine refuses, every fault named at once
@@ -188,8 +192,9 @@ func Revise(ctx context.Context, prev wire.PlanCard, g Goal, reason string) (wir
 	case prev.Stopped:
 		return wire.PlanCard{}, fmt.Errorf("%w: the person stopped this plan; start a new one if "+
 			"they ask", ErrStep)
-	case reason == "" || len(reason) > MaxTitleBytes*2 || strings.ContainsAny(reason, "\n"):
-		faults = append(faults, fmt.Sprintf("reason: one line of at most %d bytes", MaxTitleBytes*2))
+	case reason == "" || utf8.RuneCountInString(reason) > MaxReasonRunes || redact.Contains(reason):
+		faults = append(faults, fmt.Sprintf("reason: what changed, at most %d characters and no "+
+			"credential", MaxReasonRunes))
 	}
 	next := prev.Revision + 1
 	steps, err := bindAll(ctx, g, next)
@@ -269,7 +274,8 @@ func Revise(ctx context.Context, prev wire.PlanCard, g Goal, reason string) (wir
 	}
 	for _, was := range prev.Steps {
 		if _, ok := byID[was.ID]; !ok {
-			rev.Dropped = append(rev.Dropped, wire.PlanDropped{ID: was.ID, Title: was.Title})
+			rev.Dropped = append(rev.Dropped, wire.PlanDropped{ID: was.ID, Title: was.Title,
+				Reason: reason, Revision: next})
 		}
 	}
 	taint := g.Taint
@@ -618,12 +624,15 @@ func Evaluate(card wire.PlanCard, state assistantdomain.PlanState, f Facts) wire
 			done, failed, pending = checked(s.Check)
 		case wire.PlanOutside, wire.PlanCrewlet:
 			// A STEP WITH A CHECK IS DONE BY IT; one with none by the person's
-			// word, its browser run's validated end, or what it sets up read now.
+			// word, its browser run's validated end, or what it sets up read
+			// now, never while it waits for the person's press: a revision may
+			// have pointed it at an identity that already works.
 			if s.CheckSpec != nil {
 				done, failed, pending = checked(s.Check)
 			} else {
+				held := slices.Contains(state.AwaitPress, s.ID)
 				done = (s.Check != nil && s.Check.Outcome == wire.PlanCheckAttested) ||
-					(s.Run != nil && s.Run.Outcome.Finished()) || f.Ready[s.ID]
+					(s.Run != nil && s.Run.Outcome.Finished()) || (f.Ready[s.ID] && !held)
 			}
 		case wire.PlanSetup:
 			done = f.Setups[s.Integration]

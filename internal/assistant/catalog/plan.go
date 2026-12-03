@@ -61,12 +61,13 @@ var adjustTool = sync.OnceValues(func() (Tool, error) {
 			"did not know: drop later steps no longer needed, change a later step that must do " +
 			"something else, or add a step that is now needed. Call it before browser_end. Name " +
 			"steps by their ids as the plan lists them; this step and a step that happened stay " +
-			"as they are. A step you drop is gone at once; a step you add or change waits for the " +
-			"person's Continue. reason is what you found, in plain words that follow \"Updated " +
+			"as they are. You drop only a step at a vendor that no check sees and that brings or " +
+			"takes no file, and it is gone at once; Crewlet decides every other step by its own " +
+			"check. A step you add or change waits for the person's Continue. reason is what you found, in plain words that follow \"Updated " +
 			"after:\" (\"finding every old key already revoked\").",
 		schema: object([]string{"reason"}, map[string]*schema{
 			"reason": chars("What you found, in plain words that follow \"Updated after:\".",
-				plan.MaxTitleBytes*2),
+				plan.MaxReasonRunes),
 			"drop": {kind: "array", maxItems: plan.MaxSteps, items: text("A step's id.", 40),
 				description: "Later steps no longer needed, by id."},
 			"change": steps("Later steps that must change, each under the id it replaces."),
@@ -289,8 +290,8 @@ func goalPlanTools() []Tool {
 		schema: object([]string{"steps", "reason"}, map[string]*schema{
 			"plan":  text("The plan's id; the conversation's latest plan where left out.", nameBytes),
 			"steps": steps,
-			"reason": text("What changed, in plain words that follow \"Updated after:\".",
-				plan.MaxTitleBytes*2),
+			"reason": chars("What changed, in plain words that follow \"Updated after:\".",
+				plan.MaxReasonRunes),
 		}),
 		Label: func(map[string]any) string { return "Revising the plan" },
 	}, {

@@ -68,16 +68,26 @@ func runStep(t *testing.T, f *assistanttest.Rig, card uuid.UUID, name, step stri
 }
 
 // A STEP WHOSE GOAL ALREADY HOLDS IS ALREADY SO, AND THE PLAN MOVES ON
-// (ADR-0186). A revoke step whose run finds every old key already revoked
-// ends `already`: the plan records the run's line, counts the step done, tells
-// the model so, and makes the next step current. Mutation: count only a done
-// run, or record an already as not done, and the step stays current.
+// (ADR-0186). A revoke step whose run read Team Keys and found every old key
+// already revoked ends `already`: the plan records the run's line, counts the
+// step done, tells the model so, and makes the next step current. A run that
+// read no page cannot say so, and is recorded not done. Mutation: count only
+// a done run, record an already as not done, or take one with no read, and
+// this fails.
 func TestABrowserStepWhoseGoalAlreadyHoldsIsAlreadySoAndThePlanMovesOn(t *testing.T) {
 	t.Parallel()
 	const said = "Nothing to revoke: every old key is already revoked."
 	f, card := goalBrowserRig(t, revokePlan,
+		end("e0", wire.PlanRunAlready, "Nothing to revoke."), evals.Say("Nothing to do."),
+		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
 		end("e1", wire.PlanRunAlready, said), evals.Say("Every old key was already revoked."))
-	runStep(t, f, card, "revoke", "revoke-old", &wire.BrowserReport{})
+	runStep(t, f, card, "unread", "revoke-old", &wire.BrowserReport{})
+	if s := stepOf(planNow(t, f, card, "r0"), "revoke-old"); s.State == wire.PlanDone || s.Run == nil ||
+		s.Run.Outcome != wire.PlanRunNotDone {
+		t.Errorf("an already with no page read left the step %s with %+v, want not done", s.State, s.Run)
+	}
+	runStep(t, f, card, "revoke", "revoke-old",
+		&wire.BrowserReport{URL: ascKeysURL, Title: "Integrations", Outline: "- main"}, &wire.BrowserReport{})
 	plan := planNow(t, f, card, "r1")
 	s := stepOf(plan, "revoke-old")
 	if s.State != wire.PlanDone || s.Run == nil || s.Run.Outcome != wire.PlanRunAlready || s.Run.Said != said {

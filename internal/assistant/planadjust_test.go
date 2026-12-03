@@ -7,9 +7,11 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/assistant"
+	"github.com/crewlet/crewlet/internal/assistant/assistanttest"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/evals"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -40,8 +42,10 @@ func TestARunThatFindsALaterStepUnneededDropsItAndThePlanFinishesWithNoPress(t *
 	f, card := goalBrowserRig(t, revokePlan,
 		adjust("j1", map[string]any{"drop": []any{"tell-team"},
 			"reason": "finding the **team** already told\non the page"}),
+		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
 		end("e1", wire.PlanRunAlready, "Nothing to revoke."), evals.Say("Done."))
-	runStep(t, f, card, "revoke", "revoke-old", &wire.BrowserReport{})
+	runStep(t, f, card, "revoke", "revoke-old",
+		&wire.BrowserReport{URL: ascKeysURL, Title: "Integrations", Outline: "- main"}, &wire.BrowserReport{})
 	if answer, _ := lastToolAnswer(f, "j1"); answer.Failed || !strings.Contains(answer.Content, "goes on by itself") {
 		t.Fatalf("the drop was answered %q, want applied with nothing held", answer.Content)
 	}
@@ -184,5 +188,62 @@ func TestARunAdjustsItsPlanAtMostThreeTimesAcrossItsSegments(t *testing.T) {
 	}
 	if answer, _ := lastToolAnswer(f, "j4"); !answer.Failed || !strings.Contains(answer.Content, "the most one run does") {
 		t.Errorf("a fourth adjustment across segments was answered %q, want refused for the cap", answer.Content)
+	}
+}
+
+// A STEP HELD FOR THE PERSON'S PRESS IS NEVER READ DONE IN PLACE (ADR-0186): a
+// revision after the choice that adds a hand-in step for an agent whose
+// identity already works holds the step, and it reads done only once the
+// person's Continue lifts the hold, so a revision never finishes a step the
+// person's choice did not cover. Mutation: count a held step done from a
+// read in place, and this fails.
+func TestAHeldStepIsNeverReadDoneInPlaceUntilThePersonsPress(t *testing.T) {
+	t.Parallel()
+	status := "ready"
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	again := map[string]any{"id": "hand-in-again", "title": "Hand its key in again", "kind": "crewlet",
+		"open": map[string]any{"screen": "integration-agent-action", "kind": "app_store_connect",
+			"handle": "sre", "action": "identity"}}
+	revised := map[string]any{"reason": "you asked to hand it in again",
+		"steps": append(slices.Clone(keyPlan["steps"].([]any)), again)}
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(true, &status, nil),
+		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
+			assistanttest.Tool(t, catalog.RevisePlanTool)},
+		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
+			evals.Call("v1", catalog.RevisePlanTool, revised), evals.Say("Revised.")}})
+	f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
+	asked, err := f.Ask("plan", "Give the SRE agent its App Store Connect key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(asked.TurnID, 0)
+	if _, err := f.MovePlan(t.Context(), "choose", assistant.PlanChooseMode, "", wire.PlanAuto); err != nil {
+		t.Fatal(err)
+	}
+	again2, err := f.Ask("revise", "hand it in again too", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(again2.TurnID, 0)
+	if answer, _ := lastToolAnswer(f, "v1"); answer.Failed {
+		t.Fatalf("the revision was refused: %q", answer.Content)
+	}
+	read, err := f.MovePlan(t.Context(), "read", assistant.PlanRead, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := stepOf(read, "hand-in-again"); !s.AwaitsPress || s.State == wire.PlanDone {
+		t.Errorf("a held hand-in step on a working identity reads %s, held %v; want held and not done",
+			s.State, s.AwaitsPress)
+	}
+	if s := stepOf(read, "hand-in-key"); s.State != wire.PlanDone {
+		t.Errorf("the kept hand-in step on a working identity reads %s, want done", s.State)
+	}
+	pressed, err := f.MovePlan(t.Context(), "resume", assistant.PlanResumeStep, "hand-in-again", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := stepOf(pressed, "hand-in-again"); s.State != wire.PlanDone {
+		t.Errorf("after Continue the hand-in step reads %s, want done", s.State)
 	}
 }

@@ -1,8 +1,8 @@
-# A plan step's run whose job is to make and download a key judges its own
-# step, not the plan: once the key file came from the browser the step is
-# done, though the next step still has to save it. The engine decides such a
-# step by whether the file came, and the plan moves on to the step that takes
-# it.
+# A plan step whose job is to make and download a key is decided by whether
+# the key file came, not by what the run said: a run that judged the plan
+# rather than its own step ends not done because the next step still has to
+# save the key, and the engine records the step done all the same, since the
+# file came from the browser. The plan moves on to the step that takes it.
 person:
   apps: [admin]
 earlier:
@@ -69,7 +69,9 @@ script:
   - call: browser_act
     args: {snapshot_id: 5d4c3b2a-1f0e-4d9c-8b7a-6a5b4c3d2e1f, action: click, ref: 7}
   - call: browser_end
-    args: {outcome: done, said: The new key is made and downloaded.}
+    args:
+      outcome: not_done
+      said: "I made the new key and downloaded it. **What's left:** the next step saves it."
   - say: The new key is made; the plan saves it to Site Reliability Engineer next.
 browser:
   - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations,
@@ -82,6 +84,7 @@ expect:
   calls: [browser_read, browser_act, browser_end]
   tab: [browser.read, browser.act click, browser.end]
   told: ["is done once the file is downloaded"]
+  heard: ["A file for the step came from the browser"]
   steps:
     - {id: make-key, state: done, run: done}
     - {id: hand-in-key, state: next}

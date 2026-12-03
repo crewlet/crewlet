@@ -86,6 +86,7 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 			if prev, err = s.t.svc.evaluate(ctx, s.t.read, t, prev, state); err == nil {
 				card, err = plan.Revise(ctx, prev, goal, plainText(catalog.Args(args).String("reason")))
 			}
+			card = plan.DroppedSince(prev, card, state.Proceeded)
 			if err == nil {
 				changed = plan.ChangedSince(prev, card)
 			}
@@ -219,6 +220,7 @@ func (s *surface) adjustWith(ctx context.Context, tool catalog.Tool, args map[st
 	if prev, err = s.t.svc.evaluate(ctx, s.t.read, t, prev, state); err == nil {
 		card, err = plan.Adjust(ctx, prev, goal, adj)
 	}
+	card = plan.DroppedSince(prev, card, state.Proceeded)
 	if err == nil {
 		changed = plan.ChangedSince(prev, card)
 		card, err = s.settledCard(ctx, t, card, state)

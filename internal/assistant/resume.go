@@ -198,7 +198,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 			b.Did = ""
 			// THE NEWEST PAGE NAMES THE CONTROLS the next call cites.
 			if call == wire.BrowserRead && r.State == wire.ProposalApplied && r.Browser != nil {
-				b.Names = outlineNames(r.Browser.Outline)
+				b.Names, b.Read = outlineNames(r.Browser.Outline), true
 			}
 		}
 		free := !t.browser.stepBound()
