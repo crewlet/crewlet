@@ -275,6 +275,7 @@ test("a key downloaded in the desktop browser is saved on the open page after a 
     mime: "application/octet-stream",
     size: pem.length,
     until: holds.get(fileId)!,
+    savedAs: name,
   });
   const app = installDesktop(
     ["file.received", "file.released", "file.hold", "file.list", "file.get", "file.taken"],
@@ -321,6 +322,7 @@ test("a key downloaded in the desktop browser is saved on the open page after a 
       mime: "application/octet-stream",
       size: pem.length,
       data: btoa(pem),
+      savedAs: name,
     }),
   );
   await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.hold", { fileId: "f-1" }));

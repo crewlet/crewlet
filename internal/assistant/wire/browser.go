@@ -159,7 +159,7 @@ func hostOf(address string) string {
 }
 
 // BrowserRequest asks a turn to work one plan step in the person's desktop
-// browser, under the scope the person's click started there: [TurnRequest]'s
+// browser, under the scope the app started there: [TurnRequest]'s
 // `browser`, sent with no question of the person's own.
 type BrowserRequest struct {
 	// CardID is the plan card, and Step the outside step on it.

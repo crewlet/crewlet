@@ -3,6 +3,7 @@ package assistant_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -261,8 +262,9 @@ func TestALateRunEndNeverLandsOnAReopenedStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.Store.MovePlan(t.Context(), assistant.Write{Owner: f.Person.ID, Key: "again"},
-		f.Conversation, planID, func(st *assistantdomain.PlanState) {
+		f.Conversation, planID, func(st *assistantdomain.PlanState) error {
 			st.Reopened = map[string]int{keyStep: 1}
+			return nil
 		}); err != nil {
 		t.Fatal(err)
 	}
@@ -428,9 +430,10 @@ func markGone(t *testing.T, f *assistanttest.Rig) {
 		t.Fatal(err)
 	}
 	if err := f.Store.MovePlan(t.Context(), assistant.Write{Owner: f.Person.ID, Key: "gone"},
-		f.Conversation, id, func(st *assistantdomain.PlanState) {
+		f.Conversation, id, func(st *assistantdomain.PlanState) error {
 			st.Reopened = map[string]int{"gone": 1}
 			st.CheckedAt = map[string]string{"gone": "2026-10-24T09:40:00Z"}
+			return nil
 		}); err != nil {
 		t.Fatal(err)
 	}
@@ -483,4 +486,76 @@ func TestEveryMoveOfAGoalPlanPrunesItsMarks(t *testing.T) {
 			t.Errorf("a setup plan's move pruned its marks: %v", rounds)
 		}
 	})
+}
+
+// A STEP THE MODEL MADE CURRENT AGAIN WAITS FOR THE PERSON'S PRESS (ADR-0186):
+// plan_reopen marks the step and every later one, so the dashboard starts none
+// of them by itself and the model is told to name Continue; the person's
+// Continue (resume) clears its own step's mark, and their own Do it again
+// clears that step's mark alone, so a later step held keeps waiting for its
+// own press. Mutation: reopen without the mark, keep it past the person's own
+// move, or clear a later step's with it, and this fails.
+func TestAStepTheModelReopenedWaitsForThePersonsPress(t *testing.T) {
+	t.Parallel()
+	f, _, _ := reopenRig(t, evals.Call("r1", catalog.PlanReopenTool,
+		map[string]any{"step": "reader"}), evals.Say("The reader step is current again."))
+	accepted, err := f.Ask("again", "please do the reader step again for me", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(accepted.TurnID, 0)
+	marks := func(c wire.PlanCard) map[string]bool {
+		out := map[string]bool{}
+		for _, s := range c.Steps {
+			out[s.ID] = s.AwaitsPress
+		}
+		return out
+	}
+	read, err := f.MovePlan(t.Context(), "read", assistant.PlanRead, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.IndexFunc(read.Steps, func(s wire.PlanStep) bool { return s.ID == "reader" })
+	for i, s := range read.Steps {
+		if s.AwaitsPress != (i >= at) {
+			t.Errorf("after the model's reopen %s awaits a press %v, want %v", s.ID, s.AwaitsPress, i >= at)
+		}
+	}
+	answer, _ := lastToolAnswer(f, "r1")
+	if strings.Contains(answer.Content, "by itself") && !strings.Contains(answer.Content, "“"+wire.PlanLabelContinue+"”") {
+		t.Errorf("plan_reopen answered %q, want the person's Continue named where the step waits on it", answer.Content)
+	}
+	resumed, err := f.MovePlan(t.Context(), "resume", assistant.PlanResumeStep, "reader", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// EVERY MOVE COUNTS on the plan's version, and a read moves nothing, so a
+	// client draws no answer older than one it drew.
+	reread, err := f.MovePlan(t.Context(), "reread", assistant.PlanRead, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.Version < 1 || resumed.Version != read.Version+1 || reread.Version != resumed.Version {
+		t.Errorf("versions read %d, resumed %d, read again %d: want each move counted once",
+			read.Version, resumed.Version, reread.Version)
+	}
+	if m := marks(resumed); m["reader"] || (at+1 < len(read.Steps) && !m[read.Steps[at+1].ID]) {
+		t.Errorf("after Continue on the reader step the marks read %v, want only the reader's cleared", m)
+	}
+	if _, err := f.MovePlan(t.Context(), "said2", assistant.PlanCheckStep, "reader", ""); err != nil {
+		t.Fatal(err)
+	}
+	again, err := f.MovePlan(t.Context(), "own", assistant.PlanReopenStep, "reader", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, s := range again.Steps {
+		if s.AwaitsPress != (i > at) {
+			t.Errorf("after the person's own Do it again %s awaits a press %v, want %v", s.ID,
+				s.AwaitsPress, i > at)
+		}
+	}
+	if at+1 >= len(again.Steps) {
+		t.Fatal("the plan has no step after the reader to keep its hold")
+	}
 }

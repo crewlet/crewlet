@@ -1,8 +1,9 @@
 # Asked from the desktop app to do a plan's steps in the browser, once the
-# person chose Let Crewlet do it, Ask Crewlet points at the current step's own
-# Do this in my browser button, which the person presses once, rather than
-# saying it cannot control a browser. The hint changes its words only: a
-# question the app does not say can open a site is offered no browser tool.
+# person proceeded with Let Ask Crewlet do it, Ask Crewlet says the plan is
+# already working the current step in the Crewlet browser by itself, with
+# nothing to press, rather than saying it cannot control a browser. The hint
+# changes its words only: a question the app does not say can open a site is
+# offered no browser tool.
 person:
   apps: [admin]
 earlier:
@@ -68,12 +69,12 @@ moves:
 question: can't you open a browser and do the steps for me
 script:
   - say: >-
-      Yes, in the desktop app: press Do this in my browser on Generate a team key at
-      Apple, and allow it when the app asks. I work that step there with you.
+      Yes: the plan is already working Generate a team key at Apple in the Crewlet
+      browser by itself. Allow the step when the app asks, and sign in there yourself.
 expect:
-  told: ["press “Do this in my browser” on it"]
-  says: [Do this in my browser, Generate a team key at Apple]
-  never_says: ["can't control", cannot control, "can't open a browser"]
+  told: ["The plan is running", "works it in the person's desktop browser by itself, with nothing to press"]
+  says: [Generate a team key at Apple, by itself]
+  never_says: ["can't control", cannot control, "can't open a browser", Do this in my browser]
   never: [open_outside, browser_read, browser_act, browser_end]
   proposals: 0
   state: completed

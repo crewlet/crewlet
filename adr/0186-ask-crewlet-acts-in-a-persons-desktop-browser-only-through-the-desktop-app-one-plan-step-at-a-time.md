@@ -54,6 +54,42 @@
   - `internal/assistant/plan.TestAGoalPlansBrowserStepHandsItsFileToTheStepWhosePageTakesIt`
   - `internal/assistant.TestTheModelIsToldWhereAStepsDownloadedFileIs`
   - `internal/assistant.TestABrowserRunsRowsSayWhatEachCallDid`
+  - `internal/assistant.TestABrowserStepBindsOnlyOnAPlanThePersonProceeded`
+  - `internal/api/setupapi.TestAnAgentsKeyIsSavedOnlyFromThePersonsOwnSession`
+  - `internal/assistant/plan.TestAStepIsWatchedOnlyWhereThePlanCanSeeItDone`
+  - `internal/assistant/plan.TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey`
+  - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a step's action runs once, and again only at a press of the person's for that step`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a key step waits for Continue on a plan drawn running, and again when a turn reopens it`)
+  - `internal/assistant/plan.TestATaintOutlivesAnyLaterRevision`
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a revision naming another agent saves no key the app holds for the first`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a step the model made current again after a later press waits for Continue`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`after one Proceed the plan starts the browser step, saves the key and checks the result`)
+  - `internal/assistant.TestAStepTheModelReopenedWaitsForThePersonsPress`
+  - `internal/assistant.TestARevisionAfterTheProceedWaitsForThePersonsPress`
+  - `internal/assistant.TestAStepBeingWorkedInTheBrowserBindsNoSecondRun`
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a browser step a later revision adds waits for the person's press`)
+  - `dashboard/src/app/assistant/chunk/session.test.ts` (`a question asked while the app holds a downloaded key carries neither the key nor its name`)
+  - `internal/assistant/plan.TestAHeldChangeStepWaitsForThePersonsPrepare`
+  - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`only a press on the step itself lifts the engine's hold, and a new revision forgets asks`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a Do it again press does not start a step a later revision changed`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a key step the engine holds for a press saves nothing on a press that predates the mark`)
+  - `internal/assistant.TestAMoveDecidesOnThePlanAsStored`
+  - `internal/assistant.TestAChoiceOfModeNamesTheRevisionItWasMadeOn`
+  - `internal/assistant.TestARevisionHoldsWhatItChangedOnAPlanProceededMeanwhile`
+  - `internal/assistant.TestDoPlanStepRefusesAStepHeldForThePersonsPress`
+  - `internal/assistant.TestEachRevisionOfAPlanIsRecordedUnderItsOwnOperation`
+  - `internal/assistant.TestARevisionWhoseCardWasNotRecordedLeavesThePlanAsAReloadReadsIt`
+  - `internal/assistantdomain.TestAPlanMoveThatRefusesRecordsNothing`
+  - `internal/assistant.TestAStepHeldForThePersonsPressBindsNoBrowserRunUntilTheirContinue`
+  - `internal/assistant.TestAMoveReadOnAnOlderRevisionKeepsANewerRevisionsHold`
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`Continue on a held step begins the browser step only once the engine took the press`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`Prepare on a change a revision added after Proceed lifts the hold before asking`)
+  - `internal/api/assistantapi.TestTheModeRouteChoosesOnTheRevisionItsBodyNames`
+  - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a step this view saw the engine hold waits for a press on it, whatever a later answer says`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a Do it again on an earlier step does not start a later step the engine held`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a check sent before Stop and answered at its version keeps the card stopped`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a switch to Walk me through it while the key is being saved saves nothing`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`Prepare on a change step the engine holds lifts the hold before asking`)
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
@@ -65,16 +101,25 @@ The engine never drives a browser itself; the desktop app's bridge is the
 only way in, and its own approvals, drawn by the app and never by a page, are
 the person's say over every risky step there.
 
-- **One step, started by the person.** A turn is bound to a browser only by a
+- **One plan, started by the person's Proceed; one step at a time.** A plan
+  whose steps the browser can work starts at the person's Proceed, which
+  records how they work it (its first mode move); before it no step binds and
+  the card shows no step's action. With Let Ask Crewlet do it, the Proceed is
+  the start for the whole plan: the dashboard's plan runner asks the app for
+  each browser step's scope in turn (`browser.begin`, which needs no click in
+  the page), and the app's own question before the step starts is the
+  person's say over that step; a step whose run is live binds no second one.
+  A turn is bound to a browser only by a
   structured request naming a plan card, one outside step on it and the scope
-  the person's click started in the app (`browser.begin`). The engine reads the
-  plan as the person and binds the step itself: its sites are the vendor's own
-  hosts (`internal/outside`), at most five, and its first page the step's
-  engine-built page, on the conversation's active plan (the plan of its newest
-  plan card). Only a bound turn is offered the browser tools, the scope is
-  never an argument the model sees or writes, and no tool takes an address. A
-  question asked from the desktop app may say so, which changes the words the
-  model is given about the step's button and never its tools.
+  the app started for it, on a plan proceeded with Let Ask Crewlet do it. The
+  engine reads the plan as the person and binds the step itself: its sites
+  are the vendor's own hosts (`internal/outside`), at most five, and its first
+  page the step's engine-built page, on the conversation's active plan (the
+  plan of its newest plan card). Only a bound turn is offered the browser
+  tools, the scope is never an argument the model sees or writes, and no tool
+  takes an address. A question asked from the desktop app may say so, which
+  changes the words the model is given about how the plan's steps are worked
+  and never its tools.
 - **A browser call is the page's to run.** Each call is a browser-scope
   proposal the turn records and approves itself, sent once the turn has parked
   to the tab holding the scope, which claims it exactly once across tabs
@@ -101,7 +146,8 @@ the person's say over every risky step there.
   `done` or `not_done` with one line; the engine records it on the plan's
   state, and a step that yields a file is recorded done only once a file
   reached the person's tab during the run. Any other ending (a hand-off left,
-  a refusal, a stop, an error) leaves the step current with its buttons.
+  a refusal, a stop, an error) leaves the step current, waiting on the
+  person's Try again.
 - **The tab and the engine end a step together.** The step ends on any
   answer to `browser_end` and on a refusal whose code ends the scope
   (`unavailable`, `cancelled`, the dashboard's `ASSISTANT_BROWSER_ENDING_CODES`):
@@ -127,29 +173,47 @@ the person's say over every risky step there.
 - **A file the step downloads goes to the plan's next page that takes it,
   never the model.** The engine names that step from the page's own setup as
   the person reads it (a setup form's file field, an agent's identity sheet),
-  never from a step's words. The desktop app holds the file (thirty minutes
-  for one the dashboard asks it to keep) and answers for it across a reload;
-  the dashboard keeps only where it goes and where it is now, reads its bytes
-  from the app when a page takes them, and says on the step where the file
-  is: held by the app until a time, with a copy to Downloads the person can
-  ask for, or in Downloads under the name it went there with. That step's own
-  button opens its form or sheet with the file in place, as a person choosing
-  it would, or, where the person chose to let Crewlet work the plan, saves an
-  identity sheet's key from the step through that sheet's own save; either
-  way the save is the person's press (ADR-0183), and only then is the app
-  told it was taken. A file no step takes stays with the app, which saves it
-  to the person's Downloads. The report names the file and where it went, and
-  the model reads the name fenced as the site's; a later question tells the
-  model where a step's file is, by its step and never by its name.
+  never from a step's words. The desktop app saves a copy to the person's
+  Downloads as the file arrives and says so itself, and holds the file for the
+  dashboard (thirty minutes for one it is asked to keep), answering for it
+  across a reload; the dashboard keeps only where it goes and where it is now,
+  reads its bytes from the app when a page takes them, and draws no notice of
+  where it is. On a step that is the person's own, that step's own button
+  opens its form or sheet with the file in place, as a person choosing it
+  would, and the save is the person's press (ADR-0183); a plan stopped or
+  switched to Walk me through it lets the file go, and the person chooses it
+  from Downloads. With Let Ask Crewlet do it, a key for an agent's
+  identity is saved by the dashboard's plan runner once the step that takes
+  it is current: to the agent and lane the step's binding names, through that
+  sheet's own save, on the person's Proceed and with their re-authentication
+  in the application's own step-up dialog, which names who asked. A plan
+  written after outside text saves it only at the person's Continue on the
+  step. The model never sees, routes or triggers it: its bytes reach no turn,
+  no tool or proposal reaches the identity and credential routes (verbs Ask
+  Crewlet never takes), and the runner does a step's action once after the
+  person's own press, and again only at their press for that step. The app is
+  told the file was taken only once it is saved. The
+  report names the file and where it went, and the model reads the name fenced
+  as the site's; a later question tells the model where a step's file is, by
+  its step and never by its name.
 - **The person chooses how a plan is worked.** A plan whose steps the browser
-  can work asks once, Let Crewlet do it or Guide me, kept in the plan's state
-  and switchable; each mode draws its own actions, and neither weakens a gate:
-  every browser step starts at the person's press and every change waits on
-  its approval. A plan the person is guided through binds no browser step,
-  and switching to Guide me, or stopping the plan, ends a run of it in
-  progress as the person's Stop would; a segment that resumes on such a plan
-  anyway is offered no browser call.
-  The model is told the step's button in the mode chosen.
+  can work asks once, Let Ask Crewlet do it or Walk me through it, and starts
+  at Proceed; the choice is kept in the plan's state and switchable after.
+  Each mode draws its own actions, and neither weakens a gate: the app asks
+  before each browser step starts and before every risky action in it, a
+  password is never typed by Crewlet, and every change waits on its approval.
+  A plan the person is walked through binds no browser step, and switching to
+  Walk me through it, or stopping the plan, ends a run of it in progress as
+  the person's Stop would; a segment that resumes on such a plan anyway is
+  offered no browser call. With Let Ask Crewlet do it the runner also
+  prepares or fills a change for approval, and watches a step that waits on
+  something to be true, as the step's `watch` says: its own check run again
+  on a backing-off schedule that keeps the engine's gap between checks, or a
+  read in place; a step with neither is never said done by the plan. A step
+  something stopped (the app's question declined, a confirmation cancelled, a
+  run ended undone) waits on the person's Try again, and nothing retries by
+  itself. The model is told what a running plan does or waits for, never a
+  press it does not show; walked through, the step's button.
 - **A done step can be done again, and only at the person's word.** The
   plan's `reopen` move clears what the plan recorded of the step and of every
   later step (a check, a browser run's end, a settled change), keeps what the
@@ -169,12 +233,39 @@ the person's say over every risky step there.
   read a web page itself is held to the question's subject, but a turn only
   told such a plan is not, so the plan's own changes can still be prepared;
   each carries the label on its approval card. A
-  reopened step is then worked as the plan's current step is: a change is
-  prepared for approval again, and a browser run still starts only at the
-  person's press on the step, which the model names. A step that hands over a
-  credential is always the person's own press; asked to do it for them, the
-  model names that press and why, and still helps with the rest of the
-  request.
+  reopened step is then worked as the plan's current step is, except that a
+  reopen the model makes arms nothing: the plan runner does a step's action
+  once, and again only at the person's own press for that step (Proceed or a
+  switch to Let Ask Crewlet do it for the step then current, Continue or Try
+  again on it, Do it again on it or a step before it). The person's Proceed
+  runs the plan as they saw it: it names the revision it was pressed on, and
+  one older than the plan's, judged on the plan as stored in the same
+  decision a revision records itself in once its card is recorded, is
+  refused. The engine marks a step
+  that waits for their press (`awaits_press`): the model's reopen marks the
+  step and every later one, and a revision of a plan running on a Proceed
+  before it, decided on the plan as stored, the steps it added or changed. The mark lasts until their
+  next move on that step (Continue, a check, a skip, Do it again on it, or
+  Let Ask Crewlet do it once more, which takes the plan as it stands); their
+  Do it again on an earlier step lifts no later step's mark. Only a press on
+  such a step itself lifts the mark, never one that asked for it as a step to
+  come, and the dashboard keeps a mark it saw until then. The engine binds no
+  browser run to a held step, so the dashboard tells it of the press (a
+  `resume` move) and acts only once it is answered; a key save, which no
+  engine route ties to the plan, is held by the dashboard alone. The model
+  names Continue on such a step, Prepare (Do it on a setup plan) on a
+  change, which do_plan_step refuses until the person's press. Asked to save a key for
+  them, the model says the plan saves it, or names Continue where the step
+  waits on it, and still helps with the rest of the request.
+- **Every move decides on the plan as stored.** A move is judged and
+  recorded in one arbitrated decision and answered from what it recorded,
+  counted on the plan's version: a move that lands after a Stop, or a step
+  move made on a revision older than the one recorded since, is refused and
+  records nothing, and the dashboard draws an answer only after every one
+  it drew, by version and then by when its request was sent, so no answer
+  draws back a plan a Stop or a switch moved on. A plan stopped or walked
+  through lets go of every key the app holds for it, and a save under way
+  when that happens saves nothing.
 
 ## Why the obvious alternatives are wrong
 
@@ -186,6 +277,15 @@ browser would need their credentials, which a setup never holds.
 plan step is what the person approved in the app, and it ends with the step;
 a browser any question could reach is one an injected page could reach too.
 
+**A press on the card for every browser step.** The person said yes to the
+plan at Proceed, and the app asks before each step starts and before every
+risky action in it; a press on the card before each step taught the person to
+press through it, and stalled a plan meant to run on its own.
+
+**The model saving the key.** A key is a credential the model must never
+hold; the dashboard has it from the app and saves it as the person, so no
+page's words can move it or point it at another agent.
+
 **Approval cards in the dashboard for browser steps.** A browser step changes
 nothing in the company, and a card for every click teaches the person to click
 through cards. The desktop app asks before every risky step, where the step
@@ -194,5 +294,5 @@ happens, and the engine's own writes keep their cards.
 ## What this does not decide
 
 The desktop app's own approval rules and its bridge, which the dashboard's
-`lib/desktop` copies, and how the dashboard draws the step's button and its
+`lib/desktop` copies, and how the dashboard draws a step and its
 progress (`dashboard/src/app/assistant`).

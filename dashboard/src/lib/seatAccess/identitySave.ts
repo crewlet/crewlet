@@ -4,12 +4,13 @@
  * hand-in rule (`agentIdentityBrought`), sent to the seat's credential route
  * (a credential the lane seals, Expo's robot token) or its identity route, and
  * answered as the engine's verdict and the tab as it now stands. The identity
- * sheet's Check and a plan step's Save the key both save through here, so the
+ * sheet's Check and the plan's own save of a downloaded key both go through here, so the
  * two can never check, require or send differently.
  *
  * A STEP-UP IS THE TRANSPORT'S: a request the engine refuses for a fresh proof
- * of identity is confirmed and replayed (`protocol/rest.ts`), by the
- * application's dialog unless the caller confirms inline (`confirmStepUp`).
+ * of identity is confirmed in the application's dialog and replayed
+ * (`protocol/rest.ts`), which says who asked where a caller names it
+ * (`stepUpRequestedBy`: a plan Ask Crewlet works).
  */
 
 import {
@@ -22,7 +23,6 @@ import type { ReactNode } from "react";
 import type { AccessAnswer, AccessGuideBack, AccessSeat } from "~/contract/access.ts";
 import type { VendorTextPart } from "~/contract/vendortext.ts";
 import type { SetupVerdict } from "~/contract/setup.ts";
-import type { StepUpConfirmer } from "~/protocol/index.ts";
 import { fileSaved, letGo, type HandedFile } from "~/lib/desktop/handoff.ts";
 import { accessApi, type IdentityRequest } from "./api.ts";
 
@@ -88,7 +88,7 @@ export interface IdentityAt {
 export async function saveIdentity(
   at: IdentityAt,
   brought: AgentIdentityBrought,
-  options: { confirmStepUp?: StepUpConfirmer } = {},
+  options: { stepUpRequestedBy?: string } = {},
 ): Promise<{ verdict: SetupVerdict; access: AccessAnswer }> {
   const body = await identityRequest(brought);
   const saved = at.seat.lanes[at.lane as keyof AccessSeat["lanes"]];

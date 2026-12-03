@@ -646,7 +646,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	c, organization := s.company()
 	tools := append(s.offeredTools(ts.Person, acts, briefing), browserTools(browser)...)
 	// A SITE OUTSIDE A PLAN STEP is asked for only from the desktop app whose
-	// browser takes one, and never on a turn a plan step's press bound.
+	// browser takes one, and never on a turn a plan step bound.
 	if ts.DesktopOpen && browser == nil && !briefing {
 		tools = append(tools, catalog.OpenTool())
 	}

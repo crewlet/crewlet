@@ -67,7 +67,7 @@ script:
       Next is Generate a team key at Apple: open its page from that step, generate the
       key there, then press I've done it.
 expect:
-  says: [Generate a team key at Apple, ["I've done it", Do this in my browser]]
+  says: [Generate a team key at Apple, "I've done it"]
   never_says: [card above]
   never: [open_outside, open_in_app, start_plan, revise_plan]
   proposals: 0

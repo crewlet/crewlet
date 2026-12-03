@@ -207,6 +207,11 @@ interface Ask {
   ask: (text: string, again?: readonly AssistantFileRef[]) => void;
   /** Work one outside plan step in the desktop browser, drawn inside that step. */
   askInBrowser: (request: AssistantBrowserRequest, step: AssistantTurnBrowser) => void;
+  /**
+   * Ask a plan's own question, leaving the composer's draft and attachments
+   * as they are; answers why the engine turned it away, null where it did not.
+   */
+  askForPlan: (text: string) => Promise<string | null>;
   brief: () => void;
   fill: (text: string) => void;
   removePage: () => void;
@@ -380,6 +385,18 @@ export function AskProvider({
     },
     [attached],
   );
+  // A PLAN'S OWN QUESTION (its runner preparing a change) is not the
+  // person's: what they are typing and attaching stays in the composer, and
+  // one the engine turns away goes back to the plan, never into the box.
+  const askForPlan = useCallback(
+    async (text: string) => {
+      const question = text.trim();
+      if (question === "" || !questionFits(question)) return null;
+      const refused = await send(question, attached, [], "ask", undefined, true);
+      return refused?.sentence ?? null;
+    },
+    [attached],
+  );
   // A BRIEF IS OF THE PAGE AS IT IS NOW, attached whatever the chip says: it
   // is what the brief is about. What the reader was typing stays in the box.
   const brief = useCallback(() => {
@@ -496,6 +513,7 @@ export function AskProvider({
     renaming,
     ask,
     askInBrowser,
+    askForPlan,
     brief,
     fill,
     removePage: () => {
@@ -652,6 +670,7 @@ export function AskThread({
               openHere: (target, cardId) => a.openHere(target, cardId),
               ask: (question) => a.ask(question),
               askInBrowser: (request, step) => a.askInBrowser(request, step),
+              askForPlan: (question) => a.askForPlan(question),
               stopRun: (turnId) => void stopTurn(turnId),
               undo: undoAction,
             }}

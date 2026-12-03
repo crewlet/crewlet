@@ -28,12 +28,12 @@ import (
 )
 
 // A PLAN STEP IN THE PERSON'S DESKTOP BROWSER (ADR-0186). A turn is bound to
-// one outside step of a plan card by the person's click, which started the
-// step's scope in the desktop app; the binding is re-derived here from the
-// plan as the person reads it, never from the request's words, and only a
-// bound turn is offered the browser tools. Each call is a browser-scope
-// proposal the turn approves itself, sent to the tab holding the scope once
-// the turn has parked; the tab's report resumes it. Nothing a page says is
+// one outside step of a plan card the person started with Proceed, under
+// the scope the desktop app started for the step; the binding is re-derived
+// here from the plan as the person reads it, never from the request's words,
+// and only a bound turn is offered the browser tools. Each call is a
+// browser-scope proposal the turn approves itself, sent to the tab holding
+// the scope once the turn has parked; the tab's report resumes it. Nothing a page says is
 // the engine's: the page is fenced as a browser page at external trust, which
 // taints the turn, and a file the step downloads reaches the model by name.
 
@@ -118,17 +118,32 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 	case built.Stopped:
 		return nil, fmt.Errorf("%w: the plan is stopped", ErrBrowserStep)
 	case built.Mode == wire.PlanGuide:
-		// GUIDE ME IS THE PERSON'S OWN HANDS: its steps offer no browser.
+		// WALK ME THROUGH IT IS THE PERSON'S OWN HANDS: its steps offer no browser.
 		return nil, fmt.Errorf("%w: the person chose to be guided through this plan", ErrBrowserStep)
+	case built.Mode != wire.PlanAuto:
+		// THE PERSON'S PROCEED STARTS THE PLAN: before it, no step runs (ADR-0186).
+		return nil, fmt.Errorf("%w: the person has not started this plan", ErrBrowserStep)
 	case i < 0:
 		return nil, fmt.Errorf("%w: the plan has no step %q", ErrBrowserStep, req.Step)
 	}
 	st := built.Steps[i]
+	// ONE RUN OF A STEP AT A TIME: a second press while one is live is refused.
+	live := slices.ContainsFunc(t.Turns, func(seen assistantdomain.Turn) bool {
+		return seen.Browser != nil && seen.Browser.PlanID == built.PlanID &&
+			seen.Browser.Step == st.ID && !seen.State.Final()
+	})
 	switch {
+	case live:
+		return nil, fmt.Errorf("%w: %q is already being worked in the browser", ErrBrowserStep, st.Title)
 	case st.Kind != wire.PlanOutside || st.Browser == nil || st.Outside == nil:
 		return nil, fmt.Errorf("%w: %q is not a step at a vendor's site", ErrBrowserStep, st.Title)
 	case st.State == wire.PlanDone || st.State == wire.PlanSkipped || st.State == wire.PlanNotNeeded:
 		return nil, fmt.Errorf("%w: %q is already done", ErrBrowserStep, st.Title)
+	case slices.Contains(state.AwaitPress, st.ID):
+		// A STEP HELD FOR THE PERSON'S PRESS starts only once their Continue
+		// lifted the hold (ADR-0186).
+		return nil, fmt.Errorf("%w: %q waits for the person's “%s” on the card", ErrBrowserStep,
+			st.Title, wire.PlanLabelContinue)
 	}
 	b := &browserScope{Scope: req.ScopeID, Card: req.CardID, Plan: built.PlanID, Step: st.ID,
 		Title: st.Title, Integration: st.Outside.Integration, Sites: slices.Clone(st.Browser.Sites),
@@ -142,7 +157,7 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 }
 
 // browserQuestion is the question a browser request asks, in the engine's
-// words: the person clicked the step, and wrote nothing.
+// words: the plan the person started asked for the step, and nobody wrote it.
 func browserQuestion(b *browserScope) string {
 	return "Do the plan step “" + oneLine(b.Title) + "” in my browser."
 }
@@ -160,8 +175,9 @@ func browserBlock(b *browserScope) string {
 		"and a change in Crewlet is still proposed for the person's approval.",
 		oneLine(b.Title), b.URL, strings.Join(b.Sites, ", "))
 	if b.Upload != "" {
-		fmt.Fprintf(&out, " A file the step downloads goes to the plan's step “%s”, which "+
-			"the person saves there; you are told its name only.", oneLine(b.UploadLabel))
+		fmt.Fprintf(&out, " A file the step downloads goes to the plan's step “%s”, where the "+
+			"person saves it, or the dashboard does on a plan they let Ask Crewlet work; you are "+
+			"told its name only, never its contents.", oneLine(b.UploadLabel))
 	}
 	out.WriteString(" When the step is done, or cannot be done in the browser, call " +
 		"browser_end with its outcome; never end your answer while the step is open.")
@@ -292,14 +308,15 @@ func (s *Service) settleRun(ctx context.Context, t *turn, b *browserScope, state
 	// A STEP MADE CURRENT AGAIN SINCE THE RUN STARTED keeps no end of it.
 	stale := false
 	if err := s.records.MovePlan(ctx, t.write().Step("plan", "run", b.Step), t.conversation, b.Plan,
-		func(st *assistantdomain.PlanState) {
+		func(st *assistantdomain.PlanState) error {
 			if stale = st.Reopened[b.Step] != b.Round; stale {
-				return
+				return nil
 			}
 			if st.Runs == nil {
 				st.Runs = map[string]wire.PlanRun{}
 			}
 			st.Runs[b.Step] = run
+			return nil
 		}); err != nil {
 		s.log.WarnContext(ctx, "assistant_record_failed", "turn", t.id, "record", "plan run",
 			"error", redact.Secrets(err.Error()))
@@ -487,7 +504,7 @@ func browserTools(b *browserScope) []catalog.Tool {
 
 // resumedBrowserTools are the browser calls a resumed segment of t is
 // offered: its scope's, and browser_open where its question came from the
-// desktop app whose browser takes a site and no plan step's press bound it.
+// desktop app whose browser takes a site and no plan step bound it.
 func resumedBrowserTools(t *turn) []catalog.Tool {
 	tools := browserTools(t.browser)
 	if t.desktopOpen && !t.browser.stepBound() && !t.declined {

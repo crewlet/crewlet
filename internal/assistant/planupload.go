@@ -239,9 +239,8 @@ func heldSaid(card wire.PlanCard, held []wire.HeldFile) string {
 		switch f.Where {
 		case wire.HeldInApp:
 			fmt.Fprintf(&b, "\nThe file a browser step downloaded for step “%s” is held by the "+
-				"Crewlet app until %s, not in their Downloads; that step shows it, and its “%s” "+
-				"button saves a copy to Downloads.", step, f.Until.UTC().Format(time.RFC3339),
-				wire.PlanLabelCopyFile)
+				"Crewlet app for that step until %s; the app also saved a copy in their Downloads "+
+				"folder as it arrived, where it could.", step, f.Until.UTC().Format(time.RFC3339))
 		case wire.HeldInDownloads:
 			fmt.Fprintf(&b, "\nThe file a browser step downloaded for step “%s” is in the "+
 				"person's Downloads folder; they choose it from there on the page that step opens.",

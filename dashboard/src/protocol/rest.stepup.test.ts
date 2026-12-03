@@ -199,21 +199,27 @@ describe("a refused gesture, not confirmed", () => {
   });
 });
 
-// A SURFACE THAT ASKS INLINE confirms its own request (a plan step saving a
-// key, whose dialog would cover the panel it is in): its confirmer is asked,
-// never the application's dialog, and the request replays the same as ever.
-// Mutation: ask the installed confirmer whatever the request names, and this fails.
-test("a request naming its own confirmer is confirmed there, and replays", async () => {
+// WHO ASKED IS SAID IN THE ONE DIALOG: a request a plan Ask Crewlet works
+// sends (a key saved for an agent) names who asked, and the application's own
+// confirmer hears it; the request replays the same as ever. There is no
+// other confirmer. Mutation: drop the name on its way to the confirmer, and
+// this fails.
+test("a request naming who asked for it is confirmed in the application's dialog, which hears the name", async () => {
   const sent = engine(STEP_UP, DONE);
-  const dialog = confirming(true);
-  const inline = vi.fn(async () => true);
+  const heard: (string | undefined)[] = [];
+  uninstall?.();
+  uninstall = setStepUpConfirmer(async (requestedBy) => {
+    heard.push(requestedBy);
+    return true;
+  });
   const answer = await rest.request("POST", "/setup/integrations/x/access/seats/sre/x/identity", {
     body: { way: "handed_in" },
-    confirmStepUp: inline,
+    stepUpRequestedBy: "Requested by Ask Crewlet to save the X key for Site Reliability Engineer",
   });
   expect(answer.body).toEqual({ status: "applied" });
-  expect(inline).toHaveBeenCalledOnce();
-  expect(dialog.asked).toBe(0);
+  expect(heard).toEqual([
+    "Requested by Ask Crewlet to save the X key for Site Reliability Engineer",
+  ]);
   expect(sent).toHaveLength(2);
   expect(sent[1]).toEqual(sent[0]);
 });

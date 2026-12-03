@@ -43,7 +43,6 @@ import {
   READER_CHANGED,
   readerHeaders,
   readerMoved,
-  type StepUpConfirmer,
 } from "./signin.ts";
 import type { LogRefusal, QueryRefusal } from "./types.ts";
 import { answeredByEngine, markedByEngine } from "./engineAnswer.ts";
@@ -401,12 +400,11 @@ export interface RequestOptions {
    */
   timeoutMs?: number;
   /**
-   * Who confirms a step-up this request is refused, in place of the one the
-   * application installed (`setStepUpConfirmer`, a dialog): a surface that
-   * asks inline for its own request, where a dialog would cover the panel it
-   * is in. The refused request is replayed once it confirms, as ever.
+   * Who asked for this request, where it was not the person's own press (a
+   * plan Ask Crewlet works saving a key): the application's step-up dialog
+   * says it in one line if the request is refused for a fresh proof.
    */
-  confirmStepUp?: StepUpConfirmer;
+  stepUpRequestedBy?: string;
 }
 
 /** What the engine answered, whole: the status and entity-tag beside the body. */
@@ -574,7 +572,7 @@ async function request(
     const refused =
       err instanceof RestError && err.status === 403 && err.code === "step_up_required";
     if (!refused || path.split("?")[0] === STEP_UP_PATH) throw err;
-    const asked = options.confirmStepUp ? options.confirmStepUp() : confirmStepUp();
+    const asked = confirmStepUp(options.stepUpRequestedBy);
     if (!(await unlessAborted(asked, options.signal))) throw err;
     return counted(method, path, options);
   }

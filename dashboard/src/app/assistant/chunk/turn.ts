@@ -203,6 +203,8 @@ export interface TurnView {
    * inside that step, never as a question of the person's.
    */
   browser?: AssistantTurnBrowser;
+  /** A plan's own question (its runner preparing a change), never the person's words. */
+  fromPlan?: boolean;
 }
 
 /** Why the conversation's stream stopped for good, as the drawer says it. */
@@ -266,6 +268,7 @@ export type TurnEvent =
       mode: AssistantTurnMode;
       at: string;
       browser?: AssistantTurnBrowser;
+      fromPlan?: boolean;
     }
   | { type: "created"; id: string; title: string }
   | { type: "accepted"; key: string; turnId: string; afterSeq: number }
@@ -662,6 +665,7 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
             refusal: null,
             stopping: false,
             ...(event.browser ? { browser: event.browser } : {}),
+            ...(event.fromPlan ? { fromPlan: true } : {}),
           },
         ],
       };

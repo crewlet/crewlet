@@ -427,10 +427,16 @@ func (t *turn) stepEnd(ctx context.Context, step stepClock, state wire.StepState
 // recorded, so a reload places the card where it was drawn live rather than
 // dropping it.
 func (t *turn) emitCard(ctx context.Context, card wire.Card, apps []string) {
+	_ = t.drawCard(ctx, card, apps)
+}
+
+// drawCard is [turn.emitCard], answering whether the transcript recorded the
+// card: nil once a reload reads it, the failure (already logged) otherwise.
+func (t *turn) drawCard(ctx context.Context, card wire.Card, apps []string) error {
 	if err := card.Validate(); err != nil {
 		t.svc.log.ErrorContext(ctx, "assistant_card_refused", "turn", t.id,
 			"type", string(card.Type), "error", err)
-		return
+		return err
 	}
 	t.mu.Lock()
 	t.cards++
@@ -459,9 +465,12 @@ func (t *turn) emitCard(ctx context.Context, card wire.Card, apps []string) {
 	}
 	ev := wire.CardEvent{CardID: id, MessageID: message, Card: card}
 	t.emit(wire.Frame{Kind: wire.EventCard, Card: &ev})
+	var recorded error
 	t.record(ctx, "card", func(ctx context.Context, w Write) error {
-		return t.svc.records.RecordCard(ctx, w.Step("card", strconv.Itoa(n)), t.id, ev, apps)
+		recorded = t.svc.records.RecordCard(ctx, w.Step("card", strconv.Itoa(n)), t.id, ev, apps)
+		return recorded
 	})
+	return recorded
 }
 
 // record writes one transcript record on a context that outlives the turn's

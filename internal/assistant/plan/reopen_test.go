@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // A REOPEN CLEARS ONLY WHAT THE PLAN RECORDED, FROM THE STEP ON: the steps
@@ -126,14 +127,16 @@ func TestAStepsMarksLastAsLongAsThePlanNamesIt(t *testing.T) {
 	}
 }
 
-// THE PLAN AS THE MODEL READS IT CARRIES EACH STEP'S VERIFY, AND A KEY'S STEP
-// SAYS WHY IT IS THE PERSON'S PRESS: how a step is verified is the plan's
-// sentence, never the model's memory of it, and the step a downloaded key is
-// saved on names its press and the credential that makes it the person's,
-// so asked to do it for them the model names that press rather than refusing.
-// Mutation: drop the verify from the plan's words, or the reason from the
-// step's, and this fails.
-func TestThePlanTheModelReadsCarriesEachVerifyAndTheKeysReason(t *testing.T) {
+// THE PLAN THE MODEL READS CARRIES EACH STEP'S VERIFY, AND WHO SAVES A KEY:
+// how a step is verified is the plan's sentence, never the model's memory of
+// it. On a plan the person proceeded with Let Ask Crewlet do it, a key the app
+// holds is saved by the dashboard itself, the model never handling it, so
+// asked to do it for them the model says so and names no press; a step the
+// model's own reopen made current, and a plan written after outside text,
+// save it only at the person's Continue; and walked through, it is the
+// person's own press. Mutation: drop the verify, name a press for the plan's
+// own save, or let a reopen or a tainted plan save by itself, and this fails.
+func TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey(t *testing.T) {
 	t.Parallel()
 	card := wire.PlanCard{Title: "Fix the key", Mode: wire.PlanAuto, Steps: []wire.PlanStep{
 		{ID: "make-key", Title: "Generate a team key at Apple", Where: "App Store Connect",
@@ -142,18 +145,75 @@ func TestThePlanTheModelReadsCarriesEachVerifyAndTheKeysReason(t *testing.T) {
 				Identity: &wire.PlanBrowserIdentity{Seat: "sre", Agent: "Site Reliability Engineer",
 					Lane: "app_store_connect", LaneName: "App Store Connect"}}},
 		{ID: "hand-in", Title: "Set up its identity", Where: "Crewlet", Kind: wire.PlanCrewlet,
-			State: wire.PlanNext},
+			State: wire.PlanNext, Watch: wire.PlanWatchRead},
 	}}
 	if said := plan.Said(card); !strings.Contains(said, "verified when: The row no longer reads Refused.") {
 		t.Errorf("the plan reads %q, want the step's recorded verify", said)
 	}
-	next := plan.Next(card, plan.Asked{Desktop: true,
-		Held: map[string]wire.HeldFileWhere{"hand-in": wire.HeldInApp}})
-	for _, want := range []string{"“Save the key to Site Reliability Engineer”",
-		"a credential that only the person's own press saves",
-		"still help with the rest of the request"} {
+	held := plan.Asked{Desktop: true, Held: map[string]wire.HeldFileWhere{"hand-in": wire.HeldInApp}}
+	next := plan.Next(card, held)
+	for _, want := range []string{"The plan is running", "saves the key the browser step downloaded " +
+		"as Site Reliability Engineer's App Store Connect identity by itself", "nothing to press",
+		"you never see or handle the key", "still help with the rest of the request"} {
 		if !strings.Contains(next, want) {
 			t.Errorf("the key's step reads %q, want %q", next, want)
 		}
+	}
+	if strings.Contains(next, "press “"+wire.PlanLabelOpen) || strings.Contains(next, "“"+wire.PlanLabelDone+"”") {
+		t.Errorf("the key's step names a press the running plan does not show: %q", next)
+	}
+	// NO KEY HELD (its hold over, the app restarted): the step is the person's.
+	if next := plan.Next(card, plan.Asked{Desktop: true}); strings.Contains(next, "nothing to press") ||
+		!strings.Contains(next, "a credential that only the person's own press saves") {
+		t.Errorf("a key step with no key held reads %q, want the person's own press", next)
+	}
+	reopened := card
+	reopened.Steps = slices.Clone(card.Steps)
+	reopened.Steps[1].AwaitsPress = true
+	if next := plan.Next(reopened, held); !strings.Contains(next, "press “"+wire.PlanLabelContinue+"” on it") ||
+		strings.Contains(next, "by itself, asking") {
+		t.Errorf("a key step the model made current again reads %q, want the person's Continue", next)
+	}
+	tainted := card
+	tainted.Taint = provenance.SourceWebPage
+	if next := plan.Next(tainted, held); !strings.Contains(next, "press “"+wire.PlanLabelContinue+"” on it") ||
+		strings.Contains(next, "by itself, asking") {
+		t.Errorf("a tainted plan's key step reads %q, want the person's Continue", next)
+	}
+	guided := card
+	guided.Mode = wire.PlanGuide
+	if next := plan.Next(guided, held); !strings.Contains(next, "a credential that only the person's "+
+		"own press saves") || strings.Contains(next, "The plan is running") {
+		t.Errorf("a walked-through plan's key step reads %q, want the person's own press", next)
+	}
+}
+
+// A CHANGE STEP HELD FOR THE PERSON'S PRESS IS THEIRS TO PREPARE: on a running
+// plan the model is told the dashboard prepares a change by itself, except
+// one the model made current again or a revision changed, which waits for
+// the person's Prepare. Mutation: say the plan prepares a held change by
+// itself, and this fails.
+func TestAHeldChangeStepWaitsForThePersonsPrepare(t *testing.T) {
+	t.Parallel()
+	card := wire.PlanCard{Title: "Cap it", Source: wire.PlanFromGoal, Mode: wire.PlanAuto, Steps: []wire.PlanStep{
+		{ID: "make", Title: "Make it", Where: "GitHub", Kind: wire.PlanOutside, State: wire.PlanDone,
+			Browser: &wire.PlanBrowser{Sites: []string{"github.com"}}},
+		{ID: "cap", Title: "Cap the release agent", Where: "Crewlet", Kind: wire.PlanChangeStep,
+			State: wire.PlanNext, Change: &wire.PlanChange{Tool: "set_token_budget", Summary: "Cap"}},
+	}}
+	at := plan.Asked{Desktop: true}
+	if next := plan.Next(card, at); !strings.Contains(next, "Ask Crewlet prepares its change by itself") {
+		t.Errorf("a change step reads %q, want the plan to prepare it", next)
+	}
+	card.Steps[1].AwaitsPress = true
+	if next := plan.Next(card, at); !strings.Contains(next, "press “"+wire.PlanLabelPrepare+"” on it") ||
+		strings.Contains(next, "prepares its change by itself") || !strings.Contains(next, "do_plan_step refuses it") {
+		t.Errorf("a held change step reads %q, want the person's Prepare", next)
+	}
+	// A SETUP PLAN'S HELD CHANGE waits for its own press, Do it.
+	card.Source, card.Kind = wire.PlanFromSetup, "app_store_connect"
+	if next := plan.Next(card, at); !strings.Contains(next, "press “"+wire.PlanLabelDoIt+"” on it") ||
+		strings.Contains(next, "prepares its change by itself") || strings.Contains(next, "do_plan_step") {
+		t.Errorf("a held setup change step reads %q, want the person's Do it", next)
 	}
 }

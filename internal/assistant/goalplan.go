@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -59,6 +60,10 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 		Said: s.personSaid(t), Taint: s.t.taint(), Binder: &binder{s: s, values: map[string]outside.Values{}}}
 	var card wire.PlanCard
 	var state assistantdomain.PlanState
+	// THE STEPS A REVISION ADDS OR CHANGES, which wait for the person's press
+	// where it lands on a running plan: their Proceed took the plan as it
+	// stood (ADR-0186).
+	var changed []string
 	if !revising {
 		card, err = plan.Compose(ctx, goal)
 	} else {
@@ -76,6 +81,9 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 			goal.Retired = plan.Retired(t, prev.PlanID)
 			if prev, err = s.t.svc.evaluate(ctx, s.t.read, t, prev, state); err == nil {
 				card, err = plan.Revise(ctx, prev, goal, catalog.Args(args).String("reason"))
+			}
+			if err == nil {
+				changed = plan.ChangedSince(prev, card)
 			}
 		}
 	}
@@ -97,13 +105,49 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 			". Correct every fault and call it again."), nil
 	}
 	s.t.stepEnd(ctx, step, wire.StepDone, "Plan ready", nil, 0, 0)
-	s.t.emitCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &card}, nil)
+	drawn := card
+	if s.t.drawCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &drawn}, nil) == nil && revising {
+		card = s.recordRevision(ctx, card, changed)
+	}
 	s.t.onPlan(&card)
 	return toolloop.ToolResult{Output: "A plan card is shown to the person; the plan's id is " +
 		card.PlanID.String() + ". " + plan.Said(card) + "\n" + plan.Next(card, s.t.asked(card)) +
 		"\nSay in a sentence where it stands and its " +
 		"next step by its title; never list the steps. When the next step is a change, prepare it " +
-		"with do_plan_step; every other step is the person's, and the card shows them how."}, nil
+		"with do_plan_step, unless the plan says it waits for the person's press; every other " +
+		"step is the person's, and the card shows them how."}, nil
+}
+
+// recordRevision records card, a revision of a goal plan whose card the
+// transcript now holds, on the plan as stored: a choice of mode made on an
+// earlier revision is refused from then on, and where the stored plan runs
+// on a Proceed before this revision, the steps it changed wait for the
+// person's press (ADR-0186). It answers card with the plan as recorded; a
+// record that fails is logged, and the dashboard still holds those steps.
+func (s *surface) recordRevision(ctx context.Context, card wire.PlanCard, changed []string) wire.PlanCard {
+	var stored *assistantdomain.PlanState
+	// ONE OPERATION PER REVISION, so a second revision in the same turn is
+	// recorded rather than taken for the first one sent again.
+	w := s.t.write().Step("plan", card.PlanID.String(), "revise", strconv.Itoa(card.Revision))
+	err := s.t.svc.records.MovePlan(ctx, w, s.t.conversation, card.PlanID,
+		func(st *assistantdomain.PlanState) error {
+			st.Revision = max(st.Revision, card.Revision)
+			if st.Mode == wire.PlanAuto && st.Proceeded < card.Revision {
+				plan.Hold(st, changed...)
+			}
+			kept := plan.CloneState(*st)
+			stored = &kept
+			return nil
+		})
+	if err != nil {
+		s.t.svc.log.WarnContext(ctx, "assistant_record_failed", "turn", s.t.id, "record", "plan revision",
+			"error", redact.Secrets(err.Error()),
+			"detail", "the revision's card is drawn; the steps it changed are held by the dashboard alone")
+	}
+	if stored == nil {
+		return card
+	}
+	return withStored(card, *stored)
 }
 
 // personSaid is everything the person wrote in the conversation, this
@@ -164,6 +208,12 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 		return refuse("%q is %s; prepare only the plan's next change", step.Title, step.State)
 	case step.Change.ProposalState != "" && !step.Change.ProposalState.Settled():
 		return refuse("%q is already proposed and waits on the person", step.Title)
+	case step.AwaitsPress:
+		// A STEP HELD FOR THE PERSON'S PRESS (ADR-0186) is prepared only once
+		// they press on it, which lifts the hold.
+		return refuse("%q waits for the person's own press of “%s” on the card: it was made "+
+			"current again, or added or changed by a revision, after they proceeded, so its "+
+			"change is prepared only at that press; name it", step.Title, wire.PlanLabelPrepare)
 	}
 	change, offered := s.byName[step.Change.Tool]
 	if !offered {
@@ -171,7 +221,7 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 	}
 	move := func(ctx context.Context, apply func(*assistantdomain.PlanState)) error {
 		return s.t.svc.records.MovePlan(ctx, s.t.write().Step("plan", step.ID), s.t.conversation,
-			card.PlanID, apply)
+			card.PlanID, func(st *assistantdomain.PlanState) error { apply(st); return nil })
 	}
 	return s.proposeFor(ctx, change, step.Change.Args, &planStepHooks{
 		prepared: func(ctx context.Context, proposal uuid.UUID) error {
@@ -229,7 +279,7 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 	step := catalog.Args(args).String("step")
 	clock := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
 	built, err := s.t.svc.movePlan(ctx, s.t.person, card, s.t.read, PlanReopenStep, step, "",
-		s.t.write())
+		s.t.write(), true, 0)
 	if err != nil {
 		if !errors.Is(err, ErrPlanStep) {
 			s.t.stepEnd(ctx, clock, wire.StepFailed, "Not reopened", nil, 0, 0)
@@ -251,8 +301,9 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 		"cleared what it recorded of it and of every later step, and nothing outside Crewlet " +
 		"was undone. The plan on the card now: " + plan.Said(built) + "\n" +
 		plan.Next(built, s.t.asked(built)) + "\nWork the step as the plan works its current " +
-		"step: a change is prepared with do_plan_step; every other step is the person's own " +
-		"press on the card, which you name."}, nil
+		"step: a change is prepared with do_plan_step unless the plan says it waits for the " +
+		"person's press; every other step is the person's own press on the card, which you " +
+		"name."}, nil
 }
 
 // offersReopen reports whether plan_reopen has a step to reopen on card: a

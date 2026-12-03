@@ -24,7 +24,7 @@ holds for a browser run holds for it.
 
 - **Offered only where the app can ask.** `browser_open {url, why}` is offered
   on a question asked from the desktop app whose browser takes a site (the
-  request's `desktop_open`), and never on a turn a plan step's press bound.
+  request's `desktop_open`), and never on a turn a plan step bound.
   Elsewhere the model says plainly that using a site needs the Crewlet desktop
   app, and never that it cannot use a browser the app offers.
 - **The person's answer is the gate, in the app.** The call parks the turn like

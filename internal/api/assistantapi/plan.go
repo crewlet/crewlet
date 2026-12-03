@@ -11,11 +11,13 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 )
 
-// planBody is a move on a plan's step, or the mode the person chose for it.
+// planBody is a move on a plan's step, or the mode the person chose for it
+// on the revision they saw.
 type planBody struct {
 	ProtocolVersion int           `json:"protocol_version"`
 	Step            string        `json:"step"`
 	Mode            wire.PlanMode `json:"mode,omitempty"`
+	Revision        int           `json:"revision,omitempty"`
 }
 
 // planRead serves `GET /assistant/cards/{id}/plan`: the plan where it stands,
@@ -66,7 +68,12 @@ func (s *Surface) plan(w http.ResponseWriter, r *http.Request, move assistant.Pl
 		return
 	}
 	defer s.grants.Revoke(grant.ID())
-	plan, err := s.svc.Plan(r.Context(), p, card, grant, move, body.Step, body.Mode, key)
+	var plan wire.PlanCard
+	if move == assistant.PlanChooseMode {
+		plan, err = s.svc.ChooseMode(r.Context(), p, card, grant, body.Mode, body.Revision, key)
+	} else {
+		plan, err = s.svc.Plan(r.Context(), p, card, grant, move, body.Step, body.Mode, key)
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return

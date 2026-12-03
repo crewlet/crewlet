@@ -637,3 +637,37 @@ test("a question asked in the desktop app carries the desktop hint, and only the
     delete window.crewletDesktop;
   }
 });
+
+// THE MODEL NEVER RECEIVES THE KEY (ADR-0186): a question asked while the
+// desktop app holds a key a plan step downloaded, its text in this tab's
+// memory, tells the engine only which step it is held for and until when,
+// never its bytes nor its file name. Mutation: report the routed file whole,
+// and the key and its name travel in the request a model is asked from.
+test("a question asked while the app holds a downloaded key carries neither the key nor its name", async () => {
+  const { routeFile } = await import("~/test/desktopApp.ts");
+  const { resetHandoffForTest } = await import("~/lib/desktop/handoff.ts");
+  try {
+    await send("What is set up?", null);
+    routeFile(
+      {
+        kind: "app_store_connect",
+        field: "identity:growth:app_store_connect",
+        conversation: "c1",
+        plan: "0193a5c0-0000-7000-8000-00000000a001",
+        step: "hand-in",
+        name: "AuthKey_TESTKEY001.p8",
+      },
+      "-----BEGIN PRIVATE KEY-----MIGTAgEAMBMG-----END PRIVATE KEY-----",
+    );
+    call.mockClear();
+    await send("please save the key for me", null);
+    const asked = call.mock.calls.find(([r]) => r === "POST /assistant/conversations/{id}/turns");
+    const body = JSON.stringify(asked?.[1]);
+    expect(body).toContain('"held_files"');
+    expect(body).toContain('"step":"hand-in"');
+    expect(body).not.toContain("BEGIN PRIVATE KEY");
+    expect(body).not.toContain("AuthKey_TESTKEY001");
+  } finally {
+    resetHandoffForTest();
+  }
+});
