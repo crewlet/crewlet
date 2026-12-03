@@ -120,8 +120,9 @@ func (s IdentityStatus) Label() string {
 	return string(s)
 }
 
-// works reports a status whose identity may sign calls.
-func (s IdentityStatus) works() bool {
+// Works reports a status whose identity may sign calls: ready, replacing
+// (the new one works while the old waits to be revoked), or unchecked.
+func (s IdentityStatus) Works() bool {
 	return s == IdentityReady || s == IdentityReplacing || s == IdentityUnchecked
 }
 
@@ -567,7 +568,7 @@ func ResolveIdentity(kind integration.Kind, spec IdentitySpec, handle string, wa
 	if !rec.Kept() {
 		return Signer{}, nil
 	}
-	if status := rec.Status(); !status.works() {
+	if status := rec.Status(); !status.Works() {
 		var said string
 		if rec.Check != nil {
 			said = rec.Check.Said
