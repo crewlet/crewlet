@@ -3,6 +3,7 @@ package sandbox_test
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -619,6 +620,34 @@ func TestARemoteIdPastItsBoundIsRefused(t *testing.T) {
 	_, err := f.backend.Create(t.Context(), sandbox.Spec{Placement: sandbox.Remote, TurnID: "turn-1"})
 	if whyOf(err) != sandbox.WhyConfiguration {
 		t.Fatalf("a 257-byte box id = %v (%q), want configuration", err, whyOf(err))
+	}
+}
+
+// A PROXY THAT REFUSES THE DIAL IS A SERVICE NOT REACHED: the dial is found
+// wherever it stands in the transport's error, beneath the proxy's own, so an
+// https service behind a proxy that is down reads as unreachable rather than
+// as a connection that broke off. Mutation: look for the dial at the first
+// network error alone, and the refused proxy reads as broken off.
+func TestARefusedProxyIsAServiceNotReached(t *testing.T) {
+	t.Parallel()
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	proxy := &url.URL{Scheme: "http", Host: closed.Addr().String()}
+	_ = closed.Close()
+	backend, err := sandbox.NewBoxService(sandbox.BoxServiceOptions{
+		URL: "https://boxes.example.com", Token: remoteToken, Owner: "acme/node-a",
+		Client: &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy)}},
+	})
+	if err != nil {
+		t.Fatalf("NewBoxService: %v", err)
+	}
+	err = backend.Service(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "it could not be reached") ||
+		whyOf(err) != sandbox.WhyProviderUnavailable {
+		t.Errorf("a service behind a proxy that refuses the dial = %v (%q), want not reached, provider_unavailable",
+			err, whyOf(err))
 	}
 }
 

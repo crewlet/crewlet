@@ -431,8 +431,9 @@ var (
 
 // failureSaid is why a request ended without an answer, in closed words: the
 // caller's cancel as context.Canceled, a deadline or timeout as not in time,
-// a dial as not reached, TLS as refused, a connection closed or reset with no
-// answer, or failing to read, write or reach its proxy, as broken off, and
+// a dial anywhere in err (a proxy's among them) as not reached, TLS as refused,
+// a connection closed or reset with no answer, or failing to read, write or
+// reach its proxy, as broken off, and
 // anything else as an answer outside HTTP. err's own text, which may quote
 // what the service sent, is never kept.
 func failureSaid(caller, ctx context.Context, err error) error {
@@ -456,13 +457,26 @@ func failureSaid(caller, ctx context.Context, err error) error {
 	case errors.As(err, &certErr) || errors.As(err, &alert) || errors.As(err, &record) ||
 		errors.As(err, &unknown) || errors.As(err, &host) || errors.As(err, &invalid):
 		return errTLSRefused
-	case errors.As(err, &dnsErr) || (errors.As(err, &opErr) && opErr.Op == "dial"):
+	case errors.As(err, &dnsErr) || dialFailed(err):
 		return errNotReached
 	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
 		(errors.As(err, &opErr) && slices.Contains([]string{"read", "write", "proxyconnect"}, opErr.Op)):
 		return errBrokeOff
 	}
 	return errNotHTTP
+}
+
+// dialFailed reports whether a dial failed anywhere in err, beneath any other
+// network error: a proxy's dial is wrapped in the proxy's own.
+func dialFailed(err error) bool {
+	var op *net.OpError
+	for errors.As(err, &op) {
+		if op.Op == "dial" {
+			return true
+		}
+		err = op.Err
+	}
+	return false
 }
 
 // remoteRefusalBytes is how much of a refusal is read to find its code: past

@@ -491,10 +491,12 @@ func TestAHostileServiceNeverCarriesTheTokenOut(t *testing.T) {
 
 // hostileText answers what of a hostile service's text another text carries:
 // any piece of tok in any case, so a cut through it, a quoting, an escaping
-// in either case or a URL's spelling is found; tok in base64; or the word only
+// in either case or a URL's spelling is found; tok in base64, standard or
+// for URLs, unpadded, so the padded spelling is found as well; or the word only
 // the hostile service writes. Empty where it carries none.
 func hostileText(tok string) func(text string) string {
-	pieces := []string{tok[:6], tok[len(tok)-5:], base64.StdEncoding.EncodeToString([]byte(tok)), hostileWord}
+	pieces := []string{tok[:6], tok[len(tok)-5:], base64.RawStdEncoding.EncodeToString([]byte(tok)),
+		base64.RawURLEncoding.EncodeToString([]byte(tok)), hostileWord}
 	return func(text string) string {
 		lower := strings.ToLower(text)
 		for _, piece := range pieces {

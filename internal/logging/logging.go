@@ -15,7 +15,7 @@
 // passes on its way to any destination ([redacting]), so a credential a call
 // site did not know it logged reaches neither the console nor the file. A
 // line a library writes through the standard log package is bridged in
-// ([libraryLines]), never with a peer's bytes.
+// ([libraryLines]) with its quoted spans dropped, redacted and bounded.
 package logging
 
 import (
