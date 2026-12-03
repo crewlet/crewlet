@@ -1015,20 +1015,59 @@ function rekey(id: string): void {
   queues.set(id, pending);
 }
 
+/** What the box is told of a waiting message handed back to it. */
+const NOT_STARTED =
+  "Your waiting message is back in the box: its conversation could not be started.";
+
 /**
  * Leave a queued message with its conversation as the tab leaves it: one still
- * being created takes it once it has an id, so the next starts with none.
+ * being created takes it once it has an id, so the next starts with none. It
+ * is never dropped: one that cannot join a message already waiting there, or
+ * whose conversation could not be created, goes back in the box ([handBack]).
  */
 function parkPending(): void {
   const pending = queues.get(null);
   if (pending === undefined) return;
   queues.delete(null);
-  void creating?.id.then(
+  const making = creating?.id;
+  if (making === undefined) {
+    handBack(pending, NOT_STARTED);
+    return;
+  }
+  void making.then(
     (id) => {
-      if (!queues.has(id)) queues.set(id, pending);
+      const held = queues.get(id);
+      const next = held === undefined ? pending : joined(held, pending);
+      if (next === null) handBack(pending, NOT_STARTED);
+      else setQueued(id, next);
     },
-    () => {},
+    () => handBack(pending, NOT_STARTED),
   );
+}
+
+/** Words handed back to the composer, and why, until a composer takes them. */
+let handedBack: { text: string; reason: string } | null = null;
+
+function handBack(message: QueuedMessage, reason: string): void {
+  const text = message.draft ?? message.text;
+  handedBack = { text: handedBack ? `${handedBack.text}\n\n${text}` : text, reason };
+  for (const listener of listeners) listener();
+}
+
+/** A waiting message handed back to the composer, and why, or null. */
+export function useHandedBack(): { text: string; reason: string } | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => handedBack,
+    () => null,
+  );
+}
+
+/** Take the words handed back, once: the composer that draws them owns them now. */
+export function takeHandedBack(): { text: string; reason: string } | null {
+  const taken = handedBack;
+  handedBack = null;
+  return taken;
 }
 
 /** The end of the read a refused message waited on, landed or failed. */
@@ -1418,6 +1457,7 @@ export function resetSessionForTest(): void {
   creating = null;
   restores.clear();
   queues.clear();
+  handedBack = null;
   asked.clear();
   opened = new Set();
   approvals.clear();

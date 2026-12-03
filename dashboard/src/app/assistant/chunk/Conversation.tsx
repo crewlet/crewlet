@@ -145,8 +145,10 @@ import {
   send,
   stop,
   stopTurn,
+  takeHandedBack,
   undoAction,
   useConversation,
+  useHandedBack,
   useOpenedCards,
   useQueued,
 } from "./session.ts";
@@ -214,6 +216,9 @@ interface Ask {
   queued: ReturnType<typeof useQueued>;
   /** The composer's images uploaded and ready to go with the next message. */
   readyImages: number;
+  /** Why a waiting message was handed back to the box, until dismissed. */
+  handedBack: string | null;
+  dismissHandedBack: () => void;
   stopTitle: string;
   /** The key of the refused turn whose question is back in the box, or null. */
   inBox: string | null;
@@ -302,6 +307,7 @@ export function AskProvider({
   const [deleting, setDeleting] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [deleteFailed, setDeleteFailed] = useState<string | null>(null);
+  const [handedBack, setHandedBack] = useState<string | null>(null);
   const opened = useOpenedCards();
   const waiting = useQueued();
   const running = openTurn(view);
@@ -348,6 +354,19 @@ export function AskProvider({
     decided((n) => n + 1);
   }, [bounced, draft]);
   const inBox = bounced !== null && restoreOf(bounced.key) === true ? bounced.key : null;
+
+  // A WAITING MESSAGE THE STORE COULD NOT KEEP (its conversation was never
+  // created) comes back to the box, after anything typed since, and says why.
+  const returned = useHandedBack();
+  useEffect(() => {
+    if (returned === null) return;
+    const taken = takeHandedBack();
+    if (taken === null) return;
+    const held = draft.read();
+    draft.write(held === "" ? taken.text : `${held}\n\n${taken.text}`);
+    setHandedBack(taken.reason);
+    announce(taken.reason);
+  }, [returned, draft]);
 
   const waitSeconds =
     bounced?.refusal && locksTheBox(bounced.refusal) ? (waitLeft(bounced, now) ?? 0) : 0;
@@ -539,6 +558,8 @@ export function AskProvider({
     stoppable: canStop,
     queued: waiting,
     readyImages: ready,
+    handedBack,
+    dismissHandedBack: () => setHandedBack(null),
     stopTitle,
     inBox,
     opened,
@@ -831,6 +852,11 @@ export function AskFoot() {
         >
           {model.body}
         </Callout>
+      ) : null}
+      {a.handedBack !== null ? (
+        <RefusalStrip className="assistant-attach-refusal" onDismiss={a.dismissHandedBack}>
+          {a.handedBack}
+        </RefusalStrip>
       ) : null}
       {attachments.refusal !== null ? (
         <RefusalStrip className="assistant-attach-refusal" onDismiss={attachments.dismiss}>

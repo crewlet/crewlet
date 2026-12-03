@@ -744,3 +744,20 @@ test("a panel closed mid-edit sends nothing, and opens again on the edit", async
     expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", "Changed words"]),
   );
 });
+
+// A MESSAGE WAITING IN A CONVERSATION THAT NEVER CAME TO BE goes back in the
+// box with the reason, never dropped. Mutation: drop it when the creation fails.
+test("a waiting message whose conversation could not be created goes back in the box", async () => {
+  let fail: (reason: Error) => void = () => {};
+  engine({ created: new Promise<void>((_, rejected) => (fail = rejected)) });
+  mount();
+  await ask("Draft the release checklist");
+  await ask(FOLLOW_UP);
+  expect(waiting()).not.toBeNull();
+
+  await act(async () => newConversation());
+  await act(async () => fail(new Error("the engine could not be reached")));
+  await waitFor(() => expect(box().value).toBe(FOLLOW_UP));
+  // SAID ABOVE THE BOX, as well as to the announcer.
+  expect(screen.getAllByText(/could not be started/).length).toBeGreaterThan(1);
+});
