@@ -117,9 +117,15 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 	if len(batch) == 0 {
 		//nolint:contextcheck // a fetch runs on the attachment's fetch scope, never the loop's: see [attachment.fetching]
 		answered, err := a.fetch(1, a.q.fetchWait(), collect)
-		if err != nil {
+		if err != nil && len(batch) == 0 {
 			a.logFetchErr(ctx, err)
 			return nil
+		}
+		if err != nil {
+			// WHAT CAME BEFORE THE FAILURE is this loop's to dispatch or hand
+			// back, never to drop; the next cycle's fetch meets the failure.
+			a.sendSpaced()
+			return batch
 		}
 		if len(batch) == 0 {
 			if answered {

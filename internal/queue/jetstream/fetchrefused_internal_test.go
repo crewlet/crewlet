@@ -64,6 +64,7 @@ func (*scriptedConsumer) late() []mail       { return nil }
 func (*scriptedConsumer) held() []mail       { return nil }
 func (*scriptedConsumer) lend(func(mail))    {}
 func (*scriptedConsumer) release(func(mail)) {}
+func (*scriptedConsumer) end(func(mail))     {}
 
 // eventMsg is a delivered message holding an event, its metadata unreadable
 // (a drain takes a message's stream sequence where it parses), and nothing
@@ -188,6 +189,30 @@ func TestARefusalInsideADrainsWindowEndsIt(t *testing.T) {
 					t.Errorf("the drain asked the broker %d times, want 2: its first fetch and the one refused", len(cons.fetches))
 				}
 			})
+		})
+	}
+}
+
+// A DRAIN'S FIRST FETCH THAT FAILS AFTER HANDING OVER A DELIVERY STILL HANDS IT
+// OVER: dropped, it would sit in flight until its ack window, nobody's to
+// dispatch or hand back.
+//
+// Mutation: return nothing from a drain whose first fetch failed, and the
+// delivery the broker handed over before the refusal is lost.
+func TestADrainKeepsWhatItsFailedFirstFetchHandedOver(t *testing.T) {
+	t.Parallel()
+	for name, refusal := range refusals {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cons := &scriptedConsumer{t: t, answers: []pullAnswer{
+				{delivered: []mail{eventMsg{}}, refusal: refusal},
+			}}
+			a := &attachment{q: &Queue{}, cons: cons, log: slog.New(slog.DiscardHandler),
+				fetching: t.Context()}
+			if got := a.drain(t.Context(), queue.DefaultBatchOptions()); len(got) != 1 {
+				t.Errorf("the drain handed over %d deliveries, want the 1 delivered before the "+
+					"broker refused the fetch", len(got))
+			}
 		})
 	}
 }
