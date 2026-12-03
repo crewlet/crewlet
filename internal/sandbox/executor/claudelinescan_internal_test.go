@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"unsafe"
@@ -1431,50 +1430,42 @@ func scanEnds(ctx context.Context, r interface {
 // ends, each of which alone reads it as the member's end.
 func TestTheReaderEndsAMemberAsTheWholeReaderDoes(t *testing.T) {
 	t.Parallel()
+	ctx := t.Context()
 	brief := ctBrief(ctUUID(1))
 	member := ctThread(brief, "[1]", brief, `{"type":7}`, "\x00"+brief, brief+" x", brief)
-	var mismatches atomic.Int64
-	compare := func(t *testing.T, what string, read func() io.Reader, bound int64) {
-		want := scanEnds(t.Context(), newWholeReader(read(), bound))
+	mismatches := 0
+	compare := func(what string, read func() io.Reader, bound int64) {
+		want := scanEnds(ctx, newWholeReader(read(), bound))
 		for _, chunk := range []int{16, lineChunkBytes} {
-			if got := scanEnds(t.Context(), newThreadReaderSize(read(), bound, chunk)); got != want {
-				if mismatches.Add(1) <= 3 {
+			if got := scanEnds(ctx, newThreadReaderSize(read(), bound, chunk)); got != want {
+				if mismatches++; mismatches <= 3 {
 					t.Errorf("%s, within %d bytes, in pieces of %d, reads as\n%swant it read as the whole reader "+
 						"reads it\n%s", what, bound, chunk, got, want)
 				}
 			}
 		}
 	}
-	// Each tail and each failure is its own subtest, run beside the others.
-	t.Run("readings", func(t *testing.T) {
-		for _, tail := range []string{"", "\x00\x00", brief, "\r", "{", " ", `{"type":"user"}`} {
-			what := fmt.Sprintf("a member ending in %q", tail)
-			t.Run(what, func(t *testing.T) {
-				t.Parallel()
-				text := member + tail
-				for bound := range int64(len(text)) + 3 {
-					compare(t, what, func() io.Reader { return strings.NewReader(text) }, bound)
-				}
-			})
+	for _, tail := range []string{"", "\x00\x00", brief, "\r", "{", " ", `{"type":"user"}`} {
+		text := member + tail
+		for bound := range int64(len(text)) + 3 {
+			compare(fmt.Sprintf("a member ending in %q", tail), func() io.Reader { return strings.NewReader(text) },
+				bound)
 		}
-		text := member + brief
-		for _, failure := range []error{io.ErrUnexpectedEOF, fmt.Errorf("member: %w", io.EOF),
-			fmt.Errorf("meter: %w", errScrubBound), fmt.Errorf("line: %w", errLineBound)} {
-			t.Run(fmt.Sprint("a reader failing with ", failure), func(t *testing.T) {
-				t.Parallel()
-				for cut := range len(text) + 1 {
-					read := func() io.Reader {
-						return io.MultiReader(strings.NewReader(text[:cut]), iotest.ErrReader(failure))
-					}
-					for _, bound := range []int64{threadPlainMax, int64(cut) - 1, int64(cut), int64(cut) + 1} {
-						compare(t, fmt.Sprintf("a member whose reader fails with %v at byte %d", failure, cut), read, bound)
-					}
-				}
-			})
+	}
+	text := member + brief
+	for _, failure := range []error{io.ErrUnexpectedEOF, fmt.Errorf("member: %w", io.EOF),
+		fmt.Errorf("meter: %w", errScrubBound), fmt.Errorf("line: %w", errLineBound)} {
+		for cut := range len(text) + 1 {
+			read := func() io.Reader {
+				return io.MultiReader(strings.NewReader(text[:cut]), iotest.ErrReader(failure))
+			}
+			for _, bound := range []int64{threadPlainMax, int64(cut) - 1, int64(cut), int64(cut) + 1} {
+				compare(fmt.Sprintf("a member whose reader fails with %v at byte %d", failure, cut), read, bound)
+			}
 		}
-	})
-	if n := mismatches.Load(); n > 3 {
-		t.Errorf("%d readings in all read otherwise than the whole reader's", n)
+	}
+	if mismatches > 3 {
+		t.Errorf("%d readings in all read otherwise than the whole reader's", mismatches)
 	}
 }
 
