@@ -521,10 +521,10 @@ func TestAHangingRemoteServiceIsCutOffAndACallersCancelIsItsOwn(t *testing.T) {
 	}
 }
 
-// A LONG REFUSAL KEEPS ITS CODE: the envelope is read whole to find it and only
-// its message is cut, so a box gone with a long sentence is still gone, and its
-// removal is no error. Mutation: read the envelope to the message's cut, and
-// the code is lost and Kill fails.
+// A LONG REFUSAL KEEPS ITS CODE: the envelope is read whole to find it and its
+// message is dropped, so a box gone with a long sentence is still gone, its
+// removal is no error, and none of the sentence is repeated. Mutation: read the
+// envelope only to a message's cut, and the code is lost and Kill fails.
 func TestALongRemoteRefusalKeepsItsCode(t *testing.T) {
 	t.Parallel()
 	gone := `{"error":{"code":"box_gone","message":"` + strings.Repeat("x", 3000) + `"}}`
@@ -532,8 +532,8 @@ func TestALongRemoteRefusalKeepsItsCode(t *testing.T) {
 		on(boxproto.RouteBox, refusing(http.StatusNotFound, gone)))
 	if _, err := f.backend.Attach(t.Context(), "b-1"); !errors.Is(err, sandbox.ErrBoxGone) {
 		t.Errorf("Attach under a long refusal = %v, want ErrBoxGone", err)
-	} else if len(err.Error()) > 4<<10 {
-		t.Errorf("the refusal's sentence runs %d bytes, want its message cut", len(err.Error()))
+	} else if strings.Contains(err.Error(), "xxx") {
+		t.Errorf("the refusal repeats the service's message: %v", err)
 	}
 	if err := f.backend.Kill(t.Context(), "b-1"); err != nil {
 		t.Errorf("Kill of a box gone under a long refusal = %v, want nil", err)
@@ -579,7 +579,7 @@ func TestAWriteToAServiceThatTakesNoBytesIsCutOff(t *testing.T) {
 	}
 }
 
-// A REDIRECT'S TARGET IS NAMED WITHOUT ITS PASSWORD OR QUERY.
+// A REDIRECT'S TARGET IS NEVER NAMED: not its password, query, host or path.
 func TestARemoteRedirectNamesNoSecret(t *testing.T) {
 	t.Parallel()
 	f := newRemote(t, "acme/node-a", on(boxproto.RouteService, func(w http.ResponseWriter, r *http.Request) {
@@ -587,8 +587,8 @@ func TestARemoteRedirectNamesNoSecret(t *testing.T) {
 	}))
 	err := f.backend.Service(t.Context())
 	if whyOf(err) != sandbox.WhyConfiguration || strings.Contains(err.Error(), "hunter2") ||
-		strings.Contains(err.Error(), "abc") {
-		t.Fatalf("a redirect = %v (%q), want configuration naming no password or query", err, whyOf(err))
+		strings.Contains(err.Error(), "abc") || strings.Contains(err.Error(), "elsewhere") {
+		t.Fatalf("a redirect = %v (%q), want configuration naming nothing of its target", err, whyOf(err))
 	}
 }
 
@@ -655,11 +655,11 @@ func TestAPlainHTTPBoxServiceIsNeverProxied(t *testing.T) {
 	}
 }
 
-// A REFUSAL NEVER CARRIES THE TOKEN ONWARD: a service that echoes it, or an
-// Authorization header, has it taken out before the refusal reaches a log, the
-// probe's detail on the node status record or a person's screen, and its
-// sentence is cut to a line. Mutation: keep the service's sentence as written,
-// and the token reaches the probe's detail.
+// A REFUSAL NEVER CARRIES THE TOKEN ONWARD: a service's message, which may echo
+// it or an Authorization header, is never repeated in the refusal a log, the
+// probe's detail on the node status record or a person's screen shows.
+// Mutation: keep the service's sentence as written, and its words reach the
+// probe's detail.
 func TestARemoteRefusalNeverCarriesTheToken(t *testing.T) {
 	t.Parallel()
 	echo := `{"error":{"code":"unauthorized","message":"token ` + remoteToken +
@@ -671,19 +671,17 @@ func TestARemoteRefusalNeverCarriesTheToken(t *testing.T) {
 	}
 	probe := sandbox.ProbeRemote(t.Context(), f.backend)
 	for name, text := range map[string]string{"the error": err.Error(), "the probe's detail": probe.Detail} {
-		if strings.Contains(text, remoteToken) || strings.Contains(text, "leaked-value-123") {
-			t.Errorf("%s carries a credential: %s", name, text)
-		}
-		if len(text) > 1<<10 {
-			t.Errorf("%s runs %d bytes, want the service's sentence cut to a line", name, len(text))
+		if strings.Contains(text, remoteToken) || strings.Contains(text, "leaked-value-123") ||
+			strings.Contains(text, "refused;") {
+			t.Errorf("%s carries the service's words: %s", name, text)
 		}
 	}
 }
 
 // A SERVICE'S OWN WORDS NEVER CARRY THE TOKEN ONWARD, wherever they stand: a
 // refusal code this build does not know is shown as unknown, and a version
-// list names only versions as the protocol spells them. Mutation: show the
-// service's code or versions as written, and the token reaches the probe.
+// list is counted, never named. Mutation: show the service's code or versions
+// as written, and the token reaches the probe.
 func TestAServicesCodeAndVersionsNeverCarryTheToken(t *testing.T) {
 	t.Parallel()
 	for name, route := range map[string]func(http.Handler) http.Handler{
@@ -703,8 +701,9 @@ func TestAServicesCodeAndVersionsNeverCarryTheToken(t *testing.T) {
 				t.Errorf("%s: %s carries the token: %s", name, what, text)
 			}
 		}
-		if name == "a version list" && !strings.Contains(err.Error(), "v0 and 1 more") {
-			t.Errorf("%s: %v, want the named version and a count of the rest", name, err)
+		if name == "a version list" && (!strings.Contains(err.Error(), "it lists 2 other versions") ||
+			strings.Contains(err.Error(), "v0")) {
+			t.Errorf("%s: %v, want the versions counted and none named", name, err)
 		}
 	}
 }

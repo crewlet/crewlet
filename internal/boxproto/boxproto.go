@@ -37,7 +37,9 @@
 //
 // Every refusal is one envelope ([Problem]) whose code ([Code]) the client acts
 // on; the status alone decides only for a code this build does not know: 429 and
-// 5xx clear with a wait, other 4xx do not.
+// 5xx clear with a wait, other 4xx do not. No word a service writes leaves the
+// engine's client: its errors name the route, the status, and the code, a
+// file's kind ([FileKindSaid]) or a state only where this build knows them.
 package boxproto
 
 import (
@@ -376,20 +378,40 @@ func (c Code) Status() int {
 	return 400
 }
 
+// FileKinds are the kinds a refusal of a path that is not a regular file may
+// name ([ProblemBody.Kind]), the words the engine's own boxes use.
+var FileKinds = []string{
+	"a directory", "a named pipe", "a character device", "a block device", "a socket", "a symbolic link",
+}
+
+// FileKindOther stands for any kind outside [FileKinds].
+const FileKindOther = "something other than a file"
+
+// FileKindSaid is kind where it is one of [FileKinds], else [FileKindOther]:
+// a service's own word is never repeated.
+func FileKindSaid(kind string) string {
+	if slices.Contains(FileKinds, kind) {
+		return kind
+	}
+	return FileKindOther
+}
+
 // Problem is every refusal's body.
 type Problem struct {
 	Error ProblemBody `json:"error"`
 }
 
-// ProblemBody is a refusal's code and the service's own sentence.
+// ProblemBody is a refusal's code and the service's own sentence. The engine
+// acts on the code, size and kind alone, and never repeats the message: it is
+// for the service's own logs and a person reading the wire.
 type ProblemBody struct {
 	Code    Code   `json:"code"`
 	Message string `json:"message"`
 	// Size is the file's size, on [CodeFileTooLarge] alone.
 	Size int64 `json:"size,omitempty"`
-	// Kind is what the path is, as a reader says it ("a directory", "a named
-	// pipe", "a symbolic link"), on [CodeNotRegularFile] alone; OnTheWay is
-	// whether it is a component on the way to the file rather than the file.
+	// Kind is what the path is, one of [FileKinds], on [CodeNotRegularFile]
+	// alone; OnTheWay is whether it is a component on the way to the file
+	// rather than the file.
 	Kind     string `json:"kind,omitempty"`
 	OnTheWay bool   `json:"on_the_way,omitempty"`
 }

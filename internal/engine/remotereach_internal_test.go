@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -116,11 +116,19 @@ func TestARemoteOwnerWithoutAFleetTagRefusesTheBuild(t *testing.T) {
 }
 
 // THE STATUS RECORD CARRIES NO WORD OF A HOSTILE SERVICE'S CHOOSING: whether it
-// echoes the token in a malformed status line, a redirect or a refusal's code,
-// the remote cell's detail and fix on this node's record hold no spelling of it.
+// echoes the token in a malformed status line, a redirect's target or a
+// refusal's code and message, the remote cell's detail and fix on this node's
+// record hold no piece of it, in any spelling. The redirect's target parses, so
+// the client hands the engine the redirect itself. Mutation: name the
+// redirect's target, or the refusal's message, and its row goes red.
 func TestTheRemoteCellsStatusCarriesNoTokenAHostileServiceEchoes(t *testing.T) {
 	t.Parallel()
 	const tok = `sk-box+/=q"t0k3n`
+	lowerEscaped := strings.ToLower(url.QueryEscape(tok))
+	target := "https://elsewhere.example.com/" + tok + "?t=" + lowerEscaped
+	if _, err := url.Parse(target); err != nil {
+		t.Fatalf("the redirect's target does not parse, so no redirect reaches the engine: %v", err)
+	}
 	now := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
 	for name, answer := range map[string]http.HandlerFunc{
 		"a malformed status line": func(w http.ResponseWriter, _ *http.Request) {
@@ -133,10 +141,11 @@ func TestTheRemoteCellsStatusCarriesNoTokenAHostileServiceEchoes(t *testing.T) {
 			_ = conn.Close()
 		},
 		"a redirect": func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, "https://user:"+tok+"@elsewhere.example.com/"+tok, http.StatusFound)
+			http.Redirect(w, r, target, http.StatusFound)
 		},
-		"a refusal's code": func(w http.ResponseWriter, _ *http.Request) {
-			body, _ := json.Marshal(map[string]any{"error": map[string]string{"code": tok, "message": tok}})
+		"a refusal's code and message": func(w http.ResponseWriter, _ *http.Request) {
+			body, _ := json.Marshal(map[string]any{"error": map[string]string{"code": tok,
+				"message": tok + " " + lowerEscaped}})
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write(body)
 		},
@@ -150,14 +159,16 @@ func TestTheRemoteCellsStatusCarriesNoTokenAHostileServiceEchoes(t *testing.T) {
 		}
 		spec := &config.SandboxProvider{Remote: &config.RemoteSandbox{URL: srv.URL, Token: tok}}
 		cell := probeCells(t.Context(), spec, backend, now).Remote
-		quoted := strconv.Quote(tok)
-		for _, form := range []string{tok, quoted[1 : len(quoted)-1]} {
-			if strings.Contains(cell.Detail, form) || strings.Contains(cell.Fix, form) {
-				t.Errorf("%s: the remote cell's status carries the token: %+v", name, cell)
+		for _, piece := range []string{tok[:6], tok[len(tok)-5:], "elsewhere"} {
+			if strings.Contains(strings.ToLower(cell.Detail+cell.Fix), piece) {
+				t.Errorf("%s: the remote cell's status carries the service's %q: %+v", name, piece, cell)
 			}
 		}
 		if cell.State != coord.RunnerNotReady {
 			t.Errorf("%s: the remote cell is %s, want not ready", name, cell.State)
+		}
+		if name == "a redirect" && !strings.Contains(cell.Detail, "(302, and no code)") {
+			t.Errorf("a redirect: the remote cell's detail %q, want the redirect itself refused", cell.Detail)
 		}
 	}
 }

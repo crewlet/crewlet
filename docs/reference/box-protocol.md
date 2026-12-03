@@ -97,7 +97,7 @@ Every read answers `200`, the header `Box-File-Size` with the file's whole size 
 | `offset=O&length=N` | at most `N` bytes from byte `O`; nothing where `O` is at or past the end |
 | none | the whole file, streamed |
 
-Each read is of the file as it stood when opened: bytes appended after that are the next read's. A read of something that is not a regular file is `409 not_regular_file`, with `kind` saying what it is (`a directory`, `a named pipe`, `a symbolic link`) and `on_the_way` set where it is a component on the way to the file.
+Each read is of the file as it stood when opened: bytes appended after that are the next read's. A read of something that is not a regular file is `409 not_regular_file`, with `kind` saying what it is, one of `a directory`, `a named pipe`, `a character device`, `a block device`, `a socket` or `a symbolic link` (the engine reads any other as `something other than a file`), and `on_the_way` set where it is a component on the way to the file.
 
 ## Refusals
 
@@ -123,7 +123,7 @@ Every refusal is one envelope:
 | `at_capacity` | 429 | no box can be made now |
 | `unavailable` | 503 | a failure on the service's side that a wait may clear |
 
-The engine acts on the code. For a code it does not know, `429` and `5xx` are a service that may answer later, and any other status is a configuration a person has to change. A refusal is read to its first 64 KiB to find its code. What the engine shows of a refusal is its code where the engine knows it (any other reads as an unknown code), its message cut to 512 bytes, and the scheme and host of a redirect, never its path, query or user; every error the engine reports from a service is one line of at most 1 KiB, with the engine's token never in it.
+The engine acts on the code. For a code it does not know, `429` and `5xx` are a service that may answer later, and any other status is a configuration a person has to change. A refusal is read to its first 64 KiB to find its code. **No word a service writes leaves the engine.** An error the engine reports names the route, the HTTP status, and only what the engine names in closed words: the code where it knows it (any other reads as an unknown code), a file's kind as listed above, a box's or a job's state where it knows it, how many versions a service lists, and why a request went unanswered (not in time, not reached, a TLS certificate or handshake refused, an answer outside HTTP, an answer that broke off). A refusal's message, any body, header, redirect target, version name and id are never repeated in an error, a log, the node's status record or the Models page.
 
 ## How long the engine waits
 
