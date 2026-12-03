@@ -444,8 +444,8 @@ func judgedRun(asked wire.PlanRun, b *browserScope) (wire.PlanRun, string) {
 			"already so. Tell the person what is left."
 	case run.Outcome == wire.PlanRunAlready && !b.Read:
 		// ALREADY SO IS WHAT THE PAGE SHOWED, so a run that read none cannot say it.
-		run.Outcome, run.Said = wire.PlanRunNotDone, "The page was never read in this run, so the "+
-			"step is not found already so."
+		run.Outcome, run.Said = wire.PlanRunNotDone, "The run never read the page, so it cannot "+
+			"say the step was already done."
 		return run, "A step is already so only once you read its page and saw its goal met, and " +
 			"this run read none, so the plan records it not done and keeps it current. Tell the " +
 			"person what is left."
