@@ -2864,6 +2864,12 @@ earlier:                          # optional: turns asked first, each played fro
   - question: Show me the plan    #   script whatever -model says, so the question follows
     script:                       #   the same history every time
       - say: Here is the plan.
+  - browser_step: make-key        #   or an earlier run of a plan step in the browser, after
+    browser: [{title: Keys}]      #   the moves, with the tab's report of each of its calls
+    script:
+      - call: browser_end
+        args: {outcome: not_done, said: The sign-in was left.}
+      - say: Sign in at Apple first.
 question: Who spent the most tokens this week?
 desktop_browser: true             # optional: asked from the desktop app, whose browser works a plan step
 desktop_open: true                # optional: and whose browser takes a site, so browser_open is offered
@@ -2962,7 +2968,9 @@ expect:
   with a `mode: auto` move, and `browser` reports its calls. `steps` reads the
   active plan once the turn ends, so a case holds what a run recorded (`done`,
   `not_done` or `already`), what an adjustment dropped, and what waits for the
-  person's press.
+  person's press. An `earlier` entry with a `browser_step` is an earlier run of
+  that step, played after `moves` with its own `browser` reports, so a case can
+  hold what a retried run is told. Earlier questions come before earlier runs.
 - A `mode: brief` case runs a brief turn (the drawer's "Brief me on this
   page"), whose script ends with an `answer_brief` call. `brief` holds the card
   the engine drew from it, after the engine dropped every row whose record the
