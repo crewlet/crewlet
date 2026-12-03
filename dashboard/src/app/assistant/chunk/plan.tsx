@@ -1836,7 +1836,7 @@ function StepBody({
     ) : null;
   }
   // THE RUNNER'S STEP: what it does, why it stopped, and the one press that
-  // picks it up; a watched step waits quietly, with nothing to press.
+  // picks it up; a watched step waits quietly, with only a quiet Check now.
   if (runner) {
     return <RunnerStep step={step} written={written} run={run} runner={runner} acts={act} />;
   }
@@ -2047,10 +2047,10 @@ function StepBody({
 /**
  * The step the plan runner works: its own words, the run drawn in it, what
  * the runner does now or why it stopped, and the one press that picks it up.
- * A watched step says it waits, quietly, and offers nothing to press; a step
- * whose change the runner prepared or filled is the person's to approve. A
- * step it cannot do says why, with one quiet way out, never the person's own
- * buttons.
+ * A watched step says it waits, quietly, with only a quiet Check now; a step
+ * in Crewlet that needs choices says Ask Crewlet prepares it; a step that
+ * waits on the person, or one the runner cannot do, says why, with one quiet
+ * way out, never the person's own buttons.
  */
 function RunnerStep({
   step,

@@ -102,7 +102,7 @@
   - `internal/assistant.TestAStepThatBringsAFileIsDecidedByWhetherOneCame`
   - `internal/assistant.TestARunsLineIsRecordedAsOnePlainLine`
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a browser step its run found already so reads Already so, and the plan goes on by itself`)
-  - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`the runner works only the steps it can, and leaves the rest to the person`)
+  - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`the runner works each step, watches it, or says why it waits`)
   - `internal/assistant.TestARunThatFindsALaterStepUnneededDropsItAndThePlanFinishesWithNoPress`
   - `internal/assistant.TestARunThatFindsANewStepNeededAddsItAndItWaitsForContinue`
   - `internal/assistant.TestAdjustPlanIsOfferedOnlyToAGoalPlanStepsRun`
@@ -125,6 +125,20 @@
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a plan's caution is said once above its steps, and each step it covers is tagged beside any hold line`)
   - `internal/assistant.TestAnEarlierRunLeftOutKeepsTheSummaryInLine`
   - `internal/check.TestAWatchIsSaidInTheEnginesOwnWords`
+  - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`no step a running plan reaches is handed back with the person's buttons`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`an agent's goal goes on past the setup to its own row, every step worked by the plan`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`walked through, a step its run did is checked on its own, and only a step done by hand asks the person's word`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a step read in place is read again on its own, and nothing checks it`)
+  - `dashboard/src/app/assistant/chunk/Thread.test.tsx` (`a stopped turn says why it stopped and what picks it up`)
+  - `internal/assistant/plan.TestASetupPlanCarriesTheSeatGoalToTheEnd`
+  - `internal/assistant/plan.TestASeatGoalWithNoLevelAsksForIt`
+  - `internal/assistant/plan.TestNoStepTheEngineSeesIsThePersonsWord`
+  - `internal/assistant/plan.TestABrowserRunNeverFinishesAStepItsCheckDecides`
+  - `internal/assistant.TestAnAgentsGoalIsBoundByTheEngine`
+  - `internal/assistant.TestAnAgentsGoalRevisesTheIntegrationsRunningPlan`
+  - `internal/assistant.TestASeatStepsRunEntersTheEnginesValuesWhateverThePageSays`
+  - `internal/api/setupapi.TestTheCompanyReaderIsCheckedByItsOwnListing`
+  - `internal/seataccess.TestALaneViewSaysWhyItIsNotInSync`
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
@@ -336,6 +350,41 @@ the person's say over every risky step there.
   run ended undone) waits on the person's Try again, and nothing retries by
   itself. The model is told what a running plan does or waits for, never a
   press it does not show; walked through, the step's button.
+- **Let Ask Crewlet do it reaches the person's goal.** On a running plan
+  every step is the runner's: it runs a browser step, saves a key the app
+  holds, prepares a change and waits on its approval, asks Ask Crewlet to do
+  a step in Crewlet that needs choices (which prepares its change from the
+  goal, or asks one question with at most three options and the one it
+  recommends), and watches a step the plan sees done. Only a step that truly
+  needs the person waits (a value only they hold, a sign-in, another
+  integration's own setup), saying why in one line with at most one quiet
+  way out; the person's word ("I've done it") is that way out only for a
+  step at a vendor that no browser reaches and nothing Crewlet runs can see.
+  A setup plan carries an agent's goal: the model names the agent and the
+  level the person's words settle, the engine binds both against the
+  integration's Agents tab, and the steps for every agent give way to that
+  agent's own, all required, every value the engine's: turned on at its
+  level on the entries the company's connection lists (a change prepared
+  with do_plan_step), its own account invited at the vendor in the browser
+  with the email, permissions and entries the engine holds (no run while the
+  vendor cannot find the identity yet), and its row read until it works (In
+  sync, or Role not checked where the vendor shows roles only to an admin).
+  Named on the integration's running plan, the goal revises it, and what it
+  adds waits for the person's press. A bound run is never offered
+  start_setup_plan, and the values a setup step's run enters are the
+  engine's, so no page's words re-point them.
+- **A step Crewlet sees is confirmed by Crewlet, in either mode.** A run's
+  `done` or `already` on a step whose requirement Crewlet checks leaves it
+  checking, "done in your browser, not confirmed yet", until a check made
+  after the run reads it done; a company reader is checked by its own
+  listing, never the company document's list. A step Crewlet reads in place
+  (an agent's own account) is read again at the vendor, as its identity
+  sheet's own re-read does, then watched. Such a step offers at most a quiet
+  Check now, and the model is never told to press "I've done it" for it. The
+  card ends on "Every step is done" only once the plan's goal holds as the
+  engine reads it, and until then says what still blocks it, from the
+  agent's row and its reason. A stopped run or turn says why, and what picks
+  it up.
 - **A done step can be done again, and only at the person's word.** The
   plan's `reopen` move clears what the plan recorded of the step and of every
   later step (a check, a browser run's end, a settled change), keeps what the
@@ -442,6 +491,16 @@ and no setting of Crewlet's decides can be dropped this way, the card
 keeps every step dropped since the choice in view with its reason, the
 person can ask for one back, and nothing a drop does reaches outside the
 plan. An addition or a change does new work, which is why it waits.
+
+**A step with no runner act handed back to the person's buttons.** A plan
+the person let Ask Crewlet do stalled at "Turn agents on", a step only their
+word could finish, though Ask Crewlet could ask the one question it needed;
+a step that truly waits must say why.
+
+**A goal plan of the model's steps for an agent's access.** Its values to
+copy are the model's words, while the agent's email, permissions and apps
+are the engine's; built on the setup plan, as ADR-0183 builds a setup, no
+page or model can point the invite at somebody else.
 
 **Approval cards in the dashboard for browser steps.** A browser step changes
 nothing in the company, and a card for every click teaches the person to click
