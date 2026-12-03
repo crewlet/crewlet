@@ -171,8 +171,9 @@ func seatSteps(in Input, name, where string) (on, invite, ready *step) {
 	}
 	switch {
 	case read.Status == "role_unchecked":
-		ready.Text = who + " reaches every one of its " + name + " entries as its own account; " + name +
-			" shows its role only to an admin, so the row reads " + read.StatusLabel + "."
+		// MET, SAID PLAINLY: the vendor shows roles only to an admin.
+		ready.Text = "Invited. " + name + " shows roles only to an admin, so Crewlet cannot confirm " +
+			who + "'s permissions."
 	case !ready.done && read.StatusLabel != "":
 		ready.Text = who + "'s row reads " + read.StatusLabel
 		if read.Reason != "" {

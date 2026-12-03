@@ -131,6 +131,10 @@ func TestASetupPlanCarriesTheSeatGoalToTheEnd(t *testing.T) {
 	if !plan.SetupDone(card) {
 		t.Error("a plan whose goal holds is not done")
 	}
+	if ready, _ := plan.Step(card, plan.SeatReadyStep); ready.Text != "Invited. Google Play shows roles only to "+
+		"an admin, so Crewlet cannot confirm SRE's permissions." {
+		t.Errorf("a row whose role only an admin sees says %q, want it said plainly", ready.Text)
+	}
 }
 
 // A CHOICE THE GOAL DOES NOT SETTLE IS ASKED, never guessed: with no level
