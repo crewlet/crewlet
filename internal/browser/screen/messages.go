@@ -2,17 +2,15 @@ package screen
 
 import (
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
-	"errors"
 	"fmt"
 	"math"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/jsonwhole"
 )
 
 // FleetWireVersion is the shape of what this package sends between nodes, apart
@@ -201,31 +199,17 @@ type viewRequest struct {
 // Binding is the id and the deadline the request was minted under.
 func (r viewRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
 
-// strictMembers is json.Unmarshal's own decoding refusing a member no field
-// declares, at any depth, as the typed error naming its place; built at first
-// use, so it costs no process its init.
-var strictMembers = sync.OnceValue(func() jsonv2.Options {
-	return jsonv2.JoinOptions(json.DefaultOptionsV1(), jsonv2.RejectUnknownMembers(true),
-		json.ReportErrorsWithLegacySemantics(false))
-})
-
 // UnmarshalJSON decodes the request as json.Unmarshal would, and records the
 // first member it carries that no field declares, at any depth
-// ([viewRequest.undeclared]): recorded rather than refused here, so the
-// request still decodes with the incarnation and run it names for the holder
-// to answer and log, as the box read's request does. The decoder alone says
-// what is declared.
+// ([viewRequest.undeclared], [jsonwhole.FirstUndeclared]): recorded rather
+// than refused here, so the request still decodes with the incarnation and run
+// it names for the holder to answer and log, as the box read's request does.
 func (r *viewRequest) UnmarshalJSON(data []byte) error {
 	type declared viewRequest // the fields alone, without this method
 	if err := json.Unmarshal(data, (*declared)(r)); err != nil {
 		return err
 	}
-	r.undeclared = ""
-	var semantic *jsonv2.SemanticError
-	if err := jsonv2.Unmarshal(data, new(declared), strictMembers()); errors.As(err, &semantic) &&
-		errors.Is(err, jsonv2.ErrUnknownName) {
-		r.undeclared = string(semantic.JSONPointer)
-	}
+	r.undeclared = jsonwhole.FirstUndeclared[declared](data)
 	return nil
 }
 
