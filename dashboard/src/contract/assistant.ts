@@ -901,7 +901,7 @@ export interface AssistantPlanRun {
 }
 
 /** How a browser run ended its step: done, not done, or found already so. */
-export type AssistantPlanRunOutcome = "done" | "not_done" | "already";
+type AssistantPlanRunOutcome = "done" | "not_done" | "already";
 
 /** The plan step a turn worked in the desktop browser; the drawer draws the turn inside it. */
 export interface AssistantTurnBrowser {
