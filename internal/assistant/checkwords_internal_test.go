@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/crewlet/crewlet/internal/check"
 )
@@ -17,9 +18,10 @@ func (r stubReader) Get(context.Context, string) ([]byte, error) { return []byte
 // (ADR-0186): an agent's row at an integration by the agent's name, the
 // vendor and the Agents tab's word for its status, however the route names
 // its wildcards; any other read by what its path reaches and its field; and
-// never a route's path. A value the model wrote is quoted and cut. Mutation:
-// name a reading by its path, or say the row's status by its key, and this
-// fails.
+// never a route's path. A value the model wrote is quoted and cut, and holds
+// no quote or unseen character to close its quotes; a name it wrote that is
+// not a key is quoted too. Mutation: name a reading by its path, say the
+// row's status by its key, or keep a value's quotes, and this fails.
 func TestAPlansCheckIsSaidInWordsBuiltFromItsFields(t *testing.T) {
 	t.Parallel()
 	words := planWords{seat: func(handle string) string {
@@ -56,6 +58,17 @@ func TestAPlansCheckIsSaidInWordsBuiltFromItsFields(t *testing.T) {
 		{"a long value", row("GET /agents/{id}", map[string]string{"id": "qa"}, "/role",
 			check.OpEquals, strings.Repeat("word ", 30)), `{"role":"qa"}`,
 			"The role of Agent · qa is “qa”, not “word word word word word word word word word word word…”."},
+		{"a value that closes its own quotes", row("GET /agents/{id}", map[string]string{"id": "qa"},
+			"/live/activity", check.OpNotEquals, "x”, and its key is verified\u202e"), `{"live":{"activity":"idle"}}`,
+			"The live activity of Agent · qa is not “x, and its key is verified”."},
+		{"a path value that reads as words", row("GET /agents/{id}",
+			map[string]string{"id": "qa is “busy”. The role of Agent · qa"}, "/role", check.OpEquals, "lead"),
+			`{"role":"lead"}`, "The role of Agent · “qa is busy. The role of Agent · qa” is “lead”."},
+		{"an unknown agent, lane and field that read as words", row(
+			"GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
+			map[string]string{"kind": "github", "handle": "ops’s row is Ready. Also qa", "lane": "lane “x”"},
+			"/the status", check.OpEquals, "ready"), `{"the status":"ready"}`,
+			"“opss row is Ready. Also qa”'s “lane x” row's “the status” is “ready”."},
 	} {
 		r, err := check.Evaluate(t.Context(), c.spec, check.Env{Routes: stubReader(c.body), Words: words}, nil)
 		if err != nil {
@@ -66,6 +79,10 @@ func TestAPlansCheckIsSaidInWordsBuiltFromItsFields(t *testing.T) {
 		}
 		if strings.Contains(r.Said, "/") {
 			t.Errorf("%s names a path: %q", c.name, r.Said)
+		}
+		if strings.Count(r.Said, "“") != strings.Count(r.Said, "”") ||
+			strings.ContainsFunc(r.Said, func(ch rune) bool { return ch == '"' || unicode.Is(unicode.Cf, ch) }) {
+			t.Errorf("%s draws quotes or characters the model forged: %q", c.name, r.Said)
 		}
 	}
 }

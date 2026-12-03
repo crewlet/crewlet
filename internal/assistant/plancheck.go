@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
@@ -17,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/seataccess"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // CheckReads are what a plan's checks read with as the person, built by the
@@ -216,7 +219,7 @@ func (w planWords) Reading(spec check.Spec) string {
 	case onRow:
 		name := w.seat(row["handle"])
 		if name == "" {
-			name = checkWord(row["handle"])
+			name = nameWord(row["handle"])
 		}
 		named := name + "'s " + laneWords(row["lane"]) + " row"
 		if spec.Field == statusField {
@@ -224,9 +227,13 @@ func (w planWords) Reading(spec check.Spec) string {
 		}
 		return named + "'s " + field
 	case spec.Kind == check.KindEngineRead:
-		return "The " + field + " of " + catalog.RequestTitle(spec.Route, spec.Path)
+		values := make(map[string]string, len(spec.Path))
+		for k, v := range spec.Path {
+			values[k] = nameWord(v)
+		}
+		return "The " + field + " of " + catalog.RequestTitle(spec.Route, values)
 	}
-	return cards.Humanise(checkWord(spec.Integration)) + "'s " + field
+	return keyWords(spec.Integration) + "'s " + field
 }
 
 // Value is v as the card says it: an agent's row status in the Agents tab's
@@ -237,7 +244,7 @@ func (w planWords) Value(spec check.Spec, v string) string {
 			return st.Label(laneWords(row["lane"]))
 		}
 	}
-	return "“" + checkWord(v) + "”"
+	return quotedWord(v)
 }
 
 // rowOf is the access route's values (kind, handle, lane) where spec reads
@@ -272,7 +279,7 @@ func laneWords(lane string) string {
 	if l := seataccess.Lane(lane); l.Valid() {
 		return seataccess.LaneName(l)
 	}
-	return cards.Humanise(checkWord(lane))
+	return keyWords(lane)
 }
 
 // fieldWords is a JSON pointer as words ("/identity/status" is "identity
@@ -284,7 +291,12 @@ func fieldWords(pointer string) string {
 		if token == "" || strings.Trim(token, "0123456789") == "" {
 			continue
 		}
-		parts = append(parts, strings.ToLower(cards.Humanise(checkWord(token))))
+		if keyLike(token) {
+			token = strings.ToLower(cards.Humanise(token))
+		} else {
+			token = quotedWord(token)
+		}
+		parts = append(parts, token)
 	}
 	if len(parts) == 0 {
 		return "answer"
@@ -293,7 +305,50 @@ func fieldWords(pointer string) string {
 }
 
 // checkWord is one value a check names, on one line, redacted and within
-// [checkWordMax].
+// [checkWordMax], holding no quotation mark and no character nobody sees: it
+// can neither close the quotes the card draws around it nor reorder the text.
 func checkWord(v string) string {
-	return clipAtWord(oneLine(redact.Secrets(v)), checkWordMax)
+	v = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return r // folded to one space by oneLine
+		case unicode.Is(unicode.Quotation_Mark, r), unicode.IsControl(r), unicode.Is(unicode.Cf, r):
+			return -1
+		}
+		return r
+	}, redact.Secrets(v))
+	return clipAtWord(oneLine(v), checkWordMax)
+}
+
+// quotedWord is a value the model wrote, as [checkWord] between one pair of
+// quotes, cut to read whole as a request title's value.
+func quotedWord(v string) string {
+	return "“" + textcut.Within(checkWord(v), catalog.TitleValueBytes-len("“”")) + "”"
+}
+
+// nameWord is a handle or key the model wrote: bare where it reads as one
+// ([keyLike]), else quoted, so no name reads as words of the sentence.
+func nameWord(v string) string {
+	if keyLike(v) {
+		return v
+	}
+	return quotedWord(v)
+}
+
+// keyWords is a key the model wrote in words ("app_store" is "App store"),
+// else quoted as [nameWord] quotes it.
+func keyWords(v string) string {
+	if keyLike(v) {
+		return cards.Humanise(v)
+	}
+	return quotedWord(v)
+}
+
+// keyLike reports whether v reads as a key: letters, digits, `-`, `_` and
+// `.`, within [checkWordMax], and nothing [redact.Secrets] would hide.
+func keyLike(v string) bool {
+	return v != "" && utf8.RuneCountInString(v) <= checkWordMax && redact.Secrets(v) == v &&
+		!strings.ContainsFunc(v, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-_.", r)
+		})
 }

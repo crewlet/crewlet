@@ -24,10 +24,10 @@ import (
 //     ([resources]): a role is a seat;
 //   - an act-route call is named for its tool ("React to message").
 
-// titleValueBytes bounds one path value in a title: a handle, a key or a short
+// TitleValueBytes bounds one path value in a title: a handle, a key or a short
 // path reads whole, and a value the model wrote longer than a line is cut
 // rather than widening the card's heading past the drawer.
-const titleValueBytes = 80
+const TitleValueBytes = 80
 
 // RequestTitle is the title of the request a generic call names on pattern
 // ("GET /config/roles/{id}") with the wildcard values
@@ -96,7 +96,7 @@ func wildcardName(segment string) (string, bool) {
 }
 
 // oneLineValue is one path value as a title carries it: redacted, trimmed as
-// [fill] sends it, and within [titleValueBytes]. A value holding a character a
+// [fill] sends it, and within [TitleValueBytes]. A value holding a character a
 // person cannot tell apart (a line break, a zero-width or a non-breaking space)
 // is spelled out quoted, so the title never reads as a value it is not.
 func oneLineValue(v string) string {
@@ -104,8 +104,8 @@ func oneLineValue(v string) string {
 	if strings.ContainsFunc(v, func(r rune) bool { return unseen(r) || unicode.IsSpace(r) && r != ' ' }) {
 		v = strconv.Quote(v)
 	}
-	if len(v) > titleValueBytes {
-		v = textcut.Within(v, titleValueBytes)
+	if len(v) > TitleValueBytes {
+		v = textcut.Within(v, TitleValueBytes)
 	}
 	return v
 }
