@@ -348,7 +348,20 @@ func (g *schemaGen) structSchema(t reflect.Type, secret bool) map[string]any {
 	if len(required) > 0 {
 		out["required"] = required
 	}
+	maps.Copy(out, structRules[t])
 	return out
+}
+
+// structRules are what a type's fields cannot say one at a time.
+var structRules = map[reflect.Type]map[string]any{
+	// Exactly one of the value and its digest, in an entry that is written.
+	reflect.TypeFor[APIToken](): {
+		"if": map[string]any{"type": "object"},
+		"then": map[string]any{"oneOf": []any{
+			map[string]any{"required": []any{"token"}, "not": map[string]any{"required": []any{"token_sha256"}}},
+			map[string]any{"required": []any{"token_sha256"}, "not": map[string]any{"required": []any{"token"}}},
+		}},
+	},
 }
 
 // ref registers a named struct in $defs and returns a reference to it —

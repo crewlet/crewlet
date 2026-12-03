@@ -2,6 +2,7 @@ package config
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"net"
 	"net/netip"
@@ -12,6 +13,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -510,6 +513,34 @@ type APIAuth struct {
 	CompanyWriters []string `yaml:"company_writers,omitempty" json:"company_writers,omitempty" desc:"Ids of the Tier A tokens that alone may change the company document. Empty = whoever the authority table admits."`
 }
 
+// Admits reports whether a presented bearer is this token: its value, or for
+// a token held as its digest a bearer of that digest past the token floor
+// (as [Operate.Admits]). Both are compared in constant time.
+func (t APIToken) Admits(presented string) bool {
+	if t.TokenSHA256 != "" {
+		return digestAdmits(t.TokenSHA256, presented)
+	}
+	return presented != "" && subtle.ConstantTimeCompare([]byte(presented), []byte(t.Token)) == 1
+}
+
+// UnmarshalYAML decodes the entry strictly and notes whether token_sha256 was
+// written, so a refusal of an empty one names the field the operator wrote.
+func (t *APIToken) UnmarshalYAML(node *yaml.Node) error {
+	type fields APIToken
+	if err := decodeKnown(node, (*fields)(t)); err != nil {
+		return err
+	}
+	for node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == "token_sha256" {
+			t.digestWritten = true
+		}
+	}
+	return nil
+}
+
 // Digest is the token's lowercase hex SHA-256, from its value or as given.
 func (t APIToken) Digest() string {
 	if t.TokenSHA256 != "" {
@@ -662,6 +693,9 @@ type APIToken struct {
 	// admitted when its digest matches and it passes the token floor.
 	TokenSHA256 string `yaml:"token_sha256,omitempty" json:"token_sha256,omitempty" js:"pattern=^[0-9a-f]{64}$" desc:"Lowercase hex SHA-256 of the token, in place of token: the node verifies a presented bearer against it and never holds the token. Exactly one of token and token_sha256."`
 
+	// digestWritten is whether the file wrote token_sha256, empty or not.
+	digestWritten bool
+
 	// Grants is what this credential may do: `admin`, `worklet`, `doclet`,
 	// `artifacts`, `chatlet`, `gitlet`, `atlas`. REQUIRED and non-empty: a
 	// credential's blast radius is stated at the pin, never inferred. The
@@ -746,6 +780,7 @@ func (a *APIAuth) validateAdmin(path Path, serving bool) error {
 func (a *APIAuth) validateTokens(path Path, serving bool) error {
 	var p problems
 	seen := make(map[string]struct{}, len(a.Tokens))
+	digests := make(map[string]int, len(a.Tokens))
 	for i, t := range a.Tokens {
 		tp := idx(at(path, "tokens"), i)
 		if t.ID == "" {
@@ -776,6 +811,22 @@ func (a *APIAuth) validateTokens(path Path, serving bool) error {
 		}
 		seen[t.ID] = struct{}{}
 
+		// ONE CREDENTIAL, ONE ENTRY: two entries admitting the same bearer,
+		// in either form, would leave which id it acts as to chance, and a
+		// token that is the founder's link secret is opened by the link.
+		if t.Token != "" || t.TokenSHA256 != "" {
+			digest := t.Digest()
+			if j, dup := digests[digest]; dup {
+				p.add(tp, ErrConflict, "admits the same token as api.auth.tokens[%d]. "+
+					"Give each entry a token of its own", j)
+			}
+			digests[digest] = i
+			if digest == a.Founder.InvitationSHA256 {
+				p.add(tp, ErrConflict, "is the founder's invitation secret "+
+					"(api.auth.founder.invitation_sha256). Give the token a value of its own")
+			}
+		}
+
 		// THE FLOOR IS CHECKED ON THE RESOLVED VALUE, which is the only
 		// value there is: Tier A expands its ${VAR} references before
 		// decoding, so a reference to an unset variable arrives here as
@@ -793,6 +844,10 @@ func (a *APIAuth) validateTokens(path Path, serving bool) error {
 				"this isn't a SHA-256 digest. Write the 64 lowercase hex "+
 					"characters `printf '%%s' \"$TOKEN\" | sha256sum` prints")
 		case t.TokenSHA256 != "":
+		case t.Token == "" && t.digestWritten:
+			p.add(at(tp, "token_sha256"), ErrMissing,
+				"token_sha256 is empty. If it's a ${VAR}, that variable isn't set in "+
+					"this node's environment")
 		case t.Token == "":
 			p.add(at(tp, "token"), ErrMissing,
 				"token is empty. If it's a ${VAR}, that variable isn't set in "+

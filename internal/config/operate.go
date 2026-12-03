@@ -88,8 +88,13 @@ func (o Operate) Serves() bool { return o.CredentialSHA256 != "" }
 // A VALUE UNDER THE TIER A TOKEN FLOOR NEVER MATCHES, so the digest of a short
 // credential is a grant nobody can use: the floor holds though the engine never
 // sees the credential. The digests are compared in constant time.
-func (o Operate) Admits(presented string) bool {
-	want, err := hex.DecodeString(o.CredentialSHA256)
+func (o Operate) Admits(presented string) bool { return digestAdmits(o.CredentialSHA256, presented) }
+
+// digestAdmits reports whether presented is the credential whose lowercase hex
+// SHA-256 is digest. A value under the Tier A token floor never matches, and
+// the digests are compared in constant time.
+func digestAdmits(digest, presented string) bool {
+	want, err := hex.DecodeString(digest)
 	if err != nil || len(want) != sha256.Size || presented == "" ||
 		secrets.CheckOperatorToken(presented) != nil {
 		return false

@@ -346,6 +346,9 @@
     },
     "APIToken": {
       "additionalProperties": false,
+      "if": {
+        "type": "object"
+      },
       "properties": {
         "grants": {
           "description": "What this credential may do: admin, worklet, doclet, artifacts, chatlet, gitlet, atlas. Required and non-empty.",
@@ -417,6 +420,30 @@
       "required": [
         "id"
       ],
+      "then": {
+        "oneOf": [
+          {
+            "not": {
+              "required": [
+                "token_sha256"
+              ]
+            },
+            "required": [
+              "token"
+            ]
+          },
+          {
+            "not": {
+              "required": [
+                "token"
+              ]
+            },
+            "required": [
+              "token_sha256"
+            ]
+          }
+        ]
+      },
       "type": [
         "object",
         "null"

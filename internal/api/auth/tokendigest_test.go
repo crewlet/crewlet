@@ -41,15 +41,14 @@ func TestATokenHeldAsItsDigestAdmitsTheTokenAlone(t *testing.T) {
 	}
 }
 
-// A BEARER UNDER THE TOKEN FLOOR OR IN THE ASSISTANT GRANT'S SHAPE IS NEVER
-// ADMITTED BY A DIGEST, which config would have refused as a token value.
-func TestADigestNeverAdmitsWhatConfigWouldRefuseAsAToken(t *testing.T) {
+// A BEARER UNDER THE TOKEN FLOOR IS NEVER ADMITTED BY A DIGEST, which config
+// would have refused as a token value. The other shapes config refuses are
+// asserted on the guard's entry directly (entry_test.go).
+func TestADigestNeverAdmitsABearerUnderTheFloor(t *testing.T) {
 	t.Parallel()
-	for _, weak := range []string{"short", iam.AssistBearerPrefix + "long-enough-to-pass-the-token-floor"} {
-		g := guard(t, withTokens(config.APIToken{ID: "ops", TokenSHA256: digestOf(weak)}))
-		res, seen := serve(t, g, "POST", "/agents", "Bearer "+weak)
-		if res.StatusCode != http.StatusUnauthorized || seen != "" {
-			t.Errorf("%q authenticated as %q (%d)", weak, seen, res.StatusCode)
-		}
+	g := guard(t, withTokens(config.APIToken{ID: "ops", TokenSHA256: digestOf("short")}))
+	res, seen := serve(t, g, "POST", "/agents", "Bearer short")
+	if res.StatusCode != http.StatusUnauthorized || seen != "" {
+		t.Errorf("a bearer under the floor authenticated as %q (%d)", seen, res.StatusCode)
 	}
 }

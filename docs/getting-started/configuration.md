@@ -1771,13 +1771,15 @@ engine reserves for Ask Crewlet's in-process grants: the request
 guard reads that shape as a grant, so such a token could never authenticate.
 
 **An entry may hold `token_sha256` in place of `token`**: the lowercase hex
-SHA-256 of the token (`printf '%s' "$TOKEN" | sha256sum`). The node verifies a
+SHA-256 of the token (`printf '%s' "$TOKEN" | sha256sum`), minted with `crewlet secrets keygen` so the digest gives nothing away. The node verifies a
 presented bearer by its digest, compared in constant time, and never holds the
 token, so its file, its renders and its backups carry nothing that opens the
 API. A bearer is admitted by a digest only if it would pass as a `token` value:
 at least 26 characters, no whitespace and no `cwl_ast_` prefix. `crewlet
 validate` refuses an entry with both or neither, a digest that is not 64
-lowercase hex characters, and a digest equal to `operate.credential_sha256`.
+lowercase hex characters, two entries that admit the same token in either
+form, a token that is the founder's invitation secret, and a digest equal to
+`operate.credential_sha256`.
 
 **`secrets.keys` is required on every node**, port or not. Every record on every state log is signed and verified under the keyring, the company document a node fetches from peers is authenticated by its seal, and once a port is set it signs every session cookie and derives the key that verifies each per-run token. `crewlet validate` refuses a Tier A file without one; see [Configuration § What Tier A must state on every node](../concepts/configuration.md#what-tier-a-must-state-on-every-node).
 
