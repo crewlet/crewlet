@@ -42,6 +42,13 @@ func (c *clock) advance(d time.Duration) {
 	c.at = c.at.Add(d)
 }
 
+// set moves the clock to at.
+func (c *clock) set(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at = at
+}
+
 // received is one request the stand-in hook took.
 type received struct {
 	signature string
@@ -188,10 +195,10 @@ func TestAnOutageDelaysMailAndNeverLosesIt(t *testing.T) {
 		if len(left) != 1 {
 			t.Fatalf("attempt %d: queue = %+v; a retried mail must stay", attempt, left)
 		}
-		wait := left[0].NextAt.Sub(r.clock.now())
-		want := backoffBase << (attempt - 1)
-		if wait < want*8/10 || wait > want*12/10 {
-			t.Errorf("attempt %d waits %v, want %v within its jitter", attempt, wait, want)
+		want, now := backoffBase<<(attempt-1), r.clock.now()
+		//fixedwait:stated the record's next attempt against the rig's hand-moved clock
+		if due := left[0].NextAt; due.Before(now.Add(want*8/10)) || due.After(now.Add(want*12/10)) {
+			t.Errorf("attempt %d is next due at %v, want %v after %v within its jitter", attempt, due, want, r.clock.now())
 		}
 		if wake := earliest(left[0].NextAt, r.clock.now().Add(pollInterval)); !next.Equal(wake) {
 			t.Errorf("attempt %d: the loop wakes at %v, not when the mail is due or the poll (%v)", attempt, next, wake)
@@ -204,7 +211,7 @@ func TestAnOutageDelaysMailAndNeverLosesIt(t *testing.T) {
 		if n := len(r.hook.taken()); n != attempt {
 			t.Fatalf("attempt %d: the hook took %d requests before the mail was due", attempt, n)
 		}
-		r.clock.advance(wait)
+		r.clock.set(left[0].NextAt)
 	}
 	o.Pass(t.Context())
 	got := r.hook.taken()
@@ -233,7 +240,7 @@ func TestARetryAfterLongerThanTheBackoffIsHonoured(t *testing.T) {
 	}
 	o.Pass(t.Context())
 	left := r.queued()
-	if len(left) != 1 || left[0].NextAt.Sub(r.clock.now()) != 90*time.Second {
+	if len(left) != 1 || !left[0].NextAt.Equal(r.clock.now().Add(90*time.Second)) {
 		t.Errorf("queue after a 429 asking 90 s = %+v", left)
 	}
 }
@@ -268,7 +275,7 @@ func TestAMailPastItsDeadlineIsDroppedUnsent(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.Pass(t.Context())
-	r.clock.advance(deadline().Sub(r.clock.now()))
+	r.clock.set(deadline())
 	o.Pass(t.Context())
 	if n, left := len(r.hook.taken()), r.queued(); n != 1 || len(left) != 0 {
 		t.Errorf("at the deadline: %d requests and %+v queued; want the first attempt only, and none", n, left)
@@ -470,7 +477,7 @@ func TestTheQueueIsMeasured(t *testing.T) {
 	if got := reading(rec, metrics.PlatformMailQueued, nil); got.Value != 2 {
 		t.Errorf("queued = %v at the first sweep, want 2", got.Value)
 	}
-	r.clock.advance(deadline().Sub(r.clock.now()))
+	r.clock.set(deadline())
 	o.Pass(t.Context())
 	for name, c := range map[string]struct {
 		metric string
