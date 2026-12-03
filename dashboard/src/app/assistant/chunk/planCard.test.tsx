@@ -4832,6 +4832,11 @@ const SRE_EMAIL = "sre@acme-id.iam.gserviceaccount.com";
 /** The stages of an agent's goal on Google Play's setup, the company reader invited. */
 const SEAT_STAGES = ["on", "proposed", "invite", "ran", "ready"] as const;
 
+/** SRE's goal's steps, keyed as the engine keys them: by the agent, the lane and the level. */
+const SEAT_ON = "seat-on:11950798a4";
+const SEAT_INVITE = "seat-invite:11950798a4";
+const SEAT_READY = "seat-ready:11950798a4";
+
 /**
  * Google Play's setup carrying SRE's goal, Operate like its App Store Connect
  * access, at `stage`: SRE turned on, its change proposed, its own account to
@@ -4869,7 +4874,7 @@ function seatPlan(stage: (typeof SEAT_STAGES)[number], mode?: "auto" | "guide"):
       plan.steps[1]!,
       { ...plan.steps[2]!, state: "done" },
       {
-        id: "seat-on",
+        id: SEAT_ON,
         title: "Turn SRE on at Operate",
         where: "Crewlet",
         kind: "change",
@@ -4883,7 +4888,7 @@ function seatPlan(stage: (typeof SEAT_STAGES)[number], mode?: "auto" | "guide"):
         },
       },
       {
-        id: "seat-invite",
+        id: SEAT_INVITE,
         title: "Invite SRE's own account",
         where: "Play Console",
         kind: "outside",
@@ -4909,7 +4914,7 @@ function seatPlan(stage: (typeof SEAT_STAGES)[number], mode?: "auto" | "guide"):
           : {}),
       },
       {
-        id: "seat-ready",
+        id: SEAT_READY,
         title: "Check SRE's Google Play row is In sync",
         where: "Crewlet",
         kind: "check",
@@ -4978,8 +4983,8 @@ test("an agent's goal goes on past the setup to its own row, every step worked b
     await turnEnds();
     await waitFor(() =>
       expect(askInBrowser).toHaveBeenCalledWith(
-        { card_id: "plan-1", step: "seat-invite", scope_id: SCOPE },
-        { plan_id: plan.plan_id, step: "seat-invite" },
+        { card_id: "plan-1", step: SEAT_INVITE, scope_id: SCOPE },
+        { plan_id: plan.plan_id, step: SEAT_INVITE },
       ),
     );
     expect(screen.getByText(/row is still Refused/)).toBeTruthy();
@@ -5005,6 +5010,135 @@ test("an agent's goal goes on past the setup to its own row, every step worked b
     expect(await screen.findByText("Every step is done")).toBeTruthy();
     expect(screen.getByText("SRE works on Google Play at Operate.")).toBeTruthy();
     expect(askForPlan).toHaveBeenCalledOnce();
+  } finally {
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
+/** SRE's goal with its invite's run `attempt` done, and Crewlet's read since finding no account. */
+function refutedSeat(attempt: number, mode?: "auto"): AssistantPlanCard {
+  const ran = seatPlan("ran", mode);
+  return {
+    ...ran,
+    steps: ran.steps.map((s) =>
+      s.id === SEAT_INVITE
+        ? {
+            ...s,
+            state: "failed" as const,
+            run: { ...s.run!, turn_id: `run-${attempt}`, attempt },
+            check: {
+              outcome: "missing" as const,
+              said: "Crewlet read SRE's own account at Play Console after the browser run, and it is not added there yet.",
+              at: "2026-12-01T09:06:00Z",
+            },
+          }
+        : s,
+    ),
+  };
+}
+
+// A RUN CREWLET'S READ SINCE REFUTED RUNS ONCE MORE, THEN THE PERSON IS ASKED
+// (ADR-0186): on a running plan, SRE's invite that a run ended done but a
+// read since finds missing is run in the browser again by itself, once; the
+// second run refuted too, Ask Crewlet is asked to ask the person how to go
+// on, the card offers Try again, and only that press runs it again. Mutation:
+// key the runner's one action a step by the step alone, which never runs it
+// again, or run it again past the second run by itself, and this fails.
+test("a refuted invite runs once more by itself, then the person is asked, and Try again runs it", async () => {
+  let now = refutedSeat(1);
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = { ...now, mode: body.mode };
+    return now;
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
+          status: 200,
+        }),
+    ),
+  );
+  installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const askForPlan = vi.fn();
+  const askInBrowser = vi.fn();
+  const turnEnds = () =>
+    act(async () => {
+      for (const told of turnDone) told();
+    });
+  try {
+    drawOpen(now, true, { ...handlers(), askForPlan, askInBrowser } as typeof on);
+    await pressWay(AUTO_WAY);
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+
+    now = refutedSeat(2, "auto");
+    await turnEnds();
+    await waitFor(() =>
+      expect(askForPlan).toHaveBeenCalledWith(
+        `The "Invite SRE's own account" step of the plan "Set up Google Play for SRE" was done in my browser, but Crewlet's check since still reads it missing. Ask me one question with the recommended option first for how to go on.`,
+      ),
+    );
+    await turnEnds();
+    expect(askInBrowser).toHaveBeenCalledOnce();
+    expect(askForPlan).toHaveBeenCalledOnce();
+    fireEvent.click(
+      await within(stepItem("Invite SRE's own account")).findByRole("button", {
+        name: "Try again",
+      }),
+    );
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledTimes(2));
+  } finally {
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
+// AN AGENT'S IDENTITY IS READ AT THE VENDOR ONCE AFTER THE RUN THAT DID ITS
+// STEP: the card drawn again, and the tab reloaded, read the plan again but
+// never the vendor, which may ask the person to confirm who they are; only
+// their Check now reads it there again. Mutation: keep the once-only guard
+// per card, as it was, and this fails.
+test("a card drawn again never reads the agent's identity at the vendor again by itself", async () => {
+  const now = seatPlan("ran", "auto");
+  call.mockImplementation(async () => now);
+  const reread: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://engine.test").pathname;
+      if ((init?.method ?? "GET").toUpperCase() === "POST") reread.push(path);
+      return new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
+        status: 200,
+      });
+    }),
+  );
+  installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const running = { ...handlers(), askForPlan: vi.fn(), askInBrowser: vi.fn() } as typeof on;
+  const done = "/setup/integrations/google_play/access/seats/sre/google_play/done";
+  const reads = () => reread.filter((p) => p === done).length;
+  try {
+    drawOpen(now, true, running);
+    await waitFor(() => expect(reads()).toBe(1));
+    cleanup();
+    drawOpen(now, true, running);
+    await waitFor(() =>
+      expect(call.mock.calls.some(([r]) => r === "GET /assistant/cards/{id}/plan")).toBe(true),
+    );
+    cleanup();
+    reloadRunnerForTest();
+    call.mockClear();
+    drawOpen(now, true, running);
+    await waitFor(() =>
+      expect(call.mock.calls.some(([r]) => r === "GET /assistant/cards/{id}/plan")).toBe(true),
+    );
+    expect(reads()).toBe(1);
+    fireEvent.click(
+      await within(stepItem("Invite SRE's own account")).findByRole("button", {
+        name: "Check now",
+      }),
+    );
+    await waitFor(() => expect(reads()).toBe(2));
   } finally {
     removeDesktop();
     vi.unstubAllGlobals();

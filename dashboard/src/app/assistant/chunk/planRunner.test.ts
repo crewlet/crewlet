@@ -4,26 +4,33 @@
  */
 
 import { afterEach, expect, test } from "vitest";
-import type { AssistantPlanStep } from "~/contract/assistant.ts";
+import { ASSISTANT_PLAN_WATCH_ASK_AFTER_MS, type AssistantPlanStep } from "~/contract/assistant.ts";
 import type { HandedFile } from "~/lib/desktop/handoff.ts";
 import {
   arm,
   armed,
   claim,
+  claimReread,
   failedOf,
+  guideAct,
   mayRun,
   noteFailed,
   noteSaved,
+  noteWatching,
   onRevision,
   onRunner,
   proceededOn,
+  reloadRunnerForTest,
   resetRunnerForTest,
+  roundOf,
   runnerAct,
   runnerVersion,
   savedHere,
   sawDone,
   sawMarked,
   watchDelay,
+  watchedOut,
+  watchKey,
   type StepFacts,
 } from "./planRunner.ts";
 
@@ -65,6 +72,7 @@ const facts = (over: Partial<StepFacts> = {}): StepFacts => ({
   identity: null,
   listed: true,
   saved: false,
+  watchedOut: false,
   ...over,
 });
 
@@ -209,6 +217,8 @@ test("no step a running plan reaches is handed back with the person's buttons", 
       facts({ inReach: true }),
       facts({ identity }),
       facts({ identity, held: file("app") }),
+      facts({ watchedOut: true }),
+      facts({ inReach: true, watchedOut: true }),
     ]) {
       const act = runnerAct(s, at);
       const shape = `${s.kind} field=${s.field} watch=${s.watch} run=${s.run?.outcome} ${JSON.stringify(at)}`;
@@ -343,4 +353,195 @@ test("a watched step is looked at once, then after 10, 15 and 30 seconds, then e
   expect([0, 1, 2, 3, 4, 5, 9].map(watchDelay)).toEqual([
     0, 10_000, 15_000, 30_000, 60_000, 60_000, 60_000,
   ]);
+});
+
+const RAN_AT = "2026-01-02T10:05:00Z";
+
+/** A step at the vendor its browser run did at RAN_AT, the run's `attempt`, checked `outcome` at `at`. */
+const ranThen = (
+  over: Partial<AssistantPlanStep>,
+  attempt: number,
+  outcome?: "missing" | "pending" | "done",
+  at = "2026-01-02T10:06:00Z",
+): AssistantPlanStep =>
+  step({
+    kind: "outside",
+    watch: "check",
+    field: "reader",
+    state: outcome === "missing" ? "failed" : "checking",
+    run: { turn_id: `run-${attempt}`, outcome: "done", said: "Invited.", at: RAN_AT, attempt },
+    ...(outcome ? { check: { outcome, said: "Read since.", at } } : {}),
+    ...over,
+  });
+
+// A RUN A CHECK SINCE REFUTED RUNS ONCE MORE BY ITSELF, THEN IS ASKED ABOUT
+// (ADR-0186): a finished run stands while no check after it reads the step
+// missing (none since, one from before it, one still pending), so an identity
+// present or on its way is never invited twice; one a check refuted is run
+// again in the browser after that run, once, and then, or where no browser
+// here reaches it, Ask Crewlet asks the person how to go on, the step still
+// watched. Walked through, it is the person's own again. Mutation: run a
+// standing step again, run a refuted one more than once by itself, or ask
+// without watching on, and this fails.
+test("a run a check since refuted runs once more by itself, then is asked about", () => {
+  const at = facts({ inReach: true, goal: false });
+  expect(runnerAct(ranThen({}, 1), at)).toEqual({ kind: "watch", by: "check" });
+  expect(runnerAct(ranThen({}, 1, "missing", "2026-01-02T10:04:00Z"), at)).toEqual({
+    kind: "watch",
+    by: "check",
+  });
+  expect(runnerAct(ranThen({}, 1, "pending"), at)).toEqual({ kind: "watch", by: "check" });
+  expect(runnerAct(ranThen({}, 1, "missing"), at)).toEqual({ kind: "browser", again: "run-1" });
+  expect(runnerAct(ranThen({}, 2, "missing"), at)).toEqual({
+    kind: "ask",
+    about: "missing",
+    after: "run-2",
+    by: "check",
+  });
+  expect(runnerAct(ranThen({}, 1, "missing"), facts({ goal: false }))).toEqual({
+    kind: "ask",
+    about: "missing",
+    after: "run-1",
+    by: "check",
+  });
+  // AN AGENT'S OWN ACCOUNT, which Crewlet reads: the same rule, by its read.
+  const invite = { watch: "read" as const, field: undefined };
+  expect(runnerAct(ranThen(invite, 1), at)).toEqual({ kind: "confirm" });
+  expect(runnerAct(ranThen(invite, 1, "missing"), at)).toEqual({ kind: "browser", again: "run-1" });
+  expect(runnerAct(ranThen(invite, 2, "missing"), at)).toEqual({
+    kind: "ask",
+    about: "missing",
+    after: "run-2",
+    by: "read",
+  });
+  expect(guideAct(ranThen({}, 1))).toEqual({ kind: "watch", by: "check" });
+  expect(guideAct(ranThen({}, 1, "missing"))).toBeNull();
+});
+
+// EVERY WATCH HAS AN EXIT: a step the runner watched past the window with
+// nothing confirming it (a run's step, a step its own check decides, a change
+// applied but not read done) is asked about once, after the run or change it
+// follows, and still watched by what watched it. Mutation: watch forever, or
+// stop watching once asked, and this fails.
+test("a step no check confirms within the window is asked about, and still watched", () => {
+  const out = facts({ inReach: true, goal: false, watchedOut: true });
+  expect(runnerAct(ranThen({}, 1), out)).toEqual({
+    kind: "ask",
+    about: "unconfirmed",
+    after: "run-1",
+    by: "check",
+  });
+  expect(runnerAct(ranThen({ watch: "read", field: undefined }, 1), out)).toEqual({
+    kind: "ask",
+    about: "unconfirmed",
+    after: "run-1",
+    by: "read",
+  });
+  const applied = step({
+    kind: "change",
+    change: { tool: "t", summary: "s", proposal_id: "p-1", proposal_state: "applied" },
+  });
+  expect(runnerAct(applied, facts())).toEqual({ kind: "watch", by: "read" });
+  expect(runnerAct(applied, out)).toEqual({
+    kind: "ask",
+    about: "unconfirmed",
+    after: "p-1",
+    by: "read",
+  });
+  expect(runnerAct(step({ kind: "check", watch: "check" }), out)).toEqual({
+    kind: "ask",
+    about: "unconfirmed",
+    after: "",
+    by: "check",
+  });
+});
+
+// A WATCH IS TIMED FROM ITS FIRST LOOK, per the run or change it follows: a
+// later look never restarts it, and a new run is a new watch. Mutation: time
+// from the latest look, or key the watch by the step alone, and this fails.
+test("a watch is timed from its first look, per run", () => {
+  const first = ranThen({}, 1);
+  noteWatching("p1", watchKey(first), 1_000);
+  noteWatching("p1", watchKey(first), 500_000);
+  expect(watchedOut("p1", watchKey(first), 1_000 + ASSISTANT_PLAN_WATCH_ASK_AFTER_MS - 1)).toBe(
+    false,
+  );
+  expect(watchedOut("p1", watchKey(first), 1_000 + ASSISTANT_PLAN_WATCH_ASK_AFTER_MS)).toBe(true);
+  expect(
+    watchedOut("p1", watchKey(ranThen({}, 2)), 1_000 + ASSISTANT_PLAN_WATCH_ASK_AFTER_MS),
+  ).toBe(false);
+});
+
+// EACH RUN IS ITS OWN ROUND: a refuted step's run again, and the question
+// after it, are claimed once for the run they follow, so the plan read again
+// repeats neither, a new run is a new action, and a run that came back not
+// done still waits for the person's Try again. Mutation: key the claim by the
+// step alone, which never runs a refuted step again, or by anything that
+// changes on a read, and this fails.
+test("a run again and a question are claimed once for the run they follow", () => {
+  arm("p1", { later: ["s"] });
+  expect(claim("p1", "s", false, roundOf({ kind: "browser" }))).toBe(true);
+  const again = { kind: "browser" as const, again: "run-1" };
+  expect(claim("p1", "s", false, roundOf(again))).toBe(true);
+  expect(claim("p1", "s", false, roundOf(again))).toBe(false);
+  const ask = { kind: "ask" as const, about: "missing" as const, after: "run-2" };
+  expect(claim("p1", "s", false, roundOf(ask))).toBe(true);
+  expect(claim("p1", "s", false, roundOf(ask))).toBe(false);
+  // NOT DONE: no round of its own, so it waits for the person's press.
+  expect(claim("p1", "s", false, roundOf({ kind: "browser" }))).toBe(false);
+  arm("p1", { own: ["s"] });
+  expect(claim("p1", "s", false, roundOf(again))).toBe(true);
+  expect(claim("p1", "s", false, roundOf({ kind: "browser" }))).toBe(true);
+});
+
+// AN AGENT'S IDENTITY IS READ AT THE VENDOR ONCE AFTER THE RUN THAT DID ITS
+// STEP, IN THIS TAB: a card drawn again or a reload never asks the vendor, or
+// the person's step-up, again by itself; a new run reads once more. Mutation:
+// keep the guard per card, as it was, and this fails.
+test("an agent's identity is read at the vendor once per run in this tab, across a reload", () => {
+  expect(claimReread("p1", "invite", "run-1")).toBe(true);
+  expect(claimReread("p1", "invite", "run-1")).toBe(false);
+  reloadRunnerForTest();
+  expect(claimReread("p1", "invite", "run-1")).toBe(false);
+  expect(claimReread("p1", "invite", "run-2")).toBe(true);
+  expect(claimReread("p1", "other", "run-1")).toBe(true);
+});
+
+// A SEAT GOAL'S REVISION IS NEW STEPS TO THE RUNNER: the engine keys a seat
+// goal's steps by the agent, the lane and the level, so the Read turn-on that
+// replaced a pending Administer one, and QA's invite that replaced SRE's,
+// carry no proposal, run or claim of the old. The new turn-on is prepared,
+// never approved on the old proposal, and once the old one was applied the
+// new step is prepared rather than watched forever; QA's invite runs in the
+// browser, never confirmed on SRE's run. Mutation: carry a claim or a run
+// across step ids, and this fails.
+test("a seat goal's revised steps are new steps to the runner", () => {
+  const at = facts({ inReach: true, goal: false });
+  const administer = step({
+    id: "seat-on:aaaaaaaaaa",
+    kind: "change",
+    change: {
+      tool: "set_seat_access",
+      summary: "SRE gets Administer",
+      proposal_id: "p-old",
+      proposal_state: "proposed",
+    },
+  });
+  expect(runnerAct(administer, at)).toEqual({ kind: "approve" });
+  arm("p1", { later: [administer.id] });
+  expect(claim("p1", administer.id, false)).toBe(true);
+  const read = step({
+    id: "seat-on:bbbbbbbbbb",
+    kind: "change",
+    change: { tool: "set_seat_access", summary: "SRE gets Read" },
+  });
+  expect(runnerAct(read, at)).toEqual({ kind: "prepare" });
+  arm("p1", { own: [read.id] });
+  expect(claim("p1", read.id, false)).toBe(true);
+  const sreInvite = ranThen({ id: "seat-invite:aaaaaaaaaa", watch: "read", field: undefined }, 1);
+  expect(runnerAct(sreInvite, at)).toEqual({ kind: "confirm" });
+  const qaInvite = step({ id: "seat-invite:cccccccccc", kind: "outside", watch: "read" });
+  expect(runnerAct(qaInvite, at)).toEqual({ kind: "browser" });
+  arm("p1", { later: [qaInvite.id] });
+  expect(claim("p1", qaInvite.id, false)).toBe(true);
 });

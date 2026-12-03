@@ -22,13 +22,24 @@
  * What ran lives in this page view's memory: the drawer closing and opening
  * keeps it, and a reload, or another tab, starts with nothing pressed, the
  * step offering Continue. A key this tab saved is the one fact a reload
- * keeps (session storage), so its step still says it is saved.
+ * keeps (session storage), so its step still says it is saved, as is each
+ * agent's identity it read again at the vendor, so a card drawn again never
+ * asks the vendor, or the person's step-up, a second time without a press.
+ *
+ * EVERY WATCH HAS AN EXIT: a step whose finished browser run a check since
+ * reads missing is run once more by itself, then asked about; one no check
+ * confirms within [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS] is asked about. Ask
+ * Crewlet asks the person one question with the recommended option, and the
+ * runner keeps watching. Each of these runs once for the run or change it
+ * follows, so a new run is a new action and a plan read again repeats none.
  */
 
-import type {
-  AssistantPlanBrowserIdentity,
-  AssistantPlanRun,
-  AssistantPlanStep,
+import {
+  ASSISTANT_PLAN_RUNS_BY_ITSELF,
+  ASSISTANT_PLAN_WATCH_ASK_AFTER_MS,
+  type AssistantPlanBrowserIdentity,
+  type AssistantPlanRun,
+  type AssistantPlanStep,
 } from "~/contract/assistant.ts";
 import type { HandedFile } from "~/lib/desktop/handoff.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
@@ -47,13 +58,17 @@ export type WayOut = "open" | "show_field" | "check" | "done";
  * hands a step back with the person's buttons.
  */
 export type RunnerAct =
-  | { kind: "browser" }
+  // `again` is the finished run a check since refuted, which this one follows.
+  | { kind: "browser"; again?: string }
   | { kind: "save_key"; file: HandedFile; identity: AssistantPlanBrowserIdentity }
   | { kind: "prepare" }
   | { kind: "fill" }
   // A STEP IN CREWLET THAT NEEDS CHOICES (which agent, level, apps): Ask
   // Crewlet prepares its change from the person's goal, or asks one question.
-  | { kind: "ask" }
+  // `about` a watched step: its runs refuted (`missing`), or nothing confirms
+  // it (`unconfirmed`); the step is still watched `by` its check or a read,
+  // and the question is asked once `after` the run or change it follows.
+  | { kind: "ask"; about?: AskAbout; after?: string; by?: "check" | "read" }
   // A STEP ITS BROWSER RUN DID THAT CREWLET READS (an agent's own account
   // invited): watched, its first look reading the agent's identity at the
   // vendor again, as its sheet's own re-read does.
@@ -70,6 +85,9 @@ export type RunnerAct =
   // A STEP THAT TRULY NEEDS THE PERSON says why in one line, offers at most
   // one quiet way out, and is read again meanwhile where the plan sees it done.
   | { kind: "wait"; why: string; way?: WayOut; reread?: boolean };
+
+/** Why the runner asks about a watched step. */
+export type AskAbout = "missing" | "unconfirmed";
 
 /** The kinds that run once a press; the others wait, or watch on a schedule. */
 export type OneShot = Extract<
@@ -112,6 +130,8 @@ export interface StepFacts {
   listed: boolean;
   /** This tab saved the step's key, and has not seen the step done since. */
   saved: boolean;
+  /** The runner has watched the step for [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS] with nothing confirming it. */
+  watchedOut: boolean;
 }
 
 /**
@@ -120,6 +140,38 @@ export interface StepFacts {
  */
 export function ranItsStep(run: AssistantPlanRun | undefined): boolean {
   return run?.outcome === "done" || run?.outcome === "already";
+}
+
+/**
+ * Whether a check since a step's finished browser run reads the step missing,
+ * as the engine judges it (plan.Refuted): only then may it run again, so an
+ * identity present or on its way is never invited twice.
+ */
+export function refuted(step: AssistantPlanStep): boolean {
+  const run = step.run;
+  const check = step.check;
+  return (
+    ranItsStep(run) && check?.outcome === "missing" && Date.parse(check.at) > Date.parse(run!.at)
+  );
+}
+
+/** What a watched step's run or change is, which its watch and its question follow. */
+function followed(step: AssistantPlanStep): string {
+  return step.run?.turn_id ?? step.change?.proposal_id ?? "";
+}
+
+/**
+ * A watched step `by` its check or a read, or the question about it once the
+ * runner watched it past [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS], still watched.
+ */
+function watched(
+  step: AssistantPlanStep,
+  at: StepFacts,
+  act: Extract<RunnerAct, { kind: "watch" | "confirm" }>,
+): RunnerAct {
+  if (!at.watchedOut) return act;
+  const by = act.kind === "confirm" ? "read" : act.by;
+  return { kind: "ask", about: "unconfirmed", after: followed(step), by };
 }
 
 /**
@@ -136,12 +188,22 @@ export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct {
   switch (step.kind) {
     case "outside":
       if (at.inReach && !ranItsStep(step.run)) return { kind: "browser" };
+      // A RUN A CHECK SINCE REFUTED runs once more by itself, then is asked
+      // about; one no check refuted stands, and is confirmed, never run again.
+      if (refuted(step)) {
+        return at.inReach && (step.run!.attempt ?? 1) < ASSISTANT_PLAN_RUNS_BY_ITSELF
+          ? { kind: "browser", again: step.run!.turn_id }
+          : { kind: "ask", about: "missing", after: step.run!.turn_id, by };
+      }
       if (ranItsStep(step.run)) {
-        if (step.watch === "read") return { kind: "confirm" };
-        return { kind: "watch", by };
+        return watched(
+          step,
+          at,
+          step.watch === "read" ? { kind: "confirm" } : { kind: "watch", by },
+        );
       }
       // A REQUIREMENT AT THE VENDOR is its own check's, as a watch is.
-      if (step.watch || step.field) return { kind: "watch", by };
+      if (step.watch || step.field) return watched(step, at, { kind: "watch", by });
       // DONE BY HAND, AND NOTHING CREWLET RUNS SEES IT: the one step whose
       // way out is the person's word.
       return {
@@ -158,7 +220,7 @@ export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct {
         case "proposed":
           return { kind: "approve" };
         case "applied":
-          return { kind: "watch", by: "read" };
+          return watched(step, at, { kind: "watch", by: "read" });
       }
       return PREPARE_AGAIN.has(prepared)
         ? { kind: "prepare" }
@@ -189,7 +251,7 @@ export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct {
     case "wait":
       return { kind: "wait", why: "This comes back on its own." };
     case "check":
-      return { kind: "watch", by };
+      return watched(step, at, { kind: "watch", by });
   }
   if (at.held?.where.at === "app" && at.identity !== null) {
     return { kind: "save_key", file: at.held, identity: at.identity };
@@ -201,7 +263,7 @@ export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct {
       ? { kind: "key_wait", identity: at.identity, saved: at.saved }
       : { kind: "key_missing", identity: at.identity };
   }
-  if (step.watch) return { kind: "watch", by };
+  if (step.watch) return watched(step, at, { kind: "watch", by });
   // A SIGN-IN OR A VALUE ONLY THE PERSON GIVES, on its own page, which the
   // plan checks once they have.
   if (step.field) {
@@ -222,7 +284,8 @@ export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct {
  * otherwise, the step offering the person's own buttons.
  */
 export function guideAct(step: AssistantPlanStep): RunnerAct | null {
-  if (step.kind !== "outside" || !ranItsStep(step.run) || !step.watch) return null;
+  // A RUN A CHECK SINCE REFUTED is the person's to do again, with their buttons.
+  if (step.kind !== "outside" || !ranItsStep(step.run) || !step.watch || refuted(step)) return null;
   return { kind: "watch", by: step.watch === "read" ? "read" : "check" };
 }
 
@@ -244,13 +307,29 @@ export function watchedLong(looks: number): boolean {
   return looks >= WATCH_DELAYS_MS.length - 1;
 }
 
+/**
+ * The round of a one-shot act: the run or change it follows, so running a
+ * refuted step again, or asking about a step, is a new action each time
+ * there is a new run, and never twice for one; "" for every other act.
+ */
+export function roundOf(act: OneShot): string {
+  if (act.kind === "browser") return act.again ?? "";
+  if (act.kind === "ask") return act.after ?? "";
+  return "";
+}
+
+/** The key a step's watch is timed by: the step and the run or change it follows. */
+export function watchKey(step: AssistantPlanStep): string {
+  return `${step.id}\u0000${followed(step)}`;
+}
+
 /** What ran of one plan in this page view. */
 interface Runs {
   /** A press of the person's armed the plan in this page view. */
   pressed: boolean;
   /** The revision the person's press on Let Ask Crewlet do it took, 0 before. */
   proceeded: number;
-  /** The steps whose one-shot action ran since a press last asked for them. */
+  /** The steps whose one-shot action ran since a press last asked for them, by [ranKey]. */
   ran: Set<string>;
   /**
    * The steps a press asked for: `own` where the press was on the step itself
@@ -273,7 +352,11 @@ interface Runs {
   failed: Map<string, string>;
   /** What the runner is doing on a step now ("Saving the key"), by step. */
   busy: Map<string, string>;
+  /** When this view started watching each step, by [watchKey]. */
+  watching: Map<string, number>;
 }
+
+const ranKey = (step: string, round: string) => `${step}\u0000${round}`;
 
 const plans = new Map<string, Runs>();
 const listeners = new Set<() => void>();
@@ -294,6 +377,7 @@ function runsOf(plan: string): Runs {
       seen: null,
       failed: new Map(),
       busy: new Map(),
+      watching: new Map(),
     };
     plans.set(plan, r);
   }
@@ -322,7 +406,7 @@ export function arm(
     [own, "own"],
   ] as const) {
     for (const step of steps) {
-      r.ran.delete(step);
+      for (const key of r.ran) if (key.startsWith(ranKey(step, ""))) r.ran.delete(key);
       r.failed.delete(step);
       r.held.delete(step);
       forgetSaved(plan, step);
@@ -399,24 +483,25 @@ export function sawDone(plan: string, done: readonly string[]): void {
 }
 
 /**
- * Whether `step`'s one-shot action may run now: a press armed the plan, the
- * step has not run since a press asked for it, and nothing holds it back
- * (`waits`, or a mark this view saw: the engine holds it for a press, which
- * only a press on the step itself lifts; or this view saw it made current
- * again, which any press that asked for it lifts).
+ * Whether `step`'s one-shot action may run now in `round` ([roundOf]): a
+ * press armed the plan, the step has not run in that round since a press
+ * asked for it, and nothing holds it back (`waits`, or a mark this view saw:
+ * the engine holds it for a press, which only a press on the step itself
+ * lifts; or this view saw it made current again, which any press that asked
+ * for it lifts).
  */
-export function mayRun(plan: string, step: string, waits: boolean): boolean {
+export function mayRun(plan: string, step: string, waits: boolean, round = ""): boolean {
   const r = plans.get(plan);
-  if (!r?.pressed || r.ran.has(step)) return false;
+  if (!r?.pressed || r.ran.has(ranKey(step, round))) return false;
   const asked = r.asked.get(step);
   return waits || r.marked.has(step) ? asked === "own" : asked !== undefined || !r.held.has(step);
 }
 
-/** Take `step`'s one-shot action where it [mayRun]: true once until a press asks again. */
-export function claim(plan: string, step: string, waits: boolean): boolean {
-  if (!mayRun(plan, step, waits)) return false;
+/** Take `step`'s one-shot action in `round` where it [mayRun]: true once until a press asks again. */
+export function claim(plan: string, step: string, waits: boolean, round = ""): boolean {
+  if (!mayRun(plan, step, waits, round)) return false;
   const r = runsOf(plan);
-  r.ran.add(step);
+  r.ran.add(ranKey(step, round));
   r.asked.delete(step);
   r.failed.delete(step);
   changed();
@@ -449,46 +534,93 @@ export function busyOf(plan: string, step: string): string | undefined {
   return plans.get(plan)?.busy.get(step);
 }
 
-/**
- * How many saved keys' steps a tab remembers: far more than one plan's key
- * steps, so a step is never forgotten while its plan runs.
- */
-const SAVED_MAX = 32;
+/** This view looks at the watched step `key` ([watchKey]): its watch is timed from the first look. */
+export function noteWatching(plan: string, key: string, now: number): void {
+  const r = runsOf(plan);
+  if (!r.watching.has(key)) r.watching.set(key, now);
+}
 
-/** The key steps this tab saved a key for, by [savedKey]; read from session storage once. */
-let saved: Set<string> | null = null;
+/** Whether this view has watched `key` for [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS] by `now`. */
+export function watchedOut(plan: string, key: string, now: number): boolean {
+  const since = plans.get(plan)?.watching.get(key);
+  return since !== undefined && now - since >= ASSISTANT_PLAN_WATCH_ASK_AFTER_MS;
+}
+
+/**
+ * How many entries a tab remembers of each fact below: far more than one
+ * plan's steps, so a step is never forgotten while its plan runs.
+ */
+const TAB_MAX = 32;
+
+/**
+ * A fact this tab keeps across a reload (session storage, which another tab
+ * never reads), as plan and step ids only: read from storage once, kept to
+ * its newest [TAB_MAX] entries.
+ */
+function tabSet(key: string) {
+  let held: Set<string> | null = null;
+  // STORAGE IS UNTRUSTED INPUT: anything but a list of strings is none.
+  const read = (): Set<string> => {
+    if (held) return held;
+    let raw: unknown = [];
+    try {
+      raw = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+    } catch {
+      raw = [];
+    }
+    held = new Set(Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : []);
+    return held;
+  };
+  const keep = (entries: Set<string>) => {
+    held = new Set([...entries].slice(-TAB_MAX));
+    try {
+      sessionStorage.setItem(key, JSON.stringify([...held]));
+    } catch {
+      // A blocked store: the fact lives for this page view only.
+    }
+  };
+  return {
+    has: (entry: string) => read().has(entry),
+    /** Remember `entry` as the newest. */
+    add(entry: string) {
+      const entries = read();
+      entries.delete(entry);
+      entries.add(entry);
+      keep(entries);
+    },
+    /** Forget `entry`; true where it was remembered. */
+    delete(entry: string): boolean {
+      const entries = read();
+      if (!entries.delete(entry)) return false;
+      keep(entries);
+      return true;
+    },
+    /** Read storage again on next use, as a reload does. */
+    reread() {
+      held = null;
+    },
+    clear() {
+      held = null;
+      try {
+        sessionStorage.removeItem(key);
+      } catch {
+        // A blocked store holds nothing to clear.
+      }
+    },
+  };
+}
+
+/** The key steps this tab saved a key for, until the plan reads each done. */
+const savedKeys = tabSet(STORAGE_KEYS.planKeysSaved);
+
+/** The agents' identities this tab read again at the vendor, by the run that did each step. */
+const rereadSeats = tabSet(STORAGE_KEYS.planSeatsReread);
 
 const savedKey = (plan: string, step: string) => `${plan}\u0000${step}`;
 
-/** STORAGE IS UNTRUSTED INPUT: anything but a list of strings is none. */
-function savedSteps(): Set<string> {
-  if (saved) return saved;
-  let raw: unknown = [];
-  try {
-    raw = JSON.parse(sessionStorage.getItem(STORAGE_KEYS.planKeysSaved) ?? "[]");
-  } catch {
-    raw = [];
-  }
-  saved = new Set(Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : []);
-  return saved;
-}
-
-function keepSaved(steps: Set<string>): void {
-  saved = new Set([...steps].slice(-SAVED_MAX));
-  try {
-    sessionStorage.setItem(STORAGE_KEYS.planKeysSaved, JSON.stringify([...saved]));
-  } catch {
-    // A blocked store: the fact lives for this page view only.
-  }
-}
-
 /** Forget that `step`'s key was saved; true where it was remembered. */
 function forgetSaved(plan: string, step: string): boolean {
-  const steps = savedSteps();
-  if (!steps.has(savedKey(plan, step))) return false;
-  steps.delete(savedKey(plan, step));
-  keepSaved(steps);
-  return true;
+  return savedKeys.delete(savedKey(plan, step));
 }
 
 /**
@@ -496,16 +628,26 @@ function forgetSaved(plan: string, step: string): boolean {
  * done, across a reload of this tab.
  */
 export function noteSaved(plan: string, step: string): void {
-  const steps = savedSteps();
-  steps.delete(savedKey(plan, step));
-  steps.add(savedKey(plan, step));
-  keepSaved(steps);
+  savedKeys.add(savedKey(plan, step));
   changed();
 }
 
 /** Whether this tab saved `step`'s key and has not seen the step done since. */
 export function savedHere(plan: string, step: string): boolean {
-  return savedSteps().has(savedKey(plan, step));
+  return savedKeys.has(savedKey(plan, step));
+}
+
+/**
+ * Take the one read of `step`'s agent's identity at the vendor that follows
+ * its browser run `run` by itself: true once per run in this tab, across a
+ * card drawn again and a reload, so the vendor, and the person's step-up,
+ * are asked again only at their own Check now.
+ */
+export function claimReread(plan: string, step: string, run: string): boolean {
+  const entry = `${plan}\u0000${step}\u0000${run}`;
+  if (rereadSeats.has(entry)) return false;
+  rereadSeats.add(entry);
+  return true;
 }
 
 /** Hear the runner change; returns the function that stops listening. */
@@ -519,20 +661,18 @@ export function runnerVersion(): number {
   return version;
 }
 
-/** Test seam: a page view no press armed, in a tab that saved no key. */
+/** Test seam: a page view no press armed, in a tab that saved no key and read no identity again. */
 export function resetRunnerForTest(): void {
-  reloadRunnerForTest();
+  plans.clear();
+  savedKeys.clear();
+  rereadSeats.clear();
   listeners.clear();
   version = 0;
-  try {
-    sessionStorage.removeItem(STORAGE_KEYS.planKeysSaved);
-  } catch {
-    // A blocked store holds nothing to clear.
-  }
 }
 
-/** Test seam: a reload of this tab, which keeps what it saved and forgets every press. */
+/** Test seam: a reload of this tab, which keeps what it saved and read and forgets every press. */
 export function reloadRunnerForTest(): void {
   plans.clear();
-  saved = null;
+  savedKeys.reread();
+  rereadSeats.reread();
 }
