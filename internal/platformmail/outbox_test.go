@@ -61,6 +61,7 @@ type standIn struct {
 	mu       sync.Mutex
 	script   []int
 	after    string
+	raw      string // answered instead of the contract's body, where set
 	requests []received
 }
 
@@ -72,13 +73,17 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(s.script) > 1 {
 		s.script = s.script[1:]
 	}
-	after := s.after
+	after, raw := s.after, s.raw
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	if after != "" {
 		w.Header().Set("Retry-After", after)
 	}
 	w.WriteHeader(status)
+	if raw != "" {
+		_, _ = io.WriteString(w, raw)
+		return
+	}
 	switch status {
 	case http.StatusAccepted:
 		_, _ = io.WriteString(w, `{"status":"queued"}`)
@@ -200,8 +205,10 @@ func TestAnOutageDelaysMailAndNeverLosesIt(t *testing.T) {
 		if due := left[0].NextAt; due.Before(now.Add(want*8/10)) || due.After(now.Add(want*12/10)) {
 			t.Errorf("attempt %d is next due at %v, want %v after %v within its jitter", attempt, due, want, r.clock.now())
 		}
-		if wake := earliest(left[0].NextAt, r.clock.now().Add(pollInterval)); !next.Equal(wake) {
-			t.Errorf("attempt %d: the loop wakes at %v, not when the mail is due or the poll (%v)", attempt, next, wake)
+		// THE HOOK IS HELD until the mail is due again, so the loop wakes then
+		// and not at a poll that could only find the hold.
+		if !next.Equal(left[0].NextAt) {
+			t.Errorf("attempt %d: the loop wakes at %v, not when the hold ends (%v)", attempt, next, left[0].NextAt)
 		}
 		if left[0].Attempts != attempt || left[0].Answer == 0 {
 			t.Errorf("attempt %d: record = %+v", attempt, left[0])
@@ -249,8 +256,8 @@ func TestARetryAfterLongerThanTheBackoffIsHonoured(t *testing.T) {
 // nothing, and the contract says not to.
 func TestARefusedMailIsDroppedAndNeverRetried(t *testing.T) {
 	t.Parallel()
-	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusRequestEntityTooLarge,
-		http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity} {
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusMethodNotAllowed,
+		http.StatusRequestEntityTooLarge, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity} {
 		r := newRig(t, status)
 		o := r.outbox(true)
 		if err := o.Queue(t.Context(), exampleMail(t), deadline()); err != nil {
@@ -346,7 +353,9 @@ func mustSeal(t *testing.T, r *rig) string {
 // and its own retries, to the nodes that do.
 func TestANodeThatDoesNotSweepAttemptsOnlyWhatItQueued(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, http.StatusServiceUnavailable)
+	// ONE 503 FOR THE INGRESS NODE'S OWN ATTEMPT, then a hook that takes mail,
+	// so the sweeper's pass sends both and is held by nothing.
+	r := newRig(t, http.StatusServiceUnavailable, http.StatusAccepted)
 	if _, _, err := r.fleet.QueuePlatformMail(t.Context(), coord.PlatformMail{Key: "inv-1", Template: "invitation",
 		Sealed: mustSeal(t, r), QueuedAt: contractNow, Deadline: deadline(), NextAt: contractNow}); err != nil {
 		t.Fatal(err)
@@ -367,7 +376,7 @@ func TestANodeThatDoesNotSweepAttemptsOnlyWhatItQueued(t *testing.T) {
 	}
 	r.outbox(true).Pass(t.Context())
 	if n := len(r.hook.taken()); n != 3 {
-		t.Errorf("a sweeping node made %d attempts in all, want both queued mails retried (3)", n)
+		t.Errorf("%d attempts in all, want the ingress node's one and the sweeper's two (3)", n)
 	}
 }
 
@@ -429,24 +438,65 @@ func TestQueueingAKeyAgainKeepsTheFirst(t *testing.T) {
 	}
 }
 
-// THE ANSWERS ARE CLASSIFIED AS THE CONTRACT DOES, and every status it does
-// not name is retried rather than dropped.
+// THE ANSWERS ARE CLASSIFIED AS THE CONTRACT DOES: only the hook's own word
+// takes a mail, a refusal it names is final, and every other answer is
+// retried rather than dropped.
 func TestEveryAnswerIsClassifiedAsTheContractSays(t *testing.T) {
 	t.Parallel()
-	for status, want := range map[int]Outcome{
-		202: Delivered, 200: Delivered,
-		400: Refused, 401: Refused, 413: Refused, 415: Refused, 422: Refused,
-		429: Retry, 503: Retry, 500: Retry, 502: Retry, 504: Retry, 404: Retry, 403: Retry, 301: Retry, 307: Retry,
+	for name, c := range map[string]struct {
+		status int
+		body   string
+		want   Outcome
+	}{
+		"202 queued":                 {202, `{"status":"queued"}`, Delivered},
+		"200 duplicate":              {200, `{"status":"duplicate"}`, Delivered},
+		"202 with no word":           {202, ``, Retry},
+		"200 from a proxy":           {200, `<html><title>Sign in</title></html>`, Retry},
+		"200 saying queued":          {200, `{"status":"queued"}`, Retry},
+		"202 saying something else":  {202, `{"status":"ok"}`, Retry},
+		"400 invalid":                {400, `{"error":"invalid"}`, Refused},
+		"401 unauthorized":           {401, `{"error":"unauthorized"}`, Refused},
+		"405 method_not_allowed":     {405, `{"error":"method_not_allowed"}`, Refused},
+		"413 too_large":              {413, `{"error":"too_large"}`, Refused},
+		"415 unsupported_media_type": {415, `{"error":"unsupported_media_type"}`, Refused},
+		"422 refused":                {422, `{"error":"refused"}`, Refused},
+		"429":                        {429, `{"error":"rate_limited"}`, Retry},
+		"503":                        {503, `{"error":"unavailable"}`, Retry},
+		"500":                        {500, ``, Retry},
+		"502":                        {502, ``, Retry},
+		"504":                        {504, ``, Retry},
+		"404":                        {404, ``, Retry},
+		"403":                        {403, ``, Retry},
+		"301":                        {301, ``, Retry},
+		"307":                        {307, ``, Retry},
 	} {
 		rec := httptest.NewRecorder()
 		rec.Header().Set("Retry-After", "3")
-		rec.WriteHeader(status)
+		rec.WriteHeader(c.status)
+		_, _ = io.WriteString(rec, c.body)
 		a := answerOf(rec.Result(), contractNow)
-		if a.Outcome != want || a.Status != status {
-			t.Errorf("%d: %+v, want outcome %v", status, a, want)
+		if a.Outcome != c.want || a.Status != c.status {
+			t.Errorf("%s: %+v, want outcome %v", name, a, c.want)
 		}
-		if want == Retry && a.After != 3*time.Second {
-			t.Errorf("%d: Retry-After read as %v", status, a.After)
+		// A WAIT IS READ ONLY OFF AN ANSWER THAT ASKS FOR ONE: a 200 or 202
+		// that is not the hook's word carries none to honour.
+		if c.want == Retry && c.status != 200 && c.status != 202 && a.After != 3*time.Second {
+			t.Errorf("%s: Retry-After read as %v", name, a.After)
+		}
+	}
+}
+
+// AN ATTEMPT'S STATUS IS LABELLED FROM A CLOSED SET: the codes the contract
+// names, then a class, so a 401 is alertable and no stray code is a series.
+func TestEveryStatusIsLabelledFromAClosedSet(t *testing.T) {
+	t.Parallel()
+	for code, want := range map[int]string{
+		0: "none", 200: "200", 202: "202", 400: "400", 401: "401", 405: "405", 413: "413", 415: "415",
+		422: "422", 429: "429", 503: "503", 500: "5xx", 502: "5xx", 599: "5xx", 404: "other", 301: "other",
+		418: "other", 600: "other",
+	} {
+		if got := statusLabel(code); got != want {
+			t.Errorf("statusLabel(%d) = %q, want %q", code, got, want)
 		}
 	}
 }
@@ -455,7 +505,7 @@ func TestEveryAnswerIsClassifiedAsTheContractSays(t *testing.T) {
 // sweep, every attempt by outcome, and every mail that expired unsent.
 func TestTheQueueIsMeasured(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, http.StatusServiceUnavailable, http.StatusUnprocessableEntity)
+	r := newRig(t, http.StatusUnprocessableEntity, http.StatusServiceUnavailable)
 	rec, err := metrics.New()
 	if err != nil {
 		t.Fatal(err)
@@ -473,7 +523,7 @@ func TestTheQueueIsMeasured(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	o.Pass(t.Context()) // inv-01: 503, retried; inv-02: 422, refused
+	o.Pass(t.Context()) // inv-01: 422, refused; inv-02: 503, retried
 	if got := reading(rec, metrics.PlatformMailQueued, nil); got.Value != 2 {
 		t.Errorf("queued = %v at the first sweep, want 2", got.Value)
 	}
@@ -484,8 +534,8 @@ func TestTheQueueIsMeasured(t *testing.T) {
 		attrs  map[string]string
 		want   uint64
 	}{
-		"retried": {metrics.PlatformMailAttempts, map[string]string{"outcome": "retried"}, 1},
-		"refused": {metrics.PlatformMailAttempts, map[string]string{"outcome": "refused"}, 1},
+		"retried": {metrics.PlatformMailAttempts, map[string]string{"outcome": "retried", "status": "503"}, 1},
+		"refused": {metrics.PlatformMailAttempts, map[string]string{"outcome": "refused", "status": "422"}, 1},
 		"expired": {metrics.PlatformMailExpired, nil, 1},
 	} {
 		if got := reading(rec, c.metric, c.attrs); got.Total != c.want {
@@ -505,4 +555,252 @@ func reading(rec *metrics.Recorder, name string, attrs map[string]string) metric
 		}
 	}
 	return metrics.Snapshot{}
+}
+
+// queueMany queues n invitations' mail through o, keyed 000 to n-1.
+func queueMany(t *testing.T, o *Outbox, n int) {
+	t.Helper()
+	for i := range n {
+		inv := exampleInvitation()
+		inv.ID = fmt.Sprintf("%03d", i)
+		if err := o.QueueInvitation(t.Context(), inv); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A HOOK THAT CANNOT TAKE MAIL HOLDS THE REST OF THE SWEEP: after an outage, a
+// backlog meets one 429, not one each, and is sent once the hook's
+// Retry-After has passed.
+//
+// Mutation: attempt every due mail whatever the first answered, and the hook
+// takes twenty requests in the first pass.
+func TestAHookThatCannotTakeMailHoldsTheRestOfTheSweep(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, http.StatusTooManyRequests, http.StatusAccepted)
+	r.hook.after = "30"
+	o := r.outbox(true)
+	queueMany(t, o, 20)
+	next := o.Pass(t.Context())
+	if n := len(r.hook.taken()); n != 1 {
+		t.Fatalf("the first pass sent %d requests after a 429, want 1", n)
+	}
+	if want := contractNow.Add(30 * time.Second); !next.Equal(want) {
+		t.Errorf("the loop wakes at %v, want when the hold ends (%v)", next, want)
+	}
+	r.clock.advance(10 * time.Second)
+	o.Pass(t.Context())
+	if n := len(r.hook.taken()); n != 1 {
+		t.Fatalf("a pass inside the hold sent %d requests in all, want still 1", n)
+	}
+	r.hook.mu.Lock()
+	r.hook.after = ""
+	r.hook.mu.Unlock()
+	r.clock.set(contractNow.Add(30 * time.Second))
+	o.Pass(t.Context())
+	if n, left := len(r.hook.taken()), r.queued(); n != 21 || len(left) != 0 {
+		t.Errorf("after the hold: %d requests and %d queued, want 21 and none", n, len(left))
+	}
+}
+
+// A RETRY-AFTER IS HONOURED UP TO THE BACKOFF'S CEILING: a hook asking for an
+// hour is asked again in five minutes, not left for the hour.
+func TestARetryAfterIsCappedAtTheBackoffCeiling(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, http.StatusServiceUnavailable)
+	r.hook.after = "3600"
+	o := r.outbox(true)
+	if err := o.Queue(t.Context(), exampleMail(t), deadline()); err != nil {
+		t.Fatal(err)
+	}
+	next := o.Pass(t.Context())
+	want := contractNow.Add(backoffCeiling)
+	if left := r.queued(); len(left) != 1 || !left[0].NextAt.Equal(want) || !next.Equal(want) {
+		t.Errorf("after a 503 asking an hour: queue %+v, wake %v; want both at %v", left, next, want)
+	}
+}
+
+// ONLY THE HOOK'S OWN WORD TAKES A MAIL: a 200 from something else in its
+// place (a proxy's login page) leaves the mail queued and retried.
+func TestAnAnswerThatIsNotTheHooksIsRetried(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, http.StatusOK)
+	r.hook.raw = "<html><title>Sign in</title></html>"
+	o := r.outbox(true)
+	if err := o.Queue(t.Context(), exampleMail(t), deadline()); err != nil {
+		t.Fatal(err)
+	}
+	o.Pass(t.Context())
+	if left := r.queued(); len(left) != 1 || left[0].Answer != http.StatusOK || left[0].Attempts != 1 {
+		t.Errorf("after a 200 that is not the hook's: queue %+v, want the mail kept for a retry", left)
+	}
+}
+
+// racedStore is the fleet's queue with every write of a mail made to wait at
+// a gate, so two queues are both written before either counts.
+type racedStore struct {
+	*memory.Fleet
+	gate *sync.WaitGroup
+}
+
+func (s racedStore) QueuePlatformMail(ctx context.Context, m coord.PlatformMail) (coord.PlatformMail, bool, error) {
+	stored, wrote, err := s.Fleet.QueuePlatformMail(ctx, m)
+	s.gate.Done()
+	s.gate.Wait()
+	return stored, wrote, err
+}
+
+// THE BOUND HOLDS AGAINST A RACE: two mails queued at once onto the last free
+// place never both stay; the queue never holds more than MaxQueued.
+//
+// Mutation: count before writing instead of after, and both stay.
+func TestTwoMailsRacingForTheLastPlaceNeverBothStay(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, http.StatusAccepted)
+	fill(t, r, MaxQueued-1)
+	gate := &sync.WaitGroup{}
+	gate.Add(2)
+	h := NewHook(r.server.URL, testKeyID, testKey, r.clock.now)
+	o, err := New(Options{Store: racedStore{Fleet: r.fleet, gate: gate}, Cipher: r.cipher, Hook: h,
+		Now: r.clock.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i := range 2 {
+		wg.Go(func() {
+			inv := exampleInvitation()
+			inv.ID = fmt.Sprintf("race-%d", i)
+			errs[i] = o.QueueInvitation(t.Context(), inv)
+		})
+	}
+	wg.Wait()
+	if n, err := r.fleet.CountPlatformMail(t.Context()); err != nil || n > MaxQueued {
+		t.Fatalf("the queue holds %d (%v), past its bound of %d", n, err, MaxQueued)
+	}
+	for i, err := range errs {
+		if err != nil && !errors.Is(err, ErrFull) {
+			t.Errorf("queue %d: %v, want queued or ErrFull", i, err)
+		}
+	}
+}
+
+// fill queues n placeholder mails straight into the rig's store.
+func fill(t *testing.T, r *rig, n int) {
+	t.Helper()
+	for i := range n {
+		if _, _, err := r.fleet.QueuePlatformMail(t.Context(), coord.PlatformMail{Key: fmt.Sprintf("inv-fill-%d", i),
+			Template: "invitation", Sealed: "enc:v1:k1:x", QueuedAt: contractNow, Deadline: deadline(),
+			NextAt: contractNow.Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// failingStore is the fleet's queue with one verb failing.
+type failingStore struct {
+	*memory.Fleet
+	count, delete bool
+}
+
+var errStoreDown = errors.New("coord: the store did not answer")
+
+func (s failingStore) CountPlatformMail(ctx context.Context) (int, error) {
+	if s.count {
+		return 0, errStoreDown
+	}
+	return s.Fleet.CountPlatformMail(ctx)
+}
+
+func (s failingStore) DeletePlatformMail(ctx context.Context, m coord.PlatformMail) (bool, error) {
+	if s.delete {
+		return false, errStoreDown
+	}
+	return s.Fleet.DeletePlatformMail(ctx, m)
+}
+
+// outboxOver is an outbox on the rig's hook and keyring over store, recording
+// into a recorder of its own.
+func outboxOver(t *testing.T, r *rig, store coord.PlatformMails) (*Outbox, *metrics.Recorder) {
+	t.Helper()
+	rec, err := metrics.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHook(r.server.URL+"/v1/mail", testKeyID, testKey, r.clock.now)
+	h.client = r.server.Client()
+	o, err := New(Options{Store: store, Cipher: r.cipher, Hook: h, Sweep: true, Metrics: rec, Now: r.clock.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o, rec
+}
+
+// EVERY MAIL NOT QUEUED IS COUNTED BY WHY, where the issuer was shown the
+// link instead: a full queue, a field the hook would refuse, a store that did
+// not answer.
+func TestEveryMailNotQueuedIsCountedByWhy(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, http.StatusAccepted)
+	fill(t, r, MaxQueued)
+	full, rec := outboxOver(t, r, r.fleet)
+	if err := full.QueueInvitation(t.Context(), exampleInvitation()); !errors.Is(err, ErrFull) {
+		t.Fatalf("a full queue: %v", err)
+	}
+	refused := exampleInvitation()
+	refused.CompanyName = "Acme <b>"
+	if err := full.QueueInvitation(t.Context(), refused); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a refused name: %v", err)
+	}
+	down, downRec := outboxOver(t, newRig(t, http.StatusAccepted), failingStore{Fleet: memory.NewFleet(), count: true})
+	if err := down.QueueInvitation(t.Context(), exampleInvitation()); err == nil ||
+		errors.Is(err, ErrFull) || errors.Is(err, ErrRefused) {
+		t.Fatalf("an unanswering store: %v", err)
+	}
+	for reason, counted := range map[string]*metrics.Recorder{"full": rec, "refused": rec, "unavailable": downRec} {
+		if got := reading(counted, metrics.PlatformMailNotQueued, map[string]string{"reason": reason}); got.Total != 1 {
+			t.Errorf("not_queued{reason=%s} = %d, want 1", reason, got.Total)
+		}
+	}
+}
+
+// SENT IS COUNTED ONCE THE MAIL HAS LEFT THE QUEUE: a delete that did not land
+// leaves it to be sent again, and counted then.
+func TestASendIsCountedOnlyOnceItsMailLeftTheQueue(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, http.StatusAccepted)
+	o, rec := outboxOver(t, r, failingStore{Fleet: r.fleet, delete: true})
+	if err := o.Queue(t.Context(), exampleMail(t), deadline()); err != nil {
+		t.Fatal(err)
+	}
+	o.Pass(t.Context())
+	if got := reading(rec, metrics.PlatformMailAttempts, map[string]string{"outcome": "sent", "status": "202"}); got.Total != 0 {
+		t.Errorf("sent = %d for a mail still queued, want 0", got.Total)
+	}
+	if left := r.queued(); len(left) != 1 {
+		t.Errorf("queue = %+v, want the mail whose delete failed", left)
+	}
+}
+
+// A WITHDRAWN MAIL IS NEVER SENT, and withdrawing one that is gone is no error.
+func TestAWithdrawnMailIsNeverSent(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, http.StatusAccepted)
+	o := r.outbox(false)
+	inv := exampleInvitation()
+	if err := o.QueueInvitation(t.Context(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Withdraw(t.Context(), InvitationKey(inv.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Withdraw(t.Context(), InvitationKey(inv.ID)); err != nil {
+		t.Errorf("withdrawing a mail already gone: %v", err)
+	}
+	o.Pass(t.Context())
+	r.outbox(true).Pass(t.Context())
+	if n, left := len(r.hook.taken()), r.queued(); n != 0 || len(left) != 0 {
+		t.Errorf("after the withdrawal: %d requests and %+v queued, want none", n, left)
+	}
 }

@@ -194,9 +194,10 @@ const (
 	ObjectivesEvents       = "crewlet.objectives.events"
 
 	// Platform mail, recorded by internal/platformmail.
-	PlatformMailQueued   = "crewlet.platform_mail.queued"
-	PlatformMailAttempts = "crewlet.platform_mail.attempts"
-	PlatformMailExpired  = "crewlet.platform_mail.expired"
+	PlatformMailQueued    = "crewlet.platform_mail.queued"
+	PlatformMailAttempts  = "crewlet.platform_mail.attempts"
+	PlatformMailExpired   = "crewlet.platform_mail.expired"
+	PlatformMailNotQueued = "crewlet.platform_mail.not_queued"
 )
 
 // THE DASHBOARD ASSISTANT'S INSTRUMENTS, recorded by internal/assistant. No

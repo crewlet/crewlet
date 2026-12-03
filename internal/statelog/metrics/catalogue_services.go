@@ -122,18 +122,28 @@ func serviceInstruments() []Instrument {
 		},
 		{
 			Name: PlatformMailAttempts, Kind: KindCounter, Unit: UnitCount,
-			Attributes: []string{"outcome"},
-			Shows: "Attempts to hand a mail to the mail hook, by what came of each: " +
-				"`sent` (the hook took it), `refused` (a 400, 401, 413, 415 or 422: " +
-				"never sent; a 401 is a key the hook does not know) and `retried` (no " +
-				"answer, a cap, an outage or an unexpected status). A run of " +
-				"`retried` with no `sent` is mail waiting on the hook.",
+			Attributes: []string{"outcome", "status"},
+			Shows: "Attempts to hand a mail to the mail hook, by what came of each " +
+				"(`sent`: the hook took it; `refused`: never sent; `retried`: no answer, " +
+				"a cap, an outage or an answer that is not the hook's) and by the hook's " +
+				"status: each one the contract names by its code, any other 5xx as `5xx`, " +
+				"any other status as `other`, no answer as `none`. A `refused` at `401` is " +
+				"a key the hook does not know and fails every mail; a run of `retried` " +
+				"with no `sent` is mail waiting on the hook.",
 		},
 		{
 			Name: PlatformMailExpired, Kind: KindCounter, Unit: UnitCount,
 			Shows: "Mail dropped unsent because its link expired while the hook did " +
 				"not take it: an invitation nobody was told of. Any is worth an alarm; " +
 				"each is a `platform_mail_expired` line.",
+		},
+		{
+			Name: PlatformMailNotQueued, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"reason"},
+			Shows: "Invitations whose mail was never queued, so their issuer was " +
+				"shown the link to send instead: `full` (1000 mails already waiting), " +
+				"`refused` (a field the hook would refuse, such as a name holding a " +
+				"domain) or `unavailable` (the coordination store did not answer).",
 		},
 
 		// ---- the notification service's inbound group ------------------

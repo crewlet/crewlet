@@ -10,7 +10,10 @@
 //
 // A Mail is a template and exactly the fields that template declares, each
 // held to the hook's own rule before it is queued (Mail.Check): names are
-// plain text, a link is https on the default port and is built on
+// plain text a mail client cannot render as markup or turn into a link (no
+// address sign, nothing that reads as a domain, only letters, marks, numbers,
+// punctuation, symbols and spaces), the address is printable ASCII, a link is
+// https on the default port in the characters a URI may hold and is built on
 // `api.external_url`, an expiry is UTC and within thirty days. A mail the hook
 // would refuse is refused here instead (ErrRefused), where the person issuing
 // it is still there to be told, rather than dropped by the hook after they
@@ -24,7 +27,11 @@
 // bound to its key, so the queue holds no address or link in the clear. The
 // node that queued it makes the first attempt at once; every node that runs
 // workers sweeps the queue and retries what is due, five seconds doubling to
-// five minutes, or the hook's Retry-After where that is longer. An attempt
+// five minutes, or the hook's Retry-After where that is longer, up to the same
+// five minutes. An attempt the hook could not take holds the node's every
+// other attempt off it for as long (Hook.hold): a backlog after an outage
+// meets one 429, not one per mail, and nothing writes each waiting record to
+// say so, which would cost a write per mail per wait. An attempt
 // is claimed by a compare-and-set on the record's version, so of the nodes
 // that find one mail due, one sends; a claim holds peers off for twice an
 // attempt's bound, and a node that dies holding one hands it on when the hold
@@ -33,14 +40,18 @@
 // at the hook. Every attempt is signed when it is sent, with the key the node
 // holds then, since the hook refuses a signature five minutes old.
 //
-// A mail leaves the queue when the hook takes it (202, 200), refuses it (400,
-// 401, 413, 415, 422: sending it again changes nothing) or its deadline
-// passes: an invitation's is its link's expiry, after which the mail would
-// only mislead. Every other answer, and no answer, is retried, a status the
-// contract does not name included, so a hook that is down, moved or
+// A mail leaves the queue when the hook takes it (a 202 saying `queued`, a
+// 200 saying `duplicate`: any other 200 is not the hook's word and is
+// retried), refuses it (400, 401, 405, 413, 415, 422: sending it again
+// changes nothing), its invitation is cancelled (Outbox.Withdraw), or its
+// deadline passes: an invitation's is its link's expiry, after which the mail
+// would only mislead. Every other answer, and no answer, is retried, a status
+// the contract does not name included, so a hook that is down, moved or
 // misconfigured is fixed without losing what waited for it. The queue holds
-// at most MaxQueued; past it a mail is not queued and its link is shown to
-// whoever made it, as it is with platform mail off.
+// at most MaxQueued, counted keys only after each write, and a mail that
+// finds it past the bound takes itself back, so two racing writers are never
+// both kept past it; a mail not queued is shown to whoever made it, as it is
+// with platform mail off.
 //
 // # What is mailed
 //

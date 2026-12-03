@@ -129,6 +129,18 @@ func TestAMailTheHookWouldRefuseIsRefusedHere(t *testing.T) {
 		"a key past the bound": func(i *Invitation) {
 			i.ID = strings.Repeat("a", 125)
 		},
+		"an address sign in a name":          func(i *Invitation) { i.InviterName = "grace@acme" },
+		"a domain in a name":                 func(i *Invitation) { i.CompanyName = "Acme example.com" },
+		"a domain behind an ideographic dot": func(i *Invitation) { i.CompanyName = "Acme example\u3002com" },
+		"www. in a name":                     func(i *Invitation) { i.CompanyName = "www.acme" },
+		"a line separator in a name":         func(i *Invitation) { i.InviterName = "Grace\u2028Hopper" },
+		"a paragraph separator in a name":    func(i *Invitation) { i.InviterName = "Grace\u2029Hopper" },
+		"a private use character":            func(i *Invitation) { i.CompanyName = "Acme\ue000" },
+		"an unassigned code point":           func(i *Invitation) { i.CompanyName = "Acme\u0378" },
+		"a non-ASCII address":                func(i *Invitation) { i.To = "ad\u00e1@example.com" },
+		"a next-line in the address":         func(i *Invitation) { i.To = "ada@example.com\u0085" },
+		"a character no URI may hold":        func(i *Invitation) { i.Link = "https://acme.example.com/dashboard#/invite/\u00e9" },
+		"a quote in a link":                  func(i *Invitation) { i.Link = `https://acme.example.com/"x"` },
 	} {
 		t.Run(name, func(t *testing.T) {
 			inv := exampleInvitation()
@@ -137,6 +149,15 @@ func TestAMailTheHookWouldRefuseIsRefusedHere(t *testing.T) {
 				t.Errorf("Mail = %v; want ErrRefused", err)
 			}
 		})
+	}
+	// WHAT READS AS A NAME STAYS ONE: an abbreviation's dots, initials and a
+	// name in another script pass, as they do at the hook.
+	for _, name := range []string{"Acme Inc.", "J. R. R. Tolkien", "Zoë Müller", "株式会社アクメ", "O'Neil & Sons"} {
+		inv := exampleInvitation()
+		inv.CompanyName = name
+		if _, err := inv.Mail(contractNow); err != nil {
+			t.Errorf("the name %q is refused: %v", name, err)
+		}
 	}
 	// A name's own spaces are its own; only its ends are trimmed.
 	inv := exampleInvitation()

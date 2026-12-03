@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -57,6 +59,28 @@ type Hook struct {
 	key    []byte
 	client *http.Client
 	now    func() time.Time
+
+	// heldUntil is when this node may next send the hook anything, after
+	// an attempt it could not take: one destination, one hold.
+	mu        sync.Mutex
+	heldUntil time.Time
+}
+
+// hold keeps this node's attempts off the hook until at; of two holds the
+// later stands.
+func (h *Hook) hold(at time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if at.After(h.heldUntil) {
+		h.heldUntil = at
+	}
+}
+
+// held is when the hook may next be sent anything, zero where nothing holds it.
+func (h *Hook) held() time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.heldUntil
 }
 
 // NewHook is the hook at url, known the key key by keyID. The operator
@@ -89,20 +113,28 @@ func (h *Hook) Send(ctx context.Context, body []byte) Answer {
 	return answerOf(resp, h.now())
 }
 
-// answerOf classifies the hook's answer as the wire contract does: 202 and
-// 200 are done, 400, 401, 413, 415 and 422 are never retried, and anything
-// else (429 and 503 after their Retry-After, another 5xx, a status the
-// contract does not name) is retried with backoff, so a hook that is down,
-// moved or misconfigured delays mail and loses none.
+// answerOf classifies the hook's answer as the wire contract does: a 202
+// saying `queued` or a 200 saying `duplicate` is done; 400, 401, 405, 413,
+// 415 and 422 are never retried; anything else (429 and 503 after their
+// Retry-After, another 5xx, a status the contract does not name, a 200 that
+// is not the hook's word) is retried, so a hook that is down, moved or
+// misconfigured delays mail and loses none.
 func answerOf(resp *http.Response, now time.Time) Answer {
-	said := readAnswer(resp)
+	said, status := readAnswer(resp)
 	a := Answer{Status: resp.StatusCode}
 	switch resp.StatusCode {
 	case http.StatusAccepted, http.StatusOK:
-		a.Outcome, a.Reason = Delivered, said
+		if (resp.StatusCode == http.StatusAccepted && status == "queued") ||
+			(resp.StatusCode == http.StatusOK && status == "duplicate") {
+			a.Outcome, a.Reason = Delivered, said
+			return a
+		}
+		// A PROXY'S OR A LOGIN PAGE'S 200 took nothing: only the hook's
+		// own word removes a mail from the queue.
+		a.Outcome, a.Reason = Retry, "not the hook's answer: "+said
 		return a
-	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusRequestEntityTooLarge,
-		http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusMethodNotAllowed,
+		http.StatusRequestEntityTooLarge, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
 		a.Outcome, a.Reason = Refused, said
 		return a
 	}
@@ -113,12 +145,13 @@ func answerOf(resp *http.Response, now time.Time) Answer {
 	return a
 }
 
-// readAnswer is the hook's word on a mail, bounded and printable: its status
-// on success, its error code and detail otherwise.
-func readAnswer(resp *http.Response) string {
+// readAnswer is the hook's word on a mail, bounded and printable (its status
+// on success, its error code and detail otherwise), and the JSON `status`
+// member it answered, "" where the body holds none.
+func readAnswer(resp *http.Response) (said, status string) {
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswerBytes))
 	if err != nil && len(raw) == 0 {
-		return "the answer could not be read"
+		return "the answer could not be read", ""
 	}
 	var body struct {
 		Status string `json:"status"`
@@ -126,15 +159,33 @@ func readAnswer(resp *http.Response) string {
 		Detail string `json:"detail"`
 	}
 	if json.Unmarshal(raw, &body) != nil {
-		return printable(httpx.Refusal(resp.Header.Get("Content-Type"), raw))
+		return printable(httpx.Refusal(resp.Header.Get("Content-Type"), raw)), ""
 	}
 	switch {
 	case body.Status != "":
-		return printable(body.Status)
+		return printable(body.Status), body.Status
 	case body.Detail != "":
-		return printable(body.Error + ": " + body.Detail)
+		return printable(body.Error + ": " + body.Detail), ""
 	}
-	return printable(body.Error)
+	return printable(body.Error), ""
+}
+
+// statusLabel is an answer's status as the attempts metric labels it, a
+// closed set: each status the contract names by its code, every other 5xx
+// as `5xx`, any other status as `other`, and no answer as `none`.
+func statusLabel(code int) string {
+	switch code {
+	case 0:
+		return "none"
+	case http.StatusOK, http.StatusAccepted, http.StatusBadRequest, http.StatusUnauthorized,
+		http.StatusMethodNotAllowed, http.StatusRequestEntityTooLarge, http.StatusUnsupportedMediaType,
+		http.StatusUnprocessableEntity, http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		return strconv.Itoa(code)
+	}
+	if code >= 500 && code <= 599 {
+		return "5xx"
+	}
+	return "other"
 }
 
 // printable keeps a hook's words to one bounded line.

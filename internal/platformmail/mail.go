@@ -81,10 +81,13 @@ type Invitation struct {
 	ExpiresAt time.Time
 }
 
+// InvitationKey is the idempotency key of invitation id's mail.
+func InvitationKey(id string) string { return "inv-" + id }
+
 // Mail builds the invitation's mail, refusing (ErrRefused) what the hook
 // would: now is the clock the expiry is judged against.
 func (i Invitation) Mail(now time.Time) (Mail, error) {
-	m := Mail{IdempotencyKey: "inv-" + i.ID, Template: TemplateInvitation, To: i.To,
+	m := Mail{IdempotencyKey: InvitationKey(i.ID), Template: TemplateInvitation, To: i.To,
 		Fields: map[string]string{
 			FieldCompanyName: strings.TrimSpace(i.CompanyName),
 			FieldInviterName: strings.TrimSpace(i.InviterName),
@@ -158,10 +161,17 @@ func declares(fields []field, name string) bool {
 	return false
 }
 
-// checkAddress takes one bare address, as the hook does.
+// checkAddress takes one bare address in printable ASCII, as the hook does:
+// net/mail alone passes characters that change how an address is shown
+// (U+0085, U+2028, U+202E).
 func checkAddress(to string) error {
 	if to == "" || len(to) > maxAddressBytes {
-		return fmt.Errorf("%w: the address must be one address of at most %d characters", ErrRefused, maxAddressBytes)
+		return fmt.Errorf("%w: the address must be one address of at most %d bytes", ErrRefused, maxAddressBytes)
+	}
+	for i := range len(to) {
+		if to[i] <= ' ' || to[i] > '~' {
+			return fmt.Errorf("%w: the address must be printable ASCII without spaces", ErrRefused)
+		}
 	}
 	a, err := mail.ParseAddress(to)
 	if err != nil || a.Name != "" || a.Address != to {
@@ -170,8 +180,19 @@ func checkAddress(to string) error {
 	return nil
 }
 
-// plainText is a name a mail client cannot render as markup or a link, with
-// no invisible character that reorders it.
+// linkDots are the separators IDNA maps to a full stop, which a mail client
+// may link like one.
+const linkDots = `.\x{3002}\x{FF0E}\x{FF61}`
+
+// domainLike is a token a mail client may turn into a link: "www." or a dot
+// between a letter or digit and two more, as in "example.com". "Acme Inc." and
+// "J. R. R. Tolkien" are not. Compiled at first use.
+var domainLike = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)www[` + linkDots + `]|[\p{L}\p{N}][` + linkDots + `][\p{L}\p{N}]{2}`)
+})
+
+// plainText is a name a mail client cannot render as markup or turn into a
+// link, made only of letters, marks, numbers, punctuation, symbols and spaces.
 func plainText(v string, _ time.Time) error {
 	n := utf8.RuneCountInString(v)
 	switch {
@@ -181,17 +202,26 @@ func plainText(v string, _ time.Time) error {
 		return fmt.Errorf("must be 1 to %d characters", maxNameRunes)
 	case strings.TrimSpace(v) != v:
 		return errors.New("has a leading or trailing space")
-	case strings.ContainsAny(v, "<>"):
-		return errors.New("holds < or >")
-	case strings.Contains(v, "://"):
-		return errors.New("holds a URL")
+	case strings.ContainsAny(v, "<>@"):
+		return errors.New("holds <, > or @")
+	case strings.Contains(v, "://"), domainLike().MatchString(v):
+		return errors.New("holds a URL, an address or a domain")
 	}
 	for _, r := range v {
-		if unicode.Is(unicode.Cc, r) || unicode.Is(unicode.Cf, r) {
-			return fmt.Errorf("holds the control or formatting character %U", r)
+		if !plainRune(r) {
+			return fmt.Errorf("holds the character %U", r)
 		}
 	}
 	return nil
+}
+
+// plainRune refuses control, format, private use, surrogate and unassigned
+// code points, and line and paragraph separators.
+func plainRune(r rune) bool {
+	if unicode.In(r, unicode.Cc, unicode.Cf, unicode.Co, unicode.Cs, unicode.Zl, unicode.Zp) {
+		return false
+	}
+	return unicode.In(r, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S, unicode.Zs)
 }
 
 // httpsLink is a link the hook takes: https on the default port, with no
@@ -199,10 +229,12 @@ func plainText(v string, _ time.Time) error {
 // people reach this engine, and so where a hook expects its links to point.
 func httpsLink(v string, _ time.Time) error {
 	if len(v) > maxLinkBytes {
-		return fmt.Errorf("is longer than %d characters", maxLinkBytes)
+		return fmt.Errorf("is longer than %d bytes", maxLinkBytes)
 	}
-	if strings.ContainsAny(v, "\\ \t\r\n") {
-		return errors.New("holds a space or a backslash")
+	for i := range len(v) {
+		if !uriByte(v[i]) {
+			return errors.New("holds a character a URI may not (RFC 3986)")
+		}
 	}
 	u, err := url.Parse(v)
 	switch {
@@ -214,6 +246,15 @@ func httpsLink(v string, _ time.Time) error {
 		return errors.New("must not name a port other than 443")
 	}
 	return nil
+}
+
+// uriByte is what RFC 3986 allows in a URI: unreserved, reserved, and "%".
+func uriByte(b byte) bool {
+	switch {
+	case 'a' <= b && b <= 'z', 'A' <= b && b <= 'Z', '0' <= b && b <= '9':
+		return true
+	}
+	return strings.IndexByte("-._~:/?#[]@!$&'()*+,;=%", b) >= 0
 }
 
 // expiry is an RFC 3339 instant in UTC, ahead of now by at most
