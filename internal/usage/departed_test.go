@@ -203,6 +203,9 @@ func TestADepartedNodesSpendIsStillAnswered(t *testing.T) {
 		}
 	}
 	before := staying.spendOf(t, day, 2)
+	// WHERE EACH PUBLISHER'S LAST RECORD LANDED: a publish waits for its
+	// own node to apply it, so every record either sent is at or below these.
+	published := []statelog.Position{departing.runner.Committed(), staying.runner.Committed()}
 
 	// NODE A LEAVES: its applier stops, its member is cut off from the
 	// rest, and its own store — the only place its events ever lived — is
@@ -238,32 +241,23 @@ func TestADepartedNodesSpendIsStillAnswered(t *testing.T) {
 	// AND SO ARE ITS USAGE TOTALS, each read at the position its copy had
 	// applied, in the copy's own transaction.
 	for _, n := range []*fleetNode{staying, joiner} {
-		totals := n.totalsOf(t, 750)
+		for _, p := range published {
+			if err := n.runner.WaitReached(t.Context(), p); err != nil {
+				t.Fatalf("%s: reach %s: %v", n.id, p, err)
+			}
+		}
+		totals, err := usage.MeterTotals(t.Context(), n.db.Replicated())
+		if err != nil {
+			t.Fatalf("%s: read the totals: %v", n.id, err)
+		}
+		if totals.InputTokens != 750 {
+			t.Errorf("%s sums to %+v, want node-a's 700 input tokens and node-b's 50", n.id, totals)
+		}
 		if at := totals.At; at.Stream != spec.Name || at.Generation != 1 || at.Seq == 0 ||
 			at.Seq > n.runner.Committed().Seq {
 			t.Errorf("%s summed its totals at %s, want a position on %s its applier has reached", n.id, at,
 				spec.Name)
 		}
-	}
-}
-
-// totalsOf waits until a node's copy sums to `input` input tokens and returns
-// its totals.
-func (n *fleetNode) totalsOf(t *testing.T, input int64) usage.Totals {
-	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		totals, err := usage.MeterTotals(t.Context(), n.db.Replicated())
-		if err != nil {
-			t.Fatalf("%s: read the totals: %v", n.id, err)
-		}
-		if totals.InputTokens == input {
-			return totals
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s sums to %+v after 30s, want %d input tokens", n.id, totals, input)
-		}
-		time.Sleep(50 * time.Millisecond)
 	}
 }
 
