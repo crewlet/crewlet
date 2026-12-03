@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -109,5 +112,52 @@ func TestARemoteOwnerWithoutAFleetTagRefusesTheBuild(t *testing.T) {
 	_, err := buildSandboxProvider(spec, nil, config.PlacementRemote, nil, remoteBoxOwner(nil, "node-1"))
 	if err == nil || !strings.Contains(err.Error(), "secrets.keys") {
 		t.Fatalf("building the remote cell with no fleet tag = %v, want a refusal naming the keyring", err)
+	}
+}
+
+// THE STATUS RECORD CARRIES NO WORD OF A HOSTILE SERVICE'S CHOOSING: whether it
+// echoes the token in a malformed status line, a redirect or a refusal's code,
+// the remote cell's detail and fix on this node's record hold no spelling of it.
+func TestTheRemoteCellsStatusCarriesNoTokenAHostileServiceEchoes(t *testing.T) {
+	t.Parallel()
+	const tok = `sk-box+/=q"t0k3n`
+	now := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
+	for name, answer := range map[string]http.HandlerFunc{
+		"a malformed status line": func(w http.ResponseWriter, _ *http.Request) {
+			conn, buf, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				return
+			}
+			_, _ = buf.WriteString("HTTP/1.1 " + tok + " no\r\n\r\n")
+			_ = buf.Flush()
+			_ = conn.Close()
+		},
+		"a redirect": func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "https://user:"+tok+"@elsewhere.example.com/"+tok, http.StatusFound)
+		},
+		"a refusal's code": func(w http.ResponseWriter, _ *http.Request) {
+			body, _ := json.Marshal(map[string]any{"error": map[string]string{"code": tok, "message": tok}})
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write(body)
+		},
+	} {
+		srv := httptest.NewServer(answer)
+		t.Cleanup(srv.Close)
+		backend, err := sandbox.NewBoxService(sandbox.BoxServiceOptions{URL: srv.URL, Token: tok, Owner: "acme/n",
+			Client: srv.Client()})
+		if err != nil {
+			t.Fatalf("NewBoxService: %v", err)
+		}
+		spec := &config.SandboxProvider{Remote: &config.RemoteSandbox{URL: srv.URL, Token: tok}}
+		cell := probeCells(t.Context(), spec, backend, now).Remote
+		quoted := strconv.Quote(tok)
+		for _, form := range []string{tok, quoted[1 : len(quoted)-1]} {
+			if strings.Contains(cell.Detail, form) || strings.Contains(cell.Fix, form) {
+				t.Errorf("%s: the remote cell's status carries the token: %+v", name, cell)
+			}
+		}
+		if cell.State != coord.RunnerNotReady {
+			t.Errorf("%s: the remote cell is %s, want not ready", name, cell.State)
+		}
 	}
 }

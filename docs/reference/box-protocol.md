@@ -11,7 +11,7 @@ This page is for the author of a service. Why the engine drives boxes this way i
 - **A box belongs to the account whose token made it.** Every route naming a box answers `404 box_gone` to any other account, and a listing shows that account's boxes alone. To rotate a token, accept a second one for the same account until the engine's configuration carries it, so running boxes stay reachable.
 - **Trust.** A box is made with its run's environment, which holds the credential its harness signs in with and others the engine's configuration hands it. Run the service, and keep its logs, as you would keep those credentials.
 - **Bodies** are JSON (`Content-Type: application/json`), except a file's bytes, which are raw.
-- **Ids** of boxes and jobs are the service's, 1 to 256 bytes, opaque to the engine, and sent back as one escaped path segment.
+- **Ids** of boxes and jobs, and the turns and checks a listing names, are 1 to 256 bytes of printable ASCII with no space; the engine refuses any other, and a listed box carrying one is not the node's. They are opaque to the engine, and sent back as one escaped path segment.
 
 ## Routes
 
@@ -123,7 +123,7 @@ Every refusal is one envelope:
 | `at_capacity` | 429 | no box can be made now |
 | `unavailable` | 503 | a failure on the service's side that a wait may clear |
 
-The engine acts on the code. For a code it does not know, `429` and `5xx` are a service that may answer later, and any other status is a configuration a person has to change. A refusal is read to its first 64 KiB to find its code, and its message to its first 2 KiB. A box or job id is at most 256 bytes.
+The engine acts on the code. For a code it does not know, `429` and `5xx` are a service that may answer later, and any other status is a configuration a person has to change. A refusal is read to its first 64 KiB to find its code. What the engine shows of a refusal is its code where the engine knows it (any other reads as an unknown code), its message cut to 512 bytes, and the scheme and host of a redirect, never its path, query or user; every error the engine reports from a service is one line of at most 1 KiB, with the engine's token never in it.
 
 ## How long the engine waits
 
