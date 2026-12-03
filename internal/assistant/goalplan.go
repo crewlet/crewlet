@@ -84,7 +84,7 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 			goal.ID, goal.Title, state = prev.PlanID, prev.Title, t.Plans[prev.PlanID]
 			goal.Retired = plan.Retired(t, prev.PlanID)
 			if prev, err = s.t.svc.evaluate(ctx, s.t.read, t, prev, state); err == nil {
-				card, err = plan.Revise(ctx, prev, goal, catalog.Args(args).String("reason"))
+				card, err = plan.Revise(ctx, prev, goal, plainText(catalog.Args(args).String("reason")))
 			}
 			if err == nil {
 				changed = plan.ChangedSince(prev, card)

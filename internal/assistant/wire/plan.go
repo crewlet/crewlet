@@ -95,7 +95,7 @@ type PlanRevision struct {
 	Edited []string `json:"edited,omitempty"`
 	// Dropped are the steps it took out, by their ids and titles.
 	Dropped []PlanDropped `json:"dropped,omitempty"`
-	// Reason is the model's one line, shown as "Updated: <reason>".
+	// Reason is the model's one plain line, shown as "Updated after: <reason>".
 	Reason string `json:"reason"`
 }
 

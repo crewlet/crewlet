@@ -284,11 +284,13 @@ func goalPlanTools() []Tool {
 		Description: "Revise the plan you started when a step's state or what the person says " +
 			"changes what is needed: the whole new list of steps, each kept step under its id. A " +
 			"step that happened (done, its change prepared, its check run) stays exactly as it was " +
-			"and in its order. Give the reason in one line.",
+			"and in its order. reason is what changed, in plain words that follow \"Updated " +
+			"after:\" (\"you asked for the team to be told\").",
 		schema: object([]string{"steps", "reason"}, map[string]*schema{
-			"plan":   text("The plan's id; the conversation's latest plan where left out.", nameBytes),
-			"steps":  steps,
-			"reason": text("Why, in one line.", plan.MaxTitleBytes*2),
+			"plan":  text("The plan's id; the conversation's latest plan where left out.", nameBytes),
+			"steps": steps,
+			"reason": text("What changed, in plain words that follow \"Updated after:\".",
+				plan.MaxTitleBytes*2),
 		}),
 		Label: func(map[string]any) string { return "Revising the plan" },
 	}, {
