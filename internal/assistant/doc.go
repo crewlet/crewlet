@@ -34,7 +34,7 @@
 // # Starting a turn
 //
 // [Service] starts a turn only once the person may use the assistant
-// (iam.Assistable, the predicate the guard derives grants by), their load
+// (iam.SignedInPerson, the predicate the guard derives grants by), their load
 // allows another (two running, twenty a minute), the company's windows have
 // room (toolloop.Refusal on the turn's meter, before any round) and the model
 // chain resolves. The same key is the same turn ([TurnID], derived from the

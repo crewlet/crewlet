@@ -295,7 +295,7 @@ func (s *Service) Eligible(p iam.Principal) (bool, wire.ViewerReason) {
 	if _, err := c.AssistantModel(); err != nil {
 		return false, wire.ViewerModelProblem
 	}
-	if iam.Assistable(p) != "" {
+	if iam.SignedInPerson(p) != "" {
 		return false, wire.ViewerNotAPerson
 	}
 	return true, ""
@@ -320,7 +320,7 @@ func (s *Service) AssignedModel() *wire.ViewerModel {
 // eligible is [Service.Eligible] as an error.
 func (s *Service) eligible(p iam.Principal) error {
 	if ok, reason := s.Eligible(p); !ok {
-		detail := iam.Assistable(p)
+		detail := iam.SignedInPerson(p)
 		if detail == "" {
 			detail = string(reason)
 		}

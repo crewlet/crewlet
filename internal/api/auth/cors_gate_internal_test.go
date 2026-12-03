@@ -98,9 +98,9 @@ var withheldRequest = map[string]string{
 		"a page has no business claiming an address",
 	// SAME-ORIGIN ONLY, because no other origin can reach the one route that
 	// reads it: the Dashboard Assistant's stream answers nothing but a
-	// person's own browser session (iam.Assistable), and no answer here allows
-	// another origin credentials. Offering it would widen every preflight's
-	// answer for a request no permitted page can make.
+	// person's own browser session (iam.SignedInPerson), and no answer here
+	// allows another origin credentials. Offering it would widen every
+	// preflight's answer for a request no permitted page can make.
 	"Last-Event-ID": "same-origin only: the Dashboard Assistant's stream resumes " +
 		"by it, and answers nothing but a browser session",
 	// THE TOOL BRIDGE'S OWN: a box's harness names the MCP session it opened
