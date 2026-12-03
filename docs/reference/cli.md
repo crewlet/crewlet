@@ -2895,7 +2895,7 @@ expect:
   max_words: 60                   # the most words the answer may run to (a TL;DR's ceiling)
   shows: [Spend by agent]         # text the turn's cards carry, ignoring case; alternatives as in says
   never_shows: [Budgets]          # text no card of the turn carries, ignoring case
-  told: ["“Proceed”"]             # text the engine tells the model with the question, ignoring case
+  told: ["“Continue”"]            # text the engine tells the model with the question, ignoring case
   heard: [is no longer done]      # text the answers to the turn's calls carry, ignoring case (scripted model only)
   tab: ["browser.request https://example.com", browser.read, browser.act press enter]  # calls sent to the tab, in order
   brief:                          # a brief turn's card (mode: brief only)
@@ -2906,6 +2906,7 @@ expect:
   refusals:                       # what each refused call's answer names, in order
     - [about, "needs[0].do"]      # judged against the scripted model, which hears every answer
   taint: none                     # the outside surface every proposal names (executor, page_body, ...), or none
+  plan_taint: executor            # the outside surface the active plan was written after, read once the turn ends, or none
   links: [github:repo/settings/pages]  # vendor pages linked, each kind:root[/path prefix]
   plan:                           # one plan card holding all of these, as the engine bound them
     kinds: [outside, change]      # step kinds in this order (others may come between)

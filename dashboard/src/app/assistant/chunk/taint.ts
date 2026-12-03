@@ -52,3 +52,8 @@ export function cautionOf(taint: AssistantTaintSource): string {
 export function writtenAfterOf(taint: AssistantTaintSource): string {
   return `Written after reading ${TAINT_SOURCE_WORDS[taint]}`;
 }
+
+/** The same caution for a whole plan, said where the person chooses how to work it. */
+export function planWrittenAfterOf(taint: AssistantTaintSource): string {
+  return `This plan was written after reading ${TAINT_SOURCE_WORDS[taint]}.`;
+}

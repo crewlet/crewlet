@@ -1,22 +1,24 @@
 /**
  * THE PLAN RUNNER (ADR-0186): what the dashboard does by itself on a plan the
- * person started with Proceed and Let Ask Crewlet do it. On the current step
+ * person started with their press on Let Ask Crewlet do it. On the current step
  * it starts the browser run, saves a key the app holds for an agent's
  * identity, prepares or fills a change for the person's approval, or watches
  * a step it can see done; the person approves, signs in and confirms who they
  * are. Nothing here decides a step: the engine does, and the runner only asks.
  *
  * ARMED ONLY BY THE PERSON'S OWN PRESS: each step's one-shot action runs
- * once, and again only at a press that asks for that step: Proceed or a switch
- * to Let Ask Crewlet do it (the step current then), Continue and Try again on
- * it, or Do it again on it or a step before it. So a plan read again (a focus,
- * a turn ending, a file arriving) never repeats an action, and a refusal (the
- * app's question declined, a confirmation closed) parks the step with one
- * press to try again. A step made current again by anything else (Ask
- * Crewlet's own reopen), and one a revision added or changed after the
- * person's Proceed, waits for their Continue, as the engine marks it and as
- * this view saw it: the model never starts a step or saves a key. A mark this
- * view saw holds the step until a press on it, whatever a later answer says.
+ * once, and again only at a press that asks for that step: Let Ask Crewlet do
+ * it (the step current then), Continue and Try again on it, or Do it again on
+ * it or a step before it. So a plan read again (a focus, a turn ending, a file
+ * arriving) never repeats an action, and a refusal (the app's question
+ * declined, a confirmation closed) parks the step with one press to try
+ * again. The choice takes the plan as it stood on the revision the person
+ * saw, whatever text its author read first, so a step unchanged since runs by
+ * itself, a key's save included. A step made current again by anything else
+ * (Ask Crewlet's own reopen), and one a revision added or changed after the
+ * choice, waits for their Continue, as the engine marks it and as this view
+ * saw it: the model never starts a step or saves a key. A mark this view saw
+ * holds the step until a press on it, whatever a later answer says.
  * What ran lives in this page view's memory: the drawer closing and opening
  * keeps it, and a reload, or another tab, starts with nothing pressed, the
  * step offering Continue.
@@ -28,13 +30,7 @@ import type { HandedFile } from "~/lib/desktop/handoff.ts";
 /** What the runner does on a step, or null where the step is the person's own. */
 export type RunnerAct =
   | { kind: "browser" }
-  | {
-      kind: "save_key";
-      file: HandedFile;
-      identity: AssistantPlanBrowserIdentity;
-      /** A plan written after outside text: saved only at the person's press on the step. */
-      byPress: boolean;
-    }
+  | { kind: "save_key"; file: HandedFile; identity: AssistantPlanBrowserIdentity }
   | { kind: "prepare" }
   | { kind: "fill" }
   | { kind: "watch" };
@@ -51,8 +47,6 @@ export interface StepFacts {
   /** The file the app holds for this step's page, and the identity it is saved as. */
   held: HandedFile | null;
   identity: AssistantPlanBrowserIdentity | null;
-  /** The plan was written after reading text from outside the company. */
-  tainted: boolean;
 }
 
 /**
@@ -68,7 +62,7 @@ export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct | n
     return step.run?.outcome === "done" && step.watch === "check" ? { kind: "watch" } : null;
   }
   if (at.held?.where.at === "app" && at.identity !== null) {
-    return { kind: "save_key", file: at.held, identity: at.identity, byPress: at.tainted };
+    return { kind: "save_key", file: at.held, identity: at.identity };
   }
   if (step.kind === "change") {
     if (!at.goal) return { kind: "fill" };
@@ -97,7 +91,7 @@ export function watchDelay(n: number): number {
 interface Runs {
   /** A press of the person's armed the plan in this page view. */
   pressed: boolean;
-  /** The revision the person's Proceed or switch to Let Ask Crewlet do it took, 0 before. */
+  /** The revision the person's press on Let Ask Crewlet do it took, 0 before. */
   proceeded: number;
   /** The steps whose one-shot action ran since a press last asked for them. */
   ran: Set<string>;
@@ -113,7 +107,7 @@ interface Runs {
   held: Set<string>;
   /**
    * The steps this view saw the engine hold for the person's press: held
-   * until a press on the step itself, or a new Proceed, lifts it here.
+   * until a press on the step itself, or Let Ask Crewlet do it again, lifts it here.
    */
   marked: Set<string>;
   /** The steps last seen done, null before the plan was first seen. */
@@ -156,8 +150,8 @@ function changed(): void {
 
 /**
  * The person pressed, on the steps `own` (Continue, Try again, Do it again on
- * it) and for the steps `later` (Proceed or a switch for the step under way,
- * the steps after one done again): each may act once again, an `own` step
+ * it) and for the steps `later` (Let Ask Crewlet do it for the step under
+ * way, the steps after one done again): each may act once again, an `own` step
  * whatever holds it, a `later` one unless the engine holds it for a press.
  */
 export function arm(
@@ -207,16 +201,16 @@ export function sawMarkOn(plan: string, step: string): boolean {
   return plans.get(plan)?.marked.has(step) ?? false;
 }
 
-/** The person proceeded with Let Ask Crewlet do it on `revision` of the plan. */
+/** The person pressed Let Ask Crewlet do it on `revision` of the plan. */
 export function proceededOn(plan: string, revision: number): void {
   const r = runsOf(plan);
   r.proceeded = revision;
-  // THE PROCEED TAKES THE PLAN AS IT STANDS, as the engine clears its marks.
+  // THE PRESS TAKES THE PLAN AS IT STANDS, as the engine clears its marks.
   r.marked.clear();
   changed();
 }
 
-/** The revision the person proceeded on in this page view, 0 for none. */
+/** The revision the person pressed Let Ask Crewlet do it on in this page view, 0 for none. */
 export function proceededAt(plan: string): number {
   return plans.get(plan)?.proceeded ?? 0;
 }

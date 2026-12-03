@@ -86,7 +86,7 @@ func TestBrowserOpenIsOfferedOnlyFromTheDesktopAppAndNeverOnABoundTurn(t *testin
 	}
 
 	b, _, card := browserRig(t, evals.Call("b1", catalog.BrowserReadTool, map[string]any{}))
-	if err := proceeded(t.Context(), b, "bound", card); err != nil {
+	if err := chooseAuto(t.Context(), b, "bound", card); err != nil {
 		t.Fatal(err)
 	}
 	before = len(b.Model.Requests())

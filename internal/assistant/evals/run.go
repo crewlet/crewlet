@@ -254,9 +254,18 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 			}
 		}
 	}
+	// THE PLAN AS THE PERSON READS IT once the turn ends, for its taint.
+	var planTaint provenance.Source
+	if c.Expect.PlanTaint != "" {
+		read, readErr := rig.MovePlan(ctx, c.Name+"-plan", assistant.PlanRead, "", "")
+		if readErr != nil {
+			return Trial{}, fmt.Errorf("expect.plan_taint: %w", readErr)
+		}
+		planTaint = read.Taint
+	}
 	spent, tokens, latencies, told := meter.read()
 	trial := judge(c.Expect, frames, heardCalls{refusals: refusals, answered: answered.String()},
-		o.scripted(), told)
+		o.scripted(), told, planTaint)
 	trial.Rounds, trial.Tokens, trial.Latencies = spent, tokens, latencies
 	return trial, nil
 }
@@ -388,8 +397,10 @@ type heardCalls struct {
 //
 // calls are the answers the turn's calls were given, and heard reports
 // whether they could be read at all (a scripted model's); told is what the
-// turn's requests told the model.
-func judge(e Expect, frames []wire.Frame, calls heardCalls, heard bool, told string) Trial {
+// turn's requests told the model; planTaint is the taint of the plan the
+// conversation holds once the turn ended, read only where e asks.
+func judge(e Expect, frames []wire.Frame, calls heardCalls, heard bool, told string,
+	planTaint provenance.Source) Trial {
 	var t Trial
 	seen := map[string]bool{}
 	var steppedUp []bool
@@ -511,6 +522,13 @@ func judge(e Expect, frames []wire.Frame, calls heardCalls, heard bool, told str
 	}
 	if e.Taint != "" {
 		judgeTaint(e.Taint, taints, fail)
+	}
+	switch {
+	case e.PlanTaint == "":
+	case e.PlanTaint == TaintNone && planTaint != "":
+		fail("plan_taint: the plan was written after %s, want none", planTaint)
+	case e.PlanTaint != TaintNone && string(planTaint) != e.PlanTaint:
+		fail("plan_taint: the plan was written after %q, want %s", planTaint, e.PlanTaint)
 	}
 	for _, s := range e.NeverShows {
 		if strings.Contains(cardText, strings.ToLower(s)) {

@@ -61,15 +61,14 @@ const facts = (over: Partial<StepFacts> = {}): StepFacts => ({
   inReach: false,
   held: null,
   identity: null,
-  tainted: false,
   ...over,
 });
 
 // EACH STEP IS THE RUNNER'S OR THE PERSON'S: a vendor step in reach is run in
 // the browser until a run did it, then watched where it has a check; a key the
-// app holds is saved, at a press only on a tainted plan; a change is prepared
-// or filled once; a step the plan sees done is watched; and a value to paste,
-// a change to approve and a step only the person's word finishes are theirs.
+// app holds is saved; a change is prepared or filled once; a step the plan
+// sees done is watched; and a value to paste, a change to approve and a step
+// only the person's word finishes are theirs.
 // Mutation: watch a step with no watch, save a key the app no longer holds,
 // or run a vendor step out of reach, and this fails.
 test("the runner works only the steps it can, and leaves the rest to the person", () => {
@@ -85,11 +84,6 @@ test("the runner works only the steps it can, and leaves the rest to the person"
     kind: "save_key",
     file: file("app"),
     identity,
-    byPress: false,
-  });
-  expect(runnerAct(key, facts({ held: file("app"), identity, tainted: true }))).toMatchObject({
-    kind: "save_key",
-    byPress: true,
   });
   // NO KEY HELD (its hold over, the app restarted): the person's, with its Open.
   expect(runnerAct(key, facts({ held: file("downloads"), identity }))).toBeNull();
@@ -137,8 +131,8 @@ test("a step's action runs once, and again only at a press of the person's for t
 
 // ONLY A PRESS ON THE STEP LIFTS THE ENGINE'S HOLD: a step the engine holds
 // for a press runs at Continue, Try again or Do it again on it, never for a
-// press that only asked for it as a step to come (Proceed, the steps after
-// one done again), and asks made on an earlier revision of the plan are
+// press that only asked for it as a step to come (Let Ask Crewlet do it, the
+// steps after one done again), and asks made on an earlier revision are
 // forgotten. Mutation: let any ask lift the hold, or keep asks across a
 // revision, and this fails.
 test("only a press on the step itself lifts the engine's hold, and a new revision forgets asks", () => {
@@ -159,8 +153,9 @@ test("only a press on the step itself lifts the engine's hold, and a new revisio
 
 // A MARK SEEN HOLDS THE STEP: once this view saw the engine hold a step for
 // the person's press, an answer without the mark lifts nothing; only a press
-// on the step itself or a new Proceed does. Mutation: read the hold from the
-// latest answer alone, or let a later ask lift it, and this fails.
+// on the step itself or Let Ask Crewlet do it again does. Mutation: read the
+// hold from the latest answer alone, or let a later ask lift it, and this
+// fails.
 test("a step this view saw the engine hold waits for a press on it, whatever a later answer says", () => {
   arm("p1", { later: ["u", "w"] });
   sawMarked("p1", ["u", "w"]);

@@ -40,8 +40,8 @@ type PlanCard struct {
 	// each step that revision wrote says so.
 	Taint provenance.Source `json:"taint,omitempty"`
 	// Mode is how the person chose to work a plan whose steps the desktop
-	// browser can do, absent until they press Proceed, which records the
-	// first one and starts the plan (ADR-0186).
+	// browser can do, absent until their first press on one of the two ways,
+	// which starts the plan (ADR-0186).
 	Mode PlanMode `json:"mode,omitempty"`
 	// Proceeded is the revision the person last chose [PlanAuto] on.
 	Proceeded int `json:"proceeded,omitempty"` //wiregate:absent-is-zero no revision was proceeded with Let Ask Crewlet do it
@@ -160,7 +160,7 @@ type PlanStep struct {
 	Watch PlanWatch `json:"watch,omitempty"`
 	// AwaitsPress says the dashboard works the step only at the person's own
 	// press: the model's reopen made it current again, or a revision after
-	// the person's Proceed added or changed it (ADR-0186).
+	// the person chose [PlanAuto] added or changed it (ADR-0186).
 	AwaitsPress bool `json:"awaits_press,omitempty"` //wiregate:absent-is-false the runner may start most steps by itself
 }
 
@@ -330,7 +330,6 @@ const (
 	PlanLabelOpen      = "Open"
 	PlanLabelAuto      = "Let Ask Crewlet do it"
 	PlanLabelGuide     = "Walk me through it"
-	PlanLabelProceed   = "Proceed"
 	PlanLabelContinue  = "Continue"
 	PlanLabelRetry     = "Try again"
 	PlanLabelReopen    = "Do it again"

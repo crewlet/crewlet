@@ -505,7 +505,7 @@ export interface AssistantRoutes {
   };
   /**
    * How the person works a plan the desktop browser can do: Let Ask Crewlet do
-   * it, or Walk me through it. The first is their Proceed, which starts the plan.
+   * it, or Walk me through it. The first press on either starts the plan.
    */
   "POST /assistant/cards/{id}/plan/mode": {
     body: AssistantPlanMove;

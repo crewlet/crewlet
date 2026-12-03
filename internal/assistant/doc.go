@@ -149,9 +149,9 @@
 //
 // A turn the plan's own request bound to one outside plan step works it in
 // the desktop app's browser through the browser tools, offered on that turn
-// alone (browser.go), and only on a plan the person started with Proceed and
-// Let Ask Crewlet do it (its first mode move). The engine binds the step, its
-// sites and its first page from the plan as the person reads it; each call is
+// alone (browser.go), and only on a plan the person started with Let Ask
+// Crewlet do it (a mode move). The engine binds the step, its sites and its
+// first page from the plan as the person reads it; each call is
 // a browser-scope proposal the turn approves itself and sends to the tab
 // holding the scope once parked, claimed once within
 // [proposal.BrowserClaimWindow], and resumed by the tab's report, the page

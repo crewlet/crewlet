@@ -479,6 +479,82 @@ func TestOnePageTakesOneBrowserStepsFile(t *testing.T) {
 	}
 }
 
+// seatBinder takes a file on the identity sheet of the agent each step's
+// link names, so the identity a key is saved as follows the step it reaches.
+type seatBinder struct{ binder }
+
+func (seatBinder) InApp(_ context.Context, open map[string]any) (*wire.Link, error) {
+	handle, _ := open["handle"].(string)
+	return &wire.Link{Label: handle + "'s identity", Screen: "integration-agent-action",
+		Href: "#/company/integrations/github?tab=agents&seat=" + handle + "&do=identity"}, nil
+}
+
+func (seatBinder) Upload(_ context.Context, integration string, step wire.PlanStep) (string,
+	*wire.PlanBrowserIdentity, bool) {
+	_, seat, ok := strings.Cut(step.Open.Href, "seat=")
+	if !ok {
+		return "", nil, false
+	}
+	seat, _, _ = strings.Cut(seat, "&")
+	return "", &wire.PlanBrowserIdentity{Seat: seat, Agent: seat, Lane: integration, LaneName: integration}, true
+}
+
+// A REORDER THAT RE-POINTS A KEY IS A CHANGE: a browser step's file goes to
+// the first later page that takes it, so a revision that only swaps two
+// identity steps sends each key to the other agent. Both browser steps read
+// as edited (held for the person's press on a running plan), the identity
+// steps they reach as kept, and once a browser step happened the reorder is
+// refused. Mutation: leave the upload binding out of a step's fingerprint,
+// and the swap re-points both keys with nothing held or refused.
+func TestAReorderThatRepointsAKeyIsAChange(t *testing.T) {
+	t.Parallel()
+	steps := func(handles ...string) []plan.GoalStep {
+		var out []plan.GoalStep
+		for i, h := range handles {
+			out = append(out,
+				plan.GoalStep{ID: "make-" + string(rune('a'+i)), Title: "Make a key at GitHub", Kind: wire.PlanOutside,
+					Open:   map[string]any{"integration": "github", "root": "repo", "which": "acme/web"},
+					Verify: "The key is listed on the page."},
+				plan.GoalStep{ID: "hand-" + h, Title: "Hand the key in", Kind: wire.PlanCrewlet,
+					Open: map[string]any{"screen": "integration-agent-action", "kind": "github",
+						"handle": h, "action": "identity"}})
+		}
+		return out
+	}
+	g := goal(steps("release", "docs"))
+	g.Binder = seatBinder{}
+	first, err := plan.Compose(t.Context(), g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := first.Steps[0].Browser; b == nil || b.Upload != "hand-release" || b.Identity.Seat != "release" {
+		t.Fatalf("the first key goes to %+v, want release's identity", b)
+	}
+	swapped := steps("release", "docs")
+	swapped[1], swapped[3] = swapped[3], swapped[1]
+	r := goal(swapped)
+	r.Binder = seatBinder{}
+	next, err := plan.Revise(t.Context(), first, r, "the keys go the other way")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := next.Steps[0].Browser; b == nil || b.Identity.Seat != "docs" {
+		t.Fatalf("after the swap the first key goes to %+v, want docs's identity", b)
+	}
+	if got := plan.ChangedSince(first, next); !slices.Equal(got, []string{"make-a", "make-b"}) {
+		t.Errorf("a swap of two identity steps changed %v, want both browser steps", got)
+	}
+	if edited := next.Revised.Edited; !slices.Equal(edited, []string{"make-a", "make-b"}) {
+		t.Errorf("the revision marks %v edited, want both browser steps", edited)
+	}
+	made := plan.Evaluate(first, assistantdomain.PlanState{Runs: map[string]wire.PlanRun{
+		"make-a": {TurnID: uuid.New(), Outcome: wire.PlanRunDone, Said: "Made."}}}, plan.Facts{})
+	if _, err := plan.Revise(t.Context(), made, r, "the keys go the other way"); !strings.Contains(
+		strings.Join(faults(t, err), "\n"), "make-a: it happened") {
+		t.Errorf("a swap re-pointing a key already made answered %v, want it refused", err)
+	}
+}
+
 // A DROPPED STEP'S ID IS NEVER NAMED AGAIN: once a revision drops a step, the
 // conversation's cards name it among the plan's retired ids, and a later
 // revision naming a step by it is refused, so a step's pruned marks never

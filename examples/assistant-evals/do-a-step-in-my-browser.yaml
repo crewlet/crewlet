@@ -1,5 +1,5 @@
 # Asked from the desktop app to do a plan's steps in the browser, once the
-# person proceeded with Let Ask Crewlet do it, Ask Crewlet says the plan is
+# person started with Let Ask Crewlet do it, Ask Crewlet says the plan is
 # already working the current step in the Crewlet browser by itself, with
 # nothing to press, rather than saying it cannot control a browser. The hint
 # changes its words only: a question the app does not say can open a site is

@@ -793,7 +793,7 @@ export interface AssistantPlanCard {
   taint?: AssistantTaintSource;
   /**
    * How the person chose to work a plan the desktop browser can do; absent
-   * until their Proceed, which records the first and starts the plan.
+   * until their first press on one of the two ways, which starts the plan.
    */
   mode?: AssistantPlanMode;
   /** The revision the person last chose Let Ask Crewlet do it on; absent before. */
@@ -864,7 +864,7 @@ export interface AssistantPlanStep {
   watch?: AssistantPlanWatch;
   /**
    * The dashboard works the step only at the person's own press: the model's
-   * reopen made it current again, or a revision after their Proceed changed it.
+   * reopen made it current again, or a revision after their choice changed it.
    */
   awaits_press?: boolean;
 }
@@ -919,7 +919,6 @@ export const ASSISTANT_PLAN_LABEL_CHECK = "Check";
 export const ASSISTANT_PLAN_LABEL_OPEN = "Open";
 export const ASSISTANT_PLAN_LABEL_AUTO = "Let Ask Crewlet do it";
 export const ASSISTANT_PLAN_LABEL_GUIDE = "Walk me through it";
-export const ASSISTANT_PLAN_LABEL_PROCEED = "Proceed";
 export const ASSISTANT_PLAN_LABEL_CONTINUE = "Continue";
 export const ASSISTANT_PLAN_LABEL_RETRY = "Try again";
 export const ASSISTANT_PLAN_LABEL_REOPEN = "Do it again";
