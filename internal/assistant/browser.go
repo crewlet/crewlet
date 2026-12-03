@@ -139,6 +139,11 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 		return nil, fmt.Errorf("%w: %q is not a step at a vendor's site", ErrBrowserStep, st.Title)
 	case st.State == wire.PlanDone || st.State == wire.PlanSkipped || st.State == wire.PlanNotNeeded:
 		return nil, fmt.Errorf("%w: %q is already done", ErrBrowserStep, st.Title)
+	case slices.Contains(state.AwaitPress, st.ID):
+		// A STEP HELD FOR THE PERSON'S PRESS starts only once their Continue
+		// lifted the hold (ADR-0186).
+		return nil, fmt.Errorf("%w: %q waits for the person's “%s” on the card", ErrBrowserStep,
+			st.Title, wire.PlanLabelContinue)
 	}
 	b := &browserScope{Scope: req.ScopeID, Card: req.CardID, Plan: built.PlanID, Step: st.ID,
 		Title: st.Title, Integration: st.Outside.Integration, Sites: slices.Clone(st.Browser.Sites),

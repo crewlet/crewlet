@@ -80,6 +80,10 @@
   - `internal/assistant.TestEachRevisionOfAPlanIsRecordedUnderItsOwnOperation`
   - `internal/assistant.TestARevisionWhoseCardWasNotRecordedLeavesThePlanAsAReloadReadsIt`
   - `internal/assistantdomain.TestAPlanMoveThatRefusesRecordsNothing`
+  - `internal/assistant.TestAStepHeldForThePersonsPressBindsNoBrowserRunUntilTheirContinue`
+  - `internal/assistant.TestAMoveReadOnAnOlderRevisionKeepsANewerRevisionsHold`
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`Continue on a held step begins the browser step only once the engine took the press`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`Prepare on a change a revision added after Proceed lifts the hold before asking`)
   - `internal/api/assistantapi.TestTheModeRouteChoosesOnTheRevisionItsBodyNames`
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a step this view saw the engine hold waits for a press on it, whatever a later answer says`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a Do it again on an earlier step does not start a later step the engine held`)
@@ -245,15 +249,19 @@ the person's say over every risky step there.
   Let Ask Crewlet do it once more, which takes the plan as it stands); their
   Do it again on an earlier step lifts no later step's mark. Only a press on
   such a step itself lifts the mark, never one that asked for it as a step to
-  come, and the dashboard keeps a mark it saw until then. The model names
-  Continue on such a step, Prepare (Do it on a setup plan) on a change, which
-  do_plan_step refuses until the person's press. Asked to save a key for
+  come, and the dashboard keeps a mark it saw until then. The engine binds no
+  browser run to a held step, so the dashboard tells it of the press (a
+  `resume` move) and acts only once it is answered; a key save, which no
+  engine route ties to the plan, is held by the dashboard alone. The model
+  names Continue on such a step, Prepare (Do it on a setup plan) on a
+  change, which do_plan_step refuses until the person's press. Asked to save a key for
   them, the model says the plan saves it, or names Continue where the step
   waits on it, and still helps with the rest of the request.
 - **Every move decides on the plan as stored.** A move is judged and
   recorded in one arbitrated decision and answered from what it recorded,
-  counted on the plan's version: a move that lands after a Stop is refused
-  and records nothing, and the dashboard draws an answer only after every one
+  counted on the plan's version: a move that lands after a Stop, or a step
+  move made on a revision older than the one recorded since, is refused and
+  records nothing, and the dashboard draws an answer only after every one
   it drew, by version and then by when its request was sent, so no answer
   draws back a plan a Stop or a switch moved on. A plan stopped or walked
   through lets go of every key the app holds for it, and a save under way

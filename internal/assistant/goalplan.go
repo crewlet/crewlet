@@ -212,8 +212,8 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 		// A STEP HELD FOR THE PERSON'S PRESS (ADR-0186) is prepared only once
 		// they press on it, which lifts the hold.
 		return refuse("%q waits for the person's own press of “%s” on the card: it was made "+
-			"current again after they proceeded, so its change is prepared only at that press; "+
-			"name it", step.Title, wire.PlanLabelPrepare)
+			"current again, or added or changed by a revision, after they proceeded, so its "+
+			"change is prepared only at that press; name it", step.Title, wire.PlanLabelPrepare)
 	}
 	change, offered := s.byName[step.Change.Tool]
 	if !offered {

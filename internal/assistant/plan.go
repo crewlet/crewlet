@@ -134,10 +134,18 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 		return wire.PlanCard{}, fmt.Errorf("%w: the plan has no step %q", ErrPlanStep, step)
 	}
 	w := base.Step("plan", string(move), step)
-	var apply func(*assistantdomain.PlanState) error
+	// A MOVE IS JUDGED, THEN APPLIED, ON THE PLAN AS STORED: refuse answers
+	// whether it may be recorded there, and apply records it. A step move
+	// read on a revision older than the one recorded is refused, so it is
+	// never judged on a card that no longer stands.
+	var apply func(*assistantdomain.PlanState)
+	var refuse func(assistantdomain.PlanState) error
+	stale := func(st assistantdomain.PlanState) error {
+		return staleRevision(latest.Revision, max(st.Revision, latest.Revision))
+	}
 	switch move {
 	case PlanStop:
-		apply = func(st *assistantdomain.PlanState) error { st.Stopped = true; return nil }
+		apply = func(st *assistantdomain.PlanState) { st.Stopped = true }
 	case PlanChooseMode:
 		switch {
 		case !mode.Valid():
@@ -147,39 +155,36 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 			return wire.PlanCard{}, fmt.Errorf("%w: name the plan's revision the choice was made on",
 				ErrPlanStep)
 		}
-		if err := staleChoice(seen, latest.Revision); err != nil {
+		if err := staleRevision(seen, latest.Revision); err != nil {
 			return wire.PlanCard{}, err
 		}
 		// LET ASK CREWLET DO IT TAKES THE PLAN AS IT STANDS: every step waits
 		// on nothing more, and a later revision's steps wait for a press. The
 		// revision is judged again on the plan as stored, in the one decision
 		// a revision records itself in.
-		apply = func(st *assistantdomain.PlanState) error {
-			if err := staleChoice(seen, max(st.Revision, latest.Revision)); err != nil {
-				return err
-			}
+		refuse = func(st assistantdomain.PlanState) error {
+			return staleRevision(seen, max(st.Revision, latest.Revision))
+		}
+		apply = func(st *assistantdomain.PlanState) {
 			st.Mode = mode
 			if mode == wire.PlanAuto {
 				st.Proceeded, st.AwaitPress = seen, nil
 			}
-			return nil
 		}
 	case PlanResumeStep:
-		apply = func(st *assistantdomain.PlanState) error {
-			plan.Release(st, step)
-			return nil
-		}
+		refuse = stale
+		apply = func(st *assistantdomain.PlanState) { plan.Release(st, step) }
 	case PlanSkipStep:
 		if at[i].State != wire.PlanOptional {
 			return wire.PlanCard{}, fmt.Errorf("%w: %q is needed, so it cannot be skipped",
 				ErrPlanStep, at[i].Title)
 		}
-		apply = func(st *assistantdomain.PlanState) error {
+		refuse = stale
+		apply = func(st *assistantdomain.PlanState) {
 			if !st.Skips(step) {
 				st.Skipped = append(st.Skipped, step)
 			}
 			plan.Release(st, step)
-			return nil
 		}
 	case PlanCheckStep:
 		check, err := s.checkStep(ctx, read, latest, at[i], state)
@@ -187,7 +192,8 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 			return wire.PlanCard{}, err
 		}
 		ran := at[i].CheckSpec != nil
-		apply = func(st *assistantdomain.PlanState) error {
+		refuse = stale
+		apply = func(st *assistantdomain.PlanState) {
 			if st.Checks == nil {
 				st.Checks = map[string]wire.PlanCheck{}
 			}
@@ -199,7 +205,6 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 				}
 				st.CheckedAt[step] = check.At
 			}
-			return nil
 		}
 	case PlanReopenStep:
 		if err := reopenRefusal(at[i]); err != nil {
@@ -208,7 +213,8 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 		// A RUN OF THE PLAN IN PROGRESS ENDS FIRST, as Stop ends it, so no
 		// late end it reports lands on the step reopened.
 		s.endRuns(ctx, p, t, latest.PlanID, w)
-		apply = func(st *assistantdomain.PlanState) error {
+		refuse = stale
+		apply = func(st *assistantdomain.PlanState) {
 			*st = plan.Reopen(built, *st, step)
 			// THE MODEL'S REOPEN HOLDS the step and those after it; the
 			// person's own lifts the hold on that step alone.
@@ -217,25 +223,28 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 			} else {
 				plan.Release(st, step)
 			}
-			return nil
 		}
 	default:
 		return wire.PlanCard{}, fmt.Errorf("%w: %q is no move", ErrPlanStep, move)
 	}
 	// THE PLAN AS STORED DECIDES: a plan a Stop landed on first takes no
 	// later move. A goal plan step's marks last as long as the plan names it
-	// ([plan.PruneMarks]); a setup plan's step ids are bounded by its guide
-	// and its seats, and need none. The state the move records is the one
-	// answered, its version counted, so no answer ties a later move's.
+	// ([plan.PruneMarks]), pruned only against the card the plan stores as
+	// its latest; a setup plan's step ids are bounded by its guide and its
+	// seats, and need none. The state the move records is the one answered,
+	// its version counted, so no answer ties a later move's.
 	var stored *assistantdomain.PlanState
 	record := func(st *assistantdomain.PlanState) error {
 		if st.Stopped {
 			return errPlanStopped
 		}
-		if err := apply(st); err != nil {
-			return err
+		if refuse != nil {
+			if err := refuse(*st); err != nil {
+				return err
+			}
 		}
-		if built.Source == wire.PlanFromGoal {
+		apply(st)
+		if built.Source == wire.PlanFromGoal && st.Revision <= latest.Revision {
 			plan.PruneMarks(built, st)
 		}
 		kept := plan.CloneState(*st)
@@ -269,14 +278,14 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 // errPlanStopped refuses a move on a stopped plan.
 var errPlanStopped = fmt.Errorf("%w: the plan is stopped; ask again to start it anew", ErrPlanStep)
 
-// staleChoice refuses a choice of mode made on revision seen of a plan at
-// revision now.
-func staleChoice(seen, now int) error {
+// staleRevision refuses a move made on revision seen of a plan at revision
+// now.
+func staleRevision(seen, now int) error {
 	if seen == now {
 		return nil
 	}
 	return fmt.Errorf("%w: the plan changed since revision %d (it is at revision %d now); "+
-		"read it again and choose on it", ErrPlanStep, seen, now)
+		"read it again and move on it", ErrPlanStep, seen, now)
 }
 
 // reopenRefusal is why a reopen of step would change nothing, nil where it

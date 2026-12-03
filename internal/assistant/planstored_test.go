@@ -355,3 +355,92 @@ func TestARevisionWhoseCardWasNotRecordedLeavesThePlanAsAReloadReadsIt(t *testin
 		t.Errorf("a choice on the revision a reload reads answered %q, %v; want it taken", chosen.Mode, err)
 	}
 }
+
+// A STEP HELD FOR THE PERSON'S PRESS BINDS NO BROWSER RUN UNTIL THEIR CONTINUE
+// (ADR-0186): the engine holds it as the dashboard does, so no request starts
+// it before the person's own press lifts the hold. Mutation: bind a held
+// step, and this fails.
+func TestAStepHeldForThePersonsPressBindsNoBrowserRunUntilTheirContinue(t *testing.T) {
+	t.Parallel()
+	f, _, card := browserRig(t, evals.Call("b1", catalog.BrowserReadTool, map[string]any{}))
+	if err := proceeded(t.Context(), f, "proceed", card); err != nil {
+		t.Fatal(err)
+	}
+	id, err := f.ActivePlan(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Store.MovePlan(t.Context(), assistant.Write{Owner: f.Person.ID, Key: "held"},
+		f.Conversation, id, func(st *assistantdomain.PlanState) error {
+			st.AwaitPress = []string{keyStep}
+			return nil
+		}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inBrowser(f, "held", card, keyStep); !errors.Is(err, assistant.ErrBrowserStep) ||
+		!strings.Contains(err.Error(), "“"+wire.PlanLabelContinue+"”") {
+		t.Errorf("a held step's browser request answered %v, want it refused naming Continue", err)
+	}
+	if _, err := f.MovePlan(t.Context(), "resume", assistant.PlanResumeStep, keyStep, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inBrowser(f, "pressed", card, keyStep); err != nil {
+		t.Errorf("the step's browser request after the person's Continue answered %v", err)
+	}
+}
+
+// A MOVE READ ON AN OLDER REVISION KEEPS A NEWER REVISION'S HOLD (ADR-0186): a
+// revision recorded between a move's read and its record is not undone by
+// the move's tidying of marks against the card it read. A step move made on
+// the older revision is refused, to be made again on the plan as it stands,
+// and a Stop still lands. Mutation: prune against the card the move read, or
+// take a step move judged on an older revision, and this fails.
+func TestAMoveReadOnAnOlderRevisionKeepsANewerRevisionsHold(t *testing.T) {
+	t.Parallel()
+	for name, move := range map[string]assistant.PlanMove{"check": assistant.PlanCheckStep,
+		"stop": assistant.PlanStop} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			status := "none"
+			admin := evals.Person("ada", "ada", iam.GrantAdmin)
+			f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin,
+				Handler: identityRig(false, &status, nil),
+				Tools:   []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool)},
+				Rounds:  []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned.")}})
+			f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
+			accepted, err := f.Ask("plan", "Give the SRE agent its App Store Connect key", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.Follow(accepted.TurnID, 0)
+			raceOn(t, f, evals.Key(name), func(st *assistantdomain.PlanState) error {
+				st.Revision = 2
+				st.AwaitPress = append(st.AwaitPress, "tell")
+				return nil
+			})
+			step := ""
+			if move != assistant.PlanStop {
+				step = "make-key"
+			}
+			_, err = f.MovePlan(t.Context(), name, move, step, "")
+			if move == assistant.PlanStop && err != nil {
+				t.Fatalf("a Stop landing after a revision answered %v", err)
+			}
+			if move != assistant.PlanStop && (!errors.Is(err, assistant.ErrPlanStep) ||
+				!strings.Contains(err.Error(), "read it again")) {
+				t.Errorf("a check read on the older revision answered %v, want it refused", err)
+			}
+			id, err := f.ActivePlan(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := f.Store.Transcript(t.Context(), f.Person.ID, f.Conversation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if held := got.Plans[id].AwaitPress; !slices.Contains(held, "tell") {
+				t.Errorf("after the %s the stored holds read %v, want the newer revision's kept", name, held)
+			}
+		})
+	}
+}
