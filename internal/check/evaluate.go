@@ -250,12 +250,16 @@ func probe(ctx context.Context, s Spec, env Env) (Result, error) {
 
 // decide applies c to one reading.
 func decide(c Condition, rd reading) Result {
-	if rd.word == nil {
-		rd.word = strconv.Quote
-	}
 	observed, typed := typedOf(rd)
 	r := Result{Observed: observed, Digest: digestOf(rd)}
-	shown := rd.word(observed)
+	// THE ENGINE'S OWN WORDS, unless the caller handed some: the compared
+	// value quoted, the read one bare, as a watch has always said them.
+	shown := observed
+	if rd.word != nil {
+		shown = rd.word(observed)
+	} else {
+		rd.word = strconv.Quote
+	}
 	if !typed {
 		shown = "words, which a check does not show"
 	}
