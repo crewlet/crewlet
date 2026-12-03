@@ -1229,6 +1229,8 @@ One directory record, with `?reason=` recorded on it. Its apply deletes the invi
 
 Each cancellation is an `iam_invitation_cancelled` event, by the invitation's id and never its address.
 
+Where the node sets [`platform_mail`](../guides/platform-mail.md), a cancellation that lands also takes the invitation's mail off the queue, so a link that no longer opens is not mailed; a mail the hook already took is past recall. A withdrawal that fails is logged (`iam_invitation_mail_kept`) and never fails the cancellation.
+
 #### `POST /iam/people/{id}/password-reset` issues a one-time link
 
 ```json
