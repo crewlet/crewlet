@@ -72,7 +72,15 @@ import {
 } from "~/contract/assistant.ts";
 import { narrowCard } from "~/protocol/assistantWire.ts";
 import { OutsideCard } from "./outside.tsx";
-import { Plan, PlanReplaced, PlanUpdated, ranLine, runKey } from "./plan.tsx";
+import {
+  Plan,
+  PlanReplaced,
+  PlanUpdated,
+  RUN_SETTLING,
+  RUN_UNRECORDED,
+  ranLine,
+  runKey,
+} from "./plan.tsx";
 import { statusLabel } from "~/lib/work.ts";
 import { ASSISTANT_WORDS, renderMarkdown } from "~/lib/markdown.ts";
 import { fmtCount, fmtDateTime, fmtDuration, fmtElapsed, fmtExact, fmtTime } from "~/lib/format.ts";
@@ -1028,21 +1036,24 @@ function useScopePage(turn: string): ScopePage | null {
  * browser: Needs your input while the run waits on the person (the app asking
  * to allow a step, or a hand-off), the live page with its still and a press
  * that brings the browser forward, and Used the browser, one row per action.
- * A change it prepared is its card, and how it ended is said by the engine's
- * record of its end where it made one, else in the turn's words.
+ * A change it prepared is its card. How it ended is said only where its
+ * plan step draws it, from the engine's record of its end and never the
+ * turn's own words: while the plan is read again it is being read, and a
+ * run that read records nothing of ended without a result, or stopped.
  */
 export function RunInStep({
   turn,
-  run,
+  ended,
   on,
   plans,
   inPlan = true,
 }: {
   turn: TurnView;
-  run: AssistantPlanRun | undefined;
+  /** The plan's record of its step's run, and whether the plan is still read for it. */
+  ended?: { record: AssistantPlanRun | undefined; pending: boolean };
   on: CardHandlers;
   plans: ThreadPlans | undefined;
-  /** Drawn in its plan step, which says how it ended; a site's run outside one says nothing of a step. */
+  /** A plan step's run, which draws the changes it prepared; a site's run leaves them to its answer. */
   inPlan?: boolean;
 }) {
   const live = isOpen(turn.phase);
@@ -1072,8 +1083,7 @@ export function RunInStep({
     return p !== null && p.scope !== "browser";
   });
   const waitsOn = asking.map(proposalOf).find((p) => p?.state === "proposed");
-  const recorded = run?.turn_id === turn.id ? run : undefined;
-  const words = turn.replies.at(-1)?.text.trim() ?? "";
+  const recorded = ended?.record?.turn_id === turn.id ? ended.record : undefined;
   const actions = rows.length === 1 ? "1 action" : `${rows.length} actions`;
   return (
     <span className="plan-card-run">
@@ -1130,27 +1140,36 @@ export function RunInStep({
             />
           ))
         : null}
-      {live || !inPlan ? null : ranLine(recorded) ? (
-        <Text variant="caption" tone="secondary" as="span">
-          {ranLine(recorded)}
-        </Text>
+      {live || !ended ? null : recorded ? (
+        ranLine(recorded) ? (
+          <Text variant="caption" tone="secondary" as="span">
+            {ranLine(recorded)}
+          </Text>
+        ) : (
+          <Callout variant="warning" title="Not done in your browser">
+            {recorded.said}
+          </Callout>
+        )
       ) : turn.refusal ? (
         <Callout variant="warning" title="Not started in your browser">
           {turn.refusal.sentence}
         </Callout>
+      ) : ended.pending ? (
+        <Text variant="caption" tone="secondary" as="span">
+          {RUN_SETTLING}
+        </Text>
       ) : turn.error ? (
-        <Callout variant="danger" title="Not done in your browser">
+        <Callout variant="danger" title="Stopped in your browser">
           {turn.error.message}
         </Callout>
       ) : turn.phase === "stopped" || turn.phase === "expired" ? (
         <Callout variant="neutral" title="Stopped in your browser">
-          {words || "Nothing more was done there. Press the step's button to start it again."}
+          Nothing more was done there.
         </Callout>
       ) : (
-        <Callout variant="warning" title="Not done in your browser">
-          {recorded?.said ??
-            (words || "The step needs you: do it here, or try it in your browser again.")}
-        </Callout>
+        <Text variant="caption" tone="secondary" as="span">
+          {RUN_UNRECORDED}
+        </Text>
       )}
     </span>
   );
@@ -1236,7 +1255,9 @@ export function CardBlock({
           on={on}
           proposals={plans?.proposals}
           runs={plans?.runs}
-          drawRun={(turn, run) => <RunInStep turn={turn} run={run} on={on} plans={plans} />}
+          drawRun={(turn, run, pending) => (
+            <RunInStep turn={turn} ended={{ record: run, pending }} on={on} plans={plans} />
+          )}
         />
       );
     }

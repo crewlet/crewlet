@@ -40,6 +40,7 @@ vi.mock("./session.ts", async (importOriginal) => ({
 const { Announcer } = await import("@crewlethq/ui");
 const { Router } = await import("~/app/router.tsx");
 const { CardBlock, threadPlansOf } = await import("./blocks.tsx");
+const { RUN_UNRECORDED } = await import("./plan.tsx");
 const { proposalMoved } = await import("./planFill.ts");
 const { clearSpotlight } = await import("../spotlight.ts");
 const { SpotlitFields } = await import("~/components/Spotlit.tsx");
@@ -2892,9 +2893,10 @@ test("a browser step whose run ended offers no press until the plan is read agai
 
 // A RUN THAT ENDED WHILE THE CARD WAS NOT DRAWN settles as one that ended
 // in view: a card drawn again (the drawer opened, the page come back) offers
-// no press until its first read is drawn; and a stopped plan settles nothing.
-// Mutation: settle only a run seen ending here, or settle a stopped plan's,
-// and this fails.
+// no press until its first read is drawn, then Try again where that read
+// records nothing of the run; and a stopped plan settles nothing. Mutation:
+// settle only a run seen ending here, or settle a stopped plan's, and this
+// fails.
 test("a run that ended unseen settles on the card's first read, and a stopped plan's never", async () => {
   let now = threeStepKeyPlan(0, "auto");
   const reads: (() => void)[] = [];
@@ -2916,7 +2918,7 @@ test("a run that ended unseen settles on the card's first read, and a stopped pl
     });
     expect(
       await within(stepItem("Make a new team key at Apple")).findByRole("button", {
-        name: "Continue",
+        name: "Try again",
       }),
     ).toBeTruthy();
     cleanup();
@@ -2927,6 +2929,143 @@ test("a run that ended unseen settles on the card's first read, and a stopped pl
     expect(screen.queryByText("Reading where the step stands…")).toBeNull();
     expect(stateOfStep("Make a new team key at Apple")).toBe("next");
   } finally {
+    removeDesktop();
+  }
+});
+
+/** The closing answer of a key step's run, as a model writes it: long, and in markdown. */
+const CLOSING =
+  "Made the key and downloaded it.\n\n**What's left:**\n- Hand the key to Crewlet\n- Check that its identity works";
+
+/** The key plan with its key step's run recorded as `outcome` for `turn`. */
+function recordedOn(turn: TurnView, outcome: "done" | "not_done", said: string): AssistantPlanCard {
+  const p = threeStepKeyPlan(outcome === "done" ? 1 : 0, "auto");
+  return {
+    ...p,
+    steps: p.steps.map((s) =>
+      s.id === "make-key" ? { ...s, run: { turn_id: turn.id, outcome, said, at: "" } } : s,
+    ),
+  };
+}
+
+/** Every piece of text drawn into the page while `watch` is out, and its end. */
+function drawnText(): { texts: string[]; stop: () => void } {
+  const texts: string[] = [];
+  const watch = new MutationObserver((records) => {
+    for (const r of records) {
+      if (r.type === "characterData") texts.push(r.target.textContent ?? "");
+      for (const n of r.addedNodes) texts.push(n.textContent ?? "");
+    }
+  });
+  watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+  return { texts, stop: () => watch.disconnect() };
+}
+
+// A RUN'S END SHOWS ONLY THE ENGINE'S VERDICT (ADR-0186): between a browser
+// run's end and the plan read carrying its record, the step says it is
+// reading where it stands, then Done once the record is drawn. No frame shows
+// a warning or the run's own closing words, though the read lands at once
+// and the answer is paced a phase behind. Mutation: draw the turn's words, or
+// a Not done, for a run with no record yet, and this fails.
+test("a run's end shows no warning and none of its words before the engine's record", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  let now = threeStepKeyPlan(0, "auto");
+  call.mockImplementation(async () => now);
+  installDesktop(["browser.begin", "file.taken", "file.get"]);
+  try {
+    const view = drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [
+      runTurn("make-key", "working"),
+    ]);
+    await wait(0);
+    const drawn = drawnText();
+    const ended = runTurn("make-key", "completed", [{}], CLOSING);
+    now = recordedOn(ended, "done", "Made the key.");
+    view.redraw([ended]);
+    await wait(0);
+    expect(
+      within(stepItem("Make a new team key at Apple")).getByText("Reading where the step stands…"),
+    ).toBeTruthy();
+    await wait(700);
+    drawn.stop();
+    expect(stateOfStep("Make a new team key at Apple")).toBe("done");
+    expect(screen.getByText("Done in your browser: Made the key.")).toBeTruthy();
+    expect(drawn.texts.filter((t) => /Not done|What's left|Made the key and/.test(t))).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// A RUN WHOSE RECORD NEVER COMES says so plainly once the plan read after its
+// end is drawn without one (a run that answered without ending its step, or
+// was cut short): a neutral line and Try again, never a warning and never the
+// run's words. A run the engine recorded not done says so in the record's
+// words. Mutation: fall back to the turn's words, or offer Continue, and this
+// fails.
+test("a run whose record never comes offers Try again with a neutral line, never its words", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  let now = threeStepKeyPlan(0, "auto");
+  call.mockImplementation(async () => now);
+  installDesktop(["browser.begin", "file.taken", "file.get"]);
+  try {
+    const view = drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [
+      runTurn("make-key", "working"),
+    ]);
+    await wait(0);
+    const drawn = drawnText();
+    const ended = runTurn("make-key", "completed", [{}], CLOSING);
+    view.redraw([ended]);
+    await wait(700);
+    const step = stepItem("Make a new team key at Apple");
+    expect(within(step).getByText(RUN_UNRECORDED)).toBeTruthy();
+    expect(within(step).getByRole("button", { name: "Try again" })).toBeTruthy();
+    // THE ENGINE'S RECORD, read later, is what the step says.
+    now = recordedOn(ended, "not_done", "No file came from the browser, so the step is not done.");
+    await act(async () => {
+      for (const t of turnDone) t();
+    });
+    await wait(700);
+    drawn.stop();
+    expect(within(stepItem("Make a new team key at Apple")).getByText("Not done in your browser"));
+    expect(
+      screen.getByText("No file came from the browser, so the step is not done."),
+    ).toBeTruthy();
+    expect(drawn.texts.filter((t) => /What's left|Made the key and/.test(t))).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// A RUN CUT SHORT, OR ENDED ON AN ERROR, with no record says so in the
+// dashboard's own words: Stopped, never Not done, never the run's words.
+// Mutation: draw a stopped run's words, or title an error Not done, and this
+// fails.
+test("a run stopped or ended on an error is said as stopped, in the dashboard's words", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const now = threeStepKeyPlan(0, "auto");
+  call.mockImplementation(async () => now);
+  installDesktop(["browser.begin", "file.taken", "file.get"]);
+  try {
+    for (const ended of [
+      runTurn("make-key", "stopped", [{}], CLOSING),
+      {
+        ...runTurn("make-key", "failed", [{}], CLOSING),
+        error: { code: "internal", message: "The run could not reach the model." },
+      },
+    ] as TurnView[]) {
+      drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [ended]);
+      await wait(700);
+      const step = stepItem("Make a new team key at Apple");
+      expect(within(step).getByText("Stopped in your browser")).toBeTruthy();
+      expect(within(step).queryByText(/Not done|What's left|Made the key and/)).toBeNull();
+      cleanup();
+    }
+  } finally {
+    vi.useRealTimers();
     removeDesktop();
   }
 });

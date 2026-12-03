@@ -251,7 +251,10 @@ const WATCHING = "Waiting for this to be done. Crewlet checks again on its own."
 const CHECKING = "Checking the latest status…";
 
 /** What a step whose browser run ended says until the plan is read again. */
-const SETTLING = "Reading where the step stands…";
+export const RUN_SETTLING = "Reading where the step stands…";
+
+/** What a step's browser run says that ended with no record of how, once the plan was read again. */
+export const RUN_UNRECORDED = "The run in your browser ended without a result for this step.";
 
 /** What a key step says while the app has not said what it holds. */
 const LOOKING = "Looking for the key in the Crewlet app…";
@@ -406,8 +409,11 @@ export function Plan({
   proposals?: ReadonlyMap<string, AssistantProposalCard>;
   /** The thread's newest browser run of each step, by [runKey]. */
   runs?: ReadonlyMap<string, TurnView>;
-  /** Draws a step's browser run inside the step, with how the engine recorded its end. */
-  drawRun?: (turn: TurnView, run: AssistantPlanRun | undefined) => ReactNode;
+  /**
+   * Draws a step's browser run inside the step, with how the engine recorded
+   * its end, and whether that is still being read ([RUN_SETTLING]).
+   */
+  drawRun?: (turn: TurnView, run: AssistantPlanRun | undefined, pending: boolean) => ReactNode;
 }) {
   const [plan, setPlan] = useState(card);
   const [local, setLocal] = useState<Local>(null);
@@ -984,26 +990,26 @@ export function Plan({
     const run = runOf(s);
     return run !== undefined && isOpen(run.phase);
   };
-  /**
-   * Whether step `s`'s browser run ended and this view has drawn no read
-   * since that records it: the step is the runner's meanwhile, offering no
-   * press, as it is after a remount. Derived as drawn, so no frame shows the
-   * press first; a stopped plan settles nothing.
-   */
-  const settling = (s: AssistantPlanStep): boolean => {
+  /** Whether step `s`'s browser run ended with no record of it on the plan as drawn. */
+  const unrecorded = (s: AssistantPlanStep): boolean => {
     const run = runOf(s);
-    return (
-      auto &&
-      !plan.stopped &&
-      run !== undefined &&
-      !isOpen(run.phase) &&
-      s.run?.turn_id !== run.id &&
-      !settled.has(run.id)
-    );
+    return run !== undefined && !isOpen(run.phase) && s.run?.turn_id !== run.id;
   };
+  /**
+   * Whether step `s`'s run ended unrecorded and this view has drawn no read
+   * since: how it ended is not known here yet, so its block says so and
+   * nothing else ([RUN_SETTLING]), as it is after a remount.
+   */
+  const pending = (s: AssistantPlanStep): boolean => unrecorded(s) && !settled.has(runOf(s)!.id);
+  /**
+   * Whether a pending run's step is the runner's meanwhile, offering no
+   * press. Derived as drawn, so no frame shows the press first; a stopped
+   * plan settles nothing.
+   */
+  const settling = (s: AssistantPlanStep): boolean => auto && !plan.stopped && pending(s);
   /** What the runner says it does on step `s` now, its own line or a run's settling. */
   const lineOf = (s: AssistantPlanStep): string | undefined =>
-    busyOf(plan.plan_id, s.id) ?? (settling(s) ? SETTLING : undefined);
+    busyOf(plan.plan_id, s.id) ?? (settling(s) ? RUN_SETTLING : undefined);
   const identityOf = (s: AssistantPlanStep) =>
     plan.steps.find((f) => f.browser?.upload === s.id)?.browser?.identity ?? null;
   /**
@@ -1084,7 +1090,7 @@ export function Plan({
   };
   const runIn = (s: AssistantPlanStep) => {
     const run = runOf(s);
-    return run && drawRun ? drawRun(run, s.run) : undefined;
+    return run && drawRun ? drawRun(run, s.run, pending(s)) : undefined;
   };
   /**
    * Whether step `s` waits for the person's press before the runner works
@@ -1193,14 +1199,19 @@ export function Plan({
     },
   );
 
-  // A BROWSER RUN THAT ENDED settles once a read after it is drawn ([settling]).
-  const settlingRun = current && settling(current) ? runOf(current)!.id : null;
+  // A BROWSER RUN THAT ENDED settles once a read after it is drawn
+  // ([pending]): a record the engine made before the run ended is on that
+  // read, so one missing there is never coming.
+  const pendingRuns = plan.steps
+    .filter(pending)
+    .map((s) => runOf(s)!.id)
+    .join(" ");
   useEffect(() => {
-    if (settlingRun === null) return;
+    if (pendingRuns === "") return;
     void reload().then(() => {
-      if (alive.current) setSettled((was) => new Set(was).add(settlingRun));
+      if (alive.current) setSettled((was) => new Set([...was, ...pendingRuns.split(" ")]));
     });
-  }, [settlingRun, reload]);
+  }, [pendingRuns, reload]);
 
   // THE STEP UNDER WAY STAYS IN VIEW: followed only when it changes, never on
   // the card's first draw, so the person's own scrolling is never fought.
@@ -1299,12 +1310,14 @@ export function Plan({
       return undefined;
     }
     const failed = failedOf(plan.plan_id, s.id);
-    // TRY AGAIN where what ran came back undone; CONTINUE where nothing ran in
-    // this view or something else made the step current again.
-    const undone = s.run?.outcome === "not_done";
+    // TRY AGAIN where what ran came back undone or ended with no record;
+    // CONTINUE where nothing ran in this view or something else made the step
+    // current again.
+    const undone = s.run?.outcome === "not_done" || (unrecorded(s) && !pending(s));
     return {
       act,
-      busy: lineOf(s),
+      // A RUN'S SETTLING IS SAID IN ITS BLOCK, which says how it ended.
+      busy: busyOf(plan.plan_id, s.id),
       checking: local?.step === s.id && local.state === "checking",
       wayOut: confirmed.step === s.id && watchedLong(confirmed.looks),
       failed,
