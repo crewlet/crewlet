@@ -157,9 +157,12 @@
 // [proposal.BrowserClaimWindow], and resumed by the tab's report, the page
 // fenced as a browser page at external trust. A file the
 // step downloads reaches the model by name only. The turn's record names its
-// plan step, so the drawer draws the run inside it; browser_end's outcome is
-// recorded on the plan's state once validated (settleRun), and an answer that
-// leaves the step open is sent back once (reviewBrowser). A plan stopped or
+// plan step, so the drawer draws the run inside it; browser_end's outcome
+// (done, not done or already so, on the step's own goal) is recorded on the
+// plan's state once validated (settleRun: a step that brings a file is decided
+// by whether one came), and an answer that leaves the step open is sent back
+// once (reviewBrowser). A goal plan's run may adjust the rest of its plan
+// (adjust_plan, [plan.Adjust]), recorded as a revision is. A plan stopped or
 // switched to Walk me through it ends its run in progress (endRuns), and a
 // segment that resumes on it anyway is offered no browser (runOver). The model
 // is told what a running plan is doing or waiting for ([plan.Next]), never a
