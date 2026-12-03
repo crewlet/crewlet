@@ -652,6 +652,9 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		tools = append(tools, catalog.OpenTool())
 	}
 	earlier := historyEntries(history, ts.Person)
+	if browser != nil {
+		earlier = withoutRuns(earlier, browser.Earlier)
+	}
 	t.used(historyApps(earlier))
 	summary := summaryOf(history, ts.Person)
 	if summary != nil {
@@ -834,7 +837,7 @@ func historyEntries(t assistantdomain.Transcript, reader iam.Principal) []histor
 	out := make([]historyEntry, 0, len(t.Messages))
 	for _, m := range t.Messages {
 		m = shownMessage(m, reader)
-		out = append(out, historyEntry{Role: m.Role, Text: m.Text, Cards: summaries[m.ID],
+		out = append(out, historyEntry{Turn: m.Turn, Role: m.Role, Text: m.Text, Cards: summaries[m.ID],
 			Apps: append(slices.Clone(m.Apps), apps[m.ID]...)})
 	}
 	return out

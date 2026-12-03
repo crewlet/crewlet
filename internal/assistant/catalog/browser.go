@@ -310,8 +310,11 @@ var browserTools = sync.OnceValues(func() ([]Tool, error) {
 				"is to make and download a file is done once that file is downloaded, whatever " +
 				"the next step does with it. done: the step did its goal. already: the page shows " +
 				"its goal already met (nothing to revoke, the setting already on), so nothing was " +
-				"done; never for a step that makes and downloads a file. not_done: anything else " +
-				"(a refusal, a sign-in left, an error). said is one plain sentence with no " +
+				"done; never for a step that makes and downloads a file. not_done: something you saw " +
+				"blocks it (a refusal, a sign-in left, the vendor's error, a choice only the person " +
+				"can make), never a guess about what might happen; a key made earlier that now " +
+				"shows revoked is a reason to make a new one, not to stop. Read the page before " +
+				"ending, since it may have changed. said is one plain sentence with no " +
 				"formatting: what was done (\"Key ABC123 made and downloaded\"), what was already " +
 				"so, or what the step still needs. No browser tool is offered after it.",
 			schema: object([]string{"outcome", "said"}, map[string]*schema{

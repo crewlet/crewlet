@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/authz"
@@ -288,6 +290,8 @@ type promptInput struct {
 
 // historyEntry is one earlier message as a turn re-reads it.
 type historyEntry struct {
+	// Turn is the turn that wrote the message.
+	Turn uuid.UUID
 	Role wire.MessageRole
 	Text string
 	// Apps are the apps what the entry says was read through: its
