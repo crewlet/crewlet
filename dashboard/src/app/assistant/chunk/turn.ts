@@ -214,7 +214,7 @@ export interface TurnView {
    * inside that step, never as a question of the person's.
    */
   browser?: AssistantTurnBrowser;
-  /** A plan's own question (its runner preparing a change), never the person's words. */
+  /** A plan's own question (its runner asking for a step), never the person's words. */
   fromPlan?: boolean;
 }
 
@@ -595,6 +595,9 @@ function fromTranscript(transcript: AssistantTranscript): TurnView[] {
         refusal: null,
         stopping: false,
         ...(ended?.browser ? { browser: ended.browser } : {}),
+        // THE PLAN'S OWN QUESTION, as the engine recorded it: drawn as the
+        // plan's after a reload and in every other view, never as the person's.
+        ...(ended?.asked ? { fromPlan: true } : {}),
       };
       turns.set(message.turn_id, turn);
     }

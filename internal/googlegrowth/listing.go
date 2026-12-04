@@ -46,52 +46,62 @@ func listingOf(listed []Listed) Listing {
 	return out
 }
 
+// unlisted is why a listing found nothing, in a person's words, "" where it
+// answered; unanswered marks a vendor that did not answer just now
+// ([seataccess.Options.ScopeUnanswered]).
+type unlisted struct {
+	why        string
+	unanswered bool
+}
+
 // readerListing is what the company's reader sees at the product, and why
-// nothing could be listed in a person's words ("" where it was). A product
-// with no listing lists nothing and says nothing.
+// nothing could be listed. A product with no listing lists nothing and says
+// nothing; a session with no token issuer asks nothing, so it lists nothing
+// it read ([listedOptions]).
 func (v SeatAccess) readerListing(ctx context.Context, c *config.Company, tokens seataccess.IssuedTokens,
-	send *googleauth.Transport) ([]Listed, string) {
+	send *googleauth.Transport) ([]Listed, unlisted) {
 	if v.List == nil || tokens == nil {
-		return nil, ""
+		return nil, unlisted{}
 	}
 	entries := v.Identity().Entries
 	token, err := tokens.ReaderToken(ctx, v.Product)
 	stage, _ := errors.AsType[*googleauth.StageError](err)
 	switch status := googleauth.Status(err); {
 	case errors.Is(err, seataccess.ErrNotIssued):
-		return nil, "Connect Google Cloud so Crewlet's company reader can list your " + entries + "."
+		return nil, unlisted{why: "Connect Google Cloud so Crewlet's company reader can list your " + entries + "."}
 	case stage != nil && stage.Stage == googleauth.StageFederation:
-		return nil, "Crewlet cannot sign in through the Google Cloud connection, so it cannot list your " +
-			entries + "; Google Cloud's page says why."
+		return nil, unlisted{why: "Crewlet cannot sign in through the Google Cloud connection, so it cannot " +
+			"list your " + entries + "; Google Cloud's page says why."}
 	case stage != nil || status == http.StatusForbidden || status == http.StatusNotFound:
-		return nil, "Crewlet cannot act as the company reader yet, so it cannot list your " + entries + "."
+		return nil, unlisted{why: "Crewlet cannot act as the company reader yet, so it cannot list your " +
+			entries + "."}
 	case err != nil:
-		return nil, "Google did not answer the company reader's sign-in, so your " + entries +
-			" are not listed now; Crewlet asks again shortly."
+		return nil, unlisted{why: "Google did not answer the company reader's sign-in, so your " + entries +
+			" are not listed now; Crewlet asks again shortly.", unanswered: true}
 	}
 	listed, err := v.List(ctx, Lister{Company: c, Token: token, Send: send})
 	return listed, listingRefused(err, v.Name, entries, "the company reader")
 }
 
-// listingRefused is why a listing as who found nothing, in a person's words;
-// "" where it answered.
-func listingRefused(err error, product, entries, who string) string {
+// listingRefused is why a listing as who found nothing; none where it answered.
+func listingRefused(err error, product, entries, who string) unlisted {
 	switch status := googleauth.Status(err); {
 	case err == nil:
-		return ""
+		return unlisted{}
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return product + " does not let " + who + " list your " + entries + " yet."
+		return unlisted{why: product + " does not let " + who + " list your " + entries + " yet."}
 	}
-	return product + " did not answer the listing, so your " + entries + " are not listed now; Crewlet asks " +
-		"again shortly."
+	return unlisted{why: product + " did not answer the listing, so your " + entries + " are not listed now; " +
+		"Crewlet asks again shortly.", unanswered: true}
 }
 
-// options is the lane's offer with what the company's reader lists.
+// options is the lane's offer with what the company's reader lists: read
+// only where the product lists and the session can ask as the reader.
 func (v SeatAccess) options(ctx context.Context, lane seataccess.Lane, c *config.Company,
 	tokens seataccess.IssuedTokens, send *googleauth.Transport) seataccess.Options {
 	out := seataccess.Options{Lane: lane, Levels: v.Levels(), ScopeTyped: v.Typed}
 	listed, why := v.readerListing(ctx, c, tokens, send)
-	return listedOptions(out, v.List != nil, listed, why)
+	return listedOptions(out, v.List != nil && tokens != nil, listed, why)
 }
 
 // GrantOptions is a consent product's lane offer (AdMob, AdSense): its levels
@@ -104,11 +114,11 @@ func GrantOptions(ctx context.Context, g Granted, tokens seataccess.IssuedTokens
 	token, err := tokens.AdminToken(ctx, g.Product)
 	switch {
 	case errors.Is(err, seataccess.ErrNotIssued):
-		return listedOptions(out, true, nil, "Sign in with Google on "+g.Name+"'s Settings tab so Crewlet can "+
-			"list your "+g.Entries+".")
+		return listedOptions(out, true, nil, unlisted{why: "Sign in with Google on " + g.Name + "'s Settings " +
+			"tab so Crewlet can list your " + g.Entries + "."})
 	case err != nil:
-		return listedOptions(out, true, nil, "Google did not answer the company's sign-in for "+g.Name+", so "+
-			"your "+g.Entries+" are not listed now; Crewlet asks again shortly.")
+		return listedOptions(out, true, nil, unlisted{why: "Google did not answer the company's sign-in for " +
+			g.Name + ", so your " + g.Entries + " are not listed now; Crewlet asks again shortly.", unanswered: true})
 	}
 	listed, err := g.List(ctx, Lister{Token: token, Send: googleauth.NewTransport(g.HTTP)})
 	return listedOptions(out, true, listed, listingRefused(err, g.Name, g.Entries, "the company's sign-in"))
@@ -130,8 +140,8 @@ type Granted struct {
 // listedOptions is out with listed as a picker offers it: each entry by its
 // name, grouped under what holds it, and why nothing was listed where
 // nothing could be. lists is whether the product lists at all.
-func listedOptions(out seataccess.Options, lists bool, listed []Listed, why string) seataccess.Options {
-	out.ScopeUnlisted = why
+func listedOptions(out seataccess.Options, lists bool, listed []Listed, why unlisted) seataccess.Options {
+	out.ScopeUnlisted, out.ScopeUnanswered = why.why, why.unanswered
 	for _, l := range listed {
 		out.Scope = append(out.Scope, l.ID)
 		if l.Name != "" && l.Name != l.ID {
@@ -147,6 +157,6 @@ func listedOptions(out seataccess.Options, lists bool, listed []Listed, why stri
 			out.ScopeGroups[l.ID] = group
 		}
 	}
-	out.ScopeLive = lists && why == ""
+	out.ScopeLive = lists && why.why == ""
 	return out
 }

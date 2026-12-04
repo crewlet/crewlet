@@ -264,6 +264,12 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 				Message: uuid.New().String(), Role: wire.RoleAssistant, TextSealed: "sealed-text",
 				Outside: "api_answer",
 			})
+	case "TurnOpened.Asked":
+		return rawRecordAt(0, assistantdomain.KindConversation, "carrying", "suite", "carrying",
+			assistantdomain.OpTurnOpened, assistantdomain.TurnOpened{
+				Turn: "turn", Owner: "suite", Seq: 1,
+				Asked: &wire.TurnAsked{PlanID: uuid.New(), Step: "invite", Act: wire.PlanActMissing},
+			})
 	}
 	return nil, fmt.Errorf("no suite record carries %s: add one here with its row", field.Name)
 }

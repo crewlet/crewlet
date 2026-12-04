@@ -203,6 +203,13 @@ type PlanStep struct {
 	// not been asked to take again since (ADR-0186): any tab runs that act
 	// again only after the person's own press on the step.
 	Claim *PlanClaim `json:"claim,omitempty"`
+	// Presses counts the presses recorded that asked the runner for the step
+	// again: the person's Continue or Try again on the card, Let Ask Crewlet
+	// do it on the step under way, or the same asked of Ask Crewlet in the
+	// chat. A tab follows a press it did not make from the count rising, and a
+	// press since the step's last run ([PlanRun.Presses]) asks for one more
+	// run of a step a check refuted (ADR-0186).
+	Presses int `json:"presses,omitempty"` //wiregate:absent-is-zero no press asked for the step
 }
 
 // PlanClaim is one runner act a tab takes on a step of a running plan: the
@@ -265,7 +272,8 @@ var PlanAskQuestions = sync.OnceValue(func() map[PlanAct]string {
 		PlanActAsk: "Do this plan step for my goal: prepare its change, or ask me one question " +
 			"where my goal does not settle it.",
 		PlanActMissing: "This plan step was done in my browser, but Crewlet's check since still " +
-			"reads it missing. Ask me one question, with the recommended option first, on how to go on.",
+			"reads it missing. Tell me the one thing that blocks it, from what the last run found, " +
+			"and what fixes it.",
 		PlanActUnconfirmed: "Crewlet has checked this plan step for " +
 			strconv.Itoa(int(PlanWatchAskAfter.Minutes())) + " minutes and still cannot confirm it. " +
 			"Ask me one question, with the recommended option first, on how to go on.",
@@ -291,6 +299,16 @@ func (c PlanClaim) Validate() error {
 // no question of the person's own.
 type PlanStepRequest struct {
 	CardID uuid.UUID `json:"card_id"`
+	Step   string    `json:"step"`
+	Act    PlanAct   `json:"act"`
+}
+
+// TurnAsked is the plan step a turn's question asked about in the engine's
+// words ([PlanStepRequest]): the plan asked it, never the person, so the drawer
+// and every later turn read that question as the plan's, and it moves no plan
+// (ADR-0186).
+type TurnAsked struct {
+	PlanID uuid.UUID `json:"plan_id"`
 	Step   string    `json:"step"`
 	Act    PlanAct   `json:"act"`
 }

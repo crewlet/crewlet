@@ -179,7 +179,14 @@
 // A done step is made current again by the plan's reopen move ([plan.Reopen]),
 // the person's "Do it again" or the model's plan_reopen on a question whose
 // turn has read no outside text and is told no plan that outside text shaped
-// (reopenPlanStep), through one path (movePlan).
+// (reopenPlanStep), through one path (movePlan). The person's other presses
+// are made from the chat with plan_move under the same gate ([movable],
+// movedByPerson), plus the press's own refusals there (chatRefusal). A
+// question the plan asked (a run, or a plan_step question) is recorded with
+// its step on the turn and told to later turns as the plan's (plansOwn), so it
+// never moves the plan. Each press that asks for a step again is counted on
+// the plan, and a run ends stamped with the count ([plan.PressedSinceRun]),
+// which is how a press from the chat reaches the tab's runner.
 //
 // # A site the person allows, outside a plan step (ADR-0187)
 //

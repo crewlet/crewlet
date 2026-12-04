@@ -24,7 +24,7 @@ import (
 //   - 1: every shape; 2: conversation_summarized; 3: conversation_planned.
 //   - 4: proposal_created of a browser call (ADR-0186), a scope older builds skip.
 //   - 5: turn_opened naming the plan step a browser turn works.
-//   - 6: message_recorded naming the outside text an answer was written after.
+//   - 6: message_recorded's outside text, and turn_opened's plan question.
 const RecordVersion = 6
 
 // baseRecordVersion is version 1, the base format. A reanchor's generation and
@@ -50,6 +50,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: "TurnOpened.Browser", Since: 5, Op: string(OpTurnOpened), Path: []string{"mutation", "browser"}},
 	{Name: "MessageRecorded.Outside", Since: 6, Op: string(OpMessageRecorded),
 		Path: []string{"mutation", "outside"}},
+	{Name: "TurnOpened.Asked", Since: 6, Op: string(OpTurnOpened), Path: []string{"mutation", "asked"}},
 }
 
 // VersionedFields is the table, for the conformance suite.

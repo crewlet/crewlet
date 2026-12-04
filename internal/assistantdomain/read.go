@@ -210,6 +210,9 @@ type Turn struct {
 	// Browser is the plan step the turn worked in the person's desktop
 	// browser, nil for any other turn.
 	Browser *wire.TurnBrowser
+	// Asked is the plan step the turn's question asked about in the engine's
+	// words, nil for a question the person wrote.
+	Asked *wire.TurnAsked
 }
 
 // Message is one message, opened.
@@ -944,7 +947,8 @@ func eachRow(ctx context.Context, tx *sql.Tx, query string, args []any,
 // order.
 const turnColumns = `id, conversation_id, owner_id, seq, state, node, started_at,
 	ended_at, prompt_version, model, provider_key, steps, input_tokens, output_tokens,
-	cache_read, error_code, trace_id, page_title_sealed, page_screen, browser_plan, browser_step`
+	cache_read, error_code, trace_id, page_title_sealed, page_screen, browser_plan, browser_step,
+	asked_plan, asked_step, asked_act`
 
 // scanTurn reads one turn.
 func (r *Reader) scanTurn(row rowScanner) (Turn, error) {
@@ -954,11 +958,12 @@ func (r *Reader) scanTurn(row rowScanner) (Turn, error) {
 		started, ended                 int64
 		pageTitle, pageScreen          string
 		browserPlan, browserStep       string
+		askedPlan, askedStep, askedAct string
 	)
 	if err := row.Scan(&id, &conversation, &owner, &t.Seq, &state, &t.Node, &started,
 		&ended, &t.PromptVersion, &t.Model, &t.ProviderKey, &t.Steps, &t.InputTokens,
 		&t.OutputTokens, &t.CacheRead, &t.ErrorCode, &t.TraceID, &pageTitle,
-		&pageScreen, &browserPlan, &browserStep); err != nil {
+		&pageScreen, &browserPlan, &browserStep, &askedPlan, &askedStep, &askedAct); err != nil {
 		return Turn{}, err
 	}
 	if browserPlan != "" {
@@ -967,6 +972,13 @@ func (r *Reader) scanTurn(row rowScanner) (Turn, error) {
 			return Turn{}, fmt.Errorf("assistantdomain: turn %s's browser plan: %w", id, err)
 		}
 		t.Browser = &wire.TurnBrowser{PlanID: plan, Step: browserStep}
+	}
+	if askedPlan != "" {
+		plan, err := uuid.Parse(askedPlan)
+		if err != nil {
+			return Turn{}, fmt.Errorf("assistantdomain: turn %s's asked plan: %w", id, err)
+		}
+		t.Asked = &wire.TurnAsked{PlanID: plan, Step: askedStep, Act: wire.PlanAct(askedAct)}
 	}
 	var err error
 	if t.ID, t.Conversation, t.Owner, err = parseThree(id, conversation, owner); err != nil {

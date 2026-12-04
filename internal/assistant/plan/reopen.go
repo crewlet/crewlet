@@ -75,6 +75,7 @@ func PruneMarks(card wire.PlanCard, st *assistantdomain.PlanState) {
 	maps.DeleteFunc(st.Reopened, func(id string, _ int) bool { return on(id) })
 	maps.DeleteFunc(st.CheckedAt, func(id string, _ string) bool { return on(id) })
 	maps.DeleteFunc(st.Claims, func(id string, _ wire.PlanClaim) bool { return on(id) })
+	maps.DeleteFunc(st.Presses, func(id string, _ int) bool { return on(id) })
 	st.AwaitPress = slices.DeleteFunc(st.AwaitPress, on)
 }
 
@@ -92,6 +93,7 @@ func ForgetSteps(st *assistantdomain.PlanState, steps ...string) {
 		delete(st.Reopened, id)
 		delete(st.CheckedAt, id)
 		delete(st.Claims, id)
+		delete(st.Presses, id)
 	}
 	st.Skipped = slices.DeleteFunc(st.Skipped, gone)
 	st.NotNeeded = slices.DeleteFunc(st.NotNeeded, gone)
@@ -138,11 +140,24 @@ func Choose(st *assistantdomain.PlanState, mode wire.PlanMode, seen int) {
 	}
 }
 
-// Press is the person's Continue or Try again on step: its mark is cleared
-// ([Release]) and so is its claim, so the runner may take its act once more.
+// Press is a press that asks the runner for step again (the person's Continue
+// or Try again, from the card or asked of Ask Crewlet in the chat): its mark
+// is cleared ([Release]) and so is its claim, so the runner may take its act
+// once more, and the press is counted, so every tab of the person's follows
+// it ([wire.PlanStep.Presses]).
 func Press(st *assistantdomain.PlanState, step string) {
 	Release(st, step)
 	delete(st.Claims, step)
+	if st.Presses == nil {
+		st.Presses = map[string]int{}
+	}
+	st.Presses[step]++
+}
+
+// PressedSinceRun reports whether a press asked for s since its latest run in
+// the browser ended: one more run of a step a check refuted.
+func PressedSinceRun(s wire.PlanStep) bool {
+	return s.Run != nil && s.Presses > s.Run.Presses
 }
 
 // Claim records c as step's claim on st, and drops the claim of every step
@@ -179,6 +194,7 @@ func CloneState(state assistantdomain.PlanState) assistantdomain.PlanState {
 	out.CheckedAt = maps.Clone(state.CheckedAt)
 	out.AwaitPress = slices.Clone(state.AwaitPress)
 	out.Claims = maps.Clone(state.Claims)
+	out.Presses = maps.Clone(state.Presses)
 	out.Extra = maps.Clone(state.Extra)
 	return out
 }

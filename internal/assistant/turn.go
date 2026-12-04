@@ -125,8 +125,12 @@ type turn struct {
 	// question is the person's own question for this turn, the only words
 	// that may ask for a place to open by itself ([askedToOpen]); "" where a
 	// card offered it ([suggested]); opened is whether a card already did.
+	// plansOwn is a question the plan asked in the engine's words (a step's
+	// run, [wire.TurnAsked]), recorded on the turn's row: question is then "",
+	// and the turn moves no plan.
 	question string
 	opened   bool
+	plansOwn bool
 	model    string
 	provider string
 	// fleet is the LLM fleet's decision record of provider, where one
@@ -173,12 +177,20 @@ type turn struct {
 	// offered again.
 	opening  string
 	declined bool
+	// moves is plan_move offered on the turn's first segment ([movable]);
+	// the plan's wording names it only while no outside text has reached the
+	// turn, since the move refuses from then on.
+	moves bool
 }
 
 // asked is what this turn's question says about where the person works card
-// from ([plan.Asked]).
+// from, and the move tool while it may move card ([plan.Asked]).
 func (t *turn) asked(card wire.PlanCard) plan.Asked {
-	return askedOf(t.desktop, t.held, card)
+	at := askedOf(t.desktop, t.held, card)
+	if t.moves && movable(t.taint() == "", &card) {
+		at.Move = catalog.PlanMoveTool
+	}
+	return at
 }
 
 // askedOf is [plan.Asked] for card, from the app and the held files a

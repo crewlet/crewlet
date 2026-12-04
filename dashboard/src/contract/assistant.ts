@@ -902,6 +902,12 @@ export interface AssistantPlanStep {
    * person's own press on the step.
    */
   claim?: AssistantPlanClaim;
+  /**
+   * The presses recorded that asked the runner for the step again (the card's
+   * Continue or Try again, or the same asked in the chat): a tab follows a
+   * press it did not make from the count rising.
+   */
+  presses?: number;
 }
 
 /** A one-shot act of the plan runner on a step. */
@@ -951,6 +957,8 @@ export interface AssistantPlanRun {
   replaces?: string;
   /** Which run of the step since it was last made current this was, from 1. */
   attempt: number;
+  /** The step's `presses` when the run ended: a press since asks for one more run of a refuted step. */
+  presses?: number;
 }
 
 /** How a browser run ended its step: done, not done, or found already so. */
@@ -1253,7 +1261,7 @@ export const ASSISTANT_PLAN_ASK_QUESTIONS: Readonly<Record<AssistantPlanAsk, str
   fill: "Do this setup step with the value the plan filled in.",
   ask: "Do this plan step for my goal: prepare its change, or ask me one question where my goal does not settle it.",
   missing:
-    "This plan step was done in my browser, but Crewlet's check since still reads it missing. Ask me one question, with the recommended option first, on how to go on.",
+    "This plan step was done in my browser, but Crewlet's check since still reads it missing. Tell me the one thing that blocks it, from what the last run found, and what fixes it.",
   unconfirmed:
     "Crewlet has checked this plan step for 10 minutes and still cannot confirm it. Ask me one question, with the recommended option first, on how to go on.",
 };
@@ -1405,6 +1413,15 @@ interface AssistantTurnOutcome {
   error?: AssistantErrorEvent;
   /** The plan step the turn worked in the desktop browser, drawn inside that step. */
   browser?: AssistantTurnBrowser;
+  /** The plan step the plan's own question asked about: the turn's question is the plan's, never the person's. */
+  asked?: AssistantTurnAsked;
+}
+
+/** The plan step a turn's question asked about in the engine's words (`plan_step`). */
+interface AssistantTurnAsked {
+  plan_id: string;
+  step: string;
+  act: AssistantPlanAsk;
 }
 
 /** One message in a transcript. */

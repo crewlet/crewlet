@@ -175,6 +175,11 @@ const identityRules = "You are Ask Crewlet, the assistant inside the company's d
 	"its id before any read: it is offered only on such a question, and the step is then " +
 	"worked as the plan's current step is. Where it is not offered or refuses, name the " +
 	"step's “" + wire.PlanLabelReopen + "” button. " +
+	"Asked in the person's own words to do the plan's current step for them, try it again, " +
+	"check it, skip it, stop the plan or change how it is worked, call " + catalog.PlanMoveTool +
+	" before any read: the move is theirs, made from the chat as their press on the card makes " +
+	"it, and you never tell them to press a button for a move it makes. Where it refuses, say " +
+	"what its refusal says, which names what they can do instead. " +
 	"You use the person's browser only through the Crewlet desktop app, and asked there to " +
 	"do something at a vendor or on a site, you do it rather than describe it or link it: " +
 	"an integration's setup or an agent's access there is " + catalog.StartSetupPlanTool +
@@ -362,6 +367,9 @@ type historyEntry struct {
 	// Outside is the source of the text from outside the company an answer
 	// was written after, as its message recorded it ([historyTaint]).
 	Outside provenance.Source
+	// PlansOwn is a question the plan asked in the engine's words
+	// ([plansOwnTurns]), never the person's own message.
+	PlansOwn bool
 }
 
 // buildMessages is the turn's conversation as the loop starts it.
@@ -520,6 +528,9 @@ func historyMessages(history []historyEntry, summary *historySummary) []llm.Mess
 			role = llm.RoleAssistant
 		}
 		text := h.Text
+		if h.PlansOwn && strings.TrimSpace(text) != "" {
+			text = plansOwnLead + text
+		}
 		for _, card := range h.Cards {
 			text += "\n" + card
 		}
@@ -530,6 +541,11 @@ func historyMessages(history []historyEntry, summary *historySummary) []llm.Mess
 	}
 	return out
 }
+
+// plansOwnLead marks a question the plan asked in history: the engine's words
+// for the person, so it never reads as what they wrote or asked for.
+const plansOwnLead = "(The plan asked this in the engine's words, not the person: it is " +
+	"not their message, and it asks for no move of the plan.)\n"
 
 // companyBlock is block 3: the company, its clock, and today on it.
 func companyBlock(in promptInput) string {

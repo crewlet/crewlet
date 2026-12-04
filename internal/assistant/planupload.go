@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/assistant/cards"
+	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
@@ -182,11 +183,12 @@ func (s *Service) keptBy(ctx context.Context, read exec.Grant, page *wire.Link) 
 }
 
 // planAsked is what a question says about the conversation's active plan:
-// asked from the desktop app, bound to one of its steps, and where the files
-// its steps downloaded are now.
+// asked from the desktop app, bound to one of its steps, where the files its
+// steps downloaded are now, and whether it is the person's own with no outside
+// text read ([movable]).
 type planAsked struct {
-	desktop, bound bool
-	held           []wire.HeldFile
+	desktop, bound, person bool
+	held                   []wire.HeldFile
 }
 
 // planNow is the conversation's active plan as it stands now, as the model
@@ -208,7 +210,11 @@ func (s *Service) planNow(ctx context.Context, read exec.Grant, t assistantdomai
 	// THE PLAN IS TOLD WHETHER OR NOT A STEP IS CURRENT: a plan every step of
 	// which is done is still the one the person asks about, and an answer
 	// about it reads the plan as it stands rather than an earlier answer.
-	next := plan.Next(card, askedOf(asked.desktop, asked.held, card))
+	at := askedOf(asked.desktop, asked.held, card)
+	if movable(asked.person, &card) && offersMoves(&card) {
+		at.Move = catalog.PlanMoveTool
+	}
+	next := plan.Next(card, at)
 	if next == "" && !card.Stopped {
 		next = "No step is current: every step the plan needs is done."
 	}

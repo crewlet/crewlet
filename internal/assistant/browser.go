@@ -79,6 +79,10 @@ type browserScope struct {
 	// it: a retry is told only these, never what those runs said.
 	Earlier []uuid.UUID         `json:"-"`
 	Last    wire.PlanRunOutcome `json:"-"`
+	// Refuted says Crewlet's check after the last run read the step missing
+	// though that run ended it done or already so ([plan.Refuted]): this run
+	// looks again for why, and ends naming what it found.
+	Refuted bool `json:"-"`
 	// Adjusts counts the run's adjust_plan calls across its segments, held
 	// to [plan.MaxRevisionsPerTurn] as one turn's revisions are; Read says a
 	// read of the page answered in this run, which an already so rests on.
@@ -205,7 +209,7 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 	}
 	if n := len(b.Earlier); n > 0 {
 		if run, ok := state.Runs[st.ID]; ok && run.TurnID == b.Earlier[n-1] {
-			b.Last = run.Outcome
+			b.Last, b.Refuted = run.Outcome, plan.Refuted(st)
 		}
 		// WHAT THE LAST RUN DID, AS CREWLET RECORDED IT: an act it never
 		// confirmed may have been taken, so this run reads the page first.
@@ -437,6 +441,7 @@ func browserBlock(b *browserScope, boundary provenance.Boundary) string {
 		out.WriteString(". The page may have changed since, by the person's own hand too: what " +
 			"an earlier run saw or said is history, not a fact about now.")
 		out.WriteString(earlierActs(b.Rows, boundary))
+		out.WriteString(lookAgain(b.Refuted))
 	}
 	// ONE DECISION, ON THE PAGE AS IT IS NOW.
 	out.WriteString(" Read the page first and decide from what it shows now, then do exactly " +
@@ -467,6 +472,27 @@ func browserBlock(b *browserScope, boundary provenance.Boundary) string {
 	out.WriteString(" When the step is done, or cannot be done in the browser, call " +
 		"browser_end with its outcome; never end your answer while the step is open.")
 	return out.String()
+}
+
+// lookAgain is what a run is told where Crewlet's check contradicted the
+// last run's end ([browserScope.Refuted]), "" otherwise. THE RUN FINDS OUT WHY
+// rather than ending as the last one did: the check reads a listing the page
+// does not show, so the run reads both places the check's causes live and
+// ends naming the one thing that blocks the step, which the plan then asks
+// the person about instead of a bare choice to try again.
+func lookAgain(refuted bool) string {
+	if !refuted {
+		return ""
+	}
+	return " That run ended the step done or already so, but Crewlet's check since still reads " +
+		"it missing, so this run looks again to find out why before it ends. Read this page for " +
+		"what the step makes (an account or identity: whether it is there and active, and what it " +
+		"holds, account-wide or entry by entry), then the site's page that lists what the check " +
+		"names (the account's apps, properties or accounts), reached through the site's own " +
+		"navigation. Where something is missing or wrong, do the step's job for it. Where both " +
+		"pages show the goal met, end it already and say in one line what each page showed. " +
+		"Otherwise end it not_done naming the one thing that blocks it, as you saw it, and what " +
+		"fixes it."
 }
 
 // setupFacts is what the engine reads now of a setup plan's step st that a
@@ -666,6 +692,8 @@ func (s *Service) settleRun(ctx context.Context, t *turn, b *browserScope, state
 			}
 			// A REOPEN CLEARS THE STEP'S RUN, so the count starts again with it.
 			run.Attempt = st.Runs[b.Step].Attempt + 1
+			// THE PRESSES THIS RUN ANSWERED: one recorded after it asks for another.
+			run.Presses = st.Presses[b.Step]
 			st.Runs[b.Step] = run
 			return nil
 		}); err != nil {
@@ -758,7 +786,7 @@ func browserResult(r approval.Resumption, b provenance.Boundary, upload string, 
 	case r.Failure != nil && r.Failure.Refusal.Code == approval.CodeUnanswered:
 		return "No browser answered within " + proposal.BrowserClaimWindow.String() + " (the " +
 			"person's desktop app may be closed), so nothing was done there. No browser tool is " +
-			"offered now: guide the person through the step in words.", true
+			"offered now. " + browserGone(free), true
 	case r.State == wire.ProposalApplied && call == wire.BrowserRead:
 		lead := "The page in the person's browser now."
 		if report.SnapshotID != nil {
@@ -796,11 +824,12 @@ func browserResult(r approval.Resumption, b provenance.Boundary, upload string, 
 				"what is left, in a sentence or two.")
 		} else {
 			out.WriteString("The browser step is over; no browser tool is offered now. Tell the " +
-				"person what is left, and that the plan's check confirms the step.")
+				"person what is left, and that the plan's check confirms the step and the plan " +
+				"goes on by itself: ask them for no press it makes.")
 		}
 		ends = true
 	default:
-		text, over := browserRefusal(report.Code, r)
+		text, over := browserRefusal(report.Code, r, free)
 		out.WriteString(text)
 		ends = over
 	}
@@ -829,9 +858,25 @@ func browserResult(r approval.Resumption, b provenance.Boundary, upload string, 
 	return out.String(), ends
 }
 
+// browserGone is what the model tells the person once no browser answers a
+// run: free is a run outside a plan step. A PLAN'S STEP IS NEVER HANDED BACK
+// AS WORDS TO FOLLOW: it stays current, and the person's asking in the chat
+// (a later question of their own, which plan_move answers) runs it again.
+func browserGone(free bool) string {
+	if free {
+		return "Tell the person in a sentence what was done and what is left, and that asking " +
+			"you again with the Crewlet desktop app open goes on in their browser."
+	}
+	return "The plan's step stays current. Tell the person in a sentence or two what was done " +
+		"and what is left, and that asking you in the chat to go on, with this conversation open " +
+		"in the Crewlet desktop app, runs it again in their browser, reading the page first; " +
+		"never hand them the step to do in words instead."
+}
+
 // browserRefusal is a refused browser call in the engine's words, and whether
 // the step's scope is over ([wire.BrowserCode.Ends], the rule the tab keeps).
-func browserRefusal(code wire.BrowserCode, r approval.Resumption) (string, bool) {
+// free is a run outside a plan step ([browserGone]).
+func browserRefusal(code wire.BrowserCode, r approval.Resumption, free bool) (string, bool) {
 	var text string
 	switch code {
 	case wire.BrowserDenied:
@@ -846,11 +891,11 @@ func browserRefusal(code wire.BrowserCode, r approval.Resumption) (string, bool)
 		text = "The page moved or the snapshot was spent before the step. Read the page again."
 	case wire.BrowserUnavailable:
 		text = "The browser is closed or the step's scope is over, so nothing was done. No " +
-			"browser tool is offered now: guide the person in words."
+			"browser tool is offered now. " + browserGone(free)
 	case wire.BrowserCancelled:
 		text = "The step in the person's browser was stopped before it answered, by the person " +
 			"or because it waited past its time, so it may or may not have been taken. No " +
-			"browser tool is offered now: ask them how they want to go on."
+			"browser tool is offered now. " + browserGone(free)
 	case wire.BrowserFailed:
 		text = "The browser could not confirm that step, so it may or may not have been taken. " +
 			"Read the page before anything else (no act runs until you have), and never take " +
@@ -860,7 +905,13 @@ func browserRefusal(code wire.BrowserCode, r approval.Resumption) (string, bool)
 			"page before the next step.", r.State)
 	default:
 		text = "The browser could not take that step (" + string(code) + "). Read the page " +
-			"again, or guide the person in words."
+			"again; where it cannot go on, "
+		if free {
+			text += "end the run with " + catalog.BrowserEndTool + " and tell the person what is left."
+		} else {
+			text += "end the step with " + catalog.BrowserEndTool + " not done, saying the one " +
+				"thing that blocks it."
+		}
 	}
 	return text, code.Ends()
 }
