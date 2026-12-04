@@ -480,7 +480,7 @@ func TestTheDashboardShowsAPlansQuestionInTheEnginesWords(t *testing.T) {
 	}
 	want := map[string]string{}
 	for _, act := range wire.PlanAsks {
-		want[string(act)] = wire.PlanAskQuestions[act]
+		want[string(act)] = wire.PlanAskQuestions()[act]
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("contract/assistant.ts ASSISTANT_PLAN_ASK_QUESTIONS is %q, want the engine's %q",

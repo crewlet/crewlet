@@ -65,7 +65,7 @@ func TestThePlansOwnQuestionsNameNothingOfThePersons(t *testing.T) {
 	t.Parallel()
 	questions := []string{browserQuestion}
 	for _, act := range wire.PlanAsks {
-		q, ok := wire.PlanAskQuestions[act]
+		q, ok := wire.PlanAskQuestions()[act]
 		if !ok {
 			t.Errorf("the act %s that asks has no question", act)
 		}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -254,18 +255,22 @@ var PlanAsks = []PlanAct{PlanActPrepare, PlanActFill, PlanActAsk, PlanActMissing
 // PlanAskQuestions are the questions the engine asks for each act in
 // [PlanAsks], recorded as the turn's question. They hold no word of the
 // plan's: its titles are its author's, so they reach the turn only beside the
-// question as the plan's own, never as the person's (ADR-0186).
-var PlanAskQuestions = map[PlanAct]string{
-	PlanActPrepare: "Prepare this plan step's change for my approval.",
-	PlanActFill:    "Do this setup step with the value the plan filled in.",
-	PlanActAsk: "Do this plan step for my goal: prepare its change, or ask me one question " +
-		"where my goal does not settle it.",
-	PlanActMissing: "This plan step was done in my browser, but Crewlet's check since still " +
-		"reads it missing. Ask me one question, with the recommended option first, on how to go on.",
-	PlanActUnconfirmed: "Crewlet has checked this plan step for " +
-		strconv.Itoa(int(PlanWatchAskAfter.Minutes())) + " minutes and still cannot confirm it. " +
-		"Ask me one question, with the recommended option first, on how to go on.",
-}
+// question as the plan's own, never as the person's (ADR-0186). Built at
+// first use, not at init: Gitlet's push hook is this binary, and pays every
+// package's init (cmd/crewlet's hookinit_test.go).
+var PlanAskQuestions = sync.OnceValue(func() map[PlanAct]string {
+	return map[PlanAct]string{
+		PlanActPrepare: "Prepare this plan step's change for my approval.",
+		PlanActFill:    "Do this setup step with the value the plan filled in.",
+		PlanActAsk: "Do this plan step for my goal: prepare its change, or ask me one question " +
+			"where my goal does not settle it.",
+		PlanActMissing: "This plan step was done in my browser, but Crewlet's check since still " +
+			"reads it missing. Ask me one question, with the recommended option first, on how to go on.",
+		PlanActUnconfirmed: "Crewlet has checked this plan step for " +
+			strconv.Itoa(int(PlanWatchAskAfter.Minutes())) + " minutes and still cannot confirm it. " +
+			"Ask me one question, with the recommended option first, on how to go on.",
+	}
+})
 
 // Validate holds a claim to a known act, a round that names a run or change
 // by id, and a tab named by its own id.

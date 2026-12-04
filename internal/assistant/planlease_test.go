@@ -303,7 +303,7 @@ func TestAPlanStepsQuestionIsTheEnginesAndNeverThePersonsWords(t *testing.T) {
 			asked = m.Text
 		}
 	}
-	if asked != wire.PlanAskQuestions[wire.PlanActAsk] {
+	if asked != wire.PlanAskQuestions()[wire.PlanActAsk] {
 		t.Errorf("the turn recorded the question %q, want the engine's own", asked)
 	}
 	if prompts := f.Model.Prompts(); !strings.Contains(prompts,

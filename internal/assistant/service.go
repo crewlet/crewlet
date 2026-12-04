@@ -500,7 +500,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		if asked, err = s.bindPlanStep(ctx, ts.Person, ts.Conversation, ts.Read, *ts.PlanStep); err != nil {
 			return wire.TurnAccepted{}, err
 		}
-		input = wire.PlanAskQuestions[asked.act]
+		input = wire.PlanAskQuestions()[asked.act]
 		ts.Input = input
 	}
 	input = redact.Secrets(input)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/google/uuid"
 
@@ -69,14 +70,16 @@ type PlanState struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-// planStateFields are the keys a PlanState knows.
-var planStateFields = jsoncarry.Names(PlanState{})
+// planStateFields are the keys a PlanState knows. Read at first use, not at
+// init: Gitlet's push hook is this binary, and pays every package's init
+// (cmd/crewlet's hookinit_test.go).
+var planStateFields = sync.OnceValue(func() jsoncarry.Fields { return jsoncarry.Names(PlanState{}) })
 
 // UnmarshalJSON decodes a plan state, keeping every key it does not know.
 func (p *PlanState) UnmarshalJSON(data []byte) error {
 	type known PlanState
 	var out known
-	extra, err := jsoncarry.Decode(data, &out, planStateFields)
+	extra, err := jsoncarry.Decode(data, &out, planStateFields())
 	if err != nil {
 		return err
 	}
