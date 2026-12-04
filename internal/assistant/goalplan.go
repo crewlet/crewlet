@@ -554,18 +554,36 @@ func activePlanCard(t assistantdomain.Transcript) (assistantdomain.Card, bool) {
 	return assistantdomain.Card{}, false
 }
 
-// alreadySo ends a plan step's preparation whose preview found nothing to
-// change: the step is recorded as already so, and nothing is proposed.
+// alreadySo ends a change's preparation whose preview found nothing to
+// change, or that a change applied in this conversation already made: nothing
+// is proposed, and a plan step (hooks set) is recorded as already so.
 func (s *surface) alreadySo(ctx context.Context, step stepClock, hooks *planStepHooks,
 	why error) (toolloop.ToolResult, error) {
 
-	if err := hooks.notNeeded(ctx); err != nil {
-		s.t.stepEnd(ctx, step, wire.StepFailed, "Could not be prepared", nil, 0, 0)
-		return toolloop.ToolResult{}, err
+	if hooks != nil {
+		if err := hooks.notNeeded(ctx); err != nil {
+			s.t.stepEnd(ctx, step, wire.StepFailed, "Could not be prepared", nil, 0, 0)
+			return toolloop.ToolResult{}, err
+		}
 	}
 	s.t.stepEnd(ctx, step, wire.StepDone, "Already so", nil, 0, 0)
-	return toolloop.ToolResult{Output: "Nothing was proposed: " + redact.Secrets(why.Error()) +
-		". The plan now shows the step as already so; go on to its next step."}, nil
+	said := "Nothing was proposed, since it is already so: " + noChangeWords(why) + "."
+	if hooks == nil {
+		return toolloop.ToolResult{Output: said + " Tell the person it already is, and that " +
+			"nothing needs their approval."}, nil
+	}
+	return toolloop.ToolResult{Output: said + " The plan now shows the step as already so; go " +
+		"on to its next step."}, nil
+}
+
+// noChangeWords is why a change is already so, as its preview said it after
+// [proposal.ErrNoChange], redacted and on one line.
+func noChangeWords(err error) string {
+	said := err.Error()
+	if _, after, found := strings.Cut(said, proposal.ErrNoChange.Error()+": "); found {
+		said = after
+	}
+	return strings.TrimSuffix(oneLine(redact.Secrets(said)), ".")
 }
 
 // binder binds a goal plan's steps for one turn, as the person.

@@ -5,7 +5,9 @@
  * step asks for it again. So of every page view the person's recorded choice
  * arms (a reload, another tab), one takes each act, once. A claim names the
  * tab that took it, for this tab's words alone: whichever tab took it, it
- * stands, and a claim grants nothing a press did not.
+ * stands, and a claim grants nothing a press did not. The check before a
+ * step's run takes none: it reads the step as the person and starts nothing,
+ * so a check from two views is harmless, and the run it lets start is claimed.
  *
  * AN ANSWER STILL OPEN IS NO REFUSAL: a question the engine turned away
  * because the conversation's answer was still running never started, so its
@@ -21,8 +23,16 @@ import type {
 import { STORAGE_KEYS } from "~/lib/storage.ts";
 import { roundOf, type OneShot } from "./planRunner.ts";
 
+/** A one-shot act the runner claims on the plan before it takes it. */
+export type LeasedAct = Exclude<OneShot, { kind: "check" }>;
+
+/** Whether `act` takes a claim: every one-shot but the check before a run. */
+export function isLeased(act: OneShot): act is LeasedAct {
+  return act.kind !== "check";
+}
+
 /** The engine's name for a one-shot act: an ask names what it asks about. */
-export function planActOf(act: OneShot): AssistantPlanAct {
+export function planActOf(act: LeasedAct): AssistantPlanAct {
   return act.kind === "ask" ? (act.about ?? "ask") : act.kind;
 }
 
@@ -31,19 +41,21 @@ export function planActOf(act: OneShot): AssistantPlanAct {
  * round, as the engine keys a claim, so two acts after one run are two.
  */
 export function leaseRound(act: OneShot): string {
-  return `${planActOf(act)}\u0000${roundOf(act)}`;
+  return `${isLeased(act) ? planActOf(act) : act.kind}\u0000${roundOf(act)}`;
 }
 
 /** The claim this tab takes for `act`. */
-export function claimOf(act: OneShot): AssistantPlanClaim {
+export function claimOf(act: LeasedAct): AssistantPlanClaim {
   const round = roundOf(act);
   return { act: planActOf(act), ...(round === "" ? {} : { round }), tab: tabId() };
 }
 
-/** Whether `step` records `act` taken in its round, from any tab. */
+/** Whether `step` records `act` taken in its round, from any tab; never an act no claim takes. */
 export function claimedOn(step: AssistantPlanStep, act: OneShot): boolean {
   const c = step.claim;
-  return c !== undefined && c.act === planActOf(act) && (c.round ?? "") === roundOf(act);
+  return (
+    isLeased(act) && c !== undefined && c.act === planActOf(act) && (c.round ?? "") === roundOf(act)
+  );
 }
 
 /** Whether another tab took `step`'s claim. */

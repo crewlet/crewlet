@@ -100,12 +100,16 @@ import { accessApi, refusalWords } from "~/lib/seatAccess/api.ts";
 import {
   arm,
   busyOf,
+  checkedHere,
+  checkedWithinGap,
   claim,
   claimReread,
   failedOf,
+  FINISHED,
   guideAct,
   isOneShot,
   noteBusy,
+  noteChecked,
   noteFailed,
   noteSaved,
   noteWatching,
@@ -124,6 +128,7 @@ import {
   runnerAct,
   startsAnswer,
   runnerVersion,
+  runsAfterCheck,
   watchDelay,
   watchedLong,
   watchedOut,
@@ -137,6 +142,8 @@ import {
   claimedElsewhere,
   claimedOn,
   claimOf,
+  isLeased,
+  type LeasedAct,
   handBacks,
   handedBack,
   leaseRound,
@@ -328,9 +335,6 @@ const KEY_MISSING =
  * reduced motion keeps it.
  */
 const PHASE_MS = 700;
-
-/** The finished states whose body folds behind the step's title. */
-const FINISHED: ReadonlySet<AssistantPlanStepState> = new Set(["done", "not_needed", "skipped"]);
 
 /**
  * Where step `into` takes a file a browser step downloads: the slot the file is
@@ -962,6 +966,50 @@ export function Plan({
   }
 
   /**
+   * Check `step` before its browser run (ADR-0186): a step the check reads
+   * done, or on its way at the vendor, asks the person nothing, and one it
+   * leaves to do starts its run as the runner's next act, held by every gate
+   * an act is. A check the engine ran within its gap is read off the plan.
+   * The rule is the engine's: a check that could not read the step (it reads
+   * `unchecked`) lets the run start, which decides on the page, while a check
+   * the engine refuses (the plan moved on or stopped, or the engine could not
+   * be reached) starts nothing, as a run on that plan would be refused too,
+   * and the step waits on Try again.
+   */
+  async function checkFirst(step: AssistantPlanStep) {
+    let at = send();
+    phaseAt.current = Date.now();
+    setLocal({ step: step.id, state: "checking" });
+    let answer: AssistantPlanCard | null = null;
+    let refused: string | null = null;
+    try {
+      answer = await call(
+        MOVE_ROUTE.check,
+        { ...versioned, step: step.id },
+        { id: cardId, opKey: newActOpID() },
+      );
+    } catch (err) {
+      if (err instanceof RestError && err.status === 429) {
+        at = send();
+        answer = await call("GET /assistant/cards/{id}/plan", null, { id: cardId }).catch(
+          () => null,
+        );
+      }
+      if (!answer) refused = refusalWords(err);
+    }
+    if (!alive.current) return;
+    setLocal((was) => (was?.step === step.id ? null : was));
+    if (answer) void take(answer, at, true);
+    const now = answer?.steps.find((s) => s.id === step.id);
+    noteChecked(
+      plan.plan_id,
+      step.id,
+      !answer?.stopped && now !== undefined && runsAfterCheck(now),
+    );
+    if (refused !== null) noteFailed(plan.plan_id, step.id, refused);
+  }
+
+  /**
    * Save the key the app holds for `step` where the plan names, through the
    * identity sheet's own save. SAVED, THE STEP STAYS THE RUNNER'S, saying it
    * saves, until the plan read after the save is drawn: the key is let go
@@ -986,6 +1034,9 @@ export function Plan({
     switch (act.kind) {
       case "browser":
         inBrowser(step, act);
+        return;
+      case "check":
+        void checkFirst(step);
         return;
       case "save_key":
         void saveKey(step, act);
@@ -1020,6 +1071,8 @@ export function Plan({
 
   /** Claim `act` on `step` ([leased]): true where this view took it and is still drawn. */
   async function claimed(step: AssistantPlanStep, act: OneShot): Promise<boolean> {
+    // THE CHECK BEFORE A RUN TAKES NO CLAIM (planLease.ts): the run it lets start does.
+    if (!isLeased(act)) return alive.current;
     try {
       await call(
         LEASE_ROUTE.claim,
@@ -1049,7 +1102,7 @@ export function Plan({
    */
   async function release(
     step: AssistantPlanStep,
-    act: OneShot,
+    act: LeasedAct,
   ): Promise<{ next: AssistantPlanCard; at: number } | null> {
     const at = send();
     try {
@@ -1071,9 +1124,10 @@ export function Plan({
    * cannot go back, and the step waits for the person's Try again.
    */
   async function handBack(step: AssistantPlanStep, act: OneShot) {
-    const back = turnedAway(plan.plan_id, step.id, holdsMessages())
-      ? await release(step, act)
-      : null;
+    const back =
+      isLeased(act) && turnedAway(plan.plan_id, step.id, holdsMessages())
+        ? await release(step, act)
+        : null;
     if (back === null) {
       // A CHANGE KEEPS ITS OWN BUTTONS, so the card says which one starts it.
       if (act.kind === "prepare") setRefused(stillAnswering(ASSISTANT_PLAN_LABEL_PREPARE));
@@ -1236,6 +1290,7 @@ export function Plan({
       listed,
       saved: savedHere(plan.plan_id, s.id),
       watchedOut: watchedOut(plan.plan_id, watchKey(s), Date.now()),
+      checkedNow: checkedWithinGap(s, Date.now()) || checkedHere(plan.plan_id, s.id),
     };
   };
   const stateOf = (s: AssistantPlanStep): AssistantPlanStepState => {

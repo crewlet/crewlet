@@ -132,6 +132,7 @@ func TestTheDashboardBoundsTheAssistantAtTheEnginesLimits(t *testing.T) {
 		"ASSISTANT_PLAN_LABEL_REOPEN":           wire.PlanLabelReopen,
 		"ASSISTANT_PLAN_RUNS_BY_ITSELF":         strconv.Itoa(wire.PlanRunsByItself),
 		"ASSISTANT_PLAN_WATCH_ASK_AFTER_MS":     strconv.FormatInt(wire.PlanWatchAskAfter.Milliseconds(), 10),
+		"ASSISTANT_PLAN_CHECK_GAP_MS":           strconv.FormatInt(wire.PlanCheckGap.Milliseconds(), 10),
 		"ASSISTANT_BROWSER_CLAIM_WINDOW_MS":     strconv.FormatInt(proposal.BrowserClaimWindow.Milliseconds(), 10),
 		"ASSISTANT_BROWSER_STEP_WINDOW_MS":      strconv.FormatInt(proposal.BrowserStepWindow.Milliseconds(), 10),
 		"ASSISTANT_BROWSER_HANDOFF_WINDOW_MS":   strconv.FormatInt(proposal.BrowserHandoffWindow.Milliseconds(), 10),

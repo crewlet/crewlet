@@ -95,6 +95,13 @@ type Preview struct {
 	// body and the representation the source revision names, both of which
 	// the digest binds.
 	Removes []string
+
+	// Creates is a POST its route declares adds a record (a member of a
+	// collection, authz.EffectCreates): the one change that, applied moments
+	// ago in its conversation, is already so when asked again. False for
+	// every other write, among them an action or a call, which may rightly
+	// be taken again.
+	Creates bool
 }
 
 // ErrNoChange is a change whose object already holds what it would make it:
