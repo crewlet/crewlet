@@ -716,8 +716,9 @@ const (
 	// (internal/config's HelperModelProblem).
 	ViewerModelProblem ViewerReason = "model_problem"
 	// ViewerNotAPerson is a caller that is not a person signed in through
-	// a session: a machine token, a Tier A token's session, a service
-	// account (D04).
+	// their own browser session (iam.SignedInPerson): a machine token, a
+	// service account, a Tier A token or a session exchanged from one
+	// (D04).
 	ViewerNotAPerson ViewerReason = "not_a_person"
 	// ViewerNoPermission is a person the authority table refuses the
 	// assistant.

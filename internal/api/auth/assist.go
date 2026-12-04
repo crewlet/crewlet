@@ -374,11 +374,11 @@ func (r AssistRequest) check() error {
 	return nil
 }
 
-// assistable is why p may not ride an assistant grant, or "": [iam.Assistable],
-// asked both of the principal a grant is derived for and of the principal it
-// is re-composed into, so a grant derived for somebody who may hold one is
-// never served to somebody who may not.
-func assistable(p iam.Principal) string { return iam.Assistable(p) }
+// assistable is why p may not ride an assistant grant, or "":
+// [iam.SignedInPerson], asked both of the principal a grant is derived for and
+// of the principal it is re-composed into, so a grant derived for somebody who
+// may hold one is never served to somebody who may not.
+func assistable(p iam.Principal) string { return iam.SignedInPerson(p) }
 
 // Revoke ends one grant: a turn stopped, ended or parked, a conversation sent
 // to the trash. Revoking a grant this node does not hold is nothing.
