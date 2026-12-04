@@ -202,6 +202,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 		applied := r.State == wire.ProposalApplied && r.Browser != nil
 		var tab, gone string
 		var id uuid.UUID
+		front := t.tabs.Asked == ""
 		if t.desktopTabs {
 			var tabID *uuid.UUID
 			var address string
@@ -225,16 +226,17 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 			// where it is a read of the tab that act was in ([browserScope.lookedAt]).
 			if call == wire.BrowserRead && applied {
 				b.Names, b.NamesTab, b.Read = outlineNames(r.Browser.Outline), tab, true
-				if b.lookedAt(tab, id) {
-					b.Unsure, b.UnsureTab, b.UnsureID = false, "", uuid.Nil
+				if b.lookedAt(tab, id, front) {
+					b.clearUnsure()
 				}
 			}
 			if call == wire.BrowserTabs && r.State == wire.ProposalApplied && r.Browser != nil &&
 				b.Unsure && t.tabs.gone(b.UnsureTab, r.Browser.Tabs) {
-				gone, b.Unsure, b.UnsureTab, b.UnsureID = b.UnsureTab, false, "", uuid.Nil
+				gone = b.UnsureTab
+				b.clearUnsure()
 			}
 			if call == wire.BrowserAct && mayHaveActed(r) {
-				b.Unsure, b.UnsureTab, b.UnsureID = true, tab, id
+				b.markUnsure(tab, id, t.desktopTabs)
 			}
 		}
 		free := !t.browser.stepBound()

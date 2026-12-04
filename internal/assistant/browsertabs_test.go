@@ -78,6 +78,13 @@ func typeFrom(id, tab, from string) evals.Round {
 	return evals.Call(id, catalog.BrowserActTool, args)
 }
 
+// inFront is browser_act typing into the first control of the tab in front,
+// naming no tab.
+func inFront(id string) evals.Round {
+	return evals.Call(id, catalog.BrowserActTool, map[string]any{"snapshot_id": uuid.NewString(),
+		"action": "type", "ref": 1, "text": "Invoice 42"})
+}
+
 // A TAB IS NAMED ONLY BY A HANDLE THE ENGINE GAVE (ADR-0187): the model names
 // a tab t1 to t8, the engine sends the app's own id for it, and a handle the
 // run was never given is refused before anything is sent. Mutation: send the
@@ -349,10 +356,6 @@ func TestAReadPastTheRunsHandlesIsNoLookAtAnotherTab(t *testing.T) {
 // has no handle, and an act runs before its tab was looked at.
 func TestAnUnconfirmedActPastTheRunsHandlesWaitsForAReadOfItsOwnTab(t *testing.T) {
 	t.Parallel()
-	inFront := func(id string) evals.Round {
-		return evals.Call(id, catalog.BrowserActTool, map[string]any{"snapshot_id": uuid.NewString(),
-			"action": "type", "ref": 1, "text": "Invoice 42"})
-	}
 	f := siteRig(t, openDocs(),
 		evals.Call("l1", catalog.BrowserTabsTool, map[string]any{}),
 		inFront("a1"),
@@ -381,6 +384,35 @@ func TestAnUnconfirmedActPastTheRunsHandlesWaitsForAReadOfItsOwnTab(t *testing.T
 	after := readIn(t, f, accepted.TurnID, ninth, "https://docs.example.com/form", "- link \"Home\" [ref=1]")
 	if acts := browserSent(t, after, wire.BrowserAct); len(acts) != 1 {
 		t.Errorf("the acts sent after a read of the act's own tab were %+v, want one", acts)
+	}
+}
+
+// AN UNCONFIRMED ACT IN THE TAB IN FRONT THAT NOTHING NAMES WAITS FOR A READ
+// OF THE TAB IN FRONT: an act that named no tab and failed with no tab in its
+// report ran in the tab in front, so a read naming another tab leaves its wait
+// standing and a read naming no tab ends it. Mutation: clear the wait on any
+// read where nothing names the act's tab, and an act runs before a look.
+func TestAnUnconfirmedActInTheTabInFrontWaitsForAReadOfTheTabInFront(t *testing.T) {
+	t.Parallel()
+	f := siteRig(t, openDocs(),
+		inFront("a1"),
+		evals.Call("r1", catalog.BrowserReadTool, map[string]any{"tab": "t1"}),
+		inFront("a2"),
+		evals.Call("r2", catalog.BrowserReadTool, map[string]any{}),
+		inFront("a3"),
+		evals.Say("Waiting."))
+	accepted, _ := askTabs(t, f, "front", "fill in the shop's form", true)
+	docs, shop := uuid.New(), uuid.New()
+	allowedIn(t, f, accepted.TurnID, docs)
+	resumeBrowser(t, f, accepted.TurnID, wire.ProposalFailed, &wire.BrowserReport{Code: wire.BrowserFailed}, nil)
+	readIn(t, f, accepted.TurnID, docs, "https://docs.example.com/", "- link \"Home\" [ref=1]")
+	if again, _ := lastToolAnswer(f, "a2"); !again.Failed || !strings.Contains(again.Content, "read the tab it ran in") {
+		t.Errorf("an act after a read of a named tab answered %+v, want it refused until the tab in front "+
+			"is read", again)
+	}
+	after := readIn(t, f, accepted.TurnID, shop, "https://docs.example.com/form", "- link \"Home\" [ref=1]")
+	if acts := browserSent(t, after, wire.BrowserAct); len(acts) != 1 {
+		t.Errorf("the acts sent after a read of the tab in front were %+v, want one", acts)
 	}
 }
 

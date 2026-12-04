@@ -92,12 +92,13 @@ type browserScope struct {
 	// browser answered failed, or the last run ended on one), so it may have
 	// been taken: no act runs until a read of the page has answered, of
 	// UnsureTab's tab where the act was in one, or a list of the tabs shows
-	// that tab gone, with nothing left to read ([runTabs.gone]). UnsureID is
-	// the app's id for an act's tab past the run's handles, which only a read
-	// of that tab releases ([browserScope.lookedAt]).
-	Unsure    bool      `json:"unsure,omitempty"`
-	UnsureTab string    `json:"unsure_tab,omitempty"`
-	UnsureID  uuid.UUID `json:"unsure_id,omitzero"`
+	// that tab gone, with nothing left to read ([runTabs.gone]). Where the
+	// app names tabs and the act's tab has no handle, UnsureID is the app's id
+	// for it, or UnsureFront says the app named none ([browserScope.markUnsure]).
+	Unsure      bool      `json:"unsure,omitempty"`
+	UnsureTab   string    `json:"unsure_tab,omitempty"`
+	UnsureID    uuid.UUID `json:"unsure_id,omitzero"`
+	UnsureFront bool      `json:"unsure_front,omitempty"`
 	// Rows are the last earlier run's acts as Crewlet recorded them, which a
 	// retry's first segment is told: the row's words, which name the page's
 	// controls, and whether the act was taken.
@@ -126,17 +127,36 @@ type browserScope struct {
 // step (ADR-0187), which records nothing on a plan.
 func (b *browserScope) stepBound() bool { return b != nil && b.Plan != uuid.Nil }
 
-// lookedAt says whether a read that answered from tab (the run's handle, ""
-// for none) and id (the app's, [uuid.Nil] for none) looked at the tab the
-// unconfirmed act was in: its handle's tab, else its id's past the run's
-// handles. A read of another tab never does; where the act's tab is not
-// known (an earlier run's act, or an app that names no tabs), any read does.
-func (b *browserScope) lookedAt(tab string, id uuid.UUID) bool {
+// markUnsure marks an act that may have been taken, in tab (the run's
+// handle, "" for none) and id (the app's, [uuid.Nil] for none). Where the app
+// names tabs, an act with no handle named no tab, so it ran in the tab in
+// front: that tab's id where the app gave one, else the tab in front.
+func (b *browserScope) markUnsure(tab string, id uuid.UUID, named bool) {
+	b.clearUnsure()
+	b.Unsure, b.UnsureTab = true, tab
+	if tab == "" && named {
+		b.UnsureID, b.UnsureFront = id, id == uuid.Nil
+	}
+}
+
+// clearUnsure ends an unconfirmed act's wait.
+func (b *browserScope) clearUnsure() {
+	b.Unsure, b.UnsureTab, b.UnsureID, b.UnsureFront = false, "", uuid.Nil, false
+}
+
+// lookedAt says whether a read that answered from tab and id, naming no tab
+// where front, looked at the unconfirmed act's tab: its handle's, else its
+// id's, else the tab in front for an act there that nothing names. A read of
+// another tab never does; where nothing is known of the act's tab (an
+// earlier run's act, or an app that names no tabs), any read does.
+func (b *browserScope) lookedAt(tab string, id uuid.UUID, front bool) bool {
 	switch {
 	case b.UnsureTab != "":
 		return tab == b.UnsureTab
 	case b.UnsureID != uuid.Nil:
 		return id == b.UnsureID
+	case b.UnsureFront:
+		return front
 	}
 	return true
 }
@@ -646,7 +666,7 @@ func (s *surface) browse(ctx context.Context, tool catalog.Tool, args map[string
 	} else {
 		tab, from, err = s.t.tabs.target(handle, fromHandle)
 	}
-	unsure, unsureTab, unsureID := b.Unsure, b.UnsureTab, b.UnsureID
+	unsure, unsureTab, inFront := b.Unsure, b.UnsureTab, b.UnsureID != uuid.Nil || b.UnsureFront
 	s.t.mu.Unlock()
 	if err != nil {
 		return s.refuseBefore(ctx, tool, args, "Not run", fmt.Errorf("%w: %w",
@@ -660,8 +680,8 @@ func (s *surface) browse(ctx context.Context, tool catalog.Tool, args map[string
 		case unsureTab != "":
 			page = "tab " + unsureTab
 			note = " (where that tab closed, " + catalog.BrowserTabsTool + " says so)"
-		case unsureID != uuid.Nil:
-			page, note = "the tab it ran in", " (it has no handle: read it while it is in front, naming no tab)"
+		case inFront:
+			page, note = "the tab it ran in", " (the tab in front then: name no tab, while that tab is in front)"
 		}
 		return s.refuseBefore(ctx, tool, args, "Not run", fmt.Errorf("%w: the last act in the "+
 			"browser was never confirmed, so it may have been taken; read %s with %s first%s, "+

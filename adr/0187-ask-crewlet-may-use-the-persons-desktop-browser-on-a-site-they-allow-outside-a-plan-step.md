@@ -41,6 +41,7 @@
   - `internal/assistant.TestAnUnconfirmedActInATabThatClosedHoldsNoOtherTab`
   - `internal/assistant.TestAReadPastTheRunsHandlesIsNoLookAtAnotherTab`
   - `internal/assistant.TestAnUnconfirmedActPastTheRunsHandlesWaitsForAReadOfItsOwnTab`
+  - `internal/assistant.TestAnUnconfirmedActInTheTabInFrontWaitsForAReadOfTheTabInFront`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -152,8 +153,9 @@ holds for a browser run holds for it.
   app asks the person before it is typed. The tab list is fenced as the
   sites' words, and each tab keeps its newest read across parks. An act the
   browser never confirmed holds every later act until a read of its own tab
-  (known by the app's id where it has no handle), or a list of the tabs that
-  no longer shows its handle's tab.
+  (by its handle; else, for an act that named no tab, by the app's id where
+  it gave one, or a read naming no tab, of the tab in front), or a list of the
+  tabs that no longer shows its handle's tab.
 
 ## Why the obvious alternatives are wrong
 
