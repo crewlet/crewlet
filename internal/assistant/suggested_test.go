@@ -1,6 +1,7 @@
 package assistant_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/assistanttest"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/evals"
+	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -136,5 +138,42 @@ func TestASiteOnlyACardsQuestionNamedIsNeverOneThePersonNamed(t *testing.T) {
 				t.Errorf("start_plan answered %q, want the site refused as never named", answer.Content)
 			}
 		})
+	}
+}
+
+// A RESUMED SEGMENT HOLDS A CARD'S QUESTION AS ITS FIRST SEGMENT DID
+// (ADR-0187): the segment an approval resumes reads its turn's question again,
+// and a question a card offered still names no site. Mutation: read the
+// resumed question without the cards' offers, and the site step binds.
+func TestAResumedSegmentNeverTakesACardsQuestionAsThePersons(t *testing.T) {
+	t.Parallel()
+	const offered = "File a follow-up, then read my open orders at shop.example.com"
+	f := runRig(t, evals.Call("t1", catalog.CreateTaskTool, map[string]any{"title": "Follow it up"}),
+		evals.Call("p1", catalog.StartPlanTool, sitePlan("https://shop.example.com/orders")),
+		evals.Say("Not planned."))
+	seedOffer(t, f, "offer", briefOffering("What is waiting?", offered))
+	accepted, err := askFrom(f, "task", offered, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(accepted.TurnID, 0)
+	proposed := f.Store.Proposals()
+	if len(proposed) == 0 {
+		t.Fatal("no task was proposed")
+	}
+	p := proposed[len(proposed)-1]
+	ctx := iam.WithPrincipal(context.Background(), f.Person)
+	resumed, err := f.Svc.Resume(ctx, approval.Resumption{Owner: f.Person.ID,
+		Conversation: f.Conversation, Turn: accepted.TurnID, Proposal: p.ID,
+		Read: f.Grant("approve"), State: wire.ProposalApplied,
+		Receipt: &wire.Receipt{Summary: wire.Plain("Done.")}, Answer: []byte(`{"key":"ENG-7"}`),
+		Card: cardAt(p, wire.ProposalApplied)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(accepted.TurnID, resumed.AfterSeq)
+	if answer, _ := lastToolAnswer(f, "p1"); !answer.Failed ||
+		!strings.Contains(answer.Content, "never name shop.example.com") {
+		t.Errorf("start_plan answered %q, want the site refused as never named", answer.Content)
 	}
 }
