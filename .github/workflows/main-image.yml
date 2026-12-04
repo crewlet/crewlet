@@ -175,9 +175,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Keyless, by the digest the build pushed, as docker_signs signs a
-      # release's image; the certificate names this workflow on main and this
-      # commit. Signed before `main` names it, so `main` is never unsigned.
+      # Keyless, by the digest the build pushed, as release.yml's publish job
+      # signs a release's image; the certificate names this workflow on main
+      # and this commit. Signed before `main` names it, so `main` is never unsigned.
       # cosign is the installer's default, as in release.yml and for its
       # reason: the pin Dependabot moves is the action's.
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
