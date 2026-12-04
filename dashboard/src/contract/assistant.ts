@@ -778,7 +778,8 @@ export type AssistantPlanStepState =
  * What a step's check came to; `pending` is a thing still in progress at the vendor, and `unread`
  * a read that did not happen this time, which keeps the step checking.
  */
-type AssistantPlanCheckOutcome = "done" | "missing" | "unchecked" | "pending" | "unread" | "attested";
+type AssistantPlanCheckOutcome =
+  "done" | "missing" | "unchecked" | "pending" | "unread" | "attested";
 
 /** Let Ask Crewlet do it (`auto`) or Walk me through it (`guide`): how the person works a plan. */
 export type AssistantPlanMode = "auto" | "guide";
