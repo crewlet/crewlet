@@ -64,7 +64,7 @@ import {
 import { versioned } from "~/protocol/assistant.ts";
 import { RestError } from "~/protocol/rest.ts";
 import { notePageMoved, notePageRead } from "~/lib/desktop/pages.ts";
-import { sendOnce, sendReport, tookNothing } from "./pageActions.ts";
+import { sendOnce, sendReport, tookNothing, Undecided } from "./pageActions.ts";
 
 const CALLS: readonly AssistantBrowserCall[] = [
   "browser.read",
@@ -265,7 +265,9 @@ export async function takeBrowserAction(
   if (!hasDesktop(action.name)) {
     await wait(ASSISTANT_BROWSER_CLAIM_WINDOW_MS + UNANSWERED_MARGIN_MS);
     // A WINDOW THE ENGINE STILL SEES OPEN (`action_not_due`, a clock or a
-    // stream behind) is asked again a little later, a few times.
+    // stream behind) is asked again a little later, a few times, after an
+    // attempt it could not decide too ([Undecided]): asked under a new key,
+    // the engine refuses it where that attempt landed.
     for (let attempt = 0; ; attempt++) {
       try {
         await sendOnce(
@@ -276,8 +278,9 @@ export async function takeBrowserAction(
         );
         return true;
       } catch (err) {
+        const said = err instanceof Undecided ? err.retryRefusal : err;
         if (
-          !(err instanceof RestError && !err.unanswered && err.code === "action_not_due") ||
+          !(said instanceof RestError && !said.unanswered && said.code === "action_not_due") ||
           attempt === 2
         ) {
           // THE APP'S TAB TOOK IT, or the engine already settled it: either

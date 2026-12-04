@@ -476,6 +476,29 @@ test("a tab without the app asks again while the engine still sees the window op
   expect(early).toHaveBeenCalledTimes(2);
 });
 
+// THE ENGINE'S WORD THAT THE WINDOW IS STILL OPEN holds past an attempt it
+// could not decide: its undecided 503, then its action_not_due for the same
+// key sent again, is asked once more under a new key, which the engine
+// refuses where the first attempt landed.
+// Mutation: read only what the write came to, the undecided answer, and the
+// tab gives up after two sends, so nobody says unanswered again.
+test("a tab without the app asks again on the engine's open window after an attempt it could not decide", async () => {
+  const keys: string[] = [];
+  const engine = vi.fn(async (_id: string, _body: AssistantActionReport, key: string) => {
+    keys.push(key);
+    if (keys.length === 1) {
+      throw new RestError(503, { error: "unavailable", outcome: "unknown" }, 2, true);
+    }
+    if (keys.length === 2) throw new RestError(409, { error: "action_not_due" }, null, true);
+  });
+  expect(
+    await takeBrowserAction(action("browser.read", {}), { report: engine, wait, turn: t1 }),
+  ).toBe(true);
+  expect(engine).toHaveBeenCalledTimes(3);
+  expect(keys[1]).toBe(keys[0]);
+  expect(keys[2]).not.toBe(keys[0]);
+});
+
 // ONLY THE ENGINE'S `action_not_due` IS A WINDOW STILL OPEN: a gateway's
 // answer naming it says nothing of the window, so it is not asked again.
 // Mutation: read the code whoever wrote the answer, and the tab asks the

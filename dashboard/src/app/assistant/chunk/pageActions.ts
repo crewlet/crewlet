@@ -151,6 +151,28 @@ export function tookNothing(err: unknown): boolean {
   );
 }
 
+/**
+ * The engine's undecided answer to a claim or a report, as [sendOnce] throws
+ * it in place of the engine's refusal of its retry under the same key: what
+ * the write came to is still undecided, while [retryRefusal] is the engine's
+ * word on the retry itself (a window it still sees open, `action_not_due`).
+ */
+export class Undecided extends RestError {
+  constructor(
+    answer: RestError,
+    readonly retryRefusal: RestError,
+  ) {
+    super(
+      answer.status,
+      answer.body,
+      answer.retryAfterSeconds,
+      answer.marked,
+      answer.unread,
+      answer.fault,
+    );
+  }
+}
+
 /** The screen's own answer, over the bus. */
 function applyOnPage(action: AssistantActionEvent): AssistantBusEvents["assistant.action.result"] {
   let answer: AssistantBusEvents["assistant.action.result"] | null = null;
@@ -204,7 +226,8 @@ export function changedNothing(state: ActionLocalState): boolean {
  *
  * A REFUSAL SETTLES NOTHING AN EARLIER ATTEMPT LEFT UNDECIDED: the same key
  * refused may be that attempt's own effect, or be refused before the engine
- * looks the key up, so the undecided answer is thrown in its place.
+ * looks the key up, so the undecided answer is thrown in its place, the
+ * refusal kept beside it ([Undecided]).
  */
 export async function sendOnce(
   actionId: string,
@@ -213,7 +236,7 @@ export async function sendOnce(
   wait: (ms: number) => Promise<void>,
 ): Promise<void> {
   const opKey = newActOpID();
-  let undecided: unknown = null;
+  let undecided: RestError | null = null;
   for (let attempt = 0; ; attempt++) {
     try {
       await report(actionId, body, opKey);
@@ -221,9 +244,11 @@ export async function sendOnce(
     } catch (err) {
       const after = engineWait(err);
       if (after === null || attempt === REPORT_ATTEMPTS - 1) {
-        throw undecided !== null && tookNothing(err) ? undecided : err;
+        throw undecided !== null && err instanceof RestError && tookNothing(err)
+          ? new Undecided(undecided, err)
+          : err;
       }
-      if (undecided === null && !tookNothing(err)) undecided = err;
+      if (undecided === null && err instanceof RestError && !tookNothing(err)) undecided = err;
       await wait(after);
     }
   }
