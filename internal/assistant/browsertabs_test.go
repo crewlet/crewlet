@@ -342,6 +342,48 @@ func TestAReadPastTheRunsHandlesIsNoLookAtAnotherTab(t *testing.T) {
 	}
 }
 
+// AN UNCONFIRMED ACT PAST THE RUN'S HANDLES WAITS FOR A READ OF ITS OWN TAB:
+// the engine keeps the app's id for the tab it ran in, so a read of another
+// tab, named or past the handles too, leaves its wait standing, and a read of
+// that tab ends it. Mutation: clear the wait on any read where the act's tab
+// has no handle, and an act runs before its tab was looked at.
+func TestAnUnconfirmedActPastTheRunsHandlesWaitsForAReadOfItsOwnTab(t *testing.T) {
+	t.Parallel()
+	inFront := func(id string) evals.Round {
+		return evals.Call(id, catalog.BrowserActTool, map[string]any{"snapshot_id": uuid.NewString(),
+			"action": "type", "ref": 1, "text": "Invoice 42"})
+	}
+	f := siteRig(t, openDocs(),
+		evals.Call("l1", catalog.BrowserTabsTool, map[string]any{}),
+		inFront("a1"),
+		evals.Call("r1", catalog.BrowserReadTool, map[string]any{"tab": "t1"}),
+		evals.Call("r2", catalog.BrowserReadTool, map[string]any{}),
+		inFront("a2"),
+		evals.Call("r3", catalog.BrowserReadTool, map[string]any{}),
+		inFront("a3"),
+		evals.Say("Waiting."))
+	accepted, _ := askTabs(t, f, "own", "fill in the shop's form", true)
+	docs, ninth := uuid.New(), uuid.New()
+	listed := []wire.BrowserTab{{ID: docs, URL: "https://docs.example.com/"}}
+	for len(listed) < wire.BrowserMaxTabs {
+		listed = append(listed, wire.BrowserTab{ID: uuid.New(), URL: "https://docs.example.com/more"})
+	}
+	allowedIn(t, f, accepted.TurnID, docs)
+	resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied, &wire.BrowserReport{Tabs: listed}, nil)
+	resumeBrowser(t, f, accepted.TurnID, wire.ProposalFailed,
+		&wire.BrowserReport{Code: wire.BrowserFailed, TabID: &ninth}, nil)
+	readIn(t, f, accepted.TurnID, docs, "https://docs.example.com/", "- link \"Home\" [ref=1]")
+	readIn(t, f, accepted.TurnID, uuid.New(), "https://docs.example.com/tenth", "- link \"Home\" [ref=1]")
+	if again, _ := lastToolAnswer(f, "a2"); !again.Failed || !strings.Contains(again.Content, "read the tab it ran in") {
+		t.Errorf("an act after reads of other tabs answered %+v, want it refused until the act's own tab "+
+			"is read", again)
+	}
+	after := readIn(t, f, accepted.TurnID, ninth, "https://docs.example.com/form", "- link \"Home\" [ref=1]")
+	if acts := browserSent(t, after, wire.BrowserAct); len(acts) != 1 {
+		t.Errorf("the acts sent after a read of the act's own tab were %+v, want one", acts)
+	}
+}
+
 // A REFUSAL IN A NAMED TAB SAYS WHAT TO DO NEXT: a tab on a site the run may
 // no longer use is never retried as it is, and a closed one sends the model to
 // the tabs open now. Mutation: answer a named tab's refusal in the plain

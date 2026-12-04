@@ -92,9 +92,12 @@ type browserScope struct {
 	// browser answered failed, or the last run ended on one), so it may have
 	// been taken: no act runs until a read of the page has answered, of
 	// UnsureTab's tab where the act was in one, or a list of the tabs shows
-	// that tab gone, with nothing left to read ([runTabs.gone]).
-	Unsure    bool   `json:"unsure,omitempty"`
-	UnsureTab string `json:"unsure_tab,omitempty"`
+	// that tab gone, with nothing left to read ([runTabs.gone]). UnsureID is
+	// the app's id for an act's tab past the run's handles, which only a read
+	// of that tab releases ([browserScope.lookedAt]).
+	Unsure    bool      `json:"unsure,omitempty"`
+	UnsureTab string    `json:"unsure_tab,omitempty"`
+	UnsureID  uuid.UUID `json:"unsure_id,omitzero"`
 	// Rows are the last earlier run's acts as Crewlet recorded them, which a
 	// retry's first segment is told: the row's words, which name the page's
 	// controls, and whether the act was taken.
@@ -122,6 +125,21 @@ type browserScope struct {
 // press on it, rather than none or a site the person allowed outside any plan
 // step (ADR-0187), which records nothing on a plan.
 func (b *browserScope) stepBound() bool { return b != nil && b.Plan != uuid.Nil }
+
+// lookedAt says whether a read that answered from tab (the run's handle, ""
+// for none) and id (the app's, [uuid.Nil] for none) looked at the tab the
+// unconfirmed act was in: its handle's tab, else its id's past the run's
+// handles. A read of another tab never does; where the act's tab is not
+// known (an earlier run's act, or an app that names no tabs), any read does.
+func (b *browserScope) lookedAt(tab string, id uuid.UUID) bool {
+	switch {
+	case b.UnsureTab != "":
+		return tab == b.UnsureTab
+	case b.UnsureID != uuid.Nil:
+		return id == b.UnsureID
+	}
+	return true
+}
 
 // ErrBrowserStep is a browser request naming no outside step the person may
 // work in their browser now.
@@ -628,7 +646,7 @@ func (s *surface) browse(ctx context.Context, tool catalog.Tool, args map[string
 	} else {
 		tab, from, err = s.t.tabs.target(handle, fromHandle)
 	}
-	unsure, unsureTab := b.Unsure, b.UnsureTab
+	unsure, unsureTab, unsureID := b.Unsure, b.UnsureTab, b.UnsureID
 	s.t.mu.Unlock()
 	if err != nil {
 		return s.refuseBefore(ctx, tool, args, "Not run", fmt.Errorf("%w: %w",
@@ -637,15 +655,18 @@ func (s *surface) browse(ctx context.Context, tool catalog.Tool, args map[string
 	// LOOK AGAIN AFTER AN UNCONFIRMED ACT: it may have been taken, so no act
 	// runs until a read of its page has answered.
 	if unsure && tool.Name == catalog.BrowserActTool {
-		page, closed := "the page", ""
-		if unsureTab != "" {
+		page, note := "the page", ""
+		switch {
+		case unsureTab != "":
 			page = "tab " + unsureTab
-			closed = " (where that tab closed, " + catalog.BrowserTabsTool + " says so)"
+			note = " (where that tab closed, " + catalog.BrowserTabsTool + " says so)"
+		case unsureID != uuid.Nil:
+			page, note = "the tab it ran in", " (it has no handle: read it while it is in front, naming no tab)"
 		}
 		return s.refuseBefore(ctx, tool, args, "Not run", fmt.Errorf("%w: the last act in the "+
 			"browser was never confirmed, so it may have been taken; read %s with %s first%s, "+
 			"and never repeat an act the page shows done", catalog.ErrInvalidArguments, page,
-			catalog.BrowserReadTool, closed)), nil
+			catalog.BrowserReadTool, note)), nil
 	}
 	// THE ROW'S WORDS, from the call and the newest page's names for its
 	// controls, where that page is in the tab the call works in.

@@ -201,13 +201,17 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 		// as the engine's record of what that tab read ([runTabs]).
 		applied := r.State == wire.ProposalApplied && r.Browser != nil
 		var tab, gone string
+		var id uuid.UUID
 		if t.desktopTabs {
-			var id *uuid.UUID
+			var tabID *uuid.UUID
 			var address string
 			if r.Browser != nil {
-				id, address = r.Browser.TabID, r.Browser.URL
+				tabID, address = r.Browser.TabID, r.Browser.URL
 			}
-			tab = t.tabs.answered(keep.PendingCall, call == wire.BrowserRead && applied, id, address)
+			tab = t.tabs.answered(keep.PendingCall, call == wire.BrowserRead && applied, tabID, address)
+			if tabID != nil {
+				id = *tabID
+			}
 		}
 		if b := t.browser; b != nil {
 			upload = b.UploadLabel
@@ -217,21 +221,20 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 			said = browserSaid(b.Did, r)
 			b.Did = ""
 			// THE NEWEST PAGE NAMES THE CONTROLS the next call cites, and a
-			// read that answered is the look an unconfirmed act waits for.
-			// A read of another tab, or of one past the run's handles, is no
-			// look at the tab an unconfirmed act was in.
+			// read that answered is the look an unconfirmed act waits for,
+			// where it is a read of the tab that act was in ([browserScope.lookedAt]).
 			if call == wire.BrowserRead && applied {
 				b.Names, b.NamesTab, b.Read = outlineNames(r.Browser.Outline), tab, true
-				if b.UnsureTab == "" || tab == b.UnsureTab {
-					b.Unsure, b.UnsureTab = false, ""
+				if b.lookedAt(tab, id) {
+					b.Unsure, b.UnsureTab, b.UnsureID = false, "", uuid.Nil
 				}
 			}
 			if call == wire.BrowserTabs && r.State == wire.ProposalApplied && r.Browser != nil &&
 				b.Unsure && t.tabs.gone(b.UnsureTab, r.Browser.Tabs) {
-				gone, b.Unsure, b.UnsureTab = b.UnsureTab, false, ""
+				gone, b.Unsure, b.UnsureTab, b.UnsureID = b.UnsureTab, false, "", uuid.Nil
 			}
 			if call == wire.BrowserAct && mayHaveActed(r) {
-				b.Unsure, b.UnsureTab = true, tab
+				b.Unsure, b.UnsureTab, b.UnsureID = true, tab, id
 			}
 		}
 		free := !t.browser.stepBound()

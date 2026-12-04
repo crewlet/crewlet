@@ -40,6 +40,7 @@
   - `internal/assistant.TestARunNamesAtMostTheBrowsersTabs`
   - `internal/assistant.TestAnUnconfirmedActInATabThatClosedHoldsNoOtherTab`
   - `internal/assistant.TestAReadPastTheRunsHandlesIsNoLookAtAnotherTab`
+  - `internal/assistant.TestAnUnconfirmedActPastTheRunsHandlesWaitsForAReadOfItsOwnTab`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -150,8 +151,9 @@ holds for a browser run holds for it.
   tab and the address of the engine's own record of its read there, and the
   app asks the person before it is typed. The tab list is fenced as the
   sites' words, and each tab keeps its newest read across parks. An act the
-  browser never confirmed holds every later act until a read of its own tab,
-  or a list of the tabs that no longer shows it.
+  browser never confirmed holds every later act until a read of its own tab
+  (known by the app's id where it has no handle), or a list of the tabs that
+  no longer shows its handle's tab.
 
 ## Why the obvious alternatives are wrong
 
