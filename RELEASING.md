@@ -652,7 +652,9 @@ assessed and accepts: its reason, and the package versions it was assessed
 against, so a new version of a package is assessed again, and an
 `expired_at` at most 90 days after the assessment. Past that date Trivy no
 longer applies the entry and a scanner shows the finding again: assess it
-afresh and move the date, or remove the entry. The scan reads the file.
+afresh and move the date, or remove the entry. The scan reads the file, so
+it stays when it accepts nothing, as `vulnerabilities: []`: trivy-action
+fails on an ignore file it is given that is missing.
 An unfixed finding never fails the scan; it is recorded once assessed, so a
 scanner that reports unfixed findings (a registry's, or one a deployment
 runs) shows it as accepted, with the reason. `crewlet-operator`'s release scans its copy of
