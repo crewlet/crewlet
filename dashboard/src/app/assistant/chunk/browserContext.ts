@@ -7,8 +7,10 @@
  *
  * NOTHING THE APP DID NOT GIVE. The site is named only while the app shows
  * the page in front (`lib/desktop/front.ts`), which it does only for a site
- * this engine may read; the page is read only then and only on the site the
- * person added, so reading it never makes the app ask them. The address goes
+ * this engine may read; the page is read only then, only on the site the
+ * person added and only in the tab the app showed in front, by its id, so
+ * the app refuses a read of a tab no longer there rather than ask the person
+ * about whatever is in front now. The address goes
  * with no query, fragment or credentials, and each value within the engine's
  * bound: a long title or selection is cut, never a reason to refuse the
  * question, and an address past its bound sends the site alone.
@@ -33,9 +35,9 @@ import { bareAddress, frontSite, frontTab, hostKey, type FrontTab } from "~/lib/
  */
 export const SELECTION_WAIT_MS = 1_500;
 
-/** The reads a question makes, replaced in a test. */
+/** The reads a question makes, replaced in a test: `read` reads the selection in tab `tabId`. */
 export interface BrowserContextDeps {
-  read?: () => Promise<BrowserSnapshot>;
+  read?: (tabId: string) => Promise<BrowserSnapshot>;
   wait?: number;
 }
 
@@ -74,12 +76,12 @@ async function pageIn(
   let title = now.title ?? "";
   let selection = "";
   // WHILE ASK CREWLET WORKS THERE the page is its run's: no read of the
-  // person's beside it, and no selection.
-  const read = now.working
-    ? null
-    : (deps.read ?? (hasDesktop("browser.read") ? readSelection : null));
-  if (read !== null) {
-    const snap = await withinWait(read(), deps.wait ?? SELECTION_WAIT_MS);
+  // person's beside it, and no selection. A tab the app named no id for is
+  // not read either: a read of the tab in front could ask the person.
+  const tabId = now.working ? null : now.tabId;
+  const read = deps.read ?? (hasDesktop("browser.read") ? readSelection : null);
+  if (tabId !== null && read !== null) {
+    const snap = await withinWait(read(tabId), deps.wait ?? SELECTION_WAIT_MS);
     // ONE PAGE: the address, title and selection of the same read, on the site added.
     if (snap !== null && hostKey(snap.url, true) === site) {
       ({ url, title } = snap);
@@ -96,9 +98,9 @@ async function pageIn(
   return page;
 }
 
-/** The page in front's selection, read with nothing else. */
-function readSelection(): Promise<BrowserSnapshot> {
-  return invokeDesktop("browser.read", { outline: false, selection: true });
+/** Tab `tabId`'s selection, read with nothing else. */
+function readSelection(tabId: string): Promise<BrowserSnapshot> {
+  return invokeDesktop("browser.read", { outline: false, selection: true, tabId });
 }
 
 /** `answer`, or null once `ms` pass or it fails. */

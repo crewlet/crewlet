@@ -51,9 +51,9 @@ export function listenToDesktop(frame: DesktopFrame): () => void {
   const offs = [
     onDesktop("layout.changed", ({ browserOpen }) => fold(browserOpen)),
     onDesktop("ask.open", () => openAssistant()),
-    onDesktop("browser.changed", ({ open, scopeId, waiting, url, title, loading }) => {
+    onDesktop("browser.changed", ({ open, scopeId, waiting, url, title, loading, activeTabId }) => {
       noteWaiting(scopeId, waiting);
-      noteFront({ open, url, title, scopeId });
+      noteFront({ open, url, title, scopeId, tabId: activeTabId });
       if (scopeId !== null) notePageMoved(scopeId, { url, title, loading });
     }),
     onDesktop("browser.stopped", ({ scopeId }) => stepStopped(scopeId)),

@@ -12,7 +12,7 @@
 
 import { ASSISTANT_BROWSER_SITE_MAX_BYTES } from "~/contract/assistant.ts";
 import { bytesOf } from "~/lib/clip.ts";
-import type { BrowserState, EventPayloads } from "./bridge.ts";
+import type { BrowserState } from "./bridge.ts";
 
 /** The tab in front as the app last showed it. */
 export interface FrontTab {
@@ -20,6 +20,8 @@ export interface FrontTab {
   /** The page's address, only while this engine may read its site; null otherwise. */
   url: string | null;
   title: string | null;
+  /** The app's id of that tab, null where it gave none. */
+  tabId: string | null;
   /** A scope is live: Ask Crewlet works in the browser now. */
   working: boolean;
 }
@@ -27,13 +29,15 @@ export interface FrontTab {
 let front: FrontTab | null = null;
 const listeners = new Set<() => void>();
 
-/** The app showed the browser as `changed` says (`browser.changed`), or as `browser.state` read it. */
-export function noteFront(
-  changed:
-    Pick<EventPayloads["browser.changed"], "open" | "url" | "title" | "scopeId"> | BrowserState,
-): void {
-  const working = "scopeId" in changed ? changed.scopeId !== null : (front?.working ?? false);
-  front = { open: changed.open, url: changed.url, title: changed.title, working };
+/**
+ * The app showed the browser as `shown` says: a `browser.changed`, its
+ * `activeTabId` as `tabId`, or a read of `browser.state`. An older app's read
+ * names no scope, so it keeps what the last event said rather than ending it.
+ */
+export function noteFront(shown: BrowserState): void {
+  const working = shown.scopeId === undefined ? (front?.working ?? false) : shown.scopeId !== null;
+  const { open, url, title } = shown;
+  front = { open, url, title, tabId: shown.tabId ?? null, working };
   for (const listener of listeners) listener();
 }
 

@@ -89,6 +89,10 @@ export interface BrowserState {
   /** The page, only once this engine may read the site it is on. */
   url: string | null;
   title: string | null;
+  /** The tab in front, when this engine may read it. An older app leaves it out. */
+  tabId?: string | null;
+  /** The scope working now, as `browser.changed` says. An older app leaves it out. */
+  scopeId?: string | null;
 }
 
 export interface BrowserSnapshot {

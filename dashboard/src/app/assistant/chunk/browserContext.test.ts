@@ -16,10 +16,12 @@ import { browserContextNow } from "./browserContext.ts";
 
 const site = "docs.example.com";
 
-/** The app shows `url` in front, with Ask Crewlet working there where `scopeId` is set. */
+/** The app shows `url` in front, in tab `front`, with Ask Crewlet working there where `scopeId` is set. */
 function inFront(url: string | null, title = "Shown", scopeId: string | null = null): void {
-  noteFront({ open: true, url, title, scopeId });
+  noteFront({ open: true, url, title, scopeId, tabId: url === null ? null : front });
 }
+
+const front = "tab-front";
 
 /** A read of the page in front that answers `snap`. */
 function reading(snap: Partial<BrowserSnapshot>) {
@@ -74,6 +76,26 @@ test("the page the person added goes with its bare address, title and selection 
   });
   expect(read).toHaveBeenCalledTimes(1);
   for (const kept of ["token", "frag", "pw"]) expect(JSON.stringify(context)).not.toContain(kept);
+});
+
+// THE TAB THE APP SHOWED, BY ITS ID: a read of whatever is in front now could
+// make the app ask the person about another page, so the read names the tab
+// in front as last shown, which the app refuses without a question once it
+// has gone; an app that names no tab is not read at all. Mutation: read with
+// no id, and this fails.
+test("the page added is read in the tab the app showed in front, by its id, and only then", async () => {
+  inFront(`https://${site}/a`);
+  const read = reading({ url: `https://${site}/a`, selection: "picked" });
+  await browserContextNow(site, { read });
+  expect(read).toHaveBeenCalledWith(front);
+  noteFront({ open: true, url: `https://${site}/a`, title: "Shown", scopeId: null });
+  read.mockClear();
+  expect(await browserContextNow(site, { read })).toEqual({
+    open: true,
+    site,
+    page: { url: `https://${site}/a`, title: "Shown" },
+  });
+  expect(read).not.toHaveBeenCalled();
 });
 
 // THE PAGE GOES ONLY FROM THE SITE ADDED: once another site is in front the

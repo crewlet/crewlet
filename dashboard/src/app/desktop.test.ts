@@ -27,7 +27,7 @@ import {
 } from "~/lib/desktop/handoff.ts";
 import { bindTurn, holdScope, takeFiles } from "~/lib/desktop/scopes.ts";
 import { afterMicrotasks, eventually } from "~/test/settle.ts";
-import { frontSite, resetFrontForTest } from "~/lib/desktop/front.ts";
+import { frontSite, frontTab, resetFrontForTest } from "~/lib/desktop/front.ts";
 import { listenToDesktop } from "./desktop.ts";
 import { receiveFile } from "./desktopSteps.ts";
 import { foldForBrowser, setRailShape, useRailShape } from "./sidebar/railShape.ts";
@@ -439,4 +439,55 @@ test("the tab in front is read once as the frame starts, and an earlier event wi
   expect(frontSite()).toBe("other.example.com");
   stop();
   resetFrontForTest();
+});
+
+// THE TAB IN FRONT BY ITS ID, AND WHETHER ASK CREWLET WORKS THERE, from the
+// first read: a frame that starts mid-run knows the run at once, and each
+// event names the tab in front as the app's `activeTabId`. Mutation: drop the
+// id from either, or read a state as nobody working, and a question reads a
+// page by no tab, or one Ask Crewlet works in.
+test("the frame knows the tab in front by its id and the run working there from its first read", async () => {
+  const handlers = new Map<string, (p: unknown) => void>();
+  window.crewletDesktop = {
+    protocol: 1,
+    app: { version: "1.0.0", platform: "darwin" },
+    capabilities: ["browser.changed", "browser.state"],
+    permission: vi.fn(),
+    invoke: vi.fn(async () => ({
+      open: true,
+      url: "https://docs.example.com/a",
+      title: "A",
+      tabId: "tab-1",
+      scopeId: "scope-1",
+    })) as unknown as CrewletDesktop["invoke"],
+    on: ((event: string, handler: (p: unknown) => void) => {
+      handlers.set(event, handler);
+      return () => handlers.delete(event);
+    }) as unknown as CrewletDesktop["on"],
+  };
+  const stop = listenToDesktop({ openAssistant: vi.fn(), fold: vi.fn() });
+  try {
+    await eventually(() =>
+      expect(frontTab()).toEqual({
+        open: true,
+        url: "https://docs.example.com/a",
+        title: "A",
+        tabId: "tab-1",
+        working: true,
+      }),
+    );
+    const changed: EventPayloads["browser.changed"] = {
+      open: true,
+      url: "https://docs.example.com/b",
+      title: "B",
+      loading: false,
+      scopeId: null,
+      activeTabId: "tab-2",
+    };
+    handlers.get("browser.changed")?.(changed);
+    expect(frontTab()).toMatchObject({ tabId: "tab-2", working: false });
+  } finally {
+    stop();
+    resetFrontForTest();
+  }
 });

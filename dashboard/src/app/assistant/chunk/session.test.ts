@@ -703,7 +703,13 @@ test("a person's own question carries the browser in front, and nothing the dash
     })) as never,
     on: vi.fn(() => () => {}) as never,
   };
-  noteFront({ open: true, url: "https://docs.example.com/a", title: "Docs", scopeId: null });
+  noteFront({
+    open: true,
+    url: "https://docs.example.com/a",
+    title: "Docs",
+    scopeId: null,
+    tabId: "tab-1",
+  });
   try {
     expect(
       ask({
@@ -722,6 +728,11 @@ test("a person's own question carries the browser in front, and nothing the dash
         site: "docs.example.com",
         page: { url: "https://docs.example.com/a", title: "Docs", selection: "picked" },
       },
+    });
+    expect(window.crewletDesktop.invoke).toHaveBeenCalledWith("browser.read", {
+      outline: false,
+      selection: true,
+      tabId: "tab-1",
     });
     resetSessionForTest();
     call.mockClear();
