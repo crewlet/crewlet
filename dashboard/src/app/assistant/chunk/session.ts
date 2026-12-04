@@ -459,7 +459,6 @@ function pageAction(frame: AssistantNarrowFrame): void {
   if (isBrowserCall(action.name)) {
     // A CALL OF THE DESKTOP BROWSER is the app's to run, never the screen's
     // (`browserActions.ts`); its report resumes the turn as a page's does.
-    const at = generation;
     void takeBrowserAction(action, {
       turn: {
         conversation: frame.conversation_id,
@@ -467,9 +466,12 @@ function pageAction(frame: AssistantNarrowFrame): void {
         step: waitingStep(frame.turn_id),
       },
     }).then((reported) => {
-      // A REPORT NOBODY ANSWERED IS THE TURN'S NEXT READ TO DECIDE: where
-      // this tab reads the turn no more, its scope ends now.
-      if (reported && (at !== generation || !rejoin(frame.turn_id))) {
+      // THE TURN IS READ AGAIN wherever this tab still follows it, its
+      // conversation read again meanwhile included, and that read decides a
+      // report nobody answered. Where the tab follows the turn no more, its
+      // noted scopes end now, unless the conversation is opening again,
+      // whose read decides them.
+      if (reported && !rejoin(frame.turn_id) && view.opening?.id !== frame.conversation_id) {
         endUnconfirmed(frame.turn_id);
       }
     });
@@ -478,7 +480,6 @@ function pageAction(frame: AssistantNarrowFrame): void {
   const mine =
     asked.has(frame.turn_id) ||
     (action.proposal_id !== undefined && approvals.has(action.proposal_id));
-  const at = generation;
   void takeAction(action, mine, {
     // A SCREEN READ has no receipt: the turn's step says it read the screen.
     settle: (local) => {
@@ -489,9 +490,11 @@ function pageAction(frame: AssistantNarrowFrame): void {
   }).then((reported) => {
     // THE TURN RESUMES ONLY ONCE THE PAGE HAS REPORTED, and the stream that
     // carried the action may already have closed on the parked turn, so the
-    // tab that reported it reads the turn again from where it was. Only that
-    // tab, once: a replayed frame of an action already taken reads nothing.
-    if (reported && at === generation) rejoin(frame.turn_id);
+    // tab that reported it reads the turn again from where it was, wherever
+    // it still follows the turn, its conversation read again meanwhile
+    // included. Only that tab, once: a replayed frame of an action already
+    // taken reads nothing.
+    if (reported) rejoin(frame.turn_id);
   });
 }
 
@@ -1382,11 +1385,12 @@ export function reconnect(): void {
 
 /**
  * Read the open turn again from its last frame; only `turnId`'s, where one is
- * named. Answers whether it opened the read.
+ * named. Answers whether it opened the read: a conversation deleted, though
+ * its view still draws the turn, has none to follow.
  */
 function rejoin(turnId?: string): boolean {
   const turn = openTurn(view);
-  if (!turn || turn.id === "" || view.id === null) return false;
+  if (!turn || turn.id === "" || view.id === null || view.deleted) return false;
   if (turnId !== undefined && turn.id !== turnId) return false;
   follow(
     turn.id,

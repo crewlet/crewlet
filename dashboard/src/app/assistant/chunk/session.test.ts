@@ -660,6 +660,204 @@ test("a step's scope whose report nobody answered ends when the turn's read is r
   }
 });
 
+/** A conversation another tab can tell of: its id is a UUID. */
+const told = "0193a5c0-0000-7000-8000-00000000c0c1";
+
+/** A frame of `told`'s turn `t1`, numbered `seq`. */
+const toldFrame = (seq: number, frame: AssistantNarrowFrame) =>
+  ({ ...frame, conversation_id: told, seq }) as AssistantNarrowFrame;
+
+/** `told` as its transcript reads, `t1` parked holding `steps`, its stream read after `afterSeq`. */
+const toldTranscript = (afterSeq: number, steps: unknown[]) =>
+  ({
+    ...(parkedTranscript(afterSeq, steps) as object),
+    conversation: { id: told, title: "" },
+    open_turn: {
+      turn_id: "t1",
+      state: "waiting_for_approval",
+      stream_url: `/assistant/conversations/${told}/stream?turn=t1`,
+      after_seq: afterSeq,
+    },
+  }) as never;
+
+/**
+ * `told` open on its parked turn, the browser call of `t1` (its step `s1`)
+ * taken by a runner held until `settle` answers, and this tab's read of the
+ * call's segment over. `settle(true)` notes the call as one nobody answered.
+ */
+async function callHeld(kind: "browser" | "page" = "browser") {
+  const invoke = endingApp();
+  holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+  bindTurn(stepScope, told, "t1");
+  call.mockResolvedValueOnce(toldTranscript(5, []));
+  await openConversation(told);
+  let settle!: (lost: boolean) => void;
+  const held = new Promise<boolean>((done) => (settle = done));
+  if (kind === "browser") {
+    vi.mocked(takeBrowserAction).mockImplementationOnce(async (_action, deps) => {
+      if (await held) noteUnconfirmed(stepScope, deps.turn.step);
+      return true;
+    });
+  } else {
+    vi.mocked(takeAction).mockImplementationOnce(async () => {
+      await held;
+      return true;
+    });
+  }
+  const first = streams.at(-1)!;
+  first.frame(toldFrame(6, stepFrame(6, "waiting")));
+  first.frame(
+    toldFrame(
+      7,
+      kind === "browser"
+        ? browserCall(7)
+        : t1Frame(7, {
+            kind: "action",
+            action: {
+              action_id: "a1",
+              name: "work.filter.apply",
+              source_revision: "worklet-tasks@1",
+              payload: { assignee: "engineer" },
+              confirm: "read",
+            },
+          }),
+    ),
+  );
+  first.frame(toldFrame(8, parkedStatus(8)));
+  first.frame(toldFrame(9, parkedDone(9)));
+  first.ended();
+  first.state("closed", null);
+  const ended = () => invoke.mock.calls.filter((c) => c[0] === "browser.end").length;
+  return { settle, ended };
+}
+
+/**
+ * Once the session has handled what its last call of `runner` answered: its
+ * own continuation was registered on that answer before this one.
+ */
+async function settled(runner: unknown): Promise<void> {
+  await vi.mocked(runner as () => Promise<unknown>).mock.results.at(-1)!.value;
+}
+
+/** Another tab of this browser telling that `told` moved, or was deleted. */
+function anotherTab(kind: "moved" | "deleted"): void {
+  const tab = new BroadcastChannel("crewlet-assistant-conversations");
+  tab.postMessage(
+    kind === "moved" ? { kind, conversation: told, turn: "t1" } : { kind, conversation: told },
+  );
+  tab.close();
+}
+
+// A CONVERSATION READ AGAIN DURING A BROWSER CALL IS STILL FOLLOWED: another
+// tab's word that the park moved re-reads it here, and the person may open it
+// again, while the call runs; the turn the call's report resumed is read
+// again after it all the same, and a report nobody answered is that read's to
+// decide, not ended at once. A read of the conversation still opening decides
+// it once it opens.
+// Mutations: read the turn again only in the generation the call came in, and
+// the resumed turn goes unread while a lost report's scope ends with no read;
+// end the noted scopes wherever the turn's read cannot open yet.
+test("a tab that reads its conversation again during a browser call reads the turn after it, and that read decides a report nobody answered", async () => {
+  try {
+    // ANOTHER TAB'S WORD, then a report nobody answered.
+    const lost = await callHeld();
+    call.mockResolvedValueOnce(toldTranscript(9, [heldStep("waiting")]));
+    let before = streams.length;
+    anotherTab("moved");
+    await eventually(() => expect(streams.length).toBe(before + 1));
+    streams.at(-1)!.ended();
+    before = streams.length;
+    lost.settle(true);
+    await eventually(() => expect(streams.length).toBe(before + 1));
+    const decides = streams.at(-1)!;
+    expect(decides.url).toContain("turn=t1");
+    expect(decides.lastEventId).toBe("t1.9");
+    expect(lost.ended()).toBe(0);
+    expect(unconfirmedOf("t1")).toEqual([{ scopeId: stepScope, step: "s1" }]);
+    decides.ended();
+    await eventually(() => expect(lost.ended()).toBe(1));
+    expect(scopeOf(stepScope)).toBeNull();
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+    resetSessionForTest();
+
+    // ANOTHER TAB'S WORD, then a report answered: the resumed turn is read.
+    const answered = await callHeld();
+    call.mockResolvedValueOnce(toldTranscript(9, [heldStep("waiting")]));
+    before = streams.length;
+    anotherTab("moved");
+    await eventually(() => expect(streams.length).toBe(before + 1));
+    streams.at(-1)!.ended();
+    before = streams.length;
+    answered.settle(false);
+    await eventually(() => expect(streams.length).toBe(before + 1));
+    expect(streams.at(-1)!.lastEventId).toBe("t1.9");
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+    resetSessionForTest();
+
+    // THE PERSON OPENS IT AGAIN, and the report is lost while it opens.
+    const reopened = await callHeld();
+    let read!: (t: unknown) => void;
+    call.mockImplementationOnce(() => new Promise((done) => (read = done)) as never);
+    const opening = openConversation(told);
+    reopened.settle(true);
+    await settled(takeBrowserAction);
+    expect(scopeOf(stepScope)).not.toBeNull();
+    expect(reopened.ended()).toBe(0);
+    read(toldTranscript(9, [heldStep("waiting")]));
+    await opening;
+    expect(unconfirmedOf("t1")).toEqual([{ scopeId: stepScope, step: "s1" }]);
+    expect(reopened.ended()).toBe(0);
+    streams.at(-1)!.ended();
+    await eventually(() => expect(reopened.ended()).toBe(1));
+  } finally {
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+  }
+});
+
+// A PAGE ACTION'S REPORT RESUMES THE TURN, which this tab reads again from
+// where it was even where another tab's word re-read the conversation while
+// the page applied it. Mutation: read it again only in the generation the
+// action came in, and the resumed turn goes unread.
+test("after a page action this tab applied, the turn is read again though the conversation was read again meanwhile", async () => {
+  try {
+    const page = await callHeld("page");
+    call.mockResolvedValueOnce(toldTranscript(9, []));
+    let before = streams.length;
+    anotherTab("moved");
+    await eventually(() => expect(streams.length).toBe(before + 1));
+    streams.at(-1)!.ended();
+    before = streams.length;
+    page.settle(false);
+    await eventually(() => expect(streams.length).toBe(before + 1));
+    expect(streams.at(-1)!.lastEventId).toBe("t1.9");
+  } finally {
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+  }
+});
+
+// A CONVERSATION DELETED IN ANOTHER TAB HAS NO TURN TO FOLLOW: a call that
+// settles after it is gone dials nothing, though the deleted view still draws
+// the turn. Mutation: follow any open turn the view draws, and the tab dials
+// a stream the engine refuses for a conversation that is gone.
+test("a browser call that settles after another tab deleted its conversation reads nothing", async () => {
+  try {
+    const gone = await callHeld();
+    anotherTab("deleted");
+    await eventually(() => expect(conversation().deleted).toBe(true));
+    const before = streams.length;
+    gone.settle(false);
+    await settled(takeBrowserAction);
+    expect(streams.length).toBe(before);
+  } finally {
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+  }
+});
+
 // A PLAN READS ITSELF AGAIN WHEN A TURN ENDS: the turn may have found a step's
 // change already so. Mutation: tell the listeners on any frame, or on none.
 test("a turn that ends tells a plan to read itself again, and no other frame does", async () => {
