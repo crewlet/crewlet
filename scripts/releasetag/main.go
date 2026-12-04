@@ -79,6 +79,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 func main() {
@@ -575,13 +577,22 @@ func VerifyImage(dist, sums string) (string, error) {
 	}
 	if len(want) > 0 {
 		extra := slices.Sorted(maps.Keys(want))
-		return "", fmt.Errorf("%s lists %s, which goreleaser did not build", sums, strings.Join(extra, " and "))
+		return "", fmt.Errorf("%s lists %s, which goreleaser did not build", sums, words.And(said(extra)))
 	}
 	if len(matched) == 0 {
 		return "", errors.New("goreleaser built no linux binary to compare with the image's")
 	}
 	slices.Sort(matched)
-	return fmt.Sprintf("the image's %s are the archives' binaries", strings.Join(matched, " and ")), nil
+	return fmt.Sprintf("the image's %s are the archives' binaries", words.And(said(matched))), nil
+}
+
+// said is paths as a sentence names them, unquoted.
+func said(paths []string) []words.Said {
+	out := make([]words.Said, len(paths))
+	for i, p := range paths {
+		out[i] = words.Said(p)
+	}
+	return out
 }
 
 func sha256File(path string) (string, error) {
