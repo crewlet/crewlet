@@ -12,6 +12,12 @@
   - `internal/assistant/catalog.TestBrowserOpenOpensOnlyAPublicSite`
   - `internal/assistant/catalog.TestAHostKeyIsTheHostABrowserReads`
   - `internal/assistantdomain.TestAListingReadsABrowserRunAsOneStateUntilItEnds`
+  - `internal/assistant.TestASiteOnlyAPageNamedIsNeverOpened`
+  - `internal/assistant/catalog.TestASiteIsNamedOnlyByThePersonsOwnWordsForIt`
+  - `internal/assistant/plan.TestASiteStepIsWorkedOnItsOneSite`
+  - `internal/assistant.TestAGoalPlanWorksASiteThePersonNamed`
+  - `internal/assistant.TestASiteStepIsHeldToTheRulesOfASiteAskCrewletAsksFor`
+  - `internal/assistant/wire.TestAnOutsideCardIsAVendorsPageOrASite`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -36,11 +42,14 @@ holds for a browser run holds for it.
   after either (a "no", or the question closed or timed out unanswered)
   `browser_open` is neither offered nor taken again in that turn, so text a
   page put in the turn cannot keep asking the person.
-- **Text from outside asks again.** A turn that has read text the company
-  cannot vouch for (a page, a vendor's answer) sends its request marked
-  `untrusted`: the app then asks the person even for a site they always
-  allow, and shows them the whole address, since the text may have chosen it
-  and put data in it.
+- **Text from outside never chooses a site, and asks again.** A turn that
+  has read text the company cannot vouch for (a page, a vendor's answer), or
+  is told a plan such text shaped, may ask only for a site the person's own
+  words in the conversation name: a name they wrote whose registrable domain
+  is the site's (`catalog.NamedSite`); any other is refused before the app
+  hears of it. Its request is sent marked `untrusted`: the app then asks the
+  person even for a site they always allow, and shows them the whole
+  address, since the text may have put data in it.
 - **The address is held in layers.** The engine holds its FORM before it
   reaches the tab (`catalog.OpenURL`): https, no credentials, at most 2048
   bytes, and a host that, mapped as a browser maps it (UTS-46), names a site
@@ -61,6 +70,17 @@ holds for a browser run holds for it.
   only a downloaded file's name reaches the model, at most sixty browser calls
   a turn, the report windows). Another site is another `browser_open`, and so
   another question; the tab ends the turn's earlier scope.
+- **A site in a plan.** A goal plan's outside step may name a site in place
+  of an integration's page (`site`), for work of several steps across
+  Crewlet and a site no integration covers. Its site is held to every rule
+  above (`Service.siteOf`, one rule for both): its form, never the engine's
+  own host, and on a plan written after outside text only a site the
+  person's own words name, refused before any card is drawn. It binds that
+  one host, takes no file, and draws as an outside card marked a site. It
+  is a plan step in all else (ADR-0186): the runner begins it with
+  `browser.begin`, whose question the app asks unless the person allowed
+  every step, and its run is bound from the plan, never from a site's
+  words.
 - **Drawn in its turn.** A site's run has no plan step to draw it, so the chat
   turn draws it with the same pieces: what it needs from the person, its page
   with a still the tab took, and what it did, one row per action. It reads as
