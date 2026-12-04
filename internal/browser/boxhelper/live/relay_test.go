@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"image/color"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -133,6 +135,12 @@ func TestTheRelayAnswersEveryStatusAsItsContractSays(t *testing.T) {
 	})
 	t.Run("states", func(t *testing.T) {
 		r := relayOn(t, boxhelpertest.Newest(t), boxhelpertest.Options{})
+		// The bridge's hub is heard before any state is sent, so only its
+		// answers post a state again here: what a hub is restated is
+		// TestAStateOrCheckinIsPostedAgainOnlyToAHubThatHasNotAnsweredIt's.
+		r.bridge.Await("the poll the bridge holds", 0, func(q boxhelpertest.Request) bool {
+			return q.Verb == "poll" && q.Query == "hub="+r.bridge.Hub()+"&level=0"
+		})
 		rev := 0
 		for _, status := range []int{400, 413, 415} {
 			rev++
@@ -779,6 +787,187 @@ func TestTheRelaysBackoffIsItsVerbsNeverADocuments(t *testing.T) {
 			got.Posts[5].At-got.Posts[4].At > int64(float64(live.RetryBaseMS)*(1+live.RetryJitter))+1 {
 			t.Errorf("after a state taken, the next refused was posted again %+v, want at the backoff's first "+
 				"step", got.Posts)
+		}
+	})
+}
+
+// slotAnswer is what the probe's relay_slot op answers: each post of a state
+// or check-in, when, its rev (a check-in's since_ms), its answer's status and
+// the hub that answer named, and what the relay logged.
+type slotAnswer struct {
+	Posts []struct {
+		At     int64  `json:"at"`
+		Rev    int64  `json:"rev"`
+		Status int    `json:"status"`
+		Hub    string `json:"hub"`
+	} `json:"posts"`
+	Logs []struct {
+		Kind string `json:"kind"`
+		Verb string `json:"verb"`
+		Why  string `json:"why"`
+	} `json:"logs"`
+}
+
+// firstHub and nextHub are the hubs a relay's polls on the probe's clock name
+// (heardHubs).
+const firstHub, nextHub = "11111111111111111111111111111111", "22222222222222222222222222222222"
+
+// heardHubs are the poll's answers on the probe's clock: the first naming
+// firstHub at 50 ms, and the next nextHub a second on.
+var heardHubs = []any{map[string]any{"hub": firstHub, "after": 50}, map[string]any{"hub": nextHub, "after": 1000}}
+
+// A STATE OR CHECK-IN IS POSTED AGAIN ONLY TO A HUB THAT HAS NOT ANSWERED IT:
+// on the probe's clock, each answer naming its hub, a state or check-in taken,
+// or refused 400, 405, 413 or 415, by the first hub the poll names is posted
+// to it once, whether the poll's answer came once the post's had or while the
+// post was out, and once to the next hub, which takes it; one whose answers
+// name no hub is posted again as each hub is heard, the first included; and a
+// check-in the supervisor sends again is posted again, though a hub refused
+// its bytes. On each Node.
+//
+// Mutations, each red: restate whatever answered; skip the hub that answered
+// in restate alone; never post again bytes a hub refused; take an answer
+// naming no hub for the heard hub's; keep a hub's answer past a put.
+func TestAStateOrCheckinIsPostedAgainOnlyToAHubThatHasNotAnsweredIt(t *testing.T) {
+	one := []any{map[string]any{"at": 0, "rev": 1}}
+	takenByNext := map[string]any{"status": 204, "hub": nextHub}
+	orders := []struct {
+		when  string
+		after int
+	}{{"once its answer came", 10}, {"while its post was out", 200}}
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
+		var got slotAnswer
+		for _, verb := range []string{"state", "checkin"} {
+			for _, o := range orders {
+				for _, status := range []int{204, 400, 405, 413, 415} {
+					first := map[string]any{"status": status, "code": "invalid_body", "hub": firstHub, "after": o.after}
+					probe.Do(map[string]any{"op": "relay_slot", "verb": verb, "until": 3000, "puts": one,
+						"hubs": heardHubs, "answers": []any{first, takenByNext}}, &got)
+					if p := got.Posts; len(p) != 2 || p[0].Hub != firstHub || p[1].Hub != nextHub || p[1].At < 1050 {
+						t.Errorf("a %s answered %d by the first hub, heard %s, and the next hub heard a second on, "+
+							"was posted %+v; want once to each, the next at 1,050 ms or later", verb, status, o.when, p)
+					}
+				}
+				probe.Do(map[string]any{"op": "relay_slot", "verb": verb, "until": 3000, "puts": one,
+					"hubs": heardHubs, "answers": []any{map[string]any{"status": 204, "after": o.after}}}, &got)
+				if p := got.Posts; len(p) != 3 || p[1].At < 50 || p[1].At >= 1050 || p[2].At < 1050 {
+					t.Errorf("a %s taken by answers naming no hub, the first hub heard %s, was posted %+v; want it "+
+						"again as each hub was heard, at 50 ms and at 1,050", verb, o.when, p)
+				}
+			}
+		}
+		again := []any{map[string]any{"at": 0, "rev": 1}, map[string]any{"at": 2000, "rev": 1}}
+		refused := map[string]any{"status": 400, "code": "invalid_body", "hub": firstHub, "after": 10}
+		probe.Do(map[string]any{"op": "relay_slot", "verb": "checkin", "until": 3000, "puts": again,
+			"hubs": heardHubs, "answers": []any{refused, takenByNext}}, &got)
+		if p := got.Posts; len(p) != 3 || p[2].At < 2000 || p[2].Hub != nextHub {
+			t.Errorf("a check-in the first hub refused, sent again at 2,000 ms once the next hub took it, was "+
+				"posted %+v; want it posted again then", p)
+		}
+	})
+}
+
+// A STATE OR CHECK-IN ONE HUB REFUSED REACHES THE NEXT, AND THE SUPERVISOR'S
+// CHECK-IN AFTER A NEW HELLO IS POSTED AGAIN: a hub that refuses the relay's
+// state and check-in 400, as one of another build refuses a later wire, is
+// posted each once; once a hub that takes them serves, the relay posts both
+// to it; and once the supervisor's link drops and is made again, the relay
+// posts its own check-in saying none answers, then the supervisor's again,
+// the bytes the first hub refused. Newest alone: the rule is the relay's.
+//
+// Mutation: never post again bytes a hub refused.
+func TestAStateOrCheckinOneHubRefusedReachesTheNext(t *testing.T) {
+	r := relayOn(t, boxhelpertest.Newest(t), boxhelpertest.Options{})
+	r.bridge.Refuse("state", 400, "invalid_body", 0)
+	r.bridge.Refuse("checkin", 400, "invalid_body", 0)
+	checkin := map[string]any{"t": "checkin", "v": 1, "job": jobA, "connected": true, "since_ms": 5}
+	r.conn.Send(state(1))
+	r.conn.Send(checkin)
+	firstState := r.bridge.Await("the state, refused", 0, func(q boxhelpertest.Request) bool { return revOf(q) == 1 })
+	firstCheckin := r.bridge.Await("the check-in, refused", 0, boxhelpertest.Verb("checkin"))
+	r.bridge.Accept("state")
+	r.bridge.Accept("checkin")
+	r.bridge.NewHub()
+	last := max(firstState.N, firstCheckin.N)
+	r.bridge.Await("the state again for the next hub", last, func(q boxhelpertest.Request) bool {
+		return revOf(q) == 1
+	})
+	again := r.bridge.Await("the check-in again for the next hub", last, boxhelpertest.Verb("checkin"))
+	presence := func(p browser.SupervisorPresence) func(boxhelpertest.Request) bool {
+		return func(q boxhelpertest.Request) bool {
+			var c browser.Checkin
+			return q.Verb == "checkin" && json.Unmarshal(q.Body, &c) == nil && c.Supervisor == p
+		}
+	}
+	r.conn.Close()
+	absent := r.bridge.Await("the relay's own check-in", again.N, presence(browser.SupervisorAbsent))
+	conn := r.si.Accept("the relay's next connection")
+	conn.Answer(helperOf(t, r.box), aBoot)
+	conn.Send(checkin)
+	resent := r.bridge.Await("the supervisor's check-in again", absent.N, presence(browser.SupervisorAnswering))
+	if string(resent.Body) != string(firstCheckin.Body) {
+		t.Errorf("the supervisor's check-in after the new hello was posted as %s, want the bytes the first hub "+
+			"refused, %s", resent.Body, firstCheckin.Body)
+	}
+}
+
+// THE RELAY'S DIALER READS THE HUB AN ANSWER NAMES: an answer naming a hub
+// (browser.HubHeader) is read as that hub's, and one naming none as no hub's.
+// On each Node's HTTP stack.
+//
+// Mutation: read the hub under another header.
+func TestTheRelaysDialerReadsTheHubAnAnswerNames(t *testing.T) {
+	const hub = "0123456789abcdef0123456789abcdef"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("named") {
+			w.Header().Set(browser.HubHeader, hub)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
+		for _, c := range []struct{ query, want string }{{"?named", hub}, {"", ""}} {
+			var got struct {
+				Status int    `json:"status"`
+				Hub    string `json:"hub"`
+			}
+			probe.Do(map[string]any{"op": "dial", "url": srv.URL + "/browser/state" + c.query}, &got)
+			if got.Status != http.StatusNoContent || got.Hub != c.want {
+				t.Errorf("an answer naming hub %q was read as %+v, want 204 naming %q", c.want, got, c.want)
+			}
+		}
+	})
+}
+
+// A STATE OR CHECK-IN PAST ITS BOUND IS NEVER POSTED: on the probe's clock,
+// with state.max_bytes and relay.checkin_bytes under what the relay is told,
+// a state or check-in is dropped, logged too_long by its verb, and never
+// posted, as it is put or as each hub the poll names is restated it. On each
+// Node.
+//
+// Mutation: post past the bound.
+func TestAStateOrCheckinPastItsBoundIsNeverPosted(t *testing.T) {
+	o := boxhelpertest.Options{Config: map[string]any{"state": map[string]any{"max_bytes": 16},
+		"relay": map[string]any{"checkin_bytes": 16}}}
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		probe := boxhelpertest.Start(t, env, o).Probe(t)
+		for _, verb := range []string{"state", "checkin"} {
+			var got slotAnswer
+			probe.Do(map[string]any{"op": "relay_slot", "verb": verb, "until": 3000,
+				"puts": []any{map[string]any{"at": 0, "rev": 1}}, "hubs": heardHubs,
+				"answers": []any{map[string]any{"status": 204}}}, &got)
+			dropped := 0
+			for _, l := range got.Logs {
+				if l.Kind == "dropped" && l.Verb == verb && l.Why == "too_long" {
+					dropped++
+				}
+			}
+			if len(got.Posts) != 0 || dropped == 0 {
+				t.Errorf("a %s past its bound, two hubs heard after it, was posted %+v and logged too_long %d times; "+
+					"want it never posted, and logged", verb, got.Posts, dropped)
+			}
 		}
 	})
 }

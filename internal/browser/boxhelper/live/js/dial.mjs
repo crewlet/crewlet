@@ -19,9 +19,9 @@ export class Failed extends Error {
 }
 
 // dialer is the relay's way to its bridge: request(url, {method, headers,
-// body, bound, signal}) answers {status, retryAfter, body} once the whole
-// answer is read, at most bodyBytes of it, or throws Failed; close ends its
-// connections.
+// body, bound, signal}) answers {status, retryAfter, hub, body} once the
+// whole answer is read, at most bodyBytes of it, or throws Failed; close ends
+// its connections.
 export function dialer({ clock, bodyBytes }) {
   const agents = {
     "http:": new http.Agent({ keepAlive: true }),
@@ -65,7 +65,12 @@ function request(agents, clock, bodyBytes, url, { method, headers = {}, body, bo
         parts.push(chunk)
       })
       res.on("end", () =>
-        settle({ status: res.statusCode, retryAfter: retryAfter(res.headers["retry-after"]), body: Buffer.concat(parts) }),
+        settle({
+          status: res.statusCode,
+          retryAfter: retryAfter(res.headers["retry-after"]),
+          hub: hubOf(res.headers["x-crewlet-hub"]),
+          body: Buffer.concat(parts),
+        }),
       )
       res.on("error", () => fail("reset"))
       res.on("close", () => {
@@ -86,4 +91,10 @@ function request(agents, clock, bodyBytes, url, { method, headers = {}, body, bo
 function retryAfter(value) {
   if (typeof value !== "string" || !/^[0-9]{1,6}$/.test(value)) return undefined
   return Number(value) * 1000
+}
+
+// hubOf is the hub an X-Crewlet-Hub header names, the hub that gave the
+// answer (internal/browser's HubHeader), or undefined where it names none.
+function hubOf(value) {
+  return typeof value === "string" && value !== "" ? value : undefined
 }

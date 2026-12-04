@@ -154,6 +154,8 @@ var unexposedResponse = map[string]string{
 	"Access-Control-Allow-Headers":  "the CORS protocol's own",
 	"Access-Control-Max-Age":        "the CORS protocol's own",
 	"Access-Control-Expose-Headers": "the CORS protocol's own",
+	"X-Crewlet-Hub": "the tool bridge's browser routes': it names the hub that answered a box's " +
+		"relay, and no page of any origin calls the bridge",
 }
 
 // routeHeaders walks internal/api's handlers and answers every request header

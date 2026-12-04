@@ -56,7 +56,8 @@ const (
 // routes under one token, recording every request, holding each poll until
 // the case answers it ([FakeBridge.Watch]) or the request ends, never on a
 // timer, and answering as a case says ([FakeBridge.Refuse],
-// [FakeBridge.Hold], [FakeBridge.Overlong], [FakeBridge.BreakOff]). It is no
+// [FakeBridge.Hold], [FakeBridge.Overlong], [FakeBridge.BreakOff]), every
+// answer naming its hub as the bridge's does (browser.HubHeader). It is no
 // hub: the engine's suite proves the real one.
 type FakeBridge struct {
 	t     testing.TB
@@ -135,6 +136,7 @@ func (b *FakeBridge) serve(w http.ResponseWriter, r *http.Request) {
 	refused, isRefused := b.refuse[verb]
 	spoiled := b.spoil[verb]
 	held := b.held[verb]
+	hub := b.hub
 	b.mu.Unlock()
 	select {
 	case b.arrived <- struct{}{}:
@@ -147,6 +149,9 @@ func (b *FakeBridge) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The hub a request reached, as the bridge names the hub of the opening
+	// its routing found; a poll's answer names its own.
+	w.Header().Set(browser.HubHeader, hub)
 	if spoiled != "" {
 		spoil(w, spoiled)
 		return
@@ -211,6 +216,7 @@ func (b *FakeBridge) poll(w http.ResponseWriter, r *http.Request) {
 	}
 	answer := browser.PollAnswer{V: 1, Hub: b.hub, Level: b.level, Watch: b.watch}
 	b.mu.Unlock()
+	w.Header().Set(browser.HubHeader, answer.Hub)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(answer)
 }
