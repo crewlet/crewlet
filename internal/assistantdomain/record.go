@@ -21,8 +21,7 @@ import (
 //
 // # What each version added
 //
-//   - 1: every shape this domain has.
-//   - 2: conversation_summarized; 3: conversation_planned, its plan states.
+//   - 1: every shape; 2: conversation_summarized; 3: conversation_planned.
 //   - 4: proposal_created of a browser call (ADR-0186), a scope older builds skip.
 //   - 5: turn_opened naming the plan step a browser turn works.
 //   - 6: message_recorded naming the outside text an answer was written after.
