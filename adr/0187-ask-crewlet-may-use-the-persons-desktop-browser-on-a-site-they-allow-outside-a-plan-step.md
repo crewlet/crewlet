@@ -27,6 +27,8 @@
   - `internal/assistant.TestEachTabKeepsItsNewestRead`
   - `internal/assistant.TestAnUnconfirmedActInATabWaitsForAReadOfThatTab`
   - `internal/assistant.TestARunNamesAtMostTheBrowsersTabs`
+  - `internal/assistant.TestAnUnconfirmedActInATabThatClosedHoldsNoOtherTab`
+  - `internal/assistant.TestAReadPastTheRunsHandlesIsNoLookAtAnotherTab`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -105,7 +107,9 @@ holds for a browser run holds for it.
   value typed in one tab that was read in another carries `from`, the source
   tab and the address of the engine's own record of its read there, and the
   app asks the person before it is typed. The tab list is fenced as the
-  sites' words, and each tab keeps its newest read across parks.
+  sites' words, and each tab keeps its newest read across parks. An act the
+  browser never confirmed holds every later act until a read of its own tab,
+  or a list of the tabs that no longer shows it.
 
 ## Why the obvious alternatives are wrong
 

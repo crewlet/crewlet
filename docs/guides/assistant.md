@@ -119,7 +119,7 @@ Ask it to check or work in that page ("check this page", "fix it here") and it a
 
 ### Several tabs
 
-In a run, Ask Crewlet may list the tabs open on sites it may use, each by a short name (t1 to t8, the app's limit), and read in one while it types in another: "copy the invoice number from the billing site into the refund form". Tabs on other sites are only counted. A value it read on one site and types on another is shown to you with that site before it is typed, unless you chose **Allow all**.
+In a run, Ask Crewlet may list the tabs open on sites it may use, each by a short name (t1 to t8, the app's limit), and read in one while it types in another: "copy the invoice number from the billing site into the refund form". Tabs on other sites are only counted. A value it read on one site and types on another is shown to you with that site before it is typed, unless you chose **Allow all**. An action the browser could not confirm holds every later action until Ask Crewlet has read that tab again, or found it closed.
 
 ### What it sees of the screen
 

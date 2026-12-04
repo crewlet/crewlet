@@ -194,7 +194,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 		// THE TAB IT ANSWERED FROM, by the run's handle, and a read's address
 		// as the engine's record of what that tab read ([runTabs]).
 		applied := r.State == wire.ProposalApplied && r.Browser != nil
-		var tab string
+		var tab, gone string
 		if t.desktopTabs {
 			var id *uuid.UUID
 			var address string
@@ -212,11 +212,17 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 			b.Did = ""
 			// THE NEWEST PAGE NAMES THE CONTROLS the next call cites, and a
 			// read that answered is the look an unconfirmed act waits for.
+			// A read of another tab, or of one past the run's handles, is no
+			// look at the tab an unconfirmed act was in.
 			if call == wire.BrowserRead && applied {
 				b.Names, b.NamesTab, b.Read = outlineNames(r.Browser.Outline), tab, true
-				if b.UnsureTab == "" || tab == "" || tab == b.UnsureTab {
+				if b.UnsureTab == "" || tab == b.UnsureTab {
 					b.Unsure, b.UnsureTab = false, ""
 				}
+			}
+			if call == wire.BrowserTabs && r.State == wire.ProposalApplied && r.Browser != nil &&
+				b.Unsure && t.tabs.gone(b.UnsureTab, r.Browser.Tabs) {
+				gone, b.Unsure, b.UnsureTab = b.UnsureTab, false, ""
 			}
 			if call == wire.BrowserAct && mayHaveActed(r) {
 				b.Unsure, b.UnsureTab = true, tab
@@ -225,7 +231,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 		free := !t.browser.stepBound()
 		var over bool
 		decision, over = browserResult(r, t.boundary, upload, free, t.readAnswer,
-			browserIn{tabs: &t.tabs, tab: tab, named: t.desktopTabs})
+			browserIn{tabs: &t.tabs, tab: tab, named: t.desktopTabs, gone: gone})
 		// AN ALLOWED SITE BINDS THE REST OF THE TURN to the app's scope on it,
 		// and only a scope on the very site asked for; a "no" or a closed
 		// question ends asking.
