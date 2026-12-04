@@ -191,9 +191,11 @@ func TestAPlansOwnBrowserRunNeverMovesThePlan(t *testing.T) {
 }
 
 // EVERY MOVE FROM THE CHAT IS THE PERSON'S PRESS, held to the press's own
-// rules: a check reads the step as the person, a mode or stop lands on the
-// plan, and a needed step is never skipped. Mutation: map a move to another
-// press, or skip a needed step, and this fails.
+// rules: a check reads the step as the person, and one asked within the
+// check's gap is refused, the plan checking on by itself; a mode or stop lands
+// on the plan, and a needed step is never skipped. Mutation: map a move to
+// another press, skip a needed step, or take a check inside its gap, and this
+// fails.
 func TestEachPlanMoveFromTheChatIsThePersonsPress(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -201,7 +203,11 @@ func TestEachPlanMoveFromTheChatIsThePersonsPress(t *testing.T) {
 		args  map[string]any
 		said  string
 		holds func(wire.PlanCard) bool
+		soon  bool
 	}{
+		{name: "check too soon", args: map[string]any{"move": catalog.MoveCheck, "step": "invite"},
+			said: "checked a moment ago, so it is not checked again yet", soon: true,
+			holds: func(p wire.PlanCard) bool { return stepOf(p, "invite").State == wire.PlanFailed }},
 		{name: "check", args: map[string]any{"move": catalog.MoveCheck, "step": "invite"},
 			said: "Checked “", holds: func(p wire.PlanCard) bool {
 				s := stepOf(p, "invite")
@@ -221,7 +227,9 @@ func TestEachPlanMoveFromTheChatIsThePersonsPress(t *testing.T) {
 			t.Parallel()
 			f, card, _, _ := incidentRig(t, []evals.Round{evals.Say("The check still reads it missing.")},
 				evals.Call("m1", catalog.PlanMoveTool, c.args), evals.Say("Done."))
-			f.Clock.Advance(wire.PlanCheckGap)
+			if !c.soon {
+				f.Clock.Advance(wire.PlanCheckGap)
+			}
 			askFrom(t, f, "ask", "please "+c.name, true)
 			if answer, _ := lastToolAnswer(f, "m1"); !strings.Contains(answer.Content, c.said) {
 				t.Errorf("plan_move %v answered %q, want %q", c.args, answer.Content, c.said)

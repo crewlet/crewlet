@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -610,13 +609,15 @@ func (s *surface) movePlanForPerson(ctx context.Context, tool catalog.Tool,
 	}
 	clock := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
 	built, err := s.t.svc.movePlan(ctx, s.t.person, card, s.t.read, move, step, mode, s.t.write(), opts)
-	var throttled *PlanThrottled
 	switch {
-	case errors.As(err, &throttled):
+	case errors.Is(err, ErrPlanThrottled):
 		s.t.stepEnd(ctx, clock, wire.StepRefused, "Not checked", nil, 0, 0)
-		return failed(mcp.Classify(mcp.RefusalConflict, err), fmt.Sprintf("The step was checked a "+
-			"moment ago; Crewlet checks it again in %s, and the plan keeps checking it by itself.",
-			throttled.RetryAfter.Round(time.Second))), nil
+		// NO WAIT IN WORDS: the plan checks again by itself, so the person has
+		// nothing to come back for, and statelog's speller is not the
+		// assistant's to import.
+		return failed(mcp.Classify(mcp.RefusalConflict, err), "The step was checked a moment ago, "+
+			"so it is not checked again yet; the plan keeps checking it by itself and goes on once "+
+			"it reads done."), nil
 	case err != nil && !errors.Is(err, ErrPlanStep):
 		s.t.stepEnd(ctx, clock, wire.StepFailed, "Not moved", nil, 0, 0)
 		return toolloop.ToolResult{}, err
