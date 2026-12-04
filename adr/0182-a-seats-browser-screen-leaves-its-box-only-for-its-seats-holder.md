@@ -82,7 +82,9 @@ one shared step reads the choice every gate already records.
 ## What this does not decide
 
 Where a seat's browser may run, which is ADR-0181's; and whether a person
-watching may act in the browser, which a watch does not give.
+watching may act in the browser, which a watch does not give: taking control
+of it is
+[ADR-0191](0191-a-person-takes-a-seats-browser-under-a-lease-and-its-box-holds-the-agent-off.md)'s.
 
 ## Amendment: the screen reaches a person through the seat's holder
 

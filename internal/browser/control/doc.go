@@ -6,7 +6,7 @@
 // the relay's verbs, the poll and the view, and decides nothing about a
 // person's control; a job reads nothing of the hub but what it is handed, and
 // calls it back only through the wake it is given. The lease class is coord's
-// and the wire internal/browser's.
+// and the wire internal/browser's. ADR-0191 records the decision.
 //
 // # One class watch a node
 //
