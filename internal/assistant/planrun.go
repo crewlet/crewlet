@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
@@ -84,7 +86,15 @@ func (s *surface) runAsked(ctx context.Context, args map[string]any,
 	if why := s.runRefusal(card); why != "" {
 		return assistantdomain.PlanState{}, "It did not start by itself: " + why + ".", nil
 	}
+	if !s.t.claimStart(card.PlanID) {
+		return assistantdomain.PlanState{}, "It did not start by itself: this answer started a " +
+			"plan already, and one question starts one; the person starts this one with their " +
+			"own press on the card.", nil
+	}
 	state, err := s.startRun(ctx, card)
+	if err != nil || state.Mode != wire.PlanAuto {
+		s.t.releaseStart(card.PlanID)
+	}
 	if err != nil {
 		return assistantdomain.PlanState{}, "", err
 	}
@@ -95,4 +105,26 @@ func (s *surface) runAsked(ctx context.Context, args map[string]any,
 		"”: the desktop app asks them before each browser step and every risky action in it, " +
 		"and every change waits for their approval. Say in a sentence what it does first, by " +
 		"the step's title; never ask them to press anything to start it.", nil
+}
+
+// claimStart takes the turn's one start at once for the plan id, false where
+// another plan took it: one question starts one plan, so a second plan the
+// same answer asks to run waits for the person's press (ADR-0186).
+func (t *turn) claimStart(id uuid.UUID) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.runs != uuid.Nil && t.runs != id {
+		return false
+	}
+	t.runs = id
+	return true
+}
+
+// releaseStart gives back the start the plan id took and did not use.
+func (t *turn) releaseStart(id uuid.UUID) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.runs == id {
+		t.runs = uuid.Nil
+	}
 }

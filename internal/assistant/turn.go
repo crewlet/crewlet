@@ -155,6 +155,8 @@ type turn struct {
 	// bound run or a brief, and never a resumed segment, which an approval
 	// started (ADR-0186).
 	typed bool
+	// runs is the one plan this turn started at once ([turn.claimStart]).
+	runs uuid.UUID
 	// held are where the files the conversation's plan steps downloaded are
 	// now ([wire.TurnRequest.HeldFiles]).
 	held []wire.HeldFile

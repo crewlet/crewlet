@@ -2,6 +2,7 @@ package assistant_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -240,5 +241,39 @@ func TestAResumedSegmentNeverStartsAPlan(t *testing.T) {
 	answer, _ := lastToolAnswer(f, "p1")
 	if !strings.Contains(answer.Content, "not to the person's own typed question") {
 		t.Errorf("the plan tool answered %q, want it to say the plan waits", answer.Content)
+	}
+}
+
+// ONE QUESTION STARTS ONE PLAN (ADR-0186): an answer that asks to run a
+// second plan after it started one draws the second waiting for the person's
+// press, and tells the model why. Mutation: drop the turn's claim, and the
+// second plan starts too.
+func TestOneQuestionStartsOnePlan(t *testing.T) {
+	t.Parallel()
+	f := runRig(t, evals.Call("p1", catalog.StartPlanTool, githubPlan(true)),
+		evals.Call("p2", catalog.StartSetupPlanTool,
+			map[string]any{"integration": "app_store_connect", "run": true}),
+		evals.Say("Starting with GitHub."))
+	accepted, err := askFrom(f, "do", "Please do both for me in my browser", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cards []uuid.UUID
+	for _, fr := range f.Follow(accepted.TurnID, 0) {
+		if fr.Kind == wire.EventCard && fr.Card.Card.Type == wire.CardPlan &&
+			!slices.Contains(cards, fr.Card.CardID) {
+			cards = append(cards, fr.Card.CardID)
+		}
+	}
+	if len(cards) != 2 {
+		t.Fatalf("the answer drew %d plan cards, want 2", len(cards))
+	}
+	first, _ := storedMode(t, f, cards[0])
+	second, _ := storedMode(t, f, cards[1])
+	answer, _ := lastToolAnswer(f, "p2")
+	if first != wire.PlanAuto || second != "" ||
+		!strings.Contains(answer.Content, "started a plan already") {
+		t.Errorf("the plans read modes %q and %q and the second answered %q, want the first "+
+			"alone running", first, second, answer.Content)
 	}
 }
