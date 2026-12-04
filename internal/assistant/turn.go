@@ -157,11 +157,13 @@ type turn struct {
 	// which it never opens ([wire.TurnRequest.DesktopOpen]).
 	desktopOpen bool
 	origin      string
+	// desktopUseTab offers browser_use_tab ([wire.TurnRequest.DesktopUseTab]).
+	desktopUseTab bool
 	// opening is the address browser_open asked to use, which the app's
 	// allowed scope opens at ([openedScope]); declined is the person said no
 	// to a site in this turn, its question closed unanswered, or the plan its
-	// step ran on took no more browser, after which browser_open is not
-	// offered again.
+	// step ran on took no more browser, after which neither browser_open nor
+	// browser_use_tab is offered again.
 	opening  string
 	declined bool
 }
@@ -982,6 +984,8 @@ type parked struct {
 	// host refused, across a resumed segment ([turn.desktopOpen]).
 	DesktopOpen bool   `json:"desktop_open,omitempty"`
 	Origin      string `json:"origin,omitempty"`
+	// DesktopUseTab keeps browser_use_tab offered across a resumed segment.
+	DesktopUseTab bool `json:"desktop_use_tab,omitempty"`
 	// Opening is the address a browser_open the segment parked on asked to
 	// use, and Declined that the person said no to a site in this turn.
 	Opening  string `json:"opening,omitempty"`
@@ -1005,7 +1009,7 @@ func (t *turn) park(ctx context.Context, res *toolloop.Result) error {
 		Told: string(t.told), Subjects: t.subjects,
 		Planned: t.planned,
 		Browser: t.browser, BrowserCalls: t.browserCalls, DesktopOpen: t.desktopOpen,
-		Origin: t.origin, Opening: t.opening, Declined: t.declined}
+		Origin: t.origin, Opening: t.opening, Declined: t.declined, DesktopUseTab: t.desktopUseTab}
 	if t.anchor != uuid.Nil {
 		keep.Anchor = t.anchor.String()
 	}

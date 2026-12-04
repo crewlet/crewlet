@@ -176,6 +176,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	t.workOn(keep.Browser)
 	t.browserCalls = keep.BrowserCalls
 	t.desktopOpen, t.origin, t.declined = keep.DesktopOpen, keep.Origin, keep.Declined
+	t.desktopUseTab = keep.DesktopUseTab
 	// A PLAN THAT TAKES NO BROWSER NOW (stopped, or Walk me through it chosen
 	// while its step ran) ends the run: this segment is offered no browser.
 	var ended string
@@ -212,8 +213,11 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 		// AN ALLOWED SITE BINDS THE REST OF THE TURN to the app's scope on it,
 		// and only a scope on the very site asked for; a "no" or a closed
 		// question ends asking.
-		if call == wire.BrowserOpen {
+		if call == wire.BrowserOpen || call == wire.BrowserUseTab {
 			opened := openedScope(r.Browser, keep.Opening)
+			if call == wire.BrowserUseTab {
+				opened = usedTab(r.Browser, func(key string) bool { return s.ownHost(key, keep.Origin) })
+			}
 			switch {
 			case r.State == wire.ProposalApplied && opened != nil:
 				said = browserSaid("Allowed "+clipName(opened.Sites[0]), r)
@@ -223,6 +227,10 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 				said, settled = "No site opened", wire.ProposalFailed
 				decision = "The app answered without a scope on the site you asked for, so " +
 					"nothing is open in the browser. Tell the person it was not opened."
+				if call == wire.BrowserUseTab {
+					decision = "The app answered without a scope on a site Ask Crewlet uses, " +
+						"so you work in no page. Tell the person nothing was done there."
+				}
 				over = true
 			case r.Browser != nil && r.Browser.Code == wire.BrowserDenied:
 				said = browserSaid("Not allowed", r)

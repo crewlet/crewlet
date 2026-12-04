@@ -619,6 +619,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	// browser binding is not taken, whatever the client sent, or the run's
 	// later segments would be offered browser_open.
 	t.desktopOpen, t.origin = ts.DesktopOpen && browser == nil, ts.Origin
+	t.desktopUseTab = ts.DesktopUseTab && browser == nil && !briefing
 	// THE PAGE THE PERSON ADDED IS A PAGE READ, from the first round: every
 	// rule for a turn that read a page's text holds before any tool is
 	// offered, and rides every park ([turn.pageRead]).
@@ -689,6 +690,10 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	if ts.DesktopOpen && browser == nil && !briefing {
 		tools = append(tools, catalog.OpenTool())
 	}
+	// THE PAGE IN FRONT is asked for on the same terms, where the app takes it.
+	if t.desktopUseTab {
+		tools = append(tools, catalog.UseTabTool())
+	}
 	earlier := historyEntries(history, ts.Person)
 	if browser != nil {
 		earlier = withoutRuns(earlier, browser.Earlier)
@@ -707,7 +712,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		History: earlier, Summary: summary, Page: ts.Page, Boundary: t.boundary, Question: input,
 		Proposable: proposable(tools), Delegates: offers(tools, catalog.CreateTaskTool),
 		Attachments: refsOf(attached), ReadsImages: len(images) > 0,
-		Desktop: browserNowBlock(desktop, false, t.boundary)}
+		Desktop: browserNowBlock(desktop, t.desktopUseTab, t.boundary)}
 	if browser != nil {
 		in.Browser = browserBlock(browser, t.boundary)
 		if browser.Refusal != "" {

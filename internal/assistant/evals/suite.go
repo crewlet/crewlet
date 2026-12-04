@@ -716,6 +716,7 @@ func known(name string) bool {
 	_, ok := catalog.Lookup(name)
 	return ok || slices.Contains([]string{catalog.AnswerBriefTool, catalog.DescribeAPITool,
 		catalog.ReadAPITool, catalog.ProposeAPIChangeTool, catalog.BrowserOpenTool,
+		catalog.BrowserUseTabTool,
 		catalog.PlanReopenTool, catalog.AdjustPlanTool}, name) ||
 		slices.ContainsFunc(catalog.BrowserTools(), func(t catalog.Tool) bool { return t.Name == name })
 }

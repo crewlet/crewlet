@@ -237,7 +237,8 @@ func planApps(t assistantdomain.Transcript, reader iam.Principal, plan uuid.UUID
 // answer of the API's ("" here) for any other, whose reads hold words
 // others wrote.
 func writtenAfter(t assistantdomain.Transcript) map[uuid.UUID]provenance.Source {
-	browser := map[string]bool{catalog.BrowserOpenTool: true, catalog.ReadConversationTool: true}
+	browser := map[string]bool{catalog.BrowserOpenTool: true, catalog.BrowserUseTabTool: true,
+		catalog.ReadConversationTool: true}
 	for _, tool := range catalog.BrowserTools() {
 		browser[tool.Name] = true
 	}

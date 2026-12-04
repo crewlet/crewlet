@@ -184,9 +184,9 @@ var openTool = sync.OnceValues(func() (Tool, error) {
 			if err != nil {
 				return exec.Request{}, err
 			}
-			why := strings.Join(strings.Fields(Args(a).String("why")), " ")
-			if why == "" || redact.Secrets(why) != why {
-				return exec.Request{}, fmt.Errorf("why is one short sentence, with no credential")
+			why, err := shownWhy(Args(a).String("why"))
+			if err != nil {
+				return exec.Request{}, err
 			}
 			return browserRequest(wire.BrowserOpen, map[string]any{"url": u.String(), "reason": why})
 		},
@@ -201,12 +201,68 @@ var openTool = sync.OnceValues(func() (Tool, error) {
 	return t, nil
 })
 
-// Untrusted marks browser_open's request as asked by a turn that read text
-// from outside the company (ADR-0187): the app asks the person even for a site
-// they always allow, and shows them the whole address.
+// UseTabTool is browser_use_tab: offered on a question asked from the
+// desktop app that lets Ask Crewlet ask to work in the page in front
+// (`desktop_use_tab`), never in [Tools] or [BrowserTools]. It names no
+// address: the site is the one the app sees in front, which it shows the
+// person when it asks.
+func UseTabTool() Tool {
+	t, err := useTabTool()
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+var useTabTool = sync.OnceValues(func() (Tool, error) {
+	t := Tool{
+		Name: BrowserUseTabTool, Phrase: "work in the page you have open",
+		Description: "Ask to work in the page the person has open in front in their Crewlet " +
+			"desktop browser, outside a plan step, when they ask you to check, fix or fill in " +
+			"this page. The app asks them (allow once, always for this site, or no) and loads " +
+			"nothing; allowed, you work that very tab with browser_read and browser_act, and " +
+			"end with browser_end. why is one short sentence the app shows them.",
+		schema: object([]string{"why"}, map[string]*schema{
+			"why": chars("Why, in one short sentence the app shows the person.", openWhyMaxChars),
+		}),
+		Label: func(map[string]any) string { return "Asking to work in the page you have open" },
+		Build: func(a map[string]any) (exec.Request, error) {
+			why, err := shownWhy(Args(a).String("why"))
+			if err != nil {
+				return exec.Request{}, err
+			}
+			return browserRequest(wire.BrowserUseTab, map[string]any{"reason": why})
+		},
+	}
+	t.Kind, t.Tier = KindBrowser, TierPageLocal
+	t.Source, t.Trust, t.Fence = provenance.SourceBrowserPage, provenance.TrustExternal, true
+	t.Parameters = t.schema.JSON()
+	t.Preview = browserPreview(t)
+	if err := t.validate(); err != nil {
+		return Tool{}, err
+	}
+	return t, nil
+})
+
+// shownWhy is a reason the app shows the person, as one line with no
+// credential, or why not.
+func shownWhy(raw string) (string, error) {
+	why := strings.Join(strings.Fields(raw), " ")
+	if why == "" || redact.Secrets(why) != why {
+		return "", fmt.Errorf("why is one short sentence, with no credential")
+	}
+	return why, nil
+}
+
+// Untrusted marks a browser_open or browser_use_tab request as asked by a
+// turn that read text from outside the company (ADR-0187): the app asks the
+// person even for a site they always allow, and shows them the whole address
+// or the site.
 func Untrusted(req exec.Request) (exec.Request, error) {
-	if req.Path != wire.BrowserActionPath+string(wire.BrowserOpen) {
-		return exec.Request{}, fmt.Errorf("only a browser.request is marked untrusted, not %s", req.Path)
+	if req.Path != wire.BrowserActionPath+string(wire.BrowserOpen) &&
+		req.Path != wire.BrowserActionPath+string(wire.BrowserUseTab) {
+		return exec.Request{}, fmt.Errorf("only a browser.request or a browser.useTab is "+
+			"marked untrusted, not %s", req.Path)
 	}
 	var body map[string]any
 	if err := json.Unmarshal(req.Body, &body); err != nil {
@@ -246,6 +302,8 @@ func BrowserCallOf(tool string) (wire.BrowserCall, bool) {
 		return wire.BrowserEnd, true
 	case BrowserOpenTool:
 		return wire.BrowserOpen, true
+	case BrowserUseTabTool:
+		return wire.BrowserUseTab, true
 	}
 	return "", false
 }
