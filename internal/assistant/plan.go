@@ -462,8 +462,12 @@ func reopenRefusal(step wire.PlanStep) error {
 
 // claimRefusal is why the plan at st, as stored, refuses claim c on step, nil
 // where it takes it: the person has not let Ask Crewlet do the plan, the step
-// is finished, it waits for their press, or the act was taken in this round
-// and no press of theirs asked for it again (ADR-0186).
+// is finished, it waits for their press, or its round was taken (the act, or
+// another tab's act of any kind) and no press of theirs asked for it again
+// (ADR-0186). A round is one act across the person's views: a view the
+// browser reaches and one it does not may pick different acts for one run
+// (run it again, or ask about it), and the first claim decides. The tab that
+// took the round may move on to another act in it, as its own state moves.
 func claimRefusal(step wire.PlanStep, st assistantdomain.PlanState, c wire.PlanClaim) error {
 	held, taken := st.Claims[step.ID]
 	switch {
@@ -475,7 +479,7 @@ func claimRefusal(step wire.PlanStep, st assistantdomain.PlanState, c wire.PlanC
 	case slices.Contains(st.AwaitPress, step.ID):
 		return fmt.Errorf("%w: %q waits for the person's “%s” on the card", ErrPlanStep, step.Title,
 			wire.PlanLabelContinue)
-	case taken && held.Act == c.Act && held.Round == c.Round:
+	case taken && held.Round == c.Round && (held.Act == c.Act || held.Tab != c.Tab):
 		return fmt.Errorf("%w: %q was already started from one of the person's tabs; it starts "+
 			"again only at their “%s” or “%s” on it", ErrPlanStep, step.Title, wire.PlanLabelContinue,
 			wire.PlanLabelRetry)

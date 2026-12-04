@@ -455,9 +455,10 @@ const ranThen = (
 // present or on its way is never invited twice; one a check refuted is run
 // again in the browser after that run, once, and then, or where no browser
 // here reaches it, Ask Crewlet asks the person how to go on, the step still
-// watched. Walked through, it is the person's own again. Mutation: run a
-// standing step again, run a refuted one more than once by itself, or ask
-// without watching on, and this fails.
+// watched; a press since the run is a run, which only a view the browser
+// reaches takes. Walked through, it is the person's own again. Mutation: run a
+// standing step again, run a refuted one more than once by itself, ask
+// without watching on, or ask in a run's place after a press, and this fails.
 test("a run a check since refuted runs once more by itself, then is asked about", () => {
   const at = facts({ inReach: true, goal: false });
   expect(runnerAct(ranThen({}, 1), at)).toEqual({ kind: "watch", by: "check" });
@@ -479,6 +480,11 @@ test("a run a check since refuted runs once more by itself, then is asked about"
     after: "run-1",
     by: "check",
   });
+  // A PRESS SINCE THE RUN ASKED FOR A RUN: a view the browser reaches runs
+  // it, and one it does not waits for that view, never asking in its place.
+  const pressed = ranThen({ presses: 1 }, 2, "missing");
+  expect(runnerAct(pressed, at)).toEqual({ kind: "browser", again: "run-2" });
+  expect(runnerAct(pressed, facts({ goal: false }))).toMatchObject({ kind: "wait", reread: true });
   // AN AGENT'S OWN ACCOUNT, which Crewlet reads: the same rule, by its read.
   const invite = { watch: "read" as const, field: undefined };
   expect(runnerAct(ranThen(invite, 1), at)).toEqual({ kind: "confirm" });

@@ -43,7 +43,8 @@
  *
  * EVERY WATCH HAS AN EXIT: a step whose finished browser run a check since
  * reads missing is run once more by itself, then asked about, and run once
- * more at each press since its last run ([pressedSinceRun]); one no check
+ * more at each press since its last run ([pressedSinceRun]), which a view the
+ * browser does not reach leaves to one it does; one no check
  * confirms within [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS] is asked about. Ask
  * Crewlet asks the person one question with the recommended option, and the
  * runner keeps watching. Each of these runs once for the run or change it
@@ -262,12 +263,20 @@ export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct {
       }
       // A RUN A CHECK SINCE REFUTED runs once more by itself, then is asked
       // about, and runs again at a press since; one no check refuted stands,
-      // and is confirmed, never run again.
+      // and is confirmed, never run again. A PRESS SINCE THE RUN ASKED FOR A
+      // RUN, which only a view the browser reaches takes: elsewhere it waits,
+      // never asking in the run's place.
       if (refuted(step)) {
-        return at.inReach &&
-          (step.run!.attempt < ASSISTANT_PLAN_RUNS_BY_ITSELF || pressedSinceRun(step))
-          ? { kind: "browser", again: step.run!.turn_id }
-          : { kind: "ask", about: "missing", after: step.run!.turn_id, by };
+        const again = step.run!.attempt < ASSISTANT_PLAN_RUNS_BY_ITSELF || pressedSinceRun(step);
+        if (at.inReach && again) return { kind: "browser", again: step.run!.turn_id };
+        if (pressedSinceRun(step)) {
+          return {
+            kind: "wait",
+            why: "This step runs again in the Crewlet desktop app's browser, once this conversation is open there.",
+            reread: true,
+          };
+        }
+        return { kind: "ask", about: "missing", after: step.run!.turn_id, by };
       }
       if (ranItsStep(step.run)) {
         return watched(

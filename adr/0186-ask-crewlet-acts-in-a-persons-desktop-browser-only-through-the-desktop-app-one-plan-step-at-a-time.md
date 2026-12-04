@@ -219,6 +219,7 @@
   - `internal/assistant.TestAMoveIsRefusedOnTheOriginTheTurnsRowRecords`
   - `internal/assistant.TestARunAfterAContradictedRunLooksForWhy`
   - `internal/assistantdomain.TestATurnNamesThePlanStepItsQuestionAskedAbout`
+  - `internal/assistant.TestOneRoundOfAStepIsOneActAcrossThePersonsViews`
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a press asked in the chat runs the refuted step once, in one view`)
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
@@ -469,7 +470,13 @@ the person's say over every risky step there.
   round on the plan itself (the `claim` move, naming the act, the run it
   follows and the tab), judged on the plan as stored like every move: a
   reload or a second tab is refused a claim the plan holds and starts
-  nothing, so no two views run one act. A claim lasts until the person's
+  nothing, so no two views run one act. A round is one act across the
+  person's views: once a tab claimed it, another tab's claim of any act in
+  it is refused (a view the browser reaches would run a refuted step again
+  where one it does not would ask about it), and only the tab that took it
+  moves on to another act there. A press since a run asks for a run, which
+  a view the browser does not reach leaves to one it does, never asking in
+  its place. A claim lasts until the person's
   press on its step (Continue, Try again, Do it again on it or a step before
   it), a Stop, or Let Ask Crewlet do it chosen again; only the tab holding
   it hands it back (`release`), and the plan drops the claim of a step it

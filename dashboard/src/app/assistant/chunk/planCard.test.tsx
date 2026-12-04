@@ -5488,8 +5488,13 @@ function leaseEngine(
       if (!ENGINE_ACTS.has(body.act)) {
         throw new LeaseError(409, { error: "invalid_input", message: `no act ${body.act}` });
       }
+      // ONE ROUND, ONE ACT ACROSS VIEWS, as the engine's claimRefusal decides.
       const held = now.steps.find((s) => s.id === body.step)?.claim;
-      if (held && held.act === body.act && (held.round ?? "") === (body.round ?? "")) {
+      if (
+        held &&
+        (held.round ?? "") === (body.round ?? "") &&
+        (held.act === body.act || held.tab !== body.tab)
+      ) {
         throw new LeaseError(409, { error: "invalid_input", message: "already started" });
       }
       setClaim(body.step, {
