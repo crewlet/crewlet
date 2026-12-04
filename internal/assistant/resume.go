@@ -176,7 +176,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	t.workOn(keep.Browser)
 	t.browserCalls = keep.BrowserCalls
 	t.desktopOpen, t.origin, t.declined = keep.DesktopOpen, keep.Origin, keep.Declined
-	t.desktopUseTab = keep.DesktopUseTab
+	t.desktopUseTab, t.desktopTabs, t.tabs = keep.DesktopUseTab, keep.DesktopTabs, keep.Tabs
 	// A PLAN THAT TAKES NO BROWSER NOW (stopped, or Walk me through it chosen
 	// while its step ran) ends the run: this segment is offered no browser.
 	var ended string
@@ -191,6 +191,18 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	switch {
 	case browsing:
 		upload := ""
+		// THE TAB IT ANSWERED FROM, by the run's handle, and a read's address
+		// as the engine's record of what that tab read ([runTabs]).
+		applied := r.State == wire.ProposalApplied && r.Browser != nil
+		var tab string
+		if t.desktopTabs {
+			var id *uuid.UUID
+			var address string
+			if r.Browser != nil {
+				id, address = r.Browser.TabID, r.Browser.URL
+			}
+			tab = t.tabs.answered(keep.PendingCall, call == wire.BrowserRead && applied, id, address)
+		}
 		if b := t.browser; b != nil {
 			upload = b.UploadLabel
 			if r.Browser != nil {
@@ -200,16 +212,20 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 			b.Did = ""
 			// THE NEWEST PAGE NAMES THE CONTROLS the next call cites, and a
 			// read that answered is the look an unconfirmed act waits for.
-			if call == wire.BrowserRead && r.State == wire.ProposalApplied && r.Browser != nil {
-				b.Names, b.Read, b.Unsure = outlineNames(r.Browser.Outline), true, false
+			if call == wire.BrowserRead && applied {
+				b.Names, b.NamesTab, b.Read = outlineNames(r.Browser.Outline), tab, true
+				if b.UnsureTab == "" || tab == "" || tab == b.UnsureTab {
+					b.Unsure, b.UnsureTab = false, ""
+				}
 			}
 			if call == wire.BrowserAct && mayHaveActed(r) {
-				b.Unsure = true
+				b.Unsure, b.UnsureTab = true, tab
 			}
 		}
 		free := !t.browser.stepBound()
 		var over bool
-		decision, over = browserResult(r, t.boundary, upload, free, t.readAnswer)
+		decision, over = browserResult(r, t.boundary, upload, free, t.readAnswer,
+			browserIn{tabs: &t.tabs, tab: tab, named: t.desktopTabs})
 		// AN ALLOWED SITE BINDS THE REST OF THE TURN to the app's scope on it,
 		// and only a scope on the very site asked for; a "no" or a closed
 		// question ends asking.
@@ -268,10 +284,10 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	if fresh {
 		screen = screenNow(t.boundary, page)
 	}
-	// THE NEWEST PAGE ONLY: an earlier browser read is spent by this one.
+	// THE NEWEST PAGE OF EACH TAB ONLY: an earlier read of it is spent by this one.
 	messages := spentReads(slices.Concat(keep.Messages, []llm.Message{{Role: llm.RoleTool,
 		Name: keep.PendingTool, ToolCallID: keep.PendingCall, Content: joinBlocks(decision, screen),
-		Failed: settled != wire.ProposalApplied}}))
+		Failed: settled != wire.ProposalApplied}}), t.tabs.Reads)
 
 	after := s.openStream(t, transcript.Conversation, true, floor)
 	failure := r.Failure

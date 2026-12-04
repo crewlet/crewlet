@@ -239,7 +239,7 @@ func planApps(t assistantdomain.Transcript, reader iam.Principal, plan uuid.UUID
 func writtenAfter(t assistantdomain.Transcript) map[uuid.UUID]provenance.Source {
 	browser := map[string]bool{catalog.BrowserOpenTool: true, catalog.BrowserUseTabTool: true,
 		catalog.ReadConversationTool: true}
-	for _, tool := range catalog.BrowserTools() {
+	for _, tool := range catalog.TabBrowserTools() {
 		browser[tool.Name] = true
 	}
 	out := map[uuid.UUID]provenance.Source{}

@@ -54,17 +54,27 @@ func admitBrowser(c *wire.BrowserContext, own func(key string) bool) (*browserNo
 	if c.Page == nil || !n.named() {
 		return n, nil
 	}
-	u, err := url.Parse(c.Page.URL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || catalog.HostKey(u.Host) != n.Site {
+	address, site := bareAddress(c.Page.URL)
+	if address == "" || site != n.Site {
 		return nil, fmt.Errorf("%w: a browser page is a web address on the site in front",
 			wire.ErrInvalid)
 	}
-	// THE ADDRESS ALONE: a query or a fragment carries what the person typed
-	// or a session's token, which the chip never sends.
-	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
-	n.Page = &wire.BrowserPage{URL: redact.Secrets(u.String()),
-		Title: redact.Secrets(oneLine(c.Page.Title)), Selection: redact.Secrets(c.Page.Selection)}
+	n.Page = &wire.BrowserPage{URL: address, Title: redact.Secrets(oneLine(c.Page.Title)),
+		Selection: redact.Secrets(c.Page.Selection)}
 	return n, nil
+}
+
+// bareAddress is a web page's address alone, through the secret pass, and
+// its site as a [catalog.HostKey]; "" for anything but an http or https
+// address. A query, a fragment or credentials carry what the person typed or
+// a session's token, which the engine never keeps.
+func bareAddress(raw string) (address, site string) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return "", ""
+	}
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+	return redact.Secrets(u.String()), catalog.HostKey(u.Host)
 }
 
 // browserNowBlock is what the model is told of the person's desktop browser,

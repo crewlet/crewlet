@@ -718,7 +718,7 @@ func known(name string) bool {
 		catalog.ReadAPITool, catalog.ProposeAPIChangeTool, catalog.BrowserOpenTool,
 		catalog.BrowserUseTabTool,
 		catalog.PlanReopenTool, catalog.AdjustPlanTool}, name) ||
-		slices.ContainsFunc(catalog.BrowserTools(), func(t catalog.Tool) bool { return t.Name == name })
+		slices.ContainsFunc(catalog.TabBrowserTools(), func(t catalog.Tool) bool { return t.Name == name })
 }
 
 // validLink holds an expected link to a vendor and one of its roots.

@@ -157,8 +157,11 @@ type turn struct {
 	// which it never opens ([wire.TurnRequest.DesktopOpen]).
 	desktopOpen bool
 	origin      string
-	// desktopUseTab offers browser_use_tab ([wire.TurnRequest.DesktopUseTab]).
-	desktopUseTab bool
+	// desktopUseTab offers browser_use_tab ([wire.TurnRequest.DesktopUseTab]),
+	// and desktopTabs names the tabs the turn's browser calls work in
+	// ([wire.TurnRequest.DesktopTabs]), which tabs holds.
+	desktopUseTab, desktopTabs bool
+	tabs                       runTabs
 	// opening is the address browser_open asked to use, which the app's
 	// allowed scope opens at ([openedScope]); declined is the person said no
 	// to a site in this turn, its question closed unanswered, or the plan its
@@ -984,8 +987,11 @@ type parked struct {
 	// host refused, across a resumed segment ([turn.desktopOpen]).
 	DesktopOpen bool   `json:"desktop_open,omitempty"`
 	Origin      string `json:"origin,omitempty"`
-	// DesktopUseTab keeps browser_use_tab offered across a resumed segment.
-	DesktopUseTab bool `json:"desktop_use_tab,omitempty"`
+	// DesktopUseTab keeps browser_use_tab offered across a resumed segment,
+	// DesktopTabs the tabs named, and Tabs the tabs the turn was shown.
+	DesktopUseTab bool    `json:"desktop_use_tab,omitempty"`
+	DesktopTabs   bool    `json:"desktop_tabs,omitempty"`
+	Tabs          runTabs `json:"tabs,omitzero"`
 	// Opening is the address a browser_open the segment parked on asked to
 	// use, and Declined that the person said no to a site in this turn.
 	Opening  string `json:"opening,omitempty"`
@@ -1002,14 +1008,15 @@ const parkedVersion = 1
 // park records the suspended loop beside the turn.
 func (t *turn) park(ctx context.Context, res *toolloop.Result) error {
 	t.mu.Lock()
-	keep := parked{V: parkedVersion, Messages: spentReads(res.Messages), PendingCall: res.PendingToolCallID,
+	keep := parked{V: parkedVersion, Messages: spentReads(res.Messages, t.tabs.Reads), PendingCall: res.PendingToolCallID,
 		PendingTool: res.PendingToolName, Steps: t.steps, Cards: t.cards, Count: t.messages,
 		Boundary: string(t.boundary), Seq: t.log.Last() + parkedTail + uint64(len(t.afterPark)),
 		Page: t.page, Outside: string(t.outside), PageRead: string(t.pageRead),
 		Told: string(t.told), Subjects: t.subjects,
 		Planned: t.planned,
 		Browser: t.browser, BrowserCalls: t.browserCalls, DesktopOpen: t.desktopOpen,
-		Origin: t.origin, Opening: t.opening, Declined: t.declined, DesktopUseTab: t.desktopUseTab}
+		Origin: t.origin, Opening: t.opening, Declined: t.declined, DesktopUseTab: t.desktopUseTab,
+		DesktopTabs: t.desktopTabs, Tabs: t.tabs}
 	if t.anchor != uuid.Nil {
 		keep.Anchor = t.anchor.String()
 	}

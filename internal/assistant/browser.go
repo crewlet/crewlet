@@ -86,8 +86,10 @@ type browserScope struct {
 	Read    bool `json:"read,omitempty"`
 	// Unsure says the run's last act was sent and never confirmed (the
 	// browser answered failed, or the last run ended on one), so it may have
-	// been taken: no act runs until a read of the page has answered.
-	Unsure bool `json:"unsure,omitempty"`
+	// been taken: no act runs until a read of the page has answered, of
+	// UnsureTab's tab where the act named one ([runTabs]).
+	Unsure    bool   `json:"unsure,omitempty"`
+	UnsureTab string `json:"unsure_tab,omitempty"`
 	// Rows are the last earlier run's acts as Crewlet recorded them, which a
 	// retry's first segment is told: the row's words, which name the page's
 	// controls, and whether the act was taken.
@@ -103,10 +105,12 @@ type browserScope struct {
 	Values []wire.PlanCopy `json:"values,omitempty"`
 	Facts  string          `json:"facts,omitempty"`
 	// Names are the newest page's controls by ref, as its outline names them,
-	// and Did what the call in flight did once its page answers: the words of
-	// the run's rows ([browserWords]), never the model's.
-	Names map[string]string `json:"names,omitempty"`
-	Did   string            `json:"did,omitempty"`
+	// NamesTab the tab it is in ("" for the tab in front), and Did what the
+	// call in flight did once its page answers: the words of the run's rows
+	// ([browserWords]), never the model's.
+	Names    map[string]string `json:"names,omitempty"`
+	NamesTab string            `json:"names_tab,omitempty"`
+	Did      string            `json:"did,omitempty"`
 }
 
 // stepBound reports whether b is a plan step's scope, bound by the person's
@@ -583,20 +587,44 @@ func (s *surface) browse(ctx context.Context, tool catalog.Tool, args map[string
 			"%d browser calls, the most one turn makes; tell the person what is left to do "+
 			"there", catalog.ErrInvalidArguments, BrowserCallsPerTurn)), nil
 	}
-	// LOOK AGAIN AFTER AN UNCONFIRMED ACT: it may have been taken, so no act
-	// runs until a read of the page has answered.
+	// A TAB BY ITS HANDLE, mapped to the app's id; a handle the run was never
+	// given is refused before anything is sent ([runTabs.target]).
+	handle, fromHandle := catalog.Args(args).String("tab"), catalog.Args(args).String("from_tab")
 	s.t.mu.Lock()
-	unsure := b.Unsure
+	var tab *uuid.UUID
+	var from *catalog.ValueSource
+	var err error
+	if !s.t.desktopTabs && (handle != "" || fromHandle != "") {
+		err = errors.New("this app works in the tab in front alone; leave tab out")
+	} else {
+		tab, from, err = s.t.tabs.target(handle, fromHandle)
+	}
+	unsure, unsureTab := b.Unsure, b.UnsureTab
 	s.t.mu.Unlock()
+	if err != nil {
+		return s.refuseBefore(ctx, tool, args, "Not run", fmt.Errorf("%w: %w",
+			catalog.ErrInvalidArguments, err)), nil
+	}
+	// LOOK AGAIN AFTER AN UNCONFIRMED ACT: it may have been taken, so no act
+	// runs until a read of its page has answered.
 	if unsure && tool.Name == catalog.BrowserActTool {
+		page := "the page"
+		if unsureTab != "" {
+			page = "tab " + unsureTab
+		}
 		return s.refuseBefore(ctx, tool, args, "Not run", fmt.Errorf("%w: the last act in the "+
-			"browser was never confirmed, so it may have been taken; read the page with %s first, "+
-			"and never repeat an act the page shows done", catalog.ErrInvalidArguments,
+			"browser was never confirmed, so it may have been taken; read %s with %s first, "+
+			"and never repeat an act the page shows done", catalog.ErrInvalidArguments, page,
 			catalog.BrowserReadTool)), nil
 	}
-	// THE ROW'S WORDS, from the call and the newest page's names for its controls.
+	// THE ROW'S WORDS, from the call and the newest page's names for its
+	// controls, where that page is in the tab the call works in.
 	s.t.mu.Lock()
-	doing, did := browserWords(tool.Name, catalog.Args(args), b.Names)
+	names := b.Names
+	if handle != "" && handle != b.NamesTab {
+		names = nil
+	}
+	doing, did := browserWords(tool.Name, catalog.Args(args), names)
 	b.Did = did
 	s.t.mu.Unlock()
 	if doing == "" {
@@ -607,9 +635,15 @@ func (s *surface) browse(ctx context.Context, tool catalog.Tool, args map[string
 	if err == nil && tool.Name == catalog.BrowserEndTool {
 		err = s.t.endAsked(catalog.Args(args))
 	}
+	if err == nil {
+		preview.Request, err = catalog.InTab(preview.Request, tab, from)
+	}
 	if err != nil {
 		return s.unprepared(ctx, step, tool, fmt.Errorf("%w: %w", catalog.ErrInvalidArguments, err))
 	}
+	s.t.mu.Lock()
+	s.t.tabs.Asked = handle
+	s.t.mu.Unlock()
 	drafted, err := s.t.draft(tool, wire.ScopeBrowser, preview, b.Scope.String())
 	if err == nil {
 		err = s.t.svc.records.CreateProposal(ctx,
@@ -734,17 +768,29 @@ func quietResult(r approval.Resumption) bool {
 	return readsScreen(r) || browsing
 }
 
+// browserIn is where a browser call answered from: the run's tabs, the
+// handle of the call's tab ("" for none), and named says the app names tabs.
+type browserIn struct {
+	tabs  *runTabs
+	tab   string
+	named bool
+}
+
 // browserResult is what became of a browser call, as the resumed model reads
 // it: the engine's words for the outcome, the page fenced as the site's at
 // external trust (which read records as the turn's taint), and a downloaded
 // file by its name alone. ends says the step's scope is over.
 func browserResult(r approval.Resumption, b provenance.Boundary, upload string, free bool,
-	read func(provenance.Source, provenance.Trust)) (text string, ends bool) {
+	read func(provenance.Source, provenance.Trust), in browserIn) (text string, ends bool) {
 
 	call, _ := browserCall(r)
 	report := r.Browser
 	if report == nil {
 		report = &wire.BrowserReport{}
+	}
+	where := ""
+	if in.tab != "" {
+		where = " (tab " + in.tab + ")"
 	}
 	page := func(lead string) string {
 		read(provenance.SourceBrowserPage, provenance.TrustExternal)
@@ -763,7 +809,7 @@ func browserResult(r approval.Resumption, b provenance.Boundary, upload string, 
 			"person's desktop app may be closed), so nothing was done there. No browser tool is " +
 			"offered now: guide the person through the step in words.", true
 	case r.State == wire.ProposalApplied && call == wire.BrowserRead:
-		lead := "The page in the person's browser now."
+		lead := "The page in the person's browser now" + where + "."
 		if report.SnapshotID != nil {
 			lead += " Its snapshot id is " + report.SnapshotID.String() + ": cite it in your " +
 				"next browser_act."
@@ -771,14 +817,16 @@ func browserResult(r approval.Resumption, b provenance.Boundary, upload string, 
 		out.WriteString(page(lead))
 	case r.State == wire.ProposalApplied && call == wire.BrowserAct:
 		out.WriteString(page("The step was taken; the browser's snapshot is spent, so read the " +
-			"page again before the next step. The page it is on:"))
+			"page again before the next step. The page it is on" + where + ":"))
+	case r.State == wire.ProposalApplied && call == wire.BrowserTabs && in.named:
+		out.WriteString(tabsResult(report, in.tabs, b, read))
 	case r.State == wire.ProposalApplied && call == wire.BrowserOpen && report.ScopeID != nil:
 		out.WriteString("The person allowed you to use " + oneLine(report.Site) + " in their " +
-			"browser, and it is open there. " + siteRules)
+			"browser, and it is open there" + where + ". " + siteRules)
 	case r.State == wire.ProposalApplied && call == wire.BrowserUseTab && report.ScopeID != nil:
 		out.WriteString("The person allowed you to work in the page they have open on " +
-			oneLine(report.Site) + ", in that very tab, which is theirs: read it before anything " +
-			"else, since it shows what they left there. " + siteRules)
+			oneLine(report.Site) + ", in that very tab" + where + ", which is theirs: read it " +
+			"before anything else, since it shows what they left there. " + siteRules)
 	case call == wire.BrowserOpen && report.Code == wire.BrowserDenied:
 		return "The person said no to using that site in their browser. Do not ask again in " +
 			"this answer; tell them it was not opened.", true
@@ -891,22 +939,34 @@ func browserRefusal(code wire.BrowserCode, r approval.Resumption) (string, bool)
 	return text, code.Ends()
 }
 
-// spentReads replaces every browser read's page in messages but the last
-// with a line saying it was read: a snapshot is spent by the next step, and
-// a parked loop kept every page it read would outgrow its bound
-// ([ParkedMaxBytes]) within a few dozen reads.
-func spentReads(messages []llm.Message) []llm.Message {
-	last := -1
+// spentReads replaces every browser read's page in messages but each tab's
+// newest (reads maps a read's call to its tab's handle, [runTabs.Reads]),
+// and every list of the tabs but the newest, with a line saying it was read:
+// a snapshot is spent by the next step, and a parked loop kept every page it
+// read would outgrow its bound ([ParkedMaxBytes]) within a few dozen reads.
+// At most [wire.BrowserMaxTabs] tabs and one unnamed keep a page, each at
+// most [wire.BrowserOutlineMaxBytes], so a third of the bound at most.
+func spentReads(messages []llm.Message, reads map[string]string) []llm.Message {
+	newest, lastTabs := map[string]int{}, -1
 	for i, m := range messages {
-		if m.Role == llm.RoleTool && m.Name == catalog.BrowserReadTool {
-			last = i
+		switch {
+		case m.Role != llm.RoleTool:
+		case m.Name == catalog.BrowserReadTool:
+			newest[reads[m.ToolCallID]] = i
+		case m.Name == catalog.BrowserTabsTool:
+			lastTabs = i
 		}
 	}
 	out := slices.Clone(messages)
 	for i, m := range out {
-		if i != last && m.Role == llm.RoleTool && m.Name == catalog.BrowserReadTool && !m.Failed {
+		switch {
+		case m.Role != llm.RoleTool || m.Failed:
+		case m.Name == catalog.BrowserReadTool && newest[reads[m.ToolCallID]] != i:
 			out[i].Content = "An earlier read of the page in the person's browser, spent by the " +
 				"steps since: read the page again for what it shows now."
+		case m.Name == catalog.BrowserTabsTool && i != lastTabs:
+			out[i].Content = "An earlier list of the tabs in the person's browser, spent by the " +
+				"steps since: call " + catalog.BrowserTabsTool + " again for what is open now."
 		}
 	}
 	return out
@@ -927,23 +987,27 @@ func runTools(offered []catalog.Tool, stepRun bool) []catalog.Tool {
 	})
 }
 
-// browserTools are the browser calls a turn bound to b is offered, and
-// adjust_plan where b is a goal plan's step.
-func browserTools(b *browserScope) []catalog.Tool {
+// browserTools are the browser calls a turn bound to b is offered, naming
+// tabs where the app takes them, and adjust_plan where b is a goal plan's step.
+func browserTools(b *browserScope, tabs bool) []catalog.Tool {
 	if b == nil {
 		return nil
 	}
-	if b.stepBound() && b.Goal {
-		return append(slices.Clone(catalog.BrowserTools()), catalog.AdjustTool())
+	tools := catalog.BrowserTools()
+	if tabs {
+		tools = catalog.TabBrowserTools()
 	}
-	return catalog.BrowserTools()
+	if b.stepBound() && b.Goal {
+		return append(slices.Clone(tools), catalog.AdjustTool())
+	}
+	return tools
 }
 
 // resumedBrowserTools are the browser calls a resumed segment of t is
 // offered: its scope's, and browser_open and browser_use_tab where its
 // question came from the desktop app that takes them and no plan step bound it.
 func resumedBrowserTools(t *turn) []catalog.Tool {
-	tools := browserTools(t.browser)
+	tools := browserTools(t.browser, t.desktopTabs)
 	if t.browser.stepBound() || t.declined {
 		return tools
 	}

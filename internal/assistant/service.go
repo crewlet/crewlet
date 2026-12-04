@@ -620,6 +620,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	// later segments would be offered browser_open.
 	t.desktopOpen, t.origin = ts.DesktopOpen && browser == nil, ts.Origin
 	t.desktopUseTab = ts.DesktopUseTab && browser == nil && !briefing
+	t.desktopTabs = ts.DesktopTabs && !briefing
 	// THE PAGE THE PERSON ADDED IS A PAGE READ, from the first round: every
 	// rule for a turn that read a page's text holds before any tool is
 	// offered, and rides every park ([turn.pageRead]).
@@ -684,7 +685,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 
 	c, organization := s.company()
 	tools := append(runTools(s.offeredTools(ts.Person, acts, briefing), browser.stepBound()),
-		browserTools(browser)...)
+		browserTools(browser, t.desktopTabs)...)
 	// A SITE OUTSIDE A PLAN STEP is asked for only from the desktop app whose
 	// browser takes one, and never on a turn a plan step bound.
 	if ts.DesktopOpen && browser == nil && !briefing {

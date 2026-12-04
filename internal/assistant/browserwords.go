@@ -80,6 +80,8 @@ func browserWords(tool string, a catalog.Args, names map[string]string) (doing, 
 		return "Ending the step", "Ended the step"
 	case catalog.BrowserHandoffTool:
 		return "", "You finished in your browser"
+	case catalog.BrowserTabsTool:
+		return "Listing the tabs", "Listed the tabs"
 	case catalog.BrowserActTool:
 	default:
 		return "", ""
