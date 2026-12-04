@@ -4,7 +4,7 @@
 //
 //	git tag --list 'v*' | releasetag check [-gomod <file>] <tag>       refuse a tag that is not the next release
 //	git tag --list 'v*' | releasetag next [-gomod <file>] minor|patch  print the tag the next release takes
-//	releasetag verify [-tag <tag>] <dist>                              check goreleaser's output in <dist>
+//	releasetag verify [-tag <tag>] [-image <sums>] <dist>              check goreleaser's output in <dist>
 //
 // The existing tags arrive on stdin, one per line, rather than from a git this
 // command runs: the engine's only git is gitproc's pool, and a release check
@@ -45,17 +45,33 @@
 // verify also holds checksums.txt to every archive goreleaser built: that file
 // is what the checksum signature covers and what the build provenance names as
 // its subjects, so an archive missing from it would ship unsigned and unattested.
+//
+// # Why verify reads the image's binaries
+//
+// goreleaser builds no image: every engine image is built from the binaries
+// `make image-context` builds, so a release's image can be pushed by digest
+// and scanned before anything names it (RELEASING.md, "The image scan"). Both
+// builds are reproducible, so the image's linux binaries must be the archives'
+// byte for byte. -image names their SHA-256 sums as `sha256sum` prints them
+// from the image context's root (`linux/<arch>/crewlet`), and verify holds
+// each linux binary goreleaser built to its sum, and each sum to a binary.
+//
+// Its suite also holds .trivyignore.yaml, the image scan's accepted findings,
+// to their reasons, exact versions and review dates.
 package main
 
 import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,6 +79,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 func main() {
@@ -72,7 +90,7 @@ func main() {
 	}
 }
 
-const usage = "usage: releasetag check [-gomod <file>] <tag> | next [-gomod <file>] minor|patch | verify [-tag <tag>] <dist>"
+const usage = "usage: releasetag check [-gomod <file>] <tag> | next [-gomod <file>] minor|patch | verify [-tag <tag>] [-image <sums>] <dist>"
 
 func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	tags := func() ([]string, error) { return readTags(in) }
@@ -112,6 +130,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		tag := fs.String("tag", "", "the tag goreleaser built; empty for a snapshot")
+		image := fs.String("image", "", "the SHA-256 sums of the image context's binaries; empty for none")
 		if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 1 {
 			return errors.New(usage)
 		}
@@ -119,6 +138,14 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 			out, err := exec.CommandContext(ctx, path, "--version").Output()
 			return string(out), err
 		})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, report)
+		if *image == "" {
+			return nil
+		}
+		report, err = VerifyImage(fs.Arg(0), *image)
 		if err != nil {
 			return err
 		}
@@ -483,9 +510,9 @@ func Verify(dist, tag string, runBin func(path string) (string, error)) (string,
 			strings.TrimSpace(out), built)
 	}
 
-	listed, err := checksummed(filepath.Join(dist, "checksums.txt"))
+	listed, err := readSums(filepath.Join(dist, "checksums.txt"))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("reading the checksums: %w", err)
 	}
 	var archives int
 	for _, a := range artifacts {
@@ -493,7 +520,7 @@ func Verify(dist, tag string, runBin func(path string) (string, error)) (string,
 			continue
 		}
 		archives++
-		if !listed[a.Name] {
+		if _, ok := listed[a.Name]; !ok {
 			return "", fmt.Errorf("checksums.txt does not list %s, so it would ship unsigned and "+
 				"with no provenance: the checksum and signs sections of .goreleaser.yaml must cover every archive", a.Name)
 		}
@@ -515,18 +542,80 @@ func readJSON(path string, v any) error {
 	return nil
 }
 
-// checksummed is the set of file names checksums.txt lists.
-func checksummed(path string) (map[string]bool, error) {
+// VerifyImage holds the linux binaries goreleaser built in dist to the image
+// context's, whose SHA-256 sums the file sums lists: each linux binary has a
+// sum at linux/<arch>/crewlet and its bytes match it, and no sum is left over.
+func VerifyImage(dist, sums string) (string, error) {
+	var artifacts []artifact
+	if err := readJSON(filepath.Join(dist, "artifacts.json"), &artifacts); err != nil {
+		return "", err
+	}
+	want, err := readSums(sums)
+	if err != nil {
+		return "", fmt.Errorf("reading the image's binaries: %w", err)
+	}
+	var matched []string
+	for _, a := range artifacts {
+		if a.Type != "Binary" || a.Goos != "linux" {
+			continue
+		}
+		name := "linux/" + a.Goarch + "/crewlet"
+		sum, ok := want[name]
+		if !ok {
+			return "", fmt.Errorf("%s lists no %s, but goreleaser built %s", sums, name, a.Path)
+		}
+		got, err := sha256File(a.Path)
+		if err != nil {
+			return "", err
+		}
+		if got != sum {
+			return "", fmt.Errorf("the image's %s is %s, the archives' %s is %s: make image-context "+
+				"and .goreleaser.yaml no longer build alike (RELEASING.md)", name, sum, a.Path, got)
+		}
+		delete(want, name)
+		matched = append(matched, name)
+	}
+	if len(want) > 0 {
+		extra := slices.Sorted(maps.Keys(want))
+		return "", fmt.Errorf("%s lists %s, which goreleaser did not build", sums, words.And(said(extra)))
+	}
+	if len(matched) == 0 {
+		return "", errors.New("goreleaser built no linux binary to compare with the image's")
+	}
+	slices.Sort(matched)
+	return fmt.Sprintf("the image's %s are the archives' binaries", words.And(said(matched))), nil
+}
+
+// said is paths as a sentence names them, unquoted.
+func said(paths []string) []words.Said {
+	out := make([]words.Said, len(paths))
+	for i, p := range paths {
+		out[i] = words.Said(p)
+	}
+	return out
+}
+
+func sha256File(path string) (string, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("reading the checksums: %w", err)
+		return "", fmt.Errorf("reading goreleaser's binary: %w", err)
 	}
-	names := map[string]bool{}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// readSums reads a file in sha256sum's format into its names' sums.
+func readSums(path string) (map[string]string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	sums := map[string]string{}
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	for sc.Scan() {
 		if f := strings.Fields(sc.Text()); len(f) == 2 {
-			names[f[1]] = true
+			sums[strings.TrimPrefix(f[1], "*")] = f[0]
 		}
 	}
-	return names, sc.Err()
+	return sums, sc.Err()
 }
