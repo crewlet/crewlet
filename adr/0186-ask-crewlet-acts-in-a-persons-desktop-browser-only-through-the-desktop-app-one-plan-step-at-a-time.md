@@ -550,7 +550,10 @@ the person's say over every risky step there.
   `done` or `already` on a step whose requirement Crewlet checks leaves it
   checking, "done in your browser, not confirmed yet", until a check made
   after the run reads it done; a company reader is checked by its own
-  listing, never the company document's list. A step Crewlet reads in place
+  listing, never the company document's list. A check whose read did not
+  happen (it failed, or the vendor did not answer the listing) reads
+  `unread`, which keeps the step checking; only a check Crewlet cannot make
+  at all (`unchecked`) leaves the run's word. A step Crewlet reads in place
   (an agent's own account) is read again at the vendor, as its identity
   sheet's own re-read does, then watched. A finished run stands until a read
   made after it finds the account missing: while Crewlet has not read it

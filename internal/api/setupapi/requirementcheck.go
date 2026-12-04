@@ -28,11 +28,15 @@ const (
 	// StepUnchecked is one the engine cannot see from here (an address
 	// registered at the vendor), Said naming when it is proved.
 	StepUnchecked StepOutcome = "unchecked"
+	// StepUnread is one the engine reads whose read did not happen this time
+	// (it failed, or the vendor did not answer): it says nothing either way,
+	// so a plan keeps checking the step rather than taking a run's word.
+	StepUnread StepOutcome = "unread"
 )
 
 // Valid reports whether o is an outcome this build knows.
 func (o StepOutcome) Valid() bool {
-	return slices.Contains([]StepOutcome{StepDone, StepMissing, StepUnchecked}, o)
+	return slices.Contains([]StepOutcome{StepDone, StepMissing, StepUnchecked, StepUnread}, o)
 }
 
 // RequirementCheck is one requirement's check, made as the person
@@ -123,7 +127,7 @@ func (s *Service) judgeRequirement(ctx context.Context, q AccessQuery, req setup
 	case setup.KindConsent:
 		if req.Resolved == nil {
 			// THE GRANT COULD NOT BE READ, which says nothing of a sign-in.
-			return StepUnchecked, "Crewlet could not read the sign-in just now; check again in a moment."
+			return StepUnread, "Crewlet could not read the sign-in just now; check again in a moment."
 		}
 		if req.Present {
 			return StepDone, req.Label + " is signed in."
@@ -148,12 +152,13 @@ func (s *Service) judgeIdentity(ctx context.Context, q AccessQuery, req setup.Re
 	if id == nil || id.Level != "company" || !slices.Contains(seataccess.Kinds(), q.Kind) {
 		return StepUnchecked, "Crewlet checks this on the integration's next pass."
 	}
-	// A READ THAT DID NOT HAPPEN SAYS NOTHING OF THE IDENTITY: it is
-	// unchecked, never missing, so no step is done again on a failed read.
+	// A READ THAT DID NOT HAPPEN SAYS NOTHING OF THE IDENTITY: it is unread,
+	// never missing, so no step is done again on a failed read, and never
+	// unchecked, so no run is taken at its word on one.
 	const unread = "Crewlet could not read what the company reader reaches just now; it checks again shortly."
 	answer, err := s.access.Answer(ctx, q)
 	if err != nil {
-		return StepUnchecked, unread
+		return StepUnread, unread
 	}
 	// THE READER'S OWN LISTING DECIDES, never the document's list: a reader
 	// invited to an account that holds none of the company's entries (or to
@@ -165,7 +170,7 @@ func (s *Service) judgeIdentity(ctx context.Context, q AccessQuery, req setup.Re
 		missing := slices.DeleteFunc(slices.Clone(o.Scope), func(e string) bool { return slices.Contains(listed, e) })
 		switch {
 		case o.ScopeUnanswered:
-			return StepUnchecked, o.ScopeUnlisted
+			return StepUnread, o.ScopeUnlisted
 		case o.ScopeUnlisted != "":
 			return StepMissing, o.ScopeUnlisted
 		case len(listed) > 0 && o.ScopeDocument && len(missing) > 0:
@@ -184,7 +189,7 @@ func (s *Service) judgeIdentity(ctx context.Context, q AccessQuery, req setup.Re
 	// the entries to look for, and a run at the vendor's pages tells them apart.
 	switch {
 	case !live:
-		return StepUnchecked, unread
+		return StepUnread, unread
 	case len(named) > 0:
 		return StepMissing, id.Email + " reaches none of " + words.And(slices.Compact(slices.Sorted(
 			slices.Values(named)))) + " yet, though the listing answered: either it does not hold " +

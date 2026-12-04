@@ -514,7 +514,9 @@ func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 				// NOTHING CREWLET RUNS CAN ANSWER: the run's word is all there is.
 				s.done = r.Outcome.Finished()
 			case s.Field != "":
-				s.unconfirmed = r.Outcome.Finished() && (!checked || !checkedSince(c.At, r.At))
+				// A READ THAT DID NOT HAPPEN keeps it checking, never done on the run's word.
+				s.unconfirmed = r.Outcome.Finished() && (!checked || !checkedSince(c.At, r.At) ||
+					c.Outcome == wire.PlanCheckUnread)
 			default:
 				s.done = r.Outcome.Finished()
 			}

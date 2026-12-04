@@ -29,10 +29,11 @@ const googlePlayCompany = `{
 // naming the app to look for, one that lists apps but not the document's
 // reads missing naming it, and one that lists it reads done. A listing that
 // was refused reads missing with the vendor's reason, while one the vendor did
-// not answer, or that was never read, reads unchecked: a failed read says
-// nothing of the reader, so no step is done again on it. Mutation: judge by
-// the document's Scope again, and the empty listing reads done; read an
-// unanswered listing as missing, and the plan runs the step again.
+// not answer, or that was never read, reads unread: a failed read says
+// nothing of the reader, so no step is done again on it, and no run is taken
+// at its word. Mutation: judge by the document's Scope again, and the empty
+// listing reads done; read an unanswered listing as missing, and the plan
+// runs the step again; read it as unchecked, and a run finishes the step.
 func TestTheCompanyReaderIsCheckedByItsOwnListing(t *testing.T) {
 	t.Parallel()
 	const path = "/setup/integrations/google_play/requirements/reader/check"
@@ -53,9 +54,9 @@ func TestTheCompanyReaderIsCheckedByItsOwnListing(t *testing.T) {
 			"reaches 2 entries"},
 		{"a refused listing", nil, false, "Google Play does not let the company reader list your apps yet.",
 			false, "missing", "does not let the company reader"},
-		{"an unanswered listing", nil, false, "Google Play did not answer the listing.", true, "unchecked",
+		{"an unanswered listing", nil, false, "Google Play did not answer the listing.", true, "unread",
 			"did not answer"},
-		{"a listing never read", nil, false, "", false, "unchecked", "could not read"},
+		{"a listing never read", nil, false, "", false, "unread", "could not read"},
 	} {
 		s := newSurface(t)
 		s.access.options = []seataccess.Options{{Lane: seataccess.LaneGooglePlay, Scoped: true, ScopeLive: c.live,

@@ -361,6 +361,8 @@ func checkFacts(st wire.PlanStep) string {
 		reads = "reads it not done yet"
 	case wire.PlanCheckUnchecked:
 		reads = "could not tell whether it is done"
+	case wire.PlanCheckUnread:
+		reads = "could not read it just now"
 	default:
 		return ""
 	}

@@ -462,14 +462,18 @@ const (
 	PlanCheckMissing   PlanCheckOutcome = "missing"
 	PlanCheckUnchecked PlanCheckOutcome = "unchecked"
 	PlanCheckPending   PlanCheckOutcome = "pending"
+	// PlanCheckUnread is a check whose read did not happen this time (it
+	// failed, or the vendor did not answer): it says nothing either way, so
+	// the step keeps checking, where unchecked is one Crewlet cannot make.
+	PlanCheckUnread PlanCheckOutcome = "unread"
 	// PlanCheckAttested is a step with nothing to check that the person
 	// said they did.
 	PlanCheckAttested PlanCheckOutcome = "attested"
 )
 
-// PlanCheckOutcomes are the five.
+// PlanCheckOutcomes are the six.
 var PlanCheckOutcomes = []PlanCheckOutcome{PlanCheckDone, PlanCheckMissing, PlanCheckUnchecked,
-	PlanCheckPending, PlanCheckAttested}
+	PlanCheckPending, PlanCheckUnread, PlanCheckAttested}
 
 // Valid reports whether o is an outcome this build knows.
 func (o PlanCheckOutcome) Valid() bool { return slices.Contains(PlanCheckOutcomes, o) }
