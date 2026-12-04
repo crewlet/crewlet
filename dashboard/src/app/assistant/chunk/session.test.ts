@@ -817,6 +817,43 @@ test("a tab that reads its conversation again during a browser call reads the tu
   }
 });
 
+// A REPORT NOBODY ANSWERED ON A TURN THIS TAB FOLLOWS NO MORE ends at once: a
+// question sent past the parked turn is on its way when the report settles,
+// so no read of the turn opens, and none would decide the note. Mutation:
+// read the turn again where the tab can and end nothing where it cannot, and
+// the scope outlives a turn nobody here reads.
+test("a step's scope whose report nobody answered ends at once where the tab reads its turn no more", async () => {
+  const invoke = endingApp();
+  try {
+    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    await send("Do the plan step in my browser.", null, [], "ask", inBrowser);
+    let settle!: () => void;
+    const held = new Promise<void>((done) => (settle = done));
+    vi.mocked(takeBrowserAction).mockImplementationOnce(async (_action, deps) => {
+      await held;
+      noteUnconfirmed(stepScope, deps.turn.step);
+      return true;
+    });
+    const parked = streams.at(-1)!;
+    parked.frame(stepFrame(6, "waiting"));
+    parked.frame(browserCall(7));
+    parked.frame(parkedStatus(8));
+    parked.frame(parkedDone(9));
+    call.mockImplementationOnce(() => new Promise(() => {}) as never);
+    void send("Actually, what else is left?", null);
+    expect(conversation().turns.at(-1)?.phase).toBe("sending");
+    const before = streams.length;
+    settle();
+    await settled(takeBrowserAction);
+    expect(streams.length).toBe(before);
+    expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: stepScope });
+    expect(scopeOf(stepScope)).toBeNull();
+  } finally {
+    delete window.crewletDesktop;
+    sessionStorage.clear();
+  }
+});
+
 // A PAGE ACTION'S REPORT RESUMES THE TURN, which this tab reads again from
 // where it was even where another tab's word re-read the conversation while
 // the page applied it. Mutation: read it again only in the generation the
