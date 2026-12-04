@@ -403,6 +403,43 @@ func TestAListingSaysABrowserRunNeedsThePersonOnlyWhileItAsksThem(t *testing.T) 
 	}
 }
 
+// A TURN NAMES THE PLAN STEP ITS QUESTION ASKED ABOUT, AND ONLY A TURN THE
+// PLAN ASKED (ADR-0186): the plan's own question is applied with the turn's
+// open and read back with its row, so the drawer and a later turn read it as
+// the plan's and never as the person's; a question the person wrote names
+// none, and a turn naming both a browser step and an asked one is refused.
+// Mutation: drop the columns from the applier or the reader, and this fails.
+func TestATurnNamesThePlanStepItsQuestionAskedAbout(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	asked, plan := uuid.New(), uuid.New()
+	want := wire.TurnAsked{PlanID: plan, Step: "invite", Act: wire.PlanActMissing}
+	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
+		Conversation: n.conversation(c, ""), Turn: asked, Node: n.id, Asked: &want,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := n.reader.Turn(t.Context(), c.Owner, asked); err != nil || row.Asked == nil ||
+		*row.Asked != want || row.Browser != nil {
+		t.Errorf("the plan's question reads back %+v, %v; want its plan step", row.Asked, err)
+	}
+	plain := n.openTurn(c, n.conversation(c, ""))
+	if row, err := n.reader.Turn(t.Context(), c.Owner, plain); err != nil || row.Asked != nil {
+		t.Errorf("the person's question reads back %+v, %v; want no plan step", row.Asked, err)
+	}
+	for name, bad := range map[string]assistantdomain.NewTurn{
+		"no step":  {Asked: &wire.TurnAsked{PlanID: plan, Act: wire.PlanActMissing}},
+		"no asker": {Asked: &wire.TurnAsked{PlanID: plan, Step: "invite", Act: wire.PlanActBrowser}},
+		"both":     {Asked: &want, Browser: &wire.TurnBrowser{PlanID: plan, Step: "invite"}},
+	} {
+		bad.Conversation, bad.Turn = n.conversation(c, ""), uuid.New()
+		if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), bad); !errors.Is(err, assistantdomain.ErrInvalid) {
+			t.Errorf("%s: a turn opens: %v", name, err)
+		}
+	}
+}
+
 // ONE TURN AT A TIME IN A CONVERSATION, decided by the broker: a second turn
 // opened while one is running or parked is refused, and closing the first
 // frees the conversation for the next. A turn closes once.

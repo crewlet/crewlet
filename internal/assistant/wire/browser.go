@@ -111,6 +111,9 @@ type PlanRun struct {
 	// was, from 1: the dashboard runs a step again by itself only once after
 	// a check refuted a finished run (ADR-0186).
 	Attempt int `json:"attempt"`
+	// Presses is the step's [PlanStep.Presses] when the run ended: a press
+	// recorded since asks for one more run of a step a check refuted.
+	Presses int `json:"presses,omitempty"` //wiregate:absent-is-zero a run no press preceded
 }
 
 // PlanRunOutcome is how a run ended its step, judged on the step's own goal

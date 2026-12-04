@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -39,6 +40,8 @@ func (s *surface) plan(ctx context.Context, tool catalog.Tool, args map[string]a
 		return s.doPlanStep(ctx, tool, args)
 	case catalog.PlanReopenTool:
 		return s.reopenPlanStep(ctx, tool, args)
+	case catalog.PlanMoveTool:
+		return s.movePlanForPerson(ctx, tool, args)
 	case catalog.AdjustPlanTool:
 		return s.adjustPlan(ctx, tool, args)
 	}
@@ -293,7 +296,7 @@ func (s *surface) recordRevision(ctx context.Context, card wire.PlanCard, change
 // question included.
 func (s *surface) personSaid(t assistantdomain.Transcript) []string {
 	out := []string{s.t.question}
-	for _, m := range t.Messages {
+	for _, m := range personsOwn(t) {
 		if m.Role == wire.RoleUser {
 			out = append(out, m.Text)
 		}
@@ -488,20 +491,16 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 		return toolloop.ToolResult{}, err
 	}
 	card, ok := activePlanCard(t)
-	if ok {
-		s.t.toldOf(card.Card.Plan.Taint)
-	}
-	// EACH REFUSAL SAYS WHY TRULY: a page this turn read, or a plan's words.
-	press := "tell the person to press “" + wire.PlanLabelReopen + "” on the step themselves"
-	switch read, told := s.t.readOutside(), s.t.taint(); {
-	case !ok:
+	if !ok {
 		return refuse("no plan is on the card in this conversation")
-	case read != "":
-		return refuse("this turn has read text from outside the company (%s), which never "+
-			"reopens a step; %s", read, press)
-	case told != "":
-		return refuse("a plan this turn was told was written after reading text from outside "+
-			"the company (%s), so no step is reopened from a turn; %s", told, press)
+	}
+	why, err := s.movedByPerson(ctx, card, "reopens a step",
+		"tell the person to press “"+wire.PlanLabelReopen+"” on the step themselves")
+	if err != nil {
+		return toolloop.ToolResult{}, err
+	}
+	if why != "" {
+		return refuse("%s", why)
 	}
 	step := catalog.Args(args).String("step")
 	clock := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
@@ -533,6 +532,154 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 		"name."}, nil
 }
 
+// movedByPerson is why this turn may not move card's plan for the person, ""
+// where it may (ADR-0186): its question is the plan's own, as the turn's row
+// records it (read again here, never taken from memory alone), or the turn has
+// read text from outside the company, or is told or names a plan such text
+// shaped. does is what the move does ("reopens a step"), and instead what the
+// person can do in its place.
+func (s *surface) movedByPerson(ctx context.Context, card assistantdomain.Card, does,
+	instead string) (string, error) {
+
+	row, err := s.t.svc.transcripts.Turn(ctx, s.t.person.ID, s.t.id)
+	if err != nil {
+		return "", err
+	}
+	s.t.toldOf(card.Card.Plan.Taint)
+	switch read, told := s.t.readOutside(), s.t.taint(); {
+	case s.t.plansOwn || row.Browser != nil || row.Asked != nil:
+		return "this question is the plan's own, asked in the engine's words and not by the person, " +
+			"so it never " + does + "; ask the person, and their own answer in the chat makes the move", nil
+	case read != "":
+		return fmt.Sprintf("this turn has read text from outside the company (%s), which never %s; "+
+			"tell the person what you found, and that asking you again makes the move, or %s", read,
+			does, instead), nil
+	case told != "":
+		return fmt.Sprintf("a plan this turn was told was written after reading text from outside the "+
+			"company (%s), so it never %s from a turn; %s", told, does, instead), nil
+	}
+	return "", nil
+}
+
+// movePlanForPerson makes the move plan_move names on the conversation's
+// active plan, as the person's press on its card makes it ([Service.movePlan]),
+// under the turn's operation: refused on a question that may not move it
+// ([surface.movedByPerson]) and wherever the press would not do what the person
+// asked ([chatRefusal]), each refusal saying what is true for the model to tell
+// them. A resume is taken up by the plan's tab in the desktop app once this
+// answer ends, through the same claim as their press (ADR-0186).
+func (s *surface) movePlanForPerson(ctx context.Context, tool catalog.Tool,
+	args map[string]any) (toolloop.ToolResult, error) {
+
+	refuse := func(format string, v ...any) (toolloop.ToolResult, error) {
+		return s.refuseBefore(ctx, tool, args, "Not moved",
+			fmt.Errorf("%w: "+format, append([]any{catalog.ErrInvalidArguments}, v...)...)), nil
+	}
+	if err := tool.Check(args); err != nil {
+		return s.refuseBefore(ctx, tool, args, "Not moved", err), nil
+	}
+	a := catalog.Args(args)
+	move, step, mode := chatMoves[a.String("move")], a.String("step"), wire.PlanMode(a.String("mode"))
+	switch {
+	case move == PlanChooseMode && mode == "":
+		return refuse("the mode move names the mode: auto or guide")
+	case move != PlanChooseMode && move != PlanStop && step == "":
+		return refuse("the %s move names the step, by its id as the plan on the card names it",
+			a.String("move"))
+	}
+	t, err := s.t.svc.transcripts.Transcript(ctx, s.t.person.ID, s.t.conversation)
+	if err != nil {
+		return toolloop.ToolResult{}, err
+	}
+	card, ok := activePlanCard(t)
+	if !ok {
+		return refuse("no plan is on the card in this conversation")
+	}
+	why, err := s.movedByPerson(ctx, card, "moves a plan",
+		"name the press on the card that makes the move")
+	if err != nil {
+		return toolloop.ToolResult{}, err
+	}
+	if why != "" {
+		return refuse("%s", why)
+	}
+	opts := moveOpts{chat: &chatMove{desktop: s.t.desktop}}
+	if move == PlanChooseMode {
+		// THE PLAN AS THE PERSON WAS TOLD IT: a revision since refuses the
+		// choice, as their press on an older card is refused.
+		opts.seen = plan.LatestCard(t, card.Card.Plan.PlanID).Revision
+	}
+	clock := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
+	built, err := s.t.svc.movePlan(ctx, s.t.person, card, s.t.read, move, step, mode, s.t.write(), opts)
+	var throttled *PlanThrottled
+	switch {
+	case errors.As(err, &throttled):
+		s.t.stepEnd(ctx, clock, wire.StepRefused, "Not checked", nil, 0, 0)
+		return failed(mcp.Classify(mcp.RefusalConflict, err), fmt.Sprintf("The step was checked a "+
+			"moment ago; Crewlet checks it again in %s, and the plan keeps checking it by itself.",
+			throttled.RetryAfter.Round(time.Second))), nil
+	case err != nil && !errors.Is(err, ErrPlanStep):
+		s.t.stepEnd(ctx, clock, wire.StepFailed, "Not moved", nil, 0, 0)
+		return toolloop.ToolResult{}, err
+	case err != nil:
+		message := redact.Secrets(strings.TrimPrefix(err.Error(), ErrPlanStep.Error()+": "))
+		s.t.stepEnd(ctx, clock, wire.StepRefused, "Not moved", &wire.Refusal{Code: cards.CodeInvalidCall,
+			Message: message}, 0, 0)
+		return failed(mcp.Classify(mcp.RefusalInvalid, err), "Refused, so the plan is as it was: "+
+			message+"."), nil
+	}
+	s.t.stepEnd(ctx, clock, wire.StepDone, chatMoveDone[move], nil, 0, 0)
+	s.t.onPlan(&built)
+	return toolloop.ToolResult{Output: chatMoveSaid(move, mode, built, step) + " The plan on the card " +
+		"now: " + plan.Said(built) + "\n" + plan.Next(built, s.t.asked(built))}, nil
+}
+
+// chatMoves are plan_move's moves, each the press on the card it makes.
+var chatMoves = map[string]PlanMove{catalog.MoveResume: PlanResumeStep, catalog.MoveCheck: PlanCheckStep,
+	catalog.MoveMode: PlanChooseMode, catalog.MoveSkip: PlanSkipStep, catalog.MoveStop: PlanStop}
+
+// chatMoveDone is each chat move's step summary once it landed.
+var chatMoveDone = map[PlanMove]string{PlanResumeStep: "Asked the plan to work it again",
+	PlanCheckStep: "Checked", PlanChooseMode: "Recorded your choice", PlanSkipStep: "Skipped",
+	PlanStop: "Stopped the plan"}
+
+// chatMoveSaid is what the model is told a chat move did, in the engine's
+// words: what happens next and what to say, never a press to ask for.
+func chatMoveSaid(move PlanMove, mode wire.PlanMode, built wire.PlanCard, step string) string {
+	title := step
+	if st, ok := plan.Step(built, step); ok {
+		title = st.Title
+	}
+	switch move {
+	case PlanResumeStep:
+		if st, ok := plan.Step(built, step); ok && st.Kind == wire.PlanOutside && st.Browser != nil {
+			return "Recorded as the person's “" + wire.PlanLabelRetry + "” on “" + oneLine(title) + "”: " +
+				"the plan's tab in the Crewlet desktop app runs it in their browser once this answer " +
+				"ends, reading the page before it changes anything, and the app asks them to allow it. " +
+				"Say so in one sentence; nothing is theirs to press."
+		}
+		return "Recorded as the person's “" + wire.PlanLabelContinue + "” on “" + oneLine(title) + "”: " +
+			"the plan goes on with it once this answer ends."
+	case PlanCheckStep:
+		if st, ok := plan.Step(built, step); ok && st.Check != nil {
+			return "Checked “" + oneLine(title) + "” as the person: " + string(st.Check.Outcome) + ", " +
+				oneLine(st.Check.Said)
+		}
+		return "Checked “" + oneLine(title) + "” as the person."
+	case PlanChooseMode:
+		if mode == wire.PlanAuto {
+			return "Recorded as the person's “" + wire.PlanLabelAuto + "”: the plan's tab in the " +
+				"Crewlet desktop app works each step it can by itself from the step under way, once " +
+				"this answer ends."
+		}
+		return "Recorded as the person's “" + wire.PlanLabelGuide + "”: any run of the plan in " +
+			"their browser ends, and each step is theirs to do with the card's buttons."
+	case PlanSkipStep:
+		return "Skipped “" + oneLine(title) + "”."
+	}
+	return "The plan is stopped; what was saved stays saved."
+}
+
 // offersReopen reports whether plan_reopen has a step to reopen on card: a
 // done one the reopen move makes current again ([wire.PlanStep.Reopenable]),
 // on a plan not stopped. Whether outside text shaped the plan is the turn's
@@ -541,6 +688,25 @@ func offersReopen(card *wire.PlanCard) bool {
 	return card != nil && !card.Stopped && slices.ContainsFunc(card.Steps, func(s wire.PlanStep) bool {
 		return s.State == wire.PlanDone && s.Reopenable
 	})
+}
+
+// offersMoves reports whether plan_move has a plan to move on card: one not
+// stopped with a step still to do. Whose question it is and whether outside
+// text reached the turn or shaped the plan gate the offer beside this.
+func offersMoves(card *wire.PlanCard) bool {
+	if card == nil || card.Stopped {
+		return false
+	}
+	_, ok := plan.Current(*card)
+	return ok
+}
+
+// movable reports whether the person's own moves on card may be offered at
+// a question: person is that it is theirs and no outside text has reached the
+// turn ([turn.plansOwn], [turn.taint]), and no outside text shaped card. The
+// one gate plan_reopen, plan_move and the plan's wording share (ADR-0186).
+func movable(person bool, card *wire.PlanCard) bool {
+	return person && card != nil && card.Taint == ""
 }
 
 // activePlanCard is the card that drew the conversation's active plan last.

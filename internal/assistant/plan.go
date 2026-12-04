@@ -133,12 +133,18 @@ func (s *Service) ChooseMode(ctx context.Context, p iam.Principal, card assistan
 // moveOpts are what some moves carry beside their step: byModel is
 // plan_reopen's, whose steps wait for the person's press (ADR-0186); seen is
 // the revision a mode move was made on, which it must name; claim is a claim
-// or release move's act.
+// or release move's act; chat is a move Ask Crewlet makes in the chat at the
+// person's own words (plan_move), judged by [chatRefusal] first.
 type moveOpts struct {
 	byModel bool
 	seen    int
 	claim   wire.PlanClaim
+	chat    *chatMove
 }
+
+// chatMove is what a chat move is judged on beside the plan: whether the
+// question came from the desktop app, whose tab runs the plan's browser steps.
+type chatMove struct{ desktop bool }
 
 // movePlan is [Service.Plan] with its records published as base: a request's
 // key on a card's route, or a turn's own operation for plan_reopen, which
@@ -166,6 +172,11 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 	}
 	if move != PlanStop && move != PlanChooseMode && i < 0 {
 		return wire.PlanCard{}, fmt.Errorf("%w: the plan has no step %q", ErrPlanStep, step)
+	}
+	if opts.chat != nil {
+		if err := chatRefusal(move, built, t, step, mode, *opts.chat); err != nil {
+			return wire.PlanCard{}, err
+		}
 	}
 	w := base.Step("plan", string(move), step)
 	// A MOVE IS JUDGED, THEN APPLIED, ON THE PLAN AS STORED: refuse answers
@@ -203,9 +214,13 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 		apply = func(st *assistantdomain.PlanState) {
 			st.Mode = mode
 			// THE PRESS IS FOR THE PLAN AS IT STANDS: every hold and every
-			// claim goes, so the step under way runs at once.
+			// claim goes, so the step under way runs at once, and it is
+			// counted on that step, so every tab takes it up.
 			if mode == wire.PlanAuto {
 				st.Proceeded, st.AwaitPress, st.Claims = seen, nil, nil
+				if cur, ok := plan.Current(built); ok {
+					plan.Press(st, cur.ID)
+				}
 			}
 		}
 	case PlanResumeStep:
@@ -334,6 +349,59 @@ func recordCheck(st *assistantdomain.PlanState, step string, check wire.PlanChec
 		}
 		st.CheckedAt[step] = check.At
 	}
+}
+
+// chatRefusal is why a move Ask Crewlet would make in the chat at the person's
+// words would not do what their press on the card does, nil where it would
+// (ADR-0186). Each refusal says what is true and what the person can do: a
+// step at a vendor runs in the desktop app's tab, so a question from the web
+// dashboard is the one honest "cannot", and a key is a credential saved only
+// at their own press.
+func chatRefusal(move PlanMove, built wire.PlanCard, t assistantdomain.Transcript, step string,
+	mode wire.PlanMode, c chatMove) error {
+
+	const fromWeb = "this question came from the web dashboard, and the plan's steps at a vendor run " +
+		"in the Crewlet desktop app's browser: say plainly that you cannot start it from here, and " +
+		"that it starts once they open this conversation in the Crewlet desktop app and ask you there"
+	browsable := slices.ContainsFunc(built.Steps, func(s wire.PlanStep) bool { return s.Browser != nil })
+	switch move {
+	case PlanChooseMode:
+		switch {
+		case mode == wire.PlanAuto && built.Mode == wire.PlanAuto:
+			return fmt.Errorf("%w: the person already chose “%s”; to work the current step again, "+
+				"make the resume move on it", ErrPlanStep, wire.PlanLabelAuto)
+		case mode == wire.PlanAuto && browsable && !c.desktop:
+			return fmt.Errorf("%w: %s", ErrPlanStep, fromWeb)
+		}
+	case PlanResumeStep:
+		cur, ok := plan.Current(built)
+		st, _ := plan.Step(built, step)
+		live := slices.ContainsFunc(t.Turns, func(seen assistantdomain.Turn) bool {
+			return seen.Browser != nil && seen.Browser.PlanID == built.PlanID &&
+				seen.Browser.Step == step && !seen.State.Final()
+		})
+		switch {
+		case built.Mode != wire.PlanAuto:
+			return fmt.Errorf("%w: the person has not chosen “%s”, so nothing works the plan's steps "+
+				"for them; asked to do it for them, make the mode move to auto", ErrPlanStep,
+				wire.PlanLabelAuto)
+		case !ok || cur.ID != step:
+			return fmt.Errorf("%w: %q is not the plan's current step; only the current one is worked",
+				ErrPlanStep, st.Title)
+		case live:
+			return fmt.Errorf("%w: %q is being worked in the browser now; say so, and that the plan "+
+				"records how it ends", ErrPlanStep, st.Title)
+		case plan.KeyIdentity(built, step) != nil:
+			return fmt.Errorf("%w: %q saves a key, a credential that only the person's own press on "+
+				"the card saves; name that press and why in one sentence", ErrPlanStep, st.Title)
+		case !st.AwaitsPress && (st.Kind != wire.PlanOutside || st.Browser == nil):
+			return fmt.Errorf("%w: %q is not a step the plan runs by itself, so there is nothing to "+
+				"start; say what it waits on, as the plan beside the question says", ErrPlanStep, st.Title)
+		case st.Kind == wire.PlanOutside && st.Browser != nil && !c.desktop:
+			return fmt.Errorf("%w: %s", ErrPlanStep, fromWeb)
+		}
+	}
+	return nil
 }
 
 // errPlanStopped refuses a move on a stopped plan.
@@ -497,6 +565,7 @@ func withStored(built wire.PlanCard, state assistantdomain.PlanState) wire.PlanC
 		if c, ok := state.Claims[built.Steps[i].ID]; ok {
 			built.Steps[i].Claim = &c
 		}
+		built.Steps[i].Presses = state.Presses[built.Steps[i].ID]
 	}
 	return built
 }

@@ -229,6 +229,10 @@ type TurnOutcome struct {
 	// Browser is the plan step the turn worked in the person's desktop
 	// browser, absent for any other turn: the drawer draws it in that step.
 	Browser *TurnBrowser `json:"browser,omitempty"`
+	// Asked is the plan step the turn's question asked about in the engine's
+	// words, absent for a question the person wrote: the drawer draws that
+	// question as the plan's, never as the person's.
+	Asked *TurnAsked `json:"asked,omitempty"`
 }
 
 // Message is one message in a transcript.

@@ -139,6 +139,9 @@ type TurnOpened struct {
 	// Browser is the plan step the turn works in the person's desktop
 	// browser (ADR-0186), nil for every other turn.
 	Browser *wire.TurnBrowser `json:"browser,omitempty"`
+	// Asked is the plan step the turn's question asked about in the engine's
+	// words, nil for a question the person wrote (ADR-0186).
+	Asked *wire.TurnAsked `json:"asked,omitempty"`
 }
 
 // TurnParked parks a running turn, its loop's conversation sealed beside it.

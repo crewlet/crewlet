@@ -59,6 +59,9 @@ type NewTurn struct {
 	// Browser is the plan step the turn works in the person's desktop
 	// browser, nil for any other turn.
 	Browser *wire.TurnBrowser
+	// Asked is the plan step the turn's question asked about in the engine's
+	// words ([wire.PlanStepRequest]), nil for a question the person wrote.
+	Asked *wire.TurnAsked
 }
 
 // TurnEnd is how a turn ended.
@@ -141,6 +144,15 @@ func (w *Writer) OpenTurn(ctx context.Context, c Call, t NewTurn) (int, statelog
 		return 0, statelog.Result{}, invalid("a browser turn names its plan and a step id of at most %d bytes",
 			TitleMaxBytes)
 	}
+	if t.Browser != nil && t.Asked != nil {
+		return 0, statelog.Result{}, invalid("a turn works a plan step in the browser or asks about one, " +
+			"never both")
+	}
+	if a := t.Asked; a != nil && (a.PlanID == uuid.Nil || a.Step == "" || len(a.Step) > TitleMaxBytes ||
+		!slices.Contains(wire.PlanAsks, a.Act)) {
+		return 0, statelog.Result{}, invalid("a turn the plan asked names its plan, a step id of at most %d "+
+			"bytes and an act that asks", TitleMaxBytes)
+	}
 	at := w.now()
 	var seq int
 	subject, scope := ConversationSubject(t.Conversation), ScopeSet{Subject: true}
@@ -166,6 +178,7 @@ func (w *Writer) OpenTurn(ctx context.Context, c Call, t NewTurn) (int, statelog
 				Seq: seq, Node: t.Node, PromptVersion: t.PromptVersion, Model: t.Model,
 				ProviderKey: t.ProviderKey, TraceID: t.TraceID,
 				PageTitleSealed: pageTitle, PageScreen: pageScreen, Browser: t.Browser,
+				Asked: t.Asked,
 			}, at)
 		}))
 	return seq, res, err
