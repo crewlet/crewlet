@@ -53,27 +53,30 @@ var addressPattern = sync.OnceValue(func() *regexp.Regexp {
 		`^[a-z0-9-]+(\.[a-z0-9-]+)+(:[0-9]+|/)|^[a-z0-9-]+(\.[a-z0-9-]+){2,}$`)
 })
 
-// twoLabels matches a bare two-label name, its last label captured.
+// twoLabels matches a bare two-label name.
 var twoLabels = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^[a-z0-9-]+\.([a-z0-9-]+)\.?$`)
+	return regexp.MustCompile(`^[a-z0-9-]+\.[a-z0-9-]+\.?$`)
 })
 
 // addressShaped reports whether value is one a person would paste as an
-// address: [addressPattern], or a two-label name whose last label is a
-// top-level domain on the public suffix list ("evil.com"). A file name whose
-// extension is none ("deploy.yml") is drawn as the assistant's words.
+// address: [addressPattern], or a two-label name on a [ListedTLD]
+// ("evil.com"). A file name whose extension is none ("deploy.yml") is drawn
+// as the assistant's words.
 func addressShaped(value string) bool {
 	if addressPattern().MatchString(value) {
 		return true
 	}
-	name := strings.ToLower(value)
-	m := twoLabels().FindStringSubmatch(name)
-	if m == nil {
-		return false
-	}
+	return twoLabels().MatchString(strings.ToLower(value)) && ListedTLD(value)
+}
+
+// ListedTLD reports whether name ends in a top-level domain the public suffix
+// list's ICANN section lists ("evil.com", "shop.example.co.uk"), never one
+// only its default rule makes a suffix ("e.g", "deploy.yml").
+func ListedTLD(name string) bool {
+	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	_, tld := publicsuffix.PublicSuffix(name[strings.LastIndex(name, ".")+1:])
 	// THE NAME'S OWN RULE TOO: a wildcard TLD (*.ck) lists no rule for itself.
-	_, tld := publicsuffix.PublicSuffix(m[1])
-	_, wildcard := publicsuffix.PublicSuffix(strings.TrimSuffix(name, "."))
+	_, wildcard := publicsuffix.PublicSuffix(name)
 	return tld || wildcard
 }
 
