@@ -322,9 +322,10 @@ func TestAfterOutsideTextTheChatMovesOnlyThePlanThePersonStarted(t *testing.T) {
 // OUTSIDE TEXT REACHED THE CONVERSATION (ADR-0186): a run that read the
 // vendor's page added a step after its own, which waits for their Continue.
 // Asked in the chat to go on, the plan beside the question names that press,
-// and a resume of the added step is refused with the step still held.
-// Mutation: drop the held-step refusal, or word a held step as the chat's
-// move, and this fails.
+// plan_reopen is not offered beside plan_move although a step is done, and a
+// resume of the added step is refused with the step still held. Mutation:
+// drop the held-step refusal, word a held step as the chat's move, or offer
+// plan_reopen on the same plan's reach, and this fails.
 func TestAfterOutsideTextAStepARevisionAddedWaitsForThePersonsPress(t *testing.T) {
 	t.Parallel()
 	second := map[string]any{"id": "revoke-second", "title": "Revoke the old key in the second team",
@@ -341,9 +342,17 @@ func TestAfterOutsideTextAStepARevisionAddedWaitsForThePersonsPress(t *testing.T
 	if now := planNow(t, f, card, "held"); !slices.Equal(held(now), []string{"revoke-second"}) {
 		t.Fatalf("the plan holds %v, want the added step, so the refusal proves nothing", held(now))
 	}
+	if done := stepOf(planNow(t, f, card, "done"), "revoke-old"); done.State != wire.PlanDone || !done.Reopenable {
+		t.Fatalf("the first step reads %s, reopenable %v, so plan_reopen's absence proves nothing",
+			done.State, done.Reopenable)
+	}
 	at := askAt(t, f, "ask", "please go on with the plan", true)
 	if !offeredAt(f, at, catalog.PlanMoveTool) {
 		t.Fatal("plan_move was not offered on the plan the person started, so its refusal proves nothing")
+	}
+	// A REOPEN IS NOT THE SAME PLAN'S MOVE, so it is not even offered.
+	if offeredAt(f, at, catalog.PlanReopenTool) {
+		t.Error("plan_reopen was offered after outside text, beside the same plan's moves")
 	}
 	if told := requestsText(f.Model.Requests()[at]); !strings.Contains(told, "press “"+wire.PlanLabelContinue+"” on it") {
 		t.Errorf("the plan beside the question did not name the held step's press:\n%s", told)
