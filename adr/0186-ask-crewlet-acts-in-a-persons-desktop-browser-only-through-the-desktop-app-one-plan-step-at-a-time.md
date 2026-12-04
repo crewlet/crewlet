@@ -191,6 +191,18 @@
   - `cmd/crewlet.TestTheShippedAssistantEvalSuitePasses`
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a claim drawn before its hand-back does not hold the retry back`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a vendor step with a check is checked, then its browser run is claimed and starts`)
+  - `internal/assistant.TestAPlanThePersonAskedToBeDoneStartsAtOnce`
+  - `internal/assistant.TestARunNotThePersonsOwnInTheDesktopAppWaitsForTheirChoice`
+  - `internal/assistant.TestAPlansOwnQuestionNeverStartsAPlan`
+  - `internal/assistant.TestAResumedSegmentNeverStartsAPlan`
+  - `internal/assistantdomain.TestAnAnswerNamesTheOutsideTextItWasWrittenAfter`
+  - `internal/assistant.TestATurnIsToldOfOutsideTextItsHistoryCarries`
+  - `internal/assistant.TestWordsTheHistoryCarriesAfterOutsideTextNeverStartAPlan`
+  - `internal/assistant.TestPlanReopenIsNeverOfferedAfterAnAnswerWrittenAfterOutsideText`
+  - `internal/assistant.TestAQuestionACardOfferedNeverStartsAPlan`
+  - `internal/assistant.TestACardsQuestionIsNeverThePersonsOwnWords`
+  - `dashboard/src/app/assistant/chunk/cards.test.tsx` (`a card that moved offers Prepare it again, which asks for the change afresh`)
+  - `internal/assistant.TestOneQuestionStartsOnePlan`
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
@@ -453,6 +465,27 @@ the person's say over every risky step there.
   signal a queued message is sent on). The model
   is told what a running plan does or waits for, never a press it does not
   show; walked through, the step's button.
+- **The person's own request may be the choice.** Asked to do something
+  for them (do, grant, set up, fix it), `start_plan` and `start_setup_plan`
+  take `run`, and the engine then records the person's Let Ask Crewlet do it
+  on the new plan, on its first revision, before its card is drawn: the
+  same record their press makes (`plan.Choose`), so every view runs it as
+  above with no further press. Only the person's own typed question records
+  it: the first segment of a question asked in words, never a plan's own
+  question (`plan_step`), a question a card offered (a brief's Ask or
+  follow-up, a change's Prepare it again: Ask Crewlet's words, which the
+  engine knows from the cards it drew), a bound run, a brief or a segment
+  an approval resumed; from the desktop app whose browser works a plan step
+  (`desktop_browser`); on a turn that has read no text from outside the
+  company, is told no plan such text shaped and carries no answer written
+  after it (below); and on a plan with a step the browser works. One
+  question starts one plan: a second the same answer asks to run waits.
+  Anywhere else the card waits for the press and the model is told why,
+  the web dashboard as "this needs the desktop app". A revision keeps the
+  way the person chose. The model judges whether the
+  words ask it to do or ask how; what it cannot do is reach past a gate
+  above, and nothing it sets weakens one: the app's question before each
+  browser step and each risky act, and each change's approval, stay.
 - **Let Ask Crewlet do it reaches the person's goal.** On a running plan
   every step is the runner's: it runs a browser step, saves a key the app
   holds, prepares a change and waits on its approval, asks Ask Crewlet to do
@@ -523,7 +556,15 @@ the person's say over every risky step there.
   goal plan written after such text labels every turn it is told to or names
   (a later question, a plan step's run, do_plan_step or a revision), since
   its titles and verify are its author's words, so a page or a vendor's
-  words never reopen a step. The label is not the page rule: a turn that
+  words never reopen a step. An answer written after such text labels the
+  turns that carry it the same way: each answer records the outside source
+  its turn had read (`MessageRecorded.Outside`), a card drawn after such text
+  hangs on an answer recorded under it, and a turn whose history
+  window, or the summary its prompt shows, holds one, or a run's closing
+  words (a page's), is labelled at its start (`historyTaint`), before any
+  gate reads it. The label lasts while that answer is in the window, and
+  for the rest of the conversation once the summary holds it. The label is
+  not the page rule: a turn that
   read a web page itself is held to the question's subject, but a turn only
   told such a plan is not, so the plan's own changes can still be prepared;
   each carries the label on its approval card. A
@@ -579,6 +620,14 @@ a browser any question could reach is one an injected page could reach too.
 plan at their choice, and the app asks before each step starts and before every
 risky action in it; a press on the card before each step taught the person to
 press through it, and stalled a plan meant to run on its own.
+
+**A press on the card after the person asked Ask Crewlet to do it.** The
+person's typed request already said how they want it worked; a card that
+then waits for Let Ask Crewlet do it answered "do it for me" with "press
+this first", and the press decided nothing the app's own questions do not
+ask again. Their request records the choice only where a press could not
+be told apart from it: their own words, in the app that runs the steps, on
+a turn no outside text reached.
 
 **Holding a plan written after outside text for a press on each key.** The
 person saw that plan, its steps labelled as written after outside text, when

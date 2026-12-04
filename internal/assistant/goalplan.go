@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/outside"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -94,6 +95,15 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 			}
 		}
 	}
+	// A NEW PLAN THE PERSON ASKED ASK CREWLET TO DO starts before its card is
+	// drawn, so the card the person first sees runs it; a revision keeps the
+	// way the person chose to work the plan.
+	ran := ""
+	if err == nil && !revising {
+		state, ran, err = s.runAsked(ctx, args, card)
+	} else if err == nil && catalog.Args(args).Bool("run") {
+		ran = "A revision keeps the way the person chose to work the plan."
+	}
 	if err == nil {
 		card, err = s.settledCard(ctx, t, card, state)
 	}
@@ -103,7 +113,7 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 	card = s.drawPlan(ctx, step, "Plan ready", card, revising, changed)
 	return toolloop.ToolResult{Output: "A plan card is shown to the person; the plan's id is " +
 		card.PlanID.String() + ". " + plan.Said(card) + "\n" + plan.Next(card, s.t.asked(card)) +
-		"\nSay in a sentence where it stands and its " +
+		"\n" + ran + "\nSay in a sentence where it stands and its " +
 		"next step by its title; never list the steps. When the next step is a change, prepare it " +
 		"with do_plan_step, unless the plan says it waits for the person's press; every other " +
 		"step is the person's, and the card shows them how."}, nil
@@ -290,11 +300,12 @@ func (s *surface) recordRevision(ctx context.Context, card wire.PlanCard, change
 }
 
 // personSaid is everything the person wrote in the conversation, this
-// question included.
+// question included, and never a question a card offered them.
 func (s *surface) personSaid(t assistantdomain.Transcript) []string {
 	out := []string{s.t.question}
+	offered := suggestedIn(t.Cards)
 	for _, m := range t.Messages {
-		if m.Role == wire.RoleUser {
+		if m.Role == wire.RoleUser && offered.own(m.Text) {
 			out = append(out, m.Text)
 		}
 	}
@@ -500,8 +511,9 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 		return refuse("this turn has read text from outside the company (%s), which never "+
 			"reopens a step; %s", read, press)
 	case told != "":
-		return refuse("a plan this turn was told was written after reading text from outside "+
-			"the company (%s), so no step is reopened from a turn; %s", told, press)
+		return refuse("a plan this turn was told, or an earlier answer it was handed, was "+
+			"written after reading text from outside the company (%s), so no step is reopened "+
+			"from a turn; %s", told, press)
 	}
 	step := catalog.Args(args).String("step")
 	clock := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
@@ -681,6 +693,31 @@ func (b *binder) Outside(ctx context.Context, open map[string]any) (*wire.OpenOu
 	}
 	card := catalog.OutsideCard(link).OpenOutside
 	return card, nil
+}
+
+// Site implements [plan.Binder]: a site step's page, held to the rules a site
+// browser_open asks for is held to ([Service.siteOf]), and further, since the
+// app begins a plan's step without asking where the person allowed every
+// step: always a site the person's own words name, and on a plan outside
+// text shaped, the site alone, with no path or query that text chose.
+func (b *binder) Site(_ context.Context, raw string, taint provenance.Source,
+	said []string) (*wire.OpenOutsideCard, error) {
+
+	u, err := b.s.t.svc.siteOf(raw, b.s.t.origin, taint, said)
+	if err != nil {
+		return nil, err
+	}
+	host := catalog.HostKey(u.Host)
+	switch {
+	case !catalog.NamedSite(u.Host, said):
+		return nil, fmt.Errorf("the person's own words never name %s, and a plan works only a "+
+			"site they named: ask them which site they mean", host)
+	case taint != "" && (strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != ""):
+		return nil, fmt.Errorf("this plan is written after text from outside the company (%s), "+
+			"so its site step opens the site alone (https://%s/), never a path or query that text "+
+			"may have chosen", taint, u.Host)
+	}
+	return &wire.OpenOutsideCard{Site: true, Label: []string{host}, URL: u.String(), Host: u.Host}, nil
 }
 
 // valuesOf are the company's values of kind's vendor, read as the person

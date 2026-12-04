@@ -437,11 +437,15 @@ func card(link outside.Link, values outside.Values) *wire.OpenOutsideCard {
 
 // BrowserOf is how an outside step at page is worked in the person's desktop
 // browser: the page's host and the vendor's own allowlist, never a model's
-// (ADR-0186); upload is the step whose field takes what the step downloads.
-// Nil for a step with no page.
+// (ADR-0186), or a site's one host (ADR-0187); upload is the step whose field
+// takes what the step downloads. Nil for a step with no page.
 func BrowserOf(page *wire.OpenOutsideCard, upload string) *wire.PlanBrowser {
 	if page == nil {
 		return nil
+	}
+	// A SITE THE PERSON NAMED is its one host; a vendor's page is the vendor's.
+	if page.Site {
+		return &wire.PlanBrowser{Sites: []string{page.Label[0]}, URL: page.URL}
 	}
 	sites := outside.Sites(page.Integration, page.Host, wire.BrowserMaxSites)
 	if len(sites) == 0 {

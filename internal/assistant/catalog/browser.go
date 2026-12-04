@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -14,9 +15,11 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/net/idna"
+	"golang.org/x/net/publicsuffix"
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -131,6 +134,72 @@ func OpenURL(raw string) (*url.URL, error) {
 		u.Host = ascii
 	}
 	return u, nil
+}
+
+// siteName matches a name a person writes for a site: labels of letters,
+// digits and hyphens joined by dots, alone or inside an address or an email.
+var siteName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+`)
+})
+
+// fileExtensions are top-level domains that, ending a bare two-label name a
+// person writes, are far more often a file's extension than a site's
+// (README.md, install.sh, report.zip). The extensions people here write about
+// daily; .ai, .io and .pl stay sites, whose names are more common than their
+// files.
+var fileExtensions = []string{"md", "mov", "pm", "py", "rs", "sh", "so", "tf", "zip"}
+
+// NamedSite reports whether said, the person's own words, name host's site:
+// a name they wrote as a site's ([asSite]) whose registrable domain, mapped as
+// a browser maps it, is host's (example.com names app.example.com, never
+// example.com.other.net), on a top-level domain the public suffix list lists.
+// Where outside text may have chosen a site, only such a site is used
+// (ADR-0187).
+func NamedSite(host string, said []string) bool {
+	key := HostKey(host)
+	site := registrable(key)
+	if site == "" || !plan.ListedTLD(key) {
+		return false
+	}
+	for _, text := range said {
+		for _, at := range siteName().FindAllStringIndex(text, -1) {
+			if asSite(text, at) && registrable(HostKey(text[at[0]:at[1]])) == site {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// asSite reports whether the name text[at[0]:at[1]] is written as a site's:
+// never a path's segment (docs/README.md), and a bare two-label name ending in
+// a file's extension (install.sh) only with a scheme, an email's @, a path or
+// a port.
+func asSite(text string, at []int) bool {
+	before, after := text[:at[0]], text[at[1]:]
+	scheme := strings.HasSuffix(before, "://")
+	if !scheme && (strings.HasSuffix(before, "/") || strings.HasSuffix(before, `\`)) {
+		return false
+	}
+	labels := strings.Split(strings.ToLower(text[at[0]:at[1]]), ".")
+	if len(labels) != 2 || !slices.Contains(fileExtensions, labels[1]) {
+		return true
+	}
+	port := len(after) > 1 && after[0] == ':' && after[1] >= '0' && after[1] <= '9'
+	return scheme || strings.HasSuffix(before, "@") || strings.HasPrefix(after, "/") || port
+}
+
+// registrable is key's registrable domain on the public suffix list, "" for
+// none.
+func registrable(key string) string {
+	if key == "" {
+		return ""
+	}
+	domain, err := publicsuffix.EffectiveTLDPlusOne(key)
+	if err != nil {
+		return ""
+	}
+	return domain
 }
 
 // OpenTool is browser_open: offered on a question asked from the desktop app

@@ -12,6 +12,17 @@
   - `internal/assistant/catalog.TestBrowserOpenOpensOnlyAPublicSite`
   - `internal/assistant/catalog.TestAHostKeyIsTheHostABrowserReads`
   - `internal/assistantdomain.TestAListingReadsABrowserRunAsOneStateUntilItEnds`
+  - `internal/assistant.TestASiteOnlyAPageNamedIsNeverOpened`
+  - `internal/assistant/catalog.TestASiteIsNamedOnlyByThePersonsOwnWordsForIt`
+  - `internal/assistant/plan.TestASiteStepIsWorkedOnItsOneSite`
+  - `internal/assistant.TestAGoalPlanWorksASiteThePersonNamed`
+  - `internal/assistant.TestASiteStepIsHeldToTheRulesOfASiteAskCrewletAsksFor`
+  - `internal/assistant/wire.TestAnOutsideCardIsAVendorsPageOrASite`
+  - `internal/assistant.TestASiteStepAfterOutsideTextOpensTheSiteAlone`
+  - `internal/assistant.TestASiteOnlyACardsQuestionNamedIsNeverOneThePersonNamed`
+  - `internal/assistant.TestAResumedSegmentNeverTakesACardsQuestionAsThePersons`
+  - `internal/assistant.TestASiteStepSeesTheOutsideTextAHistoryCarries`
+  - `internal/assistant/plan.TestARevisionAfterOutsideTextKeepsASiteStepItLeavesAsItWas`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -36,11 +47,18 @@ holds for a browser run holds for it.
   after either (a "no", or the question closed or timed out unanswered)
   `browser_open` is neither offered nor taken again in that turn, so text a
   page put in the turn cannot keep asking the person.
-- **Text from outside asks again.** A turn that has read text the company
-  cannot vouch for (a page, a vendor's answer) sends its request marked
-  `untrusted`: the app then asks the person even for a site they always
-  allow, and shows them the whole address, since the text may have chosen it
-  and put data in it.
+- **Text from outside never chooses a site, and asks again.** A turn that
+  has read text the company cannot vouch for (a page, a vendor's answer), or
+  is told a plan such text shaped, may ask only for a site the person's own
+  words in the conversation name: a name they wrote as a site's, on a
+  top-level domain the public suffix list lists, whose registrable domain
+  is the site's (`catalog.NamedSite`). A path's segment names no site, and a
+  bare name ending in a common file extension (README.md, install.sh) names
+  one only with a scheme, a path, a port or an @. A question a card offered
+  (a brief's Ask or follow-up, Prepare it again) is Ask Crewlet's words,
+  never the person's. Any other site is refused before the app hears of it. Its request is sent marked `untrusted`: the app then asks the
+  person even for a site they always allow, and shows them the whole
+  address, since the text may have put data in it.
 - **The address is held in layers.** The engine holds its FORM before it
   reaches the tab (`catalog.OpenURL`): https, no credentials, at most 2048
   bytes, and a host that, mapped as a browser maps it (UTS-46), names a site
@@ -61,6 +79,21 @@ holds for a browser run holds for it.
   only a downloaded file's name reaches the model, at most sixty browser calls
   a turn, the report windows). Another site is another `browser_open`, and so
   another question; the tab ends the turn's earlier scope.
+- **A site in a plan.** A goal plan's outside step may name a site in place
+  of an integration's page (`site`), for work of several steps across
+  Crewlet and a site no integration covers. Its address is held to the
+  rules above (`Service.siteOf`, one rule for both): its form, and never the
+  engine's own host. The app may begin a plan's step without asking (where
+  the person allowed every step) and sends no untrusted request for it, so
+  a site step is held further (`binder.Site`): always a site the person's
+  own words name, and on a plan written after outside text, the site alone,
+  with no path or query that text may have chosen. A revision after such
+  text keeps a site step it leaves at its page, path and all, since text
+  read later never chose it; a step whose page changes is bound anew. Each
+  is refused before any card is drawn. It binds that one host, takes no file, and draws as an
+  outside card marked a site. It is a plan step in all else (ADR-0186): the
+  runner begins it with `browser.begin`, and its run is bound from the
+  plan, never from a site's words.
 - **Drawn in its turn.** A site's run has no plan step to draw it, so the chat
   turn draws it with the same pieces: what it needs from the person, its page
   with a still the tab took, and what it did, one row per action. It reads as

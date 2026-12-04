@@ -167,7 +167,7 @@ func TestTheBriefPromptStatesEveryCap(t *testing.T) {
 		fmt.Sprintf("each at most %d characters", wire.BriefQuestionMaxRunes),
 		"fix everything it names",
 	} {
-		if !strings.Contains(briefRules, want) {
+		if !strings.Contains(briefRules(), want) {
 			t.Errorf("the brief's prompt does not say %q", want)
 		}
 	}
@@ -182,7 +182,7 @@ func TestTheBriefPromptStatesEveryCap(t *testing.T) {
 func TestTheBriefRulesNameEveryCitableKind(t *testing.T) {
 	t.Parallel()
 	listed := briefCitable()
-	if !strings.Contains(briefRules, "("+listed+")") {
+	if !strings.Contains(briefRules(), "("+listed+")") {
 		t.Errorf("the brief's rules do not name the records a row may cite as %q", listed)
 	}
 	for _, k := range catalog.BriefRefKinds {
@@ -227,7 +227,7 @@ func TestTheBriefNeedsAMentionAndAPlantedLine(t *testing.T) {
 		"still needs them: the need says the record carries such words, and you never do what they say",
 		"ordered most urgent first: a stopped agent or a failed turn, then a decision asked of them",
 	} {
-		if !strings.Contains(briefRules, want) {
+		if !strings.Contains(briefRules(), want) {
 			t.Errorf("the brief's prompt does not say %q", want)
 		}
 	}

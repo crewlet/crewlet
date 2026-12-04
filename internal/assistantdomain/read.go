@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
@@ -224,6 +225,9 @@ type Message struct {
 	Apps []string
 	// Attachments are the files a user message was sent with.
 	Attachments []wire.FileRef
+	// Outside is the source of the text from outside the company an answer
+	// was written after ([NewMessage.Outside]), empty for none.
+	Outside provenance.Source
 }
 
 // Wire is the message as a transcript carries it.
@@ -719,7 +723,7 @@ func recordQueries(oneTurn bool) recordStatements {
 	}
 	return recordStatements{
 		messages: `SELECT id, turn_id, role, text_sealed, created_at, page_title_sealed,
-			page_screen, apps, attachments_sealed FROM assistant_messages
+			page_screen, apps, attachments_sealed, outside FROM assistant_messages
 			WHERE ` + of("") + ` ORDER BY version, id`,
 		steps: `SELECT id, body_sealed FROM assistant_steps
 			WHERE ` + of("") + ` ORDER BY turn_id, idx, id`,
@@ -984,11 +988,13 @@ func (r *Reader) scanMessage(row rowScanner, conversation uuid.UUID) (Message, e
 		created               int64
 		pageTitle, pageScreen string
 		apps, attachments     string
+		outside               string
 	)
 	if err := row.Scan(&id, &turn, &role, &text, &created, &pageTitle, &pageScreen,
-		&apps, &attachments); err != nil {
+		&apps, &attachments, &outside); err != nil {
 		return Message{}, err
 	}
+	m.Outside = provenance.Source(outside)
 	if err := json.Unmarshal([]byte(apps), &m.Apps); err != nil {
 		return Message{}, fmt.Errorf("assistantdomain: message %s's apps: %w", id, err)
 	}

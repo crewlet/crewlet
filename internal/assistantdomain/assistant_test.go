@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
@@ -228,6 +229,49 @@ func TestAPageTitleTheWireTakesIsOneATurnStores(t *testing.T) {
 		Conversation: n.conversation(c, ""), Turn: uuid.New(), Page: over,
 	}); !errors.Is(err, assistantdomain.ErrInvalid) {
 		t.Errorf("a chip title past the wire's bound opens a turn: %v", err)
+	}
+}
+
+// AN ANSWER NAMES THE OUTSIDE TEXT IT WAS WRITTEN AFTER (ADR-0186): the
+// source is applied with the message and read back with it, so a later turn
+// whose history carries the answer is told of it; an answer written after
+// none names none, and a person's message or an undeclared source is refused.
+// Mutation: drop the column from the applier or the reader, and this fails.
+func TestAnAnswerNamesTheOutsideTextItWasWrittenAfter(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	conversation := n.conversation(c, "")
+	turn := n.openTurn(c, conversation)
+	after, clean := assistantdomain.MessageID(turn, 1), assistantdomain.MessageID(turn, 2)
+	for id, outside := range map[uuid.UUID]provenance.Source{after: provenance.SourceAPIAnswer, clean: ""} {
+		if _, err := n.writer.RecordMessage(t.Context(), fresh(c), turn, assistantdomain.NewMessage{
+			ID: id, Role: wire.RoleAssistant, Text: "An answer.", Outside: outside,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := n.reader.Transcript(t.Context(), c.Owner, conversation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := map[uuid.UUID]provenance.Source{}
+	for _, m := range got.Messages {
+		read[m.ID] = m.Outside
+	}
+	if read[after] != provenance.SourceAPIAnswer || read[clean] != "" {
+		t.Errorf("the answers read back %v, want %s on the one written after outside text", read,
+			provenance.SourceAPIAnswer)
+	}
+	for name, m := range map[string]assistantdomain.NewMessage{
+		"the person's message": {Role: wire.RoleUser, Text: "Hi", Outside: provenance.SourceWebPage},
+		"an undeclared source": {Role: wire.RoleAssistant, Text: "Hi", Outside: "a_rumour"},
+	} {
+		m.ID = uuid.New()
+		if _, err := n.writer.RecordMessage(t.Context(), fresh(c), turn, m); !errors.Is(err,
+			assistantdomain.ErrInvalid) {
+			t.Errorf("%s naming an outside source is recorded: %v", name, err)
+		}
 	}
 }
 

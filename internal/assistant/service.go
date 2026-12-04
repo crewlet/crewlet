@@ -595,17 +595,21 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		// THE STEP'S INTEGRATION is what the person asked about: a change a
 		// page read leads to is held to it.
 		t.workOn(browser)
-		t.subjects = append(t.subjects, browser.Integration)
+		if browser.Integration != "" {
+			t.subjects = append(t.subjects, browser.Integration)
+		}
 		// THE STEP'S WORDS ARE THE PLAN'S, its author's: the plan's taint
 		// labels the run, as it labels every turn it is told to.
 		t.toldOf(browser.Taint)
 	}
-	t.question, t.desktop, t.held = ts.Input, ts.DesktopBrowser, ts.HeldFiles
+	offered := suggestedIn(history.Cards)
+	t.question, t.desktop, t.held = offered.ownQuestion(ts.Input), ts.DesktopBrowser, ts.HeldFiles
+	t.typed = browser == nil && asked == nil && !briefing && offered.own(ts.Input)
 	// A PLAN STEP'S RUN ASKS FOR NO OTHER SITE, EVER: desktop_open beside a
 	// browser binding is not taken, whatever the client sent, or the run's
 	// later segments would be offered browser_open.
 	t.desktopOpen, t.origin = ts.DesktopOpen && browser == nil, ts.Origin
-	t.seePerson(history.Messages, input, ts.Page)
+	t.seePerson(history.Messages, offered, offered.ownQuestion(input), ts.Page)
 	t.brief.on = briefing
 	var chip *wire.PageChip
 	if ts.Page != nil {
@@ -674,6 +678,10 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		earlier = withoutRuns(earlier, browser.Earlier)
 	}
 	summary := summaryOf(history, ts.Person)
+	// WORDS WRITTEN AFTER OUTSIDE TEXT, carried in the history the prompt
+	// is handed, label the turn as its own reads would, before any gate
+	// that holds a move to the person's own words reads it (ADR-0186).
+	t.toldOf(historyTaint(earlier, summary))
 	t.used(historyApps(earlier, summary))
 	if summary != nil {
 		t.used(summary.Apps)
@@ -873,7 +881,7 @@ func historyEntries(t assistantdomain.Transcript, reader iam.Principal) []histor
 	for _, m := range t.Messages {
 		m = shownMessage(m, reader)
 		out = append(out, historyEntry{Turn: m.Turn, Role: m.Role, Text: m.Text, Cards: summaries[m.ID],
-			Apps: append(slices.Clone(m.Apps), apps[m.ID]...), Run: runs[m.Turn]})
+			Apps: append(slices.Clone(m.Apps), apps[m.ID]...), Run: runs[m.Turn], Outside: m.Outside})
 	}
 	return out
 }

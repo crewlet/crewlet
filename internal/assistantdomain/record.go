@@ -21,11 +21,11 @@ import (
 //
 // # What each version added
 //
-//   - 1: every shape this domain has.
-//   - 2: conversation_summarized; 3: conversation_planned, its plan states.
+//   - 1: every shape; 2: conversation_summarized; 3: conversation_planned.
 //   - 4: proposal_created of a browser call (ADR-0186), a scope older builds skip.
 //   - 5: turn_opened naming the plan step a browser turn works.
-const RecordVersion = 5
+//   - 6: message_recorded naming the outside text an answer was written after.
+const RecordVersion = 6
 
 // baseRecordVersion is version 1, the base format. A reanchor's generation and
 // every gate are pinned at it for ever: an older node retains what it cannot
@@ -48,6 +48,8 @@ var versionedFields = statelog.RecordFields{
 	{Name: "ProposalCreated.Scope browser", Since: 4, Path: []string{"mutation", "scope"},
 		Equals: string(wire.ScopeBrowser)},
 	{Name: "TurnOpened.Browser", Since: 5, Op: string(OpTurnOpened), Path: []string{"mutation", "browser"}},
+	{Name: "MessageRecorded.Outside", Since: 6, Op: string(OpMessageRecorded),
+		Path: []string{"mutation", "outside"}},
 }
 
 // VersionedFields is the table, for the conformance suite.

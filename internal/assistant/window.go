@@ -1,6 +1,11 @@
 package assistant
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/provenance"
+)
 
 // THE HISTORY WINDOW, decided once for the prompt, the apps a turn starts
 // knowing and the summary, so the three agree on what a turn is handed: the
@@ -73,6 +78,51 @@ func summarizable(entries []historyEntry, from int) ([]historyEntry, int) {
 		}
 	}
 	return out, through
+}
+
+// historyTaint is the outside source the history a turn is handed was
+// written after, "" for none: the newest the window shows, else one its
+// summary folded in. A run's words are always a page's, and an answer's
+// are as its message recorded them ([assistantdomain.NewMessage.Outside]);
+// the person's own words are theirs. A turn handed such words is told of
+// them ([turn.toldOf]), so it never reads as one no outside text reached.
+func historyTaint(entries []historyEntry, summary *historySummary) provenance.Source {
+	from := shownFrom(entries, summary)
+	shown := historyWindow(entries, from).Shown
+	for i := len(shown) - 1; i >= 0; i-- {
+		if src := entryTaint(shown[i]); src != "" {
+			return src
+		}
+	}
+	// THE SUMMARY FOLDS IN every exchange before its count but a run's
+	// ([summarizable]).
+	for i := from - 1; i >= 0; i-- {
+		if src := entryTaint(entries[i]); src != "" && !entries[i].Run {
+			return src
+		}
+	}
+	return ""
+}
+
+// shownFrom is the first of entries the window may show past summary, which
+// the prompt shows where it covers no more than entries hold; 0 where it
+// shows none.
+func shownFrom(entries []historyEntry, summary *historySummary) int {
+	if summary == nil || summary.Through > len(entries) {
+		return 0
+	}
+	return summary.Through
+}
+
+// entryTaint is the outside source e's words were written after.
+func entryTaint(e historyEntry) provenance.Source {
+	switch {
+	case e.Run && said(e):
+		return provenance.SourceBrowserPage
+	case e.Role == wire.RoleAssistant:
+		return e.Outside
+	}
+	return ""
 }
 
 // said reports whether e says anything: a message left blank says nothing.

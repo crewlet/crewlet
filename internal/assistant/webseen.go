@@ -6,6 +6,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
@@ -30,12 +31,16 @@ const composedAddress = "This address did not come from you, a search or a page,
 var errComposedAddress = errors.New("the address did not come from the person, a search or a page")
 
 // addressIn finds https addresses in prose.
-var addressIn = regexp.MustCompile("https://[^\\s<>\"'`]+")
+// Built at first use, not at init: Gitlet's push hook is this binary, and
+// pays every package's init (cmd/crewlet's hookinit_test.go).
+var addressIn = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile("https://[^\\s<>\"'`]+")
+})
 
 // addressesIn are the https addresses text holds, trailing punctuation dropped.
 func addressesIn(text string) []string {
 	var out []string
-	for _, raw := range addressIn.FindAllString(text, -1) {
+	for _, raw := range addressIn().FindAllString(text, -1) {
 		out = append(out, strings.TrimRight(raw, ".,;:!?)]}"))
 	}
 	return out
@@ -76,13 +81,14 @@ func (t *turn) seen(raw string) bool {
 	return t.seenAddresses[key]
 }
 
-// seePerson records the addresses the person wrote: their messages in the
-// conversation, this question, and the page context they sent with it.
-func (t *turn) seePerson(messages []assistantdomain.Message, question string,
+// seePerson records the addresses the person wrote: their own messages in
+// the conversation (never a question a card offered them), this question, and
+// the page context they sent with it.
+func (t *turn) seePerson(messages []assistantdomain.Message, offered suggested, question string,
 	page *wire.PageContext) {
 
 	for _, m := range messages {
-		if m.Role == wire.RoleUser {
+		if m.Role == wire.RoleUser && offered.own(m.Text) {
 			t.see(addressesIn(m.Text)...)
 		}
 	}

@@ -350,17 +350,23 @@ type OpenOutsideCard struct {
 	URL   string   `json:"url"`
 	// Host is URL's host, shown beside the label.
 	Host string `json:"host"`
+	// Site marks a site the person named for a plan step rather than an
+	// integration's page: no integration, root or place, its one label its
+	// host (ADR-0187).
+	Site bool `json:"site,omitempty"` //wiregate:absent-is-false a vendor's page, the only other kind
 }
 
 // validate holds an outside card to its words and a plain https address at
 // the host it names.
 func (o *OpenOutsideCard) validate() error {
 	u, err := url.Parse(o.URL)
-	if o.Integration == "" || (o.Root == "" && o.Place == "") || (o.Declared && o.Place == "") ||
+	page := o.Integration != "" && (o.Root != "" || o.Place != "") && (!o.Declared || o.Place != "")
+	site := o.Integration == "" && o.Root == "" && o.Place == "" && !o.Declared && len(o.Label) == 1
+	if (o.Site && !site) || (!o.Site && !page) ||
 		len(o.Label) == 0 || slices.Contains(o.Label, "") ||
 		err != nil || u.Scheme != "https" || u.User != nil || u.Host == "" || u.Host != o.Host {
-		return fmt.Errorf("%w: an open outside card names its integration, its root or place, its words, and "+
-			"an https address at its host", ErrInvalid)
+		return fmt.Errorf("%w: an open outside card names its integration, its root or place (a "+
+			"site, only its host), its words, and an https address at its host", ErrInvalid)
 	}
 	return nil
 }

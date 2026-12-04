@@ -149,7 +149,15 @@
 // A turn the plan's own request bound to one outside plan step works it in
 // the desktop app's browser through the browser tools, offered on that turn
 // alone (browser.go), and only on a plan the person started with Let Ask
-// Crewlet do it (a mode move). The engine binds the step, its sites and its
+// Crewlet do it (a mode move, [plan.Choose]). The person's own typed question
+// asking it done makes that move as the plan is drawn (planrun.go: run on
+// start_plan or start_setup_plan), once per question ([turn.claimStart]),
+// from the desktop app on a turn no outside text reached, never on a plan's
+// own question, a question a card offered ([suggested]), a bound run, a brief
+// or a resumed segment (the turn's typed). A goal plan's outside step is a
+// vendor's page or one site the person's own words name, held to
+// browser_open's site rule (siteOf) and, after outside text, to the site
+// alone (binder.Site). The engine binds the step, its sites and its
 // first page from the plan as the person reads it; each call is
 // a browser-scope proposal the turn approves itself and sends to the tab
 // holding the scope once parked, claimed once within
@@ -181,9 +189,10 @@
 // is held to a site's public name ([catalog.OpenURL], never the engine's own
 // host however written, [catalog.HostKey], an artifact's host included), the
 // call parks the turn on the app's browser.request,
-// and the person's answer in the app is the gate. A tainted turn's request is
-// marked untrusted ([catalog.Untrusted]), so the app asks even for a site the
-// person always allows. An allowed scope on the very site asked for binds the
+// and the person's answer in the app is the gate. A tainted turn asks only
+// for a site the person's own words name ([catalog.NamedSite]), and its
+// request is marked untrusted ([catalog.Untrusted]), so the app asks even for
+// a site the person always allows. An allowed scope on the very site asked for binds the
 // rest of the turn (openedScope) under a plan step's rules, with no plan to
 // record on.
 //
@@ -201,7 +210,11 @@
 // [HistoryMessages] of the person's and Ask Crewlet's messages, a plan step's
 // run counting against none of them and only its newest [HistoryRunMessages]
 // riding along. The summary folds the older exchanges, never a run's words,
-// which were written after a page's text. Beside the question, the ledger
+// which were written after a page's text. Each answer records the outside
+// source its turn had read, and an answer so marked, or a run's words, in the
+// window or folded into the summary labels the turn at its start
+// ([historyTaint]), so every gate that holds a move to the person's own words
+// reads it as it reads the turn's own reads. Beside the question, the ledger
 // ([ledgerOf]) tells the engine's own record of the conversation, newest first
 // within [LedgerEvents] and [LedgerBytes], counting what it leaves out and
 // what the reader may no longer read: each change proposed and how it ended,

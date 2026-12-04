@@ -554,3 +554,33 @@ func TestAClaimAndAPlanStepRequestNameOnlyWhatTheEngineKnows(t *testing.T) {
 		}
 	}
 }
+
+// AN OUTSIDE CARD IS A VENDOR'S PAGE OR A SITE, NEVER HALF OF EACH (ADR-0187):
+// a site names no integration, root or place, and its one label; a page names
+// its integration and its root or place. Mutation: accept a site that names an
+// integration, or a page that names none, and this fails.
+func TestAnOutsideCardIsAVendorsPageOrASite(t *testing.T) {
+	t.Parallel()
+	page := wire.OpenOutsideCard{Integration: "github", Root: "home", Label: []string{"GitHub"},
+		URL: "https://github.com/", Host: "github.com"}
+	site := wire.OpenOutsideCard{Site: true, Label: []string{"shop.example.com"},
+		URL: "https://shop.example.com/orders", Host: "shop.example.com"}
+	withIntegration := site
+	withIntegration.Integration = "github"
+	twoLabels := site
+	twoLabels.Label = []string{"Shop", "Orders"}
+	noIntegration := page
+	noIntegration.Integration = ""
+	for name, c := range map[string]struct {
+		card wire.OpenOutsideCard
+		ok   bool
+	}{
+		"page": {page, true}, "site": {site, true}, "site naming an integration": {withIntegration, false},
+		"site with two labels": {twoLabels, false}, "page naming no integration": {noIntegration, false},
+	} {
+		err := (wire.Card{Type: wire.CardOpenOutside, OpenOutside: &c.card}).Validate()
+		if (err == nil) != c.ok {
+			t.Errorf("%s: Validate() = %v, want ok %v", name, err, c.ok)
+		}
+	}
+}
