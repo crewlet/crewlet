@@ -37,10 +37,11 @@ vulnerabilities:
       - pkg:deb/debian/mount@2.41.5-0%2Bdeb13u1
       - pkg:deb/debian/util-linux@2.41.5-0%2Bdeb13u1
     statement: &user-mount >-
-      Not reachable: the flaw needs an unprivileged user to mount through the
+      Not reachable: the flaw needs an unprivileged user to mount through a
       setuid mount(8) under an /etc/fstab entry that allows user mounts. The
-      image's /etc/fstab has no entries, only root can write it, and the
-      engine runs as the non-root user crewlet.
+      image's mount(8) is not setuid (the Dockerfile strips every setuid and
+      setgid bit and fails a build that keeps one), so only root can mount,
+      and the image's /etc/fstab has no entries.
   - id: CVE-2026-78409
     purls: *util-linux
     statement: *user-mount
@@ -52,5 +53,6 @@ vulnerabilities:
     statement: >-
       Not reachable: the flaw needs a privileged user to run
       nsenter --join-cgroup against a process an attacker controls. Nothing
-      in the image runs nsenter, and the engine runs as the non-root user
-      crewlet, which cannot enter another process's namespaces.
+      in the image runs nsenter, and nothing in it runs as root: the engine
+      runs as the non-root user crewlet, and the image holds no setuid or
+      setgid file through which it could become root.

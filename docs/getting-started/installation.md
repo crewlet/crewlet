@@ -167,7 +167,7 @@ gh attestation verify oci://ghcr.io/crewlet/crewlet:<tag> --repo crewlet/crewlet
 ```
 
 Every image, a release's and `main`'s, carries Debian's security fixes as of
-its build. It is signed and tagged only
+its build and holds no setuid or setgid file. It is signed and tagged only
 after a [Trivy](https://trivy.dev) scan of both platforms, by the digest it is
 published at, finds no HIGH or CRITICAL vulnerability that has a fix. The
 findings the project has assessed and accepts are in

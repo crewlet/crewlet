@@ -124,10 +124,14 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 # The upgrade: the digest pins the base as it was built, so a Debian security
 # fix published since reaches the image only here; the image scan
 # (RELEASING.md, "The image scan") fails a build that still lacks one.
+# The setuid and setgid bits come off every file (mount, su, passwd and the
+# rest the base ships): the engine's user runs configured shell commands, and
+# a setuid binary is a path from it to root. The last RUN checks none is left.
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends ca-certificates libcurl3t64-gnutls tini \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
 # git, built above, under /usr/local: GPLv2. The image redistributes it, so
 # /usr/local/share/doc/git/ carries its licence texts, its corresponding
@@ -172,9 +176,8 @@ RUN --mount=type=bind,source=scripts/git-pin.env,target=/tmp/git-pin.env \
 # A non-root user, and a HOME it can write: the harness workspaces, the
 # store file and an embedded stream's directory are all written under paths
 # the engine derives from the running user.
+# `USER` comes after the last RUN, which runs as root.
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin crewlet
-USER crewlet
-WORKDIR /home/crewlet
 
 # `make image-context` stages each platform's binary under its own
 # TARGETPLATFORM directory in the build context, beside the notices and the git
@@ -197,6 +200,16 @@ COPY build/notehelper/notehelper-linux-amd64 build/notehelper/notehelper-linux-a
 # stages these four files from the checkout.
 COPY LICENSE NOTICE build/notices/THIRD_PARTY_NOTICES.txt /usr/share/doc/crewlet/
 COPY static/dashboard/THIRD_PARTY_NOTICES.txt /usr/share/doc/crewlet/dashboard/
+
+# NO SETUID OR SETGID FILE, held after every layer that adds files rather than
+# by a scan that reads the image later: a file that keeps or gains the bit
+# fails the build here, on every platform.
+RUN set -eu; \
+    found="$(find / -xdev -perm /6000 -type f)"; \
+    if [ -n "$found" ]; then echo "setuid or setgid files in the image:" >&2; echo "$found" >&2; exit 1; fi
+
+USER crewlet
+WORKDIR /home/crewlet
 
 # The node's HTTP port, bound whenever Tier A's `api.port` is set — the
 # operator's choice rather than the company's; `api.port: 0` serves no HTTP at

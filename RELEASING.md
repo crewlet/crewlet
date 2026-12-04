@@ -445,6 +445,9 @@ release pipeline does when it runs:
   (by digest, before the publish job signs and tags it), of every push to
   `main` (before `main` moves) and of every pull request that runs the
   snapshot job.
+- **No image holds a setuid or setgid file.** The `Dockerfile` strips the
+  bits from every file the packages install, and its last `RUN`, after every
+  layer that adds files, fails the build on any file that still has one.
 
 
 ### What nothing guards — check these by hand
@@ -603,7 +606,7 @@ doing the thing, or does more), so read the file when you touch it:
 | **`checksums.txt`** | SHA-256 over every archive |
 | **`checksums.txt.sigstore.json`** | the keyless cosign signature, its certificate and its Rekor entry, as one Sigstore bundle |
 | **build provenance** | a [SLSA](https://slsa.dev/) build provenance attestation for every archive and for the image's digest, signed with the release workflow's keyless identity and stored with the repository's attestations (the image's also in GHCR beside it). It names the workflow, the commit and the run that built each artifact |
-| **`ghcr.io/crewlet/crewlet:vX.Y.Z`** | a multi-arch image (linux/amd64, linux/arm64), tagged with the release tag itself, also `:latest` on a stable tag, and signed by digest with the same keyless identity as the checksums, after both platforms passed [the image scan](#the-image-scan). The note helper's two builds (about 15 MB together) are under `/usr/local/share/crewlet/`. `LICENSE`, `NOTICE` and both notices files are under `/usr/share/doc/crewlet/`; the git it builds carries its own under `/usr/local/share/doc/git/`: git's licence texts, its source tarball, the recipe that built it and a `SOURCE` file saying which is which |
+| **`ghcr.io/crewlet/crewlet:vX.Y.Z`** | a multi-arch image (linux/amd64, linux/arm64), tagged with the release tag itself, also `:latest` on a stable tag, and signed by digest with the same keyless identity as the checksums, after both platforms passed [the image scan](#the-image-scan). No file in it is setuid or setgid. The note helper's two builds (about 15 MB together) are under `/usr/local/share/crewlet/`. `LICENSE`, `NOTICE` and both notices files are under `/usr/share/doc/crewlet/`; the git it builds carries its own under `/usr/local/share/doc/git/`: git's licence texts, its source tarball, the recipe that built it and a `SOURCE` file saying which is which |
 
 The binary is self-contained: dashboard assets embedded, the store a file it creates, the event stream an embedded NATS JetStream server. There is no runtime to install and no DSN.
 
