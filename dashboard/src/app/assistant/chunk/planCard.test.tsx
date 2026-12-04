@@ -1972,6 +1972,68 @@ test("a key step waits for Continue on a plan drawn running, and again when a tu
   }
 });
 
+// A PRESS BEFORE WALK ME THROUGH IT SAVES NO LATER KEY: the person chose Let
+// Ask Crewlet do it here, then Walk me through it, and the plan was chosen to
+// run again elsewhere (the chat); the key step that comes current then waits
+// for their Continue here. Mutation: keep this view's press once it sees the
+// plan walked through, and the key is saved with no press since.
+test("a press made before Walk me through it saves no key once the plan runs again from elsewhere", async () => {
+  const browsing = (mode?: "auto" | "guide"): AssistantPlanCard => {
+    const k = keyPlanOf(mode);
+    return {
+      ...k,
+      steps: [
+        { ...k.steps[0]!, state: "next" as const },
+        { ...k.steps[1]!, state: "waiting" as const },
+      ],
+    };
+  };
+  let now = browsing(undefined);
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = browsing(body.mode);
+    return now;
+  });
+  const app = installDesktop(["browser.begin", "file.taken", "file.get"]);
+  const engine = keyEngine(0);
+  try {
+    drawWithStepUp(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
+    await pressWay(AUTO_WAY);
+    await switchTo(GUIDE_WAY);
+    await waitFor(() =>
+      expect(call).toHaveBeenCalledWith(
+        "POST /assistant/cards/{id}/plan/mode",
+        expect.objectContaining({ mode: "guide" }),
+        expect.anything(),
+      ),
+    );
+    // CHOSEN AGAIN ELSEWHERE, the browser step done and its key held.
+    routeFile(
+      {
+        kind: "app_store_connect",
+        field: "identity:growth:app_store_connect",
+        plan: plan.plan_id,
+        step: "hand-in",
+      },
+      "-----BEGIN PRIVATE KEY-----",
+    );
+    now = { ...keyPlanOf("auto"), proceeded: plan.revision };
+    await act(async () => {
+      for (const told of turnDone) told();
+    });
+    const resume = await within(stepItem("Hand the key to Crewlet")).findByRole("button", {
+      name: "Continue",
+    });
+    await act(async () => {});
+    expect(engine.saves()).toHaveLength(0);
+    fireEvent.click(resume);
+    await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
+    expect(engine.saves()).toHaveLength(1);
+  } finally {
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
 /** What the model could read: every request to the assistant's routes and every question asked. */
 function modelSide(using: Record<string, unknown>): string {
   const asked = Object.values(using)

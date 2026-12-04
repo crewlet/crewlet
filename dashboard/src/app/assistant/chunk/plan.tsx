@@ -108,6 +108,7 @@ import {
   FINISHED,
   guideAct,
   isOneShot,
+  leftAuto,
   noteBusy,
   noteChecked,
   noteFailed,
@@ -668,9 +669,12 @@ export function Plan({
   }, [reload, flush]);
 
   // A STOPPED PLAN, OR ONE THE PERSON WALKS THROUGH, lets go of every file
-  // held for its steps: the runner saves no key on it.
+  // held for its steps and of this view's press: the runner saves no key on
+  // it, nor on a later Let Ask Crewlet do it without a press here since.
   useEffect(() => {
-    if (plan.stopped || plan.mode === "guide") letGoPlan(plan.plan_id);
+    if (!plan.stopped && plan.mode !== "guide") return;
+    letGoPlan(plan.plan_id);
+    leftAuto(plan.plan_id);
   }, [plan.stopped, plan.mode, plan.plan_id]);
 
   // A STEP THE ENGINE NOW SAYS IS DONE ends what the drawer was doing to it,

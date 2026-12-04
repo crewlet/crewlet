@@ -604,6 +604,18 @@ export function proceededAt(plan: string): number {
   return plans.get(plan)?.proceeded ?? 0;
 }
 
+/**
+ * The view saw `plan` leave Let Ask Crewlet do it (Walk me through it, or a
+ * stop): a press made here before arms it no more, so a later choice of it
+ * made elsewhere (the chat's included) saves no key here without a press since.
+ */
+export function leftAuto(plan: string): void {
+  const r = plans.get(plan);
+  if (!r?.pressed) return;
+  r.pressed = false;
+  changed();
+}
+
 /** Whether a press of the person's armed `plan` in this page view. */
 export function armed(plan: string): boolean {
   return plans.get(plan)?.pressed ?? false;

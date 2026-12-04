@@ -19,6 +19,7 @@ import {
   claimReread,
   failedOf,
   guideAct,
+  leftAuto,
   mayRun,
   noteChecked,
   noteFailed,
@@ -27,6 +28,7 @@ import {
   onRevision,
   onRunner,
   proceededOn,
+  rearm,
   reloadRunnerForTest,
   resetRunnerForTest,
   roundOf,
@@ -328,6 +330,23 @@ test("a step's action runs once, and again only at a press of the person's for t
   expect(claim("p1", "s", false)).toBe(true);
   expect(claim("p1", "t", false)).toBe(true);
   expect(claim("p2", "s", false)).toBe(false);
+});
+
+// A PLAN THAT LEFT LET ASK CREWLET DO IT FORGETS THE PRESS: once this view
+// sees it walked through or stopped, a press made here before saves no key on
+// a later choice of it made elsewhere, until a press here since; the engine's
+// record still arms the rest. Mutation: keep the press, and this fails.
+test("a press made before the plan left Let Ask Crewlet do it saves no key after", () => {
+  arm("p1", { later: ["k"] });
+  expect(mayRun("p1", "k", false, "", true)).toBe(true);
+  leftAuto("p1");
+  expect(armed("p1")).toBe(false);
+  expect(mayRun("p1", "k", false, "", true)).toBe(false);
+  rearm("p1");
+  expect(mayRun("p1", "k", false, "", true)).toBe(false);
+  expect(mayRun("p1", "k", false)).toBe(true);
+  arm("p1", { own: ["k"] });
+  expect(mayRun("p1", "k", false, "", true)).toBe(true);
 });
 
 // ONLY A PRESS ON THE STEP LIFTS THE ENGINE'S HOLD: a step the engine holds
