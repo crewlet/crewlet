@@ -922,10 +922,11 @@ test("a brief the engine refuses sends no waiting message it already refused twi
 // THE BROWSER PAGE GOES ONLY ONCE ADDED (ADR-0187): a question names the site
 // in front of the app's browser, and carries its page only while the
 // "Browser:" chip is on it. A waiting message goes with the chip as last set,
-// and another site in front takes the chip off. Mutation: send the page with
-// no chip, join a waiting message with its first chip, or keep the chip once
-// another site is in front, and this fails.
-test("the browser page goes with a question only once added, and only while its site is in front", async () => {
+// and the tab in front leaving the site (for another, a page the app
+// withholds, or a closed browser) takes the chip off for good. Mutation: send
+// the page with no chip, join a waiting message with its first chip, or keep
+// the chip through any of those, and this fails.
+test("the browser page goes with a question only once added, and only while its site stays in front", async () => {
   const engineNow = engine();
   const browserSent = (n: number) =>
     JSON.parse(
@@ -959,6 +960,13 @@ test("the browser page goes with a question only once added, and only while its 
     expect(screen.queryByText("Browser: docs.example.com")).toBeNull();
     act(() => noteFront(docs));
     expect(screen.queryByText("Browser: docs.example.com")).toBeNull();
+    for (const away of [{ url: null, title: null }, { open: false }]) {
+      fireEvent.click(addDocs());
+      expect(screen.getByText("Browser: docs.example.com")).toBeTruthy();
+      act(() => noteFront({ ...docs, ...away }));
+      act(() => noteFront(docs));
+      expect(screen.queryByText("Browser: docs.example.com"), JSON.stringify(away)).toBeNull();
+    }
     fireEvent.click(addDocs());
     fireEvent.click(
       screen.getByRole("button", {
