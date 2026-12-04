@@ -51,6 +51,17 @@ type Case struct {
 	// model asks to use outside a plan step, so browser_open is offered
 	// ([wire.TurnRequest.DesktopOpen], ADR-0187).
 	DesktopOpen bool `yaml:"desktop_open"`
+	// DesktopUseTab asks it from the desktop app that lets Ask Crewlet ask to
+	// work in the page in front, so browser_use_tab is offered, and
+	// DesktopTabs from one that names its tabs, so a turn working in the
+	// browser is offered browser_tabs and names a tab on each call
+	// ([wire.TurnRequest.DesktopUseTab], [wire.TurnRequest.DesktopTabs]).
+	DesktopUseTab bool `yaml:"desktop_use_tab"`
+	DesktopTabs   bool `yaml:"desktop_tabs"`
+	// BrowserContext is the person's desktop browser as the question found
+	// it, in the wire's own member names (`open`, `site`, `working`, `page`
+	// with `url`, `title` and `selection`; [wire.TurnRequest.BrowserContext]).
+	BrowserContext map[string]any `yaml:"browser_context"`
 	// Moves are what the person pressed on the conversation's active plan
 	// after the earlier turns and before the question, each made as its
 	// card's button makes it.
@@ -94,6 +105,7 @@ type Case struct {
 
 	page    *wire.PageContext
 	reports []wire.BrowserReport
+	browser *wire.BrowserContext
 }
 
 // CasePerson is who asks: the permissions they hold and the writes the
@@ -385,6 +397,13 @@ func (c *Case) settle() error {
 		}
 		c.page = &page
 	}
+	if c.BrowserContext != nil {
+		browser, err := viaJSON[wire.BrowserContext](c.BrowserContext)
+		if err != nil {
+			return fmt.Errorf("browser_context: %w", err)
+		}
+		c.browser = &browser
+	}
 	if err := settleRounds("script", c.Script); err != nil {
 		return err
 	}
@@ -571,8 +590,14 @@ func (c Case) Validate() error {
 	if c.DesktopBrowser && c.Mode == wire.TurnBrief {
 		fail("desktop_browser: a brief is not asked from the desktop app's plan")
 	}
-	if c.DesktopOpen && c.Mode == wire.TurnBrief {
-		fail("desktop_open: a brief uses no site")
+	if (c.DesktopOpen || c.DesktopUseTab || c.DesktopTabs || c.browser != nil) &&
+		c.Mode == wire.TurnBrief {
+		fail("desktop_open, desktop_use_tab, desktop_tabs, browser_context: a brief uses no site")
+	}
+	if c.browser != nil {
+		if err := c.browser.Validate(); err != nil {
+			fail("browser_context: %w", err)
+		}
 	}
 	if (len(c.Moves) > 0 || len(c.HeldFiles) > 0) && len(c.Earlier) == 0 {
 		fail("moves, held_files: a plan's card is drawn by an earlier turn, and the case has none")
