@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -83,6 +84,11 @@ type NewMessage struct {
 	// Apps are the apps the turn had read through when it was written: a
 	// reader who no longer holds one is shown a notice in its place.
 	Apps []string
+	// Outside is the source of the text from outside the company the turn
+	// had read, or been told of, when an answer was written: a later turn
+	// whose history carries the answer is told of it. Never on the person's
+	// own message.
+	Outside provenance.Source
 	// Attachments are a user message's files, at most
 	// wire.AttachmentsPerTurn, each the conversation's own (the orchestrator
 	// checks them against the store before the turn). Sealed with the
@@ -249,6 +255,10 @@ func (w *Writer) RecordMessage(ctx context.Context, c Call, turn uuid.UUID,
 	if err := checkAttachments(m.Role, m.Attachments); err != nil {
 		return statelog.Result{}, err
 	}
+	if m.Outside != "" && (m.Role != wire.RoleAssistant || !m.Outside.Valid()) {
+		return statelog.Result{}, invalid("only an answer names the outside source it was "+
+			"written after, one of the sources provenance declares, not %q", m.Outside)
+	}
 	return w.onTurn(ctx, c, turn, OpMessageRecorded, statelog.PatternAdditive, nil,
 		func(conversation uuid.UUID) (any, error) {
 			text, err := w.sealer.sealString(m.Text,
@@ -268,7 +278,7 @@ func (w *Writer) RecordMessage(ctx context.Context, c Call, turn uuid.UUID,
 			return MessageRecorded{V: baseRecordVersion, Message: m.ID.String(),
 				Role: m.Role, TextSealed: text, PageTitleSealed: pageTitle,
 				PageScreen: pageScreen, Apps: canonicalApps(m.Apps),
-				AttachmentsSealed: attachments}, nil
+				AttachmentsSealed: attachments, Outside: string(m.Outside)}, nil
 		})
 }
 

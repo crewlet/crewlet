@@ -182,6 +182,10 @@ type MessageRecorded struct {
 	// AttachmentsSealed is the files a user message was sent with: a JSON
 	// array of wire FileRefs, sealed.
 	AttachmentsSealed string `json:"attachments_sealed,omitempty"`
+	// Outside is the source of the text from outside the company an answer
+	// was written after (a provenance.Source), empty for none and on every
+	// message of the person's.
+	Outside string `json:"outside,omitempty"`
 }
 
 // StepRecorded is one tool step at its latest state: its place, its tool, its
