@@ -1,13 +1,13 @@
 package control
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // holdSentences is every sentence a hold carries for holder since since,
@@ -75,20 +75,22 @@ func TestTheWordsShowEveryInstantAsUTCHoursAndMinutes(t *testing.T) {
 }
 
 // A STOPPED CALL'S WORDS NAME THE BOUND THE BOX STOPS IT AT: the cut says how
-// long the call had run past the take in browser.ArmLimit's seconds, and then
-// the refusal whole, so the model is told what became of its call, that it
-// may have partly run, and why its next call is refused.
+// long the call had run past the take, browser.ArmLimit said as the fixed
+// deadline it is (statelog.Spoken, to the nearest unit), and then the refusal
+// whole, so the model is told what became of its call, that it may have
+// partly run, and why its next call is refused.
 //
-// Mutation: word the bound as a literal 60, and the cut names a bound the box
-// does not keep.
+// Mutations, each red: the bound as a count of seconds, the form statelog's
+// scan refuses; through statelog.SpokenWait, rounded up to 2m as a wait is; a
+// literal 1m, a bound the box does not keep.
 func TestAStoppedCallsWordsNameTheBoundTheBoxStopsItAt(t *testing.T) {
 	t.Parallel()
 	b := provenance.NewBoundary()
 	since := time.Date(2026, 12, 3, 9, 30, 0, 0, time.UTC)
 	cut, refusal := cutWords(b, "jane", since), refusalWords(b, "jane", since)
-	bound := fmt.Sprintf("still running %d seconds after jane took your browser", int(browser.ArmLimit/time.Second))
+	bound := "still running " + statelog.Spoken(browser.ArmLimit) + " after jane took your browser"
 	if !strings.Contains(cut, bound) || !strings.Contains(cut, "may have partly run") {
-		t.Errorf("the cut %q does not say the call ran past %v and may have partly run", cut, browser.ArmLimit)
+		t.Errorf("the cut %q does not say %q and that the call may have partly run", cut, bound)
 	}
 	if !strings.HasSuffix(cut, " "+refusal) {
 		t.Errorf("the cut %q does not end with the refusal %q", cut, refusal)

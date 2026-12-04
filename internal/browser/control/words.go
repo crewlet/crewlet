@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // refusalWords is what the model is told of a browser call refused while
@@ -19,9 +20,11 @@ func refusalWords(b provenance.Boundary, holder string, since time.Time) string 
 // cutWords is what the model is told of a browser call it made before holder
 // took its browser and the box stopped at browser.ArmLimit, then the refusal:
 // the call may have partly run, so making it again is the model's to judge.
+// The bound is a fixed deadline, so it is said to the nearest unit
+// (statelog.Spoken), never rounded up as a wait is.
 func cutWords(b provenance.Boundary, holder string, since time.Time) string {
-	return fmt.Sprintf("This browser call was still running %d seconds after %s took your browser, so it was "+
-		"stopped, and it may have partly run. ", int(browser.ArmLimit/time.Second), holderName(b, holder)) +
+	return fmt.Sprintf("This browser call was still running %s after %s took your browser, so it was "+
+		"stopped, and it may have partly run. ", statelog.Spoken(browser.ArmLimit), holderName(b, holder)) +
 		refusalWords(b, holder, since)
 }
 
