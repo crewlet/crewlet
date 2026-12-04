@@ -42,7 +42,8 @@ func refutedRounds(id string) []evals.Round {
 // incidentRig is a plan the person started with Let Ask Crewlet do it whose
 // outside step ran in the browser by itself as often as the plan runs it,
 // each run ending already so while Crewlet's check reads it missing, so the
-// step reads failed; then the plan asked its own question about it. rest are
+// step reads failed; then the plan asked its own question about it from the
+// desktop app. rest are
 // the model's rounds after the plan's question, which answers with asked.
 // It answers the rig, the plan's card, and the index of the first request the
 // second run made and the plan's question made.
@@ -65,7 +66,12 @@ func incidentRig(t *testing.T, asked []evals.Round, rest ...evals.Round) (*assis
 			"own runs", s.State, s.Run, s.Check)
 	}
 	ask := len(f.Model.Requests())
-	plansOwn, err := askStep(f, "missing", card, "invite", wire.PlanActMissing)
+	// FROM THE DESKTOP APP, as its runner asks there, so no refusal of a
+	// question from the web stands in for the plan's own question's.
+	plansOwn, err := f.Svc.Start(t.Context(), assistant.TurnStart{Person: f.Person,
+		Conversation: f.Conversation, Key: evals.Key("missing"), Read: f.Grant("missing"),
+		PlanStep:       &wire.PlanStepRequest{CardID: card, Step: "invite", Act: wire.PlanActMissing},
+		DesktopBrowser: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +126,7 @@ func TestAPersonAskingToDoAFailedStepMovesThePlanFromTheChat(t *testing.T) {
 		t.Errorf("the plan beside the question did not name the resume move:\n%s", told)
 	}
 	answer, _ := lastToolAnswer(f, "m1")
-	if answer.Failed || !strings.Contains(answer.Content, "Recorded as the person's “"+wire.PlanLabelRetry+"”") {
+	if answer.Failed || !strings.Contains(answer.Content, "Recorded as the person's go-ahead") {
 		t.Fatalf("plan_move answered %q (failed %v), want the person's press recorded", answer.Content,
 			answer.Failed)
 	}
@@ -156,6 +162,75 @@ func TestThePlansOwnQuestionNeverMovesThePlan(t *testing.T) {
 	if told := requestsText(f.Model.Requests()[at]); !strings.Contains(told,
 		"The plan asked this in the engine's words, not the person") {
 		t.Errorf("the later turn's history did not mark the plan's question as the plan's:\n%s", told)
+	}
+}
+
+// A RUN OF THE PLAN'S OWN NEVER MOVES THE PLAN: the turn that works a step in
+// the browser is the plan's, not the person's, so it is offered no move, a
+// move it calls anyway is refused, and no press is counted that could start
+// its own next run. Mutation: offer the move on a browser run, or take its
+// call, and this fails.
+func TestAPlansOwnBrowserRunNeverMovesThePlan(t *testing.T) {
+	t.Parallel()
+	row := "needs_you"
+	f, card := checkedRig(t, &row, resumeInvite("m0"),
+		evals.Call("r0", catalog.BrowserReadTool, map[string]any{}),
+		end("e0", wire.PlanRunNotDone, "The invite form did not open."), evals.Say("It did not open."))
+	at := len(f.Model.Requests())
+	runStep(t, f, card, "run", "invite",
+		&wire.BrowserReport{URL: ascKeysURL, Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
+	if offeredAt(f, at, catalog.PlanMoveTool) || offeredAt(f, at, catalog.PlanReopenTool) {
+		t.Error("the plan's own browser run was offered a move of the plan")
+	}
+	if answer, _ := lastToolAnswer(f, "m0"); !answer.Failed {
+		t.Errorf("plan_move on the plan's own browser run answered %q, want it refused", answer.Content)
+	}
+	if pressed, answered := pressesOf(t, f, card, "after", "invite"); pressed > answered {
+		t.Errorf("the plan's own browser run counted a press: %d against its run's %d", pressed, answered)
+	}
+}
+
+// EVERY MOVE FROM THE CHAT IS THE PERSON'S PRESS, held to the press's own
+// rules: a check reads the step as the person, a mode or stop lands on the
+// plan, and a needed step is never skipped. Mutation: map a move to another
+// press, or skip a needed step, and this fails.
+func TestEachPlanMoveFromTheChatIsThePersonsPress(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		args  map[string]any
+		said  string
+		holds func(wire.PlanCard) bool
+	}{
+		{name: "check", args: map[string]any{"move": catalog.MoveCheck, "step": "invite"},
+			said: "Checked “", holds: func(p wire.PlanCard) bool {
+				s := stepOf(p, "invite")
+				return s.Check != nil && s.Check.Outcome != wire.PlanCheckDone
+			}},
+		{name: "mode", args: map[string]any{"move": catalog.MoveMode, "mode": string(wire.PlanGuide)},
+			said:  "Recorded as the person's “" + wire.PlanLabelGuide + "”",
+			holds: func(p wire.PlanCard) bool { return p.Mode == wire.PlanGuide }},
+		{name: "stop", args: map[string]any{"move": catalog.MoveStop}, said: "The plan is stopped",
+			holds: func(p wire.PlanCard) bool { return p.Stopped }},
+		{name: "skip a needed step", args: map[string]any{"move": catalog.MoveSkip, "step": "invite"},
+			said: "cannot be skipped", holds: func(p wire.PlanCard) bool {
+				return !p.Stopped && stepOf(p, "invite").State == wire.PlanFailed
+			}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f, card, _, _ := incidentRig(t, []evals.Round{evals.Say("The check still reads it missing.")},
+				evals.Call("m1", catalog.PlanMoveTool, c.args), evals.Say("Done."))
+			f.Clock.Advance(wire.PlanCheckGap)
+			askFrom(t, f, "ask", "please "+c.name, true)
+			if answer, _ := lastToolAnswer(f, "m1"); !strings.Contains(answer.Content, c.said) {
+				t.Errorf("plan_move %v answered %q, want %q", c.args, answer.Content, c.said)
+			}
+			if now := planNow(t, f, card, "after"); !c.holds(now) {
+				t.Errorf("after plan_move %v the plan reads mode %q, stopped %v, invite %+v", c.args, now.Mode,
+					now.Stopped, stepOf(now, "invite"))
+			}
+		})
 	}
 }
 

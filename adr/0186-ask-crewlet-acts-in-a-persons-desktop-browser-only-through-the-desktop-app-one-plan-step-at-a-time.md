@@ -193,6 +193,9 @@
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a vendor step with a check is checked, then its browser run is claimed and starts`)
   - `internal/assistant.TestAPersonAskingToDoAFailedStepMovesThePlanFromTheChat`
   - `internal/assistant.TestThePlansOwnQuestionNeverMovesThePlan`
+  - `internal/assistant.TestAPlansOwnBrowserRunNeverMovesThePlan`
+  - `internal/assistant.TestEachPlanMoveFromTheChatIsThePersonsPress`
+  - `internal/assistant/plan.TestWhereTheChatMovesThePlanItsWordsNameTheMove`
   - `internal/assistant.TestAMoveFromTheWebDashboardSaysWhatThePersonCanDo`
   - `internal/assistant.TestATurnHoldingOutsideTextNeverMovesThePlan`
   - `internal/assistant.TestAPlanWrittenAfterOutsideTextIsNeverMovedFromTheChat`

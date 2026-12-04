@@ -528,8 +528,7 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 		"was undone. The plan on the card now: " + plan.Said(built) + "\n" +
 		plan.Next(built, s.t.asked(built)) + "\nWork the step as the plan works its current " +
 		"step: a change is prepared with do_plan_step unless the plan says it waits for the " +
-		"person's press; every other step is the person's own press on the card, which you " +
-		"name."}, nil
+		"person's press; every other step waits on what the plan says it waits on."}, nil
 }
 
 // movedByPerson is why this turn may not move card's plan for the person, ""
@@ -653,7 +652,7 @@ func chatMoveSaid(move PlanMove, mode wire.PlanMode, built wire.PlanCard, step s
 	switch move {
 	case PlanResumeStep:
 		if st, ok := plan.Step(built, step); ok && st.Kind == wire.PlanOutside && st.Browser != nil {
-			return "Recorded as the person's “" + wire.PlanLabelRetry + "” on “" + oneLine(title) + "”: " +
+			return "Recorded as the person's go-ahead on “" + oneLine(title) + "”: " +
 				"the plan's tab in the Crewlet desktop app runs it in their browser once this answer " +
 				"ends, reading the page before it changes anything, and the app asks them to allow it. " +
 				"Say so in one sentence; nothing is theirs to press."

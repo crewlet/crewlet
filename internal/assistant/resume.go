@@ -143,10 +143,12 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	page, fresh := s.resumedPage(ctx, keep, r)
 	t := s.newTurn(person, r.Conversation, r.Turn, "", r.Read, page, acts)
 	t.decidedBy(provider)
+	// THE PLAN'S OWN QUESTION IS NEVER THE PERSON'S (ADR-0186), from the
+	// turn's row alone, whether or not its history reads.
+	t.plansOwn = row.Browser != nil || row.Asked != nil
 	if history, historyErr := s.transcripts.Transcript(ctx, person.ID, r.Conversation); historyErr == nil {
 		t.seePerson(personsOwn(history), "", page)
-		// THE PLAN'S OWN QUESTION IS NEVER THE PERSON'S (ADR-0186).
-		if t.plansOwn = row.Browser != nil || row.Asked != nil; !t.plansOwn {
+		if !t.plansOwn {
 			t.question = questionOf(history.Messages, r.Turn)
 		}
 	}

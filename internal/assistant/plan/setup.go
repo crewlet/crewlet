@@ -689,9 +689,9 @@ func Next(plan wire.PlanCard, at Asked) string {
 	})
 	if browsable && !plan.Mode.Valid() {
 		return fmt.Sprintf("The person is on step “%s” (%s), and has not started the plan yet: "+
-			"the card asks first how to work it, %s or %s, and their press on one starts it, "+
+			"the card asks first how to work it, %s or %s, and their choice of one starts it, "+
 			"showing no step's button until then.", s.Title, s.Where, quote(wire.PlanLabelAuto),
-			quote(wire.PlanLabelGuide))
+			quote(wire.PlanLabelGuide)) + movesSaid(at)
 	}
 	identity := KeyIdentity(plan, s.ID)
 	if browsable && plan.Mode == wire.PlanAuto {
@@ -817,14 +817,22 @@ func running(s wire.PlanStep, at Asked, identity *wire.PlanBrowserIdentity) (str
 	resume := "; where the step offers " + quote(wire.PlanLabelContinue) + " or " +
 		quote(wire.PlanLabelRetry) + " instead (it was stopped, refused, or the page was opened " +
 		"again), that one press picks it up"
-	waits := "press " + quote(wire.PlanLabelContinue) + " on it: you made it current again, or " +
-		"a revision changed it after the person chose " + quote(wire.PlanLabelAuto) + ", so it " +
-		"starts only at their own press"
+	held := "you made it current again, or a revision changed it after the person chose " +
+		quote(wire.PlanLabelAuto) + ", so it starts only at their own word"
+	waits := "press " + quote(wire.PlanLabelContinue) + " on it: " + held
+	if at.Move != "" {
+		// THE CHAT MAKES THE PERSON'S RESUME (a key's save aside): the
+		// model is told the move, never a press for it ([movesSaid]).
+		resume = "; where it was stopped, refused, or the page was opened again, it waits for the " +
+			"person's word, and asked to go on, you make the resume move with " + at.Move
+		waits = "it waits for the person's word (" + held + "): asked to go on, make the resume move " +
+			"with " + at.Move
+	}
 	switch {
 	case s.AwaitsPress && s.Kind == wire.PlanOutside && s.Browser != nil:
 		return waits + ", and the app then asks them to allow it", true
 	case s.AwaitsPress && identity != nil && at.Held[s.ID] == wire.HeldInApp:
-		return waits + ", which saves the key the browser step downloaded as " + identity.Agent +
+		return "press " + quote(wire.PlanLabelContinue) + " on it: " + held + ", which saves the key the browser step downloaded as " + identity.Agent +
 			"'s " + identity.LaneName + " identity. You never see or handle the key", true
 	case Refuted(s) && (s.Run.Attempt < wire.PlanRunsByItself || PressedSinceRun(s)):
 		return "its browser run ended done, but Crewlet's check since reads it missing, so the " +
