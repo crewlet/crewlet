@@ -26,7 +26,7 @@ import {
   waitingFile,
 } from "~/lib/desktop/handoff.ts";
 import { bindTurn, holdScope, takeFiles } from "~/lib/desktop/scopes.ts";
-import { eventually } from "~/test/settle.ts";
+import { afterMicrotasks, eventually } from "~/test/settle.ts";
 import { frontSite, resetFrontForTest } from "~/lib/desktop/front.ts";
 import { listenToDesktop } from "./desktop.ts";
 import { receiveFile } from "./desktopSteps.ts";
@@ -435,8 +435,7 @@ test("the tab in front is read once as the frame starts, and an earlier event wi
     scopeId: null,
   });
   answer({ open: true, url: "https://docs.example.com/a", title: "A" });
-  await Promise.resolve();
-  await Promise.resolve();
+  await afterMicrotasks();
   expect(frontSite()).toBe("other.example.com");
   stop();
   resetFrontForTest();
