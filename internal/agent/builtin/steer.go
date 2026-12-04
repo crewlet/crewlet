@@ -361,10 +361,10 @@ func (t *steerTurn) maySteer(ctx context.Context, turnID string, seat RunSeat, r
 		refusal := authorityRefusal(SteerTurnTool, ErrNoAuthorizer)
 		return &refusal
 	}
-	// THE TURN AS NAMED, so its owner is one no login or seat handle can equal
-	// ([unresolvedName]); not the turn's id, which has a seat handle's shape.
+	// THE TURN AS NAMED, under an owner no login or seat handle can equal
+	// ([authz.UnresolvedOwner]), never the turn's id.
 	err := t.authorize(ctx, authz.ActionTurnSteer, authz.Object{
-		Kind: authz.KindPerson, ID: turnID, Owner: unresolvedName, Unresolved: true,
+		Kind: authz.KindPerson, ID: turnID, Owner: authz.UnresolvedOwner, Unresolved: true,
 	})
 	switch {
 	case err == nil:
