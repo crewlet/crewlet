@@ -195,6 +195,12 @@ function answerText(turn: TurnView): string {
 }
 
 /** What a turn whose snapshot left part of it out says, where it begins. */
+/**
+ * What the plan's own question says above it: the plan asked it for the
+ * person, in the engine's words, and it is never theirs (ADR-0186).
+ */
+export const PLAN_ASKED_LINE = "The plan asked this for you";
+
 export const CUT_LINE =
   "Part of this turn isn't shown here. Reopen the conversation to see all of it.";
 
@@ -294,8 +300,14 @@ function Turn({
   };
   return (
     <>
+      {turn.fromPlan ? (
+        <Text as="p" variant="caption" tone="secondary">
+          {PLAN_ASKED_LINE}
+        </Text>
+      ) : null}
       <MessageBubble
-        from="self"
+        from={turn.fromPlan ? "other" : "self"}
+        label={turn.fromPlan ? PLAN_ASKED_LINE : undefined}
         attachment={
           turn.page || turn.attachments.length > 0 ? (
             <Inline gap={1} wrap>
@@ -471,7 +483,14 @@ function TurnBoundary({
       resetKey={`${turn.key}/${turn.phase}/${turn.cards.length}/${turn.replies.length}`}
       fallback={(error, retry) => (
         <>
-          {bubble ? <MessageBubble from="self">{turn.question}</MessageBubble> : null}
+          {bubble ? (
+            <MessageBubble
+              from={turn.fromPlan ? "other" : "self"}
+              label={turn.fromPlan ? PLAN_ASKED_LINE : undefined}
+            >
+              {turn.question}
+            </MessageBubble>
+          ) : null}
           <DrawFailed
             title={bubble ? "This answer could not be shown" : "This step's run could not be shown"}
             error={error}

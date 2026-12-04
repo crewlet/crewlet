@@ -11,7 +11,7 @@ import type { AssistantCardEvent } from "~/contract/assistant.ts";
 import { Router } from "~/app/router.tsx";
 import type { CardHandlers } from "./blocks.tsx";
 import { mentionsOf, readsOf } from "./mentions.ts";
-import { CUT_LINE, Thread } from "./Thread.tsx";
+import { CUT_LINE, PLAN_ASKED_LINE, Thread } from "./Thread.tsx";
 import { EMPTY, type TurnView } from "./turn.ts";
 import { expectConsole } from "~/test/console.ts";
 
@@ -331,6 +331,21 @@ test("a turn whose snapshot was cut says so under its question, and a whole one 
   unmount();
   draw({ ...turn, phase: "completed" });
   expect(screen.queryByText(CUT_LINE)).toBeNull();
+});
+
+// THE PLAN'S OWN QUESTION IS DRAWN AS THE PLAN'S (ADR-0186): it says the plan
+// asked it, and is never drawn as the person's words; the person's own
+// question is. Mutation: draw the plan's question as the person's, and this
+// fails.
+test("a question the plan asked is drawn as the plan's, never as the person's", () => {
+  const { container, unmount } = draw({ ...turn, phase: "completed", fromPlan: true });
+  expect(screen.getByText(PLAN_ASKED_LINE)).toBeTruthy();
+  expect(container.querySelector(".crewlet-message--self")).toBeNull();
+  expect(screen.queryByLabelText("You said")).toBeNull();
+  unmount();
+  const own = draw({ ...turn, phase: "completed" });
+  expect(screen.queryByText(PLAN_ASKED_LINE)).toBeNull();
+  expect(own.container.querySelector(".crewlet-message--self")).not.toBeNull();
 });
 
 test("a sent question shows the images it carried as chips under its bubble", async () => {
