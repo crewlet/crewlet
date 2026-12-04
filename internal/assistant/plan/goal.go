@@ -177,6 +177,9 @@ type Goal struct {
 	// Retired are the step ids an earlier revision dropped ([Retired]),
 	// which a revision never names again.
 	Retired []string
+	// sites are the pages the previous card's site steps were bound to, by
+	// step id, which a revision keeps where it leaves one as it was.
+	sites map[string]string
 }
 
 // Compose is a goal plan's first card, each step bound or the whole refused,
@@ -192,7 +195,8 @@ func Compose(ctx context.Context, g Goal) (wire.PlanCard, error) {
 }
 
 // Revise is plan's next card: steps bound as Compose binds them, every step
-// that happened kept unchanged and in its order ([Happened]).
+// that happened kept unchanged and in its order ([Happened]), and a site step
+// left at its page keeping it after outside text ([outsidePage]).
 func Revise(ctx context.Context, prev wire.PlanCard, g Goal, reason string) (wire.PlanCard, error) {
 	reason = strings.TrimSpace(reason)
 	var faults []string
@@ -208,6 +212,7 @@ func Revise(ctx context.Context, prev wire.PlanCard, g Goal, reason string) (wir
 			"credential", MaxReasonRunes))
 	}
 	next := prev.Revision + 1
+	g.sites = boundSites(prev)
 	steps, err := bindAll(ctx, g, next)
 	if err != nil {
 		var bad *Faults
@@ -559,6 +564,14 @@ func outsidePage(ctx context.Context, g Goal, s GoalStep) (*wire.OpenOutsideCard
 	case s.Site != "" && len(s.Open) > 0:
 		return nil, errors.New("open or site: a vendor's page or a site the person named, never both")
 	case s.Site != "":
+		// A SITE STEP A REVISION LEAVES AS IT WAS keeps its page, path and
+		// all: the outside text this turn read came after it was bound, so
+		// never chose it. Its site is still held to the person's words.
+		if kept := g.sites[s.ID]; kept != "" && g.Taint != "" {
+			if page, err := g.Binder.Site(ctx, s.Site, "", g.Said); err == nil && page.URL == kept {
+				return page, nil
+			}
+		}
 		page, err := g.Binder.Site(ctx, s.Site, g.Taint, g.Said)
 		if err != nil {
 			return nil, fmt.Errorf("site: %w", err)
@@ -570,6 +583,17 @@ func outsidePage(ctx context.Context, g Goal, s GoalStep) (*wire.OpenOutsideCard
 		return nil, fmt.Errorf("open: %w", err)
 	}
 	return page, nil
+}
+
+// boundSites is the page each of card's site steps is bound to, by step id.
+func boundSites(card wire.PlanCard) map[string]string {
+	out := map[string]string{}
+	for _, s := range card.Steps {
+		if s.Outside != nil && s.Outside.Site {
+			out[s.ID] = s.Outside.URL
+		}
+	}
+	return out
 }
 
 // copyOf is c with whose words it is, and its faults: a credential is never
