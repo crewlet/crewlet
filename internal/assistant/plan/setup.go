@@ -672,6 +672,10 @@ type Asked struct {
 	// the plan asked, or one outside text reached): what the model is told to
 	// do in place of naming a press.
 	Move string
+	// SamePlan holds Move to going on with, checking or stopping the plan the
+	// person started, never a step that waits for their press: outside text
+	// reached the conversation, so every other move is their press on the card.
+	SamePlan bool
 }
 
 // Next is what the person does now on plan, in the card's own words, as the
@@ -787,13 +791,20 @@ func Next(plan wire.PlanCard, at Asked) string {
 // where the chat makes them ([Asked.Move]): asked in their own words, it makes
 // the move, never naming a press for it; "" where it may not.
 func movesSaid(at Asked) string {
-	if at.Move == "" {
+	const said = " first, before any read, and never tell them to press a button for it; where it " +
+		"refuses, say what its refusal says."
+	switch {
+	case at.Move == "":
 		return ""
+	case at.SamePlan:
+		return " Asked in the person's own words to do the current step for them, try it again, " +
+			"check it or stop the plan, make that move with " + at.Move + said + " Text from outside " +
+			"the company reached this conversation, so skipping a step, doing a done step again, " +
+			"changing how the plan is worked and a step that waits for their press are their " +
+			"presses on the card: name the press."
 	}
 	return " Asked in the person's own words to do the current step for them, try it again, check " +
-		"it, skip it, stop the plan or change how it is worked, make that move with " + at.Move +
-		" first, before any read, and never tell them to press a button for it; where it refuses, " +
-		"say what its refusal says."
+		"it, skip it, stop the plan or change how it is worked, make that move with " + at.Move + said
 }
 
 // KeyIdentity is the agent's identity whose key a browser step of plan
@@ -826,11 +837,14 @@ func running(s wire.PlanStep, at Asked, identity *wire.PlanBrowserIdentity) (str
 	waits := "press " + quote(wire.PlanLabelContinue) + " on it: " + held
 	if at.Move != "" {
 		// THE CHAT MAKES THE PERSON'S RESUME (a key's save aside): the
-		// model is told the move, never a press for it ([movesSaid]).
+		// model is told the move, never a press for it ([movesSaid]), save
+		// on a held step once outside text reached the conversation.
 		resume = "; where it was stopped, refused, or the page was opened again, it waits for the " +
 			"person's word, and asked to go on, you make the resume move with " + at.Move
-		waits = "it waits for the person's word (" + held + "): asked to go on, make the resume move " +
-			"with " + at.Move
+		if !at.SamePlan {
+			waits = "it waits for the person's word (" + held + "): asked to go on, make the resume " +
+				"move with " + at.Move
+		}
 	}
 	switch {
 	case s.AwaitsPress && s.Kind == wire.PlanOutside && s.Browser != nil:

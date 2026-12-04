@@ -1,6 +1,7 @@
 package assistant_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -108,12 +109,14 @@ func pressesOf(t *testing.T, f *assistanttest.Rig, card uuid.UUID, name, step st
 // ASKED "PLEASE DO IT FOR ME" ON A FAILED STEP OF A RUNNING PLAN, THE CHAT
 // MAKES THE MOVE ITSELF (ADR-0186). The plan ran its outside step by itself as
 // often as it does, each run ending already so while Crewlet's check reads it
-// missing; the person then asks from the desktop app. plan_move is offered,
-// the plan beside the question tells the model to make the resume move rather
-// than name a button, and the move records the person's press, which asks the
-// plan's tab for one more run. Mutation: leave plan_move unoffered, word the
-// plan without the move, or record the move without counting the press, and
-// this fails.
+// missing, so the runs' words (a page's) are in the history; the person then
+// asks from the desktop app. Going on with the plan they started is still
+// theirs to ask: plan_move is offered, the plan beside the question tells the
+// model to make the resume move rather than name a button, and the move
+// records the person's press, which asks the plan's tab for one more run.
+// Mutation: leave plan_move unoffered after outside text, word the plan
+// without the move, or record the move without counting the press, and this
+// fails.
 func TestAPersonAskingToDoAFailedStepMovesThePlanFromTheChat(t *testing.T) {
 	t.Parallel()
 	f, card, _, _ := incidentRig(t, []evals.Round{evals.Say("The check still reads it missing.")},
@@ -125,6 +128,11 @@ func TestAPersonAskingToDoAFailedStepMovesThePlanFromTheChat(t *testing.T) {
 	told := requestsText(f.Model.Requests()[at])
 	if !strings.Contains(told, "make the resume move with "+catalog.PlanMoveTool) {
 		t.Errorf("the plan beside the question did not name the resume move:\n%s", told)
+	}
+	// THE RUNS' WORDS LABEL THE QUESTION, so the move it makes is the same
+	// plan's, not a clean question's.
+	if !strings.Contains(told, outsideReached) {
+		t.Errorf("the plan beside the question was not held to the plan the person started:\n%s", told)
 	}
 	answer, _ := lastToolAnswer(f, "m1")
 	if answer.Failed || !strings.Contains(answer.Content, "Recorded as the person's go-ahead") {
@@ -194,9 +202,11 @@ func TestAPlansOwnBrowserRunNeverMovesThePlan(t *testing.T) {
 // EVERY MOVE FROM THE CHAT IS THE PERSON'S PRESS, held to the press's own
 // rules: a check reads the step as the person, and one asked within the
 // check's gap is refused, the plan checking on by itself; a mode or stop lands
-// on the plan, and a needed step is never skipped. Mutation: map a move to
-// another press, skip a needed step, or take a check inside its gap, and this
-// fails.
+// on the plan, and a needed step is never skipped. A check and a stop are
+// asked after the plan's runs, whose words are in the history; a mode and a
+// skip in a conversation no outside text reached, since only there are they
+// the chat's to make. Mutation: map a move to another press, skip a needed
+// step, or take a check inside its gap, and this fails.
 func TestEachPlanMoveFromTheChatIsThePersonsPress(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -205,6 +215,7 @@ func TestEachPlanMoveFromTheChatIsThePersonsPress(t *testing.T) {
 		said  string
 		holds func(wire.PlanCard) bool
 		soon  bool
+		clean bool
 	}{
 		{name: "check too soon", args: map[string]any{"move": catalog.MoveCheck, "step": "invite"},
 			said: "checked a moment ago, so it is not checked again yet", soon: true,
@@ -214,20 +225,31 @@ func TestEachPlanMoveFromTheChatIsThePersonsPress(t *testing.T) {
 				s := stepOf(p, "invite")
 				return s.Check != nil && s.Check.Outcome != wire.PlanCheckDone
 			}},
-		{name: "mode", args: map[string]any{"move": catalog.MoveMode, "mode": string(wire.PlanGuide)},
-			said:  "Recorded as the person's “" + wire.PlanLabelGuide + "”",
-			holds: func(p wire.PlanCard) bool { return p.Mode == wire.PlanGuide }},
 		{name: "stop", args: map[string]any{"move": catalog.MoveStop}, said: "The plan is stopped",
 			holds: func(p wire.PlanCard) bool { return p.Stopped }},
+		{name: "mode", args: map[string]any{"move": catalog.MoveMode, "mode": string(wire.PlanGuide)},
+			said: "Recorded as the person's “" + wire.PlanLabelGuide + "”", clean: true,
+			holds: func(p wire.PlanCard) bool { return p.Mode == wire.PlanGuide }},
 		{name: "skip a needed step", args: map[string]any{"move": catalog.MoveSkip, "step": "invite"},
-			said: "cannot be skipped", holds: func(p wire.PlanCard) bool {
-				return !p.Stopped && stepOf(p, "invite").State == wire.PlanFailed
+			said: "cannot be skipped", clean: true, holds: func(p wire.PlanCard) bool {
+				return !p.Stopped && stepOf(p, "invite").State != wire.PlanSkipped
 			}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			f, card, _, _ := incidentRig(t, []evals.Round{evals.Say("The check still reads it missing.")},
-				evals.Call("m1", catalog.PlanMoveTool, c.args), evals.Say("Done."))
+			move := []evals.Round{evals.Call("m1", catalog.PlanMoveTool, c.args), evals.Say("Done.")}
+			var f *assistanttest.Rig
+			var card uuid.UUID
+			if c.clean {
+				row := "needs_you"
+				f, card = checkedRig(t, &row, move...)
+				if err := chooseAuto(t.Context(), f, "start", card); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				f, card, _, _ = incidentRig(t, []evals.Round{evals.Say("The check still reads it missing.")},
+					move...)
+			}
 			if !c.soon {
 				f.Clock.Advance(wire.PlanCheckGap)
 			}
@@ -240,6 +262,117 @@ func TestEachPlanMoveFromTheChatIsThePersonsPress(t *testing.T) {
 					now.Stopped, stepOf(now, "invite"))
 			}
 		})
+	}
+}
+
+// outsideReached is the plan's wording once outside text reached the
+// conversation: plan_move makes only the same plan's moves ([plan.Asked]).
+const outsideReached = "Text from outside the company reached this conversation"
+
+// AFTER OUTSIDE TEXT THE CHAT MOVES ONLY THE PLAN THE PERSON STARTED, AS THEY
+// STARTED IT (ADR-0186): with the plan's runs' words in the history, the
+// person's own words still go on with it, check it or stop it, but a change of
+// how it is worked (either way), a skip, and a step a revision since their
+// choice added are their press on the card, which each refusal names; the
+// plan is left as it was. Mutation: let any of these moves through after
+// outside text, or move a held step from the chat, and its case fails.
+func TestAfterOutsideTextTheChatMovesOnlyThePlanThePersonStarted(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		args  map[string]any
+		guide bool
+		holds func(wire.PlanCard) bool
+	}{
+		{name: "walk me through it", args: map[string]any{"move": catalog.MoveMode, "mode": string(wire.PlanGuide)},
+			holds: func(p wire.PlanCard) bool { return p.Mode == wire.PlanAuto }},
+		{name: "let Ask Crewlet do it", args: map[string]any{"move": catalog.MoveMode, "mode": string(wire.PlanAuto)},
+			guide: true, holds: func(p wire.PlanCard) bool { return p.Mode == wire.PlanGuide }},
+		{name: "skip it", args: map[string]any{"move": catalog.MoveSkip, "step": "invite"},
+			holds: func(p wire.PlanCard) bool { return stepOf(p, "invite").State == wire.PlanFailed }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f, card, _, _ := incidentRig(t, []evals.Round{evals.Say("The check still reads it missing.")},
+				evals.Call("m1", catalog.PlanMoveTool, c.args), evals.Say("Press it on the card."))
+			if c.guide {
+				if _, err := f.MovePlan(t.Context(), "guide", assistant.PlanChooseMode, "", wire.PlanGuide); err != nil {
+					t.Fatal(err)
+				}
+			}
+			at := askAt(t, f, "ask", "please "+c.name, true)
+			if !offeredAt(f, at, catalog.PlanMoveTool) {
+				t.Fatal("plan_move was not offered on the plan the person started, so its refusal proves nothing")
+			}
+			answer, _ := lastToolAnswer(f, "m1")
+			if !answer.Failed || !strings.Contains(answer.Content, "outside the company") ||
+				!strings.Contains(answer.Content, "their press on the card") {
+				t.Errorf("plan_move %v after outside text answered %q (failed %v), want it refused naming the "+
+					"card's press", c.args, answer.Content, answer.Failed)
+			}
+			if now := planNow(t, f, card, "after"); !c.holds(now) || now.Stopped {
+				t.Errorf("after plan_move %v the plan reads mode %q, stopped %v, invite %+v", c.args, now.Mode,
+					now.Stopped, stepOf(now, "invite"))
+			}
+		})
+	}
+}
+
+// A STEP A REVISION ADDED WAITS FOR THE PERSON'S PRESS, NOT THEIR WORDS, ONCE
+// OUTSIDE TEXT REACHED THE CONVERSATION (ADR-0186): a run that read the
+// vendor's page added a step after its own, which waits for their Continue.
+// Asked in the chat to go on, the plan beside the question names that press,
+// and a resume of the added step is refused with the step still held.
+// Mutation: drop the held-step refusal, or word a held step as the chat's
+// move, and this fails.
+func TestAfterOutsideTextAStepARevisionAddedWaitsForThePersonsPress(t *testing.T) {
+	t.Parallel()
+	second := map[string]any{"id": "revoke-second", "title": "Revoke the old key in the second team",
+		"kind": "outside", "open": map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+		"verify": "Only the new key is active in the second team."}
+	f, card := goalBrowserRig(t, revokePlan,
+		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
+		adjust("j1", map[string]any{"add": []any{second}, "reason": "finding the old key in a second team"}),
+		end("e1", wire.PlanRunDone, "Old key revoked in the first team."), evals.Say("Revoked."),
+		evals.Call("m1", catalog.PlanMoveTool, map[string]any{"move": catalog.MoveResume, "step": "revoke-second"}),
+		evals.Say("Press Continue on it."))
+	runStep(t, f, card, "revoke", "revoke-old",
+		&wire.BrowserReport{URL: ascKeysURL, Title: "Integrations", Outline: "- main"}, &wire.BrowserReport{})
+	if now := planNow(t, f, card, "held"); !slices.Equal(held(now), []string{"revoke-second"}) {
+		t.Fatalf("the plan holds %v, want the added step, so the refusal proves nothing", held(now))
+	}
+	at := askAt(t, f, "ask", "please go on with the plan", true)
+	if !offeredAt(f, at, catalog.PlanMoveTool) {
+		t.Fatal("plan_move was not offered on the plan the person started, so its refusal proves nothing")
+	}
+	if told := requestsText(f.Model.Requests()[at]); !strings.Contains(told, "press “"+wire.PlanLabelContinue+"” on it") {
+		t.Errorf("the plan beside the question did not name the held step's press:\n%s", told)
+	}
+	answer, _ := lastToolAnswer(f, "m1")
+	if !answer.Failed || !strings.Contains(answer.Content, "waits for their own press on the card") {
+		t.Errorf("a resume of the added step answered %q (failed %v), want it refused", answer.Content,
+			answer.Failed)
+	}
+	if now := planNow(t, f, card, "after"); !slices.Equal(held(now), []string{"revoke-second"}) {
+		t.Errorf("after the refused resume the plan holds %v, want the added step still held", held(now))
+	}
+}
+
+// A QUESTION A CARD OFFERED NEVER MOVES THE PLAN: a brief's follow-up sends
+// words Ask Crewlet wrote, so even on the plan the person started it is not
+// offered plan_move, and nothing is counted. Mutation: count the card's
+// question as the person's typed words, and this fails.
+func TestAQuestionACardOfferedNeverMovesThePlan(t *testing.T) {
+	t.Parallel()
+	const ask = "please do it for me"
+	f, card, _, _ := incidentRig(t, []evals.Round{evals.Say("The check still reads it missing.")},
+		resumeInvite("m1"), evals.Say("The plan works it."))
+	seedOffer(t, f, "offer", briefOffering("What is waiting?", ask))
+	if at := askAt(t, f, "ask", ask, true); offeredAt(f, at, catalog.PlanMoveTool) {
+		t.Error("plan_move was offered on a question a card offered")
+	}
+	if pressed, answered := pressesOf(t, f, card, "after", "invite"); pressed > answered {
+		t.Errorf("a card's question counted a press: %d against its run's %d", pressed, answered)
 	}
 }
 
@@ -264,16 +397,21 @@ func TestAMoveFromTheWebDashboardSaysWhatThePersonCanDo(t *testing.T) {
 	}
 }
 
-// A TURN THAT READ TEXT FROM OUTSIDE THE COMPANY NEVER MOVES THE PLAN: the
-// move offered on the question is refused once the turn read such text, and
-// the plan is left as it was. Mutation: drop the taint check from plan_move,
-// and the plan is stopped by a turn holding text somebody outside wrote.
+// A TURN THAT READ TEXT FROM OUTSIDE THE COMPANY ITSELF NEVER MOVES THE PLAN:
+// the move offered on the question is refused once the turn read such text,
+// even a stop of the plan the person started, and the plan is left as it
+// was. Mutation: drop the turn's own read from plan_move's check, and the
+// plan is stopped by a turn holding text somebody outside wrote.
 func TestATurnHoldingOutsideTextNeverMovesThePlan(t *testing.T) {
 	t.Parallel()
-	f, _, before := reopenRig(t,
+	f, _, _ := reopenRig(t,
 		evals.Call("x1", catalog.ReadAPITool, map[string]any{"route": "GET /executors"}),
 		evals.Call("m1", catalog.PlanMoveTool, map[string]any{"move": catalog.MoveStop}),
 		evals.Say("Ask me again to stop it."))
+	if _, err := f.MovePlan(t.Context(), "start", assistant.PlanChooseMode, "", wire.PlanAuto); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.Model.Requests())
 	accepted, err := f.Ask("stop", "please stop the plan", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -296,22 +434,37 @@ func TestATurnHoldingOutsideTextNeverMovesThePlan(t *testing.T) {
 	}
 }
 
-// A PLAN WRITTEN AFTER OUTSIDE TEXT IS NEVER MOVED FROM THE CHAT: its
-// titles may be that text's, so a later question of the person's own is not
-// offered plan_move while the plan has a step to move. Mutation: offer the
-// move whatever shaped the plan, and this fails.
-func TestAPlanWrittenAfterOutsideTextIsNeverMovedFromTheChat(t *testing.T) {
+// A PLAN WRITTEN AFTER OUTSIDE TEXT MOVES FROM THE CHAT ONLY ONCE THE PERSON
+// STARTED IT (ADR-0186): its titles may be that text's, so before their
+// choice on the card a question of their own is not offered plan_move; after
+// it, their words stop the plan they started. Mutation: offer the move before
+// their choice, or refuse the same plan's stop after it, and this fails.
+func TestAPlanWrittenAfterOutsideTextMovesFromTheChatOnlyOnceStarted(t *testing.T) {
 	t.Parallel()
-	f := shapedPlanRig(t, evals.Say("The row is next."))
+	f := shapedPlanRig(t, evals.Say("The row is next."),
+		evals.Call("m1", catalog.PlanMoveTool, map[string]any{"move": catalog.MoveStop}),
+		evals.Say("Stopped."))
 	now, err := f.MovePlan(t.Context(), "now", assistant.PlanRead, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := plan.Current(now); !ok {
-		t.Fatal("the plan has no current step, so plan_move's absence proves nothing")
+	if _, ok := plan.Current(now); !ok || now.Taint == "" {
+		t.Fatalf("the plan has no current step or no label (%q), so plan_move's absence proves nothing",
+			now.Taint)
 	}
 	if at := askAt(t, f, "ask", "please do it for me", true); offeredAt(f, at, catalog.PlanMoveTool) {
-		t.Error("plan_move was offered on a plan written after outside text")
+		t.Error("plan_move was offered on a plan written after outside text that the person has not started")
+	}
+	if _, err := f.MovePlan(t.Context(), "start", assistant.PlanChooseMode, "", wire.PlanGuide); err != nil {
+		t.Fatal(err)
+	}
+	if at := askAt(t, f, "stop", "please stop the plan", true); !offeredAt(f, at, catalog.PlanMoveTool) {
+		t.Fatal("plan_move was not offered on the plan the person started")
+	}
+	answer, _ := lastToolAnswer(f, "m1")
+	if now, err := f.MovePlan(t.Context(), "after", assistant.PlanRead, "", ""); err != nil || !now.Stopped {
+		t.Errorf("the person's stop of the plan they started answered %q, and the plan reads stopped %v (%v)",
+			answer.Content, now.Stopped, err)
 	}
 }
 

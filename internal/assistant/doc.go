@@ -180,8 +180,12 @@
 // the person's "Do it again" or the model's plan_reopen on a question whose
 // turn has read no outside text and is told no plan that outside text shaped
 // (reopenPlanStep), through one path (movePlan). The person's other presses
-// are made from the chat with plan_move under the same gate ([movable],
-// movedByPerson), plus the press's own refusals there (chatRefusal). A
+// are made from the chat with plan_move under the same gate ([reachOf],
+// movedByPerson), plus the press's own refusals there (chatRefusal). Once
+// outside text reached the conversation or shaped the plan, the person's
+// typed words make only the same plan's moves: go on with, check or stop the
+// plan they started, never a step that waits for their press
+// ([samePlanRefusal]). A
 // question the plan asked (a run, or a plan_step question) is recorded with
 // its step on the turn and told to later turns as the plan's (plansOwn), so it
 // never moves the plan. Each press that asks for a step again is counted on

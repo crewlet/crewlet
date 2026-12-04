@@ -504,7 +504,7 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 	if !ok {
 		return refuse("no plan is on the card in this conversation")
 	}
-	why, err := s.movedByPerson(ctx, card, "reopens a step",
+	why, err := s.movedByPerson(ctx, card, false, "reopens a step",
 		"tell the person to press “"+wire.PlanLabelReopen+"” on the step themselves")
 	if err != nil {
 		return toolloop.ToolResult{}, err
@@ -542,12 +542,15 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 }
 
 // movedByPerson is why this turn may not move card's plan for the person, ""
-// where it may (ADR-0186): its question is the plan's own, as the turn's row
-// records it (read again here, never taken from memory alone), or the turn has
-// read text from outside the company, or is told or names a plan such text
-// shaped. does is what the move does ("reopens a step"), and instead what the
-// person can do in its place.
-func (s *surface) movedByPerson(ctx context.Context, card assistantdomain.Card, does,
+// where it may (ADR-0186): its question is not the person's own typed words,
+// as the turn's row records it (read again here, never taken from memory
+// alone), or the turn has read text from outside the company itself. Where
+// samePlan is false, a turn told or handed words written after such text is
+// refused too; where it is true, the move is plan_move's, which
+// [samePlanRefusal] holds to the plan the person started. does is what the
+// move does ("reopens a step"), and instead what the person can do in its
+// place.
+func (s *surface) movedByPerson(ctx context.Context, card assistantdomain.Card, samePlan bool, does,
 	instead string) (string, error) {
 
 	row, err := s.t.svc.transcripts.Turn(ctx, s.t.person.ID, s.t.id)
@@ -559,11 +562,13 @@ func (s *surface) movedByPerson(ctx context.Context, card assistantdomain.Card, 
 	case s.t.plansOwn || row.Browser != nil || row.Asked != nil:
 		return "this question is the plan's own, asked in the engine's words and not by the person, " +
 			"so it never " + does + "; ask the person, and their own answer in the chat makes the move", nil
+	case !s.t.typed:
+		return "this question is one a card offered, in Ask Crewlet's words and not the person's, so " +
+			"it never " + does + "; " + instead, nil
 	case read != "":
 		return fmt.Sprintf("this turn has read text from outside the company (%s), which never %s; "+
-			"tell the person what you found, and that asking you again makes the move, or %s", read,
-			does, instead), nil
-	case told != "":
+			"say what you found, and %s", read, does, instead), nil
+	case told != "" && !samePlan:
 		return fmt.Sprintf("a plan this turn was told, or an earlier answer it was handed, was "+
 			"written after reading text from outside the company (%s), so it never %s from a "+
 			"turn; %s", told, does, instead), nil
@@ -605,15 +610,14 @@ func (s *surface) movePlanForPerson(ctx context.Context, tool catalog.Tool,
 	if !ok {
 		return refuse("no plan is on the card in this conversation")
 	}
-	why, err := s.movedByPerson(ctx, card, "moves a plan",
-		"name the press on the card that makes the move")
+	why, err := s.movedByPerson(ctx, card, true, "moves a plan", samePlanInstead)
 	if err != nil {
 		return toolloop.ToolResult{}, err
 	}
 	if why != "" {
 		return refuse("%s", why)
 	}
-	opts := moveOpts{chat: &chatMove{desktop: s.t.desktop}}
+	opts := moveOpts{chat: &chatMove{desktop: s.t.desktop, labelled: s.t.taint()}}
 	if move == PlanChooseMode {
 		// THE PLAN AS THE PERSON WAS TOLD IT: a revision since refuses the
 		// choice, as their press on an older card is refused.
@@ -645,6 +649,11 @@ func (s *surface) movePlanForPerson(ctx context.Context, tool catalog.Tool,
 	return toolloop.ToolResult{Output: chatMoveSaid(move, mode, built, step) + " The plan on the card " +
 		"now: " + plan.Said(built) + "\n" + plan.Next(built, s.t.asked(built))}, nil
 }
+
+// samePlanInstead is what the person can do where plan_move refuses for what
+// the turn read or was handed ([surface.movedByPerson], [samePlanRefusal]).
+const samePlanInstead = "tell the person that their own words in the chat make a resume, a check or " +
+	"a stop of a plan they started, and that every other move is their press on the card"
 
 // chatMoves are plan_move's moves, each the press on the card it makes.
 var chatMoves = map[string]PlanMove{catalog.MoveResume: PlanResumeStep, catalog.MoveCheck: PlanCheckStep,
@@ -713,12 +722,55 @@ func offersMoves(card *wire.PlanCard) bool {
 	return ok
 }
 
-// movable reports whether the person's own moves on card may be offered at
-// a question: person is that it is theirs and no outside text has reached the
-// turn ([turn.plansOwn], [turn.taint]), and no outside text shaped card. The
-// one gate plan_reopen, plan_move and the plan's wording share (ADR-0186).
-func movable(person bool, card *wire.PlanCard) bool {
-	return person && card != nil && card.Taint == ""
+// moveReach is how far the person's own words in the chat move a plan
+// ([reachOf]): the one gate plan_reopen, plan_move and the plan's wording
+// share (ADR-0186).
+type moveReach int
+
+const (
+	// reachNone moves nothing from the chat.
+	reachNone moveReach = iota
+	// reachSamePlan makes only [samePlanMoves], on a plan the person started:
+	// outside text reached the conversation or shaped the plan, so every other
+	// move is their press on the card.
+	reachSamePlan
+	// reachAll makes every move their press on the card makes.
+	reachAll
+)
+
+// samePlanMoves are the moves the person's own words make on the plan they
+// started once outside text reached the conversation: go on with its step
+// (Continue or Try again), check it, or stop the plan. A list of what is
+// allowed, so a move added later stays the card's press until decided here.
+var samePlanMoves = []PlanMove{PlanResumeStep, PlanCheckStep, PlanStop}
+
+// reachOf is how far a question moves card's plan from the chat. typed is
+// that it is the person's own typed words ([turn.typed]: never a card's
+// offered question, a plan's own or a run), read the outside text the turn
+// read itself, and labelled the label its history or a plan it is told
+// carries ([turn.taint]). A turn that read such text itself moves nothing; a
+// label leaves the plan the person started ([wire.PlanCard.Mode]) to the moves
+// that go on with it, check it or stop it, whatever labelled the plan, since
+// their choice took the plan as they saw it.
+func reachOf(typed bool, read, labelled provenance.Source, card *wire.PlanCard) moveReach {
+	switch {
+	case !typed || read != "" || card == nil:
+		return reachNone
+	case labelled == "" && card.Taint == "":
+		return reachAll
+	case card.Mode.Valid():
+		return reachSamePlan
+	}
+	return reachNone
+}
+
+// withMoves is at with the move tool the reach r offers on a plan with a move
+// to make ([offersMoves]), and what it is held to.
+func withMoves(at plan.Asked, r moveReach) plan.Asked {
+	if r != reachNone {
+		at.Move, at.SamePlan = catalog.PlanMoveTool, r == reachSamePlan
+	}
+	return at
 }
 
 // activePlanCard is the card that drew the conversation's active plan last.

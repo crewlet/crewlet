@@ -210,7 +210,13 @@
   - `internal/assistant/plan.TestWhereTheChatMovesThePlanItsWordsNameTheMove`
   - `internal/assistant.TestAMoveFromTheWebDashboardSaysWhatThePersonCanDo`
   - `internal/assistant.TestATurnHoldingOutsideTextNeverMovesThePlan`
-  - `internal/assistant.TestAPlanWrittenAfterOutsideTextIsNeverMovedFromTheChat`
+  - `internal/assistant.TestAPlanWrittenAfterOutsideTextMovesFromTheChatOnlyOnceStarted`
+  - `internal/assistant.TestAfterOutsideTextTheChatMovesOnlyThePlanThePersonStarted`
+  - `internal/assistant.TestAfterOutsideTextAStepARevisionAddedWaitsForThePersonsPress`
+  - `internal/assistant.TestAQuestionACardOfferedNeverMovesThePlan`
+  - `internal/assistant.TestTheChatsReachOverAPlanIsThePersonsWordsAndWhatReachedThem`
+  - `internal/assistant.TestTheSamePlansMovesAreHeldToThePlanThePersonStarted`
+  - `internal/assistant.TestAMoveIsRefusedOnTheOriginTheTurnsRowRecords`
   - `internal/assistant.TestARunAfterAContradictedRunLooksForWhy`
   - `internal/assistantdomain.TestATurnNamesThePlanStepItsQuestionAskedAbout`
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a press asked in the chat runs the refuted step once, in one view`)
@@ -576,8 +582,9 @@ the person's say over every risky step there.
   hangs on an answer recorded under it, and a turn whose history
   window, or the summary its prompt shows, holds one, or a run's closing
   words (a page's), is labelled at its start (`historyTaint`), before any
-  gate reads it. The label lasts while that answer is in the window, and
-  for the rest of the conversation once the summary holds it. The label is
+  gate reads it. Each answer records the label its turn carried, so once
+  set it lasts for the rest of the conversation; the person's own typed
+  words then make only the same plan's moves (below). The label is
   not the page rule: a turn that
   read a web page itself is held to the question's subject, but a turn only
   told such a plan is not, so the plan's own changes can still be prepared;
@@ -614,10 +621,17 @@ the person's say over every risky step there.
   words, Ask Crewlet makes the moves their presses on the card make with
   `plan_move`: work the current step again (Continue or Try again), check
   it, choose or change how the plan is worked, skip an optional step, or
-  stop. It is gated exactly as `plan_reopen` is: offered only on the first
-  segment of a question the person wrote, whose turn has read no text from
-  outside the company and whose plan no such text shaped, and refused once
-  the turn reads such text. A question the plan asks for the person (a
+  stop. One rule gates it and `plan_reopen` (`reachOf`): offered only on the
+  first segment of a question the person typed (never one a card offered,
+  the plan's own, or a run), and refused once the turn reads text from
+  outside the company itself. While no such text reached the conversation
+  or shaped the plan, every move is theirs from the chat. Once it did, the
+  same plan only: their words still go on with the plan they started (its
+  mode is recorded) with Continue or Try again, check its step, or stop
+  it, and every other move (a mode, a skip, a reopen, a plan started at
+  once, a new site) or a move on a step that waits for their press is
+  their press on the card again, which the refusal names; a plan they have
+  not started is not moved from the chat at all. A question the plan asks for the person (a
   browser step's run, or a `plan_step` question) is recorded with the step it
   asked about on its turn (`asked`, beside `browser`), is told to later turns
   as the plan's words rather than the person's, and never moves the plan, so

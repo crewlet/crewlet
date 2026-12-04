@@ -182,9 +182,9 @@ type turn struct {
 	// browser_use_tab is offered again.
 	opening  string
 	declined bool
-	// moves is plan_move offered on the turn's first segment ([movable]);
-	// the plan's wording names it only while no outside text has reached the
-	// turn, since the move refuses from then on.
+	// moves is plan_move offered on the turn's first segment ([reachOf]);
+	// the plan's wording names it only as far as the turn's reach, which
+	// narrows once the turn reads outside text itself.
 	moves bool
 }
 
@@ -192,10 +192,16 @@ type turn struct {
 // from, and the move tool while it may move card ([plan.Asked]).
 func (t *turn) asked(card wire.PlanCard) plan.Asked {
 	at := askedOf(t.desktop, t.held, card)
-	if t.moves && movable(t.taint() == "", &card) {
-		at.Move = catalog.PlanMoveTool
+	if t.moves {
+		at = withMoves(at, t.reach(&card))
 	}
 	return at
+}
+
+// reach is how far this turn's question moves card's plan from the chat
+// ([reachOf]), as the turn stands now.
+func (t *turn) reach(card *wire.PlanCard) moveReach {
+	return reachOf(t.typed, t.readOutside(), t.taint(), card)
 }
 
 // askedOf is [plan.Asked] for card, from the app and the held files a

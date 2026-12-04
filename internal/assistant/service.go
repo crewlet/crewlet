@@ -754,9 +754,8 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		in.Ledger = told.block
 		t.used(told.apps)
 		var active *wire.PlanCard
-		person := !t.plansOwn && t.taint() == ""
 		in.Plan, active = s.planNow(ctx, ts.Read, history, planAsked{desktop: ts.DesktopBrowser,
-			bound: browser != nil, held: ts.HeldFiles, person: person})
+			bound: browser != nil, held: ts.HeldFiles, reach: t.reach})
 		if asked != nil {
 			in.Plan += "\n\n" + planAskBlock(asked)
 		}
@@ -767,17 +766,16 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		if active != nil {
 			t.toldOf(active.Taint)
 		}
-		// A PLAN MOVES FROM THE CHAT ONLY AT THE PERSON'S OWN QUESTION: offered
-		// on a question they wrote (never the plan's own, which the turn's row
-		// records), on its first segment, which no outside text has reached
-		// and whose plan no outside text shaped (ADR-0186).
-		if movable(person, active) {
-			if offersReopen(active) {
-				tools = append(tools, catalog.ReopenTool())
-			}
-			if t.moves = offersMoves(active); t.moves {
-				tools = append(tools, catalog.MoveTool())
-			}
+		// A PLAN MOVES FROM THE CHAT ONLY AT THE PERSON'S OWN TYPED QUESTION, on
+		// its first segment: every move while no outside text reached the
+		// conversation or shaped the plan, and after it only going on with,
+		// checking or stopping the plan they started (ADR-0186, [reachOf]).
+		reach := t.reach(active)
+		if reach == reachAll && offersReopen(active) {
+			tools = append(tools, catalog.ReopenTool())
+		}
+		if t.moves = reach != reachNone && offersMoves(active); t.moves {
+			tools = append(tools, catalog.MoveTool())
 		}
 	}
 	in.Instructions = s.instructionsOf(ctx, ts.Person)

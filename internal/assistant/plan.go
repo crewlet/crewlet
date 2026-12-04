@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -143,8 +144,12 @@ type moveOpts struct {
 }
 
 // chatMove is what a chat move is judged on beside the plan: whether the
-// question came from the desktop app, whose tab runs the plan's browser steps.
-type chatMove struct{ desktop bool }
+// question came from the desktop app, whose tab runs the plan's browser steps,
+// and the label of outside text its turn was handed ([samePlanRefusal]).
+type chatMove struct {
+	desktop  bool
+	labelled provenance.Source
+}
 
 // movePlan is [Service.Plan] with its records published as base: a request's
 // key on a card's route, or a turn's own operation for plan_reopen, which
@@ -358,6 +363,11 @@ func chatRefusal(move PlanMove, built wire.PlanCard, t assistantdomain.Transcrip
 	const fromWeb = "this question came from the web dashboard, and the plan's steps at a vendor run " +
 		"in the Crewlet desktop app's browser: say plainly that you cannot start it from here, and " +
 		"that it starts once they open this conversation in the Crewlet desktop app and ask you there"
+	if c.labelled != "" {
+		if err := samePlanRefusal(move, built, step, c.labelled); err != nil {
+			return err
+		}
+	}
 	browsable := slices.ContainsFunc(built.Steps, func(s wire.PlanStep) bool { return s.Browser != nil })
 	switch move {
 	case PlanChooseMode:
@@ -395,6 +405,29 @@ func chatRefusal(move PlanMove, built wire.PlanCard, t assistantdomain.Transcrip
 		case st.Kind == wire.PlanOutside && st.Browser != nil && !c.desktop:
 			return fmt.Errorf("%w: %s", ErrPlanStep, fromWeb)
 		}
+	}
+	return nil
+}
+
+// samePlanRefusal is why the person's words may not make move once outside
+// text (labelled) reached the conversation, nil where they may (ADR-0186):
+// only [samePlanMoves], on the plan they started, and never on a step that
+// waits for their press, which a revision since their choice or the model's
+// reopen holds; judged on built, the plan as stored.
+func samePlanRefusal(move PlanMove, built wire.PlanCard, step string, labelled provenance.Source) error {
+	reached := fmt.Sprintf("text from outside the company reached this conversation (%s), so "+
+		"their words in the chat make only a resume, a check or a stop of the plan they started", labelled)
+	st, _ := plan.Step(built, step)
+	switch {
+	case !slices.Contains(samePlanMoves, move):
+		return fmt.Errorf("%w: %s; this move is their press on the card: name it", ErrPlanStep, reached)
+	case !built.Mode.Valid():
+		return fmt.Errorf("%w: %s, and they have not started this plan: their choice on the card "+
+			"starts it", ErrPlanStep, reached)
+	case move != PlanStop && st.AwaitsPress:
+		return fmt.Errorf("%w: %s, and %q waits for their own press on the card, since it changed "+
+			"or was made current again after they started the plan: name that press", ErrPlanStep,
+			reached, st.Title)
 	}
 	return nil
 }

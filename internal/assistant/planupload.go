@@ -13,7 +13,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/assistant/cards"
-	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
@@ -184,11 +183,11 @@ func (s *Service) keptBy(ctx context.Context, read exec.Grant, page *wire.Link) 
 
 // planAsked is what a question says about the conversation's active plan:
 // asked from the desktop app, bound to one of its steps, where the files its
-// steps downloaded are now, and whether it is the person's own with no outside
-// text read ([movable]).
+// steps downloaded are now, and how far its words move the plan ([reachOf]).
 type planAsked struct {
-	desktop, bound, person bool
-	held                   []wire.HeldFile
+	desktop, bound bool
+	held           []wire.HeldFile
+	reach          func(*wire.PlanCard) moveReach
 }
 
 // planNow is the conversation's active plan as it stands now, as the model
@@ -211,8 +210,8 @@ func (s *Service) planNow(ctx context.Context, read exec.Grant, t assistantdomai
 	// which is done is still the one the person asks about, and an answer
 	// about it reads the plan as it stands rather than an earlier answer.
 	at := askedOf(asked.desktop, asked.held, card)
-	if movable(asked.person, &card) && offersMoves(&card) {
-		at.Move = catalog.PlanMoveTool
+	if offersMoves(&card) {
+		at = withMoves(at, asked.reach(&card))
 	}
 	next := plan.Next(card, at)
 	if next == "" && !card.Stopped {

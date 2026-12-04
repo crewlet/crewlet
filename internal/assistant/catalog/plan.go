@@ -54,11 +54,13 @@ const (
 	MoveStop   = "stop"
 )
 
-// MoveTool is plan_move: offered only on a question the person wrote that has
-// read no text from outside the company and is told no plan such text shaped,
-// on a plan not stopped, never in [Tools]; the call is refused once the turn has
-// read such text or named such a plan, and on a question the plan itself asked,
-// so a page's, a vendor's or the plan's own words never move a plan (ADR-0186).
+// MoveTool is plan_move: offered only on a question the person typed that has
+// read no text from outside the company itself, on a plan not stopped, never
+// in [Tools]; once such text reached the conversation or shaped the plan, only
+// on the plan the person started, and then it makes only a resume, a check or
+// a stop. The call is refused once the turn reads such text, and on a question
+// the plan or a card asked, so a page's, a vendor's or the plan's own words
+// never move a plan (ADR-0186).
 func MoveTool() Tool { return turnPlanTool(func(t turnTools) Tool { return t.move }) }
 
 // AdjustTool is adjust_plan: offered only to a run bound to a goal plan's
