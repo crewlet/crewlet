@@ -2105,7 +2105,8 @@ renders, calls, copies, runs or links:
   data volume, `/tmp` and the user's home writable, so a new place the engine
   writes is a write the pod refuses.
 - **The engine image and the tag.** The `Dockerfile`, `.goreleaser.yaml`,
-  `make image-context` and `.github/workflows/main-image.yml`: the image's
+  `make image-context`, `.github/workflows/main-image.yml` and the image job of
+  `.github/workflows/release.yml`: the image's
   entrypoint, user ID and home directory, platforms, tags and labels (it reads
   the commit from `org.opencontainers.image.revision`) and the workflow's own
   path and name, which its release verifies the keyless signature against, and

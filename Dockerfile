@@ -1,9 +1,10 @@
 # The Crewlet engine as a container image.
 #
-# The binary is copied in rather than built here: goreleaser has already
-# cross-compiled every target from one checkout, and building again inside
-# the image would produce a SECOND binary for linux — one nobody checksummed
-# and nobody signed.
+# The binary is copied in rather than built here: `make image-context` has
+# already cross-compiled it with the release's settings, and a release holds it
+# to its archives' binary byte for byte (scripts/releasetag). Building again
+# inside the image would produce a SECOND binary for linux, one nobody
+# checksummed.
 #
 # # Why a userland, and not distroless
 #
@@ -175,13 +176,12 @@ RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin crewlet
 USER crewlet
 WORKDIR /home/crewlet
 
-# goreleaser stages each platform's binary under its own TARGETPLATFORM
-# directory in the build context, so ONE Dockerfile serves every architecture
-# and no stage here compiles the engine: the one stage that cross-compiles
-# anything is git's, above. The image of main is built from this file too,
-# from the context `make image-context` stages in the same layout — the
-# binaries, the notices and the git pin and recipe the git stage reads — so a
-# path changed here is changed there.
+# `make image-context` stages each platform's binary under its own
+# TARGETPLATFORM directory in the build context, beside the notices and the git
+# pin and recipe the git stage reads, so ONE Dockerfile serves every
+# architecture and no stage here compiles the engine: the one stage that
+# cross-compiles anything is git's, above. A path changed here is changed
+# there.
 ARG TARGETPLATFORM
 COPY ${TARGETPLATFORM}/crewlet /usr/local/bin/crewlet
 # Beside the binary, where internal/speech looks before downloading anything.
@@ -193,9 +193,8 @@ COPY build/notehelper/notehelper-linux-amd64 build/notehelper/notehelper-linux-a
 
 # The license, its notice and the third-party notices, where Debian keeps a
 # package's: the image redistributes the binary and everything it links, so it
-# owes the same notices the release archives carry. goreleaser stages these
-# four files from the checkout (dockers_v2 extra_files in .goreleaser.yaml),
-# and `make image-context` stages the same four.
+# owes the same notices the release archives carry. `make image-context`
+# stages these four files from the checkout.
 COPY LICENSE NOTICE build/notices/THIRD_PARTY_NOTICES.txt /usr/share/doc/crewlet/
 COPY static/dashboard/THIRD_PARTY_NOTICES.txt /usr/share/doc/crewlet/dashboard/
 

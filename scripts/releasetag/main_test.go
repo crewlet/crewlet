@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -340,11 +343,78 @@ func TestVerifyHoldsTheBuildToItsTag(t *testing.T) {
 	}
 }
 
+// imageDist writes goreleaser's linux binaries, with the given bytes, and
+// their artifacts.json, as VerifyImage reads them.
+func imageDist(t *testing.T, binaries map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	arts := []artifact{{Name: "crewlet", Path: filepath.Join(dir, "crewlet_darwin_arm64"), Goos: "darwin", Goarch: "arm64", Type: "Binary"}}
+	for arch, body := range binaries {
+		path := filepath.Join(dir, "crewlet_linux_"+arch)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		arts = append(arts, artifact{Name: "crewlet", Path: path, Goos: "linux", Goarch: arch, Type: "Binary"})
+	}
+	b, err := json.Marshal(arts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "artifacts.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// imageSums writes the image context's sums as `sha256sum linux/*/crewlet`
+// prints them.
+func imageSums(t *testing.T, binaries map[string]string) string {
+	t.Helper()
+	var sums bytes.Buffer
+	for arch, body := range binaries {
+		sum := sha256.Sum256([]byte(body))
+		fmt.Fprintf(&sums, "%s  linux/%s/crewlet\n", hex.EncodeToString(sum[:]), arch)
+	}
+	path := filepath.Join(t.TempDir(), "image.sha256")
+	if err := os.WriteFile(path, sums.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A release's image is built from make image-context, not by goreleaser, so
+// the image runs the archives' binary only while the two builds agree byte
+// for byte; verify -image holds them to it.
+func TestTheImageRunsTheBinariesTheArchivesCarry(t *testing.T) {
+	both := map[string]string{"amd64": "amd64 build", "arm64": "arm64 build"}
+	cases := []struct {
+		name  string
+		built map[string]string
+		image map[string]string
+		want  string
+	}{
+		{"the same builds", both, both, ""},
+		{"another arm64 build", both, map[string]string{"amd64": "amd64 build", "arm64": "arm64 rebuilt"}, "linux/arm64/crewlet is"},
+		{"no sum for a binary", both, map[string]string{"amd64": "amd64 build"}, "lists no linux/arm64/crewlet"},
+		{"a sum for no binary", map[string]string{"amd64": "amd64 build"}, both, "linux/arm64/crewlet, which goreleaser did not build"},
+		{"no linux binary", map[string]string{}, map[string]string{}, "no linux binary"},
+	}
+	for _, c := range cases {
+		_, err := VerifyImage(imageDist(t, c.built), imageSums(t, c.image))
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: VerifyImage = %v, want it to pass", c.name, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: VerifyImage = %v, want a failure saying %q", c.name, err, c.want)
+		}
+	}
+}
+
 func TestEverySubcommandRefusesAMalformedCall(t *testing.T) {
 	ctx := t.Context()
 	for _, args := range [][]string{
 		nil, {"tag"}, {"check"}, {"check", "a", "b"}, {"check", "-gomod"}, {"next"}, {"next", "-x", "minor"},
-		{"verify"}, {"verify", "-x", "dist"},
+		{"verify"}, {"verify", "-x", "dist"}, {"verify", "-image"},
 	} {
 		if err := run(ctx, args, strings.NewReader("v0.1.0\n"), &bytes.Buffer{}); err == nil {
 			t.Errorf("run(%q) succeeded, want the usage", args)

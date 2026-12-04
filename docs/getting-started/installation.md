@@ -167,12 +167,13 @@ gh attestation verify oci://ghcr.io/crewlet/crewlet:<tag> --repo crewlet/crewlet
 ```
 
 Every image, a release's and `main`'s, carries Debian's security fixes as of
-its build and is published only if a [Trivy](https://trivy.dev) scan of both
-platforms finds no HIGH or CRITICAL vulnerability that has a fix. The findings
-the project has assessed and accepts are in
+its build. It is signed and tagged only
+after a [Trivy](https://trivy.dev) scan of both platforms, by the digest it is
+published at, finds no HIGH or CRITICAL vulnerability that has a fix. The
+findings the project has assessed and accepts are in
 [`.trivyignore.yaml`](https://github.com/crewlet/crewlet/blob/main/.trivyignore.yaml),
-each with its reason; give it to your own scanner (`trivy image --ignorefile`)
-to see them as accepted.
+each with its reason; give it to your own scanner
+(`trivy image --ignorefile`) to see them as accepted.
 
 Pin the release you run by its tag or digest, never `latest`; which releases
 run together and how to upgrade is [Versions and

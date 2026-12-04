@@ -1318,21 +1318,20 @@ retention-alarms: ## regenerate internal/api/testdata/retention_alarms.json from
 	CREWLET_REGENERATE_RETENTION_ALARMS=1 $(GO) test ./internal/api -count=1 \
 	  -run TestTheRetentionAlarmsMatchTheirGoldenFile
 
-# The whole release pipeline, without a tag and without touching GitHub —
-# the same two commands release.yml's snapshot job runs, in the same order.
+# The whole release pipeline, without a tag and without touching GitHub: the
+# commands release.yml's snapshot job runs, in the same order, but its scan.
 #
 # `check` first so a config error is reported as a config error rather than
 # as whatever the build does with a bad field. `--skip=sign` because signing
 # is NOT part of the publish phase that `--snapshot` already skips: without
 # it, a rehearsal runs `cosign sign-blob --yes` over the checksums and tries
 # to mint a real Sigstore certificate from a workstation that has no OIDC
-# token to mint it from — a browser prompt at best, a genuine signature over
-# a throwaway build at worst. The image IS part of the rehearsal: buildx
-# cannot assemble a multi-platform manifest without pushing, so dockers_v2
-# runs in the publish phase and `--skip=docker` would leave the Dockerfile
-# untested. See RELEASING.md, which also covers the binfmt registration the
-# linux/arm64 image needs on an amd64 host.
-snapshot: ## rehearse a release locally (needs goreleaser and docker)
+# token to mint it from (a browser prompt at best, a genuine signature over
+# a throwaway build at worst). Then one image per platform into the local
+# Docker, from `image-context` below, as every engine image is built. See
+# RELEASING.md, which also covers the binfmt registration the linux/arm64
+# image needs on an amd64 host.
+snapshot: ## rehearse a release locally (needs goreleaser, docker and jq)
 	@command -v goreleaser >/dev/null 2>&1 || { \
 	  echo "goreleaser is not on PATH."; \
 	  echo "  Install it from https://goreleaser.com/install/ — RELEASING.md"; \
@@ -1341,18 +1340,24 @@ snapshot: ## rehearse a release locally (needs goreleaser and docker)
 	} >&2
 	goreleaser check
 	goreleaser release --snapshot --clean --skip=sign
+	$(MAKE) image-context VERSION=v$$(jq -er .version dist/metadata.json)
+	@for platform in $(IMAGE_PLATFORMS); do \
+	  echo "==> image $$platform: crewlet:snapshot-$${platform#*/}"; \
+	  docker buildx build --platform $$platform --load -t crewlet:snapshot-$${platform#*/} \
+	    -f Dockerfile $(IMAGE_CONTEXT) || exit 1; \
+	done
 
-# THE BUILD CONTEXT OF THE IMAGE OF MAIN, which .github/workflows/main-image.yml
-# pushes as ghcr.io/crewlet/crewlet:main. A release's image is goreleaser's
-# (`snapshot` above rehearses it); this one is stamped with a version no tag
-# carries, which neither way goreleaser runs can do, so the build is written
-# out here with .goreleaser.yaml's settings (CGO_ENABLED=0, -trimpath, -s -w,
-# the -X stamp) and staged in the layout its dockers_v2 stages: each binary
-# under its platform, beside the note helper's builds, the license, its
-# notice, both notices files and
-# the git pin and recipe (scripts/git-pin.env, scripts/git.sh) the Dockerfile's
-# git stage builds from — the files .goreleaser.yaml's extra_files names. A
-# change to the release build is a change to both files.
+# THE BUILD CONTEXT OF EVERY ENGINE IMAGE: main's, which
+# .github/workflows/main-image.yml pushes as ghcr.io/crewlet/crewlet:main, a
+# release's, which release.yml pushes by digest and tags once scanned, and the
+# snapshot's. goreleaser builds no image (.goreleaser.yaml says why), so the
+# build is written out here with .goreleaser.yaml's settings (CGO_ENABLED=0,
+# -trimpath, -s -w, the -X stamp): each binary under its platform, beside the
+# note helper's builds, the license, its notice, both notices files and the
+# git pin and recipe (scripts/git-pin.env, scripts/git.sh) the Dockerfile's
+# git stage builds from. A change to the release build is a change to both
+# files; `releasetag verify -image` holds a release's image binaries to
+# goreleaser's byte for byte.
 #
 # VERSION is required, because an unstamped binary reports a module version:
 # a name for a build nobody made. And the binary this host can run is run and
