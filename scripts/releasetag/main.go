@@ -55,6 +55,9 @@
 // byte for byte. -image names their SHA-256 sums as `sha256sum` prints them
 // from the image context's root (`linux/<arch>/crewlet`), and verify holds
 // each linux binary goreleaser built to its sum, and each sum to a binary.
+//
+// Its suite also holds .trivyignore.yaml, the image scan's accepted findings,
+// to their reasons, exact versions and review dates.
 package main
 
 import (

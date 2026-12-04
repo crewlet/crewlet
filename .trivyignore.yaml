@@ -7,6 +7,10 @@
 # and the Dockerfile's apt-get upgrade takes every Debian fix. An unfixed
 # finding is recorded here so a scanner that reports unfixed findings shows it
 # as accepted, with its reason.
+#
+# Every entry has an expired_at, at most 90 days after its assessment: past it
+# Trivy no longer applies the entry, so the finding shows again until it is
+# assessed afresh and the date moved, or the entry removed.
 
 vulnerabilities:
   # cyrus-sasl2 2.1.28+dfsg1-9. Debian 13: no-dsa, to be fixed in a point
@@ -15,6 +19,7 @@ vulnerabilities:
     purls:
       - pkg:deb/debian/libsasl2-2@2.1.28%2Bdfsg1-9
       - pkg:deb/debian/libsasl2-modules-db@2.1.28%2Bdfsg1-9
+    expired_at: 2027-03-04
     statement: >-
       Not affected: the overflow is in the DIGEST-MD5 plugin
       (libdigestmd5.so, package libsasl2-modules), which the image does not
@@ -36,6 +41,7 @@ vulnerabilities:
       - pkg:deb/debian/login@4.16.0-2%2Breally2.41.5-0%2Bdeb13u1
       - pkg:deb/debian/mount@2.41.5-0%2Bdeb13u1
       - pkg:deb/debian/util-linux@2.41.5-0%2Bdeb13u1
+    expired_at: 2027-03-04
     statement: &user-mount >-
       Not reachable: the flaw needs an unprivileged user to mount through a
       setuid mount(8) under an /etc/fstab entry that allows user mounts. The
@@ -44,12 +50,15 @@ vulnerabilities:
       and the image's /etc/fstab has no entries.
   - id: CVE-2026-78409
     purls: *util-linux
+    expired_at: 2027-03-04
     statement: *user-mount
   - id: CVE-2026-78410
     purls: *util-linux
+    expired_at: 2027-03-04
     statement: *user-mount
   - id: CVE-2026-78408
     purls: *util-linux
+    expired_at: 2027-03-04
     statement: >-
       Not reachable: the flaw needs a privileged user to run
       nsenter --join-cgroup against a process an attacker controls. Nothing

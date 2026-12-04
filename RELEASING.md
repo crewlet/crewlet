@@ -448,7 +448,9 @@ release pipeline does when it runs:
 - **No image holds a setuid or setgid file.** The `Dockerfile` strips the
   bits from every file the packages install, and its last `RUN`, after every
   layer that adds files, fails the build on any file that still has one.
-
+- **Every accepted finding has a reason, exact versions and a review date.**
+  `scripts/releasetag`'s suite holds each entry of `.trivyignore.yaml` to a
+  statement, purls with versions and an `expired_at`.
 
 ### What nothing guards — check these by hand
 
@@ -636,7 +638,10 @@ itself, such as a Go toolchain or module to bump.
 
 [`.trivyignore.yaml`](.trivyignore.yaml) records each finding the project has
 assessed and accepts: its reason, and the package versions it was assessed
-against, so a new version of a package is assessed again. The scan reads it.
+against, so a new version of a package is assessed again, and an
+`expired_at` at most 90 days after the assessment. Past that date Trivy no
+longer applies the entry and a scanner shows the finding again: assess it
+afresh and move the date, or remove the entry. The scan reads the file.
 An unfixed finding never fails the scan; it is recorded once assessed, so a
 scanner that reports unfixed findings (a registry's, or one a deployment
 runs) shows it as accepted, with the reason. `crewlet-operator`'s release scans its copy of

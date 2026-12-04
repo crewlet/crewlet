@@ -172,7 +172,7 @@ after a [Trivy](https://trivy.dev) scan of both platforms, by the digest it is
 published at, finds no HIGH or CRITICAL vulnerability that has a fix. The
 findings the project has assessed and accepts are in
 [`.trivyignore.yaml`](https://github.com/crewlet/crewlet/blob/main/.trivyignore.yaml),
-each with its reason; give it to your own scanner
+each with its reason and a review date; give it to your own scanner
 (`trivy image --ignorefile`) to see them as accepted.
 
 Pin the release you run by its tag or digest, never `latest`; which releases
