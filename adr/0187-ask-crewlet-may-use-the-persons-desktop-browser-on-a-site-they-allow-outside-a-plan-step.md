@@ -63,10 +63,11 @@ holds for a browser run holds for it.
   `browser_open` is neither offered nor taken again in that turn, so text a
   page put in the turn cannot keep asking the person.
 - **Text from outside never chooses a site, and asks again.** A turn that
-  has read text the company cannot vouch for (a page, a vendor's answer), or
-  is told a plan such text shaped, may ask only for a site the person's own
-  words in the conversation name: a name they wrote as a site's, on a
-  top-level domain the public suffix list lists, whose registrable domain
+  has read text the company cannot vouch for (a page, a vendor's answer), is
+  told a plan such text shaped, or carries such text in its history (ADR-0186's
+  label, which lasts for the rest of the conversation) may ask only for a site
+  the person's own words in the conversation name: a name they wrote as a
+  site's, on a top-level domain the public suffix list lists, whose registrable domain
   is the site's (`catalog.NamedSite`). A path's segment names no site, and a
   bare name ending in a common file extension (README.md, install.sh) names
   one only with a scheme, a path, a port or an @. A question a card offered
@@ -123,7 +124,11 @@ holds for a browser run holds for it.
   credentials), title and selection ride only while the person keeps the
   composer's "Browser: site" chip on the question; each passes the secret
   pass, is fenced at external trust, and the turn has read a page from its
-  first round, so every site it asks for is marked `untrusted`.
+  first round, so every site it asks for is marked `untrusted`. Its answer
+  records the page as outside text, so the label lasts for the rest of the
+  conversation: a later question is held to the site rule above, and the
+  person's own typed words make only a resume, a check or a stop of a plan
+  they started (ADR-0186).
 - **Working in the page in front.** `browser_use_tab {why}` is offered where
   the app takes it (`desktop_use_tab`), on the same terms as `browser_open`.
   It names no address: the app asks the person to let Ask Crewlet work in the
