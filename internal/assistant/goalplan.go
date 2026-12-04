@@ -511,8 +511,9 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 		return refuse("this turn has read text from outside the company (%s), which never "+
 			"reopens a step; %s", read, press)
 	case told != "":
-		return refuse("a plan this turn was told was written after reading text from outside "+
-			"the company (%s), so no step is reopened from a turn; %s", told, press)
+		return refuse("a plan this turn was told, or an earlier answer it was handed, was "+
+			"written after reading text from outside the company (%s), so no step is reopened "+
+			"from a turn; %s", told, press)
 	}
 	step := catalog.Args(args).String("step")
 	clock := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")

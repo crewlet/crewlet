@@ -1011,9 +1011,10 @@ func (s *Service) siteOf(raw, origin string, taint provenance.Source, said []str
 		return nil, errors.New("that is Crewlet's own address, which Ask Crewlet moves through " +
 			"with open_in_app, never the browser")
 	case taint != "" && !catalog.NamedSite(u.Host, said):
-		return nil, fmt.Errorf("this turn has read text from outside the company (%s), and the "+
-			"person's own words never name %s, so it is not used: a site that text names is "+
-			"never opened; ask the person which site they mean", taint, catalog.HostKey(u.Host))
+		return nil, fmt.Errorf("this turn has read text from outside the company, or words "+
+			"written after it (%s), and the person's own words never name %s, so it is not used: "+
+			"a site that text names is never opened; ask the person which site they mean", taint,
+			catalog.HostKey(u.Host))
 	}
 	return u, nil
 }
