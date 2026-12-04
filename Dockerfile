@@ -120,7 +120,11 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 # tini: the engine spawns process trees, and PID 1 without a reaper collects
 # zombies until the pid table fills — the same reason local.go passes --init
 # to the container sandbox backend.
+# The upgrade: the digest pins the base as it was built, so a Debian security
+# fix published since reaches the image only here; the image scan
+# (RELEASING.md, "The image scan") fails a build that still lacks one.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends ca-certificates libcurl3t64-gnutls tini \
     && rm -rf /var/lib/apt/lists/*
 
