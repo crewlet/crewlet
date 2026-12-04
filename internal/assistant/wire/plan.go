@@ -381,6 +381,12 @@ const PlanRunsByItself = 2
 // (googlecloud.GrantSettle; Google documents 2 and up to 7 minutes).
 const PlanWatchAskAfter = 10 * time.Minute
 
+// PlanCheckGap is the least time between two runs of one step's check by one
+// person: a vendor probe spends the integration's allowance, and a second
+// check inside it answers what the first did. The dashboard's runner takes a
+// check this recent as the step's state before it starts a browser run.
+const PlanCheckGap = 10 * time.Second
+
 // PlanSetupIntegration is [PlanCard.Setup] for an integration.
 const PlanSetupIntegration = "integration"
 

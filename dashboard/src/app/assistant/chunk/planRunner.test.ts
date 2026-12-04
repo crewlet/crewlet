@@ -4,16 +4,23 @@
  */
 
 import { afterEach, expect, test } from "vitest";
-import { ASSISTANT_PLAN_WATCH_ASK_AFTER_MS, type AssistantPlanStep } from "~/contract/assistant.ts";
+import {
+  ASSISTANT_PLAN_CHECK_GAP_MS,
+  ASSISTANT_PLAN_WATCH_ASK_AFTER_MS,
+  type AssistantPlanStep,
+} from "~/contract/assistant.ts";
 import type { HandedFile } from "~/lib/desktop/handoff.ts";
 import {
   arm,
   armed,
+  checkedHere,
+  checkedWithinGap,
   claim,
   claimReread,
   failedOf,
   guideAct,
   mayRun,
+  noteChecked,
   noteFailed,
   noteSaved,
   noteWatching,
@@ -25,6 +32,7 @@ import {
   roundOf,
   runnerAct,
   runnerVersion,
+  runsAfterCheck,
   savedHere,
   sawDone,
   sawMarked,
@@ -74,6 +82,7 @@ const facts = (over: Partial<StepFacts> = {}): StepFacts => ({
   listed: true,
   saved: false,
   watchedOut: false,
+  checkedNow: false,
   ...over,
 });
 
@@ -90,7 +99,9 @@ const facts = (over: Partial<StepFacts> = {}): StepFacts => ({
 // out of reach, and this fails.
 test("the runner works each step, watches it, or says why it waits", () => {
   const outside = step({ kind: "outside", watch: "check", field: "reader" });
-  expect(runnerAct(outside, facts({ inReach: true }))).toEqual({ kind: "browser" });
+  expect(runnerAct(outside, facts({ inReach: true, checkedNow: true }))).toEqual({
+    kind: "browser",
+  });
   expect(runnerAct(outside, facts())).toEqual({ kind: "watch", by: "check" });
   const ran = {
     ...outside,
@@ -106,7 +117,9 @@ test("the runner works each step, watches it, or says why it waits", () => {
   const already = { ...ran, run: { ...ran.run, outcome: "already" as const } };
   expect(runnerAct(already, facts({ inReach: true }))).toEqual({ kind: "watch", by: "check" });
   const undone = { ...ran, run: { ...ran.run, outcome: "not_done" as const } };
-  expect(runnerAct(undone, facts({ inReach: true }))).toEqual({ kind: "browser" });
+  expect(runnerAct(undone, facts({ inReach: true, checkedNow: true }))).toEqual({
+    kind: "browser",
+  });
 
   const key = step({ watch: "read" });
   expect(runnerAct(key, facts({ held: file("app"), identity }))).toEqual({
@@ -155,6 +168,63 @@ test("the runner works each step, watches it, or says why it waits", () => {
     kind: "watch",
     by: "read",
   });
+});
+
+// CHECKED BEFORE ITS RUN (ADR-0186): a vendor step its own check reads is
+// checked before its browser run, unless a check read it within the engine's
+// gap; one the check reads on its way at the vendor is watched, never run,
+// and one it reads done starts nothing. The check and the run it lets start
+// are one press's action: the check keeps the press's ask for the run, once,
+// and a check that leaves nothing to do spends it. Mutation: start the run
+// without the check, run a step on its way, let the check spend the press
+// its run needs, or leave a press unspent by a check that ran nothing, and
+// this fails.
+test("a vendor step its check reads is checked before its browser run", () => {
+  const now = Date.parse("2026-12-01T09:00:00Z");
+  const outside = step({ kind: "outside", watch: "check" });
+  expect(runnerAct(outside, facts({ inReach: true }))).toEqual({ kind: "check" });
+  expect(roundOf({ kind: "check" })).toBe("check");
+  const read = (outcome: "missing" | "pending", ago: number): AssistantPlanStep => ({
+    ...outside,
+    state: outcome === "missing" ? "failed" : "checking",
+    check: { outcome, said: "", at: new Date(now - ago).toISOString() },
+  });
+  const missing = read("missing", 2_000);
+  expect(checkedWithinGap(missing, now)).toBe(true);
+  expect(checkedWithinGap(read("missing", ASSISTANT_PLAN_CHECK_GAP_MS), now)).toBe(false);
+  expect(checkedWithinGap(outside, now)).toBe(false);
+  expect(runnerAct(missing, facts({ inReach: true, checkedNow: true }))).toEqual({
+    kind: "browser",
+  });
+  expect(runsAfterCheck(missing)).toBe(true);
+  // ON ITS WAY AT THE VENDOR, or done: no run follows.
+  const pending = read("pending", 2_000);
+  expect(runnerAct(pending, facts({ inReach: true, checkedNow: true }))).toEqual({
+    kind: "watch",
+    by: "check",
+  });
+  expect(runsAfterCheck(pending)).toBe(false);
+  expect(runsAfterCheck({ ...missing, state: "done" })).toBe(false);
+  // A STEP NO CHECK READS starts its run at once.
+  expect(runnerAct(step({ kind: "outside" }), facts({ inReach: true }))).toEqual({
+    kind: "browser",
+  });
+
+  // ONE PRESS: on a step held for it, the check keeps its ask for the run.
+  arm("p", { own: ["s"] });
+  expect(claim("p", "s", true, "check")).toBe(true);
+  expect(checkedHere("p", "s")).toBe(false);
+  noteChecked("p", "s", true);
+  expect(checkedHere("p", "s")).toBe(true);
+  expect(claim("p", "s", true, "")).toBe(true);
+  expect(claim("p", "s", true, "")).toBe(false);
+  // A CHECK THAT LEAVES NOTHING TO DO spends the press, and a press asks anew.
+  arm("p", { own: ["s"] });
+  expect(checkedHere("p", "s")).toBe(false);
+  expect(claim("p", "s", true, "check")).toBe(true);
+  noteChecked("p", "s", false);
+  expect(checkedHere("p", "s")).toBe(false);
+  expect(mayRun("p", "s", true, "")).toBe(false);
 });
 
 /** Every shape of step a plan draws, by its kind, words, check, run and key. */

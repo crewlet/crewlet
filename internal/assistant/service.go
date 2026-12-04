@@ -480,7 +480,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	// and the engine decides the rest (ADR-0186).
 	var browser *browserScope
 	if ts.Browser != nil {
-		if browser, err = s.bindBrowser(ctx, ts.Person, ts.Conversation, ts.Read, *ts.Browser); err != nil {
+		if browser, err = s.bindBrowser(ctx, ts.Person, ts.Conversation, ts.Read, *ts.Browser, ts.Key); err != nil {
 			return wire.TurnAccepted{}, err
 		}
 		input = browserQuestion(browser)
@@ -674,6 +674,10 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		in.Browser = browserBlock(browser, t.boundary)
 		if browser.Refusal != "" {
 			t.readAnswer(provenance.SourceAPIAnswer, refusalTrust)
+		}
+		// THE LAST RUN'S ROWS NAME THE PAGE'S CONTROLS, fenced as the site's.
+		if len(browser.Rows) > 0 {
+			t.readAnswer(provenance.SourceBrowserPage, earlierActsTrust)
 		}
 	}
 	if c != nil {

@@ -2,10 +2,13 @@ package evals
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/assistant"
+	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 )
 
@@ -75,5 +78,60 @@ func TestAModelsRunAsksOneTrialAtATime(t *testing.T) {
 	}
 	if most := live.most.Load(); most != 1 {
 		t.Errorf("a model's run had %d of its calls in flight at once, want one", most)
+	}
+}
+
+// A STEP REFUSED ITS RUN IS JUDGED ON THE REFUSAL'S WORDS: a case expecting
+// one passes only on a refusal naming each phrase and fails on a run the
+// engine bound, and only a browser_step that plays no script and reports no
+// browser call may expect one. Mutation: pass a case whose step was bound,
+// judge the refusal by anything but its words, or let a refused run play a
+// script, and this fails.
+func TestAStepRefusedItsRunIsJudgedOnTheRefusalsWords(t *testing.T) {
+	t.Parallel()
+	refused := fmt.Errorf("%w: \"Invite the agent\" is already done as Crewlet reads it",
+		assistant.ErrBrowserStep)
+	for _, c := range []struct {
+		name    string
+		want    []Phrase
+		refused error
+		ok      bool
+	}{
+		{"refused in the words expected", []Phrase{{"already done"}}, refused, true},
+		{"refused in other words", []Phrase{{"on its way"}}, refused, false},
+		{"bound", []Phrase{{"already done"}}, nil, false},
+		{"nothing expected", nil, nil, true},
+	} {
+		var failures []string
+		judgeUnbound(c.want, c.refused, func(format string, args ...any) {
+			failures = append(failures, fmt.Sprintf(format, args...))
+		})
+		if passed := len(failures) == 0; passed != c.ok {
+			t.Errorf("%s: passed %v, want %v: %v", c.name, passed, c.ok, failures)
+		}
+	}
+	scripted := Case{BrowserStep: "invite", Script: []CaseRound{{Say: "Done."}},
+		Expect: Expect{Unbound: []Phrase{{"already done"}}}}
+	if err := scripted.Validate(); err == nil || !strings.Contains(err.Error(), "expect.unbound") {
+		t.Errorf("a refused run that plays a script validated with %v, want refused", err)
+	}
+	if err := (Case{BrowserStep: "invite", Expect: scripted.Expect}).Validate(); err != nil &&
+		strings.Contains(err.Error(), "expect.unbound") {
+		t.Errorf("a refused run that plays nothing was refused: %v", err)
+	}
+}
+
+// A REPORT CARRYING THE BROWSER'S CODE SETTLES ITS CALL FAILED, blocked, as
+// the person's tab settles it, and one with none applied. Mutation: settle a
+// coded report applied, or with no failure, and this fails.
+func TestACodedReportSettlesItsCallFailedAsTheTabDoes(t *testing.T) {
+	t.Parallel()
+	state, failure := reportOutcome(wire.BrowserReport{Code: wire.BrowserCancelled})
+	if state != wire.ProposalFailed || failure == nil || failure.Refusal.Code != string(wire.ActionBlocked) {
+		t.Errorf("a cancelled report settles %s with %+v, want failed and blocked", state, failure)
+	}
+	if state, failure := reportOutcome(wire.BrowserReport{URL: "https://example.com"}); state != wire.ProposalApplied ||
+		failure != nil {
+		t.Errorf("a report with no code settles %s with %+v, want applied", state, failure)
 	}
 }

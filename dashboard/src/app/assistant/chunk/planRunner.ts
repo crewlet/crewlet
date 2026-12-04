@@ -26,6 +26,14 @@
  * agent's identity it read again at the vendor, so a card drawn again never
  * asks the vendor, or the person's step-up, a second time without a press.
  *
+ * CHECKED BEFORE ITS RUN: a vendor step its own check reads is checked first,
+ * unless a check read it within [ASSISTANT_PLAN_CHECK_GAP_MS], so a step done
+ * since (by hand, or by an earlier run) asks the person nothing, and one on its
+ * way at the vendor is watched; the engine checks it again before it binds a
+ * run. The check and the run it lets start are one press's action: the check
+ * keeps the press's ask for the run, which starts as any act does, held by
+ * every gate the runner holds an act to.
+ *
  * EVERY WATCH HAS AN EXIT: a step whose finished browser run a check since
  * reads missing is run once more by itself, then asked about; one no check
  * confirms within [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS] is asked about. Ask
@@ -35,11 +43,13 @@
  */
 
 import {
+  ASSISTANT_PLAN_CHECK_GAP_MS,
   ASSISTANT_PLAN_RUNS_BY_ITSELF,
   ASSISTANT_PLAN_WATCH_ASK_AFTER_MS,
   type AssistantPlanBrowserIdentity,
   type AssistantPlanRun,
   type AssistantPlanStep,
+  type AssistantPlanStepState,
 } from "~/contract/assistant.ts";
 import type { HandedFile } from "~/lib/desktop/handoff.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
@@ -60,6 +70,8 @@ export type WayOut = "open" | "show_field" | "check" | "done";
 export type RunnerAct =
   // `again` is the finished run a check since refuted, which this one follows.
   | { kind: "browser"; again?: string }
+  // A VENDOR STEP ITS OWN CHECK READS, checked before its browser run starts.
+  | { kind: "check" }
   | { kind: "save_key"; file: HandedFile; identity: AssistantPlanBrowserIdentity }
   | { kind: "prepare" }
   | { kind: "fill" }
@@ -92,11 +104,12 @@ export type AskAbout = "missing" | "unconfirmed";
 /** The kinds that run once a press; the others wait, or watch on a schedule. */
 export type OneShot = Extract<
   RunnerAct,
-  { kind: "browser" | "save_key" | "prepare" | "fill" | "ask" }
+  { kind: "browser" | "check" | "save_key" | "prepare" | "fill" | "ask" }
 >;
 
 const ONE_SHOT: ReadonlySet<RunnerAct["kind"]> = new Set([
   "browser",
+  "check",
   "save_key",
   "prepare",
   "fill",
@@ -140,6 +153,12 @@ export interface StepFacts {
   saved: boolean;
   /** The runner has watched the step for [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS] with nothing confirming it. */
   watchedOut: boolean;
+  /**
+   * The step's own check read it within [ASSISTANT_PLAN_CHECK_GAP_MS]
+   * ([checkedWithinGap]), or this view's check before its run left it to do
+   * since a press asked for it ([checkedHere]).
+   */
+  checkedNow: boolean;
 }
 
 /**
@@ -163,6 +182,31 @@ export function refuted(step: AssistantPlanStep): boolean {
   );
 }
 
+/**
+ * Whether `step`'s own check read it within [ASSISTANT_PLAN_CHECK_GAP_MS] of
+ * `now`: that reading is the step's state, and the engine checks it no sooner.
+ */
+export function checkedWithinGap(step: AssistantPlanStep, now: number): boolean {
+  const at = Date.parse(step.check?.at ?? "");
+  return Number.isFinite(at) && now - at < ASSISTANT_PLAN_CHECK_GAP_MS;
+}
+
+/**
+ * Whether the browser run starts after the check before it answered `step`:
+ * never where it reads the step done, or on its way at the vendor, which the
+ * engine binds no run to either.
+ */
+export function runsAfterCheck(step: AssistantPlanStep): boolean {
+  return !FINISHED.has(step.state) && step.check?.outcome !== "pending";
+}
+
+/** The states of a step that is over: its body folds behind its title, and no run follows. */
+export const FINISHED: ReadonlySet<AssistantPlanStepState> = new Set([
+  "done",
+  "not_needed",
+  "skipped",
+]);
+
 /** What a watched step's run or change is, which its watch and its question follow. */
 function followed(step: AssistantPlanStep): string {
   return step.run?.turn_id ?? step.change?.proposal_id ?? "";
@@ -183,10 +227,10 @@ function watched(
 }
 
 /**
- * What the runner does on `step` (ADR-0186): its browser run until one did it,
- * then its check, or for a step Crewlet reads, its identity read again; a key
- * the app holds saved; a change prepared (or a setup form's filled), then
- * approved by the person; a step in Crewlet that needs choices asked of Ask
+ * What the runner does on `step` (ADR-0186): its check, then its browser run
+ * until one did it, then its check again, or for a step Crewlet reads, its
+ * identity read again; a key the app holds saved; a change prepared (or a
+ * setup form's filled), then approved by the person; a step in Crewlet that needs choices asked of Ask
  * Crewlet; a step the plan sees done watched. Only a step that truly needs
  * the person waits, saying why: a value only they hold, a sign-in, another
  * integration's own setup, a step at a vendor no browser here reaches.
@@ -195,7 +239,11 @@ export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct {
   const by = step.watch === "read" ? "read" : "check";
   switch (step.kind) {
     case "outside":
-      if (at.inReach && !ranItsStep(step.run)) return { kind: "browser" };
+      if (at.inReach && !ranItsStep(step.run)) {
+        // CHECKED BEFORE ITS RUN: on its way at the vendor, it is watched.
+        if (step.check?.outcome === "pending") return watched(step, at, { kind: "watch", by });
+        return step.watch === "check" && !at.checkedNow ? { kind: "check" } : { kind: "browser" };
+      }
       // A RUN A CHECK SINCE REFUTED runs once more by itself, then is asked
       // about; one no check refuted stands, and is confirmed, never run again.
       if (refuted(step)) {
@@ -322,9 +370,13 @@ export function watchedLong(looks: number): boolean {
  */
 export function roundOf(act: OneShot): string {
   if (act.kind === "browser") return act.again ?? "";
+  if (act.kind === "check") return CHECK_ROUND;
   if (act.kind === "ask") return act.after ?? "";
   return "";
 }
+
+/** The round of a check before a step's run, apart from the run's own ("") it lets start. */
+const CHECK_ROUND = "check";
 
 /** The key a step's watch is timed by: the step and the run or change it follows. */
 export function watchKey(step: AssistantPlanStep): string {
@@ -362,6 +414,8 @@ interface Runs {
   busy: Map<string, string>;
   /** When this view started watching each step, by [watchKey]. */
   watching: Map<string, number>;
+  /** The steps whose check before their run left them to do, since a press asked for them. */
+  checked: Set<string>;
 }
 
 const ranKey = (step: string, round: string) => `${step}\u0000${round}`;
@@ -386,6 +440,7 @@ function runsOf(plan: string): Runs {
       failed: new Map(),
       busy: new Map(),
       watching: new Map(),
+      checked: new Set(),
     };
     plans.set(plan, r);
   }
@@ -417,6 +472,7 @@ export function arm(
       for (const key of r.ran) if (key.startsWith(ranKey(step, ""))) r.ran.delete(key);
       r.failed.delete(step);
       r.held.delete(step);
+      r.checked.delete(step);
       forgetSaved(plan, step);
       if (how === "own") r.marked.delete(step);
       r.asked.set(step, how);
@@ -510,10 +566,29 @@ export function claim(plan: string, step: string, waits: boolean, round = ""): b
   if (!mayRun(plan, step, waits, round)) return false;
   const r = runsOf(plan);
   r.ran.add(ranKey(step, round));
-  r.asked.delete(step);
+  // A CHECK BEFORE A RUN keeps the press's ask for the run it lets start ([noteChecked]).
+  if (round !== CHECK_ROUND) r.asked.delete(step);
   r.failed.delete(step);
   changed();
   return true;
+}
+
+/**
+ * The check before `step`'s run answered: where it left the step to do
+ * (`runs`), the run is the press's next act on the step, whatever age the
+ * plan drawn gives the check; otherwise (done, on its way, or refused) the
+ * press is spent, and the step waits on another.
+ */
+export function noteChecked(plan: string, step: string, runs: boolean): void {
+  const r = runsOf(plan);
+  if (runs) r.checked.add(step);
+  else r.asked.delete(step);
+  changed();
+}
+
+/** Whether this view's check before `step`'s run left it to do since a press asked for it. */
+export function checkedHere(plan: string, step: string): boolean {
+  return plans.get(plan)?.checked.has(step) ?? false;
 }
 
 /** Say why `step`'s action did not finish; null clears it. */
