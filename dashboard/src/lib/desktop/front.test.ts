@@ -37,8 +37,9 @@ test("a read of the browser's state keeps whether Ask Crewlet works there", () =
 });
 
 // A SITE IS NAMED ONLY FOR A WEB PAGE THE APP SHOWS: a closed browser, a page
-// it withholds or anything but http or https names none. Mutation: take the
-// host of any address, and a file or extension page is named.
+// it withholds, anything but http or https, or a host past the engine's bound
+// names none. Mutation: take the host of any address, and a file or extension
+// page is named, or a long host costs the person their question.
 test("the site in front is named only for a web page the app shows", () => {
   expect(frontSite()).toBeNull();
   noteFront({ open: true, url: "https://Docs.Example.com.:8443/a", title: "", scopeId: null });
@@ -50,6 +51,11 @@ test("the site in front is named only for a web page the app shows", () => {
   noteFront({ open: false, url: "https://example.com/", title: "", scopeId: null });
   expect(frontSite()).toBeNull();
   noteFront({ open: true, url: null, title: null, scopeId: null });
+  expect(frontSite()).toBeNull();
+  // PAST A DNS NAME'S BOUND the engine refuses a site, so none is named.
+  const label = "a".repeat(63);
+  const long = `${label}.${label}.${label}.${label}.example`;
+  noteFront({ open: true, url: `https://${long}/`, title: "", scopeId: null });
   expect(frontSite()).toBeNull();
 });
 

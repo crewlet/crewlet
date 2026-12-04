@@ -105,6 +105,9 @@ export const ASSISTANT_BROWSER_OUTLINE_MAX_BYTES = 16384;
 /** The most tabs the desktop browser holds, and a report lists (`wire.BrowserMaxTabs`). */
 export const ASSISTANT_BROWSER_MAX_TABS = 8;
 
+/** The longest site a question's browser context names, in bytes: a DNS name's bound (`wire.BrowserSiteMaxBytes`). */
+export const ASSISTANT_BROWSER_SITE_MAX_BYTES = 253;
+
 /** The longest page address a question's browser context carries, in bytes (`wire.BrowserPageURLMaxBytes`). */
 export const ASSISTANT_BROWSER_PAGE_URL_MAX_BYTES = 2048;
 

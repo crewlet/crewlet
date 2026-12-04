@@ -10,6 +10,8 @@
  * (`app/assistant/chunk/browserContext.ts`).
  */
 
+import { ASSISTANT_BROWSER_SITE_MAX_BYTES } from "~/contract/assistant.ts";
+import { bytesOf } from "~/lib/clip.ts";
 import type { BrowserState, EventPayloads } from "./bridge.ts";
 
 /** The tab in front as the app last showed it. */
@@ -76,9 +78,14 @@ export function bareAddress(raw: string): string | null {
   }
 }
 
-/** The site of the page in front while the app shows it, or null. */
+/**
+ * The site of the page in front while the app shows it, or null. A host past
+ * the engine's bound for a site is named nowhere, so it never costs the
+ * person their question.
+ */
 export function frontSite(): string | null {
-  return front?.open && front.url !== null ? hostKey(front.url, true) : null;
+  const site = front?.open && front.url !== null ? hostKey(front.url, true) : null;
+  return site !== null && bytesOf(site) <= ASSISTANT_BROWSER_SITE_MAX_BYTES ? site : null;
 }
 
 /** Test seam: nothing shown, nobody listening. */

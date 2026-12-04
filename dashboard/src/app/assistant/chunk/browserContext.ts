@@ -24,7 +24,7 @@ import {
 import { bytesOf, clipUtf8 } from "~/lib/clip.ts";
 import type { BrowserSnapshot } from "~/lib/desktop/bridge.ts";
 import { hasDesktop, invokeDesktop } from "~/lib/desktop/desktop.ts";
-import { bareAddress, frontTab, hostKey, type FrontTab } from "~/lib/desktop/front.ts";
+import { bareAddress, frontSite, frontTab, hostKey, type FrontTab } from "~/lib/desktop/front.ts";
 
 /**
  * How long a question waits for the page's selection before it goes without
@@ -50,7 +50,7 @@ export async function browserContextNow(
 ): Promise<AssistantBrowserContext | null> {
   const now = frontTab();
   if (now === null) return null;
-  const site = now.open && now.url !== null ? hostKey(now.url, true) : null;
+  const site = frontSite();
   const context: AssistantBrowserContext = {
     open: now.open,
     ...(site !== null ? { site } : {}),
