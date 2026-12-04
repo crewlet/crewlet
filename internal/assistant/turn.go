@@ -89,7 +89,9 @@ type turn struct {
 	narrated int
 	// anchor is the turn's newest assistant message, the one a card shown
 	// now hangs on: uuid.Nil until the turn has one ([turn.emitCard]).
-	anchor uuid.UUID
+	// anchored is the outside source it was recorded under.
+	anchor   uuid.UUID
+	anchored provenance.Source
 	// apps are the apps the turn has read through, across its segments
 	// ([turn.used]).
 	apps map[string]struct{}
@@ -332,6 +334,11 @@ func (t *turn) taintedBy(outside, page provenance.Source) {
 func (t *turn) taint() provenance.Source {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.taintLocked()
+}
+
+// taintLocked is [turn.taint] under t.mu.
+func (t *turn) taintLocked() provenance.Source {
 	return cmp.Or(t.pageRead, t.outside, t.told)
 }
 
@@ -461,16 +468,19 @@ func (t *turn) drawCard(ctx context.Context, card wire.Card, apps []string) erro
 	n := t.cards
 	t.linkedByLocked(card)
 	t.cardsOfStepLocked(card)
-	message, opened := t.anchor, false
-	if message == uuid.Nil {
+	// A CARD DRAWN AFTER OUTSIDE TEXT the anchor's answer was recorded
+	// before hangs on a new answer recorded under it, so the history that
+	// carries the card names that text ([historyTaint]).
+	message, opened, outside := t.anchor, false, t.taintLocked()
+	if message == uuid.Nil || t.anchored != outside {
 		t.messages++
 		message, opened = assistantdomain.MessageID(t.id, t.messages), true
-		t.anchor = message
+		t.anchor, t.anchored = message, outside
 	}
 	t.mu.Unlock()
 	if opened {
 		t.emit(wire.Frame{Kind: wire.EventDelta, Delta: &wire.DeltaEvent{MessageID: message}})
-		t.recordReply(ctx, message, "")
+		t.recordReply(ctx, message, "", outside)
 	}
 	id := assistantdomain.CardID(t.id, n)
 	if card.Type == wire.CardTable && card.Table != nil {
@@ -547,13 +557,14 @@ func (t *turn) onProgress(res toolloop.Result) {
 	}
 	var deltas []wire.DeltaEvent
 	var commits []reply
+	outside := t.taintLocked()
 	for ; t.narrated < len(res.Narration); t.narrated++ {
 		n := res.Narration[t.narrated]
 		r := t.replyLocked(n.Round)
 		deltas = r.draw(deltas, strings.TrimSpace(redact.Secrets(n.Content)))
 		r.committed = true
 		if r.drawn != "" {
-			t.anchor = r.id
+			t.anchor, t.anchored = r.id, outside
 			commits = append(commits, *r)
 		}
 	}
@@ -580,7 +591,7 @@ func (t *turn) onProgress(res toolloop.Result) {
 		t.emit(wire.Frame{Kind: wire.EventDelta, Delta: &d})
 	}
 	for _, r := range commits {
-		t.recordReply(t.ctx, r.id, r.drawn)
+		t.recordReply(t.ctx, r.id, r.drawn, outside)
 	}
 }
 
@@ -615,12 +626,12 @@ func (r *reply) draw(deltas []wire.DeltaEvent, want string) []wire.DeltaEvent {
 }
 
 // recordReply records one of the turn's answer messages, cut to
-// [MessageMaxBytes].
-func (t *turn) recordReply(ctx context.Context, id uuid.UUID, text string) {
+// [MessageMaxBytes], as written after outside, the turn's taint when it was.
+func (t *turn) recordReply(ctx context.Context, id uuid.UUID, text string, outside provenance.Source) {
 	if len(text) > MessageMaxBytes {
 		text = textcut.Within(text, MessageMaxBytes)
 	}
-	apps, outside := t.appsNow(), t.taint()
+	apps := t.appsNow()
 	t.record(ctx, "answer", func(ctx context.Context, w Write) error {
 		return t.svc.records.RecordMessage(ctx, w.Step("message", id.String()), t.id,
 			assistantdomain.NewMessage{ID: id, Role: wire.RoleAssistant, Text: text, Apps: apps,
@@ -953,8 +964,10 @@ type parked struct {
 	Count    int    `json:"message_count"`
 	Boundary string `json:"boundary"`
 	// Anchor is the turn's newest assistant message, which a resumed
-	// segment's first cards hang on; empty for none.
-	Anchor string `json:"anchor,omitempty"`
+	// segment's first cards hang on; empty for none. Anchored is the
+	// outside source it was recorded under.
+	Anchor   string `json:"anchor,omitempty"`
+	Anchored string `json:"anchored,omitempty"`
 	// Apps are the apps the loop read through: a person who no longer
 	// holds one is never handed its answers back ([Service.Carries]).
 	Apps []string `json:"apps,omitempty"`
@@ -1015,7 +1028,7 @@ func (t *turn) park(ctx context.Context, res *toolloop.Result) error {
 		Browser: t.browser, BrowserCalls: t.browserCalls, DesktopOpen: t.desktopOpen,
 		Origin: t.origin, Opening: t.opening, Declined: t.declined}
 	if t.anchor != uuid.Nil {
-		keep.Anchor = t.anchor.String()
+		keep.Anchor, keep.Anchored = t.anchor.String(), string(t.anchored)
 	}
 	for app := range t.apps {
 		keep.Apps = append(keep.Apps, app)

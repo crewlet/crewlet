@@ -164,7 +164,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	// its calls.
 	t.finished = keep.Steps
 	if anchor, err := uuid.Parse(keep.Anchor); err == nil {
-		t.anchor = anchor
+		t.anchor, t.anchored = anchor, provenance.Source(keep.Anchored)
 	}
 	t.used(keep.Apps)
 	// THE TAINT RIDES THE PARK, and what the decision hands the model taints

@@ -14,12 +14,21 @@ import (
 // readOutside is a round that reads text from outside the company.
 var readOutside = evals.Call("x1", catalog.ReadAPITool, map[string]any{"route": "GET /executors"})
 
+// lookFirst is a round whose prose is written before any read, with a call
+// that reads nothing, so its answer is recorded clean.
+func lookFirst() evals.Round {
+	r := evals.Call("o1", catalog.OpenOutsideTool, home)
+	r.Text = "Here is GitHub."
+	return r
+}
+
 // WORDS A HISTORY CARRIES AFTER OUTSIDE TEXT NEVER START A PLAN (ADR-0186): an
-// earlier answer written after a read of outside text, or a run's closing
-// words in the browser, ride the next question's history, so that question,
-// typed and from the desktop app, still waits for the person's press.
-// Mutation: drop historyTaint from the start of a turn, and each case starts
-// the plan.
+// earlier answer written after a read of outside text, a card drawn after one
+// on an answer written before it, or a run's closing words in the browser,
+// ride the next question's history, so that question, typed and from the
+// desktop app, still waits for the person's press. Mutation: drop
+// historyTaint from the start of a turn, or hang a card on an answer recorded
+// before the read, and a case starts the plan.
 func TestWordsTheHistoryCarriesAfterOutsideTextNeverStartAPlan(t *testing.T) {
 	t.Parallel()
 	plan := []evals.Round{evals.Call("p1", catalog.StartPlanTool, githubPlan(true)),
@@ -32,6 +41,15 @@ func TestWordsTheHistoryCarriesAfterOutsideTextNeverStartAPlan(t *testing.T) {
 			evals.Say("Nothing is running.")}, plan...),
 			earlier: func(t *testing.T, f *assistanttest.Rig) {
 				accepted, err := askFrom(f, "first", "What is running?", true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.Follow(accepted.TurnID, 0)
+			}},
+		"a change proposed after a read": {rounds: append([]evals.Round{lookFirst(), readOutside,
+			evals.Call("t1", catalog.CreateTaskTool, map[string]any{"title": "Follow it up"})}, plan...),
+			earlier: func(t *testing.T, f *assistanttest.Rig) {
+				accepted, err := askFrom(f, "first", "Look at GitHub, then file a follow-up", true)
 				if err != nil {
 					t.Fatal(err)
 				}
