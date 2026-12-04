@@ -16,19 +16,26 @@ import {
 
 afterEach(() => resetFrontForTest());
 
-// WORKING IS WHAT THE LAST EVENT SAID: a read of the browser's state names no
-// scope, so it keeps what the last event said rather than ending it. Mutation:
-// read a state as nobody working, and a question reads a page Ask Crewlet
-// works in.
-test("a read of the browser's state keeps whether Ask Crewlet works there", () => {
+// WORKING IS WHAT THE APP LAST SAID: an older app's read of the browser's
+// state names no scope, so it keeps what the last event said rather than
+// ending it. Mutation: read such a state as nobody working, and a question
+// reads a page Ask Crewlet works in.
+test("an older app's read of the browser's state keeps whether Ask Crewlet works there", () => {
   const heard = vi.fn();
   onFront(heard);
-  noteFront({ open: true, url: "https://example.com/", title: "E", scopeId: "scope-1" });
+  noteFront({
+    open: true,
+    url: "https://example.com/",
+    title: "E",
+    scopeId: "scope-1",
+    tabId: "t",
+  });
   noteFront({ open: true, url: "https://example.com/b", title: "B" });
   expect(frontTab()).toEqual({
     open: true,
     url: "https://example.com/b",
     title: "B",
+    tabId: null,
     working: true,
   });
   noteFront({ open: true, url: "https://example.com/b", title: "B", scopeId: null });

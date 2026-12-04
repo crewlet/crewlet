@@ -80,6 +80,14 @@ func (r *runTabs) answered(call string, read bool, id *uuid.UUID, address string
 	return h
 }
 
+// gone says whether handle's tab is missing from listed, the app's list of
+// the tabs the run may use: closed, or on a site it may no longer read, so a
+// read of it is refused. A handle the run never gave is not gone.
+func (r *runTabs) gone(handle string, listed []wire.BrowserTab) bool {
+	i := r.index(handle)
+	return i >= 0 && !slices.ContainsFunc(listed, func(t wire.BrowserTab) bool { return t.ID == r.Seen[i].ID })
+}
+
 // index is handle's place in Seen, -1 for a handle the run never gave.
 func (r *runTabs) index(handle string) int {
 	n, err := strconv.Atoi(strings.TrimPrefix(handle, "t"))

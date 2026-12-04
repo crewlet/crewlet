@@ -272,6 +272,76 @@ func TestAnUnconfirmedActInATabWaitsForAReadOfThatTab(t *testing.T) {
 	}
 }
 
+// AN UNCONFIRMED ACT IN A TAB THAT CLOSED HOLDS NO OTHER TAB: once a list of
+// the tabs no longer shows its tab, nothing is left to read there, so the
+// model is told the act may have been taken and an act in another tab goes
+// on; while the list still shows it, the wait stands. Mutation: keep the wait
+// past a list without its tab, and every later act in the turn is refused.
+func TestAnUnconfirmedActInATabThatClosedHoldsNoOtherTab(t *testing.T) {
+	t.Parallel()
+	f := siteRig(t, openDocs(),
+		evals.Call("l1", catalog.BrowserTabsTool, map[string]any{}),
+		typeFrom("a1", "t2", ""),
+		evals.Call("l2", catalog.BrowserTabsTool, map[string]any{}),
+		typeFrom("a2", "t1", ""),
+		evals.Call("l3", catalog.BrowserTabsTool, map[string]any{}),
+		typeFrom("a3", "t1", ""),
+		evals.Say("Done."))
+	accepted, _ := askTabs(t, f, "closed", "fill in the shop's form", true)
+	docs, shop := uuid.New(), uuid.New()
+	both := []wire.BrowserTab{{ID: docs, URL: "https://docs.example.com/"},
+		{ID: shop, URL: "https://shop.example.com/form"}}
+	allowedIn(t, f, accepted.TurnID, docs)
+	resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied, &wire.BrowserReport{Tabs: both}, nil)
+	resumeBrowser(t, f, accepted.TurnID, wire.ProposalFailed,
+		&wire.BrowserReport{Code: wire.BrowserFailed, TabID: &shop}, nil)
+	resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied, &wire.BrowserReport{Tabs: both}, nil)
+	if held, _ := lastToolAnswer(f, "a2"); !held.Failed || !strings.Contains(held.Content, "read tab t2") {
+		t.Errorf("an act while the unconfirmed act's tab is still listed answered %+v, want it refused", held)
+	}
+	after := resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied,
+		&wire.BrowserReport{Tabs: both[:1]}, nil)
+	if listed, _ := lastToolAnswer(f, "l3"); !strings.Contains(listed.Content,
+		"Tab t2, where your last act was never confirmed, is not among them") {
+		t.Errorf("a list without the unconfirmed act's tab was told %q, want that act may have been taken",
+			listed.Content)
+	}
+	acts := browserSent(t, after, wire.BrowserAct)
+	if len(acts) != 1 || acts[0]["tabId"] != docs.String() {
+		t.Errorf("the acts sent after the tab closed were %+v, want one, in tab %s", acts, docs)
+	}
+}
+
+// A READ PAST THE RUN'S HANDLES IS NO LOOK AT ANOTHER TAB: a tab the run has
+// no handle for is not the tab an unconfirmed act was in, so a read of it
+// leaves that act's wait standing. Mutation: clear the wait on a read of a
+// tab with no handle, and an act runs before its tab was looked at.
+func TestAReadPastTheRunsHandlesIsNoLookAtAnotherTab(t *testing.T) {
+	t.Parallel()
+	f := siteRig(t, openDocs(),
+		evals.Call("l1", catalog.BrowserTabsTool, map[string]any{}),
+		typeFrom("a1", "t2", ""),
+		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
+		typeFrom("a2", "t1", ""),
+		evals.Say("Waiting."))
+	accepted, _ := askTabs(t, f, "past", "fill in the shop's form", true)
+	docs, shop := uuid.New(), uuid.New()
+	listed := []wire.BrowserTab{{ID: docs, URL: "https://docs.example.com/"},
+		{ID: shop, URL: "https://shop.example.com/form"}}
+	for len(listed) < wire.BrowserMaxTabs {
+		listed = append(listed, wire.BrowserTab{ID: uuid.New(), URL: "https://docs.example.com/more"})
+	}
+	allowedIn(t, f, accepted.TurnID, docs)
+	resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied, &wire.BrowserReport{Tabs: listed}, nil)
+	resumeBrowser(t, f, accepted.TurnID, wire.ProposalFailed,
+		&wire.BrowserReport{Code: wire.BrowserFailed, TabID: &shop}, nil)
+	readIn(t, f, accepted.TurnID, uuid.New(), "https://docs.example.com/ninth", "- link \"Home\" [ref=1]")
+	if again, _ := lastToolAnswer(f, "a2"); !again.Failed || !strings.Contains(again.Content, "read tab t2") {
+		t.Errorf("an act after a read of a tab past the run's handles answered %+v, want it refused "+
+			"until tab t2 is read", again)
+	}
+}
+
 // A REFUSAL IN A NAMED TAB SAYS WHAT TO DO NEXT: a tab on a site the run may
 // no longer use is never retried as it is, and a closed one sends the model to
 // the tabs open now. Mutation: answer a named tab's refusal in the plain

@@ -91,7 +91,8 @@ type browserScope struct {
 	// Unsure says the run's last act was sent and never confirmed (the
 	// browser answered failed, or the last run ended on one), so it may have
 	// been taken: no act runs until a read of the page has answered, of
-	// UnsureTab's tab where the act named one ([runTabs]).
+	// UnsureTab's tab where the act was in one, or a list of the tabs shows
+	// that tab gone, with nothing left to read ([runTabs.gone]).
 	Unsure    bool   `json:"unsure,omitempty"`
 	UnsureTab string `json:"unsure_tab,omitempty"`
 	// Rows are the last earlier run's acts as Crewlet recorded them, which a
@@ -636,14 +637,15 @@ func (s *surface) browse(ctx context.Context, tool catalog.Tool, args map[string
 	// LOOK AGAIN AFTER AN UNCONFIRMED ACT: it may have been taken, so no act
 	// runs until a read of its page has answered.
 	if unsure && tool.Name == catalog.BrowserActTool {
-		page := "the page"
+		page, closed := "the page", ""
 		if unsureTab != "" {
 			page = "tab " + unsureTab
+			closed = " (where that tab closed, " + catalog.BrowserTabsTool + " says so)"
 		}
 		return s.refuseBefore(ctx, tool, args, "Not run", fmt.Errorf("%w: the last act in the "+
-			"browser was never confirmed, so it may have been taken; read %s with %s first, "+
+			"browser was never confirmed, so it may have been taken; read %s with %s first%s, "+
 			"and never repeat an act the page shows done", catalog.ErrInvalidArguments, page,
-			catalog.BrowserReadTool)), nil
+			catalog.BrowserReadTool, closed)), nil
 	}
 	// THE ROW'S WORDS, from the call and the newest page's names for its
 	// controls, where that page is in the tab the call works in.
@@ -799,11 +801,14 @@ func quietResult(r approval.Resumption) bool {
 }
 
 // browserIn is where a browser call answered from: the run's tabs, the
-// handle of the call's tab ("" for none), and named says the app names tabs.
+// handle of the call's tab ("" for none), and named says the app names tabs;
+// gone is the handle of a tab an unconfirmed act was in that a list of the
+// tabs no longer shows.
 type browserIn struct {
 	tabs  *runTabs
 	tab   string
 	named bool
+	gone  string
 }
 
 // browserResult is what became of a browser call, as the resumed model reads
@@ -850,6 +855,11 @@ func browserResult(r approval.Resumption, b provenance.Boundary, upload string, 
 			"page again before the next step. The page it is on" + where + ":"))
 	case r.State == wire.ProposalApplied && call == wire.BrowserTabs && in.named:
 		out.WriteString(tabsResult(report, in.tabs, b, read))
+		if in.gone != "" {
+			out.WriteString(" Tab " + in.gone + ", where your last act was never confirmed, is not " +
+				"among them, so it cannot be read: that act may have been taken there. Never take " +
+				"it again in another tab; where it matters, ask the person whether it was done.")
+		}
 	case r.State == wire.ProposalApplied && call == wire.BrowserOpen && report.ScopeID != nil:
 		out.WriteString("The person allowed you to use " + oneLine(report.Site) + " in their " +
 			"browser, and it is open there" + where + ". " + siteRules)

@@ -331,11 +331,12 @@ export function AskProvider({
   const draft = box ?? own;
   const [removed, setRemoved] = useState<string | null>(null);
   // THE BROWSER PAGE GOES ONLY ONCE ADDED, by the site it was added on: it is
-  // off by default, and another site in front takes it off (ADR-0187).
+  // off by default, and the tab in front leaving that site (for another, a
+  // page the app withholds, or a closed browser) takes it off (ADR-0187).
   const site = useSyncExternalStore(onFront, frontSite, () => null);
   const [browserSite, setBrowserSite] = useState<string | null>(null);
   useEffect(() => {
-    if (browserSite !== null && site !== null && site !== browserSite) setBrowserSite(null);
+    if (browserSite !== null && site !== browserSite) setBrowserSite(null);
   }, [browserSite, site]);
   const browserAdded = browserSite !== null && browserSite === site;
   const [deleting, setDeleting] = useState<string | null>(null);

@@ -38,6 +38,8 @@
   - `internal/assistant.TestEachTabKeepsItsNewestRead`
   - `internal/assistant.TestAnUnconfirmedActInATabWaitsForAReadOfThatTab`
   - `internal/assistant.TestARunNamesAtMostTheBrowsersTabs`
+  - `internal/assistant.TestAnUnconfirmedActInATabThatClosedHoldsNoOtherTab`
+  - `internal/assistant.TestAReadPastTheRunsHandlesIsNoLookAtAnotherTab`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -130,11 +132,15 @@ holds for a browser run holds for it.
   person's own typed words make only a resume, a check or a stop of a plan
   they started (ADR-0186).
 - **Working in the page in front.** `browser_use_tab {why}` is offered where
-  the app takes it (`desktop_use_tab`), on the same terms as `browser_open`.
-  It names no address: the app asks the person to let Ask Crewlet work in the
-  very tab in front (`browser.useTab`), loads nothing in it, and answers with
-  a scope on its site, which binds the turn only on a public site that is not
-  the engine's own. The tab stays the person's.
+  the app takes it (`desktop_use_tab`), and binds the turn as `browser_open`
+  does. It names no address: the app asks the person to let Ask Crewlet work
+  in the very tab in front (`browser.useTab`), loads nothing in it, and
+  answers with a scope on its site, which binds the turn only on a public site
+  that is not the engine's own. The tab stays the person's: the app asks once
+  for each tab the person opened and each site in it, and after a yes works
+  there without asking again, even on an `untrusted` request, since the
+  person chose that very tab; "Always allow" covers only the tabs Ask Crewlet
+  opens.
 - **Several tabs, by the engine's handles.** Where the app names its tabs
   (`desktop_tabs`), a run is offered `browser_tabs` and names a tab on
   `browser_read`, `browser_act` and `browser_handoff` by a handle the engine
@@ -143,7 +149,9 @@ holds for a browser run holds for it.
   value typed in one tab that was read in another carries `from`, the source
   tab and the address of the engine's own record of its read there, and the
   app asks the person before it is typed. The tab list is fenced as the
-  sites' words, and each tab keeps its newest read across parks.
+  sites' words, and each tab keeps its newest read across parks. An act the
+  browser never confirmed holds every later act until a read of its own tab,
+  or a list of the tabs that no longer shows it.
 
 ## Why the obvious alternatives are wrong
 
