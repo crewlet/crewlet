@@ -213,14 +213,11 @@ var openTool = sync.OnceValues(func() (Tool, error) {
 // address: the site is the one the app sees in front, which it shows the
 // person when it asks.
 func UseTabTool() Tool {
-	t, err := useTabTool()
-	if err != nil {
-		panic(err)
-	}
-	return t
+	return browserToolsBuilt().useTab
 }
 
-var useTabTool = sync.OnceValues(func() (Tool, error) {
+// buildUseTabTool is [UseTabTool], built once with the other browser tools.
+func buildUseTabTool() (Tool, error) {
 	t := Tool{
 		Name: BrowserUseTabTool, Phrase: "work in the page you have open",
 		Description: "Ask to work in the page the person has open in front in their Crewlet " +
@@ -248,7 +245,7 @@ var useTabTool = sync.OnceValues(func() (Tool, error) {
 		return Tool{}, err
 	}
 	return t, nil
-})
+}
 
 // shownWhy is a reason the app shows the person, as one line with no
 // credential, or why not.
@@ -320,11 +317,7 @@ func BrowserCallOf(tool string) (wire.BrowserCall, bool) {
 // browser. They are never in [Tools]: the orchestrator offers them on a bound
 // turn alone.
 func BrowserTools() []Tool {
-	tools, err := browserTools()
-	if err != nil {
-		panic(err)
-	}
-	return tools
+	return browserToolsBuilt().plain
 }
 
 // TabBrowserTools are [BrowserTools] for a desktop app that lists its tabs
@@ -332,25 +325,40 @@ func BrowserTools() []Tool {
 // handle browser_tabs gave it (t1 to t8, the engine's own, never the app's
 // id), browser_act a tab a typed value was read in, and browser_tabs lists them.
 func TabBrowserTools() []Tool {
-	tools, err := tabBrowserTools()
-	if err != nil {
-		panic(err)
-	}
-	return tools
+	return browserToolsBuilt().tabbed
 }
 
-// TabHandles are the handles a run names a tab by: t1 to the browser's cap.
-var TabHandles = sync.OnceValue(func() []string {
+// tabHandles are the handles a run names a tab by: t1 to the browser's cap.
+func tabHandles() []string {
 	out := make([]string, wire.BrowserMaxTabs)
 	for i := range out {
 		out[i] = "t" + strconv.Itoa(i+1)
 	}
 	return out
+}
+
+// browserToolSets are the browser tools a turn may be offered.
+type browserToolSets struct {
+	plain, tabbed []Tool
+	useTab        Tool
+}
+
+// browserToolsBuilt builds every set once, at first use: one lazy value for
+// all of them, since each package-level one is paid at the engine's init
+// (cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit).
+var browserToolsBuilt = sync.OnceValue(func() browserToolSets {
+	var sets browserToolSets
+	var err error
+	if sets.plain, err = buildBrowserTools(false); err == nil {
+		if sets.tabbed, err = buildBrowserTools(true); err == nil {
+			sets.useTab, err = buildUseTabTool()
+		}
+	}
+	if err != nil {
+		panic(err)
+	}
+	return sets
 })
-
-var browserTools = sync.OnceValues(func() ([]Tool, error) { return buildBrowserTools(false) })
-
-var tabBrowserTools = sync.OnceValues(func() ([]Tool, error) { return buildBrowserTools(true) })
 
 // buildBrowserTools are the browser tools, naming tabs where tabs says so.
 func buildBrowserTools(tabs bool) ([]Tool, error) {
@@ -456,7 +464,7 @@ func buildBrowserTools(tabs bool) ([]Tool, error) {
 // typed value's tab on browser_act, and browser_tabs, which lists them.
 func withTabs(tools []Tool) []Tool {
 	tab := oneOf("The tab to work in, by the handle browser_tabs or a read gave it; leave it "+
-		"out for the tab in front.", TabHandles()...)
+		"out for the tab in front.", tabHandles()...)
 	for i := range tools {
 		t := &tools[i]
 		switch t.Name {
@@ -466,7 +474,7 @@ func withTabs(tools []Tool) []Tool {
 		if t.Name == BrowserActTool {
 			t.schema.properties["from_tab"] = oneOf("For type: the tab you read the value in, "+
 				"when it is another tab, so the app shows the person where it came from and asks "+
-				"before it is typed.", TabHandles()...)
+				"before it is typed.", tabHandles()...)
 		}
 	}
 	return append(tools, Tool{
