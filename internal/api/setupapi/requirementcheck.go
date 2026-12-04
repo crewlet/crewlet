@@ -148,17 +148,24 @@ func (s *Service) judgeIdentity(ctx context.Context, q AccessQuery, req setup.Re
 	if id == nil || id.Level != "company" || !slices.Contains(seataccess.Kinds(), q.Kind) {
 		return StepUnchecked, "Crewlet checks this on the integration's next pass."
 	}
+	// A READ THAT DID NOT HAPPEN SAYS NOTHING OF THE IDENTITY: it is
+	// unchecked, never missing, so no step is done again on a failed read.
+	const unread = "Crewlet could not read what the company reader reaches just now; it checks again shortly."
 	answer, err := s.access.Answer(ctx, q)
 	if err != nil {
-		return StepMissing, "Crewlet could not read the company's access just now; check again in a moment."
+		return StepUnchecked, unread
 	}
 	// THE READER'S OWN LISTING DECIDES, never the document's list: a reader
 	// invited to an account that holds none of the company's entries (or to
 	// another account) lists nothing, whatever the document names.
+	live := false
+	var named []string
 	for _, o := range answer.Options {
 		listed := o.Listing()
 		missing := slices.DeleteFunc(slices.Clone(o.Scope), func(e string) bool { return slices.Contains(listed, e) })
 		switch {
+		case o.ScopeUnanswered:
+			return StepUnchecked, o.ScopeUnlisted
 		case o.ScopeUnlisted != "":
 			return StepMissing, o.ScopeUnlisted
 		case len(listed) > 0 && o.ScopeDocument && len(missing) > 0:
@@ -167,7 +174,22 @@ func (s *Service) judgeIdentity(ctx context.Context, q AccessQuery, req setup.Re
 		case len(listed) > 0:
 			return StepDone, id.Email + " reaches " + words.Count(len(listed), "entry", "entries") + "."
 		}
+		live = live || o.ScopeLive
+		if o.ScopeDocument {
+			named = append(named, o.Scope...)
+		}
 	}
-	return StepMissing, id.Email + " reaches nothing yet: it does not hold " + id.Role.Name + ", or the " +
-		"account it was invited to holds none of the company's entries."
+	// THE LISTING ANSWERED EMPTY: a reader without the role and an account
+	// without the entries both list nothing, so the sentence names both, and
+	// the entries to look for, and a run at the vendor's pages tells them apart.
+	switch {
+	case !live:
+		return StepUnchecked, unread
+	case len(named) > 0:
+		return StepMissing, id.Email + " reaches none of " + words.And(slices.Compact(slices.Sorted(
+			slices.Values(named)))) + " yet, though the listing answered: either it does not hold " +
+			id.Role.Name + ", or the account it was invited to does not hold them."
+	}
+	return StepMissing, id.Email + " reaches nothing yet, though the listing answered: either it does not hold " +
+		id.Role.Name + ", or the account it was invited to holds none of the company's entries."
 }
