@@ -366,6 +366,13 @@ type TurnStart struct {
 	// browser_open never opens.
 	DesktopOpen bool
 	Origin      string
+	// DesktopUseTab offers browser_use_tab ([wire.TurnRequest.DesktopUseTab]),
+	// and DesktopTabs browser_tabs and a tab on each browser call
+	// ([wire.TurnRequest.DesktopTabs]).
+	DesktopUseTab, DesktopTabs bool
+	// BrowserContext is the desktop browser as the question found it
+	// ([wire.TurnRequest.BrowserContext]).
+	BrowserContext *wire.BrowserContext
 }
 
 // TurnID is the turn a question asked under the operation key starts: the
@@ -451,9 +458,9 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		return wire.TurnAccepted{}, invalid("a turn works a plan step in the browser or asks " +
 			"about one, never both: send browser or plan_step")
 	case byPlan && (input != "" || len(ts.Attachments) > 0 ||
-		(ts.Mode != "" && ts.Mode != wire.TurnAsk)):
+		(ts.Mode != "" && ts.Mode != wire.TurnAsk) || ts.BrowserContext != nil):
 		return wire.TurnAccepted{}, invalid("browser and plan_step ask their question in the " +
-			"engine's words: send no input.text, attachments or mode with them")
+			"engine's words: send no input.text, attachments, mode or browser_context with them")
 	case byPlan && ts.Read == nil:
 		return wire.TurnAccepted{}, errors.New("assistant: a turn needs the read grant " +
 			"derived from the request that asked it")
@@ -482,6 +489,13 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		return wire.TurnAccepted{}, invalid("mode brief needs the page_context it briefs")
 	case ts.Mode == wire.TurnBrief && len(ts.Attachments) > 0:
 		return wire.TurnAccepted{}, invalid("mode brief takes no attachments")
+	case ts.Mode == wire.TurnBrief && ts.BrowserContext != nil:
+		return wire.TurnAccepted{}, invalid("mode brief briefs the dashboard's page: send no " +
+			"browser_context")
+	}
+	desktop, err := admitBrowser(ts.BrowserContext, func(key string) bool { return s.ownHost(key, ts.Origin) })
+	if err != nil {
+		return wire.TurnAccepted{}, invalid("browser_context: %v", err)
 	}
 	briefing := ts.Mode == wire.TurnBrief
 	// A BROWSER STEP IS BOUND BEFORE ANYTHING IS RECORDED, from the plan as
@@ -615,6 +629,14 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	// browser binding is not taken, whatever the client sent, or the run's
 	// later segments would be offered browser_open.
 	t.desktopOpen, t.origin = ts.DesktopOpen && browser == nil, ts.Origin
+	t.desktopUseTab = ts.DesktopUseTab && browser == nil && !briefing
+	t.desktopTabs = ts.DesktopTabs && !briefing
+	// THE PAGE THE PERSON ADDED IS A PAGE READ, from the first round: every
+	// rule for a turn that read a page's text holds before any tool is
+	// offered, and rides every park ([turn.pageRead]).
+	if desktop != nil && desktop.Page != nil {
+		t.readAnswer(provenance.SourceBrowserPage, provenance.TrustExternal)
+	}
 	t.seePerson(personsOwn(history), offered, t.question, ts.Page)
 	t.brief.on = briefing
 	var chip *wire.PageChip
@@ -680,11 +702,15 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 
 	c, organization := s.company()
 	tools := append(runTools(s.offeredTools(ts.Person, acts, briefing), browser.stepBound()),
-		browserTools(browser)...)
+		browserTools(browser, t.desktopTabs)...)
 	// A SITE OUTSIDE A PLAN STEP is asked for only from the desktop app whose
 	// browser takes one, and never on a turn a plan step bound.
 	if ts.DesktopOpen && browser == nil && !briefing {
 		tools = append(tools, catalog.OpenTool())
+	}
+	// THE PAGE IN FRONT is asked for on the same terms, where the app takes it.
+	if t.desktopUseTab {
+		tools = append(tools, catalog.UseTabTool())
 	}
 	earlier := historyEntries(history, ts.Person)
 	if browser != nil {
@@ -707,7 +733,8 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	in := promptInput{Person: ts.Person, Apps: iam.Expand(ts.Person.Grants), Now: s.now(),
 		History: earlier, Summary: summary, Page: ts.Page, Boundary: t.boundary, Question: input,
 		Proposable: proposable(tools), Delegates: offers(tools, catalog.CreateTaskTool),
-		Attachments: refsOf(attached), ReadsImages: len(images) > 0}
+		Attachments: refsOf(attached), ReadsImages: len(images) > 0,
+		Desktop: browserNowBlock(desktop, t.desktopUseTab, t.boundary)}
 	if browser != nil {
 		in.Browser = browserBlock(browser, t.boundary)
 		if browser.Refusal != "" {
@@ -764,6 +791,9 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		meter: meter,
 		tools: tools, steps: MaxRounds, timeout: TurnTimeout,
 		fresh: history.Conversation.Title == "", question: input}
+	if desktop != nil && desktop.Page != nil {
+		run.added = desktop.Site
+	}
 	if briefing {
 		run.messages = buildBriefMessages(in)
 		run.meter = &briefMeter{inner: meter}

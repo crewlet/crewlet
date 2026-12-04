@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   ASSISTANT_BROWSER_CLAIM_WINDOW_MS,
   ASSISTANT_BROWSER_HANDOFF_WINDOW_MS,
+  ASSISTANT_BROWSER_MAX_TABS,
   ASSISTANT_BROWSER_OUTLINE_MAX_BYTES,
   type AssistantActionEvent,
   type AssistantActionReport,
@@ -392,4 +393,180 @@ test("a site allowed on another host is ended at once and opens nothing", async 
     { report, wait, turn: { conversation: "c1", turn: "t-same" } },
   );
   expect(scopeOf(same)?.turn).toBe("t-same");
+});
+
+// THE PAGE IN FRONT IS ASK CREWLET'S ONLY ON THE PERSON'S ANSWER (ADR-0187):
+// the app asks them in its own area, and its answer is reported as the scope,
+// its site and the tab, held for the turn that asked. A site that is no host
+// opens nothing. Mutation: drop the tab from the report, or leave the scope
+// unbound, and this fails.
+test("the page in front the person lets Ask Crewlet use is reported with its tab, held for the turn", async () => {
+  const allowed = "c11c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+  const tab = "d21c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+  const invoke = app(["browser.useTab"], async () => ({
+    scopeId: allowed,
+    site: "docs.example.com",
+    always: false,
+    tabId: tab,
+  }));
+  await takeBrowserAction(
+    action("browser.useTab", { reason: "To fix the form.", untrusted: true }, "u-1"),
+    { report, wait, turn: { conversation: "c1", turn: "t-front" } },
+  );
+  expect(invoke).toHaveBeenCalledWith("browser.useTab", {
+    reason: "To fix the form.",
+    untrusted: true,
+  });
+  expect(reports.at(-1)).toMatchObject({
+    state: "applied",
+    browser: { scope_id: allowed, site: "docs.example.com", tab_id: tab },
+  });
+  expect(scopeOf(allowed)?.turn).toBe("t-front");
+
+  reports.length = 0;
+  resetBrowserActionsForTest();
+  const odd = "e31c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+  const ending = app(["browser.useTab", "browser.end"], async (method: unknown) =>
+    method === "browser.useTab"
+      ? { scopeId: odd, site: "example.com/@other", always: false, tabId: tab }
+      : { ended: true },
+  );
+  await takeBrowserAction(action("browser.useTab", { reason: "r" }, "u-2"), {
+    report,
+    wait,
+    turn: { conversation: "c1", turn: "t-odd" },
+  });
+  await eventually(() => expect(ending).toHaveBeenCalledWith("browser.end", { scopeId: odd }));
+  expect(scopeOf(odd)).toBeNull();
+  expect(reports.at(-1)?.browser?.scope_id).toBeUndefined();
+});
+
+// THE APP ANSWERS A LIVE SCOPE AGAIN WITHOUT ASKING: a turn that asks for the
+// site it already works on keeps that scope, with the files it noted for its
+// next report, and only an earlier scope on another site ends. Mutation: hold
+// the answered scope afresh, or end every earlier scope of the turn, and this
+// fails.
+test("a scope the app answers again for its turn stays live, and only another site's ends", async () => {
+  const first = "f41c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+  const second = "a51c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+  let answer = first;
+  const invoke = app(["browser.request", "browser.useTab", "browser.end"], async (method) =>
+    method === "browser.end"
+      ? { ended: true }
+      : { scopeId: answer, site: "example.com", always: false, tabId: "tab-1" },
+  );
+  const turn = { conversation: "c1", turn: "t-again" };
+  await takeBrowserAction(
+    action("browser.request", { url: "https://example.com/", reason: "r" }, "r-1"),
+    { report, wait, turn },
+  );
+  noteFile(first, "downloaded", "AuthKey_DEF.p8");
+  await takeBrowserAction(action("browser.useTab", { reason: "r" }, "r-2"), {
+    report,
+    wait,
+    turn,
+  });
+  expect(invoke).not.toHaveBeenCalledWith("browser.end", expect.anything());
+  expect(scopeOf(first)).toMatchObject({ turn: "t-again", downloaded: ["AuthKey_DEF.p8"] });
+
+  answer = second;
+  await takeBrowserAction(action("browser.useTab", { reason: "r" }, "r-3"), {
+    report,
+    wait,
+    turn,
+  });
+  await eventually(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: first }));
+  expect(invoke).not.toHaveBeenCalledWith("browser.end", { scopeId: second });
+  expect(scopeOf(second)?.turn).toBe("t-again");
+});
+
+// THE TABS ARE REPORTED BARE (ADR-0187): no query, fragment or credentials,
+// nothing but a web page, each value within the engine's bound, and at most
+// the browser's cap counted with the others. Mutation: report an address as
+// the app gave it, or every tab it listed, and this fails.
+test("the tabs the app lists are reported with bare addresses, within the browser's cap", async () => {
+  const listed = Array.from({ length: ASSISTANT_BROWSER_MAX_TABS + 2 }, (_, i) => ({
+    tabId: `tab-${i}`,
+    url: `https://user:secret@site${i}.example.com/path?token=abc#frag`,
+    title: i === 0 ? "T".repeat(4096) : "",
+    active: i === 1,
+    loading: false,
+    openedBy: i === 1 ? "person" : "assistant",
+  }));
+  listed.splice(2, 0, {
+    tabId: "tab-file",
+    url: "file:///etc/hosts",
+    title: "Hosts",
+    active: false,
+    loading: false,
+    openedBy: "person",
+  });
+  app(["browser.tabs"], async () => ({ tabs: listed, activeTabId: "tab-1", otherTabs: 3 }));
+  await takeBrowserAction(action("browser.tabs", {}, "l-1"), { report, wait });
+  const done = reports.at(-1)!.browser!;
+  const tabs = done.tabs!;
+  expect(tabs.map((t) => t.tab_id)).toEqual([
+    "tab-0",
+    "tab-1",
+    "tab-2",
+    "tab-3",
+    "tab-4",
+    "tab-5",
+    "tab-6",
+  ]);
+  expect(tabs[0]!.url).toBe("https://site0.example.com/path");
+  expect(new TextEncoder().encode(tabs[0]!.title).length).toBeLessThan(4096);
+  expect(tabs[1]).toMatchObject({ active: true, person: true });
+  expect(tabs[0]!.active).toBeUndefined();
+  expect(tabs.length + (done.other_tabs ?? 0)).toBeLessThanOrEqual(ASSISTANT_BROWSER_MAX_TABS);
+  const said = JSON.stringify(reports);
+  for (const kept of ["token=abc", "frag", "secret", "/etc/hosts"])
+    expect(said).not.toContain(kept);
+});
+
+// A CALL NAMING A TAB reaches the app with it, and a typed value with where
+// the engine recorded reading it, so the app asks before it carries a value
+// across sites. Mutation: drop the tab or the source on the way, and this fails.
+test("a call in a named tab reaches the app with the tab, and a typed value with its source", async () => {
+  const tab = "b61c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
+  const from = { tabId: "c71c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f", url: "https://a.example.com/x" };
+  const invoke = app(["browser.read", "browser.act", "browser.handoff"], async (method) =>
+    method === "browser.read"
+      ? { snapshotId: "s", url: "https://b.example.com/", title: "B", viewport: {}, tabId: tab }
+      : method === "browser.act"
+        ? { url: "https://b.example.com/", title: "B", tabId: tab }
+        : {},
+  );
+  holdScope({ scopeId: scope, kind: "", upload: null });
+  await takeBrowserAction(action("browser.read", { tabId: tab }, "n-1"), { report, wait });
+  expect(invoke).toHaveBeenCalledWith("browser.read", {
+    scopeId: scope,
+    tabId: tab,
+    outline: true,
+    screenshot: true,
+  });
+  expect(reports.at(-1)?.browser?.tab_id).toBe(tab);
+  const typing = { kind: "type", ref: 3, text: "v" };
+  await takeBrowserAction(
+    action("browser.act", { tabId: tab, snapshotId: "s", action: typing, from }, "n-2"),
+    { report, wait },
+  );
+  expect(invoke).toHaveBeenCalledWith("browser.act", {
+    scopeId: scope,
+    tabId: tab,
+    snapshotId: "s",
+    action: typing,
+    from,
+  });
+  expect(reports.at(-1)?.browser?.tab_id).toBe(tab);
+  await takeBrowserAction(
+    action("browser.handoff", { tabId: tab, kind: "sign-in", message: "Sign in." }, "n-3"),
+    { report, wait },
+  );
+  expect(invoke).toHaveBeenCalledWith("browser.handoff", {
+    scopeId: scope,
+    tabId: tab,
+    kind: "sign-in",
+    message: "Sign in.",
+  });
 });

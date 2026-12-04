@@ -170,11 +170,16 @@ type turn struct {
 	// which it never opens ([wire.TurnRequest.DesktopOpen]).
 	desktopOpen bool
 	origin      string
+	// desktopUseTab offers browser_use_tab ([wire.TurnRequest.DesktopUseTab]),
+	// and desktopTabs names the tabs the turn's browser calls work in
+	// ([wire.TurnRequest.DesktopTabs]), which tabs holds.
+	desktopUseTab, desktopTabs bool
+	tabs                       runTabs
 	// opening is the address browser_open asked to use, which the app's
 	// allowed scope opens at ([openedScope]); declined is the person said no
 	// to a site in this turn, its question closed unanswered, or the plan its
-	// step ran on took no more browser, after which browser_open is not
-	// offered again.
+	// step ran on took no more browser, after which neither browser_open nor
+	// browser_use_tab is offered again.
 	opening  string
 	declined bool
 	// moves is plan_move offered on the turn's first segment ([movable]);
@@ -455,6 +460,16 @@ func (t *turn) stepEnd(ctx context.Context, step stepClock, state wire.StepState
 	t.mu.Unlock()
 }
 
+// pageAdded records the page the person added on site as the turn's first
+// step: the person sees what went with the question, and the transcript says
+// the turn read a page, so an answer recalled from it later keeps that taint
+// ([writtenAfter]).
+func (t *turn) pageAdded(ctx context.Context, site string) {
+	step := t.stepStartAs("Read the browser page you added", catalog.Tool{Name: catalog.BrowserPageStep},
+		nil, "")
+	t.stepEnd(ctx, step, wire.StepDone, site, nil, 0, 0)
+}
+
 // emitCard shows one card under the turn's newest assistant message (the
 // round that asked for it, or the last one that wrote prose before it) and
 // records it with the apps a reader must hold to be shown it again.
@@ -724,6 +739,9 @@ type loopRun struct {
 	timeout time.Duration
 	// fresh is a first segment, whose conversation may be titled after it.
 	fresh bool
+	// added is the site of the page the person added to the question, "" for
+	// none, which the segment records as its first step ([turn.pageAdded]).
+	added string
 	// terminate are the tools whose success ends the loop: a brief's
 	// answer ([toolloop.Config.TerminateAfter]).
 	terminate []string
@@ -760,6 +778,9 @@ func (t *turn) run(r loopRun) {
 	t.mu.Lock()
 	t.meter = r.meter
 	t.mu.Unlock()
+	if r.added != "" {
+		t.pageAdded(ctx, r.added)
+	}
 	surface := newSurface(t, r.tools)
 	progress := &toolloop.Progress{}
 	res, err := toolloop.Run(ctx, toolloop.Config{
@@ -1015,6 +1036,11 @@ type parked struct {
 	// host refused, across a resumed segment ([turn.desktopOpen]).
 	DesktopOpen bool   `json:"desktop_open,omitempty"`
 	Origin      string `json:"origin,omitempty"`
+	// DesktopUseTab keeps browser_use_tab offered across a resumed segment,
+	// DesktopTabs the tabs named, and Tabs the tabs the turn was shown.
+	DesktopUseTab bool    `json:"desktop_use_tab,omitempty"`
+	DesktopTabs   bool    `json:"desktop_tabs,omitempty"`
+	Tabs          runTabs `json:"tabs,omitzero"`
 	// Opening is the address a browser_open the segment parked on asked to
 	// use, and Declined that the person said no to a site in this turn.
 	Opening  string `json:"opening,omitempty"`
@@ -1031,14 +1057,15 @@ const parkedVersion = 1
 // park records the suspended loop beside the turn.
 func (t *turn) park(ctx context.Context, res *toolloop.Result) error {
 	t.mu.Lock()
-	keep := parked{V: parkedVersion, Messages: spentReads(res.Messages), PendingCall: res.PendingToolCallID,
+	keep := parked{V: parkedVersion, Messages: spentReads(res.Messages, t.tabs.Reads), PendingCall: res.PendingToolCallID,
 		PendingTool: res.PendingToolName, Steps: t.steps, Cards: t.cards, Count: t.messages,
 		Boundary: string(t.boundary), Seq: t.log.Last() + parkedTail + uint64(len(t.afterPark)),
 		Page: t.page, Outside: string(t.outside), PageRead: string(t.pageRead),
 		Told: string(t.told), Subjects: t.subjects,
 		Planned: t.planned,
 		Browser: t.browser, BrowserCalls: t.browserCalls, DesktopOpen: t.desktopOpen,
-		Origin: t.origin, Opening: t.opening, Declined: t.declined}
+		Origin: t.origin, Opening: t.opening, Declined: t.declined, DesktopUseTab: t.desktopUseTab,
+		DesktopTabs: t.desktopTabs, Tabs: t.tabs}
 	if t.anchor != uuid.Nil {
 		keep.Anchor, keep.Anchored = t.anchor.String(), string(t.anchored)
 	}

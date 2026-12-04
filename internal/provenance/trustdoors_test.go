@@ -118,8 +118,23 @@ var trustDoors = map[string]trustDoor{
 		"internal/assistant.TestAProposalAfterOutsideTextIsTainted",
 	}},
 	// A page the person's desktop browser shows, a vendor's site (ADR-0186).
-	"internal/assistant/catalog/browser.go:browserTools": {vendor, []string{
+	"internal/assistant/catalog/browser.go:buildBrowserTools": {vendor, []string{
 		"internal/assistant/catalog.TestABrowserStepNeverTakesAnAddressACredentialOrTheScope",
+	}},
+	// The page in front, the person's own tab on a vendor's site (ADR-0187).
+	"internal/assistant/catalog/browser.go:buildUseTabTool": {vendor, []string{
+		"internal/assistant.TestAPageInFrontTheEngineNeverUsesBindsNothing",
+		"internal/assistant.TestAPageInFrontAskedAfterAPagesTextIsMarkedUntrusted",
+	}},
+	"internal/assistant/browsertabs.go:tabsResult": {vendor, []string{
+		"internal/assistant.TestAValueFromAnotherTabCarriesTheEnginesRecordOfItsRead",
+	}},
+	// The page the person added with the composer's "Browser:" chip (ADR-0187).
+	"internal/assistant/browsercontext.go:browserNowBlock": {vendor, []string{
+		"internal/assistant.TestTheBrowserChipSendsThePageAsTheSitesWordsAndTaintsTheTurn",
+	}},
+	"internal/assistant/service.go:start": {vendor, []string{
+		"internal/assistant.TestTheBrowserChipSendsThePageAsTheSitesWordsAndTaintsTheTurn",
 	}},
 	// A site the person allowed outside a plan step, a vendor's site (ADR-0187).
 	"internal/assistant/catalog/browser.go:openTool": {vendor, []string{

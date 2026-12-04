@@ -2876,6 +2876,10 @@ earlier:                          # optional: turns asked first, each played fro
 question: Who spent the most tokens this week?
 desktop_browser: true             # optional: asked from the desktop app, whose browser works a plan step
 desktop_open: true                # optional: and whose browser takes a site, so browser_open is offered
+desktop_use_tab: true             # optional: and lets it ask to work in the page in front (browser_use_tab)
+desktop_tabs: true                # optional: and names its tabs, so browser_tabs is offered on a run
+browser_context: {open: true, site: example.com}  # optional: the browser as the question found it;
+                                  #   page: {url, title, selection} as the browser chip adds it
 moves:                            # optional: presses on the active plan's card after the earlier turns
   - {move: mode, mode: auto}      #   mode (auto or guide), check, skip, stop or reopen, each on its step
   - {move: check, step: make-key}
@@ -2908,7 +2912,8 @@ expect:
   never_shows: [Budgets]          # text no card of the turn carries, ignoring case
   told: ["“Continue”"]            # text the engine tells the model with the question, ignoring case
   heard: [is no longer done]      # text the answers to the turn's calls carry, ignoring case (scripted model only)
-  tab: ["browser.request https://example.com", browser.read, browser.act press enter]  # calls sent to the tab, in order
+  tab: ["browser.request https://example.com", browser.read, browser.act press enter]  # calls sent to the tab, in order;
+                                  #   "in a tab" ends a call naming a tab, "from a tab" a value read in one
   unbound: [already done]         # the words the browser_step's run is refused with, ignoring case
   brief:                          # a brief turn's card (mode: brief only)
     needs: [ENG-42, qa]           # the records its rows cite, in order; [] is "Nothing needs you"

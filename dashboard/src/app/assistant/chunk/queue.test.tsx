@@ -23,6 +23,7 @@ import { FrameReadings } from "~/app/Shell.tsx";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { withDerived } from "~/test/org.ts";
 import { ASSISTANT_INPUT_MAX_RUNES } from "~/contract/assistant.ts";
+import { noteFront, resetFrontForTest } from "~/lib/desktop/front.ts";
 import { resetPageContextForTest, setFramePage } from "../context.ts";
 import { Drawer } from "./Drawer.tsx";
 import {
@@ -916,4 +917,57 @@ test("a brief the engine refuses sends no waiting message it already refused twi
     "Brief me on this page",
   ]);
   expect(waiting()?.textContent).toContain("Not sent yet");
+});
+
+// THE BROWSER PAGE GOES ONLY ONCE ADDED (ADR-0187): a question names the site
+// in front of the app's browser, and carries its page only while the
+// "Browser:" chip is on it. A waiting message goes with the chip as last set,
+// and another site in front takes the chip off. Mutation: send the page with
+// no chip, join a waiting message with its first chip, or keep the chip once
+// another site is in front, and this fails.
+test("the browser page goes with a question only once added, and only while its site is in front", async () => {
+  const engineNow = engine();
+  const browserSent = (n: number) =>
+    JSON.parse(
+      String(
+        engineNow.sent.filter((r) => new URL(r.url).pathname.endsWith("/turns"))[n]!.init.body,
+      ),
+    ).browser_context;
+  const docs = { open: true, url: "https://docs.example.com/a?q=1", title: "Docs", scopeId: null };
+  const addDocs = () =>
+    screen.getByRole("button", {
+      name: "Add the browser page on docs.example.com to this question",
+    });
+  act(() => noteFront(docs));
+  try {
+    await answering();
+    expect(browserSent(0)).toEqual({ open: true, site: "docs.example.com" });
+
+    await ask("First, the checklist");
+    fireEvent.click(addDocs());
+    expect(screen.getByText("Browser: docs.example.com")).toBeTruthy();
+    await ask("then the release notes");
+    await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+    await waitFor(() => expect(engineNow.questionsSent()).toHaveLength(2));
+    expect(browserSent(1)).toEqual({
+      open: true,
+      site: "docs.example.com",
+      page: { url: "https://docs.example.com/a", title: "Docs" },
+    });
+
+    act(() => noteFront({ ...docs, url: "https://other.example.com/", title: "Other" }));
+    expect(screen.queryByText("Browser: docs.example.com")).toBeNull();
+    act(() => noteFront(docs));
+    expect(screen.queryByText("Browser: docs.example.com")).toBeNull();
+    fireEvent.click(addDocs());
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Remove the browser page on docs.example.com from this question",
+      }),
+    );
+    expect(screen.queryByText("Browser: docs.example.com")).toBeNull();
+    expect(addDocs()).toBeTruthy();
+  } finally {
+    resetFrontForTest();
+  }
 });

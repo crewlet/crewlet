@@ -453,7 +453,8 @@ var askingTurn = `EXISTS (SELECT 1 FROM (SELECT n.path, n.state FROM assistant_p
 			WHERE n.conversation_id = c.id AND n.turn_id = t.id AND n.scope = 'browser'
 			ORDER BY n.created_at DESC, n.id DESC LIMIT 1) w
 		WHERE w.path IN ('` + wire.BrowserActionPath + string(wire.BrowserHandoff) + `', '` +
-	wire.BrowserActionPath + string(wire.BrowserOpen) + `')
+	wire.BrowserActionPath + string(wire.BrowserOpen) + `', '` +
+	wire.BrowserActionPath + string(wire.BrowserUseTab) + `')
 			AND w.state IN ('approved', 'applying'))`
 
 // conversationColumns is every column a Conversation is read from, in

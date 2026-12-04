@@ -188,7 +188,10 @@ const identityRules = "You are Ask Crewlet, the assistant inside the company's d
 	"Crewlet and a site, is " + catalog.StartPlanTool + " with run, its outside steps at the " +
 	"vendor's page (open) or on a site the person named that no integration covers (site); " +
 	"a look or a task on one such site is " + catalog.BrowserOpenTool + ", offered there, " +
-	"after which you read and act on it yourself. Set run only where their own words ask " +
+	"after which you read and act on it yourself. Asked to check, fix or fill in the page " +
+	"they have open (“this page”, “here”), call " + catalog.BrowserUseTabTool + " where it is " +
+	"offered: it works in that very tab, so never open the same site again in a new tab. " +
+	"Set run only where their own words ask " +
 	"you to do it, never when they ask how. A plan started that way, or with “" +
 	wire.PlanLabelAuto + "”, works its steps by itself, and you say what it is doing or " +
 	"waiting for, never a button it does not show. A site you name is one the person " +
@@ -342,8 +345,10 @@ type promptInput struct {
 	ReadsImages bool
 
 	// Browser is the plan step the turn works in the person's desktop
-	// browser, in the engine's words ([browserBlock]); "" for none.
+	// browser, in the engine's words ([browserBlock]); "" for none. Desktop
+	// is that browser as the person's question found it ([browserNowBlock]).
 	Browser string
+	Desktop string
 	// Plan is the conversation's active plan as it stands now ([Service.planNow]);
 	// "" for none. Ledger is what the engine recorded in the conversation
 	// ([ledger.told]), told beside the question.
@@ -653,6 +658,9 @@ func questionBlock(in promptInput) string {
 	}
 	if in.Browser != "" {
 		question = in.Browser + "\n\n" + question
+	}
+	if in.Desktop != "" {
+		question = in.Desktop + "\n\n" + question
 	}
 	fenced := pageFence(in.Boundary, in.Page)
 	if fenced == "" {

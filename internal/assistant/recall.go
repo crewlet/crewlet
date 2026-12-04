@@ -232,13 +232,14 @@ func planApps(t assistantdomain.Transcript, reader iam.Principal, plan uuid.UUID
 
 // writtenAfter is the outside surface each of t's turns' words were written
 // after, by turn: a browser page for a plan step's run, a turn that used the
-// browser, or one that recalled its conversation (what it recalled is not on
-// its record); a web page for one that read or searched the web; and an
+// browser or carried a page the person added, or one that recalled its
+// conversation (what it recalled is not on its record); a web page for one that read or searched the web; and an
 // answer of the API's ("" here) for any other, whose reads hold words
 // others wrote.
 func writtenAfter(t assistantdomain.Transcript) map[uuid.UUID]provenance.Source {
-	browser := map[string]bool{catalog.BrowserOpenTool: true, catalog.ReadConversationTool: true}
-	for _, tool := range catalog.BrowserTools() {
+	browser := map[string]bool{catalog.BrowserOpenTool: true, catalog.BrowserUseTabTool: true,
+		catalog.BrowserPageStep: true, catalog.ReadConversationTool: true}
+	for _, tool := range catalog.TabBrowserTools() {
 		browser[tool.Name] = true
 	}
 	out := map[uuid.UUID]provenance.Source{}

@@ -47,6 +47,17 @@ type TurnRequest struct {
 	// to use outside a plan step (`browser.request`, ADR-0187): browser_open
 	// is offered.
 	DesktopOpen bool `json:"desktop_open,omitempty"`
+	// DesktopUseTab says the desktop app's browser lets Ask Crewlet ask to
+	// work in the page the person has in front (`browser.useTab`):
+	// browser_use_tab is offered beside browser_open.
+	DesktopUseTab bool `json:"desktop_use_tab,omitempty"`
+	// DesktopTabs says the app lists its tabs (`browser.tabs`) and takes a
+	// tab on each call, so a turn working in the browser is offered
+	// browser_tabs and may name a tab.
+	DesktopTabs bool `json:"desktop_tabs,omitempty"`
+	// BrowserContext is the app's browser as the question found it: the site
+	// in front by default, its page only behind the person's browser chip.
+	BrowserContext *BrowserContext `json:"browser_context,omitempty"`
 }
 
 // TurnInput is the person's question.
