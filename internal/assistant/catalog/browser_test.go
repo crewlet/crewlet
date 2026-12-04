@@ -132,3 +132,25 @@ func TestAHostKeyIsTheHostABrowserReads(t *testing.T) {
 		t.Errorf("HostKey of an IPv6 literal = %q, want ::1", got)
 	}
 }
+
+// A SHARED TOOL SET IS NEVER WRITTEN THROUGH: every turn is handed the same
+// built set, and a resumed turn appends browser_open and browser_use_tab to
+// it, so an append must copy rather than write into the set the next turn
+// reads. Mutation: hand out a set with room past its end, and two turns'
+// tools overwrite each other.
+func TestAnAppendToASharedBrowserToolSetLeavesItAlone(t *testing.T) {
+	t.Parallel()
+	for name, set := range map[string]func() []catalog.Tool{
+		"plain": catalog.BrowserTools, "tabbed": catalog.TabBrowserTools,
+	} {
+		first := append(set(), catalog.OpenTool())
+		second := append(set(), catalog.UseTabTool())
+		if got := first[len(first)-1].Name; got != catalog.BrowserOpenTool {
+			t.Errorf("the %s set's first append ends with %s after a second append, want %s",
+				name, got, catalog.BrowserOpenTool)
+		}
+		if got := second[len(second)-1].Name; got != catalog.BrowserUseTabTool {
+			t.Errorf("the %s set's second append ends with %s, want %s", name, got, catalog.BrowserUseTabTool)
+		}
+	}
+}

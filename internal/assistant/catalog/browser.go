@@ -345,7 +345,9 @@ type browserToolSets struct {
 
 // browserToolsBuilt builds every set once, at first use: one lazy value for
 // all of them, since each package-level one is paid at the engine's init
-// (cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit).
+// (cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit). Every turn shares
+// each set, so each is clipped to its length: a turn that appends a tool gets
+// a copy, never a write into the set another turn is reading.
 var browserToolsBuilt = sync.OnceValue(func() browserToolSets {
 	var sets browserToolSets
 	var err error
@@ -357,6 +359,7 @@ var browserToolsBuilt = sync.OnceValue(func() browserToolSets {
 	if err != nil {
 		panic(err)
 	}
+	sets.plain, sets.tabbed = slices.Clip(sets.plain), slices.Clip(sets.tabbed)
 	return sets
 })
 
