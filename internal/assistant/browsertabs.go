@@ -139,7 +139,9 @@ func tabsResult(report *wire.BrowserReport, tabs *runTabs, b provenance.Boundary
 		if len(marks) > 0 {
 			h += " (" + strings.Join(marks, ", ") + ")"
 		}
-		fmt.Fprintf(&list, "%s: %s | %s\n", h, oneLine(tab.URL), oneLine(tab.Title))
+		// THE ADDRESS ALONE, as every address the engine keeps ([bareAddress]).
+		address, _ := bareAddress(tab.URL)
+		fmt.Fprintf(&list, "%s: %s | %s\n", h, address, oneLine(tab.Title))
 	}
 	var out strings.Builder
 	if len(report.Tabs) == 0 {

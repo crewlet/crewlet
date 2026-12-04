@@ -866,7 +866,7 @@ func browserResult(r approval.Resumption, b provenance.Boundary, upload string, 
 		}
 		ends = true
 	default:
-		text, over := browserRefusal(report.Code, r)
+		text, over := browserRefusal(report.Code, r, in.tab)
 		out.WriteString(text)
 		ends = over
 	}
@@ -904,9 +904,24 @@ const siteRules = "Work it with browser_read and browser_act: read the page, tak
 	"anything. When you are done, call browser_end."
 
 // browserRefusal is a refused browser call in the engine's words, and whether
-// the step's scope is over ([wire.BrowserCode.Ends], the rule the tab keeps).
-func browserRefusal(code wire.BrowserCode, r approval.Resumption) (string, bool) {
+// the step's scope is over ([wire.BrowserCode.Ends], the rule the tab keeps);
+// tab is the handle of a tab the call named, "" for none.
+func browserRefusal(code wire.BrowserCode, r approval.Resumption, tab string) (string, bool) {
 	var text string
+	switch {
+	case tab != "" && code == wire.BrowserDenied:
+		// A NAMED TAB is usable only on the run's site or one the person
+		// lets it read; allowing another site ended the earlier one.
+		return "The app refused that step in tab " + tab + ": the person said no to it, it " +
+			"would have left the allowed sites, or the tab is on a site you may not use now. " +
+			"Do not take it again as it is: call " + catalog.BrowserTabsTool + " for the tabs " +
+			"you may use, and, where it is offered, ask for its site with " + catalog.BrowserOpenTool +
+			".", code.Ends()
+	case tab != "" && code == wire.BrowserStale:
+		return "Tab " + tab + " closed, or its page moved or its snapshot was spent, before " +
+			"the step. Read it again, or call " + catalog.BrowserTabsTool + " for the tabs " +
+			"open now.", code.Ends()
+	}
 	switch code {
 	case wire.BrowserDenied:
 		// A PLAIN DENIED is the person's no, or the app's own fence: a step

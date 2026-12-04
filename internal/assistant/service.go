@@ -763,6 +763,9 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		meter: meter,
 		tools: tools, steps: MaxRounds, timeout: TurnTimeout,
 		fresh: history.Conversation.Title == "", question: input}
+	if desktop != nil && desktop.Page != nil {
+		run.added = desktop.Site
+	}
 	if briefing {
 		run.messages = buildBriefMessages(in)
 		run.meter = &briefMeter{inner: meter}

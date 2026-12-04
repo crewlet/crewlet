@@ -46,6 +46,11 @@ const (
 	BrowserTabsTool    = "browser_tabs"
 )
 
+// BrowserPageStep is the step a question records for the page the person
+// added with the browser chip: no tool the model calls, but the transcript's
+// word that the turn read a page.
+const BrowserPageStep = "browser_page"
+
 // OpenURLMaxBytes is the longest address browser_open takes.
 const OpenURLMaxBytes = 2048
 

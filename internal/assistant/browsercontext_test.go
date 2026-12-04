@@ -98,8 +98,9 @@ func TestASiteInFrontTheEngineNeverUsesIsNeverNamed(t *testing.T) {
 // without the query or fragment, its title and the selection, each through the
 // secret pass, fenced at external trust; and from the first round the turn
 // follows the rules for a turn that read a page, across a park too: every site
-// it asks for is marked untrusted. Mutation: keep the query, skip the secret
-// pass, leave the page unfenced, or taint only after the park, and this fails.
+// it asks for is marked untrusted, and its first step records the page. Mutation:
+// keep the query, skip the secret pass, leave the page unfenced, taint only
+// after the park, or record no step, and this fails.
 func TestTheBrowserChipSendsThePageAsTheSitesWordsAndTaintsTheTurn(t *testing.T) {
 	t.Parallel()
 	f := siteRig(t,
@@ -131,12 +132,29 @@ func TestTheBrowserChipSendsThePageAsTheSitesWordsAndTaintsTheTurn(t *testing.T)
 	if sent := sentToTab(t, frames); len(sent) != 1 || sent[0]["untrusted"] != true {
 		t.Errorf("the first site the turn asked for was sent %+v, want marked untrusted", sent)
 	}
+	// THE TRANSCRIPT SAYS A PAGE WAS READ: the turn's first step is the page
+	// the person added, by its site alone.
+	if first := firstStep(frames); first == nil || first.Tool != catalog.BrowserPageStep ||
+		first.Summary != "docs.example.com" {
+		t.Errorf("the chip's turn began with step %+v, want the added page on its site", first)
+	}
 	allowed := uuid.New()
 	after := resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied,
 		&wire.BrowserReport{ScopeID: &allowed, Site: "docs.example.com", URL: "https://docs.example.com/"}, nil)
 	if sent := sentToTab(t, after); len(sent) != 1 || sent[0]["untrusted"] != true {
 		t.Errorf("a site asked for after the park was sent %+v, want marked untrusted", sent)
 	}
+}
+
+// firstStep is the first step the frames show, as it ended.
+func firstStep(frames []wire.Frame) *wire.StepEvent {
+	var first *wire.StepEvent
+	for _, fr := range frames {
+		if fr.Kind == wire.EventStep && fr.Step.Index == 1 {
+			first = fr.Step
+		}
+	}
+	return first
 }
 
 // A BROWSER CONTEXT IS HELD TO ITS SHAPE: a page only beside the readable site

@@ -434,6 +434,16 @@ func (t *turn) stepEnd(ctx context.Context, step stepClock, state wire.StepState
 	t.mu.Unlock()
 }
 
+// pageAdded records the page the person added on site as the turn's first
+// step: the person sees what went with the question, and the transcript says
+// the turn read a page, so an answer recalled from it later keeps that taint
+// ([writtenAfter]).
+func (t *turn) pageAdded(ctx context.Context, site string) {
+	step := t.stepStartAs("Read the browser page you added", catalog.Tool{Name: catalog.BrowserPageStep},
+		nil, "")
+	t.stepEnd(ctx, step, wire.StepDone, site, nil, 0, 0)
+}
+
 // emitCard shows one card under the turn's newest assistant message (the
 // round that asked for it, or the last one that wrote prose before it) and
 // records it with the apps a reader must hold to be shown it again.
@@ -698,6 +708,9 @@ type loopRun struct {
 	timeout time.Duration
 	// fresh is a first segment, whose conversation may be titled after it.
 	fresh bool
+	// added is the site of the page the person added to the question, "" for
+	// none, which the segment records as its first step ([turn.pageAdded]).
+	added string
 	// terminate are the tools whose success ends the loop: a brief's
 	// answer ([toolloop.Config.TerminateAfter]).
 	terminate []string
@@ -734,6 +747,9 @@ func (t *turn) run(r loopRun) {
 	t.mu.Lock()
 	t.meter = r.meter
 	t.mu.Unlock()
+	if r.added != "" {
+		t.pageAdded(ctx, r.added)
+	}
 	surface := newSurface(t, r.tools)
 	progress := &toolloop.Progress{}
 	res, err := toolloop.Run(ctx, toolloop.Config{
