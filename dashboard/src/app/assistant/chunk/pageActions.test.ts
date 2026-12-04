@@ -12,7 +12,7 @@
  * would have applied it.
  */
 
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   ASSISTANT_ACTION_REPORT_LINE_MAX_BYTES,
   type AssistantActionEvent,
@@ -122,6 +122,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   resetPageContextForTest();
   resetPageActionsForTest();
 });
@@ -152,10 +153,15 @@ describe("a page action", () => {
     expect(reports[1]).toMatchObject({ state: "applied", page_context: after });
   });
 
+  // THE SCREEN REPUBLISHES AFTER ITS SETTERS RAN, as a draft does once the
+  // page re-renders: the report waits for it. On the case's clock, which the
+  // case runs out: the republish lands inside the quiet window the report
+  // waits out because the case put it there, not because real time passed.
+  // Mutation: shorten the window past the republish, and the report carries
+  // the page as the setters left it.
   test("the screen it reports is the one the page settled on after applying", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { reports, deps } = harness();
-    // THE SCREEN REPUBLISHES AFTER ITS SETTERS RAN, as a draft does once the
-    // page re-renders: the report waits for it.
     const republishing: PageActionSpec<string> = {
       ...spec,
       apply: (v) => {
@@ -164,7 +170,9 @@ describe("a page action", () => {
       },
     };
     registerPage({ actions: { "work.filter.apply": republishing } });
-    await takeAction(action(), true, deps, noWait);
+    const taken = takeAction(action(), true, deps, noWait);
+    await vi.runAllTimersAsync();
+    expect(await taken).toBe(true);
     expect(reports[1]?.page_context?.title).toBe("Worklet › Blocked");
   });
 

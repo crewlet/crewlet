@@ -2070,7 +2070,13 @@ describe("the pane", () => {
     expect(screen.getByText("Your answer is also posted to #leadership.")).toBeTruthy();
   });
 
+  // THE PANE MOVES ON A MOMENT AFTER A MARK (`ADVANCE_MS`), on the case's
+  // clock, which stands still here: the mark's undo is read while it is on
+  // screen because the clock holds that moment off, never because the case
+  // happened to read it before a real timer fired.
   test("Mark as read marks the one update, and turns into its undo", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(PINNED_NOW));
     location.hash = "#/inbox/notice/r-2";
     mount({ answers: { inbox: inboxes({ unread: [notice("r-1"), notice("r-2")] }) } });
     await settle();
@@ -2118,8 +2124,11 @@ describe("the pane", () => {
   });
 
   // A COMMENT ON AN ARTIFACT IS ONE ROW SAYING WHO DID WHAT TO WHICH ARTIFACT, the remark as plain
-  // words under it, marked through the artifacts' own tool at its own position.
+  // words under it, marked through the artifacts' own tool at its own position. Its undo is
+  // pressed before the pane moves on, on the case's clock, as Mark as read's is above.
   test("a comment on an artifact is listed beside the others and marked through its own tool", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(PINNED_NOW));
     location.hash = "#/inbox/artifact/a-5";
     mount({
       answers: { inbox: inboxes({ unread: [artifactNotice("a-5"), notice("r-1")] }) },

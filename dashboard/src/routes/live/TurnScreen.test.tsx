@@ -47,6 +47,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -1513,25 +1514,28 @@ function oneRoundIn() {
 }
 
 /**
- * Runs the frames the page has asked for, for a case asserting that one of
- * them moved NOTHING.
+ * Runs, on the case's frame clock, every frame the page has asked for and
+ * every frame those ask for in turn, until the page's work has settled with
+ * none pending: the reveal the answer's render asked for, and the router's
+ * scroll restoration, which asks itself again until the scroll holds.
  *
- * A frame runs its callbacks in the order they were asked (jsdom does, as a
- * browser does), so a frame this asks for after the page's runs after the
- * page's: the first covers the reveal the answer's render asked for, and the
- * second a callback one of those asks for in turn — the router's scroll
- * restoration asks itself again until the scroll holds.
+ * A FRAME THAT MOVED NOTHING is judged once no frame is left, never after a
+ * count of real frames, which a reveal one frame deeper outruns. An endless
+ * chain fails at the faked clock's loop limit rather than hanging the case.
  */
-const frameDone = () =>
-  act(async () => {
-    await new Promise((r) => requestAnimationFrame(() => r(null)));
-    await new Promise((r) => requestAnimationFrame(() => r(null)));
-  });
+async function framesRun(): Promise<void> {
+  for (;;) {
+    await afterMicrotasks();
+    if (vi.getTimerCount() === 0) return;
+    await act(async () => void vi.runAllTimers());
+  }
+}
 
 // THE ROUND A READER CAME TO WATCH IS ON SCREEN WHEN THEY ARRIVE. The live
 // ledger tails its newest round at the bottom of a box as tall as the view,
 // and under the header and the cards above it that bottom was below the fold.
 test("a watch link brings the live ledger's newest round into view once, as it lands", async () => {
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
   const el = scroller(0);
   layout({ top: 70, bottom: 900 }, { top: 465, bottom: 1262 });
   const store = mountWatching(oneRoundIn(), [
@@ -1539,7 +1543,8 @@ test("a watch link brings the live ledger's newest round into view once, as it l
   ]);
   await waitFor(() => expect(cards()).toHaveLength(2));
   expect(document.querySelector(".phase-card.live .tail-scroll.tailing")).not.toBeNull();
-  await waitFor(() => expect(el.scrollTop, "the ledger's bottom is at the view's").toBe(362));
+  await framesRun();
+  expect(el.scrollTop, "the ledger's bottom is at the view's").toBe(362);
   // ONCE: back at the top, a later push moves nothing.
   el.scrollTop = 0;
   const next = oneRoundIn();
@@ -1548,7 +1553,7 @@ test("a watch link brings the live ledger's newest round into view once, as it l
       { ...next, live_calls: [{ ...next.live_calls![0]!, updated_at: "2026-09-13T10:01:45Z" }] },
     ] as never),
   );
-  await frameDone();
+  await framesRun();
   expect(el.scrollTop, "a push is not an arrival").toBe(0);
   el.remove();
 });
@@ -1556,6 +1561,7 @@ test("a watch link brings the live ledger's newest round into view once, as it l
 // AND NEVER UNDER A READER WHO HAS ALREADY MOVED: the page moves only when the
 // reader is not reading.
 test("a watch link moves nothing once the reader has scrolled", async () => {
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
   const el = scroller(0);
   layout({ top: 70, bottom: 900 }, { top: 465, bottom: 1262 });
   mountWatching(oneRoundIn(), [phase("2026-09-13T10:00:20Z", 20_000, { phase: "onboarding" })]);
@@ -1563,7 +1569,7 @@ test("a watch link moves nothing once the reader has scrolled", async () => {
   el.scrollTop = 40;
   await waitFor(() => expect(cards()).toHaveLength(2));
   expect(document.querySelector(".phase-card.live .tail-scroll.tailing")).not.toBeNull();
-  await frameDone();
+  await framesRun();
   expect(el.scrollTop).toBe(40);
   el.remove();
 });

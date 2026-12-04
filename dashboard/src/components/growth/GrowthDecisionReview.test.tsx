@@ -4,7 +4,7 @@
  * answer is said on the card while the call still waits.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ToastProvider } from "@crewlethq/ui";
 
@@ -13,6 +13,7 @@ import type { GrowthCard } from "~/contract/growth.ts";
 import { HeldCallButtons } from "~/components/HeldCallButtons.tsx";
 import { answerHeldCall, readHeldCall } from "~/lib/heldCall.ts";
 import { RestError } from "~/protocol/index.ts";
+import { afterMicrotasks } from "~/test/settle.ts";
 import { GrowthDecision, GrowthDecisionReview } from "./GrowthDecisionReview.tsx";
 
 /**
@@ -84,22 +85,31 @@ vi.mock("~/lib/useWriteAccess.ts", () => ({ useAnswerHold: () => undefined }));
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.mocked(answerHeldCall).mockClear();
   vi.mocked(readHeldCall).mockClear();
 });
 
+// THE PRIMARY ARMS ON THE CASE'S CLOCK: it takes no pointer for a moment
+// after it appears (the kit's ProposalCard, `data-arming`), so the case runs
+// that moment out and presses it armed, as a pointer can, rather than
+// sleeping past it. Mutation: send Allow once without the digest of what was
+// shown, and the answer names none.
 test("allow once names the digest of what was shown, and carries the note back to the agent", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const onAnswered = vi.fn();
   render(<GrowthDecisionReview id="h1" onClose={() => {}} onAnswered={onAnswered} />);
-  await screen.findByText("Raise the daily budget of Spring sale?");
+  await afterMicrotasks();
   fireEvent.change(screen.getByRole("textbox", { name: /Note to the agent/ }), {
     target: { value: "Once only." },
   });
-  await new Promise((resolve) => setTimeout(resolve, 600)); // the primary arms after it appears
-  fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
-  await waitFor(() =>
-    expect(answerHeldCall).toHaveBeenCalledWith("h1", "once", "ef".repeat(32), "Once only."),
-  );
+  const allow = screen.getByRole("button", { name: "Allow once" });
+  expect(allow.hasAttribute("data-arming")).toBe(true);
+  await act(() => vi.runOnlyPendingTimersAsync());
+  expect(allow.hasAttribute("data-arming")).toBe(false);
+  fireEvent.click(allow);
+  await afterMicrotasks();
+  expect(answerHeldCall).toHaveBeenCalledWith("h1", "once", "ef".repeat(32), "Once only.");
   expect(onAnswered).toHaveBeenCalledWith(expect.stringMatching(/^Allowed once/), true);
 });
 

@@ -1398,13 +1398,25 @@ test.each(["done", "missing", "unchecked", "refused"] as const)(
           await within(stepItem("Invite the company reader")).findByText(/The plan moved on/),
         ).toBeTruthy();
       }
-      if (outcome === "done" || outcome === "refused") {
+      // JUDGED ONCE THE CHECK'S READING IS DRAWN, which the runner acts on: a
+      // reading that moves the step waits out the phase on screen first, so
+      // judged before it, nothing the drawn reading starts is seen at all.
+      const drawn = { done: "done", missing: "failed" } as const;
+      const reading = async () => {
+        if (outcome === "done" || outcome === "missing") {
+          const step = "Invite the company reader";
+          await waitFor(() => expect(stateOfStep(step)).toBe(drawn[outcome]));
+        }
         await act(async () => {});
+      };
+      if (outcome === "done" || outcome === "refused") {
+        await reading();
         expect(app.invoke).not.toHaveBeenCalledWith("browser.begin", expect.anything());
         expect(askInBrowser).not.toHaveBeenCalled();
         return;
       }
       await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+      await reading();
       const checkAt = order.indexOf("POST /assistant/cards/{id}/plan/check");
       expect(order.indexOf("browser.begin")).toBeGreaterThan(checkAt);
       expect(order.filter((r) => r === "browser.begin")).toHaveLength(1);
@@ -2073,6 +2085,10 @@ test("a key step waits for Continue on a plan drawn running, and again when a tu
     await act(async () => {
       for (const told of turnDone) told();
     });
+    // SEEN DONE IN THIS VIEW, as drawn once the phase before it was on
+    // screen long enough to read: told again before that, the turn's answer
+    // took the done one's place, and the view never saw the step done.
+    await waitFor(() => expect(stateOfStep("Hand the key to Crewlet")).toBe("done"));
     // A TURN MAKES THE STEP CURRENT AGAIN, with a new key held: nothing saves it.
     routeFile(
       {
