@@ -25,10 +25,12 @@
  *
  * It ends with the call that ends it (`browser.end`, a code the engine ends
  * the step on, a report window passed), and at once where the engine refuses
- * the call's report. A claim or report nobody answered may have landed and
- * resumed the turn, so its scope is kept, noted unconfirmed, until the turn's
- * next read (`session.ts`) shows the turn moved past the call or still where
- * it left it.
+ * the call's report. A report nobody answered may have landed and resumed the
+ * turn, so its scope is kept, noted unconfirmed, until the turn's next read
+ * (`session.ts`) shows the turn moved past the call or still where it left
+ * it. A claim nobody answered notes nothing: inside the window its landing
+ * moves no frame, so no read tells this tab's claim from another tab's
+ * running in the scope, and the scope is left to the step's other ends.
  */
 
 import {
@@ -55,7 +57,6 @@ import {
   noteFile,
   noteUnconfirmed,
   scopeEnded,
-  scopeOf,
   scopesOfTurn,
   takeFiles,
   type FileList,
@@ -106,8 +107,8 @@ export interface BrowserActionDeps {
   /**
    * The turn the call belongs to, its conversation and the seq of the frame
    * that carried the call: a site the person allows (`browser.request`) is a
-   * scope this tab holds for that turn, and a claim or report nobody answered
-   * is left to the turn's next read past that frame.
+   * scope this tab holds for that turn, and a report nobody answered is left
+   * to the turn's next read past that frame.
    */
   turn: { conversation: string; turn: string; seq: number };
 }
@@ -248,9 +249,9 @@ async function run(
 
 /**
  * Take a browser call the stream carried: run it where the app is here, or
- * say no tab could once its window has passed. Answers whether this tab
- * reported it, or left a claim or report nobody answered to the turn's next
- * read, so the drawer reads the turn again.
+ * say no tab could once its window has passed. Answers whether the drawer
+ * reads the turn again: this tab reported the call, left a report nobody
+ * answered to that read, or made a claim that may have resumed the turn.
  */
 export async function takeBrowserAction(
   action: AssistantActionEvent,
@@ -303,12 +304,12 @@ export async function takeBrowserAction(
     if (err instanceof RestError && !err.unanswered && err.code === "proposal_already_decided") {
       return true;
     }
-    if (tookNothing(err) || scopeOf(scopeId) === null) return false;
-    // A CLAIM NOBODY ANSWERED runs nothing here, and may have landed: whether
-    // the engine took it is the turn's next read to say, for the scope this
-    // tab holds.
-    noteUnconfirmed(scopeId, deps.turn.seq);
-    return true;
+    // A CLAIM NOBODY ANSWERED runs nothing here, and may have landed: past the
+    // window it resumed the turn, which this tab reads again. It notes nothing
+    // for that read to end: inside the window its landing moves no frame, so
+    // the read answers alike whether this tab's claim landed, another tab's
+    // runs in the scope, or none did (ADR-0186).
+    return !tookNothing(err);
   }
   const payload =
     typeof action.payload === "object" && action.payload !== null

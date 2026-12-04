@@ -1,8 +1,8 @@
 /**
  * A plan step's scope as the tab that started it holds it, in session
- * storage: a call nobody answered is noted beside its scope until the turn's
- * next read decides it, and anything storage holds that is not a note for a
- * scope held is none.
+ * storage: a report nobody answered is noted beside its scope until the
+ * turn's next read decides it, and anything storage holds that is not a note
+ * for a scope held is none.
  */
 
 import { beforeEach, expect, test } from "vitest";
@@ -37,7 +37,7 @@ beforeEach(() => sessionStorage.clear());
 // scope not held, a seq that is not a whole number at or above zero, and a
 // map that is not one read as none.
 // Mutation: keep the note when the scope is released, and a later hold of
-// the scope is read as a call nobody answered.
+// the scope is read as a report nobody answered.
 test("a scope's unconfirmed note goes with the scope, and storage that is not one is none", () => {
   holdForT1();
   noteUnconfirmed(scope, 7);

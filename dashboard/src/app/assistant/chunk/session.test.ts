@@ -429,8 +429,8 @@ const snapshot = (seq: number) =>
 
 /**
  * A browser step of `t1` in the app, its call carried by frame 7 and noted as
- * one nobody answered (as `takeBrowserAction` does with a lost claim or
- * report), and the read the session opened again to decide it.
+ * one nobody answered (as `takeBrowserAction` does with a lost report), and
+ * the read the session opened again to decide it.
  */
 async function lostCall() {
   const invoke = endingApp();
@@ -453,7 +453,7 @@ async function lostCall() {
 // the turn again), and a later read with nothing new settles nothing.
 // Mutations: clear no note on movement; read a parked `done` after it as the
 // turn left where it was. Either way the scope ends with the read.
-test("a step's scope whose claim or report nobody answered goes on once the turn's next read shows the turn moved past the call", async () => {
+test("a step's scope whose report nobody answered goes on once the turn's next read shows the turn moved past the call", async () => {
   try {
     const { read, ended } = await lostCall();
     expect(unconfirmedOf("t1")).toEqual([{ scopeId: stepScope, after: 7 }]);
@@ -489,7 +489,7 @@ test("a step's scope whose claim or report nobody answered goes on once the turn
 // end, each end it; a read that gets no answer and reconnects does not.
 // Mutations: end on reconnecting; ignore `ended`; read a snapshot as movement;
 // judge movement by kind alone, or the parked segment's waiting status as it.
-test("a step's scope whose claim or report nobody answered ends once the turn's next read shows the turn where the call left it, and not while that read gets no answer", async () => {
+test("a step's scope whose report nobody answered ends once the turn's next read shows the turn where the call left it, and not while that read gets no answer", async () => {
   try {
     // THE ENGINE'S 204, after an outage.
     const first = await lostCall();
@@ -559,7 +559,7 @@ test("a step's scope whose claim or report nobody answered ends once the turn's 
 // the scope ends; a read the tab closes itself (another read of the turn
 // replacing it) says nothing of the turn, and the read that replaces it
 // decides. Mutations: ignore `stop`; end on the tab's own close.
-test("a step's scope whose claim or report nobody answered ends when the turn's read is refused, and not when the tab closes the read itself", async () => {
+test("a step's scope whose report nobody answered ends when the turn's read is refused, and not when the tab closes the read itself", async () => {
   try {
     const first = await lostCall();
     first.read.stop({

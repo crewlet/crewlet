@@ -126,7 +126,7 @@
   - `internal/assistant.TestAnEarlierRunLeftOutKeepsTheSummaryInLine`
   - `internal/check.TestAWatchIsSaidInTheEnginesOwnWords`
   - `dashboard/src/app/assistant/chunk/browserActions.test.ts` (`a report whose answer was lost keeps the step's scope for the turn's next read, and the resumed turn's next call runs in it`)
-  - `dashboard/src/app/assistant/chunk/session.test.ts` (`a step's scope whose claim or report nobody answered ends once the turn's next read shows the turn where the call left it, and not while that read gets no answer`)
+  - `dashboard/src/app/assistant/chunk/session.test.ts` (`a step's scope whose report nobody answered ends once the turn's next read shows the turn where the call left it, and not while that read gets no answer`)
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`no step a running plan reaches is handed back with the person's buttons`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`an agent's goal goes on past the setup to its own row, every step worked by the plan`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`walked through, a step its run did is checked on its own, and only a step done by hand asks the person's word`)
@@ -293,9 +293,11 @@ the person's say over every risky step there.
   refused, when it leaves the step's conversation or a newer turn takes the
   step's place, when the engine refuses its report, and when it sees the
   turn end in any way; a call for a scope it saw end is answered as over. A
-  claim or report nobody answered may have landed and resumed the turn, so
-  the tab ends the scope only once its next read of the turn shows the turn
-  where the call left it, or is refused.
+  report nobody answered may have landed and resumed the turn, so the tab
+  ends the scope only once its next read of the turn shows the turn where the
+  call left it, or is refused. A claim nobody answered ends nothing: its
+  landing moves no frame, so no read tells it from another tab's claim
+  running the call in the scope.
 - **Nothing on a page is the engine's.** What the browser reads is fenced as a
   browser page at external trust and taints the turn, so a change it proposes
   afterwards is held to what the person asked about, and every write is still

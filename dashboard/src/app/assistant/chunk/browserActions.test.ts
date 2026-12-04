@@ -4,8 +4,8 @@
  * cut to the engine's bound and the names, never the bytes, of files the step
  * put on its form. A tab without the app waits out the claim window and says
  * no tab could; a claim refused or nobody answered runs nothing. A report the
- * engine refused ends the step's scope, and a claim or report nobody answered
- * leaves it to the turn's next read.
+ * engine refused ends the step's scope, one nobody answered leaves it to the
+ * turn's next read, and a claim nobody answered notes nothing for that read.
  */
 
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -385,8 +385,8 @@ test("the files a step noted before it ended are named in the end's report", asy
 });
 
 // ANOTHER TAB'S CLAIM IS THAT TAB'S TO RUN AND FOLLOW: nothing runs here, and
-// the engine's refusal leaves nothing for this tab's read to decide.
-// Mutation: note the scope on any failed claim, and this tab reads a turn
+// the engine's refusal leaves nothing for this tab to read or decide.
+// Mutation: read the turn on any failed claim, and this tab follows a turn
 // another tab drives as though its own claim may have landed.
 test("a claim another tab won runs nothing", async () => {
   const invoke = app(["browser.read"], async () => ({}));
@@ -414,36 +414,46 @@ test("a claim the engine refused as too late runs nothing, and the tab reads the
 
 // A CLAIM NOBODY ANSWERED RUNS NOTHING, and may have landed: a gateway's
 // answer whatever code it names (`RestError.unanswered`), no answer at all,
-// and the engine's undecided 503 after its waits each leave the scope this tab
-// holds noted with the frame that carried the call, and the tab reads the
-// turn, whose next read decides it.
-// Mutation: answer false for a claim nobody answered, and nobody follows the
-// parked turn whose lapse ends the step unseen.
-test("a claim nobody answered runs nothing, and the turn's next read decides the step's scope", async () => {
+// the engine's undecided 503 after its waits and its refusal of a claim it
+// could not decide each have the tab read the turn, which a claim past the
+// window resumed, in any tab. Nothing is noted for that read to end: a
+// landed claim moves no frame, so its 204 says nothing of another tab
+// running the call in the scope, which stays held.
+// Mutations: note the scope held here, and the read ends the scope another
+// tab runs the call in; answer false for a claim nobody answered, or where
+// no scope is held here, and nobody reads the turn the claim resumed.
+test("a claim nobody answered runs nothing and notes nothing, and the tab reads the turn", async () => {
   const undecided = () => new RestError(503, { error: "unavailable", outcome: "unknown" }, 2, true);
-  for (const [what, lost, sent] of [
-    [
-      "a gateway naming a claim too late",
-      () => new RestError(409, { error: "proposal_already_decided", state: "failed" }),
-      1,
-    ],
-    ["no answer", () => new RestError(0, {}), 1],
-    ["the engine's undecided 503 after its waits", undecided, 3],
-  ] as const) {
-    sessionStorage.clear();
-    resetBrowserActionsForTest();
-    const invoke = app(["browser.read"], async () => ({}));
-    holdForT1();
-    const claims = vi.fn(async () => {
-      throw lost();
-    });
-    expect(
-      await takeBrowserAction(action("browser.read", {}), { report: claims, wait, turn: t1 }),
-      what,
-    ).toBe(true);
-    expect(claims, what).toHaveBeenCalledTimes(sent);
-    expect(invoke, what).not.toHaveBeenCalled();
-    expect(unconfirmedOf(t1.turn), what).toEqual([{ scopeId: scope, after: t1.seq }]);
+  const claimed = () => new RestError(409, { error: "action_already_claimed" }, null, true);
+  for (const holds of [true, false]) {
+    for (const [what, lost, sent] of [
+      [
+        "a gateway naming a claim too late",
+        [() => new RestError(409, { error: "proposal_already_decided", state: "failed" })],
+        1,
+      ],
+      ["no answer", [() => new RestError(0, {})], 1],
+      ["the engine's undecided 503 after its waits", [undecided], 3],
+      ["the engine's refusal of a claim it could not decide", [undecided, claimed], 2],
+    ] as const) {
+      const which = `${what}, ${holds ? "the scope held here" : "no scope held here"}`;
+      sessionStorage.clear();
+      resetBrowserActionsForTest();
+      const invoke = app(["browser.read", "browser.end"], async () => ({ ended: true }));
+      if (holds) holdForT1();
+      let n = 0;
+      const claims = vi.fn(async () => {
+        throw lost[Math.min(n++, lost.length - 1)]!();
+      });
+      expect(
+        await takeBrowserAction(action("browser.read", {}), { report: claims, wait, turn: t1 }),
+        which,
+      ).toBe(true);
+      expect(claims, which).toHaveBeenCalledTimes(sent);
+      expect(invoke, which).not.toHaveBeenCalled();
+      expect(unconfirmedOf(t1.turn), which).toEqual([]);
+      expect(scopeOf(scope)?.turn, which).toBe(holds ? t1.turn : undefined);
+    }
   }
 });
 

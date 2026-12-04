@@ -462,8 +462,8 @@ function pageAction(frame: AssistantNarrowFrame): void {
     void takeBrowserAction(action, {
       turn: { conversation: frame.conversation_id, turn: frame.turn_id, seq: frame.seq },
     }).then((reported) => {
-      // A CALL NOBODY ANSWERED IS THE TURN'S NEXT READ TO DECIDE: where this
-      // tab reads the turn no more, its scope ends now.
+      // A REPORT NOBODY ANSWERED IS THE TURN'S NEXT READ TO DECIDE: where
+      // this tab reads the turn no more, its scope ends now.
       if (reported && (at !== generation || !rejoin(frame.turn_id))) {
         endUnconfirmed(frame.turn_id);
       }
@@ -565,7 +565,7 @@ function movedPast(frame: AssistantNarrowFrame): boolean {
   }
 }
 
-/** End the scopes of `turn` whose call nobody answered: no read of this tab's will decide them. */
+/** End the scopes of `turn` whose report nobody answered: no read of this tab's will decide them. */
 function endUnconfirmed(turn: string): void {
   for (const { scopeId } of unconfirmedOf(turn)) void endScope(scopeId);
 }
@@ -582,8 +582,8 @@ function read(
   const live = (event: TurnEvent) => {
     if (mine === generation) dispatch(event);
   };
-  // A CALL NOBODY ANSWERED, noted before this read opened, is this read's to
-  // decide (ADR-0186): the turn moving past the call's frame is the engine
+  // A REPORT NOBODY ANSWERED, noted before this read opened, is this read's
+  // to decide (ADR-0186): the turn moving past the call's frame is the engine
   // having taken it, and the step goes on. The engine's word that nothing
   // follows (its 204, or a body that ends after a done) with no such frame
   // is the turn still where the call left it, unseen here once it lapses,

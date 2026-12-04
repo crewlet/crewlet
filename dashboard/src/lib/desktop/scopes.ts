@@ -11,10 +11,10 @@
  * answered as over (`unavailable`) here rather than run: an older app answers a
  * call in an ended scope `stale`, which the model reads as "read the page again".
  *
- * A SCOPE WHOSE CALL NOBODY ANSWERED is noted with the frame that carried the
- * call, and the turn's next read decides it (ADR-0186): what nobody answered
- * may have landed and resumed the turn. The note is kept here so that a
- * reload's read decides it too.
+ * A SCOPE WHOSE REPORT NOBODY ANSWERED is noted with the frame that carried
+ * the call, and the turn's next read decides it (ADR-0186): what nobody
+ * answered may have landed and resumed the turn. The note is kept here so
+ * that a reload's read decides it too.
  */
 
 import { invokeDesktop } from "./desktop.ts";
@@ -52,15 +52,15 @@ export type FileList = "attached" | "ready" | "downloaded";
 
 type Scopes = Record<string, BrowserStepScope>;
 
-/** The steps this tab holds, the scopes it saw end, newest last, and the calls nobody answered. */
+/** The steps this tab holds, the scopes it saw end, newest last, and the reports nobody answered. */
 interface Stored {
   held: Scopes;
   ended: string[];
-  /** A held scope whose call nobody answered, by id: the seq of the frame that carried the call. */
+  /** A held scope whose report nobody answered, by id: the seq of the frame that carried the call. */
   unconfirmed: Record<string, number>;
 }
 
-/** A held scope whose call nobody answered, and the seq of the frame that carried it. */
+/** A held scope whose report nobody answered, and the seq of the frame that carried the call. */
 export interface UnconfirmedScope {
   scopeId: string;
   after: number;
@@ -229,8 +229,8 @@ export function releaseScope(scopeId: string): void {
 }
 
 /**
- * Note that nobody answered the claim or the report of a call in the scope
- * this tab holds under `scopeId`, carried by the turn's frame `after`.
+ * Note that nobody answered the report of a call in the scope this tab holds
+ * under `scopeId`, carried by the turn's frame `after`.
  */
 export function noteUnconfirmed(scopeId: string, after: number): void {
   const stored = read();
@@ -239,7 +239,7 @@ export function noteUnconfirmed(scopeId: string, after: number): void {
   write(stored);
 }
 
-/** The scopes this tab holds for `turn` whose call nobody answered. */
+/** The scopes this tab holds for `turn` whose report nobody answered. */
 export function unconfirmedOf(turn: string): UnconfirmedScope[] {
   const stored = read();
   return Object.entries(stored.unconfirmed)
