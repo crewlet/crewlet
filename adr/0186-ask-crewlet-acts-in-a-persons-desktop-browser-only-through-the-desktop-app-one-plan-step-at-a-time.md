@@ -73,6 +73,7 @@
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`only a press on the step itself lifts the engine's hold, and a new revision forgets asks`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a Do it again press does not start a step a later revision changed`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a key step the engine holds for a press saves nothing on a press that predates the mark`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a press made before Walk me through it saves no key once the plan runs again from elsewhere`)
   - `internal/assistant.TestAMoveDecidesOnThePlanAsStored`
   - `internal/assistant.TestAChoiceOfModeNamesTheRevisionItWasMadeOn`
   - `internal/assistant.TestARevisionHoldsWhatItChangedOnAPlanChosenMeanwhile`

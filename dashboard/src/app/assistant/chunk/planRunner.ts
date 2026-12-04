@@ -27,7 +27,9 @@
  * plan (`planLease.ts`), so of every view that would run it, one does, once.
  * What ran lives in this page view's memory: the drawer closing and opening
  * keeps it. A key's save is the one action a view runs only after a press
- * made in it, since the key is the app's and no record covers its save. A key
+ * made in it, since the key is the app's and no record covers its save; a
+ * press made before the view saw the plan leave Let Ask Crewlet do it no
+ * longer counts ([leftAuto]). A key
  * this tab saved is the one fact a reload keeps (session storage), so its
  * step still says it is saved, as is each agent's identity it read again at
  * the vendor, so a card drawn again never asks the vendor, or the person's
