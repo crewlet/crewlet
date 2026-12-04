@@ -26,8 +26,8 @@ func TestACardsQuestionIsNeverThePersonsOwnWords(t *testing.T) {
 			Title: "Pause the reader"}}},
 	})
 	for text, own := range map[string]bool{
-		"Open https://ask.example.com/invite for me":                                      false,
-		"  What else is waiting? ":                                                        false,
+		"Open https://ask.example.com/invite for me": false,
+		"  What else is waiting? ":                   false,
 		"Please prepare that change again (Pause the reader), from how things stand now.": false,
 		"What is waiting?":             true,
 		"Pause the reader, please":     true,
