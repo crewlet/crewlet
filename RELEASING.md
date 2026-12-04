@@ -17,7 +17,8 @@ so it lives beside [CONTRIBUTING.md](CONTRIBUTING.md) rather than in `docs/`.
 
 ```mermaid
 flowchart TD
-    T["<b>git push origin v1.1.0</b>"] --> N
+    T["<b>git push origin v1.1.0</b>"] --> Q
+    Q["<b>snapshot</b><br/>the whole pipeline, pushing nothing<br/>both platforms' images held to the image scan"] --> N
     N["<b>hold the tag</b><br/>semver, the next version, go.mod's major, on main<br/>scripts/releasetag"] --> C
     C["<b>goreleaser check</b><br/>the config, before it builds anything"] --> B
     B["<b>build</b><br/>4 targets, CGO_ENABLED=0<br/>tag stamped in at link time"] --> A
@@ -236,8 +237,10 @@ Building the `linux/arm64` image on an amd64 machine needs binfmt registered
 leg fails inside `apt-get` with an exit code and no explanation. Add
 `--skip=docker` if you only want the binaries.
 
-CI runs the snapshot job on demand (**Actions → release → Run workflow**) and
-on any pull request touching `.goreleaser.yaml`, `Dockerfile`, `go.mod`,
+CI runs the snapshot job on every tag, before the publish job, which waits
+for its [image scan](#the-image-scan) (a snapshot takes about 15 to 20
+minutes); on demand (**Actions → release → Run workflow**); and on any pull
+request touching `.goreleaser.yaml`, `Dockerfile`, `go.mod`,
 `internal/version/**`, `scripts/notices/**`, `scripts/releasetag/**`, the git
 pin or its recipe (`scripts/git-pin.env`, `scripts/git.sh`) or the workflow, so
 the pipeline never first runs on the tag that publishes.
@@ -323,17 +326,20 @@ build plainly, in four steps:
    `main-<commit>`, and that is the only symptom a stamp that applies to
    nothing has.
 2. **The image.** `docker/build-push-action` builds the same `Dockerfile` for
-   linux/amd64 and linux/arm64, pushes it and tags it `main`.
-3. **The signature**, keyless, by the digest the push reported, as
-   `docker_signs` signs a release's image.
-4. **The cleanup.** Every image no tag names any more (the earlier images of
+   linux/amd64 and linux/arm64 and pushes it by digest, with no tag.
+3. **The scan.** A job per platform pulls the image by that digest and holds
+   it to [the image scan](#the-image-scan). It holds no token that can push or
+   sign: the scanner and its database are third-party code fetched as it runs.
+4. **The signature**, keyless, by the digest the push reported, as
+   `docker_signs` signs a release's image. Then `main` moves to that digest.
+5. **The cleanup.** Every image no tag names any more (the earlier images of
    `main`) is deleted once it is an hour old, with the signatures of the
    images deleted.
 
 A release-build change touches both `.goreleaser.yaml` and the
-Makefile's `image-context`, and each says so. `main` moves at the push and is signed later,
-so a failed or cancelled run in between leaves `main` on
-an image `cosign verify` refuses until a later run signs one. A failed run is
+Makefile's `image-context`, and each says so. `main` moves only to an image
+that passed the scan and is signed, so a failed or cancelled run leaves `main`
+where it was and its own untagged image for a later cleanup. A failed run is
 red on `main`'s commit; a cancelled one was superseded by a newer push.
 
 ### Verifying the image of main
@@ -353,7 +359,7 @@ never pin a digest of `main`; a deployment that must keep one build runs a relea
 
 ### What it costs
 
-Each run compiles two targets and builds the two-platform image once (arm64 under QEMU). Cancelling a superseded run keeps a burst of merges to
+Each run compiles two targets, builds the two-platform image once (arm64 under QEMU) and scans each platform's image in a job of its own. Cancelling a superseded run keeps a burst of merges to
 one build. The package keeps `main`'s image and the releases:
 each run deletes images no tag names once an hour old (the hour
 covers an image mid-push, whose platform manifests upload
@@ -364,12 +370,12 @@ just before the index that tags them).
 The workflow runs only on a push to `main`. A pull
 request changing what the image is built from (the `Dockerfile`,
 `go.mod`, `internal/version/**`, `scripts/notices/**`) runs release.yml's
-snapshot job, which builds the release image from the same `Dockerfile` and
-checks the binary's version. A change to `main-image.yml` is first
+snapshot job, which builds the release image from the same `Dockerfile`,
+checks the binary's version and scans both platforms' images. A change to `main-image.yml` is first
 exercised on `main`: read its run after the merge. Locally,
 `make image-context VERSION=main-dev` stages the context in `build/image`, and
 `docker buildx build --platform linux/amd64 --load -f Dockerfile build/image`
-builds the image from it; push, signature and cleanup run on
+builds the image from it; push, scan, signature and cleanup run on
 `main` only.
 
 ---
@@ -397,8 +403,8 @@ release pipeline does when it runs:
   `gh attestation verify` commands [Verifying a download](#verifying-a-download)
   gives, for every archive and the image.
 - **The snapshot job builds everything** (four targets, archives,
-  checksums, container image) on demand and on any pull request
-  touching `.goreleaser.yaml`, `Dockerfile`, `go.mod`, `internal/version/**`,
+  checksums, container image) on every tag before the publish job, on demand
+  and on any pull request touching `.goreleaser.yaml`, `Dockerfile`, `go.mod`, `internal/version/**`,
   `scripts/notices/**`, `scripts/git-pin.env`, `scripts/git.sh` or the
   workflow. A dependency needing cgo, or a `Dockerfile` that no longer
   copies from `${TARGETPLATFORM}`, fails there, not at tag time.
@@ -428,8 +434,13 @@ release pipeline does when it runs:
   job's paths covering `internal/version/**` for that reason.
 - **The binary of `main` is checked before its image is pushed.** The amd64
   binary must report `main-<commit>` on every push to `main`, which catches an
-  inapplicable stamp like the snapshot comparison. Then the image is pushed
-  and signed by its digest.
+  inapplicable stamp like the snapshot comparison. Then the image is pushed by
+  its digest, scanned, signed and tagged.
+- **No image is published with a fixable HIGH or CRITICAL vulnerability.**
+  [The image scan](#the-image-scan) holds both platforms' images of every tag
+  (in the snapshot job, which the publish job waits for), of every push to
+  `main` (before `main` moves) and of every pull request that runs the
+  snapshot job.
 
 ### What nothing guards — check these by hand
 
@@ -464,9 +475,9 @@ doing the thing, or does more), so read the file when you touch it:
 - **Exactly one workflow carries `push: tags: ["v*"]`.** Two race to create one
   Release and the loser fails after building; a trigger
   somewhere Actions ignores publishes nothing. Both `.yml` and `.yaml` count.
-- **`main-image.yml` runs only on a push to `main`.** Its job holds
+- **`main-image.yml` runs only on a push to `main`.** Its jobs hold
   `packages: write` and `id-token: write`, and the trigger list is the only
-  guard (the job has no event condition), so a `pull_request`,
+  guard (no job has an event condition), so a `pull_request`,
   `pull_request_target`, `workflow_run` or `workflow_dispatch` trigger would
   hand the registry and an OIDC signing identity to a run something other than
   a merge started. Its `if:` checks only the repository's name, which keeps a
@@ -475,6 +486,13 @@ doing the thing, or does more), so read the file when you touch it:
 - **Its runs keep ONE concurrency group with `cancel-in-progress`.** Key the
   group per run or commit and two runs push side by side, the older able
   to land last and move `main` backwards. Every run stays green.
+- **The image scan's settings are written three times, uncompared**: in
+  `main-image.yml`'s scan job and in both scan steps of the snapshot job (and
+  `crewlet-operator` writes them again for its copy of the image). A drift in
+  one (a severity dropped, `exit-code` lost, another ignore file) scans that
+  image more loosely, and its run stays green.
+- **The publish job `needs: snapshot`, and the snapshot job runs on a tag.**
+  Drop either and a tag publishes an image nobody scanned, green.
 - **The sign step signs the digest the push reported.** Signing `:main` by tag
   lets a newer run's push in between get this run's signature
   over an image it did not build. It stays green.
@@ -583,7 +601,7 @@ doing the thing, or does more), so read the file when you touch it:
 
 The binary is self-contained: dashboard assets embedded, the store a file it creates, the event stream an embedded NATS JetStream server. There is no runtime to install and no DSN.
 
-The image is `debian:trixie-slim` with `ca-certificates`, `libcurl3t64-gnutls` and `tini`, not `distroless` or `scratch`, because the engine **spawns process trees**: the local sandbox backend runs a harness as a child process, setup recipes are shell, stdio MCP servers are child processes the config names, and Gitlet runs git. On `scratch` all four fail when used, from an image that started fine. Reasoning is at the top of the [`Dockerfile`](Dockerfile).
+The image is `debian:trixie-slim` with `ca-certificates`, `libcurl3t64-gnutls` and `tini`, every package upgraded to Debian's fixes as of the build ([The image scan](#the-image-scan)), not `distroless` or `scratch`, because the engine **spawns process trees**: the local sandbox backend runs a harness as a child process, setup recipes are shell, stdio MCP servers are child processes the config names, and Gitlet runs git. On `scratch` all four fail when used, from an image that started fine. Reasoning is at the top of the [`Dockerfile`](Dockerfile).
 
 **Its git is the pin's, built rather than installed.** Debian trixie ships git 2.47. The image builds the release [`scripts/git-pin.env`](scripts/git-pin.env) names, from its checksummed tarball, with [`scripts/git.sh`](scripts/git.sh) (the recipe CI and `make git` run, so the suite tests the git the image ships), in a `Dockerfile` stage that runs on the build platform and cross-compiles per target. Under QEMU, compiling git for linux/arm64 took 812 s against 87 s cross-compiled, and the cross-compiled stage runs beside the runtime stage's emulated `apt-get`. Measured on one four-vCPU machine (cold cache, both platforms in one buildx run): 187-191 s with Debian's git, 246-248 s with the pin's, so **about a minute more a release**, where a QEMU-built stage would add about fourteen minutes. On the release runner (`ubuntu-24.04`, the snapshot job of `release.yml`, whose goreleaser step builds the four binaries, archives and both platforms' images) the step took 10 min 31 s with the pin's git ([run 39377818703](https://github.com/crewlet/crewlet/actions/runs/39377818703), commit `5ccb7d89a`) against 9 min 46 s with Debian's ([run 39258293385](https://github.com/crewlet/crewlet/actions/runs/39258293385), the newest successful snapshot run without the git stage). These are single shared-runner runs, so read it as about a minute; every pull request touching the pin or recipe reruns the snapshot job for a later figure. A builder that keeps its layer cache pays none of it.
 
@@ -592,6 +610,32 @@ The image checks its own git as it is built (see [What CI already guards](#what-
 **What of OpenSSL a git process holds.** git is GPLv2-only; OpenSSL 3 is Apache-2.0, which the FSF reads as not combinable with GPLv2. So the recipe builds git with no OpenSSL of its own (`NO_OPENSSL`) and the image's libcurl does TLS through GnuTLS (`libcurl3t64-gnutls`), Debian's own pairing. That keeps OpenSSL out of everything git links itself, but not out of git's processes: libcurl's dependencies link it (on trixie, libssh2 links `libcrypto.so.3`; OpenLDAP links `libssl.so.3` and `libcrypto.so.3`), so every `git-remote-https` maps both, as Debian's git does, and `libssl3t64` is in the image as their dependency. For that transitive load the image relies on Debian's reading of the licence, not its own. No OpenSSL at all in git's processes would need a libcurl built without libssh2 and LDAP, which the image does not build.
 
 **A git security release is an engine release.** Every Gitlet node runs the image's git, so a git CVE reaches a deployment only through a pin bump and an image built from it; Debian's security updates never do. Hold a release cut while the pin is behind a security patch of its series until the pin moves. A bump changes a version and its SHA-256 together in `scripts/git-pin.env`; the pull request runs the snapshot job (the image builds and checks the new git on both platforms) and the suite, and lands before the tag. Nothing has to remember to look: [`pins.yml`](.github/workflows/pins.yml) runs [`scripts/git-pin-check.sh`](scripts/git-pin-check.sh) every Monday, and while any pin is behind it keeps ONE issue open, `git pin behind upstream`, naming each stale pin's two new lines (the SHA-256 of a tarball whose signature it verified against the git maintainer's key) and the pull request that moves it, and fails its run; it closes the issue once every pin is current. The run also fails 60 days before the key's signing subkeys expire, because after that no release can be verified and every later run fails (CONTRIBUTING.md, "The git pin is checked every week", says how to refresh it).
+
+### The image scan
+
+Every engine image is scanned with [Trivy](https://trivy.dev) before it is
+published, on both platforms: `main`'s between its push by digest and its tag,
+a release's in the snapshot job the publish job waits for. The scan covers the
+Debian packages and the Go binaries, and fails on a HIGH or CRITICAL finding
+that has a fixed version (`--ignore-unfixed`). The `Dockerfile` upgrades the
+runtime stage's packages, so every Debian fix published by the time of the
+build is in the image; a failing scan names a fix the build cannot take by
+itself, such as a Go toolchain or module to bump.
+
+[`.trivyignore.yaml`](.trivyignore.yaml) records each finding the project has
+assessed and accepts: its reason, and the package versions it was assessed
+against, so a new version of a package is assessed again. The scan reads it.
+An unfixed finding never fails the scan; it is recorded once assessed, so a
+scanner that reports unfixed findings (a registry's, or one a deployment
+runs) shows it as accepted, with the reason. `crewlet-operator`'s release scans its copy of
+the engine image with this file, read at the commit the image was built from.
+
+To run the scan on an image:
+
+```bash
+trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+  --ignorefile .trivyignore.yaml --platform linux/arm64 ghcr.io/crewlet/crewlet:main
+```
 
 ### Verifying a download
 

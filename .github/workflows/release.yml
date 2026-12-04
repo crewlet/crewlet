@@ -17,6 +17,12 @@ name: release
 # dockers_v2 builds and pushes in ONE step, so `--skip=publish` would skip
 # the image build entirely and leave the Dockerfile untested.
 #
+# A TAG IS SNAPSHOTTED FIRST, because the snapshot's images are the only ones
+# built before anything is pushed: the snapshot job holds each platform's to
+# the image scan (RELEASING.md, "The image scan"), and the publish job waits
+# for it, so a tag whose image has a fixable HIGH or CRITICAL vulnerability
+# publishes nothing.
+#
 # The image of main is built by main-image.yml, a workflow of its own:
 # docs-publish.yml reads every completed run of THIS workflow whose event was
 # a push as a new v* tag, so a push-to-main trigger here would republish the
@@ -69,8 +75,7 @@ concurrency:
 jobs:
   snapshot:
     name: goreleaser snapshot
-    # Everything except a tag. Same pipeline, pushing nothing.
-    if: github.event_name != 'push'
+    # Every event, a tag's included. Same pipeline, pushing nothing.
     # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
     runs-on: ubuntu-24.04
     steps:
@@ -143,7 +148,46 @@ jobs:
         # nothing fails here. scripts/releasetag says how it compares.
         run: go run ./scripts/releasetag verify dist
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # The two images the snapshot loaded into the local Docker, one per
+      # platform, tagged with the version goreleaser recorded and a platform
+      # suffix (RELEASING.md, "Rehearsing a release").
+      - name: name the snapshot's images
+        id: images
+        run: |
+          set -euo pipefail
+          image="ghcr.io/crewlet/crewlet:v$(jq -er .version dist/metadata.json)"
+          docker image inspect "${image}-amd64" "${image}-arm64" >/dev/null
+          echo "image=${image}" >> "${GITHUB_OUTPUT}"
+      # The image scan's settings, the same in main-image.yml's scan job. Read
+      # from the local Docker only: the tag names nothing in the registry.
+      - name: scan the linux/amd64 image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: docker
+        with:
+          image-ref: ${{ steps.images.outputs.image }}-amd64
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore.yaml
+          cache: false
+      - name: scan the linux/arm64 image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: docker
+        with:
+          image-ref: ${{ steps.images.outputs.image }}-arm64
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore.yaml
+          cache: false
+
+      # A tag's archives go to its Release instead.
+      - if: github.event_name != 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: snapshot-dist
           # The unarchived per-target directories are the same binaries
@@ -212,6 +256,8 @@ jobs:
   publish:
     name: publish the release
     if: github.event_name == 'push'
+    # The tag's snapshot, and with it the image scan, passed.
+    needs: snapshot
     # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
     runs-on: ubuntu-24.04
     permissions:
