@@ -595,7 +595,9 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		// THE STEP'S INTEGRATION is what the person asked about: a change a
 		// page read leads to is held to it.
 		t.workOn(browser)
-		t.subjects = append(t.subjects, browser.Integration)
+		if browser.Integration != "" {
+			t.subjects = append(t.subjects, browser.Integration)
+		}
 		// THE STEP'S WORDS ARE THE PLAN'S, its author's: the plan's taint
 		// labels the run, as it labels every turn it is told to.
 		t.toldOf(browser.Taint)

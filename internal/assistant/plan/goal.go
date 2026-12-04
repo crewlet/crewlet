@@ -88,8 +88,11 @@ type GoalStep struct {
 	// Open is an outside step's page (open_outside's arguments) or a crewlet
 	// step's screen (open_in_app's).
 	Open map[string]any `json:"open,omitempty"`
-	Copy []Copy         `json:"copy,omitempty"`
-	Text string         `json:"text,omitempty"`
+	// Site is an outside step's address on a site the person named, where it
+	// is no integration's page, worked in the desktop browser (ADR-0187).
+	Site string `json:"site,omitempty"`
+	Copy []Copy `json:"copy,omitempty"`
+	Text string `json:"text,omitempty"`
 	// Verify is how an outside step will be verified where no check sees it.
 	Verify string `json:"verify,omitempty"`
 	// Check is a check step's check, or an outside step's verification.
@@ -132,6 +135,11 @@ type Binder interface {
 	Change(ctx context.Context, tool string, args map[string]any) (*wire.PlanChange, error)
 	// Outside is the vendor page open names, built from the company's values.
 	Outside(ctx context.Context, open map[string]any) (*wire.OpenOutsideCard, error)
+	// Site is the page at raw, a site a step works in the desktop browser,
+	// held to the rules a site Ask Crewlet asks to use is held to; taint and
+	// said are the plan's author's outside source and the person's own words,
+	// which alone may name a site once outside text may have chosen it.
+	Site(ctx context.Context, raw string, taint provenance.Source, said []string) (*wire.OpenOutsideCard, error)
 	// InApp is the screen in Crewlet open names, which the person may open.
 	InApp(ctx context.Context, open map[string]any) (*wire.Link, error)
 	// Setup is the setup page of an integration the person may set up.
@@ -425,7 +433,7 @@ func uploads(ctx context.Context, b Binder, steps []wire.PlanStep, kept map[stri
 	}
 	for i := range steps {
 		s := &steps[i]
-		if s.Browser == nil || s.Outside == nil || kept[s.ID] {
+		if s.Browser == nil || s.Outside == nil || s.Outside.Site || kept[s.ID] {
 			continue
 		}
 		// ITS OWN BINDING, never one a carried step shares with its card.
@@ -477,9 +485,9 @@ func bind(ctx context.Context, g Goal, s GoalStep) (wire.PlanStep, []string) {
 			faults = append(faults, "a change opens nothing and copies nothing: its proposal shows it")
 		}
 	case wire.PlanOutside:
-		page, err := g.Binder.Outside(ctx, s.Open)
+		page, err := outsidePage(ctx, g, s)
 		if err != nil {
-			faults = append(faults, "open: "+err.Error())
+			faults = append(faults, err.Error())
 		} else {
 			out.Outside, out.Where = page, page.Label[0]
 			out.Browser = BrowserOf(page, "")
@@ -539,6 +547,26 @@ func bind(ctx context.Context, g Goal, s GoalStep) (wire.PlanStep, []string) {
 		faults = append(faults, "values to copy are an outside step's")
 	}
 	return out, faults
+}
+
+// outsidePage is an outside step's page: the vendor page its open names, or
+// the site it names (ADR-0187), never both.
+func outsidePage(ctx context.Context, g Goal, s GoalStep) (*wire.OpenOutsideCard, error) {
+	switch {
+	case s.Site != "" && len(s.Open) > 0:
+		return nil, errors.New("open or site: a vendor's page or a site the person named, never both")
+	case s.Site != "":
+		page, err := g.Binder.Site(ctx, s.Site, g.Taint, g.Said)
+		if err != nil {
+			return nil, fmt.Errorf("site: %w", err)
+		}
+		return page, nil
+	}
+	page, err := g.Binder.Outside(ctx, s.Open)
+	if err != nil {
+		return nil, fmt.Errorf("open: %w", err)
+	}
+	return page, nil
 }
 
 // copyOf is c with whose words it is, and its faults: a credential is never

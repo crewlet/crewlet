@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/net/idna"
+	"golang.org/x/net/publicsuffix"
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
@@ -131,6 +133,45 @@ func OpenURL(raw string) (*url.URL, error) {
 		u.Host = ascii
 	}
 	return u, nil
+}
+
+// siteName matches a name a person writes for a site: labels of letters,
+// digits and hyphens joined by dots, alone or inside an address or an email.
+var siteName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+`)
+})
+
+// NamedSite reports whether said, the person's own words, name host's site:
+// a name they wrote whose registrable domain, mapped as a browser maps it, is
+// host's (example.com names app.example.com, never example.com.other.net).
+// Where outside text may have chosen a site, only such a site is used
+// (ADR-0187).
+func NamedSite(host string, said []string) bool {
+	site := registrable(HostKey(host))
+	if site == "" {
+		return false
+	}
+	for _, text := range said {
+		for _, name := range siteName().FindAllString(text, -1) {
+			if registrable(HostKey(name)) == site {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// registrable is key's registrable domain on the public suffix list, "" for
+// none.
+func registrable(key string) string {
+	if key == "" {
+		return ""
+	}
+	domain, err := publicsuffix.EffectiveTLDPlusOne(key)
+	if err != nil {
+		return ""
+	}
+	return domain
 }
 
 // OpenTool is browser_open: offered on a question asked from the desktop app

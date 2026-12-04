@@ -731,6 +731,8 @@ export interface AssistantOpenOutsideCard {
   label: string[];
   url: string;
   host: string;
+  /** A site the person named for a plan step, with no integration: its one label is its host. */
+  site?: boolean;
 }
 
 /** How a plan's step is taken. */

@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/outside"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -690,6 +691,19 @@ func (b *binder) Outside(ctx context.Context, open map[string]any) (*wire.OpenOu
 	}
 	card := catalog.OutsideCard(link).OpenOutside
 	return card, nil
+}
+
+// Site implements [plan.Binder]: a site step's page, held to the rules a site
+// browser_open asks for is held to ([Service.siteOf]).
+func (b *binder) Site(_ context.Context, raw string, taint provenance.Source,
+	said []string) (*wire.OpenOutsideCard, error) {
+
+	u, err := b.s.t.svc.siteOf(raw, b.s.t.origin, taint, said)
+	if err != nil {
+		return nil, err
+	}
+	host := catalog.HostKey(u.Host)
+	return &wire.OpenOutsideCard{Site: true, Label: []string{host}, URL: u.String(), Host: u.Host}, nil
 }
 
 // valuesOf are the company's values of kind's vendor, read as the person

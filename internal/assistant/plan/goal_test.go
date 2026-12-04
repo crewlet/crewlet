@@ -3,6 +3,7 @@ package plan_test
 import (
 	"context"
 	"errors"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -33,6 +34,21 @@ func (binder) Outside(_ context.Context, open map[string]any) (*wire.OpenOutside
 	}
 	return &wire.OpenOutsideCard{Integration: "github", Place: "repo", Label: []string{"GitHub", "acme/web"},
 		URL: "https://github.com/acme/web/settings/variables/actions/new", Host: "github.com"}, nil
+}
+
+// Site takes any https address, refusing one outside text may have chosen
+// that the person's words do not hold, as the engine's own rule does.
+func (binder) Site(_ context.Context, raw string, taint provenance.Source, said []string) (
+	*wire.OpenOutsideCard, error) {
+
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil, errors.New("an https address")
+	}
+	if taint != "" && !slices.ContainsFunc(said, func(s string) bool { return strings.Contains(s, u.Host) }) {
+		return nil, errors.New("a site the person's own words name")
+	}
+	return &wire.OpenOutsideCard{Site: true, Label: []string{u.Host}, URL: raw, Host: u.Host}, nil
 }
 
 func (binder) InApp(context.Context, map[string]any) (*wire.Link, error) {
@@ -673,4 +689,47 @@ func preparedFor(card wire.PlanCard, steps ...string) map[string]string {
 		}
 	}
 	return out
+}
+
+// A SITE STEP IS WORKED ON ITS ONE SITE (ADR-0187): an outside step naming a
+// site rather than a vendor's page binds the site's page, worked in the
+// desktop browser on that host alone, takes no file, and is refused beside an
+// open or, on a plan written after outside text, where the person's words
+// never name it. Mutation: bind a site's vendor allowlist, let open and site
+// both through, or drop the taint rule, and this fails.
+func TestASiteStepIsWorkedOnItsOneSite(t *testing.T) {
+	t.Parallel()
+	site := plan.GoalStep{ID: "orders", Title: "Read the open orders", Kind: wire.PlanOutside,
+		Site: "https://shop.example.com/orders", Verify: "The orders are read in the browser."}
+	card, err := plan.Compose(t.Context(), goal([]plan.GoalStep{site}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	st := card.Steps[0]
+	if st.Outside == nil || !st.Outside.Site || st.Where != "shop.example.com" || st.Browser == nil ||
+		!slices.Equal(st.Browser.Sites, []string{"shop.example.com"}) ||
+		st.Browser.URL != "https://shop.example.com/orders" || st.Browser.Upload != "" {
+		t.Errorf("the site step = %+v (browser %+v), want its page worked on its one host", st, st.Browser)
+	}
+
+	both := site
+	both.Open = map[string]any{"integration": "github"}
+	_, err = plan.Compose(t.Context(), goal([]plan.GoalStep{both}))
+	if got := strings.Join(faults(t, err), "\n"); !strings.Contains(got, "open or site") {
+		t.Errorf("a step naming a page and a site was refused with %q, want both named", got)
+	}
+
+	tainted := goal([]plan.GoalStep{site})
+	tainted.Taint = provenance.SourceBrowserPage
+	_, err = plan.Compose(t.Context(), tainted)
+	if got := strings.Join(faults(t, err), "\n"); !strings.Contains(got, "orders: site:") {
+		t.Errorf("a site only outside text named was refused with %q, want the site refused", got)
+	}
+	tainted.Said = append(tainted.Said, "read my orders at shop.example.com")
+	if _, err := plan.Compose(t.Context(), tainted); err != nil {
+		t.Errorf("a site the person named, on a plan written after outside text, was refused: %v", err)
+	}
 }

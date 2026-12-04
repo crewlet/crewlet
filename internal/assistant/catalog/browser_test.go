@@ -132,3 +132,33 @@ func TestAHostKeyIsTheHostABrowserReads(t *testing.T) {
 		t.Errorf("HostKey of an IPv6 literal = %q, want ::1", got)
 	}
 }
+
+// A SITE IS NAMED ONLY BY THE PERSON'S OWN WORDS FOR IT (ADR-0187): a name they
+// wrote, alone, in an address or in an email, names every host of its
+// registrable domain, however it is written, and nothing else: never a longer
+// name that only starts with it, a name it is a prefix of, or a site on a
+// shared suffix. Mutation: match a substring, compare whole hosts, or ignore
+// the public suffix list, and this fails.
+func TestASiteIsNamedOnlyByThePersonsOwnWordsForIt(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		host  string
+		said  string
+		named bool
+	}{
+		{"example.com", "open example.com for me", true},
+		{"app.example.com", "check https://www.example.com/orders please", true},
+		{"example.com", "mail ada@Example.COM about it", true},
+		{"xn--bcher-kva.de", "open bücher.de", true},
+		{"example.com.other.net", "open example.com", false},
+		{"other-example.com", "open example.com", false},
+		{"example.com", "open myexample.com", false},
+		{"other.github.io", "open mine.github.io", false},
+		{"example.org", "open google.com", false},
+		{"example.org", "", false},
+	} {
+		if got := catalog.NamedSite(c.host, []string{"an earlier question", c.said}); got != c.named {
+			t.Errorf("NamedSite(%q, %q) = %v, want %v", c.host, c.said, got, c.named)
+		}
+	}
+}
