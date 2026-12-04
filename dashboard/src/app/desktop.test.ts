@@ -27,6 +27,7 @@ import {
 } from "~/lib/desktop/handoff.ts";
 import { bindTurn, holdScope, takeFiles } from "~/lib/desktop/scopes.ts";
 import { eventually } from "~/test/settle.ts";
+import { frontSite, resetFrontForTest } from "~/lib/desktop/front.ts";
 import { listenToDesktop } from "./desktop.ts";
 import { receiveFile } from "./desktopSteps.ts";
 import { foldForBrowser, setRailShape, useRailShape } from "./sidebar/railShape.ts";
@@ -396,4 +397,47 @@ test("a page listening for the app's list has it final within five seconds, aske
   } finally {
     vi.useRealTimers();
   }
+});
+
+// THE TAB IN FRONT FROM THE START: the frame reads the browser's state once,
+// and an event that arrived first is newer than that read and wins. Mutation:
+// skip the read, or let it overwrite the event, and a question names a page
+// that is no longer in front.
+test("the tab in front is read once as the frame starts, and an earlier event wins over that read", async () => {
+  const handlers = new Map<string, (p: unknown) => void>();
+  let answer: (state: unknown) => void = () => {};
+  window.crewletDesktop = {
+    protocol: 1,
+    app: { version: "1.0.0", platform: "darwin" },
+    capabilities: ["browser.changed", "browser.state"],
+    permission: vi.fn(),
+    invoke: vi.fn(
+      () => new Promise((done) => (answer = done)),
+    ) as unknown as CrewletDesktop["invoke"],
+    on: ((event: string, handler: (p: unknown) => void) => {
+      handlers.set(event, handler);
+      return () => handlers.delete(event);
+    }) as unknown as CrewletDesktop["on"],
+  };
+  const frame = { openAssistant: vi.fn(), fold: vi.fn() };
+  let stop = listenToDesktop(frame);
+  answer({ open: true, url: "https://docs.example.com/a", title: "A" });
+  await eventually(() => expect(frontSite()).toBe("docs.example.com"));
+  stop();
+
+  resetFrontForTest();
+  stop = listenToDesktop(frame);
+  handlers.get("browser.changed")?.({
+    open: true,
+    url: "https://other.example.com/b",
+    title: "B",
+    loading: false,
+    scopeId: null,
+  });
+  answer({ open: true, url: "https://docs.example.com/a", title: "A" });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(frontSite()).toBe("other.example.com");
+  stop();
+  resetFrontForTest();
 });

@@ -367,11 +367,21 @@ export const NEEDS_INPUT = "Needs your input";
 /** The calls that work the person's desktop browser, a plan step's or a site's they allowed. */
 const BROWSER_CALLS: ReadonlySet<string> = new Set([
   "browser_open",
+  "browser_use_tab",
+  "browser_tabs",
   "browser_read",
   "browser_act",
   "browser_handoff",
   "browser_end",
 ]);
+
+/** The calls that ask the person, in the app, to let Ask Crewlet use a site or the page in front. */
+const SITE_CALLS: ReadonlySet<string> = new Set(["browser_open", "browser_use_tab"]);
+
+/** Whether `tool` asks the person to let Ask Crewlet use a site or the page in front (ADR-0187). */
+export function asksForSite(tool: string): boolean {
+  return SITE_CALLS.has(tool);
+}
 
 /**
  * Whether the drawer offers Stop for `turn`: while the assistant is at work on
@@ -388,7 +398,7 @@ export function stoppable(turn: TurnView | null): boolean {
 }
 
 /** The calls whose step waits on the person: a page handed to them, or the app asking about a site. */
-const ASKING_CALLS: ReadonlySet<string> = new Set(["browser_handoff", "browser_open"]);
+const ASKING_CALLS: ReadonlySet<string> = new Set(["browser_handoff", ...SITE_CALLS]);
 
 /**
  * Whether a browser run's newest call waits on the person: a page handed to
@@ -412,7 +422,7 @@ export function isBrowserTool(tool: string): boolean {
  */
 export function usedBrowser(step: Pick<AssistantStepEvent, "tool" | "state">): boolean {
   if (!BROWSER_CALLS.has(step.tool) || step.state === "refused") return false;
-  return step.tool !== "browser_open" || (step.state !== "failed" && step.state !== "stopped");
+  return !SITE_CALLS.has(step.tool) || (step.state !== "failed" && step.state !== "stopped");
 }
 
 /**
