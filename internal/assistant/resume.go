@@ -144,8 +144,9 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	t := s.newTurn(person, r.Conversation, r.Turn, "", r.Read, page, acts)
 	t.decidedBy(provider)
 	if history, historyErr := s.transcripts.Transcript(ctx, person.ID, r.Conversation); historyErr == nil {
-		t.seePerson(history.Messages, "", page)
-		t.question = questionOf(history.Messages, r.Turn)
+		offered := suggestedIn(history.Cards)
+		t.seePerson(history.Messages, offered, "", page)
+		t.question = offered.ownQuestion(questionOf(history.Messages, r.Turn))
 	}
 	t.derived = &Derivation{At: row.StartedAt, Name: "assistant_resume",
 		Identity: []string{r.Turn.String(), r.Proposal.String()}}

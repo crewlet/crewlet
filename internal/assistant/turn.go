@@ -121,8 +121,8 @@ type turn struct {
 	// resources, and the task keys their question names (ADR-0151).
 	subjects []string
 	// question is the person's own question for this turn, the only words
-	// that may ask for a place to open by itself ([askedToOpen]); opened is
-	// whether a card already did.
+	// that may ask for a place to open by itself ([askedToOpen]); "" where a
+	// card offered it ([suggested]); opened is whether a card already did.
 	question string
 	opened   bool
 	model    string
@@ -151,8 +151,9 @@ type turn struct {
 	// a plan step from its button ([wire.TurnRequest.DesktopBrowser]).
 	desktop bool
 	// typed is a segment answering the person's own typed question: never a
-	// plan step's question the engine words, a bound run or a brief, and
-	// never a resumed segment, which an approval started (ADR-0186).
+	// plan step's question the engine words, a question a card offered, a
+	// bound run or a brief, and never a resumed segment, which an approval
+	// started (ADR-0186).
 	typed bool
 	// held are where the files the conversation's plan steps downloaded are
 	// now ([wire.TurnRequest.HeldFiles]).

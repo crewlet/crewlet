@@ -300,11 +300,12 @@ func (s *surface) recordRevision(ctx context.Context, card wire.PlanCard, change
 }
 
 // personSaid is everything the person wrote in the conversation, this
-// question included.
+// question included, and never a question a card offered them.
 func (s *surface) personSaid(t assistantdomain.Transcript) []string {
 	out := []string{s.t.question}
+	offered := suggestedIn(t.Cards)
 	for _, m := range t.Messages {
-		if m.Role == wire.RoleUser {
+		if m.Role == wire.RoleUser && offered.own(m.Text) {
 			out = append(out, m.Text)
 		}
 	}

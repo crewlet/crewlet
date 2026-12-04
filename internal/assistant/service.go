@@ -602,13 +602,14 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		// labels the run, as it labels every turn it is told to.
 		t.toldOf(browser.Taint)
 	}
-	t.question, t.desktop, t.held = ts.Input, ts.DesktopBrowser, ts.HeldFiles
-	t.typed = browser == nil && asked == nil && !briefing
+	offered := suggestedIn(history.Cards)
+	t.question, t.desktop, t.held = offered.ownQuestion(ts.Input), ts.DesktopBrowser, ts.HeldFiles
+	t.typed = browser == nil && asked == nil && !briefing && offered.own(ts.Input)
 	// A PLAN STEP'S RUN ASKS FOR NO OTHER SITE, EVER: desktop_open beside a
 	// browser binding is not taken, whatever the client sent, or the run's
 	// later segments would be offered browser_open.
 	t.desktopOpen, t.origin = ts.DesktopOpen && browser == nil, ts.Origin
-	t.seePerson(history.Messages, input, ts.Page)
+	t.seePerson(history.Messages, offered, offered.ownQuestion(input), ts.Page)
 	t.brief.on = briefing
 	var chip *wire.PageChip
 	if ts.Page != nil {
