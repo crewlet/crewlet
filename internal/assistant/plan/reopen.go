@@ -128,6 +128,16 @@ func Release(st *assistantdomain.PlanState, step string) {
 	st.AwaitPress = slices.DeleteFunc(st.AwaitPress, func(id string) bool { return id == step })
 }
 
+// Choose records mode as the person's choice of how to work the plan, made on
+// revision seen: Let Ask Crewlet do it takes the plan as it stands, so every
+// hold and every claim goes and the step under way runs at once.
+func Choose(st *assistantdomain.PlanState, mode wire.PlanMode, seen int) {
+	st.Mode = mode
+	if mode == wire.PlanAuto {
+		st.Proceeded, st.AwaitPress, st.Claims = seen, nil, nil
+	}
+}
+
 // Press is the person's Continue or Try again on step: its mark is cleared
 // ([Release]) and so is its claim, so the runner may take its act once more.
 func Press(st *assistantdomain.PlanState, step string) {

@@ -150,6 +150,10 @@ type turn struct {
 	// desktop is a question asked from the desktop app, whose browser works
 	// a plan step from its button ([wire.TurnRequest.DesktopBrowser]).
 	desktop bool
+	// typed is a segment answering the person's own typed question: never a
+	// plan step's question the engine words, a bound run or a brief, and
+	// never a resumed segment, which an approval started (ADR-0186).
+	typed bool
 	// held are where the files the conversation's plan steps downloaded are
 	// now ([wire.TurnRequest.HeldFiles]).
 	held []wire.HeldFile

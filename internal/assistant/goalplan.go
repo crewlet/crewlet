@@ -94,6 +94,15 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 			}
 		}
 	}
+	// A NEW PLAN THE PERSON ASKED ASK CREWLET TO DO starts before its card is
+	// drawn, so the card the person first sees runs it; a revision keeps the
+	// way the person chose to work the plan.
+	ran := ""
+	if err == nil && !revising {
+		state, ran, err = s.runAsked(ctx, args, card)
+	} else if err == nil && catalog.Args(args).Bool("run") {
+		ran = "A revision keeps the way the person chose to work the plan."
+	}
 	if err == nil {
 		card, err = s.settledCard(ctx, t, card, state)
 	}
@@ -103,7 +112,7 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 	card = s.drawPlan(ctx, step, "Plan ready", card, revising, changed)
 	return toolloop.ToolResult{Output: "A plan card is shown to the person; the plan's id is " +
 		card.PlanID.String() + ". " + plan.Said(card) + "\n" + plan.Next(card, s.t.asked(card)) +
-		"\nSay in a sentence where it stands and its " +
+		"\n" + ran + "\nSay in a sentence where it stands and its " +
 		"next step by its title; never list the steps. When the next step is a change, prepare it " +
 		"with do_plan_step, unless the plan says it waits for the person's press; every other " +
 		"step is the person's, and the card shows them how."}, nil

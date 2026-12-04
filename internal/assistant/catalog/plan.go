@@ -198,6 +198,7 @@ func setupPlanTools() []Tool {
 			"agent":       text("The agent the person's goal is for, by handle or name.", nameBytes),
 			"access": text("That agent's level the person's words settle, by the level's id or "+
 				"exact name; left out where they settle none, and the plan asks.", nameBytes),
+			"run": runFlag(),
 		}),
 		Names:  map[string]Directory{"agent": DirSeat},
 		Routes: []string{plan.SetupRoute, PlacesRoute, accessReadRoute},
@@ -233,6 +234,15 @@ func setupPlanTools() []Tool {
 		Preview: setupStepPreview,
 		Label:   func(map[string]any) string { return "Preparing a setup step" },
 	}}...)
+}
+
+// runFlag is a new plan's run: the person's own words asked Ask Crewlet to do
+// it, so it starts at once as their Let Ask Crewlet do it would start it.
+func runFlag() *schema {
+	return flag("true when the person's own words in this question ask you to do it for " +
+		"them (do, grant, set up, fix it for me), never when they ask how: the plan then " +
+		"starts at once as though they chose " + wire.PlanLabelAuto + ", where the engine " +
+		"allows it, and the result says whether it did.")
 }
 
 // planStep is one step as start_plan and revise_plan take it.
@@ -285,6 +295,7 @@ func goalPlanTools() []Tool {
 		schema: object([]string{"title", "steps"}, map[string]*schema{
 			"title": text("The goal in a few words.", plan.MaxTitleBytes),
 			"steps": steps,
+			"run":   runFlag(),
 		}),
 		Label: func(map[string]any) string { return "Planning the steps" },
 	}, {

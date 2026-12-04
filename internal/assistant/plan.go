@@ -200,14 +200,7 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 		refuse = func(st assistantdomain.PlanState) error {
 			return staleRevision(seen, max(st.Revision, latest.Revision))
 		}
-		apply = func(st *assistantdomain.PlanState) {
-			st.Mode = mode
-			// THE PRESS IS FOR THE PLAN AS IT STANDS: every hold and every
-			// claim goes, so the step under way runs at once.
-			if mode == wire.PlanAuto {
-				st.Proceeded, st.AwaitPress, st.Claims = seen, nil, nil
-			}
-		}
+		apply = func(st *assistantdomain.PlanState) { plan.Choose(st, mode, seen) }
 	case PlanResumeStep:
 		refuse = stale
 		apply = func(st *assistantdomain.PlanState) { plan.Press(st, step) }
