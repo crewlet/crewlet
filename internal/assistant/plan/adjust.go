@@ -32,9 +32,10 @@ type Adjustment struct {
 
 // Adjust is prev's next revision with a applied, every fault named at once.
 // A step it keeps is carried exactly as it was bound, a step it changes or
-// adds is bound as [Compose] binds one, and where each browser step's file
-// goes is bound again over the new order ([uploads]), so a step whose file
-// now goes elsewhere counts as changed. A step that happened ([Happened]) and
+// adds is bound as [Compose] binds one (a site step left at its page keeps
+// it, [outsidePage]), and where each browser step's file goes is bound again
+// over the new order ([uploads]), so a step whose file now goes elsewhere
+// counts as changed. A step that happened ([Happened]) and
 // the running step are never dropped or changed, nor is the page that takes
 // their file, and a step Crewlet decides itself is never dropped
 // ([decidedBy]).
@@ -111,6 +112,7 @@ func Adjust(ctx context.Context, prev wire.PlanCard, g Goal, a Adjustment) (wire
 		faults = append(faults, fmt.Sprintf("steps: the plan would hold %d, at most %d", n, MaxSteps))
 	}
 	next := prev.Revision + 1
+	g.sites = boundSites(prev)
 	changed, bad := bindEach(ctx, g, a.Change, next)
 	faults = append(faults, bad...)
 	added, bad := bindEach(ctx, g, a.Add, next)

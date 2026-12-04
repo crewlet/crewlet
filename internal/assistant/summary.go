@@ -135,8 +135,11 @@ func summaryRequest(fence provenance.Boundary, prior *historySummary,
 	in.WriteString("The messages to fold in, oldest first:\n")
 	for _, e := range entries {
 		who := "Person"
-		if e.Role == wire.RoleAssistant {
+		switch {
+		case e.Role == wire.RoleAssistant:
 			who = "Ask Crewlet"
+		case e.PlansOwn:
+			who = "The plan, for the person"
 		}
 		fmt.Fprintf(&in, "\n%s: %s\n", who,
 			provenance.Neutralise(fence, textcut.Within(e.Text, summaryEntryBytes)))

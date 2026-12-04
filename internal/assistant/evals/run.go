@@ -282,7 +282,8 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	accepted, err := rig.Svc.Start(ctx, assistant.TurnStart{Person: rig.Person,
 		Conversation: rig.Conversation, Key: Key(c.Name), Input: c.Question, Page: c.page,
 		Read: rig.Grant(c.Name), Mode: c.Mode, DesktopBrowser: c.DesktopBrowser || run != nil,
-		DesktopOpen: c.DesktopOpen, HeldFiles: held, Origin: EngineHost, Browser: run,
+		DesktopOpen: c.DesktopOpen, DesktopUseTab: c.DesktopUseTab, DesktopTabs: c.DesktopTabs,
+		BrowserContext: c.browser, HeldFiles: held, Origin: EngineHost, Browser: run,
 		PlanStep: asked})
 	// A STEP REFUSED ITS RUN is the case's outcome where it expects one
 	// ([Expect.Unbound]): no turn started, and the plan is judged as read.
@@ -714,8 +715,9 @@ func judgeUnbound(want []Phrase, refused error, fail func(string, ...any)) {
 }
 
 // tabSaid is a browser call the turn sent the person's tab, in an
-// expectation's words: the bridge call, and for a request the address it
-// asks for, for an action its kind and the key it presses.
+// expectation's words: the bridge call, for a request the address it asks
+// for, for an action its kind and the key it presses, then "in a tab" for a
+// call that names one and "from a tab" for a value it declares read in one.
 func tabSaid(a *wire.ActionEvent) (string, bool) {
 	call := wire.BrowserCall(a.Name)
 	if !slices.Contains(wire.BrowserCalls, call) {
@@ -727,6 +729,8 @@ func tabSaid(a *wire.ActionEvent) (string, bool) {
 			Kind string `json:"kind"`
 			Key  string `json:"key"`
 		} `json:"action"`
+		TabID string         `json:"tabId"`
+		From  map[string]any `json:"from"`
 	}
 	// A PAYLOAD THIS READ CANNOT DECODE says the call alone.
 	_ = json.Unmarshal(a.Payload, &payload)
@@ -737,7 +741,13 @@ func tabSaid(a *wire.ActionEvent) (string, bool) {
 	case wire.BrowserAct:
 		parts = append(parts, payload.Action.Kind, payload.Action.Key)
 	}
-	return strings.TrimSpace(strings.Join(parts, " ")), true
+	if payload.TabID != "" {
+		parts = append(parts, "in a tab")
+	}
+	if payload.From != nil {
+		parts = append(parts, "from a tab")
+	}
+	return strings.Join(strings.Fields(strings.Join(parts, " ")), " "), true
 }
 
 // judgeSteps holds each expected step to the plan as read: gone from it, or

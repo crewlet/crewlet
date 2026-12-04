@@ -53,27 +53,30 @@ var addressPattern = sync.OnceValue(func() *regexp.Regexp {
 		`^[a-z0-9-]+(\.[a-z0-9-]+)+(:[0-9]+|/)|^[a-z0-9-]+(\.[a-z0-9-]+){2,}$`)
 })
 
-// twoLabels matches a bare two-label name, its last label captured.
+// twoLabels matches a bare two-label name.
 var twoLabels = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^[a-z0-9-]+\.([a-z0-9-]+)\.?$`)
+	return regexp.MustCompile(`^[a-z0-9-]+\.[a-z0-9-]+\.?$`)
 })
 
 // addressShaped reports whether value is one a person would paste as an
-// address: [addressPattern], or a two-label name whose last label is a
-// top-level domain on the public suffix list ("evil.com"). A file name whose
-// extension is none ("deploy.yml") is drawn as the assistant's words.
+// address: [addressPattern], or a two-label name on a [ListedTLD]
+// ("evil.com"). A file name whose extension is none ("deploy.yml") is drawn
+// as the assistant's words.
 func addressShaped(value string) bool {
 	if addressPattern().MatchString(value) {
 		return true
 	}
-	name := strings.ToLower(value)
-	m := twoLabels().FindStringSubmatch(name)
-	if m == nil {
-		return false
-	}
+	return twoLabels().MatchString(strings.ToLower(value)) && ListedTLD(value)
+}
+
+// ListedTLD reports whether name ends in a top-level domain the public suffix
+// list's ICANN section lists ("evil.com", "shop.example.co.uk"), never one
+// only its default rule makes a suffix ("e.g", "deploy.yml").
+func ListedTLD(name string) bool {
+	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	_, tld := publicsuffix.PublicSuffix(name[strings.LastIndex(name, ".")+1:])
 	// THE NAME'S OWN RULE TOO: a wildcard TLD (*.ck) lists no rule for itself.
-	_, tld := publicsuffix.PublicSuffix(m[1])
-	_, wildcard := publicsuffix.PublicSuffix(strings.TrimSuffix(name, "."))
+	_, wildcard := publicsuffix.PublicSuffix(name)
 	return tld || wildcard
 }
 
@@ -88,8 +91,11 @@ type GoalStep struct {
 	// Open is an outside step's page (open_outside's arguments) or a crewlet
 	// step's screen (open_in_app's).
 	Open map[string]any `json:"open,omitempty"`
-	Copy []Copy         `json:"copy,omitempty"`
-	Text string         `json:"text,omitempty"`
+	// Site is an outside step's address on a site the person named, where it
+	// is no integration's page, worked in the desktop browser (ADR-0187).
+	Site string `json:"site,omitempty"`
+	Copy []Copy `json:"copy,omitempty"`
+	Text string `json:"text,omitempty"`
 	// Verify is how an outside step will be verified where no check sees it.
 	Verify string `json:"verify,omitempty"`
 	// Check is a check step's check, or an outside step's verification.
@@ -132,6 +138,11 @@ type Binder interface {
 	Change(ctx context.Context, tool string, args map[string]any) (*wire.PlanChange, error)
 	// Outside is the vendor page open names, built from the company's values.
 	Outside(ctx context.Context, open map[string]any) (*wire.OpenOutsideCard, error)
+	// Site is the page at raw, a site a step works in the desktop browser,
+	// held to the rules a site Ask Crewlet asks to use is held to; taint and
+	// said are the plan's author's outside source and the person's own words,
+	// which alone may name a site once outside text may have chosen it.
+	Site(ctx context.Context, raw string, taint provenance.Source, said []string) (*wire.OpenOutsideCard, error)
 	// InApp is the screen in Crewlet open names, which the person may open.
 	InApp(ctx context.Context, open map[string]any) (*wire.Link, error)
 	// Setup is the setup page of an integration the person may set up.
@@ -166,6 +177,9 @@ type Goal struct {
 	// Retired are the step ids an earlier revision dropped ([Retired]),
 	// which a revision never names again.
 	Retired []string
+	// sites are the pages the previous card's site steps were bound to, by
+	// step id, which a revision keeps where it leaves one as it was.
+	sites map[string]string
 }
 
 // Compose is a goal plan's first card, each step bound or the whole refused,
@@ -181,7 +195,8 @@ func Compose(ctx context.Context, g Goal) (wire.PlanCard, error) {
 }
 
 // Revise is plan's next card: steps bound as Compose binds them, every step
-// that happened kept unchanged and in its order ([Happened]).
+// that happened kept unchanged and in its order ([Happened]), and a site step
+// left at its page keeping it after outside text ([outsidePage]).
 func Revise(ctx context.Context, prev wire.PlanCard, g Goal, reason string) (wire.PlanCard, error) {
 	reason = strings.TrimSpace(reason)
 	var faults []string
@@ -197,6 +212,7 @@ func Revise(ctx context.Context, prev wire.PlanCard, g Goal, reason string) (wir
 			"credential", MaxReasonRunes))
 	}
 	next := prev.Revision + 1
+	g.sites = boundSites(prev)
 	steps, err := bindAll(ctx, g, next)
 	if err != nil {
 		var bad *Faults
@@ -425,7 +441,7 @@ func uploads(ctx context.Context, b Binder, steps []wire.PlanStep, kept map[stri
 	}
 	for i := range steps {
 		s := &steps[i]
-		if s.Browser == nil || s.Outside == nil || kept[s.ID] {
+		if s.Browser == nil || s.Outside == nil || s.Outside.Site || kept[s.ID] {
 			continue
 		}
 		// ITS OWN BINDING, never one a carried step shares with its card.
@@ -477,9 +493,9 @@ func bind(ctx context.Context, g Goal, s GoalStep) (wire.PlanStep, []string) {
 			faults = append(faults, "a change opens nothing and copies nothing: its proposal shows it")
 		}
 	case wire.PlanOutside:
-		page, err := g.Binder.Outside(ctx, s.Open)
+		page, err := outsidePage(ctx, g, s)
 		if err != nil {
-			faults = append(faults, "open: "+err.Error())
+			faults = append(faults, err.Error())
 		} else {
 			out.Outside, out.Where = page, page.Label[0]
 			out.Browser = BrowserOf(page, "")
@@ -539,6 +555,45 @@ func bind(ctx context.Context, g Goal, s GoalStep) (wire.PlanStep, []string) {
 		faults = append(faults, "values to copy are an outside step's")
 	}
 	return out, faults
+}
+
+// outsidePage is an outside step's page: the vendor page its open names, or
+// the site it names (ADR-0187), never both.
+func outsidePage(ctx context.Context, g Goal, s GoalStep) (*wire.OpenOutsideCard, error) {
+	switch {
+	case s.Site != "" && len(s.Open) > 0:
+		return nil, errors.New("open or site: a vendor's page or a site the person named, never both")
+	case s.Site != "":
+		// A SITE STEP A REVISION LEAVES AS IT WAS keeps its page, path and
+		// all: the outside text this turn read came after it was bound, so
+		// never chose it. Its site is still held to the person's words.
+		if kept := g.sites[s.ID]; kept != "" && g.Taint != "" {
+			if page, err := g.Binder.Site(ctx, s.Site, "", g.Said); err == nil && page.URL == kept {
+				return page, nil
+			}
+		}
+		page, err := g.Binder.Site(ctx, s.Site, g.Taint, g.Said)
+		if err != nil {
+			return nil, fmt.Errorf("site: %w", err)
+		}
+		return page, nil
+	}
+	page, err := g.Binder.Outside(ctx, s.Open)
+	if err != nil {
+		return nil, fmt.Errorf("open: %w", err)
+	}
+	return page, nil
+}
+
+// boundSites is the page each of card's site steps is bound to, by step id.
+func boundSites(card wire.PlanCard) map[string]string {
+	out := map[string]string{}
+	for _, s := range card.Steps {
+		if s.Outside != nil && s.Outside.Site {
+			out[s.ID] = s.Outside.URL
+		}
+	}
+	return out
 }
 
 // copyOf is c with whose words it is, and its faults: a credential is never

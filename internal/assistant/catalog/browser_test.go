@@ -132,3 +132,72 @@ func TestAHostKeyIsTheHostABrowserReads(t *testing.T) {
 		t.Errorf("HostKey of an IPv6 literal = %q, want ::1", got)
 	}
 }
+
+// A SITE IS NAMED ONLY BY THE PERSON'S OWN WORDS FOR IT (ADR-0187): a name they
+// wrote, alone, in an address or in an email, names every host of its
+// registrable domain, however it is written, and nothing else: never a longer
+// name that only starts with it, a name it is a prefix of, a site on a shared
+// suffix or a top-level domain nobody lists, a path's segment, or a file's
+// name, which names its site only with a scheme, a path, a port or an @.
+// Mutation: match a substring, compare whole hosts, ignore the public suffix
+// list, or drop the path, file or listed-domain rule, and this fails.
+func TestASiteIsNamedOnlyByThePersonsOwnWordsForIt(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		host  string
+		said  string
+		named bool
+	}{
+		{"example.com", "open example.com for me", true},
+		{"app.example.com", "check https://www.example.com/orders please", true},
+		{"example.com", "mail ada@Example.COM about it", true},
+		{"xn--bcher-kva.de", "open bücher.de", true},
+		{"example.com.other.net", "open example.com", false},
+		{"other-example.com", "open example.com", false},
+		{"example.com", "open myexample.com", false},
+		{"other.github.io", "open mine.github.io", false},
+		{"example.org", "open google.com", false},
+		{"example.org", "", false},
+		{"e.g", "open a shop, e.g. the one I use", false},
+		{"readme.md", "please update README.md", false},
+		{"report.zip", "attach report.zip to the task", false},
+		{"install.sh", "what does install.sh do?", false},
+		{"install.sh", "install.sh: it fails", false},
+		{"install.sh", "run ./scripts/install.sh for me", false},
+		{"install.sh", `run C:\tools\install.sh`, false},
+		{"safari.app", "quit /Applications/Safari.app first", false},
+		{"safari.app", "open safari.app", true},
+		{"install.sh", "open https://install.sh for me", true},
+		{"install.sh", "open install.sh/docs", true},
+		{"install.sh", "open install.sh:8443", true},
+		{"docs.rs", "mail ada@docs.rs", true},
+		{"example.ai", "open example.ai", true},
+		{"shop.example.co.uk", "open example.co.uk", true},
+	} {
+		if got := catalog.NamedSite(c.host, []string{"an earlier question", c.said}); got != c.named {
+			t.Errorf("NamedSite(%q, %q) = %v, want %v", c.host, c.said, got, c.named)
+		}
+	}
+}
+
+// A SHARED TOOL SET IS NEVER WRITTEN THROUGH: every turn is handed the same
+// built set, and a resumed turn appends browser_open and browser_use_tab to
+// it, so an append must copy rather than write into the set the next turn
+// reads. Mutation: hand out a set with room past its end, and two turns'
+// tools overwrite each other.
+func TestAnAppendToASharedBrowserToolSetLeavesItAlone(t *testing.T) {
+	t.Parallel()
+	for name, set := range map[string]func() []catalog.Tool{
+		"plain": catalog.BrowserTools, "tabbed": catalog.TabBrowserTools,
+	} {
+		first := append(set(), catalog.OpenTool())
+		second := append(set(), catalog.UseTabTool())
+		if got := first[len(first)-1].Name; got != catalog.BrowserOpenTool {
+			t.Errorf("the %s set's first append ends with %s after a second append, want %s",
+				name, got, catalog.BrowserOpenTool)
+		}
+		if got := second[len(second)-1].Name; got != catalog.BrowserUseTabTool {
+			t.Errorf("the %s set's second append ends with %s, want %s", name, got, catalog.BrowserUseTabTool)
+		}
+	}
+}

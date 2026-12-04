@@ -22,6 +22,9 @@ export const DESKTOP_METHODS = [
   "appearance.set",
   "browser.show",
   "browser.request",
+  "browser.tabs",
+  "browser.focusTab",
+  "browser.useTab",
 ] as const;
 export type DesktopMethod = (typeof DESKTOP_METHODS)[number];
 
@@ -86,11 +89,17 @@ export interface BrowserState {
   /** The page, only once this engine may read the site it is on. */
   url: string | null;
   title: string | null;
+  /** The tab in front, when this engine may read it. An older app leaves it out. */
+  tabId?: string | null;
+  /** The scope working now, as `browser.changed` says. An older app leaves it out. */
+  scopeId?: string | null;
 }
 
 export interface BrowserSnapshot {
   /** Cite it in `browser.act`. A snapshot is spent by one action, or by the page moving. */
   snapshotId: string;
+  /** The tab it was read in. An older app leaves it out. */
+  tabId?: string;
   url: string;
   title: string;
   viewport: { width: number; height: number };
@@ -99,6 +108,36 @@ export interface BrowserSnapshot {
   screenshot?: EncodedImage;
   /** The text the person selected on the page. */
   selection?: string;
+}
+
+/**
+ * One tab of the browser on a site this engine may read. A tab on any other
+ * site, whoever opened it, is not listed: only counted in `otherTabs`.
+ */
+export interface BrowserTab {
+  tabId: string;
+  url: string;
+  title: string;
+  /** The tab in front, the one the browser shows. */
+  active: boolean;
+  loading: boolean;
+  /**
+   * Who opened it: the person (their own click or address), or Crewlet
+   * (`browser.open` with a `scopeId`, or a page it worked in). A label only:
+   * what an engine may do in a tab follows the site it is on, never this.
+   */
+  openedBy: "person" | "agent";
+}
+
+/**
+ * Where a value `browser.act` types was read: the tab and the page's address.
+ * When it is another site, the person approves the step first and sees the
+ * value and that site. The app also checks this itself against what it saw
+ * read, so leaving the note out does not skip the approval.
+ */
+export interface ValueSource {
+  tabId: string;
+  url: string;
 }
 
 export interface PinCapture {
@@ -115,15 +154,39 @@ export interface MethodArgs {
   notify: { title: string; body?: string; tag?: string; silent?: boolean };
   badge: { count: number };
   "external.open": { url: string };
-  "browser.open": { url: string };
+  /**
+   * Without `scopeId`: the person's click in the dashboard opens the address,
+   * in the tab in front or, with `newTab`, in a new tab. With `scopeId` (and
+   * `newTab: true`, which it requires): Crewlet opens a new tab inside the
+   * step in progress, with no click, on one of the step's sites only, and
+   * after the same address checks as `browser.request`.
+   */
+  "browser.open": { url: string; newTab?: boolean; scopeId?: string };
   "browser.state": Record<string, never>;
+  /**
+   * Reads a tab: the one in front, or `tabId`. A named tab must be on a site
+   * this engine may read (the step's, or one the person allowed); otherwise
+   * it is refused without a question. The tab comes to the front first.
+   */
   "browser.read": {
     scopeId?: string;
+    tabId?: string;
     outline?: boolean;
     screenshot?: boolean;
     selection?: boolean;
   };
-  "browser.act": { scopeId?: string; snapshotId: string; action: BrowserAction };
+  /**
+   * One step in a tab: the one in front, or `tabId`, on the same terms as
+   * `browser.read`. The tab comes to the front before anything is sent.
+   * `from` says where a typed value was read (see [ValueSource]).
+   */
+  "browser.act": {
+    scopeId?: string;
+    tabId?: string;
+    snapshotId: string;
+    action: BrowserAction;
+    from?: ValueSource;
+  };
   "page.pin": Record<string, never>;
   /**
    * Asks the person once to let this engine work one step in the browser, on
@@ -139,7 +202,12 @@ export interface MethodArgs {
    * Hands the page to the person, for what an engine must never do: sign in,
    * pass a check, type a secret. Resolves when they press Continue.
    */
-  "browser.handoff": { scopeId?: string; kind: "sign-in" | "verify" | "other"; message: string };
+  "browser.handoff": {
+    scopeId?: string;
+    tabId?: string;
+    kind: "sign-in" | "verify" | "other";
+    message: string;
+  };
   /** The dashboard saved a `file.received` file where it belongs; the app drops its own copy. */
   "file.taken": { fileId: string };
   /**
@@ -176,6 +244,22 @@ export interface MethodArgs {
    * step there may open any of its addresses anyway.
    */
   "browser.request": { url: string; reason: string; untrusted?: boolean };
+  /** The browser's tabs this engine may read, in order, and how many others there are. */
+  "browser.tabs": Record<string, never>;
+  /** Brings a tab to the front. Like `browser.read`, only a tab on a site this engine may read. */
+  "browser.focusTab": { tabId: string };
+  /**
+   * Asks to work in the page the person has open in the tab in front, outside
+   * a plan step: the person answers in the app (allow once, always for this
+   * site, or no), never in a page, and the question names the page's site,
+   * which the engine may not know. Nothing is loaded and the tab stays the
+   * person's. Allowed, the answer is a scope on that page's site only, with
+   * the rules of `browser.request`'s scope, and the tab it works in.
+   * `untrusted` says the request follows text read from a web page: the app
+   * then asks even for a site the person always allows. A refusal never names
+   * the site, so a page on a site this engine may not read stays unnamed.
+   */
+  "browser.useTab": { reason: string; untrusted?: boolean };
 }
 
 /** A dashboard's look: light, dark or the computer's, and a kit theme by its id. */
@@ -195,18 +279,21 @@ export interface HeldFile {
   until: number;
   /** The copy the app saved in the person's Downloads folder when it arrived, by name; null when none could be saved. */
   savedAs: string | null;
+  /** The tab whose step downloaded it. An older app leaves it out. */
+  tabId?: string;
 }
 
 export interface MethodResults {
   notify: { shown: boolean };
   badge: { count: number };
   "external.open": { opened: true };
-  "browser.open": { opened: true };
+  /** `tabId` is the tab the address opened in; an older app leaves it out. */
+  "browser.open": { opened: true; tabId?: string };
   "browser.state": BrowserState;
   "browser.read": BrowserSnapshot;
-  "browser.act": { url: string; title: string };
+  "browser.act": { url: string; title: string; tabId?: string };
   "page.pin": { started: true };
-  "browser.begin": { scopeId: string };
+  "browser.begin": { scopeId: string; tabId?: string };
   "browser.end": { ended: true };
   "browser.handoff": { done: true };
   "file.taken": { taken: true };
@@ -216,7 +303,12 @@ export interface MethodResults {
   "file.export": { saved: true; name: string };
   "appearance.set": { applied: true };
   "browser.show": { shown: true };
-  "browser.request": { scopeId: string; site: string; always: boolean };
+  "browser.request": { scopeId: string; site: string; always: boolean; tabId?: string };
+  /** `activeTabId` is null while the tab in front is one this engine may not read. */
+  "browser.tabs": { tabs: BrowserTab[]; activeTabId: string | null; otherTabs: number };
+  "browser.focusTab": { focused: true; tabId: string };
+  /** `tabId` is the tab in front the scope works in; `site` is its page's host. */
+  "browser.useTab": { scopeId: string; site: string; always: boolean; tabId: string };
 }
 
 export interface EventPayloads {
@@ -233,9 +325,16 @@ export interface EventPayloads {
     open: boolean;
     url: string | null;
     title: string | null;
+    /** Whether the page in front is loading; false while this engine may not read it. */
     loading: boolean;
     scopeId: string | null;
     waiting?: "approval" | "handoff" | null;
+    /** The tabs, as `browser.tabs` lists them. An older app leaves it out. */
+    tabs?: BrowserTab[];
+    /** The tab in front, when this engine may read it. An older app leaves it out. */
+    activeTabId?: string | null;
+    /** How many tabs are on sites this engine may not read. An older app leaves it out. */
+    otherTabs?: number;
   };
   /** The person pressed Stop or closed the browser; the scope is over. */
   "browser.stopped": { scopeId: string; reason: "stop" | "closed" };
@@ -257,6 +356,7 @@ export interface EventPayloads {
     size: number;
     data: string;
     savedAs: string | null;
+    tabId?: string;
   };
   /**
    * The app no longer holds a file: the dashboard took it (`taken`), or it went
@@ -279,13 +379,19 @@ export type DesktopPermission = "granted" | "prompt" | "denied";
  * - `unsupported`: the app does not have this method.
  * - `invalid`: the arguments do not match the method.
  * - `activation`: the method needs a click or key press first.
- * - `denied`: the person said no, or a rule forbids it (typing into a password field).
- * - `unavailable`: not possible right now (the browser is closed).
- * - `stale`: the snapshot is spent or the page moved; read it again. For
- *   `file.taken`, the file is no longer held.
- * - `cancelled`: the person closed the prompt without answering, or the plan
- *   step is over (Stop, `browser.end`, or the panel closed); do not retry.
- * - `failed`: anything else.
+ * - `denied`: the person said no (Not now included), or a rule forbids it
+ *   (typing into a password field).
+ * - `unavailable`: not possible right now: the browser or the window is
+ *   closed; it holds [MAX_TABS] tabs already; Crewlet works in another tab;
+ *   another account waits for the person; or the person chose Not now for
+ *   this account a moment ago.
+ * - `stale`: the snapshot is spent or the page moved; read it again. A named
+ *   tab that is closed, or that went to the back during a step, is stale too.
+ *   For `file.taken`, the file is no longer held.
+ * - `cancelled`: the person closed the prompt without answering, the plan
+ *   step is over (Stop, `browser.end`, or the panel closed), or the tab a
+ *   step was working in closed or its page stopped working; do not retry.
+ * - `failed`: anything else, a page that did not answer in time included.
  */
 export type DesktopErrorCode =
   | "unsupported"
@@ -336,6 +442,26 @@ export const NEEDS_ACTIVATION: ReadonlySet<DesktopMethod> = new Set<DesktopMetho
   "page.pin",
   "browser.show",
 ]);
+
+/**
+ * Whether this call needs that click: a method in [NEEDS_ACTIVATION], except
+ * `browser.open` with a `scopeId`, which is Crewlet opening a tab inside a step
+ * the person already allowed.
+ */
+export function needsActivation<M extends DesktopMethod>(
+  method: M,
+  args: MethodArgs[M] | undefined,
+): boolean {
+  if (
+    method === "browser.open" &&
+    typeof (args as MethodArgs["browser.open"] | undefined)?.scopeId === "string"
+  )
+    return false;
+  return NEEDS_ACTIVATION.has(method);
+}
+
+/** The most tabs the browser keeps open; a new one past it is refused as `unavailable`. */
+export const MAX_TABS = 8;
 
 /** How long the app waits for `file.taken` before it saves the file to Downloads. */
 export const FILE_TAKE_MS = 15_000;

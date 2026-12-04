@@ -152,6 +152,48 @@ func TestAClaimStandsAcrossAReloadUntilThePersonsPress(t *testing.T) {
 	}
 }
 
+// ONE ROUND OF A STEP IS ONE ACT ACROSS THE PERSON'S VIEWS (ADR-0186): a view
+// the browser reaches runs a refuted step again where one it does not asks
+// about it, so once a tab claimed the run's round, another tab's claim of any
+// act in it is refused and the first claim stands, while the tab that took it
+// may move on to another act there, a new round is free to any tab, and the
+// person's press frees the round again. Mutation: key the refusal on the act
+// alone, as it was, and the second tab's question replaces the run's claim.
+func TestOneRoundOfAStepIsOneActAcrossThePersonsViews(t *testing.T) {
+	t.Parallel()
+	f, _, card := browserRig(t)
+	if err := chooseAuto(t.Context(), f, "choose", card); err != nil {
+		t.Fatal(err)
+	}
+	claim := func(key string, act wire.PlanAct, round, tab string) error {
+		_, err := claimOn(f, key, card, assistant.PlanClaimStep, keyStep, act, round, tab)
+		return err
+	}
+	run := uuid.NewString()
+	if err := claim("desktop", wire.PlanActBrowser, run, "desktop"); err != nil {
+		t.Fatal(err)
+	}
+	if err := claim("web", wire.PlanActMissing, run, "web"); !errors.Is(err, assistant.ErrPlanStep) {
+		t.Errorf("another tab's question in the round a run took answered %v, want it refused", err)
+	}
+	if got := storedClaims(t, f)[keyStep]; got != (wire.PlanClaim{Act: wire.PlanActBrowser, Round: run,
+		Tab: tabID("desktop")}) {
+		t.Errorf("the step's claim is %+v, want the run's alone", got)
+	}
+	if err := claim("desktop-ask", wire.PlanActUnconfirmed, run, "desktop"); err != nil {
+		t.Errorf("the tab that took the round moving on to another act answered %v", err)
+	}
+	if err := claim("web-next", wire.PlanActMissing, uuid.NewString(), "web"); err != nil {
+		t.Errorf("a new round's claim from another tab answered %v, want it taken", err)
+	}
+	if _, err := f.MovePlan(t.Context(), "continue", assistant.PlanResumeStep, keyStep, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := claim("pressed", wire.PlanActMissing, run, "web"); err != nil {
+		t.Errorf("the round after the person's press answered %v, want it free", err)
+	}
+}
+
 // A HELD STEP TAKES NO CLAIM UNTIL THE PERSON'S PRESS (ADR-0186): a step the
 // engine holds for their Continue (one a revision changed after their choice,
 // or the model's reopen made current) is still held after a reload, since the

@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -176,7 +177,10 @@ func (s *Service) runCheck(ctx context.Context, read exec.Grant, step wire.PlanS
 	}
 	outcome := map[check.Outcome]wire.PlanCheckOutcome{check.OutcomePassed: wire.PlanCheckDone,
 		check.OutcomeFailed: wire.PlanCheckMissing, check.OutcomePending: wire.PlanCheckPending}[result.Outcome]
-	if outcome == "" {
+	switch {
+	case errors.Is(err, check.ErrUnread):
+		outcome = wire.PlanCheckUnread
+	case outcome == "":
 		outcome = wire.PlanCheckUnchecked
 	}
 	return wire.PlanCheck{Outcome: outcome, Said: result.Said, At: s.now().UTC().Format(time.RFC3339)}, nil

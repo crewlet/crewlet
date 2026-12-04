@@ -19,6 +19,7 @@ import {
   claimReread,
   failedOf,
   guideAct,
+  leftAuto,
   mayRun,
   noteChecked,
   noteFailed,
@@ -27,6 +28,7 @@ import {
   onRevision,
   onRunner,
   proceededOn,
+  rearm,
   reloadRunnerForTest,
   resetRunnerForTest,
   roundOf,
@@ -330,6 +332,23 @@ test("a step's action runs once, and again only at a press of the person's for t
   expect(claim("p2", "s", false)).toBe(false);
 });
 
+// A PLAN THAT LEFT LET ASK CREWLET DO IT FORGETS THE PRESS: once this view
+// sees it walked through or stopped, a press made here before saves no key on
+// a later choice of it made elsewhere, until a press here since; the engine's
+// record still arms the rest. Mutation: keep the press, and this fails.
+test("a press made before the plan left Let Ask Crewlet do it saves no key after", () => {
+  arm("p1", { later: ["k"] });
+  expect(mayRun("p1", "k", false, "", true)).toBe(true);
+  leftAuto("p1");
+  expect(armed("p1")).toBe(false);
+  expect(mayRun("p1", "k", false, "", true)).toBe(false);
+  rearm("p1");
+  expect(mayRun("p1", "k", false, "", true)).toBe(false);
+  expect(mayRun("p1", "k", false)).toBe(true);
+  arm("p1", { own: ["k"] });
+  expect(mayRun("p1", "k", false, "", true)).toBe(true);
+});
+
 // ONLY A PRESS ON THE STEP LIFTS THE ENGINE'S HOLD: a step the engine holds
 // for a press runs at Continue, Try again or Do it again on it, never for a
 // press that only asked for it as a step to come (Let Ask Crewlet do it, the
@@ -455,9 +474,10 @@ const ranThen = (
 // present or on its way is never invited twice; one a check refuted is run
 // again in the browser after that run, once, and then, or where no browser
 // here reaches it, Ask Crewlet asks the person how to go on, the step still
-// watched. Walked through, it is the person's own again. Mutation: run a
-// standing step again, run a refuted one more than once by itself, or ask
-// without watching on, and this fails.
+// watched; a press since the run is a run, which only a view the browser
+// reaches takes. Walked through, it is the person's own again. Mutation: run a
+// standing step again, run a refuted one more than once by itself, ask
+// without watching on, or ask in a run's place after a press, and this fails.
 test("a run a check since refuted runs once more by itself, then is asked about", () => {
   const at = facts({ inReach: true, goal: false });
   expect(runnerAct(ranThen({}, 1), at)).toEqual({ kind: "watch", by: "check" });
@@ -479,6 +499,11 @@ test("a run a check since refuted runs once more by itself, then is asked about"
     after: "run-1",
     by: "check",
   });
+  // A PRESS SINCE THE RUN ASKED FOR A RUN: a view the browser reaches runs
+  // it, and one it does not waits for that view, never asking in its place.
+  const pressed = ranThen({ presses: 1 }, 2, "missing");
+  expect(runnerAct(pressed, at)).toEqual({ kind: "browser", again: "run-2" });
+  expect(runnerAct(pressed, facts({ goal: false }))).toMatchObject({ kind: "wait", reread: true });
   // AN AGENT'S OWN ACCOUNT, which Crewlet reads: the same rule, by its read.
   const invite = { watch: "read" as const, field: undefined };
   expect(runnerAct(ranThen(invite, 1), at)).toEqual({ kind: "confirm" });

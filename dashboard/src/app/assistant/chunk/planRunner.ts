@@ -9,7 +9,10 @@
  * ARMED BY THE PERSON'S RECORDED PRESS: each step's one-shot action runs
  * once, and again only at a press that asks for that step: Let Ask Crewlet do
  * it (the step current then), Continue and Try again on it, or Do it again on
- * it or a step before it. So a plan read again (a focus, a turn ending, a file
+ * it or a step before it. The engine counts each press that asks for a step
+ * again, the same asked of Ask Crewlet in the chat included, and a view
+ * follows one it did not make from the count rising ([sawPresses]), a key's
+ * save apart. So a plan read again (a focus, a turn ending, a file
  * arriving) never repeats an action, and a refusal (the app's question
  * declined, a confirmation closed) parks the step with one press to try
  * again. The choice takes the plan as it stood on the revision the person
@@ -24,7 +27,9 @@
  * plan (`planLease.ts`), so of every view that would run it, one does, once.
  * What ran lives in this page view's memory: the drawer closing and opening
  * keeps it. A key's save is the one action a view runs only after a press
- * made in it, since the key is the app's and no record covers its save. A key
+ * made in it, since the key is the app's and no record covers its save; a
+ * press made before the view saw the plan leave Let Ask Crewlet do it no
+ * longer counts ([leftAuto]). A key
  * this tab saved is the one fact a reload keeps (session storage), so its
  * step still says it is saved, as is each agent's identity it read again at
  * the vendor, so a card drawn again never asks the vendor, or the person's
@@ -39,7 +44,9 @@
  * every gate the runner holds an act to.
  *
  * EVERY WATCH HAS AN EXIT: a step whose finished browser run a check since
- * reads missing is run once more by itself, then asked about; one no check
+ * reads missing is run once more by itself, then asked about, and run once
+ * more at each press since its last run ([pressedSinceRun]), which a view the
+ * browser does not reach leaves to one it does; one no check
  * confirms within [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS] is asked about. Ask
  * Crewlet asks the person one question with the recommended option, and the
  * runner keeps watching. Each of these runs once for the run or change it
@@ -187,6 +194,14 @@ export function refuted(step: AssistantPlanStep): boolean {
 }
 
 /**
+ * Whether a press since `step`'s last run asks for one more (plan.PressedSinceRun):
+ * the run answered the presses counted when it ended, so only a later one counts.
+ */
+export function pressedSinceRun(step: AssistantPlanStep): boolean {
+  return step.run !== undefined && (step.presses ?? 0) > (step.run.presses ?? 0);
+}
+
+/**
  * Whether `step`'s own check read it within [ASSISTANT_PLAN_CHECK_GAP_MS] of
  * `now`: that reading is the step's state, and the engine checks it no sooner.
  */
@@ -249,11 +264,21 @@ export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct {
         return step.watch === "check" && !at.checkedNow ? { kind: "check" } : { kind: "browser" };
       }
       // A RUN A CHECK SINCE REFUTED runs once more by itself, then is asked
-      // about; one no check refuted stands, and is confirmed, never run again.
+      // about, and runs again at a press since; one no check refuted stands,
+      // and is confirmed, never run again. A PRESS SINCE THE RUN ASKED FOR A
+      // RUN, which only a view the browser reaches takes: elsewhere it waits,
+      // never asking in the run's place.
       if (refuted(step)) {
-        return at.inReach && step.run!.attempt < ASSISTANT_PLAN_RUNS_BY_ITSELF
-          ? { kind: "browser", again: step.run!.turn_id }
-          : { kind: "ask", about: "missing", after: step.run!.turn_id, by };
+        const again = step.run!.attempt < ASSISTANT_PLAN_RUNS_BY_ITSELF || pressedSinceRun(step);
+        if (at.inReach && again) return { kind: "browser", again: step.run!.turn_id };
+        if (pressedSinceRun(step)) {
+          return {
+            kind: "wait",
+            why: "This step runs again in the Crewlet desktop app's browser, once this conversation is open there.",
+            reread: true,
+          };
+        }
+        return { kind: "ask", about: "missing", after: step.run!.turn_id, by };
       }
       if (ranItsStep(step.run)) {
         return watched(
@@ -422,6 +447,8 @@ interface Runs {
   watching: Map<string, number>;
   /** The steps whose check before their run left them to do, since a press asked for them. */
   checked: Set<string>;
+  /** Each step's press count as this view last saw it, null before the plan was first seen. */
+  presses: Map<string, number> | null;
 }
 
 const ranKey = (step: string, round: string) => `${step}\u0000${round}`;
@@ -448,6 +475,7 @@ function runsOf(plan: string): Runs {
       busy: new Map(),
       watching: new Map(),
       checked: new Set(),
+      presses: null,
     };
     plans.set(plan, r);
   }
@@ -471,6 +499,12 @@ export function arm(
 ): void {
   const r = runsOf(plan);
   r.pressed = true;
+  ask(r, plan, own, later);
+  changed();
+}
+
+/** Ask for `own` steps and `later` ones as a press does, whoever pressed ([arm], [sawPresses]). */
+function ask(r: Runs, plan: string, own: readonly string[], later: readonly string[]): void {
   for (const [steps, how] of [
     [later, "later"],
     [own, "own"],
@@ -485,7 +519,31 @@ export function arm(
       r.asked.set(step, how);
     }
   }
+}
+
+/**
+ * The plan as seen now, by each step's press count: a count risen since this
+ * view last saw it is a press made elsewhere (asked of Ask Crewlet in the
+ * chat, or in another view), which asks for the step as a press on it here
+ * does, except that it arms no key's save ([mayRun]'s `needsPress`). Counts
+ * seen first arm nothing, and one this view's own press raised was noted
+ * with its answer ([notePresses]), so it never asks twice.
+ */
+export function sawPresses(plan: string, counts: ReadonlyMap<string, number>): void {
+  const r = runsOf(plan);
+  const rose =
+    r.presses === null
+      ? []
+      : [...counts].filter(([step, n]) => n > (r.presses!.get(step) ?? 0)).map(([step]) => step);
+  r.presses = new Map(counts);
+  if (rose.length === 0) return;
+  ask(r, plan, rose, []);
   changed();
+}
+
+/** This view's own press was answered with `counts`: a rise in them is its own, not one to follow. */
+export function notePresses(plan: string, counts: ReadonlyMap<string, number>): void {
+  runsOf(plan).presses = new Map(counts);
 }
 
 /**
@@ -546,6 +604,18 @@ export function proceededOn(plan: string, revision: number): void {
 /** The revision the person pressed Let Ask Crewlet do it on in this page view, 0 for none. */
 export function proceededAt(plan: string): number {
   return plans.get(plan)?.proceeded ?? 0;
+}
+
+/**
+ * The view saw `plan` leave Let Ask Crewlet do it (Walk me through it, or a
+ * stop): a press made here before arms it no more, so a later choice of it
+ * made elsewhere (the chat's included) saves no key here without a press since.
+ */
+export function leftAuto(plan: string): void {
+  const r = plans.get(plan);
+  if (!r?.pressed) return;
+  r.pressed = false;
+  changed();
 }
 
 /** Whether a press of the person's armed `plan` in this page view. */

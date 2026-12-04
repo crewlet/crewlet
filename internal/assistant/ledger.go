@@ -371,6 +371,8 @@ func checkWords(o wire.PlanCheckOutcome) string {
 		return "not seen from Crewlet"
 	case wire.PlanCheckPending:
 		return "still in progress at the vendor"
+	case wire.PlanCheckUnread:
+		return "not read just now"
 	case wire.PlanCheckAttested:
 		return "done, as the person said"
 	}

@@ -43,6 +43,9 @@ type Store struct {
 	// failCards is how many of the next card records fail as a store that
 	// could not take them.
 	failCards int
+	// failMoves, when set, fails each plan move whose write it reports, as a
+	// store that could not take it.
+	failMoves func(assistant.Write) bool
 	// afterOpen, when set, is called once a turn's opening has landed,
 	// outside the lock, so a suite can act in the moment after the row says
 	// the turn runs.
@@ -344,6 +347,9 @@ func (s *Store) MovePlan(_ context.Context, w assistant.Write, conversation, id 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failMoves != nil && s.failMoves(w) {
+		return fmt.Errorf("evals: the move of plan %s was not recorded", id)
+	}
 	c, err := s.owned(w.Owner, conversation)
 	if err != nil {
 		return err
@@ -381,6 +387,14 @@ func (s *Store) ClearConversation(_ context.Context, w assistant.Write, id uuid.
 	}
 	delete(s.conversations, id)
 	return assistant.Written{Outcome: "applied", Position: "CREWLET_ASSISTANT_LOG@1:1"}, nil
+}
+
+// FailMoves makes every plan move whose write fn reports fail unrecorded; nil
+// records them all again.
+func (s *Store) FailMoves(fn func(assistant.Write) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failMoves = fn
 }
 
 // BeforeMove makes every plan move call fn with its write before it is decided.
@@ -469,7 +483,7 @@ func (s *Store) RecordMessage(_ context.Context, w assistant.Write, turn uuid.UU
 	c.messages = slices.DeleteFunc(c.messages, func(x assistantdomain.Message) bool { return x.ID == m.ID })
 	c.messages = append(c.messages, assistantdomain.Message{ID: m.ID, Turn: turn, Role: m.Role,
 		Text: m.Text, CreatedAt: s.now().UTC(), Page: m.Page, Apps: slices.Clone(m.Apps),
-		Attachments: slices.Clone(m.Attachments)})
+		Attachments: slices.Clone(m.Attachments), Outside: m.Outside})
 	return nil
 }
 

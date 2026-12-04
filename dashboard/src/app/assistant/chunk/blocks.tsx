@@ -95,6 +95,7 @@ import {
   needsInput,
   proposalOf,
   usedBrowser,
+  asksForSite,
   type ProposalLocal,
   type SendRefusal,
   type StopCause,
@@ -977,6 +978,8 @@ function useBrowserWaiting(turn: string): BrowserWaiting | null {
 /** The calls that worked the person's browser, the rows of a run's action list. */
 const ACTION_TOOLS: ReadonlySet<string> = new Set([
   "browser_open",
+  "browser_use_tab",
+  "browser_tabs",
   "browser_read",
   "browser_act",
   "browser_handoff",
@@ -992,9 +995,7 @@ export function browserRowsOf(steps: readonly AssistantStepEvent[]): StepListSte
   // counts once it opened, never while the app asks nor once it was declined.
   const calls = steps.filter(
     (s) =>
-      ACTION_TOOLS.has(s.tool) &&
-      usedBrowser(s) &&
-      (s.tool !== "browser_open" || s.state === "done"),
+      ACTION_TOOLS.has(s.tool) && usedBrowser(s) && (!asksForSite(s.tool) || s.state === "done"),
   );
   return stepListOf(calls, false).map((row, i) => {
     const step = calls[i]!;
@@ -1072,7 +1073,7 @@ export function RunInStep({
       ? "Allow the step in your browser."
       : cue !== null
         ? cue
-        : waiting?.tool === "browser_open" && waiting.state === "waiting"
+        : waiting !== undefined && asksForSite(waiting.tool) && waiting.state === "waiting"
           ? "Answer the Crewlet app's question about the site."
           : live && app === "handoff"
             ? "Finish in your browser, then press Continue there."

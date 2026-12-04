@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
@@ -30,14 +31,18 @@ const browserNameMaxRunes = 60
 
 // outlineRef matches one outline line of a control: its role, its quoted
 // name where it has one, and its ref (the desktop app's outline format).
-var outlineRef = regexp.MustCompile(`^\s*-\s+(\S+)(?:\s+"((?:[^"\\]|\\.)*)")?.*\[ref=(\d+)\]`)
+// Built at first use, not at init: Gitlet's push hook is this binary, and
+// pays every package's init (cmd/crewlet's hookinit_test.go).
+var outlineRef = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\s*-\s+(\S+)(?:\s+"((?:[^"\\]|\\.)*)")?.*\[ref=(\d+)\]`)
+})
 
 // outlineNames are the controls of outline by ref: each one's name, or its
 // role where it has none.
 func outlineNames(outline string) map[string]string {
 	out := map[string]string{}
 	for _, line := range strings.Split(outline, "\n") {
-		m := outlineRef.FindStringSubmatch(line)
+		m := outlineRef().FindStringSubmatch(line)
 		if m == nil || len(out) >= browserNamesMax {
 			continue
 		}
@@ -80,6 +85,8 @@ func browserWords(tool string, a catalog.Args, names map[string]string) (doing, 
 		return "Ending the step", "Ended the step"
 	case catalog.BrowserHandoffTool:
 		return "", "You finished in your browser"
+	case catalog.BrowserTabsTool:
+		return "Listing the tabs", "Listed the tabs"
 	case catalog.BrowserActTool:
 	default:
 		return "", ""

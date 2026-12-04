@@ -343,9 +343,11 @@ func TestEveryVendorStepOfAPlanOpensTheCompanysOwnPage(t *testing.T) {
 // browser run that ended done leaves the company reader's step current and
 // checking, a check older than the run changes nothing, a check after it that
 // still finds the reader missing fails the step and refutes the run (which
-// alone lets it run again), and only a check that reads it done finishes it.
-// A step with no check is still done by its run. Mutation: let a run's done
-// finish a checked step, as it did, or a pending check refute it, and this
+// alone lets it run again), one whose read did not happen keeps it checking,
+// and only a check that reads it done finishes it, or one Crewlet cannot
+// make, which leaves the run's word. A step with no check is still done by
+// its run. Mutation: let a run's done finish a checked step, as it did, a
+// pending check refute it, or a failed read take the run's word, and this
 // fails.
 func TestABrowserRunNeverFinishesAStepItsCheckDecides(t *testing.T) {
 	t.Parallel()
@@ -390,5 +392,13 @@ func TestABrowserRunNeverFinishesAStepItsCheckDecides(t *testing.T) {
 	in.State.Checks["reader"] = wire.PlanCheck{Outcome: wire.PlanCheckUnchecked, Said: "Next pass.", At: after}
 	if reader, _ = plan.Step(plan.Build(in), "reader"); reader.State != wire.PlanDone {
 		t.Fatalf("a check that cannot answer after the run leaves it %s, want done on the run", reader.State)
+	}
+	// A READ THAT DID NOT HAPPEN says nothing either way: the step keeps
+	// checking, never done on the run's word nor refuted.
+	in.State.Checks["reader"] = wire.PlanCheck{Outcome: wire.PlanCheckUnread, Said: "Could not read.", At: after}
+	if reader, _ = plan.Step(plan.Build(in), "reader"); reader.State != wire.PlanChecking ||
+		plan.Refuted(reader) || !plan.RunStands(reader) {
+		t.Fatalf("a check whose read failed after the run leaves it %s (refuted %v), want checking",
+			reader.State, plan.Refuted(reader))
 	}
 }

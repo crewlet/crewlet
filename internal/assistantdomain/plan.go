@@ -50,6 +50,10 @@ type PlanState struct {
 	// step, Let Ask Crewlet do it chosen again, or a reopen clears one
 	// (ADR-0186).
 	Claims map[string]wire.PlanClaim `json:"claims,omitempty"`
+	// Presses counts each step's presses that asked the runner for it again,
+	// by step id ([wire.PlanStep.Presses]): never lowered while the plan names
+	// the step, so a tab tells a press it did not make from the count rising.
+	Presses map[string]int `json:"presses,omitempty"`
 	// Version counts the moves recorded on the plan, so a client draws an
 	// answer only if no later move's answer was drawn already.
 	Version int `json:"version,omitempty"`

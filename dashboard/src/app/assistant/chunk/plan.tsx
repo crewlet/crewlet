@@ -108,9 +108,11 @@ import {
   FINISHED,
   guideAct,
   isOneShot,
+  leftAuto,
   noteBusy,
   noteChecked,
   noteFailed,
+  notePresses,
   noteSaved,
   noteWatching,
   onRunner,
@@ -124,6 +126,7 @@ import {
   sawDone,
   sawMarked,
   sawMarkOn,
+  sawPresses,
   ranItsStep,
   runnerAct,
   startsAnswer,
@@ -381,6 +384,11 @@ export function runNeedsYou(run: TurnView | undefined): boolean {
 function pathOf(kind: string, field: string): string | undefined {
   const paths = draftPaths();
   return [setupPath(`${kind}:${field}`), setupPath(field)].find((p) => paths.includes(p));
+}
+
+/** Each step's press count on `plan` ([sawPresses]). */
+function pressesOf(plan: AssistantPlanCard): Map<string, number> {
+  return new Map(plan.steps.map((s) => [s.id, s.presses ?? 0]));
 }
 
 /** What the latest revision did to a step, as the kit's mark. */
@@ -661,9 +669,12 @@ export function Plan({
   }, [reload, flush]);
 
   // A STOPPED PLAN, OR ONE THE PERSON WALKS THROUGH, lets go of every file
-  // held for its steps: the runner saves no key on it.
+  // held for its steps and of this view's press: the runner saves no key on
+  // it, nor on a later Let Ask Crewlet do it without a press here since.
   useEffect(() => {
-    if (plan.stopped || plan.mode === "guide") letGoPlan(plan.plan_id);
+    if (!plan.stopped && plan.mode !== "guide") return;
+    letGoPlan(plan.plan_id);
+    leftAuto(plan.plan_id);
   }, [plan.stopped, plan.mode, plan.plan_id]);
 
   // A STEP THE ENGINE NOW SAYS IS DONE ends what the drawer was doing to it,
@@ -762,6 +773,7 @@ export function Plan({
         { id: cardId, opKey: newActOpID() },
       );
       if (m === "stop" || m === "reopen") endRuns(m === "stop" ? "plan_stopped" : "step_reopened");
+      notePresses(plan.plan_id, pressesOf(next));
       answered?.();
       take(next, at);
       return true;
@@ -799,6 +811,7 @@ export function Plan({
         { id: cardId, opKey: newActOpID() },
       );
       focusTo.current = "step";
+      notePresses(plan.plan_id, pressesOf(chosen));
       if (next === "guide") endRuns("plan_guided");
       // LET ASK CREWLET DO IT, RECORDED, is the person's press for the step
       // under way, on the plan as it stands.
@@ -1363,11 +1376,15 @@ export function Plan({
     .filter((s) => s.awaits_press)
     .map((s) => s.id)
     .join("\u0000");
+  // A PRESS MADE ELSEWHERE (asked in the chat, or in another view) is
+  // followed from its step's count rising ([sawPresses]).
+  const pressCounts = JSON.stringify([...pressesOf(plan)]);
   useEffect(() => {
     onRevision(plan.plan_id, plan.revision);
     sawDone(plan.plan_id, doneIds === "" ? [] : doneIds.split("\u0000"));
     sawMarked(plan.plan_id, markedIds === "" ? [] : markedIds.split("\u0000"));
-  }, [plan.plan_id, plan.revision, doneIds, markedIds]);
+    sawPresses(plan.plan_id, new Map(JSON.parse(pressCounts) as [string, number][]));
+  }, [plan.plan_id, plan.revision, doneIds, markedIds, pressCounts]);
   const upload = current ? uploadOf(plan, current, setup) : null;
   const held = useWaiting(upload);
   const holding = useHoldsMessages();
@@ -1394,10 +1411,11 @@ export function Plan({
   // AN ANSWER OF THE RUNNER'S WAITS ITS TURN: while another answer runs, or
   // the person's message waits to go after it, the engine would refuse it, so
   // it starts once that answer ends, as the waiting message is sent. AN ACT
-  // HANDED BACK is a new try of the same act, in the same round.
+  // HANDED BACK is a new try of the same act, in the same round, and so is
+  // one a press made elsewhere asked for ([sawPresses]).
   const actKey =
     oneShot && idle && !(holding && startsAnswer(oneShot))
-      ? `${current!.id}\u0000${leaseRound(oneShot)}\u0000${handBacks(plan.plan_id, current!.id)}`
+      ? `${current!.id}\u0000${leaseRound(oneShot)}\u0000${handBacks(plan.plan_id, current!.id)}\u0000${current!.presses ?? 0}`
       : null;
   // THE CHOICE THE ENGINE RECORDED arms this view as the press did the one it
   // was made in: a reload, or another tab, goes on with the plan.
@@ -1611,9 +1629,11 @@ export function Plan({
     // (which runs it in the browser once more); CONTINUE where nothing ran in
     // this view or something else made the step current again.
     const undone = s.run?.outcome === "not_done";
+    // THE SAME RUN A PRESS ASKED IN THE CHAT STARTS ([runnerAct]): one claim
+    // of one round, whichever way the person asked.
     const again =
       oneShot?.kind === "ask" && oneShot.about === "missing" && inReach(s)
-        ? ({ kind: "browser" } as const)
+        ? ({ kind: "browser", again: oneShot.after } as const)
         : oneShot;
     return {
       act,

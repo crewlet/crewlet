@@ -189,3 +189,57 @@ func TestAStepItsCheckReadsOnItsWayBindsNoBrowserRun(t *testing.T) {
 		t.Errorf("the step reads %s with %+v after its check before the run, want checking", s.State, s.Check)
 	}
 }
+
+// A REQUIREMENT CHECK THE ROUTE COULD NOT READ IS UNREAD, in the route's own
+// words: the step's check names a requirement, and the requirement route
+// answers that it could not reach the vendor this time, so the plan records
+// a read that did not happen rather than one Crewlet cannot make. Mutation:
+// map the route's unread to unchecked in [check.requirement] or in
+// [Service.runCheck], and this fails.
+func TestARequirementCheckTheRouteCouldNotReadIsUnread(t *testing.T) {
+	t.Parallel()
+	const said = "Crewlet could not read the listing just now; it checks again shortly."
+	api := &catalog.API{}
+	if err := api.Bind([]catalog.Route{{Pattern: check.RequirementRoute}}); err != nil {
+		t.Fatal(err)
+	}
+	handler := assistanttest.Routes(map[string]exec.Response{
+		"GET /setup/integrations/google_play": evals.JSON(map[string]any{"key": "google_play",
+			"requirements": []any{map[string]any{"field": "developer_accounts", "label": "Developer account",
+				"kind": "id", "required": true, "present": false}}}),
+		"GET /setup/integrations/google_play/requirements/developer_accounts/check": evals.JSON(
+			map[string]any{"kind": "google_play", "field": "developer_accounts", "outcome": "unread",
+				"said": said, "at": "2026-12-04T10:00:00Z"}),
+	})
+	admin := evals.Person("ada", "ada", iam.GrantAdmin)
+	f := assistanttest.NewRig(t, evals.RigOptions{
+		Catalogue: api, Handler: handler, Person: &admin,
+		Rounds: []evals.Round{
+			evals.Call("p1", catalog.StartPlanTool, map[string]any{"title": "List the app", "steps": []any{
+				map[string]any{"id": "account", "title": "Register the developer account", "kind": "outside",
+					"open": map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+					"check": map[string]any{"kind": "requirement", "integration": "google_play",
+						"requirement": "developer_accounts"}}}}),
+			evals.Say("Planned.")}})
+	accepted, err := f.Ask("plan", "List the app on Google Play", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var card uuid.UUID
+	for _, fr := range f.Follow(accepted.TurnID, 0) {
+		if fr.Kind == wire.EventCard && fr.Card.Card.Type == wire.CardPlan {
+			card = fr.Card.CardID
+		}
+	}
+	if card == uuid.Nil {
+		answer, _ := lastToolAnswer(f, "p1")
+		t.Fatalf("no plan was drawn: %s", answer.Content)
+	}
+	if _, err := f.MovePlan(t.Context(), "check", assistant.PlanCheckStep, "account", ""); err != nil {
+		t.Fatal(err)
+	}
+	if s := stepOf(planNow(t, f, card, "r1"), "account"); s.Check == nil ||
+		s.Check.Outcome != wire.PlanCheckUnread || s.Check.Said != said {
+		t.Errorf("the step's check reads %+v, want unread in the route's words", s.Check)
+	}
+}
