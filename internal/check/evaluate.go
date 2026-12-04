@@ -207,6 +207,10 @@ func requirement(ctx context.Context, s Spec, env Env) (Result, error) {
 		r.Outcome = OutcomeFailed
 	case "unchecked":
 		r.Outcome = OutcomeUnknown
+	case "unread":
+		// A READ THAT DID NOT HAPPEN is no reading: an error, in the route's words.
+		r.Outcome, r.Digest = OutcomeError, ""
+		return r, fmt.Errorf("%w: %s", ErrUnread, path)
 	default:
 		return errored("The requirement's check answered an outcome this engine does not know."),
 			fmt.Errorf("check: read %s: outcome %q", path, a.Outcome)

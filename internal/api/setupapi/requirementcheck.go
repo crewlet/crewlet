@@ -34,10 +34,11 @@ const (
 	StepUnread StepOutcome = "unread"
 )
 
+// StepOutcomes are the four, which every reader of the route maps.
+var StepOutcomes = []StepOutcome{StepDone, StepMissing, StepUnchecked, StepUnread}
+
 // Valid reports whether o is an outcome this build knows.
-func (o StepOutcome) Valid() bool {
-	return slices.Contains([]StepOutcome{StepDone, StepMissing, StepUnchecked, StepUnread}, o)
-}
+func (o StepOutcome) Valid() bool { return slices.Contains(StepOutcomes, o) }
 
 // RequirementCheck is one requirement's check, made as the person
 // (`GET /setup/integrations/{kind}/requirements/{field}/check`): what it came
