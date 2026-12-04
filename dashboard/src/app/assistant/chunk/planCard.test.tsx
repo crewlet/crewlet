@@ -5450,9 +5450,21 @@ interface ClaimBody {
   tab: string;
 }
 
+/** The acts the engine takes a claim on (`wire.PlanActs`); it refuses any other. */
+const ENGINE_ACTS: ReadonlySet<string> = new Set([
+  "browser",
+  "save_key",
+  "prepare",
+  "fill",
+  "ask",
+  "missing",
+  "unconfirmed",
+]);
+
 /**
- * The engine's plan, arbitrating each step's claim as the engine does: one
- * claim of an act in its round stands until the person's press clears it.
+ * The engine's plan, arbitrating each step's claim as the engine does: an act
+ * it does not know is refused, and one claim of an act in its round stands
+ * until the person's press clears it.
  */
 function leaseEngine(
   start: AssistantPlanCard,
@@ -5473,6 +5485,9 @@ function leaseEngine(
   call.mockImplementation(async (route: string, body: ClaimBody) => {
     if (route === "POST /assistant/cards/{id}/plan/claim") {
       moves.push({ route, body });
+      if (!ENGINE_ACTS.has(body.act)) {
+        throw new LeaseError(409, { error: "invalid_input", message: `no act ${body.act}` });
+      }
       const held = now.steps.find((s) => s.id === body.step)?.claim;
       if (held && held.act === body.act && (held.round ?? "") === (body.round ?? "")) {
         throw new LeaseError(409, { error: "invalid_input", message: "already started" });
@@ -5572,6 +5587,48 @@ test("two tabs never both start a step: the second is refused its claim and star
     expect(engine.claims()).toHaveLength(2);
     expect(begins()).toBe(1);
     expect(askInBrowser).toHaveBeenCalledOnce();
+  } finally {
+    removeDesktop();
+  }
+});
+
+// THE CHECK BEFORE A RUN TAKES NO CLAIM (ADR-0186): it reads the step as the
+// person and starts nothing, so a vendor step with a check is checked, and
+// the browser run the check lets start is the act claimed. Mutation: claim
+// the check too, which the engine refuses as an act it does not know, and
+// the step never starts.
+test("a vendor step with a check is checked, then its browser run is claimed and starts", async () => {
+  const withCheck = (read?: "missing"): AssistantPlanCard => ({
+    ...browserPlan,
+    mode: "auto",
+    proceeded: 1,
+    steps: browserPlan.steps.map((s) =>
+      s.id !== "reader"
+        ? s
+        : {
+            ...s,
+            watch: "check",
+            ...(read && {
+              state: "failed" as const,
+              check: { outcome: read, said: "", at: new Date().toISOString() },
+            }),
+          },
+    ),
+  });
+  const engine = leaseEngine(withCheck(), (route) =>
+    route === "POST /assistant/cards/{id}/plan/check" ? withCheck("missing") : undefined,
+  );
+  installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const askInBrowser = vi.fn(async (): Promise<SendRefusal | null> => null);
+  try {
+    draw(engine.now(), { using: { ...handlers(), askInBrowser } as typeof on });
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+    expect(call).toHaveBeenCalledWith(
+      "POST /assistant/cards/{id}/plan/check",
+      expect.objectContaining({ step: "reader" }),
+      expect.anything(),
+    );
+    expect(engine.claims().map((c) => c.act)).toEqual(["browser"]);
   } finally {
     removeDesktop();
   }

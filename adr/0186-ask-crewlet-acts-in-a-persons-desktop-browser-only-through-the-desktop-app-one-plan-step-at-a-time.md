@@ -190,6 +190,7 @@
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a browser step turned away for an answer still running starts again once the answer ends`)
   - `cmd/crewlet.TestTheShippedAssistantEvalSuitePasses`
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a claim drawn before its hand-back does not hold the retry back`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a vendor step with a check is checked, then its browser run is claimed and starts`)
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
@@ -441,7 +442,9 @@ the person's say over every risky step there.
   it), a Stop, or Let Ask Crewlet do it chosen again; only the tab holding
   it hands it back (`release`), and the plan drops the claim of a step it
   finishes or no longer names. A claim grants nothing: a held step takes
-  none until the person's press. An agent's identity is re-read at the
+  none until the person's press. The check before a step's run takes no
+  claim: it reads the step as the person and starts nothing, so two views
+  checking it change nothing, and the run it lets start is claimed. An agent's identity is re-read at the
   vendor once per run in the tab's session, so a card drawn again repeats
   neither. A browser
   run or a question is an answer of Ask Crewlet's, which the engine takes
