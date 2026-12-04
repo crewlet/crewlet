@@ -18,6 +18,7 @@
   - `internal/assistant.TestAGoalPlanWorksASiteThePersonNamed`
   - `internal/assistant.TestASiteStepIsHeldToTheRulesOfASiteAskCrewletAsksFor`
   - `internal/assistant/wire.TestAnOutsideCardIsAVendorsPageOrASite`
+  - `internal/assistant.TestASiteStepAfterOutsideTextOpensTheSiteAlone`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -72,15 +73,17 @@ holds for a browser run holds for it.
   another question; the tab ends the turn's earlier scope.
 - **A site in a plan.** A goal plan's outside step may name a site in place
   of an integration's page (`site`), for work of several steps across
-  Crewlet and a site no integration covers. Its site is held to every rule
-  above (`Service.siteOf`, one rule for both): its form, never the engine's
-  own host, and on a plan written after outside text only a site the
-  person's own words name, refused before any card is drawn. It binds that
-  one host, takes no file, and draws as an outside card marked a site. It
-  is a plan step in all else (ADR-0186): the runner begins it with
-  `browser.begin`, whose question the app asks unless the person allowed
-  every step, and its run is bound from the plan, never from a site's
-  words.
+  Crewlet and a site no integration covers. Its address is held to the
+  rules above (`Service.siteOf`, one rule for both): its form, and never the
+  engine's own host. The app may begin a plan's step without asking (where
+  the person allowed every step) and sends no untrusted request for it, so
+  a site step is held further (`binder.Site`): always a site the person's
+  own words name, and on a plan written after outside text, the site alone,
+  with no path or query that text may have chosen. Each is refused before
+  any card is drawn. It binds that one host, takes no file, and draws as an
+  outside card marked a site. It is a plan step in all else (ADR-0186): the
+  runner begins it with `browser.begin`, and its run is bound from the
+  plan, never from a site's words.
 - **Drawn in its turn.** A site's run has no plan step to draw it, so the chat
   turn draws it with the same pieces: what it needs from the person, its page
   with a still the tab took, and what it did, one row per action. It reads as

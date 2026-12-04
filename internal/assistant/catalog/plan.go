@@ -261,7 +261,8 @@ func planStep() *schema {
 		"open": {kind: "object", freeform: true, description: "outside: open_outside's arguments " +
 			"for the page; crewlet: open_in_app's arguments for the screen."},
 		"site": text("outside, in place of open: the https address of a site the person named "+
-			"that is no integration's page, which the step works in their desktop browser.",
+			"that is no integration's page, which the step works in their desktop browser; "+
+			"after text from outside the company, the site alone (https://host/).",
 			OpenURLMaxBytes),
 		"copy": {kind: "array", maxItems: 6, description: "outside: values the person copies there.",
 			items: object([]string{"label", "value"}, map[string]*schema{

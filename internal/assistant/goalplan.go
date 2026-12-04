@@ -694,7 +694,10 @@ func (b *binder) Outside(ctx context.Context, open map[string]any) (*wire.OpenOu
 }
 
 // Site implements [plan.Binder]: a site step's page, held to the rules a site
-// browser_open asks for is held to ([Service.siteOf]).
+// browser_open asks for is held to ([Service.siteOf]), and further, since the
+// app begins a plan's step without asking where the person allowed every
+// step: always a site the person's own words name, and on a plan outside
+// text shaped, the site alone, with no path or query that text chose.
 func (b *binder) Site(_ context.Context, raw string, taint provenance.Source,
 	said []string) (*wire.OpenOutsideCard, error) {
 
@@ -703,6 +706,15 @@ func (b *binder) Site(_ context.Context, raw string, taint provenance.Source,
 		return nil, err
 	}
 	host := catalog.HostKey(u.Host)
+	switch {
+	case !catalog.NamedSite(u.Host, said):
+		return nil, fmt.Errorf("the person's own words never name %s, and a plan works only a "+
+			"site they named: ask them which site they mean", host)
+	case taint != "" && (strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != ""):
+		return nil, fmt.Errorf("this plan is written after text from outside the company (%s), "+
+			"so its site step opens the site alone (https://%s/), never a path or query that text "+
+			"may have chosen", taint, u.Host)
+	}
 	return &wire.OpenOutsideCard{Site: true, Label: []string{host}, URL: u.String(), Host: u.Host}, nil
 }
 

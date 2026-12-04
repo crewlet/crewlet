@@ -154,8 +154,9 @@
 // start_plan or start_setup_plan), from the desktop app on a turn no outside
 // text reached, never on a plan's own question, a bound run, a brief or a
 // resumed segment (the turn's typed). A goal plan's outside step is a
-// vendor's page or one site the person named, held to browser_open's site
-// rule (siteOf). The engine binds the step, its sites and its
+// vendor's page or one site the person's own words name, held to
+// browser_open's site rule (siteOf) and, after outside text, to the site
+// alone (binder.Site). The engine binds the step, its sites and its
 // first page from the plan as the person reads it; each call is
 // a browser-scope proposal the turn approves itself and sends to the tab
 // holding the scope once parked, claimed once within
