@@ -19,6 +19,10 @@
   - `internal/assistant.TestASiteStepIsHeldToTheRulesOfASiteAskCrewletAsksFor`
   - `internal/assistant/wire.TestAnOutsideCardIsAVendorsPageOrASite`
   - `internal/assistant.TestASiteStepAfterOutsideTextOpensTheSiteAlone`
+  - `internal/assistant.TestASiteOnlyACardsQuestionNamedIsNeverOneThePersonNamed`
+  - `internal/assistant.TestAResumedSegmentNeverTakesACardsQuestionAsThePersons`
+  - `internal/assistant.TestASiteStepSeesTheOutsideTextAHistoryCarries`
+  - `internal/assistant/plan.TestARevisionAfterOutsideTextKeepsASiteStepItLeavesAsItWas`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -46,9 +50,13 @@ holds for a browser run holds for it.
 - **Text from outside never chooses a site, and asks again.** A turn that
   has read text the company cannot vouch for (a page, a vendor's answer), or
   is told a plan such text shaped, may ask only for a site the person's own
-  words in the conversation name: a name they wrote whose registrable domain
-  is the site's (`catalog.NamedSite`); any other is refused before the app
-  hears of it. Its request is sent marked `untrusted`: the app then asks the
+  words in the conversation name: a name they wrote as a site's, on a
+  top-level domain the public suffix list lists, whose registrable domain
+  is the site's (`catalog.NamedSite`). A path's segment names no site, and a
+  bare name ending in a common file extension (README.md, install.sh) names
+  one only with a scheme, a path, a port or an @. A question a card offered
+  (a brief's Ask or follow-up, Prepare it again) is Ask Crewlet's words,
+  never the person's. Any other site is refused before the app hears of it. Its request is sent marked `untrusted`: the app then asks the
   person even for a site they always allow, and shows them the whole
   address, since the text may have put data in it.
 - **The address is held in layers.** The engine holds its FORM before it
@@ -79,8 +87,10 @@ holds for a browser run holds for it.
   the person allowed every step) and sends no untrusted request for it, so
   a site step is held further (`binder.Site`): always a site the person's
   own words name, and on a plan written after outside text, the site alone,
-  with no path or query that text may have chosen. Each is refused before
-  any card is drawn. It binds that one host, takes no file, and draws as an
+  with no path or query that text may have chosen. A revision after such
+  text keeps a site step it leaves at its page, path and all, since text
+  read later never chose it; a step whose page changes is bound anew. Each
+  is refused before any card is drawn. It binds that one host, takes no file, and draws as an
   outside card marked a site. It is a plan step in all else (ADR-0186): the
   runner begins it with `browser.begin`, and its run is bound from the
   plan, never from a site's words.
