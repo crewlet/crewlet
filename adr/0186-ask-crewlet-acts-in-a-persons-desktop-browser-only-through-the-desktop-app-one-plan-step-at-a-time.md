@@ -558,7 +558,8 @@ the person's say over every risky step there.
   its titles and verify are its author's words, so a page or a vendor's
   words never reopen a step. An answer written after such text labels the
   turns that carry it the same way: each answer records the outside source
-  its turn had read (`MessageRecorded.Outside`), and a turn whose history
+  its turn had read (`MessageRecorded.Outside`), a card drawn after such text
+  hangs on an answer recorded under it, and a turn whose history
   window, or the summary its prompt shows, holds one, or a run's closing
   words (a page's), is labelled at its start (`historyTaint`), before any
   gate reads it. The label lasts while that answer is in the window, and
