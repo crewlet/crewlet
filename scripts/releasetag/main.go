@@ -57,7 +57,9 @@
 // each linux binary goreleaser built to its sum, and each sum to a binary.
 //
 // Its suite also holds .trivyignore.yaml, the image scan's accepted findings,
-// to their reasons, exact versions and review dates.
+// to their reasons, exact versions and review dates, and the workflows that
+// tag an image to tagging it only after its scan, its signature and, for a
+// release, this comparison.
 package main
 
 import (

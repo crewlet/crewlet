@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,11 +18,17 @@ import (
 // EVERY ACCEPTED FINDING IS ASSESSED, NARROWLY AND FOR A WHILE: the image scan
 // reads .trivyignore.yaml, so an entry is an exception to the release gate. It
 // names its reason, the exact package versions assessed (a new build of one is
-// assessed again) and a review date, past which Trivy stops applying it.
-// Mutation, red: drop an entry's expired_at, its statement, or a purl's version.
+// assessed again) and a review date, past which Trivy stops applying it. The
+// file stays when it accepts nothing (`vulnerabilities: []`): every scan names
+// it by path, and trivy-action fails on a named file that is missing.
+// Mutation, red: drop an entry's expired_at, its statement, or a purl's
+// version, or delete the file.
 func TestEveryAcceptedFindingNamesItsVersionsReasonAndReviewDate(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), ".trivyignore.yaml"))
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(".trivyignore.yaml is missing: every image scan names it, so keep it, as `vulnerabilities: []` when it accepts nothing")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,9 +43,6 @@ func TestEveryAcceptedFindingNamesItsVersionsReasonAndReviewDate(t *testing.T) {
 	}
 	if err = yaml.Unmarshal(raw, &ignores); err != nil {
 		t.Fatal(err)
-	}
-	if len(ignores.Vulnerabilities) == 0 {
-		t.Fatal(".trivyignore.yaml lists no vulnerabilities: delete the file rather than empty it")
 	}
 	cve := regexp.MustCompile(`^CVE-\d{4}-\d+$`)
 	for _, v := range ignores.Vulnerabilities {
