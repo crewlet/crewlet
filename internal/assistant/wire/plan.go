@@ -3,6 +3,8 @@ package wire
 import (
 	"fmt"
 	"slices"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -197,6 +199,110 @@ type PlanStep struct {
 	// press: the model's reopen made it current again, or a revision after
 	// the person chose [PlanAuto] added or changed it (ADR-0186).
 	AwaitsPress bool `json:"awaits_press,omitempty"` //wiregate:absent-is-false the runner may start most steps by itself
+	// Claim is the runner act a tab of the person's took on the step and has
+	// not been asked to take again since (ADR-0186): any tab runs that act
+	// again only after the person's own press on the step.
+	Claim *PlanClaim `json:"claim,omitempty"`
+}
+
+// PlanClaim is one runner act a tab takes on a step of a running plan: the
+// act, the round it follows and the tab that takes it. It is the body of the
+// `claim` and `release` moves and what the step then records. Round is the run
+// or change the act follows ("" for a step's first): a run a check since
+// refuted runs again in the round of the run it follows.
+type PlanClaim struct {
+	Act   PlanAct `json:"act"`
+	Round string  `json:"round,omitempty"`
+	Tab   string  `json:"tab"`
+}
+
+// PlanAct is a one-shot act of the dashboard's plan runner on a step: it
+// starts the step's browser run, saves a key the desktop app holds, or asks
+// Ask Crewlet about the step in the engine's words ([PlanAsks]).
+type PlanAct string
+
+const (
+	// PlanActBrowser starts the step's run in the desktop browser.
+	PlanActBrowser PlanAct = "browser"
+	// PlanActSaveKey saves the key the desktop app holds for the step.
+	PlanActSaveKey PlanAct = "save_key"
+	// PlanActPrepare asks Ask Crewlet to prepare a goal step's change.
+	PlanActPrepare PlanAct = "prepare"
+	// PlanActFill asks Ask Crewlet to do a setup step whose form the
+	// dashboard filled.
+	PlanActFill PlanAct = "fill"
+	// PlanActAsk asks Ask Crewlet to do a step in Crewlet that needs choices:
+	// it prepares the change from the goal, or asks the person one question.
+	PlanActAsk PlanAct = "ask"
+	// PlanActMissing asks Ask Crewlet to put one question to the person about
+	// a step its runs did that Crewlet's check since still reads missing.
+	PlanActMissing PlanAct = "missing"
+	// PlanActUnconfirmed asks the same about a step no check has confirmed
+	// within [PlanWatchAskAfter].
+	PlanActUnconfirmed PlanAct = "unconfirmed"
+)
+
+// PlanActs are the seven.
+var PlanActs = []PlanAct{PlanActBrowser, PlanActSaveKey, PlanActPrepare, PlanActFill, PlanActAsk,
+	PlanActMissing, PlanActUnconfirmed}
+
+// Valid reports whether a is an act this build knows.
+func (a PlanAct) Valid() bool { return slices.Contains(PlanActs, a) }
+
+// PlanAsks are the acts that ask Ask Crewlet about a step ([PlanStepRequest]).
+var PlanAsks = []PlanAct{PlanActPrepare, PlanActFill, PlanActAsk, PlanActMissing, PlanActUnconfirmed}
+
+// PlanAskQuestions are the questions the engine asks for each act in
+// [PlanAsks], recorded as the turn's question. They hold no word of the
+// plan's: its titles are its author's, so they reach the turn only beside the
+// question as the plan's own, never as the person's (ADR-0186). Built at
+// first use, not at init: Gitlet's push hook is this binary, and pays every
+// package's init (cmd/crewlet's hookinit_test.go).
+var PlanAskQuestions = sync.OnceValue(func() map[PlanAct]string {
+	return map[PlanAct]string{
+		PlanActPrepare: "Prepare this plan step's change for my approval.",
+		PlanActFill:    "Do this setup step with the value the plan filled in.",
+		PlanActAsk: "Do this plan step for my goal: prepare its change, or ask me one question " +
+			"where my goal does not settle it.",
+		PlanActMissing: "This plan step was done in my browser, but Crewlet's check since still " +
+			"reads it missing. Ask me one question, with the recommended option first, on how to go on.",
+		PlanActUnconfirmed: "Crewlet has checked this plan step for " +
+			strconv.Itoa(int(PlanWatchAskAfter.Minutes())) + " minutes and still cannot confirm it. " +
+			"Ask me one question, with the recommended option first, on how to go on.",
+	}
+})
+
+// Validate holds a claim to a known act, a round that names a run or change
+// by id, and a tab named by its own id.
+func (c PlanClaim) Validate() error {
+	switch {
+	case !c.Act.Valid():
+		return fmt.Errorf("%w: a claim's act is one of %s", ErrInvalid, words.Or(PlanActs))
+	case c.Round != "" && uuid.Validate(c.Round) != nil:
+		return fmt.Errorf("%w: a claim's round is the id of the run or change it follows", ErrInvalid)
+	case uuid.Validate(c.Tab) != nil:
+		return fmt.Errorf("%w: a claim names its tab by the id the tab minted for itself", ErrInvalid)
+	}
+	return nil
+}
+
+// PlanStepRequest asks a turn about one step of a running plan, in the
+// engine's words ([PlanAskQuestions]): [TurnRequest]'s `plan_step`, sent with
+// no question of the person's own.
+type PlanStepRequest struct {
+	CardID uuid.UUID `json:"card_id"`
+	Step   string    `json:"step"`
+	Act    PlanAct   `json:"act"`
+}
+
+// Validate holds a request to a card, a step and an act that asks.
+func (r *PlanStepRequest) Validate() error {
+	if r.CardID == uuid.Nil || r.Step == "" || len(r.Step) > PageIDMaxBytes ||
+		!slices.Contains(PlanAsks, r.Act) {
+		return fmt.Errorf("%w: plan_step names its plan card, its step and an act, one of %s",
+			ErrInvalid, words.Or(PlanAsks))
+	}
+	return nil
 }
 
 // PlanWatch is how a plan sees a step done without the person's word: its
@@ -434,6 +540,9 @@ func (p *PlanCard) validate() error {
 		case s.Watch != "" && !s.Watch.Valid():
 			return fmt.Errorf("%w: plan step watch %q is not one of %s", ErrInvalid, s.Watch,
 				words.Or(PlanWatches))
+		case s.Claim != nil && !s.Claim.Act.Valid():
+			return fmt.Errorf("%w: plan step claim act %q is not one of %s", ErrInvalid, s.Claim.Act,
+				words.Or(PlanActs))
 		}
 		for _, c := range s.Copy {
 			if (c.Origin != "" || p.Source == PlanFromGoal) && !c.Origin.Valid() {

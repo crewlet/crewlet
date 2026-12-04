@@ -517,3 +517,40 @@ func TestAQuestionsHeldFilesAreHeldToTheirShape(t *testing.T) {
 		}
 	}
 }
+
+// A CLAIM AND A PLAN STEP REQUEST NAME ONLY WHAT THE ENGINE KNOWS (ADR-0186):
+// a known act, a round and a tab by id, and a plan step question only for an
+// act that asks. Mutation: drop any of the checks, and this fails.
+func TestAClaimAndAPlanStepRequestNameOnlyWhatTheEngineKnows(t *testing.T) {
+	t.Parallel()
+	tab, round := uuid.NewString(), uuid.NewString()
+	for _, c := range []struct {
+		claim wire.PlanClaim
+		ok    bool
+	}{
+		{wire.PlanClaim{Act: wire.PlanActBrowser, Tab: tab}, true},
+		{wire.PlanClaim{Act: wire.PlanActMissing, Round: round, Tab: tab}, true},
+		{wire.PlanClaim{Act: "rerun", Tab: tab}, false},
+		{wire.PlanClaim{Act: wire.PlanActBrowser, Round: "the last run", Tab: tab}, false},
+		{wire.PlanClaim{Act: wire.PlanActBrowser, Tab: "my tab"}, false},
+		{wire.PlanClaim{Act: wire.PlanActBrowser}, false},
+	} {
+		if err := c.claim.Validate(); (err == nil) != c.ok {
+			t.Errorf("%+v validated %v, want ok %v", c.claim, err, c.ok)
+		}
+	}
+	card := uuid.New()
+	for _, c := range []struct {
+		req wire.PlanStepRequest
+		ok  bool
+	}{
+		{wire.PlanStepRequest{CardID: card, Step: "invite", Act: wire.PlanActAsk}, true},
+		{wire.PlanStepRequest{CardID: card, Step: "invite", Act: wire.PlanActBrowser}, false},
+		{wire.PlanStepRequest{CardID: card, Step: "", Act: wire.PlanActPrepare}, false},
+		{wire.PlanStepRequest{Step: "invite", Act: wire.PlanActPrepare}, false},
+	} {
+		if err := c.req.Validate(); (err == nil) != c.ok {
+			t.Errorf("%+v validated %v, want ok %v", c.req, err, c.ok)
+		}
+	}
+}

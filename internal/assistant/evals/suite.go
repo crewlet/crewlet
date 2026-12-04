@@ -68,6 +68,11 @@ type Case struct {
 	// starts one ([wire.TurnRequest.Browser]); such a case asks no question,
 	// and its plan was started with Let Ask Crewlet do it (a mode move).
 	BrowserStep string `yaml:"browser_step"`
+	// PlanStep makes the question's turn the plan's own question about one
+	// step of the active plan, in the engine's words, as the dashboard's plan
+	// runner asks it ([wire.TurnRequest.PlanStep]); such a case asks no
+	// question of the person's.
+	PlanStep *CasePlanStep `yaml:"plan_step"`
 	// Mode is what the question asks for, `ask` when left out; a `brief`
 	// needs the page.
 	Mode    wire.TurnMode `yaml:"mode"`
@@ -121,6 +126,13 @@ type CaseMove struct {
 	Move assistant.PlanMove `yaml:"move"`
 	Step string             `yaml:"step"`
 	Mode wire.PlanMode      `yaml:"mode"`
+}
+
+// CasePlanStep is the step of the active plan a plan_step request names, and
+// the act it asks about ([wire.PlanAsks]).
+type CasePlanStep struct {
+	Step string       `yaml:"step"`
+	Act  wire.PlanAct `yaml:"act"`
 }
 
 // CaseHeldFile is where a file the active plan's step takes is now: held by
@@ -442,13 +454,30 @@ func (c Case) Validate() error {
 		return m.Move == assistant.PlanChooseMode && m.Mode == wire.PlanAuto
 	})
 	switch asks := strings.TrimSpace(c.Question) != ""; {
-	case c.BrowserStep == "" && !asks:
+	case c.BrowserStep == "" && c.PlanStep == nil && !asks:
 		fail("question: the case asks nothing")
+	case c.BrowserStep != "" && c.PlanStep != nil:
+		fail("plan_step: a turn runs a browser step or asks about one, never both")
 	case c.BrowserStep != "" && asks:
 		fail("question: a browser step's run asks no question of the person's")
+	case c.PlanStep != nil && asks:
+		fail("question: a plan step's question is the engine's, so the case asks none of the person's")
 	case c.BrowserStep != "" && !autoMove:
 		fail("browser_step: a step runs in the browser only on a plan started with %s (a mode "+
 			"move to %s)", wire.PlanLabelAuto, wire.PlanAuto)
+	}
+	if ps := c.PlanStep; ps != nil {
+		switch {
+		case len(c.Earlier) == 0:
+			fail("plan_step: a step is asked about only on a plan an earlier turn started")
+		case ps.Step == "":
+			fail("plan_step.step: names no step")
+		case !slices.Contains(wire.PlanAsks, ps.Act):
+			fail("plan_step.act: %q asks nothing (%s)", ps.Act, words.Or(wire.PlanAsks))
+		case ps.Act != wire.PlanActPrepare && ps.Act != wire.PlanActFill && !autoMove:
+			fail("plan_step.act: %s is the runner's, on a plan started with %s (a mode move to %s)",
+				ps.Act, wire.PlanLabelAuto, wire.PlanAuto)
+		}
 	}
 	for i, s := range c.Expect.Steps {
 		switch {
@@ -552,6 +581,8 @@ func (c Case) Validate() error {
 		switch {
 		case !slices.Contains(assistant.PlanMoves, m.Move):
 			fail("moves[%d].move: %q is not a plan move (%s)", i, m.Move, words.Or(assistant.PlanMoves))
+		case m.Move == assistant.PlanClaimStep || m.Move == assistant.PlanReleaseStep:
+			fail("moves[%d].move: a %s is the dashboard plan runner's, which no case plays", i, m.Move)
 		case m.Move == assistant.PlanChooseMode && !m.Mode.Valid():
 			fail("moves[%d].mode: %q is not a plan mode (%s)", i, m.Mode, words.Or(wire.PlanModes))
 		case m.Move != assistant.PlanChooseMode && (m.Step == "" || m.Mode != ""):

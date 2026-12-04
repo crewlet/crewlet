@@ -26,7 +26,7 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { FrameReadings } from "~/app/Shell.tsx";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { withDerived } from "~/test/org.ts";
-import { ASSISTANT_PROTOCOL_VERSION } from "~/contract/assistant.ts";
+import { ASSISTANT_PROTOCOL_VERSION, type AssistantPlanStepRequest } from "~/contract/assistant.ts";
 import { pageIdentityAt, resetPageContextForTest, setFramePage } from "../context.ts";
 import { assistantActivity } from "../status.ts";
 import { on as onBus } from "../bus.ts";
@@ -50,7 +50,9 @@ const threadRenders = vi.hoisted(() => ({
   count: 0,
   throws: false,
   // THE HANDLERS THE THREAD WAS GIVEN, so a case can ask as a card would.
-  on: null as null | { askForPlan?: (question: string) => Promise<string | null> },
+  on: null as null | {
+    askForPlan?: (request: AssistantPlanStepRequest) => Promise<{ sentence: string } | null>;
+  },
 }));
 vi.mock("./Thread.tsx", async (importOriginal) => {
   const real = await importOriginal<typeof import("./Thread.tsx")>();
@@ -71,6 +73,12 @@ const GOLDEN = readFileSync(
   "utf8",
 );
 const TURN = "3db96f52-a891-5953-9735-0ae522cf6347";
+/** A plan's own question about its step "cap". */
+const CAP: AssistantPlanStepRequest = {
+  card_id: "7f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f",
+  step: "cap",
+  act: "prepare",
+};
 const FIRST = GOLDEN.split("\n\n")
   .filter((block) => block.includes(`${TURN}.`))
   .map((block) => `${block}\n\n`)
@@ -1508,9 +1516,10 @@ test("an asked card of a turn this tab did not ask never opens by itself", async
 });
 
 // A PLAN'S OWN QUESTION IS NOT THE PERSON'S: asked while they type, it is sent
-// as itself and leaves their draft; turned away with the box empty, it is
-// said back to the plan and never put in the box. Mutation: ask it through
-// the person's own ask, or bounce it, and the box changes.
+// as the step it names, in no words of its own, and leaves their draft;
+// turned away with the box empty, it is said back to the plan and never put in
+// the box. Mutation: ask it through the person's own ask, word it, or bounce
+// it, and this fails.
 test("a plan's own question leaves the person's draft, and one turned away stays out of the box", async () => {
   let n = 0;
   const sent = engine(() =>
@@ -1535,7 +1544,7 @@ test("a plan's own question leaves the person's draft, and one turned away stays
   // REFUSED WITH THE BOX EMPTY: back to the plan, never into the box.
   let refused: string | null = null;
   await act(async () => {
-    refused = await threadRenders.on!.askForPlan!('Prepare the "Cap" step of the plan "Cap it".');
+    refused = (await threadRenders.on!.askForPlan!(CAP))?.sentence ?? null;
   });
   expect(refused).toBe("Question limit reached.");
   await act(async () => {});
@@ -1544,12 +1553,12 @@ test("a plan's own question leaves the person's draft, and one turned away stays
   n = 0;
   fireEvent.change(box, { target: { value: "my own words" } });
   await act(async () => {
-    refused = await threadRenders.on!.askForPlan!('Prepare the "Cap" step of the plan "Cap it".');
+    refused = (await threadRenders.on!.askForPlan!(CAP))?.sentence ?? null;
   });
   expect(refused).toBeNull();
   const asked = sent.filter((r) => new URL(r.url).pathname.endsWith("/turns")).at(-1)!;
-  expect(JSON.parse(String(asked.init.body)).input.text).toBe(
-    'Prepare the "Cap" step of the plan "Cap it".',
-  );
+  const body = JSON.parse(String(asked.init.body));
+  expect(body.input.text).toBe("");
+  expect(body.plan_step).toEqual(CAP);
   expect(box.value).toBe("my own words");
 });

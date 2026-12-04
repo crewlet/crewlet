@@ -59,6 +59,7 @@ import type {
   AssistantOpenInAppCard,
   AssistantOpenOutsideCard,
   AssistantPlanCard,
+  AssistantPlanClaim,
   AssistantPlanMode,
   AssistantPageContext,
   AssistantPageContextEvent,
@@ -447,6 +448,11 @@ export interface AssistantPlanMove extends AssistantVersioned {
   revision?: number;
 }
 
+/** The runner's claim on a step's act, or its hand-back: the act, its round and the tab. */
+export interface AssistantPlanClaimMove extends AssistantVersioned, AssistantPlanClaim {
+  step: string;
+}
+
 export interface AssistantRoutes {
   "GET /assistant/conversations": { body: null; answer: AssistantConversationList };
   "POST /assistant/conversations": {
@@ -498,9 +504,22 @@ export interface AssistantRoutes {
     body: AssistantPlanMove;
     answer: AssistantPlanCard;
   };
-  /** The person's Continue on a step that waits for their press: its mark is cleared. */
+  /** The person's Continue or Try again on a step: its mark and its runner's claim are cleared. */
   "POST /assistant/cards/{id}/plan/resume": {
     body: AssistantPlanMove;
+    answer: AssistantPlanCard;
+  };
+  /**
+   * A tab takes the runner's act on a step of a plan the person let Ask
+   * Crewlet do; refused where any tab took it in its round since their press.
+   */
+  "POST /assistant/cards/{id}/plan/claim": {
+    body: AssistantPlanClaimMove;
+    answer: AssistantPlanCard;
+  };
+  /** The claim handed back unstarted: an answer was still running in the conversation. */
+  "POST /assistant/cards/{id}/plan/release": {
+    body: AssistantPlanClaimMove;
     answer: AssistantPlanCard;
   };
   /**

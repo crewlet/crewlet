@@ -11,13 +11,16 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 )
 
-// planBody is a move on a plan's step, or the mode the person chose for it
-// on the revision they saw.
+// planBody is a move on a plan's step, the mode the person chose for it on
+// the revision they saw, or a runner act a tab claims or hands back.
 type planBody struct {
 	ProtocolVersion int           `json:"protocol_version"`
 	Step            string        `json:"step"`
 	Mode            wire.PlanMode `json:"mode,omitempty"`
 	Revision        int           `json:"revision,omitempty"`
+	Act             wire.PlanAct  `json:"act,omitempty"`
+	Round           string        `json:"round,omitempty"`
+	Tab             string        `json:"tab,omitempty"`
 }
 
 // planRead serves `GET /assistant/cards/{id}/plan`: the plan where it stands,
@@ -27,8 +30,8 @@ func (s *Surface) planRead(w http.ResponseWriter, r *http.Request) {
 }
 
 // planMove serves `POST /assistant/cards/{id}/plan/{move}`: a step checked as
-// the caller, an optional step skipped, the plan stopped, or how the person
-// works it chosen (`mode`).
+// the caller, an optional step skipped, the plan stopped, how the person
+// works it chosen (`mode`), or a runner act claimed or handed back.
 func (s *Surface) planMove(w http.ResponseWriter, r *http.Request) {
 	move := assistant.PlanMove(r.PathValue("move"))
 	if !slices.Contains(assistant.PlanMoves, move) {
@@ -69,9 +72,13 @@ func (s *Surface) plan(w http.ResponseWriter, r *http.Request, move assistant.Pl
 	}
 	defer s.grants.Revoke(grant.ID())
 	var plan wire.PlanCard
-	if move == assistant.PlanChooseMode {
+	switch move {
+	case assistant.PlanChooseMode:
 		plan, err = s.svc.ChooseMode(r.Context(), p, card, grant, body.Mode, body.Revision, key)
-	} else {
+	case assistant.PlanClaimStep, assistant.PlanReleaseStep:
+		plan, err = s.svc.ClaimStep(r.Context(), p, card, grant, move, body.Step,
+			wire.PlanClaim{Act: body.Act, Round: body.Round, Tab: body.Tab}, key)
+	default:
 		plan, err = s.svc.Plan(r.Context(), p, card, grant, move, body.Step, body.Mode, key)
 	}
 	if err != nil {

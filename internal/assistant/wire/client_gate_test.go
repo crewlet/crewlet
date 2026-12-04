@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -61,6 +62,7 @@ func closedSets() map[string][]string {
 		"AssistantTitleSource":      strs(wire.TitleSources),
 		"AssistantBrowserCall":      strs(wire.BrowserCalls),
 		"AssistantBrowserCode":      strs(wire.BrowserCodes),
+		"AssistantPlanAct":          strs(wire.PlanActs),
 		// A proposal's taint is the surface its outside text came from.
 		"AssistantTaintSource": strs(provenance.Sources),
 		// --- a question's attachments ---
@@ -235,6 +237,8 @@ func shapes() map[string]reflect.Type {
 		"AssistantHeldFile":            reflect.TypeFor[wire.HeldFile](),
 		"AssistantPlanBrowserIdentity": reflect.TypeFor[wire.PlanBrowserIdentity](),
 		"AssistantBrowserReport":       reflect.TypeFor[wire.BrowserReport](),
+		"AssistantPlanClaim":           reflect.TypeFor[wire.PlanClaim](),
+		"AssistantPlanStepRequest":     reflect.TypeFor[wire.PlanStepRequest](),
 		"AssistantErrorCard":           reflect.TypeFor[wire.ErrorCard](),
 		"AssistantNoticeCard":          reflect.TypeFor[wire.NoticeCard](),
 		"AssistantOversizeCard":        reflect.TypeFor[wire.OversizeCard](),
@@ -447,5 +451,39 @@ func TestTheTabEndsABrowserStepOnTheEnginesEndingCodes(t *testing.T) {
 		slices.Sorted(slices.Values(want))) {
 		t.Errorf("contract/assistant.ts ASSISTANT_BROWSER_ENDING_CODES is %v, want exactly the "+
 			"codes the engine ends a step on %v", got, want)
+	}
+}
+
+// THE DASHBOARD SHOWS A PLAN'S QUESTION IN THE ENGINE'S WORDS (ADR-0186). The
+// drawer draws a plan step question before its turn is read back, and the
+// turn records the engine's own: a sentence changed on one side only shows
+// one question as it is asked and another once the conversation is read
+// again. Mutation: change one of wire.PlanAskQuestions and this fails.
+func TestTheDashboardShowsAPlansQuestionInTheEnginesWords(t *testing.T) {
+	t.Parallel()
+	body, err := clientsource.Literal(clientsource.Tree(t), "ASSISTANT_PLAN_ASK_QUESTIONS")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := clientsource.Keys(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := clientsource.Strings(body)
+	if len(keys) != len(values) {
+		t.Fatalf("contract/assistant.ts ASSISTANT_PLAN_ASK_QUESTIONS has %d keys and %d strings: "+
+			"write each question as one string literal", len(keys), len(values))
+	}
+	got := map[string]string{}
+	for i, k := range keys {
+		got[k] = values[i]
+	}
+	want := map[string]string{}
+	for _, act := range wire.PlanAsks {
+		want[string(act)] = wire.PlanAskQuestions()[act]
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("contract/assistant.ts ASSISTANT_PLAN_ASK_QUESTIONS is %q, want the engine's %q",
+			got, want)
 	}
 }

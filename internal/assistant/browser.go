@@ -130,28 +130,11 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 	if err := req.Validate(); err != nil {
 		return nil, invalid("browser: %v", err)
 	}
-	card, err := s.PlanCardOf(ctx, p, req.CardID)
+	a, err := s.activePlanOf(ctx, p, conversation, read, req.CardID, ErrBrowserStep)
 	if err != nil {
 		return nil, err
 	}
-	if card.Conversation != conversation {
-		return nil, fmt.Errorf("%w: the plan card is another conversation's", ErrBrowserStep)
-	}
-	t, err := s.transcripts.Transcript(ctx, p.ID, conversation)
-	if err != nil {
-		return nil, s.readFailure(err)
-	}
-	if plan.Active(t) != card.Card.Plan.PlanID {
-		return nil, fmt.Errorf("%w: a newer plan replaced this one", ErrBrowserStep)
-	}
-	// ONE SNAPSHOT: the step, its state and its reopen round are all read
-	// from the transcript above, and from the check made on it below.
-	latest := plan.LatestCard(t, card.Card.Plan.PlanID)
-	state := t.Plans[latest.PlanID]
-	built, seat, err := s.evaluateSeat(ctx, read, t, latest, state)
-	if err != nil {
-		return nil, err
-	}
+	t, latest, state, built, seat := a.t, a.latest, a.state, a.built, a.seat
 	i := slices.IndexFunc(built.Steps, func(st wire.PlanStep) bool { return st.ID == req.Step })
 	switch {
 	case built.Stopped:
@@ -197,7 +180,7 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 		st = built.Steps[i]
 	}
 	switch {
-	case st.State == wire.PlanDone || st.State == wire.PlanSkipped || st.State == wire.PlanNotNeeded:
+	case plan.Finished(st.State):
 		return nil, fmt.Errorf("%w: %q is already done as Crewlet reads it, so no browser run "+
 			"starts", ErrBrowserStep, st.Title)
 	case plan.RunStands(st):
@@ -246,6 +229,45 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 		b.Upload = ""
 	}
 	return b, nil
+}
+
+// activePlan is a plan card's plan read in ONE SNAPSHOT: the transcript, the
+// plan's latest revision, its state as stored, the plan evaluated at it and
+// the seat read a setup plan was built on.
+type activePlan struct {
+	t      assistantdomain.Transcript
+	latest wire.PlanCard
+	state  assistantdomain.PlanState
+	built  wire.PlanCard
+	seat   plan.SeatRead
+}
+
+// activePlanOf is the plan card cardID names in conversation, read as the
+// person through read. A card of another conversation, or of a plan a newer
+// one replaced, is refused as refused says.
+func (s *Service) activePlanOf(ctx context.Context, p iam.Principal, conversation uuid.UUID,
+	read exec.Grant, cardID uuid.UUID, refused error) (activePlan, error) {
+
+	card, err := s.PlanCardOf(ctx, p, cardID)
+	if err != nil {
+		return activePlan{}, err
+	}
+	if card.Conversation != conversation {
+		return activePlan{}, fmt.Errorf("%w: the plan card is another conversation's", refused)
+	}
+	t, err := s.transcripts.Transcript(ctx, p.ID, conversation)
+	if err != nil {
+		return activePlan{}, s.readFailure(err)
+	}
+	if plan.Active(t) != card.Card.Plan.PlanID {
+		return activePlan{}, fmt.Errorf("%w: a newer plan replaced this one", refused)
+	}
+	a := activePlan{t: t, latest: plan.LatestCard(t, card.Card.Plan.PlanID)}
+	a.state = t.Plans[a.latest.PlanID]
+	if a.built, a.seat, err = s.evaluateSeat(ctx, read, t, a.latest, a.state); err != nil {
+		return activePlan{}, err
+	}
+	return a, nil
 }
 
 // checkFirst checks st as the person through read before a run binds to it,
@@ -349,9 +371,9 @@ const refusalTrust = provenance.TrustExternal
 
 // browserQuestion is the question a browser request asks, in the engine's
 // words: the plan the person started asked for the step, and nobody wrote it.
-func browserQuestion(b *browserScope) string {
-	return "Do the plan step “" + oneLine(b.Title) + "” in my browser."
-}
+// It holds no word of the plan's, whose titles are its author's: the step is
+// named beside it ([browserBlock]), never in what is recorded as the person's.
+const browserQuestion = "Do this plan step in my browser."
 
 // browserBlock is what the model is told of the step it works, beside the
 // question: the engine's words, from the step the engine built, and the

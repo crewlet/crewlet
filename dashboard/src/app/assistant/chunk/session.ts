@@ -46,7 +46,9 @@ import {
   type AssistantProposalDecision,
   type AssistantStepEvent,
   type AssistantTranscript,
+  ASSISTANT_PLAN_ASK_QUESTIONS,
   type AssistantBrowserRequest,
+  type AssistantPlanStepRequest,
   type AssistantTurnBrowser,
   type AssistantTurnMode,
   ASSISTANT_ATTACHMENTS_PER_TURN,
@@ -717,9 +719,9 @@ export async function uploadAttachment(
  * answer. A question whose answer was lost and is sent again cannot run
  * twice, since a conversation holds one running turn (409
  * `assistant_turn_running`). Answers the refusal of a question turned away
- * unsent, null for one sent. `fromPlan` marks a plan's own question. The
- * person's own message goes through [ask], which keeps it while an answer is
- * at work.
+ * unsent, null for one sent. `planStep` is a plan's own question about one
+ * of its steps, which the engine words. The person's own message goes
+ * through [ask], which keeps it while an answer is at work.
  */
 export async function send(
   text: string,
@@ -727,9 +729,9 @@ export async function send(
   attachments: readonly AssistantFileRef[] = [],
   mode: AssistantTurnMode = "ask",
   browser?: { request: AssistantBrowserRequest; step: AssistantTurnBrowser },
-  fromPlan = false,
+  planStep?: AssistantPlanStepRequest,
 ): Promise<SendRefusal | null> {
-  return post(text, page, attachments, mode, browser, fromPlan, null);
+  return post(text, page, attachments, mode, browser, planStep, null);
 }
 
 /**
@@ -742,7 +744,7 @@ async function post(
   attachments: readonly AssistantFileRef[],
   mode: AssistantTurnMode,
   browser: { request: AssistantBrowserRequest; step: AssistantTurnBrowser } | undefined,
-  fromPlan: boolean,
+  planStep: AssistantPlanStepRequest | undefined,
   own: { bounced: boolean } | null,
 ): Promise<SendRefusal | null> {
   const key = newActOpID();
@@ -754,13 +756,14 @@ async function post(
   dispatch({
     type: "send",
     key,
-    text,
+    // A PLAN'S QUESTION is drawn in the words the engine records for it.
+    text: planStep ? ASSISTANT_PLAN_ASK_QUESTIONS[planStep.act] : text,
     page: page ? { title: page.title, screen: page.context.screen } : null,
     attachments: [...attachments],
     mode,
     at: new Date().toISOString(),
     ...(browser ? { browser: browser.step } : {}),
-    ...(fromPlan ? { fromPlan: true } : {}),
+    ...(planStep ? { fromPlan: true } : {}),
   });
   try {
     id = await ensureConversation();
@@ -768,9 +771,10 @@ async function post(
       "POST /assistant/conversations/{id}/turns",
       {
         ...versioned,
-        // A PLAN STEP IN THE DESKTOP BROWSER is asked by what it names, never
-        // in words: the engine words the question from the step (ADR-0186).
-        input: { text: browser ? "" : text },
+        // A PLAN STEP, IN THE DESKTOP BROWSER OR ASKED ABOUT, is asked by what
+        // it names, never in words: the engine words the question (ADR-0186).
+        input: { text: browser || planStep ? "" : text },
+        ...(planStep ? { plan_step: planStep } : {}),
         // A QUESTION FROM THE DESKTOP APP says so: the engine changes its words
         // about the plan step's browser button, never the turn's tools.
         ...(browser
@@ -825,6 +829,23 @@ async function post(
       return null;
     }
     if (mine !== generation || isAbort(err)) return null;
+    // A PLAN'S QUESTION TURNED AWAY FOR AN ANSWER STILL RUNNING never
+    // started: it leaves the thread, and the plan asks it again once no
+    // answer is open, read again first where this tab shows none. Only the
+    // engine says so ([RestError.unanswered]): a gateway's JSON naming the
+    // code may stand for a question that landed, which stays as one nobody
+    // answered.
+    if (
+      planStep &&
+      id !== null &&
+      err instanceof RestError &&
+      !err.unanswered &&
+      err.code === "assistant_turn_running"
+    ) {
+      dispatch({ type: "withdrawn", key });
+      if (view.id === id && openTurn(view) === null) await reread(id);
+      return sendRefusalOf(err);
+    }
     // THE CONVERSATION IS GONE (deleted in another tab or on another device):
     // said as that, and the conversation takes no more questions.
     if (err instanceof RestError && err.status === 404 && !err.unanswered && view.id !== null) {
@@ -983,7 +1004,7 @@ function joined(first: QueuedMessage, later: Outgoing): QueuedMessage | null {
  */
 export function ask(message: Outgoing): "sent" | "queued" | "full" {
   if (!holdsMessages()) {
-    void post(message.text, message.page, message.attachments, "ask", undefined, false, {
+    void post(message.text, message.page, message.attachments, "ask", undefined, undefined, {
       bounced: false,
     });
     return "sent";
@@ -1026,7 +1047,7 @@ function settle(): void {
   }
   if (!held.armed || held.editing || held.rereading) return;
   setQueued(key, null);
-  void post(held.text, pageNow(held.page), held.attachments, "ask", undefined, false, {
+  void post(held.text, pageNow(held.page), held.attachments, "ask", undefined, undefined, {
     bounced: held.bounced,
   });
 }
@@ -1100,7 +1121,7 @@ export async function sendQueuedNow(): Promise<void> {
     return;
   }
   setQueued(key, null);
-  await post(held.text, pageNow(held.page), held.attachments, "ask", undefined, false, {
+  await post(held.text, pageNow(held.page), held.attachments, "ask", undefined, undefined, {
     bounced: false,
   });
 }

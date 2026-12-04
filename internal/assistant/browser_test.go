@@ -195,7 +195,8 @@ func TestBrowserToolsAreOfferedOnlyOnATurnBoundToAPlanStepsScope(t *testing.T) {
 		}
 	}
 	prompts := f.Model.Prompts()
-	if !strings.Contains(prompts, "Do the plan step “Generate a team API key” in my browser.") ||
+	if !strings.Contains(prompts, "Do this plan step in my browser.") ||
+		!strings.Contains(prompts, "the plan step “Generate a team API key” in their browser") ||
 		strings.Contains(prompts, scope.String()) {
 		t.Errorf("the bound turn's question is not the engine's, or shows the scope:\n%s", prompts)
 	}

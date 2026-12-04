@@ -351,6 +351,9 @@ type TurnStart struct {
 	// Browser works one outside plan step in the person's desktop browser
 	// ([wire.TurnRequest.Browser]); Input is then empty.
 	Browser *wire.BrowserRequest
+	// PlanStep asks about one step of a plan in the engine's words
+	// ([wire.TurnRequest.PlanStep]); Input is then empty.
+	PlanStep *wire.PlanStepRequest
 	// DesktopBrowser is the person asking from the desktop app, whose
 	// browser works a plan step from its button: words only, never a tool
 	// ([wire.TurnRequest.DesktopBrowser]).
@@ -440,15 +443,21 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	if err := wire.ValidateHeldFiles(ts.HeldFiles); err != nil {
 		return wire.TurnAccepted{}, invalid("held_files: %v", err)
 	}
+	// A PLAN'S OWN REQUEST (a step in the browser, or a question about a
+	// step) is worded by the engine from the step it names.
+	byPlan := ts.Browser != nil || ts.PlanStep != nil
 	switch {
-	case ts.Browser != nil && (input != "" || len(ts.Attachments) > 0 ||
+	case ts.Browser != nil && ts.PlanStep != nil:
+		return wire.TurnAccepted{}, invalid("a turn works a plan step in the browser or asks " +
+			"about one, never both: send browser or plan_step")
+	case byPlan && (input != "" || len(ts.Attachments) > 0 ||
 		(ts.Mode != "" && ts.Mode != wire.TurnAsk)):
-		return wire.TurnAccepted{}, invalid("browser asks its question in the engine's words: " +
-			"send no input.text, attachments or mode with it")
-	case ts.Browser != nil && ts.Read == nil:
+		return wire.TurnAccepted{}, invalid("browser and plan_step ask their question in the " +
+			"engine's words: send no input.text, attachments or mode with them")
+	case byPlan && ts.Read == nil:
 		return wire.TurnAccepted{}, errors.New("assistant: a turn needs the read grant " +
 			"derived from the request that asked it")
-	case ts.Browser != nil:
+	case byPlan:
 	case input == "":
 		return wire.TurnAccepted{}, invalid("input.text is empty: ask a question")
 	case utf8.RuneCountInString(input) > wire.InputMaxRunes:
@@ -483,7 +492,15 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		if browser, err = s.bindBrowser(ctx, ts.Person, ts.Conversation, ts.Read, *ts.Browser, ts.Key); err != nil {
 			return wire.TurnAccepted{}, err
 		}
-		input = browserQuestion(browser)
+		input = browserQuestion
+		ts.Input = input
+	}
+	var asked *planAsk
+	if ts.PlanStep != nil {
+		if asked, err = s.bindPlanStep(ctx, ts.Person, ts.Conversation, ts.Read, *ts.PlanStep); err != nil {
+			return wire.TurnAccepted{}, err
+		}
+		input = wire.PlanAskQuestions()[asked.act]
 		ts.Input = input
 	}
 	input = redact.Secrets(input)
@@ -691,6 +708,9 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		var active *wire.PlanCard
 		in.Plan, active = s.planNow(ctx, ts.Read, history, planAsked{desktop: ts.DesktopBrowser,
 			bound: browser != nil, held: ts.HeldFiles})
+		if asked != nil {
+			in.Plan += "\n\n" + planAskBlock(asked)
+		}
 		t.onPlan(active)
 		// A PLAN WRITTEN AFTER OUTSIDE TEXT labels every turn it is told to:
 		// its titles and verify are its author's words, which the text may

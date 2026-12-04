@@ -99,6 +99,7 @@ import {
   ASSISTANT_INPUT_MAX_RUNES,
   ASSISTANT_TITLE_MAX_RUNES,
   type AssistantBrowserRequest,
+  type AssistantPlanStepRequest,
   type AssistantTurnBrowser,
   type AssistantFileRef,
 } from "~/contract/assistant.ts";
@@ -159,7 +160,13 @@ import { Home } from "./Home.tsx";
 import { QueuedBubble, QUEUED_WORDS } from "./Queued.tsx";
 import { Thread } from "./Thread.tsx";
 import { bouncedOf, locksTheBox, waitLeft } from "./bounce.ts";
-import { openTurn, stoppable, type ConversationView, type Opening } from "./turn.ts";
+import {
+  openTurn,
+  stoppable,
+  type ConversationView,
+  type Opening,
+  type SendRefusal,
+} from "./turn.ts";
 
 /** Send's words, with Stop named for what it ends: the answer, not the conversation. */
 const SEND_LABELS = { send: "Send", stop: "Stop answering" } as const;
@@ -229,13 +236,20 @@ interface Ask {
   /** The conversation Rename is open on, with the title it opened with, or null. */
   renaming: { id: string; title: string } | null;
   ask: (text: string, again?: readonly AssistantFileRef[]) => void;
-  /** Work one outside plan step in the desktop browser, drawn inside that step. */
-  askInBrowser: (request: AssistantBrowserRequest, step: AssistantTurnBrowser) => void;
   /**
-   * Ask a plan's own question, leaving the composer's draft and attachments
-   * as they are; answers why the engine turned it away, null where it did not.
+   * Work one outside plan step in the desktop browser, drawn inside that step;
+   * answers why the engine turned it away, null where it did not.
    */
-  askForPlan: (text: string) => Promise<string | null>;
+  askInBrowser: (
+    request: AssistantBrowserRequest,
+    step: AssistantTurnBrowser,
+  ) => Promise<SendRefusal | null>;
+  /**
+   * Ask a plan's own question about one of its steps, in the engine's words,
+   * leaving the composer's draft and attachments as they are; answers why the
+   * engine turned it away, null where it did not.
+   */
+  askForPlan: (request: AssistantPlanStepRequest) => Promise<SendRefusal | null>;
   brief: () => void;
   fill: (text: string) => void;
   removePage: () => void;
@@ -431,21 +445,16 @@ export function AskProvider({
   // A PLAN STEP IN THE DESKTOP BROWSER carries no question of the person's:
   // the engine words it from the step, and the run is drawn inside that step.
   const askInBrowser = useCallback(
-    (request: AssistantBrowserRequest, step: AssistantTurnBrowser) => {
-      void send("", attached, [], "ask", { request, step });
-    },
+    (request: AssistantBrowserRequest, step: AssistantTurnBrowser) =>
+      send("", attached, [], "ask", { request, step }),
     [attached],
   );
-  // A PLAN'S OWN QUESTION (its runner preparing a change) is not the
-  // person's: what they are typing and attaching stays in the composer, and
-  // one the engine turns away goes back to the plan, never into the box.
+  // A PLAN'S OWN QUESTION (its runner, or the person's Prepare or Do it on a
+  // step) is not the person's words: the engine words it from the step, what
+  // they are typing and attaching stays in the composer, and one the engine
+  // turns away goes back to the plan, never into the box.
   const askForPlan = useCallback(
-    async (text: string) => {
-      const question = text.trim();
-      if (question === "" || !questionFits(question)) return null;
-      const refused = await send(question, attached, [], "ask", undefined, true);
-      return refused?.sentence ?? null;
-    },
+    (request: AssistantPlanStepRequest) => send("", attached, [], "ask", undefined, request),
     [attached],
   );
   // A BRIEF IS OF THE PAGE AS IT IS NOW, attached whatever the chip says: it
@@ -725,7 +734,7 @@ export function AskThread({
               openHere: (target, cardId) => a.openHere(target, cardId),
               ask: (question) => a.ask(question),
               askInBrowser: (request, step) => a.askInBrowser(request, step),
-              askForPlan: (question) => a.askForPlan(question),
+              askForPlan: (request) => a.askForPlan(request),
               stopRun: (turnId, cause) => void stopTurn(turnId, cause),
               undo: undoAction,
             }}

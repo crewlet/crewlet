@@ -34,7 +34,7 @@ import {
   send,
 } from "./session.ts";
 import { sendNowLabel } from "./Queued.tsx";
-import { EMPTY, openTurn, reduce, type TurnEvent } from "./turn.ts";
+import { EMPTY, openTurn, reduce, type SendRefusal, type TurnEvent } from "./turn.ts";
 
 const CONVERSATION = "403212ed-5a4a-586d-8af6-c62411a17c2f";
 /** The golden's turn, which parks on a change for the person to approve. */
@@ -483,6 +483,37 @@ test("a gateway's refusal naming an answer running keeps nothing to send again",
   expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", FOLLOW_UP]);
 });
 
+// A PLAN'S QUESTION A GATEWAY TURNED AWAY NAMING AN ANSWER RUNNING is no word
+// of the engine's either ([RestError.unanswered]), and may have landed: it
+// stays in the thread as a question nobody answered, and hands the plan no
+// code to ask it again on. Mutation: withdraw it on the code alone, and it
+// leaves the thread.
+test("a gateway's refusal naming an answer running leaves a plan's question in the thread", async () => {
+  const engineNow = engine({
+    question: (n) => (n === 2 ? gatewayTurnRunning() : null),
+    transcript: runningElsewhere(false),
+  });
+  await answering();
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() => expect(conversation().turns[0]?.phase).toBe("completed"));
+
+  let refused: SendRefusal | null = null;
+  await act(async () => {
+    refused = await send("", null, [], "ask", undefined, {
+      card_id: "7f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f",
+      step: "next",
+      act: "prepare",
+    });
+  });
+  expect(refused).toMatchObject({
+    code: "",
+    sentence: "The question could not be sent. Check your connection and try again.",
+  });
+  expect(conversation().turns[1]?.phase).toBe("refused");
+  expect(conversation().turns[1]?.refusal?.code).toBe("");
+  expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", ""]);
+});
+
 // THE STORE SENDS IT, NOT THE PANEL: a reader who closes the panel mid answer
 // still has their message go. Mutation: send it from the panel's own effect.
 test("the waiting message goes once the answer ends with the panel closed", async () => {
@@ -894,17 +925,20 @@ test("a plan's question refused while an answer runs leaves the answer open and 
   let refused: string | null = null;
   await act(async () => {
     refused =
-      (await send("Prepare the plan's next step", null, [], "ask", undefined, true))?.sentence ??
-      null;
+      (
+        await send("", null, [], "ask", undefined, {
+          card_id: "7f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f",
+          step: "next",
+          act: "prepare",
+        })
+      )?.sentence ?? null;
   });
   expect(refused).toMatch(/still running/);
   await act(async () => {});
   expect(openTurn(conversation())?.id).toBe(FIRST_TURN);
   expect(screen.getByRole("button", { name: "Stop answering" })).toBeDefined();
-  expect(engineNow.questionsSent()).toEqual([
-    "Draft the release checklist",
-    "Prepare the plan's next step",
-  ]);
+  // THE PLAN'S QUESTION IS SENT AS THE STEP IT NAMES, in no words of its own.
+  expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", ""]);
 
   await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
   await waitFor(() => expect(engineNow.questionsSent()).toHaveLength(3));
