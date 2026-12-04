@@ -359,6 +359,9 @@ type historyEntry struct {
 	Cards []string
 	// Run says a plan step's run in the browser wrote it ([historyWindow]).
 	Run bool
+	// Outside is the source of the text from outside the company an answer
+	// was written after, as its message recorded it ([historyTaint]).
+	Outside provenance.Source
 }
 
 // buildMessages is the turn's conversation as the loop starts it.
@@ -500,12 +503,11 @@ func attachmentsBlock(files []wire.FileRef, readsImages bool) string {
 // one-line summary, and any older ones the summary does not cover counted.
 func historyMessages(history []historyEntry, summary *historySummary) []llm.Message {
 	var out []llm.Message
-	from := 0
-	if summary != nil && summary.Through <= len(history) {
+	from := shownFrom(history, summary)
+	if from > 0 {
 		out = append(out, llm.Message{Role: llm.RoleUser, Content: fmt.Sprintf(
 			"(A summary you wrote of this conversation's first %d messages, which are "+
 				"not shown:)\n%s", summary.Through, summary.Text)})
-		from = summary.Through
 	}
 	w := historyWindow(history, from)
 	if w.Omitted > 0 {

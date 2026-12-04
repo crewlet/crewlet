@@ -236,6 +236,9 @@ func olderPagePlanRig(t *testing.T, rounds ...evals.Round) (*assistanttest.Rig, 
 		}
 		f.Follow(accepted.TurnID, 0)
 	}
+	// THE PAGE TURN'S WORDS LEAVE THE HISTORY WINDOW, and no summary holds
+	// them, so only a plan the turn names tells it of the page.
+	f.Store.SeedHistory(f.Person.ID, f.Conversation, nil, messages("Later", assistant.HistoryMessages)...)
 	if _, err := f.MovePlan(t.Context(), "said", assistant.PlanCheckStep, "reader", ""); err != nil {
 		t.Fatal(err)
 	}

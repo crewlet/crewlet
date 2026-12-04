@@ -617,10 +617,11 @@ func (t *turn) recordReply(ctx context.Context, id uuid.UUID, text string) {
 	if len(text) > MessageMaxBytes {
 		text = textcut.Within(text, MessageMaxBytes)
 	}
-	apps := t.appsNow()
+	apps, outside := t.appsNow(), t.taint()
 	t.record(ctx, "answer", func(ctx context.Context, w Write) error {
 		return t.svc.records.RecordMessage(ctx, w.Step("message", id.String()), t.id,
-			assistantdomain.NewMessage{ID: id, Role: wire.RoleAssistant, Text: text, Apps: apps})
+			assistantdomain.NewMessage{ID: id, Role: wire.RoleAssistant, Text: text, Apps: apps,
+				Outside: outside})
 	})
 }
 

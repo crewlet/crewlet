@@ -677,6 +677,10 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		earlier = withoutRuns(earlier, browser.Earlier)
 	}
 	summary := summaryOf(history, ts.Person)
+	// WORDS WRITTEN AFTER OUTSIDE TEXT, carried in the history the prompt
+	// is handed, label the turn as its own reads would, before any gate
+	// that holds a move to the person's own words reads it (ADR-0186).
+	t.toldOf(historyTaint(earlier, summary))
 	t.used(historyApps(earlier, summary))
 	if summary != nil {
 		t.used(summary.Apps)
@@ -876,7 +880,7 @@ func historyEntries(t assistantdomain.Transcript, reader iam.Principal) []histor
 	for _, m := range t.Messages {
 		m = shownMessage(m, reader)
 		out = append(out, historyEntry{Turn: m.Turn, Role: m.Role, Text: m.Text, Cards: summaries[m.ID],
-			Apps: append(slices.Clone(m.Apps), apps[m.ID]...), Run: runs[m.Turn]})
+			Apps: append(slices.Clone(m.Apps), apps[m.ID]...), Run: runs[m.Turn], Outside: m.Outside})
 	}
 	return out
 }
