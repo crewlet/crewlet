@@ -83,8 +83,9 @@ type RunSteers interface {
 	File(ctx context.Context, turnID string, note steer.Note) (RunFiled, error)
 }
 
-// RunSeat is the seat a turn's run record names: its derived agent id, which a
-// person's authority is decided on, and its handle, a label.
+// RunSeat is the seat a turn's run serves, as its record names it or, before
+// the turn has one, the node running it: its derived agent id, which a
+// person's authority is decided on ([RunSeat.Owner]), and its handle, a label.
 type RunSeat struct {
 	Agent  string
 	Handle string
@@ -95,6 +96,30 @@ type RunSeat struct {
 	// not hold. A VERDICT, NEVER A SENTENCE: the tool words it per reader
 	// ([unopenedRefusal]). No authority is decided on it.
 	Unverified error
+}
+
+// Owner is the handle a person's authority over the turn is decided on (its
+// [authz.Object.Owner]): the one rule naming a run's seat, for every reader.
+// The agent id decides, the handle being a label, so it is the seat's handle in
+// company, the running org. Where company holds no seat under that id, it is
+// the named handle, else the id: a seat retired since, which nobody leads, so
+// only admin would have passed, or any seat once the company is renamed, which
+// gives every seat a new id and keeps its handle. False where no seat is named
+// at all, an unverified one among them.
+func (s RunSeat) Owner(company *org.Organization) (string, bool) {
+	id, err := uuid.Parse(s.Agent)
+	if err != nil || id == uuid.Nil {
+		return "", false
+	}
+	if company != nil {
+		if seat := company.AgentSeatByID(id); seat != nil {
+			return seat.Handle(), true
+		}
+	}
+	if s.Handle != "" {
+		return s.Handle, true
+	}
+	return id.String(), true
 }
 
 // RunFiled is what became of a note filed on a turn's run record.
@@ -120,8 +145,8 @@ type steerTurn struct {
 	deps      SteerDeps
 	authorize Authorizer
 
-	// org resolves the seat a record or a probe names by its id, per call
-	// because a config apply replaces the chart.
+	// org resolves the seat a record or a probe names by its id
+	// ([RunSeat.Owner]), per call because a config apply replaces the chart.
 	org func() *org.Organization
 }
 
@@ -329,17 +354,17 @@ func (t *steerTurn) runSeat(ctx context.Context, turnID string) (RunSeat, bool, 
 // seat read: off the run record's SEALED ANCHOR, written at launch so nobody
 // who can rewrite the record in the clear moves authority onto another seat,
 // or, with no record, from a fleet PROBE, which offers nothing. The decision is
-// taken again on that seat; a turn's seat never changes, so read and filing
-// agree.
+// taken again on that seat, as [RunSeat.Owner] names it; a turn's seat never
+// changes, so read and filing agree.
 func (t *steerTurn) maySteer(ctx context.Context, turnID string, seat RunSeat, recorded bool) *tools.Result {
 	if t.authorize == nil {
 		refusal := authorityRefusal(SteerTurnTool, ErrNoAuthorizer)
 		return &refusal
 	}
-	// THE TURN AS NAMED, so its owner is one no login or seat handle can equal
-	// ([unresolvedName]); not the turn's id, which has a seat handle's shape.
+	// THE TURN AS NAMED, under an owner no login or seat handle can equal
+	// ([authz.UnresolvedOwner]), never the turn's id.
 	err := t.authorize(ctx, authz.ActionTurnSteer, authz.Object{
-		Kind: authz.KindPerson, ID: turnID, Owner: unresolvedName, Unresolved: true,
+		Kind: authz.KindPerson, ID: turnID, Owner: authz.UnresolvedOwner, Unresolved: true,
 	})
 	switch {
 	case err == nil:
@@ -354,7 +379,7 @@ func (t *steerTurn) maySteer(ctx context.Context, turnID string, seat RunSeat, r
 		if seat.Unverified != nil {
 			return refusalOf(unopenedRefusal(turnID, seat.Unverified))
 		}
-		owner, named := t.seatOf(seat.Agent, seat.Handle)
+		owner, named := seat.Owner(t.company())
 		if !named {
 			return refusalOf(refusedBy(tools.RefusalUnavailable, waitless(), fmt.Sprintf("The "+
 				"record of turn %s's executor names no seat, so whether you may steer it "+
@@ -379,7 +404,7 @@ func (t *steerTurn) maySteer(ctx context.Context, turnID string, seat RunSeat, r
 	case reply.Unverified != nil:
 		return refusalOf(unverifiedRefusal(ctx, turnID, reply))
 	}
-	owner, named := t.seatOf(reply.Agent, reply.AgentHandle)
+	owner, named := RunSeat{Agent: reply.Agent, Handle: reply.AgentHandle}.Owner(t.company())
 	if !named {
 		return refusalOf(refusedBy(tools.RefusalUnavailable, waits(), fmt.Sprintf("The node "+
 			"running turn %s could not name the seat it runs for, so whether you may "+
@@ -390,26 +415,13 @@ func (t *steerTurn) maySteer(ctx context.Context, turnID string, seat RunSeat, r
 		authz.Object{Kind: authz.KindPerson, ID: turnID, Owner: owner})
 }
 
-// seatOf is the handle the authority is asked about for the seat a run record
-// or a probe names: by its id through the running org, and the named handle
-// where this org no longer holds the seat — which nobody leads, so only admin
-// would have passed. False when no seat is named at all.
-func (t *steerTurn) seatOf(agent, handle string) (string, bool) {
-	id, err := uuid.Parse(agent)
-	if err != nil || id == uuid.Nil {
-		return "", false
+// company is the running org a seat is named in ([RunSeat.Owner]), nil where
+// this surface was built without one.
+func (t *steerTurn) company() *org.Organization {
+	if t.org == nil {
+		return nil
 	}
-	if t.org != nil {
-		if company := t.org(); company != nil {
-			if seat := company.AgentSeatByID(id); seat != nil {
-				return seat.Handle(), true
-			}
-		}
-	}
-	if handle != "" {
-		return handle, true
-	}
-	return id.String(), true
+	return t.org()
 }
 
 // ask scatters one request and returns the reply that answers for its turn.

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/google/uuid"
 
@@ -23,8 +24,11 @@ type PlanState struct {
 	Stopped bool                      `json:"stopped,omitempty"`
 	Skipped []string                  `json:"skipped,omitempty"`
 	Checks  map[string]wire.PlanCheck `json:"checks,omitempty"`
-	// Prepared is each change step's proposal, by step id.
-	Prepared map[string]uuid.UUID `json:"prepared,omitempty"`
+	// Prepared is each change step's proposal, by step id, and PreparedFor
+	// the change it was prepared for (plan.ChangeKey): a step carries its
+	// proposal only while its change is still that one.
+	Prepared    map[string]uuid.UUID `json:"prepared,omitempty"`
+	PreparedFor map[string]string    `json:"prepared_for,omitempty"`
 	// NotNeeded are the change steps whose preview found nothing to change.
 	NotNeeded []string `json:"not_needed,omitempty"`
 	// Runs are how each step's latest run in the person's desktop browser
@@ -40,6 +44,12 @@ type PlanState struct {
 	// press: the model's own reopen made them current again, or a revision of
 	// the running plan added or changed them; until their next move on one.
 	AwaitPress []string `json:"await_press,omitempty"`
+	// Claims are the runner acts the person's tabs took on steps not yet
+	// done, by step id: the arbitrated lease that keeps two tabs, or a tab
+	// reloaded, from taking one act twice. Only the person's own press on a
+	// step, Let Ask Crewlet do it chosen again, or a reopen clears one
+	// (ADR-0186).
+	Claims map[string]wire.PlanClaim `json:"claims,omitempty"`
 	// Version counts the moves recorded on the plan, so a client draws an
 	// answer only if no later move's answer was drawn already.
 	Version int `json:"version,omitempty"`
@@ -60,14 +70,16 @@ type PlanState struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-// planStateFields are the keys a PlanState knows.
-var planStateFields = jsoncarry.Names(PlanState{})
+// planStateFields are the keys a PlanState knows. Read at first use, not at
+// init: Gitlet's push hook is this binary, and pays every package's init
+// (cmd/crewlet's hookinit_test.go).
+var planStateFields = sync.OnceValue(func() jsoncarry.Fields { return jsoncarry.Names(PlanState{}) })
 
 // UnmarshalJSON decodes a plan state, keeping every key it does not know.
 func (p *PlanState) UnmarshalJSON(data []byte) error {
 	type known PlanState
 	var out known
-	extra, err := jsoncarry.Decode(data, &out, planStateFields)
+	extra, err := jsoncarry.Decode(data, &out, planStateFields())
 	if err != nil {
 		return err
 	}
@@ -103,8 +115,10 @@ type Plans map[uuid.UUID]PlanState
 // plans of a dozen steps each, every check a sentence. A step's reopen round
 // and check time are kept only while a goal plan's latest revision names it
 // (plan.PruneMarks, and a revision never names a dropped id again), and a
-// setup plan's step ids are bounded by its guide and its seats, so they grow
-// with the steps, never with the moves, and add a few dozen bytes a step.
+// setup plan's step ids are bounded by its guide and its seats: a seat goal's
+// revision drops every mark of the seat steps it replaces (plan.ForgetSteps),
+// so they grow with the steps, never with the moves, and add a few dozen
+// bytes a step.
 const PlansMaxBytes = 32 << 10
 
 // readPlans is conversation id's plan states, opened.

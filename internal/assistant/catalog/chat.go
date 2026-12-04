@@ -879,8 +879,8 @@ func chatRoomPreview(t Tool) proposal.Previewer {
 			}
 		}
 		if len(c) < 2 {
-			return proposal.Preview{}, fmt.Errorf("%w: the change leaves %s exactly as it is",
-				ErrInvalidArguments, r.called())
+			return proposal.Preview{}, fmt.Errorf("%w: %w: %s already reads exactly this",
+				ErrInvalidArguments, proposal.ErrNoChange, r.called())
 		}
 		return proposal.Preview{Title: "Update room", Target: r.called(), Note: note,
 			ApproveLabel: "Approve and update", Changes: c.rows(), Request: req,

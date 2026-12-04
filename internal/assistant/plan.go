@@ -45,14 +45,23 @@ const (
 	// outside Crewlet is undone.
 	PlanReopenStep PlanMove = "reopen"
 	// PlanResumeStep is the person's Continue or Try again on a step the
-	// dashboard works only at their press ([wire.PlanStep.AwaitsPress]),
-	// which clears that mark.
+	// dashboard's runner works: it clears the step's mark
+	// ([wire.PlanStep.AwaitsPress]) and its claim, so the runner may take the
+	// step's act once more.
 	PlanResumeStep PlanMove = "resume"
+	// PlanClaimStep is a tab of the person's taking the runner's one-shot act
+	// on a step of a running plan ([wire.PlanClaim]): refused where that
+	// act was taken in its round and no press of the person's asked for it
+	// again since, so two tabs, or a tab reloaded, never take one act twice.
+	PlanClaimStep PlanMove = "claim"
+	// PlanReleaseStep hands a claim back unstarted: the engine turned its
+	// question away because an answer was still running in the conversation.
+	PlanReleaseStep PlanMove = "release"
 )
 
 // PlanMoves are the moves a card's route takes.
 var PlanMoves = []PlanMove{PlanCheckStep, PlanSkipStep, PlanStop, PlanChooseMode, PlanReopenStep,
-	PlanResumeStep}
+	PlanResumeStep, PlanClaimStep, PlanReleaseStep}
 
 // ErrPlanStep is a move the plan refuses: a step it does not have, or a skip
 // of a step the setup needs.
@@ -92,7 +101,22 @@ func (s *Service) Plan(ctx context.Context, p iam.Principal, card assistantdomai
 	move PlanMove, step string, mode wire.PlanMode, key string) (wire.PlanCard, error) {
 
 	return s.movePlan(ctx, p, card, read, move, step, mode,
-		Write{Owner: p.ID, By: iam.ActorFor(p), Key: key}, false, 0)
+		Write{Owner: p.ID, By: iam.ActorFor(p), Key: key}, moveOpts{})
+}
+
+// ClaimStep is [Service.Plan]'s claim or release move of act c on step
+// (ADR-0186).
+func (s *Service) ClaimStep(ctx context.Context, p iam.Principal, card assistantdomain.Card,
+	read exec.Grant, move PlanMove, step string, c wire.PlanClaim, key string) (wire.PlanCard, error) {
+
+	if move != PlanClaimStep && move != PlanReleaseStep {
+		return wire.PlanCard{}, fmt.Errorf("%w: %q is no claim move", ErrPlanStep, move)
+	}
+	if err := c.Validate(); err != nil {
+		return wire.PlanCard{}, fmt.Errorf("%w: %w", ErrPlanStep, err)
+	}
+	return s.movePlan(ctx, p, card, read, move, step, "",
+		Write{Owner: p.ID, By: iam.ActorFor(p), Key: key}, moveOpts{claim: c})
 }
 
 // ChooseMode is [Service.Plan]'s mode move made on revision seen of the
@@ -103,17 +127,27 @@ func (s *Service) ChooseMode(ctx context.Context, p iam.Principal, card assistan
 	read exec.Grant, mode wire.PlanMode, seen int, key string) (wire.PlanCard, error) {
 
 	return s.movePlan(ctx, p, card, read, PlanChooseMode, "", mode,
-		Write{Owner: p.ID, By: iam.ActorFor(p), Key: key}, false, seen)
+		Write{Owner: p.ID, By: iam.ActorFor(p), Key: key}, moveOpts{seen: seen})
+}
+
+// moveOpts are what some moves carry beside their step: byModel is
+// plan_reopen's, whose steps wait for the person's press (ADR-0186); seen is
+// the revision a mode move was made on, which it must name; claim is a claim
+// or release move's act.
+type moveOpts struct {
+	byModel bool
+	seen    int
+	claim   wire.PlanClaim
 }
 
 // movePlan is [Service.Plan] with its records published as base: a request's
 // key on a card's route, or a turn's own operation for plan_reopen, which
-// makes the person's move through this same path. byModel is plan_reopen's:
-// the steps it makes current wait for the person's press (ADR-0186). seen is
-// the revision a mode move was made on, which it must name.
+// makes the person's move through this same path.
 func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantdomain.Card,
 	read exec.Grant, move PlanMove, step string, mode wire.PlanMode, base Write,
-	byModel bool, seen int) (wire.PlanCard, error) {
+	opts moveOpts) (wire.PlanCard, error) {
+
+	byModel, seen := opts.byModel, opts.seen
 
 	t, err := s.transcripts.Transcript(ctx, p.ID, card.Conversation)
 	if err != nil {
@@ -145,7 +179,8 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 	}
 	switch move {
 	case PlanStop:
-		apply = func(st *assistantdomain.PlanState) { st.Stopped = true }
+		// A STOPPED PLAN RUNS NOTHING, so it holds no claim.
+		apply = func(st *assistantdomain.PlanState) { st.Stopped, st.Claims = true, nil }
 	case PlanChooseMode:
 		switch {
 		case !mode.Valid():
@@ -167,13 +202,33 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 		}
 		apply = func(st *assistantdomain.PlanState) {
 			st.Mode = mode
+			// THE PRESS IS FOR THE PLAN AS IT STANDS: every hold and every
+			// claim goes, so the step under way runs at once.
 			if mode == wire.PlanAuto {
-				st.Proceeded, st.AwaitPress = seen, nil
+				st.Proceeded, st.AwaitPress, st.Claims = seen, nil, nil
 			}
 		}
 	case PlanResumeStep:
 		refuse = stale
-		apply = func(st *assistantdomain.PlanState) { plan.Release(st, step) }
+		apply = func(st *assistantdomain.PlanState) { plan.Press(st, step) }
+	case PlanClaimStep:
+		c := opts.claim
+		refuse = func(st assistantdomain.PlanState) error {
+			if err := stale(st); err != nil {
+				return err
+			}
+			return claimRefusal(at[i], st, c)
+		}
+		apply = func(st *assistantdomain.PlanState) { plan.Claim(built, st, step, c) }
+	case PlanReleaseStep:
+		c := opts.claim
+		refuse = func(st assistantdomain.PlanState) error {
+			if held, ok := st.Claims[step]; !ok || held != c {
+				return fmt.Errorf("%w: %q holds no such claim to hand back", ErrPlanStep, at[i].Title)
+			}
+			return nil
+		}
+		apply = func(st *assistantdomain.PlanState) { delete(st.Claims, step) }
 	case PlanSkipStep:
 		if at[i].State != wire.PlanOptional {
 			return wire.PlanCard{}, fmt.Errorf("%w: %q is needed, so it cannot be skipped",
@@ -194,17 +249,8 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 		ran := at[i].CheckSpec != nil
 		refuse = stale
 		apply = func(st *assistantdomain.PlanState) {
-			if st.Checks == nil {
-				st.Checks = map[string]wire.PlanCheck{}
-			}
-			st.Checks[step] = check
+			recordCheck(st, step, check, ran)
 			plan.Release(st, step)
-			if ran {
-				if st.CheckedAt == nil {
-					st.CheckedAt = map[string]string{}
-				}
-				st.CheckedAt[step] = check.At
-			}
 		}
 	case PlanReopenStep:
 		if err := reopenRefusal(at[i]); err != nil {
@@ -275,6 +321,21 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 	return s.evaluate(ctx, read, t, latest, *stored)
 }
 
+// recordCheck keeps check as step's latest, and when it ran where ran says
+// the step's own check ran (a reopen keeps that, so its gap holds).
+func recordCheck(st *assistantdomain.PlanState, step string, check wire.PlanCheck, ran bool) {
+	if st.Checks == nil {
+		st.Checks = map[string]wire.PlanCheck{}
+	}
+	st.Checks[step] = check
+	if ran {
+		if st.CheckedAt == nil {
+			st.CheckedAt = map[string]string{}
+		}
+		st.CheckedAt[step] = check.At
+	}
+}
+
 // errPlanStopped refuses a move on a stopped plan.
 var errPlanStopped = fmt.Errorf("%w: the plan is stopped; ask again to start it anew", ErrPlanStep)
 
@@ -299,6 +360,29 @@ func reopenRefusal(step wire.PlanStep) error {
 	case !step.Reopenable:
 		return fmt.Errorf("%w: %q stays done: Crewlet reads it from what is set up now, not "+
 			"from the plan, so doing it again starts from its own page", ErrPlanStep, step.Title)
+	}
+	return nil
+}
+
+// claimRefusal is why the plan at st, as stored, refuses claim c on step, nil
+// where it takes it: the person has not let Ask Crewlet do the plan, the step
+// is finished, it waits for their press, or the act was taken in this round
+// and no press of theirs asked for it again (ADR-0186).
+func claimRefusal(step wire.PlanStep, st assistantdomain.PlanState, c wire.PlanClaim) error {
+	held, taken := st.Claims[step.ID]
+	switch {
+	case st.Mode != wire.PlanAuto:
+		return fmt.Errorf("%w: the person has not chosen “%s” for this plan", ErrPlanStep,
+			wire.PlanLabelAuto)
+	case plan.Finished(step.State):
+		return fmt.Errorf("%w: %q is already %s", ErrPlanStep, step.Title, step.State)
+	case slices.Contains(st.AwaitPress, step.ID):
+		return fmt.Errorf("%w: %q waits for the person's “%s” on the card", ErrPlanStep, step.Title,
+			wire.PlanLabelContinue)
+	case taken && held.Act == c.Act && held.Round == c.Round:
+		return fmt.Errorf("%w: %q was already started from one of the person's tabs; it starts "+
+			"again only at their “%s” or “%s” on it", ErrPlanStep, step.Title, wire.PlanLabelContinue,
+			wire.PlanLabelRetry)
 	}
 	return nil
 }
@@ -349,17 +433,33 @@ func (s *Service) endRuns(ctx context.Context, p iam.Principal, t assistantdomai
 func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdomain.Transcript,
 	card wire.PlanCard, state assistantdomain.PlanState) (wire.PlanCard, error) {
 
+	built, _, err := s.evaluateSeat(ctx, read, t, card, state)
+	return built, err
+}
+
+// evaluateSeat is [Service.evaluate] with the seat read the plan was built
+// on: a setup plan's agent goal's, zero for any other plan.
+func (s *Service) evaluateSeat(ctx context.Context, read exec.Grant, t assistantdomain.Transcript,
+	card wire.PlanCard, state assistantdomain.PlanState) (wire.PlanCard, plan.SeatRead, error) {
+
 	if card.Source == wire.PlanFromSetup {
 		in, err := s.planInput(ctx, read, card.PlanID, card.Kind, state)
 		if err != nil {
-			return wire.PlanCard{}, err
+			return wire.PlanCard{}, plan.SeatRead{}, err
+		}
+		// THE CARD'S OWN GOAL AND REVISION, the seat read as it stands now.
+		in.Revision, in.Revised, in.Proposals = card.Revision, card.Revised, proposalStates(t)
+		if card.Seat != nil {
+			in.Seat, in.SeatRead = card.Seat, s.readSeat(ctx, read, card.Kind, *card.Seat)
 		}
 		built := plan.MarkReopenable(plan.Build(in), state, func(st assistantdomain.PlanState) wire.PlanCard {
 			again := in
 			again.State = st
 			return plan.Build(again)
 		})
-		return withStored(built, state), nil
+		// A GOAL THE MODEL NAMED AFTER OUTSIDE TEXT keeps saying so.
+		built.Taint = card.Taint
+		return withStored(built, state), in.SeatRead, nil
 	}
 	facts := plan.Facts{Proposals: proposalStates(t), Setups: map[string]bool{},
 		Ready: s.readyFacts(ctx, read, card, state)}
@@ -373,26 +473,30 @@ func (s *Service) evaluate(ctx context.Context, read exec.Grant, t assistantdoma
 			if errors.As(err, &refused) {
 				continue
 			}
-			return wire.PlanCard{}, err
+			return wire.PlanCard{}, plan.SeatRead{}, err
 		}
 		facts.Setups[step.Integration] = plan.SetupDone(setup)
 	}
 	out := plan.MarkReopenable(plan.Evaluate(card, state, facts), state,
 		func(st assistantdomain.PlanState) wire.PlanCard { return plan.Evaluate(card, st, facts) })
-	return withStored(out, state), nil
+	return withStored(out, state), plan.SeatRead{}, nil
 }
 
 // withStored is built, a plan evaluated at state, with the state's mode, its
-// version, the revision the person last chose Let Ask Crewlet do it on and
-// each step that waits for their press, as state records it: one the model's
-// reopen made current, or one a revision of the running plan added or changed
-// (ADR-0186).
+// version, the revision the person last chose Let Ask Crewlet do it on, each
+// step that waits for their press, as state records it (one the model's
+// reopen made current, or one a revision of the running plan added or
+// changed), and each step's runner claim (ADR-0186).
 func withStored(built wire.PlanCard, state assistantdomain.PlanState) wire.PlanCard {
 	built.Mode, built.Version, built.Proceeded = state.Mode, state.Version, state.Proceeded
 	// STEPS OF ITS OWN: a card already drawn may share built's.
 	built.Steps = slices.Clone(built.Steps)
 	for i := range built.Steps {
 		built.Steps[i].AwaitsPress = slices.Contains(state.AwaitPress, built.Steps[i].ID)
+		built.Steps[i].Claim = nil
+		if c, ok := state.Claims[built.Steps[i].ID]; ok {
+			built.Steps[i].Claim = &c
+		}
 	}
 	return built
 }
@@ -445,8 +549,8 @@ func (s *Service) checkStep(ctx context.Context, read exec.Grant, card wire.Plan
 	if step.CheckSpec != nil {
 		// THE GAP IS FROM THE LAST CHECK THAT RAN, which a reopen keeps.
 		if at, err := time.Parse(time.RFC3339, state.CheckedAt[step.ID]); err == nil &&
-			s.now().Sub(at) < planCheckGap {
-			return wire.PlanCheck{}, &PlanThrottled{RetryAfter: planCheckGap - s.now().Sub(at)}
+			s.now().Sub(at) < wire.PlanCheckGap {
+			return wire.PlanCheck{}, &PlanThrottled{RetryAfter: wire.PlanCheckGap - s.now().Sub(at)}
 		}
 		return s.runCheck(ctx, read, step)
 	}

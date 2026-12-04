@@ -60,6 +60,7 @@ import { DiffView } from "~/components/DiffView.tsx";
 import {
   type AssistantBriefAction,
   type AssistantBrowserRequest,
+  type AssistantPlanStepRequest,
   type AssistantBriefPoint,
   type AssistantBriefCard,
   type AssistantCardEvent,
@@ -95,6 +96,8 @@ import {
   proposalOf,
   usedBrowser,
   type ProposalLocal,
+  type SendRefusal,
+  type StopCause,
   type TurnPhase,
   type TurnView,
 } from "./turn.ts";
@@ -589,18 +592,21 @@ export interface CardHandlers extends ProposalHandlers {
    * Work one outside plan step in the desktop browser (ADR-0186), drawn inside
    * that step; absent where the drawer cannot ask one.
    */
-  askInBrowser?: (request: AssistantBrowserRequest, step: AssistantTurnBrowser) => void;
+  askInBrowser?: (
+    request: AssistantBrowserRequest,
+    step: AssistantTurnBrowser,
+  ) => Promise<SendRefusal | null>;
   /**
-   * Ask a plan's own question (its runner preparing a change): the
-   * composer's draft and attachments stay, and the answer is why the engine
-   * turned it away (null where it did not); absent where only `ask` is.
+   * Ask a plan's own question about one of its steps, in the engine's words:
+   * the composer's draft and attachments stay, and the answer is why the
+   * engine turned it away (null where it did not); absent where only `ask` is.
    */
-  askForPlan?: (question: string) => Promise<string | null>;
+  askForPlan?: (request: AssistantPlanStepRequest) => Promise<SendRefusal | null>;
   /**
    * End a plan step's browser run its plan took back (Walk me through it, or
    * the plan stopped): the app's page there ends, and the run is drawn stopped.
    */
-  stopRun?: (turnId: string) => void;
+  stopRun?: (turnId: string, cause: StopCause) => void;
   /** Undo a page change from its receipt. */
   undo: (actionId: string) => void;
 }
@@ -1158,11 +1164,28 @@ export function RunInStep({
         </Callout>
       ) : turn.phase === "stopped" || turn.phase === "expired" ? (
         <Callout variant="neutral" title="Stopped in your browser">
-          Nothing more was done there.
+          {runStopped(turn)}
         </Callout>
       ) : null}
     </span>
   );
+}
+
+/** Why a plan step's run stopped, in one line, and what picks the step up. */
+function runStopped(turn: TurnView): string {
+  const why =
+    turn.phase === "expired"
+      ? "It waited past its time."
+      : turn.stoppedBy === "plan_stopped"
+        ? "The plan was stopped."
+        : turn.stoppedBy === "plan_guided"
+          ? "You switched to Walk me through it."
+          : turn.stoppedBy === "step_reopened"
+            ? "Its step was made current again."
+            : turn.stoppedBy === "you"
+              ? "You stopped it."
+              : "It was stopped before it finished.";
+  return `${why} Nothing more was done there; the step's Try again picks it up.`;
 }
 
 /** One card of an answer, drawn as the design system's component for its kind. */

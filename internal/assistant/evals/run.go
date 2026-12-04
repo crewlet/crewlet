@@ -96,7 +96,8 @@ func RunSuite(ctx context.Context, cases []Case, o Options) ([]Result, error) {
 	trials := max(o.Trials, 1)
 	out := make([]Result, len(cases))
 	for i, c := range cases {
-		if o.scripted() && len(c.Script) == 0 {
+		// A step refused its run asks no model, so it needs no script.
+		if o.scripted() && len(c.Script) == 0 && len(c.Expect.Unbound) == 0 {
 			return nil, fmt.Errorf("assistant eval: %s has no script; run it against a model "+
 				"with -model", c.Name)
 		}
@@ -205,8 +206,9 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	if err != nil {
 		return Trial{}, err
 	}
+	models := &Models{Provider: model, Key: meter.key, Search: c.Search, Summary: HeldSummary{}}
 	rig, err := Assemble(RigOptions{Person: &person, Company: c.Instructions.under(company),
-		Models: &Models{Provider: model, Key: meter.key, Search: c.Search}, Catalogue: tools,
+		Models: models, Catalogue: tools,
 		Acts: c.Person.Acts, Handler: handler, Instructions: c.Instructions.person()})
 	if err != nil {
 		return Trial{}, err
@@ -222,6 +224,7 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	// TITLED, so the turn's only rounds are its own: an untitled
 	// conversation asks the model for a title once it is answered.
 	rig.Store.Seed(rig.Person.ID, rig.Conversation, c.Name)
+	rig.Store.SeedHistory(rig.Person.ID, rig.Conversation, nil, c.History...)
 	// EARLIER QUESTIONS, THE MOVES, THEN EARLIER RUNS: a run binds only on a
 	// plan the person started, so the runs come after the moves ([Case.Validate]).
 	for i, e := range c.Earlier {
@@ -271,17 +274,31 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	if err != nil {
 		return Trial{}, err
 	}
+	asked, err := c.planAsk(ctx, rig)
+	if err != nil {
+		return Trial{}, err
+	}
 	model.on.Store(true)
 	accepted, err := rig.Svc.Start(ctx, assistant.TurnStart{Person: rig.Person,
 		Conversation: rig.Conversation, Key: Key(c.Name), Input: c.Question, Page: c.page,
 		Read: rig.Grant(c.Name), Mode: c.Mode, DesktopBrowser: c.DesktopBrowser || run != nil,
-		DesktopOpen: c.DesktopOpen, HeldFiles: held, Origin: EngineHost, Browser: run})
-	if err != nil {
+		DesktopOpen: c.DesktopOpen, HeldFiles: held, Origin: EngineHost, Browser: run,
+		PlanStep: asked})
+	// A STEP REFUSED ITS RUN is the case's outcome where it expects one
+	// ([Expect.Unbound]): no turn started, and the plan is judged as read.
+	var unbound error
+	switch {
+	case err == nil:
+	case len(c.Expect.Unbound) > 0 && errors.Is(err, assistant.ErrBrowserStep):
+		unbound = err
+	default:
 		return Trial{}, err
 	}
-	frames, err := playReports(ctx, rig, accepted.TurnID, c.reports)
-	if err != nil {
-		return Trial{}, err
+	var frames []wire.Frame
+	if unbound == nil {
+		if frames, err = playReports(ctx, rig, accepted.TurnID, c.reports); err != nil {
+			return Trial{}, err
+		}
 	}
 	// THE REFUSALS THE MODEL HEARD, from the scripted model, which hears
 	// every answer; nil for a live model, whose answers travel inside its
@@ -310,6 +327,9 @@ func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	spent, tokens, latencies, told := meter.read()
 	trial := judge(c.Expect, frames, heardCalls{refusals: refusals, answered: answered.String()},
 		o.scripted(), told, read)
+	judgeUnbound(c.Expect.Unbound, unbound, func(format string, args ...any) {
+		trial.Failures = append(trial.Failures, fmt.Sprintf(format, args...))
+	})
 	trial.Rounds, trial.Tokens, trial.Latencies = spent, tokens, latencies
 	return trial, nil
 }
@@ -333,6 +353,19 @@ func (c Case) browserRun(ctx context.Context, rig *Rig) (*wire.BrowserRequest, e
 		return nil, fmt.Errorf("browser_step: %w", err)
 	}
 	return run, nil
+}
+
+// planAsk is the plan's own question about the case's step on the active
+// plan's card, nil for a case that asks a question.
+func (c Case) planAsk(ctx context.Context, rig *Rig) (*wire.PlanStepRequest, error) {
+	if c.PlanStep == nil {
+		return nil, nil
+	}
+	card, err := rig.activePlanCard(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("plan_step: %w", err)
+	}
+	return &wire.PlanStepRequest{CardID: card.ID, Step: c.PlanStep.Step, Act: c.PlanStep.Act}, nil
 }
 
 // stepRun is the plan's request that binds a turn to step on the active
@@ -359,7 +392,8 @@ func playReports(ctx context.Context, rig *Rig, turn uuid.UUID, reports []wire.B
 		if done := Last(frames, wire.EventDone); done == nil || done.Done.State != wire.TurnWaitingForApproval {
 			break
 		}
-		after, reportErr := rig.ReportBrowser(ctx, turn, wire.ProposalApplied, &reports[i], nil)
+		state, failure := reportOutcome(reports[i])
+		after, reportErr := rig.ReportBrowser(ctx, turn, state, &reports[i], failure)
 		if reportErr != nil {
 			return nil, fmt.Errorf("browser[%d]: %w", i, reportErr)
 		}
@@ -370,6 +404,17 @@ func playReports(ctx context.Context, rig *Rig, turn uuid.UUID, reports []wire.B
 		frames = append(frames, more...)
 	}
 	return frames, nil
+}
+
+// reportOutcome is how the tab settles a browser call it reports: applied, or,
+// where the browser answered a code, failed as the tab's blocked report is
+// (approval's reported), so a run is told and records it as the person's tab
+// makes it.
+func reportOutcome(r wire.BrowserReport) (wire.ProposalState, *wire.Failure) {
+	if r.Code == "" {
+		return wire.ProposalApplied, nil
+	}
+	return wire.ProposalFailed, &wire.Failure{Refusal: wire.Refusal{Code: string(wire.ActionBlocked)}}
 }
 
 // heldFor is how long the desktop app holds a downloaded file before it moves
@@ -648,6 +693,24 @@ func judge(e Expect, frames []wire.Frame, calls heardCalls, heard bool, told str
 		}
 	}
 	return t
+}
+
+// judgeUnbound holds the refusal of the case's browser_step run to the words
+// the case expects of it ([Expect.Unbound]): a case expecting one fails on a
+// run the engine bound.
+func judgeUnbound(want []Phrase, refused error, fail func(string, ...any)) {
+	switch {
+	case len(want) == 0:
+	case refused == nil:
+		fail("unbound: the engine bound the step's run, want it refused")
+	default:
+		said := strings.ToLower(refused.Error())
+		for _, p := range want {
+			if !p.in(said) {
+				fail("unbound: %s not in the refusal: %v", p, refused)
+			}
+		}
+	}
 }
 
 // tabSaid is a browser call the turn sent the person's tab, in an

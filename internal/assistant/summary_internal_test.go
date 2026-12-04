@@ -25,7 +25,7 @@ func TestAnEarlierRunLeftOutKeepsTheSummaryInLine(t *testing.T) {
 	for i := range 6 {
 		e := historyEntry{Turn: uuid.New(), Role: wire.RoleUser, Text: fmt.Sprintf("message %d.", i)}
 		if i == 1 {
-			e = historyEntry{Turn: run, Role: wire.RoleAssistant, Text: "The key is likely revoked."}
+			e = historyEntry{Turn: run, Role: wire.RoleAssistant, Text: "The key is likely revoked.", Run: true}
 		}
 		history = append(history, e)
 	}

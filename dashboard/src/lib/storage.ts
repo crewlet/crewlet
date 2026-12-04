@@ -91,6 +91,22 @@ export const STORAGE_KEYS = {
    */
   planKeysSaved: "crewlet_plan_keys_saved",
   /**
+   * The plan steps whose agent's own identity this TAB's plan runner read
+   * again at the vendor after the browser run that did each
+   * (`app/assistant/chunk/planRunner.ts`), so a card drawn again or a reload
+   * never asks the vendor, or the person's step-up, again without a press.
+   * Plan, step and turn ids only. Session storage, so a reload keeps it and
+   * another tab never reads it.
+   */
+  planSeatsReread: "crewlet_plan_seats_reread",
+  /**
+   * The id THIS TAB's plan runner names itself by in the claim it takes on a
+   * plan step (`app/assistant/chunk/planLease.ts`), so a reload says a step
+   * it started is its own. An id it minted, nothing else. Session storage, so
+   * a reload keeps it and another tab mints its own.
+   */
+  planTab: "crewlet_plan_tab",
+  /**
    * The PREFIX of each reader's platform notices put off on this browser,
    * each until when and as it stood (`lib/putOff.ts`): the reader's id
    * follows it.

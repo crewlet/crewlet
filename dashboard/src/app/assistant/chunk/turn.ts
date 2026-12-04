@@ -12,6 +12,8 @@
  *
  *     sending            --accepted-->            thinking
  *     sending            --refused-->             refused
+ *     sending            --withdrawn-->           gone: an answer was running, so it waits
+ *                                                 to go next (`session.ts`'s queue)
  *     thinking, working  --step-->                working
  *     thinking, working  --proposal card-->       awaiting_approval
  *     thinking, working  --action, confirm none-> applying
@@ -145,6 +147,13 @@ export interface DecisionRefusal {
   hint: string | null;
 }
 
+/**
+ * Who or what stopped a turn this tab stopped: the person's own Stop, or a
+ * plan taking its step's run back (stopped, walked through, a step made
+ * current again).
+ */
+export type StopCause = "you" | "plan_stopped" | "plan_guided" | "step_reopened";
+
 /** One turn, and everything the drawer draws for it. */
 export interface TurnView {
   /** The drawer's own key for it, fixed from the moment it is sent. */
@@ -197,6 +206,8 @@ export interface TurnView {
   refusal: SendRefusal | null;
   /** A stop is on its way. */
   stopping: boolean;
+  /** Who or what stopped the turn, where this tab sent the stop; absent otherwise. */
+  stoppedBy?: StopCause;
   /**
    * The plan step the turn works in the desktop browser, from the request
    * this tab sent or the engine's record of it: the drawer draws the turn
@@ -273,10 +284,11 @@ export type TurnEvent =
   | { type: "created"; id: string; title: string }
   | { type: "accepted"; key: string; turnId: string; afterSeq: number }
   | { type: "refused"; key: string; refusal: SendRefusal }
+  | { type: "withdrawn"; key: string }
   | { type: "frame"; frame: AssistantNarrowFrame }
   | { type: "stream"; state: StreamState; since: number | null }
   | { type: "fault"; fault: Exclude<ConversationFault, null> }
-  | { type: "stopping"; turnId: string }
+  | { type: "stopping"; turnId: string; cause: StopCause }
   | { type: "stop_failed"; turnId: string }
   | { type: "stopped"; turnId: string; state: WireTurnState }
   | { type: "approve"; proposalId: string }
@@ -695,6 +707,13 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
         (t) => t.key === event.key && t.phase === "sending",
         (t) => ({ ...t, phase: "refused", refusal: event.refusal }),
       );
+    case "withdrawn": {
+      // A QUESTION THE ENGINE TURNED AWAY FOR AN ANSWER STILL RUNNING leaves the
+      // thread: its words wait to go next (`session.ts`'s queue), and a refusal
+      // standing for them would draw them twice, once as turned away.
+      const turns = view.turns.filter((t) => t.key !== event.key || t.phase !== "sending");
+      return turns.length === view.turns.length ? view : { ...view, turns };
+    }
     case "frame": {
       const { frame } = event;
       const withTitle =
@@ -719,7 +738,7 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
       return withTurn(
         view,
         (t) => t.id === event.turnId && isOpen(t.phase),
-        (t) => ({ ...t, stopping: true }),
+        (t) => ({ ...t, stopping: true, stoppedBy: event.cause }),
       );
     case "stop_failed":
       return withTurn(
@@ -918,9 +937,14 @@ function withProposal(
   );
 }
 
-/** The turn that is still moving, if any: the last one, while it is open. */
+/**
+ * The turn that is still moving, if any: the last one, while it is open. A
+ * refusal is an answer to a request, never a turn, so one drawn after an
+ * answer still running never hides it: the answer keeps its Stop, and nothing
+ * waiting for it to end is sent into it.
+ */
 export function openTurn(view: ConversationView): TurnView | null {
-  const last = view.turns.at(-1);
+  const last = view.turns.findLast((t) => t.phase !== "refused");
   return last && isOpen(last.phase) ? last : null;
 }
 

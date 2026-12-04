@@ -98,6 +98,18 @@ func TestEveryDocumentScopedLaneReadsItsReachWithoutItsVendor(t *testing.T) {
 			t.Errorf("%s with none: %+v, want an open reach, read", tc.lane, open)
 		}
 	}
+	// WHAT THE VENDOR LISTED STAYS ITS LISTING when the document's list
+	// replaces Scope, and an open reach's Scope is that listing.
+	v, _ := seataccess.Lookup(integration.KindGitLab)
+	vendorListed := seataccess.Options{Lane: seataccess.LaneGitLab, Scoped: true, Scope: []string{"acme/other"}}
+	if got := seataccess.WithReach(vendorListed, v, listed, roster); !slices.Equal(got.Listing(), []string{"acme/other"}) ||
+		!slices.Equal(got.Scope, []string{"acme/api"}) {
+		t.Errorf("a document's list over a listing: scope %v listing %v, want acme/api over acme/other",
+			got.Scope, got.Listing())
+	}
+	if got := seataccess.WithReach(vendorListed, v, empty, none); !slices.Equal(got.Listing(), []string{"acme/other"}) {
+		t.Errorf("an open reach's listing is %v, want what the vendor listed", got.Listing())
+	}
 	// A VENDOR THAT READS ITS REACH FROM ITSELF is left as it answered.
 	fake := seataccesstest.NewVendor(integration.KindDatadog, "APP_KEY")
 	unread := seataccess.Options{Lane: seataccess.LaneDatadog, Scoped: true}

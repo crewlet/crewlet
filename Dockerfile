@@ -1,9 +1,10 @@
 # The Crewlet engine as a container image.
 #
-# The binary is copied in rather than built here: goreleaser has already
-# cross-compiled every target from one checkout, and building again inside
-# the image would produce a SECOND binary for linux — one nobody checksummed
-# and nobody signed.
+# The binary is copied in rather than built here: `make image-context` has
+# already cross-compiled it with the release's settings, and a release holds it
+# to its archives' binary byte for byte (scripts/releasetag). Building again
+# inside the image would produce a SECOND binary for linux, one nobody
+# checksummed.
 #
 # # Why a userland, and not distroless
 #
@@ -120,9 +121,17 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 # tini: the engine spawns process trees, and PID 1 without a reaper collects
 # zombies until the pid table fills — the same reason local.go passes --init
 # to the container sandbox backend.
+# The upgrade: the digest pins the base as it was built, so a Debian security
+# fix published since reaches the image only here; the image scan
+# (RELEASING.md, "The image scan") fails a build that still lacks one.
+# The setuid and setgid bits come off every file (mount, su, passwd and the
+# rest the base ships): the engine's user runs configured shell commands, and
+# a setuid binary is a path from it to root. The last RUN checks none is left.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends ca-certificates libcurl3t64-gnutls tini \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
 # git, built above, under /usr/local: GPLv2. The image redistributes it, so
 # /usr/local/share/doc/git/ carries its licence texts, its corresponding
@@ -167,17 +176,15 @@ RUN --mount=type=bind,source=scripts/git-pin.env,target=/tmp/git-pin.env \
 # A non-root user, and a HOME it can write: the harness workspaces, the
 # store file and an embedded stream's directory are all written under paths
 # the engine derives from the running user.
+# `USER` comes after the last RUN, which runs as root.
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin crewlet
-USER crewlet
-WORKDIR /home/crewlet
 
-# goreleaser stages each platform's binary under its own TARGETPLATFORM
-# directory in the build context, so ONE Dockerfile serves every architecture
-# and no stage here compiles the engine: the one stage that cross-compiles
-# anything is git's, above. The image of main is built from this file too,
-# from the context `make image-context` stages in the same layout — the
-# binaries, the notices and the git pin and recipe the git stage reads — so a
-# path changed here is changed there.
+# `make image-context` stages each platform's binary under its own
+# TARGETPLATFORM directory in the build context, beside the notices and the git
+# pin and recipe the git stage reads, so ONE Dockerfile serves every
+# architecture and no stage here compiles the engine: the one stage that
+# cross-compiles anything is git's, above. A path changed here is changed
+# there.
 ARG TARGETPLATFORM
 COPY ${TARGETPLATFORM}/crewlet /usr/local/bin/crewlet
 # Beside the binary, where internal/speech looks before downloading anything.
@@ -189,11 +196,20 @@ COPY build/notehelper/notehelper-linux-amd64 build/notehelper/notehelper-linux-a
 
 # The license, its notice and the third-party notices, where Debian keeps a
 # package's: the image redistributes the binary and everything it links, so it
-# owes the same notices the release archives carry. goreleaser stages these
-# four files from the checkout (dockers_v2 extra_files in .goreleaser.yaml),
-# and `make image-context` stages the same four.
+# owes the same notices the release archives carry. `make image-context`
+# stages these four files from the checkout.
 COPY LICENSE NOTICE build/notices/THIRD_PARTY_NOTICES.txt /usr/share/doc/crewlet/
 COPY static/dashboard/THIRD_PARTY_NOTICES.txt /usr/share/doc/crewlet/dashboard/
+
+# NO SETUID OR SETGID FILE, held after every layer that adds files rather than
+# by a scan that reads the image later: a file that keeps or gains the bit
+# fails the build here, on every platform.
+RUN set -eu; \
+    found="$(find / -xdev -perm /6000 -type f)"; \
+    if [ -n "$found" ]; then echo "setuid or setgid files in the image:" >&2; echo "$found" >&2; exit 1; fi
+
+USER crewlet
+WORKDIR /home/crewlet
 
 # The node's HTTP port, bound whenever Tier A's `api.port` is set — the
 # operator's choice rather than the company's; `api.port: 0` serves no HTTP at

@@ -10,20 +10,22 @@
 # local `go build` — reports its module build info instead, so it names itself
 # honestly rather than claiming to be a release.
 #
-# Rehearse locally with `make snapshot`, which builds every target and the
-# container image without touching GitHub. Run it that way rather than by
-# hand: signing is NOT part of the publish phase `--snapshot` skips, so the
-# bare command mints a real Sigstore certificate over a throwaway build, and
-# the target passes the `--skip=sign` that stops it (RELEASING.md). That a
+# Rehearse locally with `make snapshot`, which builds every target, and the
+# container image from them, without touching GitHub. Run it that way rather
+# than by hand: signing is NOT part of the publish phase `--snapshot` skips, so
+# the bare command mints a real Sigstore certificate over a throwaway build,
+# and the target passes the `--skip=sign` that stops it (RELEASING.md). That a
 # rehearsal exists at all is the whole point of keeping this declarative: the
 # PyPI pipeline it replaced could only rehearse by uploading to TestPyPI.
 #
-# THE IMAGE OF MAIN is not built here. `make image-context` builds its binaries
-# with this build's settings (CGO_ENABLED=0, -trimpath, -s -w, the -X stamp,
-# the notices) and .github/workflows/main-image.yml builds the image from the
-# same Dockerfile for the same two platforms, because it is stamped
-# `main-<commit>` and pushed only as `main`, which neither a release nor a
-# snapshot run of this file can do. Change the build here and change it in the
+# NO IMAGE IS BUILT HERE. dockers_v2 builds and pushes under the tags in one
+# step, so a tag would name its image before any scan could read it. Every
+# engine image, a release's included, is built by a workflow from the context
+# `make image-context` stages, which builds the binaries with this build's
+# settings (CGO_ENABLED=0, -trimpath, -s -w, the -X stamp, the notices, the
+# note helper); release.yml pushes a release's by digest, scans it, then signs
+# and tags it (RELEASING.md, "The image scan"), and holds its binaries to the
+# ones built here byte for byte. Change the build here and change it in the
 # Makefile.
 version: 2
 
@@ -230,7 +232,8 @@ release:
   # Prose the generated list cannot carry (RELEASING.md, "Release notes").
   # A paragraph for one release is gated on its tag, so no later tag repeats
   # it. Each paragraph stays on one line: GitHub keeps a body's line breaks.
-  # This renders only in the publish phase, after the image is pushed.
+  # This renders only in the publish phase, after the image is signed and
+  # before any tag names it.
   header: |-
     {{- if eq .Tag "v1.0.0" -}}
     **v1.0.0 is the first stable release of Crewlet.** From this release on, the version number is a promise about what an operator depends on: the configuration format and its schema, the `crewlet` CLI, the HTTP API, event types, and the data a release writes. Its Go packages are not covered: the engine is a program, not a library.
@@ -244,74 +247,3 @@ release:
 
 changelog:
   use: github-native
-
-# The container image, built once per architecture and joined under one tag.
-#
-# GHCR rather than Docker Hub: the release workflow already holds a GitHub
-# token scoped to this repository, so publishing needs no second account and
-# no second credential.
-# The image is debian:trixie-slim, and that is not a size preference — see
-# the Dockerfile, and the GLIBC note on the build above. A musl base does not
-# work at all.
-dockers_v2:
-  - id: crewlet
-    ids: [crewlet]
-    images:
-      - ghcr.io/crewlet/crewlet
-    platforms:
-      - linux/amd64
-      - linux/arm64
-    tags:
-      # The version as the binary inside reports it, `v` included (see the
-      # ldflags above), so the tag a deployment pulls and the version the
-      # engine it runs prints are the same string.
-      - "v{{ .Version }}"
-      # `latest` follows STABLE releases only. A pre-release that took it
-      # would hand `docker pull crewlet` to every operator who pinned
-      # nothing, which is the container equivalent of a pre-release becoming
-      # GitHub's "Latest".
-      - "{{ if not .Prerelease }}latest{{ end }}"
-    dockerfile: Dockerfile
-    # The image is a redistribution too, so it carries the same license and
-    # notices the archives do. Each keeps its path in the build context,
-    # which is how the Dockerfile names it.
-    #
-    # The git pin and its recipe too: the image's git stage builds git from
-    # them (the Dockerfile's `git` stage), and the build context holds only
-    # what this list names.
-    extra_files:
-      - LICENSE
-      - NOTICE
-      - build/notices/THIRD_PARTY_NOTICES.txt
-      - static/dashboard/THIRD_PARTY_NOTICES.txt
-      - build/notehelper/notehelper-linux-amd64
-      - build/notehelper/notehelper-linux-arm64
-      - scripts/git-pin.env
-      - scripts/git.sh
-    labels:
-      org.opencontainers.image.title: "{{ .ProjectName }}"
-      org.opencontainers.image.version: "v{{ .Version }}"
-      org.opencontainers.image.revision: "{{ .FullCommit }}"
-      org.opencontainers.image.created: "{{ .Date }}"
-      org.opencontainers.image.source: "https://github.com/crewlet/crewlet"
-      org.opencontainers.image.licenses: Elastic-2.0
-
-# Keyless Sigstore signing over every image pushed above, BY DIGEST — the same
-# identity and the same short-lived certificate as the checksum signature,
-# and still no key anywhere. A tag can be moved; the digest a signature names
-# cannot, so a deployment that verifies an image verifies the bytes it pulls.
-#
-# The default `artifacts` for a dockers_v2 image is the image itself, once per
-# tag it was pushed under. A stable release pushes one digest as both its tag
-# and `latest`, so that digest carries two equivalent signatures; that costs
-# a Rekor entry and buys not having to filter tags here.
-#
-# Verify with `cosign verify` naming the workflow that built it (RELEASING.md,
-# "Verifying an image"): the identity is what tells a release's image from any
-# other image a workflow of this repository could sign.
-docker_signs:
-  - cmd: cosign
-    args:
-      - sign
-      - "${artifact}@${digest}"
-      - "--yes"

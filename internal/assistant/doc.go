@@ -51,10 +51,9 @@
 // [PromptVersion], provenance.StandingInstruction, the company clock, the
 // person and the writes they may propose, the company's and the person's
 // instructions on how to write, fenced below every rule as their writers'
-// (they shape tone, length and layout, never what a turn may do), the last
-// twelve messages with cards
-// as one-line summaries, then the question after the page context, fenced as
-// page_context. The surface refuses an identity argument or one its schema does
+// (they shape tone, length and layout, never what a turn may do), the history
+// window with cards as one-line summaries, then the ledger and the question
+// after the page context, fenced as page_context. The surface refuses an identity argument or one its schema does
 // not declare before anything is sent, holds every request to a route its tool
 // declares, sends only through the dispatcher on the turn's read grant,
 // redacts an answer before it is carded, and fences and cuts what the model
@@ -196,8 +195,35 @@
 // link that step already carries is answered without a card, and only that
 // plan's steps are worked in the browser.
 //
-// # The web, only through the engine (ADR-0151)
+// # What a turn knows of its conversation
 //
-// A turn reads the web only through the engine's own reads, from hosts the
-// company lists; the harness's own web tools stay denied.
+// A turn is handed the history window ([historyWindow]): the last
+// [HistoryMessages] of the person's and Ask Crewlet's messages, a plan step's
+// run counting against none of them and only its newest [HistoryRunMessages]
+// riding along. The summary folds the older exchanges, never a run's words,
+// which were written after a page's text. Beside the question, the ledger
+// ([ledgerOf]) tells the engine's own record of the conversation, newest first
+// within [LedgerEvents] and [LedgerBytes], counting what it leaves out and
+// what the reader may no longer read: each change proposed and how it ended,
+// each plan drawn and revised by step, each run's start and end with the
+// outcome the plan recorded, and each check, never the model's prose. A plan
+// or a change written after outside text is named by its id or its tool
+// alone, and any other title is held to an allowlist that cannot close its
+// quotes. What
+// came before the window is read back with read_conversation (recall.go):
+// this conversation alone, as its owner may be shown it, each message fenced
+// by its writer, and Ask Crewlet's earlier answers as outside text from what
+// their turn read, so reading them taints the turn as that read would. A plan
+// step's run is offered no recall.
+//
+// # The web, only through the engine (ADR-0163)
+//
+// A turn reads the web only through the engine's own reads, at addresses the
+// turn saw from somebody other than the model; the harness's own web tools
+// stay denied. Once a turn has read a page (a web page, or one in the
+// person's browser), every change it proposes for the rest of the turn, its
+// resumed segments included, stays on the person's subject and names the
+// page, whatever outside answer it reads after. So the page read is a fact of
+// the turn kept apart from the newest outside source ([turn.pageRead]), which
+// a later read replaces.
 package assistant

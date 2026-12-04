@@ -126,6 +126,12 @@ var trustDoors = map[string]trustDoor{
 		"internal/assistant/catalog.TestBrowserOpenOpensOnlyAPublicSite",
 		"internal/assistant.TestASiteAskedAfterAPagesTextIsMarkedUntrusted",
 	}},
+	"internal/assistant/browserlook.go:earlierActsTrust": {vendor, []string{
+		"internal/assistant.TestAnActAfterACancelledActWaitsForARead",
+	}},
+	"internal/assistant/browser.go:refusalTrust": {vendor, []string{
+		"internal/assistant.TestASeatStepsRunIsToldTheVendorsRefusalOnlyAsTheVendors",
+	}},
 	"internal/assistant/browser.go:browserResult": {vendor, []string{
 		"internal/assistant.TestPageTextInTheBrowserCannotTriggerAnEngineWrite",
 		"internal/assistant.TestADownloadedFileReachesTheTurnByNameAndNeverItsBytes",
@@ -250,6 +256,21 @@ var trustDoors = map[string]trustDoor{
 	// summary call reads them: the record keeps no writer, so the least trust.
 	"internal/assistant/summary.go:summaryRequest": {vendor, []string{
 		"internal/assistant.TestASummaryReadsWhatItsMessagesShowedFencedUnderATokenOfItsOwn",
+	}},
+	// The same messages read back by read_conversation: the person's words on
+	// the surface the engine hosts, and Ask Crewlet's at the least trust, from
+	// the page their turn read where it read one.
+	"internal/assistant/recall.go:recallPage": {either, []string{
+		"internal/assistant.TestARecalledAnswerIsFencedAsWhatItsTurnReadAcrossARecall",
+		"internal/assistant.TestRecalledWordsAreReadAsOutsideText",
+	}},
+	// The line a plan recorded for a browser run, written after the page.
+	"internal/assistant/recall.go:runRecalled": {vendor, []string{
+		"internal/assistant.TestARecalledAnswerIsFencedAsWhatItsTurnReadAcrossARecall",
+	}},
+	// A read back taints its turn at the trust its page fenced it at.
+	"internal/assistant/recall.go:recall": {vendor, []string{
+		"internal/assistant.TestRecalledWordsAreReadAsOutsideText",
 	}},
 }
 

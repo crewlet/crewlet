@@ -42,7 +42,8 @@ func (s *Surface) fail(w http.ResponseWriter, r *http.Request, err error) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(setup.Status)
 		_, _ = w.Write(setup.Body)
-	case errors.Is(err, assistant.ErrPlanStep), errors.Is(err, assistant.ErrBrowserStep):
+	case errors.Is(err, assistant.ErrPlanStep), errors.Is(err, assistant.ErrBrowserStep),
+		errors.Is(err, assistant.ErrPlanAsk):
 		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeInvalidInput,
 			httpjson.Detail{"detail": err.Error()})
 	case errors.Is(err, assistant.ErrNotFound):

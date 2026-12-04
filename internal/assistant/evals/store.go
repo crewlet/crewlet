@@ -705,6 +705,37 @@ func (s *Store) ApproveProposal(_ context.Context, w assistant.Write, id uuid.UU
 	return nil
 }
 
+// WithdrawProposal implements [assistant.Records]: a proposal a plan step
+// no longer carries, declined from proposed alone.
+func (s *Store) WithdrawProposal(_ context.Context, w assistant.Write, id uuid.UUID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.keep(w, "proposal_withdrawn", id); err != nil {
+		return err
+	}
+	p, ok := s.proposals[id]
+	switch {
+	case !ok || p.Owner != w.Owner:
+		return fmt.Errorf("%w: proposal %s", assistantdomain.ErrNotFound, id)
+	case p.State != wire.ProposalProposed:
+		return &assistantdomain.AlreadyDecided{State: p.State}
+	}
+	p.State, p.DecidedAt = wire.ProposalDeclined, s.now().UTC()
+	s.proposals[id] = p
+	return nil
+}
+
+// Settle moves proposal id to state as its approval's execution would, for
+// a suite about what a settled proposal means to a later turn.
+func (s *Store) Settle(id uuid.UUID, state wire.ProposalState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.proposals[id]; ok {
+		p.State, p.SettledAt = state, s.now().UTC()
+		s.proposals[id] = p
+	}
+}
+
 // Repark replaces a parked turn's stored loop, for a suite about a loop this
 // build cannot take back up.
 func (s *Store) Repark(turn uuid.UUID, raw []byte) {

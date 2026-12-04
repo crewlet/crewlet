@@ -51,6 +51,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -108,6 +109,17 @@ type Input struct {
 	// Agent is one agent's row on the integration's Agents tab, named name;
 	// nil where the plan has none, and then an agent's step opens Page.
 	Agent func(handle, name string) wire.Link
+	// Seat is the agent the person's goal names, nil for none, and SeatRead
+	// what the engine reads of it now: the plan then carries that agent's
+	// own steps to the end ([seatSteps]).
+	Seat     *wire.PlanSeat
+	SeatRead SeatRead
+	// Proposals are the prepared changes' states, by proposal id: a seat
+	// step's change is prepared as a goal plan's is.
+	Proposals map[uuid.UUID]wire.ProposalState
+	// Revision and Revised are the card's, 1 and nil for a plan's first.
+	Revision int
+	Revised  *wire.PlanRevision
 }
 
 // Name is the integration's name as people say it, its kind where no tool
@@ -134,6 +146,9 @@ type step struct {
 	live bool
 	// guided is a guide step with no field, whose done the guide answers.
 	guided bool
+	// unconfirmed is a step its requirement's check decides, which a browser
+	// run said it did and no check has confirmed since.
+	unconfirmed bool
 }
 
 // Build is the plan in.
@@ -151,8 +166,27 @@ func Build(in Input) wire.PlanCard {
 	agents := in.Setup.Configured && in.Setup.Satisfied && len(in.Setup.Seats) > 0
 	acting := slices.ContainsFunc(in.Setup.Seats, func(s Seat) bool { return s.Satisfied })
 	expanded := false
+	// THE PERSON'S SEAT GOAL takes the place of the guide's steps for every
+	// agent, and reads its own state ([seatSteps]).
+	var seatOn, seatInvite, seatReady *step
+	if in.Seat != nil {
+		where := name
+		if i := slices.IndexFunc(guide, func(g setup.Step) bool { return g.ID == InviteAgentsStep }); i >= 0 &&
+			guide[i].Where != "" {
+			where = guide[i].Where
+		}
+		seatOn, seatInvite, seatReady = seatSteps(in, name, where)
+	}
 	var steps []step
 	for _, g := range guide {
+		switch {
+		case seatOn != nil && g.ID == AgentsOnStep:
+			steps, seatOn = append(steps, *seatOn), nil
+			continue
+		case seatInvite != nil && g.ID == InviteAgentsStep:
+			steps, seatInvite = append(steps, *seatInvite), nil
+			continue
+		}
 		if g.PerAgent && agents && len(in.Setup.AgentsWaiting) > 0 {
 			if !expanded {
 				steps, expanded = append(steps, agentSteps(in, name)...), true
@@ -221,14 +255,26 @@ func Build(in Input) wire.PlanCard {
 		}
 		steps = append(steps, fieldStep(in, r, name))
 	}
+	for _, s := range []*step{seatOn, seatInvite, seatReady} {
+		if s != nil {
+			steps = append(steps, *s)
+		}
+	}
 	var open *wire.Link
 	if in.Open.Href != "" {
 		open = &in.Open
 	}
-	return wire.PlanCard{PlanID: in.ID, Source: wire.PlanFromSetup, Setup: wire.PlanSetupIntegration,
-		Kind: kind, Title: "Set up " + name, From: "From " + name + "'s own setup", Revision: 1,
-		Open: open, Steps: decide(steps, in.State),
-		Stopped: in.State.Stopped}
+	card := wire.PlanCard{PlanID: in.ID, Source: wire.PlanFromSetup, Setup: wire.PlanSetupIntegration,
+		Kind: kind, Title: "Set up " + name, From: "From " + name + "'s own setup",
+		Revision: max(in.Revision, 1), Revised: in.Revised, Open: open, Steps: decide(steps, in.State),
+		Stopped: in.State.Stopped, Seat: in.Seat}
+	if in.Seat != nil {
+		card.Title, card.From = "Set up "+name+" for "+in.Seat.Name, "From "+name+"'s own setup and your goal"
+		card.Goal = seatGoal(in, name)
+	} else {
+		card.Goal = setupGoal(card, name)
+	}
+	return card
 }
 
 // unneeded reports whether g makes a value for a field the setup does not
@@ -445,17 +491,29 @@ func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 	// A GUIDE STEP IS DONE ONCE A STEP AFTER IT IS: the steps run in order.
 	// THE LIVE SETUP WINS: a stored check decides only a step the engine
 	// cannot see (an identity not yet looked at, a guide step with no field).
-	// A BROWSER RUN'S VALIDATED END counts as the person's word does.
+	// A BROWSER RUN'S VALIDATED END counts as the person's word does, except
+	// on a step its requirement's check decides: there it is done in the
+	// browser, not confirmed, until a check after it says done (ADR-0186).
 	later := false
 	for i := len(steps) - 1; i >= 0; i-- {
 		s := &steps[i]
-		if c, ok := state.Checks[s.ID]; ok && !s.live && ((s.Field != "" && c.Outcome == wire.PlanCheckDone) ||
+		c, checked := state.Checks[s.ID]
+		if checked && !s.live && ((s.Field != "" && c.Outcome == wire.PlanCheckDone) ||
 			(s.Field == "" && c.Outcome == wire.PlanCheckAttested)) {
 			s.done = true
 		}
 		if r, ok := state.Runs[s.ID]; ok && s.Browser != nil {
 			s.Run = &r
-			s.done = s.done || (!s.live && r.Outcome.Finished())
+			switch {
+			case s.live || s.done:
+			case s.Field != "" && checked && checkedSince(c.At, r.At) && c.Outcome == wire.PlanCheckUnchecked:
+				// NOTHING CREWLET RUNS CAN ANSWER: the run's word is all there is.
+				s.done = r.Outcome.Finished()
+			case s.Field != "":
+				s.unconfirmed = r.Outcome.Finished() && (!checked || !checkedSince(c.At, r.At))
+			default:
+				s.done = r.Outcome.Finished()
+			}
 		}
 		if s.guided && s.required && later {
 			s.done = true
@@ -480,6 +538,9 @@ func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 			s.State = wire.PlanSkipped
 		case !s.required:
 			s.State = wire.PlanOptional
+		case s.unconfirmed:
+			// DONE IN THE BROWSER, NOT CONFIRMED: current, until its check reads it.
+			s.State, next = wire.PlanChecking, true
 		case s.Check != nil && s.Check.Outcome == wire.PlanCheckMissing:
 			s.State, next = wire.PlanFailed, true
 		case !next:
@@ -490,6 +551,36 @@ func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 		out = append(out, s.PlanStep)
 	}
 	return out
+}
+
+// askAfter is [wire.PlanWatchAskAfter] as the model is told it.
+func askAfter() string {
+	return fmt.Sprintf("%d minutes", int(wire.PlanWatchAskAfter/time.Minute))
+}
+
+// RunStands reports whether a step's latest browser run finished it and no
+// check since reads it missing: what the run did stands until a check
+// refutes it, so the step is never run again meanwhile (ADR-0186).
+func RunStands(s wire.PlanStep) bool {
+	return s.Run != nil && s.Run.Outcome.Finished() && !Refuted(s)
+}
+
+// Refuted reports whether a check after a step's finished browser run reads
+// the step missing: the dashboard runs it again, once, then asks the person.
+func Refuted(s wire.PlanStep) bool {
+	return s.Run != nil && s.Run.Outcome.Finished() && s.Check != nil &&
+		s.Check.Outcome == wire.PlanCheckMissing && checkedSince(s.Check.At, s.Run.At)
+}
+
+// checkedSince reports whether a check made at checkAt came after a run that
+// ended at runAt (both RFC 3339); a time that does not parse is never after.
+func checkedSince(checkAt, runAt string) bool {
+	c, err := time.Parse(time.RFC3339, checkAt)
+	if err != nil {
+		return false
+	}
+	r, err := time.Parse(time.RFC3339, runAt)
+	return err == nil && c.After(r)
 }
 
 // Step is the step of plan id names, false for none.
@@ -528,6 +619,21 @@ func Said(plan wire.PlanCard) string {
 		if s.Check != nil && s.Check.Said != "" {
 			b.WriteString("; last check: " + s.Check.Said)
 		}
+	}
+	if g := plan.Goal; g != nil {
+		b.WriteString("\nIts goal, as the engine reads it now: " + g.Said)
+		switch {
+		case g.Met:
+			b.WriteString(", which holds.")
+		case g.Blocks != "":
+			b.WriteString(", which does not hold yet: " + g.Blocks)
+		default:
+			b.WriteString(", which does not hold yet.")
+		}
+	}
+	if plan.Seat != nil {
+		b.WriteString("\nThe company reader (Crewlet's read-only account) and " + plan.Seat.Name + "'s own " +
+			"account are two identities, each invited on its own: always say which one you mean.")
 	}
 	if plan.Stopped {
 		b.WriteString("\nThe person stopped this plan.")
@@ -591,7 +697,7 @@ func Next(plan wire.PlanCard, at Asked) string {
 		}
 	}
 	if browsable && plan.Mode == wire.PlanAuto {
-		if act, ok := running(plan, s, at, identity); ok {
+		if act, ok := running(s, at, identity); ok {
 			return fmt.Sprintf("The plan is running: the person chose %s, so the dashboard "+
 				"works each step in turn by itself. Now on step “%s” (%s): %s.",
 				quote(wire.PlanLabelAuto), s.Title, s.Where, act)
@@ -601,8 +707,29 @@ func Next(plan wire.PlanCard, at Asked) string {
 	if s.Open != nil {
 		open = quote(wire.PlanLabelOpen + " " + s.Open.Label)
 	}
+	// SEEN, NEVER SAID: a step Crewlet checks or reads is never the person's
+	// word, so their press of "I've done it" is named only where neither is.
+	seen := s.Watch.Valid() || s.Field != "" || s.CheckSpec != nil
 	var act string
 	switch {
+	case Refuted(s):
+		act = "it was done in the person's browser, but Crewlet's check since reads it missing: " +
+			"they do it again at " + s.Where + ", then press " + quote(wire.PlanLabelCheck+" again") +
+			" on it"
+	case s.Kind == wire.PlanOutside && s.Run != nil && s.Run.Outcome.Finished() && seen:
+		act = "it was done in the person's browser and is not confirmed yet: the plan confirms it with " +
+			"its own check by itself, with nothing for them to press"
+	case s.Kind == wire.PlanOutside && browsable && s.Browser != nil:
+		act = "offer first to do it in their browser (" + quote(wire.PlanLabelAuto) + " on the card); " +
+			"otherwise, do it at " + s.Where + " from the page the step links"
+		if seen {
+			act += "; the plan checks it on its own either way, with nothing for them to press"
+		} else {
+			act += ", then press " + quote(wire.PlanLabelDone)
+		}
+	case s.Kind == wire.PlanOutside && seen:
+		act = "do it at " + s.Where + " from the page the step links; the plan checks it on its own, with " +
+			"nothing for them to press"
 	case s.Kind == wire.PlanOutside:
 		act = "do it at " + s.Where + " from the page the step links, then press " + quote(wire.PlanLabelDone)
 	case s.Kind == wire.PlanHandOff:
@@ -610,7 +737,7 @@ func Next(plan wire.PlanCard, at Asked) string {
 			"the form's own button"
 	case s.Kind == wire.PlanCheckStep:
 		act = "press " + quote(wire.PlanLabelCheck)
-	case s.Kind == wire.PlanChangeStep && plan.Source == wire.PlanFromSetup:
+	case s.Kind == wire.PlanChangeStep && form(s):
 		act = "press " + quote(wire.PlanLabelDoIt) + " and approve the change"
 	case s.Kind == wire.PlanChangeStep && s.Change != nil && s.Change.ProposalState == wire.ProposalProposed:
 		act = "approve its change with " + quote(wire.PlanLabelApprove)
@@ -618,6 +745,23 @@ func Next(plan wire.PlanCard, at Asked) string {
 		act = "press " + quote(wire.PlanLabelPrepare)
 	case s.Kind == wire.PlanWait:
 		act = "nothing: it comes back on its own"
+	case s.Kind == wire.PlanCrewlet && s.Field != "":
+		// A SIGN-IN OR A VALUE AT THE VENDOR IS THE PERSON'S, checked by the plan.
+		act = "finish it on its own page (" + firstNonEmptyText(open, "the setup form") + "), a sign-in " +
+			"or a value only they give; then " + quote(wire.PlanLabelCheck) + " reads it, and the plan " +
+			"checks it on its own"
+	case seen:
+		act = "nothing to press: the plan reads it from what is set up now"
+		if open != "" {
+			act += "; " + open + " shows it"
+		}
+	case s.Kind == wire.PlanCrewlet && plan.Seat != nil && s.ID == SeatStepsOf(*plan.Seat).On:
+		then := "then name the level with start_setup_plan's access"
+		if plan.Seat != nil && plan.Seat.Level != "" {
+			then = "then propose set_seat_access with the entries they choose"
+		}
+		act = "ask the person the one choice the step names, in one question with at most three " +
+			"options and the closest one recommended, " + then
 	case open != "" && s.Kind == wire.PlanCrewlet:
 		act = "press " + open + ", do it there, then " + quote(wire.PlanLabelDone)
 	case open != "":
@@ -636,14 +780,14 @@ func Next(plan wire.PlanCard, at Asked) string {
 	return said
 }
 
-// running is what the dashboard does on step s of plan, which the person
-// started with [wire.PlanAuto], said for the model: the step it works by
+// running is what the dashboard does on step s of a plan the person started
+// with [wire.PlanAuto], said for the model: the step it works by
 // itself, or the press it waits on, which only a hold asks (a step the
 // model's reopen or a later revision made current, never a plan's taint:
 // their choice took the plan as they saw it, ADR-0186). False where s is the
 // person's own to do in either mode (a value to paste, a step only their word
 // finishes).
-func running(plan wire.PlanCard, s wire.PlanStep, at Asked, identity *wire.PlanBrowserIdentity) (string, bool) {
+func running(s wire.PlanStep, at Asked, identity *wire.PlanBrowserIdentity) (string, bool) {
 	quote := func(label string) string { return "“" + label + "”" }
 	resume := "; where the step offers " + quote(wire.PlanLabelContinue) + " or " +
 		quote(wire.PlanLabelRetry) + " instead (it was stopped, refused, or the page was opened " +
@@ -657,6 +801,21 @@ func running(plan wire.PlanCard, s wire.PlanStep, at Asked, identity *wire.PlanB
 	case s.AwaitsPress && identity != nil && at.Held[s.ID] == wire.HeldInApp:
 		return waits + ", which saves the key the browser step downloaded as " + identity.Agent +
 			"'s " + identity.LaneName + " identity. You never see or handle the key", true
+	case Refuted(s) && s.Run.Attempt < wire.PlanRunsByItself:
+		return "its browser run ended done, but Crewlet's check since reads it missing, so the " +
+			"dashboard runs it once more in the person's browser by itself, which reads the page " +
+			"before it adds anything" + resume, true
+	case Refuted(s):
+		return "its browser runs ended done, but Crewlet's check since the last still reads it " +
+			"missing, so the dashboard asks you to ask the person one question with the recommended " +
+			"option first: " + quote(wire.PlanLabelRetry) + " on the step runs it once more in their " +
+			"browser, or they do it themselves at " + s.Where + "; the plan keeps checking and goes on " +
+			"once it reads done", true
+	case s.Kind == wire.PlanOutside && s.Run != nil && s.Run.Outcome.Finished():
+		return "its browser run did it, and the dashboard confirms it by itself with the step's own " +
+			"check, run again while the vendor applies it; still unconfirmed after " + askAfter() +
+			", it asks you to ask the person one question with the recommended option, and keeps " +
+			"checking: nothing for the person to press", true
 	case s.Kind == wire.PlanOutside && s.Browser != nil:
 		return "the dashboard works it in the person's desktop browser by itself, with nothing to " +
 			"press: the app asks them to allow the step and every risky action in it, and they " +
@@ -683,6 +842,34 @@ func running(plan wire.PlanCard, s wire.PlanStep, at Asked, identity *wire.PlanB
 	case s.Watch.Valid() && s.Kind == wire.PlanCheckStep:
 		return "nothing to press: the plan checks it on its own every so often and moves on " +
 			"once it is done", true
+	case s.Kind == wire.PlanOutside && s.Watch.Valid():
+		return "nothing to press yet: " + firstNonEmptyText(s.Text, "the step waits on the vendor") +
+			"; the dashboard reads it again on its own and starts its browser step once it can", true
+	case s.Kind == wire.PlanCrewlet && s.Watch.Valid():
+		return "nothing to press: the dashboard reads it from what is set up now and moves on once " +
+			"it is done", true
+	case s.Kind == wire.PlanCrewlet && s.Field != "":
+		// A SIGN-IN OR A VALUE AT THE VENDOR waits on the person, and says why.
+		return "it waits on the person alone, since it is a sign-in or a value only they give: they " +
+			"finish it on its own page (" + firstNonEmptyText(openLabel(s), "the setup form") + "), and " +
+			"the plan checks it and goes on by itself", true
+	case s.Kind == wire.PlanCrewlet:
+		// A STEP THAT NEEDS CHOICES IS ASK CREWLET'S: the runner asks for it.
+		return "the dashboard asks you to do it from the person's goal: prepare its change for their " +
+			"approval, or, where the goal does not settle a choice, ask one question with at most " +
+			"three options and the closest one recommended, then go on by itself; nothing is the " +
+			"person's to press but their approval", true
+	case s.Kind == wire.PlanFirst:
+		return "nothing to press here: it is connected on its own page (" + firstNonEmptyText(
+			openLabel(s), "the step's link") + "), which the person does there, and the plan reads it " +
+			"connected and goes on by itself", true
+	case s.Kind == wire.PlanHandOff:
+		return "it waits on the person alone, since only they hold the value: " +
+			quote(wire.PlanLabelShowField) + " opens the field, they paste it and save it with the " +
+			"form's own button, and the plan reads it saved and goes on by itself", true
+	case s.Kind == wire.PlanSetup:
+		return "nothing to press here: that integration's own setup finishes it, and the plan reads " +
+			"it done and goes on by itself", true
 	case s.Kind != wire.PlanChangeStep:
 		return "", false
 	}
@@ -696,9 +883,13 @@ func running(plan wire.PlanCard, s wire.PlanStep, at Asked, identity *wire.PlanB
 			"plan waits on", true
 	case wire.ProposalApproved, wire.ProposalExecuting, wire.ProposalApplying:
 		return "nothing to press: its approved change is being applied", true
+	case wire.ProposalApplied:
+		return "its change is applied and the dashboard reads the step again until it is done; " +
+			"still not done after " + askAfter() + ", it asks you to ask the person one question " +
+			"with the recommended option, and keeps reading", true
 	case "":
 		press, refuses := wire.PlanLabelPrepare, " (do_plan_step refuses it until then)"
-		if plan.Source == wire.PlanFromSetup {
+		if form(s) {
 			press, refuses = wire.PlanLabelDoIt, ""
 		}
 		if s.AwaitsPress {
@@ -712,10 +903,33 @@ func running(plan wire.PlanCard, s wire.PlanStep, at Asked, identity *wire.PlanB
 			"that press prepares it", true
 	}
 	// A CHANGE THAT WENT NOWHERE is prepared again only at the person's press.
-	if plan.Source == wire.PlanFromSetup {
+	if form(s) {
 		return "press " + quote(wire.PlanLabelDoIt) + " to fill it in again and approve the change", true
 	}
 	return "press " + quote(wire.PlanLabelPrepare) + " to prepare its change again", true
+}
+
+// form reports a setup form's own change step, filled on the form and
+// proposed with do_setup_step; any other change (a seat goal's) is prepared
+// as a goal plan's is.
+func form(s wire.PlanStep) bool {
+	return s.Kind == wire.PlanChangeStep && s.Change != nil && s.Change.Tool == SetupStepTool
+}
+
+// firstNonEmptyText is text, or otherwise where it has none.
+func firstNonEmptyText(text, otherwise string) string {
+	if strings.TrimSpace(text) != "" {
+		return strings.TrimSuffix(strings.TrimSpace(text), ".")
+	}
+	return otherwise
+}
+
+// openLabel is a step's Open as the card labels it, "" for none.
+func openLabel(s wire.PlanStep) string {
+	if s.Open == nil {
+		return ""
+	}
+	return "“" + wire.PlanLabelOpen + " " + s.Open.Label + "”"
 }
 
 // stateKey carries a plan's state into a step's preview.
@@ -806,6 +1020,32 @@ func LatestGoal(t assistantdomain.Transcript, id string) wire.PlanCard {
 	}
 	if latest := LatestCard(t, parsed); latest.Source == wire.PlanFromGoal {
 		return latest
+	}
+	return wire.PlanCard{}
+}
+
+// LatestPreparable is the latest revision of the plan id names whose change
+// steps do_plan_step prepares, or of the conversation's active one where id
+// is "": a goal plan, or a setup plan carrying an agent's goal, whose seat
+// step's change is prepared as a goal plan's is. The zero card for none.
+func LatestPreparable(t assistantdomain.Transcript, id string) wire.PlanCard {
+	if latest := LatestGoal(t, id); latest.Revision > 0 && id != "" {
+		return latest
+	}
+	pick := Active(t)
+	if id != "" {
+		parsed, err := uuid.Parse(id)
+		if err != nil {
+			return wire.PlanCard{}
+		}
+		pick = parsed
+	}
+	latest := LatestCard(t, pick)
+	if latest.Source == wire.PlanFromGoal || (latest.Source == wire.PlanFromSetup && latest.Seat != nil) {
+		return latest
+	}
+	if id == "" {
+		return LatestGoal(t, "")
 	}
 	return wire.PlanCard{}
 }

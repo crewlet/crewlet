@@ -15,28 +15,30 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// controlTake is a take of launch by a person of their own, shown as name.
-func controlTake(launch uuid.UUID, name string) coord.BrowserControlTake {
+// controlTake is a take of launch by a person of their own, who acts as seat.
+func controlTake(launch uuid.UUID, seat string) coord.BrowserControlTake {
 	return coord.BrowserControlTake{
 		Launch: launch, Turn: uuid.New(), Seat: uuid.New(),
 		Owner: coord.BrowserControlOwner{
 			Person: uuid.New(), Credential: iam.SessionName(uuid.NewString()), Take: uuid.New(),
 		},
-		Holder: coord.BrowserControlHolder{Seat: uuid.New(), Name: name},
+		Holder: coord.BrowserControlHolder{Seat: seat},
 	}
 }
 
 // A BROWSER CONTROL'S RECORD AT ITS WORST FITS WHAT A LEASE CARRIES. It rides
 // the lease's Meta, re-sent on every renewal and refused past
 // coord.MaxLeaseMetaBytes, so a record past it would refuse its own take. The
-// worst is five names of U+2028, which encoding/json writes as six-byte
-// escapes, every epoch at the int64 maximum, every instant to the nanosecond,
-// the longest cause, four ends carried and the newest ended with its instant.
+// worst is five holders' seat handles at iam.MaxLogin bytes, the longest a
+// handle runs and none of it escaped, every epoch at the int64 maximum, every
+// instant to the nanosecond, the longest cause, four ends carried and the
+// newest ended with its instant.
 //
-// Mutation: carry five ends (coord.MaxBrowserControlEnds = 5), and it does not.
+// Mutation: carry twenty-one ends (coord.MaxBrowserControlEnds = 21), and it
+// does not.
 func TestABrowserControlAtItsWorstFitsTheLeaseMetaBound(t *testing.T) {
 	t.Parallel()
-	widest := strings.Repeat(" ", coord.MaxBrowserControlHolderName)
+	widest := strings.Repeat("a", iam.MaxLogin)
 	at := time.Date(2026, time.November, 19, 23, 59, 59, 123456789, time.UTC)
 	was := coord.BrowserControlJudged{Epoch: math.MaxInt64, TakenAt: at, At: at}
 	launch := uuid.New()
@@ -79,51 +81,38 @@ func TestABrowserControlAtItsWorstFitsTheLeaseMetaBound(t *testing.T) {
 	t.Logf("a browser control's record at its worst: %d of %d bytes", size, coord.MaxLeaseMetaBytes)
 }
 
-// EVERY PERSON'S DISPLAY NAME MAKES A HOLDER'S NAME A TAKE ACCEPTS, and one
-// that already keeps the rule is kept as it is. The identity estate bounds a
-// display name by its bytes alone (internal/iamdomain's MaxName), so a take
-// built from one as it stands would fail, for as long as they kept it, for
-// every person whose name runs long or holds a control character.
+// A BROWSER CONTROL NAMES ITS HOLDER ONCE, BY THEIR SEAT'S HANDLE: the name
+// iam.ActorFor writes a seated person down by, which the watchers of a browser
+// and the audit show. A display name beside it would repeat the handle, or go
+// stale once its person renamed themselves, so the tenure a take writes holds
+// its owner's three parts and its holder's seat alone, and reads back as that
+// holder.
 //
-// Mutation: leave the control characters in, and those takes are refused.
-func TestEveryDisplayNameMakesAHolderNameATakeAccepts(t *testing.T) {
+// Mutation: write a display name beside the holder's seat, and the tenure
+// holds a key the record does not keep.
+func TestABrowserControlNamesItsHolderOnceByTheirSeatsHandle(t *testing.T) {
 	t.Parallel()
-	const handle = "ada"
-	for _, c := range []struct {
-		what, display, fallback, want string
-	}{
-		{"a plain name", "Ada Lovelace", handle, "Ada Lovelace"},
-		{"a name at the bound", nameAtTheBound, handle, nameAtTheBound},
-		{"an ASCII name the identity estate keeps whole", strings.Repeat("a", 256), handle,
-			strings.Repeat("a", coord.MaxBrowserControlHolderName)},
-		{"a name one character past the bound", nameAtTheBound + "é", handle, nameAtTheBound},
-		{"a name holding C0 controls", "Ada\tLovelace\r\n", handle, "Ada Lovelace  "},
-		{"a name holding DEL and C1 controls", "Ada\x7fLove\u0085lace", handle, "Ada Love lace"},
-		{"a name that is not UTF-8", "Ada \xff\xfeLovelace", handle, "Ada \uFFFDLovelace"},
-		{"no name", "", handle, handle},
-		{"a name of white space", " \u2028 ", handle, handle},
-		{"a name of control characters", "\x00\x1b\u009f", handle, handle},
-		{"a name blank as far as the bound", strings.Repeat(" ", coord.MaxBrowserControlHolderName) + "Ada", handle,
-			handle},
-		{"a fallback that breaks the rule", "", "ada\nl", "ada l"},
-	} {
-		got := coord.BrowserControlHolderName(c.display, c.fallback)
-		if got != c.want {
-			t.Errorf("%s: %q made the holder's name %q, want %q", c.what, c.display, got, c.want)
-		}
-		if err := controlTake(uuid.New(), got).Validate(); err != nil {
-			t.Errorf("%s: a take shown as %q is refused: %v", c.what, got, err)
-		}
+	launch := uuid.New()
+	take := controlTake(launch, "ada-lovelace")
+	meta, err := coord.BrowserControlTakeMeta(take, nil, coord.BrowserControlJudged{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	// NOTHING TO SHOW AT ALL is a caller's mistake, which the take refuses.
-	if got := coord.BrowserControlHolderName("\n", " "); got != "" {
-		t.Errorf("a blank name and a blank fallback made the holder's name %q, want none", got)
+	want := map[string]any{
+		"person": take.Owner.Person.String(), "credential": take.Owner.Credential, "take": take.Owner.Take.String(),
+		"holder_seat": "ada-lovelace",
+	}
+	if got := tenureOf(t, meta); !reflect.DeepEqual(got, want) {
+		t.Fatalf("a take's tenure holds %v, want its owner's three parts and its holder's seat alone: %v", got,
+			want)
+	}
+	control, err := coord.DecodeBrowserControl(launch, meta, coord.BrowserControlJudged{
+		Epoch: 1, TakenAt: time.Date(2026, time.December, 3, 12, 0, 0, 0, time.UTC), Live: true,
+	})
+	if held, ok := control.Held(); err != nil || !ok || held.Holder != take.Holder {
+		t.Fatalf("the take reads back as (%+v, %v), want held by %+v", control.Current, err, take.Holder)
 	}
 }
-
-// nameAtTheBound is a name of coord.MaxBrowserControlHolderName characters,
-// each two bytes.
-var nameAtTheBound = strings.Repeat("é", coord.MaxBrowserControlHolderName)
 
 // EVERY END IS ONE OF A CLOSED LIST, AND A LAPSE IS THE ONE NOBODY WRITES: the
 // store reads a lapse from its own clock, so a node naming one would say a
@@ -172,7 +161,7 @@ func TestEveryBrowserControlTakeOutcomeIsAClosedValue(t *testing.T) {
 // Mutation: join on ":", which a session's name holds, and it splits wrong.
 func TestABrowserControlOwnerKeyReadsBackAsItsThreeParts(t *testing.T) {
 	t.Parallel()
-	o := controlTake(uuid.New(), "Ada Lovelace").Owner
+	o := controlTake(uuid.New(), "ada").Owner
 	if err := o.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +232,7 @@ func TestABrowserControlsResourceReadsBackAsItsLaunch(t *testing.T) {
 // were: the top's at the top, and a tenure's with it as it is carried forward.
 // Every take, renewal and end rewrites the record, so a build that kept only
 // what it declares would strip a newer build's keys on its first write during
-// a rolling upgrade. The keys of the record's layout are the package doc's.
+// a rolling upgrade. The record's keys are the ones coord's codec declares.
 //
 // Mutation: carry an end rebuilt from its declared fields, and its key goes.
 func TestABrowserControlKeepsTheKeysItDoesNotDeclare(t *testing.T) {
@@ -253,11 +242,11 @@ func TestABrowserControlKeepsTheKeysItDoesNotDeclare(t *testing.T) {
 	ended := func(epoch int64) coord.BrowserControlJudged {
 		return coord.BrowserControlJudged{Epoch: epoch, TakenAt: at, At: at.Add(time.Duration(epoch) * time.Minute)}
 	}
-	meta, err := coord.BrowserControlTakeMeta(controlTake(launch, "One"), nil, coord.BrowserControlJudged{})
+	meta, err := coord.BrowserControlTakeMeta(controlTake(launch, "one"), nil, coord.BrowserControlJudged{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta, err = coord.BrowserControlTakeMeta(controlTake(launch, "Two"), meta, ended(1)); err != nil {
+	if meta, err = coord.BrowserControlTakeMeta(controlTake(launch, "two"), meta, ended(1)); err != nil {
 		t.Fatal(err)
 	}
 	// A NEWER BUILD'S KEYS, at each level the record has.
@@ -273,7 +262,7 @@ func TestABrowserControlKeepsTheKeysItDoesNotDeclare(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireKept(t, "a give-back's mark", meta, tenureOf(t, meta), earlierOf(t, meta)[0])
-	if meta, err = coord.BrowserControlTakeMeta(controlTake(launch, "Three"), meta, ended(2)); err != nil {
+	if meta, err = coord.BrowserControlTakeMeta(controlTake(launch, "three"), meta, ended(2)); err != nil {
 		t.Fatal(err)
 	}
 	ends := earlierOf(t, meta)
@@ -311,7 +300,7 @@ func requireKept(t *testing.T, what string, meta, tenure, first map[string]any) 
 	}
 }
 
-// tenureOf is the record's tenure object, in the layout the package doc gives.
+// tenureOf is the record's tenure object, at the key coord's codec writes it.
 func tenureOf(t *testing.T, meta map[string]any) map[string]any {
 	t.Helper()
 	tenure, ok := meta["tenure"].(map[string]any)
@@ -340,14 +329,15 @@ func earlierOf(t *testing.T, meta map[string]any) []map[string]any {
 // control, it would invite a take of a browser a person may hold, so every
 // shape the codec cannot read wraps coord.ErrUnavailable, the third answer.
 //
-// Mutation: read a tenure with no owner as nobody's, and the first passes.
+// Mutation: read a tenure with no owner as nobody's, and the first passes; or
+// read a holder's seat unchecked, and a display name passes for one.
 func TestARecordTheClassDidNotWriteIsUnknown(t *testing.T) {
 	t.Parallel()
 	launch := uuid.New()
 	live := coord.BrowserControlJudged{
 		Epoch: 4, TakenAt: time.Date(2026, time.November, 19, 12, 0, 0, 0, time.UTC), Live: true,
 	}
-	good, err := coord.BrowserControlTakeMeta(controlTake(launch, "Ada"), nil, coord.BrowserControlJudged{})
+	good, err := coord.BrowserControlTakeMeta(controlTake(launch, "ada"), nil, coord.BrowserControlJudged{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,6 +354,11 @@ func TestARecordTheClassDidNotWriteIsUnknown(t *testing.T) {
 		{"a tenure naming no person", func() map[string]any {
 			m := copyMeta(t, good)
 			delete(tenureOf(t, m), "person")
+			return m
+		}},
+		{"a tenure naming its holder by no seat handle", func() map[string]any {
+			m := copyMeta(t, good)
+			tenureOf(t, m)["holder_seat"] = "Ada Lovelace"
 			return m
 		}},
 		{"an end at an epoch that is no number", func() map[string]any {

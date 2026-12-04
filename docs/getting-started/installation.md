@@ -166,6 +166,15 @@ gh attestation verify oci://ghcr.io/crewlet/crewlet:<tag> --repo crewlet/crewlet
   --signer-workflow crewlet/crewlet/.github/workflows/release.yml --source-ref refs/tags/<tag>
 ```
 
+Every image, a release's and `main`'s, carries Debian's security fixes as of
+its build and holds no setuid or setgid file. It is signed and tagged only
+after a [Trivy](https://trivy.dev) scan of both platforms, by the digest it is
+published at, finds no HIGH or CRITICAL vulnerability that has a fix. The
+findings the project has assessed and accepts are in
+[`.trivyignore.yaml`](https://github.com/crewlet/crewlet/blob/main/.trivyignore.yaml),
+each with its reason and a review date; give it to your own scanner
+(`trivy image --ignorefile`) to see them as accepted.
+
 Pin the release you run by its tag or digest, never `latest`; which releases
 run together and how to upgrade is [Versions and
 Upgrades](../guides/versions-and-upgrades.md).

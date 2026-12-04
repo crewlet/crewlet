@@ -289,12 +289,20 @@ test("a model that took too long offers Try again, held off while Send is", () =
 
 test("a turn stopped before it wrote a word still says how it ended", () => {
   draw({ ...turn, phase: "stopped", replies: [] });
-  expect(screen.getByText("Stopped. Nothing changed.")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "Stopped. It was stopped before it finished. Nothing changed. Ask again to pick it up where it stopped.",
+    ),
+  ).toBeTruthy();
 });
 
 test("a turn stopped after an empty round says how it ended, the empty prose hidden", () => {
   const { container } = draw({ ...turn, phase: "stopped", replies: [{ id: "m", text: "" }] });
-  expect(screen.getByText("Stopped. Nothing changed.")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "Stopped. It was stopped before it finished. Nothing changed. Ask again to pick it up where it stopped.",
+    ),
+  ).toBeTruthy();
   expect(container.querySelectorAll(".crewlet-prose").length).toBe(1);
 });
 
@@ -977,4 +985,23 @@ test("an ended site run's other steps take the turn's end, never a live mark", (
     .closest(".crewlet-run-chip");
   expect(chip?.classList.contains("crewlet-run-chip--stopped")).toBe(true);
   expect(chip?.classList.contains("crewlet-run-chip--working")).toBe(false);
+});
+
+// A STOP ALWAYS SAYS WHY AND WHAT PICKS IT UP: the person's own Stop, a plan
+// that took its step's run back, or, where this tab did not send the stop,
+// that it was stopped before it finished; a plan step's run is picked up by
+// the step's Try again, any other turn by asking again. Mutation: draw
+// "Stopped." with no reason, as it was, and this fails.
+test("a stopped turn says why it stopped and what picks it up", () => {
+  const { unmount } = draw({ ...turn, phase: "stopped", replies: [], stoppedBy: "you" });
+  expect(
+    screen.getByText(
+      "Stopped. You stopped it before it finished. Nothing changed. Ask again to pick it up where it stopped.",
+    ),
+  ).toBeTruthy();
+  unmount();
+  draw({ ...turn, phase: "stopped", replies: [], stoppedBy: "plan_guided" });
+  expect(
+    screen.getByText(/^Stopped\. You switched to Walk me through it before it finished\./),
+  ).toBeTruthy();
 });

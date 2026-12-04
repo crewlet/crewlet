@@ -168,8 +168,9 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	t.used(keep.Apps)
 	// THE TAINT RIDES THE PARK, and what the decision hands the model taints
 	// the turn as a read does: a proposal this segment makes after it names
-	// the outside source its model holds, whichever segment read it (D25).
-	t.taintedBy(provenance.Source(keep.Outside))
+	// the outside source its model holds, whichever segment read it (D25),
+	// and a page either read holds it to the person's subject.
+	t.taintedBy(provenance.Source(keep.Outside), provenance.Source(keep.PageRead))
 	t.toldOf(provenance.Source(keep.Told))
 	t.subjects = keep.Subjects
 	t.workOn(keep.Browser)
@@ -196,9 +197,13 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 			}
 			said = browserSaid(b.Did, r)
 			b.Did = ""
-			// THE NEWEST PAGE NAMES THE CONTROLS the next call cites.
+			// THE NEWEST PAGE NAMES THE CONTROLS the next call cites, and a
+			// read that answered is the look an unconfirmed act waits for.
 			if call == wire.BrowserRead && r.State == wire.ProposalApplied && r.Browser != nil {
-				b.Names, b.Read = outlineNames(r.Browser.Outline), true
+				b.Names, b.Read, b.Unsure = outlineNames(r.Browser.Outline), true, false
+			}
+			if call == wire.BrowserAct && mayHaveActed(r) {
+				b.Unsure = true
 			}
 		}
 		free := !t.browser.stepBound()
@@ -261,7 +266,11 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 		Failed: settled != wire.ProposalApplied}}))
 
 	after := s.openStream(t, transcript.Conversation, true, floor)
-	s.settleWaiting(ctx, t.write(), waitingSteps(transcript, r.Turn), settled, r.Failure, said,
+	failure := r.Failure
+	if browsing {
+		failure = rowFailure(r)
+	}
+	s.settleWaiting(ctx, t.write(), waitingSteps(transcript, r.Turn), settled, failure, said,
 		t.emit)
 	if r.Card.Type != "" && !quietResult(r) {
 		if err := s.showProposal(ctx, t, r.Proposal, r.Card); err != nil {
