@@ -44,6 +44,7 @@ import {
   type AssistantProposalAnswer,
   type AssistantProposalCard,
   type AssistantProposalDecision,
+  type AssistantStepEvent,
   type AssistantTranscript,
   type AssistantBrowserRequest,
   type AssistantTurnBrowser,
@@ -460,7 +461,11 @@ function pageAction(frame: AssistantNarrowFrame): void {
     // (`browserActions.ts`); its report resumes the turn as a page's does.
     const at = generation;
     void takeBrowserAction(action, {
-      turn: { conversation: frame.conversation_id, turn: frame.turn_id, seq: frame.seq },
+      turn: {
+        conversation: frame.conversation_id,
+        turn: frame.turn_id,
+        step: waitingStep(frame.turn_id),
+      },
     }).then((reported) => {
       // A REPORT NOBODY ANSWERED IS THE TURN'S NEXT READ TO DECIDE: where
       // this tab reads the turn no more, its scope ends now.
@@ -546,23 +551,18 @@ function followAside(turn: string, streamUrl: string, lastEventId: string | unde
 }
 
 /**
- * Whether a frame numbered past a browser call's is the turn moving on from
- * it: anything but a snapshot (what the engine can say of frames it no
- * longer keeps, or of a turn it cannot follow) and the parked segment's own
- * end (its `waiting_for_approval` status and `done`), which a read from
- * before them replays.
+ * The step `turn` waits on in this tab's view, "" where it shows none: a turn
+ * waits on one call at a time, and the engine ends that call's step `waiting`
+ * before it sends the call.
  */
-function movedPast(frame: AssistantNarrowFrame): boolean {
-  switch (frame.kind) {
-    case "snapshot":
-      return false;
-    case "status":
-      return frame.status.state !== "waiting_for_approval";
-    case "done":
-      return frame.done.state !== "waiting_for_approval";
-    default:
-      return true;
-  }
+function waitingStep(turn: string): string {
+  const held = view.turns.find((t) => t.id === turn);
+  return held?.steps.findLast((s) => s.state === "waiting")?.step_id ?? "";
+}
+
+/** Step `step` of `turn` as this tab's view holds it: its frames, snapshot or transcript. */
+function stepState(turn: string, step: string): AssistantStepEvent["state"] | undefined {
+  return view.turns.find((t) => t.id === turn)?.steps.find((s) => s.step_id === step)?.state;
 }
 
 /** End the scopes of `turn` whose report nobody answered: no read of this tab's will decide them. */
@@ -583,17 +583,32 @@ function read(
     if (mine === generation) dispatch(event);
   };
   // A REPORT NOBODY ANSWERED, noted before this read opened, is this read's
-  // to decide (ADR-0186): the turn moving past the call's frame is the engine
-  // having taken it, and the step goes on. The engine's word that nothing
-  // follows (its 204, or a body that ends after a done) with no such frame
-  // is the turn still where the call left it, unseen here once it lapses,
-  // and a read refused for good is a turn this tab no longer follows: both
-  // end the scope. A read the tab closes itself decides nothing.
-  const undecided = new Map(unconfirmedOf(turn).map((n) => [n.scopeId, n.after]));
-  const endUndecided = () => {
+  // to decide (ADR-0186) by its call's step, which the engine moves out of
+  // `waiting` only as it resumes the turn past the call or ends it: the step
+  // moved on in the view (by a frame, a snapshot or the transcript the read
+  // opened from) is the engine having taken the report, and the step goes
+  // on. The engine's word that nothing follows (its 204, or a body that ends
+  // after a done) with the step still waiting is the turn where the call
+  // left it, unseen here once it lapses, and a read refused for good is a
+  // turn this tab no longer follows: both end the scope. A read the tab
+  // closes itself decides nothing, nor does one that never shows the step.
+  const undecided = new Map(unconfirmedOf(turn).map((n) => [n.scopeId, n.step]));
+  const movedOn = () => {
+    for (const [scopeId, step] of undecided) {
+      const state = stepState(turn, step);
+      if (state === undefined || state === "waiting") continue;
+      noteConfirmed(scopeId, step);
+      undecided.delete(scopeId);
+    }
+  };
+  movedOn();
+  const endUndecided = (refused: boolean) => {
     if (mine !== generation || undecided.size === 0) return;
-    const still = new Set(unconfirmedOf(turn).map((n) => n.scopeId));
-    for (const scopeId of undecided.keys()) if (still.has(scopeId)) void endScope(scopeId);
+    const still = new Map(unconfirmedOf(turn).map((n) => [n.scopeId, n.step]));
+    for (const [scopeId, step] of undecided) {
+      if (still.get(scopeId) !== step) continue;
+      if (refused || stepState(turn, step) === "waiting") void endScope(scopeId);
+    }
     undecided.clear();
   };
   return openTurnStream(
@@ -601,15 +616,10 @@ function read(
     {
       frame: (frame) => {
         if (mine !== generation) return;
-        for (const [scopeId, after] of undecided) {
-          if (frame.seq > after && movedPast(frame)) {
-            noteConfirmed(scopeId);
-            undecided.delete(scopeId);
-          }
-        }
         invalidated(frame);
         planFrame(frame);
         dispatch({ type: "frame", frame });
+        movedOn();
         pageAction(frame);
         openAsked(frame);
         modelFailed(frame);
@@ -626,10 +636,10 @@ function read(
         if (state === "closed") closed?.();
       },
       stop: (reason) => {
-        endUndecided();
+        endUndecided(true);
         if (own) live(stopped(reason));
       },
-      ended: endUndecided,
+      ended: () => endUndecided(false),
     },
     lastEventId === undefined ? {} : { lastEventId },
   );

@@ -295,7 +295,8 @@ the person's say over every risky step there.
   turn end in any way; a call for a scope it saw end is answered as over. A
   report nobody answered may have landed and resumed the turn, so the tab
   ends the scope only once its next read of the turn shows the turn where the
-  call left it, or is refused. A claim nobody answered ends nothing: its
+  call left it (the call's step still waiting when the engine says nothing
+  follows), or is refused. A claim nobody answered ends nothing: its
   landing moves no frame, so no read tells it from another tab's claim
   running the call in the scope.
 - **Nothing on a page is the engine's.** What the browser reads is fenced as a
@@ -544,11 +545,13 @@ plan. An addition or a change does new work, which is why it waits.
 **Ending a step's scope when its report gets no answer.** The answer may be
 all that was lost: the engine recorded the report and resumed the turn, and
 its next call found the scope over and ended the step. The read the tab makes
-to follow the turn says which it was: frames past the call's own parked
-segment are the resumed turn, and a `204` is a turn still where the call left
-it. Two reports the engine took still end the step: one it is still deciding
-when the read answers, and one whose resume the dropped request cut, which its
-expiry ends with or without the tab.
+to follow the turn says which it was: the call's step moved out of `waiting`
+(on a frame, a snapshot or a reload's transcript) is the resumed turn, since
+the engine settles it only as it resumes the turn past the call, and the
+engine's word that nothing follows with the step still waiting is a turn
+still where the call left it. Two reports the engine took still end the
+step: one it is still deciding when the read answers, and one whose resume
+the dropped request cut, which its expiry ends with or without the tab.
 
 **A step with no runner act handed back to the person's buttons.** A plan
 the person let Ask Crewlet do stalled at "Turn agents on", a step only their

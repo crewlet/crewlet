@@ -11,10 +11,10 @@
  * answered as over (`unavailable`) here rather than run: an older app answers a
  * call in an ended scope `stale`, which the model reads as "read the page again".
  *
- * A SCOPE WHOSE REPORT NOBODY ANSWERED is noted with the frame that carried
- * the call, and the turn's next read decides it (ADR-0186): what nobody
- * answered may have landed and resumed the turn. The note is kept here so
- * that a reload's read decides it too.
+ * A SCOPE WHOSE REPORT NOBODY ANSWERED is noted with its call's step, and the
+ * turn's next read decides it by that step (ADR-0186): what nobody answered
+ * may have landed and resumed the turn. The note is kept here so that a
+ * reload's read decides it too.
  */
 
 import { invokeDesktop } from "./desktop.ts";
@@ -56,14 +56,14 @@ type Scopes = Record<string, BrowserStepScope>;
 interface Stored {
   held: Scopes;
   ended: string[];
-  /** A held scope whose report nobody answered, by id: the seq of the frame that carried the call. */
-  unconfirmed: Record<string, number>;
+  /** A held scope whose report nobody answered, by id: its call's step. */
+  unconfirmed: Record<string, string>;
 }
 
-/** A held scope whose report nobody answered, and the seq of the frame that carried the call. */
+/** A held scope whose report nobody answered, and its call's step. */
 export interface UnconfirmedScope {
   scopeId: string;
-  after: number;
+  step: string;
 }
 
 /**
@@ -113,14 +113,12 @@ function read(): Stored {
   }
 }
 
-/** The notes of a stored map that are for a scope held, each a whole, non-negative seq. */
-function readUnconfirmed(raw: unknown, held: Scopes): Record<string, number> {
-  const out: Record<string, number> = {};
+/** The notes of a stored map that are for a scope held, each naming a step. */
+function readUnconfirmed(raw: unknown, held: Scopes): Record<string, string> {
+  const out: Record<string, string> = {};
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return out;
-  for (const [id, after] of Object.entries(raw as Record<string, unknown>)) {
-    if (Object.hasOwn(held, id) && Number.isSafeInteger(after) && (after as number) >= 0) {
-      out[id] = after as number;
-    }
+  for (const [id, step] of Object.entries(raw as Record<string, unknown>)) {
+    if (Object.hasOwn(held, id) && typeof step === "string" && step !== "") out[id] = step;
   }
   return out;
 }
@@ -230,12 +228,13 @@ export function releaseScope(scopeId: string): void {
 
 /**
  * Note that nobody answered the report of a call in the scope this tab holds
- * under `scopeId`, carried by the turn's frame `after`.
+ * under `scopeId`, the call the turn's step `step` waits on. A call whose step
+ * this tab never saw ("") is no note: no read could decide it.
  */
-export function noteUnconfirmed(scopeId: string, after: number): void {
+export function noteUnconfirmed(scopeId: string, step: string): void {
   const stored = read();
-  if (!stored.held[scopeId]) return;
-  stored.unconfirmed[scopeId] = after;
+  if (!stored.held[scopeId] || step === "") return;
+  stored.unconfirmed[scopeId] = step;
   write(stored);
 }
 
@@ -244,13 +243,13 @@ export function unconfirmedOf(turn: string): UnconfirmedScope[] {
   const stored = read();
   return Object.entries(stored.unconfirmed)
     .filter(([id]) => stored.held[id]?.turn === turn)
-    .map(([scopeId, after]) => ({ scopeId, after }));
+    .map(([scopeId, step]) => ({ scopeId, step }));
 }
 
-/** The turn moved past the call noted for `scopeId`: the engine took it, and the step goes on. */
-export function noteConfirmed(scopeId: string): void {
+/** The engine moved the step noted for `scopeId` on: it took the report, and the step goes on. */
+export function noteConfirmed(scopeId: string, step: string): void {
   const stored = read();
-  if (!Object.hasOwn(stored.unconfirmed, scopeId)) return;
+  if (stored.unconfirmed[scopeId] !== step) return;
   delete stored.unconfirmed[scopeId];
   write(stored);
 }

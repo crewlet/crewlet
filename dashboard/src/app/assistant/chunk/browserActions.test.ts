@@ -33,8 +33,8 @@ import { reportedName, resetBrowserActionsForTest, takeBrowserAction } from "./b
 
 const scope = "6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
 
-/** The turn a call belongs to, its conversation and the frame that carried the call. */
-const t1 = { conversation: "c1", turn: "t1", seq: 7 };
+/** The turn a call belongs to, its conversation and the step that waits on the call. */
+const t1 = { conversation: "c1", turn: "t1", step: "s7" };
 
 function action(name: string, payload: unknown, id = "a-1"): AssistantActionEvent {
   return {
@@ -239,7 +239,7 @@ function losing(lost: () => unknown) {
 // backstop, which this tab does not see, so the step's scope ends in the app
 // at once. A gateway's answer naming the same code is nobody's: the report
 // may have landed, so the scope is kept for the turn's next read, noted with
-// the frame that carried the call.
+// the step that waits on the call.
 // Mutations: read every failure as a refusal, and the gateway's case ends the
 // scope; read none as one, and the engine's case keeps it.
 test("a report the engine refused ends the step's scope at once, and a gateway's answer naming the same refusal does not", async () => {
@@ -267,7 +267,7 @@ test("a report the engine refused ends the step's scope at once, and a gateway's
   });
   expect(invoke).not.toHaveBeenCalledWith("browser.end", expect.anything());
   expect(scopeOf(scope)?.turn).toBe(t1.turn);
-  expect(unconfirmedOf(t1.turn)).toEqual([{ scopeId: scope, after: t1.seq }]);
+  expect(unconfirmedOf(t1.turn)).toEqual([{ scopeId: scope, step: t1.step }]);
 });
 
 // A REPORT WHOSE ANSWER WAS LOST MAY HAVE LANDED AND RESUMED THE TURN (the
@@ -319,13 +319,13 @@ test("a report whose answer was lost keeps the step's scope for the turn's next 
     ).toEqual(waited);
     expect(scopeEnded(scope), what).toBe(false);
     expect(scopeOf(scope)?.turn, what).toBe(t1.turn);
-    expect(unconfirmedOf(t1.turn), what).toEqual([{ scopeId: scope, after: t1.seq }]);
+    expect(unconfirmedOf(t1.turn), what).toEqual([{ scopeId: scope, step: t1.step }]);
 
     // THE RESUMED TURN'S NEXT CALL, which the engine sent once it heard the read.
     reports.length = 0;
     await takeBrowserAction(
       action("browser.act", { snapshotId: "s", action: { kind: "click", ref: 4 } }, "a-2"),
-      { report: engine, wait, turn: { ...t1, seq: 12 } },
+      { report: engine, wait, turn: { ...t1, step: "s12" } },
     );
     expect(invoke, what).toHaveBeenCalledWith(
       "browser.act",
@@ -366,7 +366,7 @@ test("a site's report the engine refused ends the scope its allow opened, and on
     } else {
       expect(invoke, what).not.toHaveBeenCalledWith("browser.end", expect.anything());
       expect(scopeOf(allowed)?.turn, what).toBe(t1.turn);
-      expect(unconfirmedOf(t1.turn), what).toEqual([{ scopeId: allowed, after: t1.seq }]);
+      expect(unconfirmedOf(t1.turn), what).toEqual([{ scopeId: allowed, step: t1.step }]);
     }
   }
 });
@@ -539,7 +539,7 @@ test("a site the person allows is reported as its scope, held for the turn that 
     site: "google.com",
     always: false,
   }));
-  const turn = { conversation: "c1", turn: "t-open", seq: 7 };
+  const turn = { conversation: "c1", turn: "t-open", step: "s7" };
   expect(
     await takeBrowserAction(
       action("browser.request", { url: "https://google.com/", reason: "To search." }, "o-1"),
@@ -584,7 +584,7 @@ test("a request the engine marks untrusted reaches the app as untrusted", async 
       { url: "https://example.com/?q=1", reason: "r", untrusted: true },
       "o-3",
     ),
-    { report, wait, turn: { conversation: "c1", turn: "t-u", seq: 7 } },
+    { report, wait, turn: { conversation: "c1", turn: "t-u", step: "s7" } },
   );
   expect(invoke).toHaveBeenCalledWith("browser.request", {
     url: "https://example.com/?q=1",
@@ -606,7 +606,7 @@ test("a site allowed after the report window is ended at once", async () => {
     );
     const taking = takeBrowserAction(
       action("browser.request", { url: "https://example.com/", reason: "r" }, "o-4"),
-      { report, wait, turn: { conversation: "c1", turn: "t-late", seq: 7 } },
+      { report, wait, turn: { conversation: "c1", turn: "t-late", step: "s7" } },
     );
     await vi.advanceTimersByTimeAsync(ASSISTANT_BROWSER_HANDOFF_WINDOW_MS + 1);
     await taking;
@@ -632,7 +632,7 @@ test("a site allowed on another host is ended at once and opens nothing", async 
     );
     await takeBrowserAction(
       action("browser.request", { url: "https://Example.com:443/a", reason: "r" }, "o-5"),
-      { report, wait, turn: { conversation: "c1", turn: "t-other", seq: 7 } },
+      { report, wait, turn: { conversation: "c1", turn: "t-other", step: "s7" } },
     );
     await eventually(() => expect(invoke).toHaveBeenCalledWith("browser.end", { scopeId: other }));
     expect(scopeOf(other)).toBeNull();
@@ -645,7 +645,7 @@ test("a site allowed on another host is ended at once and opens nothing", async 
   app(["browser.request"], async () => ({ scopeId: same, site: "EXAMPLE.com.", always: false }));
   await takeBrowserAction(
     action("browser.request", { url: "https://example.com/a", reason: "r" }, "o-6"),
-    { report, wait, turn: { conversation: "c1", turn: "t-same", seq: 7 } },
+    { report, wait, turn: { conversation: "c1", turn: "t-same", step: "s7" } },
   );
   expect(scopeOf(same)?.turn).toBe("t-same");
 });

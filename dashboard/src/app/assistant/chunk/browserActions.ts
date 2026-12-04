@@ -26,11 +26,11 @@
  * It ends with the call that ends it (`browser.end`, a code the engine ends
  * the step on, a report window passed), and at once where the engine refuses
  * the call's report. A report nobody answered may have landed and resumed the
- * turn, so its scope is kept, noted unconfirmed, until the turn's next read
- * (`session.ts`) shows the turn moved past the call or still where it left
- * it. A claim nobody answered notes nothing: inside the window its landing
- * moves no frame, so no read tells this tab's claim from another tab's
- * running in the scope, and the scope is left to the step's other ends.
+ * turn, so its scope is kept, noted unconfirmed with the call's step, until
+ * the turn's next read (`session.ts`) shows that step moved on or still
+ * waiting. A claim nobody answered notes nothing: inside the window its
+ * landing moves no frame, so no read tells this tab's claim from another
+ * tab's running in the scope, and the scope is left to the step's other ends.
  */
 
 import {
@@ -105,12 +105,12 @@ export interface BrowserActionDeps {
   report?: (actionId: string, body: AssistantActionReport, opKey: string) => Promise<unknown>;
   wait?: (ms: number) => Promise<void>;
   /**
-   * The turn the call belongs to, its conversation and the seq of the frame
-   * that carried the call: a site the person allows (`browser.request`) is a
-   * scope this tab holds for that turn, and a report nobody answered is left
-   * to the turn's next read past that frame.
+   * The turn the call belongs to, its conversation and the step that waits on
+   * the call ("" where this tab saw none): a site the person allows
+   * (`browser.request`) is a scope this tab holds for that turn, and a report
+   * nobody answered is left to the turn's next read of that step.
    */
-  turn: { conversation: string; turn: string; seq: number };
+  turn: { conversation: string; turn: string; step: string };
 }
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -386,7 +386,7 @@ export async function takeBrowserAction(
   } catch (err) {
     if (goesOn !== null) {
       if (tookNothing(err)) void endScope(goesOn);
-      else noteUnconfirmed(goesOn, deps.turn.seq);
+      else noteUnconfirmed(goesOn, deps.turn.step);
     }
   }
   return true;
