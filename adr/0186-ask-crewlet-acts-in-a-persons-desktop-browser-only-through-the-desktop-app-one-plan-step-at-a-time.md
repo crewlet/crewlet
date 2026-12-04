@@ -220,6 +220,8 @@
   - `internal/assistant.TestARunAfterAContradictedRunLooksForWhy`
   - `internal/assistantdomain.TestATurnNamesThePlanStepItsQuestionAskedAbout`
   - `internal/assistant.TestOneRoundOfAStepIsOneActAcrossThePersonsViews`
+  - `internal/assistant.TestTheChatsChoiceNeverSavesAKey`
+  - `internal/assistant/plan.TestLetAskCrewletDoItPressesTheStepUnderWay`
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a press asked in the chat runs the refuted step once, in one view`)
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased

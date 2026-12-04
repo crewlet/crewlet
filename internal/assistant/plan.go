@@ -216,13 +216,7 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 		refuse = func(st assistantdomain.PlanState) error {
 			return staleRevision(seen, max(st.Revision, latest.Revision))
 		}
-		apply = func(st *assistantdomain.PlanState) {
-			plan.Choose(st, mode, seen)
-			// COUNTED ON THE STEP UNDER WAY, so every tab takes it up.
-			if cur, ok := plan.Current(built); ok && mode == wire.PlanAuto {
-				plan.Press(st, cur.ID)
-			}
-		}
+		apply = func(st *assistantdomain.PlanState) { plan.Choose(built, st, mode, seen) }
 	case PlanResumeStep:
 		refuse = stale
 		apply = func(st *assistantdomain.PlanState) { plan.Press(st, step) }
@@ -371,12 +365,19 @@ func chatRefusal(move PlanMove, built wire.PlanCard, t assistantdomain.Transcrip
 	browsable := slices.ContainsFunc(built.Steps, func(s wire.PlanStep) bool { return s.Browser != nil })
 	switch move {
 	case PlanChooseMode:
+		cur, current := plan.Current(built)
 		switch {
 		case mode == wire.PlanAuto && built.Mode == wire.PlanAuto:
 			return fmt.Errorf("%w: the person already chose “%s”; to work the current step again, "+
 				"make the resume move on it", ErrPlanStep, wire.PlanLabelAuto)
 		case mode == wire.PlanAuto && browsable && !c.desktop:
 			return fmt.Errorf("%w: %s", ErrPlanStep, fromWeb)
+		case mode == wire.PlanAuto && current && plan.KeyIdentity(built, cur.ID) != nil:
+			// THE CHOICE PRESSES THE STEP UNDER WAY ([plan.Choose]), and a key's
+			// save is the person's own press in the view, as a resume's is.
+			return fmt.Errorf("%w: %q saves a key, a credential that only the person's own press on "+
+				"the card saves, so “%s” is theirs to press there; name that press and why in one "+
+				"sentence", ErrPlanStep, cur.Title, wire.PlanLabelAuto)
 		}
 	case PlanResumeStep:
 		cur, ok := plan.Current(built)

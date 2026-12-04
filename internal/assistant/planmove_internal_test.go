@@ -125,3 +125,34 @@ func TestAMoveIsRefusedOnTheOriginTheTurnsRowRecords(t *testing.T) {
 		}
 	}
 }
+
+// LET ASK CREWLET DO IT FROM THE CHAT NEVER SAVES A KEY (ADR-0186): the
+// choice presses the step under way, and a key's save is the person's own
+// press in the view, so where the current step saves one the chat's choice is
+// refused naming that press, as a resume of it is; elsewhere it is made.
+// Mutation: drop the key check from the mode move, and this fails.
+func TestTheChatsChoiceNeverSavesAKey(t *testing.T) {
+	t.Parallel()
+	download := wire.PlanStep{ID: "download", State: wire.PlanDone, Kind: wire.PlanOutside,
+		Browser: &wire.PlanBrowser{Sites: []string{"appstoreconnect.apple.com"}, Upload: "key",
+			Identity: &wire.PlanBrowserIdentity{Agent: "SRE", LaneName: "App Store Connect"}}}
+	for name, c := range map[string]struct {
+		current wire.PlanStep
+		want    string
+	}{
+		"a key's save": {current: wire.PlanStep{ID: "key", Title: "Save the key", State: wire.PlanNext,
+			Kind: wire.PlanHandOff}, want: "saves a key"},
+		"another step": {current: wire.PlanStep{ID: "other", Title: "Invite", State: wire.PlanNext,
+			Kind: wire.PlanOutside}},
+	} {
+		built := wire.PlanCard{Mode: wire.PlanGuide, Steps: []wire.PlanStep{download, c.current}}
+		err := chatRefusal(PlanChooseMode, built, assistantdomain.Transcript{}, "", wire.PlanAuto,
+			chatMove{desktop: true})
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: refused %v, want the choice made", name, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: answered %v, want refused with %q", name, err, c.want)
+		}
+	}
+}

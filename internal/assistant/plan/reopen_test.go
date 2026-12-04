@@ -13,6 +13,37 @@ import (
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
+// LET ASK CREWLET DO IT PRESSES THE STEP UNDER WAY (ADR-0186): the choice
+// lifts every hold and claim and counts a press on the current step, so a
+// view that held it for the person's press takes it up whoever chose,
+// while Walk me through it presses nothing. Mutation: drop the press from
+// [plan.Choose], or press on the guided choice, and this fails.
+func TestLetAskCrewletDoItPressesTheStepUnderWay(t *testing.T) {
+	t.Parallel()
+	card := wire.PlanCard{Steps: []wire.PlanStep{{ID: "done", State: wire.PlanDone},
+		{ID: "held", State: wire.PlanNext, AwaitsPress: true}, {ID: "later", State: wire.PlanWaiting}}}
+	held := func() assistantdomain.PlanState {
+		return assistantdomain.PlanState{AwaitPress: []string{"held", "later"},
+			Claims:  map[string]wire.PlanClaim{"held": {Act: wire.PlanActBrowser, Tab: "t"}},
+			Presses: map[string]int{"held": 2}}
+	}
+	st := held()
+	plan.Choose(card, &st, wire.PlanAuto, 3)
+	if st.Mode != wire.PlanAuto || st.Proceeded != 3 || len(st.AwaitPress) != 0 || len(st.Claims) != 0 {
+		t.Errorf("Let Ask Crewlet do it left %+v, want every hold and claim lifted on revision 3", st)
+	}
+	if st.Presses["held"] != 3 || st.Presses["later"] != 0 {
+		t.Errorf("Let Ask Crewlet do it counted presses %v, want one more on the step under way alone",
+			st.Presses)
+	}
+	guided := held()
+	plan.Choose(card, &guided, wire.PlanGuide, 3)
+	if guided.Presses["held"] != 2 || len(guided.AwaitPress) != 2 {
+		t.Errorf("Walk me through it left presses %v and holds %v, want both as they were", guided.Presses,
+			guided.AwaitPress)
+	}
+}
+
 // A REOPEN CLEARS ONLY WHAT THE PLAN RECORDED, FROM THE STEP ON: the steps
 // before it keep theirs, the person's skips stay, a change still waiting on
 // the person keeps its proposal (its card stays approvable, and no second one

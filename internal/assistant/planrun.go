@@ -56,7 +56,7 @@ func (s *surface) startRun(ctx context.Context, card wire.PlanCard) (assistantdo
 			if st.Mode != "" || st.Stopped {
 				return fmt.Errorf("%w: the plan was moved already", ErrPlanStep)
 			}
-			plan.Choose(st, wire.PlanAuto, card.Revision)
+			plan.Choose(card, st, wire.PlanAuto, card.Revision)
 			kept := plan.CloneState(*st)
 			stored = &kept
 			return nil
