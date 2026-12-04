@@ -725,6 +725,17 @@ func (s *Store) WithdrawProposal(_ context.Context, w assistant.Write, id uuid.U
 	return nil
 }
 
+// Settle moves proposal id to state as its approval's execution would, for
+// a suite about what a settled proposal means to a later turn.
+func (s *Store) Settle(id uuid.UUID, state wire.ProposalState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.proposals[id]; ok {
+		p.State, p.SettledAt = state, s.now().UTC()
+		s.proposals[id] = p
+	}
+}
+
 // Repark replaces a parked turn's stored loop, for a suite about a loop this
 // build cannot take back up.
 func (s *Store) Repark(turn uuid.UUID, raw []byte) {

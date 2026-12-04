@@ -195,6 +195,11 @@ func Allowed(from, to wire.ProposalState) bool {
 // Expired reports whether a proposal expiring at expires has expired at now.
 func Expired(expires, now time.Time) bool { return !now.Before(expires) }
 
+// Within reports whether p is still within its lifetime ([TTL]) at now,
+// whatever its state: an applied proposal's lifetime is how long its change
+// counts as just made.
+func Within(p assistantdomain.Proposal, now time.Time) bool { return !Expired(p.ExpiresAt, now) }
+
 // StateNow is the state a stored proposal is in at now, with the two states
 // nobody records the instant they become true decided here: a proposed
 // proposal past its expiry is expired, and an approved or executing SERVER

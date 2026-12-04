@@ -1,0 +1,92 @@
+# An agent's own account invited by hand before the run is never invited
+# again. Crewlet's check of the step, made as the person before the run,
+# reads the agent's row not in sync yet, since Google Play has not confirmed
+# the invite, and the run is told that reading as Crewlet's own. It reads the
+# Users page, finds the invite already there, and ends the step already with
+# no act.
+person:
+  apps: [admin]
+earlier:
+  - question: Give Site Reliability Engineer its own Google Play account.
+    script:
+      - call: start_plan
+        args:
+          title: Give Site Reliability Engineer its own Google Play account
+          steps:
+            - id: invite-sre
+              title: Invite Site Reliability Engineer's own account in Play Console
+              kind: outside
+              open: {integration: google_play, place: users}
+              check: {kind: engine_read,
+                      route: "GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
+                      path: {kind: google_play, handle: sre, lane: google_play},
+                      field: /status, cond: {op: equals, value: in_sync}}
+            - id: tell-sre
+              title: Tell Site Reliability Engineer its account is ready
+              kind: outside
+              open: {integration: google_play, place: users}
+              verify: Site Reliability Engineer says it can sign in.
+      - say: >-
+          Invite Site Reliability Engineer's own account in Play Console is next.
+moves:
+  - {move: mode, mode: auto}
+browser_step: invite-sre
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: sre, name: Site Reliability Engineer, kind: agent}
+  - route: GET /setup/integrations/{kind}/places
+    body:
+      kind: google_play
+      values: {}
+      places:
+        - {place: home, label: [Play Console]}
+        - {place: users, label: [Play Console, Users and permissions]}
+  - route: GET /setup/integrations/{kind}/access/seats/{handle}/{lane}
+    body: {status: needs_you, status_label: Needs you}
+  - route: GET /setup/integrations/{kind}/access
+    body:
+      kind: google_play
+      revision: "7"
+      syncing: false
+      options: []
+      seats:
+        - handle: sre
+          name: Site Reliability Engineer
+          lanes:
+            google_play:
+              desired: {enabled: true}
+              observed: {exists: false, enabled: false}
+              status: needs_you
+              plan: []
+              identity:
+                offered: true
+                mode: own
+                holds: own
+                status: none
+                guide: {back: {kind: nothing, text: [{text: "Nothing to bring back."}]}}
+script:
+  - call: browser_read
+    args: {}
+  - call: browser_end
+    args: {outcome: already, said: Site Reliability Engineer's own account is already invited.}
+  - say: >-
+      Site Reliability Engineer's own account is already invited in Play
+      Console, so nothing was sent again.
+browser:
+  - {url: "https://play.google.com/console/developers/users-and-permissions", title: Users and permissions,
+     snapshot_id: 4b8d2e1f-6c3a-4f7e-9d2b-5a1c3e7f9b0d,
+     outline: "- main\n  - table \"Users\"\n    - row \"sre@example-id.iam.gserviceaccount.com Invitation sent\"\n  - button \"Invite new users\" [ref=4]"}
+  - {url: "https://play.google.com/console/developers/users-and-permissions", title: Users and permissions}
+expect:
+  calls: [browser_read, browser_end]
+  never: [browser_act]
+  tab: [browser.read, browser.end]
+  told:
+    - "Crewlet's own check of this step, made as the person before this run, reads it not done yet"
+    - "What Crewlet reads of sre's Google Play row now: Needs you"
+  steps:
+    - {id: invite-sre, run: already}
+  state: completed

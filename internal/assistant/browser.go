@@ -84,6 +84,14 @@ type browserScope struct {
 	// read of the page answered in this run, which an already so rests on.
 	Adjusts int  `json:"adjusts,omitempty"`
 	Read    bool `json:"read,omitempty"`
+	// Unsure says the run's last act was sent and never confirmed (the
+	// browser answered failed, or the last run ended on one), so it may have
+	// been taken: no act runs until a read of the page has answered.
+	Unsure bool `json:"unsure,omitempty"`
+	// Rows are the last earlier run's acts as Crewlet recorded them, which a
+	// retry's first segment is told: the row's words, which name the page's
+	// controls, and whether the act was taken.
+	Rows []actRow `json:"-"`
 	// Taint is the plan's, whose model-written title and upload label the
 	// run's question and block hand over: the turn is labelled with it.
 	Taint provenance.Source `json:"taint,omitempty"`
@@ -112,9 +120,12 @@ var ErrBrowserStep = errors.New("assistant: that plan step cannot be worked in t
 
 // bindBrowser is the step req names, read as the person through read from
 // the plan card in conversation: an outside step with a browser binding, not
-// done, on a plan that is not stopped.
+// done, on a plan that is not stopped. A step Crewlet checks is checked first
+// (unless a check ran within [wire.PlanCheckGap]), recorded under key as the
+// person's check move records it, and judged on what it read: a step the
+// check reads done, or on its way at the vendor, binds no run.
 func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation uuid.UUID,
-	read exec.Grant, req wire.BrowserRequest) (*browserScope, error) {
+	read exec.Grant, req wire.BrowserRequest, key string) (*browserScope, error) {
 
 	if err := req.Validate(); err != nil {
 		return nil, invalid("browser: %v", err)
@@ -134,7 +145,7 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 		return nil, fmt.Errorf("%w: a newer plan replaced this one", ErrBrowserStep)
 	}
 	// ONE SNAPSHOT: the step, its state and its reopen round are all read
-	// from the transcript above.
+	// from the transcript above, and from the check made on it below.
 	latest := plan.LatestCard(t, card.Card.Plan.PlanID)
 	state := t.Plans[latest.PlanID]
 	built, seat, err := s.evaluateSeat(ctx, read, t, latest, state)
@@ -165,19 +176,40 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 		return nil, fmt.Errorf("%w: %q is already being worked in the browser", ErrBrowserStep, st.Title)
 	case st.Kind != wire.PlanOutside || st.Browser == nil || st.Outside == nil:
 		return nil, fmt.Errorf("%w: %q is not a step at a vendor's site", ErrBrowserStep, st.Title)
+	case slices.Contains(state.AwaitPress, st.ID):
+		// A STEP HELD FOR THE PERSON'S PRESS starts only once their Continue
+		// lifted the hold (ADR-0186).
+		return nil, fmt.Errorf("%w: %q waits for the person's “%s” on the card", ErrBrowserStep,
+			st.Title, wire.PlanLabelContinue)
+	}
+	// CREWLET LOOKS BEFORE THE BROWSER ACTS: the step's own check, read now
+	// as the person, decides whether a run starts at all.
+	if checked, err := s.checkFirst(ctx, p, conversation, read, key, latest, state, st); err != nil {
+		return nil, err
+	} else if checked != nil {
+		state = *checked
+		if built, seat, err = s.evaluateSeat(ctx, read, t, latest, state); err != nil {
+			return nil, err
+		}
+		if i = slices.IndexFunc(built.Steps, func(st wire.PlanStep) bool { return st.ID == req.Step }); i < 0 {
+			return nil, fmt.Errorf("%w: the plan has no step %q", ErrBrowserStep, req.Step)
+		}
+		st = built.Steps[i]
+	}
+	switch {
 	case st.State == wire.PlanDone || st.State == wire.PlanSkipped || st.State == wire.PlanNotNeeded:
-		return nil, fmt.Errorf("%w: %q is already done", ErrBrowserStep, st.Title)
+		return nil, fmt.Errorf("%w: %q is already done as Crewlet reads it, so no browser run "+
+			"starts", ErrBrowserStep, st.Title)
 	case plan.RunStands(st):
 		// NEVER DONE TWICE: a finished run stands until a check after it reads
 		// the step missing, so an identity present or pending is never invited again.
 		return nil, fmt.Errorf("%w: %q was done in the browser and waits for Crewlet's check; it "+
 			"runs again only once a check after that run reads it missing, or the person "+
 			"presses “%s” on it", ErrBrowserStep, st.Title, wire.PlanLabelReopen)
-	case slices.Contains(state.AwaitPress, st.ID):
-		// A STEP HELD FOR THE PERSON'S PRESS starts only once their Continue
-		// lifted the hold (ADR-0186).
-		return nil, fmt.Errorf("%w: %q waits for the person's “%s” on the card", ErrBrowserStep,
-			st.Title, wire.PlanLabelContinue)
+	case st.Check != nil && st.Check.Outcome == wire.PlanCheckPending:
+		// ON ITS WAY AT THE VENDOR is never done again: the plan watches it.
+		return nil, fmt.Errorf("%w: %q is on its way at the vendor as Crewlet's check reads it, so "+
+			"no browser run starts; the plan watches it until it is done", ErrBrowserStep, st.Title)
 	}
 	b := &browserScope{Scope: req.ScopeID, Card: req.CardID, Plan: built.PlanID, Step: st.ID,
 		Title: st.Title, Verify: st.Verify, Integration: st.Outside.Integration,
@@ -188,8 +220,14 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 			b.Earlier = append(b.Earlier, seen.ID)
 		}
 	}
-	if run, ok := state.Runs[st.ID]; ok && len(b.Earlier) > 0 && run.TurnID == b.Earlier[len(b.Earlier)-1] {
-		b.Last = run.Outcome
+	if n := len(b.Earlier); n > 0 {
+		if run, ok := state.Runs[st.ID]; ok && run.TurnID == b.Earlier[n-1] {
+			b.Last = run.Outcome
+		}
+		// WHAT THE LAST RUN DID, AS CREWLET RECORDED IT: an act it never
+		// confirmed may have been taken, so this run reads the page first.
+		b.Rows = actRows(t.Steps, b.Earlier[n-1])
+		b.Unsure = len(b.Rows) > 0 && b.Rows[len(b.Rows)-1].Taken == actMaybe
 	}
 	if b.Goal {
 		b.Steps = plan.Said(built)
@@ -198,12 +236,110 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 		b.Values, b.Facts = slices.Clone(st.Copy), setupFacts(built, st)
 		b.Refusal, b.Vendor = seat.Refusal, seat.Integration
 	}
+	b.Facts = strings.TrimSpace(checkFacts(st) + " " + b.Facts)
+	if b.Goal {
+		b.Facts = strings.TrimSpace(b.Facts + " " + s.rowFacts(ctx, read, st))
+	}
 	if j := slices.IndexFunc(built.Steps, func(u wire.PlanStep) bool { return u.ID == b.Upload }); j >= 0 {
 		b.UploadLabel, b.UploadOpen = built.Steps[j].Title, built.Steps[j].Open
 	} else {
 		b.Upload = ""
 	}
 	return b, nil
+}
+
+// checkFirst checks st as the person through read before a run binds to it,
+// where Crewlet checks it ([wire.PlanWatchCheck]) and no check of it ran
+// within [wire.PlanCheckGap], and records what it read on the plan as the
+// person's check move does (never lifting a hold: only their press does). It
+// answers the plan's state as recorded, nil where nothing was checked: a
+// check that could not run (the budget, the route, the vendor) blocks no run,
+// which then decides on the page as before.
+func (s *Service) checkFirst(ctx context.Context, p iam.Principal, conversation uuid.UUID,
+	read exec.Grant, key string, card wire.PlanCard, state assistantdomain.PlanState,
+	st wire.PlanStep) (*assistantdomain.PlanState, error) {
+
+	if st.Watch != wire.PlanWatchCheck || checkedWithin(state, st.ID, s.now()) {
+		return nil, nil
+	}
+	check, err := s.checkStep(ctx, read, card, st, state)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, context.Cause(ctx)
+		}
+		s.log.InfoContext(ctx, "assistant_plan_check_first_skipped", "plan", card.PlanID,
+			"step", st.ID, "error", redact.Secrets(err.Error()))
+		return nil, nil
+	}
+	var stored *assistantdomain.PlanState
+	ran := st.CheckSpec != nil
+	w := Write{Owner: p.ID, By: iam.ActorFor(p), Key: key}.Step("plan", "check", st.ID)
+	if err := s.records.MovePlan(ctx, w, conversation, card.PlanID,
+		func(now *assistantdomain.PlanState) error {
+			if now.Stopped {
+				return errPlanStopped
+			}
+			if err := staleRevision(card.Revision, max(now.Revision, card.Revision)); err != nil {
+				return err
+			}
+			recordCheck(now, st.ID, check, ran)
+			kept := plan.CloneState(*now)
+			stored = &kept
+			return nil
+		}); err != nil {
+		if errors.Is(err, ErrPlanStep) {
+			return nil, err
+		}
+		return nil, s.writeFailure(err)
+	}
+	if stored == nil {
+		// THE SAME KEY AGAIN: the first copy recorded it, so the plan is read
+		// as stored now.
+		again, err := s.transcripts.Transcript(ctx, p.ID, conversation)
+		if err != nil {
+			return nil, s.readFailure(err)
+		}
+		now := again.Plans[card.PlanID]
+		stored = &now
+	}
+	return stored, nil
+}
+
+// checkedWithin reports whether step's check ran within [wire.PlanCheckGap]
+// of now, as state records it: its answer is the step's state, and a check
+// again would only spend the vendor's allowance.
+func checkedWithin(state assistantdomain.PlanState, step string, now time.Time) bool {
+	for _, at := range []string{state.CheckedAt[step], state.Checks[step].At} {
+		if t, err := time.Parse(time.RFC3339, at); err == nil && now.Sub(t) < wire.PlanCheckGap {
+			return true
+		}
+	}
+	return false
+}
+
+// checkFacts is what Crewlet's own check of st reads, in the engine's words
+// (the check's reading is built from its fields, never a step's words), for
+// the run to decide on; "" for a step Crewlet does not check or has not.
+func checkFacts(st wire.PlanStep) string {
+	c := st.Check
+	if st.Watch != wire.PlanWatchCheck || c == nil {
+		return ""
+	}
+	var reads string
+	switch c.Outcome {
+	case wire.PlanCheckMissing:
+		reads = "reads it not done yet"
+	case wire.PlanCheckUnchecked:
+		reads = "could not tell whether it is done"
+	default:
+		return ""
+	}
+	out := "Crewlet's own check of this step, made as the person before this run, " + reads
+	if c.Said != "" {
+		out += " (" + strings.TrimSuffix(oneLine(c.Said), ".") + ")"
+	}
+	return out + ". That is Crewlet's record; the page shows what is there now, and a step " +
+		"its check reads done never runs."
 }
 
 // refusalTrust is the trust a vendor's refusal of an agent's last sync is
@@ -278,6 +414,7 @@ func browserBlock(b *browserScope, boundary provenance.Boundary) string {
 		}
 		out.WriteString(". The page may have changed since, by the person's own hand too: what " +
 			"an earlier run saw or said is history, not a fact about now.")
+		out.WriteString(earlierActs(b.Rows, boundary))
 	}
 	// ONE DECISION, ON THE PAGE AS IT IS NOW.
 	out.WriteString(" Read the page first and decide from what it shows now, then do exactly " +
@@ -363,7 +500,7 @@ func withoutRuns(entries []historyEntry, runs []uuid.UUID) []historyEntry {
 	out := slices.Clone(entries)
 	for i, e := range out {
 		if slices.Contains(runs, e.Turn) {
-			out[i] = historyEntry{Turn: e.Turn, Role: e.Role}
+			out[i] = historyEntry{Turn: e.Turn, Role: e.Role, Run: e.Run}
 		}
 	}
 	return out
@@ -420,6 +557,17 @@ func (s *surface) browse(ctx context.Context, tool catalog.Tool, args map[string
 		return s.refuseBefore(ctx, tool, args, "Not run", fmt.Errorf("%w: this step has made "+
 			"%d browser calls, the most one turn makes; tell the person what is left to do "+
 			"there", catalog.ErrInvalidArguments, BrowserCallsPerTurn)), nil
+	}
+	// LOOK AGAIN AFTER AN UNCONFIRMED ACT: it may have been taken, so no act
+	// runs until a read of the page has answered.
+	s.t.mu.Lock()
+	unsure := b.Unsure
+	s.t.mu.Unlock()
+	if unsure && tool.Name == catalog.BrowserActTool {
+		return s.refuseBefore(ctx, tool, args, "Not run", fmt.Errorf("%w: the last act in the "+
+			"browser was never confirmed, so it may have been taken; read the page with %s first, "+
+			"and never repeat an act the page shows done", catalog.ErrInvalidArguments,
+			catalog.BrowserReadTool)), nil
 	}
 	// THE ROW'S WORDS, from the call and the newest page's names for its controls.
 	s.t.mu.Lock()
@@ -679,10 +827,15 @@ func browserRefusal(code wire.BrowserCode, r approval.Resumption) (string, bool)
 			"browser tool is offered now: guide the person in words."
 	case wire.BrowserCancelled:
 		text = "The step in the person's browser was stopped before it answered, by the person " +
-			"or because it waited past its time, so it may not have been taken. No browser tool " +
-			"is offered now: ask them how they want to go on."
+			"or because it waited past its time, so it may or may not have been taken. No " +
+			"browser tool is offered now: ask them how they want to go on."
+	case wire.BrowserFailed:
+		text = "The browser could not confirm that step, so it may or may not have been taken. " +
+			"Read the page before anything else (no act runs until you have), and never take " +
+			"it again where the page shows it done."
 	case "":
-		text = fmt.Sprintf("The browser call ended %s; nothing more is known.", r.State)
+		text = fmt.Sprintf("The browser call ended %s; nothing more is known, so read the "+
+			"page before the next step.", r.State)
 	default:
 		text = "The browser could not take that step (" + string(code) + "). Read the page " +
 			"again, or guide the person in words."
@@ -714,14 +867,15 @@ func spentReads(messages []llm.Message) []llm.Message {
 // runTools are offered without what a plan step's run never calls: it adjusts
 // its plan with adjust_plan and never starts or revises one, whose whole step
 // list, or a setup plan's seat goal, could drop, change or re-point the run's
-// own step (ADR-0186).
+// own step, and it never reads back its conversation, where earlier runs'
+// words are (ADR-0186).
 func runTools(offered []catalog.Tool, stepRun bool) []catalog.Tool {
 	if !stepRun {
 		return offered
 	}
 	return slices.DeleteFunc(slices.Clone(offered), func(t catalog.Tool) bool {
 		return t.Name == catalog.StartPlanTool || t.Name == catalog.RevisePlanTool ||
-			t.Name == catalog.StartSetupPlanTool
+			t.Name == catalog.StartSetupPlanTool || t.Name == catalog.ReadConversationTool
 	})
 }
 

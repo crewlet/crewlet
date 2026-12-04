@@ -154,9 +154,24 @@
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a seat goal's revised steps are new steps to the runner`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a refuted invite runs once more by itself, then the person is asked, and Try again runs it`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a card drawn again never reads the agent's identity at the vendor again by itself`)
+  - `internal/assistant.TestAStepItsCheckReadsDoneBindsNoBrowserRun`
+  - `internal/assistant.TestARunIsToldWhatCrewletsCheckReadBeforeIt`
+  - `internal/assistant.TestAStepItsCheckReadsOnItsWayBindsNoBrowserRun`
+  - `internal/assistant.TestAnActAfterAFailedActWaitsForARead`
+  - `internal/assistant.TestAnActAfterACancelledActWaitsForARead`
+  - `internal/assistant.TestARetryIsToldWhichOfTheLastRunsActsWereTaken`
+  - `internal/assistant.TestARetryToldItsEarlierActsIsNotDoneWithoutAReadOfItsOwn`
+  - `internal/assistant.TestARetryIsNotToldAnActRefusedBeforeSendingMayHaveBeenTaken`
+  - `internal/assistant/wire.TestTheDashboardBoundsTheAssistantAtTheEnginesLimits`
+  - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a vendor step its check reads is checked before its browser run`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a vendor step its check reads %s is checked before its browser run begins`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`the runner starts its browser run and its question only once the answer under way has ended`)
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`every act that starts an answer waits on one under way, and saving a key does not`)
   - `internal/assistant/plan.TestAConnectionListingTheSameAppsInAnotherOrderKeepsTheSeatsProposal`
+  - `internal/assistant.TestASummaryNeverCarriesARunsConclusion`
+  - `internal/assistant.TestARetryReadsTheLedgerAndNeverTheEarlierRunsWords`
+  - `internal/assistant.TestAPlanStepsRunsLeaveThePersonsExchangesInTheWindow`
+  - `internal/assistant.TestAPlanStepsRunIsNeverOfferedRecall`
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
@@ -244,8 +259,29 @@ the person's say over every risky step there.
   may have changed since; the earlier runs' messages are left blank where
   they stand in its conversation, so what they saw or said is history, not
   a fact about now, and a summary of the conversation's first messages
-  still covers exactly those. A
+  still covers exactly those. No summary ever folds in a run's words, a run
+  is never offered `read_conversation`, and how each earlier run ended
+  reaches it only as the engine recorded it, in the ledger told beside its
+  instruction. A run's messages take none of the history's places for the
+  person's exchanges, so many runs never push the person's words out. A
   retry loosens nothing: what it adds or changes is held as any run's is.
+- **A step is checked before it is worked, and an act is never repeated on
+  a guess.** Before a run binds to an outside step with a check, the engine
+  runs that check as the person, unless one ran within `wire.PlanCheckGap`,
+  and records it; the runner checks such a step before it asks the app for
+  a scope, so a step done since asks the person nothing. A step the check
+  reads done binds no run, and one on its way at the vendor binds none and
+  is watched. Both sides fail the same way: a check that could not read the
+  step lets the run start, which decides on the page, and a check move the
+  engine refuses (the plan moved on or stopped) starts nothing. The run is
+  told what the check read and, on a goal plan, the agent's row as Crewlet
+  reads it, as Crewlet's record; page text never decides that a step is
+  done. An act the browser never confirmed (`failed`, a cancelled step, no
+  report) may have been taken: the run's next act is refused until a read of
+  the page answers, and the step's next run is told the last run's acts from
+  each row's state and browser refusal code, the unconfirmed one marked (an act the engine refused before sending it is not
+  taken) and their control names fenced as the site's at external trust, and
+  acts only once it has read the page.
 - **A step's check is said in words built from its fields.** The engine
   names what a plan's check read in the person's words (`check.Env.Words`),
   never a route's path: an agent's row at an integration by the agent, the
@@ -515,7 +551,9 @@ choice did not cover is held whatever its source.
 **A retry handed the earlier runs' conversation.** A retry read its own
 earlier run's answer as fact: a key that run had made showed revoked, it
 guessed a new one would be revoked too, and it refused. The page is the
-evidence, and the earlier run's words are only what it saw then.
+evidence, and the earlier run's words are only what it saw then. A summary
+that folded those words in, or a read back of the conversation, would hand
+them over again by another road.
 
 **The run's own words until the engine's record comes.** The run's end
 reaches the drawer before the plan read that carries its record, so every

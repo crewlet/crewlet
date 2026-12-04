@@ -220,7 +220,8 @@ func New(d Deps) (*Service, error) {
 const turnRateScope = "assistant.turn"
 
 // offeredTools is what a turn of person may call: the catalogue's offer, or a
-// brief's reads, with the web where the company reads it.
+// brief's reads, with the web where the company reads it and its own
+// conversation's earlier messages.
 func (s *Service) offeredTools(person iam.Principal, acts []string, briefing bool) []catalog.Tool {
 
 	offered := s.catalogue.Offered(person, acts)
@@ -228,7 +229,7 @@ func (s *Service) offeredTools(person iam.Principal, acts []string, briefing boo
 	if briefing {
 		tools = briefTools(offered)
 	} else {
-		tools = s.withWeb(offered)
+		tools = append(s.withWeb(offered), catalog.RecallTool())
 	}
 	return tools
 }
@@ -479,7 +480,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	// and the engine decides the rest (ADR-0186).
 	var browser *browserScope
 	if ts.Browser != nil {
-		if browser, err = s.bindBrowser(ctx, ts.Person, ts.Conversation, ts.Read, *ts.Browser); err != nil {
+		if browser, err = s.bindBrowser(ctx, ts.Person, ts.Conversation, ts.Read, *ts.Browser, ts.Key); err != nil {
 			return wire.TurnAccepted{}, err
 		}
 		input = browserQuestion(browser)
@@ -655,8 +656,8 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	if browser != nil {
 		earlier = withoutRuns(earlier, browser.Earlier)
 	}
-	t.used(historyApps(earlier))
 	summary := summaryOf(history, ts.Person)
+	t.used(historyApps(earlier, summary))
 	if summary != nil {
 		t.used(summary.Apps)
 	}
@@ -674,8 +675,19 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		if browser.Refusal != "" {
 			t.readAnswer(provenance.SourceAPIAnswer, refusalTrust)
 		}
+		// THE LAST RUN'S ROWS NAME THE PAGE'S CONTROLS, fenced as the site's.
+		if len(browser.Rows) > 0 {
+			t.readAnswer(provenance.SourceBrowserPage, earlierActsTrust)
+		}
+	}
+	if c != nil {
+		in.Company, in.Zone = c.Name, c.Location()
+		in.CompanyInstructions = c.Assistant.Instructions
 	}
 	if !briefing {
+		told := ledgerOf(history, ts.Person).told(in.Zone)
+		in.Ledger = told.block
+		t.used(told.apps)
 		var active *wire.PlanCard
 		in.Plan, active = s.planNow(ctx, ts.Read, history, planAsked{desktop: ts.DesktopBrowser,
 			bound: browser != nil, held: ts.HeldFiles})
@@ -692,10 +704,6 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		if offersReopen(active) && t.taint() == "" {
 			tools = append(tools, catalog.ReopenTool())
 		}
-	}
-	if c != nil {
-		in.Company, in.Zone = c.Name, c.Location()
-		in.CompanyInstructions = c.Assistant.Instructions
 	}
 	in.Instructions = s.instructionsOf(ctx, ts.Person)
 	if organization != nil {
@@ -821,6 +829,10 @@ func proposalStates(t assistantdomain.Transcript) map[uuid.UUID]wire.ProposalSta
 func historyEntries(t assistantdomain.Transcript, reader iam.Principal) []historyEntry {
 	summaries := map[uuid.UUID][]string{}
 	apps := map[uuid.UUID][]string{}
+	runs := map[uuid.UUID]bool{}
+	for _, row := range t.Turns {
+		runs[row.ID] = row.Browser != nil
+	}
 	for _, c := range t.Cards {
 		card, visible := cards.Visible(c.Apps, c.Card, reader)
 		if card.Plan != nil {
@@ -841,16 +853,20 @@ func historyEntries(t assistantdomain.Transcript, reader iam.Principal) []histor
 	for _, m := range t.Messages {
 		m = shownMessage(m, reader)
 		out = append(out, historyEntry{Turn: m.Turn, Role: m.Role, Text: m.Text, Cards: summaries[m.ID],
-			Apps: append(slices.Clone(m.Apps), apps[m.ID]...)})
+			Apps: append(slices.Clone(m.Apps), apps[m.ID]...), Run: runs[m.Turn]})
 	}
 	return out
 }
 
-// historyApps are the apps of the history a turn's prompt carries (its last
-// [HistoryMessages] entries): what the turn knows before it reads anything.
-func historyApps(entries []historyEntry) []string {
+// historyApps are the apps of the history a turn's prompt carries past its
+// summary ([historyWindow]): what the turn knows before it reads anything.
+func historyApps(entries []historyEntry, summary *historySummary) []string {
+	from := 0
+	if summary != nil {
+		from = summary.Through
+	}
 	var out []string
-	for _, e := range entries[max(0, len(entries)-HistoryMessages):] {
+	for _, e := range historyWindow(entries, from).Shown {
 		out = append(out, e.Apps...)
 	}
 	return out

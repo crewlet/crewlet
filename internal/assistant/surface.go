@@ -115,7 +115,7 @@ func (s *surface) AnnotationsOf(name string) mcp.Annotations {
 	}
 	switch tool.Kind {
 	case catalog.KindRead, catalog.KindDocs, catalog.KindNavigate, catalog.KindOutside, catalog.KindPlan,
-		catalog.KindBrief:
+		catalog.KindBrief, catalog.KindRecall:
 		return mcp.Annotations{ReadOnly: mcp.Yes, Destructive: mcp.No}
 	}
 	return mcp.Annotations{ReadOnly: mcp.No, Destructive: mcp.No}
@@ -172,6 +172,8 @@ func (s *surface) Execute(ctx context.Context, call llm.ToolCall) (toolloop.Tool
 		return s.answerBrief(ctx, tool, call.Arguments)
 	case catalog.KindBrowser:
 		return s.browse(ctx, tool, call.Arguments)
+	case catalog.KindRecall:
+		return s.recall(ctx, tool, call.Arguments)
 	}
 	return failed(mcp.RefusalInternalError, "This tool cannot be used here."), nil
 }
@@ -420,7 +422,7 @@ func (s *surface) proposeFor(ctx context.Context, tool catalog.Tool, args map[st
 		ctx = plan.WithState(ctx, plan.Latest(t, catalog.Args(args).String("integration")))
 	}
 	preview, err := tool.Preview(ctx, read, s.t.svc.now(), args)
-	if hooks != nil && errors.Is(err, proposal.ErrNoChange) {
+	if errors.Is(err, proposal.ErrNoChange) {
 		return s.alreadySo(ctx, step, hooks, err)
 	}
 	if err == nil && !s.t.onSubject(scope, preview) {
@@ -435,6 +437,14 @@ func (s *surface) proposeFor(ctx context.Context, tool catalog.Tool, args map[st
 	var drafted assistantdomain.NewProposal
 	if err == nil {
 		drafted, err = s.t.draft(tool, scope, preview, pageRevision)
+	}
+	// NEVER THE SAME CHANGE TWICE: a plan step's change is the plan's own to
+	// prepare again (its Do it again), so only a change outside one is held
+	// to this conversation's earlier proposals.
+	if err == nil && scope == wire.ScopeServer && hooks == nil {
+		if err = s.twinOf(ctx, drafted, preview.Creates); errors.Is(err, proposal.ErrNoChange) {
+			return s.alreadySo(ctx, step, nil, err)
+		}
 	}
 	if err == nil {
 		err = s.t.svc.records.CreateProposal(ctx,
@@ -453,6 +463,45 @@ func (s *surface) proposeFor(ctx context.Context, tool catalog.Tool, args map[st
 			"approve it. Nothing has changed yet.", Suspend: true}, nil
 	}
 	return s.unprepared(ctx, step, tool, err)
+}
+
+// twinOf refuses drafted where this conversation holds a proposal of the
+// same change (the same tool, target and request): one still waiting on the
+// person, or whose outcome is not known, is named, and where drafted creates
+// a record ([proposal.Preview.Creates]), one applied within its lifetime is
+// already so. Each is read as it stands now ([proposal.StateNow]), so a card
+// that expired unanswered holds nothing back; an action or a call applied
+// before may rightly be taken again, and is a new card. nil where there is
+// none.
+func (s *surface) twinOf(ctx context.Context, drafted assistantdomain.NewProposal, creates bool) error {
+	t, err := s.t.svc.transcripts.Transcript(ctx, s.t.person.ID, s.t.conversation)
+	if err != nil {
+		return err
+	}
+	now := s.t.svc.now()
+	for _, p := range slices.Backward(t.Proposals) {
+		if p.Scope != wire.ScopeServer || p.Tool != drafted.Tool || p.Path != drafted.Path ||
+			p.RequestDigest != drafted.RequestDigest || p.ID == drafted.Proposal {
+			continue
+		}
+		title := "the same change"
+		if c := p.Card.Proposal; c != nil && c.Title != "" {
+			title = "“" + oneLine(c.Title) + "”"
+		}
+		switch proposal.StateNow(p, now) {
+		case wire.ProposalProposed, wire.ProposalApproved, wire.ProposalExecuting, wire.ProposalApplying,
+			wire.ProposalUnknown:
+			return fmt.Errorf("%w: the same change is already proposed in this conversation as %s, "+
+				"and it waits on the person's decision on its card; point them to it rather than "+
+				"proposing it again", catalog.ErrInvalidArguments, title)
+		case wire.ProposalApplied:
+			if creates && proposal.Within(p, now) {
+				return fmt.Errorf("%w: the person approved %s earlier in this conversation, and "+
+					"it was applied", proposal.ErrNoChange, title)
+			}
+		}
+	}
+	return nil
 }
 
 // unprepared ends a write's step whose change could not be prepared: NO CARD,

@@ -1335,6 +1335,162 @@ test("the plan starts at the person's choice, and Let Ask Crewlet do it starts t
   }
 });
 
+// CHECKED BEFORE ITS RUN (ADR-0186): on a vendor step its own check reads,
+// Let Ask Crewlet do it checks the step before the app is asked for its
+// browser. A step the check reads done starts no run and asks the person
+// nothing; one it reads not done yet, or could not read, starts the run once,
+// after the check, as the engine's own check lets it; a check the engine
+// refuses starts nothing. Mutation: ask the app before the check, start a
+// run on a step the check reads done or on a refused check, or hold one the
+// check could not read, and this fails.
+test.each(["done", "missing", "unchecked", "refused"] as const)(
+  "a vendor step its check reads %s is checked before its browser run begins",
+  async (outcome) => {
+    const { RestError } = await import("~/protocol/rest.ts");
+    const checked = (
+      mode?: "auto" | "guide",
+      read?: "done" | "missing" | "unchecked",
+    ): AssistantPlanCard => ({
+      ...unstarted(),
+      mode,
+      steps: browserPlan.steps.map((s) =>
+        s.id !== "reader"
+          ? s
+          : {
+              ...s,
+              watch: "check",
+              ...(read && {
+                state: read === "done" ? "done" : read === "missing" ? "failed" : s.state,
+                check: { outcome: read, said: "", at: new Date().toISOString() },
+              }),
+            },
+      ),
+    });
+    let now = checked();
+    const order: string[] = [];
+    call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+      order.push(route);
+      if (route === "POST /assistant/cards/{id}/plan/mode") now = checked(body.mode);
+      if (route === "POST /assistant/cards/{id}/plan/check") {
+        if (outcome === "refused") {
+          throw new RestError(
+            409,
+            { error: "plan_moved", message: "The plan moved on." },
+            null,
+            true,
+          );
+        }
+        now = checked("auto", outcome);
+      }
+      return now;
+    });
+    const app = installDesktop(["browser.begin"], (m) => {
+      order.push(m);
+      return { scopeId: SCOPE };
+    });
+    const askInBrowser = vi.fn();
+    try {
+      draw(now, { using: { ...handlers(), askInBrowser } as typeof on });
+      await pressWay(AUTO_WAY);
+      await waitFor(() => expect(order).toContain("POST /assistant/cards/{id}/plan/check"));
+      if (outcome === "refused") {
+        expect(
+          await within(stepItem("Invite the company reader")).findByText(/The plan moved on/),
+        ).toBeTruthy();
+      }
+      if (outcome === "done" || outcome === "refused") {
+        await act(async () => {});
+        expect(app.invoke).not.toHaveBeenCalledWith("browser.begin", expect.anything());
+        expect(askInBrowser).not.toHaveBeenCalled();
+        return;
+      }
+      await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+      const checkAt = order.indexOf("POST /assistant/cards/{id}/plan/check");
+      expect(order.indexOf("browser.begin")).toBeGreaterThan(checkAt);
+      expect(order.filter((r) => r === "browser.begin")).toHaveLength(1);
+      expect(order.filter((r) => r === "POST /assistant/cards/{id}/plan/check")).toHaveLength(1);
+    } finally {
+      removeDesktop();
+    }
+  },
+);
+
+// A CHECK INSIDE THE ENGINE'S GAP IS READ OFF THE PLAN, and only the engine's
+// 429 says one ran ([RestError.unanswered]): after the engine's, the plan is
+// read and the reading on it starts the run; a gateway's is said on the step
+// as who answered, and the plan goes unread and no run starts. Mutation: read
+// the plan after any 429, and the gateway's starts the run; after none, and
+// the engine's starts nothing.
+test.each(["engine", "gateway"] as const)(
+  "a check the %s refuses 429 is read off the plan only where the engine wrote it",
+  async (who) => {
+    const { RestError } = await import("~/protocol/rest.ts");
+    const checked = (mode?: "auto" | "guide", missing = false): AssistantPlanCard => ({
+      ...unstarted(),
+      mode,
+      steps: browserPlan.steps.map((s) =>
+        s.id !== "reader"
+          ? s
+          : {
+              ...s,
+              watch: "check",
+              ...(missing && {
+                state: "failed",
+                check: { outcome: "missing", said: "", at: new Date().toISOString() },
+              }),
+            },
+      ),
+    });
+    let now = checked();
+    const order: string[] = [];
+    call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+      order.push(route);
+      if (route === "POST /assistant/cards/{id}/plan/mode") now = checked(body.mode);
+      if (route === "POST /assistant/cards/{id}/plan/check") {
+        // THE ENGINE'S CHECK WITHIN ITS GAP left its reading on the plan.
+        if (who === "engine") now = checked("auto", true);
+        throw new RestError(
+          429,
+          { error: "step_check_budget", message: "Checked a moment ago." },
+          5,
+          who === "engine",
+        );
+      }
+      return now;
+    });
+    const app = installDesktop(["browser.begin"], (m) => {
+      order.push(m);
+      return { scopeId: SCOPE };
+    });
+    const askInBrowser = vi.fn();
+    const check = "POST /assistant/cards/{id}/plan/check";
+    const read = "GET /assistant/cards/{id}/plan";
+    try {
+      draw(now, { using: { ...handlers(), askInBrowser } as typeof on });
+      await pressWay(AUTO_WAY);
+      await waitFor(() => expect(order).toContain(check));
+      if (who === "engine") {
+        await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+        const readAt = order.indexOf(read, order.indexOf(check));
+        expect(readAt).toBeGreaterThan(order.indexOf(check));
+        expect(order.indexOf("browser.begin")).toBeGreaterThan(readAt);
+        return;
+      }
+      expect(
+        await within(stepItem("Invite the company reader")).findByText(
+          /Something in front of the engine answered 429\./,
+        ),
+      ).toBeTruthy();
+      await act(async () => {});
+      expect(order.indexOf(read, order.indexOf(check))).toBe(-1);
+      expect(app.invoke).not.toHaveBeenCalledWith("browser.begin", expect.anything());
+      expect(askInBrowser).not.toHaveBeenCalled();
+    } finally {
+      removeDesktop();
+    }
+  },
+);
+
 // WALK ME THROUGH IT IS THE PERSON'S OWN HANDS: its press shows the guided
 // steps at once, and nothing starts by itself. Mutation: run the plan
 // whatever the mode, and the browser is asked.

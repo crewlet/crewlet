@@ -2860,6 +2860,9 @@ page:                             # optional: the page chip, as the dashboard se
   screen: spend
   title: Spend
   source_revision: spend@1
+history:                          # optional: the conversation's first messages as stored, the
+  - Should the cap be 600?        #   person's and Ask Crewlet's in turn, before any earlier turn
+  - I would cap it lower.
 earlier:                          # optional: turns asked first, each played from its own
   - question: Show me the plan    #   script whatever -model says, so the question follows
     script:                       #   the same history every time
@@ -2890,7 +2893,7 @@ script:                           # the scripted model's rounds; ignored with -m
     args: {window: week}
   - say: Ada spent the most this week, 51 200 tokens.
 browser:                          # optional: the tab's report of each browser call the turn waits on,
-  - {scope_id: 2b7e0f4c-5d1a-4c3e-9f8b-6a2d1c0e7b31, site: example.com}  # in order, each applied
+  - {scope_id: 2b7e0f4c-5d1a-4c3e-9f8b-6a2d1c0e7b31, site: example.com}  # in order, each applied unless it carries a code
 browser_step: revoke-old          # optional: the turn is this plan step's run in the browser, asking no question
 expect:
   calls: [get_spend]              # tools called, in this order (others may come between)
@@ -2905,6 +2908,7 @@ expect:
   told: ["“Continue”"]            # text the engine tells the model with the question, ignoring case
   heard: [is no longer done]      # text the answers to the turn's calls carry, ignoring case (scripted model only)
   tab: ["browser.request https://example.com", browser.read, browser.act press enter]  # calls sent to the tab, in order
+  unbound: [already done]         # the words the browser_step's run is refused with, ignoring case
   brief:                          # a brief turn's card (mode: brief only)
     needs: [ENG-42, qa]           # the records its rows cite, in order; [] is "Nothing needs you"
     tones: [warning, danger]      # optional: each row's tone, in the same order
@@ -2937,6 +2941,10 @@ expect:
   `internal/assistant/evals`, the harness the engine's suites drive.
 - A request no `answers` entry matches is answered `404 not_found` in the
   engine's error envelope.
+- `history` holds a long conversation without a turn for each exchange. The
+  summary the engine writes of an older stretch in the background is answered
+  with fixed words, never a round of the script or of `-model`, so a case's
+  rounds and tokens are its turns' own.
 - Every `expect` field is optional, but a case with none is refused: a case that
   cannot fail measures nothing.
 - A write the model calls is never sent: it becomes a proposal, as in the
@@ -2956,7 +2964,9 @@ expect:
   stands, the current step's button, where a held file is), so a scripted run
   holds the engine to the facts a correct answer is built from.
 - `browser` stands in for the person's tab and the desktop app: each browser
-  call the turn parks on is reported applied with the next entry, in the
+  call the turn parks on is reported with the next entry, applied, or failed
+  as the tab reports it where the entry carries the browser's `code`
+  (`cancelled`, `failed`), in the
   wire's member names (`scope_id` and `site` for an allowed site,
   `snapshot_id` and `outline` for a read), and the turn resumes. `tab` holds
   the calls sent to the tab, each the bridge call and what it carries: a
@@ -2971,6 +2981,9 @@ expect:
   person's press. An `earlier` entry with a `browser_step` is an earlier run of
   that step, played after `moves` with its own `browser` reports, so a case can
   hold what a retried run is told. Earlier questions come before earlier runs.
+  A step its check reads done, or on its way at the vendor, is refused its run
+  before any turn starts: `unbound` holds the refusal's words, and such a case
+  plays no `script` and reports no `browser` call, with or without `-model`.
 - A `mode: brief` case runs a brief turn (the drawer's "Brief me on this
   page"), whose script ends with an `answer_brief` call. `brief` holds the card
   the engine drew from it, after the engine dropped every row whose record the

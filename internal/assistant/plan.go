@@ -194,17 +194,8 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 		ran := at[i].CheckSpec != nil
 		refuse = stale
 		apply = func(st *assistantdomain.PlanState) {
-			if st.Checks == nil {
-				st.Checks = map[string]wire.PlanCheck{}
-			}
-			st.Checks[step] = check
+			recordCheck(st, step, check, ran)
 			plan.Release(st, step)
-			if ran {
-				if st.CheckedAt == nil {
-					st.CheckedAt = map[string]string{}
-				}
-				st.CheckedAt[step] = check.At
-			}
 		}
 	case PlanReopenStep:
 		if err := reopenRefusal(at[i]); err != nil {
@@ -273,6 +264,21 @@ func (s *Service) movePlan(ctx context.Context, p iam.Principal, card assistantd
 		s.endRuns(ctx, p, t, latest.PlanID, w)
 	}
 	return s.evaluate(ctx, read, t, latest, *stored)
+}
+
+// recordCheck keeps check as step's latest, and when it ran where ran says
+// the step's own check ran (a reopen keeps that, so its gap holds).
+func recordCheck(st *assistantdomain.PlanState, step string, check wire.PlanCheck, ran bool) {
+	if st.Checks == nil {
+		st.Checks = map[string]wire.PlanCheck{}
+	}
+	st.Checks[step] = check
+	if ran {
+		if st.CheckedAt == nil {
+			st.CheckedAt = map[string]string{}
+		}
+		st.CheckedAt[step] = check.At
+	}
 }
 
 // errPlanStopped refuses a move on a stopped plan.
@@ -461,8 +467,8 @@ func (s *Service) checkStep(ctx context.Context, read exec.Grant, card wire.Plan
 	if step.CheckSpec != nil {
 		// THE GAP IS FROM THE LAST CHECK THAT RAN, which a reopen keeps.
 		if at, err := time.Parse(time.RFC3339, state.CheckedAt[step.ID]); err == nil &&
-			s.now().Sub(at) < planCheckGap {
-			return wire.PlanCheck{}, &PlanThrottled{RetryAfter: planCheckGap - s.now().Sub(at)}
+			s.now().Sub(at) < wire.PlanCheckGap {
+			return wire.PlanCheck{}, &PlanThrottled{RetryAfter: wire.PlanCheckGap - s.now().Sub(at)}
 		}
 		return s.runCheck(ctx, read, step)
 	}

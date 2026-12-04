@@ -35,6 +35,10 @@ type Case struct {
 	// names (`source_revision`), read into a [wire.PageContext] and
 	// validated as the turn route validates one.
 	Page map[string]any `yaml:"page"`
+	// History are the conversation's first messages as stored, the person's
+	// and Ask Crewlet's in turn, before any earlier turn: a long history
+	// without playing a turn for each exchange.
+	History []string `yaml:"history"`
 	// Earlier are the conversation's turns before the question, each played
 	// from its own script whatever model the case runs against, so the
 	// question is asked after the same history every time.
@@ -231,6 +235,12 @@ type Expect struct {
 	// `browser.read`, `browser.act type`, `browser.act press Enter`. An entry
 	// matches a call whose words start with it, ignoring case.
 	Tab []string `yaml:"tab"`
+	// Unbound is what the engine says when it refuses the case's
+	// browser_step its run, ignoring case: a step the check made before the
+	// run reads done, or on its way at the vendor, is never worked
+	// (ADR-0186), so no turn starts, and the case plays no script and reports
+	// no browser call. An entry may list alternatives ([Phrase]).
+	Unbound []Phrase `yaml:"unbound"`
 }
 
 // ExpectPlan is what one plan card holds, every part from what the engine
@@ -298,7 +308,7 @@ func (e Expect) empty() bool {
 		len(e.Says) == 0 && len(e.NeverSays) == 0 && e.MaxWords == 0 && len(e.Shows) == 0 &&
 		len(e.NeverShows) == 0 && e.Brief == nil && len(e.Refusals) == 0 && e.Taint == "" && e.PlanTaint == "" &&
 		len(e.Links) == 0 && e.Plan == nil && !e.CheckOffered && !e.NoProseNavigation && len(e.Tab) == 0 &&
-		len(e.Told) == 0 && len(e.Heard) == 0 && len(e.Steps) == 0
+		len(e.Told) == 0 && len(e.Heard) == 0 && len(e.Steps) == 0 && len(e.Unbound) == 0
 }
 
 // LoadSuite reads every `*.yaml` case in dir, in name order, each checked.
@@ -459,6 +469,10 @@ func (c Case) Validate() error {
 	if c.Expect.empty() {
 		fail("expect: the case expects nothing, so it cannot fail")
 	}
+	if len(c.Expect.Unbound) > 0 && (c.BrowserStep == "" || len(c.Script) > 0 || len(c.Browser) > 0) {
+		fail("expect.unbound: only a browser_step is refused its run, and a run refused starts no " +
+			"turn, so the case plays no script and reports no browser call")
+	}
 	if err := c.Instructions.Company.Validate(config.Path{"instructions", "company"}); err != nil {
 		fail("%w", err)
 	}
@@ -484,8 +498,9 @@ func (c Case) Validate() error {
 			fail("answers[%d].status: %d is not an HTTP status", i, a.Status)
 		}
 	}
-	offered := func(tool string) bool { // the web reads the case's company is offered
-		return tool == catalog.FetchWebPageToolName || tool == catalog.SearchWebToolName && c.Search
+	offered := func(tool string) bool { // the web reads and recall the case's turn is offered
+		return tool == catalog.FetchWebPageToolName || tool == catalog.SearchWebToolName && c.Search ||
+			tool == catalog.ReadConversationTool && c.Mode != wire.TurnBrief
 	}
 	rounds := func(member string, script []CaseRound) {
 		for i, r := range script {
@@ -575,7 +590,7 @@ func (c Case) Validate() error {
 	}
 	for field, tools := range map[string][]string{"calls": c.Expect.Calls, "never": c.Expect.Never} {
 		for _, tool := range tools {
-			if !known(tool) && tool != catalog.FetchWebPageToolName && tool != catalog.SearchWebToolName {
+			if !known(tool) && !offered(tool) && tool != catalog.SearchWebToolName {
 				fail("expect.%s: %q is not a catalogue tool", field, tool)
 			}
 		}
