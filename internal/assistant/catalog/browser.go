@@ -41,6 +41,8 @@ const (
 	BrowserHandoffTool = "browser_handoff"
 	BrowserEndTool     = "browser_end"
 	BrowserOpenTool    = "browser_open"
+	BrowserUseTabTool  = "browser_use_tab"
+	BrowserTabsTool    = "browser_tabs"
 )
 
 // OpenURLMaxBytes is the longest address browser_open takes.
@@ -131,6 +133,20 @@ func OpenURL(raw string) (*url.URL, error) {
 		u.Host = ascii
 	}
 	return u, nil
+}
+
+// PublicSite is key, a [HostKey], where it names a public site by the rules
+// [OpenURL] holds an address's host to: never a number, one label, or a local
+// or reserved name. The engine's own host is the caller's to refuse.
+func PublicSite(key string) bool {
+	if key == "" {
+		return false
+	}
+	if _, err := netip.ParseAddr(key); err == nil {
+		return false
+	}
+	_, err := OpenURL("https://" + key + "/")
+	return err == nil
 }
 
 // OpenTool is browser_open: offered on a question asked from the desktop app

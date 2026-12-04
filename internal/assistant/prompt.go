@@ -324,8 +324,10 @@ type promptInput struct {
 	ReadsImages bool
 
 	// Browser is the plan step the turn works in the person's desktop
-	// browser, in the engine's words ([browserBlock]); "" for none.
+	// browser, in the engine's words ([browserBlock]); "" for none. Desktop
+	// is that browser as the person's question found it ([browserNowBlock]).
 	Browser string
+	Desktop string
 	// Plan is the conversation's active plan as it stands now ([Service.planNow]);
 	// "" for none. Ledger is what the engine recorded in the conversation
 	// ([ledger.told]), told beside the question.
@@ -622,6 +624,9 @@ func questionBlock(in promptInput) string {
 	}
 	if in.Browser != "" {
 		question = in.Browser + "\n\n" + question
+	}
+	if in.Desktop != "" {
+		question = in.Desktop + "\n\n" + question
 	}
 	fenced := pageFence(in.Boundary, in.Page)
 	if fenced == "" {

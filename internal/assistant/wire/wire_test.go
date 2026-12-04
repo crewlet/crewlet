@@ -554,3 +554,67 @@ func TestAClaimAndAPlanStepRequestNameOnlyWhatTheEngineKnows(t *testing.T) {
 		}
 	}
 }
+
+// A BROWSER CONTEXT AND A TAB LIST ARE HELD TO THEIR SHAPE: a site is one host,
+// a page rides only beside the readable site it is on and within its bounds,
+// and a report lists at most the browser's cap of tabs, each by its id. A
+// title's line break is folded where it is told, never a refusal of the
+// person's question. Mutation: drop any bound and its case passes.
+func TestABrowserContextAndATabListAreHeldToTheirShape(t *testing.T) {
+	t.Parallel()
+	page := func(url, title, selection string) *wire.BrowserPage {
+		return &wire.BrowserPage{URL: url, Title: title, Selection: selection}
+	}
+	ok := []wire.BrowserContext{
+		{Open: false},
+		{Open: true, Site: "docs.example.com", Working: true},
+		{Open: true, Site: "[::1]"},
+		{Open: true, Site: "docs.example.com", Page: page("https://docs.example.com/a", "A\nB", "x")},
+	}
+	for _, c := range ok {
+		if err := c.Validate(); err != nil {
+			t.Errorf("Validate(%+v) = %v, want nil", c, err)
+		}
+	}
+	long := strings.Repeat("a", wire.BrowserSiteMaxBytes+1)
+	for name, c := range map[string]wire.BrowserContext{
+		"a site with a path":     {Open: true, Site: "docs.example.com/a"},
+		"a site with a user":     {Open: true, Site: "ada@docs.example.com"},
+		"a site with a space":    {Open: true, Site: "docs example.com"},
+		"a site past its bound":  {Open: true, Site: long},
+		"a page with no site":    {Open: true, Page: page("https://docs.example.com/", "", "")},
+		"a page while closed":    {Site: "docs.example.com", Page: page("https://docs.example.com/", "", "")},
+		"a page with no address": {Open: true, Site: "docs.example.com", Page: page("", "T", "")},
+		"an address of two lines": {Open: true, Site: "docs.example.com",
+			Page: page("https://docs.example.com/\nx", "", "")},
+		"an address past its bound": {Open: true, Site: "docs.example.com",
+			Page: page("https://docs.example.com/"+strings.Repeat("a", wire.BrowserPageURLMaxBytes), "", "")},
+		"a title past its bound": {Open: true, Site: "docs.example.com",
+			Page: page("https://docs.example.com/", strings.Repeat("t", wire.PageValueMaxBytes+1), "")},
+		"a selection past its bound": {Open: true, Site: "docs.example.com",
+			Page: page("https://docs.example.com/", "", strings.Repeat("s", wire.BrowserSelectionMaxBytes+1))},
+		"a selection not UTF-8": {Open: true, Site: "docs.example.com",
+			Page: page("https://docs.example.com/", "", "\xff")},
+	} {
+		if err := c.Validate(); !errors.Is(err, wire.ErrInvalid) {
+			t.Errorf("%s: Validate = %v, want ErrInvalid", name, err)
+		}
+	}
+	tab := wire.BrowserTab{ID: uuid.New(), URL: "https://docs.example.com/", Title: "Docs"}
+	if err := (&wire.BrowserReport{Tabs: slices.Repeat([]wire.BrowserTab{tab}, wire.BrowserMaxTabs)}).Validate(); err != nil {
+		t.Errorf("a report of the browser's cap of tabs: %v", err)
+	}
+	nilTab := uuid.Nil
+	for name, r := range map[string]wire.BrowserReport{
+		"past the cap":           {Tabs: slices.Repeat([]wire.BrowserTab{tab}, wire.BrowserMaxTabs+1)},
+		"others past the cap":    {Tabs: []wire.BrowserTab{tab}, OtherTabs: wire.BrowserMaxTabs},
+		"fewer than none others": {OtherTabs: -1},
+		"a tab with no id":       {Tabs: []wire.BrowserTab{{URL: "https://docs.example.com/"}}},
+		"a tab with no address":  {Tabs: []wire.BrowserTab{{ID: uuid.New()}}},
+		"a report naming no tab": {TabID: &nilTab},
+	} {
+		if err := r.Validate(); !errors.Is(err, wire.ErrInvalid) {
+			t.Errorf("%s: Validate = %v, want ErrInvalid", name, err)
+		}
+	}
+}

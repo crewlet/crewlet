@@ -101,6 +101,15 @@ export const ASSISTANT_ACTION_REPORT_LINE_MAX_BYTES = 256;
 export const ASSISTANT_BROWSER_MAX_SITES = 5;
 /** The longest page outline a browser report carries, in bytes; the tab cuts a longer page. */
 export const ASSISTANT_BROWSER_OUTLINE_MAX_BYTES = 16384;
+
+/** The most tabs the desktop browser holds, and a report lists (`wire.BrowserMaxTabs`). */
+export const ASSISTANT_BROWSER_MAX_TABS = 8;
+
+/** The longest page address a question's browser context carries, in bytes (`wire.BrowserPageURLMaxBytes`). */
+export const ASSISTANT_BROWSER_PAGE_URL_MAX_BYTES = 2048;
+
+/** The longest selection a question carries, in bytes (`wire.BrowserSelectionMaxBytes`). */
+export const ASSISTANT_BROWSER_SELECTION_MAX_BYTES = 4096;
 /** The longest downloaded file name a browser report names, in bytes. */
 export const ASSISTANT_BROWSER_FILE_NAME_MAX_BYTES = 255;
 /** The most downloaded file names one browser report carries. */
@@ -308,7 +317,13 @@ type AssistantActionState =
 
 /** A call a browser action makes of the desktop bridge. */
 export type AssistantBrowserCall =
-  "browser.read" | "browser.act" | "browser.handoff" | "browser.end" | "browser.request";
+  | "browser.read"
+  | "browser.act"
+  | "browser.handoff"
+  | "browser.end"
+  | "browser.request"
+  | "browser.useTab"
+  | "browser.tabs";
 
 /** Why the desktop bridge refused a call: its own codes. */
 type AssistantBrowserCode =
@@ -1210,6 +1225,42 @@ export interface AssistantTurnRequest {
   held_files?: AssistantHeldFile[];
   /** The desktop app's browser takes a site Ask Crewlet asks to use (`browser.request`). */
   desktop_open?: boolean;
+  /** The desktop app lets Ask Crewlet ask to work in the page in front (`browser.useTab`). */
+  desktop_use_tab?: boolean;
+  /** The desktop app lists its tabs (`browser.tabs`) and takes a tab on each call. */
+  desktop_tabs?: boolean;
+  /** The desktop browser as the question found it: the site in front, its page behind the chip. */
+  browser_context?: AssistantBrowserContext;
+}
+
+/**
+ * The desktop browser as a question found it. `site` is the host of the tab
+ * in front only while the app lists that tab; `page` rides only while the
+ * person keeps the browser chip on the question.
+ */
+export interface AssistantBrowserContext {
+  open: boolean;
+  site?: string;
+  /** Ask Crewlet works in the browser now. */
+  working?: boolean;
+  page?: AssistantBrowserPage;
+}
+
+/** The page in front the person added: its address with no query or fragment, title and selection. */
+export interface AssistantBrowserPage {
+  url: string;
+  title?: string;
+  selection?: string;
+}
+
+/** A tab on a site the engine may read, as `browser.tabs` listed it. */
+export interface AssistantBrowserTab {
+  tab_id: string;
+  url: string;
+  title?: string;
+  active?: boolean;
+  /** The person opened it: a label only. */
+  person?: boolean;
 }
 
 /** The most files a question reports (`wire.HeldFilesMax`). */
@@ -1314,9 +1365,14 @@ export interface AssistantBrowserReport {
   /** Files the tab holds for the plan's upload step, not yet saved there. */
   ready?: string[];
   downloads?: string[];
-  /** An allowed `browser.request`: the scope the rest of the turn works in, and its one site. */
+  /** An allowed `browser.request` or `browser.useTab`: the scope the rest of the turn works in, and its one site. */
   scope_id?: string;
   site?: string;
+  /** The tab the call worked in, or the one a scope's first page is in. */
+  tab_id?: string;
+  /** `browser.tabs`: the tabs on sites the engine may read, and how many others there are. */
+  tabs?: AssistantBrowserTab[];
+  other_tabs?: number;
 }
 
 /** A page action's state after a report. */

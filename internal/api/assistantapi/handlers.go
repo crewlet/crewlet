@@ -180,7 +180,8 @@ func (s *Surface) ask(w http.ResponseWriter, r *http.Request) {
 		Conversation: conversation, Key: key, Input: body.Input.Text, Page: body.PageContext,
 		Read: grant, Attachments: body.Attachments, Mode: body.Mode, Browser: body.Browser,
 		PlanStep: body.PlanStep, DesktopBrowser: body.DesktopBrowser, HeldFiles: body.HeldFiles,
-		DesktopOpen: body.DesktopOpen, Origin: r.Host})
+		DesktopOpen: body.DesktopOpen, Origin: r.Host, DesktopUseTab: body.DesktopUseTab,
+		DesktopTabs: body.DesktopTabs, BrowserContext: body.BrowserContext})
 	if err != nil {
 		s.failWrite(w, r, key, err)
 		return
