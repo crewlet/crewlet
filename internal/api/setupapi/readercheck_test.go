@@ -1,6 +1,7 @@
 package setupapi_test
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -29,11 +30,12 @@ const googlePlayCompany = `{
 // naming the app to look for, one that lists apps but not the document's
 // reads missing naming it, and one that lists it reads done. A listing that
 // was refused reads missing with the vendor's reason, while one the vendor did
-// not answer, or that was never read, reads unread: a failed read says
-// nothing of the reader, so no step is done again on it, and no run is taken
-// at its word. Mutation: judge by the document's Scope again, and the empty
-// listing reads done; read an unanswered listing as missing, and the plan
-// runs the step again; read it as unchecked, and a run finishes the step.
+// not answer, one never read, or an access read that failed reads unread: a
+// failed read says nothing of the reader, so no step is done again on it, and
+// no run is taken at its word. Mutation: judge by the document's Scope again,
+// and the empty listing reads done; read an unanswered listing or a failed
+// access read as missing, and the plan runs the step again; read either as
+// unchecked, and a run finishes the step.
 func TestTheCompanyReaderIsCheckedByItsOwnListing(t *testing.T) {
 	t.Parallel()
 	const path = "/setup/integrations/google_play/requirements/reader/check"
@@ -45,20 +47,24 @@ func TestTheCompanyReaderIsCheckedByItsOwnListing(t *testing.T) {
 		unanswered bool
 		outcome    string
 		contains   string
+		answerErr  error
 	}{
 		{"an empty listing", nil, true, "", false, "missing",
-			"reaches none of \"com.example.app\" yet, though the listing answered"},
+			"reaches none of \"com.example.app\" yet, though the listing answered", nil},
 		{"a listing without the document's app", []string{"com.example.other"}, true, "", false, "missing",
-			"but not \"com.example.app\""},
+			"but not \"com.example.app\"", nil},
 		{"a listing holding it", []string{"com.example.app", "com.example.other"}, true, "", false, "done",
-			"reaches 2 entries"},
+			"reaches 2 entries", nil},
 		{"a refused listing", nil, false, "Google Play does not let the company reader list your apps yet.",
-			false, "missing", "does not let the company reader"},
+			false, "missing", "does not let the company reader", nil},
 		{"an unanswered listing", nil, false, "Google Play did not answer the listing.", true, "unread",
-			"did not answer"},
-		{"a listing never read", nil, false, "", false, "unread", "could not read"},
+			"did not answer", nil},
+		{"a listing never read", nil, false, "", false, "unread", "could not read", nil},
+		{"an access read that failed", []string{"com.example.app"}, true, "", false, "unread",
+			"could not read what the company reader reaches", errors.New("the ledger did not answer")},
 	} {
 		s := newSurface(t)
+		s.access.answerErr = c.answerErr
 		s.access.options = []seataccess.Options{{Lane: seataccess.LaneGooglePlay, Scoped: true, ScopeLive: c.live,
 			Scope: []string{"com.example.app"}, ScopeDocument: true, ScopeListed: c.listed,
 			ScopeUnlisted: c.unlisted, ScopeUnanswered: c.unanswered}}

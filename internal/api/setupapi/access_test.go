@@ -48,8 +48,9 @@ type fakeAccess struct {
 	// one removed between the tab's read and its save.
 	ghost string
 	// unreadAfterSync fails every answer once a sync was asked, as a store
-	// that stops answering after a save landed.
+	// that stops answering after a save landed; answerErr fails every one.
 	unreadAfterSync bool
+	answerErr       error
 	syncs           []setupapi.AccessSync
 	plans           []seataccess.Draft
 	// handInErr is what HandIn answers; handIns are the seats it was asked
@@ -103,6 +104,9 @@ func (f *fakeAccess) Answer(_ context.Context, q setupapi.AccessQuery) (seatacce
 	defer f.mu.Unlock()
 	if f.unreadAfterSync && len(f.syncs) > 0 {
 		return seataccess.Answer{}, errors.New("the ledger did not answer")
+	}
+	if f.answerErr != nil {
+		return seataccess.Answer{}, f.answerErr
 	}
 	answer := seataccess.Answer{Kind: q.Kind, Revision: q.Revision, Options: f.options}
 	if f.ghost != "" {
