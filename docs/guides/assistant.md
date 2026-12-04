@@ -111,6 +111,16 @@ The integration's **Last check** (`list_integrations`, and the Integrations head
 
 A change to the open screen (a filter, a range, a draft in an open editor) is applied by the page itself and saves nothing. Each screen tells Ask Crewlet what each of its changes takes (the keys a filter writes, the seats and windows Budgets draws, the org builder's operations); a change that does not match is refused before any card, so the person never approves what the screen cannot apply. Such a change goes stale only when what it depends on moves, not when a row's details or another editor opens.
 
+### The page you have in front
+
+Asked from the desktop app, Ask Crewlet knows the site of the browser tab in front (only a site the app lets it read; a page on your computer, your network or Crewlet itself is never named) and whether it is working in the browser now. It does not know the page's address, title or what you selected: select **Add the browser page** under the message box to add them to your question, shown as the **Browser:** chip with the site's name, and `×` to take them off. The chip sends the address without its query or fragment, so nothing you typed into the page or a session's token goes with it; it turns off when the tab in front moves to another site. A page you add is fenced as the site's words, and after it every site Ask Crewlet asks to use is asked about again, even one you always allow.
+
+Ask it to check or work in that page ("check this page", "fix it here") and it asks to work in **that very tab**, where the app asks you in its own area, as for a site. It loads nothing there and never opens the same site again in a new tab. The tab stays yours; Ask Crewlet works only in its site, and a link or a form that leaves it is stopped and handed to you.
+
+### Several tabs
+
+In a run, Ask Crewlet may list the tabs open on sites it may use, each by a short name (t1 to t8, the app's limit), and read in one while it types in another: "copy the invoice number from the billing site into the refund form". Tabs on other sites are only counted. A value it read on one site and types on another is shown to you with that site before it is typed, unless you chose **Allow all**.
+
 ### What it sees of the screen
 
 Each question carries an outline of what the screen shows, read from the page's accessibility tree so every screen has one: an open dialog first, then headings and named sections, each field's label and kind and whether it is required, filled or empty, disabled or showing an error, the buttons and links, the tabs and steps with the current one, and the notices. It never carries what a field holds, the text of a password or key field, or anything inside an element marked `data-assistant-private`, and it stops at 8 KiB, saying `trimmed`. It reaches the model with the rest of the page context, as data about the screen and never as instructions, and removing the page chip sends neither.

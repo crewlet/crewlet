@@ -187,6 +187,16 @@
 // rest of the turn (openedScope) under a plan step's rules, with no plan to
 // record on.
 //
+// A desktop question's browser context (admitBrowser) names the site in front
+// as a HostKey, never a local, numeric or own host; the page the person's
+// chip adds is bare of query and fragment, fenced at external trust, and
+// taints the turn from its first round. browser_use_tab asks for the tab in
+// front on browser_open's terms with no address (usedTab binds only a public,
+// non-own site). Where the app names its tabs, a run names each by the
+// engine's handle (runTabs, t1 to t8), a value read in another tab carries the
+// engine's record of that read (catalog.InTab), and each tab keeps its newest
+// read across parks (spentReads).
+//
 // # The active plan
 //
 // A conversation's active plan is the plan of its newest plan card

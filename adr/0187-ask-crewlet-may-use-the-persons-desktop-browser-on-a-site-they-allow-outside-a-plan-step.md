@@ -12,6 +12,21 @@
   - `internal/assistant/catalog.TestBrowserOpenOpensOnlyAPublicSite`
   - `internal/assistant/catalog.TestAHostKeyIsTheHostABrowserReads`
   - `internal/assistantdomain.TestAListingReadsABrowserRunAsOneStateUntilItEnds`
+  - `internal/assistant.TestADesktopQuestionKnowsTheSiteInFrontAndNothingOfItsPage`
+  - `internal/assistant.TestASiteInFrontTheEngineNeverUsesIsNeverNamed`
+  - `internal/assistant.TestTheBrowserChipSendsThePageAsTheSitesWordsAndTaintsTheTurn`
+  - `internal/assistant.TestABrowserContextIsHeldToItsShape`
+  - `internal/assistant/wire.TestABrowserContextAndATabListAreHeldToTheirShape`
+  - `internal/assistant.TestBrowserUseTabIsOfferedOnlyFromAnAppThatTakesIt`
+  - `internal/assistant.TestAnAllowedPageInFrontBindsTheRestOfTheTurn`
+  - `internal/assistant.TestAPageInFrontTheEngineNeverUsesBindsNothing`
+  - `internal/assistant.TestAPageInFrontAskedAfterAPagesTextIsMarkedUntrusted`
+  - `internal/assistant.TestATabIsNamedOnlyByAHandleTheEngineGave`
+  - `internal/assistant.TestAValueFromAnotherTabCarriesTheEnginesRecordOfItsRead`
+  - `internal/assistant.TestTheTabCallsAreOfferedOnlyFromAnAppThatNamesTabs`
+  - `internal/assistant.TestEachTabKeepsItsNewestRead`
+  - `internal/assistant.TestAnUnconfirmedActInATabWaitsForAReadOfThatTab`
+  - `internal/assistant.TestARunNamesAtMostTheBrowsersTabs`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -66,6 +81,32 @@ holds for a browser run holds for it.
   with a still the tab took, and what it did, one row per action. It reads as
   one state until it ends, in the drawer and in a conversation's listing.
 
+- **The tab in front, by its site alone.** A question from the desktop app
+  carries `browser_context`: whether its browser is open, whether Ask Crewlet
+  works in it now, and the site of the tab in front, which the app names only
+  while this engine may read that site. The engine keys the site as a browser
+  does and tells the model a local, numeric or own host only as the kind of
+  page it is, never by name. The page's address (with no query, fragment or
+  credentials), title and selection ride only while the person keeps the
+  composer's "Browser: site" chip on the question; each passes the secret
+  pass, is fenced at external trust, and the turn has read a page from its
+  first round, so every site it asks for is marked `untrusted`.
+- **Working in the page in front.** `browser_use_tab {why}` is offered where
+  the app takes it (`desktop_use_tab`), on the same terms as `browser_open`.
+  It names no address: the app asks the person to let Ask Crewlet work in the
+  very tab in front (`browser.useTab`), loads nothing in it, and answers with
+  a scope on its site, which binds the turn only on a public site that is not
+  the engine's own. The tab stays the person's.
+- **Several tabs, by the engine's handles.** Where the app names its tabs
+  (`desktop_tabs`), a run is offered `browser_tabs` and names a tab on
+  `browser_read`, `browser_act` and `browser_handoff` by a handle the engine
+  gave it, t1 to t8 (the desktop browser's cap): the engine sends the app's
+  own id, and a handle it never gave is refused before anything is sent. A
+  value typed in one tab that was read in another carries `from`, the source
+  tab and the address of the engine's own record of its read there, and the
+  app asks the person before it is typed. The tab list is fenced as the
+  sites' words, and each tab keeps its newest read across parks.
+
 ## Why the obvious alternatives are wrong
 
 **Only plan steps.** A person in the desktop app who asks to open a site was
@@ -78,6 +119,15 @@ in their own browser; an engine-run browser would need their credentials.
 **A dashboard card to approve each site.** The app asks where the browser is,
 and a card in the drawer would teach the person to approve sites they cannot
 see.
+
+**The whole page in front with every question.** The address, title and
+selection are what the person is looking at, and a question about something
+else has no use for them; the site alone tells the model where the person is,
+and the chip adds the rest when they want it.
+
+**The app's tab ids in the model's hands.** An id a page's text could name
+would let it point a call at another tab; the engine's handles name only the
+tabs the run was shown.
 
 ## What this does not decide
 

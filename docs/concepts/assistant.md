@@ -33,6 +33,8 @@ A brief only reads, as you. Every row names a record read for this brief that yo
 
 **The screen you are on travels with your question.** The chip above the message box (for example "Worklet › Tasks") tells Ask Crewlet your filters, selection and the records shown, by id and never content. Select `×` on the chip to ask without it, **Add this page** to restore it. Each sent message shows the page it carried.
 
+**In the desktop app, the site in front travels too, and nothing more unless you add it.** A question asked there tells Ask Crewlet the site of the browser tab in front, while the app lets it read that site, and whether Ask Crewlet is working in the browser; never a page's address, title or selection. Add those with the **Browser:** chip under the message box, one question at a time. A page you add is the site's words: Ask Crewlet reads it as data and never as an instruction, and asks you again before using any site after it ([the guide](../guides/assistant.md#the-page-you-have-in-front)).
+
 If **Ask** is dimmed, the button says why:
 
 | Reason | What it means |
