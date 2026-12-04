@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -357,12 +358,12 @@ func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 // read its inbox did not take ([ErrNoteUntaken]) or that a run whose tools are
 // closed takes no more ([readNotes]): the pace the bridge's own relay reads a
 // seat's lease again at while it waits for the seat's next holder
-// ([holderRetryCeiling]), because that holder is what serves the session's
+// ([coord.HolderRetryCeiling]), because that holder serves the session's
 // next opening: a node that is going hands its seats on, and an opening that
 // ended was replaced, moved with its seat, or ended with its run, whose route
 // then answers 401. A box's browser relay waits it out; OpenCode's notes
 // plugin reads no Retry-After and pauses on a doubling of its own.
-const askAgainRetry = holderRetryCeiling
+const askAgainRetry = coord.HolderRetryCeiling
 
 func writeNotes(w http.ResponseWriter, notes []SteerNote) {
 	if notes == nil {
