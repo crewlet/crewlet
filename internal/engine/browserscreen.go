@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -19,7 +20,10 @@ import (
 // for its ensure ([sandbox.JobBrowserAsked]), told through the opening once
 // ensure answered ready at or above the floor; a job opened again from a
 // record whose browser relays its screen serves at once
-// ([sandbox.JobBrowserReady]). The one place a job's hub is built.
+// ([sandbox.JobBrowserReady]). Where the node follows its seats' browsers'
+// control ([Engine.browserControls]), the hub asks the job's control, fenced
+// under the session's token, and closes it; closed here if no hub takes it.
+// The one place a job's hub is built.
 func (e *Engine) browserHub(s *mcpbridge.Session, job sandbox.OpenedJob) (*screen.Hub, error) {
 	if job.Browser == "" {
 		return nil, nil
@@ -29,8 +33,23 @@ func (e *Engine) browserHub(s *mcpbridge.Session, job sandbox.OpenedJob) (*scree
 		return nil, fmt.Errorf("the job's launch id %q is no UUID, which its live subject is named by: %w",
 			job.LaunchID, err)
 	}
-	return screen.NewHub(screen.HubOptions{Launch: launch, Turn: s.RunID, Seat: s.Handle,
-		Serving: job.Browser == sandbox.JobBrowserReady, Limits: e.screenLimits, Publisher: e.screenPublisher})
+	opts := screen.HubOptions{Launch: launch, Turn: s.RunID, Seat: s.Handle,
+		Serving: job.Browser == sandbox.JobBrowserReady, Limits: e.screenLimits, Publisher: e.screenPublisher}
+	var held *control.Job
+	if e.browserControls != nil {
+		held, err = e.browserControls.Open(control.JobOptions{Launch: launch, Turn: s.RunID, Seat: s.Handle,
+			Boundary: sessionFence(s.Surface)})
+		if err != nil {
+			return nil, fmt.Errorf("the control of the job's browser: %w", err)
+		}
+		// NEVER A TYPED NIL, which the hub would ask as a control.
+		opts.Control = held
+	}
+	hub, err := screen.NewHub(opts)
+	if err != nil && held != nil {
+		held.Close(false)
+	}
+	return hub, err
 }
 
 // A seat's browser, watched from any node (internal/browser/screen): this node
@@ -53,11 +72,13 @@ func (h heldScreens) Opening(seat uuid.UUID, turn, launch string) (*screen.Hub, 
 // and its followers of the browsers its people watch, for a person here
 // whichever node holds the seat, and makes the node the answerer of the
 // watches and reads of the browsers of the seats it holds, as the incarnation
-// their leases name. Armed with the node's other answerers, after the boot's
+// their leases name, following who controls them where its store offers the
+// control class. Armed with the node's other answerers, after the boot's
 // registrations and before its host claims a seat, so no seat's browser is
 // asked about before this node answers for it. A node with no broker asks and
 // answers nobody; one with no coordination store reads no seat's holder, one
-// with no fleet record follows no run, and one with no bridge holds no hub.
+// with no fleet record follows no run, one with no bridge holds no hub, and
+// one whose store offers no control class serves its hubs no control.
 func (e *Engine) armBrowserScreens(ctx context.Context) error {
 	if e.backends == nil || e.backends.Queue == nil {
 		return nil
@@ -82,6 +103,13 @@ func (e *Engine) armBrowserScreens(ctx context.Context) error {
 	if e.bridge == nil {
 		return nil
 	}
+	if class, ok := e.backends.Coord.(control.Class); ok {
+		controls, err := control.NewControls(ctx, class)
+		if err != nil {
+			return err
+		}
+		e.browserControls = controls
+	}
 	stop, err := screen.ServeViews(ctx, screen.ViewServerOptions{Node: e.id, Owner: e.incarnation,
 		Broker: e.backends.Queue, Wires: e.screenWires, Openings: heldScreens{bridge: e.bridge},
 		Answers: e.answerBudget})
@@ -105,6 +133,15 @@ func (e *Engine) stopBrowserScreens(ctx context.Context) {
 			log.WarnContext(ctx, "executor_browser_view_answerer_not_withdrawn", "error", err)
 		}
 		e.stopViewServe = nil
+	}
+}
+
+// stopBrowserControls ends this node's following of its seats' browsers'
+// control once the seats' release has closed their hubs, waiting for what a
+// run's end handed it while the store is still there.
+func (e *Engine) stopBrowserControls(ctx context.Context) {
+	if e.browserControls != nil {
+		e.browserControls.Close(context.WithoutCancel(ctx))
 	}
 }
 

@@ -158,17 +158,17 @@
 // # A person's hold on the wire
 //
 // A person may take a seat's browser from its agent, under a lease the seat's
-// holder follows. Each poll's answer carries the hold the box is to keep the
-// model off under ([Hold]), null while nobody holds it, and restated on every
-// answer: the job, the lease's epoch, how long past the answer the box keeps
-// it unless restated, and the engine's words to the model. It names no person
-// and no instant of its own: the words do, as the seat's holder renders them,
-// so the box formats nothing a person reads. A poll the holder cannot answer
-// yet, not having read who controls the browser, is [ErrHoldUnread], since a
-// null hold would release one the box keeps. The box's state reports its own
-// word on its hold ([StateHold]): the job and epoch it holds under, and
-// whether it waits for the model's running call, at most [ArmLimit], or holds
-// ([HoldPhase]), a claim like the rest of the state.
+// holder follows (internal/browser/control). Each poll's answer carries the
+// hold the box is to keep the model off under ([Hold]), null while nobody
+// holds it, and restated on every answer: the job, the lease's epoch, how long
+// past the answer the box keeps it unless restated, and the engine's words to
+// the model. It names no person and no instant of its own: the words do, as
+// the seat's holder renders them, so the box formats nothing a person reads. A
+// poll the holder cannot answer yet, not having read who controls the browser,
+// is [ErrHoldUnread], since a null hold would release one the box keeps. The
+// box's state reports its own word on its hold ([StateHold]): the job and
+// epoch it holds under, and whether it waits for the model's running call, at
+// most [ArmLimit], or holds ([HoldPhase]), a claim like the rest of the state.
 //
 // # DevTools only through the artifact render's client
 //

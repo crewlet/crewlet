@@ -174,7 +174,7 @@ func TestOnlyTheIncarnationTheSeatsLeaseNamesAnswersAView(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(waiting.Close)
+		t.Cleanup(func() { waiting.Close(false) })
 		for _, c := range []struct {
 			name    string
 			holder  string

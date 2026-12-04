@@ -324,7 +324,7 @@ func TestTheBoxsScreenReachesTheHubOnlyWhileWatched(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(raw.Close)
+		t.Cleanup(func() { raw.Close(false) })
 		hub := &heardHub{Hub: raw, came: make(chan struct{}, 1)}
 		routes, _, _ := bridged(t, hub)
 		relay := box.Relay(t, routes, crossJob)
@@ -444,7 +444,7 @@ func TestTheBoxsScreenReachesAPersonsStreamAcrossTheFleet(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(raw.Close)
+		t.Cleanup(func() { raw.Close(false) })
 		hub := &heardHub{Hub: raw, came: make(chan struct{}, 1)}
 		routes, bridge, seat := bridged(t, hub)
 		const owner = "node-b:5c1e0d2a-0000-4000-8000-0000000000b2"

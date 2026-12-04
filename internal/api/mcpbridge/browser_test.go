@@ -20,6 +20,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -63,11 +64,12 @@ func quietPublisher(t *testing.T) *screen.Publisher {
 }
 
 // recordedHub is a real hub as its bridge serves it, saying when it holds a
-// poll and counting its closes.
+// poll, counting its closes and keeping what the last said of the run.
 type recordedHub struct {
 	*screen.Hub
-	held   chan struct{}
-	closes atomic.Int32
+	held    chan struct{}
+	closes  atomic.Int32
+	runOver atomic.Bool
 }
 
 // newRecordedHub is a hub of the fixture's job on limits of its own, serving
@@ -79,7 +81,7 @@ func newRecordedHub(t *testing.T, serving bool) *recordedHub {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(hub.Close)
+	t.Cleanup(func() { hub.Close(false) })
 	return &recordedHub{Hub: hub, held: make(chan struct{}, 16)}
 }
 
@@ -91,9 +93,10 @@ func (h *recordedHub) Poll(ctx context.Context, q browser.PollQuery) (browser.Po
 	return answer, moved, err
 }
 
-func (h *recordedHub) Close() {
+func (h *recordedHub) Close(runOver bool) {
 	h.closes.Add(1)
-	h.Hub.Close()
+	h.runOver.Store(runOver)
+	h.Hub.Close(runOver)
 }
 
 // fakeScreen is a serving screen that answers every post and poll with what a
@@ -145,7 +148,7 @@ func (f *fakeScreen) Poll(context.Context, browser.PollQuery) (browser.PollAnswe
 }
 
 func (f *fakeScreen) Answer() (browser.PollAnswer, error) { return f.answers, f.take() }
-func (f *fakeScreen) Close()                              {}
+func (f *fakeScreen) Close(bool)                          {}
 
 // browserFixture is a bridge serving one run whose session holds a browser
 // screen, on every route of the bridge's.
@@ -570,6 +573,44 @@ func TestOnlyAPollOfItsOwnRouteIsHeld(t *testing.T) {
 	}
 }
 
+// openingEnd is one way a browser fixture's opening ends: how, whether its
+// run is over for its box as it does, and the screen of the opening that
+// replaces it, nil for none.
+type openingEnd struct {
+	end     func(t *testing.T, f *browserFixture) *recordedHub
+	runOver bool
+}
+
+// openingEnds is every way an opening ends, by name: the run's end, a
+// relaunch's replacement, a recovery's, and the seat leaving this node.
+var openingEnds = map[string]openingEnd{
+	"the run ends": {func(_ *testing.T, f *browserFixture) *recordedHub {
+		f.bridge.Close("run-1")
+		return nil
+	}, true},
+	"a relaunch replaces it": {func(t *testing.T, f *browserFixture) *recordedHub {
+		next := newRecordedHub(t, false)
+		relaunch := &mcpbridge.Session{RunID: "run-1", Launch: "job-2", Handle: "dev", Role: "Engineer",
+			Surface: f.surface, Ledger: f.ledger, Browser: next}
+		if f.bridge.Open(t.Context(), relaunch) == "" {
+			t.Fatal("the relaunch minted no endpoint")
+		}
+		return next
+	}, true},
+	"a recovery replaces it": {func(t *testing.T, f *browserFixture) *recordedHub {
+		next := newRecordedHub(t, true)
+		f.session.Browser = next
+		if f.bridge.Open(t.Context(), f.session) == "" {
+			t.Fatal("the recovery minted no endpoint")
+		}
+		return next
+	}, false},
+	"the seat leaves": {func(_ *testing.T, f *browserFixture) *recordedHub {
+		f.bridge.ReleaseSeat(seat())
+		return nil
+	}, false},
+}
+
 // EVERY END OF AN OPENING CLOSES ITS SCREEN, once: the run's end, a relaunch's
 // replacement, a recovery's, and the seat leaving this node alike, unlike the
 // note inbox a recovery keeps. An opening of the job again gets a screen of
@@ -580,38 +621,12 @@ func TestOnlyAPollOfItsOwnRouteIsHeld(t *testing.T) {
 // recovery's and the seat's leaving go red.
 func TestEveryEndOfAnOpeningClosesItsBrowser(t *testing.T) {
 	t.Parallel()
-	for name, end := range map[string]func(t *testing.T, f *browserFixture) *recordedHub{
-		"the run ends": func(_ *testing.T, f *browserFixture) *recordedHub {
-			f.bridge.Close("run-1")
-			return nil
-		},
-		"a relaunch replaces it": func(t *testing.T, f *browserFixture) *recordedHub {
-			next := newRecordedHub(t, false)
-			relaunch := &mcpbridge.Session{RunID: "run-1", Launch: "job-2", Handle: "dev", Role: "Engineer",
-				Surface: f.surface, Ledger: f.ledger, Browser: next}
-			if f.bridge.Open(t.Context(), relaunch) == "" {
-				t.Fatal("the relaunch minted no endpoint")
-			}
-			return next
-		},
-		"a recovery replaces it": func(t *testing.T, f *browserFixture) *recordedHub {
-			next := newRecordedHub(t, true)
-			f.session.Browser = next
-			if f.bridge.Open(t.Context(), f.session) == "" {
-				t.Fatal("the recovery minted no endpoint")
-			}
-			return next
-		},
-		"the seat leaves": func(_ *testing.T, f *browserFixture) *recordedHub {
-			f.bridge.ReleaseSeat(seat())
-			return nil
-		},
-	} {
+	for name, way := range openingEnds {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			hub := newRecordedHub(t, true)
 			f := newBrowserFixture(t, hub, nil)
-			next := end(t, f)
+			next := way.end(t, f)
 			if closes := hub.closes.Load(); closes != 1 {
 				t.Errorf("the ended opening's screen was closed %d times, want once", closes)
 			}
@@ -619,6 +634,63 @@ func TestEveryEndOfAnOpeningClosesItsBrowser(t *testing.T) {
 				t.Error("the opening that replaced it closed its own screen")
 			}
 		})
+	}
+}
+
+// AN OPENING'S END TELLS ITS BROWSER WHETHER THE RUN IS OVER: the run's end
+// and a relaunch's replacement close the screen as a run over for its box, so
+// its job's control can end a person's hold on it; a recovery's replacement
+// and the seat leaving close it as a box going on, served next by another
+// opening, so the control leaves the hold to that opening's.
+//
+// Mutation: close every screen as a run over, and the recovery and the seat's
+// leaving end a hold the box still serves.
+func TestAnOpeningsEndTellsItsBrowserWhetherTheRunIsOver(t *testing.T) {
+	t.Parallel()
+	for name, way := range openingEnds {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hub := newRecordedHub(t, true)
+			way.end(t, newBrowserFixture(t, hub, nil))
+			if hub.closes.Load() != 1 || hub.runOver.Load() != way.runOver {
+				t.Errorf("the opening's screen was closed %d times, its run over %v; want once, %v",
+					hub.closes.Load(), hub.runOver.Load(), way.runOver)
+			}
+		})
+	}
+}
+
+// unreadControl is a job's control of its browser that has not read who
+// controls it, and never does.
+type unreadControl struct{}
+
+func (unreadControl) Attach(func())               { /* it never wakes the hub */ }
+func (unreadControl) Poll() (control.Poll, error) { return control.Poll{}, browser.ErrHoldUnread }
+func (unreadControl) Box(*browser.StateHold)      { /* it counts nothing of the box */ }
+func (unreadControl) Close(bool)                  { /* it holds nothing to end */ }
+
+// A POLL BEFORE THE HUB READ ITS LEASE IS ASKED AGAIN IN TWO SECONDS: a job's
+// screen whose control has not read who controls the browser holds the
+// relay's first poll, and at the poll's hold the bridge answers it 503
+// `unavailable` with a Retry-After of 2, the pace a seat's next holder is
+// asked again at, never a 200 stating no hold, which would release a hold the
+// box carries from the seat's last holder.
+//
+// Mutation: answer the unread poll 200, and the relay is told nobody holds it.
+func TestAPollBeforeTheHubReadItsLeaseIsAskedAgainInTwoSeconds(t *testing.T) {
+	t.Parallel()
+	hub, err := screen.NewHub(screen.HubOptions{Launch: uuid.MustParse(browserJob), Turn: "run-1", Seat: "dev",
+		Serving: true, Limits: screen.NewLimits(nil), Publisher: quietPublisher(t), Control: unreadControl{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { hub.Close(false) })
+	f := newBrowserFixture(t, hub, nil)
+	mcpbridge.HoldPollsFor(f.bridge, time.Millisecond)
+	got := pollCall("", 0).to(t.Context(), t, f.server.Client(), f.url)
+	if got.status != http.StatusServiceUnavailable || got.code != "unavailable" || got.retryAfter != "2" {
+		t.Errorf("a poll before the hub read its lease was answered %d %q, Retry-After %q (%s); want 503 "+
+			"unavailable, Retry-After 2", got.status, got.code, got.retryAfter, got.raw)
 	}
 }
 
@@ -717,7 +789,7 @@ func TestAPostIsChargedBeforeItsBodyIsRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(hub.Close)
+	t.Cleanup(func() { hub.Close(false) })
 	f := newBrowserFixture(t, hub, nil)
 	call := browserCall{method: http.MethodPost, verb: "frame", contentType: browser.FrameType, meta: frameHead(1),
 		body: bytes.Repeat([]byte{0xff}, browser.MaxFrameBytes+1)}
