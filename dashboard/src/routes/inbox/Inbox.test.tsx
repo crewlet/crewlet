@@ -34,6 +34,10 @@ import { reloadForTest } from "~/lib/prefs.ts";
 import { LiveSocket, Store, setStepUpConfirmer } from "~/protocol/index.ts";
 import { FrameReadings } from "~/app/Shell.tsx";
 import { healthFrame } from "~/test/health.ts";
+
+/** The host a link names, parsed as the browser parses it, never read off its text. */
+const hostOf = (href: string | null) =>
+  href === null ? null : new URL(href, location.href).hostname;
 import { installScreen } from "~/testing.tsx";
 import { withDerived } from "~/test/org.ts";
 import { settled } from "~/test/settle.ts";
@@ -1295,7 +1299,7 @@ describe("the pane", () => {
     const hrefs = [...pane.querySelectorAll("a")].map((a) => a.getAttribute("href"));
     expect(hrefs).toContain("https://github.com/acme/backend");
     expect(hrefs).toContain("https://github.com/acme/backend/pull/11");
-    expect(hrefs.some((h) => h?.includes("evil.example.net"))).toBe(false);
+    expect(hrefs.map(hostOf)).not.toContain("evil.example.net");
     expect(pane.textContent).toContain("https://evil.example.net/c?q=secret");
     expect(
       screen.getByRole("link", { name: /GP-20 sitemap fix, blocked on this access/ }),
@@ -1426,8 +1430,8 @@ describe("the pane", () => {
     });
     await settle();
     const pane = document.querySelector(".crewlet-reading-pane")!;
-    const button = [...pane.querySelectorAll("a")].find((a) =>
-      a.getAttribute("href")?.startsWith("https://acme.atlassian.net"),
+    const button = [...pane.querySelectorAll("a")].find(
+      (a) => hostOf(a.getAttribute("href")) === "acme.atlassian.net",
     )!;
     expect(button.getAttribute("href")).toBe(
       "https://acme.atlassian.net/wiki/spaces/DES/pages/123",
@@ -3426,7 +3430,7 @@ describe("the pane", () => {
       const hrefs = [...pane().querySelectorAll("a")].map((a) => a.getAttribute("href"));
       expect(hrefs).toContain("https://github.com/acme/backend/pull/11");
       expect(hrefs).toContain("https://github.com/acme/backend/pull/14");
-      expect(hrefs.some((h) => h?.includes("evil.example.net"))).toBe(false);
+      expect(hrefs.map(hostOf)).not.toContain("evil.example.net");
       expect(lead()?.textContent).toContain("https://evil.example.net/c?q=secret");
       const evidence = document.querySelector(".inbox-evidence") as HTMLElement;
       expect(evidence.textContent).toContain("https://evil.example.net/p");

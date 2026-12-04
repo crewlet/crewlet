@@ -29,6 +29,10 @@ import { ACT_ERRORS } from "~/contract/errors.ts";
 import { EXECUTOR_TAIL_POLL_MS } from "~/contract/executor.ts";
 import { RUNS_POLL_MS } from "~/lib/runs.ts";
 import { overflowing } from "~/testing.tsx";
+
+/** The host a link names, parsed as the browser parses it, never read off its text. */
+const hostOf = (href: string | null) =>
+  href === null ? null : new URL(href, location.href).hostname;
 import {
   BridgeLog,
   BridgeSummary,
@@ -929,7 +933,7 @@ test("a parked run's question opens only what the dashboard built", async () => 
     }
     return found;
   });
-  expect(hrefs.filter((href) => href?.includes("evil.example.net"))).toEqual([]);
+  expect(hrefs.map(hostOf)).not.toContain("evil.example.net");
   expect(hrefs).toContain("https://github.com/acme/backend/pull/11");
   expect(dialog.textContent).toContain("https://evil.example.net/c?q=secret");
   expect(dialog.textContent).toContain("https://evil.example.net/r?q=secret");
