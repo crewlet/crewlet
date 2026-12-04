@@ -94,11 +94,15 @@ holds for a browser run holds for it.
   pass, is fenced at external trust, and the turn has read a page from its
   first round, so every site it asks for is marked `untrusted`.
 - **Working in the page in front.** `browser_use_tab {why}` is offered where
-  the app takes it (`desktop_use_tab`), on the same terms as `browser_open`.
-  It names no address: the app asks the person to let Ask Crewlet work in the
-  very tab in front (`browser.useTab`), loads nothing in it, and answers with
-  a scope on its site, which binds the turn only on a public site that is not
-  the engine's own. The tab stays the person's.
+  the app takes it (`desktop_use_tab`), and binds the turn as `browser_open`
+  does. It names no address: the app asks the person to let Ask Crewlet work
+  in the very tab in front (`browser.useTab`), loads nothing in it, and
+  answers with a scope on its site, which binds the turn only on a public site
+  that is not the engine's own. The tab stays the person's: the app asks once
+  for each tab the person opened and each site in it, and after a yes works
+  there without asking again, even on an `untrusted` request, since the
+  person chose that very tab; "Always allow" covers only the tabs Ask Crewlet
+  opens.
 - **Several tabs, by the engine's handles.** Where the app names its tabs
   (`desktop_tabs`), a run is offered `browser_tabs` and names a tab on
   `browser_read`, `browser_act` and `browser_handoff` by a handle the engine
