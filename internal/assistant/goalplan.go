@@ -305,11 +305,8 @@ func (s *surface) recordRevision(ctx context.Context, card wire.PlanCard, change
 // question included, and never a question a card offered them.
 func (s *surface) personSaid(t assistantdomain.Transcript) []string {
 	out := []string{s.t.question}
-	offered := suggestedIn(t.Cards)
-	for _, m := range personsOwn(t) {
-		if m.Role == wire.RoleUser && offered.own(m.Text) {
-			out = append(out, m.Text)
-		}
+	for _, m := range personsOwn(t, suggestedIn(t.Cards)) {
+		out = append(out, m.Text)
 	}
 	return out
 }

@@ -637,7 +637,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	if desktop != nil && desktop.Page != nil {
 		t.readAnswer(provenance.SourceBrowserPage, provenance.TrustExternal)
 	}
-	t.seePerson(personsOwn(history), offered, t.question, ts.Page)
+	t.seePerson(personsOwn(history, offered), t.question, ts.Page)
 	t.brief.on = briefing
 	var chip *wire.PageChip
 	if ts.Page != nil {
@@ -949,12 +949,13 @@ func plansOwnTurns(t assistantdomain.Transcript) map[uuid.UUID]bool {
 	return out
 }
 
-// personsOwn are t's messages but the questions the plan asked
-// ([plansOwnTurns]): what the person wrote, and Ask Crewlet's answers.
-func personsOwn(t assistantdomain.Transcript) []assistantdomain.Message {
+// personsOwn are the messages the person wrote themselves in t: never a
+// question the plan asked in the engine's words ([plansOwnTurns]), nor one a
+// card offered them, which offered names ([suggested]).
+func personsOwn(t assistantdomain.Transcript, offered suggested) []assistantdomain.Message {
 	plans := plansOwnTurns(t)
 	return slices.DeleteFunc(slices.Clone(t.Messages), func(m assistantdomain.Message) bool {
-		return m.Role == wire.RoleUser && plans[m.Turn]
+		return m.Role != wire.RoleUser || plans[m.Turn] || !offered.own(m.Text)
 	})
 }
 

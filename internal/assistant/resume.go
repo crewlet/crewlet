@@ -148,7 +148,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	t.plansOwn = row.Browser != nil || row.Asked != nil
 	if history, historyErr := s.transcripts.Transcript(ctx, person.ID, r.Conversation); historyErr == nil {
 		offered := suggestedIn(history.Cards)
-		t.seePerson(personsOwn(history), offered, "", page)
+		t.seePerson(personsOwn(history, offered), "", page)
 		if !t.plansOwn {
 			t.question = offered.ownQuestion(questionOf(history.Messages, r.Turn))
 		}

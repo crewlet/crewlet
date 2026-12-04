@@ -82,15 +82,11 @@ func (t *turn) seen(raw string) bool {
 }
 
 // seePerson records the addresses the person wrote: their own messages in
-// the conversation (never a question a card offered them), this question, and
-// the page context they sent with it.
-func (t *turn) seePerson(messages []assistantdomain.Message, offered suggested, question string,
-	page *wire.PageContext) {
-
-	for _, m := range messages {
-		if m.Role == wire.RoleUser && offered.own(m.Text) {
-			t.see(addressesIn(m.Text)...)
-		}
+// the conversation ([personsOwn]), this question, and the page context they
+// sent with it.
+func (t *turn) seePerson(own []assistantdomain.Message, question string, page *wire.PageContext) {
+	for _, m := range own {
+		t.see(addressesIn(m.Text)...)
 	}
 	t.see(addressesIn(question)...)
 	if page != nil {
