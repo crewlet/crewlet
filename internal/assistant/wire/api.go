@@ -32,6 +32,9 @@ type TurnRequest struct {
 	// under the scope their click started; its input is empty, because the
 	// engine words the question from the step.
 	Browser *BrowserRequest `json:"browser,omitempty"`
+	// PlanStep asks about one step of a plan the person let Ask Crewlet do,
+	// in the engine's words; its input is empty, as Browser's is.
+	PlanStep *PlanStepRequest `json:"plan_step,omitempty"`
 	// DesktopBrowser says the person asks from the Crewlet desktop app,
 	// whose browser can work a plan's outside step from that step's own
 	// button. It changes the words the model is given, never its tools: a

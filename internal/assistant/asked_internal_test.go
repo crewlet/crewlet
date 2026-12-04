@@ -55,3 +55,29 @@ func TestAResumedTurnKeepsItsOwnQuestion(t *testing.T) {
 		t.Errorf("the resumed turn asks with %q", got)
 	}
 }
+
+// THE ENGINE'S OWN PLAN QUESTIONS NAME NOTHING OF THE PERSON'S (ADR-0186): a
+// browser step's question and each plan step question hold no record a
+// change may target and ask to open no place, whatever the place is called,
+// so a turn they start acts on no subject the person did not name. Mutation:
+// word one with a task key or an open request, and this fails.
+func TestThePlansOwnQuestionsNameNothingOfThePersons(t *testing.T) {
+	t.Parallel()
+	questions := []string{browserQuestion}
+	for _, act := range wire.PlanAsks {
+		q, ok := wire.PlanAskQuestions()[act]
+		if !ok {
+			t.Errorf("the act %s that asks has no question", act)
+		}
+		questions = append(questions, q)
+	}
+	places := []string{"Slack", "Google Cloud", "GitHub", "Inbox", "Settings", "Budgets", "ENG-12"}
+	for _, q := range questions {
+		if got := subjectsOf(q, nil); len(got) > 0 {
+			t.Errorf("%q names the subjects %v", q, got)
+		}
+		if askedToOpen(q, places, true) {
+			t.Errorf("%q asks to open a place", q)
+		}
+	}
+}

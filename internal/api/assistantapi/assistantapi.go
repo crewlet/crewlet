@@ -99,6 +99,8 @@ type Service interface {
 		move assistant.PlanMove, step string, mode wire.PlanMode, key string) (wire.PlanCard, error)
 	ChooseMode(ctx context.Context, p iam.Principal, card assistantdomain.Card, read exec.Grant,
 		mode wire.PlanMode, seen int, key string) (wire.PlanCard, error)
+	ClaimStep(ctx context.Context, p iam.Principal, card assistantdomain.Card, read exec.Grant,
+		move assistant.PlanMove, step string, c wire.PlanClaim, key string) (wire.PlanCard, error)
 }
 
 var _ Service = (*assistant.Service)(nil)

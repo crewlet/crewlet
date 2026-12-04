@@ -11,10 +11,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { TurnView } from "./turn.ts";
+import type { SendRefusal, TurnView } from "./turn.ts";
 import type {
   AssistantCardEvent,
+  AssistantPlanAct,
   AssistantPlanCard,
+  AssistantPlanStep,
+  AssistantPlanStepRequest,
   AssistantProposalCard,
   AssistantStepEvent,
 } from "~/contract/assistant.ts";
@@ -31,13 +34,15 @@ vi.mock("~/protocol/assistant.ts", async (importOriginal) => ({
   call,
 }));
 
-// A TURN OF THE CONVERSATION ENDING, told the way the session tells it.
+// A TURN OF THE CONVERSATION ENDING, and an answer under way in it, told the
+// way the session tells them.
 vi.mock("./session.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./session.ts")>()),
   onTurnDone: (listener: () => void) => {
     turnDone.add(listener);
     return () => turnDone.delete(listener);
   },
+  holdsMessages: () => holding.now,
   useHoldsMessages: () =>
     useSyncExternalStore(
       (listener) => {
@@ -70,6 +75,8 @@ const { bindTurn, holdScope } = await import("~/lib/desktop/scopes.ts");
 const { noteWaiting, resetWaitingForTest } = await import("~/lib/desktop/waiting.ts");
 const { notePageRead, resetPagesForTest } = await import("~/lib/desktop/pages.ts");
 const { reloadRunnerForTest, resetRunnerForTest } = await import("./planRunner.ts");
+const { reloadLeaseForTest, resetLeaseForTest } = await import("./planLease.ts");
+const { RestError: LeaseError } = await import("~/protocol/rest.ts");
 const { AssistantControlContext } = await import("../control.ts");
 const { LayerHost } = await import("@crewlethq/ui");
 const { StepUpHost } = await import("~/app/StepUp.tsx");
@@ -81,6 +88,8 @@ afterEach(() => {
   resetHandoffForTest();
   resetWaitingForTest();
   resetRunnerForTest();
+  resetLeaseForTest();
+  holding.now = false;
   sessionStorage.clear();
   location.hash = "";
 });
@@ -171,10 +180,23 @@ const handlers = () => ({
   prepareAgain: vi.fn(),
   openHere: vi.fn(),
   ask: vi.fn(),
+  askForPlan: vi.fn(async (_: AssistantPlanStepRequest): Promise<SendRefusal | null> => null),
   undo: vi.fn(),
 });
 
 const on = handlers();
+
+/** The engine's refusal of a plan's question, in `sentence`, with `code`. */
+const refusal = (sentence: string, code = "assistant_busy"): SendRefusal => ({
+  code,
+  sentence,
+  hint: null,
+  retryAfterSeconds: null,
+  remedy: null,
+});
+
+/** The id another tab of the person's names itself by in a claim. */
+const OTHER_TAB = "5d0c1b2a-3e4f-4a5b-8c6d-7e8f9a0b1c2d";
 
 const event = (card: AssistantPlanCard, id = "plan-1"): AssistantCardEvent => ({
   card_id: id,
@@ -531,15 +553,21 @@ test("a value the assistant wrote is said to be its own, and the step says how i
   expect(within(step).getByRole("button", { name: "I've done it" })).toBeTruthy();
 });
 
+// THE PERSON'S PREPARE ASKS BY THE STEP IT NAMES, never in words carrying
+// the step's title, which the model wrote. Mutation: word the question, or
+// ask it as the person's own message, and this fails.
 test("a change with no proposal is prepared by asking the assistant", async () => {
   const next = capNext();
   call.mockResolvedValue(next);
   const using = handlers();
   draw(next, { using });
   fireEvent.click(await screen.findByRole("button", { name: "Prepare" }));
-  expect(using.ask).toHaveBeenCalledWith(
-    `Prepare the "Cap the release agent" step of the plan "Set EXPERIMENT_FLAG for acme/web's deploy".`,
-  );
+  expect(using.askForPlan).toHaveBeenCalledWith({
+    card_id: "plan-1",
+    step: "cap",
+    act: "prepare",
+  });
+  expect(using.ask).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
 });
 
@@ -2458,9 +2486,7 @@ test("a change step is prepared once after the choice, and keeps its own buttons
     });
     await pressWay(AUTO_WAY);
     await waitFor(() =>
-      expect(askForPlan).toHaveBeenCalledWith(
-        `Prepare the "Cap the release agent" step of the plan "${plan.title}".`,
-      ),
+      expect(askForPlan).toHaveBeenCalledWith({ card_id: "plan-1", step: "cap", act: "prepare" }),
     );
     expect(
       within(stepItem("Cap the release agent")).getByRole("button", { name: "Prepare" }),
@@ -2475,10 +2501,20 @@ test("a change step is prepared once after the choice, and keeps its own buttons
     cleanup();
     resetRunnerForTest();
 
+    // DRAWN AGAIN, A RELOAD OR ANOTHER TAB, on the plan whose step its claim
+    // says was asked about: it asks nothing more.
     const fresh = vi.fn();
-    draw(done("auto"), {
-      using: { ...handlers(), askForPlan: fresh, askInBrowser: vi.fn() } as typeof on,
-    });
+    const asked = done("auto");
+    draw(
+      {
+        ...asked,
+        proceeded: 1,
+        steps: asked.steps.map((s) =>
+          s.id === "cap" ? { ...s, claim: { act: "prepare" as const, tab: OTHER_TAB } } : s,
+        ),
+      },
+      { using: { ...handlers(), askForPlan: fresh, askInBrowser: vi.fn() } as typeof on },
+    );
     expect(
       await within(stepItem("Cap the release agent")).findByRole("button", { name: "Prepare" }),
     ).toBeTruthy();
@@ -4141,6 +4177,10 @@ test("a Do it again press does not start a step a later revision changed", async
               title: "Invite the second reader",
               state: o.readerDone ? ("next" as const) : ("waiting" as const),
               ...(o.awaits ? { awaits_press: true } : {}),
+              // STARTED BEFORE THIS VIEW: its run is the one Do it again replaces.
+              ...(o.readerDone && o.rev === 1
+                ? { claim: { act: "browser" as const, tab: OTHER_TAB } }
+                : {}),
             },
           ]
         : [s],
@@ -4255,16 +4295,14 @@ test("a setup change step is asked for by the plan's own question, and a refusal
   installDesktop(["browser.begin"]);
   const ask = vi.fn();
   const openHere = vi.fn();
-  const askForPlan = vi.fn(async () => "Ask Crewlet is busy with another question.");
+  const askForPlan = vi.fn(async () => refusal("Ask Crewlet is busy with another question."));
   try {
     draw(now, {
       using: { ...handlers(), ask, openHere, askForPlan, askInBrowser: vi.fn() } as typeof on,
     });
     await pressWay(AUTO_WAY);
     await waitFor(() =>
-      expect(askForPlan).toHaveBeenCalledWith(
-        'Do the "Turn Google Play on" step of the Google Play setup plan.',
-      ),
+      expect(askForPlan).toHaveBeenCalledWith({ card_id: "plan-1", step: "enabled", act: "fill" }),
     );
     expect(ask).not.toHaveBeenCalled();
     expect(openHere).not.toHaveBeenCalled();
@@ -4571,10 +4609,13 @@ test("Prepare on a change step the engine holds lifts the hold before asking", a
     return held;
   });
   const using = handlers();
-  using.ask.mockImplementation(() => order.push("ask"));
+  using.askForPlan.mockImplementation(async () => {
+    order.push("ask");
+    return null;
+  });
   draw(held, { using });
   fireEvent.click(await screen.findByRole("button", { name: "Prepare" }));
-  await waitFor(() => expect(using.ask).toHaveBeenCalledOnce());
+  await waitFor(() => expect(using.askForPlan).toHaveBeenCalledOnce());
   expect(order.filter((r) => r !== "GET /assistant/cards/{id}/plan")).toEqual([
     "POST /assistant/cards/{id}/plan/resume",
     "ask",
@@ -4669,10 +4710,13 @@ test("Prepare on a change a revision added after the choice lifts the hold befor
     return held;
   });
   const using = handlers();
-  using.ask.mockImplementation(() => order.push("ask"));
+  using.askForPlan.mockImplementation(async () => {
+    order.push("ask");
+    return null;
+  });
   draw(held, { using });
   fireEvent.click(await screen.findByRole("button", { name: "Prepare" }));
-  await waitFor(() => expect(using.ask).toHaveBeenCalledOnce());
+  await waitFor(() => expect(using.askForPlan).toHaveBeenCalledOnce());
   expect(order.filter((r) => r !== "GET /assistant/cards/{id}/plan")).toEqual([
     "POST /assistant/cards/{id}/plan/resume",
     "ask",
@@ -5101,9 +5145,11 @@ test("an agent's goal goes on past the setup to its own row, every step worked b
     expect(screen.getByText("SRE is not turned on at Google Play yet.")).toBeTruthy();
     await pressWay(AUTO_WAY);
     await waitFor(() =>
-      expect(askForPlan).toHaveBeenCalledWith(
-        'Prepare the "Turn SRE on at Operate" step of the plan "Set up Google Play for SRE".',
-      ),
+      expect(askForPlan).toHaveBeenCalledWith({
+        card_id: "plan-1",
+        step: SEAT_ON,
+        act: "prepare",
+      }),
     );
     noWord();
 
@@ -5210,9 +5256,11 @@ test("a refuted invite runs once more by itself, then the person is asked, and T
     now = refutedSeat(2, "auto");
     await turnEnds();
     await waitFor(() =>
-      expect(askForPlan).toHaveBeenCalledWith(
-        `The "Invite SRE's own account" step of the plan "Set up Google Play for SRE" was done in my browser, but Crewlet's check since still reads it missing. Ask me one question with the recommended option first for how to go on.`,
-      ),
+      expect(askForPlan).toHaveBeenCalledWith({
+        card_id: "plan-1",
+        step: SEAT_INVITE,
+        act: "missing",
+      }),
     );
     await turnEnds();
     expect(askInBrowser).toHaveBeenCalledOnce();
@@ -5391,5 +5439,569 @@ test("walked through, a step its run did is checked on its own, and only a step 
     ).toBeTruthy();
   } finally {
     removeDesktop();
+  }
+});
+
+/** A claim or release move's body, as the runner sends it. */
+interface ClaimBody {
+  step: string;
+  act: string;
+  round?: string;
+  tab: string;
+}
+
+/** The acts the engine takes a claim on (`wire.PlanActs`); it refuses any other. */
+const ENGINE_ACTS: ReadonlySet<string> = new Set([
+  "browser",
+  "save_key",
+  "prepare",
+  "fill",
+  "ask",
+  "missing",
+  "unconfirmed",
+]);
+
+/**
+ * The engine's plan, arbitrating each step's claim as the engine does: an act
+ * it does not know is refused, and one claim of an act in its round stands
+ * until the person's press clears it.
+ */
+function leaseEngine(
+  start: AssistantPlanCard,
+  moved: (route: string, body: ClaimBody) => AssistantPlanCard | void = () => {},
+) {
+  let now = start;
+  const moves: { route: string; body: ClaimBody }[] = [];
+  const setClaim = (step: string, claim: AssistantPlanStep["claim"]) => {
+    now = {
+      ...now,
+      steps: now.steps.map((s) => {
+        if (s.id !== step) return s;
+        const { claim: _, ...rest } = s;
+        return claim ? { ...rest, claim } : rest;
+      }),
+    };
+  };
+  call.mockImplementation(async (route: string, body: ClaimBody) => {
+    if (route === "POST /assistant/cards/{id}/plan/claim") {
+      moves.push({ route, body });
+      if (!ENGINE_ACTS.has(body.act)) {
+        throw new LeaseError(409, { error: "invalid_input", message: `no act ${body.act}` });
+      }
+      const held = now.steps.find((s) => s.id === body.step)?.claim;
+      if (held && held.act === body.act && (held.round ?? "") === (body.round ?? "")) {
+        throw new LeaseError(409, { error: "invalid_input", message: "already started" });
+      }
+      setClaim(body.step, {
+        act: body.act as AssistantPlanAct,
+        ...(body.round ? { round: body.round } : {}),
+        tab: body.tab,
+      });
+    } else if (route === "POST /assistant/cards/{id}/plan/release") {
+      moves.push({ route, body });
+      setClaim(body.step, undefined);
+    } else if (route === "POST /assistant/cards/{id}/plan/resume") {
+      setClaim(body.step, undefined);
+      now = {
+        ...now,
+        steps: now.steps.map((s) => (s.id === body.step ? { ...s, awaits_press: undefined } : s)),
+      };
+    }
+    now = moved(route, body) ?? now;
+    return now;
+  });
+  return {
+    now: () => now,
+    set: (next: AssistantPlanCard) => {
+      now = next;
+    },
+    claims: () => moves.filter((m) => m.route.endsWith("/claim")).map((m) => m.body),
+    releases: () => moves.filter((m) => m.route.endsWith("/release")).map((m) => m.body),
+  };
+}
+
+/** A reload of the tab: the runner and the lease keep only what the tab stored. */
+function reloadTab() {
+  cleanup();
+  reloadRunnerForTest();
+  reloadLeaseForTest();
+}
+
+// A RELOAD GOES ON WITH THE PLAN, AND NEVER STARTS A STEP TWICE (ADR-0186): a
+// view no press was made in starts the step under way on the choice the
+// engine recorded, claiming it first; reloaded before the run is drawn, it
+// reads the step's claim and starts nothing, offering Continue. Mutation:
+// arm only on a press in this view, or skip the claim, and this fails.
+test("a reload goes on with the plan the person let Ask Crewlet do, and never starts a step twice", async () => {
+  const engine = leaseEngine({ ...browserPlan, mode: "auto", proceeded: 1 });
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const begins = () => app.invoke.mock.calls.filter(([m]) => m === "browser.begin").length;
+  const askInBrowser = vi.fn(async () => null);
+  try {
+    draw(engine.now(), { using: { ...handlers(), askInBrowser } as typeof on });
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+    expect(begins()).toBe(1);
+    expect(engine.claims()).toMatchObject([{ step: "reader", act: "browser" }]);
+
+    reloadTab();
+    draw(engine.now(), { using: { ...handlers(), askInBrowser } as typeof on });
+    expect(
+      await within(stepItem("Invite the company reader")).findByRole("button", {
+        name: "Continue",
+      }),
+    ).toBeTruthy();
+    await act(async () => {});
+    expect(begins()).toBe(1);
+    expect(askInBrowser).toHaveBeenCalledOnce();
+    expect(engine.claims()).toHaveLength(1);
+  } finally {
+    removeDesktop();
+  }
+});
+
+// TWO TABS NEVER BOTH START A STEP (ADR-0186): a second tab drawn on the plan
+// before the first tab's claim reached it claims too, is refused, starts
+// nothing, and says the step was started in another tab, with Continue.
+// Mutation: start the act without its claim, or on a refused one, and the
+// app is asked twice.
+test("two tabs never both start a step: the second is refused its claim and starts nothing", async () => {
+  const before = { ...browserPlan, mode: "auto" as const, proceeded: 1 };
+  const engine = leaseEngine(before);
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const begins = () => app.invoke.mock.calls.filter(([m]) => m === "browser.begin").length;
+  const askInBrowser = vi.fn(async () => null);
+  try {
+    draw(before, { using: { ...handlers(), askInBrowser } as typeof on });
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+
+    // ANOTHER TAB, with its own id, drawn on the plan as it was before.
+    cleanup();
+    resetRunnerForTest();
+    resetLeaseForTest();
+    draw(before, { using: { ...handlers(), askInBrowser } as typeof on });
+    const step = stepItem("Invite the company reader");
+    expect(
+      await within(step).findByText(/Ask Crewlet started this step in another tab or window/),
+    ).toBeTruthy();
+    expect(within(step).getByRole("button", { name: "Continue" })).toBeTruthy();
+    expect(engine.claims()).toHaveLength(2);
+    expect(begins()).toBe(1);
+    expect(askInBrowser).toHaveBeenCalledOnce();
+  } finally {
+    removeDesktop();
+  }
+});
+
+// THE CHECK BEFORE A RUN TAKES NO CLAIM (ADR-0186): it reads the step as the
+// person and starts nothing, so a vendor step with a check is checked, and
+// the browser run the check lets start is the act claimed. Mutation: claim
+// the check too, which the engine refuses as an act it does not know, and
+// the step never starts.
+test("a vendor step with a check is checked, then its browser run is claimed and starts", async () => {
+  const withCheck = (read?: "missing"): AssistantPlanCard => ({
+    ...browserPlan,
+    mode: "auto",
+    proceeded: 1,
+    steps: browserPlan.steps.map((s) =>
+      s.id !== "reader"
+        ? s
+        : {
+            ...s,
+            watch: "check",
+            ...(read && {
+              state: "failed" as const,
+              check: { outcome: read, said: "", at: new Date().toISOString() },
+            }),
+          },
+    ),
+  });
+  const engine = leaseEngine(withCheck(), (route) =>
+    route === "POST /assistant/cards/{id}/plan/check" ? withCheck("missing") : undefined,
+  );
+  installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const askInBrowser = vi.fn(async (): Promise<SendRefusal | null> => null);
+  try {
+    draw(engine.now(), { using: { ...handlers(), askInBrowser } as typeof on });
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+    expect(call).toHaveBeenCalledWith(
+      "POST /assistant/cards/{id}/plan/check",
+      expect.objectContaining({ step: "reader" }),
+      expect.anything(),
+    );
+    expect(engine.claims().map((c) => c.act)).toEqual(["browser"]);
+  } finally {
+    removeDesktop();
+  }
+});
+
+// A QUESTION TURNED AWAY FOR AN ANSWER STILL RUNNING IS ASKED AGAIN ONCE IT
+// ENDS (ADR-0186): it never started, so its claim goes back, the runner waits
+// while the answer is open, and asks again once it ends; turned away twice
+// with no answer in view, the step waits for Try again. Mutation: treat the
+// refusal as final, or retry with no bound, and this fails.
+/** A running goal plan whose browser step is done and whose change step is next. */
+const prepareNext = (): AssistantPlanCard => ({
+  ...plan,
+  source: "goal",
+  kind: undefined,
+  mode: "auto",
+  proceeded: 1,
+  steps: [
+    {
+      id: "make",
+      title: "Add the reader",
+      where: "Google Play",
+      kind: "outside",
+      state: "done",
+      reopenable: false,
+      outside: plan.steps[2]!.outside!,
+      browser: { sites: ["play.google.com"], url: users },
+      run: {
+        turn_id: "t",
+        outcome: "done",
+        said: "Added.",
+        at: "2026-12-01T09:00:00Z",
+        attempt: 1,
+      },
+    },
+    {
+      id: "cap",
+      title: "Cap the release agent",
+      where: "Crewlet",
+      kind: "change",
+      state: "next",
+      reopenable: false,
+      change: { tool: "set_token_budget", summary: "Cap release at 1M tokens a day" },
+    },
+  ],
+});
+
+test("a plan's question turned away for an answer still running is asked again once the answer ends", async () => {
+  installDesktop(["browser.begin"]);
+  const engine = leaseEngine(prepareNext());
+  let refusals = 1;
+  const askForPlan = vi.fn(async (): Promise<SendRefusal | null> => {
+    if (refusals === 0) return null;
+    refusals--;
+    holdAnswer(true);
+    return refusal("An answer is still running.", "assistant_turn_running");
+  });
+  draw(engine.now(), { using: { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on });
+  await waitFor(() => expect(engine.releases()).toHaveLength(1));
+  await act(async () => {});
+  expect(askForPlan).toHaveBeenCalledOnce();
+  holdAnswer(false);
+  await waitFor(() => expect(askForPlan).toHaveBeenCalledTimes(2));
+  expect(askForPlan).toHaveBeenLastCalledWith({ card_id: "plan-1", step: "cap", act: "prepare" });
+  expect(engine.claims()).toHaveLength(2);
+  expect(engine.releases()).toHaveLength(1);
+});
+
+// A BROWSER STEP TURNED AWAY FOR AN ANSWER STILL RUNNING STARTS AGAIN ONCE IT
+// ENDS (ADR-0186): its run never started, so its claim goes back and the app
+// is asked again for a fresh scope once the answer ends. Mutation: treat the
+// browser act's refusal as final, and the app is asked once.
+test("a browser step turned away for an answer still running starts again once the answer ends", async () => {
+  const before = { ...browserPlan, mode: "auto" as const, proceeded: 1 };
+  const engine = leaseEngine(before);
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const begins = () => app.invoke.mock.calls.filter(([m]) => m === "browser.begin").length;
+  let refusals = 1;
+  const askInBrowser = vi.fn(async (): Promise<SendRefusal | null> => {
+    if (refusals === 0) return null;
+    refusals--;
+    holdAnswer(true);
+    return refusal("An answer is still running.", "assistant_turn_running");
+  });
+  try {
+    draw(before, { using: { ...handlers(), askInBrowser } as typeof on });
+    await waitFor(() => expect(engine.releases()).toHaveLength(1));
+    await act(async () => {});
+    expect(askInBrowser).toHaveBeenCalledOnce();
+    holdAnswer(false);
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledTimes(2));
+    expect(begins()).toBe(2);
+    expect(engine.claims().map((c) => c.act)).toEqual(["browser", "browser"]);
+  } finally {
+    removeDesktop();
+  }
+});
+
+// A CLAIM DRAWN BEFORE ITS HAND-BACK DOES NOT HOLD THE RETRY BACK (ADR-0186):
+// the plan read again while the app asks draws this view's own claim, which
+// the hand-back then releases; the release's answer is drawn with the new
+// try, so the step starts again once the answer ends. Mutation: leave the
+// release's answer undrawn, and the step stops at Continue with no caption.
+test("a claim drawn before its hand-back does not hold the retry back", async () => {
+  const before = { ...browserPlan, mode: "auto" as const, proceeded: 1 };
+  const engine = leaseEngine(before);
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const begins = () => app.invoke.mock.calls.filter(([m]) => m === "browser.begin").length;
+  let refusals = 1;
+  const askInBrowser = vi.fn(async (): Promise<SendRefusal | null> => {
+    if (refusals === 0) return null;
+    refusals--;
+    // THE WINDOW TAKES FOCUS BACK after the app's question: the plan is read again.
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(stepItem("Invite the company reader")).toBeTruthy());
+    await act(async () => {});
+    holdAnswer(true);
+    return refusal("An answer is still running.", "assistant_turn_running");
+  });
+  try {
+    draw(before, { using: { ...handlers(), askInBrowser } as typeof on });
+    await waitFor(() => expect(engine.releases()).toHaveLength(1));
+    await act(async () => {});
+    expect(askInBrowser).toHaveBeenCalledOnce();
+    holdAnswer(false);
+    // THE ANSWER'S END reads the plan again, as onTurnDone does.
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledTimes(2));
+    expect(begins()).toBe(2);
+  } finally {
+    removeDesktop();
+  }
+});
+
+test("a plan's question turned away twice with no answer in view waits for Try again", async () => {
+  installDesktop(["browser.begin"]);
+  const engine = leaseEngine(prepareNext());
+  const askForPlan = vi.fn(async (): Promise<SendRefusal | null> =>
+    refusal("An answer is still running.", "assistant_turn_running"),
+  );
+  draw(engine.now(), { using: { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on });
+  expect(
+    await screen.findByText(
+      "An answer was still running in this conversation, so this step did not start. Press Prepare once it ends.",
+    ),
+  ).toBeTruthy();
+  await act(async () => {});
+  expect(askForPlan).toHaveBeenCalledTimes(2);
+  expect(engine.releases()).toHaveLength(1);
+  askForPlan.mockImplementation(async () => null);
+  fireEvent.click(
+    within(stepItem("Cap the release agent")).getByRole("button", { name: "Prepare" }),
+  );
+  await waitFor(() => expect(askForPlan).toHaveBeenCalledTimes(3));
+});
+
+// A HELD STEP, AND A KEY'S SAVE, STILL WAIT FOR A PRESS AFTER A RELOAD
+// (ADR-0186): the recorded choice arms a new view, but a step the engine
+// holds for the person's press starts only at Continue, and a key the app
+// holds is saved only after a press made in that view. Mutation: let the
+// recorded choice lift a hold, or save the key on it, and this fails.
+test("a held step and a key's save still wait for a press after a reload", async () => {
+  const held = heldSecond({ marked: true, revised: false });
+  leaseEngine(held);
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  try {
+    draw(held, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    expect(
+      await within(stepItem("Invite the second reader")).findByRole("button", {
+        name: "Continue",
+      }),
+    ).toBeTruthy();
+    await act(async () => {});
+    expect(app.invoke.mock.calls.filter(([m]) => m === "browser.begin")).toHaveLength(0);
+  } finally {
+    removeDesktop();
+    cleanup();
+  }
+
+  const keyed = { ...keyPlanOf("auto"), proceeded: 1 };
+  leaseEngine(keyed);
+  installDesktop(["browser.begin", "file.taken", "file.get"]);
+  routeFile(
+    {
+      kind: "app_store_connect",
+      field: "identity:growth:app_store_connect",
+      plan: plan.plan_id,
+      step: "hand-in",
+    },
+    "-----BEGIN PRIVATE KEY-----",
+  );
+  const engine = keyEngine(0);
+  try {
+    drawWithStepUp(keyed, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
+    const step = stepItem("Hand the key to Crewlet");
+    const go = await within(step).findByRole("button", { name: "Continue" });
+    await act(async () => {});
+    expect(engine.saves()).toHaveLength(0);
+    fireEvent.click(go);
+    await waitFor(() => expect(engine.saves()).toHaveLength(1));
+  } finally {
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
+/** Where a plan of every kind of step stands: before each step, then done. */
+const EVERY_STAGES = ["chosen", "proposed", "applied", "downloaded", "saved", "checked"] as const;
+
+/**
+ * A goal plan with one step of each kind the runner works: a change, a step
+ * in the browser that downloads a key, the key's save to an agent, and a
+ * check; at `stage`, every step before it done.
+ */
+function everyKind(stage: (typeof EVERY_STAGES)[number] | null): AssistantPlanCard {
+  const at = stage === null ? -1 : EVERY_STAGES.indexOf(stage);
+  const keyed = keyPlanOf("auto");
+  const state = (done: boolean, next: boolean) =>
+    done ? ("done" as const) : next ? ("next" as const) : ("waiting" as const);
+  return {
+    ...keyed,
+    mode: at >= 0 ? "auto" : undefined,
+    ...(at >= 0 ? { proceeded: 1 } : {}),
+    steps: [
+      {
+        reopenable: false,
+        id: "cap",
+        title: "Cap the release agent",
+        where: "Crewlet",
+        kind: "change",
+        state: state(at >= 2, at < 2),
+        change: {
+          tool: "set_token_budget",
+          summary: "Cap the release agent's tokens",
+          ...(at >= 1
+            ? {
+                proposal_id: capProposal.proposal_id,
+                proposal_state: at >= 2 ? ("applied" as const) : ("proposed" as const),
+              }
+            : {}),
+        },
+      },
+      {
+        ...keyed.steps[0]!,
+        reopenable: false,
+        state: state(at >= 3, at === 2),
+        ...(at >= 3
+          ? {
+              run: {
+                turn_id: "turn-make-key-completed",
+                outcome: "done" as const,
+                said: "Made the key.",
+                at: "",
+                attempt: 1,
+              },
+            }
+          : {}),
+      },
+      { ...keyed.steps[1]!, state: state(at >= 4, at === 3) },
+      {
+        reopenable: false,
+        id: "works",
+        title: "Growth reaches App Store Connect",
+        where: "Crewlet",
+        kind: "check",
+        state: state(at >= 5, at === 4),
+        watch: "check",
+      },
+    ],
+  };
+}
+
+// THE PLAN THE PERSON LET ASK CREWLET DO FINISHES WITH NO PRESS BUT THE
+// CONSENTS (ADR-0186): a change, a step in the browser that downloads a key,
+// the key's save to an agent and a check, worked one after another in one
+// view; the person presses Let Ask Crewlet do it, approves the change, allows
+// the browser in the app and confirms it is them for the key, and nothing
+// else. Mutation: hold any act for a press, or drop a claim the engine
+// refuses again, and the plan stops short of done.
+test("a plan of every kind of step finishes with no press but the person's consents", async () => {
+  let thread: AssistantCardEvent[] = [];
+  let turns: TurnView[] = [];
+  const engine = leaseEngine(everyKind(null), (route, body) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") return everyKind("chosen");
+    if (route === "POST /assistant/cards/{id}/plan/check" && body.step === "works") {
+      return everyKind("checked");
+    }
+  });
+  const app = installDesktop(["browser.begin", "file.taken", "file.get"], (method) =>
+    method === "browser.begin" ? { scopeId: SCOPE } : {},
+  );
+  const saves = keyEngine(1);
+  const askForPlan = vi.fn(async (): Promise<SendRefusal | null> => null);
+  const askInBrowser = vi.fn(async (): Promise<SendRefusal | null> => null);
+  const using = { ...handlers(), askForPlan, askInBrowser } as typeof on;
+  const own = event(everyKind(null));
+  const tree = () => (
+    <AssistantControlContext.Provider
+      value={{ open: true, unavailable: null, toggle: () => {}, ask: () => {}, askAbout: () => {} }}
+    >
+      <Router>
+        <Announcer label="Announcements" />
+        <LayerHost>
+          <StepUpHost />
+          <CardBlock
+            event={own}
+            local={undefined}
+            on={using}
+            opened={false}
+            plans={threadPlansOf([...thread, own], turns)}
+          />
+        </LayerHost>
+      </Router>
+    </AssistantControlContext.Provider>
+  );
+  const view = render(tree());
+  /** A turn of the conversation ends with the engine's plan at `stage`. */
+  const ends = async (stage: (typeof EVERY_STAGES)[number]) => {
+    engine.set(everyKind(stage));
+    view.rerender(tree());
+    await act(async () => {
+      for (const told of turnDone) told();
+    });
+  };
+  const noPress = () => {
+    for (const name of ["Continue", "Try again", "Prepare", "I've done it"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+  };
+  try {
+    await pressWay(AUTO_WAY);
+    await waitFor(() =>
+      expect(askForPlan).toHaveBeenCalledWith({ card_id: "plan-1", step: "cap", act: "prepare" }),
+    );
+
+    thread = [proposalEvent];
+    await ends("proposed");
+    fireEvent.click(
+      await within(stepItem("Cap the release agent")).findByRole("button", { name: "Approve" }),
+    );
+    expect(using.approve).toHaveBeenCalledWith(capProposal);
+
+    await ends("applied");
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+    turns = [runTurn("make-key", "browsing")];
+    view.rerender(tree());
+    noPress();
+    turns = [runTurn("make-key", "completed")];
+
+    routeFile(
+      {
+        kind: "app_store_connect",
+        field: "identity:growth:app_store_connect",
+        plan: plan.plan_id,
+        step: "hand-in",
+      },
+      "-----BEGIN PRIVATE KEY-----",
+    );
+    await ends("downloaded");
+    const dialog = await screen.findByRole("dialog", { name: "Confirm it’s you" });
+    fireEvent.change(within(dialog).getByLabelText("Password"), { target: { value: "s3cret" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(saves.saves()).toHaveLength(2));
+
+    await ends("saved");
+    expect(await screen.findByText("Every step is done")).toBeTruthy();
+    noPress();
+    expect(askForPlan).toHaveBeenCalledOnce();
+    expect(askInBrowser).toHaveBeenCalledOnce();
+    expect(app.invoke.mock.calls.filter(([m]) => m === "browser.begin")).toHaveLength(1);
+    expect(engine.claims().map((c) => c.act)).toEqual(["prepare", "browser", "save_key"]);
+  } finally {
+    removeDesktop();
+    vi.unstubAllGlobals();
   }
 });

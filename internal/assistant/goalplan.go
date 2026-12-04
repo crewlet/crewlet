@@ -506,7 +506,7 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 	step := catalog.Args(args).String("step")
 	clock := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
 	built, err := s.t.svc.movePlan(ctx, s.t.person, card, s.t.read, PlanReopenStep, step, "",
-		s.t.write(), true, 0)
+		s.t.write(), moveOpts{byModel: true})
 	if err != nil {
 		if !errors.Is(err, ErrPlanStep) {
 			s.t.stepEnd(ctx, clock, wire.StepFailed, "Not reopened", nil, 0, 0)

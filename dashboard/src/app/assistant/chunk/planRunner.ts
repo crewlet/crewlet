@@ -6,7 +6,7 @@
  * a step it can see done; the person approves, signs in and confirms who they
  * are. Nothing here decides a step: the engine does, and the runner only asks.
  *
- * ARMED ONLY BY THE PERSON'S OWN PRESS: each step's one-shot action runs
+ * ARMED BY THE PERSON'S RECORDED PRESS: each step's one-shot action runs
  * once, and again only at a press that asks for that step: Let Ask Crewlet do
  * it (the step current then), Continue and Try again on it, or Do it again on
  * it or a step before it. So a plan read again (a focus, a turn ending, a file
@@ -19,12 +19,16 @@
  * choice, waits for their Continue, as the engine marks it and as this view
  * saw it: the model never starts a step or saves a key. A mark this view saw
  * holds the step until a press on it, whatever a later answer says.
+ * The choice the engine recorded arms every page view of the plan, a reload
+ * and another tab included ([rearm]); each action is first claimed on the
+ * plan (`planLease.ts`), so of every view that would run it, one does, once.
  * What ran lives in this page view's memory: the drawer closing and opening
- * keeps it, and a reload, or another tab, starts with nothing pressed, the
- * step offering Continue. A key this tab saved is the one fact a reload
- * keeps (session storage), so its step still says it is saved, as is each
- * agent's identity it read again at the vendor, so a card drawn again never
- * asks the vendor, or the person's step-up, a second time without a press.
+ * keeps it. A key's save is the one action a view runs only after a press
+ * made in it, since the key is the app's and no record covers its save. A key
+ * this tab saved is the one fact a reload keeps (session storage), so its
+ * step still says it is saved, as is each agent's identity it read again at
+ * the vendor, so a card drawn again never asks the vendor, or the person's
+ * step-up, a second time without a press.
  *
  * CHECKED BEFORE ITS RUN: a vendor step its own check reads is checked first,
  * unless a check read it within [ASSISTANT_PLAN_CHECK_GAP_MS], so a step done
@@ -387,6 +391,8 @@ export function watchKey(step: AssistantPlanStep): string {
 interface Runs {
   /** A press of the person's armed the plan in this page view. */
   pressed: boolean;
+  /** The engine recorded the person's Let Ask Crewlet do it, which arms every view ([rearm]). */
+  recorded: boolean;
   /** The revision the person's press on Let Ask Crewlet do it took, 0 before. */
   proceeded: number;
   /** The steps whose one-shot action ran since a press last asked for them, by [ranKey]. */
@@ -430,6 +436,7 @@ function runsOf(plan: string): Runs {
   if (!r) {
     r = {
       pressed: false,
+      recorded: false,
       proceeded: 0,
       ran: new Set(),
       asked: new Map(),
@@ -479,6 +486,26 @@ export function arm(
     }
   }
   changed();
+}
+
+/**
+ * The engine records the person's Let Ask Crewlet do it on the plan: this view
+ * runs it as the view they pressed in does, a step held for their press and a
+ * key's save apart ([mayRun]).
+ */
+export function rearm(plan: string): void {
+  const r = runsOf(plan);
+  if (r.recorded) return;
+  r.recorded = true;
+  changed();
+}
+
+/**
+ * The engine turned `step`'s action in `round` away unstarted (an answer was
+ * still running): it may run again, as though it never ran.
+ */
+export function unclaim(plan: string, step: string, round: string): void {
+  if (plans.get(plan)?.ran.delete(ranKey(step, round))) changed();
 }
 
 /** The plan is at `revision`: asks made on an earlier one are forgotten. */
@@ -548,22 +575,37 @@ export function sawDone(plan: string, done: readonly string[]): void {
 
 /**
  * Whether `step`'s one-shot action may run now in `round` ([roundOf]): a
- * press armed the plan, the step has not run in that round since a press
- * asked for it, and nothing holds it back (`waits`, or a mark this view saw:
- * the engine holds it for a press, which only a press on the step itself
- * lifts; or this view saw it made current again, which any press that asked
- * for it lifts).
+ * press armed the plan (one in this page view where the action `needsPress`,
+ * else the engine's record of it too), the step has not run in that round
+ * since a press asked for it, and nothing holds it back (`waits`, or a mark
+ * this view saw: the engine holds it for a press, which only a press on the
+ * step itself lifts; or this view saw it made current again, which any press
+ * that asked for it lifts).
  */
-export function mayRun(plan: string, step: string, waits: boolean, round = ""): boolean {
+export function mayRun(
+  plan: string,
+  step: string,
+  waits: boolean,
+  round = "",
+  needsPress = false,
+): boolean {
   const r = plans.get(plan);
-  if (!r?.pressed || r.ran.has(ranKey(step, round))) return false;
+  if (!r || !(r.pressed || (r.recorded && !needsPress)) || r.ran.has(ranKey(step, round))) {
+    return false;
+  }
   const asked = r.asked.get(step);
   return waits || r.marked.has(step) ? asked === "own" : asked !== undefined || !r.held.has(step);
 }
 
 /** Take `step`'s one-shot action in `round` where it [mayRun]: true once until a press asks again. */
-export function claim(plan: string, step: string, waits: boolean, round = ""): boolean {
-  if (!mayRun(plan, step, waits, round)) return false;
+export function claim(
+  plan: string,
+  step: string,
+  waits: boolean,
+  round = "",
+  needsPress = false,
+): boolean {
+  if (!mayRun(plan, step, waits, round, needsPress)) return false;
   const r = runsOf(plan);
   r.ran.add(ranKey(step, round));
   // A CHECK BEFORE A RUN keeps the press's ask for the run it lets start ([noteChecked]).

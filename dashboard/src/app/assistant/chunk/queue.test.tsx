@@ -865,17 +865,20 @@ test("a plan's question refused while an answer runs leaves the answer open and 
   let refused: string | null = null;
   await act(async () => {
     refused =
-      (await send("Prepare the plan's next step", null, [], "ask", undefined, true))?.sentence ??
-      null;
+      (
+        await send("", null, [], "ask", undefined, {
+          card_id: "7f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f",
+          step: "next",
+          act: "prepare",
+        })
+      )?.sentence ?? null;
   });
   expect(refused).toMatch(/still running/);
   await act(async () => {});
   expect(openTurn(conversation())?.id).toBe(FIRST_TURN);
   expect(screen.getByRole("button", { name: "Stop answering" })).toBeDefined();
-  expect(engineNow.questionsSent()).toEqual([
-    "Draft the release checklist",
-    "Prepare the plan's next step",
-  ]);
+  // THE PLAN'S QUESTION IS SENT AS THE STEP IT NAMES, in no words of its own.
+  expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", ""]);
 
   await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
   await waitFor(() => expect(engineNow.questionsSent()).toHaveLength(3));
