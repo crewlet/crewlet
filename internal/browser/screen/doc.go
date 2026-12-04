@@ -123,7 +123,8 @@
 // nothing at any holder: the guard takes an id once, until the request's
 // deadline and the allowance have passed, and a process started since the
 // request was sent, its guard empty, is another incarnation, which answers
-// moved before any hub is asked.
+// moved before any hub is asked. A viewer's node asks through
+// internal/browser/holderask, within the fleet's read budget.
 //
 // The server finds the job's hub through the bridge's own verdict on the job's
 // opening ([Openings]), the rule every box call is routed by, never a registry
@@ -275,20 +276,14 @@
 // of the seat's holder, in read mode, which takes no lease and carries no
 // frame, and whose view has no tabs, boot or rev: no title or address of the
 // page reaches a reader who is not watching. A holder that does not answer
-// within the fleet's read budget, a busy one included, is owner_silent, naming
-// its node; one holding the seat and serving no screen for a job the record
-// says runs is helper_silent, its relay not yet heard.
+// within the fleet's read budget, a busy one or one of another build included,
+// is owner_silent, naming its node; one holding the seat and serving no screen
+// for a job the record says runs is helper_silent, its relay not yet heard.
 //
-// The asker reads the seat's lease, asks the incarnation it names on that
-// node's subject, carrying the wait it waits, and believes only a reply bound
-// to its request, from that incarnation over another process of its node; one
-// answering moved is asked again where the lease now names another, within
-// the same budget. A reply of a version this build does not speak is read as
-// another build's, owner_silent, never as this build's shape. A node's reads
-// of one launch share one ask, and what it heard for [readReuse]. The ask runs
-// apart from every reader, within the fleet's read budget, so a reader that
-// leaves stops waiting and the ask goes on for the others, and a reader whose
-// context has ended starts none: however many people read a launch from one
-// node, and whatever they do, the node asks its holder at most once every ten
-// seconds, 720 ids over [ClockAllowance].
+// A node's reads of one launch share one ask, and what it heard for
+// [readReuse]. The ask runs apart from every reader, within the fleet's read
+// budget, so a reader that leaves stops waiting and the ask goes on for the
+// others, and a reader whose context has ended starts none: however many
+// people read a launch from one node, and whatever they do, the node asks its
+// holder at most once every ten seconds, 720 ids over [ClockAllowance].
 package screen
