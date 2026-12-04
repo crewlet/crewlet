@@ -358,6 +358,44 @@ func TestAfterOutsideTextAStepARevisionAddedWaitsForThePersonsPress(t *testing.T
 	}
 }
 
+// A REVISION WHOSE HOLD DID NOT RECORD HOLDS EVERY STEP FROM THE CHAT: the
+// run's adjust_plan adds a step, its card is drawn, and the record that would
+// hold the step for the person's press fails. After outside text the person's
+// "go on" is then refused rather than working the added step, since the store
+// cannot say which steps the revision holds. Mutation: drop the recorded
+// revision check from [samePlanRefusal], and the added step is worked.
+func TestARevisionWhoseHoldDidNotRecordWaitsForThePersonsPress(t *testing.T) {
+	t.Parallel()
+	second := map[string]any{"id": "revoke-second", "title": "Revoke the old key in the second team",
+		"kind": "outside", "open": map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+		"verify": "Only the new key is active in the second team."}
+	f, card := goalBrowserRig(t, revokePlan,
+		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
+		adjust("j1", map[string]any{"add": []any{second}, "reason": "finding the old key in a second team"}),
+		end("e1", wire.PlanRunDone, "Old key revoked in the first team."), evals.Say("Revoked."),
+		evals.Call("m1", catalog.PlanMoveTool, map[string]any{"move": catalog.MoveResume, "step": "revoke-second"}),
+		evals.Say("Press Continue on it."))
+	f.Store.FailMoves(func(w assistant.Write) bool { return slices.Contains(w.Steps, "revise") })
+	runStep(t, f, card, "revoke", "revoke-old",
+		&wire.BrowserReport{URL: ascKeysURL, Title: "Integrations", Outline: "- main"}, &wire.BrowserReport{})
+	f.Store.FailMoves(nil)
+	now := planNow(t, f, card, "held")
+	if cur, ok := plan.Current(now); !ok || cur.ID != "revoke-second" || len(held(now)) != 0 {
+		t.Fatalf("the plan is on %+v holding %v, want the added step current and unheld, so the "+
+			"refusal proves something", cur, held(now))
+	}
+	before, _ := pressesOf(t, f, card, "before", "revoke-second")
+	askAt(t, f, "ask", "please go on with the plan", true)
+	answer, _ := lastToolAnswer(f, "m1")
+	if !answer.Failed || !strings.Contains(answer.Content, "latest revision is not recorded") {
+		t.Errorf("a resume of the added step answered %q (failed %v), want it refused", answer.Content,
+			answer.Failed)
+	}
+	if after, _ := pressesOf(t, f, card, "after", "revoke-second"); after != before {
+		t.Errorf("the refused resume counted a press: %d, then %d", before, after)
+	}
+}
+
 // A QUESTION A CARD OFFERED NEVER MOVES THE PLAN: a brief's follow-up sends
 // words Ask Crewlet wrote, so even on the plan the person started it is not
 // offered plan_move, and nothing is counted. Mutation: count the card's

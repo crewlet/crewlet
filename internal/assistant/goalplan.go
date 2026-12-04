@@ -293,7 +293,8 @@ func (s *surface) recordRevision(ctx context.Context, card wire.PlanCard, change
 	if err != nil {
 		s.t.svc.log.WarnContext(ctx, "assistant_record_failed", "turn", s.t.id, "record", "plan revision",
 			"error", redact.Secrets(err.Error()),
-			"detail", "the revision's card is drawn; the steps it changed are held by the dashboard alone")
+			"detail", "the revision's card is drawn; the dashboard holds the steps it changed, and after "+
+				"outside text the chat only stops the plan until a revision records")
 	}
 	if stored == nil {
 		return card

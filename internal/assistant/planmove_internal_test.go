@@ -49,31 +49,38 @@ func TestTheChatsReachOverAPlanIsThePersonsWordsAndWhatReachedThem(t *testing.T)
 // THE SAME PLAN'S MOVES ARE HELD TO THE PLAN AS THE PERSON STARTED IT
 // (ADR-0186): once outside text reached the conversation, only a resume, a
 // check or a stop is the chat's, only on a plan with their choice recorded,
-// and a step that waits for their press is theirs to press, though the plan
-// still stops. Mutation: widen the list, drop the started or the held check,
-// or hold a stop, and its case fails.
+// a step that waits for their press is theirs to press, and while the plan's
+// latest revision is not recorded with its hold, every step is, though the
+// plan still stops. Mutation: widen the list, drop the started, the held or
+// the recorded check, or hold a stop, and its case fails.
 func TestTheSamePlansMovesAreHeldToThePlanThePersonStarted(t *testing.T) {
 	t.Parallel()
 	steps := []wire.PlanStep{{ID: "open", Title: "Open"}, {ID: "held", Title: "Held", AwaitsPress: true}}
 	started := wire.PlanCard{Mode: wire.PlanAuto, Steps: steps}
+	revised := wire.PlanCard{Mode: wire.PlanAuto, Steps: steps, Revision: 3}
 	for name, c := range map[string]struct {
-		move PlanMove
-		card wire.PlanCard
-		step string
-		want string
+		move     PlanMove
+		card     wire.PlanCard
+		recorded int
+		step     string
+		want     string
 	}{
-		"resume":          {move: PlanResumeStep, card: started, step: "open"},
-		"check":           {move: PlanCheckStep, card: started, step: "open"},
-		"stop":            {move: PlanStop, card: started},
-		"stop, held step": {move: PlanStop, card: started, step: "held"},
-		"skip":            {move: PlanSkipStep, card: started, step: "open", want: "their press on the card"},
-		"mode":            {move: PlanChooseMode, card: started, want: "their press on the card"},
-		"reopen":          {move: PlanReopenStep, card: started, step: "open", want: "their press on the card"},
-		"not started":     {move: PlanStop, card: wire.PlanCard{Steps: steps}, want: "have not started"},
-		"resume, held":    {move: PlanResumeStep, card: started, step: "held", want: "waits for their own press"},
-		"check, held":     {move: PlanCheckStep, card: started, step: "held", want: "waits for their own press"},
+		"resume, revision recorded":     {move: PlanResumeStep, card: revised, recorded: 3, step: "open"},
+		"resume, revision not recorded": {move: PlanResumeStep, card: revised, recorded: 2, step: "open", want: "not recorded"},
+		"check, revision not recorded":  {move: PlanCheckStep, card: revised, recorded: 2, step: "open", want: "not recorded"},
+		"stop, revision not recorded":   {move: PlanStop, card: revised, recorded: 2},
+		"resume":                        {move: PlanResumeStep, card: started, step: "open"},
+		"check":                         {move: PlanCheckStep, card: started, step: "open"},
+		"stop":                          {move: PlanStop, card: started},
+		"stop, held step":               {move: PlanStop, card: started, step: "held"},
+		"skip":                          {move: PlanSkipStep, card: started, step: "open", want: "their press on the card"},
+		"mode":                          {move: PlanChooseMode, card: started, want: "their press on the card"},
+		"reopen":                        {move: PlanReopenStep, card: started, step: "open", want: "their press on the card"},
+		"not started":                   {move: PlanStop, card: wire.PlanCard{Steps: steps}, want: "have not started"},
+		"resume, held":                  {move: PlanResumeStep, card: started, step: "held", want: "waits for their own press"},
+		"check, held":                   {move: PlanCheckStep, card: started, step: "held", want: "waits for their own press"},
 	} {
-		err := samePlanRefusal(c.move, c.card, c.step, provenance.SourceBrowserPage)
+		err := samePlanRefusal(c.move, c.card, c.recorded, c.step, provenance.SourceBrowserPage)
 		switch {
 		case c.want == "" && err != nil:
 			t.Errorf("%s: refused %v, want it made", name, err)

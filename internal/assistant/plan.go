@@ -358,7 +358,7 @@ func chatRefusal(move PlanMove, built wire.PlanCard, t assistantdomain.Transcrip
 		"in the Crewlet desktop app's browser: say plainly that you cannot start it from here, and " +
 		"that it starts once they open this conversation in the Crewlet desktop app and ask you there"
 	if c.labelled != "" {
-		if err := samePlanRefusal(move, built, step, c.labelled); err != nil {
+		if err := samePlanRefusal(move, built, t.Plans[built.PlanID].Revision, step, c.labelled); err != nil {
 			return err
 		}
 	}
@@ -414,8 +414,12 @@ func chatRefusal(move PlanMove, built wire.PlanCard, t assistantdomain.Transcrip
 // text (labelled) reached the conversation, nil where they may (ADR-0186):
 // only [samePlanMoves], on the plan they started, and never on a step that
 // waits for their press, which a revision since their choice or the model's
-// reopen holds; judged on built, the plan as stored.
-func samePlanRefusal(move PlanMove, built wire.PlanCard, step string, labelled provenance.Source) error {
+// reopen holds; judged on built, the plan as stored, whose revisions are
+// recorded up to recorded. A revision and its hold are one record, so a
+// revision drawn and never recorded ([surface.recordRevision]) may hold steps
+// the store never learned of: until it is, only a stop is the chat's.
+func samePlanRefusal(move PlanMove, built wire.PlanCard, recorded int, step string,
+	labelled provenance.Source) error {
 	reached := fmt.Sprintf("text from outside the company reached this conversation (%s), so "+
 		"their words in the chat make only a resume, a check or a stop of the plan they started", labelled)
 	st, _ := plan.Step(built, step)
@@ -425,6 +429,10 @@ func samePlanRefusal(move PlanMove, built wire.PlanCard, step string, labelled p
 	case !built.Mode.Valid():
 		return fmt.Errorf("%w: %s, and they have not started this plan: their choice on the card "+
 			"starts it", ErrPlanStep, reached)
+	case move != PlanStop && built.Revision > 1 && recorded < built.Revision:
+		return fmt.Errorf("%w: %s, and the plan's latest revision is not recorded with the steps it "+
+			"holds for their press, so each step waits for their own press on the card: name that "+
+			"press", ErrPlanStep, reached)
 	case move != PlanStop && st.AwaitsPress:
 		return fmt.Errorf("%w: %s, and %q waits for their own press on the card, since it changed "+
 			"or was made current again after they started the plan: name that press", ErrPlanStep,

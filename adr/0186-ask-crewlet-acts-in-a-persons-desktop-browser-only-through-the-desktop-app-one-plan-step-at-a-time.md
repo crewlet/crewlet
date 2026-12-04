@@ -216,6 +216,7 @@
   - `internal/assistant.TestAQuestionACardOfferedNeverMovesThePlan`
   - `internal/assistant.TestTheChatsReachOverAPlanIsThePersonsWordsAndWhatReachedThem`
   - `internal/assistant.TestTheSamePlansMovesAreHeldToThePlanThePersonStarted`
+  - `internal/assistant.TestARevisionWhoseHoldDidNotRecordWaitsForThePersonsPress`
   - `internal/assistant.TestAMoveIsRefusedOnTheOriginTheTurnsRowRecords`
   - `internal/assistant.TestARunAfterAContradictedRunLooksForWhy`
   - `internal/assistantdomain.TestATurnNamesThePlanStepItsQuestionAskedAbout`
@@ -643,7 +644,10 @@ the person's say over every risky step there.
   it, and every other move (a mode, a skip, a reopen, a plan started at
   once, a new site) or a move on a step that waits for their press is
   their press on the card again, which the refusal names; a plan they have
-  not started is not moved from the chat at all. A question the plan asks for the person (a
+  not started is not moved from the chat at all, and while its latest
+  revision is not recorded with the steps it holds (that record failed),
+  only a stop is, since which steps wait for their press is not known. A
+  question the plan asks for the person (a
   browser step's run, or a `plan_step` question) is recorded with the step it
   asked about on its turn (`asked`, beside `browser`), is told to later turns
   as the plan's words rather than the person's, and never moves the plan, so
