@@ -153,11 +153,12 @@ func TestAValueFromAnotherTabCarriesTheEnginesRecordOfItsRead(t *testing.T) {
 	}
 }
 
-// THE TAB CALLS ARE OFFERED ONLY FROM AN APP THAT NAMES TABS: browser_tabs is
-// offered where the question said so, on a site's run and on a plan step's
-// alike, and a read naming a tab from any other app is refused before
-// anything is sent. Mutation: offer the tabbed tools on every bound turn, or
-// send a tab the app cannot take, and this fails.
+// THE TAB CALLS ARE OFFERED ONLY FROM AN APP THAT NAMES TABS, and only inside
+// a run: browser_tabs is offered where the question said so, once the person
+// allowed a site or on a plan step's run, never before, and a read naming a
+// tab from any other app is refused before anything is sent. Mutation: offer
+// the tabbed tools on every bound turn or on an unbound one, or send a tab the
+// app cannot take, and this fails.
 func TestTheTabCallsAreOfferedOnlyFromAnAppThatNamesTabs(t *testing.T) {
 	t.Parallel()
 	for name, tabs := range map[string]bool{"names tabs": true, "older app": false} {
@@ -166,7 +167,11 @@ func TestTheTabCallsAreOfferedOnlyFromAnAppThatNamesTabs(t *testing.T) {
 			f := siteRig(t, openDocs(),
 				evals.Call("r1", catalog.BrowserReadTool, map[string]any{"tab": "t1"}),
 				evals.Say("Done."))
+			first := len(f.Model.Requests())
 			accepted, _ := askTabs(t, f, "offered", "read the docs", tabs)
+			if offeredAt(f, first, catalog.BrowserTabsTool) {
+				t.Error("browser_tabs was offered before the person allowed a site")
+			}
 			before := len(f.Model.Requests())
 			after := allowedIn(t, f, accepted.TurnID, uuid.New())
 			if offeredAt(f, before, catalog.BrowserTabsTool) != tabs {

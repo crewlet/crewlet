@@ -349,9 +349,8 @@ func TestAListingReadsABrowserRunAsOneStateUntilItEnds(t *testing.T) {
 // A LISTING SAYS A BROWSER RUN NEEDS THE PERSON exactly while its newest
 // browser call waits on them: a page handed to them, or the desktop app's own
 // question about a site or the page in front, once the call is on its way to
-// the tab; a read or a
-// step in flight is the run working. Mutation: read every browser call as
-// waiting on the person, or none, and a case fails.
+// the tab; a read or a step in flight is the run working. Mutation: read every
+// browser call as waiting on the person, or none, and a case fails.
 func TestAListingSaysABrowserRunNeedsThePersonOnlyWhileItAsksThem(t *testing.T) {
 	t.Parallel()
 	n := newHarness(t)
