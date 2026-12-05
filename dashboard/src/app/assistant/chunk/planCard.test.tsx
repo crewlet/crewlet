@@ -5359,6 +5359,62 @@ test("a step whose checking a refused check ended is asked about only once it is
   }
 });
 
+// A STEP DONE AGAIN IS WATCHED AFRESH: a check step asked about once ten
+// minutes confirmed nothing, then read done and made current again by Do it
+// again, is not asked at once, its question saying Crewlet checked it for ten
+// minutes, but ten minutes after its new watch's first look. Mutation: keep
+// the done step's clock, and Do it again asks at once.
+test("a step done again is asked about ten minutes after its new watch's first look", async () => {
+  vi.useFakeTimers();
+  const card = { ...watchPlan("next", "check"), proceeded: 1 };
+  const done: AssistantPlanCard = {
+    ...card,
+    steps: card.steps.map((s) =>
+      s.id === "works" ? { ...s, state: "done" as const, reopenable: true } : s,
+    ),
+  };
+  let now: AssistantPlanCard = card;
+  let works = false;
+  call.mockImplementation(async (route: string) => {
+    if (route === "POST /assistant/cards/{id}/plan/check" && works) now = done;
+    if (route === "POST /assistant/cards/{id}/plan/reopen") now = card;
+    // A FRESH COPY, so every answer redraws the card.
+    return { ...now };
+  });
+  const askForPlan = askedFor();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(card, true, { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on);
+    await wait(0);
+    await wait(660_000);
+    expect(askForPlan).toHaveBeenCalledOnce();
+    // ITS NEXT CHECK READS IT DONE.
+    works = true;
+    await wait(60_000);
+    await wait(700);
+    expect(stateOfStep("The reader works")).toBe("done");
+    works = false;
+    const fold = within(stepItem("The reader works")).queryByRole("button", {
+      name: /The reader works/,
+    });
+    if (fold?.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
+    fireEvent.click(
+      within(stepItem("The reader works")).getByRole("button", { name: "Do it again" }),
+    );
+    for (let i = 0; i < 5; i++) await wait(0);
+    await wait(700);
+    expect(stateOfStep("The reader works")).not.toBe("done");
+    expect(askForPlan).toHaveBeenCalledOnce();
+    await wait(600_000);
+    expect(askForPlan).toHaveBeenCalledTimes(2);
+    expect(askForPlan).toHaveBeenLastCalledWith(UNCONFIRMED);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
 // THE TEN-MINUTE QUESTION IS THE CARD'S OWN CLOCK: a step ten minutes after
 // its watch's first look with nothing confirming it is asked about at that
 // minute, whether its watch reads the plan or checks it, never at whatever

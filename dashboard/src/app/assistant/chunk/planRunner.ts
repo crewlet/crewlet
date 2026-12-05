@@ -440,6 +440,9 @@ export function watchKey(step: AssistantPlanStep): string {
   return `${step.id}\u0000${followed(step)}`;
 }
 
+/** The step a [watchKey] names. */
+const stepOfWatch = (key: string): string => key.slice(0, key.indexOf("\u0000"));
+
 /** What ran of one plan in this page view. */
 interface Runs {
   /** A press of the person's armed the plan in this page view. */
@@ -479,7 +482,7 @@ interface Runs {
   answered: number;
   /** What the runner is doing on a step now ("Saving the key"), by step. */
   busy: Map<string, string>;
-  /** When this view started watching each step, by [watchKey]. */
+  /** When this view started watching each step, by [watchKey] ([noteWatching]). */
   watching: Map<string, number>;
   /** The steps whose check before their run left them to do, since a press asked for them. */
   checked: Set<string>;
@@ -701,12 +704,14 @@ export function sawDone(plan: string, done: readonly string[]): void {
   if (r.seen !== null) {
     for (const step of r.seen) if (!now.has(step) && !r.asked.has(step)) r.held.add(step);
   }
-  // A SAVED KEY'S STEP SEEN DONE is the plan's word on it: made current again
-  // later, it is a new step to work, and so is a step whose watch a refused
-  // check ended ([noteStopped]).
+  // A STEP SEEN DONE is the plan's word on it: made current again later, it
+  // is a new step to work, whose key is saved anew, whose watch is timed from
+  // a new first look ([noteWatching]), and which no check refused before ends.
   for (const step of now) moved = forgetSaved(plan, step) || moved;
-  for (const key of r.stops.keys()) {
-    if (now.has(key.slice(0, key.indexOf("\u0000")))) moved = r.stops.delete(key) || moved;
+  for (const watches of [r.stops, r.watching]) {
+    for (const key of watches.keys()) {
+      if (now.has(stepOfWatch(key))) moved = watches.delete(key) || moved;
+    }
   }
   r.seen = now;
   if (moved || r.held.size !== held) changed();
@@ -891,7 +896,7 @@ export function busyOf(plan: string, step: string): string | undefined {
 /**
  * This view looks at the watched step `key` ([watchKey]): its watch is timed
  * from the first look, which every card is told of, to set its clock by
- * ([watchedOutAt]).
+ * ([watchedOutAt]), until its step is seen done ([sawDone]).
  */
 export function noteWatching(plan: string, key: string, now: number): void {
   const r = runsOf(plan);

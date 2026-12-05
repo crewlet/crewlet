@@ -794,6 +794,24 @@ test("a watch's question falls due ten minutes after its first look, which tells
   expect(watchedOutAt("p1", key)).toBe(1_000 + ASSISTANT_PLAN_WATCH_ASK_AFTER_MS);
 });
 
+// A STEP SEEN DONE IS WATCHED AFRESH once current again: a check step follows
+// no run or change, so Do it again would find its old clock under the same
+// key, out already, and ask the ten-minute question at once; the step seen
+// done drops it, and tells the card, while another step's clock stands.
+// Mutation: keep a done step's clock, and this fails.
+test("a step seen done drops its watch's clock, and tells the card", () => {
+  const key = watchKey(step({ kind: "check", watch: "check" }));
+  const other = watchKey(step({ id: "t", kind: "check", watch: "check" }));
+  noteWatching("p1", key, 1_000);
+  noteWatching("p1", other, 1_000);
+  sawDone("p1", []);
+  const before = runnerVersion();
+  sawDone("p1", ["s"]);
+  expect(runnerVersion()).toBeGreaterThan(before);
+  expect(watchedOutAt("p1", key)).toBeUndefined();
+  expect(watchedOutAt("p1", other)).toBe(1_000 + ASSISTANT_PLAN_WATCH_ASK_AFTER_MS);
+});
+
 // EACH RUN IS ITS OWN ROUND: a refuted step's run again, and the question
 // after it, are claimed once for the run they follow, so the plan read again
 // repeats neither, a new run is a new action, and a run that came back not
