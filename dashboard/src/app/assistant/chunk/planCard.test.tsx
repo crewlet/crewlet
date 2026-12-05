@@ -5241,6 +5241,89 @@ test("walked through, a step whose check the engine refused says why, and its Ch
   }
 });
 
+/** A runner's question about a step, as `askForPlan` answers it: sent. */
+const askedFor = () =>
+  vi.fn(async (_: AssistantPlanStepRequest): Promise<SendRefusal | null> => null);
+
+/** What the runner asks of Ask Crewlet once ten minutes confirmed nothing. */
+const UNCONFIRMED = { card_id: "plan-1", step: "works", act: "unconfirmed" };
+
+// THE TEN-MINUTE QUESTION IS THE CARD'S OWN CLOCK: a step ten minutes after
+// its watch's first look with nothing confirming it is asked about at that
+// minute, whether its watch reads the plan or checks it, never at whatever
+// next draws the card (its watch's looks fall at 9:55 and 10:55). Mutation:
+// read the clock only when the card is drawn, and the question waits for the
+// next look.
+test.each(["read", "check"] as const)(
+  "a step watched by its %s is asked about at ten minutes",
+  async (how) => {
+    vi.useFakeTimers();
+    const card = { ...watchPlan("next", how), proceeded: 1 };
+    call.mockImplementation(async () => card);
+    const askForPlan = askedFor();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    try {
+      installDesktop(["browser.begin"]);
+      drawOpen(card, true, { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on);
+      await wait(0);
+      await wait(599_999);
+      expect(askForPlan).not.toHaveBeenCalled();
+      await wait(1);
+      await wait(0);
+      expect(askForPlan).toHaveBeenCalledWith(UNCONFIRMED);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+// A STEP WHOSE READS THE ENGINE HOLDS IS NOT ASKED ABOUT: the question says
+// Crewlet checked it for ten minutes, which a watch held from its first look
+// never did, so the minute passes, and the card drawn again (Ask Crewlet
+// closed and opened) asks nothing; a read answered as the tab is come back to
+// lifts the hold, and the question is asked then. Mutation: ask on the clock
+// whatever holds the reads, and the question is asked while they are held.
+test("a step held from its first look is asked about once its reads go on, never while held", async () => {
+  vi.useFakeTimers();
+  const words = "This node cannot read the plan now.";
+  const card = { ...watchPlan("next", "read"), proceeded: 1 };
+  const refusal = await engineRefusal(words);
+  let sent = 0;
+  call.mockImplementation(async (route: string) => {
+    if (route === "GET /assistant/cards/{id}/plan" && ++sent === 2) throw refusal;
+    return card;
+  });
+  const askForPlan = askedFor();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const step = () => stepItem("The reader works");
+  try {
+    installDesktop(["browser.begin"]);
+    const view = drawOpen(card, true, {
+      ...handlers(),
+      askForPlan,
+      askInBrowser: vi.fn(),
+    } as typeof on);
+    await wait(0);
+    expect(within(step()).getByText(words)).toBeTruthy();
+    await wait(660_000);
+    expect(askForPlan).not.toHaveBeenCalled();
+    view.setOpen(false);
+    await wait(0);
+    view.setOpen(true);
+    await wait(540_000);
+    expect(askForPlan).not.toHaveBeenCalled();
+    expect(within(step()).getByText(words)).toBeTruthy();
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(0);
+    expect(within(step()).queryByText(words)).toBeNull();
+    expect(askForPlan).toHaveBeenCalledWith(UNCONFIRMED);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
 // A HOLD ON A STEP'S READS IS NO REFUSAL OF ITS ACT: a step the runner asked
 // about, once ten minutes confirmed nothing, is still watched by reading the
 // plan, and when the engine holds those reads it says why and no longer that

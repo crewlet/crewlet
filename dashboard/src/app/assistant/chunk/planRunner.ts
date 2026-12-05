@@ -47,10 +47,13 @@
  * reads missing is run once more by itself, then asked about, and run once
  * more at each press since its last run ([pressedSinceRun]), which a view the
  * browser does not reach leaves to one it does; one no check
- * confirms within [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS] is asked about. Ask
- * Crewlet asks the person one question with the recommended option, and the
- * runner keeps watching. Each of these runs once for the run or change it
- * follows, so a new run is a new action and a plan read again repeats none.
+ * confirms within [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS] is asked about, at that
+ * minute by the card's own clock ([watchedOutAt]), or once its reads go on
+ * where the engine holds them ([readRefused]), since the question says
+ * Crewlet checked it all that time. Ask Crewlet asks the person one question
+ * with the recommended option, and the runner keeps watching. Each of these
+ * runs once for the run or change it follows, so a new run is a new action
+ * and a plan read again repeats none.
  */
 
 import {
@@ -878,16 +881,28 @@ export function busyOf(plan: string, step: string): string | undefined {
   return plans.get(plan)?.busy.get(step);
 }
 
-/** This view looks at the watched step `key` ([watchKey]): its watch is timed from the first look. */
+/**
+ * This view looks at the watched step `key` ([watchKey]): its watch is timed
+ * from the first look, which every card is told of, to set its clock by
+ * ([watchedOutAt]).
+ */
 export function noteWatching(plan: string, key: string, now: number): void {
   const r = runsOf(plan);
-  if (!r.watching.has(key)) r.watching.set(key, now);
+  if (r.watching.has(key)) return;
+  r.watching.set(key, now);
+  changed();
+}
+
+/** When this view will have watched `key` for [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS]; undefined before its first look. */
+export function watchedOutAt(plan: string, key: string): number | undefined {
+  const since = plans.get(plan)?.watching.get(key);
+  return since === undefined ? undefined : since + ASSISTANT_PLAN_WATCH_ASK_AFTER_MS;
 }
 
 /** Whether this view has watched `key` for [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS] by `now`. */
 export function watchedOut(plan: string, key: string, now: number): boolean {
-  const since = plans.get(plan)?.watching.get(key);
-  return since !== undefined && now - since >= ASSISTANT_PLAN_WATCH_ASK_AFTER_MS;
+  const due = watchedOutAt(plan, key);
+  return due !== undefined && now >= due;
 }
 
 /**

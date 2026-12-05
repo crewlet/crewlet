@@ -151,6 +151,7 @@ import {
   watchDelay,
   watchedLong,
   watchedOut,
+  watchedOutAt,
   watchKey,
   unclaim,
   type OneShot,
@@ -1489,8 +1490,15 @@ export function Plan({
   // it starts once that answer ends, as the waiting message is sent. AN ACT
   // HANDED BACK is a new try of the same act, in the same round, and so is
   // one a press made elsewhere asked for ([sawPresses]).
+  // A STEP NOT CONFIRMED IN TEN MINUTES is asked about only while its reads
+  // go on: the question says Crewlet checked it all that time, which a watch
+  // whose reads the engine holds ([readRefused]) did not.
+  const unconfirmedHeld =
+    oneShot?.kind === "ask" &&
+    oneShot.about === "unconfirmed" &&
+    readHeldOn(plan.plan_id, current!.id);
   const actKey =
-    oneShot && idle && !(holding && startsAnswer(oneShot))
+    oneShot && idle && !(holding && startsAnswer(oneShot)) && !unconfirmedHeld
       ? `${current!.id}\u0000${leaseRound(oneShot)}\u0000${handBacks(plan.plan_id, current!.id)}\u0000${current!.presses ?? 0}`
       : null;
   // THE CHOICE THE ENGINE RECORDED arms this view as the press did the one it
@@ -1547,6 +1555,18 @@ export function Plan({
     ranItsStep(current.run) &&
     (act?.kind === "confirm" || asked === "read");
   const timed = act?.kind === "watch" || act?.kind === "confirm" || asked !== undefined;
+  // THE WATCH'S TEN MINUTES ARE THE CARD'S OWN CLOCK, as its looks are: the
+  // card is drawn again the minute they are out ([watchedOutAt]), so its
+  // question is asked then, never at whatever draws the card next.
+  const due = timed && current ? watchedOutAt(plan.plan_id, watchKey(current)) : undefined;
+  const [, dueDrawn] = useState(0);
+  useEffect(() => {
+    if (due === undefined) return;
+    const left = due - Date.now();
+    if (left <= 0) return;
+    const timer = window.setTimeout(() => dueDrawn((n) => n + 1), left);
+    return () => window.clearTimeout(timer);
+  }, [due]);
   const watcher = useWatch(
     (act?.kind === "watch" || asked !== undefined || confirming) && current
       ? { plan: plan.plan_id, step: current.id }

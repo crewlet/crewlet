@@ -52,6 +52,7 @@ import {
   stoppedOf,
   watchDelay,
   watchedOut,
+  watchedOutAt,
   watchKey,
   type RunnerAct,
   type StepFacts,
@@ -757,6 +758,23 @@ test("a watch is timed from its first look, per run", () => {
   expect(
     watchedOut("p1", watchKey(ranThen({}, 2)), 1_000 + ASSISTANT_PLAN_WATCH_ASK_AFTER_MS),
   ).toBe(false);
+});
+
+// A WATCH'S QUESTION FALLS DUE AT A TIME A CARD CAN SET ITS CLOCK BY: its
+// first look plus the window, which that first look tells every card of; a
+// later look moves neither. Mutation: say no time, or tell no card, and the
+// card's clock is never set.
+test("a watch's question falls due ten minutes after its first look, which tells the card", () => {
+  const key = watchKey(ranThen({}, 1));
+  expect(watchedOutAt("p1", key)).toBeUndefined();
+  const before = runnerVersion();
+  noteWatching("p1", key, 1_000);
+  expect(runnerVersion()).toBeGreaterThan(before);
+  expect(watchedOutAt("p1", key)).toBe(1_000 + ASSISTANT_PLAN_WATCH_ASK_AFTER_MS);
+  const after = runnerVersion();
+  noteWatching("p1", key, 500_000);
+  expect(runnerVersion()).toBe(after);
+  expect(watchedOutAt("p1", key)).toBe(1_000 + ASSISTANT_PLAN_WATCH_ASK_AFTER_MS);
 });
 
 // EACH RUN IS ITS OWN ROUND: a refuted step's run again, and the question
