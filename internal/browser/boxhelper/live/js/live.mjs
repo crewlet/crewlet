@@ -4,7 +4,8 @@
 // the screen while the relay's watch says on, the state, and the check-in of
 // the relay's job; and beside it, where helper.mjs composes one, a person's
 // control (internal/browser/boxhelper/control), which it hands relay.sock's
-// holds. The supervisor imports nothing of either.
+// holds, its pages and a way to its job's relay. The supervisor imports
+// nothing of either.
 // internal/browser/boxhelper/live's package doc carries the argument.
 
 import { randomBytes } from "node:crypto"
@@ -58,7 +59,11 @@ class Live {
       boot: () => this.pages.boot,
       emit: (header, jpeg) => this.relay?.send(header, jpeg),
     })
-    this.control = control?.(s, { changed: () => this.changed() })
+    this.control = control?.(s, {
+      changed: () => this.changed(),
+      pages: this.pages,
+      send: (job, header) => this.sendTo(job, header),
+    })
   }
 
   // listen opens relay.sock, and awaits nothing of the browser.
@@ -143,6 +148,14 @@ class Live {
     else conn.since = this.left?.job === conn.job ? this.left.at : this.attached
     this.publish()
     this.checkin()
+  }
+
+  // sendTo sends header to the relay where it is job's, answering whether it
+  // did: a hold's report is its job's hub's alone.
+  sendTo(job, header) {
+    if (this.relay?.job !== job) return false
+    this.relay.send(header)
+    return true
   }
 
   // checkin tells the relay whether its job's shim holds the browser, and

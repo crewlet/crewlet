@@ -3,6 +3,7 @@ package boxhelpertest
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -19,7 +20,8 @@ const heldWithin = callWithin
 // HeldPage serves, on loopback, a page whose requests under /held/ the case
 // holds open, each named: a model's browser_evaluate awaiting one
 // ([HeldPage.Await]) runs until the case lets it answer
-// ([HeldPage.Release]), never on a timer.
+// ([HeldPage.Release]), never on a timer. It serves the pages a case gives
+// it too ([HeldPage.Serve]), on its own site and another ([HeldPage.Other]).
 type HeldPage struct {
 	t   testing.TB
 	srv *httptest.Server
@@ -27,15 +29,17 @@ type HeldPage struct {
 	mu      sync.Mutex
 	arrived map[string]chan struct{}
 	release map[string]chan struct{}
+	pages   map[string]string
 }
 
 // NewHeldPage serves a held page for t's life; t's end lets every request go.
 func NewHeldPage(t testing.TB) *HeldPage {
 	t.Helper()
-	p := &HeldPage{t: t, arrived: map[string]chan struct{}{}, release: map[string]chan struct{}{}}
+	p := &HeldPage{t: t, arrived: map[string]chan struct{}{}, release: map[string]chan struct{}{},
+		pages: map[string]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/held/", p.held)
-	mux.HandleFunc("/", page)
+	mux.HandleFunc("/", p.page)
 	p.srv = httptest.NewServer(mux)
 	t.Cleanup(func() {
 		p.mu.Lock()
@@ -48,10 +52,24 @@ func NewHeldPage(t testing.TB) *HeldPage {
 	return p
 }
 
-// page is the page a case opens, whose script fetches the held requests.
-func page(w http.ResponseWriter, _ *http.Request) {
+// page is the page the case gave the path, or the page a case opens, whose
+// script fetches the held requests.
+func (p *HeldPage) page(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	html, given := p.pages[r.URL.Path]
+	p.mu.Unlock()
+	if !given {
+		html = "<!doctype html><title>Held</title><p>held"
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = io.WriteString(w, "<!doctype html><title>Held</title><p>held")
+	_, _ = io.WriteString(w, html)
+}
+
+// Serve serves html at path from now on, on both of the page's sites.
+func (p *HeldPage) Serve(path, html string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pages[path] = html
 }
 
 // held holds a request under /held/ until the case releases its name, then
@@ -96,6 +114,13 @@ func (p *HeldPage) releaseLocked(name string) {
 
 // URL is the page's address.
 func (p *HeldPage) URL() string { return p.srv.URL + "/" }
+
+// Other is the page's address on the other loopback site, localhost, which
+// the suite's Chromium resolves beside 127.0.0.1: another origin, served
+// alike.
+func (p *HeldPage) Other() string {
+	return "http://localhost:" + strconv.Itoa(p.srv.Listener.Addr().(*net.TCPAddr).Port) + "/"
+}
 
 // Await is a browser_evaluate function that fetches name's held request from
 // the page and answers its text, "released " and name, once let go.

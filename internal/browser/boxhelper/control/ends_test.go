@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // endedOf is the ended record a relay of the job hands on for epoch, as a
@@ -53,8 +54,23 @@ func controlDo(t *testing.T, p *boxhelpertest.Probe, call string, args ...any) h
 // in the server's place, or "" where the call goes on.
 func told(t *testing.T, p *boxhelpertest.Probe, job string) string {
 	t.Helper()
+	return toldUnder(t, p, job, "")
+}
+
+// boundary is the fence a case's calls are fenced under on the probe.
+const boundary = "ABCDEFGHIJKLMNOP"
+
+// pageFenced is text, a page's words, inside boundary's fence.
+func pageFenced(text string) string {
+	return provenance.Fence(boundary, provenance.SourceBrowserPage, provenance.TrustExternal, nil, text)
+}
+
+// toldUnder is told for a call whose connection fences under b, a fresh
+// fence of the probe's own for "".
+func toldUnder(t *testing.T, p *boxhelpertest.Probe, job, b string) string {
+	t.Helper()
 	var said string
-	if seen := controlDo(t, p, "gate", job); string(seen.Answered) != "null" {
+	if seen := controlDo(t, p, "gate", job, b); string(seen.Answered) != "null" {
 		if err := json.Unmarshal(seen.Answered, &said); err != nil {
 			t.Fatalf("the gate answered %s, neither words nor nothing", seen.Answered)
 		}
@@ -68,18 +84,18 @@ func closingAfter(ends ...string) string {
 	return strings.Join(append(ends, browser.ClosingWords), "\n\n")
 }
 
-// THE FIRST CALL AFTER AN UNTOLD END IS REFUSED ONCE WITH EVERY END: a hold
-// let go with no ended (told in its own words) and one ended in the engine's
-// words leave any job's next call answered with both, oldest first, and the
-// closing words once, the call after going on; an end refused during is still
-// told; an ended after a lapse already told is told again, a repeat not; an
-// older epoch goes first; control.untold are kept, the newest. On the probe's
-// clock on each Node, and on the newest pair through relay.sock and the shim,
-// the told call never run.
+// THE FIRST CALL AFTER AN UNTOLD END IS REFUSED ONCE WITH EVERY END: two ends
+// (one in the hold's own words) leave any job's next call answered with both,
+// oldest first, their holds' tabs, both holds' of an epoch placed again, the
+// first control.report_tabs each way in the call's fence, the rest counted,
+// and the closing words once, the next call going on; an end refused during
+// is still told; an ended after a told lapse is told again, a repeat not; an
+// older epoch goes first; control.untold are kept, the newest. On each Node's
+// probe clock, and through relay.sock and the shim, the told call never run.
 //
 // Mutations, each red: refuse every call; repeat the closing words after each
-// end; forget an end the model was refused during; drop an ended whose lapse
-// was told.
+// end; forget an end refused during; drop an ended whose lapse was told; tell
+// tabs unfenced, past report_tabs, or of an epoch's last hold alone.
 func TestTheFirstCallAfterAnUntoldEndIsRefusedOnceWithEveryEnd(t *testing.T) {
 	t.Parallel()
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
@@ -125,6 +141,48 @@ func TestTheFirstCallAfterAnUntoldEndIsRefusedOnceWithEveryEnd(t *testing.T) {
 		newest := []string{endWordsOf(5), endWordsOf(6), endWordsOf(7), endWordsOf(8)}
 		if got, want := told(t, p, jobA), closingAfter(newest...); got != want {
 			t.Errorf("five untold ends were answered %q, want the newest %d, %q", got, coord.MaxBrowserControlEnds, want)
+		}
+
+		q := boxhelpertest.Start(t, env, boxhelpertest.Options{Route: boxhelpertest.NoChromium,
+			Config: map[string]any{"control": map[string]any{"report_tabs": 2}}}).Probe(t)
+		controlDo(t, q, "new")
+		controlDo(t, q, "page", "opened", pageOf("t1", "Old", "https://old.example/"))
+		controlDo(t, q, "record", jobA, holdOf(jobA, 1))
+		controlDo(t, q, "page", "opened", pageOf("t2", "<b>Fish & chips</b>", "https://example.com/menu"))
+		controlDo(t, q, "page", "closed", pageOf("t1", "Old", "https://old.example/"))
+		controlDo(t, q, "record", jobA, released)
+		controlDo(t, q, "record", jobA, holdOf(jobA, 2))
+		for _, id := range []string{"t3", "t4", "t5"} {
+			controlDo(t, q, "page", "opened", pageOf(id, id, "https://"+id+".example/"))
+		}
+		controlDo(t, q, "record", jobA, endedOf(2, endWordsOf(2)))
+		tabs := browser.TabsWords +
+			"\n- " + browser.OpenedWords + ": " + pageFenced("<b>Fish & chips</b> (https://example.com)") +
+			"\n- " + browser.OpenedWords + ": " + pageFenced("t3 (https://t3.example)") +
+			"\n- " + browser.ClosedWords + ": " + pageFenced("Old (https://old.example)") +
+			"\n" + fmt.Sprintf(browser.MoreWords, 2)
+		if got, want := toldUnder(t, q, jobB, boundary), closingAfter(lost, endWordsOf(2), tabs); got != want {
+			t.Errorf("two ends whose holds' reports name four tabs opened and one closed, under report_tabs 2, "+
+				"were answered %q, want %q", got, want)
+		}
+
+		r := boxhelpertest.Start(t, env, boxhelpertest.Options{Route: boxhelpertest.NoChromium,
+			Config: map[string]any{"control": map[string]any{"report_tabs": 2}}}).Probe(t)
+		controlDo(t, r, "new")
+		controlDo(t, r, "record", jobA, holdOf(jobA, 1))
+		controlDo(t, r, "page", "opened", pageOf("t1", "First", "https://one.example/a"))
+		controlDo(t, r, "page", "opened", pageOf("t2", "Second", "https://two.example/b"))
+		advance(r, 30_000)
+		controlDo(t, r, "record", jobA, holdOf(jobA, 1))
+		controlDo(t, r, "page", "opened", pageOf("t3", "Third", "https://three.example/c"))
+		controlDo(t, r, "record", jobA, released)
+		tabs = browser.TabsWords +
+			"\n- " + browser.OpenedWords + ": " + pageFenced("First (https://one.example)") +
+			"\n- " + browser.OpenedWords + ": " + pageFenced("Second (https://two.example)") +
+			"\n" + fmt.Sprintf(browser.MoreWords, 1)
+		if got, want := toldUnder(t, r, jobB, boundary), closingAfter(lost, tabs); got != want {
+			t.Errorf("an epoch's hold placed again after it lapsed, two tabs opened in the first and one in the "+
+				"second, under report_tabs 2, was told %q, want %q", got, want)
 		}
 	})
 
@@ -222,20 +280,22 @@ func TestAnEndedOffItsShapeIsRefused(t *testing.T) {
 }
 
 // THE BOX SHOWS ONLY THE ENGINE'S WORDS: no module the helper ships holds a
-// sentence of the engine's, the closing words or a person's, so what the
-// model is told of the ends is config.json's words and the ended records'
-// alone: with words.closing another sentence, the model is told an ended's
-// words byte for byte and that sentence after them; and the box keeps as many
-// untold ends as control.untold says, the newest. On the probe's clock on
-// each Node.
+// sentence of the engine's, the closing words, those the tabs are told in or
+// a person's, so what the model is told of the ends is config.json's words
+// and the ended records' alone: with words.closing another sentence, the
+// model is told an ended's words byte for byte and that sentence after them,
+// and with words.tabs, opened, closed and more others, a hold's tabs in
+// those; and the box keeps as many untold ends as control.untold says, the
+// newest. On the probe's clock on each Node.
 //
 // Mutations, each red: the closing words a literal in ends.mjs; the untold
-// ends bounded by a literal of their own.
+// ends bounded by a literal of their own; the tabs' words literals.
 func TestTheBoxShowsOnlyTheEnginesWords(t *testing.T) {
 	t.Parallel()
 	for _, f := range boxhelper.Files() {
 		for _, words := range []string{browser.ClosingWords, browser.SnapshotWords, browser.NotRunWords,
-			"had your browser", "lost touch with it"} {
+			browser.TabsWords, strings.TrimPrefix(browser.MoreWords, "And %d"), "had your browser",
+			"lost touch with it"} {
 			if bytes.Contains(f.Body, []byte(words)) {
 				t.Errorf("%s holds the engine's words %q, which config.json and the records carry", f.Name, words)
 			}
@@ -244,8 +304,8 @@ func TestTheBoxShowsOnlyTheEnginesWords(t *testing.T) {
 	const closing = "A sentence of this case's, which only config.json says."
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		p := boxhelpertest.Start(t, env, boxhelpertest.Options{Route: boxhelpertest.NoChromium,
-			Config: map[string]any{"words": map[string]any{"closing": closing}, "control": map[string]any{
-				"untold": 2}}}).Probe(t)
+			Config: map[string]any{"words": map[string]any{"closing": closing, "tabs": "Pages:", "opened": "New",
+				"closed": "Gone", "more": "Plus %d."}, "control": map[string]any{"untold": 2}}}).Probe(t)
 		controlDo(t, p, "new")
 		for epoch := 1; epoch <= 3; epoch++ {
 			controlDo(t, p, "record", jobA, endedOf(epoch, endWordsOf(epoch)))
@@ -253,6 +313,15 @@ func TestTheBoxShowsOnlyTheEnginesWords(t *testing.T) {
 		want := endWordsOf(2) + "\n\n" + endWordsOf(3) + "\n\n" + closing
 		if got := told(t, p, jobA); got != want {
 			t.Errorf("three ends under control.untold 2 and a closing of the case's were told %q, want %q", got, want)
+		}
+		controlDo(t, p, "record", jobA, holdOf(jobA, 4))
+		controlDo(t, p, "page", "opened", pageOf("t2", "Two", "https://two.example/"))
+		controlDo(t, p, "page", "closed", pageOf("t2", "Two", "https://two.example/"))
+		controlDo(t, p, "record", jobA, released)
+		tab := pageFenced("Two (https://two.example)")
+		want = lost + "\n\nPages:\n- New: " + tab + "\n- Gone: " + tab + "\n\n" + closing
+		if got := toldUnder(t, p, jobA, boundary); got != want {
+			t.Errorf("a hold's tabs under words of the case's were told %q, want %q", got, want)
 		}
 	})
 }

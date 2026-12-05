@@ -301,12 +301,21 @@
 //                                          cut, end and log entry so far
 //   {"op":"control","call":C,"args":A}     C "new" makes the control
 //                                          (control.mjs) on the probe's clock
-//                                          under the box's control and words,
-//                                          its cuts and log kept; "gate" and
-//                                          "flown" are its gate and onFlight
-//                                          hooks, and any other C that method
-//                                          of it, called with A: answered as
-//                                          the hold op is
+//                                          under the box's control, state and
+//                                          words, its cuts, log and the
+//                                          records it sent kept; "gate" [J, B]
+//                                          and "flown" are its gate, asking of
+//                                          job J's call fenced under B, and
+//                                          onFlight; "link" [J] links a relay
+//                                          of J and tells the control its
+//                                          hello, none for J null; "page" [K,
+//                                          {id, title, url}]
+//                                          tells its page observer K of that
+//                                          page; any other C is that method of
+//                                          it, called with A: answered as the
+//                                          hold op is, with what it sent and
+//                                          the tabs the live hold's report
+//                                          keeps each way, null with none
 // Each screen op answers what the screen did so far, in order, each by the
 // probe's own word for it, so a case spells no DevTools method: a session
 // told metrics, captured (a capture), started {params} (the screencast),
@@ -1633,25 +1642,48 @@ const commands = {
   async control({ call, args }) {
     if (call === "new") {
       const config = await readConfig(folder)
-      const c = { cuts: [], logged: [] }
+      const c = { cuts: [], logged: [], sent: [], linked: undefined, observer: undefined, pages: new Map() }
       const s = {
         clock,
         io: { log: (kind, fields = {}) => c.logged.push({ kind, ...fields, at: clock.now() }) },
-        launch: { control: config.control, words: config.words },
+        launch: { control: config.control, state: config.state, words: config.words },
         cut: (job, text) => c.cuts.push({ job, text, at: clock.now() }),
       }
-      c.control = control(s, { changed: () => {} })
+      const view = {
+        changed: () => {},
+        pages: { observe: (o) => (c.observer = o) },
+        send: (job, header) => job === c.linked && c.sent.push({ job, header, at: clock.now() }) > 0,
+      }
+      c.control = control(s, view)
       controlling = c
     }
-    const target = controlling.control
+    const c = controlling
+    const target = c.control
     const hooks = target.hooks()
-    const calls = { gate: hooks.gate, flown: hooks.onFlight }
+    const calls = {
+      gate: (job, boundary) => hooks.gate(job, { fence: (text) => fence(boundary, text) }),
+      flown: hooks.onFlight,
+      link: (job) => {
+        c.linked = job ?? undefined
+        if (job !== null) target.relayed(job)
+      },
+      page: (kind, { id, title, url }) => {
+        const page = c.pages.get(id) ?? { id, title: "", url: "about:blank" }
+        Object.assign(page, title === undefined ? {} : { title }, url === undefined ? {} : { url })
+        page.page = { url: () => page.url }
+        c.pages.set(id, page)
+        c.observer[kind](page, url)
+      },
+    }
     const answered = call === "new" ? undefined : (calls[call] ?? target[call].bind(target))(...args)
+    const report = target.report
     return {
       answered: answered ?? null,
       hold: target.fields().hold ?? null,
-      cuts: controlling.cuts,
-      logged: controlling.logged,
+      cuts: c.cuts,
+      logged: c.logged,
+      sent: c.sent,
+      kept: report === undefined ? null : { opened: report.opened.size, closed: report.closed.length },
     }
   },
   async tools({ launch }) {

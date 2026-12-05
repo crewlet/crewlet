@@ -14,12 +14,13 @@
 // The control is no attachment of its own. The live view builds it beside
 // itself, on the supervisor's clock and log, hands it relay.sock's hold and
 // ended records and each relay's hello, tells it the model connection's job,
-// puts its hold in each state, and names in each check-in what it plays, the
-// hold (internal/browser's Play). The supervisor asks it of each call of an
-// allowed tool, tells it how many run, and cuts them off at its word
-// (internal/browser/boxhelper's "Serving the browser"). A live view built
-// without it ends a relay's connection on a hold or an ended record, as on any
-// record it does not read after the hello.
+// lets it observe its pages and send its job's relay a record, puts its hold
+// in each state, and names in each check-in what it plays, the hold
+// (internal/browser's Play). The supervisor asks it of each call of an allowed
+// tool, the call carrying its connection's fence, tells it how many run, and
+// cuts them off at its word (internal/browser/boxhelper's "Serving the
+// browser"). A live view built without it ends a relay's connection on a hold
+// or an ended record, as on any record it does not read after the hello.
 //
 // # The hold
 //
@@ -68,16 +69,41 @@
 // never heard otherwise, true of a lapse, a run's end and any end it missed.
 // The first call of an allowed tool on any model connection, with no hold of
 // its job live, is answered with every untold end's words, the oldest first, a
-// blank line between, and words.closing once after them (internal/browser's
-// ClosingWords), as an error never fenced or forwarded, and every untold end
-// is cleared: deny-once. A call refused while held tells nothing, so its end
-// is told after it. Untold ends are the supervisor's, not a job's, since the
-// next job's model works in the browser a person left; at most control.untold
-// are kept (coord's MaxBrowserControlEnds, read where it is declared), one an
+// blank line between, then the tabs their holds' reports name, and
+// words.closing once after them (internal/browser's ClosingWords), as an error
+// never forwarded, and every untold end is cleared: deny-once. The engine's
+// words are never fenced; the tabs are told in its words too (words.tabs,
+// opened, closed and more), each tab's title and origin, a page's words,
+// inside the call's own connection's fence, the first control.report_tabs each
+// way across the ends, the rest counted; an epoch's hold placed again after it
+// lapsed adds its tabs to that epoch's untold end, as the seat's holder merges
+// the two reports. A call refused while held tells nothing, so its end is told
+// after it. Untold ends are the supervisor's, not a job's, since the next
+// job's model works in the browser a person left; at most control.untold are
+// kept (coord's MaxBrowserControlEnds, read where it is declared), one an
 // epoch of a job, the newest. An ended applies once an epoch: one for an end
 // the model was told of in the hold's own words is kept anew, so the engine's
 // account still reaches it, and a repeat changes nothing. The log counts what
 // it tells, never its words.
+//
+// # The hold report
+//
+// While a hold lives the control gathers its report (internal/browser's
+// HoldReport) from the live view's pages: the origin of every main frame's
+// commit, distinct, the first control.report_origins in order, one with none
+// or past control.origin_bytes said by its scheme; each tab opened, as it is
+// when the hold ends or as it closed, and each tab that closed, as it closed,
+// its title as a state reads one, the first control.report_tabs each way kept
+// and the rest counted as they come, so a page opening windows in a loop costs
+// no more than the report names; how many calls of the model it refused, and
+// whether it cut one off. As the hold ends the report goes once to its job's
+// relay, which posts it to the hub (internal/browser/boxhelper/live), under an
+// id drawn as the hold was placed, so a hold placed again after it lapsed
+// reports apart and a post repeated is one report; fitted to
+// control.report_bytes, tabs leaving from the end into the count, which leaves
+// the relay room for what it adds. A report whose job's relay is not linked
+// waits for that relay's hello, at most control.untold of them, the newest,
+// and another job's relay's hello drops it: no hub but its job's takes it.
 //
 // # The box's claim, not a boundary
 //
@@ -91,8 +117,9 @@
 // hold is the supervisor's, which no Node or Chromium moves. They speak
 // relay.sock as a relay would (boxhelpertest.Box.DialRelay) and drive the model
 // through the shim, holding a call open (boxhelpertest.MCP.Begin) on a page
-// whose request the case lets go (boxhelpertest.HeldPage). The arming bound,
-// the lapse and the ends run on the probe's clock over the hold alone, what
-// the model is told over the control, and internal/browser/screen carries a
-// hold across the real bridge from a lease.
+// whose request the case lets go (boxhelpertest.HeldPage), which also serves
+// a case's pages on two sites. The arming bound, the lapse and the ends run on
+// the probe's clock over the hold alone, what the model is told and the report
+// over the control, its pages told by the probe, and internal/browser/screen
+// carries a hold across the real bridge from a lease.
 package control

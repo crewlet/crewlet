@@ -229,25 +229,42 @@ type config struct {
 	// the seat's holder states one.
 	Control configControl `json:"control"`
 	// Words are the engine's words the box closes what it tells the model of
-	// a person's holds with, internal/browser's, so no module of the helper
-	// holds a sentence of its own.
+	// a person's holds with, and tells their tabs in, internal/browser's, so
+	// no module of the helper holds a sentence of its own.
 	Words configWords `json:"words"`
 }
 
 // configControl is how long a hold arms before it cuts the model's calls
 // off, the longest time to live it takes, the most each of its sentences
-// takes, and how many ends the box keeps untold for the model.
+// takes, how many ends the box keeps untold for the model, and the bounds of
+// a hold's report: its bytes, which leave the relay room for what it adds
+// ([hubsBytes]), its origins, an origin's bytes, and its tabs each way.
 type configControl struct {
-	ArmLimitMS int `json:"arm_limit_ms"`
-	TTLMaxMS   int `json:"ttl_max_ms"`
-	WordsBytes int `json:"words_bytes"`
-	Untold     int `json:"untold"`
+	ArmLimitMS    int `json:"arm_limit_ms"`
+	TTLMaxMS      int `json:"ttl_max_ms"`
+	WordsBytes    int `json:"words_bytes"`
+	Untold        int `json:"untold"`
+	ReportBytes   int `json:"report_bytes"`
+	ReportOrigins int `json:"report_origins"`
+	OriginBytes   int `json:"origin_bytes"`
+	ReportTabs    int `json:"report_tabs"`
 }
 
-// configWords is the sentence that closes what the model is told of the
-// ends: that the page may have changed, and that the call was not run.
+// hubsBytes is the most the relay adds to a hold's report as it posts it:
+// its hubs, a count no larger than the largest whole number a JavaScript
+// number holds exactly, so a report the box fits is never past the bound the
+// relay posts within.
+const hubsBytes = len(`,"hubs":9007199254740991`)
+
+// configWords are the sentence that closes what the model is told of the
+// ends, that the page may have changed and that the call was not run, and
+// the words it is told their tabs in.
 type configWords struct {
 	Closing string `json:"closing"`
+	Tabs    string `json:"tabs"`
+	Opened  string `json:"opened"`
+	Closed  string `json:"closed"`
+	More    string `json:"more"`
 }
 
 // configFrames is how the box captures its screen, and the bounds a frame
@@ -354,8 +371,10 @@ func configJSON(s Settings) ([]byte, error) {
 		OutcomeBytes: browser.MaxOutcomeBytes, OutcomeGiveUpMS: live.OutcomeGiveUpMS}
 	c.Control = configControl{ArmLimitMS: int(browser.ArmLimit / time.Millisecond),
 		TTLMaxMS: int(coord.BrowserControlTTL / time.Millisecond), WordsBytes: browser.MaxHoldWordsBytes,
-		Untold: coord.MaxBrowserControlEnds}
-	c.Words = configWords{Closing: browser.ClosingWords}
+		Untold: coord.MaxBrowserControlEnds, ReportBytes: browser.MaxOutcomeBytes - hubsBytes,
+		ReportOrigins: browser.MaxReportOrigins, OriginBytes: browser.MaxOriginBytes, ReportTabs: browser.MaxReportTabs}
+	c.Words = configWords{Closing: browser.ClosingWords, Tabs: browser.TabsWords, Opened: browser.OpenedWords,
+		Closed: browser.ClosedWords, More: browser.MoreWords}
 	body, err := json.Marshal(c)
 	if err != nil {
 		return nil, err

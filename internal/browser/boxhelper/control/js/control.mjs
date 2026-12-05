@@ -1,40 +1,69 @@
 // control.mjs: a person's control of the box's browser, as the live view
 // (live.mjs) composes it: the hold (hold.mjs), answering the model's calls
 // through the supervisor's gate, told their count, and cutting them off
-// through it; and the ends the model was not told of (ends.mjs), told once at
-// the gate. Handed relay.sock's hold and ended records and told which jobs
+// through it; each hold's report (report.mjs), gathered from the live view's
+// pages and sent once its hold ends, to a relay of its job alone; and the
+// ends the model was not told of (ends.mjs), told once at the gate with their
+// tabs. Handed relay.sock's hold and ended records and told which jobs
 // connect by the live view, whose state reports the hold. helper.mjs composes
 // it. internal/browser/boxhelper/control's package doc carries the argument.
 
 import { Ends } from "./ends.mjs"
 import { Hold } from "./hold.mjs"
+import { Report } from "./report.mjs"
 
 // control is a person's control on the supervisor s, as live.mjs's
 // attachment takes one: view.changed() is told whenever the hold the state
-// reports changes.
+// reports changes, view.pages is the live view's page registry, and
+// view.send(job, header) sends a record to a relay of job, answering whether
+// one was linked.
 export function control(s, view) {
   return new Control(s, view)
 }
 
 class Control {
   constructor(s, view) {
-    this.ends = new Ends({ bounds: s.launch.control, closing: s.launch.words.closing, log: s.io.log })
+    this.view = view
+    this.log = s.io.log
+    this.bounds = s.launch.control
+    this.ends = new Ends({ bounds: s.launch.control, words: s.launch.words, log: s.io.log })
+    // report is the live hold's, as it gathers; unsent is each report whose
+    // job's relay was not linked as it ended, {job, report}, oldest first.
+    this.report = undefined
+    this.unsent = []
     this.hold = new Hold({
       clock: s.clock,
       log: s.io.log,
       bounds: s.launch.control,
-      cut: (job, text) => s.cut(job, text),
+      cut: (job, text) => {
+        if (this.report !== undefined) this.report.cut = true
+        s.cut(job, text)
+      },
       changed: () => view.changed(),
-      over: (job, epoch, lost) => this.ends.held(job, epoch, lost),
+      placed: (job, epoch) => {
+        this.report = new Report({ bounds: s.launch.control, titleChars: s.launch.state.title_chars, epoch })
+      },
+      over: (job, epoch, lost) => this.over(job, epoch, lost),
+    })
+    view.pages.observe({
+      opened: (record) => this.report?.open(record),
+      closed: (record) => this.report?.close(record),
+      committed: (record, url) => this.report?.committed(url),
     })
   }
 
   // hooks are the supervisor's hooks the control answers, beside the live
   // view's own: a call of the job a hold lives for is refused in its words,
-  // and any other call is told of the ends the model was not told of, once.
+  // counted in its report, and any other call is told of the ends the model
+  // was not told of, once, their tabs fenced as the call's connection fences.
   hooks() {
     return {
-      gate: (job) => this.hold.gate(job) ?? this.ends.deny(),
+      gate: (job, call) => {
+        const refusal = this.hold.gate(job)
+        if (refusal === undefined) return this.ends.deny(call)
+        if (this.report !== undefined) this.report.refused += 1
+        return refusal
+      },
       onFlight: (job, n) => this.hold.flown(job, n),
     }
   }
@@ -45,9 +74,30 @@ class Control {
     return ["hold"]
   }
 
-  // relayed is a relay of job saying its hello on relay.sock.
+  // relayed is a relay of job saying its hello on relay.sock: a hold of
+  // another job ends, and each report waiting is sent where it is job's and
+  // dropped where it is another's, whose hub alone would take it.
   relayed(job) {
     this.hold.relayed(job)
+    for (const { job: of, report } of this.unsent.splice(0)) {
+      if (of !== job || !this.view.send(job, report)) this.log("report_dropped", { why: "other_job" })
+    }
+  }
+
+  // over is a hold of job's epoch that ended: the end the model is to be told
+  // of takes its report's tabs, and the report is sent to a relay of job, or
+  // kept for one, at most control.untold of them, the newest.
+  over(job, epoch, lost) {
+    const report = this.report?.done()
+    this.report = undefined
+    if (report === undefined) return this.ends.held(job, epoch, lost, undefined)
+    this.ends.held(job, epoch, lost, { opened: report.tabs_opened, closed: report.tabs_closed, more: report.more })
+    if (this.view.send(job, report)) return
+    this.unsent.push({ job, report })
+    if (this.unsent.length > this.bounds.untold) {
+      this.unsent.shift()
+      this.log("report_dropped", { why: "unsent" })
+    }
   }
 
   // model is the model connection's job, undefined once it closed.

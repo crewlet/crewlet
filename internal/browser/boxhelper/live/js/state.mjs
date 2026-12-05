@@ -105,8 +105,8 @@ function withoutUser(address) {
 }
 
 // originOf is address's origin, or its scheme and a colon where the URL
-// parser gives it none.
-function originOf(address) {
+// parser gives it none: an opaque origin's, or one carrying a user.
+export function originOf(address) {
   try {
     const u = new URL(address)
     if (u.origin !== "null" && !carriesUser(u.origin)) return u.origin

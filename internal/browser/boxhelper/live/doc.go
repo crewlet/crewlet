@@ -44,7 +44,10 @@
 // as a page loads, since no DevTools event tells a title a script sets
 // (measured 2026-11-25: target discovery tells the title a page loads with
 // and no later one) and Playwright has none. A user name or password in an
-// address never leaves the box.
+// address never leaves the box. The control beside the live view observes the
+// pages: each opening, each closing, every page closing as a browser is
+// forgotten, and each main frame's commit, a page's first told as it is
+// added, since a popup is added once its first navigation has committed.
 //
 // # The page in view
 //
@@ -157,7 +160,8 @@
 // connection, logged, and the supervisor serves on. A relay's hold and ended
 // records go to the control, which ends the connection on one off its shape,
 // or a hold of another job than the relay's, as a live view composed without
-// one ends it on any; the control's hold reports go to the relay.
+// one ends it on any; the control's hold reports go to the relay of their
+// job alone, which the live view lets it send to.
 //
 // # The relay
 //

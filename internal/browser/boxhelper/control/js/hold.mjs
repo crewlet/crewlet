@@ -21,15 +21,17 @@ const HOLD_KEYS = new Set(["t", "v", "job", "epoch", "ttl_ms", ...WORDS])
 // before it cuts the job's calls off; ttl_max_ms, the most a hold's time to
 // live may be; and words_bytes, the most each sentence may take. cut(job,
 // text) cuts off the calls in flight on job's model connection, changed() is
-// told whenever what state() answers changes, and over(job, epoch, lost) of
-// every end, with the hold's own words for an end the box never heard.
+// told whenever what state() answers changes, placed(job, epoch) of every
+// hold placed, and over(job, epoch, lost) of every end, with the hold's own
+// words for an end the box never heard.
 export class Hold {
-  constructor({ clock, log, bounds, cut, changed, over }) {
+  constructor({ clock, log, bounds, cut, changed, placed = () => {}, over }) {
     this.clock = clock
     this.log = log
     this.bounds = bounds
     this.cutCalls = cut
     this.changed = changed
+    this.placed = placed
     this.over = over
     // live is the hold: the record as last restated, its phase, and its
     // timers, ttl and, while arming, arming.
@@ -96,6 +98,7 @@ export class Hold {
     this.live = live
     this.newest = { job, epoch: h.epoch, ended: false }
     this.log("hold_placed", { epoch: h.epoch, phase: live.phase })
+    this.placed(job, h.epoch)
     this.changed()
   }
 

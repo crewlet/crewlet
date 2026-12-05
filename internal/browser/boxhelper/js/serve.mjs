@@ -81,9 +81,9 @@ export function mcpConfig(launch) {
 // state() is the supervisor's, context() the browser's context, and config
 // Playwright MCP's; onModel(job) is told the model connection's job as it is
 // accepted, and undefined as it closes, and onTabs(job, action, answer) each
-// browser_tabs call that moved the current tab; gate(job) is asked of each
-// call of an allowed tool, and onFlight(job, n) told the model connection's
-// calls in flight as they change (Edits).
+// browser_tabs call that moved the current tab; gate(job, call) is asked of
+// each call of an allowed tool, and onFlight(job, n) told the model
+// connection's calls in flight as they change (Edits).
 export async function serve(o) {
   await fsp.rm(o.socket, { force: true })
   const connections = new Set()
@@ -129,7 +129,7 @@ async function accept(o, sock, said, box) {
   const edits = new Edits({
     log: o.log,
     onTabs: (action, answer) => o.onTabs(said.job, action, answer),
-    gate: () => o.gate(said.job),
+    gate: (call) => o.gate(said.job, call),
     onFlight: (n) => box.model === current && o.onFlight(said.job, n),
   })
   const transport = new ModelTransport(sock, said.rest, edits, o.log)
@@ -267,9 +267,11 @@ const CUT_REASON = "the box cut this call off"
 // model's requests the server holds and has not answered. onTabs(action,
 // answer) is told each browser_tabs call of TAB_MOVES the server answered
 // without error, with its result as the server gave it, before any edit;
-// gate() is asked of each call of an allowed tool, before the table takes it,
-// and a text it answers is the call's answer in the server's place; and
-// onFlight(n) is told the calls in the table each time their number changes.
+// gate(call) is asked of each call of an allowed tool, before the table takes
+// it, call.fence(text) putting a page's words inside the connection's own
+// fence, and a text it answers is the call's answer in the server's place;
+// and onFlight(n) is told the calls in the table each time their number
+// changes.
 export class Edits {
   constructor({
     boundary = newBoundary(),
@@ -323,7 +325,7 @@ export class Edits {
         }
         // What attaches may answer the call in the server's place: the
         // engine speaking, so it is never fenced, never handed on.
-        const said = this.gate()
+        const said = this.gate({ fence: (text) => fence(this.boundary, text) })
         if (typeof said === "string") {
           this.log("call_gated", {})
           return this.answerInstead(m, { result: { content: [{ type: "text", text: said }], isError: true } })

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -158,7 +159,9 @@ func TestTheBoxIsWrittenTheEmbeddedHelperThenAConfigNamingIt(t *testing.T) {
 	for block, want := range map[string]map[string]any{
 		"control": {"arm_limit_ms": int(browser.ArmLimit / time.Millisecond),
 			"ttl_max_ms": int(coord.BrowserControlTTL / time.Millisecond), "words_bytes": browser.MaxHoldWordsBytes,
-			"untold": coord.MaxBrowserControlEnds},
+			"untold": coord.MaxBrowserControlEnds, "report_bytes": browser.MaxOutcomeBytes - len(`,"hubs":`) - 16,
+			"report_origins": browser.MaxReportOrigins, "origin_bytes": browser.MaxOriginBytes,
+			"report_tabs": browser.MaxReportTabs},
 		"frames": {"quality": browser.FrameQuality, "max_width": browser.MaxFrameWidth,
 			"max_height": browser.MaxFrameHeight, "max_bytes": browser.MaxFrameBytes,
 			"meta_bytes": browser.MaxFrameMetaBytes, "jpeg_header_bytes": browser.JPEGHeaderBytes,
@@ -187,9 +190,11 @@ func TestTheBoxIsWrittenTheEmbeddedHelperThenAConfigNamingIt(t *testing.T) {
 	}
 	// The engine's words, byte for byte, never a copy: the box holds no
 	// sentence of its own.
-	if words, _ := config["words"].(map[string]any); len(words) != 1 || words["closing"] != browser.ClosingWords {
-		t.Errorf("config.json's words are %v, want closing alone, browser.ClosingWords %q", words,
-			browser.ClosingWords)
+	if words, _ := config["words"].(map[string]any); !reflect.DeepEqual(words, map[string]any{
+		"closing": browser.ClosingWords, "tabs": browser.TabsWords, "opened": browser.OpenedWords,
+		"closed": browser.ClosedWords, "more": browser.MoreWords}) {
+		t.Errorf("config.json's words are %v, want internal/browser's closing words and those it tells tabs in",
+			words)
 	}
 	if header := count(relay, "header_bytes"); header <= count(state, "max_bytes") || header < count(frames, "meta_bytes") {
 		t.Errorf("relay.header_bytes %d holds no state of %d bytes with its record's own fields, or no frame's "+
@@ -303,8 +308,12 @@ func TestAConfigOfAnotherLiveShapeIsRefusedWhole(t *testing.T) {
 		{"control", "", nil}, {"control", "arm_limit_ms", 0}, {"control", "ttl_max_ms", nil},
 		{"control", "ttl_max_ms", "30000"}, {"control", "words_bytes", 0}, {"control", "untold", 0},
 		{"control", "untold", 65}, {"control", "untold", "4"}, {"control", "untold", nil},
+		{"control", "report_bytes", 0}, {"control", "report_origins", nil}, {"control", "report_origins", 1001},
+		{"control", "origin_bytes", 0}, {"control", "report_tabs", "16"},
 		{"words", "", nil}, {"words", "closing", nil}, {"words", "closing", ""}, {"words", "closing", 4},
-		{"words", "closing", strings.Repeat("x", browser.MaxHoldWordsBytes+1)},
+		{"words", "closing", strings.Repeat("x", browser.MaxHoldWordsBytes+1)}, {"words", "tabs", nil},
+		{"words", "opened", ""}, {"words", "closed", 4}, {"words", "more", "And more tabs."},
+		{"words", "more", "%d and %d more tabs."},
 	}
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		box := boxhelpertest.Start(t, env, boxhelpertest.Options{})

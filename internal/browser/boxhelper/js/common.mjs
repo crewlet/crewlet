@@ -248,6 +248,15 @@ const TABS_MAX = 1000
 // control.words_bytes, so more is no engine's.
 const UNTOLD_MAX = 64
 
+// REPORTED_MAX is the most origins, and tabs each way, config.json may let a
+// hold's report name: a thousand, where the engine lets 64 and 16, so more is
+// no engine's.
+const REPORTED_MAX = 1000
+
+// WORDS are config.json's words: the closing words and those the tabs are
+// told in, each the engine's, more with one %d, the count.
+const WORDS = ["closing", "tabs", "opened", "closed", "more"]
+
 // outside is the first key of block, an object of config.json's, that is
 // not a whole number within counts' [least, most] for it, or "" where every
 // one is.
@@ -411,13 +420,18 @@ function liveBounds(config, file) {
     ttl_max_ms: [1, BOUND_MAX],
     words_bytes: [1, SIZE_MAX],
     untold: [1, UNTOLD_MAX],
+    report_bytes: [1, SIZE_MAX],
+    report_origins: [1, REPORTED_MAX],
+    origin_bytes: [1, SIZE_MAX],
+    report_tabs: [1, REPORTED_MAX],
   })
   if (control !== "") refuseAt("control", control)
   if (!isObject(config.words)) refuseAt("words")
-  const closing = config.words.closing
-  if (typeof closing !== "string" || closing === "" || Buffer.byteLength(closing) > config.control.words_bytes) {
-    refuseAt("words", "closing")
+  for (const key of WORDS) {
+    const v = config.words[key]
+    if (typeof v !== "string" || v === "" || Buffer.byteLength(v) > config.control.words_bytes) refuseAt("words", key)
   }
+  if (config.words.more.split("%d").length !== 2) refuseAt("words", "more")
 }
 
 // bootID is the boot the kernel's tick counts belong to, read once: ticks
