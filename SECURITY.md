@@ -173,9 +173,11 @@ updates.
   alone, never an agent seat or Ask Crewlet: its pages can show a credential,
   which pixels do not redact. Each watch is recorded as it starts and as it
   ends, a stream is opened only by a request that names its reader, and it is
-  served inert. If the existence of a seat, an agent's current status or the
-  company's spend must not reach somebody, do not give them a credential
-  (`docs/concepts/identity-and-access.md#everybodys-overview`).
+  served inert. The dashboard draws its frames as pictures it types itself, a
+  page's titles and addresses as text, never as links, and never in the page
+  outline Ask Crewlet is sent. If the existence of a seat, an agent's current
+  status or the company's spend must not reach somebody, do not give them a
+  credential (`docs/concepts/identity-and-access.md#everybodys-overview`).
 - **Carrying a credential is not the same as being allowed to use it.** Every
   route and every socket question declares who may ask it (everybody, one of
   the [permissions](docs/concepts/identity-and-access.md#access-admin-and-one-permission-per-app),
@@ -456,9 +458,9 @@ updates.
   typefaces only as files of the version), and the dashboard builds every
   element from the engine's parsed tree with the same allowlists again,
   never parsing a slide's markup or writing it into the page. The dashboard's
-  `img-src` admits `blob:` for the object URLs it makes of a deck's images,
-  which only script already running on that origin can mint. A defect in
-  either list is a security issue; report it as one.
+  `img-src` admits `blob:` for the object URLs it makes of a deck's images and
+  of a seat's browser frames, which only script already running on that origin
+  can mint. A defect in either list is a security issue; report it as one.
 - **A design's canvas runs nothing, and its boards are framed one document
   per ticket.** A `design`'s `canvas.json` is drawn on the dashboard's own
   origin, so it is a closed format read strictly at publish (numbers within

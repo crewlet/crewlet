@@ -561,10 +561,11 @@ export function useHumanSeats(enabled: boolean): RestResult<HumanSeat[]> {
  * (`409 no_active_revision`): not a failure to report but the first step of a
  * first run, since there is no human seat until a company declares one. Read
  * through the generic refusal it was "the engine failed to answer",
- * with nothing to do about it.
+ * with nothing to do about it. The engine's refusal alone: a gateway's JSON
+ * naming the code says nothing of the node ([RestError.unanswered]).
  */
 export function listsNoCompany(seats: RestResult<unknown>): boolean {
-  return !seats.data && seats.error?.code === "no_active_revision";
+  return !seats.data && seats.error?.code === "no_active_revision" && !seats.error.unanswered;
 }
 
 /**

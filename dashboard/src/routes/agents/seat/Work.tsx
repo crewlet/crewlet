@@ -52,10 +52,11 @@ export function Work({
   const mayRead = mayReadRecord(viewer, index, handle);
   // ON THE READER'S OWN SEAT THE TAB SPEAKS TO THEM, as the Overview does.
   const self = isOwnSeat(viewer, handle);
+  // ON THE PUSH FOR THEIR RECORD, as the Overview reads it (`Overview.tsx`).
   const mine = useQuery(
     "work_my_work",
     { handle },
-    { enabled: mayRead && handle !== "", pollMs: 30_000 },
+    { enabled: mayRead && handle !== "", pollMs: 30_000, refetchOnInboxOf: handle },
   );
   const rows = work.data?.items ?? [];
   return (

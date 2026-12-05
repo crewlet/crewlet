@@ -136,7 +136,6 @@ import { unitPath } from "~/lib/orgchart.ts";
 import { answersAddress, itemAddress, turnItem } from "~/lib/work.ts";
 import type { AgentRow, BudgetWindow, LiveCall, LiveTurn } from "~/protocol/types.ts";
 import { useRuns } from "~/lib/runs.ts";
-import { useExecutors } from "~/lib/store-hooks.ts";
 import { runStanding } from "~/lib/runStanding.ts";
 import { callOf, turnOf } from "~/lib/seatturn.ts";
 import { turnIdOf, watchHref } from "~/lib/turns.ts";
@@ -247,12 +246,10 @@ function SeatPeekBody({
   const viewer = useViewer();
   const org = useOrg();
   const health = useEngineHealth();
-  // THE SEAT'S RUN AS EVERY SCREEN FOLDS IT (`lib/runs.ts`).
-  // THE DURABLE ROW IS ASKED FOR ONCE THE PUSH SHOWS THE SEAT'S RUN PARKED:
-  // it is what says whether the question waits on this reader and whether
-  // they may answer it, and it wins over a push that has not caught up.
-  const pushed = seatRun(useExecutors(), seat);
-  const shared = seatRun(useRuns(pushed !== null && awaitingPerson(pushed.status)).runs, seat);
+  // THE SEAT'S RUN AS EVERY SCREEN FOLDS IT (`lib/runs.ts`): the durable row
+  // first, which says whether the question waits on this reader and whether
+  // they may answer it, and wins over a push that has not caught up.
+  const shared = seatRun(useRuns().runs, seat);
   const human = seat.kind === "human";
   const state = human ? undefined : activityOf(agent);
   const status = human ? undefined : statusOf(state);

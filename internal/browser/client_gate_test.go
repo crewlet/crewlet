@@ -2,6 +2,8 @@ package browser_test
 
 import (
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/browser"
@@ -16,6 +18,21 @@ func clientList(t *testing.T, name string) []string {
 		t.Fatal(err)
 	}
 	return slices.Sorted(slices.Values(clientsource.Strings(body)))
+}
+
+// clientNumber reads one of the dashboard's whole numbers, `_` between its
+// digits or not.
+func clientNumber(t *testing.T, name string) int64 {
+	t.Helper()
+	raw, err := clientsource.Scalar(clientsource.Tree(t), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := strconv.ParseInt(strings.ReplaceAll(raw, "_", ""), 10, 64)
+	if err != nil {
+		t.Fatalf("contract/browser.ts's %s = %q is not a whole number: %v", name, raw, err)
+	}
+	return n
 }
 
 // sortedStrings is a list of the engine's values as strings, sorted.
@@ -64,7 +81,8 @@ func TestTheDashboardKnowsEveryWithheldReasonCauseAndState(t *testing.T) {
 // BROWSER, both ways: the box card reads an answer only while each of them is
 // on its list, so a value it does not know turns the answer into the row's
 // word and a reload, and one it names that the engine never records is a
-// check nothing reaches.
+// check nothing reaches. The trace carries a launch's verdict on its span only
+// while it is on its list: one it does not know is a launch with no browser.
 //
 // Mutation: drop `untested` from contract/browser.ts's BROWSER_CHROMIUM_BUILDS,
 // or a setting from browser.ChromiumSandboxes, and this names it.
@@ -97,5 +115,29 @@ func TestTheDashboardKnowsEveryPresenceOfABoxsSupervisor(t *testing.T) {
 	if !slices.Equal(client, engine) {
 		t.Errorf("the dashboard knows the supervisor %v and the engine reports it %v: change "+
 			"contract/browser.ts's BROWSER_SUPERVISOR_PRESENCES to the engine's set", client, engine)
+	}
+}
+
+// THE DASHBOARD BOUNDS A FRAME AT THE BOX'S VIEWPORT AND BYTES: its stream's
+// reader fails a frame past them, so a copy below the box wire's would refuse
+// a frame the box sends whole, and one above would hold one the hub never
+// relays.
+//
+// Mutation: put 262_144 in contract/browser.ts's BROWSER_MAX_FRAME_BYTES, or
+// 1_920 in BROWSER_FRAME_MAX_WIDTH, and this names it.
+func TestTheDashboardBoundsAFrameAtTheBoxsViewportAndBytes(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		engine int64
+	}{
+		{"BROWSER_MAX_FRAME_BYTES", browser.MaxFrameBytes},
+		{"BROWSER_FRAME_MAX_WIDTH", browser.MaxFrameWidth},
+		{"BROWSER_FRAME_MAX_HEIGHT", browser.MaxFrameHeight},
+	} {
+		if client := clientNumber(t, c.name); client != c.engine {
+			t.Errorf("contract/browser.ts's %s is %d and the box wire's %d: change it to the engine's", c.name,
+				client, c.engine)
+		}
 	}
 }

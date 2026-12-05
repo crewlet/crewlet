@@ -275,10 +275,10 @@ let moving: Promise<void> | null = null;
  * reader (`auth.session`), so it is answered for whoever holds the cookie,
  * and a tab read by anybody else is handed to them — emptied and reloaded
  * where it was. However many requests were refused together, that is one
- * read and one hand-over. A read that fails hands nothing over: a `401` is
- * noted where every refusal is (`rest.ts`) and sends the reader to sign in,
- * and anything else leaves the tab as it was, refused again by its next
- * request.
+ * read and one hand-over. A read that fails hands nothing over: the engine's
+ * `401` is noted where every refusal is (`rest.ts`) and sends the reader to
+ * sign in, and anything else leaves the tab as it was, refused again by its
+ * next request.
  */
 export function sessionMoved(): Promise<void> {
   moving ??= auth

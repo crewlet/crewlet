@@ -33,7 +33,7 @@ import { FrameReadings } from "~/app/Shell.tsx";
 import { SessionReading } from "~/lib/frameSession.ts";
 import { healthFrame } from "~/test/health.ts";
 import { ZERO_VERSIONS } from "~/test/liveCall.ts";
-import { afterMicrotasks } from "~/test/settle.ts";
+import { afterMicrotasks, settled } from "~/test/settle.ts";
 import { ADMIN_RAISES } from "~/lib/remedy.ts";
 
 class InertWebSocket {
@@ -1108,6 +1108,37 @@ describe("the decisions", () => {
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: /Hold release/ })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Updates" })).toBeNull();
+  });
+
+  // AN ASK PUT TO THE READER LANDS AS A NOTICE on their record, and the push
+  // for it asks the card again, as it asks the frame's badge: on the poll
+  // alone the card said nothing waited beside a badge counting one. No timer
+  // runs here, so a poll cannot stand in for the push. Mutation: ask
+  // `decisions` on the poll alone, and the card never shows the ask.
+  test("an ask put to the reader shows on the card on the push", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let put: unknown = { handle: "jane", items: [], total: 0, capped: false };
+      const { store } = mount({ answers: { decisions: async () => put } });
+      await settled(() => asked.length);
+      const card = () =>
+        screen.getByText("Needs your decision").closest(".crewlet-card") as HTMLElement;
+      expect(card().textContent).not.toContain(DECISION.question);
+      put = { handle: "jane", items: [ask()], total: 1, capped: false };
+      await act(async () =>
+        store.applyInboxChanged({
+          handle: "jane",
+          unread_delta: 1,
+          subject: "t-12",
+          reason: "asked",
+        }),
+      );
+      await settled(() => asked.length);
+      expect(card().textContent).toContain(DECISION.question);
+      expect(within(card()).getByRole("button", { name: "Accept" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

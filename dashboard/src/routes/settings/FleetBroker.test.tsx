@@ -307,4 +307,93 @@ describe("broker membership", () => {
       expect(screen.getByText(/bring enough members back for a quorum/)).toBeTruthy(),
     );
   });
+
+  // THE ENGINE'S `unreadable_body` IS ITS REFUSAL of a removal whose body did
+  // not reach it whole, which removed nobody: said in its sentence, never as
+  // no answer. A body the reader could not read is no answer, in the reader's
+  // own words, under the engine's mark or not ([RestError.unread]), which
+  // under the mark claim nobody answered in front of the engine.
+  // Mutations: read that code as the reader's own state, and the refusal is
+  // "No answer (unreadable_body)"; name the reader's state with it, and an
+  // answer cut short is a refusal; say an unread answer as a proxy's whatever
+  // its mark, and the one cut short says something in front answered.
+  test("the engine's unreadable_body is its refusal; a body nobody could read is no answer", async () => {
+    const press = () => {
+      panel(answer());
+      fireEvent.click(screen.getByRole("button", { name: "Remove from the group" }));
+      fireEvent.change(screen.getByLabelText("Type node-c to confirm"), {
+        target: { value: "node-c" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    };
+    engine({
+      status: 400,
+      body: {
+        error: "unreadable_body",
+        message: "The request body did not arrive in full. Send it again.",
+      },
+    });
+    press();
+    await waitFor(() =>
+      expect(
+        screen.getByText("The request body did not arrive in full. Send it again."),
+      ).toBeTruthy(),
+    );
+    expect(screen.queryByText(/No answer/)).toBeNull();
+    cleanup();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response('{"error":"unreadable_bo', {
+            status: 400,
+            headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+          }),
+      ),
+    );
+    press();
+    await waitFor(() => expect(screen.getByText(/No answer/)).toBeTruthy());
+    expect(
+      screen.getByText(/a 400 came back but could not be read, so nothing here knows what it said/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/in front of/)).toBeNull();
+  });
+
+  // A REFUSAL NAMING NOTHING MORE IS THE ENGINE'S SENTENCE FOR ITS CODE, never
+  // the bare code.
+  // Mutation: say the refusal's `message`, and "conflict" is drawn.
+  test("a refusal naming nothing more says the engine's sentence, not its code", async () => {
+    engine({
+      status: 409,
+      body: { error: "conflict", message: "The group moved while this was asked." },
+    });
+    panel(answer());
+    fireEvent.click(screen.getByRole("button", { name: "Remove from the group" }));
+    fireEvent.change(screen.getByLabelText("Type node-c to confirm"), {
+      target: { value: "node-c" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() =>
+      expect(screen.getByText("The group moved while this was asked.")).toBeTruthy(),
+    );
+    expect(screen.queryByText("conflict")).toBeNull();
+  });
+
+  // AND ONE THE ENGINE WROTE NO SENTENCE FOR is the dashboard's words for its
+  // code ([engineWords]), never the code alone, which `message` falls back to.
+  // Mutation: say `message` after the sentence, and "conflict" is drawn.
+  test("a refusal naming no sentence says the dashboard's words for its code, not the code", async () => {
+    engine({ status: 409, body: { error: "conflict" } });
+    panel(answer());
+    fireEvent.click(screen.getByRole("button", { name: "Remove from the group" }));
+    fireEvent.change(screen.getByLabelText("Type node-c to confirm"), {
+      target: { value: "node-c" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    // THE REFUSAL DRAWN, in whatever words: a wrong one fails below at once.
+    await waitFor(() => expect(screen.getAllByText(/conflict/).length).toBeGreaterThan(0));
+    expect(screen.queryByText("conflict")).toBeNull();
+    expect(screen.getByText("The engine refused this (conflict).")).toBeTruthy();
+  });
 });

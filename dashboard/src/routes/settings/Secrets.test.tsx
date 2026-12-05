@@ -30,6 +30,7 @@ import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { afterMicrotasks, eventually } from "~/test/settle.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 
 /**
  * A screen renders inside the Router.
@@ -187,12 +188,8 @@ test("the screen never asks for a value", async () => {
 // included, so a refusal on authority is what a reader actually arrives at,
 // and it names the grant that would have admitted them.
 test("a refusal on authority names the grant, with the button that fixes it", async () => {
-  stubFetch(
-    () =>
-      new Response(
-        JSON.stringify({ error: "unauthorized", reason: "no_grant", grants: ["admin"] }),
-        { status: 403 },
-      ),
+  stubFetch(() =>
+    engineJson({ error: "unauthorized", reason: "no_grant", grants: ["admin"] }, 403),
   );
   render(<Secrets />);
 
@@ -285,12 +282,12 @@ test("a pasted PEM key is stored with its line breaks", async () => {
 test("a name the engine refuses is reported in the engine's own words", async () => {
   stubLoaded((path, init) =>
     init?.method === "PUT"
-      ? new Response(
-          JSON.stringify({
+      ? engineJson(
+          {
             error: "invalid_name",
             detail: 'secrets: "CREWLET_RESERVED" is a name the engine keeps for itself',
-          }),
-          { status: 400 },
+          },
+          400,
         )
       : null,
   );
@@ -397,6 +394,37 @@ test("a reference check that failed is never shown as nothing pointing at it", a
   );
 });
 
+// WHY THE CHECK FAILED IS SAID BY WHOEVER ANSWERED IT: the engine's words
+// where it wrote the answer, and who answered where it did not
+// ([RestError.unanswered]). Mutation: word it from the body alone, as the
+// caption did, and a gateway's detail is drawn as the engine's.
+test.each([
+  [
+    "a gateway's",
+    () =>
+      new Response(JSON.stringify({ error: "bad_gateway", detail: "upstream connect error" }), {
+        status: 502,
+      }),
+    "Something in front of the engine answered 502.",
+  ],
+  [
+    "the engine's",
+    () =>
+      engineJson({ error: "unavailable", detail: "the coordination store did not answer" }, 503),
+    "The coordination store did not answer.",
+  ],
+])("a reference check %s answer refused says who answered", async (_whose, answer, said) => {
+  stubFetch((path) => {
+    if (path === "/secrets") return ok(body);
+    if (path === "/config/references") return answer();
+    return ok({});
+  });
+  render(<Secrets />);
+  await openRemove("GITHUB_TOKEN");
+  expect(screen.getByText(said)).toBeDefined();
+  expect(screen.queryByText(/upstream connect error/)).toBeNull();
+});
+
 // A DEPLOYMENT BEFORE ITS FIRST IMPORT has no active document, so nothing can
 // be pointing at anything. That is an answer, not a failed check, and
 // treating it as one would put a warning in front of every removal on a new
@@ -404,9 +432,7 @@ test("a reference check that failed is never shown as nothing pointing at it", a
 test("no active configuration reads as nothing pointing at it, not as a failure", async () => {
   stubFetch((path) => {
     if (path === "/secrets") return ok(body);
-    if (path === "/config/references") {
-      return new Response(JSON.stringify({ error: "no_active_revision" }), { status: 404 });
-    }
+    if (path === "/config/references") return engineJson({ error: "no_active_revision" }, 404);
     return ok({});
   });
   render(<Secrets />);
@@ -417,6 +443,84 @@ test("no active configuration reads as nothing pointing at it, not as a failure"
   expect(screen.getByRole("button", { name: "Remove" }).getAttribute("aria-disabled")).not.toBe(
     "true",
   );
+});
+
+// A 404 SOMETHING IN FRONT OF THE ENGINE WROTE IS NO DOCUMENT MISSING: it says
+// nothing of what points at the secret ([RestError.unanswered]), so the check
+// is said to have failed, by who answered, and the removal is gated as for an
+// unknown answer. Nor is the engine's 404 for a route it does not serve
+// (`no_route`): only `no_active_revision` says there is no document.
+// Mutation: read any 404, or any 404 the engine wrote, as no active document,
+// and the gateway's or the route's reads as nothing using it.
+test("a 404 other than no company to the reference check is no document missing", async () => {
+  for (const [what, answer, said] of [
+    [
+      "a gateway's",
+      () => new Response(JSON.stringify({ error: "not_found" }), { status: 404 }),
+      "Something in front of the engine answered 404.",
+    ],
+    [
+      "the engine's, for a route it does not serve,",
+      () =>
+        engineJson(
+          { error: "no_route", message: "Nothing here serves GET /config/references." },
+          404,
+        ),
+      "Nothing here serves GET /config/references.",
+    ],
+  ] as const) {
+    stubFetch((path) => {
+      if (path === "/secrets") return ok(body);
+      if (path === "/config/references") return answer();
+      return ok({});
+    });
+    render(<Secrets />);
+    await openRemove("GITHUB_TOKEN");
+
+    expect(screen.getByText("Couldn’t check whether anything uses it."), what).toBeDefined();
+    expect(screen.getByText(said), what).toBeDefined();
+    expect(screen.queryByText("Nothing uses it."), what).toBeNull();
+    cleanup();
+  }
+});
+
+// A STORE OR A REMOVAL IS SAID IN A PERSON'S WORDS: who answered where the
+// engine did not, and the engine's sentence for its code where its refusal
+// named nothing more, never a gateway's words or the engine's bare code
+// (`refusalText`).
+// Mutation: say the refusal's `message`, and the gateway's detail and the bare
+// code come back.
+test.each([
+  [
+    "a gateway's JSON",
+    () =>
+      new Response(JSON.stringify({ error: "unavailable", detail: "Upstream overloaded" }), {
+        status: 503,
+      }),
+    "Something in front of the engine answered 503.",
+  ],
+  [
+    "the engine's refusal naming nothing more",
+    () => engineJson({ error: "conflict", message: "Somebody changed it first." }, 409),
+    "Somebody changed it first.",
+  ],
+])("a store and a removal answered with %s say who answered", async (_what, answer, said) => {
+  stubLoaded((_path, init) =>
+    init?.method === "PUT" || init?.method === "DELETE" ? answer() : null,
+  );
+  render(<Secrets />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add secret" }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "NEW_TOKEN" } });
+  fireEvent.change(screen.getByLabelText("Value"), { target: { value: "glpat-x" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  expect(await screen.findByText(said)).toBeDefined();
+  expect(screen.queryByText(/Upstream overloaded|^conflict$/)).toBeNull();
+  cleanup();
+  render(<Secrets />);
+  await openRemove("DATADOG_WEBHOOK_TOKEN");
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(await screen.findByText(said)).toBeDefined();
+  expect(screen.queryByText(/Upstream overloaded|^conflict$/)).toBeNull();
 });
 
 // Editing a secret does not read the old value back (the field opens empty)
@@ -851,6 +955,9 @@ test("a rotation that switched the company closes the dialog", async () => {
   });
 });
 
+// A RE-ACTIVATION REFUSED WITH NO DETAIL is said in the dashboard's words for
+// its code, never the bare code, which the dialog drew as a person's words.
+// Mutation: fall back to the code, and "internal_error" is drawn alone.
 test("a removal the company did not stop reading says so, and the dialog stays", async () => {
   stubLoaded((path, init) =>
     init?.method === "DELETE"
@@ -865,6 +972,7 @@ test("a removal the company did not stop reading says so, and the dialog stays",
   expect(
     await screen.findByText("Removed, but the company is still using the old value."),
   ).toBeDefined();
-  expect(screen.getByText("internal_error")).toBeDefined();
+  expect(screen.getByText("The engine refused this (internal_error).")).toBeDefined();
+  expect(screen.queryByText("internal_error")).toBeNull();
   expect(screen.getByRole("dialog", { name: "Remove GITHUB_TOKEN" })).toBeDefined();
 });

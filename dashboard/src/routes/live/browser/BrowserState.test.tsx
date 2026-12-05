@@ -22,16 +22,33 @@ import {
 } from "~/contract/browser.ts";
 import type { ExecutorBrowserAnswer } from "~/protocol/index.ts";
 import { BrowserState, browserWords, type BrowserRowState } from "./BrowserState.tsx";
+import { SHORTENED } from "./address.ts";
 import {
+  ASKING_WORDS,
   BUILD_CLAIMS,
   CAUSE_WORDS,
+  HALTED_WORDS,
+  KEPT_WORDS,
+  LAUNCHING_WORDS,
+  MALFORMED_WORDS,
+  NO_BROWSER_WORDS,
   OUTCOME_WORDS,
   OUTDATED_CLAIM,
+  PANEL_ACTIONS,
+  PANEL_PRESENCE_WORDS,
+  PANEL_TITLE,
   PRESENCE_WORDS,
   REASON_CLAUSES,
+  RECONNECTING_WORDS,
+  REFUSED_WORDS,
   RUN_STATE_WORDS,
   SANDBOX_CLAIMS,
+  SILENT_BOX_WORDS,
+  STREAM_WORDS,
+  TAB_WORDS,
+  UNLEARNED_WORDS,
   UNREADABLE_ANSWER,
+  notRunningWords,
 } from "./words.ts";
 
 afterEach(cleanup);
@@ -254,11 +271,13 @@ test("every reason's clause reads after the box's sentence and names no other ce
 });
 
 // EVERY FIGURE IN THE WORDS IS ONE THE ENGINE HOLDS: Node.js, npm and the
-// ensure bound, each a copy a Go gate holds to the engine's own value. A figure
-// nothing holds would go on being said after the engine changed it.
+// ensure bound, each a copy a Go gate holds to the engine's own value, and the
+// panel's fixed words name none at all (what it says of a floor or a node it
+// reads off the answer). A figure nothing holds would go on being said after
+// the engine changed it.
 //
-// Mutation: say Chromium's 25 s start in `timeout`'s words, a figure no copy
-// here holds, and this names it.
+// Mutation: say Chromium's 25 s start in `timeout`'s words, or a stall's 30 s
+// in a panel word, a figure no copy here holds, and this names it.
 test("every figure the words say is one the engine holds", () => {
   const held = [
     String(BROWSER_MIN_NODE_MAJOR),
@@ -275,6 +294,23 @@ test("every figure the words say is one the engine holds", () => {
     ...Object.values(SANDBOX_CLAIMS),
     OUTDATED_CLAIM,
     UNREADABLE_ANSWER,
+    PANEL_TITLE,
+    ...Object.values(PANEL_ACTIONS),
+    ASKING_WORDS,
+    LAUNCHING_WORDS,
+    ...Object.values(PANEL_PRESENCE_WORDS),
+    ...Object.values(KEPT_WORDS),
+    ...Object.values(SILENT_BOX_WORDS),
+    ...["replaced", "ended", "", "resumed"].map(notRunningWords),
+    NO_BROWSER_WORDS,
+    RECONNECTING_WORDS,
+    ...Object.values(HALTED_WORDS),
+    MALFORMED_WORDS,
+    UNLEARNED_WORDS,
+    ...Object.values(STREAM_WORDS),
+    REFUSED_WORDS,
+    ...Object.values(TAB_WORDS),
+    SHORTENED,
   ];
   for (const word of words) {
     let rest = word;

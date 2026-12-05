@@ -14,12 +14,15 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { eventually } from "~/test/settle.ts";
 
 import { repoRoot } from "~/test/engineFiles.ts";
+import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 import { ASSISTANT_PROTOCOL_VERSION } from "~/contract/assistant.ts";
+import { RETRY_AFTER_MAX_MS } from "~/contract/retry.ts";
 
 /** A protocol version this build does not speak. */
 const OTHER_VERSION = ASSISTANT_PROTOCOL_VERSION + 1;
 import {
   call,
+  conversationFile,
   exportFile,
   isAssistantPath,
   openTurnStream,
@@ -219,26 +222,162 @@ describe("a turn's stream", () => {
   // stream is dialled again after the Retry-After it names, not after the
   // backoff, and the stream is not stopped. Mutation: dial on the backoff
   // and the second dial comes milliseconds after the first.
+  // ON THE CASE'S CLOCK, which only the case moves: the dial again comes as
+  // the second the engine named ends, and not inside it.
+  // Mutation: dial a busy stream again on the backoff alone, and it is
+  // dialled inside the engine's second.
   test("a busy stream is dialled again after the wait the engine named", async () => {
-    const at: number[] = [];
-    serve(
-      () => {
-        at.push(Date.now());
-        return new Response(JSON.stringify({ error: "assistant_busy" }), {
+    vi.useFakeTimers();
+    const sent = serve(
+      () =>
+        new Response(JSON.stringify({ error: "assistant_busy" }), {
           status: 429,
-          headers: { "Content-Type": "application/json", "Retry-After": "1" },
-        });
-      },
-      () => {
-        at.push(Date.now());
-        return sse(body(FIRST));
-      },
+          headers: { ...ENGINE_HEADERS, "Content-Type": "application/json", "Retry-After": "1" },
+        }),
+      () => sse(body(FIRST)),
     );
     const w = watch(URL_);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(sent, "not inside the engine's second").toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent, "as it ends").toHaveLength(2);
     await w.ended;
     expect(w.stops).toEqual([]);
     expect(w.frames).toHaveLength(FIRST.length);
-    expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(950);
+  });
+
+  // A 429'S WAIT IS BOUNDED AT `RETRY_AFTER_MAX_MS`, as the engine's hint is:
+  // a proxy's header can name a month, and a timer past 2^31-1 ms fires at
+  // once, a redial loop with no backoff at all.
+  // Mutation: wait the header unbounded, and the hour is waited out.
+  test("a 429's wait is bounded at thirty seconds", async () => {
+    vi.useFakeTimers();
+    const busy = (after: string, headers: Record<string, string>) => () =>
+      new Response(JSON.stringify({ error: "assistant_busy" }), {
+        status: 429,
+        headers: { ...headers, "Content-Type": "application/json", "Retry-After": after },
+      });
+    for (const [what, answer, waited] of [
+      ["the engine's", busy("20", ENGINE_HEADERS), 20_000],
+      ["a proxy's", busy("3600", {}), RETRY_AFTER_MAX_MS],
+    ] as const) {
+      const sent = serve(answer, () => sse(body(FIRST)));
+      const w = watch(URL_);
+      await vi.advanceTimersByTimeAsync(waited - 1);
+      expect(sent, what).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent, what).toHaveLength(2);
+      await w.ended;
+      expect(w.stops, what).toEqual([]);
+    }
+  });
+
+  // A 429 NAMING NO WAIT IS A PROXY'S, since the engine's always names one, and
+  // a zero is now, never a hint's "do not ask again": each is dialled again on
+  // the backoff alone, neither held past it nor taken for a refusal.
+  // Mutations: give one naming none a wait of its own; read its zero as a
+  // hint's, which stops the stream.
+  test("a 429 naming no wait, or a zero, is dialled again on the backoff", async () => {
+    vi.useFakeTimers();
+    for (const [what, headers] of [
+      ["naming none", {}],
+      ["naming zero", { "Retry-After": "0" }],
+    ] as const) {
+      const sent = serve(
+        () =>
+          new Response("{}", {
+            status: 429,
+            headers: { "Content-Type": "application/json", ...headers },
+          }),
+        () => sse(body(FIRST)),
+      );
+      const w = watch(URL_);
+      await vi.advanceTimersByTimeAsync(4);
+      expect(sent, what).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent, what).toHaveLength(2);
+      await w.ended;
+      expect(w.stops, what).toEqual([]);
+    }
+  });
+
+  // AN ENGINE'S 503 IS READ BY `retryAfterMs` (`retry.ts`): a hint of zero is
+  // the engine saying waiting will not change the answer, so the stream stops
+  // with its refusal rather than redialling it for as long as the drawer is
+  // open; a hint is waited out, bounded; and a proxy's 503, whose header is
+  // not the engine's word, keeps the backoff. Mutation: read a 503's wait off
+  // `retryAfterSeconds` again, and the zero is redialled while the proxy's
+  // waits out its header.
+  describe("a 503", () => {
+    const engines =
+      (headers: Record<string, string> = {}) =>
+      () =>
+        new Response(JSON.stringify({ error: "unavailable" }), {
+          status: 503,
+          headers: { ...ENGINE_HEADERS, "Content-Type": "application/json", ...headers },
+        });
+
+    test("the engine's naming no wait stops the stream with its refusal", async () => {
+      const sent = serve(engines(), () => sse(body(FIRST)));
+      const w = watch(URL_);
+      await w.ended;
+      expect(sent).toHaveLength(1);
+      const stop = w.stops[0];
+      expect(stop?.code).toBe("refused");
+      expect(stop?.code === "refused" && stop.error.retryHint).toBe(0);
+    });
+
+    test("the engine's naming a wait is dialled after it, bounded", async () => {
+      vi.useFakeTimers();
+      const sent = serve(engines({ "Retry-After": "120" }), () => sse(body(FIRST)));
+      const w = watch(URL_);
+      await vi.advanceTimersByTimeAsync(RETRY_AFTER_MAX_MS - 1);
+      expect(sent).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent).toHaveLength(2);
+      await w.ended;
+      expect(w.stops).toEqual([]);
+      expect(w.frames).toHaveLength(FIRST.length);
+    });
+
+    // THE ENGINE'S WAIT IS THE DIAL, whatever the backoff has grown to: a
+    // drop grew it to fifteen seconds, and the stream waited that for a node
+    // that said two. Mutation: wait the larger of the two and the third dial
+    // lands thirteen seconds late.
+    test("the engine's wait is dialled exactly, not the backoff a drop grew", async () => {
+      vi.useFakeTimers();
+      const sent = serve(
+        () => {
+          throw new TypeError("Failed to fetch");
+        },
+        engines({ "Retry-After": "2" }),
+        () => sse(body(FIRST)),
+      );
+      openTurnStream(
+        URL_,
+        { frame: () => {}, state: () => {}, stop: () => {} },
+        { backoffMs: 8_000, maxBackoffMs: 15_000 },
+      );
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(sent).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(2_000 - 1);
+      expect(sent).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent).toHaveLength(3);
+    });
+
+    test("a proxy's keeps the backoff, whatever wait it names", async () => {
+      vi.useFakeTimers();
+      const sent = serve(
+        () => new Response("{}", { status: 503, headers: { "Retry-After": "12" } }),
+        () => sse(body(FIRST)),
+      );
+      const w = watch(URL_);
+      await vi.advanceTimersByTimeAsync(5);
+      expect(sent).toHaveLength(2);
+      await w.ended;
+      expect(w.stops).toEqual([]);
+    });
   });
 
   test("a refusal stops it with the engine's own answer; a 5xx is dialled again", async () => {
@@ -278,12 +417,60 @@ describe("a turn's stream", () => {
     expect(w.states).toEqual(["connecting", "closed"]);
   });
 
+  // THE ENGINE'S WORD THAT NOTHING FOLLOWS is told to the caller, which reads
+  // it as the turn being where its last frame left it: a 204, or a segment
+  // read to its done. A close of the caller's own and a refusal are no such
+  // word. Mutation: tell `ended` from every close, and the closed and the
+  // refused streams say it too.
+  test("a stream says it ended on the engine's word after a 204 or a done segment, and never on a close or a refusal", async () => {
+    const endings = async (answer: () => Response, close = false) => {
+      serve(answer);
+      let told = 0;
+      let closed!: () => void;
+      const over = new Promise<void>((resolve) => {
+        closed = resolve;
+      });
+      const frames: AssistantNarrowFrame[] = [];
+      const stream = openTurnStream(
+        URL_,
+        {
+          frame: (f) => frames.push(f),
+          state: (s) => {
+            if (s === "closed") closed();
+          },
+          stop: () => {},
+          ended: () => {
+            told += 1;
+          },
+        },
+        { backoffMs: 5, maxBackoffMs: 10 },
+      );
+      if (close) {
+        await eventually(() => expect(frames).toHaveLength(1));
+        stream.close();
+      }
+      await over;
+      return told;
+    };
+    expect(await endings(() => new Response(null, { status: 204 })), "a 204").toBe(1);
+    expect(await endings(() => sse(body(FIRST))), "a done segment").toBe(1);
+    expect(await endings(() => sse(body(FIRST.slice(0, 1), "hang")), true), "closed").toBe(0);
+    const refused = () =>
+      new Response(JSON.stringify({ error: "not_found" }), {
+        status: 404,
+        headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+      });
+    expect(await endings(refused), "refused").toBe(0);
+  });
+
   // ANSWERED IS NOT PROGRESS: a connection the engine answers and closes with
   // nothing new is the same outage, so the backoff grows and the outage keeps
   // the instant it began (which is what the drawer's "Try again" measures).
+  // The dials are timed on the case's clock, so each wait is the backoff's own.
   // Mutation: reset the backoff on the status line, and every dial comes at
   // the first step, as the drawer's loop of 22 requests a minute did.
   test("connections answered with nothing back off as one outage", async () => {
+    vi.useFakeTimers();
     const at: number[] = [];
     const empty = () => {
       at.push(Date.now());
@@ -307,10 +494,10 @@ describe("a turn's stream", () => {
       },
       { backoffMs: 20, maxBackoffMs: 1_000 },
     );
+    await vi.advanceTimersByTimeAsync(20 + 40 + 80 + 160);
     await ended;
     const gaps = at.slice(1).map((t, i) => t - at[i]!);
-    expect(gaps[1]!).toBeGreaterThan(gaps[0]!);
-    expect(gaps[2]!).toBeGreaterThan(gaps[1]!);
+    expect(gaps).toEqual([20, 40, 80]);
     expect(new Set(since).size).toBe(1);
     expect(since[0]).not.toBeNull();
   });
@@ -355,8 +542,20 @@ describe("the assistant's own paths", () => {
     const sent = serve(() => new Response("a,b\n", { status: 200 }));
     await exportFile("/assistant/cards/c1/export.csv");
     expect(sent[0]!.url.endsWith("/assistant/cards/c1/export.csv")).toBe(true);
+    // REFUSED HERE, before any request: status 0, and no code, which is the
+    // engine's to write. Mutation: name it `invalid_body`, the engine's own
+    // code for a body it refused, and this refusal carries it.
     await expect(exportFile("/operator/act/x")).rejects.toBeInstanceOf(RestError);
+    await expect(exportFile("/operator/act/x")).rejects.toMatchObject({ status: 0, code: "" });
     expect(sent).toHaveLength(1);
+  });
+
+  test("a conversation file whose reference is no id is refused before any request, naming no code", async () => {
+    const sent = serve(() => new Response("bytes", { status: 200 }));
+    await expect(conversationFile({ conversation_id: "../x", file_id: "y" })).rejects.toMatchObject(
+      { status: 0, code: "" },
+    );
+    expect(sent).toHaveLength(0);
   });
 });
 

@@ -1391,9 +1391,11 @@ var ENGINE_HEADER = "X-Crewlet-Engine";
 *    every answer its API writes and no proxy sets. The error envelope alone
 *    could be forged by anything in front of the engine: a gateway answering
 *    JSON with an `error` field read as the engine refusing;
-*  - it carries an error code, and the code is not `unreadable_body`, which
-*    `rest.ts` gives a body that was not the engine's JSON (a 200 cut off part
-*    way through).
+*  - it names an error code, WHATEVER THE CODE: every one is the engine's to
+*    write, its `400 unreadable_body` (a request body that did not reach it
+*    whole) among them. A body the dashboard could not read names none, since
+*    `rest.ts` gives that state of its own no code ([RestError.unread]), so no
+*    code the engine writes, now or later, is read as it.
 *
 * WHY IT MATTERS: an answer the engine wrote says what it did, and one it did
 * not write says nothing about it. A 504 from a proxy that gave up waiting is
@@ -1416,7 +1418,7 @@ function markedByEngine(headers) {
 * ([markedByEngine]).
 */
 function answeredByEngine(status, code, marked) {
-	return status !== 0 && marked && code !== "" && code !== "unreadable_body";
+	return status !== 0 && marked && code !== "";
 }
 // src/contract/remedies.ts
 /**
@@ -1555,15 +1557,6 @@ var RestError = class extends Error {
 	code;
 	detail;
 	hint;
-	/**
-	* The engine's own sentence for the code — the envelope's `message`, which
-	* every refusal it writes carries — or "" for an answer the engine did not
-	* write. What a person is shown when a screen has nothing more specific to
-	* say: the sign-in surface's one uniform refusal is exactly this sentence,
-	* and a screen that wrote its own would be a second copy of the engine's
-	* wording, the one that goes stale.
-	*/
-	sentence;
 	/** Everything else the body carried, for a caller that needs a field. */
 	body;
 	/**
@@ -1585,7 +1578,25 @@ var RestError = class extends Error {
 	* records what the response said.
 	*/
 	marked;
-	constructor(status, body, retryAfter = null, marked = false) {
+	/**
+	* Whether the READER could not read the answer as the engine's: a body that
+	* is no JSON object (a page, nothing, one cut short, under the engine's mark
+	* or not), one under the engine's mark naming no code, or a success it
+	* could not use ([unreadAnswer]). Its own state, set by no body, so no
+	* answer can claim it, and carrying no code, so no code the engine writes is
+	* read as it; [detail] is its own sentence, which claims who answered only
+	* where that is known ([refusalOf]).
+	*/
+	unread;
+	/**
+	* Whether the DASHBOARD'S OWN CODE failed on the read ([readFault]): its
+	* reading threw on what it was handed, or its request could not be built.
+	* It says nothing of an answer: what came back, whether whole and who wrote
+	* it are unknown here, so it is said as a fault (`lib/refusal.ts`), never as
+	* an answer the reader could not read ([unread]) or the engine did not write.
+	*/
+	fault;
+	constructor(status, body, retryAfter = null, marked = false, unread = false, fault = false) {
 		const code = typeof body.error === "string" ? body.error : "";
 		const detail = typeof body.detail === "string" ? body.detail : "";
 		super(detail || code || `HTTP ${status}`);
@@ -1594,22 +1605,54 @@ var RestError = class extends Error {
 		this.code = code;
 		this.detail = detail;
 		this.hint = typeof body.hint === "string" ? body.hint : "";
-		this.sentence = typeof body.message === "string" ? body.message : "";
 		this.body = body;
 		this.retryAfterSeconds = retryAfter;
 		this.marked = marked;
+		this.unread = unread;
+		this.fault = fault;
+	}
+	/**
+	* The engine's own sentence for the code — the envelope's `message`, which
+	* every refusal it writes carries — or "" for an answer the engine did not
+	* write ([unanswered]), whose `message` is a gateway's. What a person is
+	* shown when a screen has nothing more specific to say: the sign-in
+	* surface's one uniform refusal is exactly this sentence, and a screen that
+	* wrote its own would be a second copy of the engine's wording, the one that
+	* goes stale.
+	*/
+	get sentence() {
+		return !this.unanswered && typeof this.body.message === "string" ? this.body.message : "";
 	}
 	/**
 	* Whether the engine refused on AUTHORITY rather than on the request.
 	*
 	* Both statuses, because a screen locks the same way for either: 401 is
 	* "nobody is signed in" and 403 is "the credential you presented does not
-	* carry this". Only a 401 sends the reader to sign in (see [noteSession]): a
+	* carry this". Only a 401 sends the reader to sign in ([needsSignIn]): a
 	* person holding a perfectly good session meets 403 the moment they open a
 	* screen outside their grants, which is the ordinary case.
+	*
+	* ONLY WHERE THE ENGINE WROTE IT ([unanswered]): a gateway's 403 is no grant
+	* this reader lacks, and read as one it asked for access no grant gives; its
+	* 401 is no session the engine refused ([needsSignIn]).
 	*/
 	get unauthorized() {
-		return this.status === 401 || this.status === 403;
+		return (this.status === 401 || this.status === 403) && !this.unanswered;
+	}
+	/**
+	* Whether the ENGINE said this browser holds nothing it accepts: its own
+	* `401`, other than an answer about what was typed ([TYPED_REFUSALS]). What
+	* sends a tab to sign in, from a refusal ([noteSession]) or a read of who
+	* this is (the socket's, the frame's, the sign-in page's).
+	*
+	* NEVER A 401 SOMETHING IN FRONT OF THE ENGINE WROTE ([unanswered]), as the
+	* API reference has the dashboard and the CLI read it: an auth proxy whose
+	* own sign-in lapsed sent the tab to a sign-in that said "You were signed
+	* out" of a session the engine never refused, over a form whose every post
+	* met the same 401. It is said as who answered (`lib/refusal.ts`).
+	*/
+	get needsSignIn() {
+		return this.status === 401 && !this.unanswered && !TYPED_REFUSALS.has(this.code);
 	}
 	/** The grants a refusal on authority named — see [refusedGrants]. */
 	get grants() {
@@ -1642,10 +1685,11 @@ var RestError = class extends Error {
 	* with its code standing in for the rule, so a read refused
 	* `seat_unavailable` or `csrf_origin` reached the banner as a refusal naming
 	* no grant — which says no access would change it, of a rule that never
-	* decided: a claim about neither.
+	* decided: a claim about neither. And only the engine's ([unauthorized]): a
+	* gateway's 403 naming the code and a reason is no rule's.
 	*/
 	get refusal() {
-		if (this.status === 403 && this.code === "unauthorized" && typeof this.body.reason === "string") return {
+		if (this.unauthorized && this.status === 403 && this.code === "unauthorized" && typeof this.body.reason === "string") return {
 			reason: this.body.reason,
 			grants: this.grants
 		};
@@ -1670,9 +1714,11 @@ var RestError = class extends Error {
 	/**
 	* Whether this is NOT the engine's own answer ([answeredByEngine]): nothing
 	* came back (status 0), an answer without the engine's mark (a gateway's
-	* page or its JSON, whatever the body says), a body that could not be read
-	* (`unreadable_body`, a 200 cut off part way through), or a status with no
-	* engine error code in it.
+	* page or its JSON, whatever the body says), a body the reader could not
+	* read ([unread]: a 200 cut off part way through, marked or not), a read its
+	* own code failed on ([fault]), or a status with no engine error code in
+	* it. Any code the engine writes is its answer, its `400 unreadable_body` (a
+	* request body that did not reach IT whole, so nothing was done) among them.
 	*
 	* WHAT A WRITE'S CALLER NEEDS BEFORE IT READS A REFUSAL AS ONE. A refusal
 	* the engine wrote means nothing was done; this means nobody here knows. A
@@ -1704,25 +1750,31 @@ function refusedGrants(body) {
 * The codes a `401` carries when it is an answer about WHAT WAS TYPED rather
 * than about the browser's credential: a sign-in whose details were not
 * accepted, and one whose password proved itself and now wants the second
-* factor. Every other `401` means this browser holds nothing the engine
-* accepts, and the session needs a sign-in.
+* factor. Every other `401` the engine writes means this browser holds nothing
+* it accepts, and the session needs a sign-in.
 */
 var TYPED_REFUSALS = /* @__PURE__ */ new Set(["sign_in_refused", "second_factor_required"]);
 /**
-* What a refusal says about the browser's SESSION, noted where every screen's
-* request passes — so no screen has to recognise a lost session itself, and
-* none can forget to.
+* What a refusal says about the browser's SESSION, noted where every path that
+* meets one passes ([refused]), so no screen has to recognise a lost session
+* itself, and none can forget to.
 *
-* A `401` that is not an answer about typed details is a browser signed in as
-* nobody the engine accepts: never signed in, its session ended, expired or
-* revoked. A `403 second_factor_enrolment_required` is a session that may do
-* nothing but enrol the second factor the deployment requires. A `409
-* reader_changed` is a session that is somebody else's than the tab that
-* sent the request — whoever signed in in another tab — and the tab is handed
-* to them. Every other refusal is about the REQUEST, and the session is fine.
+* A `401` that is not an answer about typed details ([RestError.needsSignIn])
+* is a browser the engine is not letting through: never signed in, or its
+* session ended, expired or revoked. A `403
+* second_factor_enrolment_required` is a session that may do nothing but
+* enrol the second factor the deployment requires. A `409 reader_changed` is a
+* session that is somebody else's than the tab that sent the request — whoever
+* signed in in another tab — and the tab is handed to them. Every other
+* refusal is about the REQUEST, and the session is fine.
+*
+* EACH IS THE ENGINE'S ANSWER ALONE ([RestError.unanswered]): only the engine
+* refuses a session, asks for an enrolment or hands the tab to another reader,
+* and a gateway's answer, its 401 among them, does none of it.
 */
 function noteSession(refusal) {
-	if (refusal.status === 401 && !TYPED_REFUSALS.has(refusal.code)) needSession("sign_in");
+	if (refusal.unanswered) return;
+	if (refusal.needsSignIn) needSession("sign_in");
 	if (refusal.status === 403 && refusal.code === "second_factor_enrolment_required") needSession("second_factor");
 	if (refusal.status === 409 && refusal.code === "reader_changed") readerMoved();
 }
@@ -1748,27 +1800,103 @@ function retryAfterSeconds(header, now) {
 function retryAfterOf(response) {
 	return retryAfterSeconds(response.headers.get("Retry-After"), Date.now());
 }
-/**
-* [RestError.retryHint] for a refused response that did not come through
-* [request] — the degraded-mode snapshot (`api.ts`) and the socket's
-* plain-HTTP re-ask of a refused handshake (`socket.ts`), each of which reads
-* the response itself. Consumes the body.
-*/
-async function retryHintOf(response) {
-	const body = await response.json().catch(() => null);
-	const envelope = body !== null && typeof body === "object" ? body : {};
-	return new RestError(response.status, envelope, retryAfterOf(response), markedByEngine(response.headers)).retryHint;
+/** text as a JSON object, or null for anything else: no JSON, a list, a scalar, nothing. */
+function jsonObject(text) {
+	try {
+		const parsed = JSON.parse(text);
+		return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+	} catch {
+		return null;
+	}
 }
 /**
-* A refusal that never reached the engine: DNS, a dropped connection, a proxy
-* answering HTML. Status 0, so a caller testing `status === 409` cannot
-* mistake it for an answer.
+* A refused answer as the [RestError] it is, THE ONE READING wherever it was
+* met (a request, a download, a stream, the snapshot, the socket's re-ask):
+* its body as the engine's JSON object, its `Retry-After` and the engine's
+* mark ([refusalOf]). `text` is the body where the caller has read it; else it
+* is read here. A success read here is one its caller could not read, a body
+* cut short or not JSON, said in the reader's own sentence, which claims
+* nothing of who wrote it, under the mark it came with.
+*/
+async function readRefusal(response, text) {
+	const marked = markedByEngine(response.headers);
+	if (response.ok) return unreadAnswer(502, "the answer was cut short, or is not the engine's JSON", null, marked);
+	const body = text ?? await response.text().catch(() => "");
+	return refusalOf$2(response.status, jsonObject(body), retryAfterOf(response), marked);
+}
+/**
+* A refusal of `status` as the [RestError] it is, from its `envelope` (null
+* for a body that is no JSON object): the reading [readRefusal] and
+* [streamRefusal] share.
+*
+* UNDER THE ENGINE'S MARK, ONLY ITS ENVELOPE IS READ: a JSON object naming a
+* code. Anything else under the mark (a page, nothing, a body cut short, JSON
+* naming no code) came back but could not be read ([unreadAnswer]), and is
+* said as that alone: only the engine sets the mark, so nothing here knows
+* who wrote what came back (a refusal of the engine's cut short on the way is
+* one) or what it said, and the words claim neither. WITHOUT THE MARK the
+* engine wrote none of it: its JSON is kept as the answer something in front
+* of it gave ([RestError.unanswered]), and any other body is said as that.
+* Either way its `Retry-After` travels, since a proxy's 503 page for a
+* restarting engine says when to come back in the header.
+*/
+function refusalOf$2(status, envelope, retryAfter, marked) {
+	if (envelope !== null) {
+		const refusal = new RestError(status, envelope, retryAfter, marked);
+		if (!marked || refusal.code !== "") return refusal;
+	}
+	return unreadAnswer(status, marked ? `a ${status} came back but could not be read, so nothing here knows what it said` : `a ${status} came back without the engine's JSON, so something in front of it answered`, retryAfter, marked);
+}
+/**
+* A read the dashboard's OWN CODE failed on ([RestError.fault]): its reading
+* threw on what it was handed, or it could not build its request
+* (`lib/useRest.ts`). It carries nothing of an answer, no body, code or mark,
+* and a 502, as an answer its reader could not use does: never a 0, which
+* would claim that nothing came back.
+*/
+function readFault() {
+	return new RestError(502, {}, null, false, false, true);
+}
+/**
+* An answer of `status` the READER could not read ([RestError.unread]),
+* `detail` saying what came back: the one way that state is made, by
+* [readRefusal] and by a reader that could not use a success.
+*
+* NO CODE, because codes are the engine's to write: a name given here is one
+* an engine answer can carry too (its `400 unreadable_body` is a body that did
+* not reach IT whole), then read as nobody's, and one a gateway's JSON can
+* claim, to have its words said as the reader's.
+*/
+function unreadAnswer(status, detail, retryAfter = null, marked = false) {
+	return new RestError(status, { detail }, retryAfter, marked, true);
+}
+/**
+* A refused answer read ([readRefusal]), with what it says of the session
+* noted ([noteSession]): what every path calls that meets a refusal for a
+* screen, so the engine's `401` sends the tab to sign in from each of them
+* alike.
+*/
+async function refused(response, text) {
+	const refusal = await readRefusal(response, text);
+	noteSession(refusal);
+	return refusal;
+}
+/**
+* [RestError.retryHint] for a refused response read outside this module's
+* paths: the socket's plain-HTTP re-ask of a refused handshake (`socket.ts`),
+* which drives the socket's loop itself. Read as every refusal is
+* ([readRefusal]), which consumes the body.
+*/
+async function retryHintOf(response) {
+	return (await readRefusal(response)).retryHint;
+}
+/**
+* A request that never reached the engine: DNS, a dropped connection. Status
+* 0, so a caller testing `status === 409` cannot mistake it for an answer,
+* and no code, which is the engine's to write ([unreadAnswer]).
 */
 function offline(err) {
-	return new RestError(0, {
-		error: "unreachable",
-		detail: err instanceof Error ? err.message : "the engine could not be reached"
-	});
+	return new RestError(0, { detail: err instanceof Error ? err.message : "the engine could not be reached" });
 }
 /**
 * How long a request may take before it is abandoned.
@@ -1876,6 +2004,11 @@ var answeredAt = 0;
 * the epoch, or 0 for never. Any answer to a request carrying the session
 * cookie re-issues it once it is five minutes old, so a tab that has heard
 * from the engine this recently needs no keepalive (`keepalive.ts`).
+*
+* A STREAM COUNTS ONCE, when its answer arrives: a cookie is re-issued only
+* on an answer's headers, and what a stream sends after them carries none.
+* Counted per chunk, a stream kept the keepalive quiet for as long as it ran
+* while the session's idle deadline went unrenewed.
 */
 function lastAnsweredAt() {
 	return answeredAt;
@@ -1907,7 +2040,7 @@ async function request(method, path, options = {}) {
 	try {
 		return await counted(method, path, options);
 	} catch (err) {
-		if (!(err instanceof RestError && err.status === 403 && err.code === "step_up_required") || path.split("?")[0] === STEP_UP_PATH) throw err;
+		if (!(err instanceof RestError && !err.unanswered && err.status === 403 && err.code === "step_up_required") || path.split("?")[0] === STEP_UP_PATH) throw err;
 		if (!await unlessAborted(confirmStepUp(options.stepUpRequestedBy), options.signal)) throw err;
 		return counted(method, path, options);
 	}
@@ -1977,10 +2110,7 @@ async function attempt$1(method, path, options) {
 	signal?.addEventListener("abort", forward, { once: true });
 	const unanswered = (err) => {
 		if (signal?.aborted) return signal.reason;
-		return timedOut ? new RestError(0, {
-			error: "unreachable",
-			detail: `the engine did not answer within ${waitWords(timeoutMs)}`
-		}) : offline(err);
+		return timedOut ? new RestError(0, { detail: `the engine did not answer within ${waitWords(timeoutMs)}` }) : offline(err);
 	};
 	let response;
 	let text;
@@ -2003,6 +2133,7 @@ async function attempt$1(method, path, options) {
 		signal?.removeEventListener("abort", forward);
 	}
 	answeredAt = Date.now();
+	if (!response.ok && response.status !== 304) throw await refused(response, text);
 	if (read === "text" && response.ok) return {
 		status: response.status,
 		body: text,
@@ -2014,16 +2145,7 @@ async function attempt$1(method, path, options) {
 	if (text !== "") try {
 		parsed = JSON.parse(text);
 	} catch {
-		throw new RestError(response.ok ? 502 : response.status, {
-			error: "unreadable_body",
-			detail: response.ok ? "the answer was cut short, or is not the engine's JSON" : `a ${response.status} came back without the engine's JSON, so something in front of it answered`
-		}, response.ok ? null : retryAfterOf(response), markedByEngine(response.headers));
-	}
-	if (!response.ok && response.status !== 304) {
-		const body = parsed && typeof parsed === "object" ? parsed : {};
-		const refusal = new RestError(response.status, body, retryAfterOf(response), markedByEngine(response.headers));
-		noteSession(refusal);
-		throw refusal;
+		throw await readRefusal(response, text);
 	}
 	return {
 		status: response.status,
@@ -2052,9 +2174,8 @@ var DOWNLOAD_TIMEOUT_MS = 9e5;
 * the browser's to handle: a refusal would be saved to disk as the file — the
 * engine's JSON envelope under the file's own name — and a lost session would
 * download a 401 rather than sending the reader to sign in. Fetched here, a
-* refusal is the engine's JSON read like every other ([RestError], with its
-* `Retry-After`), and a `401` reaches [noteSession] exactly as a request's
-* does.
+* refusal is read as every one is ([refused]), with its `Retry-After`, and the
+* engine's `401` sends the reader to sign in exactly as a request's does.
 *
 * NOT COUNTED IN FLIGHT ([whenRequestsSettle]): a download may run for
 * [DOWNLOAD_TIMEOUT_MS], and a socket closed 4401 waits for the requests that
@@ -2072,10 +2193,7 @@ async function blob(path, signal) {
 	signal?.addEventListener("abort", forward, { once: true });
 	const unanswered = (err) => {
 		if (signal?.aborted) return signal.reason;
-		return timedOut ? new RestError(0, {
-			error: "unreachable",
-			detail: `the download did not finish within ${waitWords(DOWNLOAD_TIMEOUT_MS)}`
-		}) : offline(err);
+		return timedOut ? new RestError(0, { detail: `the download did not finish within ${waitWords(DOWNLOAD_TIMEOUT_MS)}` }) : offline(err);
 	};
 	try {
 		let response;
@@ -2091,17 +2209,7 @@ async function blob(path, signal) {
 			throw unanswered(err);
 		}
 		answeredAt = Date.now();
-		if (!response.ok) {
-			let body;
-			try {
-				body = await response.json();
-			} catch {
-				body = { error: "unreadable_body" };
-			}
-			const refusal = new RestError(response.status, body, retryAfterOf(response), markedByEngine(response.headers));
-			noteSession(refusal);
-			throw refusal;
-		}
+		if (!response.ok) throw await refused(response);
 		try {
 			return await response.blob();
 		} catch (err) {
@@ -2113,25 +2221,26 @@ async function blob(path, signal) {
 	}
 }
 /**
-* A long-lived text answer, read as it arrives: the Dashboard Assistant's
-* turn stream (`assistant.ts`), whose bytes are server-sent events.
+* A long-lived answer, opened for its caller to read as it arrives: the
+* Dashboard Assistant's turn stream ([stream]) and a seat's browser's frames
+* (`browserStream.ts`).
 *
 * THE SAME CREDENTIAL AND THE SAME REFUSALS as every request here: the
 * session cookie and nothing else, the tab's reader named last
 * ([readerHeaders], so a browser that changed hands is refused
 * `reader_changed` and the tab handed over), no browser cache in front of it,
-* and a
-* refusal read as the engine's JSON ([RestError]), a `401` reaching
-* [noteSession] exactly as a request's does. Only the STATUS LINE has a
-* deadline ([REQUEST_TIMEOUT_MS]); the body runs for as long as the engine
-* keeps it open, and the caller decides when a quiet stream has stalled,
-* since only the caller knows how often the engine promised to speak.
+* and a refusal read as every one is ([refused]), the engine's `401` sending
+* the reader to sign in exactly as a request's does. Only the ANSWER has a deadline
+* ([REQUEST_TIMEOUT_MS]): its status line, and a refusal's body, which is
+* read whole within it as a request's is. A stream's body runs for as long
+* as the engine keeps it open, and the caller decides when a quiet stream has
+* stalled, since only the caller knows how often the engine promised to speak.
 *
 * NOT COUNTED IN FLIGHT ([whenRequestsSettle]), for a download's reason: a
 * stream may run for minutes, and it sets no cookie.
 */
-async function stream(path, options = {}) {
-	const { headers = {}, signal } = options;
+async function openStream(path, options) {
+	const { accept, headers = {}, query, signal } = options;
 	if (signal?.aborted) throw signal.reason;
 	const controller = new AbortController();
 	let timedOut = false;
@@ -2143,60 +2252,62 @@ async function stream(path, options = {}) {
 	signal?.addEventListener("abort", forward, { once: true });
 	const unanswered = (err) => {
 		if (signal?.aborted) return signal.reason;
-		return timedOut ? new RestError(0, {
-			error: "unreachable",
-			detail: `the engine did not answer within ${waitWords(REQUEST_TIMEOUT_MS)}`
-		}) : offline(err);
+		return timedOut ? new RestError(0, { detail: `the engine did not answer within ${waitWords(REQUEST_TIMEOUT_MS)}` }) : offline(err);
 	};
 	const release = () => signal?.removeEventListener("abort", forward);
 	let response;
 	try {
-		response = await fetch(location.origin + path, {
+		response = await fetch(location.origin + withQuery(path, query), {
 			method: "GET",
 			cache: "no-store",
 			credentials: "same-origin",
 			headers: {
-				Accept: "text/event-stream",
+				Accept: accept,
 				...headers,
 				...readerHeaders()
 			},
 			signal: controller.signal
 		});
 	} catch (err) {
+		clearTimeout(timer);
 		release();
 		throw unanswered(err);
-	} finally {
-		clearTimeout(timer);
 	}
 	answeredAt = Date.now();
+	const contentType = response.headers.get("Content-Type") ?? "";
+	const marked = markedByEngine(response.headers);
 	if (response.status === 204) {
+		clearTimeout(timer);
 		release();
 		return {
-			next: async () => null,
-			noContent: true
+			read: async () => null,
+			noContent: true,
+			contentType,
+			marked
 		};
 	}
 	if (!response.ok || response.body === null) {
-		let body;
+		let text;
 		try {
-			body = await response.json();
-		} catch {
-			body = { error: "unreadable_body" };
+			text = await response.text();
+		} catch (err) {
+			throw unanswered(err);
 		} finally {
+			clearTimeout(timer);
 			release();
 		}
-		const refusal = new RestError(response.ok ? 502 : response.status, body, retryAfterOf(response), markedByEngine(response.headers));
-		noteSession(refusal);
-		throw refusal;
+		throw await refused(response, text);
 	}
+	clearTimeout(timer);
 	const reader = response.body.getReader();
 	controller.signal.addEventListener("abort", () => {
 		reader.cancel(controller.signal.reason).catch(() => {});
 	}, { once: true });
-	const decoder = new TextDecoder();
 	return {
 		noContent: false,
-		async next() {
+		contentType,
+		marked,
+		async read() {
 			let chunk;
 			try {
 				chunk = await reader.read();
@@ -2206,11 +2317,36 @@ async function stream(path, options = {}) {
 			}
 			if (chunk.done) {
 				release();
+				return null;
+			}
+			return chunk.value;
+		}
+	};
+}
+/**
+* A long-lived text answer, read as it arrives: the Dashboard Assistant's
+* turn stream (`assistant.ts`), whose bytes are server-sent events, opened as
+* every stream is ([openStream]) and decoded as UTF-8 across its chunks.
+*/
+async function stream(path, options = {}) {
+	const opened = await openStream(path, {
+		...options,
+		accept: "text/event-stream"
+	});
+	if (opened.noContent) return {
+		next: async () => null,
+		noContent: true
+	};
+	const decoder = new TextDecoder();
+	return {
+		noContent: false,
+		async next() {
+			const chunk = await opened.read();
+			if (chunk === null) {
 				const tail = decoder.decode();
 				return tail === "" ? null : tail;
 			}
-			answeredAt = Date.now();
-			return decoder.decode(chunk.value, { stream: true });
+			return decoder.decode(chunk, { stream: true });
 		}
 	};
 }
@@ -2294,20 +2430,10 @@ async snapshot() {
 			headers: readerHeaders()
 		});
 		if (!response.ok) {
-			if (response.status === 401) {
-				needSession("sign_in");
-				return { state: "nobody" };
-			}
-			if (response.status === 409) {
-				if ((await response.json().catch(() => null))?.error === "reader_changed") readerMoved();
-				return {
-					state: "unread",
-					retryAfter: null
-				};
-			}
-			return {
+			const refusal = await refused(response);
+			return refusal.needsSignIn ? { state: "nobody" } : {
 				state: "unread",
-				retryAfter: await retryHintOf(response)
+				retryAfter: refusal.retryHint
 			};
 		}
 		return {
@@ -2452,6 +2578,9 @@ var auth = {
 * where waiting will not change the answer: a log at its byte ceiling, a
 * record this node cannot decode, a barrier its broker refused.
 *
+* A `429`'S WAIT IS READ HERE TOO, apart from a hint ([throttledWaitMs]): a
+* budget, the engine's or a proxy's, saying when it takes the request again.
+*
 * PURE ARITHMETIC OVER A NUMBER, bounded by the engine's own ceiling
 * {@link RETRY_AFTER_MAX_MS}, declared in `contract/retry.ts` beside the
 * fallback a caller waits when an answer carried no hint at all.
@@ -2476,6 +2605,24 @@ var auth = {
 function retryAfterMs(seconds) {
 	if (!(seconds > 0)) return null;
 	return Math.min(seconds * 1e3, RETRY_AFTER_MAX_MS);
+}
+/**
+* The wait a `429`'s `Retry-After` of `seconds` names, in milliseconds, or
+* `null` where it named none: what an absent header means is the caller's,
+* as is the least it waits.
+*
+* NOT [retryAfterMs]: a budget's zero is "now", where a hint's is "never on a
+* timer".
+*
+* BOUNDED AS A HINT IS: the bound cuts a proxy's header or a date far off,
+* which unbounded holds a screen (or a button a person waits on) for as long
+* as it names, or past 2^31-1 ms fires its timer at once. The budgets waited
+* out through here name a few seconds (a read, a check, a write, a stream's
+* open) and the sign-in curve thirty, or up to five more behind an attempt of
+* the same pair still waiting, which the bound cuts at one refusal more.
+*/
+function throttledWaitMs(seconds) {
+	return seconds === null ? null : Math.min(seconds * 1e3, RETRY_AFTER_MAX_MS);
 }
 // src/protocol/socket.ts
 /**
@@ -2512,10 +2659,10 @@ function retryAfterMs(seconds) {
 *    session it was made from. Not a refusal on its own: the browser may hold
 *    a newer cookie, and after a step-up it does, once the answer that set it
 *    has landed. So the tab waits for its own requests to settle and asks
-*    `GET /auth/session` once: a `401` is nobody and sends the reader to sign
-*    in with nothing dialled, a session somebody else's sign-in left in the
-*    browser hands the tab to them (`LiveSocketOptions.takeSession`), and any
-*    other answer dials again.
+*    `GET /auth/session` once: the engine's `401` is nobody and sends the
+*    reader to sign in with nothing dialled, a session somebody else's sign-in
+*    left in the browser hands the tab to them
+*    (`LiveSocketOptions.takeSession`), and any other answer dials again.
 *  - 4403 (`CLOSE_FORBIDDEN`): the engine knows who this is and will not serve
 *    them this surface. Reconnecting reaches the same person with the same
 *    access, so the socket STOPS and the page says why.
@@ -3066,7 +3213,7 @@ var LiveSocket = class {
 		let room = this.rooms.get(id);
 		if (!room) {
 			if (this.rooms.size >= 8) {
-				listener.refused?.(new QueryError("bad_params", null, `a tab is in at most 8 artifact rooms at once`));
+				listener.refused?.(new QueryError("bad_params", null, `a tab is in at most 8 artifact rooms at once`), false);
 				return () => {};
 			}
 			room = {
@@ -3149,9 +3296,10 @@ var LiveSocket = class {
 	/**
 	* A join the engine refused, or a room it withdrew (no id). `unavailable` is
 	* a node that could not decide, asked again on the frame's `retry_after`
-	* (`unavailableRetryMs`); every other code is a decision, said to the
-	* listeners, which stay registered so a later open of the socket (after a
-	* share is put right) asks again.
+	* (`unavailableRetryMs`) unless that is zero; every other code is a
+	* decision. Either is said to the listeners with whether a retry is armed,
+	* and they stay registered so a later open of the socket (after a share is
+	* put right) asks again.
 	*/
 	joinRefused(msg) {
 		let artifact = msg.artifact ?? "";
@@ -3167,15 +3315,13 @@ var LiveSocket = class {
 		room.joined = false;
 		const code = msg.error || "query_failed";
 		const refusal = refusalOf$1(msg);
-		if (code === "unavailable") {
-			const wait = unavailableRetryMs(refusal);
-			if (wait !== null) room.retry = setTimeout(() => {
-				room.retry = 0;
-				this.sendJoin(artifact);
-			}, wait);
-		}
+		const wait = code === "unavailable" ? unavailableRetryMs(refusal) : null;
+		if (wait !== null) room.retry = setTimeout(() => {
+			room.retry = 0;
+			this.sendJoin(artifact);
+		}, wait);
 		const error = new QueryError(code, refusal, framedDetail(msg));
-		for (const listener of [...room.listeners]) listener.refused?.(error);
+		for (const listener of [...room.listeners]) listener.refused?.(error, wait !== null);
 	}
 	/** Hands a room's push to its listeners, reading the room off the payload's own `artifact`. */
 	roomPush(kind, data) {
@@ -3273,9 +3419,9 @@ var LiveSocket = class {
 	* a session that ended elsewhere — a password change, a sign-out
 	* everywhere, an administrator — was a refused handshake, its refusal
 	* probe and a refused degraded-mode snapshot before the sign-in, three
-	* `401`s where one says it. A `401` here is that one (`rest.ts` raises the
-	* sign-in need); any other failure says nothing about the session, and
-	* the dial's own handshake decides.
+	* `401`s where one says it. The engine's `401` here is that one (`rest.ts`
+	* raises the sign-in need, [RestError.needsSignIn]); any other failure says
+	* nothing about the session, and the dial's own handshake decides.
 	*
 	* AND ONLY FOR THE PERSON THIS TAB WAS READ BY (`takeSession`): a sign-in
 	* as somebody else in another tab ends this tab's session and moves the
@@ -3287,7 +3433,7 @@ var LiveSocket = class {
 			const session = await auth.session();
 			if (!this.takeSession(session.person)) return;
 		} catch (err) {
-			if (err instanceof RestError && err.status === 401) {
+			if (err instanceof RestError && err.needsSignIn) {
 				this.authRejected();
 				return;
 			}
@@ -3302,8 +3448,9 @@ var LiveSocket = class {
 	* Read who this browser is signed in as, take it, and only then dial.
 	*
 	* THE READ FIRST, so the dial names the reader the tab has just recorded
-	* and the engine refuses it if the cookie moves before it lands. A `401`
-	* is nobody, the sign-in need every transport raises. ANY OTHER FAILURE
+	* and the engine refuses it if the cookie moves before it lands. The
+	* engine's `401` is nobody, the sign-in need every transport raises
+	* ([RestError.needsSignIn]). ANY OTHER FAILURE
 	* DIALS NOTHING and asks again on the backoff: the read says nothing about
 	* who this is, and a dial now would be served as whoever holds the cookie
 	* to a tab that could not tell them from its next reader. A session the
@@ -3316,7 +3463,7 @@ var LiveSocket = class {
 			person = (await auth.session()).person;
 		} catch (err) {
 			this.learning = false;
-			if (err instanceof RestError && err.status === 401) this.authRejected();
+			if (err instanceof RestError && err.needsSignIn) this.authRejected();
 			else this.scheduleReconnect();
 			return;
 		}
@@ -3336,10 +3483,10 @@ var LiveSocket = class {
 	*
 	* So the status is fetched where a browser will hand it over. A plain GET of
 	* the same path runs the same guard, with the same cookie, and stops one line
-	* short of the upgrade: 401 is nobody signed in, 426 (Upgrade Required)
-	* means the session was accepted and only the missing header stopped it, a
-	* 403 is somebody refused this surface, and a `503` the engine wrote is a
-	* node that could not decide the handshake yet, which says in its
+	* short of the upgrade: the engine's 401 is nobody signed in, 426 (Upgrade
+	* Required) means the session was accepted and only the missing header
+	* stopped it, a 403 is somebody refused this surface, and a `503` the engine
+	* wrote is a node that could not decide the handshake yet, which says in its
 	* `Retry-After` when to dial again (see `redialWhenSaid`). A throw is the
 	* network, which is not an auth problem and must not send anybody to sign
 	* in.
@@ -3352,14 +3499,17 @@ var LiveSocket = class {
 				cache: "no-store",
 				headers: readerHeaders()
 			});
-			if (res.status === 401) this.authRejected();
-			else if (res.status === 409) {
-				if ((await res.json().catch(() => null))?.error === "reader_changed") readerMoved();
+			if (res.status === 401) {
+				if ((await readRefusal(res)).needsSignIn) this.authRejected();
+			} else if (res.status === 409) {
+				const refusal = await readRefusal(res);
+				if (!refusal.unanswered && refusal.code === "reader_changed") readerMoved();
 			} else if (res.status === 503) await this.redialWhenSaid(res);
 			else if (res.status === 403) {
-				const body = await res.json().catch(() => null);
-				if (body?.error === "second_factor_enrolment_required") this.enrolmentRequired();
-				else this.accessRefused(body?.detail ?? body?.error ?? "");
+				const refusal = await readRefusal(res);
+				if (refusal.unanswered) return;
+				if (refusal.code === "second_factor_enrolment_required") this.enrolmentRequired();
+				else this.accessRefused(refusal.detail || refusal.sentence);
 			}
 		} catch {}
 	}
@@ -3978,7 +4128,7 @@ var BROKER_REMOVE_TIMEOUT_MS = 185e3;
 * tick, which re-issued the cookie just as well. Hidden or not: an open live
 * view is somebody using the dashboard, and the session's absolute deadline
 * still bounds how long that can last. A 401 is read where every other is
-* (`rest.ts`): a session that ended needs a sign-in.
+* (`rest.ts`): the engine's is a session that ended, which needs a sign-in.
 *
 * THE READ IS MADE FOR THE TAB'S READER (`auth.keepAlive`), unlike the frame's
 * read of who the session is, so it is also how a tab that only listens learns
@@ -5271,7 +5421,8 @@ function writeFailed(err) {
 		kind: "unknown",
 		reason: err.status === 0 ? CONNECTION_DROPPED : `The answer was lost (status ${err.status}).`
 	};
-	const retryable = err.retryHint !== null && retryAfterMs(err.retryHint) !== null;
+	const wait = err.retryHint === null ? null : retryAfterMs(err.retryHint);
+	const retryable = wait !== null;
 	const detail = code !== "" && WORDED_FOR_A_PERSON.has(code) ? err.detail : "";
 	return {
 		kind: "refused",
@@ -5284,6 +5435,7 @@ function writeFailed(err) {
 		grants: err.grants,
 		reason: err.reason,
 		retryable,
+		...wait === null ? {} : { retryAfterMs: wait },
 		remedy: err.remedy,
 		lookAgain: LOOK_AGAIN.has(code)
 	};
@@ -5427,13 +5579,14 @@ function refusedFieldSentence(tool, fields) {
 * held against the engine's catalogue by a Go gate.
 *
 * THE CREDENTIAL IS THE SESSION COOKIE, as for every request `rest.ts` makes:
-* this module holds nothing a script could read. A `401` is noted there as a
-* session that needs a sign-in, and a `403 step_up_required` is confirmed and
-* the SAME request replayed there — so a press refused for a stale proof is
-* made once the person has confirmed who they are, under the same operation.
-* And every press names the tab's reader there, so a press — or a Retry —
-* from a tab whose browser somebody else has signed in to since is refused
-* `reader_changed` unrun rather than made as them, and the tab is handed over.
+* this module holds nothing a script could read. The engine's `401` is noted
+* there as a session that needs a sign-in, and a `403 step_up_required` is
+* confirmed and the SAME request replayed there — so a press refused for a
+* stale proof is made once the person has confirmed who they are, under the
+* same operation. And every press names the tab's reader there, so a press —
+* or a Retry — from a tab whose browser somebody else has signed in to since
+* is refused `reader_changed` unrun rather than made as them, and the tab is
+* handed over.
 *
 * # What an answer can be, and what each tells a person
 *
@@ -5444,9 +5597,11 @@ function refusedFieldSentence(tool, fields) {
 *    yet: the floor rises, and the reads wait for it;
 *  - `unknown` — nobody can say whether it landed: the connection dropped
 *    after the request left, a gateway gave up, or the engine itself said so.
-*    ASKED AGAIN HERE under the same `opId` ([CONFIRM_WAITS_MS]), which finds
-*    the first attempt's write rather than making a second; still unknown, it
-*    is the person's to retry, under the same `opId` again;
+*    ASKED AGAIN HERE under the same `opId` after the wait the engine named
+*    on it, up to [CONFIRM_ASKS] times, which finds the first attempt's write
+*    rather than making a second; one that named no wait (a lost answer, an
+*    unvouched outcome, a zero), or still unknown, is the person's to retry,
+*    under the same `opId` again;
 *  - `refused` — the engine said no, with a code from `contract/errors.ts`
 *    and the sentence a person is shown for it.
 *
@@ -5455,16 +5610,6 @@ function refusedFieldSentence(tool, fields) {
 * abort, which is not an answer at all.
 */
 var ROWS = ACTIONS;
-/**
-* The waits before an unknown answer is asked again under its key: a write
-* that lands under a slow store shows within a second or two (a broker stall
-* is a few), and past about seven a person is better offered the Retry.
-*/
-var CONFIRM_WAITS_MS = [
-	1e3,
-	2e3,
-	4e3
-];
 /** Resolves after ms, or rejects as an abort ([isAbort]) once signal aborts. */
 function pause(ms, signal) {
 	const aborted = () => new DOMException("The press was abandoned.", "AbortError");
@@ -5516,10 +5661,10 @@ async function act(tool, args, options = {}) {
 	const opId = options.opId ?? newActOpID();
 	let result = await attempt(tool, args, opId, options);
 	const reask = ACTIONS[tool].reask !== false;
-	for (const wait of reask ? CONFIRM_WAITS_MS : []) {
-		if (result.kind !== "unknown") break;
+	for (let asked = 0; reask && asked < 3; asked++) {
+		if (result.kind !== "unknown" || result.retryAfterMs === void 0) break;
 		options.onRecheck?.();
-		await pause(wait, options.signal);
+		await pause(result.retryAfterMs, options.signal);
 		const again = await attempt(tool, args, opId, options);
 		if (again.kind === "refused") break;
 		result = again;
@@ -5565,12 +5710,16 @@ async function attempt(tool, args, opId, options) {
 /** What a refusal, or a request that never got an answer, came to. */
 function refusalOf(tool, opId, err, floors) {
 	const failed = writeFailed(err);
-	if (failed.kind === "unknown") return {
-		kind: "unknown",
-		tool,
-		opId,
-		reason: failed.reason
-	};
+	if (failed.kind === "unknown") {
+		const wait = err.retryHint === null ? null : retryAfterMs(err.retryHint);
+		return {
+			kind: "unknown",
+			tool,
+			opId,
+			reason: failed.reason,
+			...wait === null ? {} : { retryAfterMs: wait }
+		};
+	}
 	if (failed.lookAgain) {
 		const { domain, refreshes } = ROWS[tool];
 		floors.written(domain, null, refreshes);
@@ -5584,4 +5733,4 @@ function refusalOf(tool, opId, err, floors) {
 		opId
 	};
 }
-export { BROKER_FINDING_KINDS, BROKER_KINDS, BROKER_REMOVE_TIMEOUT_MS, DETAILED_QUERY_ERRORS, LiveSocket, PHASE_RECORD_TYPES, QueryError, REQUEST_TIMEOUT_MS, RestError, SESSION_KEEPALIVE_MS, SessionFloors, SessionKeepAlive, Store, act, api, auth, confirmStepUp, currentSessionNeed, domainsOf, isAbort, isLogRefusal, keepsOperation, lastAnsweredAt, layoutOpID, needSession, newActOpID, newGateOpID, onSessionNeed, onStepUpAsked, pathSegment, queryErrorCode, refusedGrants, rest, retryAfterMs, retryAfterSeconds, sessionNeedsEnrolment, sessionRestored, setStepUpConfirmer, setTabReader, stepUpAsked, unavailableRetryMs, whenRequestsSettle };
+export { BROKER_FINDING_KINDS, BROKER_KINDS, BROKER_REMOVE_TIMEOUT_MS, DETAILED_QUERY_ERRORS, LiveSocket, PHASE_RECORD_TYPES, QueryError, REQUEST_TIMEOUT_MS, RestError, SESSION_KEEPALIVE_MS, SessionFloors, SessionKeepAlive, Store, act, api, auth, confirmStepUp, currentSessionNeed, domainsOf, isAbort, isLogRefusal, keepsOperation, lastAnsweredAt, layoutOpID, needSession, newActOpID, newGateOpID, onSessionNeed, onStepUpAsked, pathSegment, queryErrorCode, readFault, refusedGrants, rest, retryAfterMs, retryAfterSeconds, sessionNeedsEnrolment, sessionRestored, setStepUpConfirmer, setTabReader, stepUpAsked, throttledWaitMs, unavailableRetryMs, unreadAnswer, whenRequestsSettle };

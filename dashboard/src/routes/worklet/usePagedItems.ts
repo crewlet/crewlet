@@ -69,6 +69,8 @@ export interface PagedItems {
    *  from the first page, until the next "Load more". */
   restarted: boolean;
   refetch: () => void;
+  /** A push says the first page's record moved ([QueryReading.moved]). */
+  moved: () => void;
 }
 
 /** A page's tasks, each task's id, and the cursor to the page after. */
@@ -107,5 +109,6 @@ export function usePagedItems(
     pageError: paged.pageError,
     restarted: paged.restarted,
     refetch: paged.refetch,
+    moved: first.moved,
   };
 }

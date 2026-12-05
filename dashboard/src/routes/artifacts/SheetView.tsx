@@ -8,8 +8,10 @@
  * The one place the dashboard draws a value before the engine holds it: a
  * cell the reader edits shows their value at once, marked Saving, and turns
  * solid when the engine confirms it; a refusal reverts the cell and says why
- * on it. What is drawn solid is what the engine holds. Every other write the
- * dashboard makes stays confirmed, not optimistic.
+ * on it, and a change nobody could confirm is said not confirmed, never not
+ * saved (the data store's doc says what it draws). What is drawn solid is
+ * what the engine holds. Every other write the dashboard makes stays
+ * confirmed, not optimistic.
  *
  * # Everyone in the cell they are in
  *
@@ -47,7 +49,7 @@ import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { ledgerColumns } from "~/components/ledgerGrid.tsx";
 import { useNow } from "~/lib/clock.ts";
-import { openSentence } from "~/lib/format.ts";
+import { openSentence, plural } from "~/lib/format.ts";
 import { useKeyedGesture } from "~/lib/keyedWrite.ts";
 import { useConnection } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
@@ -63,6 +65,27 @@ import { useStoreVersion } from "~/lib/artifacts/useDataStore.ts";
 import { actorName, cellChangeWords, draftRowsWords, roleIncludes } from "~/lib/artifacts/words.ts";
 import { useRowDelete } from "./RowDelete.tsx";
 import type { PresenceReport } from "./presence.ts";
+
+/**
+ * What a sheet's strip says of changes nobody could confirm, in place of the
+ * kit's "Could not save." and "not saved", since an earlier sending of each
+ * may have landed: those a Retry still sends (`retryable` writes), else the
+ * cells no Retry will send (`unconfirmed`), beside the cells that were not
+ * saved: the rest of the kit's `refused`, which counts every cell whose mark
+ * the reader has not dismissed, those it lets go included. Null where nothing
+ * is unconfirmed.
+ */
+export function unconfirmedSyncWords(
+  retryable: number,
+  unconfirmed: number,
+  refused: number,
+): string | null {
+  if (retryable > 0) return "Could not confirm.";
+  if (unconfirmed === 0) return null;
+  const words = `${plural(unconfirmed, "change")} not confirmed`;
+  const notSaved = refused - unconfirmed;
+  return notSaved > 0 ? `${words}, ${plural(notSaved, "change")} not saved` : words;
+}
 
 /** The collections a reader is offered as sheets: every one but the engine's per-viewer state. */
 export function sheetCollections(collections: readonly DataCollection[]): DataCollection[] {
@@ -185,8 +208,14 @@ export function SheetView({
   const rowNumber = (rowId: string) => order.indexOf(rowId) + 1;
   const sync = store.pending.sync(!connection.connected);
   const drafts = name ? store.draftsOf(name) : [];
-  // THE STRIP SAYS WHAT A NEW ROW STILL NEEDS, and never "Saved" over one the engine refused.
-  const addRefusal = store.addRefusal;
+  // THE STRIP SAYS WHAT A NEW ROW STILL NEEDS, never "Saved" over one the
+  // engine refused or nobody could confirm, and never "not saved" of a change
+  // nobody could confirm.
+  const addNotice = store.addNotice;
+  const unconfirmed = store.unconfirmedCount;
+  // THE CELLS MARKED, the kit's own count, which the strip is handed with the
+  // new row's notice added.
+  const marks = sync.refused ?? 0;
   const draftWords =
     drafts.length > 0
       ? draftRowsWords(
@@ -201,13 +230,15 @@ export function SheetView({
   const stripLabels = useMemo(
     () => ({
       sync: (state: SheetSyncState) => {
-        if (state.offline || state.failed) return sheetLabels().sync(state);
-        if (addRefusal) return addRefusal;
+        if (state.offline) return sheetLabels().sync(state);
+        const unsure = unconfirmedSyncWords(state.failed ?? 0, unconfirmed, marks);
+        if (unsure) return unsure;
+        if (addNotice) return addNotice;
         if (draftWords && !state.saving && !state.refused) return draftWords;
         return sheetLabels().sync(state);
       },
     }),
-    [addRefusal, draftWords],
+    [addNotice, draftWords, unconfirmed, marks],
   );
   const sheetBox = useRef<HTMLDivElement>(null);
   const [cursorRow, setCursorRow] = useState<string | null>(null);
@@ -282,7 +313,7 @@ export function SheetView({
             onAddRow={
               canAdd
                 ? () => {
-                    store.dismissAddRefusal();
+                    store.dismissAddNotice();
                     setCursorRow(store.addRow(name));
                   }
                 : undefined
@@ -336,13 +367,13 @@ export function SheetView({
             sync={{
               ...sync,
               failed: store.unsettledCount,
-              refused: (sync.refused ?? 0) + (addRefusal ? 1 : 0),
+              refused: (sync.refused ?? 0) + (addNotice ? 1 : 0),
             }}
             labels={stripLabels}
             onRetry={() => void store.retry()}
             onDismissRefused={() => {
               store.pending.dismissAll();
-              store.dismissAddRefusal();
+              store.dismissAddNotice();
             }}
           />
         )}

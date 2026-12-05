@@ -39,6 +39,8 @@ const screens = strip(readFileSync(join(STYLES, "screens.css"), "utf8"));
 const integrations = strip(readFileSync(join(STYLES, "integrations.css"), "utf8"));
 /** Chatlet's frame's own sheet, which its screen loads with it. */
 const chatFrame = strip(readFileSync(join(STYLES, "chatlet-frame.css"), "utf8"));
+/** A seat's browser panel's own sheet, which the panel loads with it. */
+const browserPanel = strip(readFileSync(join(STYLES, "browser.css"), "utf8"));
 
 /** Every top-level block opened by `at` (an at-rule prelude), with its body. */
 function blocks(css: string, at: RegExp): string[] {
@@ -112,6 +114,19 @@ test("the split screens choose their panes by the screen's width", () => {
   const page = blocks(sheets, /@container page \(width < 640px\)/g).join("\n");
   expect(page).toMatch(/\.inbox-panes\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
   expect(page).toMatch(/\.int-back\s*\{[^}]*display:\s*inline-flex/);
+});
+
+// A SEAT'S BROWSER PANEL FOLDS BY THE PAGE'S WIDTH: beside a pinned assistant
+// a laptop's window still answers "desktop" while the page is a phone's, and a
+// tab row laid out for the window there runs off its card.
+//
+// Mutation: move the fold under `@media (width < 640px)`.
+test("a seat's browser panel folds by the screen's width", () => {
+  const windowRules = blocks(browserPanel, /@media[^{]*width/g).join("\n");
+  expect(windowRules, "the panel under a window media query").not.toMatch(/\.browser-/);
+  const page = blocks(browserPanel, /@container page \(width < 640px\)/g).join("\n");
+  expect(page).toMatch(/\.browser-tab\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\);/);
+  expect(page).toMatch(/\.browser-panel-label\s*\{[^}]*flex-wrap:\s*wrap/);
 });
 
 // CHATLET'S COLUMNS FOLLOW THE SCREEN'S WIDTH TOO, at the widths

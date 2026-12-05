@@ -18,6 +18,7 @@ import { withDerived } from "~/test/org.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import { Pushes } from "./Pushes.tsx";
+import { engineJson } from "~/test/engineAnswer.ts";
 
 // EVERY REF A ROW DRAWS, WATCHED: a pass-through, so the clock's case can count what a tick drew.
 vi.mock("~/lib/code.ts", async (importOriginal) => {
@@ -197,11 +198,8 @@ function pushDays(url: URL): number[] | undefined {
   return Array.from({ length: days }, (_, i) => (i === days - 1 ? 8 : i === days - 2 ? 13 : 3));
 }
 
-const json = (payload: unknown, status = 200) =>
-  new Response(JSON.stringify(payload), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+/** An answer as the engine writes one, under its mark (`test/engineAnswer.ts`). */
+const json = (payload: unknown, status = 200) => engineJson(payload, status);
 
 const LISTING = {
   repos: [{ name: "web" }, { name: "api" }],

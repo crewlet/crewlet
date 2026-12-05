@@ -88,11 +88,14 @@ function mount(
     now = T0 + 60_000,
     org,
     phases = [],
+    browser,
   }: {
     selected?: string;
     now?: number;
     org?: Record<string, unknown>;
     phases?: PhaseRecord[];
+    /** What `executor_browser` answers, for a launch with a browser. */
+    browser?: Record<string, unknown>;
   } = {},
 ) {
   const store = new Store();
@@ -110,6 +113,7 @@ function mount(
       const answer = typeof tail === "function" ? tail(asked.length) : tail;
       return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
     }
+    if (what === "executor_browser" && browser) return Promise.resolve(browser);
     return Promise.resolve({});
   };
   const model = buildWaterfall({ events, phases, now, running: true, parked: true });
@@ -287,15 +291,17 @@ describe("an executor's live output from its box", () => {
   // A REFUSAL NO WAIT CLEARS ENDS THE POLL: its zero `retry_after` is the
   // engine saying nothing should ask again on a timer, and asked every three
   // seconds it was answered the same each time and logged at warn on the
-  // box's host each time. One a wait clears keeps asking.
+  // box's host each time. One a wait clears keeps asking, on that wait in
+  // place of the three seconds: at nought, five and ten seconds.
   //
   // Mutation: keep polling on a refusal with no wait, and the first row goes
-  // red; stop on every refusal, and the second does.
+  // red; stop on every refusal, or ask on the poll's three seconds, and the
+  // second does.
   test("a refusal no wait clears stops the poll, and one a wait clears does not", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ["setTimeout", "clearTimeout"] });
     for (const [retryAfter, asks] of [
       [0, 1],
-      [5, 4],
+      [5, 3],
     ] as const) {
       const { asked } = mount(
         PARKED,
@@ -308,7 +314,7 @@ describe("an executor's live output from its box", () => {
       );
       await flush();
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(EXECUTOR_TAIL_POLL_MS * 3);
+        await vi.advanceTimersByTimeAsync(10_000);
       });
       expect(asked).toHaveLength(asks);
       cleanup();
@@ -1067,4 +1073,71 @@ describe("a call whose arguments are not known", () => {
     mount([], RUNNING, { phases: [record], selected: "turn-1|execute|1.r1.t2" });
     expect(screen.getByRole("region", { name: "Input" }).textContent).toBe("{}");
   });
+});
+
+/** A launch's browser kept with its box, as `executor_browser` answers: nothing to stream. */
+const KEPT = {
+  v: 1,
+  turn_id: "turn-1",
+  launch_id: "L1",
+  outcome: "box_paused",
+  status: "",
+  node: "",
+  floor: 153,
+  browser: {
+    state: "ready",
+    reason: "",
+    cause: "",
+    chromium: "158.0.8127.18",
+    chromium_major: 158,
+    build: "expected",
+    sandbox: "required",
+    outdated: false,
+  },
+  running: "",
+  checkin: null,
+  relay_seen: null,
+  watchers: [],
+  watchers_more: 0,
+};
+
+/** A turn parked on one launch still out, announced with a ready browser. */
+const PARKED_WITH_BROWSER = [
+  PARKED[0]!,
+  event("executor_launched", 1_000, {
+    launch_id: "L1",
+    started_at: iso(1_000),
+    harness: "claude-code",
+    browser: { state: "ready" },
+  }),
+];
+
+// A LAUNCH STILL OUT WITH A BROWSER DRAWS IT AFTER ITS LIVE OUTPUT, in one
+// reading order with the other two places: what the run says, then what its
+// browser shows. A collected launch's span draws none: nothing of its browser
+// can be watched any more.
+//
+// Mutation: draw the panel on a closed span, or before the live output.
+test("an open launch span with a browser draws the panel after its live output, a closed one none", async () => {
+  mount(PARKED_WITH_BROWSER, RUNNING, { selected: "run:L1", browser: KEPT });
+  await flush();
+  const detail = document.querySelector<HTMLElement>(".span-detail")!;
+  const output = detail.querySelector(".live-output")!;
+  const panel = detail.querySelector(".browser-panel")!;
+  expect(panel).toBeTruthy();
+  expect(output.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  cleanup();
+
+  const collected = phaseRecord({
+    key: "turn-1|execute|1|L1",
+    launch: true,
+    harness: "claude-code",
+    launchId: "L1",
+    at: iso(31_000),
+    durationMs: 30_000,
+  });
+  mount(PARKED_WITH_BROWSER, RUNNING, { selected: "run:L1", phases: [collected], browser: KEPT });
+  await flush();
+  expect(document.querySelector(".span-detail")).toBeTruthy();
+  expect(document.querySelector(".browser-panel")).toBeNull();
 });

@@ -13,6 +13,7 @@ import { PERIOD_WORDS } from "~/lib/budget.ts";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
+import { RunsBoardProvider } from "~/lib/runs.ts";
 import { OWN_SEAT_MESSAGE, WRITE_REASONS } from "~/lib/useWriteAccess.ts";
 import { CHART_ORG } from "~/test/orgchart.ts";
 import {
@@ -209,14 +210,17 @@ async function mount(
   render(
     <ClientContext.Provider value={{ store, socket }}>
       <ViewerProvider>
-        <Router>
-          <SeatPeek handle={handle} />
-        </Router>
+        <RunsBoardProvider>
+          <Router>
+            <SeatPeek handle={handle} />
+          </Router>
+        </RunsBoardProvider>
       </ViewerProvider>
     </ClientContext.Provider>,
   );
   await afterMicrotasks();
-  return { asked: asked.filter((w) => w !== "viewer"), params };
+  // THE FRAME'S READS ARE NOT THE PEEK'S: who the reader is, and every run.
+  return { asked: asked.filter((w) => w !== "viewer" && w !== "executors"), params };
 }
 
 const ANONYMOUS = { login: "", owner: "", acts: [] };
