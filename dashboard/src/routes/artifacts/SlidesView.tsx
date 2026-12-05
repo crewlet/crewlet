@@ -65,6 +65,7 @@ import { QueryState } from "~/components/common.tsx";
 import { PrintOnly } from "~/components/PrintOnly.tsx";
 import { useParam } from "~/app/router.tsx";
 import { useRest } from "~/lib/useRest.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { useKeyedGesture } from "~/lib/keyedWrite.ts";
 import { useArtifactAccess } from "~/lib/artifacts/access.ts";
 import {
@@ -678,10 +679,12 @@ function DeckEditor({
       if (answer)
         toast.show({ variant: "danger", title: "Could not save the deck", message: answer.text });
     } catch (err) {
+      // THE ENGINE'S WORDS, OR WHO ANSWERED ([refusalText]): a read's
+      // `message` was a gateway's detail or the engine's bare code.
       toast.show({
         variant: "danger",
         title: "Could not save the deck",
-        message: err instanceof Error ? err.message : "The engine did not answer.",
+        message: refusalText(err),
       });
     } finally {
       setSaving(false);

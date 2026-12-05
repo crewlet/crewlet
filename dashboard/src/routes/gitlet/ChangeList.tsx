@@ -80,6 +80,7 @@ export function ChangeList({
   limit,
   neighbours,
   onRows,
+  refetchOnInboxOf,
 }: {
   params: CodeParams;
   empty: ListEmpty;
@@ -96,6 +97,8 @@ export function ChangeList({
   /** False where the host publishes one peek order across its lists (`onRows`). */
   neighbours?: boolean;
   onRows?: (rows: readonly CodeChangeSummary[]) => void;
+  /** The seat whose code notices move what this lists (`useCodeQuery`'s option). */
+  refetchOnInboxOf?: string;
 }) {
   // ASKED ONCE THE COMPANY IS KNOWN TO HOST CODE (`useServicesAsk`): a
   // screen drawn on a cold load before the org projection lands asks nothing
@@ -106,6 +109,7 @@ export function ChangeList({
     enabled: enabled && ask.code,
     pollMs: CODE_LIST_POLL_MS,
     fill: limit ?? 1,
+    ...(refetchOnInboxOf ? { refetchOnInboxOf } : {}),
   });
   const paged = usePaged(
     first,

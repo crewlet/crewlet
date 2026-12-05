@@ -20,6 +20,17 @@
  * files the step downloaded since the last report: on their page's field, held
  * for the plan's upload step, or left for Downloads. Never a file's bytes: those
  * went from the app to this tab (`app/desktopSteps.ts`) and nowhere else.
+ *
+ * # The step's scope
+ *
+ * It ends with the call that ends it (`browser.end`, a code the engine ends
+ * the step on, a report window passed), and at once where the engine refuses
+ * the call's report. A report nobody answered may have landed and resumed the
+ * turn, so its scope is kept, noted unconfirmed with the call's step, until
+ * the turn's next read (`session.ts`) shows that step moved on or still
+ * waiting. A claim nobody answered notes nothing: inside the window its
+ * landing moves no frame, so no read tells this tab's claim from another
+ * tab's running in the scope, and the scope is left to the step's other ends.
  */
 
 import {
@@ -47,6 +58,7 @@ import {
   endScope,
   holdScope,
   noteFile,
+  noteUnconfirmed,
   scopeEnded,
   scopeOf,
   scopesOfTurn,
@@ -56,7 +68,7 @@ import {
 import { versioned } from "~/protocol/assistant.ts";
 import { RestError } from "~/protocol/rest.ts";
 import { notePageMoved, notePageRead } from "~/lib/desktop/pages.ts";
-import { sendOnce, sendReport } from "./pageActions.ts";
+import { sendOnce, sendReport, tookNothing, Undecided } from "./pageActions.ts";
 
 const CALLS: readonly AssistantBrowserCall[] = [
   "browser.read",
@@ -99,10 +111,14 @@ export interface BrowserActionDeps {
   report?: (actionId: string, body: AssistantActionReport, opKey: string) => Promise<unknown>;
   wait?: (ms: number) => Promise<void>;
   /**
-   * The turn the call belongs to and its conversation: a site the person
-   * allows (`browser.request`) is a scope this tab holds for that turn.
+   * The turn the call belongs to, its conversation and the step that waits on
+   * the call ("" where this tab saw none): a site the person allows
+   * (`browser.request`) and the page in front they let it use
+   * (`browser.useTab`) are each a scope this tab holds for that turn
+   * ([bindAllowed]), and a report nobody answered is left to the turn's next
+   * read of that step.
    */
-  turn?: { conversation: string; turn: string };
+  turn: { conversation: string; turn: string; step: string };
 }
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -159,7 +175,6 @@ function tabsOf(tabs: readonly BrowserTab[], others: number): AssistantBrowserRe
  */
 function bindAllowed(scopeId: string, turn: BrowserActionDeps["turn"]): void {
   if (scopeOf(scopeId) === null) holdScope({ scopeId, kind: "", upload: null });
-  if (!turn) return;
   for (const earlier of scopesOfTurn(turn.turn)) if (earlier !== scopeId) void endScope(earlier);
   bindTurn(scopeId, turn.conversation, turn.turn);
 }
@@ -310,12 +325,13 @@ async function run(
 
 /**
  * Take a browser call the stream carried: run it where the app is here, or
- * say no tab could once its window has passed. Answers whether this tab
- * reported it, so the drawer reads the resumed turn.
+ * say no tab could once its window has passed. Answers whether the drawer
+ * reads the turn again: this tab reported the call, left a report nobody
+ * answered to that read, or made a claim that may have resumed the turn.
  */
 export async function takeBrowserAction(
   action: AssistantActionEvent,
-  deps: BrowserActionDeps = {},
+  deps: BrowserActionDeps,
 ): Promise<boolean> {
   if (!isBrowserCall(action.name) || taken.has(action.action_id)) return false;
   taken.add(action.action_id);
@@ -325,7 +341,9 @@ export async function takeBrowserAction(
   if (!hasDesktop(action.name)) {
     await wait(ASSISTANT_BROWSER_CLAIM_WINDOW_MS + UNANSWERED_MARGIN_MS);
     // A WINDOW THE ENGINE STILL SEES OPEN (`action_not_due`, a clock or a
-    // stream behind) is asked again a little later, a few times.
+    // stream behind) is asked again a little later, a few times, after an
+    // attempt it could not decide too ([Undecided]): asked under a new key,
+    // the engine refuses it where that attempt landed.
     for (let attempt = 0; ; attempt++) {
       try {
         await sendOnce(
@@ -336,9 +354,14 @@ export async function takeBrowserAction(
         );
         return true;
       } catch (err) {
-        if (!(err instanceof RestError && err.code === "action_not_due") || attempt === 2) {
+        const said = err instanceof Undecided ? err.retryRefusal : err;
+        if (
+          !(said instanceof RestError && !said.unanswered && said.code === "action_not_due") ||
+          attempt === 2
+        ) {
           // THE APP'S TAB TOOK IT, or the engine already settled it: either
-          // way it is not this tab's to say.
+          // way it is not this tab's to say. Nor is a window still open on a
+          // gateway's word: only the engine's names it ([RestError.unanswered]).
           return false;
         }
         await wait(UNANSWERED_MARGIN_MS);
@@ -355,8 +378,17 @@ export async function takeBrowserAction(
   } catch (err) {
     // A CLAIM PAST THE WINDOW settles the call and resumes the turn on this
     // tab's request, so this tab reads the turn again; another tab's claim
-    // is that tab's to follow.
-    return err instanceof RestError && err.code === "proposal_already_decided";
+    // is that tab's to follow. A gateway's answer naming the code settled
+    // nothing anybody here knows of ([RestError.unanswered]).
+    if (err instanceof RestError && !err.unanswered && err.code === "proposal_already_decided") {
+      return true;
+    }
+    // A CLAIM NOBODY ANSWERED runs nothing here, and may have landed: past the
+    // window it resumed the turn, which this tab reads again. It notes nothing
+    // for that read to end: inside the window its landing moves no frame, so
+    // the read answers alike whether this tab's claim landed, another tab's
+    // runs in the scope, or none did (ADR-0186).
+    return !tookNothing(err);
   }
   const payload =
     typeof action.payload === "object" && action.payload !== null
@@ -377,7 +409,16 @@ export async function takeBrowserAction(
   // AT MOST WHAT ONE REPORT CARRIES, taken before the scope is let go; the
   // rest wait for the next report.
   const files = takeFiles(scopeId);
-  if (answered === null || endsStep(action.name, answer)) void endScope(scopeId);
+  const ended = answered === null || endsStep(action.name, answer);
+  if (ended) void endScope(scopeId);
+  // THE SCOPE THE STEP GOES ON IN: none once the call ended it, the one the
+  // person's allow opened (a question about a site or the page in front names
+  // no scope of its own), else the call's.
+  const goesOn = ended
+    ? null
+    : action.name === "browser.request" || action.name === "browser.useTab"
+      ? (answer.scope_id ?? null)
+      : scopeId;
   const named = [
     ...files.attached.map((n) => ["attached", reportedName(n)] as const),
     ...files.ready.map((n) => ["ready", reportedName(n)] as const),
@@ -394,27 +435,36 @@ export async function takeBrowserAction(
     ...(ready.length > 0 ? { ready } : {}),
     ...(downloads.length > 0 ? { downloads } : {}),
   };
-  // THE APP'S ANSWER IS ITS OWN STATEMENT. A report the engine never heard
-  // leaves the turn to the backstop, so the step's scope ends here.
-  await sendOnce(
-    action.action_id,
-    {
-      ...versioned,
-      state: answer.code ? "blocked" : "applied",
-      revision: scopeId,
-      ...(answer.code
-        ? {
-            reason: clipUtf8(
-              `The browser answered ${answer.code}.`,
-              ASSISTANT_ACTION_REPORT_LINE_MAX_BYTES,
-            ),
-          }
-        : {}),
-      browser,
-    },
-    report,
-    wait,
-  ).catch(() => void endScope(scopeId));
+  // THE APP'S ANSWER IS ITS OWN STATEMENT. A report the engine refused is
+  // recorded nowhere and leaves the turn to the backstop, unseen here, so
+  // the step's scope ends; one nobody answered may have landed and resumed
+  // the turn, so the turn's next read decides it ([tookNothing]).
+  try {
+    await sendOnce(
+      action.action_id,
+      {
+        ...versioned,
+        state: answer.code ? "blocked" : "applied",
+        revision: scopeId,
+        ...(answer.code
+          ? {
+              reason: clipUtf8(
+                `The browser answered ${answer.code}.`,
+                ASSISTANT_ACTION_REPORT_LINE_MAX_BYTES,
+              ),
+            }
+          : {}),
+        browser,
+      },
+      report,
+      wait,
+    );
+  } catch (err) {
+    if (goesOn !== null) {
+      if (tookNothing(err)) void endScope(goesOn);
+      else noteUnconfirmed(goesOn, deps.turn.step);
+    }
+  }
   return true;
 }
 

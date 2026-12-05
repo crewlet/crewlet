@@ -126,6 +126,8 @@
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a plan's caution is said once above its steps, and each step it covers is tagged beside any hold line`)
   - `internal/assistant.TestAnEarlierRunLeftOutKeepsTheSummaryInLine`
   - `internal/check.TestAWatchIsSaidInTheEnginesOwnWords`
+  - `dashboard/src/app/assistant/chunk/browserActions.test.ts` (`a report whose answer was lost keeps the step's scope for the turn's next read, and the resumed turn's next call runs in it`)
+  - `dashboard/src/app/assistant/chunk/session.test.ts` (`a step's scope whose report nobody answered ends once the turn's next read shows the turn where the call left it, and not while that read gets no answer`)
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`no step a running plan reaches is handed back with the person's buttons`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`an agent's goal goes on past the setup to its own row, every step worked by the plan`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`walked through, a step its run did is checked on its own, and only a step done by hand asks the person's word`)
@@ -382,8 +384,14 @@ the person's say over every risky step there.
   the tab ends the scope in the app and lets it go, and the engine offers no
   browser tool after it. The tab also ends a step's scope when the turn is
   refused, when it leaves the step's conversation or a newer turn takes the
-  step's place, when the engine never heard its report, and when it sees the
-  turn end in any way; a call for a scope it saw end is answered as over.
+  step's place, when the engine refuses its report, and when it sees the
+  turn end in any way; a call for a scope it saw end is answered as over. A
+  report nobody answered may have landed and resumed the turn, so the tab
+  ends the scope only once its next read of the turn shows the turn where the
+  call left it (the call's step still waiting when the engine says nothing
+  follows), or is refused. A claim nobody answered ends nothing: its
+  landing moves no frame, so no read tells it from another tab's claim
+  running the call in the scope.
 - **Nothing on a page is the engine's.** What the browser reads is fenced as a
   browser page at external trust and taints the turn, so a change it proposes
   afterwards is held to what the person asked about, and every write is still
@@ -735,6 +743,17 @@ and no setting of Crewlet's decides can be dropped this way, the card
 keeps every step dropped since the choice in view with its reason, the
 person can ask for one back, and nothing a drop does reaches outside the
 plan. An addition or a change does new work, which is why it waits.
+
+**Ending a step's scope when its report gets no answer.** The answer may be
+all that was lost: the engine recorded the report and resumed the turn, and
+its next call found the scope over and ended the step. The read the tab makes
+to follow the turn says which it was: the call's step moved out of `waiting`
+(on a frame, a snapshot or a reload's transcript) is the resumed turn, since
+the engine settles it only as it resumes the turn past the call, and the
+engine's word that nothing follows with the step still waiting is a turn
+still where the call left it. Two reports the engine took still end the
+step: one it is still deciding when the read answers, and one whose resume
+the dropped request cut, which its expiry ends with or without the tab.
 
 **A step with no runner act handed back to the person's buttons.** A plan
 the person let Ask Crewlet do stalled at "Turn agents on", a step only their

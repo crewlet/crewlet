@@ -28,24 +28,46 @@ import { calendarWeeks, dayKey, dayLabel, filterPatchForGroup } from "~/lib/work
 import type { QueryName, WorkGroup, WorkProjectRow, WorkSummary } from "~/protocol/index.ts";
 import { installWindow } from "~/testing.tsx";
 import { withDerived } from "~/test/org.ts";
+import { settled } from "~/test/settle.ts";
+
+/**
+ * THE AGENTS PUSH, which the list reads for the turn running on each card:
+ * empty, as no seat is working, unless a case pushes the seats' rows.
+ */
+const agentsPush = vi.hoisted(() => {
+  let rows: unknown[] = [];
+  const heard = new Set<() => void>();
+  return {
+    rows: () => rows,
+    push: (next: unknown[]) => {
+      rows = next;
+      for (const fn of heard) fn();
+    },
+    subscribe: (fn: () => void) => {
+      heard.add(fn);
+      return () => void heard.delete(fn);
+    },
+  };
+});
 
 vi.mock("~/lib/store-hooks.ts", async () => {
   const actual =
     await vi.importActual<typeof import("~/lib/store-hooks.ts")>("~/lib/store-hooks.ts");
-  // THE AGENTS PUSH, which the list reads for the turn running on each card:
-  // no seat is working in these cases, so the push is empty.
+  const { useSyncExternalStore } = await vi.importActual<typeof import("react")>("react");
   return {
     ...actual,
     useClient: vi.fn(),
     useConnection: vi.fn(),
     useOrg: vi.fn(),
-    useAgents: () => [],
+    useAgents: () => useSyncExternalStore(agentsPush.subscribe, agentsPush.rows),
   };
 });
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
+  agentsPush.push([]);
   location.hash = "#/";
 });
 
@@ -624,10 +646,12 @@ const mountWork = () =>
 // A CLOCK TICK IS NOT A NEW SCREEN. The clock at the screen's root re-rendered the
 // toolbar, the lanes and every card each second, for labels that move once a
 // minute. React writes an input's attributes on every update, so a re-render of
-// the bar shows on its search box. One tick falls inside any 1.2 seconds.
+// the bar shows on its search box. The shared clock ticks on the case's clock,
+// which the case moves a minute once the screen's reads have settled.
 test("a clock tick redraws nothing on a board at rest", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   location.hash = "#/worklet/tasks?shape=board";
-  serving({
+  const query = serving({
     work_items: {
       groups: [{ key: "todo", count: 1, rows: [row("1", { due: "2031-09-01T00:00:00Z" })] }],
       complete: true,
@@ -635,21 +659,67 @@ test("a clock tick redraws nothing on a board at rest", async () => {
   });
   mountWork();
   await screen.findByText("ENG-1", { selector: ".work-key" });
+  // THE SCREEN'S READS SETTLE FIRST, which is not what is being measured.
+  await settled(() => query.mock.calls.length);
   const box = screen.getByRole("searchbox", { name: /key or title/ });
-  const wait = (ms: number) => new Promise((settled) => setTimeout(settled, ms));
   let writes = 0;
   const watch = new MutationObserver((records) => void (writes += records.length));
-  // THE SCREEN'S READS SETTLE FIRST, which is not what is being measured.
   watch.observe(box, { attributes: true });
-  await act(async () => {
-    for (let seen = -1; seen !== writes; await wait(300)) seen = writes;
-  });
-  writes = 0;
-  await act(async () => {
-    await wait(1200);
-  });
+  expect(vi.getTimerCount(), "the shared clock ticks on the case's clock").toBeGreaterThan(0);
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  await settled(() => query.mock.calls.length);
   watch.disconnect();
   expect(writes).toBe(0);
+});
+
+// A TURN ENDING ON A TASK THE LIST DRAWS ASKS THE LIST AGAIN AS A PUSH, and
+// never gives up the read out: the ends that land while it is out are answered
+// by one read after it, and its answer lands, on a clock that never moves.
+// Given up on every end, a list whose seats' turns ended faster than its read's
+// round trip was not read again while they ended.
+// Mutation: ask the list again through `refetch`, and every end gives the read
+// out up for another: four reads where two are out, and none lands.
+test("turns ending on a drawn task while the list's read is out cost one read after it, and that read lands", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  location.hash = "#/worklet/tasks";
+  const working = (title: string) =>
+    row("1", {
+      title,
+      assignee: "ada",
+      flow: { state: "working", cause: "turn", since: null, until: null, reason: "" },
+    });
+  const seat = (turn: string) => ({
+    handle: "ada",
+    activity: "working",
+    turns: [{ turn_id: turn }],
+  });
+  let hold = false;
+  let reads = 0;
+  const held: (() => void)[] = [];
+  serving({});
+  const query = vi.fn(async (what: string) => {
+    if (what !== "work_items") return {};
+    reads++;
+    if (!hold) return { items: [working("the task as it was")], groups: [], complete: true };
+    const answer = { items: [working("the task the turns moved")], groups: [], complete: true };
+    return new Promise((resolve) => held.push(() => resolve(answer)));
+  });
+  vi.mocked(useClient).mockReturnValue({ socket: { query } } as never);
+  agentsPush.push([seat("t-1")]);
+  mountWork();
+  await settled(() => reads);
+  expect(screen.getByText("the task as it was")).toBeTruthy();
+  const first = reads;
+  hold = true;
+  for (const turn of ["t-2", "t-3", "t-4"]) {
+    act(() => agentsPush.push([seat(turn)]));
+    await settled(() => reads);
+  }
+  expect(reads, "the first end's read, still out").toBe(first + 1);
+  await act(async () => held.shift()?.());
+  await settled(() => reads);
+  expect(screen.getByText("the task the turns moved"), "the read out lands").toBeTruthy();
+  expect(reads, "and one read after it, for the ends it was sent before").toBe(first + 2);
 });
 
 // A FAILED PROJECT READ IS NOT A COMPANY THAT HAS FILED NOTHING. The empty

@@ -732,6 +732,10 @@ export function MyWork({ section }: { section: MeSection }) {
  *
  * NEVER FOR AN UNBOUND READER'S OWN DAY, whose `whose` is a login: the engine
  * takes a seat's handle as a reviewer and an owner, and refuses anything else.
+ *
+ * ASKED AGAIN ON THE PUSH FOR THEIR RECORD (`refetchOnInboxOf`): a review
+ * asked of them and changes asked of theirs each write them a code notice, so
+ * its frame moves these lists; anybody else's day gets no frame here.
  */
 function DayReviews({ whose, they }: { whose: string; they: string }) {
   // ONE PEEK ORDER ACROSS THE TWO LISTS: the reviews owed, then the fixes, each change once.
@@ -751,6 +755,7 @@ function DayReviews({ whose, they }: { whose: string; they: string }) {
         name="Waiting on review"
         neighbours={false}
         onRows={setReviews}
+        refetchOnInboxOf={whose}
         label={<h3 className="t-label">Waiting on {they === "you" ? "your" : "their"} review</h3>}
         empty={{
           title: "No review waiting",
@@ -762,6 +767,7 @@ function DayReviews({ whose, they }: { whose: string; they: string }) {
         name="Waiting on a fix"
         neighbours={false}
         onRows={setFixes}
+        refetchOnInboxOf={whose}
         label={
           <h3 className="t-label">{they === "you" ? "Your" : "Their"} changes waiting on a fix</h3>
         }

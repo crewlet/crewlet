@@ -123,7 +123,9 @@ test("a proposal whose expiry passes with no frame puts the fill back", () => {
 test("approving a card the engine finds stale puts the fill back", async () => {
   const undo = doIt();
   planFrame(card(step()));
-  call.mockRejectedValueOnce(new RestError(409, { error: "proposal_stale", message: "It moved." }));
+  call.mockRejectedValueOnce(
+    new RestError(409, { error: "proposal_stale", message: "It moved." }, null, true),
+  );
   await approve(step());
   expect(undo).toHaveBeenCalledOnce();
 });

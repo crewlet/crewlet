@@ -27,7 +27,8 @@ import { Button, Callout, InlineCode, ValueField } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
 import { KeyGlyph } from "@crewlethq/icons/glyphs";
 import { isReferenceName, isWholeReference } from "~/lib/references.ts";
-import { pathSegment, rest, RestError } from "~/protocol/index.ts";
+import { pathSegment, rest } from "~/protocol/index.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { reloadFailure } from "./secretReload.ts";
 
 export function SecretDialog({
@@ -78,10 +79,11 @@ export function SecretDialog({
       }
       onClose();
     } catch (err) {
-      // `message` rather than `detail || code`: a refusal that carried
-      // neither leaves both empty, and an empty string is falsy, so the
-      // banner would never render and the button would look inert.
-      setError(err instanceof RestError ? err.message : String(err));
+      // IN A PERSON'S WORDS, NEVER EMPTY AND NEVER A CODE: the engine's, or
+      // who answered where it did not ([refusalText]). `message` said a
+      // gateway's detail as the engine's, and the engine's bare code where its
+      // refusal named nothing more.
+      setError(refusalText(err));
     } finally {
       setBusy(false);
     }

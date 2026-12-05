@@ -974,11 +974,12 @@ func Register(r *Registry, s Sources) {
 		r.Register("executor_tail", DecidedBy(authz.ActionSeatTrailRead), s.executorTail)
 	}
 	if s.ExecutorBrowser != nil && s.Sandbox != nil {
-		// A SEAT'S BROWSER'S STATE, asked while a run's box card is open:
-		// read from the run's record and, only where it leaves the state to
-		// them, from the seat's holder, which takes no lease and hands over no
-		// word of the page. DECIDED AS A WATCH IS, on the run's seat: its
-		// leads and an admin, and never an agent or the assistant.
+		// A SEAT'S BROWSER'S STATE, asked while a run's box card is open or a
+		// panel of its browser is seen: read from the run's record and, only
+		// where it leaves the state to them, from the seat's holder, which
+		// takes no lease and hands over no word of the page. DECIDED AS A
+		// WATCH IS, on the run's seat: its leads and an admin, and never an
+		// agent or the assistant.
 		r.Register("executor_browser", DecidedBy(authz.ActionBrowserWatch), s.executorBrowser)
 	}
 	if s.ExecutorSessions != nil {

@@ -82,8 +82,8 @@ import (
 //   - style-src still permits React's `style` prop, written through the CSSOM,
 //     which style-src does not govern.
 //   - img-src adds data: for images Vite inlines, and blob: for a native
-//     artifact's image, fetched with the reader's credential and shown through
-//     an object URL minted by script already on this origin: it widens nothing.
+//     artifact's image and a seat's browser frames, which script already on
+//     this origin fetches and shows as object URLs it mints: it widens nothing.
 //   - object-src and base-uri are 'none': an injected base would re-point every
 //     relative URL.
 const Dashboard = "default-src 'self'; script-src 'self'; style-src 'self'; " +

@@ -17,6 +17,9 @@ import { withDerived } from "~/test/org.ts";
 import { appRoute } from "~/lib/appRoute.ts";
 import { Integrations } from "./Directory.tsx";
 import { googleAddress } from "./address.ts";
+import { switchProduct } from "./GooglePane.tsx";
+import type { Model } from "./model.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -453,4 +456,35 @@ test("a written link keeps the Google page's tab and product, and nothing else",
   expect(appRoute("#/company/integrations/admob?product=admob")?.canonical).toBe(
     "#/company/integrations/admob",
   );
+});
+
+// A PRODUCT SWITCH REFUSED IS SAID BY WHOEVER ANSWERED IT: the engine's words
+// where it wrote the refusal, and who answered where something in front of it
+// did ([RestError.unanswered]). Mutation: word it from the body alone, as the
+// switch did, and the gateway's detail reads as the engine's.
+test.each([
+  [
+    "a gateway's",
+    () => new Response(JSON.stringify({ error: "denied", detail: "blocked" }), { status: 403 }),
+    "Something in front of the engine answered 403.",
+  ],
+  [
+    "the engine's",
+    () => engineJson({ error: "invalid_input", detail: "Google Ads is not on" }, 400),
+    "Google Ads is not on",
+  ],
+  // NEVER THE BARE CODE `message` falls back to: the dashboard's words for it.
+  [
+    "the engine's, naming no sentence,",
+    () => engineJson({ error: "invalid_input" }, 400),
+    "The engine refused this (invalid_input).",
+  ],
+])("a product switch %s answer refused says who refused it", async (_whose, answer, said) => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => answer()),
+  );
+  const watch = vi.fn();
+  expect(await switchProduct({ watch } as unknown as Model, "google_ads", true)).toBe(said);
+  expect(watch).not.toHaveBeenCalled();
 });

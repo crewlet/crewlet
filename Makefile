@@ -271,7 +271,7 @@ COMPANY ?=
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build crewlet install fmt tidy image-context schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms \
+.PHONY: help build crewlet install fmt tidy image-context schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
         check fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross test-solo test-units test-solo-units test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test chromium node playwright-tree \
@@ -1317,6 +1317,17 @@ broker-answer: ## regenerate internal/api/testdata/fleet_broker_answer.json from
 retention-alarms: ## regenerate internal/api/testdata/retention_alarms.json from the retention report
 	CREWLET_REGENERATE_RETENTION_ALARMS=1 $(GO) test ./internal/api -count=1 \
 	  -run TestTheRetentionAlarmsMatchTheirGoldenFile
+
+# internal/api/browserapi/testdata/stream.json is a seat's browser's frames
+# stream, one record of each kind and each end that carries a refusal, written
+# by the stream's own record writer and never hand-edited. The dashboard's
+# stream reader suite reads the SAME file and writes it back with its own
+# encoder, so a head the codec changes is a failing Go test until this runs
+# and a failing Vitest suite until the reader follows it. Read the diff before
+# committing it, as with `derived`.
+browser-stream: ## regenerate internal/api/browserapi/testdata/stream.json from the frames stream's record writer
+	CREWLET_REGENERATE_BROWSER_STREAM=1 $(GO) test ./internal/api/browserapi -count=1 \
+	  -run TestTheStreamFixtureIsTheCodecsOwn
 
 # The whole release pipeline, without a tag and without touching GitHub: the
 # commands release.yml's snapshot job runs, in the same order, but its scan.

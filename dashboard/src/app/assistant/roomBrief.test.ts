@@ -39,6 +39,7 @@ vi.mock("~/protocol/assistant.ts", async (importOriginal) => ({
 }));
 
 const { useRoomBrief, roomPageContext } = await import("./roomBrief.ts");
+const { RestError } = await import("~/protocol/rest.ts");
 const { takeQueuedConversation } = await import("./control.ts");
 
 afterEach(() => {
@@ -111,6 +112,37 @@ test("a catch up that ends without a brief fails, and again asks anew", async ()
   act(() => result.current.again());
   await waitFor(() => expect(streams).toHaveLength(2));
   expect(result.current.phase).toBe("asking");
+});
+
+// A REFUSED CATCH UP SAYS WHO ANSWERED where the engine did not, and the
+// engine's own sentence where it named nothing more, never a body's words or
+// its bare code (`refusalText`).
+// Mutation: say the refusal's `message`, and the gateway's detail, then the
+// engine's bare code, are said.
+test("a refused catch up says who answered, or the engine's sentence for its code", async () => {
+  const gateway = new RestError(404, { error: "not_found", detail: "No such route here" });
+  const engine = new RestError(
+    403,
+    { error: "conversation_forbidden", message: "This conversation isn't yours." },
+    null,
+    true,
+  );
+  for (const [stop, said] of [
+    [gateway, "Something in front of the engine answered 404."],
+    [engine, "This conversation isn't yours."],
+  ] as const) {
+    const { result, unmount } = renderHook(() => useRoomBrief("r1"));
+    await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+    act(() => streams.at(-1)!.stop({ code: "refused", error: stop }));
+    expect(result.current.error).toBe(said);
+    unmount();
+  }
+  call.mockRejectedValueOnce(
+    new RestError(502, { error: "bad_gateway", detail: "Upstream failed" }),
+  );
+  const { result } = renderHook(() => useRoomBrief("r1"));
+  await waitFor(() => expect(result.current.phase).toBe("failed"));
+  expect(result.current.error).toBe("Something in front of the engine answered 502.");
 });
 
 // UNMOUNTING STOPS READING: the pane closed, so nothing it would draw is read.

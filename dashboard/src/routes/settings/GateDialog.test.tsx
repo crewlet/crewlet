@@ -195,6 +195,83 @@ test("finishing a partial gesture re-sends the same op id", async () => {
   expect(screen.queryByRole("button", { name: "Finish this gesture" })).toBeNull();
 });
 
+// A REFUSAL NAMING NOTHING MORE IS THE ENGINE'S SENTENCE FOR ITS CODE, never
+// the bare code.
+// Mutation: say the refusal's `message`, and "conflict" is drawn.
+test("a refusal naming nothing more says the engine's sentence, not its code", async () => {
+  engine({
+    status: 409,
+    body: { error: "conflict", message: "Another gesture holds this node." },
+  });
+  render(<GateDialog node="node-4" evict onHeld={() => {}} onClose={() => {}} />);
+  confirmAndPress("node-4", "Evict");
+  await waitFor(() => expect(screen.getByText("Another gesture holds this node.")).toBeTruthy());
+  expect(screen.queryByText("conflict")).toBeNull();
+});
+
+// AND ONE THE ENGINE WROTE NO SENTENCE FOR is the dashboard's words for its
+// code ([engineWords]), never the code alone, which `message` falls back to.
+// Mutation: say `message` after the sentence, and "conflict" is drawn.
+test("a refusal naming no sentence says the dashboard's words for its code, not the code", async () => {
+  engine({ status: 409, body: { error: "conflict" } });
+  render(<GateDialog node="node-4" evict onHeld={() => {}} onClose={() => {}} />);
+  confirmAndPress("node-4", "Evict");
+  // THE REFUSAL DRAWN, in whatever words: a wrong one fails below at once.
+  await waitFor(() => expect(screen.getAllByText(/conflict/).length).toBeGreaterThan(0));
+  expect(screen.queryByText("conflict")).toBeNull();
+  expect(screen.getByText("The engine refused this (conflict).")).toBeTruthy();
+});
+
+// THE ENGINE'S `unreadable_body` REFUSED THE GESTURE: its body did not reach
+// the engine whole, so nothing was written, and it is said in the engine's
+// sentence beside the form, never held as a gesture to finish. A body the
+// reader could not read is held, its "No answer" in the reader's own words,
+// under the engine's mark or not ([RestError.unread]), which under the mark
+// claim nobody answered in front of the engine.
+// Mutations: read that code as the reader's own state, and the refusal is held
+// as "No answer (unreadable_body)" with Finish; take the reader's state from
+// the body's code, and the cut-off answer is said as a status with no code;
+// say an unread answer as a proxy's whatever its mark, and the one cut short
+// says something in front of it answered.
+test("the engine's unreadable_body refused the gesture; a body nobody could read is held", async () => {
+  const held: (GateGesture | null)[] = [];
+  engine({
+    status: 400,
+    body: {
+      error: "unreadable_body",
+      message: "The request body did not arrive in full. Send it again.",
+    },
+  });
+  render(<GateDialog node="node-4" evict onHeld={(g) => held.push(g)} onClose={() => {}} />);
+  confirmAndPress("node-4", "Evict");
+  await waitFor(() =>
+    expect(
+      screen.getByText("The request body did not arrive in full. Send it again."),
+    ).toBeTruthy(),
+  );
+  expect(screen.queryByText(/No answer/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Finish this gesture" })).toBeNull();
+  expect(held).toEqual([]);
+  cleanup();
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response('{"error":"unreadable_bo', {
+          status: 400,
+          headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+        }),
+    ),
+  );
+  render(<GateDialog node="node-4" evict onHeld={(g) => held.push(g)} onClose={() => {}} />);
+  confirmAndPress("node-4", "Evict");
+  await waitFor(() => expect(screen.getByText(/No answer/)).toBeTruthy());
+  expect(held.at(-1)?.unanswered).toBe(
+    "a 400 came back but could not be read, so nothing here knows what it said",
+  );
+});
+
 // AN OPERATION NO REQUEST CAN FINISH IS LET GO OF, so the next gesture on that
 // node is rightly a new one.
 test("an operation no request can finish is not held", async () => {
@@ -388,6 +465,14 @@ test("a gateway's answer or a cut-off one keeps the op id and offers to finish i
       new Response('{"node":"node-4","op_id":"01a0c4', {
         status: 200,
         headers: { "Content-Type": "application/json" },
+      }),
+    // CUT SHORT UNDER THE ENGINE'S MARK, which says nothing of what it did
+    // either ([RestError.unread]). Mutation: name the reader's state with the
+    // engine's code, and this reads as the engine's refusal.
+    () =>
+      new Response('{"node":"node-4","op_id":"01a0c4', {
+        status: 200,
+        headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
       }),
   ]) {
     const sent: Sent[] = [];

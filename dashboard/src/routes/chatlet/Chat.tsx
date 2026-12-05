@@ -339,7 +339,7 @@ export function ChatFrameRoot({
   // are what is wanted. Re-read on what moves either: a frame, or the read
   // state.
   const feed = useQuery("chat_activity", { limit: 1 }, { enabled: asks });
-  useCoalesced(activity + readRevision, feed.refetch);
+  useCoalesced(activity + readRevision, feed.moved);
 
   const channels = useMemo(() => rail.data?.channels ?? [], [rail.data]);
   const measured = badgesAreMeasured(rail.data);
@@ -351,7 +351,7 @@ export function ChatFrameRoot({
   const room = openRoomOf(place);
   const detail = useQuery("chat_channel", { channel_id: room }, { enabled: asks && room !== "" });
   useChatFrames(room, () => {
-    if (room) detail.refetch();
+    if (room) detail.moved();
   });
   const summary = room ? channels.find((row) => row.channel.id === room) : undefined;
   const nameOf = people.nameOf;

@@ -22,7 +22,7 @@ export {
   unavailableRetryMs,
 } from "./socket.ts";
 export type { RoomListener } from "./socket.ts";
-export { retryAfterMs } from "./retry.ts";
+export { retryAfterMs, throttledWaitMs } from "./retry.ts";
 export { api } from "./api.ts";
 export {
   pathSegment,
@@ -31,8 +31,10 @@ export {
   REQUEST_TIMEOUT_MS,
   isAbort,
   lastAnsweredAt,
+  readFault,
   refusedGrants,
   retryAfterSeconds,
+  unreadAnswer,
   whenRequestsSettle,
 } from "./rest.ts";
 export { keepsOperation, layoutOpID, newGateOpID } from "./gate.ts";

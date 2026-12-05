@@ -12,6 +12,7 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { ApplyPanel } from "./ApplyPanel.tsx";
 import type { AdvisorKeptFinding, AdvisorRecheck } from "~/protocol/advisorFindings.ts";
+import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 
 afterEach(() => {
   cleanup();
@@ -117,10 +118,15 @@ function answer(patch: Partial<AdvisorRecheck> = {}): AdvisorRecheck {
   };
 }
 
+/** An answer as the engine writes one, its mark on it (`test/engineAnswer.ts`). */
 const json = (body: unknown, status = 200, etag?: string) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json", ...(etag ? { ETag: etag } : {}) },
+    headers: {
+      ...ENGINE_HEADERS,
+      "Content-Type": "application/json",
+      ...(etag ? { ETag: etag } : {}),
+    },
   });
 
 /** The engine: each re-check answered from `checks` in turn, and every request recorded. */
@@ -142,7 +148,7 @@ function engine(
       if (url.pathname === `/advisor/findings/${ID}/applied`) {
         return appliedStatus === 200
           ? json({ ...FINDING, state: "applied", effect_due_at: "2026-11-22T09:00:00Z" })
-          : json({ outcome: "recheck" }, appliedStatus);
+          : json({ error: "conflict", outcome: "recheck" }, appliedStatus);
       }
       if (url.pathname === "/config/units/eng") {
         if (url.search.includes("dry_run")) return json({ result: "valid" });

@@ -25,6 +25,7 @@
   - `internal/assistant/catalog.TestACallOnTheActRouteIsTitledByItsTool`
   - `internal/assistant/catalog.TestAReadDecidedByAVerbTheAssistantNeverTakesIsKept`
   - `internal/api.TestTheBrowserIsNeverReadThroughTheAssistant`
+  - the dashboard's `src/routes/live/browser/BrowserPanel.test.tsx` (the panel is never part of the page outline Ask Crewlet is sent)
 - **Tag-status:** unreleased
 
 ## The decision

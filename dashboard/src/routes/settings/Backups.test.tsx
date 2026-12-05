@@ -26,6 +26,7 @@ import { healthFrame } from "~/test/health.ts";
 import { withDerived } from "~/test/org.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 import { engineAlarms } from "~/test/retentionAlarms.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
 
@@ -162,19 +163,14 @@ async function settle() {
   await afterMicrotasks();
 }
 
-/** `fetch`, answering `POST /backup` with the given status and body. */
+/** `fetch`, answering `POST /backup` as the engine, with the given status and body. */
 function backupRoute(status: number, body: unknown) {
   const calls: string[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
       calls.push(`${init?.method ?? "GET"} ${new URL(url).pathname}${new URL(url).search}`);
-      return Promise.resolve(
-        new Response(JSON.stringify(body), {
-          status,
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      return Promise.resolve(engineJson(body, status));
     }),
   );
   return calls;
@@ -418,16 +414,42 @@ test("a failure that arrives after the dialog closed is said as a notice", async
   await settle();
   expect(screen.queryByLabelText(/Directory/)).toBeNull();
 
-  answer(
-    new Response(JSON.stringify({ error: "backup_failed" }), {
-      status: 500,
-      headers: { "Content-Type": "application/json" },
-    }),
-  );
+  answer(engineJson({ error: "backup_failed" }, 500));
   await settle();
   expect(
     (await screen.findAllByText("No backup was written to /var/backups/x")).length,
   ).toBeGreaterThan(0);
+});
+
+// AN ANSWER NOBODY CAN VOUCH FOR is no failure: something in front of the
+// engine answered while the copy may still be running, so the notice says it
+// is unconfirmed, never that no backup was written. Mutation: toast every
+// refusal under "No backup was written", as the dialog did, and the title
+// contradicts its own sentence.
+test("an answer after the dialog closed that nobody can vouch for is said unconfirmed", async () => {
+  let answer: (r: Response) => void = () => {};
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))),
+  );
+  mount();
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Take a backup" }));
+  fireEvent.change(screen.getByLabelText(/Directory/), { target: { value: "/var/backups/x" } });
+  fireEvent.click(screen.getByRole("button", { name: "Take backup" }));
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Leave it copying" }));
+  await settle();
+
+  answer(new Response("<html>504 Gateway Time-out</html>", { status: 504 }));
+  await settle();
+  expect(
+    (await screen.findAllByText("Couldn’t confirm a backup to /var/backups/x")).length,
+  ).toBeGreaterThan(0);
+  expect(
+    screen.getAllByText(/The copy may still finish; check the history\./).length,
+  ).toBeGreaterThan(0);
+  expect(screen.queryByText("No backup was written to /var/backups/x")).toBeNull();
 });
 
 // UNDER STRICTMODE, AS THE APP IS MOUNTED, the dialog still knows it is open:

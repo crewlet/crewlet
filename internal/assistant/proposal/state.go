@@ -50,8 +50,9 @@ func ReportBy(p assistantdomain.Proposal) time.Time {
 // BrowserLapseGrace is how long past its claim or report window a browser
 // call still holds its turn against the expiry backstop: fifteen seconds, room
 // for a tab's own report at the window (an unanswered one two seconds after
-// it) and that report's retries (one, then two seconds), so the turn is
-// resumed with what happened rather than closed expired.
+// it) and that report sent again at most twice, each after the wait the
+// engine names (two seconds for a decision nobody could confirm), so the turn
+// is resumed with what happened rather than closed expired.
 const BrowserLapseGrace = 15 * time.Second
 
 // BrowserCutoffs are the instants at now past which a browser call no longer

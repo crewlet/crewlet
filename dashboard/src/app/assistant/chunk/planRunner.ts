@@ -47,10 +47,15 @@
  * reads missing is run once more by itself, then asked about, and run once
  * more at each press since its last run ([pressedSinceRun]), which a view the
  * browser does not reach leaves to one it does; one no check
- * confirms within [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS] is asked about. Ask
- * Crewlet asks the person one question with the recommended option, and the
- * runner keeps watching. Each of these runs once for the run or change it
- * follows, so a new run is a new action and a plan read again repeats none.
+ * confirms within [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS] is asked about, at that
+ * minute by the card's own clock ([watchedOutAt]), or once its reads go on
+ * where the engine holds them ([readRefused]) or its checking where a
+ * refused check ended it ([noteStopped]), since the question says Crewlet
+ * checked it all that time, and never while a check of it is out, which may
+ * yet read it done. Ask Crewlet asks the person one question
+ * with the recommended option, and the runner keeps watching. Each of these
+ * runs once for the run or change it follows, so a new run is a new action
+ * and a plan read again repeats none.
  */
 
 import {
@@ -111,6 +116,30 @@ export type RunnerAct =
 
 /** Why the runner asks about a watched step. */
 export type AskAbout = "missing" | "unconfirmed";
+
+/**
+ * Whether `act`'s watch reads the plan in place, never by the check move,
+ * which would record the person's word for it: a saved key confirming, an
+ * agent's own account read again, a step the plan reads (asked about or
+ * not), and one that waits on the person somewhere else or on a change being
+ * applied. Such a watch is held while the engine refuses its read with no
+ * wait ([readRefused]).
+ */
+export function readsInPlace(act: RunnerAct): boolean {
+  switch (act.kind) {
+    case "key_wait":
+      return act.saved;
+    case "confirm":
+      return true;
+    case "watch":
+    case "ask":
+      return act.by === "read";
+    case "wait":
+      return act.reread === true;
+    default:
+      return false;
+  }
+}
 
 /** The kinds that run once a press; the others wait, or watch on a schedule. */
 export type OneShot = Extract<
@@ -412,6 +441,9 @@ export function watchKey(step: AssistantPlanStep): string {
   return `${step.id}\u0000${followed(step)}`;
 }
 
+/** The step a [watchKey] names. */
+const stepOfWatch = (key: string): string => key.slice(0, key.indexOf("\u0000"));
+
 /** What ran of one plan in this page view. */
 interface Runs {
   /** A press of the person's armed the plan in this page view. */
@@ -439,11 +471,19 @@ interface Runs {
   marked: Set<string>;
   /** The steps last seen done, null before the plan was first seen. */
   seen: Set<string> | null;
-  /** Why a step's last action did not finish, by step. */
+  /** Why a step's last act did not finish, by step ([noteFailed]). */
   failed: Map<string, string>;
+  /** Why the engine refused the check that ended a watch, by [watchKey] ([noteStopped]). */
+  stops: Map<string, string>;
+  /** Why the vendor re-read of a step's agent did not finish, by step ([noteReread]). */
+  reread: Map<string, string>;
+  /** The engine's newest refusal of a read of the plan, by step, while it stands ([ReadRefusal]). */
+  refusals: Map<string, ReadRefusal>;
+  /** The latest place in the send order ([nextSend]) of a request of the plan's the engine answered. */
+  answered: number;
   /** What the runner is doing on a step now ("Saving the key"), by step. */
   busy: Map<string, string>;
-  /** When this view started watching each step, by [watchKey]. */
+  /** When this view started watching each step, by [watchKey] ([noteWatching]). */
   watching: Map<string, number>;
   /** The steps whose check before their run left them to do, since a press asked for them. */
   checked: Set<string>;
@@ -451,12 +491,35 @@ interface Runs {
   presses: Map<string, number> | null;
 }
 
+/**
+ * The engine's newest refusal of a read of the plan for a step's watch
+ * ([readRefused]), of the read sent at `at` ([nextSend]): it stands until the
+ * engine answers a request sent after it ([noteAnswered]), or refuses a read
+ * sent after it, whose refusal takes its place. `said`, the words of one no
+ * wait changes, HOLDS the watch, which reads nothing on its own, saying why
+ * ([holdOf]); `due`, when the wait one named is out, times the watch's next
+ * look ([readWaitFrom]). Nothing else lifts a hold: other words on the step,
+ * and a press or a claim that takes them back, leave it and its words.
+ */
+type ReadRefusal = { at: number } & ({ said: string } | { due: number });
+
 const ranKey = (step: string, round: string) => `${step}\u0000${round}`;
 
 const plans = new Map<string, Runs>();
 const listeners = new Set<() => void>();
 /** A count of changes, which a render reads to know to draw again. */
 let version = 0;
+/**
+ * The page view's send order: every request a plan card sends takes the next
+ * place, so an answer or a refusal is weighed by when it was sent, never by
+ * when it came back, across a card drawn again too ([noteAnswered]).
+ */
+let sends = 0;
+
+/** The next place in the page view's send order. */
+export function nextSend(): number {
+  return ++sends;
+}
 
 function runsOf(plan: string): Runs {
   let r = plans.get(plan);
@@ -472,6 +535,10 @@ function runsOf(plan: string): Runs {
       marked: new Set(),
       seen: null,
       failed: new Map(),
+      stops: new Map(),
+      reread: new Map(),
+      refusals: new Map(),
+      answered: 0,
       busy: new Map(),
       watching: new Map(),
       checked: new Set(),
@@ -512,6 +579,7 @@ function ask(r: Runs, plan: string, own: readonly string[], later: readonly stri
     for (const step of steps) {
       for (const key of r.ran) if (key.startsWith(ranKey(step, ""))) r.ran.delete(key);
       r.failed.delete(step);
+      r.reread.delete(step);
       r.held.delete(step);
       r.checked.delete(step);
       forgetSaved(plan, step);
@@ -636,9 +704,15 @@ export function sawDone(plan: string, done: readonly string[]): void {
   if (r.seen !== null) {
     for (const step of r.seen) if (!now.has(step) && !r.asked.has(step)) r.held.add(step);
   }
-  // A SAVED KEY'S STEP SEEN DONE is the plan's word on it: made current again
-  // later, it is a new step to work.
+  // A STEP SEEN DONE is the plan's word on it: made current again later, it
+  // is a new step to work, whose key is saved anew, whose watch is timed from
+  // a new first look ([noteWatching]), and which no check refused before ends.
   for (const step of now) moved = forgetSaved(plan, step) || moved;
+  for (const watches of [r.stops, r.watching]) {
+    for (const key of watches.keys()) {
+      if (now.has(stepOfWatch(key))) moved = watches.delete(key) || moved;
+    }
+  }
   r.seen = now;
   if (moved || r.held.size !== held) changed();
 }
@@ -681,6 +755,7 @@ export function claim(
   // A CHECK BEFORE A RUN keeps the press's ask for the run it lets start ([noteChecked]).
   if (round !== CHECK_ROUND) r.asked.delete(step);
   r.failed.delete(step);
+  r.reread.delete(step);
   changed();
   return true;
 }
@@ -703,7 +778,7 @@ export function checkedHere(plan: string, step: string): boolean {
   return plans.get(plan)?.checked.has(step) ?? false;
 }
 
-/** Say why `step`'s action did not finish; null clears it. */
+/** Say why `step`'s act did not finish; null clears it. */
 export function noteFailed(plan: string, step: string, said: string | null): void {
   const r = runsOf(plan);
   if (said === null) r.failed.delete(step);
@@ -711,9 +786,121 @@ export function noteFailed(plan: string, step: string, said: string | null): voi
   changed();
 }
 
-/** Why `step`'s last action did not finish, or undefined. */
+/**
+ * Why `step`'s last act did not finish, or undefined: the one refusal a
+ * press on the step tries again, never a check that ended its watch
+ * ([stoppedOf]), a hold on its watch's reads ([holdOf]) nor its agent's
+ * re-read at the vendor ([rereadFailedOf]).
+ */
 export function failedOf(plan: string, step: string): string | undefined {
   return plans.get(plan)?.failed.get(step);
+}
+
+/**
+ * Say why the engine refused a check of the watch `key` ([watchKey]), which
+ * ends it in every card of the plan, a card drawn anew included: its looks
+ * check nothing on their own until the person's Check now, a look made
+ * again, takes it back (null). Nothing else does, a press or a claim that
+ * takes back the act's words included, but its step seen done ([sawDone]).
+ */
+export function noteStopped(plan: string, key: string, said: string | null): void {
+  const r = runsOf(plan);
+  if (said !== null) r.stops.set(key, said);
+  else if (!r.stops.delete(key)) return;
+  changed();
+}
+
+/** Why the engine refused the check that ended the watch `key`, or undefined ([noteStopped]). */
+export function stoppedOf(plan: string, key: string): string | undefined {
+  return plans.get(plan)?.stops.get(key);
+}
+
+/**
+ * The engine refused a read of the plan sent `at` ([nextSend]), whatever sent
+ * it, while `step`'s watch reads the plan in place: the step's newest refusal
+ * ([ReadRefusal]), holding the watch in the words `said` of one no wait
+ * changes, or timing its next look at `due`, when the wait one named is out,
+ * which lifts a hold. A refusal of a read sent before the latest one the
+ * engine answered, or before the step's newest refusal, is stale and changes
+ * nothing, whichever came back first. Answers whether the refusal counts:
+ * false where stale.
+ */
+export function readRefused(
+  plan: string,
+  step: string,
+  at: number,
+  refusal: { said: string } | { due: number },
+): boolean {
+  const r = runsOf(plan);
+  const was = r.refusals.get(step);
+  if (at <= r.answered || at <= (was?.at ?? 0)) return false;
+  r.refusals.set(step, { at, ...refusal });
+  // A HOLD IS DRAWN; a wait only times the watch, which asks for it ([readWaitFrom]).
+  if ("said" in refusal || (was !== undefined && "said" in was)) changed();
+  return true;
+}
+
+/**
+ * The engine answered a request of `plan`'s sent `at` ([nextSend]): a step's
+ * refusal of a read sent before it goes ([ReadRefusal]), a hold with its
+ * words, and a wait, which then times no look.
+ */
+export function noteAnswered(plan: string, at: number): void {
+  const r = runsOf(plan);
+  r.answered = Math.max(r.answered, at);
+  let lifted = false;
+  for (const [step, refusal] of r.refusals) {
+    if (refusal.at < at) {
+      r.refusals.delete(step);
+      lifted ||= "said" in refusal;
+    }
+  }
+  if (lifted) changed();
+}
+
+/** Whether the engine answered a request of `plan`'s sent after `at` ([noteAnswered]). */
+export function answeredAfter(plan: string, at: number): boolean {
+  return (plans.get(plan)?.answered ?? 0) > at;
+}
+
+/**
+ * Say why the vendor re-read of `step`'s agent did not finish ([claimReread]);
+ * null, its answer, clears it. Neither touches a hold on the step's reads.
+ */
+export function noteReread(plan: string, step: string, said: string | null): void {
+  const r = runsOf(plan);
+  if (said !== null) r.reread.set(step, said);
+  else if (!r.reread.delete(step)) return;
+  changed();
+}
+
+/** Why the vendor re-read of `step`'s agent did not finish, or undefined ([noteReread]). */
+export function rereadFailedOf(plan: string, step: string): string | undefined {
+  return plans.get(plan)?.reread.get(step);
+}
+
+/** Whether `step`'s watch reads nothing on its own: the engine refused its read with no wait ([ReadRefusal]). */
+export function readHeldOn(plan: string, step: string): boolean {
+  return holdOf(plan, step) !== undefined;
+}
+
+/** Why `step`'s watch reads nothing on its own, or undefined ([ReadRefusal]). */
+export function holdOf(plan: string, step: string): string | undefined {
+  const refusal = plans.get(plan)?.refusals.get(step);
+  return refusal !== undefined && "said" in refusal ? refusal.said : undefined;
+}
+
+/**
+ * When `step`'s watch looks next after a look whose read was sent `at`, where
+ * the engine's newest refusal of a read for it, of one sent then or since,
+ * named a wait ([ReadRefusal]): that wait's end, which takes the place of the
+ * look's own next, sooner or later, whether it came back before the look or
+ * after. Undefined where none did: a wait named for a read sent before the
+ * look's is older than the look's own answer, which times the next look.
+ */
+export function readWaitFrom(plan: string, step: string, at: number): number | undefined {
+  const refusal = plans.get(plan)?.refusals.get(step);
+  return refusal !== undefined && "due" in refusal && refusal.at >= at ? refusal.due : undefined;
 }
 
 /** Say what the runner does on `step` now; null when it is done with it. */
@@ -729,16 +916,28 @@ export function busyOf(plan: string, step: string): string | undefined {
   return plans.get(plan)?.busy.get(step);
 }
 
-/** This view looks at the watched step `key` ([watchKey]): its watch is timed from the first look. */
+/**
+ * This view looks at the watched step `key` ([watchKey]): its watch is timed
+ * from the first look, which every card is told of, to set its clock by
+ * ([watchedOutAt]), until its step is seen done ([sawDone]).
+ */
 export function noteWatching(plan: string, key: string, now: number): void {
   const r = runsOf(plan);
-  if (!r.watching.has(key)) r.watching.set(key, now);
+  if (r.watching.has(key)) return;
+  r.watching.set(key, now);
+  changed();
+}
+
+/** When this view will have watched `key` for [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS]; undefined before its first look. */
+export function watchedOutAt(plan: string, key: string): number | undefined {
+  const since = plans.get(plan)?.watching.get(key);
+  return since === undefined ? undefined : since + ASSISTANT_PLAN_WATCH_ASK_AFTER_MS;
 }
 
 /** Whether this view has watched `key` for [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS] by `now`. */
 export function watchedOut(plan: string, key: string, now: number): boolean {
-  const since = plans.get(plan)?.watching.get(key);
-  return since !== undefined && now - since >= ASSISTANT_PLAN_WATCH_ASK_AFTER_MS;
+  const due = watchedOutAt(plan, key);
+  return due !== undefined && now >= due;
 }
 
 /**

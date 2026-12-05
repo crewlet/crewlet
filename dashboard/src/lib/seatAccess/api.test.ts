@@ -7,7 +7,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 import { RestError } from "~/protocol/rest.ts";
-import { accessApi, placedRefusal, refusalWords } from "./api.ts";
+import { accessApi, isStale, placedRefusal, refusalWords } from "./api.ts";
 import { datadogAnswer } from "~/routes/settings/integrations/access/fixtures.ts";
 
 afterEach(() => {
@@ -87,7 +87,12 @@ test("Keep states the revision it read, and the other seat actions state none", 
 // knows, stays a sentence for the banner.
 test("a refusal about one seat's control says which, in the reader's words", () => {
   const refusal = (body: Record<string, unknown>) =>
-    new RestError(400, { error: "access_not_offered", detail: "Choose a project", ...body });
+    new RestError(
+      400,
+      { error: "access_not_offered", detail: "Choose a project", ...body },
+      null,
+      true,
+    );
   expect(placedRefusal(refusal({ seat: "qa", lane: "jira", field: "scope" }))).toEqual({
     seat: "qa",
     lane: "jira",
@@ -96,8 +101,43 @@ test("a refusal about one seat's control says which, in the reader's words", () 
   });
   expect(placedRefusal(refusal({ seat: "qa", lane: "jira" }))).toBeNull();
   expect(placedRefusal(refusal({ seat: "qa", lane: "jira", field: "colour" }))).toBeNull();
-  expect(placedRefusal(new RestError(409, { error: "revision_advanced" }))).toBeNull();
+  expect(placedRefusal(new RestError(409, { error: "revision_advanced" }, null, true))).toBeNull();
   expect(placedRefusal(new Error("offline"))).toBeNull();
+});
+
+// AN ANSWER THE ENGINE DID NOT WRITE IS PLACED NOWHERE and says who answered
+// ([RestError.unanswered]): a gateway's body names no seat's control, and its
+// words and hint are none of the engine's. Mutation: read the code or the
+// words off the body whoever wrote it, and the gateway's answer is placed
+// under the seat in its own words.
+test("a refusal something in front of the engine wrote is placed nowhere, and says who answered", () => {
+  const gateway = new RestError(400, {
+    error: "access_not_offered",
+    detail: "Choose a project",
+    hint: "ask the gateway's owner",
+    seat: "qa",
+    lane: "jira",
+    field: "scope",
+  });
+  expect(placedRefusal(gateway)).toBeNull();
+  expect(refusalWords(gateway)).toBe("Something in front of the engine answered 400.");
+});
+
+// A REFUSAL THE ENGINE WROTE NO WORDS FOR is the dashboard's words for its
+// code, never the bare code `message` falls back to. Mutation: fall back to
+// `message`, and the line reads "Agent_busy."
+test("an engine refusal naming no words says the dashboard's words for its code", () => {
+  expect(refusalWords(new RestError(409, { error: "agent_busy" }, null, true))).toBe(
+    "The engine refused this (agent_busy).",
+  );
+});
+
+// A SAVE IS READ AGAIN ONLY WHERE THE ENGINE SAID SOMEBODY SAVED IN BETWEEN:
+// a gateway's JSON naming the code says nothing of who saved. Mutation: read
+// the code whoever wrote it, and the gateway's 409 reads as a lost race.
+test("only the engine's revision_advanced is a save somebody else made in between", () => {
+  expect(isStale(new RestError(409, { error: "revision_advanced" }, null, true))).toBe(true);
+  expect(isStale(new RestError(409, { error: "revision_advanced" }))).toBe(false);
 });
 
 test("an identity is handed in to its own route, and given up with a DELETE there", async () => {

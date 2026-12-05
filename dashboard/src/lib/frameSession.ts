@@ -42,14 +42,20 @@ import { auth, type RestError, type SessionAnswer } from "~/protocol/index.ts";
 export interface FrameSession {
   /** What `GET /auth/session` answered, or null before an answer and after a refusal. */
   answer: SessionAnswer | null;
-  /** Why the latest read did not answer: a `401` is nobody, anything else says nothing. */
+  /**
+   * Why the latest read did not answer: the engine's `401` is nobody
+   * ([RestError.needsSignIn]), anything else says nothing.
+   */
   error: RestError | null;
   /**
-   * Whether the engine has never answered this tab: no answer was ever had and
-   * the latest read ended with status 0, its deadline (`SESSION_READ_TIMEOUT_MS`)
-   * or a connection that never reached the engine. Where the socket's viewer
-   * has not answered either, the frame says so in place of the screen
-   * (`app/frame/SessionUnanswered.tsx`).
+   * Whether this tab has no answer of the engine's it could read: none was
+   * ever had and the latest read is no answer of the engine's
+   * ([RestError.unanswered]): its deadline (`SESSION_READ_TIMEOUT_MS`), a
+   * connection that never reached the engine, an answer something in front of
+   * it wrote (a proxy's 401 among them), one under the engine's mark that
+   * could not be read, or a read the frame's own code failed on
+   * ([RestError.fault]). Where the socket's viewer has not answered either,
+   * the frame says so in place of the screen (`app/frame/SessionUnanswered.tsx`).
    */
   unanswered: boolean;
   /** The read's state as `QueryState` renders it — for the Account, which draws it. */
@@ -81,7 +87,7 @@ export function SessionReading({ children }: { children: ReactNode }) {
   const { reload: readAgain } = read;
   const reload = useCallback(() => readAgain({ quiet: true }), [readAgain]);
   const { error, code, refusal, loading } = read;
-  const unanswered = answer === null && error !== null && error.status === 0;
+  const unanswered = answer === null && error !== null && error.unanswered;
   const value = useMemo(
     () => ({ answer, error, unanswered, code, refusal, loading, reload }),
     [answer, error, unanswered, code, refusal, loading, reload],

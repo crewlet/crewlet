@@ -8,13 +8,14 @@
  * page's life: changing a setting back reads nothing again, and the engine's
  * own cache answers a repeat within its life anyway. A read the engine's
  * budget turned away (`429 read_budget`) is asked again once the wait it
- * named is over. Any other failure is said in a reader's words
+ * named is over, a second at least and thirty seconds at most
+ * (`throttledWaitMs`). Any other failure is said in a reader's words
  * (`ROWS_UNREAD`), never the route's own detail.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DatasetStatus } from "@crewlethq/ui";
-import { RestError, type DashboardSourcePreview } from "~/protocol/index.ts";
+import { RestError, throttledWaitMs, type DashboardSourcePreview } from "~/protocol/index.ts";
 import { previewSource } from "~/lib/artifacts/api.ts";
 import { ROWS_UNREAD } from "~/lib/artifacts/dashboard.ts";
 import type { DraftDataset } from "./model.ts";
@@ -81,9 +82,16 @@ export function usePreviews(needed: readonly DraftDataset[]): Previews {
         },
         (err: unknown) => {
           if (controller.signal.aborted) return;
-          if (err instanceof RestError && err.status === 429 && err.code === "read_budget") {
+          // THE ENGINE'S BUDGET ALONE ([RestError.unanswered]): a gateway's 429
+          // naming the code is no budget of the engine's that refills.
+          if (
+            err instanceof RestError &&
+            !err.unanswered &&
+            err.status === 429 &&
+            err.code === "read_budget"
+          ) {
             // THE BUDGET REFILLS: keep what is drawn and ask again once it has.
-            const wait = Math.max(err.retryAfterSeconds ?? 1, 1) * 1000;
+            const wait = Math.max(throttledWaitMs(err.retryAfterSeconds) ?? 0, 1_000);
             retries.current.set(
               d.key,
               setTimeout(() => read(d), wait),
