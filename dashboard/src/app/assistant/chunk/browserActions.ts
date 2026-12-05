@@ -113,8 +113,10 @@ export interface BrowserActionDeps {
   /**
    * The turn the call belongs to, its conversation and the step that waits on
    * the call ("" where this tab saw none): a site the person allows
-   * (`browser.request`) is a scope this tab holds for that turn, and a report
-   * nobody answered is left to the turn's next read of that step.
+   * (`browser.request`) and the page in front they let it use
+   * (`browser.useTab`) are each a scope this tab holds for that turn
+   * ([bindAllowed]), and a report nobody answered is left to the turn's next
+   * read of that step.
    */
   turn: { conversation: string; turn: string; step: string };
 }
