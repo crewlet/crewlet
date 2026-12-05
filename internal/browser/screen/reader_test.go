@@ -571,12 +571,12 @@ func TestAnAskOutlivesTheReaderThatStartedIt(t *testing.T) {
 }
 
 // THE QUERY CARRIES NO WORD OF THE PAGE: whatever a holder's read sends, its
-// view's tabs, boot or rev included (one of a build that did not leave them
-// out), the reader's answer names no tab, title or address, and no boot or
-// rev, while it does carry the box's state.
+// view's tabs, dialogs, file chooser, boot or rev included (one of a build
+// that did not leave them out), the reader's answer names no tab, title,
+// address or dialog, and no boot or rev, while it does carry the box's state.
 //
-// Mutation: pass the holder's view through, its tabs, boot and rev with it,
-// and the page's title and address reach the answer.
+// Mutation: pass the holder's view through, its tabs, dialogs, boot and rev
+// with it, and the page's words reach the answer.
 func TestTheQueryCarriesNoWordOfThePage(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -584,7 +584,10 @@ func TestTheQueryCarriesNoWordOfThePage(t *testing.T) {
 		serveHolder(t, broker, viewOwner, says(answerReady, &View{Outcome: OutcomeReady,
 			Running: browser.RunStateRunning, Boot: "0123456789abcdef", Rev: 41,
 			Tabs: []browser.Tab{{ID: "t1", Title: "The quarterly ledger", Front: true,
-				URL: "https://example.com/ledger?token=SECRET-IN-ADDRESS"}}}))
+				URL: "https://example.com/ledger?token=SECRET-IN-ADDRESS"}},
+			Dialogs: []browser.Dialog{{ID: "d1", Tab: "t1", Type: browser.DialogPrompt,
+				Message: "Your SECRET-IN-DIALOG?", Default: "SECRET-IN-DEFAULT"}},
+			FileChooser: &browser.FileChooser{Tab: "t1"}}))
 		r := newReader(t, broker, &seatLease{owner: viewOwner})
 		st, err := r.View(t.Context(), ViewQuery{Run: runOf(sandbox.StatusRunning, readyBrowser(158)), Found: true,
 			TurnID: "turn-1", LaunchID: uuid.MustParse(job), Viewer: uuid.New()})
@@ -599,7 +602,7 @@ func TestTheQueryCarriesNoWordOfThePage(t *testing.T) {
 			t.Fatalf("the answer carries no state of the box: %s", raw)
 		}
 		for _, word := range []string{`"tabs"`, "quarterly ledger", "SECRET-IN-ADDRESS", `"boot"`,
-			"0123456789abcdef", `"rev"`} {
+			"0123456789abcdef", `"rev"`, `"dialogs"`, "SECRET-IN-DIALOG", "SECRET-IN-DEFAULT", `"file_chooser"`} {
 			if strings.Contains(string(raw), word) {
 				t.Errorf("the answer carries %s of the page: %s", word, raw)
 			}

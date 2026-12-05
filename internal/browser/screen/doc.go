@@ -149,15 +149,15 @@
 // ([Hub.Watch]); a read takes nothing. The reply carries the hub's id and its
 // count of what it broadcast, with the view and the frame as of that count
 // where the asker lacks them, the frame to a watch alone; a read's view has no
-// tabs, boot or rev, so the page's words cross the fleet only for a watch. A
-// reply is signed and not encrypted, so the page a watch's reply carries, its
-// tabs and its frame, crosses the fleet network in clear, as the broadcast
-// does. A reply carrying a frame, or a watch's view, holds its weight of the
-// node's answer budget (internal/queue) until it is written, and a watch whose
-// reply the budget does not admit within its share of the asker's wait,
-// counted from the request's arrival (sandbox.ShareLeft), is answered busy,
-// its lease renewed. The server answers from memory and never waits on the
-// box.
+// tabs, dialogs, file chooser, boot or rev, so the page's words cross the fleet
+// only for a watch. A reply is signed and not encrypted, so the page a watch's
+// reply carries, its tabs, its dialogs and its frame, crosses the fleet network
+// in clear, as the broadcast does. A reply carrying a frame, or a watch's view,
+// holds its weight of the node's answer budget (internal/queue) until it is
+// written, and a watch whose reply the budget does not admit within its share
+// of the asker's wait, counted from the request's arrival (sandbox.ShareLeft),
+// is answered busy, its lease renewed. The server answers from memory and never
+// waits on the box.
 //
 // # What leaves the holder
 //
@@ -282,11 +282,12 @@
 // a question, reads box_paused, not gone; any other status than running is
 // not_running. Only a running record whose browser relays its screen is asked
 // of the seat's holder, in read mode, which takes no lease and carries no
-// frame, and whose view has no tabs, boot or rev: no title or address of the
-// page reaches a reader who is not watching. A holder that does not answer
-// within the fleet's read budget, a busy one or one of another build included,
-// is owner_silent, naming its node; one holding the seat and serving no screen
-// for a job the record says runs is helper_silent, its relay not yet heard.
+// frame, and whose view has no tabs, dialogs, file chooser, boot or rev: no
+// word of the page reaches a reader who is not watching. A holder that does not
+// answer within the fleet's read budget, a busy one or one of another build
+// included, is owner_silent, naming its node; one holding the seat and serving
+// no screen for a job the record says runs is helper_silent, its relay not yet
+// heard.
 //
 // A node's reads of one launch share one ask, and what it heard for
 // [readReuse]. The ask runs apart from every reader, within the fleet's read

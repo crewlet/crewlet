@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -76,22 +77,24 @@ func TestAStreamIsRecordsEachLengthPrefixedWithItsHead(t *testing.T) {
 }
 
 // THE LARGEST VIEW THE HUB HOLDS IS A HEAD THE READER TAKES: a state the box
-// sends at its bounds, decoded as the hub decodes it, beside 64 watchers at the
-// longest name and every fact set, is written under
-// [browserapi.MaxStreamHeadBytes] and read back as sent. Two states: invalid
-// bytes, each decoded as U+FFFD, three bytes; and `<`, one byte as plainjson
-// writes it and six HTML-escaped.
+// sends at its bounds, its dialogs at theirs and a file chooser among it,
+// decoded as the hub decodes it, beside 64 watchers at the longest name and
+// every fact set, is written under [browserapi.MaxStreamHeadBytes] and read
+// back as sent. Two states: invalid bytes, each decoded as U+FFFD, three
+// bytes; and `<`, one byte as plainjson writes it and six HTML-escaped.
 //
 // Mutations: write the head with HTML escaping, and the `<` state is past the
 // bound; or bound it at 80 KiB, and the U+FFFD state is.
 func TestTheLargestViewTheHubHoldsIsAHeadTheReaderTakes(t *testing.T) {
 	t.Parallel()
 	for name, fill := range map[string]struct {
-		title, url string
+		title, url, message string
 	}{
 		"invalid bytes": {strings.Repeat("\xff", browser.MaxTitleChars),
-			strings.Repeat("\xff", (browser.MaxURLBytes-len("https://e.x/"))/3)},
-		"`<`": {strings.Repeat("<", browser.MaxTitleChars), strings.Repeat("<", 1700)},
+			strings.Repeat("\xff", (browser.MaxURLBytes-len("https://e.x/"))/3),
+			strings.Repeat("\xff", browser.MaxDialogMessageChars)},
+		"`<`": {strings.Repeat("<", browser.MaxTitleChars), strings.Repeat("<", 1550),
+			strings.Repeat("<", browser.MaxDialogMessageChars)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -104,7 +107,15 @@ func TestTheLargestViewTheHubHoldsIsAHeadTheReaderTakes(t *testing.T) {
 				raw.WriteString(`{"id":"t` + strconv.Itoa(i+1) + `","title":"` + fill.title +
 					`","url":"https://e.x/` + fill.url + `","front":` + strconv.FormatBool(i == 0) + `}`)
 			}
-			raw.WriteString(`]}`)
+			raw.WriteString(`],"dialogs":[`)
+			for i := range browser.MaxDialogs {
+				if i > 0 {
+					raw.WriteByte(',')
+				}
+				raw.WriteString(`{"id":"d` + strconv.Itoa(i+1) + `","tab":"t` + strconv.Itoa(i+1) +
+					`","type":"prompt","message":"` + fill.message + `","cut":true,"default":"` + fill.title + `"}`)
+			}
+			raw.WriteString(`],"file_chooser":{"tab":"t1","multiple":true}}`)
 			state, err := browser.ParseState(raw.Bytes())
 			if err != nil {
 				t.Fatalf("the hub refuses the state (%d bytes): %v", raw.Len(), err)
@@ -118,7 +129,8 @@ func TestTheLargestViewTheHubHoldsIsAHeadTheReaderTakes(t *testing.T) {
 				Browser: &screen.Browser{State: browser.EnsureReady, Chromium: "158.0.8127.18", ChromiumMajor: 158},
 				Running: browser.RunStateRunning, Checkin: &screen.Checkin{Connected: true,
 					Supervisor: browser.SupervisorAnswering, Since: time.Now()}, RelaySeen: new(time.Now()),
-				Watchers: watchers, WatchersMore: 1 << 20}, Tabs: state.Tabs, Boot: state.Boot, Rev: state.Rev}
+				Watchers: watchers, WatchersMore: 1 << 20}, Tabs: state.Tabs, Dialogs: state.Dialogs,
+				FileChooser: state.FileChooser, Boot: state.Boot, Rev: state.Rev}
 			w := &watches{}
 			s := newSurface(t, w, readyRun())
 			resp := s.serve(t, request{as: ana, target: frames})
@@ -135,9 +147,10 @@ func TestTheLargestViewTheHubHoldsIsAHeadTheReaderTakes(t *testing.T) {
 				View screen.StreamView `json:"view"`
 			}
 			if err := json.Unmarshal(rec.Head, &got); err != nil || len(got.View.Tabs) != browser.MaxTabs ||
-				got.View.Tabs[0].Title != state.Tabs[0].Title || got.View.Tabs[31].URL != state.Tabs[31].URL {
-				t.Errorf("the view read back with %d tabs (%v), want the %d the hub held", len(got.View.Tabs), err,
-					browser.MaxTabs)
+				got.View.Tabs[0].Title != state.Tabs[0].Title || got.View.Tabs[31].URL != state.Tabs[31].URL ||
+				!slices.Equal(got.View.Dialogs, state.Dialogs) || got.View.FileChooser == nil {
+				t.Errorf("the view read back with %d tabs and %d dialogs (%v), want the %d and %d the hub held",
+					len(got.View.Tabs), len(got.View.Dialogs), err, browser.MaxTabs, browser.MaxDialogs)
 			}
 			resp.leave()
 		})
