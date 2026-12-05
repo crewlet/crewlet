@@ -282,11 +282,19 @@
 // config:
 //   {"op":"hold","call":C,"args":A}        C "new" makes a hold on the probe's
 //                                          clock under the box's bounds, its
-//                                          cuts and log kept; any other C is
-//                                          that method of it called with A:
-//                                          what it answered, the hold as the
-//                                          state reports it, and every cut
-//                                          and log entry so far
+//                                          cuts, ends and log kept; any other
+//                                          C is that method of it called with
+//                                          A: what it answered, the hold as
+//                                          the state reports it, and every
+//                                          cut, end and log entry so far
+//   {"op":"control","call":C,"args":A}     C "new" makes the control
+//                                          (control.mjs) on the probe's clock
+//                                          under the box's control and words,
+//                                          its cuts and log kept; "gate" and
+//                                          "flown" are its gate and onFlight
+//                                          hooks, and any other C that method
+//                                          of it, called with A: answered as
+//                                          the hold op is
 // Each screen op answers what the screen did so far, in order, each by the
 // probe's own word for it, so a case spells no DevTools method: a session
 // told metrics, captured (a capture), started {params} (the screencast),
@@ -345,6 +353,7 @@ const { Relay } = await module("relay.mjs")
 const { dialer } = await module("dial.mjs")
 const { record: recordOf } = await module("frames.mjs")
 const { Hold } = await module("hold.mjs")
+const { control } = await module("control.mjs")
 
 const answer = (fields) => process.stdout.write(JSON.stringify(fields) + "\n")
 
@@ -504,8 +513,10 @@ const refused = (err) => ({ reason: err.reason, cause: err.cause, detail: err.de
 
 let supervisor
 let edits
-// holding is the hold op's hold, with every cut it asked and entry it logged.
+// holding is the hold op's hold, with every cut it asked, end it told and
+// entry it logged; controlling is the control op's control, likewise.
 let holding
+let controlling
 // gateSays is what the edit op's stand-in gate answers its next call, and
 // flights each count of the calls in flight the probe's edits told it.
 let gateSays
@@ -1574,18 +1585,49 @@ const commands = {
   async hold({ call, args }) {
     if (call === "new") {
       const config = await readConfig(folder)
-      const h = { cuts: [], logged: [] }
+      const h = { cuts: [], ends: [], logged: [] }
       h.hold = new Hold({
         clock,
         log: (kind, fields = {}) => h.logged.push({ kind, ...fields, at: clock.now() }),
         bounds: config.control,
         cut: (job, text) => h.cuts.push({ job, text, at: clock.now() }),
         changed: () => {},
+        over: (job, epoch, lost) => h.ends.push({ job, epoch, lost, at: clock.now() }),
       })
       holding = h
     }
     const answered = call === "new" ? undefined : holding.hold[call](...args)
-    return { answered: answered ?? null, hold: holding.hold.state() ?? null, cuts: holding.cuts, logged: holding.logged }
+    return {
+      answered: answered ?? null,
+      hold: holding.hold.state() ?? null,
+      cuts: holding.cuts,
+      ends: holding.ends,
+      logged: holding.logged,
+    }
+  },
+  async control({ call, args }) {
+    if (call === "new") {
+      const config = await readConfig(folder)
+      const c = { cuts: [], logged: [] }
+      const s = {
+        clock,
+        io: { log: (kind, fields = {}) => c.logged.push({ kind, ...fields, at: clock.now() }) },
+        launch: { control: config.control, words: config.words },
+        cut: (job, text) => c.cuts.push({ job, text, at: clock.now() }),
+      }
+      c.control = control(s, { changed: () => {} })
+      controlling = c
+    }
+    const target = controlling.control
+    const hooks = target.hooks()
+    const calls = { gate: hooks.gate, flown: hooks.onFlight }
+    const answered = call === "new" ? undefined : (calls[call] ?? target[call].bind(target))(...args)
+    return {
+      answered: answered ?? null,
+      hold: target.fields().hold ?? null,
+      cuts: controlling.cuts,
+      logged: controlling.logged,
+    }
   },
   async tools({ launch }) {
     const l = JSON.parse(await fsp.readFile(launch, "utf8"))

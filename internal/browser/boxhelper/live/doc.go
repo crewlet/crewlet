@@ -152,9 +152,10 @@
 // accepted relay closes the one before, and is sent the newest state and its
 // check-in. A record past its bounds or off its end's types, a watch at a
 // rate the settings do not name, or any other malformed record ends the
-// connection, logged, and the supervisor serves on. A relay's hold goes to
-// the control, which ends the connection on one off its shape or of another
-// job than the relay's, as a live view composed without one ends it on any.
+// connection, logged, and the supervisor serves on. A relay's hold and ended
+// records go to the control, which ends the connection on one off its shape,
+// or a hold of another job than the relay's, as a live view composed without
+// one ends it on any.
 //
 // # The relay
 //

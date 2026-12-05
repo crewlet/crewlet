@@ -12,13 +12,13 @@
 // # What attaches
 //
 // The control is no attachment of its own. The live view builds it beside
-// itself, on the supervisor's clock and log, hands it relay.sock's hold
-// records and each relay's hello, tells it the model connection's job, and
-// puts its hold in each state. The supervisor asks it of each call of an
+// itself, on the supervisor's clock and log, hands it relay.sock's hold and
+// ended records and each relay's hello, tells it the model connection's job,
+// and puts its hold in each state. The supervisor asks it of each call of an
 // allowed tool, tells it how many run, and cuts them off at its word
 // (internal/browser/boxhelper's "Serving the browser"). A live view built
-// without it ends a relay's connection on a hold record, as on any record it
-// does not read after the hello.
+// without it ends a relay's connection on a hold or an ended record, as on any
+// record it does not read after the hello.
 //
 // # The hold
 //
@@ -41,21 +41,42 @@
 // and holds: the words say the call may have partly run.
 //
 // Each poll's answer restates the hold, which renews it: its time to live
-// starts again, and its sentences are the restated ones. It ends at a hold of
-// epoch 0, which a relay hands on for an answer stating none; at a later
-// epoch, which is then placed; at the hello of another job's relay or model
-// connection, since a box runs one job at a time and a hold outliving its job
-// would refuse the next; at the supervisor's stop; and once its time to live
-// passes unrestated, which is how a dead relay, an ended job or a silent seat
-// holder leaves it. A relay's bye or its connection's close ends nothing:
-// after its next hello the relay restates what is left of it
-// (internal/browser/boxhelper/live). An earlier epoch of the job is ignored,
-// so a stale hub cannot place an older lease's hold, and the same epoch is
-// placed again once its hold has gone, as a hub restates a lease it reads
-// live again. The state reports the hold, its job, epoch and phase, so the
-// seat's holder hears it arm and hold. Every timer is the supervisor's
-// clock's: a box paused under a hold lapses it as it resumes. The log names
-// each hold by its epoch and phase, and each end by why, never by words.
+// starts again, and its sentences are the restated ones. It ends at an ended
+// of its epoch; at a hold of epoch 0, which a relay hands on for an answer
+// stating none; at a later epoch, which is then placed; at the hello of
+// another job's relay or model connection, since a box runs one job at a time
+// and a hold outliving its job would refuse the next; at the supervisor's
+// stop; and once its time to live passes unrestated, which is how a dead
+// relay, an ended job or a silent seat holder leaves it. A relay's bye or its
+// connection's close ends nothing: after its next hello the relay restates
+// what is left of it (internal/browser/boxhelper/live). An earlier epoch of
+// the job is ignored, so a stale hub cannot place an older lease's hold, and
+// the same epoch is placed again once its hold has gone, as a hub restates a
+// lease it reads live again, but never once its ended came. The state reports
+// the hold, its job, epoch and phase, so the seat's holder hears it arm and
+// hold. Every timer is the supervisor's clock's: a box paused under a hold
+// lapses it as it resumes. The log names each hold by its epoch and phase, and
+// each end by why, never by words.
+//
+// # What the model is told
+//
+// Every end of a hold, whatever ended it, and every ended record of an epoch
+// the box never placed, leaves the model an untold end of its epoch, in the
+// engine's words: those of an ended record of its epoch off relay.sock
+// (internal/browser's Command), and the hold's own words for an end the box
+// never heard otherwise, true of a lapse, a run's end and any end it missed.
+// The first call of an allowed tool on any model connection, with no hold of
+// its job live, is answered with every untold end's words, the oldest first, a
+// blank line between, and words.closing once after them (internal/browser's
+// ClosingWords), as an error never fenced or forwarded, and every untold end
+// is cleared: deny-once. A call refused while held tells nothing, so its end
+// is told after it. Untold ends are the supervisor's, not a job's, since the
+// next job's model works in the browser a person left; at most control.untold
+// are kept (coord's MaxBrowserControlEnds, read where it is declared), one an
+// epoch of a job, the newest. An ended applies once an epoch: one for an end
+// the model was told of in the hold's own words is kept anew, so the engine's
+// account still reaches it, and a repeat changes nothing. The log counts what
+// it tells, never its words.
 //
 // # The box's claim, not a boundary
 //
@@ -70,6 +91,7 @@
 // relay.sock as a relay would (boxhelpertest.Box.DialRelay) and drive the model
 // through the shim, holding a call open (boxhelpertest.MCP.Begin) on a page
 // whose request the case lets go (boxhelpertest.HeldPage). The arming bound,
-// the lapse and the ends run on the probe's clock over the hold alone, and
-// internal/browser/screen carries a hold across the real bridge from a lease.
+// the lapse and the ends run on the probe's clock over the hold alone, what
+// the model is told over the control, and internal/browser/screen carries a
+// hold across the real bridge from a lease.
 package control

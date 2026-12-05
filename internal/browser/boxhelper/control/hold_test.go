@@ -135,9 +135,9 @@ func logOnFailure(t *testing.T, box *boxhelpertest.Box) {
 // A BROWSER CALL DURING A HOLD IS REFUSED IN THE ENGINE'S WORDS: while a
 // relay's hold of the job lives, the model's call is answered with the hold's
 // refusal, byte for byte, as an error and never fenced, the server never
-// asked, so the page the call named was never opened; the hold's end hands
-// the model its browser back. Newest alone: the hold is the supervisor's,
-// which no Node or Chromium moves.
+// asked, so the page the call named was never opened; the hold's end, once
+// the model is told of it, hands the model its browser back. Newest alone:
+// the hold is the supervisor's, which no Node or Chromium moves.
 //
 // Mutations, each red: hand the model's calls on while held; hand them on as
 // well as refusing them.
@@ -151,8 +151,9 @@ func TestABrowserCallDuringAHoldIsRefusedInTheEnginesWords(t *testing.T) {
 	}
 	h.relay.Send(released)
 	h.expect(t, h.relay, "the hold released", "", 0, "")
+	toldOnce(t, h.model.Call("browser_snapshot", nil), "the first call once the hold ended", lost)
 	r = h.model.Call("browser_snapshot", nil)
-	acted(t, r, "a call once the hold ended")
+	acted(t, r, "a call once the model was told the hold ended")
 	if !strings.Contains(r.Text(), "- Page URL: "+h.page.URL()+"\n") {
 		t.Errorf("once the hold ended the browser showed %q, want the page the model was on before the refused "+
 			"call: the server ran it", r.Text())
@@ -179,6 +180,7 @@ func TestATakeIsArmedOnlyOnceTheModelsRunningCallHasEnded(t *testing.T) {
 	h.expect(t, h.relay, "the hold once the running call ended", jobA, 1, browser.HoldHeld)
 	h.relay.Send(released)
 	h.expect(t, h.relay, "the first hold released", "", 0, "")
+	toldOnce(t, h.model.Call("browser_snapshot", nil), "the first call once the first hold ended", lost)
 	cancelled := h.model.Begin("browser_evaluate", map[string]any{"function": h.page.Await("second")})
 	h.page.Arrived("second")
 	h.relay.Send(holdOf(jobA, 2))
@@ -321,12 +323,14 @@ func TestAHoldLapsesWhenItsRenewalsStop(t *testing.T) {
 // A STALE HOLD NEVER OUTLIVES ITS JOB: a relay's hello of another job, and a
 // model connection of another job, each end the hold at once; an earlier
 // epoch of the job is ignored; the same epoch is placed again once its hold
-// has gone; a hold naming another job than its relay's is refused, and a hold
-// of epoch 0 ends the live one. On the probe's clock on each Node; and on the
-// newest pair through relay.sock and the shim, where the refused hold ends
-// the relay's connection.
+// has gone, but never once its ended came, whose lease will not live again;
+// a hold naming another job than its relay's is refused, and a hold of epoch
+// 0 ends the live one. On the probe's clock on each Node; and on the newest
+// pair through relay.sock and the shim, where the refused hold ends the
+// relay's connection.
 //
-// Mutations, each red: ignore another job's hello; take an earlier epoch.
+// Mutations, each red: ignore another job's hello; take an earlier epoch;
+// place an epoch again after its ended.
 func TestAStaleHoldNeverOutlivesItsJob(t *testing.T) {
 	t.Parallel()
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
@@ -339,8 +343,11 @@ func TestAStaleHoldNeverOutlivesItsJob(t *testing.T) {
 		at(t, "job A's model connection", holdDo(t, p, "model", jobA), jobA, 3, browser.HoldHeld)
 		at(t, "job B's model connection", holdDo(t, p, "model", jobB), "", 0, "")
 		at(t, "epoch 4 placed", holdDo(t, p, "restated", jobA, holdOf(jobA, 4)), jobA, 4, browser.HoldHeld)
+		at(t, "epoch 4's ended", holdDo(t, p, "closed", jobA, 4), "", 0, "")
+		at(t, "epoch 4 again after its ended", holdDo(t, p, "restated", jobA, holdOf(jobA, 4)), "", 0, "")
+		at(t, "epoch 5 after it", holdDo(t, p, "restated", jobA, holdOf(jobA, 5)), jobA, 5, browser.HoldHeld)
 		var refused string
-		if seen := holdDo(t, p, "restated", jobB, holdOf(jobA, 5)); json.Unmarshal(seen.Answered, &refused) != nil ||
+		if seen := holdDo(t, p, "restated", jobB, holdOf(jobA, 6)); json.Unmarshal(seen.Answered, &refused) != nil ||
 			refused != "hold_of_another_job" {
 			t.Errorf("a hold of job A from job B's relay was answered %s, want refused as another job's", seen.Answered)
 		}

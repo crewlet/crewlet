@@ -30,10 +30,11 @@
 // and a launch's [Settings]: the helper's [Version], over every module's name,
 // length and bytes; the hello's protocol; the pin and both digests; the
 // floors; the Chromium to look for; the cell's sandbox; the switches; the
-// supervisor's environment by name; and every bound, which a case about a
-// bound shortens in its own config. config.json goes last, so it
-// never names a file not yet beside it, and the next launch's write repairs a
-// box whose files disagree with it. Modes are the box's.
+// supervisor's environment by name; the engine's words for the model; and
+// every bound, which a case about a bound shortens in its own config.
+// config.json goes last, so it never names a file not yet beside it, and the
+// next launch's write repairs a box whose files disagree with it. Modes are
+// the box's.
 //
 // # Ensure
 //

@@ -172,8 +172,9 @@
 // box's state reports its own word on its hold ([StateHold]): the job and
 // epoch it holds under, and whether it waits for the model's running call, at
 // most [ArmLimit], or holds ([HoldPhase]), a claim like the rest of the state.
-// [ArmLimit] and [MaxHoldWordsBytes], each sentence's bound, decide both sides,
-// as the screen's bounds do: config.json is rendered from them.
+// [ArmLimit], [MaxHoldWordsBytes], each sentence's bound, and [ClosingWords]
+// decide both sides, as the screen's bounds do: config.json is rendered from
+// them.
 //
 // Each answer carries too the commands the hub queued for the box ([Command]),
 // numbered from 1 a hub, and a cursor, which the relay's next poll names as

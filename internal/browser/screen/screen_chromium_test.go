@@ -622,17 +622,17 @@ func (c *crossHolding) stated(t *testing.T) browser.Hold {
 }
 
 // A TAKEN BROWSER HOLDS THE AGENT OFF ACROSS THE WIRE: the box helper's
-// supervisor and its job's real relay, the real bridge's routes over a hub
-// asking the job's control of the lease on the memory twin. A take on the
-// twin while the model's call awaits its page leaves the box arming until
-// that call returns, its own answer passed whole, then holding; a call while
-// held is answered with the hub's refusal, the holder's words, byte for byte;
-// the lease ended on the twin, the next call passes. With the box's arming
-// bound shortened, a call that never returns is cut off with the hub's cut,
-// byte for byte, and the box holds. On both pins, each with its Node.
+// supervisor and its job's real relay, the real bridge over a hub asking the
+// job's control of the lease on the memory twin. A take while the model's
+// call awaits its page arms the box until that call returns, its answer
+// whole, then holds; a call while held gets the hub's refusal byte for byte;
+// the lease ended, the next call is told once how the hold ended, naming the
+// holder, and the one after runs. With the arming bound shortened, a call
+// that never returns gets the hub's cut, and the box holds. Both pins, each
+// with its Node.
 //
-// Mutations, each red: have the relay hand its supervisor no hold; refuse
-// nothing while held; never cut a call at the arming bound.
+// Mutations, each red: hand no hold on; refuse nothing while held; cut no
+// call at the arming bound; skip deny-once.
 func TestATakenBrowserHoldsTheAgentOffAcrossTheWire(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		c := crossHold(t, env, boxhelpertest.Options{})
@@ -656,8 +656,13 @@ func TestATakenBrowserHoldsTheAgentOffAcrossTheWire(t *testing.T) {
 			t.Fatalf("release the control on the twin: %v, %v", ended, err)
 		}
 		c.boxSays(t, "the box letting go once the lease ended", 0, "")
+		if r := c.model.Call("browser_snapshot", nil); r.Error != nil || !r.IsError || !strings.Contains(r.Text(),
+			"jane") || !strings.HasSuffix(r.Text(), "\n\n"+browser.ClosingWords) {
+			t.Errorf("the first call once the lease ended was answered %+v %q, want it told how jane's hold "+
+				"ended, closing with the closing words", r.Error, r.Text())
+		}
 		if r := c.model.Call("browser_snapshot", nil); r.Error != nil || r.IsError {
-			t.Errorf("a call once the lease ended was answered %+v %q, want it run", r.Error, r.Text())
+			t.Errorf("the call after it was answered %+v %q, want it run", r.Error, r.Text())
 		}
 
 		short := crossHold(t, env, boxhelpertest.Options{Config: map[string]any{
