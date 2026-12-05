@@ -247,6 +247,7 @@
 | `named` | What a sentence the engine writes NAMES (a work item, a change, a commit, a page, a turn), carried beside its words as typed refs, each a kind, an id and the words that spell it, built by one builder so the two cannot drift. |
 | `words` | Says a set in a sentence (`Or`, `And`, `AndMore`, `Said`) instead of Go's bracketed slice, and gates the module against brackets, hand-joined lists and em dashes in person-facing text. |
 | `jsoncarry` | How a record round-trips through a build that only half understands it: a decode keeps the fields the struct has no home for and the next encode folds them back in; a carried field loses to a known one. A leaf over `encoding/json` and `reflect`. |
+| `jsonwhole` | The one rule a message that makes its reader act is read by: whole, or refused naming the first member its build does not declare, by its JSON pointer. A leaf over the standard library. |
 | `httprelay` | Carries one HTTP exchange from the node that received it to the process holding what answers it, over the broker's ephemeral request and reply, as signed, acknowledged frames. |
 | `plainjson` | JSON written for a reader who reads it as text: `Marshal` leaves `<`, `>` and `&` unescaped and ends where its value does, and `Unreadable` says a caller's undecodable JSON in field terms. A leaf over the standard library. |
 | `jsonscan` | Reads one JSON text a token at a time from an `io.Reader`, never holding a string, name or number whole, so session readers handle lines of any size. |

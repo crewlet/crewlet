@@ -70,6 +70,12 @@ const (
 	RelayWiringVersion = 1
 )
 
+// HubHeader names, on every answer a job's serving hub gives its relay, that
+// hub's id, as a poll's answer does ([PollAnswer]): so the relay knows which
+// hub took a post or refused it for good, and posts it again only to a hub
+// that has not answered it.
+const HubHeader = "X-Crewlet-Hub"
+
 // The bounds of a person's hold on a box's browser (the package doc's "A
 // person's hold on the wire").
 const (

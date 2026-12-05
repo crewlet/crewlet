@@ -836,9 +836,9 @@ func TestAHubServesOneLaunchOnItsNodesPublisher(t *testing.T) {
 
 // EACH HUB ANSWERS UNDER AN ID OF ITS OWN: 32 lower-case hex digits drawn per
 // hub, so a relay meeting a job's next hub, the same job's on a recovery
-// included, sees the change and restates what it holds; and its answer says
-// every field, the wire's version and the watched rate among them, whether or
-// not anybody watches.
+// included, sees the change and sends it what it holds that the hub has not
+// answered; and its answer says every field, the wire's version and the
+// watched rate among them, whether or not anybody watches.
 func TestEachHubAnswersUnderAnIdOfItsOwn(t *testing.T) {
 	t.Parallel()
 	limits := NewLimits(nil)
