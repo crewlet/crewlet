@@ -112,6 +112,30 @@ export type RunnerAct =
 /** Why the runner asks about a watched step. */
 export type AskAbout = "missing" | "unconfirmed";
 
+/**
+ * Whether `act`'s watch reads the plan in place, never by the check move,
+ * which would record the person's word for it: a saved key confirming, an
+ * agent's own account read again, a step the plan reads (asked about or
+ * not), and one that waits on the person somewhere else or on a change being
+ * applied. Such a watch is held while the engine refuses its read with no
+ * wait ([readRefused]).
+ */
+export function readsInPlace(act: RunnerAct): boolean {
+  switch (act.kind) {
+    case "key_wait":
+      return act.saved;
+    case "confirm":
+      return true;
+    case "watch":
+    case "ask":
+      return act.by === "read";
+    case "wait":
+      return act.reread === true;
+    default:
+      return false;
+  }
+}
+
 /** The kinds that run once a press; the others wait, or watch on a schedule. */
 export type OneShot = Extract<
   RunnerAct,
@@ -458,10 +482,13 @@ interface Runs {
  * read of the plan the engine refused with no wait holds the reads of the
  * step's watch while its words stand (`read`, the place that read was sent
  * at), so a hold is never silent and never outlives its words ([readRefused]).
+ * Words the vendor re-read of the plan's agent wrote (`reread`) go at its
+ * next answer, and only those ([noteReread]).
  */
 interface Failed {
   said: string;
   read?: number;
+  reread?: true;
 }
 
 const ranKey = (step: string, round: string) => `${step}\u0000${round}`;
@@ -778,6 +805,19 @@ export function noteAnswered(plan: string, at: number): void {
 /** Whether the engine answered a request of `plan`'s sent after `at` ([noteAnswered]). */
 export function answeredAfter(plan: string, at: number): boolean {
   return (plans.get(plan)?.answered ?? 0) > at;
+}
+
+/**
+ * Say why the vendor re-read of `step`'s agent did not finish ([claimReread]);
+ * null, its answer, clears only words a re-read wrote, never a hold's or an
+ * act's, so a step whose reads are held still says why.
+ */
+export function noteReread(plan: string, step: string, said: string | null): void {
+  const r = runsOf(plan);
+  if (said !== null) r.failed.set(step, { said, reread: true });
+  else if (r.failed.get(step)?.reread) r.failed.delete(step);
+  else return;
+  changed();
 }
 
 /** Whether `step`'s watch reads nothing on its own: the engine refused its read with no wait ([readRefused]). */

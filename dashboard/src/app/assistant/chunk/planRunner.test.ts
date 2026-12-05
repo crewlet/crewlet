@@ -26,6 +26,7 @@ import {
   noteAnswered,
   noteChecked,
   noteFailed,
+  noteReread,
   noteSaved,
   noteWatching,
   onRevision,
@@ -33,6 +34,7 @@ import {
   proceededOn,
   readHeldOn,
   readRefused,
+  readsInPlace,
   rearm,
   reloadRunnerForTest,
   resetRunnerForTest,
@@ -47,6 +49,7 @@ import {
   watchDelay,
   watchedOut,
   watchKey,
+  type RunnerAct,
   type StepFacts,
 } from "./planRunner.ts";
 
@@ -391,6 +394,57 @@ test("a read refused with no wait holds its step's watch until a read sent after
   resetRunnerForTest();
   expect(readHeldOn("p1", "s")).toBe(false);
   expect(failedOf("p1", "s")).toBeUndefined();
+});
+
+// THE VENDOR RE-READ OF AN AGENT CLEARS ONLY ITS OWN WORDS: its answer takes
+// back words a re-read wrote, never a hold's, which keeps saying why the
+// step's reads are held, nor an act's; an answer of the engine's lifts a
+// hold but leaves a re-read's words. Mutation: clear any words at the
+// vendor's answer, and a held step stops saying why.
+test("a vendor re-read's answer clears only words a re-read wrote", () => {
+  noteReread("p1", "s", "Something in front of the engine answered 409.");
+  expect(failedOf("p1", "s")).toBe("Something in front of the engine answered 409.");
+  expect(readHeldOn("p1", "s")).toBe(false);
+  noteAnswered("p1", nextSend());
+  expect(failedOf("p1", "s")).toBe("Something in front of the engine answered 409.");
+  noteReread("p1", "s", null);
+  expect(failedOf("p1", "s")).toBeUndefined();
+  readRefused("p1", "s", nextSend(), "This node cannot read the plan now.");
+  noteReread("p1", "s", null);
+  expect(readHeldOn("p1", "s")).toBe(true);
+  expect(failedOf("p1", "s")).toBe("This node cannot read the plan now.");
+  noteFailed("p1", "s", "An act's words.");
+  noteReread("p1", "s", null);
+  expect(failedOf("p1", "s")).toBe("An act's words.");
+});
+
+// ONE NOTION OF A WATCH THAT READS THE PLAN IN PLACE decides which steps a
+// read's hold falls on and what such a step draws: a saved key, an agent's
+// own account, a step the plan reads (asked about or not), and a step that
+// waits and is read again; never a check, a one-shot act or a step that waits
+// with nothing reading it. Mutation: leave out any one, and this fails.
+test("a watch reads the plan in place for exactly the acts that read it", () => {
+  const cases: [RunnerAct, boolean][] = [
+    [{ kind: "key_wait", identity, saved: true }, true],
+    [{ kind: "key_wait", identity, saved: false }, false],
+    [{ kind: "confirm" }, true],
+    [{ kind: "watch", by: "read" }, true],
+    [{ kind: "watch", by: "check" }, false],
+    [{ kind: "ask", about: "unconfirmed", by: "read" }, true],
+    [{ kind: "ask", about: "missing", by: "check" }, false],
+    [{ kind: "ask" }, false],
+    [{ kind: "wait", why: "Its approved change is being applied.", reread: true }, true],
+    [{ kind: "wait", why: "A field.", way: "show_field", reread: true }, true],
+    [{ kind: "wait", why: "By hand.", way: "done" }, false],
+    [{ kind: "browser" }, false],
+    [{ kind: "check" }, false],
+    [{ kind: "save_key", file: file("app"), identity }, false],
+    [{ kind: "prepare" }, false],
+    [{ kind: "fill" }, false],
+    [{ kind: "approve" }, false],
+    [{ kind: "key_missing", identity }, false],
+  ];
+  for (const [act, reads] of cases) expect(readsInPlace(act), JSON.stringify(act)).toBe(reads);
 });
 
 // A PLAN THAT LEFT LET ASK CREWLET DO IT FORGETS THE PRESS: once this view

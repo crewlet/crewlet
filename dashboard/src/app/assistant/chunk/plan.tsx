@@ -118,6 +118,7 @@ import {
   noteChecked,
   noteFailed,
   notePresses,
+  noteReread,
   noteSaved,
   noteWatching,
   onRunner,
@@ -128,6 +129,7 @@ import {
   proceededOn,
   readHeldOn,
   readRefused,
+  readsInPlace,
   rearm,
   savedHere,
   sawDone,
@@ -339,6 +341,10 @@ const LOOKING = "Looking for the key in the Crewlet app…";
 const keySaved = (identity: AssistantPlanBrowserIdentity): string =>
   `Saved the key to ${identity.agent} and checking that it works…`;
 
+/** What a saved key's step says while the engine holds its reads: nothing is checking it. */
+const keyKept = (identity: AssistantPlanBrowserIdentity): string =>
+  `Saved the key to ${identity.agent}.`;
+
 /** What a key step the runner cannot do says: no key is held for it. */
 const KEY_MISSING =
   "The Crewlet app holds no key from the browser step, so add the key on the agent's identity.";
@@ -510,9 +516,6 @@ export function Plan({
   // LOOKS AT A STEP WHOSE KEY WAS SAVED, not yet read done: once they back
   // off to a minute apart, the step offers the identity's Open, quietly.
   const [confirmed, setConfirmed] = useState({ step: "", looks: 0 });
-  // A WATCH A REFUSAL STOPPED looks again at the person's Check now, which
-  // starts it again from its first look ([useWatch]).
-  const [watchRound, setWatchRound] = useState(0);
   // WHERE FOCUS GOES once a press's button leaves: the step under way after a
   // choice, Continue or Try again; the recorded way after Change; Change
   // after a press on the way already recorded.
@@ -1183,17 +1186,23 @@ export function Plan({
   }
 
   /**
+   * The person's Check now on a step Crewlet reads in place: read again, at
+   * the vendor too. THE WATCH THAT READS THE STEP looks now, its first look
+   * made again, so the read is weighed as every look's is ([readLook]); a
+   * step no watch reads is read once.
+   */
+  async function rereadStep(step: AssistantPlanStep) {
+    if (step.kind === "outside" && ranItsStep(step.run)) await confirmSeat(step.id);
+    if (readsHere === step.id) lookNow();
+    else await reload();
+  }
+
+  /**
    * Read the plan's agent's own identity at the vendor again, as its sheet's
    * own re-read after a step there does, once its browser run did the step:
    * the step is then confirmed by what the vendor answers, never the
    * person's word, and read again on the watch's schedule.
    */
-  /** The person's Check now on a step Crewlet reads in place: read again, at the vendor too. */
-  async function rereadStep(step: AssistantPlanStep) {
-    if (step.kind === "outside" && ranItsStep(step.run)) await confirmSeat(step.id);
-    await reload();
-  }
-
   async function confirmSeat(step: string) {
     const seat = plan.seat;
     if (!seat || setup === null) return;
@@ -1201,14 +1210,32 @@ export function Plan({
       await accessApi.act(setup, seat.handle, seat.lane, "done", undefined, {
         stepUpRequestedBy: `Requested by Ask Crewlet to check ${seat.name}'s own account at ${seat.lane_name}`,
       });
-      noteFailed(plan.plan_id, step, null);
+      noteReread(plan.plan_id, step, null);
     } catch (err) {
       // A SYNC ALREADY UNDER WAY reads the identity anyway: the watch goes on.
       // Only the engine's 409 says so: a gateway's is said as who answered
       // ([RestError.unanswered]).
       if (!(err instanceof RestError && err.status === 409 && !err.unanswered)) {
-        noteFailed(plan.plan_id, step, refusalWords(err));
+        noteReread(plan.plan_id, step, refusalWords(err));
       }
+    }
+  }
+
+  /**
+   * Read the plan for `step`'s watch, a look on its schedule or the person's
+   * Check now alike ([useWatch]): when to look next ([lookAgainIn]). Its
+   * refusal holds the watch's reads or lifts that hold, weighed by when it
+   * was sent ([readRefused]).
+   */
+  async function readLook(step: string): Promise<number> {
+    const at = send();
+    try {
+      await take(await call("GET /assistant/cards/{id}/plan", null, { id: cardId }), at, true);
+      return 0;
+    } catch (err) {
+      const wait = lookAgainIn(err);
+      if (wait !== 0) readRefused(plan.plan_id, step, at, wait === null ? refusalText(err) : null);
+      return wait ?? 0;
     }
   }
 
@@ -1341,8 +1368,11 @@ export function Plan({
     if (running(s)) return "in_progress";
     if (lineOf(s) !== undefined) return "in_progress";
     if (local?.step === s.id) return local.state;
-    // A KEY SAVED HERE, NOT YET READ DONE: Crewlet is confirming it.
-    if (auto && !plan.stopped && savedHere(plan.plan_id, s.id)) return "checking";
+    // A KEY SAVED HERE, NOT YET READ DONE: Crewlet is confirming it, unless
+    // the engine holds its reads ([readRefused]).
+    if (auto && !plan.stopped && savedHere(plan.plan_id, s.id) && !readHeldOn(plan.plan_id, s.id)) {
+      return "checking";
+    }
     if (APPLYING.has(proposalOf(s)?.state ?? "")) return "in_progress";
     // A WATCHED STEP'S MISS IS ITS WAIT: the runner looks again, so it reads
     // as the step under way, never as failed; a run a check refuted is not.
@@ -1470,17 +1500,13 @@ export function Plan({
   // a step with a check by its check, which reads as checking until its
   // answer is drawn, and a key step whose key was saved here by reading the
   // plan again (the check move would record the person's word for it).
-  // A STEP THE PLAN READS IN PLACE is watched by reading the plan again: a
-  // saved key confirming, an agent's identity read again, a change being
-  // applied, or a step that waits on the person somewhere else.
+  // A STEP THE PLAN READS IN PLACE ([readsInPlace]) is watched by reading the
+  // plan again, and held while the engine refuses its read with no wait.
   // A STEP ASKED ABOUT is still watched, as it was before the question.
   const asked = act?.kind === "ask" ? act.by : undefined;
-  const confirming =
-    (act?.kind === "key_wait" && act.saved) ||
-    act?.kind === "confirm" ||
-    (act?.kind === "watch" && act.by === "read") ||
-    asked === "read" ||
-    (act?.kind === "wait" && act.reread === true);
+  const confirming = act !== null && readsInPlace(act);
+  const readsHere = confirming ? current?.id : undefined;
+  const heldNow = readsHere !== undefined && readHeldOn(plan.plan_id, readsHere);
   // THE AGENT'S IDENTITY IS READ AT THE VENDOR once after the run that did
   // its step, in this tab; again only at the person's Check now.
   const rereads =
@@ -1489,37 +1515,26 @@ export function Plan({
     ranItsStep(current.run) &&
     (act?.kind === "confirm" || asked === "read");
   const timed = act?.kind === "watch" || act?.kind === "confirm" || asked !== undefined;
-  useWatch(
+  const lookNow = useWatch(
     (act?.kind === "watch" || asked !== undefined || confirming) && current
-      ? { plan: plan.plan_id, step: current.id, round: watchRound }
+      ? { plan: plan.plan_id, step: current.id }
       : null,
     control.open,
-    async (step) => {
+    async (step, pressed) => {
       // A WATCH HAS AN EXIT: timed from its first look in this page view.
       if (timed && current) noteWatching(plan.plan_id, watchKey(current), Date.now());
       if (confirming) {
-        // HELD, A LOOK ASKS NOTHING until the engine answers a read sent
-        // after the one it refused, from any card of the plan ([readRefused]).
-        if (readHeldOn(plan.plan_id, step)) return 0;
+        // HELD, A LOOK ON THE SCHEDULE ASKS NOTHING until the engine answers a
+        // read sent after the one it refused, from any card of the plan
+        // ([readRefused]); the person's Check now is a look that asks.
+        if (!pressed && readHeldOn(plan.plan_id, step)) return 0;
         if (rereads && claimReread(plan.plan_id, step, current.run!.turn_id))
           await confirmSeat(step);
-        // THE READ IS HELD TO THE ENGINE'S WAIT as a check is ([lookAgainIn]):
-        // a refusal no wait changes holds the looks, the step saying why, one
-        // naming a wait lifts that hold, and either is weighed by when its
-        // read was sent, never by when it came back.
-        const at = send();
-        let wait: number | null = 0;
-        try {
-          await take(await call("GET /assistant/cards/{id}/plan", null, { id: cardId }), at, true);
-        } catch (err) {
-          wait = lookAgainIn(err);
-          if (wait !== 0)
-            readRefused(plan.plan_id, step, at, wait === null ? refusalText(err) : null);
-        }
+        const wait = await readLook(step);
         if (alive.current) {
           setConfirmed((was) => ({ step, looks: was.step === step ? was.looks + 1 : 1 }));
         }
-        return wait ?? 0;
+        return wait;
       }
       const at = send();
       // THE CHECK IS A PHASE OF ITS OWN from the moment it is sent, and takes
@@ -1612,11 +1627,16 @@ export function Plan({
   // THE RUNNER IS HEARD: what it starts, saves or waits on; why it stopped
   // is its live callout's to say (`RunnerStep`), once.
   const busyNow = current ? lineOf(current) : undefined;
-  const watching = act?.kind === "watch" ? current?.id : undefined;
+  const watching = act?.kind === "watch" && !heldNow ? current?.id : undefined;
   const missing = act?.kind === "key_missing" ? current?.id : undefined;
-  // A KEY STEP'S LINE, and a watched step's first check, are said once each.
+  // A KEY STEP'S LINE, and a watched step's first check, are said once each;
+  // a step whose reads are held says why in its live callout instead.
   const keyLine =
-    act?.kind === "key_wait" && !busyNow ? (act.saved ? keySaved(act.identity) : LOOKING) : "";
+    act?.kind === "key_wait" && !busyNow && !heldNow
+      ? act.saved
+        ? keySaved(act.identity)
+        : LOOKING
+      : "";
   const checkingStep =
     act?.kind === "watch" && local?.state === "checking" && local.step === current?.id
       ? current.id
@@ -1684,6 +1704,9 @@ export function Plan({
       return undefined;
     }
     const failed = failedOf(plan.plan_id, s.id);
+    // A HOLD ON THE WATCH'S READS IS NO REFUSAL OF THE STEP'S ACT: its words
+    // are said, and its way out is Check now, never Try again.
+    const refused = failed !== undefined && !heldNow;
     // TRY AGAIN where what ran came back undone, or a check since refuted it
     // (which runs it in the browser once more); CONTINUE where nothing ran in
     // this view or something else made the step current again.
@@ -1702,7 +1725,8 @@ export function Plan({
       checking: local?.step === s.id && local.state === "checking",
       wayOut: confirmed.step === s.id && watchedLong(confirmed.looks),
       failed,
-      readHeld: readHeldOn(plan.plan_id, s.id),
+      reads: confirming,
+      readHeld: heldNow,
       held: waits(s) || sawMarkOn(plan.plan_id, s.id),
       changed: waits(s) ? changedAfter(plan, s.id) : undefined,
       elsewhere,
@@ -1714,11 +1738,11 @@ export function Plan({
         again &&
         idle &&
         (elsewhere ||
-          failed ||
+          refused ||
           !mayRun(plan.plan_id, s.id, waits(s), leaseRound(oneShot), needsPress(oneShot)))
           ? {
               label:
-                failed || undone || again !== oneShot
+                refused || undone || again !== oneShot
                   ? ASSISTANT_PLAN_LABEL_RETRY
                   : ASSISTANT_PLAN_LABEL_CONTINUE,
               press: () => resume(s, again),
@@ -1852,6 +1876,9 @@ export function Plan({
                   inert={running(s) ? RUNNING : undefined}
                   mode={mode}
                   runner={runnerOf(s)}
+                  readsHeld={
+                    s.id === readsHere && heldNow ? failedOf(plan.plan_id, s.id) : undefined
+                  }
                   elsewhere={elsewhereOf(s)}
                   act={{
                     do: () => pressChange(s, () => doIt(s)),
@@ -1862,7 +1889,7 @@ export function Plan({
                     },
                     check: () => void move("check", s.id),
                     reread: () => void rereadStep(s),
-                    watch: () => setWatchRound((n) => n + 1),
+                    watch: lookNow,
                     skip: () => void move("skip", s.id),
                     prepare: () =>
                       pressChange(
@@ -1992,24 +2019,27 @@ function lookAgainIn(err: unknown): number | null {
  * backing off, a look's own wait taking the place of the next where it names
  * one (the engine's), and no more once a look answers `end`.
  * PAUSED while the panel is closed or the tab hidden, and started again from
- * the first look when the step or its `round` changes; nothing at all for no
- * watch.
+ * the first look when the step changes; nothing at all for no watch. Returns
+ * the person's Check now, which starts it again from a first look made now,
+ * told it is theirs (`pressed`): a hold on the watch stops no such look.
  */
 function useWatch(
-  watch: { plan: string; step: string; round: number } | null,
+  watch: { plan: string; step: string } | null,
   open: boolean,
-  look: (step: string) => Promise<number | "end">,
-): void {
+  look: (step: string, pressed: boolean) => Promise<number | "end">,
+): () => void {
   const looks = useRef(0);
   const lookRef = useRef(look);
   lookRef.current = look;
+  const [round, setRound] = useState(0);
+  const pressed = useRef(false);
   const [visible, setVisible] = useState(() => document.visibilityState !== "hidden");
   useEffect(() => {
     const seen = () => setVisible(document.visibilityState !== "hidden");
     document.addEventListener("visibilitychange", seen);
     return () => document.removeEventListener("visibilitychange", seen);
   }, []);
-  const key = watch ? `${watch.plan}\u0000${watch.step}\u0000${watch.round}` : null;
+  const key = watch ? `${watch.plan}\u0000${watch.step}\u0000${round}` : null;
   const at = useRef(key);
   if (at.current !== key) {
     at.current = key;
@@ -2022,7 +2052,9 @@ function useWatch(
     const next = (named: number) => {
       timer = window.setTimeout(
         () => {
-          void lookRef.current(watch.step).then((wait) => {
+          const now = pressed.current;
+          pressed.current = false;
+          void lookRef.current(watch.step, now).then((wait) => {
             looks.current++;
             if (live && wait !== "end") next(wait);
           });
@@ -2038,6 +2070,10 @@ function useWatch(
     // The key names the watch; `watch` is this render's spelling of it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, open, visible]);
+  return useCallback(() => {
+    pressed.current = true;
+    setRound((n) => n + 1);
+  }, []);
 }
 
 /** What a step's controls do. */
@@ -2046,7 +2082,10 @@ interface StepActs {
   show: () => void;
   open: (link: Link) => void;
   check: () => void;
-  /** Read a step Crewlet reads in place again, its agent's identity at the vendor included. */
+  /**
+   * Read a step Crewlet reads in place again, its agent's identity at the
+   * vendor included: its watch's first look, made now.
+   */
   reread: () => void;
   /** Start a watch a refusal stopped again from its first look, made now. */
   watch: () => void;
@@ -2066,9 +2105,11 @@ interface StepRunner {
   checking: boolean;
   /** Its checks of a key it saved have backed off to a minute: the identity's Open is offered. */
   wayOut: boolean;
-  /** Why its last action on the step did not finish. */
+  /** Why its last action on the step did not finish, or why its watch's reads are held. */
   failed: string | undefined;
-  /** Its watch's reads of the plan wait on the engine, which refused one with no wait, said in `failed` ([readRefused]). */
+  /** Its watch reads the plan in place ([readsInPlace]), and Check now is that watch's look. */
+  reads: boolean;
+  /** Those reads wait on the engine, which refused one with no wait ([readRefused]). */
   readHeld: boolean;
   /** The step waits for the person's press on it (a revision or Ask Crewlet's reopen). */
   held: boolean;
@@ -2145,6 +2186,7 @@ function StepBody({
   inert,
   mode,
   runner,
+  readsHeld,
   elsewhere,
   act,
 }: {
@@ -2170,6 +2212,8 @@ function StepBody({
   mode: AssistantPlanMode | null;
   /** What the plan runner does on this step, where it works it. */
   runner: StepRunner | undefined;
+  /** Why the watch's reads of this step are held, where they are ([readRefused]). */
+  readsHeld: string | undefined;
   /** A change another tab or window of the person's took: the Continue that starts it here. */
   elsewhere: (() => void) | undefined;
   act: StepActs;
@@ -2263,6 +2307,13 @@ function StepBody({
   // STILL IN PROGRESS AT THE VENDOR: neither done nor failed, said quietly.
   const pending = step.check?.outcome === "pending" && step.check.said && (
     <Caption tone="secondary">{step.check.said}</Caption>
+  );
+  // WALKED THROUGH, A STEP WHOSE READS ARE HELD says why, as the runner's
+  // does; its own Check now reads it again.
+  const heldSaid = readsHeld && (
+    <Callout variant="warning" title="Not done" live="polite">
+      {readsHeld}
+    </Callout>
   );
   switch (step.kind) {
     case "change": {
@@ -2381,6 +2432,7 @@ function StepBody({
           {unconfirmed}
           {failed}
           {pending}
+          {heldSaid}
           {run}
           {active && (
             <Actions>
@@ -2437,7 +2489,8 @@ function StepBody({
  * A watched step says it waits, quietly, with only a quiet Check now; a step
  * in Crewlet that needs choices says Ask Crewlet prepares it; a step that
  * waits on the person, or one the runner cannot do, says why, with one quiet
- * way out, never the person's own buttons.
+ * way out, never the person's own buttons. A step whose reads the engine
+ * holds says why and never that it checks, with a quiet Check now.
  */
 function RunnerStep({
   step,
@@ -2459,11 +2512,13 @@ function RunnerStep({
   const askedBy = act.kind === "ask" ? act.by : undefined;
   const watched = act.kind === "watch" || act.kind === "confirm" || askedBy !== undefined;
   // A WATCH BY ITS CHECK is one a refusal stops, saying why on the step until
-  // its Check now looks again; one reading the plan goes on past a refusal it
-  // says, but is held, saying why, while the engine refuses its read with no
-  // wait, until a read is answered again (its Check now reads).
+  // its Check now looks again. One reading the plan in place goes on past a
+  // refusal it says, but is held while the engine refuses its read with no
+  // wait, saying why, until a read sent since is answered; its Check now is
+  // a look that reads, whatever the step's kind ([StepRunner.reads]).
   const byCheck = (act.kind === "watch" && act.by === "check") || askedBy === "check";
-  const stopped = byCheck ? runner.failed !== undefined : runner.readHeld;
+  const held = runner.readHeld;
+  const stopped = byCheck ? runner.failed !== undefined : held;
   // CONTINUE IS THE PERSON'S SAY on a held step; TRY AGAIN, after a refusal,
   // is a quiet way out.
   const resume = runner.resume && (
@@ -2503,9 +2558,10 @@ function RunnerStep({
         </Caption>
       )}
       {act.kind === "key_wait" && !runner.busy && (
-        <Caption tone="secondary">{act.saved ? keySaved(act.identity) : LOOKING}</Caption>
+        <Caption tone="secondary">
+          {!act.saved ? LOOKING : held ? keyKept(act.identity) : keySaved(act.identity)}
+        </Caption>
       )}
-      {act.kind === "key_wait" && act.saved && runner.wayOut && quietOpen}
       {act.kind === "key_missing" && <Caption tone="secondary">{KEY_MISSING}</Caption>}
       {act.kind === "key_missing" && quietOpen}
       {watched && ranItsStep(step.run) && (
@@ -2523,19 +2579,22 @@ function RunnerStep({
       )}
       {act.kind === "wait" && <Caption tone="secondary">{act.why}</Caption>}
       {/* AT MOST ONE QUIET WAY OUT: Check now on a watched step, a waiting
-          step's own (its page, its field, or the word of a step done by hand). */}
-      {watched && (
+          step's own (its page, its field, or the word of a step done by hand);
+          a step whose reads are held adds Check now before its own, the one
+          press that reads it again. */}
+      {(watched || held) && (
         <ActionRow>
           <Button
             size="small"
             variant="ghost"
             loading={runner.checking}
-            onClick={!byCheck ? acts.reread : stopped ? acts.watch : acts.check}
+            onClick={runner.reads ? acts.reread : stopped ? acts.watch : acts.check}
           >
             {CHECK_NOW}
           </Button>
         </ActionRow>
       )}
+      {act.kind === "key_wait" && act.saved && runner.wayOut && quietOpen}
       {act.kind === "wait" && act.way === "open" && quietOpen}
       {act.kind === "wait" && act.way === "show_field" && (
         <ActionRow>
@@ -2553,7 +2612,7 @@ function RunnerStep({
       )}
       {runner.busy && <Caption tone="secondary">{runner.busy}</Caption>}
       {/* TAKEN IN ANOTHER TAB OR WINDOW, it names the press below, whichever it is. */}
-      {runner.elsewhere && runner.resume && !runner.failed && (
+      {runner.elsewhere && runner.resume && (!runner.failed || held) && (
         <Caption tone="secondary">{takenElsewhere(runner.resume.label)}</Caption>
       )}
       {runner.failed && (
