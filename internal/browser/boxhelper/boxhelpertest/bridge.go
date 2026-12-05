@@ -216,7 +216,8 @@ func (b *FakeBridge) poll(w http.ResponseWriter, r *http.Request) {
 		}
 		b.mu.Lock()
 	}
-	answer := browser.PollAnswer{V: 1, Hub: b.hub, Level: b.level, Watch: b.watch, Hold: b.hold}
+	answer := browser.PollAnswer{V: 1, Hub: b.hub, Level: b.level, Watch: b.watch, Hold: b.hold,
+		Commands: []browser.Command{}}
 	b.mu.Unlock()
 	w.Header().Set(browser.HubHeader, answer.Hub)
 	w.Header().Set("Content-Type", "application/json")

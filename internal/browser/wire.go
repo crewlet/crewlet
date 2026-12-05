@@ -513,19 +513,26 @@ func ParseCheckin(body []byte, job string) (Checkin, error) {
 }
 
 // PollQuery is what a relay's poll names: the hub it last heard from, empty
-// at first, and the level of the answer it last read.
+// at first, the level of the answer it last read, and After, the cursor that
+// hub last gave it, which passes every command up to it. NamesAfter is
+// whether it named one: a relay names none to a hub that has given it no
+// cursor, and one of a build that reads no commands names none at all, After
+// then 0.
 type PollQuery struct {
-	Hub   string
-	Level int
+	Hub        string
+	Level      int
+	After      int64
+	NamesAfter bool
 }
 
 // ParsePollQuery reads a poll's query: hub, empty or 32 lower-case hex digits,
-// and level, a whole number, each exactly once, and no other parameter, since
-// a parameter this build does not declare asks for what it cannot answer.
+// and level, a whole number, each exactly once; after, a whole number, at most
+// once, its absence read as 0; and no other parameter, since a parameter this
+// build does not declare asks for what it cannot answer.
 func ParsePollQuery(q url.Values) (PollQuery, error) {
 	for key, values := range q {
-		if key != "hub" && key != "level" {
-			return PollQuery{}, refuse(WhyQuery, "a poll takes hub and level alone")
+		if key != "hub" && key != "level" && key != "after" {
+			return PollQuery{}, refuse(WhyQuery, "a poll takes hub, level and after alone")
 		}
 		if len(values) != 1 {
 			return PollQuery{}, refuse(WhyQuery, "%s is named %d times", key, len(values))
@@ -542,7 +549,14 @@ func ParsePollQuery(q url.Values) (PollQuery, error) {
 	if !digits(level) || err != nil {
 		return PollQuery{}, refuse(WhyQuery, "level is not a whole number")
 	}
-	return PollQuery{Hub: hub, Level: n}, nil
+	var after int64
+	if q.Has("after") {
+		a := q.Get("after")
+		if after, err = strconv.ParseInt(a, 10, 64); !digits(a) || err != nil {
+			return PollQuery{}, refuse(WhyQuery, "after is not a whole number")
+		}
+	}
+	return PollQuery{Hub: hub, Level: n, After: after, NamesAfter: q.Has("after")}, nil
 }
 
 // Watch is whether anybody watches a job's browser, and the most frames a
@@ -553,16 +567,57 @@ type Watch struct {
 }
 
 // PollAnswer is a poll's answer: the hub that answers and its level, which
-// the relay names in its next poll, the watch, and a person's hold on the
-// browser, null while nobody holds it. Every field is sent, false and 0 among
-// them.
+// the relay names in its next poll, the watch, a person's hold on the
+// browser, null while nobody holds it, and the commands the hub queued for
+// the box past the poll's after, in their order, with the Cursor that passes
+// them: the last one's seq, or where it carries none the newest seq the hub
+// numbered. Every field is sent, false, 0 and an empty list among them.
 type PollAnswer struct {
-	V     int    `json:"v"`
-	Hub   string `json:"hub"`
-	Level int    `json:"level"`
-	Watch Watch  `json:"watch"`
-	Hold  *Hold  `json:"hold"`
+	V        int       `json:"v"`
+	Hub      string    `json:"hub"`
+	Level    int       `json:"level"`
+	Watch    Watch     `json:"watch"`
+	Hold     *Hold     `json:"hold"`
+	Cursor   int64     `json:"cursor"`
+	Commands []Command `json:"commands"`
 }
+
+// CommandKind is what a command tells a box.
+type CommandKind string
+
+// CommandEnded is how a person's hold ended, in the engine's words, which the
+// box tells the model once.
+const CommandEnded CommandKind = "ended"
+
+// CommandKinds is every kind of command this build queues.
+func CommandKinds() []CommandKind { return []CommandKind{CommandEnded} }
+
+// Valid reports whether k is a kind of command this build queues.
+func (k CommandKind) Valid() bool { return slices.Contains(CommandKinds(), k) }
+
+// Command is one command a hub queues for its box, numbered from 1 a hub
+// (Seq), which waits until a poll's after passes it: its kind, the epoch of
+// the person's control it is about, and for ended the engine's words for how
+// that control ended. Every field is sent.
+type Command struct {
+	Seq   int64       `json:"seq"`
+	Kind  CommandKind `json:"kind"`
+	Epoch int64       `json:"epoch"`
+	Words string      `json:"words"`
+}
+
+// The words a box closes what it tells the model of the ends with, once
+// after them all (the package doc's "A person's hold on the wire"): true of
+// every end, whoever held the browser and however it ended.
+const (
+	// SnapshotWords tells the model the page it last read may be gone.
+	SnapshotWords = "Take a fresh snapshot before you act: the page may have changed while they had it."
+	// NotRunWords tells it the call the box answered in the server's place
+	// was never made.
+	NotRunWords = "This browser call was not run; make it again if you still need it."
+	// ClosingWords are both, in that order.
+	ClosingWords = SnapshotWords + " " + NotRunWords
+)
 
 // Hold is a person's hold on a box's browser, as each poll's answer restates
 // it: the job, the epoch of their control, how long past this answer the box

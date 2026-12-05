@@ -175,6 +175,15 @@
 // [ArmLimit] and [MaxHoldWordsBytes], each sentence's bound, decide both sides,
 // as the screen's bounds do: config.json is rendered from them.
 //
+// Each answer carries too the commands the hub queued for the box ([Command]),
+// numbered from 1 a hub, and a cursor, which the relay's next poll names as
+// its after ([PollQuery]) to pass every command up to it. A hub reads a
+// missing after as 0, and a relay is to name one only to the hub whose answer
+// gave it a cursor, since an older hub refuses a parameter it does not
+// declare. The one kind is ended ([CommandKind]): how a person's control
+// ended, in the engine's words for the model, which [ClosingWords] close once
+// after every end the model is told of.
+//
 // # DevTools only through the artifact render's client
 //
 // DevTools is full control of a browser — its pages' script, storage and

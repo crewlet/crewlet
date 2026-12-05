@@ -406,12 +406,12 @@ func (h *Hub) Answer() (browser.PollAnswer, error) {
 }
 
 // answerLocked is a poll's answer as the hub stands, every field set, its hold
-// its job's control's; under mu. The rate, the most frames a second a watched
-// box sends, is set whether or not anybody watches, since it says how fast,
-// never whether.
+// its job's control's and its list of commands empty, none yet queued; under
+// mu. The rate, the most frames a second a watched box sends, is set whether
+// or not anybody watches, since it says how fast, never whether.
 func (h *Hub) answerLocked() (browser.PollAnswer, error) {
 	answer := browser.PollAnswer{V: browser.WireVersion, Hub: h.id, Level: h.level,
-		Watch: browser.Watch{On: len(h.leases) > 0, FPS: browser.WatchFPS}}
+		Watch: browser.Watch{On: len(h.leases) > 0, FPS: browser.WatchFPS}, Commands: []browser.Command{}}
 	if h.control == nil {
 		return answer, nil
 	}

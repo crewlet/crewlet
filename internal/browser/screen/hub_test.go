@@ -837,8 +837,9 @@ func TestAHubServesOneLaunchOnItsNodesPublisher(t *testing.T) {
 // EACH HUB ANSWERS UNDER AN ID OF ITS OWN: 32 lower-case hex digits drawn per
 // hub, so a relay meeting a job's next hub, the same job's on a recovery
 // included, sees the change and sends it what it holds that the hub has not
-// answered; and its answer says every field, the wire's version and the
-// watched rate among them, whether or not anybody watches.
+// answered; and its answer says every field, the wire's version, the watched
+// rate and an empty list of commands among them, whether or not anybody
+// watches.
 func TestEachHubAnswersUnderAnIdOfItsOwn(t *testing.T) {
 	t.Parallel()
 	limits := NewLimits(nil)
@@ -852,9 +853,13 @@ func TestEachHubAnswersUnderAnIdOfItsOwn(t *testing.T) {
 		}
 	}
 	answer, err := a.Answer()
-	if want := (browser.PollAnswer{V: browser.WireVersion, Hub: a.ID(),
-		Watch: browser.Watch{FPS: browser.WatchFPS}}); err != nil || answer != want {
-		t.Errorf("an unwatched hub's answer: %+v, %v; want %+v", answer, err, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(answer)
+	if want := `{"v":1,"hub":"` + a.ID() + `","level":0,"watch":{"on":false,"fps":2},"hold":null,"cursor":0,` +
+		`"commands":[]}`; err != nil || string(got) != want {
+		t.Errorf("an unwatched hub's answer: %s, %v; want %s", got, err, want)
 	}
 }
 
