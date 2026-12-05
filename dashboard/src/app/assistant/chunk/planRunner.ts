@@ -720,13 +720,13 @@ export function sawDone(plan: string, done: readonly string[]): void {
 }
 
 /**
- * Whether `step`'s one-shot action may run now in `round` ([roundOf]): a
- * press armed the plan (one in this page view where the action `needsPress`,
- * else the engine's record of it too), the step has not run in that round
- * since a press asked for it, and nothing holds it back (`waits`, or a mark
- * this view saw: the engine holds it for a press, which only a press on the
- * step itself lifts; or this view saw it made current again, which any press
- * that asked for it lifts).
+ * Whether `step`'s one-shot action may run now in `round` (`leaseRound` in
+ * `planLease.ts`, a check's own [roundOf]): a press armed the plan (one in
+ * this page view where the action `needsPress`, else the engine's record of
+ * it too), the step has not run in that round since a press asked for it,
+ * and nothing holds it back (`waits`, or a mark this view saw: the engine
+ * holds it for a press, which only a press on the step itself lifts; or this
+ * view saw it made current again, which any press that asked for it lifts).
  */
 export function mayRun(
   plan: string,

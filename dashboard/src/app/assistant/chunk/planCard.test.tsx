@@ -7471,6 +7471,47 @@ test("Continue on a held step begins the browser step only once the engine took 
   }
 });
 
+// THE CHECK BEFORE A RUN AND THE RUN IT LETS START ARE ONE PRESS'S ACTION on
+// a held step too: Continue on a vendor step a revision changed after the
+// choice checks it first, and the check leaving it to do starts its run with
+// no second press. Mutation: let the check's claim spend the press, and the
+// step offers Continue again, its run unstarted.
+test("Continue on a held step checked before its run starts the run once the check leaves it to do", async () => {
+  const held = heldSecond({ marked: false, revised: true });
+  const second = (patch: Partial<AssistantPlanStep>): AssistantPlanCard => ({
+    ...held,
+    steps: held.steps.map((s) =>
+      s.id === "second" ? { ...s, watch: "check" as const, ...patch } : s,
+    ),
+  });
+  let now = second({});
+  const order: string[] = [];
+  call.mockImplementation(async (route: string) => {
+    order.push(route);
+    if (route === "POST /assistant/cards/{id}/plan/check") {
+      const at = new Date().toISOString();
+      now = second({ state: "failed", check: { outcome: "missing", said: "", at } });
+    }
+    return now;
+  });
+  const askInBrowser = vi.fn();
+  installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  try {
+    draw(now, { using: { ...handlers(), askInBrowser } as typeof on });
+    fireEvent.click(
+      await within(stepItem("Invite the second reader")).findByRole("button", {
+        name: "Continue",
+      }),
+    );
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+    const resumed = order.indexOf("POST /assistant/cards/{id}/plan/resume");
+    expect(order.indexOf("POST /assistant/cards/{id}/plan/check")).toBeGreaterThan(resumed);
+    expect(order.filter((r) => r === "POST /assistant/cards/{id}/plan/resume")).toHaveLength(1);
+  } finally {
+    removeDesktop();
+  }
+});
+
 // PREPARE ON A CHANGE A REVISION ADDED AFTER THE CHOICE TELLS THE ENGINE FIRST:
 // the step is held for the person's press though the answer carries no mark,
 // so the press is told to the engine before the change is asked for.
