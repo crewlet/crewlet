@@ -139,7 +139,9 @@
 // carries the control's word on it, its job, epoch and phase
 // (internal/browser's StateHold). The newest replaces one not yet written.
 // The check-in tells the relay whether its own job's shim holds the browser,
-// and since when by the box's clock: after its hello, and as that changes.
+// and since when by the box's clock: after its hello, and as that changes;
+// and what of a person's control the box plays (internal/browser's Play), the
+// control's word, none without one beside the live view.
 //
 // # relay.sock
 //
@@ -155,7 +157,7 @@
 // connection, logged, and the supervisor serves on. A relay's hold and ended
 // records go to the control, which ends the connection on one off its shape,
 // or a hold of another job than the relay's, as a live view composed without
-// one ends it on any.
+// one ends it on any; the control's hold reports go to the relay.
 //
 // # The relay
 //
@@ -194,6 +196,15 @@
 // live since its answer came and not at all once none is: a box whose relay
 // reconnects holds no longer than its hub said, and still gets an end's words
 // before the release that follows them.
+//
+// It posts each hold's report its supervisor sends to the bridge's outcome
+// verb as it came, adding how many hubs' answers stated that hold, which it
+// counts for the newest control.untold epochs since the supervisor never
+// sees a hub: one post out a report, by its id, retried at the verb's backoff
+// until taken or refused for good, a 404 of a node whose build serves no
+// outcome among the retries, and given up at relay.outcome_give_up_ms; one
+// past relay.outcome_bytes is dropped, logged. Its own check-in, no
+// supervisor answering, names no play.
 //
 // It reaches the bridge directly, through HTTP agents of its own that no proxy
 // variable reaches, as the harness does. A request ends at the first of its

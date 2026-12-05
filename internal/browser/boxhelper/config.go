@@ -295,6 +295,11 @@ type configRelay struct {
 	LogBytes       int     `json:"log_bytes"`
 	BodyBytes      int     `json:"body_bytes"`
 	CheckinBytes   int     `json:"checkin_bytes"`
+
+	// OutcomeBytes and OutcomeGiveUpMS are an outcome's bound, which the
+	// relay posts nothing past, and how long it posts one.
+	OutcomeBytes    int `json:"outcome_bytes"`
+	OutcomeGiveUpMS int `json:"outcome_give_up_ms"`
 }
 
 // configChromium is the Chromium a box looks for: where, and the build the
@@ -345,7 +350,8 @@ func configJSON(s Settings) ([]byte, error) {
 		RetryBaseMS: live.RetryBaseMS, RetryCeilingMS: live.RetryCeilingMS, RetryJitter: live.RetryJitter,
 		FrameGiveUpMS: live.FrameGiveUpMS, PostGiveUpMS: live.PostGiveUpMS, PollGiveUpMS: live.PollGiveUpMS,
 		PostGapMS: 1000 / browser.ReportRate, TermMS: live.TermMS, ParentMS: live.ParentMS, LogBytes: live.LogBytes,
-		BodyBytes: browser.MaxPollAnswerBytes, CheckinBytes: browser.MaxCheckinBytes}
+		BodyBytes: browser.MaxPollAnswerBytes, CheckinBytes: browser.MaxCheckinBytes,
+		OutcomeBytes: browser.MaxOutcomeBytes, OutcomeGiveUpMS: live.OutcomeGiveUpMS}
 	c.Control = configControl{ArmLimitMS: int(browser.ArmLimit / time.Millisecond),
 		TTLMaxMS: int(coord.BrowserControlTTL / time.Millisecond), WordsBytes: browser.MaxHoldWordsBytes,
 		Untold: coord.MaxBrowserControlEnds}

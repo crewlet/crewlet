@@ -172,7 +172,8 @@ func TestTheBoxIsWrittenTheEmbeddedHelperThenAConfigNamingIt(t *testing.T) {
 			"frame_give_up_ms": live.FrameGiveUpMS, "post_give_up_ms": live.PostGiveUpMS,
 			"poll_give_up_ms": live.PollGiveUpMS, "post_gap_ms": 1000 / browser.ReportRate, "term_ms": live.TermMS,
 			"parent_ms": live.ParentMS, "log_bytes": live.LogBytes, "body_bytes": browser.MaxPollAnswerBytes,
-			"checkin_bytes": browser.MaxCheckinBytes},
+			"checkin_bytes": browser.MaxCheckinBytes, "outcome_bytes": browser.MaxOutcomeBytes,
+			"outcome_give_up_ms": live.OutcomeGiveUpMS},
 	} {
 		got, _ := config[block].(map[string]any)
 		for key, v := range want {
@@ -298,7 +299,7 @@ func TestAConfigOfAnotherLiveShapeIsRefusedWhole(t *testing.T) {
 		{"relay", "retry_jitter", 1}, {"relay", "retry_jitter", -0.1}, {"relay", "frame_give_up_ms", 0},
 		{"relay", "post_give_up_ms", nil}, {"relay", "poll_give_up_ms", 0}, {"relay", "post_gap_ms", 0},
 		{"relay", "term_ms", nil}, {"relay", "parent_ms", 0}, {"relay", "log_bytes", 0}, {"relay", "body_bytes", nil},
-		{"relay", "checkin_bytes", 0},
+		{"relay", "checkin_bytes", 0}, {"relay", "outcome_bytes", 0}, {"relay", "outcome_give_up_ms", nil},
 		{"control", "", nil}, {"control", "arm_limit_ms", 0}, {"control", "ttl_max_ms", nil},
 		{"control", "ttl_max_ms", "30000"}, {"control", "words_bytes", 0}, {"control", "untold", 0},
 		{"control", "untold", 65}, {"control", "untold", "4"}, {"control", "untold", nil},

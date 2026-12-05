@@ -1,12 +1,12 @@
 // relay.mjs: `node helper.mjs relay --wiring <file>`, one job's relay. It
 // reads its run's route from the wiring file, says its job's hello on
-// relay.sock, and carries the box's frames, state and check-ins to the run's
-// bridge, directly, holding one poll whose answer says whether anybody
-// watches, what hold of a person's the supervisor is to keep, and what its
-// hub queued for the box, which the relay hands on in order. Each answer is
-// read as the contract says: retried, dropped, or the relay's end. It
-// leaves on TERM within term_ms, once its parent script is gone, or once the
-// bridge says its token or its browser is gone.
+// relay.sock, and carries the box's frames, state, check-ins and hold
+// reports to the run's bridge, directly, holding one poll whose answer says
+// whether anybody watches, what hold of a person's the supervisor is to
+// keep, and what its hub queued for the box, which the relay hands on in
+// order. Each answer is read as the contract says: retried, dropped, or the
+// relay's end. It leaves on TERM within term_ms, once its parent script is
+// gone, or once the bridge says its token or its browser is gone.
 // internal/browser/boxhelper/live's package doc carries the argument.
 
 import fs from "node:fs"
@@ -165,6 +165,12 @@ export class Relay {
     this.unhanded = undefined
     this.unread = new Set()
     this.waitingLink = new Set()
+    // stated is, for each of the newest control.untold epochs an answer
+    // stated a hold of, the hubs whose answers stated it, which that hold's
+    // report counts as it is posted, the supervisor never seeing a hub; and
+    // reporting is the id of each report a post is out for.
+    this.stated = new Map()
+    this.reporting = new Set()
     this.answering = false
     this.absentSince = io.clock.now()
     this.state = new Slot(this, "state")
@@ -258,6 +264,57 @@ export class Relay {
     }
     if (t === "state") return this.state.put(rest)
     if (t === "checkin") return this.checkin.put({ ...rest, supervisor: "answering" })
+    if (t === "hold_report") {
+      const failed = (err) => this.log("relay_failed", { verb: "outcome", error: errorCode(err) })
+      return void this.postReport(header).catch(failed)
+    }
+  }
+
+  // statedBy counts hub among those whose answers stated epoch's hold,
+  // keeping the newest control.untold epochs, as many reports as the box
+  // keeps waiting.
+  statedBy(epoch, hub) {
+    let hubs = this.stated.get(epoch)
+    if (hubs === undefined) {
+      hubs = new Set()
+      this.stated.set(epoch, hubs)
+      const epochs = [...this.stated.keys()].sort((a, b) => a - b)
+      for (const old of epochs.slice(0, -this.config.control.untold)) this.stated.delete(old)
+    }
+    hubs.add(hub)
+  }
+
+  // postReport posts a hold's report the supervisor sent, its record as it
+  // came, t and id kept, with how many hubs' answers stated its hold: one post
+  // out a report, retried at the verb's backoff until taken, refused for good,
+  // or outcome_give_up_ms on, a 404 of a node whose build serves no outcome
+  // among the retries; a second report of an epoch, its hold placed again, is
+  // posted beside the first. One past outcome_bytes is dropped, logged.
+  async postReport(header) {
+    const { epoch, id } = header
+    if (this.reporting.has(id)) return this.log("report_dropped", { why: "posting" })
+    const body = Buffer.from(JSON.stringify({ ...header, hubs: this.stated.get(epoch)?.size ?? 0 }))
+    if (body.length > this.bounds.outcome_bytes) {
+      return this.log("report_dropped", { why: "too_long", bytes: body.length })
+    }
+    this.reporting.add(id)
+    const until = this.clock.now() + this.bounds.outcome_give_up_ms
+    try {
+      for (let attempt = 1; !this.leaving; attempt++) {
+        const left = until - this.clock.now()
+        if (left <= 0) return this.log("report_given_up", {})
+        const answer = await this.send("outcome", "POST", {
+          headers: { "content-type": "application/json" },
+          body,
+          bound: left,
+        })
+        if (this.leaving || answer.verdict === "done" || answer.verdict === "dropped") return
+        if (answer.verdict === "leave") return this.leave(`outcome_${answer.status}`)
+        await this.wait(Math.min(this.retryWait(attempt, answer.retryAfter), Math.max(0, until - this.clock.now())))
+      }
+    } finally {
+      this.reporting.delete(id)
+    }
   }
 
   // tellWatch hands the supervisor watch, the newest the relay holds, once
@@ -349,6 +406,7 @@ export class Relay {
     const now = this.clock.now()
     this.held = held
     this.heldAt = now
+    if (Number.isInteger(held.epoch) && held.epoch > 0) this.statedBy(held.epoch, a.hub)
     const records = this.recordsOf(queued.commands)
     const handed = records.length === 0 || this.link?.hello === true
     if (handed) this.hand(records, queued.cursor, now)

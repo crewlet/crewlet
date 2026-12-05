@@ -1,7 +1,9 @@
 package live_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -92,11 +94,12 @@ func TestTheRelayHandsItsSupervisorTheHoldItsHubStates(t *testing.T) {
 // sentences each run browser.MaxHoldWordsBytes of a character JSON escapes
 // to six bytes, the worst a sentence the box takes can be, and an ended whose
 // words run so, each cross relay.sock within live.MaxHeaderBytes with their
-// records' own fields, and arrive whole. On each Node, whose JSON writes
-// them.
+// records' own fields, and arrive whole; and a hold's report the supervisor
+// sends at the most the relay posts, browser.MaxOutcomeBytes with its hubs,
+// crosses whole and is posted so. On each Node, whose JSON writes them.
 //
 // Mutations, each red: bound a header at 64 KiB; bound it at 16 KiB, under
-// the worst ended.
+// the worst ended; bound it at 63 KiB, under the worst report.
 func TestEveryRecordOfAHoldFitsRelaySocksHeaderBound(t *testing.T) {
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		r := relayOn(t, env, boxhelpertest.Options{})
@@ -124,17 +127,120 @@ func TestEveryRecordOfAHoldFitsRelaySocksHeaderBound(t *testing.T) {
 				len(h.Lost), browser.MaxHoldWordsBytes)
 		}
 		t.Logf("the worst hold's record takes %d bytes of a header's %d", len(rec.Header), live.MaxHeaderBytes)
+		report := worstReport(t, 2, browser.MaxOutcomeBytes-len(`,"hubs":1`))
+		r.conn.Send(report)
+		posted := r.bridge.Await("the worst report", 0, boxhelpertest.Verb("outcome"))
+		var got, sent browser.HoldReport
+		if err := json.Unmarshal(posted.Body, &got); err != nil || len(posted.Body) != browser.MaxOutcomeBytes {
+			t.Fatalf("the worst report was posted as %d bytes (%v), want %d", len(posted.Body), err,
+				browser.MaxOutcomeBytes)
+		}
+		sent.Hubs = 1
+		if err := json.Unmarshal(mustJSON(t, report), &sent); err != nil || !reflect.DeepEqual(got, sent) {
+			t.Errorf("the worst report was posted as %+v, want it as sent with the one hub that stated it", got)
+		}
+	})
+}
+
+// worstReport is a hold's report of epoch, as the supervisor sends it,
+// whose record takes bytes as JSON writes it: one tab's title padded with a
+// control character JSON writes as six bytes.
+func worstReport(t *testing.T, epoch, bytes int) map[string]any {
+	t.Helper()
+	tab := map[string]any{"id": "t1", "title": "", "origin": "https://example.com"}
+	report := map[string]any{"t": "hold_report", "v": 1, "epoch": epoch, "id": "0123456789abcdef",
+		"origins": []string{"https://example.com"}, "tabs_opened": []any{tab}, "tabs_closed": []any{}, "more": 0,
+		"model_refused": 1, "cut": false}
+	pad := bytes - len(mustJSON(t, report))
+	tab["title"] = strings.Repeat("\x01", pad/6) + strings.Repeat("a", pad%6)
+	if got := len(mustJSON(t, report)); got != bytes {
+		t.Fatalf("the worst report takes %d bytes, want %d", got, bytes)
+	}
+	return report
+}
+
+// THE RELAY POSTS EVERY OUTCOME UNTIL TAKEN OR FOR THIRTY SECONDS: a hold's
+// report the supervisor sends is posted to the outcome verb as it came, t and
+// id kept, with how many hubs' answers stated its hold, two here; retried at
+// the verb's backoff through a 503 and a 404 of a node of another build until
+// a 204 takes it; posted once where a 400 refuses it; every post turned away,
+// given up live.OutcomeGiveUpMS after the first; and a second report of the
+// epoch, its hold placed again, posted beside the first's retries. On the
+// probe's clock on each Node.
+//
+// Mutations, each red: post once; leave hubs out; post on past the give-up;
+// post one report an epoch at a time.
+func TestTheRelayPostsEveryOutcomeUntilTakenOrForThirtySeconds(t *testing.T) {
+	t.Parallel()
+	report := map[string]any{"t": "hold_report", "v": 1, "epoch": 1, "id": "0123456789abcdef",
+		"origins": []string{"https://example.com"}, "tabs_opened": []any{}, "tabs_closed": []any{}, "more": 0,
+		"model_refused": 2, "cut": false}
+	again := map[string]any{"t": "hold_report", "v": 1, "epoch": 1, "id": "fedcba9876543210", "origins": []string{},
+		"tabs_opened": []any{}, "tabs_closed": []any{}, "more": 0, "model_refused": 0, "cut": false}
+	answers := []map[string]any{{"hold": aHold(1), "hub": "h1"}, {"hold": aHold(1), "hub": "h2"},
+		{"hold": nil, "hub": "h2"}}
+	refused := func(status int, code string, n int) []map[string]any {
+		return slices.Repeat([]map[string]any{{"status": status, "code": code}}, n)
+	}
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
+		postedOf := func(reports []any, outcomes []map[string]any) []heldPost {
+			var got relayHeld
+			probe.Do(map[string]any{"op": "relay_hold", "answers": answers, "until": 40_000,
+				"reports": reports, "outcomes": outcomes}, &got)
+			return got.Posts
+		}
+		posted := func(outcomes []map[string]any) []heldPost {
+			return postedOf([]any{[]any{1_000, report}}, outcomes)
+		}
+		got := posted(append(refused(503, "unavailable", 1), refused(404, "no_route", 1)...))
+		var at []int64
+		for _, p := range got {
+			at = append(at, p.At)
+			if p.Body["hubs"] != 2.0 || p.Body["t"] != "hold_report" || p.Body["model_refused"] != 2.0 {
+				t.Errorf("the report was posted as %v, want it as sent, t kept, with the two hubs that stated it",
+					p.Body)
+			}
+		}
+		if want := []int64{1_000, 1_100, 1_300}; !slices.Equal(at, want) {
+			t.Errorf("through a 503 and a 404 the report was posted at %v ms, want %v, until the 204", at, want)
+		}
+		if got := posted(refused(400, "invalid_body", 1)); len(got) != 1 {
+			t.Errorf("a report refused 400 was posted %d times, want once", len(got))
+		}
+		got = posted(refused(503, "unavailable", 100))
+		if last := got[len(got)-1].At; len(got) < 3 || last >= 1_000+live.OutcomeGiveUpMS {
+			t.Errorf("every post turned away, the report was posted %d times, the last at %d ms, want it given "+
+				"up %d ms after the first", len(got), last, live.OutcomeGiveUpMS)
+		}
+		var both []string
+		for _, p := range postedOf([]any{[]any{1_000, report}, []any{1_050, again}}, refused(503, "unavailable", 1)) {
+			both = append(both, fmt.Sprintf("%v at %d", p.Body["id"], p.At))
+		}
+		want := []string{"0123456789abcdef at 1000", "fedcba9876543210 at 1050", "0123456789abcdef at 1100"}
+		if !slices.Equal(both, want) {
+			t.Errorf("a second report of the epoch while the first was retried was posted as %q, want %q", both, want)
+		}
 	})
 }
 
 // relayHeld is the probe's answer to a relay_hold op: each poll the relay
-// asked, and every record it handed a supervisor, with the link it went on.
+// asked, every record it handed a supervisor, with the link it went on, and
+// each outcome it posted.
 type relayHeld struct {
 	Polls []struct {
 		At    int64  `json:"at"`
 		Query string `json:"query"`
 	} `json:"polls"`
 	Records []heldRecord `json:"records"`
+	Posts   []heldPost   `json:"posts"`
+}
+
+// heldPost is an outcome a relay posted, when on the probe's clock and its
+// body.
+type heldPost struct {
+	At   int64          `json:"at"`
+	Body map[string]any `json:"body"`
 }
 
 // heldRecord is a record a relay handed its stand-in supervisor, decoded as a

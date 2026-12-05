@@ -145,9 +145,13 @@ class Live {
     this.checkin()
   }
 
+  // checkin tells the relay whether its job's shim holds the browser, and
+  // what of a person's control the box plays, which only the control says.
   checkin() {
     const r = this.relay
-    if (r !== undefined) r.send({ t: "checkin", v: 1, job: r.job, connected: r.connected, since_ms: r.since })
+    if (r === undefined) return
+    const plays = this.control?.plays() ?? []
+    r.send({ t: "checkin", v: 1, job: r.job, connected: r.connected, since_ms: r.since, plays })
   }
 
   // changed publishes what changed once the current task is done, so a

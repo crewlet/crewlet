@@ -398,6 +398,8 @@ function liveBounds(config, file) {
     log_bytes: [1, SIZE_MAX],
     body_bytes: [1, SIZE_MAX],
     checkin_bytes: [1, SIZE_MAX],
+    outcome_bytes: [1, SIZE_MAX],
+    outcome_give_up_ms: [1, BOUND_MAX],
   })
   if (relay !== "") refuseAt("relay", relay)
   if (config.relay.retry_ceiling_ms < config.relay.retry_base_ms) refuseAt("relay", "retry_ceiling_ms")

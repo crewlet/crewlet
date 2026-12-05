@@ -14,7 +14,8 @@
 // The control is no attachment of its own. The live view builds it beside
 // itself, on the supervisor's clock and log, hands it relay.sock's hold and
 // ended records and each relay's hello, tells it the model connection's job,
-// and puts its hold in each state. The supervisor asks it of each call of an
+// puts its hold in each state, and names in each check-in what it plays, the
+// hold (internal/browser's Play). The supervisor asks it of each call of an
 // allowed tool, tells it how many run, and cuts them off at its word
 // (internal/browser/boxhelper's "Serving the browser"). A live view built
 // without it ends a relay's connection on a hold or an ended record, as on any

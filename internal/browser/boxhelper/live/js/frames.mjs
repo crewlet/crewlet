@@ -13,9 +13,10 @@ export const VERSION = 1
 
 // FROM_RELAY and FROM_SUPERVISOR are the types each end sends, so the other
 // reads them and nothing else: a relay's hold and ended are a person's,
-// which the control beside the live view reads.
+// which the control beside the live view reads, and a supervisor's
+// hold_report that control's, which the relay posts.
 export const FROM_RELAY = Object.freeze(["hello", "watch", "frame_ack", "bye", "hold", "ended"])
-export const FROM_SUPERVISOR = Object.freeze(["hello", "refused", "frame", "state", "checkin"])
+export const FROM_SUPERVISOR = Object.freeze(["hello", "refused", "frame", "state", "checkin", "hold_report"])
 
 // record is header and payload as one record's bytes.
 export function record(header, payload) {

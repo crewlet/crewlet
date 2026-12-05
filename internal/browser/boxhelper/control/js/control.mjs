@@ -39,6 +39,12 @@ class Control {
     }
   }
 
+  // plays is what of a person's control the box plays, which its check-in
+  // names: the hold.
+  plays() {
+    return ["hold"]
+  }
+
   // relayed is a relay of job saying its hello on relay.sock.
   relayed(job) {
     this.hold.relayed(job)

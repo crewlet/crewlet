@@ -264,7 +264,8 @@
 //                                          polls are answered in turn, N of
 //                                          them: how many it asked, and the
 //                                          most in flight at once
-//   {"op":"relay_hold","answers":A,"breaks":B,"down":D,"until":U}
+//   {"op":"relay_hold","answers":A,"breaks":B,"down":D,"until":U,
+//    "reports":R,"outcomes":O}
 //                                          a relay on the probe's clock, its
 //                                          backoff unjittered, whose polls are
 //                                          answered A in turn, each {after,
@@ -280,10 +281,15 @@
 //                                          answering its hello at once, but
 //                                          closed unanswered where it begins
 //                                          within one of D's [from, to)
-//                                          spans; until U ms on: each poll's
-//                                          time and query, and every record
+//                                          spans; each of R's [at, record]
+//                                          sent the relay on its link at at
+//                                          ms, and its outcome posts answered
+//                                          O in turn as A's refusals are, a
+//                                          204 past them; until U ms on: each
+//                                          poll's time and query, every record
 //                                          the relay handed a supervisor, in
-//                                          order, each with its link and time
+//                                          order, each with its link and time,
+//                                          and each outcome's time and body
 // A person's control's (internal/browser/boxhelper/control), on the box's
 // config:
 //   {"op":"hold","call":C,"args":A}        C "new" makes a hold on the probe's
@@ -1310,11 +1316,12 @@ const commands = {
     await settledChains()
     return { stayed, gone, bye: told.find((m) => m.t === "bye")?.at ?? null }
   },
-  async relay_hold({ answers, breaks, down, until }) {
+  async relay_hold({ answers, breaks, down, until, reports, outcomes = [] }) {
     const config = await readConfig(folder)
     const start = clock.now()
     const polls = []
     const records = []
+    const posts = []
     let links = 0
     let current
     // connect is the stand-in supervisor's side of each link the relay
@@ -1347,8 +1354,13 @@ const commands = {
       current = sock
       return sock
     }
-    const request = (url) => {
+    const request = (url, o) => {
       const u = new URL(url)
+      if (u.pathname.split("/").pop() === "outcome") {
+        const { status = 204, code = "" } = outcomes[posts.length] ?? {}
+        posts.push({ at: clock.now() - start, body: JSON.parse(o.body.toString("utf8")) })
+        return Promise.resolve({ status, body: Buffer.from(JSON.stringify({ error: code })) })
+      }
       if (u.pathname.split("/").pop() !== "poll") return never()
       const turn = polls.length
       polls.push({ at: clock.now() - start, query: u.search.slice(1) })
@@ -1367,9 +1379,10 @@ const commands = {
       io: { clock, log: () => {}, exit: () => {}, ppid: () => 4242, connect, request, random: () => 0.5 },
     })
     for (const at of breaks ?? []) clock.setTimeout(() => current.destroy(), at)
+    for (const [at, rec] of reports ?? []) clock.setTimeout(() => current.emit("data", recordOf(rec)), at)
     relay.start()
     await untilDone(() => clock.now() >= start + until)
-    return { polls, records }
+    return { polls, records, posts }
   },
   async install({ folder, fail, abort }) {
     const pids = []
