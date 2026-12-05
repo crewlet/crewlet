@@ -71,5 +71,5 @@
 // can open or close a fence the session's tools answer in, and the instant
 // they took the browser in hours and minutes, UTC: the store's instant, which
 // every reader shows alike. The box renders none of them, so a sentence is
-// written once.
+// written once, and the longest stays well inside [browser.MaxHoldWordsBytes].
 package control

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -95,4 +96,31 @@ func TestAStoppedCallsWordsNameTheBoundTheBoxStopsItAt(t *testing.T) {
 	if !strings.HasSuffix(cut, " "+refusal) {
 		t.Errorf("the cut %q does not end with the refusal %q", cut, refusal)
 	}
+}
+
+// THE WORDS OF A HOLD FIT THE BOX'S BOUND: every sentence a hold carries, at
+// its worst, is at least a byte and at most browser.MaxHoldWordsBytes, the
+// bound the box refuses a hold's words past. Its worst is a holder whose seat
+// handle, at iam.MaxLogin, spells the job's session fence four times over,
+// each neutralised to the longer marker of a token removed: no letter a
+// handle may hold grows further.
+//
+// Mutation: lower the bound under the stopped call's words, and the box would
+// refuse the engine's own hold.
+func TestTheWordsOfAHoldFitTheBoxsBound(t *testing.T) {
+	t.Parallel()
+	b := provenance.NewBoundary()
+	worst := strings.Repeat(strings.ToLower(string(b)), iam.MaxLogin/len(b))
+	if !iam.ValidSeatHandle(worst) || len(worst) != iam.MaxLogin {
+		t.Fatalf("the worst holder %q is no seat handle of %d bytes", worst, iam.MaxLogin)
+	}
+	longest := 0
+	for kind, words := range holdSentences(b, worst, time.Date(2026, 12, 3, 23, 59, 0, 0, time.UTC)) {
+		if len(words) == 0 || len(words) > browser.MaxHoldWordsBytes {
+			t.Errorf("the %s words run %d bytes at their worst, past 1 to %d", kind, len(words),
+				browser.MaxHoldWordsBytes)
+		}
+		longest = max(longest, len(words))
+	}
+	t.Logf("a hold's longest sentence at its worst runs %d bytes of %d", longest, browser.MaxHoldWordsBytes)
 }
