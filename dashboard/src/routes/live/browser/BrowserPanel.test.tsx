@@ -625,6 +625,23 @@ test("a control that goes while it holds focus hands it to the one in its place,
   expect(document.activeElement, "focus the person took away").toBe(document.body);
 });
 
+// FOCUS IS KEPT WHILE THE WINDOW IS BEHIND: another app in front blurs the
+// control holding focus, which the document keeps, so a stream that ends
+// meanwhile still hands Stop watching's focus to Watch here, for the person's
+// return.
+//
+// Mutation: forget focus at any blur nothing in the panel is related to, and
+// focus falls to the page.
+test("a control that goes while the window is behind still hands its focus on", async () => {
+  const { blurWindow } = await import("~/test/windowFocus.ts");
+  await watching();
+  button("Stop watching")!.focus();
+  blurWindow();
+  await say(end("superseded"));
+  expect(button("Stop watching")).toBeNull();
+  expect(document.activeElement).toBe(button("Watch here"));
+});
+
 // A TAB IN THE BACKGROUND SHOWS NOTHING, so its stream is a watch recorded of
 // nobody: hiding the tab ends it, and the tab in front again opens another.
 //

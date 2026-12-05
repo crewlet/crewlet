@@ -83,6 +83,7 @@ import { draftPaths, fillDraft } from "../context.ts";
 import { clearSpotlight, spotlight } from "../spotlight.ts";
 import { setupPath } from "~/lib/setupPath.ts";
 import { scrollerOf } from "~/lib/scroller.ts";
+import { focusOnPage, useKeptFocus } from "~/lib/focusLanding.ts";
 import { focusQuietly } from "~/lib/wizardFocus.ts";
 import { hasDesktop, invokeDesktop, isDesktopError } from "~/lib/desktop/desktop.ts";
 import {
@@ -1628,23 +1629,20 @@ export function Plan({
     requestAnimationFrame(() => bringIntoView(el));
   }, [currentId]);
 
-  // FOCUS NEVER FALLS TO THE PAGE from the card. `focused` is what last took
-  // focus in it, forgotten once focus leaves while it is still there; one a
-  // commit took away hands focus to the step under way, else to the plan's
-  // title, a reading position with no ring: a pressed choice, Continue or Try
-  // again, a held step's Check now once a read is answered, a step read done,
-  // Stop plan. A press whose landing is elsewhere names it (`focusTo`), read
-  // once, on the render its press brought, so none is left to take focus later.
+  // FOCUS NEVER FALLS TO THE PAGE from the card. What last took focus in it
+  // (`focused`, kept while the window is behind) that a commit took away hands
+  // focus to the step under way, else to the plan's title, a reading position
+  // with no ring: a pressed choice, Continue or Try again, a held step's Check
+  // now once a read is answered, a step read done, Stop plan. A press whose
+  // landing is elsewhere names it (`focusTo`), read once, on the render its
+  // press brought, so none is left to take focus later.
   const head = useRef<HTMLDivElement>(null);
-  const focused = useRef<Element | null>(null);
+  const focused = useKeptFocus();
   useLayoutEffect(() => {
     const want = focusTo.current;
     focusTo.current = null;
-    const gone = focused.current !== null && !focused.current.isConnected;
-    if (gone) focused.current = null;
-    if (want === null && !gone) return;
-    const at = document.activeElement;
-    if (at !== null && at !== document.body && at.isConnected) return;
+    const gone = focused.gone();
+    if ((want === null && !gone) || !focusOnPage()) return;
     const target =
       (want === null
         ? null
@@ -1805,13 +1803,8 @@ export function Plan({
       padding="md"
       className="plan-card"
       aria-label={plan.title}
-      // A DIALOG THE CARD OPENS is portalled out of it, and keeps focus its own way.
-      onFocus={(event) => {
-        focused.current = event.currentTarget.contains(event.target) ? event.target : null;
-      }}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) focused.current = null;
-      }}
+      onFocus={focused.onFocus}
+      onBlur={focused.onBlur}
     >
       <div ref={head} className="plan-card-head">
         <Text variant="heading" as="h3" tabIndex={-1}>

@@ -5535,6 +5535,39 @@ test.each([
   }
 });
 
+// FOCUS IS KEPT WHILE THE WINDOW IS BEHIND: another app in front blurs the
+// control holding focus, which the document keeps, so a held step's Check now
+// that goes meanwhile, its own read answered or the hold lifted by an
+// answer's end, still hands its focus to the step for the person's return.
+// Mutation: forget focus at any blur nothing in the card is related to, and
+// focus falls to the page.
+test.each([
+  { goes: "pressed as the window goes behind", pressed: true },
+  { goes: "as an answer's end lifts the hold behind the window", pressed: false },
+])("a held step's Check now $goes leaves focus on the step", async ({ pressed }) => {
+  const { blurWindow } = await import("~/test/windowFocus.ts");
+  try {
+    const wait = await holdReads(
+      applyingNext,
+      await engineRefusal("This node cannot read the plan now."),
+    );
+    const step = () => stepItem("Cap the release agent");
+    const press = within(step()).getByRole("button", { name: "Check now" });
+    press.focus();
+    if (pressed) fireEvent.click(press);
+    blurWindow();
+    if (!pressed) act(() => void [...turnDone].forEach((told) => told()));
+    await wait(0);
+    expect(press.isConnected).toBe(false);
+    const task = step().querySelector("[data-step-task]");
+    expect(task).not.toBeNull();
+    expect(document.activeElement).toBe(task);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
 /** The goal plan's read step, `works`, with a check step after it. */
 function readThenCheck(works: "next" | "done"): AssistantPlanCard {
   const card = watchPlan(works, "read");

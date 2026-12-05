@@ -35,6 +35,7 @@ import { PRIVATE_ATTRIBUTE } from "~/app/assistant/fields.ts";
 import { PHONE_BREAKPOINT } from "~/app/layout.ts";
 import { QueryState } from "~/components/common.tsx";
 import { BROWSER_FRAME_MAX_HEIGHT, BROWSER_FRAME_MAX_WIDTH } from "~/contract/browser.ts";
+import { focusOnPage, useKeptFocus } from "~/lib/focusLanding.ts";
 import { plural } from "~/lib/format.ts";
 import { restErrorCode } from "~/lib/useRest.ts";
 import type { BrowserStreamStop } from "~/protocol/browserStream.ts";
@@ -347,19 +348,15 @@ export function BrowserPanel({ watch, agent }: { watch: BrowserWatch; agent: str
   const expected = !frame && screen.stop === null && outcome !== null && FRAMED.includes(outcome);
   const label = panelLabel(agent);
 
-  // FOCUS NEVER FALLS OUT OF THE PANEL. `held` is what last took focus in it,
-  // forgotten once focus leaves while it is still there; one a commit took
-  // away hands focus to the control in its place, else to the panel.
+  // FOCUS NEVER FALLS OUT OF THE PANEL. What last took focus in it (`held`,
+  // kept while the window is behind) that a commit took away hands focus to
+  // the control in its place, else to the panel.
   const root = useRef<HTMLElement | null>(null);
   const control = useRef<HTMLButtonElement | null>(null);
   const pressed = useRef<HTMLButtonElement | null>(null);
-  const held = useRef<Element | null>(null);
+  const held = useKeptFocus();
   useLayoutEffect(() => {
-    const was = held.current;
-    if (was === null || was.isConnected) return;
-    held.current = null;
-    const at = document.activeElement;
-    if (at !== null && at !== document.body) return;
+    if (!held.gone() || !focusOnPage()) return;
     (control.current ?? pressed.current ?? root.current)?.focus({ preventScroll: true });
   });
   const watched = watch.ref;
@@ -388,12 +385,8 @@ export function BrowserPanel({ watch, agent }: { watch: BrowserWatch; agent: str
       tabIndex={-1}
       className="browser-panel"
       aria-label={label}
-      onFocus={(event) => {
-        held.current = event.target;
-      }}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) held.current = null;
-      }}
+      onFocus={held.onFocus}
+      onBlur={held.onBlur}
       {...{ [PRIVATE_ATTRIBUTE]: "" }}
     >
       <div className="browser-panel-label">
