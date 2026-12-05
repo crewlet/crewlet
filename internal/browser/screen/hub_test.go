@@ -468,7 +468,7 @@ func TestAHeldPollIsAnsweredWhenItsLevelMoves(t *testing.T) {
 		if !closedNow(moved) {
 			t.Fatal("the first lease left the held poll held")
 		}
-		if answer, err := h.Answer(); err != nil || answer.Level != 1 || !answer.Watch.On {
+		if answer, err := h.Answer(browser.PollQuery{}); err != nil || answer.Level != 1 || !answer.Watch.On {
 			t.Errorf("the answer once watched: %+v, %v; want level 1, watched", answer, err)
 		}
 		_, moved, err = h.Poll(t.Context(), browser.PollQuery{Hub: h.ID(), Level: 1})
@@ -484,7 +484,7 @@ func TestAHeldPollIsAnsweredWhenItsLevelMoves(t *testing.T) {
 		if !closedNow(moved) {
 			t.Fatal("the last lease's end left the held poll held")
 		}
-		if answer, err := h.Answer(); err != nil || answer.Level != 2 || answer.Watch.On {
+		if answer, err := h.Answer(browser.PollQuery{}); err != nil || answer.Level != 2 || answer.Watch.On {
 			t.Errorf("the answer once unwatched: %+v, %v; want level 2, not watched", answer, err)
 		}
 	})
@@ -507,7 +507,7 @@ func TestANodesOlderWatchOrUnwatchChangesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHub(t, job, NewLimits(nil))
 		watching := func() bool {
-			answer, err := h.Answer()
+			answer, err := h.Answer(browser.PollQuery{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -578,7 +578,7 @@ func TestOnlyOnePollOfAJobIsHeld(t *testing.T) {
 		if closedNow(second) {
 			t.Error("the second poll was answered by taking the first's place")
 		}
-		if answer, err := h.Answer(); err != nil || answer.Hub != h.ID() || answer.Level != 0 {
+		if answer, err := h.Answer(browser.PollQuery{}); err != nil || answer.Hub != h.ID() || answer.Level != 0 {
 			t.Errorf("the first poll's answer: %+v, %v; want the hub's, at level 0", answer, err)
 		}
 	})
@@ -625,7 +625,7 @@ func TestAWatchLeaseLapsesUnlessRenewed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHub(t, job, NewLimits(nil))
 		level := func() (int, bool) {
-			answer, err := h.Answer()
+			answer, err := h.Answer(browser.PollQuery{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -747,7 +747,7 @@ func TestAClosedHubAnswersItsHeldPollAndTakesNothing(t *testing.T) {
 		}
 		meta, body := frameOf(bootOf(1), 1)
 		_, _, pollErr := h.Poll(t.Context(), browser.PollQuery{})
-		_, answerErr := h.Answer()
+		_, answerErr := h.Answer(browser.PollQuery{})
 		for name, err := range map[string]error{
 			"a frame":    h.Frame(t.Context(), meta, readOf(body)),
 			"a state":    h.State(t.Context(), readOf(stateOf(bootOf(1), 1))),
@@ -837,8 +837,9 @@ func TestAHubServesOneLaunchOnItsNodesPublisher(t *testing.T) {
 // EACH HUB ANSWERS UNDER AN ID OF ITS OWN: 32 lower-case hex digits drawn per
 // hub, so a relay meeting a job's next hub, the same job's on a recovery
 // included, sees the change and sends it what it holds that the hub has not
-// answered; and its answer says every field, the wire's version and the
-// watched rate among them, whether or not anybody watches.
+// answered; and its answer says every field, the wire's version, the watched
+// rate and an empty list of commands among them, whether or not anybody
+// watches.
 func TestEachHubAnswersUnderAnIdOfItsOwn(t *testing.T) {
 	t.Parallel()
 	limits := NewLimits(nil)
@@ -851,10 +852,14 @@ func TestEachHubAnswersUnderAnIdOfItsOwn(t *testing.T) {
 			t.Errorf("a hub's id is %q, want 32 lower-case hex digits", id)
 		}
 	}
-	answer, err := a.Answer()
-	if want := (browser.PollAnswer{V: browser.WireVersion, Hub: a.ID(),
-		Watch: browser.Watch{FPS: browser.WatchFPS}}); err != nil || answer != want {
-		t.Errorf("an unwatched hub's answer: %+v, %v; want %+v", answer, err, want)
+	answer, err := a.Answer(browser.PollQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(answer)
+	if want := `{"v":1,"hub":"` + a.ID() + `","level":0,"watch":{"on":false,"fps":2},"hold":null,"cursor":0,` +
+		`"commands":[]}`; err != nil || string(got) != want {
+		t.Errorf("an unwatched hub's answer: %s, %v; want %s", got, err, want)
 	}
 }
 

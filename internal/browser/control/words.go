@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -33,6 +34,31 @@ func cutWords(b provenance.Boundary, holder string, since time.Time) string {
 func lostWords(b provenance.Boundary, holder string, since time.Time) string {
 	return fmt.Sprintf("%s had your browser from %s UTC, and Crewlet lost touch with it before it was handed back.",
 		holderName(b, holder), clockOf(since))
+}
+
+// endWords is what the model is told of a person's control that ended, t its
+// tenure: who had its browser, from when to when, both the store's instants,
+// and how it ended, an end this build does not know told without how. ""
+// for job_ended, whose job's model is gone, so nothing is told of it. The
+// idle bound is a fixed deadline, said to the nearest unit as the cut's is.
+func endWords(b provenance.Boundary, t coord.BrowserControlTenure) string {
+	how := ""
+	switch t.EndedBy {
+	case coord.ControlJobEnded:
+		return ""
+	case coord.ControlReleased:
+		how = ", and let it go"
+	case coord.ControlHandedBack:
+		how = ", and handed it back"
+	case coord.ControlLapsed:
+		how = ", until their panel stopped answering"
+	case coord.ControlIdle:
+		how = fmt.Sprintf(", until %s passed without input", statelog.Spoken(browser.IdleLimit))
+	case coord.ControlRevoked:
+		how = ", until they lost the right to control it"
+	}
+	return fmt.Sprintf("%s had your browser from %s to %s UTC%s.", holderName(b, t.Holder.Seat), clockOf(t.TakenAt),
+		clockOf(t.EndedAt), how)
 }
 
 // holderName is holder as the words name them: neutralised under the job's

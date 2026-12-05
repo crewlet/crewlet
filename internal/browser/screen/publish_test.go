@@ -492,7 +492,7 @@ func TestANodePastTheWatchBoundTakesTheLeaseNearestItsLapse(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 		level := func() int {
-			answer, err := h.Answer()
+			answer, err := h.Answer(browser.PollQuery{})
 			if err != nil {
 				t.Fatal(err)
 			}

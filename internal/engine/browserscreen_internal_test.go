@@ -256,7 +256,7 @@ func TestAHubWhoseOpeningIsRefusedIsClosed(t *testing.T) {
 	if session.Browser == nil {
 		t.Fatal("the refused job's session holds no screen to look at")
 	}
-	if _, err := session.Browser.Answer(); !errors.Is(err, browser.ErrScreenClosed) {
+	if _, err := session.Browser.Answer(browser.PollQuery{}); !errors.Is(err, browser.ErrScreenClosed) {
 		t.Errorf("the refused opening's screen answers %v, want %v", err, browser.ErrScreenClosed)
 	}
 
@@ -325,7 +325,7 @@ func TestANodeFollowsItsSeatsBrowsersControlOnlyWhereItsStoreOffersTheClass(t *t
 			}
 			t.Cleanup(func() { e.bridge.Close(session.RunID) })
 			if !offers {
-				if answer, err := session.Browser.Answer(); err != nil || answer.Hold != nil {
+				if answer, err := session.Browser.Answer(browser.PollQuery{}); err != nil || answer.Hold != nil {
 					t.Errorf("a hub on a node following no control answers %+v, %v; want no hold at once", answer,
 						err)
 				}
@@ -414,7 +414,7 @@ func heldOnceRead(t *testing.T, s mcpbridge.Browser) browser.Hold {
 	ctx, cancel := context.WithTimeout(t.Context(), viewedWithin)
 	defer cancel()
 	for {
-		answer, err := s.Answer()
+		answer, err := s.Answer(browser.PollQuery{})
 		switch {
 		case err == nil && answer.Hold != nil:
 			return *answer.Hold
@@ -626,7 +626,7 @@ func TestAViewerOnAnotherNodeIsShownTheScreenOfAJobThisNodeHolds(t *testing.T) {
 	if hub == nil {
 		t.Fatal("the job's opening holds no hub")
 	}
-	answer, err := hub.Answer()
+	answer, err := hub.Answer(browser.PollQuery{})
 	if err != nil || !answer.Watch.On {
 		t.Fatalf("the hub answers %+v (%v), want it watched", answer, err)
 	}
@@ -642,7 +642,7 @@ func TestAViewerOnAnotherNodeIsShownTheScreenOfAJobThisNodeHolds(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatalf("the hub's level did not move within %s of its last stream's close", viewedWithin)
 	}
-	if answer, err := hub.Answer(); err != nil || answer.Watch.On {
+	if answer, err := hub.Answer(browser.PollQuery{}); err != nil || answer.Watch.On {
 		t.Errorf("once its last stream closed the hub answers %+v (%v), want nobody watching", answer, err)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/live"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/seat"
 )
 
@@ -47,16 +48,16 @@ func (r *recorder) WriteFile(_ context.Context, path string, content []byte) err
 
 // THE BOX IS WRITTEN THE EMBEDDED HELPER, THEN A CONFIG NAMING IT: Files in
 // order, the committed manifest and lock as tree-package.json and
-// tree-package-lock.json, then config.json: Version, release, digests,
-// floors, sandbox, the live view's blocks from their constants, and bounds
+// tree-package-lock.json, then config.json: Version, release, digests, floors,
+// sandbox, every block and the engine's words from their constants, and bounds
 // that nest: npm's fetches in the install's, a launch in the supervisor's
-// wait, both in ensure's deadline, under EnsureTimeout and a takeover; a
-// state in a relay.sock header; a smaller oversize capture; a relay's frame
-// given up before a post, a post before a poll, a poll past two seat leases
-// and a post.
+// wait, both in ensure's deadline, under EnsureTimeout and a takeover; a state
+// in a relay.sock header; a smaller oversize capture; a relay's frame given up
+// before a post, a post before a poll, a poll past two seat leases and a post.
 //
-// Mutations, each red: config.json first; the digest over the lock alone; a
-// 30 s fetch timeout; oversize_quality a literal 70; a poll given up at 60 s.
+// Mutations, each red: config.json first; the digest over the lock alone; a 30
+// s fetch timeout; oversize_quality a literal 70; a poll given up at 60 s; the
+// closing words a copy.
 func TestTheBoxIsWrittenTheEmbeddedHelperThenAConfigNamingIt(t *testing.T) {
 	t.Parallel()
 	const home = "/home/user"
@@ -150,7 +151,14 @@ func TestTheBoxIsWrittenTheEmbeddedHelperThenAConfigNamingIt(t *testing.T) {
 	frames, _ := config["frames"].(map[string]any)
 	state, _ := config["state"].(map[string]any)
 	relay, _ := config["relay"].(map[string]any)
+	// A person's control's bounds are read where they are declared: the lease
+	// class's TTL and its count of ends from coord, never a copy, so a box
+	// keeps a hold no longer than the seat's holder states one, and as many
+	// ends untold as the hub keeps for it.
 	for block, want := range map[string]map[string]any{
+		"control": {"arm_limit_ms": int(browser.ArmLimit / time.Millisecond),
+			"ttl_max_ms": int(coord.BrowserControlTTL / time.Millisecond), "words_bytes": browser.MaxHoldWordsBytes,
+			"untold": coord.MaxBrowserControlEnds},
 		"frames": {"quality": browser.FrameQuality, "max_width": browser.MaxFrameWidth,
 			"max_height": browser.MaxFrameHeight, "max_bytes": browser.MaxFrameBytes,
 			"meta_bytes": browser.MaxFrameMetaBytes, "jpeg_header_bytes": browser.JPEGHeaderBytes,
@@ -175,6 +183,12 @@ func TestTheBoxIsWrittenTheEmbeddedHelperThenAConfigNamingIt(t *testing.T) {
 		if len(got) != len(want) {
 			t.Errorf("config.json's %s holds %d keys, want the %d its constants name", block, len(got), len(want))
 		}
+	}
+	// The engine's words, byte for byte, never a copy: the box holds no
+	// sentence of its own.
+	if words, _ := config["words"].(map[string]any); len(words) != 1 || words["closing"] != browser.ClosingWords {
+		t.Errorf("config.json's words are %v, want closing alone, browser.ClosingWords %q", words,
+			browser.ClosingWords)
 	}
 	if header := count(relay, "header_bytes"); header <= count(state, "max_bytes") || header < count(frames, "meta_bytes") {
 		t.Errorf("relay.header_bytes %d holds no state of %d bytes with its record's own fields, or no frame's "+
@@ -257,12 +271,15 @@ func TestASandboxNobodyResolvedIsRefusedNeverReadAsEither(t *testing.T) {
 }
 
 // A CONFIG OF ANOTHER LIVE SHAPE IS REFUSED WHOLE: readConfig refuses a
-// config.json whose frames, state or relay block is missing, or holds a key
-// missing, of another type, or past its range, naming the key, so a box
-// never runs its live view on a bound it guessed; the engine's own is read.
-// On each Node, whose JSON and numbers the helper reads them with.
+// config.json whose frames, state, relay, control or words block is missing,
+// or holds a key missing, of another type, or past its range, a closing
+// sentence past a sentence's bound among them, naming the key, so a box never
+// runs its live view or a person's hold on a bound it guessed, nor tells the
+// model words of its own; the engine's own is read. On each Node, whose JSON
+// and numbers the helper reads them with.
 //
-// Mutation: read frames without holding it to its shape.
+// Mutations, each red: read frames without holding it to its shape; read
+// control so; read words so.
 func TestAConfigOfAnotherLiveShapeIsRefusedWhole(t *testing.T) {
 	cases := []struct {
 		block, key string
@@ -282,6 +299,11 @@ func TestAConfigOfAnotherLiveShapeIsRefusedWhole(t *testing.T) {
 		{"relay", "post_give_up_ms", nil}, {"relay", "poll_give_up_ms", 0}, {"relay", "post_gap_ms", 0},
 		{"relay", "term_ms", nil}, {"relay", "parent_ms", 0}, {"relay", "log_bytes", 0}, {"relay", "body_bytes", nil},
 		{"relay", "checkin_bytes", 0},
+		{"control", "", nil}, {"control", "arm_limit_ms", 0}, {"control", "ttl_max_ms", nil},
+		{"control", "ttl_max_ms", "30000"}, {"control", "words_bytes", 0}, {"control", "untold", 0},
+		{"control", "untold", 65}, {"control", "untold", "4"}, {"control", "untold", nil},
+		{"words", "", nil}, {"words", "closing", nil}, {"words", "closing", ""}, {"words", "closing", 4},
+		{"words", "closing", strings.Repeat("x", browser.MaxHoldWordsBytes+1)},
 	}
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		box := boxhelpertest.Start(t, env, boxhelpertest.Options{})

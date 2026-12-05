@@ -78,7 +78,9 @@
 //                                          recording each call it is told;
 //                                          "fail", one whose attach throws;
 //                                          "fail_hooks", one whose every hook
-//                                          throws or rejects; "stop", one that
+//                                          throws or rejects; "gate_throws",
+//                                          one whose gate and onFlight throw;
+//                                          "stop", one that
 //                                          stops the supervisor as it
 //                                          attaches, its close recorded;
 //                                          "hold", one whose attach waits for
@@ -101,10 +103,13 @@
 //                                          answer once it is closing its
 //                                          browser, the grace on the clock
 //   {"op":"stopped"}                       answer once it has
+//   {"op":"cut","job":J,"text":T}          the supervisor cuts off the calls
+//                                          in flight on J's model connection
+//                                          with T
 //   {"op":"events"}                        the supervisor's state and events
 //   {"op":"reject"}                        raise a rejection nobody handles
 //   {"op":"fence","boundary":B,"text":T}   T fenced as a page's words under B
-//   {"op":"edit","from":F,"message":M,"boundary":B}
+//   {"op":"edit","from":F,"message":M,"boundary":B,"gate":G}
 //                                          what one model connection's edits
 //                                          make of M from F ("model" or
 //                                          "server"): the lines toward the
@@ -112,8 +117,22 @@
 //                                          server, a refusal, and its table
 //                                          of tools/call in flight after it;
 //                                          the connection is the probe's one,
-//                                          drawn at its first edit with B
+//                                          drawn at its first edit with B,
+//                                          what attaches answering a call G,
+//                                          or nothing with G unset; and each
+//                                          count of the calls in flight it
+//                                          told what attaches, in order
+//   {"op":"edit_cut","text":T}             that connection's calls in flight
+//                                          cut off with T, answered as edit
 //   {"op":"edit_closed"}                   that connection closed: its table
+//   {"op":"sdk_cut","tree":T,"text":W}     a model connection's edits before
+//                                          a server of the MCP SDK installed
+//                                          tree T's server is built on, each
+//                                          of whose calls runs until the probe
+//                                          lets it go: a call cut off with W
+//                                          while it runs, then let go, and a
+//                                          call after it: each line toward the
+//                                          model, and the edits' events
 //   {"op":"tools","launch":L}              the tools the pinned server lists
 //                                          under launch.json L's config, no
 //                                          edit between
@@ -245,6 +264,43 @@
 //                                          polls are answered in turn, N of
 //                                          them: how many it asked, and the
 //                                          most in flight at once
+//   {"op":"relay_hold","answers":A,"breaks":B,"down":D,"until":U}
+//                                          a relay on the probe's clock, its
+//                                          backoff unjittered, whose polls are
+//                                          answered A in turn, each {after,
+//                                          hold, cursor, commands, hub,
+//                                          status, code}: after that many ms,
+//                                          200 of hub (default "probe") at its
+//                                          turn's level, stating hold, and
+//                                          cursor and commands where given, or
+//                                          status refusing it with code, the
+//                                          rest never; its stand-in
+//                                          supervisor's link closed at each
+//                                          of B's times, each next one
+//                                          answering its hello at once, but
+//                                          closed unanswered where it begins
+//                                          within one of D's [from, to)
+//                                          spans; until U ms on: each poll's
+//                                          time and query, and every record
+//                                          the relay handed a supervisor, in
+//                                          order, each with its link and time
+// A person's control's (internal/browser/boxhelper/control), on the box's
+// config:
+//   {"op":"hold","call":C,"args":A}        C "new" makes a hold on the probe's
+//                                          clock under the box's bounds, its
+//                                          cuts, ends and log kept; any other
+//                                          C is that method of it called with
+//                                          A: what it answered, the hold as
+//                                          the state reports it, and every
+//                                          cut, end and log entry so far
+//   {"op":"control","call":C,"args":A}     C "new" makes the control
+//                                          (control.mjs) on the probe's clock
+//                                          under the box's control and words,
+//                                          its cuts and log kept; "gate" and
+//                                          "flown" are its gate and onFlight
+//                                          hooks, and any other C that method
+//                                          of it, called with A: answered as
+//                                          the hold op is
 // Each screen op answers what the screen did so far, in order, each by the
 // probe's own word for it, so a case spells no DevTools method: a session
 // told metrics, captured (a capture), started {params} (the screencast),
@@ -302,6 +358,8 @@ const { attachment: liveView } = await module("live.mjs")
 const { Relay } = await module("relay.mjs")
 const { dialer } = await module("dial.mjs")
 const { record: recordOf } = await module("frames.mjs")
+const { Hold } = await module("hold.mjs")
+const { control } = await module("control.mjs")
 
 const answer = (fields) => process.stdout.write(JSON.stringify(fields) + "\n")
 
@@ -461,6 +519,14 @@ const refused = (err) => ({ reason: err.reason, cause: err.cause, detail: err.de
 
 let supervisor
 let edits
+// holding is the hold op's hold, with every cut it asked, end it told and
+// entry it logged; controlling is the control op's control, likewise.
+let holding
+let controlling
+// gateSays is what the edit op's stand-in gate answers its next call, and
+// flights each count of the calls in flight the probe's edits told it.
+let gateSays
+const flights = []
 const events = []
 const reports = []
 const logged = new Set() // each called with every event as it is logged
@@ -512,6 +578,14 @@ const attachments = {
       return { onLaunched: throws, onState: rejects, onModel: throws, onTabs: rejects, close: throws }
     },
   },
+  gate_throws: {
+    attach() {
+      const throws = () => {
+        throw new Error("a hook of the gate's that throws")
+      }
+      return { gate: throws, onFlight: throws }
+    },
+  },
   stop: {
     attach(s) {
       void s.stop()
@@ -551,6 +625,50 @@ async function listed(createConnection, config) {
   const answer = await ask(2, "tools/list", {})
   await server.close()
   return answer.result.tools
+}
+
+// cutBeforePinned is the sdk_cut op: a model connection's edits before a
+// server of the SDK the installed tree at dir builds its server on, over a
+// transport of the probe's own, the server's one handler the probe's, each
+// call running until its gate opens. Call 2 is cut off with text while it
+// runs, its gate opened once the cut's cancel has reached the server, and
+// call 3 follows: {toModel, events}, each line toward the model and every
+// event the edits logged, a late answer they drop among them.
+async function cutBeforePinned(dir, text) {
+  const { Server, CallToolRequestSchema } = tree.load(dir).require("playwright-core/lib/utilsBundle")
+  const server = new Server({ name: "probe", version: "1" }, { capabilities: { tools: {} } })
+  const runs = new Map()
+  server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
+    const run = gate()
+    runs.set(extra.requestId, run)
+    return run.opened.then(() => ({ content: [{ type: "text", text: `call ${extra.requestId} ran` }] }))
+  })
+  const toModel = []
+  const logged = []
+  const edits = new Edits({ log: (kind, fields = {}) => logged.push({ kind, ...fields }) })
+  const transport = { start: async () => {}, close: async () => {} }
+  const hand = (out) => {
+    toModel.push(...out.toModel)
+    for (const m of out.toServer) transport.onmessage(m)
+  }
+  transport.send = async (m) => hand(edits.fromServer(m))
+  await server.connect(transport)
+  const call = (id) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "browser_snapshot", arguments: {} } })
+  hand(edits.fromModel({ jsonrpc: "2.0", id: 1, method: "initialize",
+    params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "probe", version: "1" } } }))
+  hand(edits.fromModel({ jsonrpc: "2.0", method: "notifications/initialized" }))
+  hand(edits.fromModel(call(2)))
+  await settledChains()
+  hand(edits.cut(text))
+  await settledChains()
+  runs.get(2)?.open()
+  await settledChains()
+  hand(edits.fromModel(call(3)))
+  await settledChains()
+  runs.get(3)?.open()
+  await settledChains()
+  await server.close()
+  return { toModel, events: logged }
 }
 
 // settled answers once the supervisor's state is one of states.
@@ -1192,6 +1310,67 @@ const commands = {
     await settledChains()
     return { stayed, gone, bye: told.find((m) => m.t === "bye")?.at ?? null }
   },
+  async relay_hold({ answers, breaks, down, until }) {
+    const config = await readConfig(folder)
+    const start = clock.now()
+    const polls = []
+    const records = []
+    let links = 0
+    let current
+    // connect is the stand-in supervisor's side of each link the relay
+    // opens: each record kept whole, and the hello answered at once.
+    const connect = () => {
+      const link = ++links
+      const sock = new EventEmitter()
+      sock.destroyed = false
+      sock.write = (bytes) => {
+        const header = JSON.parse(bytes.subarray(4, 4 + bytes.readUInt32BE(0)).toString("utf8"))
+        records.push({ ...header, link, at: clock.now() - start })
+        return true
+      }
+      sock.destroy = () => {
+        if (sock.destroyed) return
+        sock.destroyed = true
+        sock.emit("close")
+      }
+      sock.end = (done) => {
+        sock.destroy()
+        done?.()
+      }
+      const since = clock.now() - start
+      const unanswered = (down ?? []).some(([from, to]) => since >= from && since < to)
+      queueMicrotask(() => {
+        if (unanswered) return sock.destroy()
+        sock.emit("connect")
+        sock.emit("data", recordOf({ t: "hello", v: 1, helper: config.helper, boot: "0123456789abcdef", chromium: {} }))
+      })
+      current = sock
+      return sock
+    }
+    const request = (url) => {
+      const u = new URL(url)
+      if (u.pathname.split("/").pop() !== "poll") return never()
+      const turn = polls.length
+      polls.push({ at: clock.now() - start, query: u.search.slice(1) })
+      if (turn >= answers.length) return never()
+      const { after = 0, hold, cursor, commands, hub = "probe", status = 200, code = "" } = answers[turn]
+      const said = { v: 1, hub, level: turn + 1, watch: { on: false, fps: 2 }, hold }
+      if (cursor !== undefined) said.cursor = cursor
+      if (commands !== undefined) said.commands = commands
+      const body = Buffer.from(JSON.stringify(status === 200 ? said : { error: code }))
+      return new Promise((resolve) => clock.setTimeout(() => resolve({ status, body }), after))
+    }
+    const relay = new Relay({
+      config,
+      wiring: { url: "http://127.0.0.1:1/mcp/crewlet_rt1.probe/browser", job: "0a1b2c3d-0000-4000-8000-00000000000a" },
+      socket: path.join(folder, "relay.sock"),
+      io: { clock, log: () => {}, exit: () => {}, ppid: () => 4242, connect, request, random: () => 0.5 },
+    })
+    for (const at of breaks ?? []) clock.setTimeout(() => current.destroy(), at)
+    relay.start()
+    await untilDone(() => clock.now() >= start + until)
+    return { polls, records }
+  },
   async install({ folder, fail, abort }) {
     const pids = []
     const caller = new AbortController()
@@ -1390,14 +1569,77 @@ const commands = {
   fence({ boundary, text }) {
     return { fenced: fence(boundary, text) }
   },
-  edit({ from, message, boundary }) {
-    edits ??= new Edits({ boundary, log: (kind, fields = {}) => events.push({ kind, ...fields }) })
+  edit({ from, message, boundary, gate }) {
+    edits ??= new Edits({
+      boundary,
+      log: (kind, fields = {}) => events.push({ kind, ...fields }),
+      gate: () => gateSays,
+      onFlight: (n) => flights.push(n),
+    })
+    gateSays = gate
     const out = from === "model" ? edits.fromModel(message) : edits.fromServer(message)
-    return { ...out, in_flight: edits.inFlight, events }
+    return { ...out, in_flight: edits.inFlight, flights, events }
+  },
+  edit_cut({ text }) {
+    return { ...edits.cut(text), in_flight: edits.inFlight, flights, events }
   },
   edit_closed() {
     edits.closed()
-    return { in_flight: edits.inFlight }
+    return { in_flight: edits.inFlight, flights }
+  },
+  sdk_cut({ tree: dir, text }) {
+    return cutBeforePinned(dir, text)
+  },
+  cut({ job, text }) {
+    supervisor.cut(job, text)
+    return supervised()
+  },
+  async hold({ call, args }) {
+    if (call === "new") {
+      const config = await readConfig(folder)
+      const h = { cuts: [], ends: [], logged: [] }
+      h.hold = new Hold({
+        clock,
+        log: (kind, fields = {}) => h.logged.push({ kind, ...fields, at: clock.now() }),
+        bounds: config.control,
+        cut: (job, text) => h.cuts.push({ job, text, at: clock.now() }),
+        changed: () => {},
+        over: (job, epoch, lost) => h.ends.push({ job, epoch, lost, at: clock.now() }),
+      })
+      holding = h
+    }
+    const answered = call === "new" ? undefined : holding.hold[call](...args)
+    return {
+      answered: answered ?? null,
+      hold: holding.hold.state() ?? null,
+      cuts: holding.cuts,
+      ends: holding.ends,
+      logged: holding.logged,
+    }
+  },
+  async control({ call, args }) {
+    if (call === "new") {
+      const config = await readConfig(folder)
+      const c = { cuts: [], logged: [] }
+      const s = {
+        clock,
+        io: { log: (kind, fields = {}) => c.logged.push({ kind, ...fields, at: clock.now() }) },
+        launch: { control: config.control, words: config.words },
+        cut: (job, text) => c.cuts.push({ job, text, at: clock.now() }),
+      }
+      c.control = control(s, { changed: () => {} })
+      controlling = c
+    }
+    const target = controlling.control
+    const hooks = target.hooks()
+    const calls = { gate: hooks.gate, flown: hooks.onFlight }
+    const answered = call === "new" ? undefined : (calls[call] ?? target[call].bind(target))(...args)
+    return {
+      answered: answered ?? null,
+      hold: target.fields().hold ?? null,
+      cuts: controlling.cuts,
+      logged: controlling.logged,
+    }
   },
   async tools({ launch }) {
     const l = JSON.parse(await fsp.readFile(launch, "utf8"))

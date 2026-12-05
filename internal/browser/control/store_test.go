@@ -269,7 +269,7 @@ func open(t *testing.T, c *Controls, launch uuid.UUID) *opened {
 // answer that is no hold at all.
 func holdOf(t *testing.T, j *opened) *browser.Hold {
 	t.Helper()
-	p, err := j.Poll()
+	p, err := j.Poll(0, browser.MaxPollAnswerBytes)
 	if err != nil {
 		t.Fatalf("the job's poll answers %v, want what it read", err)
 	}

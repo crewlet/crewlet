@@ -83,18 +83,18 @@
 // # The held poll and the watch
 //
 // A relay holds one poll at a time, naming the hub it last heard and the level
-// of its last answer ([browser.PollQuery]). A poll naming another hub, or a
-// level below the hub's, is answered at once; any other is held until the
-// level moves. One poll is held a job: a newer one answers the held one, which
-// is the answer a box that opened polls without limit gets, so it holds no
-// more than one goroutine and relay stream on two nodes. The level rises with
-// every change of whether anybody watches, so an answer lost on its way to
-// the box is made good by the next poll, which names the level it last read.
-// A person's hold on the browser is its job's control's
-// (internal/browser/control), which the hub asks what each answer carries of
-// it: a hub given one answers no poll until it has read the lease, and its
-// level rises too whenever the control says the hold moved. Its close tells
-// the control whether the run is over.
+// of its last answer ([browser.PollQuery]). A poll naming another hub, a level
+// below the hub's, or an after commands wait past, is answered at once; any
+// other is held until the level moves. One poll is held a job: a newer one
+// answers the held one, which is the answer a box that opened polls without
+// limit gets, so it holds no more than one goroutine and relay stream on two
+// nodes. The level rises with every change of whether anybody watches, so an
+// answer lost on its way to the box is made good by the next poll, which names
+// the level it last read. A person's hold on the browser is its job's
+// control's (internal/browser/control), which the hub asks what each answer
+// carries of it: a hub given one answers no poll until it has read the lease,
+// and its level rises too whenever the control says that answer moved. Its
+// close tells the control whether the run is over.
 //
 // Whether anybody watches is a lease a viewer's node renews ([Hub.Watch]),
 // naming the people watching from it: each lives [WatchLapse] past its

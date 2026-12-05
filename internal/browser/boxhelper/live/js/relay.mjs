@@ -2,16 +2,18 @@
 // reads its run's route from the wiring file, says its job's hello on
 // relay.sock, and carries the box's frames, state and check-ins to the run's
 // bridge, directly, holding one poll whose answer says whether anybody
-// watches. Each answer is read as the contract says: retried, dropped, or the
-// relay's end. It leaves on TERM within term_ms, once its parent script is
-// gone, or once the bridge says its token or its browser is gone.
+// watches, what hold of a person's the supervisor is to keep, and what its
+// hub queued for the box, which the relay hands on in order. Each answer is
+// read as the contract says: retried, dropped, or the relay's end. It
+// leaves on TERM within term_ms, once its parent script is gone, or once the
+// bridge says its token or its browser is gone.
 // internal/browser/boxhelper/live's package doc carries the argument.
 
 import fs from "node:fs"
 import net from "node:net"
 import path from "node:path"
 
-import { RELAY_SOCKET, isObject, readConfig, realClock } from "./common.mjs"
+import { RELAY_SOCKET, WORD_MAX, isObject, readConfig, realClock } from "./common.mjs"
 import { Failed, dialer } from "./dial.mjs"
 import { FROM_SUPERVISOR, Reader, Refused, VERSION, Writer } from "./frames.mjs"
 
@@ -105,7 +107,7 @@ function route(url) {
 // errorCode is what of an error the log may carry: its code, never its
 // message, which may hold the route and so the token.
 export function errorCode(err) {
-  return typeof err?.code === "string" ? err.code.slice(0, 64) : String(err?.name ?? "error").slice(0, 64)
+  return typeof err?.code === "string" ? err.code.slice(0, WORD_MAX) : String(err?.name ?? "error").slice(0, WORD_MAX)
 }
 
 // fileLog is the relay's log on stderr, which the job script appends to
@@ -149,6 +151,20 @@ export class Relay {
     this.watch = undefined
     this.toldWatch = undefined
     this.refusedRate = undefined
+    // held is the hold record of the newest answer, handed on with each one
+    // and restated after each hello, and heldAt when that answer came.
+    this.held = undefined
+    this.heldAt = undefined
+    // cursor is the cursor the hub the relay names last gave it and the
+    // relay handed every command up to on, undefined while it holds none;
+    // unhanded is the newest answer's records no link took, {hub, records,
+    // cursor}, handed on at the next hello; unread is each kind of command
+    // this build does not read that the hub sent, logged once a hub; and
+    // waitingLink is told at each hello.
+    this.cursor = undefined
+    this.unhanded = undefined
+    this.unread = new Set()
+    this.waitingLink = new Set()
     this.answering = false
     this.absentSince = io.clock.now()
     this.state = new Slot(this, "state")
@@ -203,12 +219,19 @@ export class Relay {
   }
 
   // linked is the supervisor's answer to the hello: the relay restates its
-  // watch, and the supervisor its state and check-in.
+  // watch, then its hold with the records no link took, in an answer's
+  // order, and the supervisor its state and check-in; a poll waiting for a
+  // link to hand its commands on asks again. The records' cursor is taken
+  // only where they are of the hub the relay names.
   linked() {
     this.linkAttempt = 0
     this.answering = true
     this.toldWatch = undefined
     if (this.watch !== undefined) this.tellWatch(this.watch)
+    const unhanded = this.unhanded
+    this.unhanded = undefined
+    this.hand(unhanded?.records ?? [], unhanded?.hub === this.hub ? unhanded.cursor : undefined)
+    for (const waiting of [...this.waitingLink]) waiting()
   }
 
   // unlinked is the supervisor's socket gone: the relay reports none
@@ -246,19 +269,31 @@ export class Relay {
   }
 
   // poll holds one poll at a time: a 200's hub and level are named by the
-  // next, its watch handed on where its rate is one the settings name; a new
-  // hub, the first included, has the newest state and check-in posted again,
-  // each unless that hub answered its post.
+  // next, and after only where the relay holds a cursor of the hub it names,
+  // since a hub of an older build refuses a parameter it does not declare; a
+  // poll naming after refused so drops the cursor and asks again without it,
+  // at the backoff's pace, which a seat moved to such a hub meets. With an
+  // answer's commands no supervisor took, the poll is asked again once one
+  // has answered a hello, or at the backoff's pace. A new hub, the first
+  // included, has the newest state and check-in posted again, each unless
+  // that hub answered its post.
   async poll() {
     let attempt = 0
     while (!this.leaving) {
-      const query = `hub=${encodeURIComponent(this.hub)}&level=${this.level}`
+      const after = this.cursor
+      let query = `hub=${encodeURIComponent(this.hub)}&level=${this.level}`
+      if (after !== undefined) query += `&after=${after}`
       const answer = await this.send("poll", "GET", { query, bound: this.bounds.poll_give_up_ms })
       if (this.leaving) return
       if (answer.status === 200) {
         const read = this.pollAnswer(answer.body)
-        if (read !== undefined) {
+        if (read?.handed === true) {
           attempt = 0
+          continue
+        }
+        if (read !== undefined) {
+          attempt += 1
+          await this.linkedOr(this.retryWait(attempt, undefined))
           continue
         }
         this.log("poll_unread", {})
@@ -267,14 +302,20 @@ export class Relay {
       } else if (answer.verdict === "gave_up") {
         attempt = 0
         continue
+      } else if (answer.status === 400 && after !== undefined && codeOf(answer.body) === "invalid_query") {
+        this.cursor = undefined
+        this.log("after_refused", {})
       }
       attempt += 1
       await this.wait(this.retryWait(attempt, answer.retryAfter))
     }
   }
 
-  // pollAnswer takes a poll's 200, or answers undefined for one it cannot
-  // read.
+  // pollAnswer takes a poll's 200, answering whether its commands were
+  // handed on, or undefined for one it cannot read: after its watch, its
+  // hold and commands, as hand orders them. With no link that answered its
+  // hello, they wait for the next, which hands them on in that order; the
+  // cursor moves once the commands are all written.
   pollAnswer(body) {
     let a
     try {
@@ -283,11 +324,17 @@ export class Relay {
       return undefined
     }
     const w = a?.watch
+    const held = isObject(a) ? this.holdOf(a.hold) : undefined
+    const queued = isObject(a) ? commandsOf(a) : undefined
     if (!isObject(a) || typeof a.hub !== "string" || !Number.isInteger(a.level) || a.level < 0 || !isObject(w) ||
-      typeof w.on !== "boolean" || !Number.isInteger(w.fps)) {
+      typeof w.on !== "boolean" || !Number.isInteger(w.fps) || held === undefined || queued === undefined) {
       return undefined
     }
     const newHub = a.hub !== this.hub
+    if (newHub) {
+      this.cursor = undefined
+      this.unread = new Set()
+    }
     this.hub = a.hub
     this.level = a.level
     const rates = [this.config.frames.watch_fps]
@@ -299,11 +346,88 @@ export class Relay {
       this.watch = watch
       if (this.toldWatch?.on !== watch.on || this.toldWatch?.fps !== watch.fps) this.tellWatch(watch)
     }
+    this.held = held
+    this.heldAt = this.clock.now()
+    const records = this.recordsOf(queued.commands)
+    const handed = records.length === 0 || this.link?.hello === true
+    if (handed) this.hand(records, queued.cursor)
+    else this.unhanded = { hub: a.hub, records, cursor: queued.cursor }
     if (newHub) {
       this.state.restate()
       this.checkin.restate()
     }
-    return a
+    return { handed }
+  }
+
+  // hand hands the supervisor the newest hold and records, on a link that
+  // answered its hello: a hold that places or renews one first, then the
+  // records in order, then a hold of epoch 0 where the newest answer states
+  // none, so an end reaches the box in the engine's words before the hold
+  // that carried none is let go; then the cursor moves to cursor, if given.
+  hand(records, cursor) {
+    const releases = this.held?.epoch === 0
+    if (!releases) this.tellHold()
+    for (const r of records) this.link.send(r)
+    if (releases) this.tellHold()
+    if (cursor !== undefined) this.cursor = Math.max(this.cursor ?? 0, cursor)
+  }
+
+  // recordsOf is the records commands are handed on as, in their order: each
+  // of a kind this build reads, past the cursor, where one at or below it is
+  // a repeat; a kind it does not read is logged once a hub and handed on to
+  // nothing, so a newer hub's command never ends the supervisor's link.
+  recordsOf(commands) {
+    const out = []
+    for (const c of commands) {
+      if (c.seq <= (this.cursor ?? 0)) continue
+      if (c.kind === "ended") {
+        out.push({ t: "ended", v: VERSION, epoch: c.epoch, words: c.words })
+      } else if (!this.unread.has(c.kind)) {
+        this.unread.add(c.kind)
+        this.log("command_unread", { kind: c.kind.slice(0, WORD_MAX) })
+      }
+    }
+    return out
+  }
+
+  // linkedOr resolves at the next hello the supervisor answers, or after ms
+  // on the relay's clock, whichever comes first.
+  linkedOr(ms) {
+    return new Promise((resolve) => {
+      let timer
+      const done = () => {
+        this.clock.clearTimeout(timer)
+        this.waitingLink.delete(done)
+        resolve()
+      }
+      timer = this.clock.setTimeout(done, ms)
+      this.waitingLink.add(done)
+    })
+  }
+
+  // holdOf is the record an answer's hold is handed on as: the hold, or a
+  // hold of epoch 0 where the answer states none, as a hub of an older build
+  // states none; undefined for one that is no hold of this relay's job,
+  // which leaves the answer unread. The supervisor holds it to its bounds.
+  holdOf(hold) {
+    if (hold === undefined || hold === null) return { t: "hold", v: VERSION, epoch: 0 }
+    if (!isObject(hold) || hold.job !== this.wiring.job) return undefined
+    const { job, epoch, ttl_ms, refusal, cut, lost } = hold
+    return { t: "hold", v: VERSION, job, epoch, ttl_ms, refusal, cut, lost }
+  }
+
+  // tellHold hands the supervisor the newest hold, once it has answered the
+  // hello: a link not yet answered is told after it is. Its time to live is
+  // what is left of the answer's since it came (a clock set back takes none
+  // off), and with none left it is not told: restated after a hello, a hold
+  // lives no longer than its hub said. One whose time to live is no positive
+  // integer goes as it came, for the supervisor to refuse.
+  tellHold() {
+    if (this.held === undefined || this.link?.hello !== true) return
+    const ttl = this.held.ttl_ms
+    if (!Number.isInteger(ttl) || ttl < 1) return void this.link.send(this.held)
+    const left = ttl - Math.max(0, this.clock.now() - this.heldAt)
+    if (left > 0) this.link.send({ ...this.held, ttl_ms: left })
   }
 
   // postFrame posts a frame the supervisor sent on link, its header the
@@ -406,11 +530,28 @@ export class Relay {
   }
 }
 
+// commandsOf is an answer's cursor and commands as this build reads them:
+// none of either from a hub of an older build, which names neither; else a
+// cursor of 0 or more and commands each of a seq above the last and a kind,
+// none past the cursor; undefined for any other, which leaves the answer
+// unread.
+function commandsOf(a) {
+  if (!Object.hasOwn(a, "cursor") && !Object.hasOwn(a, "commands")) return { cursor: undefined, commands: [] }
+  const { cursor, commands } = a
+  if (!Number.isInteger(cursor) || cursor < 0 || !Array.isArray(commands)) return undefined
+  let last = 0
+  for (const c of commands) {
+    if (!isObject(c) || !Number.isInteger(c.seq) || c.seq <= last || typeof c.kind !== "string") return undefined
+    last = c.seq
+  }
+  return last > cursor ? undefined : { cursor, commands }
+}
+
 // codeOf is the code a refusal's body names, as the bridge writes it, or "".
 function codeOf(body) {
   try {
     const parsed = JSON.parse(body.toString("utf8"))
-    return typeof parsed?.error === "string" ? parsed.error.slice(0, 64) : ""
+    return typeof parsed?.error === "string" ? parsed.error.slice(0, WORD_MAX) : ""
   } catch {
     return ""
   }
@@ -548,7 +689,7 @@ class Link {
     const relay = this.relay
     if (!this.hello) {
       if (header.t === "refused") {
-        relay.log("hello_refused", { reason: String(header.reason).slice(0, 64) })
+        relay.log("hello_refused", { reason: String(header.reason).slice(0, WORD_MAX) })
         if (header.reason === "helper_mismatch") {
           relay.leaving = true
           return relay.io.exit(UNAVAILABLE)

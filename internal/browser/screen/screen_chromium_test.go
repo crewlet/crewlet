@@ -20,11 +20,14 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/httprelay"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -54,12 +57,13 @@ type heard struct {
 // heardHub is a real hub as its bridge serves it, handing the case every post
 // the hub read and every poll, in the order they came, whatever the hub
 // answered: what the box sent across the bridge, which the hub keeps no more of
-// than its newest.
+// than its newest; and every answer it gave a poll.
 type heardHub struct {
 	*screen.Hub
-	mu   sync.Mutex
-	all  []heard
-	came chan struct{}
+	mu       sync.Mutex
+	all      []heard
+	answered []browser.PollAnswer
+	came     chan struct{}
 }
 
 func (h *heardHub) hear(e heard) {
@@ -103,7 +107,43 @@ func (h *heardHub) heardBody(verb string, read func() ([]byte, error)) func() ([
 
 func (h *heardHub) Poll(ctx context.Context, q browser.PollQuery) (browser.PollAnswer, <-chan struct{}, error) {
 	h.hear(heard{verb: "poll", query: q})
-	return h.Hub.Poll(ctx, q)
+	answer, moved, err := h.Hub.Poll(ctx, q)
+	if err == nil && moved == nil {
+		h.answer(answer)
+	}
+	return answer, moved, err
+}
+
+func (h *heardHub) Answer(q browser.PollQuery) (browser.PollAnswer, error) {
+	answer, err := h.Hub.Answer(q)
+	if err == nil {
+		h.answer(answer)
+	}
+	return answer, err
+}
+
+// answer keeps an answer the hub gave a poll.
+func (h *heardHub) answer(a browser.PollAnswer) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.answered = append(h.answered, a)
+}
+
+// ended is the words of the ended of epoch an answer the hub gave carried,
+// failing t on none.
+func (h *heardHub) ended(t *testing.T, epoch int64) string {
+	t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, a := range h.answered {
+		for _, c := range a.Commands {
+			if c.Kind == browser.CommandEnded && c.Epoch == epoch {
+				return c.Words
+			}
+		}
+	}
+	t.Fatalf("no answer the hub gave carried an ended of epoch %d", epoch)
+	return ""
 }
 
 // polledAt holds for the relay's poll of h at level, the level of the answer it
@@ -366,7 +406,7 @@ func TestTheBoxsScreenReachesTheHubOnlyWhileWatched(t *testing.T) {
 		if err = hub.Unwatch("node-a", 2); err != nil {
 			t.Fatal(err)
 		}
-		if a, err := hub.Answer(); err != nil || a.Level != 2 || a.Watch.On {
+		if a, err := hub.Answer(browser.PollQuery{}); err != nil || a.Level != 2 || a.Watch.On {
 			t.Fatalf("right after Unwatch the hub answers %+v (%v), want level 2 with nobody watching", a, err)
 		}
 		_, at = hub.next(t, "the relay's poll at the level that stopped its screen", at, polledAt(hub, 2))
@@ -504,7 +544,7 @@ func TestTheBoxsScreenReachesAPersonsStreamAcrossTheFleet(t *testing.T) {
 		// and its relay polls at the level that stopped its screen.
 		stream.Close()
 		followers.Close(t.Context())
-		answer, err := raw.Answer()
+		answer, err := raw.Answer(browser.PollQuery{})
 		if err != nil || answer.Watch.On {
 			t.Fatalf("once the follower of the closed stream ended the hub answers %+v (%v), want nobody "+
 				"watching", answer, err)
@@ -520,5 +560,161 @@ func TestTheBoxsScreenReachesAPersonsStreamAcrossTheFleet(t *testing.T) {
 		next(t, "a frame of the burst's last colour", stream, func(r screen.Record) bool {
 			return r.Frame != nil && shows(t, heard{meta: *r.Frame, jpeg: r.JPEG}, magenta)
 		})
+	})
+}
+
+// crossHolding is a box of one pin whose model is on a held page, its job's
+// hub asking a control of the job's lease on the memory twin (S4's class),
+// the real bridge's routes over the hub, and the job's real relay.
+type crossHolding struct {
+	page   *boxhelpertest.HeldPage
+	model  *boxhelpertest.MCP
+	hub    *heardHub
+	leases *coordmemory.Backend
+	launch uuid.UUID
+	seen   int
+}
+
+// crossHold stands a crossHolding up for env, its box as o differs from the
+// engine's, once the relay has polled the hub.
+func crossHold(t *testing.T, env boxhelpertest.Env, o boxhelpertest.Options) *crossHolding {
+	t.Helper()
+	c := &crossHolding{page: boxhelpertest.NewHeldPage(t), leases: coordmemory.New(), launch: uuid.MustParse(crossJob)}
+	box := boxhelpertest.Start(t, env, o)
+	if got := box.Ensure(t); got.Verdict != browser.EnsureReady {
+		t.Fatalf("ensure answered %+v", got)
+	}
+	c.model = box.MCP(t, crossJob)
+	c.model.Initialize("2025-11-25", map[string]any{})
+	if r := c.model.Call("browser_navigate", map[string]any{"url": c.page.URL()}); r.Error != nil || r.IsError {
+		t.Fatalf("the first navigate was answered %+v %q", r.Error, r.Text())
+	}
+	controls, err := control.NewControls(t.Context(), c.leases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { controls.Close(context.WithoutCancel(t.Context())) })
+	ctl, err := controls.Open(control.JobOptions{Launch: c.launch, Turn: "run-1", Seat: "dev",
+		Boundary: provenance.NewBoundary()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := screen.NewHub(screen.HubOptions{Launch: c.launch, Turn: "run-1", Seat: "dev", Serving: true,
+		Limits: screen.NewLimits(nil), Publisher: quietPublisher(t), Control: ctl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { raw.Close(false) })
+	c.hub = &heardHub{Hub: raw, came: make(chan struct{}, 1)}
+	routes, _, _ := bridged(t, c.hub)
+	relay := box.Relay(t, routes, crossJob)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("the relay's log:\n%s", relay.LogText())
+		}
+	})
+	_, c.seen = c.hub.next(t, "the relay's first poll", 0, func(h heard) bool { return h.verb == "poll" })
+	return c
+}
+
+// take is a person's take of the job's browser on the twin, jane holding it,
+// and its owner and epoch.
+func (c *crossHolding) take(t *testing.T) (coord.BrowserControlOwner, int64) {
+	t.Helper()
+	owner := coord.BrowserControlOwner{Person: uuid.New(), Credential: iam.SessionName(uuid.NewString()),
+		Take: uuid.New()}
+	taken, _, err := c.leases.TakeBrowserControl(t.Context(), coord.BrowserControlTake{Launch: c.launch,
+		Turn: uuid.New(), Seat: uuid.New(), Owner: owner, Holder: coord.BrowserControlHolder{Seat: "jane"}},
+		coord.BrowserControlTTL)
+	if err != nil {
+		t.Fatalf("the take on the twin: %v", err)
+	}
+	return owner, taken.Current.Epoch
+}
+
+// boxSays waits for the next state the box sent its hub reporting the job's
+// hold at epoch in phase, or none where phase is empty.
+func (c *crossHolding) boxSays(t *testing.T, what string, epoch int64, phase browser.HoldPhase) {
+	t.Helper()
+	_, c.seen = c.hub.next(t, what, c.seen, func(h heard) bool {
+		var s browser.State
+		if h.verb != "state" || json.Unmarshal(h.body, &s) != nil {
+			return false
+		}
+		if phase == "" {
+			return s.Hold == nil
+		}
+		return s.Hold != nil && *s.Hold == browser.StateHold{Job: crossJob, Epoch: epoch, Phase: phase}
+	})
+}
+
+// stated is the hold the hub answers its relay's polls with now.
+func (c *crossHolding) stated(t *testing.T) browser.Hold {
+	t.Helper()
+	answer, err := c.hub.Answer(browser.PollQuery{})
+	if err != nil || answer.Hold == nil {
+		t.Fatalf("the hub answers %+v (%v), want a hold stated", answer, err)
+	}
+	return *answer.Hold
+}
+
+// A TAKEN BROWSER HOLDS THE AGENT OFF AND TELLS IT ONCE ACROSS THE WIRE: the
+// real supervisor and relay, the real bridge over a hub asking the job's
+// control of the lease on the memory twin. A take while the model's call
+// awaits its page arms the box until that call returns, its answer whole, then
+// holds; a call while held gets the hub's refusal byte for byte; the lease
+// ended, the next call is refused once with the hub's words for that end and
+// the closing words, byte for byte, and the one after runs. With the arming
+// bound shortened, a call that never returns gets the hub's cut. Both pins,
+// each with its Node.
+//
+// Mutations, each red: hand no hold, or no ended, on; refuse nothing while
+// held; cut no call at the arming bound; skip deny-once.
+func TestATakenBrowserHoldsTheAgentOffAndTellsItOnceAcrossTheWire(t *testing.T) {
+	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
+		c := crossHold(t, env, boxhelpertest.Options{})
+		running := c.model.Begin("browser_evaluate", map[string]any{"function": c.page.Await("taken")})
+		c.page.Arrived("taken")
+		owner, epoch := c.take(t)
+		c.boxSays(t, "the box arming over the running call", epoch, browser.HoldArming)
+		c.page.Release("taken")
+		if r := running.Await(); r.Error != nil || r.IsError || !strings.Contains(r.Text(), "released taken") {
+			t.Errorf("the call running at the take was answered %+v %q, want its own result", r.Error, r.Text())
+		}
+		c.boxSays(t, "the box holding once the call returned", epoch, browser.HoldHeld)
+		refusal := c.stated(t).Refusal
+		if r := c.model.Call("browser_snapshot", nil); r.Error != nil || !r.IsError || r.Text() != refusal ||
+			!strings.Contains(refusal, "jane") {
+			t.Errorf("a call while held was answered %+v %q, want an error of the hub's refusal %q naming jane",
+				r.Error, r.Text(), refusal)
+		}
+		if _, ended, err := c.leases.EndBrowserControl(t.Context(), c.launch, owner, epoch,
+			coord.ControlReleased); err != nil || !ended {
+			t.Fatalf("release the control on the twin: %v, %v", ended, err)
+		}
+		c.boxSays(t, "the box letting go once the lease ended", 0, "")
+		words := c.hub.ended(t, epoch)
+		if !strings.Contains(words, "jane") || !strings.HasSuffix(words, ", and let it go.") {
+			t.Errorf("the hub worded the end %q, want jane's release", words)
+		}
+		if r := c.model.Call("browser_snapshot", nil); r.Error != nil || !r.IsError ||
+			r.Text() != words+"\n\n"+browser.ClosingWords {
+			t.Errorf("the first call once the lease ended was answered %+v %q, want an error of the hub's words "+
+				"for the end, then the closing words", r.Error, r.Text())
+		}
+		if r := c.model.Call("browser_snapshot", nil); r.Error != nil || r.IsError {
+			t.Errorf("the call after it was answered %+v %q, want it run", r.Error, r.Text())
+		}
+
+		short := crossHold(t, env, boxhelpertest.Options{Config: map[string]any{
+			"control": map[string]any{"arm_limit_ms": 1500}}})
+		stuck := short.model.Begin("browser_evaluate", map[string]any{"function": short.page.Await("never")})
+		short.page.Arrived("never")
+		_, epoch = short.take(t)
+		if r := stuck.Await(); r.Error != nil || !r.IsError || r.Text() != short.stated(t).Cut {
+			t.Errorf("a call running at the arming bound was answered %+v %q, want an error of the hub's cut",
+				r.Error, r.Text())
+		}
+		short.boxSays(t, "the box holding once the bound cut the call off", epoch, browser.HoldHeld)
 	})
 }

@@ -158,7 +158,7 @@ func TestEveryWatchOfTheClassIsFollowedByAReadOfEveryLaunchItFollows(t *testing.
 		if hold := holdOf(t, before); hold != nil {
 			t.Fatalf("a write no watch heard is already stated: %+v", hold)
 		}
-		if _, err := opening.Poll(); err != nil || s.readsOf(during) == 0 {
+		if _, err := opening.Poll(0, browser.MaxPollAnswerBytes); err != nil || s.readsOf(during) == 0 {
 			t.Errorf("a job opened while the watch is down has not read its lease (%v)", err)
 		}
 		s.up()
@@ -213,14 +213,14 @@ func TestControlsAreBuiltOverAClassAndJobsForALaunchAndAFence(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.Close(context.WithoutCancel(t.Context()))
-		if p, err := j.Poll(); err != nil || p.Hold != nil {
+		if p, err := j.Poll(0, browser.MaxPollAnswerBytes); err != nil || p.Hold != nil {
 			t.Errorf("a job the closed controls closed answers %+v, %v; want no hold", p, err)
 		}
 		if late, err := c.Open(JobOptions{Launch: uuid.New(), Boundary: provenance.NewBoundary()}); !errors.Is(err,
 			ErrClosed) || late != nil {
 			t.Errorf("a job opened on closed controls was answered %v, want %v", err, ErrClosed)
 		}
-		if _, err := j.Poll(); errors.Is(err, browser.ErrHoldUnread) {
+		if _, err := j.Poll(0, browser.MaxPollAnswerBytes); errors.Is(err, browser.ErrHoldUnread) {
 			t.Error("a closed job still holds its hub's polls for a read")
 		}
 	})

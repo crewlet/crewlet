@@ -1,12 +1,13 @@
 // Package control follows a person's control of a seat's browser on the node
-// holding the seat, and tells each job's hub what its box is to hold: the
-// node's one watch of coord's control class ([Controls]) and each job's
-// control ([Job]), which internal/browser/screen's hub asks what each poll's
-// answer carries of the hold and hands what the box says of it. The hub keeps
-// the relay's verbs, the poll and the view, and decides nothing about a
-// person's control; a job reads nothing of the hub but what it is handed, and
-// calls it back only through the wake it is given. The lease class is coord's
-// and the wire internal/browser's. ADR-0191 records the decision.
+// holding the seat, and tells each job's hub what its box is to hold and be
+// told: the node's one watch of coord's control class ([Controls]) and each
+// job's control ([Job]), which internal/browser/screen's hub asks what each
+// poll's answer carries of the hold and its commands, and hands what the box
+// says of it. The hub keeps the relay's verbs, the poll and the view, and
+// decides nothing about a person's control; a job reads nothing of the hub but
+// what it is handed, and calls it back only through the wake it is given. The
+// lease class is coord's and the wire internal/browser's. ADR-0191 records the
+// decision.
 //
 // # One class watch a node
 //
@@ -62,6 +63,30 @@
 // it job_ended for up to a TTL, past which the lease is left to lapse; a seat
 // leaving leaves the lease to the next holder.
 //
+// # The commands
+//
+// A job queues an ended for every end it reads of a tenure it read live, the
+// end's words below (internal/browser's Command), once an epoch, since no
+// later read finds it live again. An end read while the last live read's word
+// holds, as a write the watch hears is, is queued in the move that drops its
+// hold, so the answer releasing the hold carries its words. A lease whose word
+// runs out first, at every lapse, which no write announces, and through an
+// outage, is released unread with none, and its ended follows once a read
+// finds how it ended: by then the box has let the hold go, keeping the end in
+// the hold's own words until the engine's come, and a model told those
+// already is told the engine's too. A tenure that began and ended between two
+// reads held no box, and is told nothing; a run's end has no words.
+//
+// Commands are numbered from 1 a job and wait until a poll's after, the cursor
+// the relay last handed on, passes them; the hub reads a poll naming another
+// hub from the first still waiting. At most [coord.MaxBrowserControlEnds]
+// ended wait, the newest, none refused: the box keeps no more untold. An
+// answer carries every waiting command in order that fits the room its hub
+// leaves within [browser.MaxPollAnswerBytes], what the hold and the cursor add
+// counted, and the first always; no count of its own, since one under the
+// queue's only splits a drain over more round trips. Its cursor is the last
+// carried, or the newest numbered where none waits.
+//
 // # The words
 //
 // A hold carries the engine's sentences to the model: for a call refused while
@@ -71,5 +96,12 @@
 // can open or close a fence the session's tools answer in, and the instant
 // they took the browser in hours and minutes, UTC: the store's instant, which
 // every reader shows alike. The box renders none of them, so a sentence is
-// written once.
+// written once, and refuses one past [browser.MaxHoldWordsBytes], which the
+// engine's longest stays well inside.
+//
+// The words of an end say who had the browser, from when to when, both the
+// store's instants, and how it ended: each end of coord's closed list in words
+// of its own, a hand-back as handed back and a lapse as their panel going
+// silent, and an end a later build writes without them. A run's end has no
+// words, its job's model being gone.
 package control

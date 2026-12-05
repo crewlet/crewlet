@@ -128,7 +128,10 @@
 // view as a job's relay does, over relay.sock ([Box.DialRelay]): it writes
 // the relay's records and reads the supervisor's, each kept in the order it
 // came and held to the socket's bounds, and acknowledges each frame as it
-// comes where it plays a relay whose posts are answered at once.
+// comes where it plays a relay whose posts are answered at once. A case
+// holds a model's call open ([MCP.Begin]), awaiting or cancelling it, and a
+// call awaiting its page runs until the case lets the page answer
+// ([HeldPage]).
 //
 // # The bridge's side
 //
@@ -143,6 +146,17 @@
 // job's script does (boxhelper.RelayScript), under a parent sh that waits for
 // it, its pid and its parent's in hand to TERM the one or kill the other;
 // [Box.StandIn] plays the supervisor's side of relay.sock.
+//
+// # A person's hold
+//
+// A case places a person's hold through the fake bridge and lets it go
+// ([FakeBridge.Place], [FakeBridge.Release]), each answering the held poll and
+// every later one at a level above, as a hub states a hold and its end, with
+// any commands queued beside it in the same answer; [FakeBridge.Command]
+// queues commands alone. Each is numbered from 1 a hub and carried by every
+// answer past its poll's after, with the cursor, as a hub's are. A hub of an
+// older build ([FakeBridge.Older]) refuses a poll naming after and answers
+// with no cursor or commands, as a seat moved to such a node meets.
 //
 // # What a dead test binary leaves
 //

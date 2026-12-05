@@ -41,11 +41,16 @@ func (o JobOptions) check() error {
 	return nil
 }
 
-// Poll is what a poll's answer carries of a person's hold, as a job's control
-// states it: the hold the box is to keep, nil for none, ended, lapsed or
-// unread. Hold is the caller's own.
+// Poll is what a poll's answer carries of a person's control, as a job's
+// control states it: the hold the box is to keep, nil for none, ended, lapsed
+// or unread; and the commands queued for the box past the poll's after that
+// fit, with the cursor that passes them (the package doc's "The commands").
+// Each is the caller's own: Commands is a list apart from the queue, never
+// nil.
 type Poll struct {
-	Hold *browser.Hold
+	Hold     *browser.Hold
+	Cursor   int64
+	Commands []browser.Command
 }
 
 // holdTTL is a stated hold's ttl_ms, how long past a poll's answer its box
@@ -103,14 +108,18 @@ type Job struct {
 	idleEpoch int64
 	idleFails int
 	idle      *time.Timer
+	// commands is what the job queued for its box (commands.go).
+	commands queue
 }
 
 // said is what a job's poll answer says, compared before and after a change:
-// whether it waits for the first read, and the hold it states.
+// whether it waits for the first read, the hold it states, and the newest
+// command it queued.
 type said struct {
 	notRead bool
 	holds   bool
 	hold    browser.Hold
+	queued  int64
 }
 
 // Attach hands the job its hub's wake, which raises the hub's level and
@@ -124,14 +133,22 @@ func (j *Job) Attach(wake func()) {
 	}
 }
 
-// Poll is what the hub's poll answer carries of the hold now:
-// [browser.ErrHoldUnread] until the job's first read of its lease lands, then
-// the live tenure that read found, restated on every answer while its word
-// holds, and no hold once it is none, ended, lapsed or unread.
-func (j *Job) Poll() (Poll, error) {
+// Poll is what the hub's poll answer carries now: [browser.ErrHoldUnread]
+// until the job's first read of its lease lands, then the live tenure that
+// read found, restated on every answer while its word holds, and no hold once
+// it is none, ended, lapsed or unread; and the commands queued past after,
+// the cursor the poll names, which passes those up to it, as many as fit
+// room, the bytes the answer's bound leaves beside the hub's own fields.
+func (j *Job) Poll(after int64, room int) (Poll, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	return j.answerLocked()
+	p, err := j.answerLocked()
+	if err != nil {
+		return Poll{}, err
+	}
+	j.commands.pass(after)
+	p.Cursor, p.Commands = j.commands.fit(room, p.Hold)
+	return p, nil
 }
 
 // answerLocked is [Job.Poll]'s answer; under mu. A closed job states no hold.
@@ -154,7 +171,7 @@ func (j *Job) answerLocked() (Poll, error) {
 // saidLocked is what the poll answer says now; under mu.
 func (j *Job) saidLocked() said {
 	p, err := j.answerLocked()
-	s := said{notRead: err != nil, holds: p.Hold != nil}
+	s := said{notRead: err != nil, holds: p.Hold != nil, queued: j.commands.seq}
 	if s.holds {
 		s.hold = *p.Hold
 	}
@@ -295,9 +312,13 @@ func (j *Job) landed(asked time.Time, control coord.BrowserControl, found bool, 
 		if j.unreadable {
 			log.InfoContext(j.life, "executor_browser_control_read", j.attrs()...)
 		}
+		was := j.live
 		j.read, j.unread, j.unreadable, j.asked, j.failures, j.live = true, false, false, asked, 0, nil
 		if t, ok := control.Held(); found && ok {
 			j.live = &t
+		}
+		if was != nil && (j.live == nil || j.live.Epoch != was.Epoch) {
+			j.endedLocked(was.Epoch, control, found)
 		}
 		j.wantLocked(j.again)
 		j.trustLocked(now)
@@ -310,6 +331,23 @@ func (j *Job) landed(asked time.Time, control coord.BrowserControl, found bool, 
 	j.mu.Unlock()
 	if wake != nil {
 		wake()
+	}
+}
+
+// endedLocked queues the engine's words for how the tenure at epoch ended, a
+// tenure the job read live and a read now finds no longer live: in the move
+// that drops its hold, unless the lease turned unread first, which dropped it
+// with no words (the package doc's "The commands"). Once an epoch, since no
+// later read finds it live again. A record that no longer carries the epoch
+// says nothing of its end, and a run's end has no words; either queues
+// nothing. Under mu.
+func (j *Job) endedLocked(epoch int64, control coord.BrowserControl, found bool) {
+	t, ok := control.Of(epoch)
+	if !found || !ok || !t.Ended() {
+		return
+	}
+	if words := endWords(j.boundary, t); words != "" {
+		j.commands.ended(epoch, words)
 	}
 }
 

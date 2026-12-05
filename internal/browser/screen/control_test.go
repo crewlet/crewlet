@@ -1,6 +1,7 @@
 package screen
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,14 +26,22 @@ import (
 // the real one on the memory twin.
 
 // fakeControl is a job's control as a case sets it: what its polls answer, the
-// wake its hub handed it, the box's words it was handed, and its closes.
+// wake its hub handed it, each after and room its polls were handed, the
+// box's words it was handed, and its closes.
 type fakeControl struct {
 	mu     sync.Mutex
 	poll   control.Poll
 	err    error
 	wake   func()
+	asked  []asked
 	boxes  []*browser.StateHold
 	closes []bool
+}
+
+// asked is what a hub handed its control for one poll's answer.
+type asked struct {
+	after int64
+	room  int
 }
 
 func (f *fakeControl) Attach(wake func()) {
@@ -41,10 +50,22 @@ func (f *fakeControl) Attach(wake func()) {
 	f.wake = wake
 }
 
-func (f *fakeControl) Poll() (control.Poll, error) {
+func (f *fakeControl) Poll(after int64, room int) (control.Poll, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.poll, f.err
+	f.asked = append(f.asked, asked{after: after, room: room})
+	p := f.poll
+	if p.Commands == nil {
+		p.Commands = []browser.Command{}
+	}
+	return p, f.err
+}
+
+// lastAsked is what the control was handed for the last poll's answer.
+func (f *fakeControl) lastAsked() asked {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.asked[len(f.asked)-1]
 }
 
 func (f *fakeControl) Box(hold *browser.StateHold) {
@@ -118,7 +139,7 @@ func TestAHubAnswersNoPollBeforeItsJobsControlHasRead(t *testing.T) {
 		if err != nil || moved == nil {
 			t.Fatalf("the relay's first poll: moved %v, %v; want it held", moved, err)
 		}
-		if _, err := h.Answer(); !errors.Is(err, browser.ErrHoldUnread) {
+		if _, err := h.Answer(browser.PollQuery{}); !errors.Is(err, browser.ErrHoldUnread) {
 			t.Errorf("at its hold's end the unread poll is answered %v, want %v", err, browser.ErrHoldUnread)
 		}
 		held := &browser.Hold{Job: job, Epoch: 3, TTLMS: 30000, Refusal: "r", Cut: "c", Lost: "l"}
@@ -126,7 +147,7 @@ func TestAHubAnswersNoPollBeforeItsJobsControlHasRead(t *testing.T) {
 		if !closedNow(moved) {
 			t.Fatal("the control's first read left the held poll held")
 		}
-		if answer, err := h.Answer(); err != nil || answer.Hold == nil || *answer.Hold != *held || answer.Level != 1 {
+		if answer, err := h.Answer(browser.PollQuery{}); err != nil || answer.Hold == nil || *answer.Hold != *held || answer.Level != 1 {
 			t.Errorf("once the control read its lease the hub answers %+v, %v; want its hold at level 1", answer,
 				err)
 		}
@@ -155,7 +176,7 @@ func TestAControlsWakeRaisesTheHubsLevel(t *testing.T) {
 		if !closedNow(moved) {
 			t.Fatal("the control's wake left the held poll held")
 		}
-		answer, err := h.Answer()
+		answer, err := h.Answer(browser.PollQuery{})
 		if err != nil || answer.Level != 1 || answer.Hold == nil || answer.Hold.Epoch != 1 {
 			t.Fatalf("after the wake the hub answers %+v, %v; want epoch 1 at level 1", answer, err)
 		}
@@ -165,7 +186,7 @@ func TestAControlsWakeRaisesTheHubsLevel(t *testing.T) {
 		}
 		h.Close(false)
 		ctl.moves(control.Poll{})
-		if _, err := h.Answer(); !errors.Is(err, browser.ErrScreenClosed) {
+		if _, err := h.Answer(browser.PollQuery{}); !errors.Is(err, browser.ErrScreenClosed) {
 			t.Errorf("a wake after the close: the hub answers %v, want %v", err, browser.ErrScreenClosed)
 		}
 	})
@@ -244,11 +265,11 @@ func TestAHubWithoutAControlServesItsScreenAndNoControl(t *testing.T) {
 			t.Fatalf("the first poll of a hub with no control: %+v, moved %v, %v; want its answer at once, no hold",
 				answer, moved, err)
 		}
-		if answer, err := h.Answer(); err != nil || answer.Hold != nil {
+		if answer, err := h.Answer(browser.PollQuery{}); err != nil || answer.Hold != nil {
 			t.Errorf("a hub with no control answers %+v, %v; want no hold", answer, err)
 		}
 		h.Close(true)
-		if _, err := h.Answer(); !errors.Is(err, browser.ErrScreenClosed) {
+		if _, err := h.Answer(browser.PollQuery{}); !errors.Is(err, browser.ErrScreenClosed) {
 			t.Errorf("a closed hub with no control answers %v, want %v", err, browser.ErrScreenClosed)
 		}
 	})
@@ -278,7 +299,7 @@ func TestAHubStatesTheHoldItsJobsControlReadsItsLevelRisingAsItMoves(t *testing.
 		}
 		h := newHubWith(t, ctl)
 		synctest.Wait()
-		answer, err := h.Answer()
+		answer, err := h.Answer(browser.PollQuery{})
 		if err != nil || answer.Hold != nil {
 			t.Fatalf("once the control read no lease the hub answers %+v, %v; want no hold", answer, err)
 		}
@@ -298,7 +319,7 @@ func TestAHubStatesTheHoldItsJobsControlReadsItsLevelRisingAsItMoves(t *testing.
 		if !closedNow(moved) {
 			t.Fatal("the take left the held poll held")
 		}
-		held, err := h.Answer()
+		held, err := h.Answer(browser.PollQuery{})
 		if err != nil || held.Hold == nil || held.Hold.Epoch != taken.Current.Epoch || held.Level <= answer.Level {
 			t.Fatalf("after the take the hub answers %+v, %v; want epoch %d above level %d", held, err,
 				taken.Current.Epoch, answer.Level)
@@ -315,8 +336,200 @@ func TestAHubStatesTheHoldItsJobsControlReadsItsLevelRisingAsItMoves(t *testing.
 		if !closedNow(moved) {
 			t.Fatal("the release left the held poll held")
 		}
-		if answer, err := h.Answer(); err != nil || answer.Hold != nil {
+		if answer, err := h.Answer(browser.PollQuery{}); err != nil || answer.Hold != nil {
 			t.Errorf("after the release the hub answers %+v, %v; want no hold", answer, err)
+		}
+	})
+}
+
+// otherHubID is a hub id no case's hub draws.
+const otherHubID = "0123456789abcdef0123456789abcdef"
+
+// A HUB HANDS ITS CONTROL A POLL'S AFTER ONLY FOR ITS OWN CURSOR: a poll
+// naming the hub hands its after to the job's control, which passes the
+// commands up to it; one naming another hub, or none, hands 0, so a relay
+// that met this hub after another, still naming that hub's cursor, passes
+// none of this hub's commands; and Answer reads the poll it is handed as Poll
+// does.
+//
+// Mutation: hand the control the after whatever hub the poll names.
+func TestAHubHandsItsControlAPollsAfterOnlyForItsOwnCursor(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctl := &fakeControl{}
+		h := newHubWith(t, ctl)
+		for _, c := range []struct {
+			what string
+			q    browser.PollQuery
+			want int64
+		}{
+			{"a poll naming the hub", browser.PollQuery{Hub: h.ID(), After: 7, NamesAfter: true}, 7},
+			{"a poll naming another hub", browser.PollQuery{Hub: otherHubID, After: 7, NamesAfter: true}, 0},
+			{"a poll naming none", browser.PollQuery{After: 7, NamesAfter: true}, 0},
+		} {
+			if _, _, err := h.Poll(t.Context(), c.q); err != nil {
+				t.Fatal(err)
+			}
+			if got := ctl.lastAsked().after; got != c.want {
+				t.Errorf("%s with after 7 handed its control after %d, want %d", c.what, got, c.want)
+			}
+			if _, err := h.Answer(c.q); err != nil {
+				t.Fatal(err)
+			}
+			if got := ctl.lastAsked().after; got != c.want {
+				t.Errorf("%s's answer at its hold handed its control after %d, want %d", c.what, got, c.want)
+			}
+		}
+	})
+}
+
+// A HUB LEAVES ITS CONTROL THE ROOM ITS OWN FIELDS LEAVE: the room each
+// poll's answer hands the job's control is browser.MaxPollAnswerBytes less
+// the answer as encoding/json writes it with no hold, a cursor of 0 and no
+// commands, whatever its own fields hold, a watch and a level of more digits
+// among them, so whatever the control adds within that room keeps the whole
+// answer within the bound a relay reads of it.
+//
+// Mutation: hand the control the whole bound, the hub's own fields uncounted.
+func TestAHubLeavesItsControlTheRoomItsOwnFieldsLeave(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctl := &fakeControl{}
+		h := newHubWith(t, ctl)
+		measure := func(what string) {
+			t.Helper()
+			answer, err := h.Answer(browser.PollQuery{Hub: h.ID(), Level: 99})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(answer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if room := ctl.lastAsked().room; len(raw)+room != browser.MaxPollAnswerBytes {
+				t.Errorf("%s's answer takes %d bytes and left its control %d: %d in all, want the bound, %d", what,
+					len(raw), room, len(raw)+room, browser.MaxPollAnswerBytes)
+			}
+		}
+		measure("an unwatched hub at level 0")
+		for order := int64(1); order <= 11; order++ {
+			var err error
+			if order%2 == 1 {
+				err = h.Watch("node-a", order, nil, 0)
+			} else {
+				err = h.Unwatch("node-a", order)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		measure("a watched hub at level 11")
+	})
+}
+
+// A POLL WITH COMMANDS WAITING PAST ITS AFTER IS ANSWERED AT ONCE: a poll
+// naming the hub at its level is held while its job's control has nothing
+// for it, and answered at once, with the commands and their cursor, while it
+// has, so a relay whose cursor did not move, no supervisor having taken
+// them, is handed them again without waiting out a poll's hold. A poll naming
+// no after is still held while commands wait, since a relay of a build that
+// reads none, answered at once, would ask again at once for as long as one
+// waits.
+//
+// Mutations, each red: hold a poll at the hub's level whatever its control
+// queued; answer one naming no after at once while commands wait.
+func TestAPollWithCommandsWaitingPastItsAfterIsAnsweredAtOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctl := &fakeControl{}
+		h := newHubWith(t, ctl)
+		q := browser.PollQuery{Hub: h.ID(), Level: 0, After: 3, NamesAfter: true}
+		if _, moved, err := h.Poll(t.Context(), q); err != nil || moved == nil {
+			t.Fatalf("a poll at the hub's level with nothing past its after: moved %v, %v; want it held", moved, err)
+		}
+		ended := browser.Command{Seq: 4, Kind: browser.CommandEnded, Epoch: 2, Words: "jane let it go."}
+		ctl.mu.Lock()
+		ctl.poll = control.Poll{Cursor: 4, Commands: []browser.Command{ended}}
+		ctl.mu.Unlock()
+		answer, moved, err := h.Poll(t.Context(), q)
+		if err != nil || moved != nil || answer.Cursor != 4 || !slices.Equal(answer.Commands, []browser.Command{ended}) {
+			t.Errorf("a poll at the hub's level with a command past its after: %+v, moved %v, %v; want it answered "+
+				"at once with the command at cursor 4", answer, moved, err)
+		}
+		if _, moved, err := h.Poll(t.Context(), browser.PollQuery{Hub: h.ID(), Level: 0}); err != nil || moved == nil {
+			t.Errorf("a poll at the hub's level naming no after, a command waiting: moved %v, %v; want it held",
+				moved, err)
+		}
+	})
+}
+
+// AN ANSWER'S COMMANDS ARE ITS OWN WHILE ITS CONTROL MOVES ITS QUEUE: over the
+// real control on the memory twin, an answer encoded as the bridge encodes
+// one, outside the hub's lock, while a newer poll passes the first command it
+// carried, writes the commands it was given and reads nothing of the
+// control's queue, which -race holds.
+//
+// Mutation: hand the hub a slice of the control's own queue.
+func TestAnAnswersCommandsAreItsOwnWhileItsControlMovesItsQueue(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		leases := coordmemory.New()
+		controls, err := control.NewControls(t.Context(), leases)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { controls.Close(context.WithoutCancel(t.Context())) })
+		launch := uuid.MustParse(job)
+		ctl, err := controls.Open(control.JobOptions{Launch: launch, Turn: "turn-1", Seat: "dev",
+			Boundary: provenance.NewBoundary()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := newHubWith(t, ctl)
+		synctest.Wait()
+		for range 2 {
+			owner := coord.BrowserControlOwner{Person: uuid.New(), Credential: iam.SessionName(uuid.NewString()),
+				Take: uuid.New()}
+			taken, _, err := leases.TakeBrowserControl(t.Context(), coord.BrowserControlTake{Launch: launch,
+				Turn: uuid.New(), Seat: uuid.New(), Owner: owner, Holder: coord.BrowserControlHolder{Seat: "jane"}},
+				coord.BrowserControlTTL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			if _, ended, err := leases.EndBrowserControl(t.Context(), launch, owner, taken.Current.Epoch,
+				coord.ControlReleased); err != nil || !ended {
+				t.Fatalf("release the control: %v, %v", ended, err)
+			}
+			synctest.Wait()
+		}
+		q := browser.PollQuery{Hub: h.ID()}
+		first, err := h.Answer(q)
+		if err != nil || len(first.Commands) != 2 {
+			t.Fatalf("after two ends the hub answers %+v, %v; want both ends' commands", first, err)
+		}
+		want, err := json.Marshal(first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		given := make(chan struct{})
+		encoded := make(chan []byte, 1)
+		go func() {
+			answer, err := h.Answer(q)
+			close(given)
+			raw, merr := json.Marshal(answer)
+			if err != nil || merr != nil {
+				raw = nil
+			}
+			encoded <- raw
+		}()
+		<-given
+		if _, err := h.Answer(browser.PollQuery{Hub: h.ID(), After: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-encoded; !bytes.Equal(got, want) {
+			t.Errorf("an answer encoded while a newer poll passed its first command wrote %s, want what it was "+
+				"given, %s", got, want)
 		}
 	})
 }
