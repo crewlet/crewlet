@@ -133,15 +133,16 @@
 // # The bridge's side
 //
 // A case of the relay plays its run's bridge with [FakeBridge]: the browser
-// routes under one token, every request recorded and every answer naming its
-// hub, each poll held until the case answers it ([FakeBridge.Watch],
-// [FakeBridge.NewHub]) or the request ends, never on a timer, and a verb
-// refused, held, answered past what a relay reads or cut off as the case
-// says. It is no hub: the engine's suite proves the real one. [Box.Relay]
-// writes the job's wiring 0600 and starts the relay as the job's script does
-// (boxhelper.RelayScript), under a parent sh that waits for it, its pid and
-// its parent's in hand to TERM the one or kill the other; [Box.StandIn] plays
-// the supervisor's side of relay.sock.
+// routes under one token, every request recorded with the hub it reached,
+// which a post's answer names (a held poll's answer names the hub serving
+// when it is answered), each poll held until the case answers it
+// ([FakeBridge.Watch], [FakeBridge.NewHub]) or the request ends, never on a
+// timer, and a verb refused, held, answered past what a relay reads or cut
+// off as the case says. It is no hub: the engine's suite proves the real
+// one. [Box.Relay] writes the job's wiring 0600 and starts the relay as the
+// job's script does (boxhelper.RelayScript), under a parent sh that waits for
+// it, its pid and its parent's in hand to TERM the one or kill the other;
+// [Box.StandIn] plays the supervisor's side of relay.sock.
 //
 // # What a dead test binary leaves
 //

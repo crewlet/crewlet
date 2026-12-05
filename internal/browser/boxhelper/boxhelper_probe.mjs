@@ -205,23 +205,27 @@
 //                                          U, in the probe's environment: its
 //                                          status and the hub it names, or
 //                                          the code it failed with
-//   {"op":"relay_slot","verb":V,"answers":A,"puts":P,"until":U,"hubs":H}
+//   {"op":"relay_slot","verb":V,"answers":A,"puts":P,"until":U,"hubs":H,"named":N}
 //                                          a relay on the probe's clock told
 //                                          a document of V, state (the
 //                                          default) or checkin, at each of
 //                                          P's times, each {at, rev}, a
 //                                          check-in's rev its since_ms, its
-//                                          posts of them answered A in turn,
-//                                          each {status, retry_after, code,
-//                                          hub, after}, after that many ms,
+//                                          polls answered 200 naming H's hubs
+//                                          in turn, each {hub, after}, after
+//                                          that many ms, the rest never, and
+//                                          its posts of them answered A in
+//                                          turn, each {status, retry_after,
+//                                          code, after}, after that many ms,
 //                                          the last answering every later
-//                                          post, and its polls answered 200
-//                                          naming H's hubs in turn, each
-//                                          {hub, after}, after that many ms,
-//                                          the rest never, until U ms on:
-//                                          each post's time, rev, status and
-//                                          the hub its answer named, and
-//                                          what the relay logged
+//                                          post; each post reaches the hub
+//                                          the poll answer given last names,
+//                                          H's first before any, and its
+//                                          answer names that hub unless N is
+//                                          false, as an older bridge's names
+//                                          none; until U ms on: each post's
+//                                          time, rev, status and the hub it
+//                                          reached, and what the relay logged
 //   {"op":"relay_burst","states":N}        a relay on the probe's clock told N
 //                                          states at once, every post answered
 //                                          at once: each post's clock reading
@@ -1061,11 +1065,16 @@ const commands = {
       d.close()
     }
   },
-  async relay_slot({ verb: asked = "state", answers, puts, until, hubs = [] }) {
+  async relay_slot({ verb: asked = "state", answers, puts, until, hubs = [], named = true }) {
     const posts = []
     const logs = []
     let next = 0
     let polls = 0
+    // serving is the hub a post reaches, as the bridge's routing finds the one
+    // that serves: H's first until a poll answer names the next. Which hub a
+    // post reaches is so the relay's doing, by when it posts, never the post's
+    // place among the answers.
+    let serving = hubs[0]?.hub ?? ""
     const { relay } = await relayAt({
       told: [],
       log: (kind, fields) => logs.push({ kind, ...fields }),
@@ -1074,18 +1083,24 @@ const commands = {
           const { hub, after } = hubs[polls]
           polls += 1
           const body = Buffer.from(JSON.stringify({ v: 1, hub, level: 0, watch: { on: false, fps: 2 } }))
-          return new Promise((resolve) => clock.setTimeout(() => resolve({ status: 200, body }), after))
+          return new Promise((resolve) =>
+            clock.setTimeout(() => {
+              serving = hub
+              resolve({ status: 200, body })
+            }, after),
+          )
         }
         if (verb !== asked) return never()
         const a = answers[Math.min(next, answers.length - 1)]
         next += 1
         const doc = JSON.parse(o.body.toString("utf8"))
         const rev = asked === "state" ? doc.rev : doc.since_ms
-        posts.push({ at: clock.now(), rev, status: a.status, hub: a.hub ?? "" })
+        const hub = serving
+        posts.push({ at: clock.now(), rev, status: a.status, hub })
         const answer = {
           status: a.status,
           retryAfter: a.retry_after === undefined ? undefined : a.retry_after * 1000,
-          hub: a.hub,
+          hub: named && hub !== "" ? hub : undefined,
           body: Buffer.from(JSON.stringify({ error: a.code ?? "" })),
         }
         return new Promise((resolve) => clock.setTimeout(() => resolve(answer), a.after ?? 0))
