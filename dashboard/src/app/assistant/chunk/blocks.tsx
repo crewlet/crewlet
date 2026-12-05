@@ -73,7 +73,15 @@ import {
 } from "~/contract/assistant.ts";
 import { narrowCard } from "~/protocol/assistantWire.ts";
 import { OutsideCard } from "./outside.tsx";
-import { Plan, PlanReplaced, PlanUpdated, RUN_SETTLING, ranLine, runKey } from "./plan.tsx";
+import {
+  Plan,
+  PlanReplaced,
+  PlanUpdated,
+  RUN_SETTLING,
+  ranLine,
+  runKey,
+  type RunPending,
+} from "./plan.tsx";
 import { statusLabel } from "~/lib/work.ts";
 import { ASSISTANT_WORDS, renderMarkdown } from "~/lib/markdown.ts";
 import { fmtCount, fmtDateTime, fmtDuration, fmtElapsed, fmtExact, fmtTime } from "~/lib/format.ts";
@@ -1037,7 +1045,8 @@ function useScopePage(turn: string): ScopePage | null {
  * that brings the browser forward, and Used the browser, one row per action.
  * A change it prepared is its card. How it ended is said only where its
  * plan step draws it, from the engine's record of its end and never the
- * turn's own words: while the plan is read again it is being read, a run
+ * turn's own words: while the plan is read again it is being read (or says
+ * nothing where its step says why the engine refused that read), a run
  * stopped says so, and one the plan holds no record of once read (a step
  * made current again since, or an answer that left the step open) says
  * nothing, leaving the step its own press.
@@ -1051,7 +1060,7 @@ export function RunInStep({
 }: {
   turn: TurnView;
   /** The plan's record of its step's run, and whether the plan is still read for it. */
-  ended?: { record: AssistantPlanRun | undefined; pending: boolean };
+  ended?: { record: AssistantPlanRun | undefined; pending: RunPending };
   on: CardHandlers;
   plans: ThreadPlans | undefined;
   /** A plan step's run, which draws the changes it prepared; a site's run leaves them to its answer. */
@@ -1155,11 +1164,11 @@ export function RunInStep({
         <Callout variant="warning" title="Not started in your browser">
           {turn.refusal.sentence}
         </Callout>
-      ) : ended.pending ? (
+      ) : ended.pending === "reading" ? (
         <Text variant="caption" tone="secondary" as="span">
           {RUN_SETTLING}
         </Text>
-      ) : turn.error ? (
+      ) : ended.pending === "refused" ? null : turn.error ? (
         <Callout variant="danger" title="Stopped in your browser">
           {turn.error.message}
         </Callout>

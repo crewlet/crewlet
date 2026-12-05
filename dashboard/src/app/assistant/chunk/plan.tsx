@@ -347,6 +347,13 @@ const CHECKING = "Checking the latest status…";
 /** What a step whose browser run ended says until the plan is read again. */
 export const RUN_SETTLING = "Reading where the step stands…";
 
+/**
+ * Whether how a step's ended run went is still read for: `reading`, which
+ * says [RUN_SETTLING], or `refused`, where the engine refused that read naming
+ * no wait and the step says why instead; false once the plan read says.
+ */
+export type RunPending = false | "reading" | "refused";
+
 /** What a key step says while the app has not said what it holds. */
 const LOOKING = "Looking for the key in the Crewlet app…";
 
@@ -508,9 +515,9 @@ export function Plan({
   runs?: ReadonlyMap<string, TurnView>;
   /**
    * Draws a step's browser run inside the step, with how the engine recorded
-   * its end, and whether that is still being read ([RUN_SETTLING]).
+   * its end, and whether that is still being read ([RunPending]).
    */
-  drawRun?: (turn: TurnView, run: AssistantPlanRun | undefined, pending: boolean) => ReactNode;
+  drawRun?: (turn: TurnView, run: AssistantPlanRun | undefined, pending: RunPending) => ReactNode;
 }) {
   const [plan, setPlan] = useState(card);
   const [local, setLocal] = useState<Local>(null);
@@ -524,8 +531,9 @@ export function Plan({
   const sending = useRef(false);
   // CHANGE PRESSED: the line that records the choice opens to the two ways again.
   const [changing, setChanging] = useState(false);
-  // THE BROWSER RUNS whose end this view has drawn a read after, by turn.
-  const [settled, setSettled] = useState<ReadonlySet<string>>(() => new Set());
+  // THE BROWSER RUNS that ended unrecorded, by turn: where in the send order
+  // the read sent for each went, which an answer to it or later settles.
+  const [settleFrom, setSettleFrom] = useState<ReadonlyMap<string, number>>(() => new Map());
   // LOOKS AT A STEP WHOSE KEY WAS SAVED, not yet read done: once they back
   // off to a minute apart, the step offers the identity's Open, quietly.
   const [confirmed, setConfirmed] = useState({ step: "", looks: 0 });
@@ -594,9 +602,12 @@ export function Plan({
   // ([restrains]), are drawn at once, and a press drops the waiting answer.
   const paced = useRef(false);
   const phaseAt = useRef(0);
-  const queued = useRef<{ next: AssistantPlanCard; at: number; drawn: (() => void)[] } | null>(
-    null,
-  );
+  // EACH ANSWER WAITING is told whether it was drawn, or a newer one in its place.
+  const queued = useRef<{
+    next: AssistantPlanCard;
+    at: number;
+    drawn: ((held: boolean) => void)[];
+  } | null>(null);
   const pacer = useRef<number | undefined>(undefined);
   const flush = useCallback(() => {
     window.clearTimeout(pacer.current);
@@ -609,14 +620,14 @@ export function Plan({
     queued.current = null;
     if (!held) return;
     draw(held.next, held.at);
-    for (const done of held.drawn) done();
+    for (const done of held.drawn) done(true);
   }, [draw]);
   /** Drop the waiting answer undrawn, settling whoever waits on it: the person pressed. */
   const drop = () => {
     window.clearTimeout(pacer.current);
     const held = queued.current;
     queued.current = null;
-    for (const done of held?.drawn ?? []) done();
+    for (const done of held?.drawn ?? []) done(false);
   };
   // ONE OF THE PERSON'S MOVES IN FLIGHT holds the runner still until it is answered.
   const [pressing, setPressing] = useState(0);
@@ -628,11 +639,28 @@ export function Plan({
       if (alive.current) setPressing((n) => n - 1);
     };
   };
+  // WHAT THE CARD HOLDS OF ITS READS, by when each was sent ([nextSend]): the
+  // newest answer it holds (drawn, or a newer one drawn in its place; never
+  // one a press dropped), and the newest refusal of a read of its own, read
+  // again at the wait the engine named where no watch's look does it, or,
+  // naming none, said on a run's step it leaves settling ([weighOwn]).
+  const [landed, setLanded] = useState(0);
+  const refusedAt = useRef(0);
+  const [rereadAt, setRereadAt] = useState<{ at: number; due: number } | null>(null);
+  const [unread, setUnread] = useState<{ at: number; said: string } | null>(null);
   const take = useCallback(
     (next: AssistantPlanCard, at: number, pace = false): Promise<void> => {
       // THE ENGINE ANSWERED, waiting to be drawn or not: a hold a read sent
-      // before this request put on a watch goes, with its words ([noteAnswered]).
+      // before this request put on a watch goes, with its words ([noteAnswered]),
+      // and so does a refusal of the card's own read sent before it.
       noteAnswered(next.plan_id, at);
+      if (alive.current) {
+        setRereadAt((was) => (was !== null && was.at < at ? null : was));
+        setUnread((was) => (was !== null && was.at < at ? null : was));
+      }
+      const land = (held: boolean) => {
+        if (held && alive.current) setLanded((was) => Math.max(was, at));
+      };
       if (
         !pace ||
         !paced.current ||
@@ -640,6 +668,7 @@ export function Plan({
         restrains(next, shown.current.plan)
       ) {
         draw(next, at);
+        land(true);
         return Promise.resolve();
       }
       return new Promise((done) => {
@@ -651,7 +680,13 @@ export function Plan({
         queued.current = {
           next: newer ? next : was.next,
           at: newer ? at : was.at,
-          drawn: [...(was?.drawn ?? []), done],
+          drawn: [
+            ...(was?.drawn ?? []),
+            (held) => {
+              land(held);
+              done();
+            },
+          ],
         };
         flush();
       });
@@ -659,23 +694,49 @@ export function Plan({
     [draw, flush],
   );
 
-  // THE STEP CREWLET READS IN PLACE, as last drawn, and its watch ([reload]).
+  /**
+   * Weigh `err`, the engine's refusal of a read of the plan this card sent
+   * `at`, by when it was sent, as a watch's read is ([weighRead]): one naming
+   * a wait has the plan read again once it is out where `timed` (no watch's
+   * look does), and one no wait changes is said until an answer comes; a
+   * failure nobody answered, or one sent before a newer refusal or an answer,
+   * changes nothing ([lookAgainIn]).
+   */
+  const weighOwn = useCallback(
+    (at: number, err: unknown, timed: boolean) => {
+      const wait = lookAgainIn(err);
+      if (!alive.current || wait === 0 || at <= refusedAt.current) return;
+      if (answeredAfter(card.plan_id, at)) return;
+      refusedAt.current = at;
+      setUnread(wait === null ? { at, said: refusalText(err) } : null);
+      setRereadAt(timed && wait !== null ? { at, due: Date.now() + wait } : null);
+    },
+    [card.plan_id],
+  );
+
+  // THE STEP CREWLET READS IN PLACE, as last drawn, and its watch ([read]).
   const inPlace = useRef<{ plan: string; step: string; waitNamed: () => void } | null>(null);
   /**
-   * Read the plan again; settles once its answer is drawn, or not, as [take]
-   * decides. ITS REFUSAL IS WEIGHED AS A LOOK'S where a step is read in place
-   * ([weighRead]), a wait it names timing that step's next look; the card as
-   * drawn stays, read again on the next change or focus.
+   * Read the plan again, as the request sent `at`; settles once its answer is
+   * drawn, or not, as [take] decides. ITS REFUSAL IS WEIGHED AS A LOOK'S where
+   * a step is read in place ([weighRead]), a wait it names timing that step's
+   * next look, and as the card's own read everywhere ([weighOwn]), its wait
+   * timing the read again where no step is read in place.
    */
-  const reload = useCallback(async () => {
-    const at = send();
-    try {
-      await take(await call("GET /assistant/cards/{id}/plan", null, { id: cardId }), at, true);
-    } catch (err) {
-      const reads = inPlace.current;
-      if (reads !== null && weighRead(reads.plan, reads.step, at, err)) reads.waitNamed();
-    }
-  }, [cardId, take]);
+  const read = useCallback(
+    async (at: number): Promise<void> => {
+      try {
+        await take(await call("GET /assistant/cards/{id}/plan", null, { id: cardId }), at, true);
+      } catch (err) {
+        const reads = inPlace.current;
+        if (reads !== null && weighRead(reads.plan, reads.step, at, err)) reads.waitNamed();
+        weighOwn(at, err, reads === null);
+      }
+    },
+    [cardId, take, weighOwn],
+  );
+  /** Read the plan again now ([read]). */
+  const reload = useCallback(() => read(send()), [read]);
 
   useEffect(() => {
     alive.current = true;
@@ -708,6 +769,16 @@ export function Plan({
       window.removeEventListener("focus", focus);
     };
   }, [reload, flush]);
+
+  // THE WAIT THE ENGINE NAMED FOR THE CARD'S OWN READ IS OUT: read again ([weighOwn]).
+  useEffect(() => {
+    if (rereadAt === null) return;
+    const timer = window.setTimeout(() => {
+      setRereadAt(null);
+      void reload();
+    }, rereadAt.due - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [rereadAt, reload]);
 
   // A STOPPED PLAN, OR ONE THE PERSON WALKS THROUGH, lets go of every file
   // held for its steps and of this view's press: the runner saves no key on
@@ -1258,8 +1329,9 @@ export function Plan({
   /**
    * Read the plan for `step`'s watch, a look on its schedule or the person's
    * Check now alike ([useWatch]), its refusal weighed as every read of the
-   * plan is ([weighRead]): the place in the send order the read took, which
-   * the watch's next look is timed from ([readWaitFrom]).
+   * plan is ([weighRead], [weighOwn], whose wait the watch's next look takes):
+   * the place in the send order the read took, which the watch's next look
+   * is timed from ([readWaitFrom]).
    */
   async function readLook(step: string): Promise<number> {
     const at = send();
@@ -1267,6 +1339,7 @@ export function Plan({
       await take(await call("GET /assistant/cards/{id}/plan", null, { id: cardId }), at, true);
     } catch (err) {
       weighRead(plan.plan_id, step, at, err);
+      weighOwn(at, err, false);
     }
     return at;
   }
@@ -1344,11 +1417,22 @@ export function Plan({
     return run !== undefined && !isOpen(run.phase) && s.run?.turn_id !== run.id;
   };
   /**
-   * Whether step `s`'s run ended unrecorded and this view has drawn no read
-   * since: how it ended is not known here yet, so its block says so and
-   * nothing else ([RUN_SETTLING]), as it is after a remount.
+   * Whether step `s`'s run ended unrecorded and the card holds no answer to
+   * the read sent for it, or to a request since ([landed]): how it ended is
+   * not known here yet, so its block says so and nothing else
+   * ([RUN_SETTLING]), as it is after a remount.
    */
-  const pending = (s: AssistantPlanStep): boolean => unrecorded(s) && !settled.has(runOf(s)!.id);
+  const pending = (s: AssistantPlanStep): boolean =>
+    unrecorded(s) && !(landed >= (settleFrom.get(runOf(s)!.id) ?? Infinity));
+  /**
+   * Why step `s`'s run is still settling where the engine refused a read of
+   * the plan sent for it, or since, naming no wait ([weighOwn]): its words,
+   * which nothing reads past on its own until an answer comes.
+   */
+  const unreadOf = (s: AssistantPlanStep): string | undefined => {
+    const from = pending(s) ? settleFrom.get(runOf(s)!.id) : undefined;
+    return from !== undefined && unread !== null && unread.at >= from ? unread.said : undefined;
+  };
   /**
    * Whether a pending run's step is the runner's meanwhile, offering no
    * press. Derived as drawn, so no frame shows the press first; a stopped
@@ -1441,7 +1525,10 @@ export function Plan({
   };
   const runIn = (s: AssistantPlanStep) => {
     const run = runOf(s);
-    return run && drawRun ? drawRun(run, s.run, pending(s)) : undefined;
+    if (!run || !drawRun) return undefined;
+    // A READ REFUSED THAT ITS STEP SAYS ([readsSaidOf]) holds its settling, read for no more.
+    const held = unreadOf(s) !== undefined || (s.id === readsHere && heldNow);
+    return drawRun(run, s.run, !pending(s) ? false : held ? "refused" : "reading");
   };
   /**
    * Whether step `s` waits for the person's press before the runner works
@@ -1551,11 +1638,15 @@ export function Plan({
   const readsHere = confirming ? current?.id : undefined;
   const heldNow = readsHere !== undefined && readHeldOn(plan.plan_id, readsHere);
   /**
-   * What step `s`, where it reads in place, says of a read of it that did not
-   * finish: its agent's re-read at the vendor, and its watch's held.
+   * What step `s` says of a read it waits on that did not finish: where it
+   * reads in place, its agent's re-read at the vendor and its watch's held,
+   * and the card's own read its ended run waits on, refused ([unreadOf]),
+   * where no hold says so already.
    */
-  const readsSaidOf = (s: AssistantPlanStep): (string | undefined)[] =>
-    s.id === readsHere ? [rereadFailedOf(plan.plan_id, s.id), holdOf(plan.plan_id, s.id)] : [];
+  const readsSaidOf = (s: AssistantPlanStep): (string | undefined)[] => [
+    ...(s.id === readsHere ? [rereadFailedOf(plan.plan_id, s.id), holdOf(plan.plan_id, s.id)] : []),
+    s.id === readsHere && heldNow ? undefined : unreadOf(s),
+  ];
   // A STEP WATCHED BY ITS CHECK: a check the engine refuses ends the watch,
   // in every card of the plan, which says why until the person's Check now
   // looks again ([noteStopped]).
@@ -1657,18 +1748,20 @@ export function Plan({
       ? null
       : { plan: plan.plan_id, step: readsHere, waitNamed: watcher.waitNamed };
 
-  // A BROWSER RUN THAT ENDED settles once a read after it is drawn
-  // ([pending]): a record the engine made before the run ended is on that
-  // read, so one missing there is never coming. Keyed by the runs' ids as a
-  // list, since a send refused before its turn began has an empty one.
+  // A BROWSER RUN THAT ENDED settles once the card holds an answer to the read
+  // it sends for it, or to a later request ([pending]): a record the engine
+  // made before the run ended is on that answer, so one missing there is
+  // never coming. A read refused leaves it settling, read again at the wait
+  // the engine named or at the next read ([weighOwn]). Keyed by the runs' ids
+  // as a list, since a send refused before its turn began has an empty one.
   const pendingRuns = JSON.stringify(plan.steps.filter(pending).map((s) => runOf(s)!.id));
   useEffect(() => {
-    const ids = JSON.parse(pendingRuns) as string[];
+    const ids = (JSON.parse(pendingRuns) as string[]).filter((id) => !settleFrom.has(id));
     if (ids.length === 0) return;
-    void reload().then(() => {
-      if (alive.current) setSettled((was) => new Set([...was, ...ids]));
-    });
-  }, [pendingRuns, reload]);
+    const at = send();
+    setSettleFrom((was) => new Map([...was, ...ids.map((id) => [id, at] as const)]));
+    void read(at);
+  }, [pendingRuns, settleFrom, read, send]);
 
   // THE STEP UNDER WAY STAYS IN VIEW: followed only when it changes, never on
   // the card's first draw, so the person's own scrolling is never fought.

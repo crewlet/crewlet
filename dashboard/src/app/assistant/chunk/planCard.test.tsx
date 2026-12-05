@@ -3477,6 +3477,147 @@ test("a run the plan holds no record of says nothing of its end, and the step of
   }
 });
 
+/** What the engine says of a plan read it refuses while its copy catches up. */
+const BEHIND = "This node's copy is behind its log.";
+
+// THE CARD'S OWN READ IS ASKED AGAIN AFTER THE ENGINE'S WAIT, as every REST
+// read is, where no step is read in place to time it: the read after a save,
+// or after a turn's end, refused naming two seconds is read again at two
+// seconds, which draws the step the engine now holds done; one refused naming
+// no wait is read again by nothing on its own. Mutation: drop the card's own
+// wait, or read again after a refusal naming none, and this fails.
+test.each([
+  { trigger: "a save", seconds: 2 },
+  { trigger: "a turn's end", seconds: 2 },
+  { trigger: "a save", seconds: null },
+] as const)(
+  "the card's read after $trigger, refused naming $seconds seconds, is read again at that wait",
+  async ({ trigger, seconds }) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const { emit } = await import("../bus.ts");
+    const title = "Invite the company reader";
+    let now: AssistantPlanCard = plan;
+    let refuse = false;
+    call.mockImplementation(async (route: string) => {
+      if (route === "GET /assistant/cards/{id}/plan" && refuse) {
+        refuse = false;
+        throw await engineRefusal(BEHIND, seconds);
+      }
+      return now;
+    });
+    const reads = () =>
+      call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
+    try {
+      draw(plan);
+      await wait(0);
+      expect(reads()).toBe(1);
+      // THE ENGINE NOW HOLDS THE STEP DONE, and refuses the card's next read.
+      now = {
+        ...plan,
+        version: 2,
+        steps: plan.steps.map((s) => (s.id === "reader" ? { ...s, state: "done" as const } : s)),
+      };
+      refuse = true;
+      act(() => {
+        if (trigger === "a save") {
+          emit("assistant.context.invalidate", { reason: "data", revision: "r2", revisions: {} });
+        } else {
+          for (const told of turnDone) told();
+        }
+      });
+      await wait(0);
+      expect(reads()).toBe(2);
+      expect(stateOfStep(title)).toBe("next");
+      if (seconds === null) {
+        await wait(120_000);
+        expect(reads()).toBe(2);
+        expect(stateOfStep(title)).toBe("next");
+        return;
+      }
+      await wait(seconds * 1_000 - 1);
+      expect(reads()).toBe(2);
+      await wait(1);
+      expect(reads()).toBe(3);
+      expect(stateOfStep(title)).toBe("done");
+      await wait(120_000);
+      expect(reads()).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+// A RUN'S END SETTLES ONLY ON AN ANSWER: the read after a browser run's end
+// refused naming a wait leaves the step reading where it stands, with no
+// press, and is read again once the wait is out, which draws the engine's
+// record; one refused naming none says why on the step in place of reading,
+// still with no press, until a read is answered (the tab come back to).
+// Mutation: settle the run on its read refused, read it again on no wait, or
+// say it reads where nothing does, and this fails.
+test.each([2, null] as const)(
+  "a run's end whose read is refused naming %s seconds offers nothing until a read is answered",
+  async (seconds) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const title = "Make a new team key at Apple";
+    let now = threeStepKeyPlan(0, "auto");
+    let refuse = false;
+    call.mockImplementation(async (route: string) => {
+      if (route === "GET /assistant/cards/{id}/plan" && refuse) {
+        refuse = false;
+        throw await engineRefusal(BEHIND, seconds);
+      }
+      return now;
+    });
+    const reads = () =>
+      call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
+    const says = () => {
+      const step = stepItem(title);
+      return {
+        reading: within(step).queryByText("Reading where the step stands…") !== null,
+        why: within(step).queryByText(BEHIND) !== null,
+        press: within(step).queryByRole("button", { name: /Continue|Try again/ }) !== null,
+      };
+    };
+    installDesktop(["browser.begin", "file.taken", "file.get"]);
+    try {
+      const view = drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [
+        runTurn("make-key", "working"),
+      ]);
+      await wait(0);
+      // THE RUN ENDS: the engine recorded it done, and refuses the read after it.
+      const ended = runTurn("make-key", "completed", [{}], "Made the key.");
+      now = recordedOn(ended, "done", "Made the key.");
+      refuse = true;
+      view.redraw([ended]);
+      await wait(0);
+      const refused = reads();
+      expect(says()).toEqual({ reading: seconds !== null, why: seconds === null, press: false });
+      if (seconds === null) {
+        // NOTHING READS IT AGAIN ON ITS OWN, and the step offers nothing meanwhile.
+        await wait(120_000);
+        expect(reads()).toBe(refused);
+        expect(says()).toEqual({ reading: false, why: true, press: false });
+        act(() => void window.dispatchEvent(new Event("focus")));
+      } else {
+        await wait(seconds * 1_000 - 1);
+        expect(reads()).toBe(refused);
+        expect(says()).toEqual({ reading: true, why: false, press: false });
+        await wait(1);
+      }
+      expect(reads()).toBe(refused + 1);
+      await wait(700);
+      expect(stateOfStep(title)).toBe("done");
+      expect(screen.getByText("Done in your browser: Made the key.")).toBeTruthy();
+      expect(screen.queryByText(BEHIND)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
 // A STEP MADE CURRENT AGAIN KEEPS ITS EARLIER RUN AS HISTORY: Ask Crewlet
 // reopened a step whose run is still the thread's newest of it, the reopen
 // cleared its record, and the step waits for Continue. No frame draws that
