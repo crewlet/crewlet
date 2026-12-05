@@ -1080,7 +1080,7 @@ const (
 	// at 3 MiB over a 2.3 MB baseline and is set so a bundle that doubled the
 	// baseline is still refused; screens fetched only when opened (the rich
 	// editor, the brand and folder screens, the assistant's panel, Gitlet) and
-	// kit releases account for its growth, and the last measure was 7743.3 KiB,
+	// kit releases account for its growth, and the last measure was 7743.8 KiB,
 	// with a seat's browser watched beside a run's live output, Ask Crewlet's
 	// plans worked in the desktop app's browser to their goal, their acts
 	// claimed across tabs and moved from the chat, the browser page chip and

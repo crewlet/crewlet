@@ -4859,11 +4859,12 @@ test.each(heldKinds)(
 // weighed as every look's, so a refusal no wait changes says why again in its
 // own words, a failure nobody answered leaves the hold and its words as they
 // were, and a wait the engine names lifts the hold and times the next read.
-// On an agent's own account the vendor's re-read comes first, and its answer
-// clears only words of its own, never the hold's. Mutation: read through the
-// card's own read, which keeps every refusal to itself, hold the press's look
-// as one on the schedule, or clear any words at the vendor's answer, and this
-// fails.
+// On an agent's own account the vendor's re-read comes first: failing, it
+// says so beside the hold's words and lifts nothing, and its answer clears
+// only words of its own. Mutation: read through the card's own read, which
+// keeps every refusal to itself, hold the press's look as one on the
+// schedule, let the vendor's failure lift the hold, or clear any words at the
+// vendor's answer, and this fails.
 test.each([
   ["a step the plan reads", "The reader works"],
   ["an agent's own account", "Invite SRE's own account"],
@@ -4891,11 +4892,16 @@ test.each([
     });
     const done = "/setup/integrations/google_play/access/seats/sre/google_play/done";
     const rereads: string[] = [];
+    // THE VENDOR ANSWERS each re-read but the one at the press nobody answers.
+    let vendorDown = false;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const path = new URL(String(input), "http://engine.test").pathname;
-        if ((init?.method ?? "GET").toUpperCase() === "POST" && path === done) rereads.push(path);
+        if ((init?.method ?? "GET").toUpperCase() === "POST" && path === done) {
+          rereads.push(path);
+          if (vendorDown) throw new TypeError("Failed to fetch");
+        }
         return new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
           status: 200,
         });
@@ -4905,6 +4911,7 @@ test.each([
       call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
     const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
     const step = () => stepItem(title);
+    const vendorSaid = /No answer came back from the engine/;
     // THE PRESS SETTLES with no time passing: the vendor's re-read first, then the read.
     const press = async () => {
       fireEvent.click(within(step()).getByRole("button", { name: "Check now" }));
@@ -4928,17 +4935,25 @@ test.each([
       expect(within(step()).queryByText(CHECKS_AGAIN)).toBeNull();
       await wait(120_000);
       expect(reads()).toBe(3);
-      // NOBODY ANSWERED: the hold and its words stand, whatever the vendor said.
+      // NOBODY ANSWERED, at the vendor either: the hold and its words stand,
+      // the vendor's failure said beside them, and nothing reads on its own.
+      vendorDown = true;
       await press();
       expect(reads()).toBe(4);
-      expect(within(step()).getByText("This node still cannot read the plan.")).toBeTruthy();
+      expect(within(step()).getByText(/This node still cannot read the plan\./)).toBeTruthy();
+      expect(within(step()).queryByText(vendorSaid) !== null).toBe(
+        kind === "an agent's own account",
+      );
       expect(within(step()).queryByText(CHECKS_AGAIN)).toBeNull();
       await wait(120_000);
       expect(reads()).toBe(4);
-      // A WAIT NAMED: the hold goes, and the next read comes five seconds later.
+      // A WAIT NAMED: the hold goes, and the next read comes five seconds later;
+      // the vendor's answer takes its own words back.
+      vendorDown = false;
       await press();
       expect(reads()).toBe(5);
-      expect(within(step()).queryByText("This node still cannot read the plan.")).toBeNull();
+      expect(within(step()).queryByText(/This node still cannot read the plan/)).toBeNull();
+      expect(within(step()).queryByText(vendorSaid)).toBeNull();
       expect(within(step()).getByText(CHECKS_AGAIN)).toBeTruthy();
       await wait(4_999);
       expect(reads()).toBe(5);
@@ -4957,31 +4972,45 @@ test.each([
 // WALKED THROUGH, A STEP WHOSE READS ARE HELD SAYS WHY TOO: a step its browser
 // run did is read on its own while the person walks the plan, and a read the
 // engine refused with no wait puts its words on the step, whose own Check now
-// reads it again; answered, the words go. Mutation: draw the hold's words only
-// on a running plan, and the walked-through step stops reading, saying
-// nothing.
+// reads it again, at the vendor first. A press nobody answers, the vendor's
+// re-read failing too, leaves the hold and its words, the vendor's failure
+// said beside them; answered, every word goes. Mutation: draw the hold's
+// words only on a running plan, draw no vendor's words walked through, or let
+// the vendor's failure lift the hold, and this fails.
 test("walked through, a step whose reads the engine holds says why, and its Check now reads it", async () => {
+  const { RestError } = await import("~/protocol/rest.ts");
   vi.useFakeTimers();
   const words = "This node cannot read the plan now.";
-  const outcomes = [null, await engineRefusal(words)];
+  const outcomes = [null, await engineRefusal(words), new RestError(0, { error: "network" })];
   call.mockImplementation(async (route: string) => {
     const refusal = route === "GET /assistant/cards/{id}/plan" && outcomes.shift();
     if (refusal) throw refusal;
     return seatPlan("ran", "guide");
   });
+  const done = "/setup/integrations/google_play/access/seats/sre/google_play/done";
+  let vendorDown = true;
   vi.stubGlobal(
     "fetch",
-    vi.fn(
-      async () =>
-        new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
-          status: 200,
-        }),
-    ),
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://engine.test").pathname;
+      if ((init?.method ?? "GET").toUpperCase() === "POST" && path === done && vendorDown) {
+        throw new TypeError("Failed to fetch");
+      }
+      return new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
+        status: 200,
+      });
+    }),
   );
   const reads = () =>
     call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
   const step = () => stepItem("Invite SRE's own account");
+  const press = async () => {
+    fireEvent.click(within(step()).getByRole("button", { name: "Check now" }));
+    for (let i = 0; i < 5; i++) await wait(0);
+  };
+  const held = /This node cannot read the plan now\./;
+  const vendorSaid = /No answer came back from the engine/;
   try {
     installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
     drawOpen(seatPlan("ran", "guide"), true);
@@ -4990,14 +5019,87 @@ test("walked through, a step whose reads the engine holds says why, and its Chec
     expect(within(step()).getByText(words)).toBeTruthy();
     await wait(120_000);
     expect(reads()).toBe(2);
-    fireEvent.click(within(step()).getByRole("button", { name: "Check now" }));
-    for (let i = 0; i < 5; i++) await wait(0);
+    // NOBODY ANSWERED, at the vendor or the engine: the hold and its words
+    // stand, the vendor's failure said beside them, and nothing reads.
+    await press();
     expect(reads()).toBe(3);
-    expect(within(step()).queryByText(words)).toBeNull();
+    expect(within(step()).getByText(held)).toBeTruthy();
+    expect(within(step()).getByText(vendorSaid)).toBeTruthy();
+    await wait(120_000);
+    expect(reads()).toBe(3);
+    // ANSWERED, at the vendor and the engine: every word goes.
+    vendorDown = false;
+    await press();
+    expect(reads()).toBe(4);
+    expect(within(step()).queryByText(held)).toBeNull();
+    expect(within(step()).queryByText(vendorSaid)).toBeNull();
   } finally {
     vi.useRealTimers();
     removeDesktop();
     vi.unstubAllGlobals();
+  }
+});
+
+// WALKED THROUGH, A STEP CHECKED ON ITS OWN SAYS WHY ITS CHECKING ENDED: a
+// step its browser run did that Crewlet checks is checked on its own while
+// the person walks the plan, and a check the engine refuses with no wait ends
+// that checking, the step saying why in the engine's words until its own
+// Check now looks again, which starts the checking again. Mutation: draw the
+// words only on a running plan, or make the press a check of its own that
+// leaves the checking ended, and this fails.
+test("walked through, a step whose check the engine refused says why, and its Check now checks on", async () => {
+  vi.useFakeTimers();
+  const words = "This node cannot record a check now.";
+  const ranReader = (): AssistantPlanCard => ({
+    ...plan,
+    mode: "guide",
+    steps: plan.steps.map((s) =>
+      s.id === "reader"
+        ? {
+            ...s,
+            state: "checking",
+            watch: "check",
+            browser: { sites: ["play.google.com"], url: users },
+            run: {
+              turn_id: "run-1",
+              outcome: "done",
+              said: "Invited the reader.",
+              at: "",
+              attempt: 1,
+            },
+          }
+        : s,
+    ),
+  });
+  const refusals = [await engineRefusal(words)];
+  call.mockImplementation(async (route: string) => {
+    const refusal = route === "POST /assistant/cards/{id}/plan/check" && refusals.shift();
+    if (refusal) throw refusal;
+    return ranReader();
+  });
+  const checks = () =>
+    call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/check").length;
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const step = () => stepItem("Invite the company reader");
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(ranReader(), true);
+    await wait(0);
+    expect(checks()).toBe(1);
+    expect(within(step()).getByText(words)).toBeTruthy();
+    // ENDED: no check on the schedule's own, which would have made four.
+    await wait(120_000);
+    expect(checks()).toBe(1);
+    fireEvent.click(within(step()).getByRole("button", { name: "Check again" }));
+    await wait(0);
+    expect(checks()).toBe(2);
+    expect(within(step()).queryByText(words)).toBeNull();
+    // ON ITS SCHEDULE AGAIN, from the press's look: the next ten seconds after it.
+    await wait(10_000);
+    expect(checks()).toBe(3);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
   }
 });
 
@@ -5051,6 +5153,254 @@ test("a step asked about whose reads are held keeps its own press, and says why"
     expect(within(step()).getByText(words)).toBeTruthy();
     expect(within(step()).queryByText(askedHow)).toBeNull();
     expect(buttons()).toEqual(pressed);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// A VENDOR RE-READ REFUSED IS NO REFUSAL OF THE STEP'S ACT: on an agent's own
+// account asked about once ten minutes confirmed nothing, here or by another
+// tab, Check now reads the agent at the vendor again, and the vendor's
+// refusal is said on the step beside the press its question left, and beside
+// the line naming that press where another tab took the question; Try again
+// would ask the question again for a read the vendor refused. Mutation: count
+// the re-read's words as the act's refusal, or let them hide the other tab's
+// line, and this fails.
+test.each([
+  { where: "here", elsewhere: false },
+  { where: "in another tab", elsewhere: true },
+])(
+  "a vendor re-read refused on a step asked about $where keeps its own press, and says why",
+  async ({ elsewhere }) => {
+    vi.useFakeTimers();
+    const running = { ...seatPlan("ran", "auto"), proceeded: 1 };
+    const card = elsewhere
+      ? claimedInOtherTab(running, SEAT_INVITE, "unconfirmed", "run-1")
+      : running;
+    call.mockImplementation(async () => card);
+    const done = "/setup/integrations/google_play/access/seats/sre/google_play/done";
+    const refused = "The vendor would not show this account now.";
+    let vendorRefuses = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://engine.test").pathname;
+        if ((init?.method ?? "GET").toUpperCase() === "POST" && path === done && vendorRefuses) {
+          return engineJson({ error: "forbidden", message: refused }, 403);
+        }
+        return new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
+          status: 200,
+        });
+      }),
+    );
+    const askForPlan = vi.fn(
+      async (_: AssistantPlanStepRequest): Promise<SendRefusal | null> => null,
+    );
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const step = () => stepItem("Invite SRE's own account");
+    const buttons = () =>
+      within(step())
+        .queryAllByRole("button")
+        .map((b) => b.textContent);
+    const taken = () =>
+      within(step()).queryByText(
+        "Ask Crewlet started this step in another tab or window. Press Continue to start it here instead.",
+      ) !== null;
+    try {
+      installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+      drawOpen(card, true, { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on);
+      await wait(0);
+      // TEN MINUTES WITH NOTHING CONFIRMING IT: the runner asks how to go on,
+      // where another tab has not.
+      await wait(660_000);
+      expect(askForPlan).toHaveBeenCalledTimes(elsewhere ? 0 : 1);
+      expect(buttons()).toEqual(["Check now", "Continue"]);
+      expect(taken()).toBe(elsewhere);
+      // THE VENDOR REFUSES the re-read at Check now: said, beside the same press.
+      vendorRefuses = true;
+      fireEvent.click(within(step()).getByRole("button", { name: "Check now" }));
+      for (let i = 0; i < 5; i++) await wait(0);
+      expect(within(step()).getByText(refused)).toBeTruthy();
+      expect(buttons()).toEqual(["Check now", "Continue"]);
+      expect(taken()).toBe(elsewhere);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+/** What a step asked about says while its question is out and its watch goes on. */
+const ASKED_HOW =
+  "Ask Crewlet asks you in the chat how to go on, and Crewlet keeps checking until this is done.";
+
+// A CHECK THAT ENDED A WATCH IS NO REFUSAL OF THE STEP'S ACT: a step asked
+// about once ten minutes confirmed nothing is still watched by its check, and
+// a check the engine refuses with no wait ends the watch, the step saying why
+// and no longer that it keeps checking, but keeping the press its question
+// left. Mutation: count the refused check as the act's refusal, and the press
+// turns to Try again, which would ask the question again for a check the
+// engine refused.
+test("a step asked about whose check is refused keeps its own press, and says why", async () => {
+  vi.useFakeTimers();
+  const words = "This node cannot record a check now.";
+  const card = { ...watchPlan("next", "check"), proceeded: 1 };
+  const refusal = await engineRefusal(words);
+  let refuse = false;
+  // A FRESH COPY, so every check redraws the card.
+  call.mockImplementation(async (route: string) => {
+    if (route === "POST /assistant/cards/{id}/plan/check" && refuse) {
+      refuse = false;
+      throw refusal;
+    }
+    return { ...card };
+  });
+  const askForPlan = vi.fn(
+    async (_: AssistantPlanStepRequest): Promise<SendRefusal | null> => null,
+  );
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const step = () => stepItem("The reader works");
+  const buttons = () =>
+    within(step())
+      .queryAllByRole("button")
+      .map((b) => b.textContent);
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(card, true, { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on);
+    await wait(0);
+    // TEN MINUTES WITH NOTHING CONFIRMING IT: the runner asks how to go on.
+    await wait(660_000);
+    expect(askForPlan).toHaveBeenCalledWith({
+      card_id: "plan-1",
+      step: "works",
+      act: "unconfirmed",
+    });
+    expect(within(step()).getByText(ASKED_HOW)).toBeTruthy();
+    expect(buttons()).toEqual(["Check now", "Continue"]);
+    // THE NEXT CHECK REFUSED WITH NO WAIT: the words, no checking line, and
+    // the same press as before.
+    refuse = true;
+    await wait(60_000);
+    expect(within(step()).getByText(words)).toBeTruthy();
+    expect(within(step()).queryByText(ASKED_HOW)).toBeNull();
+    expect(buttons()).toEqual(["Check now", "Continue"]);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// A CHECK THAT ENDED A WATCH IS SAID ONLY WHILE ITS STEP IS WATCHED BY ITS
+// CHECK: once a read since finds the step's run refuted, and the runner runs
+// it again in the browser, the refusal that ended the old watch is no word of
+// the new run's. Mutation: say a stopped watch's words whatever the step's
+// act, and the run carries the old refusal.
+test("a check that ended a watch is not said on the run that follows it", async () => {
+  vi.useFakeTimers();
+  const words = "This node cannot record a check now.";
+  const reader = (refuted: boolean): AssistantPlanCard => ({
+    ...browserPlan,
+    mode: "auto",
+    proceeded: 1,
+    steps: browserPlan.steps.map((s) =>
+      s.id === "reader"
+        ? {
+            ...s,
+            state: refuted ? ("failed" as const) : ("checking" as const),
+            watch: "check",
+            run: {
+              turn_id: "run-1",
+              outcome: "done",
+              said: "Invited the reader.",
+              at: "2026-12-01T09:00:00Z",
+              attempt: 1,
+            },
+            ...(refuted
+              ? {
+                  check: {
+                    outcome: "missing" as const,
+                    said: "The reader is not listed at Play Console yet.",
+                    at: "2026-12-01T09:05:00Z",
+                  },
+                }
+              : {}),
+          }
+        : s,
+    ),
+  });
+  let now = reader(false);
+  const refusals = [await engineRefusal(words)];
+  call.mockImplementation(async (route: string) => {
+    const refusal = route === "POST /assistant/cards/{id}/plan/check" && refusals.shift();
+    if (refusal) throw refusal;
+    return now;
+  });
+  const askInBrowser = vi.fn(
+    async (_: AssistantBrowserRequest, __: AssistantTurnBrowser): Promise<SendRefusal | null> =>
+      null,
+  );
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const step = () => stepItem("Invite the company reader");
+  try {
+    installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+    drawOpen(now, true, { ...handlers(), askInBrowser } as typeof on);
+    await wait(0);
+    expect(within(step()).getByText(words)).toBeTruthy();
+    // A READ SINCE FINDS THE RUN REFUTED, and the runner runs it again.
+    now = reader(true);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(0);
+    await wait(700);
+    expect(askInBrowser).toHaveBeenCalledOnce();
+    expect(within(step()).queryByText(words)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// A QUESTION TURNED AWAY IS SAID UNTIL A PRESS, AND NEVER SAID TO BE ASKED: a
+// step asked about once ten minutes confirmed nothing, its question turned
+// away twice with no answer in view, says why with Try again and only that
+// Crewlet checks again, and the watch's next check, answered, takes neither
+// back. Mutation: let a check take back the act's words, or say Ask Crewlet
+// asks a question it was refused, and this fails.
+test("a step whose question was turned away says so until a press, and never that it is asked", async () => {
+  vi.useFakeTimers();
+  const card = { ...watchPlan("next", "check"), proceeded: 1 };
+  // A FRESH COPY, so every check redraws the card.
+  call.mockImplementation(async () => ({ ...card }));
+  const askForPlan = vi.fn(async (_: AssistantPlanStepRequest): Promise<SendRefusal | null> =>
+    refusal("An answer is still running.", "assistant_turn_running"),
+  );
+  const checks = () =>
+    call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/check").length;
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const step = () => stepItem("The reader works");
+  const buttons = () =>
+    within(step())
+      .queryAllByRole("button")
+      .map((b) => b.textContent);
+  const words =
+    "An answer was still running in this conversation, so this step did not start. Press Try again once it ends.";
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(card, true, { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on);
+    await wait(0);
+    await wait(660_000);
+    expect(askForPlan).toHaveBeenCalledTimes(2);
+    expect(within(step()).getByText(words)).toBeTruthy();
+    expect(within(step()).getByText(CHECKS_AGAIN)).toBeTruthy();
+    expect(within(step()).queryByText(ASKED_HOW)).toBeNull();
+    expect(buttons()).toEqual(["Check now", "Try again"]);
+    // THE WATCH'S NEXT CHECK, answered, takes nothing back.
+    const checked = checks();
+    await wait(60_000);
+    expect(checks()).toBeGreaterThan(checked);
+    expect(within(step()).getByText(words)).toBeTruthy();
+    expect(buttons()).toEqual(["Check now", "Try again"]);
   } finally {
     vi.useRealTimers();
     removeDesktop();

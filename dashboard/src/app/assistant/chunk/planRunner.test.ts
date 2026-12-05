@@ -20,6 +20,7 @@ import {
   claimReread,
   failedOf,
   guideAct,
+  holdOf,
   leftAuto,
   mayRun,
   nextSend,
@@ -28,6 +29,7 @@ import {
   noteFailed,
   noteReread,
   noteSaved,
+  noteStopped,
   noteWatching,
   onRevision,
   onRunner,
@@ -37,6 +39,7 @@ import {
   readsInPlace,
   rearm,
   reloadRunnerForTest,
+  rereadFailedOf,
   resetRunnerForTest,
   roundOf,
   runnerAct,
@@ -46,6 +49,7 @@ import {
   sawDone,
   sawMarked,
   startsAnswer,
+  stoppedOf,
   watchDelay,
   watchedOut,
   watchKey,
@@ -340,21 +344,22 @@ test("a step's action runs once, and again only at a press of the person's for t
   expect(claim("p2", "s", false)).toBe(false);
 });
 
-// A READ THE ENGINE REFUSED WITH NO WAIT HOLDS ITS STEP'S WATCH WHILE ITS
-// WORDS STAND, WEIGHED BY WHEN IT WAS SENT: an answer to a request sent after
-// it lifts the hold and its words, one sent before it does not; a refusal of
-// a read sent before an answer already taken, or before the hold's own, is
-// stale; a refusal naming a wait lifts the hold; other words on the step, a
-// press asking for it, its claim and a new page view take the hold with
-// them; and the send order is the page view's, whatever card sent. Mutation:
-// lift on any answer, hold on a stale refusal, or keep a hold its words no
-// longer stand for, and this fails.
+// A READ THE ENGINE REFUSED WITH NO WAIT HOLDS ITS STEP'S WATCH UNTIL THE
+// ENGINE ANSWERS A REQUEST SENT AFTER IT, WEIGHED BY WHEN IT WAS SENT: an
+// answer to a request sent after it lifts the hold and its words, one sent
+// before it does not; a refusal of a read sent before an answer already
+// taken, or before the hold's own, is stale; a refusal naming a wait lifts
+// the hold; other words on the step, and a press asking for it or its claim
+// taking them back, leave the hold and its words standing, which only a new
+// page view forgets; and the send order is the page view's, whatever card
+// sent. Mutation: lift on any answer, hold on a stale refusal, or lift the
+// hold with other words, a press or a claim, and this fails.
 test("a read refused with no wait holds its step's watch until a read sent after it is answered", () => {
   const [first, second, third, fourth] = [nextSend(), nextSend(), nextSend(), nextSend()];
   expect(first < second && second < third && third < fourth).toBe(true);
   readRefused("p1", "s", third, "This node cannot read the plan now.");
   expect(readHeldOn("p1", "s")).toBe(true);
-  expect(failedOf("p1", "s")).toBe("This node cannot read the plan now.");
+  expect(holdOf("p1", "s")).toBe("This node cannot read the plan now.");
   noteAnswered("p1", first);
   expect(readHeldOn("p1", "s")).toBe(true);
   expect(answeredAfter("p1", first)).toBe(false);
@@ -362,60 +367,100 @@ test("a read refused with no wait holds its step's watch until a read sent after
   readRefused("p1", "s", second, "Older words.");
   readRefused("p1", "s", second, null);
   expect(readHeldOn("p1", "s")).toBe(true);
-  expect(failedOf("p1", "s")).toBe("This node cannot read the plan now.");
+  expect(holdOf("p1", "s")).toBe("This node cannot read the plan now.");
   noteAnswered("p1", fourth);
   expect(readHeldOn("p1", "s")).toBe(false);
-  expect(failedOf("p1", "s")).toBeUndefined();
+  expect(holdOf("p1", "s")).toBeUndefined();
   expect(answeredAfter("p1", third)).toBe(true);
   // STALE: sent before the answer already taken.
   readRefused("p1", "s", third, "Stale words.");
   expect(readHeldOn("p1", "s")).toBe(false);
-  expect(failedOf("p1", "s")).toBeUndefined();
+  expect(holdOf("p1", "s")).toBeUndefined();
   // A WAIT NAMED lifts a hold, and holds nothing where none stood.
   readRefused("p1", "s", nextSend(), "Held.");
   readRefused("p1", "s", nextSend(), null);
   expect(readHeldOn("p1", "s")).toBe(false);
-  expect(failedOf("p1", "s")).toBeUndefined();
+  expect(holdOf("p1", "s")).toBeUndefined();
   noteFailed("p1", "s", "An act's words.");
   readRefused("p1", "s", nextSend(), null);
   expect(failedOf("p1", "s")).toBe("An act's words.");
-  // OTHER WORDS, A PRESS, A CLAIM AND A NEW PAGE VIEW each take the hold.
+  expect(readHeldOn("p1", "s")).toBe(false);
+  // OTHER WORDS, AND A PRESS OR A CLAIM TAKING THEM BACK, leave the hold;
+  // a new page view forgets it.
   readRefused("p1", "s", nextSend(), "Held.");
   noteFailed("p1", "s", "Other words.");
-  expect(readHeldOn("p1", "s")).toBe(false);
-  readRefused("p1", "s", nextSend(), "Held.");
+  noteReread("p1", "s", "The vendor's words.");
+  expect(readHeldOn("p1", "s")).toBe(true);
+  expect(holdOf("p1", "s")).toBe("Held.");
   arm("p1", { own: ["s"] });
-  expect(readHeldOn("p1", "s")).toBe(false);
   expect(failedOf("p1", "s")).toBeUndefined();
-  readRefused("p1", "s", nextSend(), "Held.");
+  expect(rereadFailedOf("p1", "s")).toBeUndefined();
+  expect(holdOf("p1", "s")).toBe("Held.");
+  noteFailed("p1", "s", "Other words.");
+  noteReread("p1", "s", "The vendor's words.");
   expect(claim("p1", "s", false)).toBe(true);
-  expect(readHeldOn("p1", "s")).toBe(false);
-  readRefused("p1", "s", nextSend(), "Held.");
+  expect(failedOf("p1", "s")).toBeUndefined();
+  expect(rereadFailedOf("p1", "s")).toBeUndefined();
+  expect(readHeldOn("p1", "s")).toBe(true);
+  expect(holdOf("p1", "s")).toBe("Held.");
   resetRunnerForTest();
   expect(readHeldOn("p1", "s")).toBe(false);
-  expect(failedOf("p1", "s")).toBeUndefined();
+  expect(holdOf("p1", "s")).toBeUndefined();
 });
 
-// THE VENDOR RE-READ OF AN AGENT CLEARS ONLY ITS OWN WORDS: its answer takes
-// back words a re-read wrote, never a hold's, which keeps saying why the
-// step's reads are held, nor an act's; an answer of the engine's lifts a
-// hold but leaves a re-read's words. Mutation: clear any words at the
-// vendor's answer, and a held step stops saying why.
-test("a vendor re-read's answer clears only words a re-read wrote", () => {
+// A STEP'S WORDS ARE KEPT BY WHO WROTE THEM: only its act's refusal is one a
+// press tries again ([failedOf]), never a hold on its watch's reads nor its
+// agent's re-read at the vendor; the re-read's refusal neither lifts a hold
+// nor takes its words, and its answer takes back only its own words, while
+// an answer of the engine's lifts the hold and leaves the re-read's.
+// Mutation: count a hold's or a re-read's words as the act's refusal, lift
+// the hold at the re-read's refusal, or clear another's words at its answer,
+// and this fails.
+test("only an act's own words are its refusal, and a vendor re-read's never take a hold", () => {
+  noteFailed("p1", "s", "An act's words.");
+  expect(failedOf("p1", "s")).toBe("An act's words.");
+  noteFailed("p1", "s", null);
   noteReread("p1", "s", "Something in front of the engine answered 409.");
-  expect(failedOf("p1", "s")).toBe("Something in front of the engine answered 409.");
+  expect(rereadFailedOf("p1", "s")).toBe("Something in front of the engine answered 409.");
+  expect(failedOf("p1", "s")).toBeUndefined();
   expect(readHeldOn("p1", "s")).toBe(false);
   noteAnswered("p1", nextSend());
-  expect(failedOf("p1", "s")).toBe("Something in front of the engine answered 409.");
+  expect(rereadFailedOf("p1", "s")).toBe("Something in front of the engine answered 409.");
   noteReread("p1", "s", null);
-  expect(failedOf("p1", "s")).toBeUndefined();
+  expect(rereadFailedOf("p1", "s")).toBeUndefined();
+  // A HOLD STANDS through the re-read's refusal and its answer alike.
   readRefused("p1", "s", nextSend(), "This node cannot read the plan now.");
+  expect(failedOf("p1", "s")).toBeUndefined();
+  noteReread("p1", "s", "No answer came back from the engine.");
+  expect(readHeldOn("p1", "s")).toBe(true);
+  expect(holdOf("p1", "s")).toBe("This node cannot read the plan now.");
+  expect(rereadFailedOf("p1", "s")).toBe("No answer came back from the engine.");
+  expect(failedOf("p1", "s")).toBeUndefined();
   noteReread("p1", "s", null);
   expect(readHeldOn("p1", "s")).toBe(true);
-  expect(failedOf("p1", "s")).toBe("This node cannot read the plan now.");
+  expect(holdOf("p1", "s")).toBe("This node cannot read the plan now.");
   noteFailed("p1", "s", "An act's words.");
   noteReread("p1", "s", null);
   expect(failedOf("p1", "s")).toBe("An act's words.");
+  expect(holdOf("p1", "s")).toBe("This node cannot read the plan now.");
+});
+
+// A CHECK THE ENGINE REFUSED, WHICH ENDED A STEP'S WATCH, IS THE WATCH'S OWN
+// WORDS: never the act's refusal a press tries again, and standing until a
+// look is made again, whatever press or claim takes the act's words back.
+// Mutation: write it as the act's refusal, or take it back at a press or a
+// claim, and this fails.
+test("a check that ended a watch is no refusal of the act, and stands until a look", () => {
+  noteStopped("p1", "s", "This node cannot record a check now.");
+  expect(stoppedOf("p1", "s")).toBe("This node cannot record a check now.");
+  expect(failedOf("p1", "s")).toBeUndefined();
+  noteFailed("p1", "s", "An act's words.");
+  arm("p1", { own: ["s"] });
+  expect(failedOf("p1", "s")).toBeUndefined();
+  expect(claim("p1", "s", false)).toBe(true);
+  expect(stoppedOf("p1", "s")).toBe("This node cannot record a check now.");
+  noteStopped("p1", "s", null);
+  expect(stoppedOf("p1", "s")).toBeUndefined();
 });
 
 // ONE NOTION OF A WATCH THAT READS THE PLAN IN PLACE decides which steps a

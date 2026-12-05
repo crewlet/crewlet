@@ -112,6 +112,7 @@ import {
   failedOf,
   FINISHED,
   guideAct,
+  holdOf,
   isOneShot,
   leftAuto,
   nextSend,
@@ -122,6 +123,7 @@ import {
   notePresses,
   noteReread,
   noteSaved,
+  noteStopped,
   noteWatching,
   onRunner,
   mayRun,
@@ -133,6 +135,7 @@ import {
   readRefused,
   readsInPlace,
   rearm,
+  rereadFailedOf,
   savedHere,
   sawDone,
   sawMarked,
@@ -141,6 +144,7 @@ import {
   ranItsStep,
   runnerAct,
   startsAnswer,
+  stoppedOf,
   runnerVersion,
   runsAfterCheck,
   watchDelay,
@@ -264,6 +268,10 @@ export function ranLine(run: AssistantPlanRun | undefined): string | undefined {
   if (!run || !ranItsStep(run)) return undefined;
   return `${run.outcome === "already" ? "Already so" : "Done"} in your browser: ${run.said}`;
 }
+
+/** The words of `said` that stand, as one passage; undefined where none does. */
+const passage = (said: readonly (string | undefined)[]): string | undefined =>
+  said.filter((w) => w !== undefined).join(" ") || undefined;
 
 /**
  * What a step its browser run did says while Crewlet has not confirmed it
@@ -1507,6 +1515,21 @@ export function Plan({
   const confirming = act !== null && readsInPlace(act);
   const readsHere = confirming ? current?.id : undefined;
   const heldNow = readsHere !== undefined && readHeldOn(plan.plan_id, readsHere);
+  /**
+   * What step `s`, where it reads in place, says of a read of it that did not
+   * finish: its agent's re-read at the vendor, and its watch's held.
+   */
+  const readsSaidOf = (s: AssistantPlanStep): (string | undefined)[] =>
+    s.id === readsHere ? [rereadFailedOf(plan.plan_id, s.id), holdOf(plan.plan_id, s.id)] : [];
+  // A STEP WATCHED BY ITS CHECK: a check the engine refuses ends the watch,
+  // which says why until a look is made again ([noteStopped]).
+  const checksHere =
+    act !== null && (act.kind === "watch" || act.kind === "ask") && act.by === "check"
+      ? current?.id
+      : undefined;
+  /** Why the engine refused the check that ended step `s`'s watch, where it watches by its check. */
+  const stoppedHere = (s: AssistantPlanStep): string | undefined =>
+    s.id === checksHere ? stoppedOf(plan.plan_id, s.id) : undefined;
   // THE AGENT'S IDENTITY IS READ AT THE VENDOR once after the run that did
   // its step, in this tab; again only at the person's Check now.
   const rereads =
@@ -1541,7 +1564,7 @@ export function Plan({
       // back what stopped the watch before it.
       phaseAt.current = Date.now();
       setLocal({ step, state: "checking" });
-      if (failedOf(plan.plan_id, step) !== undefined) noteFailed(plan.plan_id, step, null);
+      if (stoppedOf(plan.plan_id, step) !== undefined) noteStopped(plan.plan_id, step, null);
       const checked = () => {
         if (alive.current) setLocal((was) => (was?.step === step ? null : was));
       };
@@ -1566,7 +1589,7 @@ export function Plan({
         const wait = lookAgainIn(err);
         if (wait !== null) return wait;
         if (answeredAfter(plan.plan_id, at)) return 0;
-        noteFailed(plan.plan_id, step, refusalText(err));
+        noteStopped(plan.plan_id, step, refusalText(err));
         void reload();
         return "end";
       }
@@ -1711,10 +1734,11 @@ export function Plan({
     ) {
       return undefined;
     }
-    const failed = failedOf(plan.plan_id, s.id);
-    // A HOLD ON THE WATCH'S READS IS NO REFUSAL OF THE STEP'S ACT: its words
-    // are said, and its way out is Check now, never Try again.
-    const refused = failed !== undefined && !heldNow;
+    // ONLY THE STEP'S OWN ACT REFUSED ASKS FOR TRY AGAIN ([failedOf]): a check
+    // that ended its watch, a hold on its reads, or its agent's re-read
+    // refused at the vendor is said beside the press the step offers, and
+    // Check now looks again.
+    const refused = failedOf(plan.plan_id, s.id) !== undefined;
     // TRY AGAIN where what ran came back undone, or a check since refuted it
     // (which runs it in the browser once more); CONTINUE where nothing ran in
     // this view or something else made the step current again.
@@ -1732,7 +1756,9 @@ export function Plan({
       busy: busyOf(plan.plan_id, s.id),
       checking: local?.step === s.id && local.state === "checking",
       wayOut: confirmed.step === s.id && watchedLong(confirmed.looks),
-      failed,
+      failed: passage([failedOf(plan.plan_id, s.id), stoppedHere(s), ...readsSaidOf(s)]),
+      refused,
+      watchEnded: stoppedHere(s) !== undefined,
       reads: confirming,
       readHeld: heldNow,
       held: waits(s) || sawMarkOn(plan.plan_id, s.id),
@@ -1896,9 +1922,8 @@ export function Plan({
                   inert={running(s) ? RUNNING : undefined}
                   mode={mode}
                   runner={runnerOf(s)}
-                  readsHeld={
-                    s.id === readsHere && heldNow ? failedOf(plan.plan_id, s.id) : undefined
-                  }
+                  watchSaid={passage([stoppedHere(s), ...readsSaidOf(s)])}
+                  watchEnded={stoppedHere(s) !== undefined}
                   elsewhere={elsewhereOf(s)}
                   act={{
                     do: () => pressChange(s, () => doIt(s)),
@@ -2125,8 +2150,16 @@ interface StepRunner {
   checking: boolean;
   /** Its checks of a key it saved have backed off to a minute: the identity's Open is offered. */
   wayOut: boolean;
-  /** Why its last action on the step did not finish, or why its watch's reads are held. */
+  /**
+   * What did not finish on the step, in the words that say why: its last act,
+   * the check that ended its watch, its agent's re-read at the vendor, its
+   * watch's reads held.
+   */
   failed: string | undefined;
+  /** Its last act on the step was refused ([failedOf]), so its press is Try again. */
+  refused: boolean;
+  /** The engine refused a check of its watch, which ended it ([stoppedOf]) until a look. */
+  watchEnded: boolean;
   /** Its watch reads the plan in place ([readsInPlace]), and Check now is that watch's look. */
   reads: boolean;
   /** Those reads wait on the engine, which refused one with no wait ([readRefused]). */
@@ -2206,7 +2239,8 @@ function StepBody({
   inert,
   mode,
   runner,
-  readsHeld,
+  watchSaid,
+  watchEnded,
   elsewhere,
   act,
 }: {
@@ -2232,8 +2266,13 @@ function StepBody({
   mode: AssistantPlanMode | null;
   /** What the plan runner does on this step, where it works it. */
   runner: StepRunner | undefined;
-  /** Why the watch's reads of this step are held, where they are ([readRefused]). */
-  readsHeld: string | undefined;
+  /**
+   * Why a look of this step's watch did not finish: a check refused, which
+   * ended the watch, its agent's re-read at the vendor, its reads held.
+   */
+  watchSaid: string | undefined;
+  /** Its watch by its check ended at a refusal ([noteStopped]): Check now looks again. */
+  watchEnded: boolean;
   /** A change another tab or window of the person's took: the Continue that starts it here. */
   elsewhere: (() => void) | undefined;
   act: StepActs;
@@ -2299,7 +2338,7 @@ function StepBody({
       variant={seen && step.kind !== "check" ? "ghost" : "secondary"}
       loading={busy}
       disabledReason={inert}
-      onClick={step.watch === "read" ? act.reread : act.check}
+      onClick={step.watch === "read" ? act.reread : watchEnded ? act.watch : act.check}
     >
       {checked
         ? `${ASSISTANT_PLAN_LABEL_CHECK} again`
@@ -2328,11 +2367,13 @@ function StepBody({
   const pending = step.check?.outcome === "pending" && step.check.said && (
     <Caption tone="secondary">{step.check.said}</Caption>
   );
-  // WALKED THROUGH, A STEP WHOSE READS ARE HELD says why, as the runner's
-  // does; its own Check now reads it again.
-  const heldSaid = readsHeld && (
+  // WALKED THROUGH, A STEP CREWLET CHECKS OR READS ON ITS OWN says why a look
+  // of it did not finish, as the runner's does: a check refused, which ends
+  // the checking, its agent's re-read at the vendor, or its reads held. Its
+  // own Check now looks again.
+  const watchedSaid = watchSaid && (
     <Callout variant="warning" title="Not done" live="polite">
-      {readsHeld}
+      {watchSaid}
     </Callout>
   );
   switch (step.kind) {
@@ -2452,7 +2493,7 @@ function StepBody({
           {unconfirmed}
           {failed}
           {pending}
-          {heldSaid}
+          {watchedSaid}
           {run}
           {active && (
             <Actions>
@@ -2538,7 +2579,7 @@ function RunnerStep({
   // a look that reads, whatever the step's kind ([StepRunner.reads]).
   const byCheck = (act.kind === "watch" && act.by === "check") || askedBy === "check";
   const held = runner.readHeld;
-  const stopped = byCheck ? runner.failed !== undefined : held;
+  const stopped = byCheck ? runner.watchEnded : held;
   // CONTINUE IS THE PERSON'S SAY on a held step; TRY AGAIN, after a refusal,
   // is a quiet way out.
   const resume = runner.resume && (
@@ -2587,10 +2628,15 @@ function RunnerStep({
       {watched && ranItsStep(step.run) && (
         <Caption tone="secondary">{unconfirmedLine(step.run!)}</Caption>
       )}
-      {/* A WATCH A REFUSAL STOPPED says why below, never that it checks again. */}
+      {/* A WATCH A REFUSAL STOPPED says why below, never that it checks again;
+          a step whose question was refused never says Ask Crewlet asks it. */}
       {watched && !stopped && (
         <Caption tone="secondary">
-          {runner.checking ? CHECKING : askedBy !== undefined ? ASKED_HOW : WATCHING}
+          {runner.checking
+            ? CHECKING
+            : askedBy !== undefined && !runner.refused
+              ? ASKED_HOW
+              : WATCHING}
         </Caption>
       )}
       {watched && said}
@@ -2632,7 +2678,7 @@ function RunnerStep({
       )}
       {runner.busy && <Caption tone="secondary">{runner.busy}</Caption>}
       {/* TAKEN IN ANOTHER TAB OR WINDOW, it names the press below, whichever it is. */}
-      {runner.elsewhere && runner.resume && (!runner.failed || held) && (
+      {runner.elsewhere && runner.resume && !runner.refused && (
         <Caption tone="secondary">{takenElsewhere(runner.resume.label)}</Caption>
       )}
       {runner.failed && (
