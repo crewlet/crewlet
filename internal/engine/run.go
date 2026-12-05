@@ -32,6 +32,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlaswake"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	awsint "github.com/crewlet/crewlet/internal/aws"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/codesearch"
 	"github.com/crewlet/crewlet/internal/compact"
@@ -1105,13 +1106,15 @@ type Engine struct {
 	// screenPublisher sends what this node's watched hubs broadcast, handed to
 	// every hub here like the limits; stopViewServe withdraws the node as the
 	// answerer of its seats' browsers, browserReader answers a person reading
-	// one's state here, and browserFollowers feed their streams of one
-	// (browserscreen.go).
+	// one's state here, browserFollowers feed their streams of one, and
+	// browserControls follows who controls each, nil where the store offers
+	// no control class (browserscreen.go).
 	screenWires      *screen.Wires
 	screenPublisher  *screen.Publisher
 	stopViewServe    queue.Unsubscribe
 	browserReader    *screen.Reader
 	browserFollowers *screen.Followers
+	browserControls  *control.Controls
 
 	// runSteers is this node's half of the notes a turn's executor holds on
 	// its record, from launch to the turn's end (runsteer.go, ADR-0067).
@@ -3255,6 +3258,10 @@ func (e *Engine) teardown(ctx context.Context) {
 	if e.screenPublisher != nil {
 		e.screenPublisher.Close(context.WithoutCancel(ctx))
 	}
+	// Beside it, the following of who controls its seats' browsers, the seats'
+	// release having closed their hubs and their jobs' controls: it waits for
+	// the run's ends they handed it, with the store still there.
+	e.stopBrowserControls(ctx)
 	// What this node published of itself (MCP listings, status record) is
 	// removed together on what the give-backs left of the allowance: nothing
 	// counts either since the presence went, and a removal running out of it

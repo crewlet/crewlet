@@ -5,9 +5,9 @@
 // [ExpectedChromiumVersion]) and whether a box's is older ([Outdated]), the
 // closed values of a box's ensure answer ([EnsureReason] and its fellows), the
 // name of a seat's browser server ([ServerName]) and where a seat's browser
-// may run, the wire a box's relay posts its browser's screen on ([FrameMeta]
-// and its fellows), and that no Go but the artifact render's client speaks
-// DevTools (ADR-0165).
+// may run, the wire a box's relay speaks: its browser's screen ([FrameMeta]
+// and its fellows) and a person's hold on it ([Hold]); and that no Go but the
+// artifact render's client speaks DevTools (ADR-0165).
 //
 // # The floor
 //
@@ -157,6 +157,21 @@
 // decide both sides: the box's config.json is rendered from them. A ready
 // browser below [MinChromiumMajor] has no live view: the suite proves the box's
 // screen on the two pins, and no further down.
+//
+// # A person's hold on the wire
+//
+// A person may take a seat's browser from its agent, under a lease the seat's
+// holder follows (internal/browser/control). Each poll's answer carries the
+// hold the box is to keep the model off under ([Hold]), null while nobody
+// holds it, and restated on every answer: the job, the lease's epoch, how long
+// past the answer the box keeps it unless restated, and the engine's words to
+// the model. It names no person and no instant of its own: the words do, as
+// the seat's holder renders them, so the box formats nothing a person reads. A
+// poll the holder cannot answer yet, not having read who controls the browser,
+// is [ErrHoldUnread], since a null hold would release one the box keeps. The
+// box's state reports its own word on its hold ([StateHold]): the job and
+// epoch it holds under, and whether it waits for the model's running call, at
+// most [ArmLimit], or holds ([HoldPhase]), a claim like the rest of the state.
 //
 // # DevTools only through the artifact render's client
 //

@@ -75,7 +75,7 @@ func fleetOf(t *testing.T, records *runs) (*surface, *screen.Hub) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(hub.Close)
+	t.Cleanup(func() { hub.Close(false) })
 	stop, err := screen.ServeViews(t.Context(), screen.ViewServerOptions{Node: "node-b", Owner: owner,
 		Broker: started(t, broker), Wires: wires, Openings: opening{hub}, Answers: queue.NewAnswerBudget(nil)})
 	if err != nil {

@@ -116,7 +116,10 @@ cache; the box's npm installs the engine's lock.
 
 ## What this does not decide
 
-Watching a seat's browser and taking control of it. How the helper is packaged
-and the switches it launches Chromium with, which are
+Watching a seat's browser, which is
+[ADR-0182](0182-a-seats-browser-screen-leaves-its-box-only-for-its-seats-holder.md)'s,
+and taking control of it, which is
+[ADR-0191](0191-a-person-takes-a-seats-browser-under-a-lease-and-its-box-holds-the-agent-off.md)'s.
+How the helper is packaged and the switches it launches Chromium with, which are
 `internal/browser/boxhelper`'s. How the launch's check dials and bounds a
 route, which is `internal/browser/hostreach`'s.

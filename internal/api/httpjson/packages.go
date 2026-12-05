@@ -30,7 +30,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"harness": true, "clientsource": true, "clocktest": true, "cloudflare": true, "commentgate": true,
 		"harnessprofile": true, "executor": true, "coalesce": true, "gitlet": true, "gitletcluster": true, "gitletfault": true, "codeindex": true, "codesearch": true, "gitlettest": true, "colleague": true, "collect": true,
 		"compact": true, "config": true, "configapi": true, "configplane": true, "crewlet": true,
-		"confluence": true, "coord": true,
+		"confluence": true, "control": true, "coord": true,
 		"coordtest": true, "costlimit": true, "credential": true, "cron": true,
 		"dashspec": true, "datadog": true, "datasetsapi": true, "decision": true, "decltype": true, "delegated": true,
 		"digitalocean": true, "docindex": true, "doclet": true, "docsgate": true, "e2e": true, "embeddings": true,

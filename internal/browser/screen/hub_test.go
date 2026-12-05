@@ -127,7 +127,7 @@ func newHubOn(t *testing.T, launch string, limits Limits, p *Publisher) *Hub {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(h.Close)
+	t.Cleanup(func() { h.Close(false) })
 	return h
 }
 
@@ -741,7 +741,7 @@ func TestAClosedHubAnswersItsHeldPollAndTakesNothing(t *testing.T) {
 		if err != nil || moved == nil {
 			t.Fatalf("a poll at the level: moved %v, error %v; want it held", moved, err)
 		}
-		h.Close()
+		h.Close(false)
 		if !closedNow(moved) {
 			t.Error("closing the hub left its held poll held")
 		}
@@ -761,7 +761,7 @@ func TestAClosedHubAnswersItsHeldPollAndTakesNothing(t *testing.T) {
 				t.Errorf("%s after the close: %v, want %v", name, err, browser.ErrScreenClosed)
 			}
 		}
-		h.Close()
+		h.Close(false)
 	})
 }
 
@@ -777,7 +777,7 @@ func TestAWaitingHubServesNothingUntilItIsReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer waiting.Close()
+	defer waiting.Close(false)
 	if waiting.Serving() {
 		t.Error("a hub built for a launch serves before its ensure answered ready")
 	}
@@ -790,7 +790,7 @@ func TestAWaitingHubServesNothingUntilItIsReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer recovered.Close()
+	defer recovered.Close(false)
 	if !recovered.Serving() {
 		t.Error("a hub built from a ready record does not serve at once")
 	}

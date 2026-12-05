@@ -1,0 +1,437 @@
+package control
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/provenance"
+)
+
+var (
+	errNoLaunch   = errors.New("control: a job's control follows one launch's lease, and its options name no launch")
+	errNoBoundary = errors.New("control: a job's control names its holder under the job's session fence, and its " +
+		"options carry no valid Boundary")
+)
+
+// JobOptions are the job a control follows the lease of.
+type JobOptions struct {
+	// Launch is the job's launch, whose lease the control follows. Required.
+	Launch uuid.UUID
+	// Turn and Seat name the job's run and seat for the operator's log.
+	Turn, Seat string
+	// Boundary is the token the job's session fences its tools' answers
+	// under, which the words neutralise a holder's name under. Required.
+	Boundary provenance.Boundary
+}
+
+// check refuses options naming no launch or no valid boundary.
+func (o JobOptions) check() error {
+	switch {
+	case o.Launch == uuid.Nil:
+		return errNoLaunch
+	case !o.Boundary.Valid():
+		return errNoBoundary
+	}
+	return nil
+}
+
+// Poll is what a poll's answer carries of a person's hold, as a job's control
+// states it: the hold the box is to keep, nil for none, ended, lapsed or
+// unread. Hold is the caller's own.
+type Poll struct {
+	Hold *browser.Hold
+}
+
+// holdTTL is a stated hold's ttl_ms, how long past a poll's answer its box
+// keeps the hold unless restated: a lease's lifetime, so a box cut off from
+// its hub keeps the agent off no longer than the store keeps a lease nobody
+// renews, while held polls, each answered within ten seconds, restate it well
+// inside that, a lost answer included. Never the lease's deadline less this
+// node's now: that deadline is on the store's clock, not this node's.
+const holdTTL = coord.BrowserControlTTL
+
+// Job is one job's control of its browser, for one hub, which asks it what
+// each poll's answer carries of a person's hold and hands it what the box
+// says of it (internal/browser/screen's JobControl; the package doc). Built
+// by [Controls.Open]; safe for concurrent use. It calls its hub only through
+// the wake [Job.Attach] hands it, from its own goroutines and timers, holding
+// no lock of its own, and never inside a call the hub made.
+type Job struct {
+	controls   *Controls
+	launch     uuid.UUID
+	launchID   string
+	turn, seat string
+	boundary   provenance.Boundary
+	life       context.Context
+	end        context.CancelFunc
+
+	mu     sync.Mutex
+	closed bool
+	wake   func()
+	// reading is a read in flight, and again when one was asked meanwhile,
+	// to follow it; failures counts the reads failed in a row, which pace
+	// retry, the next one.
+	reading  bool
+	again    time.Time
+	failures int
+	retry    *time.Timer
+	// read is whether a read has landed, live the tenure the last one found
+	// live (nil for none) and asked when that read was asked; unread is that
+	// tenure a TTL past it with no read landed since, which trust turns it at.
+	read   bool
+	live   *coord.BrowserControlTenure
+	asked  time.Time
+	unread bool
+	trust  *time.Timer
+	// wanted is when the job came to want a read that none landed since met,
+	// zero for none, and unreadable that want a TTL old, which overdue turns
+	// it at and the operator's log says once.
+	wanted     time.Time
+	unreadable bool
+	overdue    *time.Timer
+	// heldEpoch is the epoch the box last said it holds, heldSince when it
+	// first said so by this node's clock, and idleEpoch the one idle counts
+	// for, ended at idle.
+	heldEpoch int64
+	heldSince time.Time
+	idleEpoch int64
+	idleFails int
+	idle      *time.Timer
+}
+
+// said is what a job's poll answer says, compared before and after a change:
+// whether it waits for the first read, and the hold it states.
+type said struct {
+	notRead bool
+	holds   bool
+	hold    browser.Hold
+}
+
+// Attach hands the job its hub's wake, which raises the hub's level and
+// answers its held poll. A move before it wakes nothing: no poll is held
+// before the hub's opening is filed, which follows the hub's building.
+func (j *Job) Attach(wake func()) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if !j.closed {
+		j.wake = wake
+	}
+}
+
+// Poll is what the hub's poll answer carries of the hold now:
+// [browser.ErrHoldUnread] until the job's first read of its lease lands, then
+// the live tenure that read found, restated on every answer while its word
+// holds, and no hold once it is none, ended, lapsed or unread.
+func (j *Job) Poll() (Poll, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.answerLocked()
+}
+
+// answerLocked is [Job.Poll]'s answer; under mu. A closed job states no hold.
+func (j *Job) answerLocked() (Poll, error) {
+	switch {
+	case j.closed:
+		return Poll{}, nil
+	case !j.read:
+		return Poll{}, browser.ErrHoldUnread
+	case j.unread || j.live == nil:
+		return Poll{}, nil
+	}
+	t := j.live
+	return Poll{Hold: &browser.Hold{Job: j.launchID, Epoch: t.Epoch, TTLMS: holdTTL.Milliseconds(),
+		Refusal: refusalWords(j.boundary, t.Holder.Seat, t.TakenAt),
+		Cut:     cutWords(j.boundary, t.Holder.Seat, t.TakenAt),
+		Lost:    lostWords(j.boundary, t.Holder.Seat, t.TakenAt)}}, nil
+}
+
+// saidLocked is what the poll answer says now; under mu.
+func (j *Job) saidLocked() said {
+	p, err := j.answerLocked()
+	s := said{notRead: err != nil, holds: p.Hold != nil}
+	if s.holds {
+		s.hold = *p.Hold
+	}
+	return s
+}
+
+// movedLocked is the wake to call once mu is let go, where what the poll's
+// answer says moved since before, or nil: a renewal, which moves nothing a
+// poll reads, raises no level. Under mu.
+func (j *Job) movedLocked(before said) func() {
+	if j.wake == nil || j.saidLocked() == before {
+		return nil
+	}
+	return j.wake
+}
+
+// Box takes the box's word on its hold, from a state the hub took: only a
+// hold of the job's launch saying held counts, and idle counts from the first
+// time the box said it held an epoch, by this node's clock, once the job has
+// read that epoch live. It never wakes the hub, whose call it is.
+func (j *Job) Box(hold *browser.StateHold) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.closed || hold == nil || hold.Job != j.launchID || hold.Phase != browser.HoldHeld {
+		return
+	}
+	if hold.Epoch != j.heldEpoch {
+		j.heldEpoch, j.heldSince = hold.Epoch, time.Now()
+	}
+	j.idleLocked()
+}
+
+// Close ends the job's control with its hub, never waiting on the store: its
+// read in flight and its idle end are cancelled and its timers stopped. Where
+// runOver, the run under it over, the tenure its last read found live is
+// handed to the node to end as job_ended, which outlives the job; otherwise,
+// its seat gone to another node or opened again here, the lease is left to
+// the job that serves it next. Safe to call more than once.
+func (j *Job) Close(runOver bool) {
+	j.mu.Lock()
+	if j.closed {
+		j.mu.Unlock()
+		return
+	}
+	j.closed, j.wake = true, nil
+	stopTimer(&j.retry)
+	stopTimer(&j.trust)
+	stopTimer(&j.overdue)
+	stopTimer(&j.idle)
+	live := j.live
+	j.mu.Unlock()
+	j.end()
+	j.controls.forget(j)
+	if runOver && live != nil {
+		owner, epoch := live.Owner, live.Epoch
+		j.controls.outlive(func(ctx context.Context) {
+			j.controls.endRun(ctx, j.launch, owner, epoch, j.turn, j.seat)
+		})
+	}
+}
+
+// readAgain asks a read of the job's lease, now or once the read in flight
+// lands.
+func (j *Job) readAgain() {
+	j.mu.Lock()
+	before := j.saidLocked()
+	j.askLocked(time.Now())
+	wake := j.movedLocked(before)
+	j.mu.Unlock()
+	if wake != nil {
+		wake()
+	}
+}
+
+// askLocked asks a read at now, or once the read in flight lands, so a job
+// has at most one; under mu. The job wants a read from now, unless it already
+// wanted one that none landed since met.
+func (j *Job) askLocked(now time.Time) {
+	if j.closed {
+		return
+	}
+	if j.wanted.IsZero() {
+		j.wantLocked(now)
+	}
+	if j.reading {
+		if j.again.IsZero() {
+			j.again = now
+		}
+		return
+	}
+	stopTimer(&j.retry)
+	j.reading, j.again = true, time.Time{}
+	go j.readLease(now)
+}
+
+// wantLocked has the job want a read from at, none for the zero time, and
+// arms overdue a TTL past it; under mu.
+func (j *Job) wantLocked(at time.Time) {
+	stopTimer(&j.overdue)
+	j.wanted = at
+	if !at.IsZero() {
+		j.overdue = time.AfterFunc(time.Until(at.Add(coord.BrowserControlTTL)), j.overdueEnded)
+	}
+}
+
+// readLease reads the job's lease, asked at asked, for at most one TTL: an
+// answer later than that could keep no hold, its word spent as it came.
+func (j *Job) readLease(asked time.Time) {
+	ctx, cancel := context.WithTimeout(j.life, coord.BrowserControlTTL)
+	control, found, err := j.controls.class.BrowserControl(ctx, j.launch)
+	cancel()
+	j.landed(asked, control, found, err)
+}
+
+// landed takes a read of the lease asked at asked: one that failed is asked
+// again at the pace, saying nothing, still wanted; one that answered is the
+// store's word as of asked, whatever came of the reads before it, and meets
+// every want but one a read asked meanwhile carries past it.
+func (j *Job) landed(asked time.Time, control coord.BrowserControl, found bool, err error) {
+	j.mu.Lock()
+	j.reading = false
+	if j.closed {
+		j.mu.Unlock()
+		return
+	}
+	before := j.saidLocked()
+	now := time.Now()
+	if err != nil {
+		j.failures++
+		log.DebugContext(j.life, "executor_browser_control_read_failed",
+			j.attrs("failures", j.failures, "error", err.Error())...)
+		if !j.again.IsZero() {
+			j.askLocked(now)
+		} else {
+			j.retry = time.AfterFunc(paceAfter(j.failures), j.readAgain)
+		}
+	} else {
+		if j.unreadable {
+			log.InfoContext(j.life, "executor_browser_control_read", j.attrs()...)
+		}
+		j.read, j.unread, j.unreadable, j.asked, j.failures, j.live = true, false, false, asked, 0, nil
+		if t, ok := control.Held(); found && ok {
+			j.live = &t
+		}
+		j.wantLocked(j.again)
+		j.trustLocked(now)
+		j.idleLocked()
+		if !j.again.IsZero() {
+			j.askLocked(now)
+		}
+	}
+	wake := j.movedLocked(before)
+	j.mu.Unlock()
+	if wake != nil {
+		wake()
+	}
+}
+
+// trustLocked arms the instant the tenure the last read found live turns
+// unread, one TTL past when that read was asked; past that instant already,
+// it is unread now. A read that found nothing live needs none: a lease coming
+// alive is a write the watch hears. Under mu.
+func (j *Job) trustLocked(now time.Time) {
+	stopTimer(&j.trust)
+	if j.live == nil || j.unread {
+		return
+	}
+	due := j.asked.Add(coord.BrowserControlTTL)
+	if !now.Before(due) {
+		j.unreadLocked(now)
+		return
+	}
+	j.trust = time.AfterFunc(due.Sub(now), j.trustEnded)
+}
+
+// trustEnded turns the lease unread a TTL past the read that found it live,
+// whether the reads since failed, are still in flight or none was wanted.
+func (j *Job) trustEnded() {
+	j.mu.Lock()
+	if j.closed {
+		j.mu.Unlock()
+		return
+	}
+	before := j.saidLocked()
+	now := time.Now()
+	if j.live != nil && !j.unread && !now.Before(j.asked.Add(coord.BrowserControlTTL)) {
+		j.unreadLocked(now)
+	}
+	wake := j.movedLocked(before)
+	j.mu.Unlock()
+	if wake != nil {
+		wake()
+	}
+}
+
+// unreadLocked turns the lease unread, its live tenure's word spent: the job
+// states no hold and ends nothing until a read lands, and asks the read that
+// finds whether it lapsed, a lapse being no write. That read is due, not a
+// failure; overdue says when one is. Under mu.
+func (j *Job) unreadLocked(now time.Time) {
+	j.unread = true
+	j.askLocked(now)
+}
+
+// overdueEnded marks the store unreadable for the job, a TTL past when it
+// came to want a read with none landed, and says so once until one does.
+func (j *Job) overdueEnded() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.closed || j.unreadable || j.wanted.IsZero() || time.Now().Before(j.wanted.Add(coord.BrowserControlTTL)) {
+		return
+	}
+	j.unreadable = true
+	log.WarnContext(j.life, "executor_browser_control_unreadable", j.attrs("detail", "the store has answered "+
+		"none of the job's reads of who controls its browser for a lease's lifetime; no hold is stated for it, "+
+		"nor its screen served if it has never read, until one lands")...)
+}
+
+// idleLocked counts idle for the tenure read live, where the box says it
+// holds that epoch, from the first time it said so; a tenure no longer read
+// live stops the count. Unread, a count begun goes on, its end a
+// compare-and-set the store judges. Under mu.
+func (j *Job) idleLocked() {
+	t := j.live
+	if t == nil || t.Epoch != j.idleEpoch {
+		stopTimer(&j.idle)
+		j.idleEpoch, j.idleFails = 0, 0
+	}
+	if t == nil || j.unread || j.idleEpoch == t.Epoch || t.Epoch != j.heldEpoch {
+		return
+	}
+	j.idleEpoch = t.Epoch
+	owner, epoch := t.Owner, t.Epoch
+	j.idle = time.AfterFunc(time.Until(j.heldSince.Add(browser.IdleLimit)), func() { j.idled(owner, epoch) })
+}
+
+// idled ends owner's tenure at epoch as idle, then reads the lease as the
+// store left it, asking again at the pace while the store does not answer and
+// the job still counts that epoch.
+func (j *Job) idled(owner coord.BrowserControlOwner, epoch int64) {
+	j.mu.Lock()
+	counts := !j.closed && j.idleEpoch == epoch
+	j.mu.Unlock()
+	if !counts {
+		return
+	}
+	ctx, cancel := context.WithTimeout(j.life, coord.BrowserControlTTL)
+	_, ended, err := j.controls.class.EndBrowserControl(ctx, j.launch, owner, epoch, coord.ControlIdle)
+	cancel()
+	if err != nil {
+		j.mu.Lock()
+		if !j.closed && j.idleEpoch == epoch {
+			j.idleFails++
+			j.idle = time.AfterFunc(paceAfter(j.idleFails), func() { j.idled(owner, epoch) })
+		}
+		j.mu.Unlock()
+		log.DebugContext(j.life, "executor_browser_control_idle_unended", j.attrs("epoch", epoch,
+			"error", err.Error())...)
+		return
+	}
+	if ended {
+		log.InfoContext(j.life, "executor_browser_control_ended",
+			j.attrs("epoch", epoch, "ended_by", string(coord.ControlIdle))...)
+	}
+	j.readAgain()
+}
+
+// attrs is the job's names for a log line, then more.
+func (j *Job) attrs(more ...any) []any {
+	return append([]any{"turn_id", j.turn, "launch_id", j.launchID, "seat", j.seat}, more...)
+}
+
+// stopTimer stops the timer t holds, if any, and forgets it. A timer that
+// fired already runs on: each one's work reads the job's state before it acts.
+func stopTimer(t **time.Timer) {
+	if *t != nil {
+		(*t).Stop()
+		*t = nil
+	}
+}

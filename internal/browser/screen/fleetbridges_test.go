@@ -216,7 +216,7 @@ func TestABoxsPostOnOneNodeReachesAViewerThroughTheHolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(hub.Close)
+	t.Cleanup(func() { hub.Close(false) })
 	endpoint := b.bridge.Open(t.Context(), &mcpbridge.Session{RunID: "run-1", Launch: crossJob, Handle: "dev",
 		Role: "Engineer", Surface: tools.NewSurface("execute", tools.NewRegistry().Snapshot(), nil).ForTurn(turn),
 		Browser: hub})

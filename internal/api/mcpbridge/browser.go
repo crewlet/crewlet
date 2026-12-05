@@ -41,13 +41,17 @@ type Browser interface {
 
 	// Poll answers the relay's poll q: the answer as it stands, and nil where
 	// it is answered now, else a channel closed when it moves, which
-	// [Browser.Answer] then answers; browser.ErrScreenClosed once closed.
+	// [Browser.Answer] then answers; browser.ErrHoldUnread while the screen
+	// has not read who controls the browser, and browser.ErrScreenClosed once
+	// closed.
 	Poll(ctx context.Context, q browser.PollQuery) (browser.PollAnswer, <-chan struct{}, error)
 	Answer() (browser.PollAnswer, error)
 
-	// Close ends the screen with its opening: its held poll is answered and
-	// every later call answers browser.ErrScreenClosed.
-	Close()
+	// Close ends the screen with its opening, saying whether the opening's
+	// run is over for its box (runOver) rather than going on behind another
+	// opening: its held poll is answered and every later call answers
+	// browser.ErrScreenClosed.
+	Close(runOver bool)
 }
 
 // BrowserPattern is the browser routes' mux pattern, under the bridge's own
@@ -208,6 +212,8 @@ func answerScreen(w http.ResponseWriter, r *http.Request, err error, invalid htt
 // screen's close. As a notes poll is ([Bridge.pollNotes]), A POLL THIS NODE
 // CANNOT HOLD IS REFUSED, never answered as one that waited: once the bridge
 // shuts down, a 503 `draining`, and once the screen closed, a 503 to ask again.
+// So is one held while the screen had not read who controls the browser, at
+// debug: the box causes none, and the screen asks the store again itself.
 func (b *Bridge) pollBrowser(w http.ResponseWriter, r *http.Request, screen Browser) {
 	q, err := browser.ParsePollQuery(r.URL.Query())
 	if err != nil {
@@ -232,6 +238,12 @@ func (b *Bridge) pollBrowser(w http.ResponseWriter, r *http.Request, screen Brow
 			return
 		}
 		answer, err = screen.Answer()
+	}
+	if errors.Is(err, browser.ErrHoldUnread) {
+		log.DebugContext(r.Context(), "mcp_bridge_browser_hold_unread",
+			"detail", "the job's screen has not read who controls its browser; the relay asks again")
+		httpjson.Unavailable(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(askAgainRetry))
+		return
 	}
 	if err != nil {
 		answerScreen(w, r, err, httpjson.CodeInvalidQuery)

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -28,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -274,6 +277,167 @@ func TestAHubWhoseOpeningIsRefusedIsClosed(t *testing.T) {
 	}
 }
 
+// A NODE FOLLOWS ITS SEATS' BROWSERS' CONTROL ONLY WHERE ITS STORE OFFERS THE
+// CLASS: armed over a store that offers it, a browser job's hub states the
+// person's take its job's control read; over one that does not, as a wrapper
+// offering the coordination store alone, the node follows nothing and the
+// job's hub answers at once with no hold, a live take included, never holding
+// a poll for a read no control would make.
+//
+// Mutations, each red: build the hub no control where the store offers the
+// class; follow nothing anywhere; refuse a job's hub where nothing is followed.
+func TestANodeFollowsItsSeatsBrowsersControlOnlyWhereItsStoreOffersTheClass(t *testing.T) {
+	t.Parallel()
+	for name, offers := range map[string]bool{"a store offering the class": true, "a store offering none": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			leases := coordmemory.New()
+			var store coord.Backend = leases
+			if !offers {
+				store = struct{ coord.Backend }{leases}
+			}
+			q := memory.New()
+			if err := q.Start(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
+			e := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"),
+				BaseURL: "https://engine.example.com"}), screenLimits: screen.NewLimits(nil),
+				screenPublisher: screenPublisherOn(t, q), screenWires: testScreenWires(),
+				answerBudget: queue.NewAnswerBudget(nil), id: "node-a", incarnation: "node-a:" + uuid.NewString(),
+				backends: &Backends{Queue: q, Coord: store}}
+			_ = e.bridge.Handler()
+			if err := e.armBrowserScreens(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				e.stopBrowserScreens(context.WithoutCancel(t.Context()))
+				e.stopBrowserControls(context.WithoutCancel(t.Context()))
+			})
+			if (e.browserControls != nil) != offers {
+				t.Fatalf("over %s the node follows its seats' browsers' control: %v", name, e.browserControls != nil)
+			}
+			epoch := takeScreenJobsBrowser(t, leases)
+			session := screenSession(&org.Role{Name: "Engineer", DeclaredHandle: "swe"})
+			if _, err := e.openBridge(t.Context(), session, newBridgeLedger(nil, nil), nil,
+				sandbox.OpenedJob{LaunchID: screenJob, Browser: sandbox.JobBrowserReady}); err != nil {
+				t.Fatalf("openBridge: %v", err)
+			}
+			t.Cleanup(func() { e.bridge.Close(session.RunID) })
+			if !offers {
+				if answer, err := session.Browser.Answer(); err != nil || answer.Hold != nil {
+					t.Errorf("a hub on a node following no control answers %+v, %v; want no hold at once", answer,
+						err)
+				}
+				return
+			}
+			if hold := heldOnceRead(t, session.Browser); hold.Epoch != epoch {
+				t.Errorf("the job's hub states %+v, want the take's epoch %d", hold, epoch)
+			}
+		})
+	}
+}
+
+// takeScreenJobsBrowser has a person take screenJob's browser on leases,
+// answering the tenure's epoch.
+func takeScreenJobsBrowser(t *testing.T, leases *coordmemory.Backend) int64 {
+	t.Helper()
+	record, _, err := leases.TakeBrowserControl(t.Context(), coord.BrowserControlTake{
+		Launch: uuid.MustParse(screenJob), Turn: uuid.New(), Seat: uuid.New(),
+		Owner: coord.BrowserControlOwner{Person: uuid.New(), Credential: iam.SessionName(uuid.NewString()),
+			Take: uuid.New()},
+		Holder: coord.BrowserControlHolder{Seat: "jane"}}, coord.BrowserControlTTL)
+	if err != nil || record.Current == nil {
+		t.Fatalf("take the job's browser: %v", err)
+	}
+	return record.Current.Epoch
+}
+
+// A JOB'S CONTROL OPENED FOR A HUB THAT IS REFUSED IS CLOSED: browserHub opens
+// the job's control before its hub, and a hub NewHub refuses leaves nothing on
+// the node following the job's lease, so a take of its launch is read by none.
+//
+// Mutation: leave the refused hub's control open, and the take is read.
+func TestAJobsControlOpenedForARefusedHubIsClosed(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		leases := &readCounted{Backend: coordmemory.New()}
+		controls, err := control.NewControls(t.Context(), leases)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { controls.Close(context.WithoutCancel(t.Context())) })
+		e := &Engine{browserControls: controls, screenLimits: screen.NewLimits(nil)}
+		session := screenSession(&org.Role{Name: "Engineer", DeclaredHandle: "swe"})
+		hub, err := e.browserHub(session, sandbox.OpenedJob{LaunchID: screenJob, Browser: sandbox.JobBrowserReady})
+		if !errors.Is(err, screen.ErrNoPublisher) || hub != nil {
+			t.Fatalf("a hub with no publisher was answered %v, %v; want it refused", hub, err)
+		}
+		synctest.Wait()
+		before := leases.reads()
+		takeScreenJobsBrowser(t, leases.Backend)
+		synctest.Wait()
+		if got := leases.reads(); got != before {
+			t.Errorf("a take of the refused hub's launch was read %d times; its job's control was left open",
+				got-before)
+		}
+	})
+}
+
+// readCounted is a coordination store whose reads of a browser's control are
+// counted.
+type readCounted struct {
+	*coordmemory.Backend
+	mu    sync.Mutex
+	count int
+}
+
+func (r *readCounted) BrowserControl(ctx context.Context, launch uuid.UUID) (coord.BrowserControl, bool, error) {
+	r.mu.Lock()
+	r.count++
+	r.mu.Unlock()
+	return r.Backend.BrowserControl(ctx, launch)
+}
+
+// reads is how many reads of a browser's control r was asked.
+func (r *readCounted) reads() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.count
+}
+
+// heldOnceRead is the hold screen states of a take made before it opened,
+// once its job's control has read the lease, waiting on the poll it holds
+// until that read within viewedWithin.
+func heldOnceRead(t *testing.T, s mcpbridge.Browser) browser.Hold {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), viewedWithin)
+	defer cancel()
+	for {
+		answer, err := s.Answer()
+		switch {
+		case err == nil && answer.Hold != nil:
+			return *answer.Hold
+		case err == nil:
+			t.Fatalf("the job's hub states no hold of a take made before it opened: %+v", answer)
+		case !errors.Is(err, browser.ErrHoldUnread):
+			t.Fatalf("the job's hub answers %v", err)
+		}
+		_, moved, err := s.Poll(ctx, browser.PollQuery{})
+		if err != nil {
+			t.Fatalf("poll the job's hub: %v", err)
+		}
+		if moved == nil {
+			continue
+		}
+		select {
+		case <-moved:
+		case <-ctx.Done():
+			t.Fatalf("the job's hub stated no hold within %s of a live take", viewedWithin)
+		}
+	}
+}
+
 // EVERY JOB'S SCREEN ON A NODE SHARES THE NODE'S LIMITS: built on the
 // engine's one set, two jobs' hubs pay into one node bucket, so one job's
 // post can spend what another's then waits for.
@@ -421,7 +585,10 @@ func TestAViewerOnAnotherNodeIsShownTheScreenOfAJobThisNodeHolds(t *testing.T) {
 	if err := e.armBrowserScreens(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { e.stopBrowserScreens(context.WithoutCancel(t.Context())) })
+	t.Cleanup(func() {
+		e.stopBrowserScreens(context.WithoutCancel(t.Context()))
+		e.stopBrowserControls(context.WithoutCancel(t.Context()))
+	})
 	if status, code := postScreenState(t, job.client, job.endpoint); status != http.StatusNoContent {
 		t.Fatalf("the relay's state was answered %d %q", status, code)
 	}

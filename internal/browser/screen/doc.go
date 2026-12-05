@@ -32,10 +32,10 @@
 // relay. So a hub charges every post to its limits before it reads a byte of
 // it, reads it into internal/browser's closed values, refuses it whole past
 // any bound, never decodes a frame past its header, and decides nothing from
-// what the box says: a frame or a state changes only what the hub would show,
-// and a check-in only what it would report. What it keeps is bounded by the
-// wire's own bounds, one of each, and a refusal it logs names the verb and
-// why, never the box's words.
+// what the box says: a frame or a state changes only what the hub would show
+// or hands its job's control, and a check-in only what it would report. What
+// it keeps is bounded by the wire's own bounds, one of each, and a refusal it
+// logs names the verb and why, never the box's words.
 //
 // # The newest only
 //
@@ -90,6 +90,11 @@
 // more than one goroutine and relay stream on two nodes. The level rises with
 // every change of whether anybody watches, so an answer lost on its way to
 // the box is made good by the next poll, which names the level it last read.
+// A person's hold on the browser is its job's control's
+// (internal/browser/control), which the hub asks what each answer carries of
+// it: a hub given one answers no poll until it has read the lease, and its
+// level rises too whenever the control says the hold moved. Its close tells
+// the control whether the run is over.
 //
 // Whether anybody watches is a lease a viewer's node renews ([Hub.Watch]),
 // naming the people watching from it: each lives [WatchLapse] past its
