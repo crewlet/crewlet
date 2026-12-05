@@ -24,8 +24,9 @@ import (
 const bridgeWithin = time.Minute
 
 // Request is one request a relay made of a [FakeBridge], as it came: its
-// verb, method and query, the frame metadata it carried, its body, and the
-// order it came in.
+// verb, method and query, the frame metadata it carried, its body, the hub
+// serving when it came, which a post's answer names (a held poll's answer
+// names the hub serving when it is answered), and the order it came in.
 type Request struct {
 	N      int
 	Verb   string
@@ -35,6 +36,7 @@ type Request struct {
 	Frame  string
 	Type   string
 	Body   []byte
+	Hub    string
 }
 
 // refusal is how a [FakeBridge] answers a verb a case refuses.
@@ -56,7 +58,8 @@ const (
 // routes under one token, recording every request, holding each poll until
 // the case answers it ([FakeBridge.Watch]) or the request ends, never on a
 // timer, and answering as a case says ([FakeBridge.Refuse],
-// [FakeBridge.Hold], [FakeBridge.Overlong], [FakeBridge.BreakOff]). It is no
+// [FakeBridge.Hold], [FakeBridge.Overlong], [FakeBridge.BreakOff]), every
+// answer naming its hub as the bridge's does (browser.HubHeader). It is no
 // hub: the engine's suite proves the real one.
 type FakeBridge struct {
 	t     testing.TB
@@ -130,7 +133,7 @@ func (b *FakeBridge) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(io.LimitReader(r.Body, int64(browser.MaxFrameBytes)+1))
 	b.mu.Lock()
 	req := Request{N: len(b.requests) + 1, Verb: verb, Method: r.Method, Query: r.URL.RawQuery, Token: token,
-		Frame: r.Header.Get(browser.FrameHeader), Type: r.Header.Get("Content-Type"), Body: body}
+		Frame: r.Header.Get(browser.FrameHeader), Type: r.Header.Get("Content-Type"), Body: body, Hub: b.hub}
 	b.requests = append(b.requests, req)
 	refused, isRefused := b.refuse[verb]
 	spoiled := b.spoil[verb]
@@ -147,6 +150,9 @@ func (b *FakeBridge) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The hub a request reached, as the bridge names the hub of the opening
+	// its routing found; a poll's answer names its own.
+	w.Header().Set(browser.HubHeader, req.Hub)
 	if spoiled != "" {
 		spoil(w, spoiled)
 		return
@@ -211,6 +217,7 @@ func (b *FakeBridge) poll(w http.ResponseWriter, r *http.Request) {
 	}
 	answer := browser.PollAnswer{V: 1, Hub: b.hub, Level: b.level, Watch: b.watch}
 	b.mu.Unlock()
+	w.Header().Set(browser.HubHeader, answer.Hub)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(answer)
 }
@@ -227,7 +234,8 @@ func (b *FakeBridge) Watch(on bool, fps int) {
 }
 
 // NewHub answers polls under a new hub id from now, as a hub that replaced
-// the last does: the held poll is answered at once.
+// the last does: the held poll is answered at once, and every request from
+// now reaches the new hub.
 func (b *FakeBridge) NewHub() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
