@@ -339,7 +339,7 @@ function changedAfter(plan: AssistantPlanCard, id: string): string | undefined {
 /** What a step's buttons say while its browser run is live. */
 const RUNNING = "Working in your browser";
 
-/** A step's first browser run, as a check before it lets the run start ([runnerAct]). */
+/** A step's first browser run, the one its check before it lets start ([runnerAct]). */
 const BROWSER_RUN: OneShot = { kind: "browser" };
 
 /** What a step the runner watches says while it waits. */
@@ -2294,7 +2294,7 @@ function useWatch(
   }, []);
   // EACH START OF THE WATCH IS A ROUND OF ITS OWN, as each Check now is: the
   // watched step changing, to another or to none and back, starts one, and a
-  // pause, which changes neither, keeps it.
+  // pause, which changes neither the step nor Check now, keeps it.
   const watched = watch ? `${watch.plan}\u0000${watch.step}\u0000${round}` : null;
   const start = useRef({ watched, n: 0 });
   if (start.current.watched !== watched) start.current = { watched, n: start.current.n + 1 };
@@ -2396,12 +2396,12 @@ interface StepRunner {
   /** Its checks of a key it saved have backed off to a minute: the identity's Open is offered. */
   wayOut: boolean;
   /**
-   * What did not finish on the step, in the words that say why: its last act,
-   * the check that ended its watch, its agent's re-read at the vendor, its
-   * watch's reads held.
+   * What did not finish on the step, in the words that say why: the act it
+   * has now, the check that ended its watch, its agent's re-read at the
+   * vendor, its watch's reads held, the read its ended run waits on.
    */
   failed: string | undefined;
-  /** Its last act on the step was refused ([failedOf]), so its press is Try again. */
+  /** The act the step has now was refused ([failedOf]), so its press is Try again. */
   refused: boolean;
   /** The engine refused a check of its watch, which ended it ([stoppedOf]) until its Check now. */
   watchEnded: boolean;
@@ -2513,7 +2513,8 @@ function StepBody({
   runner: StepRunner | undefined;
   /**
    * Why a look of this step's watch did not finish: a check refused, which
-   * ended the watch, its agent's re-read at the vendor, its reads held.
+   * ended the watch, its agent's re-read at the vendor, its reads held; or
+   * why the read its ended run waits on did not.
    */
   watchSaid: string | undefined;
   /** Its watch by its check ended at a refusal ([noteStopped]): Check now looks again. */
@@ -2614,8 +2615,8 @@ function StepBody({
   );
   // WALKED THROUGH, A STEP CREWLET CHECKS OR READS ON ITS OWN says why a look
   // of it did not finish, as the runner's does: a check refused, which ends
-  // the checking, its agent's re-read at the vendor, or its reads held. Its
-  // own Check now looks again.
+  // the checking, its agent's re-read at the vendor, or its reads held, and
+  // why the read its ended run waits on did not. Its own Check now looks again.
   const watchedSaid = watchSaid && (
     <Callout variant="warning" title="Not done" live="polite">
       {watchSaid}

@@ -40,9 +40,9 @@
  * start already (the run's claim is on the plan, whichever view took it), so
  * a step done since (by hand, or by an earlier run) asks the person nothing,
  * and one on its way at the vendor is watched; the engine checks it again
- * before it binds a run. The check and the run it lets start are one press's action: the check
- * keeps the press's ask for the run, which starts as any act does, held by
- * every gate the runner holds an act to.
+ * before it binds a run. The check and the run it lets start are one press's
+ * action: the check keeps the press's ask for the run, which starts as any
+ * act does, held by every gate the runner holds an act to.
  *
  * EVERY WATCH HAS AN EXIT: a step whose finished browser run a check since
  * reads missing is run once more by itself, then asked about, and run once
