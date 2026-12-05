@@ -168,7 +168,10 @@
 // ([View]), each in a message sealed one way under [FrameChannel], so a forged
 // one cannot show a person a page the box never showed, and not encrypted, so
 // the pages a watched browser shows cross the fleet network in clear, as the
-// state logs' records do. Nothing is broadcast while nobody watches.
+// state logs' records do. Nothing is broadcast while nobody watches. The view
+// names who controls the browser, as the job's control shows it, and whether
+// the hub serves control at all; the query and a stream mark the person asking
+// among its holder, as among its watchers.
 //
 // A watched hub's sender, one goroutine its node's publisher counts, takes the
 // newest view and frame as it sends them, so a broker that lags costs older

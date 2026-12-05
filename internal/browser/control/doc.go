@@ -87,6 +87,18 @@
 // queue's only splits a drain over more round trips. Its cursor is the last
 // carried, or the newest numbered where none waits.
 //
+// # What a view shows
+//
+// A job's view of a person's control ([View]) is what its hub's view carries
+// between nodes: nothing until a check-in names the hold among what the box
+// plays, kept for the job's life, since a launch's helper never changes and
+// the relay's own check-in, its supervisor absent, names none, so a take can
+// tell a box not yet heard from one that cannot hold; free with no live
+// tenure, or none the store's word covers, never held on a spent read; held
+// only where the newest state says the box holds the live epoch of this job
+// and its relay is heard; taking otherwise. Its owner crosses between nodes
+// alone, so the node asking marks its reader.
+//
 // # The hold's report and trace
 //
 // Every tenure a job read live and then read ended is traced once, in the

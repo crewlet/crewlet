@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -52,6 +53,24 @@ type Status struct {
 	RelaySeen    *time.Time       `json:"relay_seen"`
 	Watchers     []StatusWatcher  `json:"watchers"`
 	WatchersMore int              `json:"watchers_more"`
+	// Control is a person's control of the browser where the holder serves
+	// it and the box plays a hold: who holds it, by their seat's handle, and
+	// whether that is the person asking; null otherwise. ControlServed,
+	// which no client is told, is whether the holder serves control at all.
+	Control       *StatusControl `json:"control"`
+	ControlServed bool           `json:"-"`
+}
+
+// StatusControl is a person's control of a seat's browser as somebody reading
+// its run is told it: the phase, and of a live tenure its epoch, the holder's
+// seat handle, whether they are the person asking, and since when, the
+// store's instant, null with nobody holding it. Never the holder's id.
+type StatusControl struct {
+	Phase  control.Phase `json:"phase"`
+	Epoch  int64         `json:"epoch"`
+	Holder string        `json:"holder" untrusted:"name"`
+	You    bool          `json:"you"`
+	Since  *time.Time    `json:"since"`
 }
 
 // StatusWatcher is a person watching a seat's browser as somebody else is
@@ -207,10 +226,20 @@ func (r *Reader) ask(ctx context.Context, shared *read, run sandbox.PendingRun, 
 }
 
 // withView sets st's account of the box from a holder's view, each watcher
-// marked where they are viewer: what differs from one reader's to another's
-// is only the mark, so a read's answer is shared and its view never changed.
+// and the control's holder marked where they are viewer: what differs from
+// one reader's to another's is only the mark, so a read's answer is shared
+// and its view never changed.
 func (st *Status) withView(view View, viewer uuid.UUID) {
 	st.Running, st.Checkin, st.WatchersMore = view.Running, view.Checkin, view.WatchersMore
+	st.ControlServed, st.Control = view.ControlServed, nil
+	if c := view.Control; c != nil {
+		st.Control = &StatusControl{Phase: c.Phase, Epoch: c.Epoch, Holder: c.Holder,
+			You: c.Owner != uuid.Nil && c.Owner == viewer}
+		if !c.Since.IsZero() {
+			since := c.Since
+			st.Control.Since = &since
+		}
+	}
 	st.RelaySeen = nil
 	if !view.RelaySeen.IsZero() {
 		seen := view.RelaySeen

@@ -80,19 +80,21 @@ type HubOptions struct {
 	// could be watched from no node, its own included.
 	Publisher *Publisher
 	// Control is the job's control of its browser, which the hub asks what
-	// each poll's answer carries of a person's hold and closes with itself.
-	// Optional: nil serves no control, answering every poll as one nobody
-	// holds and holding none for a read, as on a node whose store offers no
-	// control class. Never a typed nil.
+	// each poll's answer carries of a person's hold and what its view shows
+	// of it, and closes with itself. Optional: nil serves no control,
+	// answering every poll as one nobody holds and holding none for a read,
+	// its view showing no control and none served, as on a node whose store
+	// offers no control class. Never a typed nil.
 	Control JobControl
 }
 
 // JobControl is what a hub asks of its job's control of the browser, which
 // internal/browser/control's Job implements: what each poll's answer carries
-// of a person's control, and what the box said of it. The hub calls it
-// holding its own lock; the control calls the hub back only through the wake
-// Attach hands it, from its own goroutines and timers, holding no lock of its
-// own, and never inside a call the hub made.
+// of a person's control, what the hub's view shows of it, and what the box
+// said of it, in its states' hold, its check-ins and its hold reports. The
+// hub calls it holding its own lock; the control calls the hub back only
+// through the wake Attach hands it, from its own goroutines and timers,
+// holding no lock of its own, and never inside a call the hub made.
 type JobControl interface {
 	// Attach hands the control the hub's wake, which raises its level.
 	Attach(wake func())
@@ -105,6 +107,9 @@ type JobControl interface {
 	Box(hold *browser.StateHold)
 	// Checkin hands the control a check-in taken.
 	Checkin(c browser.Checkin)
+	// View is what the hub's view shows of a person's control, heard whether
+	// the hub heard its relay within RelaySilent: nil for none.
+	View(heard bool) *control.View
 	// Report hands the control a hold's report its box posted.
 	Report(r browser.HoldReport)
 	// Close ends the control with the hub, saying whether the run is over.
@@ -694,11 +699,15 @@ func (h *Hub) lastHeardLocked() time.Time {
 	return h.relaySeen
 }
 
-// viewLocked is the hub's view as it stands at now ([View]); under mu.
+// viewLocked is the hub's view as it stands at now ([View]), a person's
+// control as its job's control shows it; under mu.
 func (h *Hub) viewLocked(now time.Time) View {
-	v := View{Outcome: OutcomeReady, RelaySeen: h.relaySeen.UTC()}
+	v := View{Outcome: OutcomeReady, RelaySeen: h.relaySeen.UTC(), ControlServed: h.control != nil}
 	if !now.Before(h.lastHeardLocked().Add(RelaySilent)) {
 		v.Outcome = OutcomeHelperSilent
+	}
+	if h.control != nil {
+		v.Control = h.control.View(v.Outcome != OutcomeHelperSilent)
 	}
 	if s := h.state; s != nil {
 		v.Running, v.Tabs, v.Boot, v.Rev = s.Running, s.Tabs, s.Boot, s.Rev

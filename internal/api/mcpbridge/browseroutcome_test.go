@@ -27,6 +27,7 @@ func (*reportedControl) Attach(func())           { /* it never wakes the hub */ 
 func (*reportedControl) Box(*browser.StateHold)  { /* it counts nothing of the box */ }
 func (*reportedControl) Checkin(browser.Checkin) { /* it counts nothing of the box */ }
 func (*reportedControl) Close(bool)              { /* it holds nothing to end */ }
+func (*reportedControl) View(bool) *control.View { return nil }
 func (*reportedControl) Poll(int64, int) (control.Poll, error) {
 	return control.Poll{Commands: []browser.Command{}}, nil
 }

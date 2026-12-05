@@ -100,15 +100,23 @@ type unreported struct {
 	timer *time.Timer
 }
 
-// Checkin takes the box's check-in (internal/browser's Checkin): whether the
-// job's model connection holds the browser, which the live tenure's tally
-// counts, the job's first check-in starting the tally of a tenure it read
-// live before any came. It never wakes the hub, whose call it is.
+// Checkin takes the box's check-in (internal/browser's Checkin): every part of
+// a person's control it names, kept for the job's life, since a launch's
+// helper never changes and the relay's own check-in, its supervisor absent,
+// names none; and whether the job's model connection holds the browser, which
+// the live tenure's tally counts, the job's first check-in starting the tally
+// of a tenure it read live before any came. It never wakes the hub, whose
+// call it is.
 func (j *Job) Checkin(c browser.Checkin) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.closed {
 		return
+	}
+	for _, p := range c.Plays {
+		if !slices.Contains(j.plays, p) {
+			j.plays = append(j.plays, p)
+		}
 	}
 	if j.checkedIn {
 		j.heldOff = j.heldOff && c.Connected

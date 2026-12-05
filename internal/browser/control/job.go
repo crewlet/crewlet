@@ -100,6 +100,11 @@ type Job struct {
 	wanted     time.Time
 	unreadable bool
 	overdue    *time.Timer
+	// plays is every part of a person's control the box named in a
+	// check-in, kept for the job's life (view.go), and boxHeld the epoch the
+	// newest state says the box holds, 0 for none.
+	plays   []browser.Play
+	boxHeld int64
 	// heldEpoch is the epoch the box last said it holds, heldSince when it
 	// first said so by this node's clock, and idleEpoch the one idle counts
 	// for, ended at idle.
@@ -205,17 +210,17 @@ func (j *Job) movedLocked(before said) func() {
 
 // Box takes the box's word on its hold, from a state the hub took: the epoch
 // of the job's launch it keeps a hold of, whose report a trace of that
-// tenure waits for; only a hold saying held counts beside, and idle counts
-// from the first time the box said it held an epoch, by this node's clock,
-// once the job has read that epoch live. It never wakes the hub, whose call
-// it is.
+// tenure waits for; only a hold saying held counts beside, the newest
+// state's for the view's phase, and idle counts from the first time the box
+// said it held an epoch, by this node's clock, once the job has read that
+// epoch live. It never wakes the hub, whose call it is.
 func (j *Job) Box(hold *browser.StateHold) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.closed {
 		return
 	}
-	j.boxKeeps = 0
+	j.boxKeeps, j.boxHeld = 0, 0
 	if hold == nil || hold.Job != j.launchID {
 		return
 	}
@@ -223,6 +228,7 @@ func (j *Job) Box(hold *browser.StateHold) {
 	if hold.Phase != browser.HoldHeld {
 		return
 	}
+	j.boxHeld = hold.Epoch
 	if hold.Epoch != j.heldEpoch {
 		j.heldEpoch, j.heldSince = hold.Epoch, time.Now()
 	}

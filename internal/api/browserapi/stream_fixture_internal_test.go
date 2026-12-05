@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -143,7 +144,8 @@ func fixtureView() *screen.StreamView {
 		Running: browser.RunStateRunning, Checkin: &screen.Checkin{Connected: true,
 			Supervisor: browser.SupervisorAnswering, Since: fixtureSince}, RelaySeen: &fixtureSeen,
 		Watchers:     []screen.StatusWatcher{{Name: "ana", You: true}, {Name: "ben"}},
-		WatchersMore: 3},
+		WatchersMore: 3, Control: &screen.StatusControl{Phase: control.PhaseHeld, Epoch: 4, Holder: "ben",
+			Since: &fixtureSince}},
 		Tabs: []browser.Tab{
 			{ID: "t1", Title: "\u202e<b>Fish & chips</b> > menu", TitleCut: true,
 				URL: "https://example.com/menu?a=1&b=2", Front: true},

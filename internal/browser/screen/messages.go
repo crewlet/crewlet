@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/holderask"
 	"github.com/crewlet/crewlet/internal/jsonwhole"
 )
@@ -44,19 +45,23 @@ type Checkin struct {
 // View is a hub's account of its job's browser between nodes: whether it hears
 // the box's relay, the newest state the box sent (what its browser is doing,
 // its tabs, the boot and rev it was numbered under), the newest check-in, when
-// the relay was last heard, and who watches, each person once, at most
-// [MaxViewWatchers] of them sorted by name and a count of the rest. The tabs,
-// boot and rev are left out of a view no watch asked for.
+// the relay was last heard, who watches, each person once, at most
+// [MaxViewWatchers] of them sorted by name and a count of the rest, and a
+// person's control of the browser as its job's control shows it, with
+// whether the hub serves control at all. The tabs, boot and rev are left out
+// of a view no watch asked for.
 type View struct {
-	Outcome      ViewOutcome      `json:"outcome"`
-	Running      browser.RunState `json:"running"`
-	Tabs         []browser.Tab    `json:"tabs,omitempty"`
-	Boot         string           `json:"boot,omitempty"`
-	Rev          int64            `json:"rev,omitzero"`
-	Checkin      *Checkin         `json:"checkin"`
-	RelaySeen    time.Time        `json:"relay_seen,omitzero"`
-	Watchers     []Watcher        `json:"watchers"`
-	WatchersMore int              `json:"watchers_more"`
+	Outcome       ViewOutcome      `json:"outcome"`
+	Running       browser.RunState `json:"running"`
+	Tabs          []browser.Tab    `json:"tabs,omitempty"`
+	Boot          string           `json:"boot,omitempty"`
+	Rev           int64            `json:"rev,omitzero"`
+	Checkin       *Checkin         `json:"checkin"`
+	RelaySeen     time.Time        `json:"relay_seen,omitzero"`
+	Watchers      []Watcher        `json:"watchers"`
+	WatchersMore  int              `json:"watchers_more"`
+	Control       *control.View    `json:"control"`
+	ControlServed bool             `json:"control_served"`
 }
 
 // sameView reports whether a and b show a person the same, when the relay was
@@ -65,9 +70,10 @@ type View struct {
 func sameView(a, b View) bool {
 	switch {
 	case a.Outcome != b.Outcome, a.Running != b.Running, a.Boot != b.Boot, a.Rev != b.Rev,
-		a.WatchersMore != b.WatchersMore, (a.Checkin == nil) != (b.Checkin == nil):
+		a.WatchersMore != b.WatchersMore, (a.Checkin == nil) != (b.Checkin == nil),
+		a.ControlServed != b.ControlServed, (a.Control == nil) != (b.Control == nil):
 		return false
-	case a.Checkin != nil && *a.Checkin != *b.Checkin:
+	case a.Checkin != nil && *a.Checkin != *b.Checkin, a.Control != nil && *a.Control != *b.Control:
 		return false
 	}
 	return slices.Equal(a.Tabs, b.Tabs) && slices.Equal(a.Watchers, b.Watchers)
