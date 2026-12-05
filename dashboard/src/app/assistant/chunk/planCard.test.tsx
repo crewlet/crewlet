@@ -5628,6 +5628,138 @@ test("a step whose question was turned away says so until a press, and never tha
   }
 });
 
+// A QUESTION THE ENGINE REFUSED, WHATEVER ITS CODE, IS SAID ON ITS STEP AND
+// NEVER SAID TO BE ASKED: a step asked about once ten minutes confirmed
+// nothing, its question refused for anything but an answer still running,
+// says why inside the step, once, with Try again and only that Crewlet
+// checks again; Try again asks again, and the words go. Mutation: send a
+// refusal to the card by its code alone, and the step says Ask Crewlet asks
+// it, beside Continue.
+test.each([
+  { why: "two answers running", code: "assistant_busy", said: "Question limit reached." },
+  {
+    why: "a spent budget",
+    code: "budget_exhausted",
+    said: "The company's token budget for this window is spent.",
+  },
+  {
+    why: "no answer from the engine",
+    code: "",
+    said: "The question could not be sent. Check your connection and try again.",
+  },
+])(
+  "a step whose question was refused for $why says so on the step, and never that it is asked",
+  async ({ code, said }) => {
+    vi.useFakeTimers();
+    const card = { ...watchPlan("next", "check"), proceeded: 1 };
+    // A FRESH COPY, so every check redraws the card.
+    call.mockImplementation(async () => ({ ...card }));
+    let answer: SendRefusal | null = refusal(said, code);
+    const askForPlan = vi.fn(
+      async (_: AssistantPlanStepRequest): Promise<SendRefusal | null> => answer,
+    );
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const step = () => stepItem("The reader works");
+    const buttons = () =>
+      within(step())
+        .queryAllByRole("button")
+        .map((b) => b.textContent);
+    try {
+      installDesktop(["browser.begin"]);
+      drawOpen(card, true, { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on);
+      await wait(0);
+      await wait(660_000);
+      expect(askForPlan).toHaveBeenCalledOnce();
+      expect(askForPlan).toHaveBeenCalledWith({
+        card_id: "plan-1",
+        step: "works",
+        act: "unconfirmed",
+      });
+      expect(screen.getAllByText(said).map((s) => step().contains(s))).toEqual([true]);
+      expect(within(step()).getByText(CHECKS_AGAIN)).toBeTruthy();
+      expect(within(step()).queryByText(ASKED_HOW)).toBeNull();
+      expect(buttons()).toEqual(["Check now", "Try again"]);
+      // TRY AGAIN ASKS AGAIN, taking the words back.
+      answer = null;
+      fireEvent.click(within(step()).getByRole("button", { name: "Try again" }));
+      for (let i = 0; i < 5; i++) await wait(0);
+      expect(askForPlan).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText(said)).toBeNull();
+      expect(within(step()).getByText(ASKED_HOW)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+// A STEP IN CREWLET WHOSE QUESTION WAS REFUSED IS NOT BEING PREPARED: the
+// plain question a step that needs choices asks, refused for anything but an
+// answer still running, says why on the step with Try again, never that Ask
+// Crewlet prepares it, and Try again asks again. Mutation: send the refusal
+// to the card by its code alone, and the step says it is being prepared.
+test("a step in Crewlet whose question was refused says so on the step, never that it is prepared", async () => {
+  const base = watchPlan("next", "check");
+  const card: AssistantPlanCard = {
+    ...base,
+    proceeded: 1,
+    steps: base.steps.map((s) =>
+      s.id === "works" ? { ...s, kind: "crewlet" as const, watch: undefined } : s,
+    ),
+  };
+  call.mockImplementation(async () => ({ ...card }));
+  const said = "Question limit reached.";
+  let answer: SendRefusal | null = refusal(said, "assistant_busy");
+  const askForPlan = vi.fn(
+    async (_: AssistantPlanStepRequest): Promise<SendRefusal | null> => answer,
+  );
+  const step = () => stepItem("The reader works");
+  const asking = "Ask Crewlet is preparing this from your goal.";
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(card, true, { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on);
+    await waitFor(() => expect(within(step()).queryByText(said)).not.toBeNull());
+    expect(askForPlan).toHaveBeenCalledWith({ card_id: "plan-1", step: "works", act: "ask" });
+    expect(screen.getAllByText(said)).toHaveLength(1);
+    expect(within(step()).queryByText(asking)).toBeNull();
+    answer = null;
+    fireEvent.click(within(step()).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(askForPlan).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(within(step()).queryByText(asking)).not.toBeNull());
+    expect(screen.queryByText(said)).toBeNull();
+  } finally {
+    removeDesktop();
+  }
+});
+
+// A BROWSER SEND THE ENGINE REFUSED IS SAID ONCE, BY ITS RUN IN ITS STEP: the
+// session draws the refused send as the step's run ("Not started in your
+// browser", in the engine's words), so the card says it nowhere else.
+// Mutation: say the refusal on the card as well, and it is said twice.
+test("a browser send the engine refused is said once, by its run in its step", async () => {
+  const before = { ...browserPlan, mode: "auto" as const, proceeded: 1 };
+  leaseEngine(before);
+  installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const said = "Question limit reached.";
+  const askInBrowser = vi.fn(async (): Promise<SendRefusal | null> =>
+    refusal(said, "assistant_busy"),
+  );
+  try {
+    const view = drawInPanel(before, { ...handlers(), askInBrowser } as typeof on);
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+    await act(async () => {});
+    // THE SESSION DRAWS THE REFUSED SEND AS THE STEP'S RUN.
+    view.redraw([
+      { ...runTurn("reader", "refused"), id: "", refusal: refusal(said, "assistant_busy") },
+    ]);
+    const step = stepItem("Invite the company reader");
+    expect(within(step).getByText("Not started in your browser")).toBeTruthy();
+    expect(screen.getAllByText(said).map((s) => step.contains(s))).toEqual([true]);
+  } finally {
+    removeDesktop();
+  }
+});
+
 // FOCUS AND WORDS FOLLOW THE RUNNER: once a way is chosen focus lands on the
 // step under way, in either way, and after Try again on the step it picked
 // up; what the runner starts is said aloud. Mutation: leave focus where the

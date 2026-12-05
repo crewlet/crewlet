@@ -1005,8 +1005,10 @@ export function Plan({
             { plan_id: plan.plan_id, step: step.id },
           ),
         ).then((refused) => {
+          // A REFUSED SEND IS ITS RUN'S, which the step draws ("Not started in
+          // your browser"), so nothing here says it again; one turned away for
+          // an answer still running is asked again after it.
           if (refused?.code === "assistant_turn_running") void handBack(step, act);
-          else if (refused && alive.current) setRefused(refused.sentence);
         });
       },
       (err: unknown) => {
@@ -1106,19 +1108,30 @@ export function Plan({
         return;
       // THE RUNNER'S OWN QUESTIONS leave the composer as it is, and move no
       // page: the person's Do it fills the form beside the panel. One the
-      // engine turns away is said here, never put back in the composer, and
-      // one turned away for an answer still running is asked again after it.
+      // engine turns away is said where its step draws it ([refuseAct]),
+      // never put back in the composer, and one turned away for an answer
+      // still running is asked again after it.
       case "prepare":
       case "fill":
       case "ask":
         void askAbout(step, act.kind === "ask" ? (act.about ?? "ask") : act.kind).then(
           (refused) => {
             if (refused?.code === "assistant_turn_running") void handBack(step, act);
-            else if (refused && alive.current) setRefused(refused.sentence);
+            else if (refused) refuseAct(step, act, refused.sentence);
           },
         );
         return;
     }
+  }
+
+  /**
+   * Say why `act` on `step` did not start, where the step draws it: a change
+   * keeps its own buttons, so the card says it; any other act is the
+   * runner's, whose step says it, with Try again ([failedOf]).
+   */
+  function refuseAct(step: AssistantPlanStep, act: OneShot, said: string) {
+    if (act.kind === "prepare" || act.kind === "fill") setRefused(said);
+    else noteFailed(plan.plan_id, step.id, said);
   }
 
   /**
@@ -1147,11 +1160,9 @@ export function Plan({
       // TAKEN ELSEWHERE, OR A PLAN THAT MOVED, only where the engine's 409
       // says so ([RestError.unanswered]), and the read says which. Any other
       // answer is said as a move's refusal is ([refusalText]), never
-      // `message`, and where the step draws it: a change keeps its own buttons.
+      // `message`, and where the step draws it ([refuseAct]).
       if (!(err instanceof RestError && err.status === 409 && !err.unanswered)) {
-        const said = refusalText(err);
-        if (act.kind === "prepare" || act.kind === "fill") setRefused(said);
-        else noteFailed(plan.plan_id, step.id, said);
+        refuseAct(step, act, refusalText(err));
       }
       void reload();
       return false;
@@ -1194,10 +1205,14 @@ export function Plan({
         ? await release(step, act)
         : null;
     if (back === null) {
-      // A CHANGE KEEPS ITS OWN BUTTONS, so the card says which one starts it.
-      if (act.kind === "prepare") setRefused(stillAnswering(ASSISTANT_PLAN_LABEL_PREPARE));
-      else if (act.kind === "fill") setRefused(stillAnswering(ASSISTANT_PLAN_LABEL_DO_IT));
-      else noteFailed(plan.plan_id, step.id, stillAnswering(ASSISTANT_PLAN_LABEL_RETRY));
+      // NAMING THE PRESS THAT STARTS IT: a change's own, else Try again.
+      const press =
+        act.kind === "prepare"
+          ? ASSISTANT_PLAN_LABEL_PREPARE
+          : act.kind === "fill"
+            ? ASSISTANT_PLAN_LABEL_DO_IT
+            : ASSISTANT_PLAN_LABEL_RETRY;
+      refuseAct(step, act, stillAnswering(press));
       return;
     }
     handedBack(plan.plan_id, step.id);
