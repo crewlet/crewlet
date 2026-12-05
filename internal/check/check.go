@@ -200,10 +200,14 @@ const (
 	MaxTargetValueBytes = 200
 )
 
-// The refusals a spec's validation and evaluation wrap.
+// The refusals a spec's validation and evaluation wrap. ErrUnread is a check
+// whose read did not happen this time (the requirement route could not reach
+// the vendor): it says nothing either way, where the others are a check that
+// cannot be made as written.
 var (
 	ErrInvalid  = errors.New("check: the check is not valid")
 	ErrNotBound = errors.New("check: the target is not one the company holds")
+	ErrUnread   = errors.New("check: the read did not happen this time")
 )
 
 // typedValue is the shape of a string Observed may carry: a status, an id, a

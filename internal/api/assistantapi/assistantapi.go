@@ -6,13 +6,27 @@
 // # A PERSON'S, ON A GRANT THEY CARRY
 //
 // Every route is mounted through the authority table with one of the
-// assistant's two verbs (`assistant.converse`, `assistant.conversation.read`),
-// both human-only, needing a person present and never the assistant's own, so
-// a machine token, a service account and a request riding an assistant grant
-// are refused before a handler runs. The class is everybody's, and what a
-// person is beyond that is asked of the one predicate the guard derives a
-// grant by (iam.Assistable, through internal/assistant), answered `403
-// assistant_not_available` naming the reason `/viewer` gives.
+// assistant's five verbs: the conversation routes with `assistant.converse`
+// or `assistant.conversation.read`, and the decision routes ([Decisions])
+// with `assistant.approve` (a page's claim and report too),
+// `assistant.decline` or `assistant.conversation.audit_read`. All five are
+// human-only, need a person present and are never the assistant's own, so a
+// machine token (a service account's too), an agent seat and a request riding
+// an assistant grant are refused before a handler runs. The compliance read's
+// class is admin's, with a recent proof, and its handlers ask nothing more of
+// the reader. The other four are everybody's, so a Tier A token, presented or
+// through its session, reaches their handlers. On the conversation routes,
+// what a person is beyond that is asked of the one predicate the guard derives
+// a grant by (iam.SignedInPerson, through internal/assistant), answered `403
+// assistant_not_available` naming the reason `/viewer` gives, but for a kept
+// file's download, which asks nothing more: it opens only the caller's own
+// file, and answers anybody else `404 not_found`. Approving, declining and a
+// page's claim and report ask no such rule, since only a person who converses
+// holds a proposal: the approver's own check
+// (internal/assistant/proposal/approval) answers a Tier A token acting as
+// itself, which is no person, `403 assistant_not_available` (`not_a_person`),
+// and one bound to a seat, a person to it holding no proposal of its own,
+// `404 not_found`.
 //
 // # SOMEBODY ELSE'S CONVERSATION DOES NOT EXIST
 //
@@ -25,8 +39,8 @@
 // Asking a question derives a READ grant from that very request
 // (auth.Delegations), which the turn's every tool call carries through the
 // API's own handler. The assistant holds the grant's handle and never its
-// token, and the grant dies with the turn, its session, or five minutes,
-// whichever is first.
+// token, and the grant dies with the turn, its session, or twenty minutes
+// (exec.ReadLifetime, the longest a turn may run), whichever is first.
 //
 // # A FILE IS TYPED BY ITS BYTES
 //
@@ -261,7 +275,7 @@ func decode(w http.ResponseWriter, r *http.Request, v any, version func() int) b
 // whether the handler goes on.
 func (s *Surface) eligible(w http.ResponseWriter, r *http.Request, p iam.Principal) bool {
 	if ok, reason := s.svc.Eligible(p); !ok {
-		s.fail(w, r, &assistant.NotAvailable{Reason: reason, Detail: iam.Assistable(p)})
+		s.fail(w, r, &assistant.NotAvailable{Reason: reason, Detail: iam.SignedInPerson(p)})
 		return false
 	}
 	return true

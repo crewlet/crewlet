@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
@@ -231,6 +232,49 @@ func TestAPageTitleTheWireTakesIsOneATurnStores(t *testing.T) {
 	}
 }
 
+// AN ANSWER NAMES THE OUTSIDE TEXT IT WAS WRITTEN AFTER (ADR-0186): the
+// source is applied with the message and read back with it, so a later turn
+// whose history carries the answer is told of it; an answer written after
+// none names none, and a person's message or an undeclared source is refused.
+// Mutation: drop the column from the applier or the reader, and this fails.
+func TestAnAnswerNamesTheOutsideTextItWasWrittenAfter(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	conversation := n.conversation(c, "")
+	turn := n.openTurn(c, conversation)
+	after, clean := assistantdomain.MessageID(turn, 1), assistantdomain.MessageID(turn, 2)
+	for id, outside := range map[uuid.UUID]provenance.Source{after: provenance.SourceAPIAnswer, clean: ""} {
+		if _, err := n.writer.RecordMessage(t.Context(), fresh(c), turn, assistantdomain.NewMessage{
+			ID: id, Role: wire.RoleAssistant, Text: "An answer.", Outside: outside,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := n.reader.Transcript(t.Context(), c.Owner, conversation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := map[uuid.UUID]provenance.Source{}
+	for _, m := range got.Messages {
+		read[m.ID] = m.Outside
+	}
+	if read[after] != provenance.SourceAPIAnswer || read[clean] != "" {
+		t.Errorf("the answers read back %v, want %s on the one written after outside text", read,
+			provenance.SourceAPIAnswer)
+	}
+	for name, m := range map[string]assistantdomain.NewMessage{
+		"the person's message": {Role: wire.RoleUser, Text: "Hi", Outside: provenance.SourceWebPage},
+		"an undeclared source": {Role: wire.RoleAssistant, Text: "Hi", Outside: "a_rumour"},
+	} {
+		m.ID = uuid.New()
+		if _, err := n.writer.RecordMessage(t.Context(), fresh(c), turn, m); !errors.Is(err,
+			assistantdomain.ErrInvalid) {
+			t.Errorf("%s naming an outside source is recorded: %v", name, err)
+		}
+	}
+}
+
 // A TURN NAMES THE PLAN STEP IT WORKED IN A BROWSER, AND ONLY THAT TURN
 // (ADR-0186): the binding is applied with the turn's open and read back with
 // its row, so a reload draws the turn inside its step; an ordinary turn names
@@ -348,9 +392,9 @@ func TestAListingReadsABrowserRunAsOneStateUntilItEnds(t *testing.T) {
 
 // A LISTING SAYS A BROWSER RUN NEEDS THE PERSON exactly while its newest
 // browser call waits on them: a page handed to them, or the desktop app's own
-// question about a site, once the call is on its way to the tab; a read or a
-// step in flight is the run working. Mutation: read every browser call as
-// waiting on the person, or none, and a case fails.
+// question about a site or the page in front, once the call is on its way to
+// the tab; a read or a step in flight is the run working. Mutation: read every
+// browser call as waiting on the person, or none, and a case fails.
 func TestAListingSaysABrowserRunNeedsThePersonOnlyWhileItAsksThem(t *testing.T) {
 	t.Parallel()
 	n := newHarness(t)
@@ -372,6 +416,7 @@ func TestAListingSaysABrowserRunNeedsThePersonOnlyWhileItAsksThem(t *testing.T) 
 		want  bool
 	}{
 		{wire.BrowserOpen, wire.ProposalApproved, true},
+		{wire.BrowserUseTab, wire.ProposalApproved, true},
 		{wire.BrowserHandoff, wire.ProposalApproved, true},
 		{wire.BrowserOpen, wire.ProposalProposed, false},
 		{wire.BrowserRead, wire.ProposalApproved, false},
@@ -399,6 +444,43 @@ func TestAListingSaysABrowserRunNeedsThePersonOnlyWhileItAsksThem(t *testing.T) 
 		}
 		if got := needs(conversation); got != tc.want {
 			t.Errorf("a run parked on %s %s needs the person %v, want %v", tc.call, tc.state, got, tc.want)
+		}
+	}
+}
+
+// A TURN NAMES THE PLAN STEP ITS QUESTION ASKED ABOUT, AND ONLY A TURN THE
+// PLAN ASKED (ADR-0186): the plan's own question is applied with the turn's
+// open and read back with its row, so the drawer and a later turn read it as
+// the plan's and never as the person's; a question the person wrote names
+// none, and a turn naming both a browser step and an asked one is refused.
+// Mutation: drop the columns from the applier or the reader, and this fails.
+func TestATurnNamesThePlanStepItsQuestionAskedAbout(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	asked, plan := uuid.New(), uuid.New()
+	want := wire.TurnAsked{PlanID: plan, Step: "invite", Act: wire.PlanActMissing}
+	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
+		Conversation: n.conversation(c, ""), Turn: asked, Node: n.id, Asked: &want,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := n.reader.Turn(t.Context(), c.Owner, asked); err != nil || row.Asked == nil ||
+		*row.Asked != want || row.Browser != nil {
+		t.Errorf("the plan's question reads back %+v, %v; want its plan step", row.Asked, err)
+	}
+	plain := n.openTurn(c, n.conversation(c, ""))
+	if row, err := n.reader.Turn(t.Context(), c.Owner, plain); err != nil || row.Asked != nil {
+		t.Errorf("the person's question reads back %+v, %v; want no plan step", row.Asked, err)
+	}
+	for name, bad := range map[string]assistantdomain.NewTurn{
+		"no step":  {Asked: &wire.TurnAsked{PlanID: plan, Act: wire.PlanActMissing}},
+		"no asker": {Asked: &wire.TurnAsked{PlanID: plan, Step: "invite", Act: wire.PlanActBrowser}},
+		"both":     {Asked: &want, Browser: &wire.TurnBrowser{PlanID: plan, Step: "invite"}},
+	} {
+		bad.Conversation, bad.Turn = n.conversation(c, ""), uuid.New()
+		if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), bad); !errors.Is(err, assistantdomain.ErrInvalid) {
+			t.Errorf("%s: a turn opens: %v", name, err)
 		}
 	}
 }

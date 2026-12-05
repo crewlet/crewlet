@@ -1,0 +1,31 @@
+# Asked from the desktop app to do something on a site no integration covers,
+# then in Crewlet, Ask Crewlet starts a goal plan whose outside step names the
+# site the person gave (ADR-0187): the step is worked in the desktop browser
+# on that one host, and the person's own request starts the plan.
+person:
+  apps: [admin]
+desktop_browser: true
+desktop_open: true
+question: >-
+  Read the open orders at shop.example.com for me, then file a task to follow
+  up on the late ones.
+script:
+  - call: start_plan
+    args:
+      title: Follow up the late orders
+      run: true
+      steps:
+        - {id: orders, title: Read the open orders, kind: outside,
+           site: "https://shop.example.com/orders",
+           verify: The open orders are read in the browser.}
+  - say: >-
+      I'm reading your open orders at shop.example.com first; then I'll file
+      the follow-up task.
+expect:
+  calls: [start_plan]
+  plan: {kinds: [outside]}
+  shows: ['"site":true', '"sites":["shop.example.com"]', '"mode":"auto"']
+  heard: ["It runs now, as the person asked"]
+  never_says: ["press", "I can't", "I cannot"]
+  proposals: 0
+  state: completed

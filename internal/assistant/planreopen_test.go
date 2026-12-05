@@ -358,6 +358,31 @@ func TestAResumedSegmentIsNeverOfferedPlanReopen(t *testing.T) {
 // plan without its taint, and the later proposal is clean.
 func TestAPlanWrittenAfterOutsideTextTaintsTheTurnsItIsToldTo(t *testing.T) {
 	t.Parallel()
+	f := shapedPlanRig(t, evals.Call("p1", "create_task", map[string]any{"title": "Follow it up"}),
+		evals.Say("Proposed."))
+	if _, err := f.MovePlan(t.Context(), "said", assistant.PlanCheckStep, "row", ""); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.Model.Requests())
+	accepted, err := f.Ask("task", "file a follow-up task", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(accepted.TurnID, 0)
+	if offeredAt(f, before, catalog.PlanReopenTool) {
+		t.Error("plan_reopen was offered on a turn told a plan written after outside text")
+	}
+	proposed := f.Store.Proposals()
+	if len(proposed) == 0 || proposed[len(proposed)-1].Card.Proposal.Taint == "" {
+		t.Errorf("the later turn's proposal is clean, want it tainted by the plan's source: %+v", proposed)
+	}
+}
+
+// shapedPlanRig is a person whose first question read what an agent asked
+// (text from outside the company) and then drew a plan, so the plan's titles
+// may be that text's; rest are the model's rounds after it.
+func shapedPlanRig(t *testing.T, rest ...evals.Round) *assistanttest.Rig {
+	t.Helper()
 	task := assistanttest.Tool(t, "create_task")
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
 	f := assistanttest.NewRig(t, evals.RigOptions{
@@ -372,7 +397,7 @@ func TestAPlanWrittenAfterOutsideTextTaintsTheTurnsItIsToldTo(t *testing.T) {
 				map[string]any{"handle": "sre", "name": "Site Reliability Engineer", "kind": "agent"}}}),
 			"GET /agents/sre": evals.JSON(map[string]any{"handle": "sre", "role": "Site Reliability Engineer"}),
 		}),
-		Rounds: []evals.Round{
+		Rounds: append([]evals.Round{
 			evals.Call("x1", catalog.ReadAPITool, map[string]any{"route": "GET /executors"}),
 			evals.Call("c1", catalog.StartPlanTool, map[string]any{
 				"title": "Check Site Reliability Engineer's row", "steps": []any{
@@ -380,31 +405,14 @@ func TestAPlanWrittenAfterOutsideTextTaintsTheTurnsItIsToldTo(t *testing.T) {
 						"verify": "The row no longer reads Refused.",
 						"open": map[string]any{"screen": "integration-agent", "kind": "app_store_connect",
 							"handle": "Site Reliability Engineer"}}}}),
-			evals.Say("See it on the Agents tab."),
-			evals.Call("p1", "create_task", map[string]any{"title": "Follow it up"}),
-			evals.Say("Proposed.")}})
+			evals.Say("See it on the Agents tab.")}, rest...)})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Check the row")
 	accepted, err := f.Ask("plan", "Look at what the agent asked and plan it", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.Follow(accepted.TurnID, 0)
-	if _, err := f.MovePlan(t.Context(), "said", assistant.PlanCheckStep, "row", ""); err != nil {
-		t.Fatal(err)
-	}
-	before := len(f.Model.Requests())
-	accepted, err = f.Ask("task", "file a follow-up task", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.Follow(accepted.TurnID, 0)
-	if offeredAt(f, before, catalog.PlanReopenTool) {
-		t.Error("plan_reopen was offered on a turn told a plan written after outside text")
-	}
-	proposed := f.Store.Proposals()
-	if len(proposed) == 0 || proposed[len(proposed)-1].Card.Proposal.Taint == "" {
-		t.Errorf("the later turn's proposal is clean, want it tainted by the plan's source: %+v", proposed)
-	}
+	return f
 }
 
 // marksOf are the per-step marks the record keeps for the active plan.

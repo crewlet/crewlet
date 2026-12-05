@@ -275,7 +275,10 @@ test("a card that moved offers Prepare it again, which asks for the change afres
   draw({ type: "proposal", proposal }, { ...on, prepareAgain });
   fireEvent.click(screen.getByRole("button", { name: /Prepare it again/ }));
   expect(prepareAgain).toHaveBeenCalledWith(proposal);
-  expect(prepareAgainQuestion(proposal)).toContain("Update task");
+  // The engine knows this question as the card's own offer, never the
+  // person's words, by the change's title in parentheses
+  // (internal/assistant/suggested.go): keep the title framed so.
+  expect(prepareAgainQuestion(proposal)).toContain("(Update task)");
 });
 
 test("a pending card does not offer Prepare it again", () => {

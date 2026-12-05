@@ -253,13 +253,23 @@ func TestAChangedCheckComparesWithItsFirstReading(t *testing.T) {
 	}
 }
 
-// A REQUIREMENT CHECK IS THE SETUP ROUTE'S OWN ANSWER, read as setupapi writes it.
+// A REQUIREMENT CHECK IS THE SETUP ROUTE'S OWN ANSWER, read as setupapi writes
+// it, every outcome the route gives in the route's own words: a read the
+// route could not make is an error wrapping [check.ErrUnread], never a
+// reading. Mutation: drop a case from [check.requirement], or add an outcome
+// to setupapi.StepOutcomes without one, and this fails.
 func TestARequirementCheckReadsTheSetupRoutesAnswer(t *testing.T) {
 	t.Parallel()
-	for outcome, want := range map[setupapi.StepOutcome]check.Outcome{
+	wants := map[setupapi.StepOutcome]check.Outcome{
 		setupapi.StepDone: check.OutcomePassed, setupapi.StepMissing: check.OutcomeFailed,
-		setupapi.StepUnchecked: check.OutcomeUnknown,
-	} {
+		setupapi.StepUnchecked: check.OutcomeUnknown, setupapi.StepUnread: check.OutcomeError,
+	}
+	for _, outcome := range setupapi.StepOutcomes {
+		want, ok := wants[outcome]
+		if !ok {
+			t.Errorf("the route answers %q, which this test gives no reading", outcome)
+			continue
+		}
 		body, err := json.Marshal(setupapi.RequirementCheck{Kind: "google_play", Field: "developer_accounts",
 			Outcome: outcome, Said: "The engine's sentence.", At: at})
 		if err != nil {
@@ -268,8 +278,12 @@ func TestARequirementCheckReadsTheSetupRoutesAnswer(t *testing.T) {
 		r := routes{"/setup/integrations/google_play/requirements/developer_accounts/check": string(body)}
 		s := check.Spec{Kind: check.KindRequirement, Integration: "google_play", Requirement: "developer_accounts"}
 		res, err := check.Evaluate(context.Background(), s, env(r), nil)
-		if err != nil || res.Outcome != want || res.Said != "The engine's sentence." {
-			t.Errorf("%s = %+v, %v; want %s with the route's sentence", outcome, res, err, want)
+		if res.Outcome != want || res.Said != "The engine's sentence." {
+			t.Errorf("%s = %+v; want %s with the route's sentence", outcome, res, want)
+		}
+		if unread := outcome == setupapi.StepUnread; unread != errors.Is(err, check.ErrUnread) ||
+			!unread && err != nil {
+			t.Errorf("%s answered error %v; want ErrUnread only for a read the route could not make", outcome, err)
 		}
 	}
 }

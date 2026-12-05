@@ -102,13 +102,15 @@ test("a browser run waiting on the person's answer says it needs their input", (
 
 // STOP IS OFFERED WHILE THE ASSISTANT WORKS, never while it waits on the
 // person: a change to approve, a page handed to them, or the app asking about
-// a site is answered where it asks. Mutation: offer Stop to a run the app is
+// a site or the page in front is answered where it asks. Mutation: offer Stop to a run the app is
 // asking about, and this fails.
 test("Stop is offered while a browser run works and not while it asks the person", () => {
   const at = (tool: string, state: string) =>
     ({ ...turn("browsing"), steps: [{ tool, state }] }) as unknown as TurnView;
   expect(stoppable(at("browser_read", "waiting"))).toBe(true);
   expect(stoppable(at("browser_open", "waiting"))).toBe(false);
+  expect(stoppable(at("browser_use_tab", "waiting"))).toBe(false);
+  expect(stoppable(at("browser_tabs", "waiting"))).toBe(true);
   expect(stoppable(at("browser_handoff", "waiting"))).toBe(false);
   expect(stoppable(turn("awaiting_approval"))).toBe(false);
   expect(stoppable(turn("working"))).toBe(true);

@@ -123,3 +123,17 @@ func TestARecalledRunLineCarriesItsPlansAppsAndHidesWithIt(t *testing.T) {
 		t.Errorf("a run of a plan the reader lost is named or told over %v:\n%s", page.apps, page.text)
 	}
 }
+
+// AN ANSWER TO A QUESTION THE PERSON ADDED A PAGE TO IS RECALLED AS A PAGE'S:
+// the turn's step for the added page says it read one, so the sticky rule for
+// a turn that read a page holds on a later recall too (ADR-0187). Mutation:
+// leave the added page's step out of writtenAfter, and this fails.
+func TestAnAnswerToAQuestionWithAnAddedPageIsRecalledAsAPages(t *testing.T) {
+	t.Parallel()
+	chip := uuid.New()
+	tr := assistantdomain.Transcript{Turns: []assistantdomain.Turn{{ID: chip}},
+		Steps: []wire.StepEvent{{TurnID: chip, Tool: catalog.BrowserPageStep}}}
+	if got := writtenAfter(tr)[chip]; got != provenance.SourceBrowserPage {
+		t.Errorf("an answer after an added page is recalled as %q, want a browser page", got)
+	}
+}

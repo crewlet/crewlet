@@ -881,11 +881,11 @@ func (j *follower) watchersLocked() ([]Watcher, int) {
 // what a stream shows. True where the next renewal comes at the floor's pace:
 // a reply that took no lease, or carried nothing asked for; under j.mu.
 func (j *follower) tookLocked(h heard) bool {
-	rep := h.reply
-	if h.answered && (rep.Answer == answerBusy || rep.Answer == answerOvertaken) {
+	rep := h.Reply
+	if h.Answered && (rep.Answer == answerBusy || rep.Answer == answerOvertaken) {
 		return true
 	}
-	if !h.answered || (rep.Answer != answerReady && rep.Answer != answerHelperSilent) {
+	if !h.Answered || (rep.Answer != answerReady && rep.Answer != answerHelperSilent) {
 		j.said, j.node = h.shown()
 		return true
 	}

@@ -340,6 +340,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -1299,7 +1300,7 @@ func (b *Bridge) serveMCP(w http.ResponseWriter, r *http.Request, opened *bindin
 				"launch_id", opened.id, "seat", opened.session.Handle,
 				"detail", "the run's session on this node ended as a request opening an MCP session on it "+
 					"reached it; the box is told to ask again, which reaches the opening that serves it now")
-			httpjson.Unavailable(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(holderRetryCeiling))
+			httpjson.Unavailable(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(coord.HolderRetryCeiling))
 			return
 		}
 	}
@@ -1374,7 +1375,7 @@ func (b *Bridge) heldOnly(serve func(http.ResponseWriter, *http.Request, *bindin
 			log.InfoContext(r.Context(), "mcp_bridge_relayed_seat_left", "run_id", sub.run,
 				"detail", "the seat left this node after the relay admitted the call; the box is "+
 					"told to call again, which reaches the seat's next holder")
-			httpjson.Unavailable(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(holderRetryCeiling))
+			httpjson.Unavailable(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(coord.HolderRetryCeiling))
 		default:
 			b.refuse(w, r, b.missOf(sub))
 		}

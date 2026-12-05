@@ -20,11 +20,13 @@ var ErrPlanAsk = errors.New("assistant: that plan step cannot be asked about now
 // planAsk is a plan_step request bound to its step: the act, and the plan's
 // and the step's titles, which are the plan author's words (ADR-0186).
 type planAsk struct {
-	act   wire.PlanAct
-	plan  string
-	step  string
-	index int
-	steps int
+	act    wire.PlanAct
+	planID uuid.UUID
+	stepID string
+	plan   string
+	step   string
+	index  int
+	steps  int
 }
 
 // bindPlanStep is the step req names, read as the person through read from
@@ -64,8 +66,8 @@ func (s *Service) bindPlanStep(ctx context.Context, p iam.Principal, conversatio
 	if err := askFits(a.built, st, req.Act); err != nil {
 		return nil, err
 	}
-	return &planAsk{act: req.Act, plan: a.built.Title, step: st.Title, index: i + 1,
-		steps: len(a.built.Steps)}, nil
+	return &planAsk{act: req.Act, planID: a.built.PlanID, stepID: st.ID, plan: a.built.Title,
+		step: st.Title, index: i + 1, steps: len(a.built.Steps)}, nil
 }
 
 // askFits refuses an act the step does not take: a change is prepared, a

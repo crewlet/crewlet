@@ -1,0 +1,67 @@
+# Findings in the engine image this repository has assessed and accepts, in
+# Trivy's ignore-file format; the image scan reads it (RELEASING.md, "The
+# image scan"). Each entry gives its reason and the package versions it was
+# assessed against, so a new build of a package is assessed again.
+#
+# The scan fails only on HIGH and CRITICAL findings that have a fixed version,
+# and the Dockerfile's apt-get upgrade takes every Debian fix. An unfixed
+# finding is recorded here so a scanner that reports unfixed findings shows it
+# as accepted, with its reason.
+#
+# Every entry has an expired_at, at most 90 days after its assessment: past it
+# Trivy no longer applies the entry, so the finding shows again until it is
+# assessed afresh and the date moved, or the entry removed.
+
+vulnerabilities:
+  # cyrus-sasl2 2.1.28+dfsg1-9. Debian 13: no-dsa, to be fixed in a point
+  # release.
+  - id: CVE-2026-107161
+    purls:
+      - pkg:deb/debian/libsasl2-2@2.1.28%2Bdfsg1-9
+      - pkg:deb/debian/libsasl2-modules-db@2.1.28%2Bdfsg1-9
+    expired_at: 2027-03-04
+    statement: >-
+      Not affected: the overflow is in the DIGEST-MD5 plugin
+      (libdigestmd5.so, package libsasl2-modules), which the image does not
+      install. libsasl2-2 and libsasl2-modules-db are present because libldap2
+      depends on them, and libcurl3t64-gnutls, the HTTPS transport of the
+      image's git, links libldap2, so they cannot be removed.
+
+  # util-linux 2.41.5-0+deb13u1, every binary package of it in the image.
+  # Debian 13: no-dsa (minor issue); fixed in 2.42.4, which only forky has.
+  # util-linux and its libraries are essential packages of the Debian base.
+  - id: CVE-2026-76642
+    purls: &util-linux
+      - pkg:deb/debian/bsdutils@2.41.5-0%2Bdeb13u1
+      - pkg:deb/debian/libblkid1@2.41.5-0%2Bdeb13u1
+      - pkg:deb/debian/liblastlog2-2@2.41.5-0%2Bdeb13u1
+      - pkg:deb/debian/libmount1@2.41.5-0%2Bdeb13u1
+      - pkg:deb/debian/libsmartcols1@2.41.5-0%2Bdeb13u1
+      - pkg:deb/debian/libuuid1@2.41.5-0%2Bdeb13u1
+      - pkg:deb/debian/login@4.16.0-2%2Breally2.41.5-0%2Bdeb13u1
+      - pkg:deb/debian/mount@2.41.5-0%2Bdeb13u1
+      - pkg:deb/debian/util-linux@2.41.5-0%2Bdeb13u1
+    expired_at: 2027-03-04
+    statement: &user-mount >-
+      Not reachable: the flaw needs an unprivileged user to mount through a
+      setuid mount(8) under an /etc/fstab entry that allows user mounts. The
+      image's mount(8) is not setuid (the Dockerfile strips every setuid and
+      setgid bit and fails a build that keeps one), so only root can mount,
+      and the image's /etc/fstab has no entries.
+  - id: CVE-2026-78409
+    purls: *util-linux
+    expired_at: 2027-03-04
+    statement: *user-mount
+  - id: CVE-2026-78410
+    purls: *util-linux
+    expired_at: 2027-03-04
+    statement: *user-mount
+  - id: CVE-2026-78408
+    purls: *util-linux
+    expired_at: 2027-03-04
+    statement: >-
+      Not reachable: the flaw needs a privileged user to run
+      nsenter --join-cgroup against a process an attacker controls. Nothing
+      in the image runs nsenter, and nothing in it runs as root: the engine
+      runs as the non-root user crewlet, and the image holds no setuid or
+      setgid file through which it could become root.

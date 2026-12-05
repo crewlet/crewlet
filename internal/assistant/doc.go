@@ -34,7 +34,7 @@
 // # Starting a turn
 //
 // [Service] starts a turn only once the person may use the assistant
-// (iam.Assistable, the predicate the guard derives grants by), their load
+// (iam.SignedInPerson, the predicate the guard derives grants by), their load
 // allows another (two running, twenty a minute), the company's windows have
 // room (toolloop.Refusal on the turn's meter, before any round) and the model
 // chain resolves. The same key is the same turn ([TurnID], derived from the
@@ -149,7 +149,15 @@
 // A turn the plan's own request bound to one outside plan step works it in
 // the desktop app's browser through the browser tools, offered on that turn
 // alone (browser.go), and only on a plan the person started with Let Ask
-// Crewlet do it (a mode move). The engine binds the step, its sites and its
+// Crewlet do it (a mode move, [plan.Choose]). The person's own typed question
+// asking it done makes that move as the plan is drawn (planrun.go: run on
+// start_plan or start_setup_plan), once per question ([turn.claimStart]),
+// from the desktop app on a turn no outside text reached, never on a plan's
+// own question, a question a card offered ([suggested]), a bound run, a brief
+// or a resumed segment (the turn's typed). A goal plan's outside step is a
+// vendor's page or one site the person's own words name, held to
+// browser_open's site rule (siteOf) and, after outside text, to the site
+// alone (binder.Site). The engine binds the step, its sites and its
 // first page from the plan as the person reads it; each call is
 // a browser-scope proposal the turn approves itself and sends to the tab
 // holding the scope once parked, claimed once within
@@ -171,7 +179,18 @@
 // A done step is made current again by the plan's reopen move ([plan.Reopen]),
 // the person's "Do it again" or the model's plan_reopen on a question whose
 // turn has read no outside text and is told no plan that outside text shaped
-// (reopenPlanStep), through one path (movePlan).
+// (reopenPlanStep), through one path (movePlan). The person's other presses
+// are made from the chat with plan_move under the same gate ([reachOf],
+// movedByPerson), plus the press's own refusals there (chatRefusal). Once
+// outside text reached the conversation or shaped the plan, the person's
+// typed words make only the same plan's moves: go on with, check or stop the
+// plan they started, never a step that waits for their press
+// ([samePlanRefusal]). A
+// question the plan asked (a run, or a plan_step question) is recorded with
+// its step on the turn and told to later turns as the plan's (plansOwn), so it
+// never moves the plan. Each press that asks for a step again is counted on
+// the plan, and a run ends stamped with the count ([plan.PressedSinceRun]),
+// which is how a press from the chat reaches the tab's runner.
 //
 // # A site the person allows, outside a plan step (ADR-0187)
 //
@@ -181,11 +200,26 @@
 // is held to a site's public name ([catalog.OpenURL], never the engine's own
 // host however written, [catalog.HostKey], an artifact's host included), the
 // call parks the turn on the app's browser.request,
-// and the person's answer in the app is the gate. A tainted turn's request is
-// marked untrusted ([catalog.Untrusted]), so the app asks even for a site the
-// person always allows. An allowed scope on the very site asked for binds the
+// and the person's answer in the app is the gate. A tainted turn asks only
+// for a site the person's own words name ([catalog.NamedSite]), and its
+// request is marked untrusted ([catalog.Untrusted]), so the app asks even for
+// a site the person always allows. An allowed scope on the very site asked for binds the
 // rest of the turn (openedScope) under a plan step's rules, with no plan to
 // record on.
+//
+// A desktop question's browser context (admitBrowser) names the site in front
+// as a HostKey, never a local, numeric or own host; the page the person's
+// chip adds is bare of query and fragment, fenced at external trust, and
+// taints the turn from its first round. browser_use_tab asks for the tab in
+// front with no address and binds the turn as browser_open does (usedTab
+// binds only a public, non-own site); the app asks once per tab and site for
+// a tab the person opened (not again there, untrusted or not), which "Always
+// allow" never covers. Where the app names its tabs, a run names each by the
+// engine's handle (runTabs, t1 to t8), a value read in another tab carries
+// the engine's record of that read (catalog.InTab), each tab keeps its newest
+// read across parks (spentReads), and an act the browser never confirmed
+// holds later acts until a read of its tab, or a list of the tabs without it
+// (runTabs.gone).
 //
 // # The active plan
 //
@@ -201,7 +235,11 @@
 // [HistoryMessages] of the person's and Ask Crewlet's messages, a plan step's
 // run counting against none of them and only its newest [HistoryRunMessages]
 // riding along. The summary folds the older exchanges, never a run's words,
-// which were written after a page's text. Beside the question, the ledger
+// which were written after a page's text. Each answer records the outside
+// source its turn had read, and an answer so marked, or a run's words, in the
+// window or folded into the summary labels the turn at its start
+// ([historyTaint]), so every gate that holds a move to the person's own words
+// reads it as it reads the turn's own reads. Beside the question, the ledger
 // ([ledgerOf]) tells the engine's own record of the conversation, newest first
 // within [LedgerEvents] and [LedgerBytes], counting what it leaves out and
 // what the reader may no longer read: each change proposed and how it ended,

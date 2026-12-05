@@ -1920,14 +1920,24 @@ var rules = map[Action]rule{
 	// approve would be the assistant acting for itself.
 	// TestTheHumanOnlyListIsExactlyTheIntendedSet holds every row here to it.
 	//
-	// EVERYBODY'S BY CLASS, still only a PERSON's: a machine token, service
-	// account or Tier A session gets 403 assistant_not_available through
-	// iam.Assistable, since only a person signed in through their browser has a
-	// you the assistant may act as (decision D04).
+	// EVERYBODY'S BY CLASS, still only a PERSON's: only a person signed in
+	// through their browser has a you the assistant may act as (decision D04).
+	// The presence refuses every machine token, and conversing asks
+	// iam.SignedInPerson, answering a Tier A token or its session 403
+	// assistant_not_available.
 	ActionAssistantConverse: {class: ClassEverybody, humanOnly: true,
 		presence: PresenceRequired, recency: iam.RecencyAny, assist: AssistApprove},
+	// READING asks it too, but for a kept file's download, which opens only
+	// the caller's own file: a Tier A token holds none, and is answered 404
+	// not_found.
 	ActionAssistantConversationRead: {class: ClassEverybody, humanOnly: true,
 		presence: PresenceRequired, recency: iam.RecencyAny, assist: AssistRead},
+	// DECIDING asks no such rule, since only a person who converses holds a
+	// proposal. The approver answers a Tier A token, presented or through its
+	// session, 403 assistant_not_available where it acts as itself, and 404
+	// not_found where it is bound to a seat: a person to the approver, it
+	// holds no proposal of its own. A page's claim and report, on the approve
+	// row, are answered alike.
 	ActionAssistantApprove: {class: ClassEverybody, humanOnly: true, recency: iam.RecencyAny,
 		presence: PresenceRequired, assist: AssistApprove},
 	ActionAssistantDecline: {class: ClassEverybody, humanOnly: true, recency: iam.RecencyAny,

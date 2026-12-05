@@ -295,7 +295,7 @@ func (s *Service) Eligible(p iam.Principal) (bool, wire.ViewerReason) {
 	if _, err := c.AssistantModel(); err != nil {
 		return false, wire.ViewerModelProblem
 	}
-	if iam.Assistable(p) != "" {
+	if iam.SignedInPerson(p) != "" {
 		return false, wire.ViewerNotAPerson
 	}
 	return true, ""
@@ -320,7 +320,7 @@ func (s *Service) AssignedModel() *wire.ViewerModel {
 // eligible is [Service.Eligible] as an error.
 func (s *Service) eligible(p iam.Principal) error {
 	if ok, reason := s.Eligible(p); !ok {
-		detail := iam.Assistable(p)
+		detail := iam.SignedInPerson(p)
 		if detail == "" {
 			detail = string(reason)
 		}
@@ -366,6 +366,13 @@ type TurnStart struct {
 	// browser_open never opens.
 	DesktopOpen bool
 	Origin      string
+	// DesktopUseTab offers browser_use_tab ([wire.TurnRequest.DesktopUseTab]),
+	// and DesktopTabs browser_tabs and a tab on each browser call
+	// ([wire.TurnRequest.DesktopTabs]).
+	DesktopUseTab, DesktopTabs bool
+	// BrowserContext is the desktop browser as the question found it
+	// ([wire.TurnRequest.BrowserContext]).
+	BrowserContext *wire.BrowserContext
 }
 
 // TurnID is the turn a question asked under the operation key starts: the
@@ -451,9 +458,9 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		return wire.TurnAccepted{}, invalid("a turn works a plan step in the browser or asks " +
 			"about one, never both: send browser or plan_step")
 	case byPlan && (input != "" || len(ts.Attachments) > 0 ||
-		(ts.Mode != "" && ts.Mode != wire.TurnAsk)):
+		(ts.Mode != "" && ts.Mode != wire.TurnAsk) || ts.BrowserContext != nil):
 		return wire.TurnAccepted{}, invalid("browser and plan_step ask their question in the " +
-			"engine's words: send no input.text, attachments or mode with them")
+			"engine's words: send no input.text, attachments, mode or browser_context with them")
 	case byPlan && ts.Read == nil:
 		return wire.TurnAccepted{}, errors.New("assistant: a turn needs the read grant " +
 			"derived from the request that asked it")
@@ -482,6 +489,13 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		return wire.TurnAccepted{}, invalid("mode brief needs the page_context it briefs")
 	case ts.Mode == wire.TurnBrief && len(ts.Attachments) > 0:
 		return wire.TurnAccepted{}, invalid("mode brief takes no attachments")
+	case ts.Mode == wire.TurnBrief && ts.BrowserContext != nil:
+		return wire.TurnAccepted{}, invalid("mode brief briefs the dashboard's page: send no " +
+			"browser_context")
+	}
+	desktop, err := admitBrowser(ts.BrowserContext, func(key string) bool { return s.ownHost(key, ts.Origin) })
+	if err != nil {
+		return wire.TurnAccepted{}, invalid("browser_context: %v", err)
 	}
 	briefing := ts.Mode == wire.TurnBrief
 	// A BROWSER STEP IS BOUND BEFORE ANYTHING IS RECORDED, from the plan as
@@ -595,17 +609,35 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		// THE STEP'S INTEGRATION is what the person asked about: a change a
 		// page read leads to is held to it.
 		t.workOn(browser)
-		t.subjects = append(t.subjects, browser.Integration)
+		if browser.Integration != "" {
+			t.subjects = append(t.subjects, browser.Integration)
+		}
 		// THE STEP'S WORDS ARE THE PLAN'S, its author's: the plan's taint
 		// labels the run, as it labels every turn it is told to.
 		t.toldOf(browser.Taint)
 	}
-	t.question, t.desktop, t.held = ts.Input, ts.DesktopBrowser, ts.HeldFiles
+	offered := suggestedIn(history.Cards)
+	t.desktop, t.held = ts.DesktopBrowser, ts.HeldFiles
+	// THE PLAN'S OWN QUESTION IS NEVER THE PERSON'S: it opens no place,
+	// gives no value as theirs and moves no plan (ADR-0186).
+	t.plansOwn = byPlan
+	if !byPlan {
+		t.question = offered.ownQuestion(ts.Input)
+	}
+	t.typed = browser == nil && asked == nil && !briefing && offered.own(ts.Input)
 	// A PLAN STEP'S RUN ASKS FOR NO OTHER SITE, EVER: desktop_open beside a
 	// browser binding is not taken, whatever the client sent, or the run's
 	// later segments would be offered browser_open.
 	t.desktopOpen, t.origin = ts.DesktopOpen && browser == nil, ts.Origin
-	t.seePerson(history.Messages, input, ts.Page)
+	t.desktopUseTab = ts.DesktopUseTab && browser == nil && !briefing
+	t.desktopTabs = ts.DesktopTabs && !briefing
+	// THE PAGE THE PERSON ADDED IS A PAGE READ, from the first round: every
+	// rule for a turn that read a page's text holds before any tool is
+	// offered, and rides every park ([turn.pageRead]).
+	if desktop != nil && desktop.Page != nil {
+		t.readAnswer(provenance.SourceBrowserPage, provenance.TrustExternal)
+	}
+	t.seePerson(personsOwn(history, offered), t.question, ts.Page)
 	t.brief.on = briefing
 	var chip *wire.PageChip
 	if ts.Page != nil {
@@ -625,9 +657,16 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	if browser != nil {
 		bound = &wire.TurnBrowser{PlanID: browser.Plan, Step: browser.Step}
 	}
+	// THE PLAN'S OWN QUESTION IS RECORDED AS THE PLAN'S, so no later read
+	// takes it for the person's words (ADR-0186).
+	var plansOwn *wire.TurnAsked
+	if asked != nil {
+		plansOwn = &wire.TurnAsked{PlanID: asked.planID, Step: asked.stepID, Act: asked.act}
+	}
 	if _, openErr := s.records.OpenTurn(ctx, t.write().Step("open"), assistantdomain.NewTurn{
 		Conversation: ts.Conversation, Turn: id, Node: s.node, PromptVersion: t.promptVersion(),
 		Model: provider.Model(), ProviderKey: key, TraceID: traceOf(ctx), Page: chip, Browser: bound,
+		Asked: plansOwn,
 	}); errors.Is(openErr, assistantdomain.ErrTurnOpen) {
 		// THE SAME KEY IS THE SAME TURN, decided by the record: an attempt
 		// that raced its first one (on another node) starts nothing.
@@ -663,17 +702,25 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 
 	c, organization := s.company()
 	tools := append(runTools(s.offeredTools(ts.Person, acts, briefing), browser.stepBound()),
-		browserTools(browser)...)
+		browserTools(browser, t.desktopTabs)...)
 	// A SITE OUTSIDE A PLAN STEP is asked for only from the desktop app whose
 	// browser takes one, and never on a turn a plan step bound.
 	if ts.DesktopOpen && browser == nil && !briefing {
 		tools = append(tools, catalog.OpenTool())
+	}
+	// THE PAGE IN FRONT is asked for on the same terms, where the app takes it.
+	if t.desktopUseTab {
+		tools = append(tools, catalog.UseTabTool())
 	}
 	earlier := historyEntries(history, ts.Person)
 	if browser != nil {
 		earlier = withoutRuns(earlier, browser.Earlier)
 	}
 	summary := summaryOf(history, ts.Person)
+	// WORDS WRITTEN AFTER OUTSIDE TEXT, carried in the history the prompt
+	// is handed, label the turn as its own reads would, before any gate
+	// that holds a move to the person's own words reads it (ADR-0186).
+	t.toldOf(historyTaint(earlier, summary))
 	t.used(historyApps(earlier, summary))
 	if summary != nil {
 		t.used(summary.Apps)
@@ -686,7 +733,8 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	in := promptInput{Person: ts.Person, Apps: iam.Expand(ts.Person.Grants), Now: s.now(),
 		History: earlier, Summary: summary, Page: ts.Page, Boundary: t.boundary, Question: input,
 		Proposable: proposable(tools), Delegates: offers(tools, catalog.CreateTaskTool),
-		Attachments: refsOf(attached), ReadsImages: len(images) > 0}
+		Attachments: refsOf(attached), ReadsImages: len(images) > 0,
+		Desktop: browserNowBlock(desktop, t.desktopUseTab, t.boundary)}
 	if browser != nil {
 		in.Browser = browserBlock(browser, t.boundary)
 		if browser.Refusal != "" {
@@ -707,7 +755,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		t.used(told.apps)
 		var active *wire.PlanCard
 		in.Plan, active = s.planNow(ctx, ts.Read, history, planAsked{desktop: ts.DesktopBrowser,
-			bound: browser != nil, held: ts.HeldFiles})
+			bound: browser != nil, held: ts.HeldFiles, reach: t.reach})
 		if asked != nil {
 			in.Plan += "\n\n" + planAskBlock(asked)
 		}
@@ -718,11 +766,16 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		if active != nil {
 			t.toldOf(active.Taint)
 		}
-		// A DONE STEP IS DONE AGAIN ONLY AT THE PERSON'S OWN QUESTION: offered
-		// on a question's first segment, which no outside text has reached and
-		// whose plan no outside text shaped.
-		if offersReopen(active) && t.taint() == "" {
+		// A PLAN MOVES FROM THE CHAT ONLY AT THE PERSON'S OWN TYPED QUESTION, on
+		// its first segment: every move while no outside text reached the
+		// conversation or shaped the plan, and after it only going on with,
+		// checking or stopping the plan they started (ADR-0186, [reachOf]).
+		reach := t.reach(active)
+		if reach == reachAll && offersReopen(active) {
 			tools = append(tools, catalog.ReopenTool())
+		}
+		if t.moves = reach != reachNone && offersMoves(active); t.moves {
+			tools = append(tools, catalog.MoveTool())
 		}
 	}
 	in.Instructions = s.instructionsOf(ctx, ts.Person)
@@ -736,6 +789,9 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		meter: meter,
 		tools: tools, steps: MaxRounds, timeout: TurnTimeout,
 		fresh: history.Conversation.Title == "", question: input}
+	if desktop != nil && desktop.Page != nil {
+		run.added = desktop.Site
+	}
 	if briefing {
 		run.messages = buildBriefMessages(in)
 		run.meter = &briefMeter{inner: meter}
@@ -869,13 +925,38 @@ func historyEntries(t assistantdomain.Transcript, reader iam.Principal) []histor
 			apps[c.Message] = append(apps[c.Message], c.Apps...)
 		}
 	}
+	plans := plansOwnTurns(t)
 	out := make([]historyEntry, 0, len(t.Messages))
 	for _, m := range t.Messages {
 		m = shownMessage(m, reader)
 		out = append(out, historyEntry{Turn: m.Turn, Role: m.Role, Text: m.Text, Cards: summaries[m.ID],
-			Apps: append(slices.Clone(m.Apps), apps[m.ID]...), Run: runs[m.Turn]})
+			Apps: append(slices.Clone(m.Apps), apps[m.ID]...), Run: runs[m.Turn], Outside: m.Outside,
+			PlansOwn: m.Role == wire.RoleUser && plans[m.Turn]})
 	}
 	return out
+}
+
+// plansOwnTurns are the turns of t whose question the plan asked in the
+// engine's words, never the person: a step's run in the browser, and a
+// plan's question about a step ([wire.TurnAsked]).
+func plansOwnTurns(t assistantdomain.Transcript) map[uuid.UUID]bool {
+	out := map[uuid.UUID]bool{}
+	for _, row := range t.Turns {
+		if row.Browser != nil || row.Asked != nil {
+			out[row.ID] = true
+		}
+	}
+	return out
+}
+
+// personsOwn are the messages the person wrote themselves in t: never a
+// question the plan asked in the engine's words ([plansOwnTurns]), nor one a
+// card offered them, which offered names ([suggested]).
+func personsOwn(t assistantdomain.Transcript, offered suggested) []assistantdomain.Message {
+	plans := plansOwnTurns(t)
+	return slices.DeleteFunc(slices.Clone(t.Messages), func(m assistantdomain.Message) bool {
+		return m.Role != wire.RoleUser || plans[m.Turn] || !offered.own(m.Text)
+	})
 }
 
 // historyApps are the apps of the history a turn's prompt carries past its

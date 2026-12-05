@@ -156,7 +156,7 @@ func (r *Reader) View(ctx context.Context, q ViewQuery) (Status, error) {
 		return Status{}, err
 	}
 	st.Outcome, st.Node = h.shown()
-	if view := h.reply.View; h.answered && view != nil {
+	if view := h.Reply.View; h.Answered && view != nil {
 		st.withView(*view, q.Viewer)
 	}
 	return st, nil

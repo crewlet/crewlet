@@ -437,11 +437,15 @@ func card(link outside.Link, values outside.Values) *wire.OpenOutsideCard {
 
 // BrowserOf is how an outside step at page is worked in the person's desktop
 // browser: the page's host and the vendor's own allowlist, never a model's
-// (ADR-0186); upload is the step whose field takes what the step downloads.
-// Nil for a step with no page.
+// (ADR-0186), or a site's one host (ADR-0187); upload is the step whose field
+// takes what the step downloads. Nil for a step with no page.
 func BrowserOf(page *wire.OpenOutsideCard, upload string) *wire.PlanBrowser {
 	if page == nil {
 		return nil
+	}
+	// A SITE THE PERSON NAMED is its one host; a vendor's page is the vendor's.
+	if page.Site {
+		return &wire.PlanBrowser{Sites: []string{page.Label[0]}, URL: page.URL}
 	}
 	sites := outside.Sites(page.Integration, page.Host, wire.BrowserMaxSites)
 	if len(sites) == 0 {
@@ -510,7 +514,9 @@ func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 				// NOTHING CREWLET RUNS CAN ANSWER: the run's word is all there is.
 				s.done = r.Outcome.Finished()
 			case s.Field != "":
-				s.unconfirmed = r.Outcome.Finished() && (!checked || !checkedSince(c.At, r.At))
+				// A READ THAT DID NOT HAPPEN keeps it checking, never done on the run's word.
+				s.unconfirmed = r.Outcome.Finished() && (!checked || !checkedSince(c.At, r.At) ||
+					c.Outcome == wire.PlanCheckUnread)
 			default:
 				s.done = r.Outcome.Finished()
 			}
@@ -663,6 +669,15 @@ func Current(plan wire.PlanCard) (wire.PlanStep, bool) {
 type Asked struct {
 	Desktop bool
 	Held    map[string]wire.HeldFileWhere
+	// Move is the tool that makes the person's own moves on the plan from
+	// the chat where this turn is offered it, "" where it is not (a question
+	// the plan asked, or one outside text reached): what the model is told to
+	// do in place of naming a press.
+	Move string
+	// SamePlan holds Move to going on with, checking or stopping the plan the
+	// person started, never a step that waits for their press: outside text
+	// reached the conversation, so every other move is their press on the card.
+	SamePlan bool
 }
 
 // Next is what the person does now on plan, in the card's own words, as the
@@ -684,23 +699,16 @@ func Next(plan wire.PlanCard, at Asked) string {
 	})
 	if browsable && !plan.Mode.Valid() {
 		return fmt.Sprintf("The person is on step “%s” (%s), and has not started the plan yet: "+
-			"the card asks first how to work it, %s or %s, and their press on one starts it, "+
+			"the card asks first how to work it, %s or %s, and their choice of one starts it, "+
 			"showing no step's button until then.", s.Title, s.Where, quote(wire.PlanLabelAuto),
-			quote(wire.PlanLabelGuide))
+			quote(wire.PlanLabelGuide)) + movesSaid(at)
 	}
-	// A KEY A BROWSER STEP DOWNLOADED FOR AN AGENT'S IDENTITY SHEET is saved
-	// from its own step, while the app holds it.
-	var identity *wire.PlanBrowserIdentity
-	for _, from := range plan.Steps {
-		if from.Browser != nil && from.Browser.Upload == s.ID && from.Browser.Identity != nil {
-			identity = from.Browser.Identity
-		}
-	}
+	identity := KeyIdentity(plan, s.ID)
 	if browsable && plan.Mode == wire.PlanAuto {
 		if act, ok := running(s, at, identity); ok {
 			return fmt.Sprintf("The plan is running: the person chose %s, so the dashboard "+
 				"works each step in turn by itself. Now on step “%s” (%s): %s.",
-				quote(wire.PlanLabelAuto), s.Title, s.Where, act)
+				quote(wire.PlanLabelAuto), s.Title, s.Where, act) + movesSaid(at)
 		}
 	}
 	open := ""
@@ -770,6 +778,7 @@ func Next(plan wire.PlanCard, at Asked) string {
 		act = "do it, then press " + quote(wire.PlanLabelDone)
 	}
 	said := fmt.Sprintf("The person is on step “%s” (%s): %s.", s.Title, s.Where, act)
+	said += movesSaid(at)
 	if identity != nil {
 		// A CREDENTIAL IS THE PERSON'S PRESS: asked to do it for them, the
 		// model names that press and why, and still helps with the rest.
@@ -778,6 +787,39 @@ func Next(plan wire.PlanCard, at Asked) string {
 			"in one sentence, and still help with the rest of the request."
 	}
 	return said
+}
+
+// movesSaid is what the model is told of the person's moves on the plan
+// where the chat makes them ([Asked.Move]): asked in their own words, it makes
+// the move, never naming a press for it; "" where it may not.
+func movesSaid(at Asked) string {
+	const said = " first, before any read, and never tell them to press a button for it; where it " +
+		"refuses, say what its refusal says."
+	switch {
+	case at.Move == "":
+		return ""
+	case at.SamePlan:
+		return " Asked in the person's own words to do the current step for them, try it again, " +
+			"check it or stop the plan, make that move with " + at.Move + said + " Text from outside " +
+			"the company reached this conversation, so skipping a step, doing a done step again, " +
+			"changing how the plan is worked and a step that waits for their press are their " +
+			"presses on the card: name the press."
+	}
+	return " Asked in the person's own words to do the current step for them, try it again, check " +
+		"it, skip it, stop the plan or change how it is worked, make that move with " + at.Move + said
+}
+
+// KeyIdentity is the agent's identity whose key a browser step of plan
+// downloads for step to save, nil where step saves none: a key is a
+// credential, saved only at the person's own press (ADR-0186).
+func KeyIdentity(plan wire.PlanCard, step string) *wire.PlanBrowserIdentity {
+	var identity *wire.PlanBrowserIdentity
+	for _, from := range plan.Steps {
+		if from.Browser != nil && from.Browser.Upload == step && from.Browser.Identity != nil {
+			identity = from.Browser.Identity
+		}
+	}
+	return identity
 }
 
 // running is what the dashboard does on step s of a plan the person started
@@ -792,25 +834,42 @@ func running(s wire.PlanStep, at Asked, identity *wire.PlanBrowserIdentity) (str
 	resume := "; where the step offers " + quote(wire.PlanLabelContinue) + " or " +
 		quote(wire.PlanLabelRetry) + " instead (it was stopped, refused, or the page was opened " +
 		"again), that one press picks it up"
-	waits := "press " + quote(wire.PlanLabelContinue) + " on it: you made it current again, or " +
-		"a revision changed it after the person chose " + quote(wire.PlanLabelAuto) + ", so it " +
-		"starts only at their own press"
+	held := "you made it current again, or a revision changed it after the person chose " +
+		quote(wire.PlanLabelAuto) + ", so it starts only at their own word"
+	waits := "press " + quote(wire.PlanLabelContinue) + " on it: " + held
+	if at.Move != "" {
+		// THE CHAT MAKES THE PERSON'S RESUME (a key's save aside): the
+		// model is told the move, never a press for it ([movesSaid]), save
+		// on a held step once outside text reached the conversation.
+		resume = "; where it was stopped, refused, or the page was opened again, it waits for the " +
+			"person's word, and asked to go on, you make the resume move with " + at.Move
+		if !at.SamePlan {
+			waits = "it waits for the person's word (" + held + "): asked to go on, make the resume " +
+				"move with " + at.Move
+		}
+	}
 	switch {
 	case s.AwaitsPress && s.Kind == wire.PlanOutside && s.Browser != nil:
 		return waits + ", and the app then asks them to allow it", true
 	case s.AwaitsPress && identity != nil && at.Held[s.ID] == wire.HeldInApp:
-		return waits + ", which saves the key the browser step downloaded as " + identity.Agent +
+		return "press " + quote(wire.PlanLabelContinue) + " on it: " + held + ", which saves the key the browser step downloaded as " + identity.Agent +
 			"'s " + identity.LaneName + " identity. You never see or handle the key", true
-	case Refuted(s) && s.Run.Attempt < wire.PlanRunsByItself:
+	case Refuted(s) && (s.Run.Attempt < wire.PlanRunsByItself || PressedSinceRun(s)):
 		return "its browser run ended done, but Crewlet's check since reads it missing, so the " +
-			"dashboard runs it once more in the person's browser by itself, which reads the page " +
-			"before it adds anything" + resume, true
+			"dashboard runs it once more in the person's browser by itself, to find out why: the run " +
+			"reads the page before it adds anything, and ends saying what blocks the step" + resume, true
 	case Refuted(s):
+		// ONE CONCRETE BLOCKER, never a generic choice: the last run looked for
+		// why, and its words in the conversation say what it found.
+		again := "; their own answer in the chat is how they choose"
+		if at.Move != "" {
+			again = "; asked to do it or try again, make the resume move with " + at.Move +
+				", which runs it once more in their browser"
+		}
 		return "its browser runs ended done, but Crewlet's check since the last still reads it " +
-			"missing, so the dashboard asks you to ask the person one question with the recommended " +
-			"option first: " + quote(wire.PlanLabelRetry) + " on the step runs it once more in their " +
-			"browser, or they do it themselves at " + s.Where + "; the plan keeps checking and goes on " +
-			"once it reads done", true
+			"missing, and the last run looked for why: tell the person in a sentence or two the one " +
+			"thing that blocks it, from what that run found, and what fixes it, the fix you can make " +
+			"for them first" + again + "; the plan keeps checking and goes on once it reads done", true
 	case s.Kind == wire.PlanOutside && s.Run != nil && s.Run.Outcome.Finished():
 		return "its browser run did it, and the dashboard confirms it by itself with the step's own " +
 			"check, run again while the vendor applies it; still unconfirmed after " + askAfter() +

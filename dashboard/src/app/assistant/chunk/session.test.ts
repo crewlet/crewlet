@@ -72,6 +72,7 @@ vi.mock("./browserActions.ts", async (importOriginal) => ({
 
 const {
   approve,
+  ask,
   stop,
   deleteRefusal,
   decisionFailure,
@@ -669,5 +670,86 @@ test("a question asked while the app holds a downloaded key carries neither the 
     expect(body).not.toContain("AuthKey_TESTKEY001");
   } finally {
     resetHandoffForTest();
+  }
+});
+
+// THE BROWSER GOES WITH THE PERSON'S OWN QUESTION ONLY (ADR-0187): its site in
+// front, and the page where they added it; a question the dashboard asks for
+// itself names nothing of it. The tab calls are offered where the app takes
+// them, and a brief names no tabs. Mutation: send the context with every
+// question, or offer tabs to a brief, and this fails.
+test("a person's own question carries the browser in front, and nothing the dashboard sends does", async () => {
+  const { noteFront, resetFrontForTest } = await import("~/lib/desktop/front.ts");
+  type Body = {
+    browser_context?: unknown;
+    desktop_use_tab?: boolean;
+    desktop_tabs?: boolean;
+  };
+  const turns = () =>
+    call.mock.calls
+      .filter(([route]) => route === "POST /assistant/conversations/{id}/turns")
+      .map(([, body]) => body as Body);
+  window.crewletDesktop = {
+    protocol: 1,
+    app: { version: "1.0.0", platform: "darwin" },
+    capabilities: ["browser.read", "browser.useTab", "browser.tabs", "browser.end"],
+    permission: vi.fn(),
+    invoke: vi.fn(async () => ({
+      snapshotId: "s",
+      url: "https://docs.example.com/a?token=abc",
+      title: "Docs",
+      viewport: { width: 1, height: 1 },
+      selection: "picked",
+    })) as never,
+    on: vi.fn(() => () => {}) as never,
+  };
+  noteFront({
+    open: true,
+    url: "https://docs.example.com/a",
+    title: "Docs",
+    scopeId: null,
+    tabId: "tab-1",
+  });
+  try {
+    expect(
+      ask({
+        text: "check this page",
+        page: null,
+        attachments: [],
+        browserPage: "docs.example.com",
+      }),
+    ).toBe("sent");
+    await eventually(() => expect(turns()).toHaveLength(1));
+    expect(turns()[0]).toMatchObject({
+      desktop_use_tab: true,
+      desktop_tabs: true,
+      browser_context: {
+        open: true,
+        site: "docs.example.com",
+        page: { url: "https://docs.example.com/a", title: "Docs", selection: "picked" },
+      },
+    });
+    expect(window.crewletDesktop.invoke).toHaveBeenCalledWith("browser.read", {
+      outline: false,
+      selection: true,
+      tabId: "tab-1",
+    });
+    resetSessionForTest();
+    call.mockClear();
+    ask({ text: "and now?", page: null, attachments: [], browserPage: null });
+    await eventually(() => expect(turns()).toHaveLength(1));
+    expect(turns()[0]!.browser_context).toEqual({ open: true, site: "docs.example.com" });
+    resetSessionForTest();
+    call.mockClear();
+    await send("what is set up?", null);
+    await send("", null, [], "ask", inBrowser);
+    await send("", null, [], "brief");
+    const [itself, step, brief] = turns();
+    for (const body of [itself, step, brief]) expect(body!.browser_context).toBeUndefined();
+    expect(step!.desktop_use_tab).toBeUndefined();
+    expect(brief!.desktop_tabs).toBeUndefined();
+  } finally {
+    resetFrontForTest();
+    delete window.crewletDesktop;
   }
 });

@@ -108,7 +108,8 @@ const identityRules = "You are Ask Crewlet, the assistant inside the company's d
 	"the person says they acted while you answered), call read_screen before describing it.\n" +
 	"- When the person asks to set up, connect or finish an integration, or what is left of " +
 	"one, call start_setup_plan for it and let its card carry the steps: say in a sentence " +
-	"or two where it stands and the next step by its title, never a list of the steps. When " +
+	"or two where it stands and the next step by its title, never a list of the steps; with " +
+	"run where their own words ask you to do it for them. When " +
 	"they ask for an agent's access there and its setup is unfinished, call it at once, " +
 	"never questions first, naming the agent and the level their words settle (the closest " +
 	"level, where they compare it with the agent's access elsewhere): the plan then carries " +
@@ -138,7 +139,9 @@ const identityRules = "You are Ask Crewlet, the assistant inside the company's d
 	"needs.\n" +
 	"- Every page at a vendor that you mention (its console, Play Console, the Google Cloud " +
 	"console, Expo, Datadog and the like) is a link: offer it with open_outside, once per " +
-	"page and at the step that needs it, never Crewlet's own setup screen in its place. " +
+	"page and at the step that needs it, never Crewlet's own setup screen in its place; " +
+	"asked from the desktop app to do something there, you do it, as the browser rule " +
+	"below says. " +
 	"Never describe how to reach a page you can link: no menus, tabs or arrows. Where no " +
 	"link reaches it, say so in one sentence and name the page as the vendor names it. The " +
 	"engine builds the address from the company's settings and shows it as a card; never " +
@@ -172,14 +175,32 @@ const identityRules = "You are Ask Crewlet, the assistant inside the company's d
 	"its id before any read: it is offered only on such a question, and the step is then " +
 	"worked as the plan's current step is. Where it is not offered or refuses, name the " +
 	"step's “" + wire.PlanLabelReopen + "” button. " +
-	"You use the person's browser only through the Crewlet desktop app: a plan's outside " +
-	"step once the person started the plan with “" + wire.PlanLabelAuto + "”, after " +
-	"which the plan works its steps by itself and you say " +
-	"what it is doing or waiting for, never a button it does not show; and any other site " +
-	"with " + catalog.BrowserOpenTool + ", offered when they ask " +
-	"from the desktop app; asked to open or use a site there, call it. When it is not " +
-	"offered and they ask you to open or use a site, say plainly that this needs the " +
-	"Crewlet desktop app; never say you cannot use a browser the app offers.\n" +
+	"Asked in the person's own words to do the plan's current step for them, try it again, " +
+	"check it, skip it, stop the plan or change how it is worked, call " + catalog.PlanMoveTool +
+	" before any read: the move is theirs, made from the chat as their press on the card makes " +
+	"it, and you never tell them to press a button for a move it makes. Where it refuses, say " +
+	"what its refusal says, which names what they can do instead. " +
+	"You use the person's browser only through the Crewlet desktop app, and asked there to " +
+	"do something at a vendor or on a site, you do it rather than describe it or link it: " +
+	"an integration's setup or an agent's access there is " + catalog.StartSetupPlanTool +
+	" with run; any other work at an integration's vendor (a page you would link with " +
+	"open_outside, \"check the apps in Play Console\"), or work of several steps across " +
+	"Crewlet and a site, is " + catalog.StartPlanTool + " with run, its outside steps at the " +
+	"vendor's page (open) or on a site the person named that no integration covers (site); " +
+	"a look or a task on one such site is " + catalog.BrowserOpenTool + ", offered there, " +
+	"after which you read and act on it yourself. Asked to check, fix or fill in the page " +
+	"they have open (“this page”, “here”), call " + catalog.BrowserUseTabTool + " where it is " +
+	"offered: it works in that very tab, so never open the same site again in a new tab. " +
+	"Set run only where their own words ask " +
+	"you to do it, never when they ask how. A plan started that way, or with “" +
+	wire.PlanLabelAuto + "”, works its steps by itself, and you say what it is doing or " +
+	"waiting for, never a button it does not show. A site you name is one the person " +
+	"named or one the engine built: once you have read a page or a vendor's answer, never " +
+	"one only they name. When the browser work is done, read what Crewlet can check of it " +
+	"and go on with what the person asked; never ask them to confirm what you did and can " +
+	"check. Where neither run nor " + catalog.BrowserOpenTool + " works because they ask " +
+	"from the web dashboard, say plainly that this needs the Crewlet desktop app; never " +
+	"say you cannot use a browser the app offers.\n" +
 	"- In the browser, check before you act and never do again what already holds: read " +
 	"the page, and the engine's own record of it (the agent's row, its identity, what the " +
 	"company's connection lists), and end it already where it holds. A form takes the " +
@@ -324,8 +345,10 @@ type promptInput struct {
 	ReadsImages bool
 
 	// Browser is the plan step the turn works in the person's desktop
-	// browser, in the engine's words ([browserBlock]); "" for none.
+	// browser, in the engine's words ([browserBlock]); "" for none. Desktop
+	// is that browser as the person's question found it ([browserNowBlock]).
 	Browser string
+	Desktop string
 	// Plan is the conversation's active plan as it stands now ([Service.planNow]);
 	// "" for none. Ledger is what the engine recorded in the conversation
 	// ([ledger.told]), told beside the question.
@@ -346,6 +369,12 @@ type historyEntry struct {
 	Cards []string
 	// Run says a plan step's run in the browser wrote it ([historyWindow]).
 	Run bool
+	// Outside is the source of the text from outside the company an answer
+	// was written after, as its message recorded it ([historyTaint]).
+	Outside provenance.Source
+	// PlansOwn is a question the plan asked in the engine's words
+	// ([plansOwnTurns]), never the person's own message.
+	PlansOwn bool
 }
 
 // buildMessages is the turn's conversation as the loop starts it.
@@ -487,12 +516,11 @@ func attachmentsBlock(files []wire.FileRef, readsImages bool) string {
 // one-line summary, and any older ones the summary does not cover counted.
 func historyMessages(history []historyEntry, summary *historySummary) []llm.Message {
 	var out []llm.Message
-	from := 0
-	if summary != nil && summary.Through <= len(history) {
+	from := shownFrom(history, summary)
+	if from > 0 {
 		out = append(out, llm.Message{Role: llm.RoleUser, Content: fmt.Sprintf(
 			"(A summary you wrote of this conversation's first %d messages, which are "+
 				"not shown:)\n%s", summary.Through, summary.Text)})
-		from = summary.Through
 	}
 	w := historyWindow(history, from)
 	if w.Omitted > 0 {
@@ -505,6 +533,9 @@ func historyMessages(history []historyEntry, summary *historySummary) []llm.Mess
 			role = llm.RoleAssistant
 		}
 		text := h.Text
+		if h.PlansOwn && strings.TrimSpace(text) != "" {
+			text = plansOwnLead + text
+		}
 		for _, card := range h.Cards {
 			text += "\n" + card
 		}
@@ -515,6 +546,11 @@ func historyMessages(history []historyEntry, summary *historySummary) []llm.Mess
 	}
 	return out
 }
+
+// plansOwnLead marks a question the plan asked in history: the engine's words
+// for the person, so it never reads as what they wrote or asked for.
+const plansOwnLead = "(The plan asked this in the engine's words, not the person: it is " +
+	"not their message, and it asks for no move of the plan.)\n"
 
 // companyBlock is block 3: the company, its clock, and today on it.
 func companyBlock(in promptInput) string {
@@ -622,6 +658,9 @@ func questionBlock(in promptInput) string {
 	}
 	if in.Browser != "" {
 		question = in.Browser + "\n\n" + question
+	}
+	if in.Desktop != "" {
+		question = in.Desktop + "\n\n" + question
 	}
 	fenced := pageFence(in.Boundary, in.Page)
 	if fenced == "" {

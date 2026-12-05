@@ -101,6 +101,18 @@ export const ASSISTANT_ACTION_REPORT_LINE_MAX_BYTES = 256;
 export const ASSISTANT_BROWSER_MAX_SITES = 5;
 /** The longest page outline a browser report carries, in bytes; the tab cuts a longer page. */
 export const ASSISTANT_BROWSER_OUTLINE_MAX_BYTES = 16384;
+
+/** The most tabs the desktop browser holds, and a report lists (`wire.BrowserMaxTabs`). */
+export const ASSISTANT_BROWSER_MAX_TABS = 8;
+
+/** The longest site a question's browser context names, in bytes: a DNS name's bound (`wire.BrowserSiteMaxBytes`). */
+export const ASSISTANT_BROWSER_SITE_MAX_BYTES = 253;
+
+/** The longest page address a question's browser context carries, in bytes (`wire.BrowserPageURLMaxBytes`). */
+export const ASSISTANT_BROWSER_PAGE_URL_MAX_BYTES = 2048;
+
+/** The longest selection a question carries, in bytes (`wire.BrowserSelectionMaxBytes`). */
+export const ASSISTANT_BROWSER_SELECTION_MAX_BYTES = 4096;
 /** The longest downloaded file name a browser report names, in bytes. */
 export const ASSISTANT_BROWSER_FILE_NAME_MAX_BYTES = 255;
 /** The most downloaded file names one browser report carries. */
@@ -308,7 +320,13 @@ type AssistantActionState =
 
 /** A call a browser action makes of the desktop bridge. */
 export type AssistantBrowserCall =
-  "browser.read" | "browser.act" | "browser.handoff" | "browser.end" | "browser.request";
+  | "browser.read"
+  | "browser.act"
+  | "browser.handoff"
+  | "browser.end"
+  | "browser.request"
+  | "browser.useTab"
+  | "browser.tabs";
 
 /** Why the desktop bridge refused a call: its own codes. */
 type AssistantBrowserCode =
@@ -731,6 +749,8 @@ export interface AssistantOpenOutsideCard {
   label: string[];
   url: string;
   host: string;
+  /** A site the person named for a plan step, with no integration: its one label is its host. */
+  site?: boolean;
 }
 
 /** How a plan's step is taken. */
@@ -754,8 +774,12 @@ export type AssistantPlanStepState =
   | "in_progress"
   | "checking";
 
-/** What a step's check came to; `pending` is a thing still in progress at the vendor. */
-type AssistantPlanCheckOutcome = "done" | "missing" | "unchecked" | "pending" | "attested";
+/**
+ * What a step's check came to; `pending` is a thing still in progress at the vendor, and `unread`
+ * a read that did not happen this time, which keeps the step checking.
+ */
+type AssistantPlanCheckOutcome =
+  "done" | "missing" | "unchecked" | "pending" | "unread" | "attested";
 
 /** Let Ask Crewlet do it (`auto`) or Walk me through it (`guide`): how the person works a plan. */
 export type AssistantPlanMode = "auto" | "guide";
@@ -900,6 +924,12 @@ export interface AssistantPlanStep {
    * person's own press on the step.
    */
   claim?: AssistantPlanClaim;
+  /**
+   * The presses recorded that asked the runner for the step again (the card's
+   * Continue or Try again, or the same asked in the chat): a tab follows a
+   * press it did not make from the count rising.
+   */
+  presses?: number;
 }
 
 /** A one-shot act of the plan runner on a step. */
@@ -949,6 +979,8 @@ export interface AssistantPlanRun {
   replaces?: string;
   /** Which run of the step since it was last made current this was, from 1. */
   attempt: number;
+  /** The step's `presses` when the run ended: a press since asks for one more run of a refuted step. */
+  presses?: number;
 }
 
 /** How a browser run ended its step: done, not done, or found already so. */
@@ -1210,6 +1242,42 @@ export interface AssistantTurnRequest {
   held_files?: AssistantHeldFile[];
   /** The desktop app's browser takes a site Ask Crewlet asks to use (`browser.request`). */
   desktop_open?: boolean;
+  /** The desktop app lets Ask Crewlet ask to work in the page in front (`browser.useTab`). */
+  desktop_use_tab?: boolean;
+  /** The desktop app lists its tabs (`browser.tabs`) and takes a tab on each call. */
+  desktop_tabs?: boolean;
+  /** The desktop browser as the question found it: the site in front, its page behind the chip. */
+  browser_context?: AssistantBrowserContext;
+}
+
+/**
+ * The desktop browser as a question found it. `site` is the host of the tab
+ * in front only while the app lists that tab; `page` rides only while the
+ * person keeps the browser chip on the question.
+ */
+export interface AssistantBrowserContext {
+  open: boolean;
+  site?: string;
+  /** Ask Crewlet works in the browser now. */
+  working?: boolean;
+  page?: AssistantBrowserPage;
+}
+
+/** The page in front the person added: its address with no query or fragment, title and selection. */
+export interface AssistantBrowserPage {
+  url: string;
+  title?: string;
+  selection?: string;
+}
+
+/** A tab on a site the engine may read, as `browser.tabs` listed it. */
+export interface AssistantBrowserTab {
+  tab_id: string;
+  url: string;
+  title?: string;
+  active?: boolean;
+  /** The person opened it: a label only. */
+  person?: boolean;
 }
 
 /** The most files a question reports (`wire.HeldFilesMax`). */
@@ -1251,7 +1319,7 @@ export const ASSISTANT_PLAN_ASK_QUESTIONS: Readonly<Record<AssistantPlanAsk, str
   fill: "Do this setup step with the value the plan filled in.",
   ask: "Do this plan step for my goal: prepare its change, or ask me one question where my goal does not settle it.",
   missing:
-    "This plan step was done in my browser, but Crewlet's check since still reads it missing. Ask me one question, with the recommended option first, on how to go on.",
+    "This plan step was done in my browser, but Crewlet's check since still reads it missing. Tell me the one thing that blocks it, from what the last run found, and what fixes it.",
   unconfirmed:
     "Crewlet has checked this plan step for 10 minutes and still cannot confirm it. Ask me one question, with the recommended option first, on how to go on.",
 };
@@ -1314,9 +1382,14 @@ export interface AssistantBrowserReport {
   /** Files the tab holds for the plan's upload step, not yet saved there. */
   ready?: string[];
   downloads?: string[];
-  /** An allowed `browser.request`: the scope the rest of the turn works in, and its one site. */
+  /** An allowed `browser.request` or `browser.useTab`: the scope the rest of the turn works in, and its one site. */
   scope_id?: string;
   site?: string;
+  /** The tab the call worked in, or the one a scope's first page is in. */
+  tab_id?: string;
+  /** `browser.tabs`: the tabs on sites the engine may read, and how many others there are. */
+  tabs?: AssistantBrowserTab[];
+  other_tabs?: number;
 }
 
 /** A page action's state after a report. */
@@ -1403,6 +1476,15 @@ interface AssistantTurnOutcome {
   error?: AssistantErrorEvent;
   /** The plan step the turn worked in the desktop browser, drawn inside that step. */
   browser?: AssistantTurnBrowser;
+  /** The plan step the plan's own question asked about: the turn's question is the plan's, never the person's. */
+  asked?: AssistantTurnAsked;
+}
+
+/** The plan step a turn's question asked about in the engine's words (`plan_step`). */
+interface AssistantTurnAsked {
+  plan_id: string;
+  step: string;
+  act: AssistantPlanAsk;
 }
 
 /** One message in a transcript. */

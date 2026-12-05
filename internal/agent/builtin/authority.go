@@ -685,7 +685,7 @@ func (g *gated) check(ctx context.Context, args map[string]any) error {
 // tool at all, before any object is named: which verbs a surface offers. The
 // object is the gate's own for an argument-less call ([subject.objectFor]), or
 // for a tool-decided verb the UNRESOLVED object of its kind
-// ([authz.Object.Unresolved], [unresolvedName]).
+// ([authz.Object.Unresolved], [authz.UnresolvedOwner]).
 //
 // [authz.ErrUnresolved] admits: whose record it is decides, so a lead can be
 // admitted on a report (as [ErrUndecidable] it would answer leads with a
@@ -699,7 +699,7 @@ func Admits(ctx context.Context, authorize Authorizer, tool string) error {
 	}
 	ctx = OutsideAnyTurn(ctx)
 	about := subjectOf[tool]
-	object := authz.Object{Kind: about.kind, Owner: unresolvedName, Unresolved: true}
+	object := authz.Object{Kind: about.kind, Owner: authz.UnresolvedOwner, Unresolved: true}
 	if !about.inTool {
 		principal, _ := iam.From(ctx)
 		object = about.objectFor(principal, nil)
@@ -712,14 +712,6 @@ func Admits(ctx context.Context, authorize Authorizer, tool string) error {
 	}
 	return err
 }
-
-// unresolvedName is the owner an unresolved object is decided under when the
-// call names no record (a turn a note is for, a verb offered before anything is
-// named). No login (it carries a dot or a colon) or seat handle (lowercase,
-// digits, hyphens) can equal it, so the self arm never matches and, with
-// [authz.Object.Unresolved], the lead arm asks only whether the caller leads
-// anybody. Not empty: personal classes refuse an empty owner first.
-const unresolvedName = "(unresolved)"
 
 // mayWrite is the ask a WORK tool makes once it has read what it needs: nil
 // allows, otherwise the result to return. These calls name their own action

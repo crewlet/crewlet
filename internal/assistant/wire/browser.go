@@ -111,6 +111,9 @@ type PlanRun struct {
 	// was, from 1: the dashboard runs a step again by itself only once after
 	// a check refuted a finished run (ADR-0186).
 	Attempt int `json:"attempt"`
+	// Presses is the step's [PlanStep.Presses] when the run ended: a press
+	// recorded since asks for one more run of a step a check refuted.
+	Presses int `json:"presses,omitempty"` //wiregate:absent-is-zero a run no press preceded
 }
 
 // PlanRunOutcome is how a run ended its step, judged on the step's own goal
@@ -269,10 +272,18 @@ const (
 	// site outside a plan step (`browser.request`); allowed, the app's scope
 	// on that site binds the rest of the turn.
 	BrowserOpen BrowserCall = "browser.request"
+	// BrowserUseTab asks the person, in the app, to let Ask Crewlet work in
+	// the page they have in front, outside a plan step, loading nothing
+	// (`browser.useTab`); allowed, the app's scope on that page's site binds
+	// the rest of the turn, in that tab.
+	BrowserUseTab BrowserCall = "browser.useTab"
+	// BrowserTabs lists the tabs on sites the engine may read (`browser.tabs`).
+	BrowserTabs BrowserCall = "browser.tabs"
 )
 
-// BrowserCalls are the five, in declaration order.
-var BrowserCalls = []BrowserCall{BrowserRead, BrowserAct, BrowserHandoff, BrowserEnd, BrowserOpen}
+// BrowserCalls are the seven, in declaration order.
+var BrowserCalls = []BrowserCall{BrowserRead, BrowserAct, BrowserHandoff, BrowserEnd, BrowserOpen,
+	BrowserUseTab, BrowserTabs}
 
 // Valid reports whether c is a call this build makes.
 func (c BrowserCall) Valid() bool { return slices.Contains(BrowserCalls, c) }
@@ -329,10 +340,18 @@ type BrowserReport struct {
 	Attached  []string `json:"attached,omitempty"`
 	Ready     []string `json:"ready,omitempty"`
 	Downloads []string `json:"downloads,omitempty"`
-	// ScopeID and Site are the app's answer to an allowed browser.request:
-	// the scope the rest of the turn works in, and the one site it holds.
+	// ScopeID and Site are the app's answer to an allowed browser.request or
+	// browser.useTab: the scope the rest of the turn works in, and the one
+	// site it holds.
 	ScopeID *uuid.UUID `json:"scope_id,omitempty"`
 	Site    string     `json:"site,omitempty"`
+	// TabID is the tab the call worked in, or the one a scope's first page
+	// is in, where the app says.
+	TabID *uuid.UUID `json:"tab_id,omitempty"`
+	// Tabs are the tabs browser.tabs listed, on sites the engine may read,
+	// and OtherTabs how many others there are, named to nobody.
+	Tabs      []BrowserTab `json:"tabs,omitempty"`
+	OtherTabs int          `json:"other_tabs,omitempty"`
 }
 
 // Files is how many files the report names.
@@ -355,6 +374,11 @@ func (b *BrowserReport) Validate() error {
 		return fmt.Errorf("%w: a browser page's address and title are one line each", ErrInvalid)
 	case b.Files() > BrowserMaxFiles:
 		return fmt.Errorf("%w: a browser report names at most %d files", ErrInvalid, BrowserMaxFiles)
+	case b.TabID != nil && *b.TabID == uuid.Nil:
+		return fmt.Errorf("%w: a browser report names its tab by its id", ErrInvalid)
+	}
+	if err := validateTabs(b.Tabs, b.OtherTabs); err != nil {
+		return err
 	}
 	if len(b.Site) > PageValueMaxBytes || strings.ContainsAny(b.Site, "/\\ \n\r@") ||
 		!utf8.ValidString(b.Site) {

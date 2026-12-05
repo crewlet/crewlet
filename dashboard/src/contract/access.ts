@@ -226,6 +226,8 @@ export interface AccessOptions {
   scope_listed?: string[];
   /** Why the entries could not be listed, in a person's words; absent where they were. */
   scope_unlisted?: string;
+  /** Whether the vendor did not answer the listing (Crewlet asks again shortly), apart from a refusal. */
+  scope_unanswered?: boolean;
   /** Whether `scope` was read just now, so an empty one means the vendor has none to offer. */
   scope_live?: boolean;
   /** Whether a scope entry outside `scope` may be typed. */

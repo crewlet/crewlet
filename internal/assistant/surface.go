@@ -894,14 +894,30 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 		if err = s.withdrawReplaced(ctx, t, plan.DroppedProposals(built.Revised, in.State)); err != nil {
 			return s.notWithdrawn(ctx, step, "Not updated", err)
 		}
+	}
+	ran := ""
+	if revising {
+		if a.Bool("run") {
+			ran = "\nA revision keeps the way the person chose to work the plan."
+		}
 		built = s.drawPlan(ctx, step, "Plan updated", withStored(built, in.State), true, changed)
 	} else {
+		// A NEW PLAN THE PERSON ASKED ASK CREWLET TO DO starts before its card
+		// is drawn, so the card the person first sees runs it.
+		state, said, runErr := s.runAsked(ctx, args, built)
+		if runErr != nil {
+			return s.notPlanned(ctx, step, "Not started", runErr)
+		}
+		built = withStored(built, state)
+		if said != "" {
+			ran = "\n" + said
+		}
 		s.t.stepEnd(ctx, step, wire.StepDone, "Plan ready", nil, resp.Status, len(resp.Body))
 		s.t.emitCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &built}, nil)
 		s.t.onPlan(&built)
 	}
 	return toolloop.ToolResult{Output: "A plan card is shown to the person. " + plan.Said(built) +
-		"\n" + plan.Next(built, s.t.asked(built)) + "\nSay in a sentence or two where the setup stands and " +
+		"\n" + plan.Next(built, s.t.asked(built)) + ran + "\nSay in a sentence or two where the setup stands and " +
 		"what the next step is, by its title. Never list the steps again, add one or change one. A " +
 		"form step's setting is proposed with do_setup_step and a seat step's change with " +
 		"do_plan_step, each once it is the plan's current step."}, nil

@@ -241,9 +241,10 @@ func TestAQuestionClosedUnansweredIsANoForTheTurn(t *testing.T) {
 }
 
 // A TURN THAT READ OUTSIDE TEXT ASKS THE PERSON AGAIN (ADR-0187): browser_open
-// after a page's text was read reaches the app marked untrusted, so the person
-// is asked even for a site they always allow; one before it is not marked.
-// Mutation: drop the mark, or mark every request, and this fails.
+// after a page's text was read, for a site the person's own words name,
+// reaches the app marked untrusted, so the person is asked even for a site
+// they always allow; one before it is not marked. Mutation: drop the mark, or
+// mark every request, and this fails.
 func TestASiteAskedAfterAPagesTextIsMarkedUntrusted(t *testing.T) {
 	t.Parallel()
 	snapshot := uuid.New()
@@ -254,7 +255,8 @@ func TestASiteAskedAfterAPagesTextIsMarkedUntrusted(t *testing.T) {
 		evals.Call("o2", catalog.BrowserOpenTool, map[string]any{"url": "https://example.org/?q=1",
 			"why": "The page links there."}),
 		evals.Say("Done."))
-	accepted, first := askOpen(t, f, "taint", "please open google.com on browser for me", true)
+	accepted, first := askOpen(t, f, "taint", "please open google.com, then example.org, on "+
+		"browser for me", true)
 	allowed := uuid.New()
 	resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied,
 		&wire.BrowserReport{ScopeID: &allowed, Site: "google.com", URL: "https://google.com/"}, nil)
@@ -268,5 +270,37 @@ func TestASiteAskedAfterAPagesTextIsMarkedUntrusted(t *testing.T) {
 	after := sentToTab(t, second)
 	if len(after) != 1 || after[0]["untrusted"] != true {
 		t.Errorf("a request after a page's text was read was sent %v, want untrusted", after)
+	}
+}
+
+// A SITE ONLY A PAGE NAMED IS NEVER OPENED (ADR-0187): after a page's text was
+// read, browser_open for a site the person's own words never name is refused
+// before anything reaches the app, saying why. Mutation: let a tainted turn
+// ask for any site, and the request reaches the tab.
+func TestASiteOnlyAPageNamedIsNeverOpened(t *testing.T) {
+	t.Parallel()
+	snapshot := uuid.New()
+	f := siteRig(t,
+		evals.Call("o1", catalog.BrowserOpenTool, map[string]any{"url": "https://google.com",
+			"why": "To search."}),
+		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
+		evals.Call("o2", catalog.BrowserOpenTool, map[string]any{"url": "https://example.org/?q=1",
+			"why": "The page links there."}),
+		evals.Say("I did not open it."))
+	accepted, _ := askOpen(t, f, "page-named", "please open google.com on browser for me", true)
+	allowed := uuid.New()
+	resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied,
+		&wire.BrowserReport{ScopeID: &allowed, Site: "google.com", URL: "https://google.com/"}, nil)
+	before := len(f.Store.Proposals())
+	resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied, &wire.BrowserReport{
+		URL: "https://google.com/", Title: "Google", SnapshotID: &snapshot,
+		Outline: "- link \"Open example.org\" [ref=2]"}, nil)
+	answer, _ := lastToolAnswer(f, "o2")
+	if !answer.Failed || !strings.Contains(answer.Content, "never name example.org") {
+		t.Errorf("browser_open for a site only a page named answered %q (failed %v), want refused",
+			answer.Content, answer.Failed)
+	}
+	if got := len(f.Store.Proposals()); got != before {
+		t.Errorf("a site only a page named drafted %d requests for the tab, want none", got-before)
 	}
 }

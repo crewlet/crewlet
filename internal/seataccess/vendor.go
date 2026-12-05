@@ -668,8 +668,12 @@ type Options struct {
 	ScopeTyped string `json:"scope_typed,omitempty"`
 
 	// ScopeUnlisted is why the entries a seat may be given could not be
-	// listed, in a person's words; "" where they were.
-	ScopeUnlisted string `json:"scope_unlisted,omitempty"`
+	// listed, in a person's words; "" where they were. ScopeUnanswered marks
+	// a vendor that did not answer the listing just now, which says nothing
+	// of the company's reach (Crewlet asks again shortly), apart from one
+	// that refused it or a connection not set up yet.
+	ScopeUnlisted   string `json:"scope_unlisted,omitempty"`
+	ScopeUnanswered bool   `json:"scope_unanswered,omitempty"` //wiregate:absent-is-false the vendor answered, or nothing was asked
 
 	// ScopeLive is whether Scope and ScopeOpen were answered by the vendor's
 	// session just now; false where it could not be read, so an empty Scope

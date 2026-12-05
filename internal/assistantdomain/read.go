@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
@@ -209,6 +210,9 @@ type Turn struct {
 	// Browser is the plan step the turn worked in the person's desktop
 	// browser, nil for any other turn.
 	Browser *wire.TurnBrowser
+	// Asked is the plan step the turn's question asked about in the engine's
+	// words, nil for a question the person wrote.
+	Asked *wire.TurnAsked
 }
 
 // Message is one message, opened.
@@ -224,6 +228,9 @@ type Message struct {
 	Apps []string
 	// Attachments are the files a user message was sent with.
 	Attachments []wire.FileRef
+	// Outside is the source of the text from outside the company an answer
+	// was written after ([NewMessage.Outside]), empty for none.
+	Outside provenance.Source
 }
 
 // Wire is the message as a transcript carries it.
@@ -446,7 +453,8 @@ var askingTurn = `EXISTS (SELECT 1 FROM (SELECT n.path, n.state FROM assistant_p
 			WHERE n.conversation_id = c.id AND n.turn_id = t.id AND n.scope = 'browser'
 			ORDER BY n.created_at DESC, n.id DESC LIMIT 1) w
 		WHERE w.path IN ('` + wire.BrowserActionPath + string(wire.BrowserHandoff) + `', '` +
-	wire.BrowserActionPath + string(wire.BrowserOpen) + `')
+	wire.BrowserActionPath + string(wire.BrowserOpen) + `', '` +
+	wire.BrowserActionPath + string(wire.BrowserUseTab) + `')
 			AND w.state IN ('approved', 'applying'))`
 
 // conversationColumns is every column a Conversation is read from, in
@@ -719,7 +727,7 @@ func recordQueries(oneTurn bool) recordStatements {
 	}
 	return recordStatements{
 		messages: `SELECT id, turn_id, role, text_sealed, created_at, page_title_sealed,
-			page_screen, apps, attachments_sealed FROM assistant_messages
+			page_screen, apps, attachments_sealed, outside FROM assistant_messages
 			WHERE ` + of("") + ` ORDER BY version, id`,
 		steps: `SELECT id, body_sealed FROM assistant_steps
 			WHERE ` + of("") + ` ORDER BY turn_id, idx, id`,
@@ -940,7 +948,8 @@ func eachRow(ctx context.Context, tx *sql.Tx, query string, args []any,
 // order.
 const turnColumns = `id, conversation_id, owner_id, seq, state, node, started_at,
 	ended_at, prompt_version, model, provider_key, steps, input_tokens, output_tokens,
-	cache_read, error_code, trace_id, page_title_sealed, page_screen, browser_plan, browser_step`
+	cache_read, error_code, trace_id, page_title_sealed, page_screen, browser_plan, browser_step,
+	asked_plan, asked_step, asked_act`
 
 // scanTurn reads one turn.
 func (r *Reader) scanTurn(row rowScanner) (Turn, error) {
@@ -950,11 +959,12 @@ func (r *Reader) scanTurn(row rowScanner) (Turn, error) {
 		started, ended                 int64
 		pageTitle, pageScreen          string
 		browserPlan, browserStep       string
+		askedPlan, askedStep, askedAct string
 	)
 	if err := row.Scan(&id, &conversation, &owner, &t.Seq, &state, &t.Node, &started,
 		&ended, &t.PromptVersion, &t.Model, &t.ProviderKey, &t.Steps, &t.InputTokens,
 		&t.OutputTokens, &t.CacheRead, &t.ErrorCode, &t.TraceID, &pageTitle,
-		&pageScreen, &browserPlan, &browserStep); err != nil {
+		&pageScreen, &browserPlan, &browserStep, &askedPlan, &askedStep, &askedAct); err != nil {
 		return Turn{}, err
 	}
 	if browserPlan != "" {
@@ -963,6 +973,13 @@ func (r *Reader) scanTurn(row rowScanner) (Turn, error) {
 			return Turn{}, fmt.Errorf("assistantdomain: turn %s's browser plan: %w", id, err)
 		}
 		t.Browser = &wire.TurnBrowser{PlanID: plan, Step: browserStep}
+	}
+	if askedPlan != "" {
+		plan, err := uuid.Parse(askedPlan)
+		if err != nil {
+			return Turn{}, fmt.Errorf("assistantdomain: turn %s's asked plan: %w", id, err)
+		}
+		t.Asked = &wire.TurnAsked{PlanID: plan, Step: askedStep, Act: wire.PlanAct(askedAct)}
 	}
 	var err error
 	if t.ID, t.Conversation, t.Owner, err = parseThree(id, conversation, owner); err != nil {
@@ -984,11 +1001,13 @@ func (r *Reader) scanMessage(row rowScanner, conversation uuid.UUID) (Message, e
 		created               int64
 		pageTitle, pageScreen string
 		apps, attachments     string
+		outside               string
 	)
 	if err := row.Scan(&id, &turn, &role, &text, &created, &pageTitle, &pageScreen,
-		&apps, &attachments); err != nil {
+		&apps, &attachments, &outside); err != nil {
 		return Message{}, err
 	}
+	m.Outside = provenance.Source(outside)
 	if err := json.Unmarshal([]byte(apps), &m.Apps); err != nil {
 		return Message{}, fmt.Errorf("assistantdomain: message %s's apps: %w", id, err)
 	}

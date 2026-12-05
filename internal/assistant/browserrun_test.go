@@ -186,7 +186,8 @@ func TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool(t *testing.T) {
 	unchosen := ask("unchosen", true)
 	if !strings.Contains(unchosen, "has not started the plan yet") ||
 		!strings.Contains(unchosen, "“"+wire.PlanLabelAuto+"”") ||
-		!strings.Contains(unchosen, "their press on one starts it") ||
+		!strings.Contains(unchosen, "their choice of one starts it") ||
+		!strings.Contains(unchosen, "make that move with "+catalog.PlanMoveTool) ||
 		strings.Contains(unchosen, "Proceed") {
 		t.Errorf("a desktop question before the plan was started was told:\n%s", unchosen)
 	}

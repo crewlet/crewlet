@@ -74,7 +74,8 @@ func (g *Guard) SeatRefusal(ctx context.Context, p iam.Principal) (*Refusal, err
 // the arm: a machine token's arm; a Tier A token's bindings, presented or
 // through a session exchanged from it; and the session arm for a browser
 // session, an assistant grant's included, which acts only through its
-// person's own session ([iam.Assistable]). Nil for any other: no arm seats it.
+// person's own session ([iam.SignedInPerson]). Nil for any other: no arm
+// seats it.
 func (g *Guard) seatChart(p iam.Principal) session.Chart {
 	name, err := LineageOf(p)
 	switch {

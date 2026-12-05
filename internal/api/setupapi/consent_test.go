@@ -165,9 +165,10 @@ func TestAConsentSignInReadsAsTheGrantTheEngineHolds(t *testing.T) {
 }
 
 // A SIGN-IN THAT CANNOT BE READ IS NEVER "NOBODY SIGNED IN": the check answers
-// unchecked, and the plan cannot call a held grant missing. Mutation: judge
-// an unread grant as not present, and this answers missing.
-func TestASignInThatCannotBeReadIsUnchecked(t *testing.T) {
+// unread, so the plan neither calls a held grant missing nor takes a run's
+// word for it. Mutation: judge an unread grant as not present, and this
+// answers missing; as unchecked, and this answers unchecked.
+func TestASignInThatCannotBeReadIsUnread(t *testing.T) {
 	t.Parallel()
 	fake := &fakeConsents{id: uuid.New(), unread: true}
 	s := newSurface(t)
@@ -178,8 +179,8 @@ func TestASignInThatCannotBeReadIsUnchecked(t *testing.T) {
 	mount(t, s.mux, s.setup, s.config)
 	s.seed(t)
 	res := s.do(t, http.MethodGet, "/setup/integrations/adsense/requirements/google_sign_in/check", "", nil)
-	if body := decode(t, res); res.Code != http.StatusOK || body["outcome"] != "unchecked" {
-		t.Errorf("an unread sign-in's check = %d %v, want unchecked", res.Code, body)
+	if body := decode(t, res); res.Code != http.StatusOK || body["outcome"] != "unread" {
+		t.Errorf("an unread sign-in's check = %d %v, want unread", res.Code, body)
 	}
 }
 

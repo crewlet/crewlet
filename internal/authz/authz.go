@@ -431,13 +431,18 @@ type Object struct {
 	// recorded: a refusal an operator reads names the thing.
 	ID string
 
-	// Owner is the login a PERSONAL object belongs to — whose inbox,
-	// whose pins, whose priorities. Empty on everything else.
+	// Owner is whose object this is: the login or seat handle a PERSONAL
+	// object belongs to (whose inbox, whose pins, whose priorities), an
+	// artifact's owner ([Object.Shares]), or [UnresolvedOwner] while nobody
+	// has read who that is; on a directory object ([ClassDirectory]), the
+	// PERSON ID it is about, never a name.
 	Owner string
 
-	// Unresolved says Owner is a LOGIN the caller TYPED that the identity
-	// directory has not resolved to its holder's record, or that the row an
-	// object names (container, author, ask) nobody has read yet.
+	// Unresolved says nobody has resolved Owner yet (a LOGIN the caller TYPED,
+	// or [UnresolvedOwner] while no record naming it is read) or read the row
+	// an object names (container, author, ask). Read by [ClassAppOrAsked],
+	// [ClassOwnOrLead], [ClassContainer], [ClassTidy], [ClassSubtree],
+	// [ClassDestructive], [ClassAuthored] and [ClassShared].
 	//
 	// DECIDED BEFORE THE DIRECTORY IS ASKED: asked after, a login nobody holds
 	// was refused as typed while a held one answered 503 carrying its seat, so
@@ -445,8 +450,6 @@ type Object struct {
 	// admin grant and the caller's own login admit as on the record, a caller
 	// who leads nobody is refused as on any seat they do not lead, and one who
 	// leads somebody gets [ErrUnresolved]: read the record, then decide again.
-	// Read by the personal classes, [ClassSubtree], [ClassAppOrAsked],
-	// [ClassTidy], [ClassContainer], [ClassDestructive] and [ClassAuthored].
 	Unresolved bool
 
 	// Author is the login or seat that WROTE this, for the classes where
@@ -540,6 +543,18 @@ type Object struct {
 	// keeps agents off other people's work.
 	AgentsManageOthers bool
 }
+
+// UnresolvedOwner is the [Object.Owner] an [Object.Unresolved] object is
+// decided under while nothing names its owner yet: a run before the record
+// naming its seat is read, or a verb offered before anything is named.
+//
+// NOT EMPTY: [ClassOwnRecord] and [ClassOwnOrLead] refuse an empty owner as
+// unnamed ([ReasonUnnamed]) before they ask the admin grant or the lead arm.
+// NOT THE OBJECT'S ID, which can have a seat handle's shape (a turn's does).
+// PARENTHESES, which no login's grammar (a person's dotted, a machine's
+// coloned) or seat handle's admits, so nobody's login or seat equals it and
+// the self arm never admits on it.
+const UnresolvedOwner = "(unresolved)"
 
 // Decision is what [Decide] concluded.
 //
