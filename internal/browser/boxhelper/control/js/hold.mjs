@@ -45,9 +45,9 @@ export class Hold {
   // restated is a hold record from the relay of job, taken whole or answered
   // with why not: the relay is then to be cut off. A hold of epoch 0 ends the
   // live one; one of the live epoch renews it, restarting its time to live
-  // with the words it restates; a later one ends the live hold and is placed;
-  // an earlier one of the same job, or the same once its ended came, is
-  // ignored.
+  // with the words it restates; a later one ends the live hold and is placed,
+  // one change of the state; an earlier one of the same job, or the same once
+  // its ended came, is ignored.
   restated(job, h) {
     if (Object.keys(h).some((key) => !HOLD_KEYS.has(key))) return "bad_hold"
     if (h.epoch === 0) return void this.end("released")
@@ -62,7 +62,7 @@ export class Hold {
       live.ttl = this.clock.setTimeout(() => this.end("lapsed"), h.ttl_ms)
       return undefined
     }
-    this.end("superseded")
+    this.drop("superseded")
     this.place(job, h)
     return undefined
   }
@@ -150,17 +150,25 @@ export class Hold {
     return this.live !== undefined && this.live.job === job ? this.live.refusal : undefined
   }
 
-  // end ends the live hold, why one of ended, released, superseded, lapsed,
-  // other_job or stopped, and tells over of it.
+  // end ends the live hold, why one of ended, released, lapsed, other_job or
+  // stopped, and tells over and then changed of it.
   end(why) {
+    if (this.drop(why)) this.changed()
+  }
+
+  // drop ends the live hold as end does, why one of end's or superseded, and
+  // tells over of it but not changed: a later epoch placed over it at once is
+  // one change of what state() answers, as no state shows a moment with no
+  // hold between them (restated). It answers whether a hold lived.
+  drop(why) {
     const live = this.live
-    if (live === undefined) return
+    if (live === undefined) return false
     this.clock.clearTimeout(live.ttl)
     if (live.arming !== undefined) this.clock.clearTimeout(live.arming)
     this.live = undefined
     this.log("hold_ended", { epoch: live.epoch, why })
     this.over(live.job, live.epoch, live.lost)
-    this.changed()
+    return true
   }
 
   // close ends the live hold at the supervisor's stop.

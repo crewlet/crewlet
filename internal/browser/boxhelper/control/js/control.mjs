@@ -1,17 +1,20 @@
 // control.mjs: a person's control of the box's browser, as the live view
 // (live.mjs) composes it: the hold (hold.mjs), answering the model's calls
 // through the supervisor's gate, told their count, and cutting them off
-// through it; and the ends the model was not told of (ends.mjs), told once at
-// the gate. Handed relay.sock's hold and ended records and told which jobs
-// connect by the live view, whose state reports the hold. helper.mjs composes
-// it. internal/browser/boxhelper/control's package doc carries the argument.
+// through it; the ends the model was not told of (ends.mjs), told once at
+// the gate; and what the browser's pages ask a person (prompts.mjs). Handed
+// relay.sock's hold and ended records, each browser launched, and told which
+// jobs connect by the live view, whose state reports the hold and what pages
+// ask. helper.mjs composes it. internal/browser/boxhelper/control's package
+// doc carries the argument.
 
 import { Ends } from "./ends.mjs"
 import { Hold } from "./hold.mjs"
+import { Prompts } from "./prompts.mjs"
 
 // control is a person's control on the supervisor s, as live.mjs's
-// attachment takes one: view.changed() is told whenever the hold the state
-// reports changes.
+// attachment takes one: view.pages is the live view's registry of pages, and
+// view.changed() is told whenever what the control puts in the state changes.
 export function control(s, view) {
   return new Control(s, view)
 }
@@ -19,14 +22,24 @@ export function control(s, view) {
 class Control {
   constructor(s, view) {
     this.ends = new Ends({ bounds: s.launch.control, closing: s.launch.words.closing, log: s.io.log })
+    this.prompts = new Prompts({ pages: view.pages, log: s.io.log, changed: () => view.changed() })
     this.hold = new Hold({
       clock: s.clock,
       log: s.io.log,
       bounds: s.launch.control,
       cut: (job, text) => s.cut(job, text),
-      changed: () => view.changed(),
+      changed: () => {
+        this.prompts.held(this.hold.state())
+        view.changed()
+      },
       over: (job, epoch, lost) => this.ends.held(job, epoch, lost),
     })
+  }
+
+  // launched is a browser the supervisor serves, the first or a relaunch's,
+  // whose pages' dialogs are listened for from then on.
+  launched(context) {
+    this.prompts.launched(context)
   }
 
   // hooks are the supervisor's hooks the control answers, beside the live
@@ -59,13 +72,15 @@ class Control {
     return undefined
   }
 
-  // fields are the state's fields of the control: the hold, while one lives.
+  // fields are the state's fields of the control: the hold, while one lives,
+  // and what the browser's pages ask a person.
   fields() {
     const hold = this.hold.state()
-    return hold === undefined ? {} : { hold }
+    return { ...(hold === undefined ? {} : { hold }), ...this.prompts.fields() }
   }
 
   close() {
+    this.prompts.close()
     this.hold.close()
   }
 }

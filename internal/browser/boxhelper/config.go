@@ -236,12 +236,16 @@ type config struct {
 
 // configControl is how long a hold arms before it cuts the model's calls
 // off, the longest time to live it takes, the most each of its sentences
-// takes, and how many ends the box keeps untold for the model.
+// takes, how many ends the box keeps untold for the model, and the most
+// dialogs a state lists, with each message's and default's characters.
 type configControl struct {
-	ArmLimitMS int `json:"arm_limit_ms"`
-	TTLMaxMS   int `json:"ttl_max_ms"`
-	WordsBytes int `json:"words_bytes"`
-	Untold     int `json:"untold"`
+	ArmLimitMS   int `json:"arm_limit_ms"`
+	TTLMaxMS     int `json:"ttl_max_ms"`
+	WordsBytes   int `json:"words_bytes"`
+	Untold       int `json:"untold"`
+	Dialogs      int `json:"dialogs"`
+	DialogChars  int `json:"dialog_chars"`
+	DefaultChars int `json:"default_chars"`
 }
 
 // configWords is the sentence that closes what the model is told of the
@@ -348,7 +352,8 @@ func configJSON(s Settings) ([]byte, error) {
 		BodyBytes: browser.MaxPollAnswerBytes, CheckinBytes: browser.MaxCheckinBytes}
 	c.Control = configControl{ArmLimitMS: int(browser.ArmLimit / time.Millisecond),
 		TTLMaxMS: int(coord.BrowserControlTTL / time.Millisecond), WordsBytes: browser.MaxHoldWordsBytes,
-		Untold: coord.MaxBrowserControlEnds}
+		Untold: coord.MaxBrowserControlEnds, Dialogs: browser.MaxDialogs,
+		DialogChars: browser.MaxDialogMessageChars, DefaultChars: browser.MaxTitleChars}
 	c.Words = configWords{Closing: browser.ClosingWords}
 	body, err := json.Marshal(c)
 	if err != nil {
