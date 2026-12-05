@@ -4442,6 +4442,79 @@ test("a watch a refusal stopped looks again at Check now, and goes on once it is
   }
 });
 
+// A WATCH THAT READS THE PLAN IS HELD TO THE ENGINE'S WAIT AS A CHECK IS: a
+// 503's hint brings its next read forward from the schedule's ten seconds, a
+// 429's wait is held to thirty seconds, and a read refused with no wait named
+// holds its reads, the step saying why in the engine's words, never that it
+// checks again, until the engine answers a read again (the person back in the
+// tab), when the words go and the reads go on. Mutation: read through a read
+// that keeps its refusal to itself, or read on after a 503 naming no wait,
+// and this fails.
+test("a watch that reads the plan follows the engine's wait, and a read refused with none holds it", async () => {
+  const { RestError } = await import("~/protocol/rest.ts");
+  vi.useFakeTimers();
+  // THE CARD'S OWN FIRST READ IS ANSWERED, and the watch's next three refused.
+  const refusals = [
+    null,
+    new RestError(503, { error: "unavailable" }, 4, true),
+    new RestError(429, { error: "read_budget", message: "Read a moment ago." }, 120),
+    new RestError(
+      503,
+      { error: "unavailable", message: "This node cannot read the plan now." },
+      null,
+      true,
+    ),
+  ];
+  call.mockImplementation(async (route: string) => {
+    const refusal = route === "GET /assistant/cards/{id}/plan" && refusals.shift();
+    if (refusal) throw refusal;
+    return watchPlan("next", "read");
+  });
+  const reads = () =>
+    call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const step = () => stepItem("The reader works");
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(watchPlan("next", "read"), true);
+    await wait(0);
+    expect(reads()).toBe(2);
+    // THE 503'S HINT, four seconds, before the schedule's ten.
+    await wait(3_999);
+    expect(reads()).toBe(2);
+    await wait(1);
+    expect(reads()).toBe(3);
+    // THE 429'S TWO MINUTES, held to thirty seconds.
+    await wait(29_999);
+    expect(reads()).toBe(3);
+    await wait(1);
+    expect(reads()).toBe(4);
+    // NO WAIT NAMED: the step says why in the engine's words, not that it
+    // checks again, and nothing reads the plan again on the schedule.
+    expect(within(step()).getByText("This node cannot read the plan now.")).toBeTruthy();
+    expect(
+      within(step()).queryByText("Crewlet checks again on its own until this is done."),
+    ).toBeNull();
+    // FIVE MINUTES, five of the schedule's looks, short of the watch's exit.
+    await wait(300_000);
+    expect(reads()).toBe(4);
+    // THE PERSON BACK IN THE TAB: the plan's read is answered, the words go,
+    // and the watch reads on its schedule again.
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(0);
+    expect(reads()).toBe(5);
+    expect(within(step()).queryByText("This node cannot read the plan now.")).toBeNull();
+    expect(
+      within(step()).getByText("Crewlet checks again on its own until this is done."),
+    ).toBeTruthy();
+    await wait(60_000);
+    expect(reads()).toBe(6);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
 // FOCUS AND WORDS FOLLOW THE RUNNER: once a way is chosen focus lands on the
 // step under way, in either way, and after Try again on the step it picked
 // up; what the runner starts is said aloud. Mutation: leave focus where the

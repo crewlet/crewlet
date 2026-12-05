@@ -508,6 +508,11 @@ export function Plan({
   // A WATCH A REFUSAL STOPPED looks again at the person's Check now, which
   // starts it again from its first look ([useWatch]).
   const [watchRound, setWatchRound] = useState(0);
+  // A READ OF THE PLAN REFUSED WITH NO WAIT holds the looks of the watch that
+  // read it, its step saying why in the engine's words, until the engine
+  // answers again ([take]), as every poll here is held ([lookAgainIn]).
+  const readHeld = useRef<{ step: string; said: string } | null>(null);
+  const [heldRead, setHeldRead] = useState("");
   // WHERE FOCUS GOES once a press's button leaves: the step under way after a
   // choice, Continue or Try again; the recorded way after Change; Change
   // after a press on the way already recorded.
@@ -609,6 +614,16 @@ export function Plan({
   };
   const take = useCallback(
     (next: AssistantPlanCard, at: number, pace = false): Promise<void> => {
+      // THE ENGINE ANSWERED, so a hold a read refused with no wait put on a
+      // watch's looks goes, and so do its words ([readHeld]).
+      const held = readHeld.current;
+      if (held !== null) {
+        readHeld.current = null;
+        setHeldRead("");
+        if (failedOf(next.plan_id, held.step) === held.said) {
+          noteFailed(next.plan_id, held.step, null);
+        }
+      }
       if (
         !pace ||
         !paced.current ||
@@ -645,6 +660,21 @@ export function Plan({
       // on the next change or focus.
     }
   }, [cardId, take]);
+
+  /**
+   * Hold the looks of the watch on `step`, whose read of the plan the engine
+   * refused with no wait, saying why in `said` ([readHeld]); a hold an
+   * earlier step's read put on goes, with its words.
+   */
+  function holdReads(step: string, said: string) {
+    const was = readHeld.current;
+    if (was !== null && was.step !== step && failedOf(plan.plan_id, was.step) === was.said) {
+      noteFailed(plan.plan_id, was.step, null);
+    }
+    readHeld.current = { step, said };
+    setHeldRead(step);
+    noteFailed(plan.plan_id, step, said);
+  }
 
   useEffect(() => {
     alive.current = true;
@@ -1490,13 +1520,24 @@ export function Plan({
       // A WATCH HAS AN EXIT: timed from its first look in this page view.
       if (timed && current) noteWatching(plan.plan_id, watchKey(current), Date.now());
       if (confirming) {
+        // HELD, A LOOK ASKS NOTHING until the engine answers again ([readHeld]).
+        if (readHeld.current?.step === step) return 0;
         if (rereads && claimReread(plan.plan_id, step, current.run!.turn_id))
           await confirmSeat(step);
-        await reload();
+        // THE READ IS HELD TO THE ENGINE'S WAIT as a check is ([lookAgainIn]):
+        // a refusal no wait changes holds the looks, and the step says why.
+        const at = send();
+        let wait: number | null = 0;
+        try {
+          await take(await call("GET /assistant/cards/{id}/plan", null, { id: cardId }), at, true);
+        } catch (err) {
+          wait = lookAgainIn(err);
+          if (wait === null && alive.current) holdReads(step, refusalText(err));
+        }
         if (alive.current) {
           setConfirmed((was) => ({ step, looks: was.step === step ? was.looks + 1 : 1 }));
         }
-        return 0;
+        return wait ?? 0;
       }
       const at = send();
       // THE CHECK IS A PHASE OF ITS OWN from the moment it is sent, and takes
@@ -1518,22 +1559,15 @@ export function Plan({
         return 0;
       } catch (err) {
         checked();
-        // A WAIT THE ENGINE NAMED takes the place of the schedule's next look,
-        // sooner or later, read as every wait is (`protocol/retry.ts`): a 429's,
-        // a check inside its gap, thirty seconds at most, and a 503's hint. A
-        // refusal no wait changes ends the watch and reads the plan again as it
-        // stands: a 503 naming none, which the step says in the engine's words
-        // until a look is made again, or a refusal of the move itself (a plan
-        // stopped, a step gone). A failure nobody answered or a server's error
-        // waits the next look.
-        if (!(err instanceof RestError)) return 0;
-        if (err.status === 429) return throttledWaitMs(err.retryAfterSeconds) ?? 0;
-        if (err.retryHint !== null) {
-          const wait = retryAfterMs(err.retryHint);
-          if (wait !== null) return wait;
+        // A REFUSAL NO WAIT CHANGES ([lookAgainIn]) ends the watch and reads
+        // the plan again as it stands: a 503 naming no wait, which the step
+        // says in the engine's words until a look is made again, or a refusal
+        // of the move itself (a plan stopped, a step gone). A check inside
+        // the engine's gap is a 429's wait.
+        const wait = lookAgainIn(err);
+        if (wait !== null) return wait;
+        if (err instanceof RestError && err.retryHint !== null) {
           noteFailed(plan.plan_id, step, refusalText(err));
-        } else if (err.unanswered || err.status < 400 || err.status >= 500) {
-          return 0;
         }
         void reload();
         return "end";
@@ -1685,6 +1719,7 @@ export function Plan({
       checking: local?.step === s.id && local.state === "checking",
       wayOut: confirmed.step === s.id && watchedLong(confirmed.looks),
       failed,
+      readHeld: heldRead === s.id,
       held: waits(s) || sawMarkOn(plan.plan_id, s.id),
       changed: waits(s) ? changedAfter(plan, s.id) : undefined,
       elsewhere,
@@ -1953,6 +1988,23 @@ function bringIntoView(el: HTMLElement): void {
 }
 
 /**
+ * When a watched step is looked at again after `err` refused a look
+ * ([useWatch]), its check or its read of the plan alike: in the wait the
+ * engine named, which takes the place of the schedule's next look, sooner or
+ * later, read as every wait is (`protocol/retry.ts`): a 429's, thirty
+ * seconds at most, and a 503's hint. 0, the schedule's own next look, for a
+ * failure nobody answered or a server's error; null for a refusal no wait
+ * changes: a 503 naming none, a node no wait repairs, or a refusal of the
+ * look itself, which no look on a timer may repeat.
+ */
+function lookAgainIn(err: unknown): number | null {
+  if (!(err instanceof RestError)) return 0;
+  if (err.status === 429) return throttledWaitMs(err.retryAfterSeconds) ?? 0;
+  if (err.retryHint !== null) return retryAfterMs(err.retryHint);
+  return err.unanswered || err.status < 400 || err.status >= 500 ? 0 : null;
+}
+
+/**
  * Look at a watched step on its schedule ([watchDelay]): at once, then
  * backing off, a look's own wait taking the place of the next where it names
  * one (the engine's), and no more once a look answers `end`.
@@ -2033,6 +2085,8 @@ interface StepRunner {
   wayOut: boolean;
   /** Why its last action on the step did not finish. */
   failed: string | undefined;
+  /** Its watch's reads of the plan wait on the engine, which refused one with no wait. */
+  readHeld: boolean;
   /** The step waits for the person's press on it (a revision or Ask Crewlet's reopen). */
   held: boolean;
   /** Why a revision after the person's choice holds it ([changedAfter]), undefined otherwise. */
@@ -2421,11 +2475,12 @@ function RunnerStep({
   // A STEP ASKED ABOUT is still watched, and says so.
   const askedBy = act.kind === "ask" ? act.by : undefined;
   const watched = act.kind === "watch" || act.kind === "confirm" || askedBy !== undefined;
-  // A WATCH BY ITS CHECK is the one a refusal stops, saying why on the step
-  // until its Check now looks again; one reading the plan goes on past a
-  // refusal it says.
+  // A WATCH BY ITS CHECK is one a refusal stops, saying why on the step until
+  // its Check now looks again; one reading the plan goes on past a refusal it
+  // says, but is held, saying why, while the engine refuses its read with no
+  // wait, until a read is answered again (its Check now reads).
   const byCheck = (act.kind === "watch" && act.by === "check") || askedBy === "check";
-  const stopped = byCheck && runner.failed !== undefined;
+  const stopped = byCheck ? runner.failed !== undefined : runner.readHeld;
   // CONTINUE IS THE PERSON'S SAY on a held step; TRY AGAIN, after a refusal,
   // is a quiet way out.
   const resume = runner.resume && (
@@ -2492,7 +2547,7 @@ function RunnerStep({
             size="small"
             variant="ghost"
             loading={runner.checking}
-            onClick={stopped ? acts.watch : byCheck ? acts.check : acts.reread}
+            onClick={!byCheck ? acts.reread : stopped ? acts.watch : acts.check}
           >
             {CHECK_NOW}
           </Button>
