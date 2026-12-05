@@ -12,7 +12,9 @@
 // config.json carries for the box beside this package's own knobs
 // ([OversizeQuality] and its fellows). The split is boxhelper's: what
 // sits behind relay.sock is here, the browser's server (ensure, the tree,
-// the supervisor, serving, the fence, the shim) there.
+// the supervisor, serving, the fence, the shim) there. A person's control,
+// composed beside the live view (internal/browser/boxhelper/control), answers
+// the model's calls in the server's place, as this package answers none.
 //
 // # What attaches
 //
@@ -133,7 +135,9 @@
 // title loses its control characters and is cut to state.title_chars; an
 // address past state.url_bytes is its origin. The whole is fitted to
 // state.max_bytes as the relay will post it, addresses to origins and then
-// titles, each from the last tab. The newest replaces one not yet written.
+// titles, each from the last tab. While a person's hold lives, the state
+// carries the control's word on it, its job, epoch and phase
+// (internal/browser's StateHold). The newest replaces one not yet written.
 // The check-in tells the relay whether its own job's shim holds the browser,
 // and since when by the box's clock: after its hello, and as that changes.
 //
@@ -148,7 +152,9 @@
 // accepted relay closes the one before, and is sent the newest state and its
 // check-in. A record past its bounds or off its end's types, a watch at a
 // rate the settings do not name, or any other malformed record ends the
-// connection, logged, and the supervisor serves on.
+// connection, logged, and the supervisor serves on. A relay's hold goes to
+// the control, which ends the connection on one off its shape or of another
+// job than the relay's, as a live view composed without one ends it on any.
 //
 // # The relay
 //

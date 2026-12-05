@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/live"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/seat"
 )
 
@@ -150,7 +151,12 @@ func TestTheBoxIsWrittenTheEmbeddedHelperThenAConfigNamingIt(t *testing.T) {
 	frames, _ := config["frames"].(map[string]any)
 	state, _ := config["state"].(map[string]any)
 	relay, _ := config["relay"].(map[string]any)
+	// A person's control's bounds are read where they are declared: the lease
+	// class's TTL from coord, never a copy, so a box keeps a hold no longer
+	// than the seat's holder states one.
 	for block, want := range map[string]map[string]any{
+		"control": {"arm_limit_ms": int(browser.ArmLimit / time.Millisecond),
+			"ttl_max_ms": int(coord.BrowserControlTTL / time.Millisecond), "words_bytes": browser.MaxHoldWordsBytes},
 		"frames": {"quality": browser.FrameQuality, "max_width": browser.MaxFrameWidth,
 			"max_height": browser.MaxFrameHeight, "max_bytes": browser.MaxFrameBytes,
 			"meta_bytes": browser.MaxFrameMetaBytes, "jpeg_header_bytes": browser.JPEGHeaderBytes,
@@ -257,12 +263,14 @@ func TestASandboxNobodyResolvedIsRefusedNeverReadAsEither(t *testing.T) {
 }
 
 // A CONFIG OF ANOTHER LIVE SHAPE IS REFUSED WHOLE: readConfig refuses a
-// config.json whose frames, state or relay block is missing, or holds a key
-// missing, of another type, or past its range, naming the key, so a box
-// never runs its live view on a bound it guessed; the engine's own is read.
-// On each Node, whose JSON and numbers the helper reads them with.
+// config.json whose frames, state, relay or control block is missing, or
+// holds a key missing, of another type, or past its range, naming the key,
+// so a box never runs its live view or a person's hold on a bound it
+// guessed; the engine's own is read. On each Node, whose JSON and numbers
+// the helper reads them with.
 //
-// Mutation: read frames without holding it to its shape.
+// Mutations, each red: read frames without holding it to its shape; read
+// control so.
 func TestAConfigOfAnotherLiveShapeIsRefusedWhole(t *testing.T) {
 	cases := []struct {
 		block, key string
@@ -282,6 +290,8 @@ func TestAConfigOfAnotherLiveShapeIsRefusedWhole(t *testing.T) {
 		{"relay", "post_give_up_ms", nil}, {"relay", "poll_give_up_ms", 0}, {"relay", "post_gap_ms", 0},
 		{"relay", "term_ms", nil}, {"relay", "parent_ms", 0}, {"relay", "log_bytes", 0}, {"relay", "body_bytes", nil},
 		{"relay", "checkin_bytes", 0},
+		{"control", "", nil}, {"control", "arm_limit_ms", 0}, {"control", "ttl_max_ms", nil},
+		{"control", "ttl_max_ms", "30000"}, {"control", "words_bytes", 0},
 	}
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		box := boxhelpertest.Start(t, env, boxhelpertest.Options{})

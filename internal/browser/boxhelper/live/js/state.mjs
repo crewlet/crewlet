@@ -1,10 +1,11 @@
 // state.mjs: the box's state of its browser, as the hub reads one: its boot,
 // a rev that rises with every document the boot makes, what the browser is
-// doing, and its tabs, each address without a user name or password, each
-// title without control characters, the whole fitted to its byte bound in
-// the contract's order, addresses to origins and then titles, from the last
-// tab, measured as the bytes the relay will post. internal/browser/boxhelper/
-// live's package doc carries the argument.
+// doing, its tabs, each address without a user name or password, each title
+// without control characters, and the control's fields beside them, the
+// whole fitted to its byte bound in the contract's order, addresses to
+// origins and then titles, from the last tab, measured as the bytes the relay
+// will post. internal/browser/boxhelper/live's package doc carries the
+// argument.
 
 // RUNNING is what the browser is doing, by the supervisor's state: a state
 // is made only while it is one of these.
@@ -19,8 +20,9 @@ export class States {
   }
 
   // make is the next document of boot, running and tabs ({title, url,
-  // front, loading, crashed, id}, in order), fitted.
-  make(boot, running, tabs) {
+  // front, loading, crashed, id}, in order), and fields, the control's,
+  // fitted.
+  make(boot, running, tabs, fields = {}) {
     if (boot !== this.boot) {
       this.boot = boot
       this.rev = 0
@@ -42,6 +44,7 @@ export class States {
         loading: tab.loading,
         crashed: tab.crashed,
       })),
+      ...fields,
     }
     return fit(doc, this.bounds.max_bytes)
   }

@@ -251,6 +251,15 @@
 //                                          polls are answered in turn, N of
 //                                          them: how many it asked, and the
 //                                          most in flight at once
+// A person's control's (internal/browser/boxhelper/control), on the box's
+// config:
+//   {"op":"hold","call":C,"args":A}        C "new" makes a hold on the probe's
+//                                          clock under the box's bounds, its
+//                                          cuts and log kept; any other C is
+//                                          that method of it called with A:
+//                                          what it answered, the hold as the
+//                                          state reports it, and every cut
+//                                          and log entry so far
 // Each screen op answers what the screen did so far, in order, each by the
 // probe's own word for it, so a case spells no DevTools method: a session
 // told metrics, captured (a capture), started {params} (the screencast),
@@ -308,6 +317,7 @@ const { attachment: liveView } = await module("live.mjs")
 const { Relay } = await module("relay.mjs")
 const { dialer } = await module("dial.mjs")
 const { record: recordOf } = await module("frames.mjs")
+const { Hold } = await module("hold.mjs")
 
 const answer = (fields) => process.stdout.write(JSON.stringify(fields) + "\n")
 
@@ -467,6 +477,8 @@ const refused = (err) => ({ reason: err.reason, cause: err.cause, detail: err.de
 
 let supervisor
 let edits
+// holding is the hold op's hold, with every cut it asked and entry it logged.
+let holding
 // gateSays is what the edit op's stand-in gate answers its next call, and
 // flights each count of the calls in flight the probe's edits told it.
 let gateSays
@@ -1447,6 +1459,22 @@ const commands = {
   cut({ job, text }) {
     supervisor.cut(job, text)
     return supervised()
+  },
+  async hold({ call, args }) {
+    if (call === "new") {
+      const config = await readConfig(folder)
+      const h = { cuts: [], logged: [] }
+      h.hold = new Hold({
+        clock,
+        log: (kind, fields = {}) => h.logged.push({ kind, ...fields, at: clock.now() }),
+        bounds: config.control,
+        cut: (job, text) => h.cuts.push({ job, text, at: clock.now() }),
+        changed: () => {},
+      })
+      holding = h
+    }
+    const answered = call === "new" ? undefined : holding.hold[call](...args)
+    return { answered: answered ?? null, hold: holding.hold.state() ?? null, cuts: holding.cuts, logged: holding.logged }
   },
   async tools({ launch }) {
     const l = JSON.parse(await fsp.readFile(launch, "utf8"))

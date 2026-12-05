@@ -169,6 +169,8 @@
 // box's state reports its own word on its hold ([StateHold]): the job and
 // epoch it holds under, and whether it waits for the model's running call, at
 // most [ArmLimit], or holds ([HoldPhase]), a claim like the rest of the state.
+// [ArmLimit] and [MaxHoldWordsBytes], each sentence's bound, decide both sides,
+// as the screen's bounds do: config.json is rendered from them.
 //
 // # DevTools only through the artifact render's client
 //

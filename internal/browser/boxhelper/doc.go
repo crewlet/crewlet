@@ -17,8 +17,9 @@
 // alone, embedded ([Files]) as the OpenCode plugins are, so a box runs the
 // helper this build's suite ran: helper.mjs, the entry, whose subcommands are
 // ensure and stop (ensure.mjs), supervise (supervise.mjs; serve.mjs, its
-// socket; fence.mjs; and the live view it attaches, the modules of
-// internal/browser/boxhelper/live, written between the helper's and the
+// socket; fence.mjs; and the live view it attaches with a person's control
+// beside it, the modules of internal/browser/boxhelper/live and then of
+// internal/browser/boxhelper/control, written between the helper's and the
 // entry), mcp (shim.mjs) and relay (live's, a job's relay, [RelayScript]),
 // beside chromium.mjs, tree.mjs and common.mjs.
 // No build step stands between them and the binary: [Write] puts each into

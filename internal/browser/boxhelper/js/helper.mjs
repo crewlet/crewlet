@@ -1,7 +1,8 @@
 // helper.mjs: the box helper's entry, `node helper.mjs <subcommand>`, run
 // from the helper's folder in a box. ensure prints its one line; supervise
 // runs the box's supervisor from the launch ensure wrote, the live view
-// (live.mjs) attached to it; stop ends that supervisor and its browser; mcp
+// (live.mjs) attached to it with a person's control (control.mjs) composed
+// beside it; stop ends that supervisor and its browser; mcp
 // is the shim, a job's browser server on stdio; relay is a job's relay
 // (relay.mjs). An unknown subcommand or flag exits 64 with one line on
 // stderr. internal/browser/boxhelper's package doc carries the argument.
@@ -52,7 +53,8 @@ switch (subcommand) {
     }
     const { run } = await import("./supervise.mjs")
     const { attachment } = await import("./live.mjs")
-    await run(flags[1], [attachment()])
+    const { control } = await import("./control.mjs")
+    await run(flags[1], [attachment({ control })])
     break
   }
   case "mcp": {
