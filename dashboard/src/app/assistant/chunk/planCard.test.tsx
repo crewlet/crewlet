@@ -5529,41 +5529,68 @@ test.each([
   }
 });
 
-// THE TEN-MINUTE QUESTION WAITS WHILE A REFUSED CHECK HAS ENDED THE CHECKING:
-// it says Crewlet checked the step all that time, which it has not since the
-// refusal, so it is asked once Check now has checked the step again.
-// Mutation: ask it whatever ended the checking, and it is asked at ten
-// minutes.
-test("a step whose checking a refused check ended is asked about only once it is checked again", async () => {
-  vi.useFakeTimers();
-  const words = "This node cannot record a check now.";
-  const card = { ...watchPlan("next", "check"), proceeded: 1 };
-  const refusals = [await engineRefusal(words)];
-  // A FRESH COPY, so every check redraws the card.
-  call.mockImplementation(async (route: string) => {
-    const refusal = route === "POST /assistant/cards/{id}/plan/check" && refusals.shift();
-    if (refusal) throw refusal;
-    return { ...card };
-  });
-  const askForPlan = askedFor();
-  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  const step = () => stepItem("The reader works");
-  try {
-    installDesktop(["browser.begin"]);
-    drawOpen(card, true, { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on);
-    await wait(0);
-    expect(within(step()).getByText(words)).toBeTruthy();
-    await wait(660_000);
-    expect(askForPlan).not.toHaveBeenCalled();
-    fireEvent.click(within(step()).getByRole("button", { name: "Check now" }));
-    for (let i = 0; i < 5; i++) await wait(0);
-    expect(within(step()).queryByText(words)).toBeNull();
-    expect(askForPlan).toHaveBeenCalledWith(UNCONFIRMED);
-  } finally {
-    vi.useRealTimers();
-    removeDesktop();
-  }
-});
+// THE TEN-MINUTE QUESTION WAITS WHILE A REFUSED CHECK HAS ENDED THE CHECKING,
+// AND FOR THE CHECK THAT GOES ON: it says Crewlet checked the step all that
+// time, which it has not since the refusal, so it is asked only once Check
+// now's check has answered, and not at all where that check reads the step
+// done. Mutations: ask it whatever ended the checking, and it is asked at ten
+// minutes; ask it once Check now takes the refusal back, its check out or
+// not, and it is asked before the check answers.
+test.each([
+  { reads: "still to do", asked: true },
+  { reads: "done", asked: false },
+])(
+  "a step whose checking a refused check ended is asked about once Check now's check reads it $reads",
+  async ({ reads, asked }) => {
+    vi.useFakeTimers();
+    const words = "This node cannot record a check now.";
+    const card = { ...watchPlan("next", "check"), proceeded: 1 };
+    const done = { ...watchPlan("done", "check"), proceeded: 1 };
+    let now: AssistantPlanCard = card;
+    // THE FIRST CHECK IS REFUSED, which ends the checking, and Check now's is
+    // out until the test answers it; a fresh copy, so every answer redraws.
+    let checks = 0;
+    let answer: (() => void) | null = null;
+    call.mockImplementation(async (route: string) => {
+      if (route === "POST /assistant/cards/{id}/plan/check" && ++checks === 1) {
+        throw await engineRefusal(words);
+      }
+      if (route === "POST /assistant/cards/{id}/plan/check" && checks === 2) {
+        await new Promise<void>((resolve) => void (answer = () => resolve()));
+      }
+      return { ...now };
+    });
+    const askForPlan = askedFor();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const step = () => stepItem("The reader works");
+    try {
+      installDesktop(["browser.begin"]);
+      drawOpen(card, true, { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on);
+      await wait(0);
+      expect(within(step()).getByText(words)).toBeTruthy();
+      await wait(660_000);
+      expect(askForPlan).not.toHaveBeenCalled();
+      fireEvent.click(within(step()).getByRole("button", { name: "Check now" }));
+      for (let i = 0; i < 5; i++) await wait(0);
+      // ITS CHECK IS OUT: the refusal is taken back, and nothing is asked yet.
+      expect(answer).not.toBeNull();
+      expect(within(step()).queryByText(words)).toBeNull();
+      expect(askForPlan).not.toHaveBeenCalled();
+      now = reads === "done" ? done : card;
+      await act(async () => answer!());
+      await wait(700);
+      if (asked) {
+        expect(askForPlan).toHaveBeenCalledWith(UNCONFIRMED);
+      } else {
+        expect(stateOfStep("The reader works")).toBe("done");
+        expect(askForPlan).not.toHaveBeenCalled();
+      }
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
 
 // A STEP DONE AGAIN IS WATCHED AFRESH: a check step asked about once ten
 // minutes confirmed nothing, then read done and made current again by Do it

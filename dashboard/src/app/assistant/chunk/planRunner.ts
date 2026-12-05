@@ -51,7 +51,8 @@
  * minute by the card's own clock ([watchedOutAt]), or once its reads go on
  * where the engine holds them ([readRefused]) or its checking where a
  * refused check ended it ([noteStopped]), since the question says Crewlet
- * checked it all that time. Ask Crewlet asks the person one question
+ * checked it all that time, and never while a check of it is out, which may
+ * yet read it done. Ask Crewlet asks the person one question
  * with the recommended option, and the runner keeps watching. Each of these
  * runs once for the run or change it follows, so a new run is a new action
  * and a plan read again repeats none.

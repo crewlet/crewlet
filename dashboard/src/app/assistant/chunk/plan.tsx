@@ -1504,14 +1504,17 @@ export function Plan({
   // HANDED BACK is a new try of the same act, in the same round, and so is
   // one a press made elsewhere asked for ([sawPresses]).
   // A STEP NOT CONFIRMED IN TEN MINUTES is asked about only while its watch
-  // looks: the question says Crewlet checked it all that time, which a watch
-  // whose reads the engine holds ([readRefused]), or whose checking a refused
-  // check ended ([noteStopped]), did not.
+  // looks, and once a check of it that is out is answered and drawn: the
+  // question says Crewlet checked it all that time, which a watch whose reads
+  // the engine holds ([readRefused]), or whose checking a refused check ended
+  // ([noteStopped]), did not, and a check out, Check now's on such a watch
+  // included, may yet read the step done.
   const unconfirmedHeld =
     oneShot?.kind === "ask" &&
     oneShot.about === "unconfirmed" &&
     (readHeldOn(plan.plan_id, current!.id) ||
-      stoppedOf(plan.plan_id, watchKey(current!)) !== undefined);
+      stoppedOf(plan.plan_id, watchKey(current!)) !== undefined ||
+      (local?.step === current!.id && local.state === "checking"));
   const actKey =
     oneShot && idle && !(holding && startsAnswer(oneShot)) && !unconfirmedHeld
       ? `${current!.id}\u0000${leaseRound(oneShot)}\u0000${handBacks(plan.plan_id, current!.id)}\u0000${current!.presses ?? 0}`
