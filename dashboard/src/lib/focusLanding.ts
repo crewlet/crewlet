@@ -55,11 +55,20 @@ export interface KeptFocus {
  * dispatches no event, so [gone] asks whether it still holds focus, never
  * only whether it is in the document; one a commit hides, disables or makes
  * inert is blurred a frame later, and [onBlur] draws the container again for
- * it. A dialog it opens is portalled out, and keeps focus its own way.
+ * it, but while another window is in front the browser lets go of it with no
+ * blur, so the window coming back draws the container again. A dialog it
+ * opens is portalled out, and keeps focus its own way.
  */
 export function useKeptFocus(): KeptFocus {
   const kept = useRef<Element | null>(null);
   const [, drawAgain] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    const back = () => {
+      if (kept.current !== null && document.activeElement !== kept.current) drawAgain();
+    };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, []);
   return useMemo<KeptFocus>(
     () => ({
       onFocus: (event) => {
