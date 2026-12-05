@@ -173,45 +173,60 @@
 // appends to browser-relay.log, at most relay.log_bytes, past which one line
 // says it stops.
 //
-// It says its job's hello on relay.sock. Refused as another helper's, it
-// exits 69, which no retry in its job changes; on any other refusal, or a
-// socket absent or closed, it connects again at the retry's pace, and
-// meanwhile posts a check-in of its own saying no supervisor answers. It
-// hands its supervisor each poll answer's hold after its watch, which
-// renews it: the hold as the answer states it, or a hold of epoch 0 where it
-// states none, as a hub of an older build states none; an answer whose hold
-// names another job is unread. After each hello it restates its watch and the
-// newest hold, for what is left of its time to live since its answer came, and
-// not at all once none is: a box whose relay reconnects holds no longer than
-// its hub said.
+// It says its job's hello on relay.sock. Refused as another helper's, it exits
+// 69, which no retry in its job changes; on any other refusal, or a socket
+// absent or closed, it connects again at the retry's pace, and meanwhile posts
+// a check-in of its own saying no supervisor answers. From each poll's answer
+// it hands its supervisor, in this order, its watch where it changed; the hold
+// it states, which renews it; the commands its hub queued past the relay's
+// cursor (internal/browser's Command), each ended as an ended record, one at
+// or below the cursor a repeat, and a kind this build does not read logged
+// once a hub and handed to nothing; and a hold of epoch 0 where it states
+// none, as a hub of an older build states none: so an end reaches the box in
+// the engine's words before the hold that carried none is let go. An answer
+// whose hold names another job, or whose commands are off their shape, is
+// unread. The cursor becomes the answer's only once every command is written
+// to a link that answered its hello: with none, the commands wait for the next
+// hello, and the hub, which answers at once while commands wait past the
+// cursor, is asked again once one is answered, or at the backoff's pace. After
+// each hello it restates its watch, then the newest hold and the commands no
+// link took, in that same order, the hold for what is left of its time to
+// live since its answer came and not at all once none is: a box whose relay
+// reconnects holds no longer than its hub said, and still gets an end's words
+// before the release that follows them.
 //
 // It reaches the bridge directly, through HTTP agents of its own that no proxy
 // variable reaches, as the harness does. A request ends at the first of its
 // whole answer, a refusal or reset of its connection, its bound, and an answer
-// past relay.body_bytes, even one under way; one that fails is retried as a 503
-// is, but a poll given up at its bound is asked again at once. One poll is held
-// at a time: the next names each 200's hub and level, so it is held rather than
-// answered at once; the answer's watch is told the supervisor where its rate is
+// past relay.body_bytes, even one under way; one that fails is retried as a
+// 503 is, but a poll given up at its bound is asked again at once. One poll is
+// held at a time: the next names each 200's hub and level, so it is held
+// rather than answered at once, and after, the cursor, only where the hub it
+// names gave one, since a hub of an older build refuses a parameter it does
+// not declare; a poll naming after refused so, 400 invalid_query, as a seat
+// moved to such a hub meets, drops the cursor and asks again without it at the
+// backoff's pace. The answer's watch is told the supervisor where its rate is
 // one the settings name; and a hub it has not heard from, the first included,
-// has the newest state and check-in posted again, each unless that hub answered
-// its post, taking it or refusing it for good. A serving hub's answer names it
-// (internal/browser's HubHeader); one naming none, as every answer of an older
-// bridge does, is no hub's, so against such a bridge each hub the relay hears,
-// the first included, is posted the newest again. A hub of another build is
-// still offered what one before it refused. A frame is posted with its header
-// less its type and acknowledged once answered, or given up at
+// has the newest state and check-in posted again, each unless that hub
+// answered its post, taking it or refusing it for good. A serving hub's answer
+// names it (internal/browser's HubHeader); one naming none, as every answer of
+// an older bridge does, is no hub's, so against such a bridge each hub the
+// relay hears, the first included, is posted the newest again. A hub of
+// another build is still offered what one before it refused. A frame is posted
+// with its header less its type and acknowledged once answered, or given up at
 // relay.frame_give_up_ms; one refused as too fast is acknowledged once its
 // Retry-After has passed, and never posted again. States and check-ins are
 // posted newest only, one at a time, relay.post_gap_ms apart under the hub's
-// rate, again until taken or superseded, and one the supervisor sends again, as
-// it does after each hello, is posted again whatever a hub answered it before;
-// the backoff is each verb's, so one refused holds back the next of its kind,
-// newer or not, and only one taken or dropped resets it. Of each answer, a 2xx
-// is done; a 401, or a 404 the hub says not_found, ends the relay; a 400, 405,
-// 413 or 415 is dropped, logged by verb, a poll so refused asked again at the
-// retry's pace; and anything else, a 404 of a route another build lacks among
-// it, is retried, doubling from relay.retry_base_ms to relay.retry_ceiling_ms,
-// spread by relay.retry_jitter, never under a Retry-After.
+// rate, again until taken or superseded, and one the supervisor sends again,
+// as it does after each hello, is posted again whatever a hub answered it
+// before; the backoff is each verb's, so one refused holds back the next of
+// its kind, newer or not, and only one taken or dropped resets it. Of each
+// answer, a 2xx is done; a 401, or a 404 the hub says not_found, ends the
+// relay; a 400, 405, 413 or 415 is dropped, logged by verb, a poll so refused
+// asked again at the retry's pace; and anything else, a 404 of a route another
+// build lacks among it, is retried, doubling from relay.retry_base_ms to
+// relay.retry_ceiling_ms, spread by relay.retry_jitter, never under a
+// Retry-After.
 //
 // It leaves, bye to the supervisor and exit 0, on TERM, INT or HUP, on the
 // ends above, and once its parent's pid, read every relay.parent_ms, differs

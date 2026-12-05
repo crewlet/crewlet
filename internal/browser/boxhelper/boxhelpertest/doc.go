@@ -151,7 +151,12 @@
 //
 // A case places a person's hold through the fake bridge and lets it go
 // ([FakeBridge.Place], [FakeBridge.Release]), each answering the held poll and
-// every later one at a level above, as a hub states a hold and its end.
+// every later one at a level above, as a hub states a hold and its end, with
+// any commands queued beside it in the same answer; [FakeBridge.Command]
+// queues commands alone. Each is numbered from 1 a hub and carried by every
+// answer past its poll's after, with the cursor, as a hub's are. A hub of an
+// older build ([FakeBridge.Older]) refuses a poll naming after and answers
+// with no cursor or commands, as a seat moved to such a node meets.
 //
 // # What a dead test binary leaves
 //

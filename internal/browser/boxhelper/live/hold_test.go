@@ -90,21 +90,32 @@ func TestTheRelayHandsItsSupervisorTheHoldItsHubStates(t *testing.T) {
 
 // EVERY RECORD OF A HOLD FITS RELAY.SOCK'S HEADER BOUND: a hold whose three
 // sentences each run browser.MaxHoldWordsBytes of a character JSON escapes
-// to six bytes, the worst a sentence the box takes can be, crosses relay.sock
-// within live.MaxHeaderBytes with its record's own fields, and arrives whole.
-// On each Node, whose JSON writes it.
+// to six bytes, the worst a sentence the box takes can be, and an ended whose
+// words run so, each cross relay.sock within live.MaxHeaderBytes with their
+// records' own fields, and arrive whole. On each Node, whose JSON writes
+// them.
 //
-// Mutation: bound a header at 64 KiB.
+// Mutations, each red: bound a header at 64 KiB; bound it at 16 KiB, under
+// the worst ended.
 func TestEveryRecordOfAHoldFitsRelaySocksHeaderBound(t *testing.T) {
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		r := relayOn(t, env, boxhelpertest.Options{})
 		worst := strings.Repeat("\x01", browser.MaxHoldWordsBytes)
-		hold := browser.Hold{Job: jobA, Epoch: 1, TTLMS: 30_000, Refusal: worst, Cut: worst, Lost: worst}
+		r.bridge.Release(endedCmd(1, worst))
+		ended := r.conn.Next("ended", "the worst ended", func(boxhelpertest.Record) bool { return true })
+		var e endedRecord
+		ended.Decode(t, &e)
+		if e.Epoch != 1 || e.Words != worst {
+			t.Errorf("the worst ended arrived as epoch %d with %d bytes of words, want epoch 1 with %d", e.Epoch,
+				len(e.Words), browser.MaxHoldWordsBytes)
+		}
+		t.Logf("the worst ended's record takes %d bytes of a header's %d", len(ended.Header), live.MaxHeaderBytes)
+		hold := browser.Hold{Job: jobA, Epoch: 2, TTLMS: 30_000, Refusal: worst, Cut: worst, Lost: worst}
 		r.bridge.Place(hold)
 		rec := r.conn.Next("hold", "the worst hold", func(rec boxhelpertest.Record) bool {
 			var h holdRecord
 			rec.Decode(t, &h)
-			return h.Epoch == 1
+			return h.Epoch == 2
 		})
 		var h holdRecord
 		rec.Decode(t, &h)
@@ -127,11 +138,13 @@ type relayHeld struct {
 }
 
 // heldRecord is a record a relay handed its stand-in supervisor, decoded as a
-// hold, with the link it went on and when, on the probe's clock.
+// hold, or as an ended its words too, with the link it went on and when, on
+// the probe's clock.
 type heldRecord struct {
 	holdRecord
-	Link int   `json:"link"`
-	At   int64 `json:"at"`
+	Words string `json:"words"`
+	Link  int    `json:"link"`
+	At    int64  `json:"at"`
 }
 
 // on is every record of type kind the relay handed on link, in order.
