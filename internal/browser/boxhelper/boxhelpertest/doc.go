@@ -128,7 +128,9 @@
 // view as a job's relay does, over relay.sock ([Box.DialRelay]): it writes
 // the relay's records and reads the supervisor's, each kept in the order it
 // came and held to the socket's bounds, and acknowledges each frame as it
-// comes where it plays a relay whose posts are answered at once.
+// comes where it plays a relay whose posts are answered at once. A model's
+// call awaiting its page runs until the case lets the page answer
+// ([HeldPage]).
 //
 // # The bridge's side
 //

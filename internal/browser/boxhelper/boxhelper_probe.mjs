@@ -78,7 +78,9 @@
 //                                          recording each call it is told;
 //                                          "fail", one whose attach throws;
 //                                          "fail_hooks", one whose every hook
-//                                          throws or rejects; "stop", one that
+//                                          throws or rejects; "gate_throws",
+//                                          one whose gate and onFlight throw;
+//                                          "stop", one that
 //                                          stops the supervisor as it
 //                                          attaches, its close recorded;
 //                                          "hold", one whose attach waits for
@@ -101,10 +103,13 @@
 //                                          answer once it is closing its
 //                                          browser, the grace on the clock
 //   {"op":"stopped"}                       answer once it has
+//   {"op":"cut","job":J,"text":T}          the supervisor cuts off the calls
+//                                          in flight on J's model connection
+//                                          with T
 //   {"op":"events"}                        the supervisor's state and events
 //   {"op":"reject"}                        raise a rejection nobody handles
 //   {"op":"fence","boundary":B,"text":T}   T fenced as a page's words under B
-//   {"op":"edit","from":F,"message":M,"boundary":B}
+//   {"op":"edit","from":F,"message":M,"boundary":B,"gate":G}
 //                                          what one model connection's edits
 //                                          make of M from F ("model" or
 //                                          "server"): the lines toward the
@@ -112,8 +117,22 @@
 //                                          server, a refusal, and its table
 //                                          of tools/call in flight after it;
 //                                          the connection is the probe's one,
-//                                          drawn at its first edit with B
+//                                          drawn at its first edit with B,
+//                                          what attaches answering a call G,
+//                                          or nothing with G unset; and each
+//                                          count of the calls in flight it
+//                                          told what attaches, in order
+//   {"op":"edit_cut","text":T}             that connection's calls in flight
+//                                          cut off with T, answered as edit
 //   {"op":"edit_closed"}                   that connection closed: its table
+//   {"op":"sdk_cut","tree":T,"text":W}     a model connection's edits before
+//                                          a server of the MCP SDK installed
+//                                          tree T's server is built on, each
+//                                          of whose calls runs until the probe
+//                                          lets it go: a call cut off with W
+//                                          while it runs, then let go, and a
+//                                          call after it: each line toward the
+//                                          model, and the edits' events
 //   {"op":"tools","launch":L}              the tools the pinned server lists
 //                                          under launch.json L's config, no
 //                                          edit between
@@ -448,6 +467,10 @@ const refused = (err) => ({ reason: err.reason, cause: err.cause, detail: err.de
 
 let supervisor
 let edits
+// gateSays is what the edit op's stand-in gate answers its next call, and
+// flights each count of the calls in flight the probe's edits told it.
+let gateSays
+const flights = []
 const events = []
 const reports = []
 const logged = new Set() // each called with every event as it is logged
@@ -499,6 +522,14 @@ const attachments = {
       return { onLaunched: throws, onState: rejects, onModel: throws, onTabs: rejects, close: throws }
     },
   },
+  gate_throws: {
+    attach() {
+      const throws = () => {
+        throw new Error("a hook of the gate's that throws")
+      }
+      return { gate: throws, onFlight: throws }
+    },
+  },
   stop: {
     attach(s) {
       void s.stop()
@@ -538,6 +569,50 @@ async function listed(createConnection, config) {
   const answer = await ask(2, "tools/list", {})
   await server.close()
   return answer.result.tools
+}
+
+// cutBeforePinned is the sdk_cut op: a model connection's edits before a
+// server of the SDK the installed tree at dir builds its server on, over a
+// transport of the probe's own, the server's one handler the probe's, each
+// call running until its gate opens. Call 2 is cut off with text while it
+// runs, its gate opened once the cut's cancel has reached the server, and
+// call 3 follows: {toModel, events}, each line toward the model and every
+// event the edits logged, a late answer they drop among them.
+async function cutBeforePinned(dir, text) {
+  const { Server, CallToolRequestSchema } = tree.load(dir).require("playwright-core/lib/utilsBundle")
+  const server = new Server({ name: "probe", version: "1" }, { capabilities: { tools: {} } })
+  const runs = new Map()
+  server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
+    const run = gate()
+    runs.set(extra.requestId, run)
+    return run.opened.then(() => ({ content: [{ type: "text", text: `call ${extra.requestId} ran` }] }))
+  })
+  const toModel = []
+  const logged = []
+  const edits = new Edits({ log: (kind, fields = {}) => logged.push({ kind, ...fields }) })
+  const transport = { start: async () => {}, close: async () => {} }
+  const hand = (out) => {
+    toModel.push(...out.toModel)
+    for (const m of out.toServer) transport.onmessage(m)
+  }
+  transport.send = async (m) => hand(edits.fromServer(m))
+  await server.connect(transport)
+  const call = (id) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "browser_snapshot", arguments: {} } })
+  hand(edits.fromModel({ jsonrpc: "2.0", id: 1, method: "initialize",
+    params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "probe", version: "1" } } }))
+  hand(edits.fromModel({ jsonrpc: "2.0", method: "notifications/initialized" }))
+  hand(edits.fromModel(call(2)))
+  await settledChains()
+  hand(edits.cut(text))
+  await settledChains()
+  runs.get(2)?.open()
+  await settledChains()
+  hand(edits.fromModel(call(3)))
+  await settledChains()
+  runs.get(3)?.open()
+  await settledChains()
+  await server.close()
+  return { toModel, events: logged }
 }
 
 // settled answers once the supervisor's state is one of states.
@@ -1348,14 +1423,30 @@ const commands = {
   fence({ boundary, text }) {
     return { fenced: fence(boundary, text) }
   },
-  edit({ from, message, boundary }) {
-    edits ??= new Edits({ boundary, log: (kind, fields = {}) => events.push({ kind, ...fields }) })
+  edit({ from, message, boundary, gate }) {
+    edits ??= new Edits({
+      boundary,
+      log: (kind, fields = {}) => events.push({ kind, ...fields }),
+      gate: () => gateSays,
+      onFlight: (n) => flights.push(n),
+    })
+    gateSays = gate
     const out = from === "model" ? edits.fromModel(message) : edits.fromServer(message)
-    return { ...out, in_flight: edits.inFlight, events }
+    return { ...out, in_flight: edits.inFlight, flights, events }
+  },
+  edit_cut({ text }) {
+    return { ...edits.cut(text), in_flight: edits.inFlight, flights, events }
   },
   edit_closed() {
     edits.closed()
-    return { in_flight: edits.inFlight }
+    return { in_flight: edits.inFlight, flights }
+  },
+  sdk_cut({ tree: dir, text }) {
+    return cutBeforePinned(dir, text)
+  },
+  cut({ job, text }) {
+    supervisor.cut(job, text)
+    return supervised()
   },
   async tools({ launch }) {
     const l = JSON.parse(await fsp.readFile(launch, "utf8"))

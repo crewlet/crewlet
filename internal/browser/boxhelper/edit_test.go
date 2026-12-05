@@ -14,13 +14,14 @@ import (
 const boundary = "QRSTUVWXYZ234567"
 
 // edited is the probe's answer to edit: the lines toward the model, the
-// messages toward the server, a refusal, the calls in flight after it, and
-// what the connection logged.
+// messages toward the server, a refusal, the calls in flight after it, each
+// count of them what attaches was told, and what the connection logged.
 type edited struct {
 	ToModel  []string          `json:"toModel"`
 	ToServer []json.RawMessage `json:"toServer"`
 	Refused  string            `json:"refused"`
 	InFlight []json.RawMessage `json:"in_flight"`
+	Flights  []int             `json:"flights"`
 	Events   []event           `json:"events"`
 }
 
