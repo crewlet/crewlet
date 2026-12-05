@@ -3746,6 +3746,146 @@ test.each([2, null] as const)(
   },
 );
 
+// A RUN'S END WHOSE READ NOBODY REFUSED IS READ AGAIN ON A BACKOFF: a read
+// after a browser run's end that nothing answered, that a gateway answered,
+// or that the engine failed on leaves the step reading where it stands, with
+// no press, and the plan is read again five seconds later, then ten after a
+// second such failure, until an answer draws the engine's record; once it is
+// drawn, a read that fails is read again by nothing on its own. Mutation:
+// read nothing again on such a failure, keep the first wait, settle on the
+// failure, or read again with no run's end waiting, and this fails.
+test.each(["nothing answered", "a gateway answered", "the engine failed"] as const)(
+  "a run's end whose read fails as %s is read again on a backoff until one is answered",
+  async (failure) => {
+    const { RestError } = await import("~/protocol/rest.ts");
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const title = "Make a new team key at Apple";
+    const failed = () =>
+      failure === "nothing answered"
+        ? new RestError(0, { error: "network" })
+        : failure === "a gateway answered"
+          ? new RestError(502, {}, null, false)
+          : new RestError(500, { error: "internal", message: "Something broke." }, null, true);
+    let now = threeStepKeyPlan(0, "auto");
+    let fails = 0;
+    call.mockImplementation(async (route: string) => {
+      if (route === "GET /assistant/cards/{id}/plan" && fails > 0) {
+        fails--;
+        throw failed();
+      }
+      return now;
+    });
+    const reads = () =>
+      call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
+    const says = () => {
+      const step = stepItem(title);
+      return {
+        reading: within(step).queryByText("Reading where the step stands…") !== null,
+        press: within(step).queryByRole("button", { name: /Continue|Try again/ }) !== null,
+      };
+    };
+    installDesktop(["browser.begin", "file.taken", "file.get"]);
+    try {
+      const view = drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [
+        runTurn("make-key", "working"),
+      ]);
+      await wait(0);
+      // THE RUN ENDS: the engine recorded it done, and its read and the next fail.
+      const ended = runTurn("make-key", "completed", [{}], "Made the key.");
+      now = recordedOn(ended, "done", "Made the key.");
+      fails = 2;
+      view.redraw([ended]);
+      await wait(0);
+      const first = reads();
+      expect(says()).toEqual({ reading: true, press: false });
+      await wait(5_000 - 1);
+      expect(reads()).toBe(first);
+      await wait(1);
+      expect(reads()).toBe(first + 1);
+      expect(says()).toEqual({ reading: true, press: false });
+      await wait(10_000 - 1);
+      expect(reads()).toBe(first + 1);
+      expect(says()).toEqual({ reading: true, press: false });
+      await wait(1);
+      expect(reads()).toBe(first + 2);
+      await wait(700);
+      expect(stateOfStep(title)).toBe("done");
+      expect(screen.getByText("Done in your browser: Made the key.")).toBeTruthy();
+      // NO RUN'S END WAITS NOW: a read that fails is read again by nothing on its own.
+      fails = 1;
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(0);
+      expect(reads()).toBe(first + 3);
+      await wait(120_000);
+      expect(reads()).toBe(first + 3);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+// A REFUSAL NAMING NO WAIT OUTLASTS A LATER FAILURE: the read after a run's
+// end refused naming no wait says why on its step, and a later read nobody
+// answered (the tab come back to) leaves it so, with no press, read again by
+// nothing on its own, until a read is answered. Mutation: read it again on
+// the backoff past that refusal, or let the failure take its words, and
+// this fails.
+test("a run's end refused naming no wait says so through a later failure, read again by nothing", async () => {
+  const { RestError } = await import("~/protocol/rest.ts");
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const title = "Make a new team key at Apple";
+  let now = threeStepKeyPlan(0, "auto");
+  const outcomes: Error[] = [];
+  call.mockImplementation(async (route: string) => {
+    const failure = route === "GET /assistant/cards/{id}/plan" ? outcomes.shift() : undefined;
+    if (failure) throw failure;
+    return now;
+  });
+  const reads = () =>
+    call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
+  const says = () => {
+    const step = stepItem(title);
+    return {
+      reading: within(step).queryByText("Reading where the step stands…") !== null,
+      why: within(step).queryByText(BEHIND) !== null,
+      press: within(step).queryByRole("button", { name: /Continue|Try again/ }) !== null,
+    };
+  };
+  const focus = () => act(() => void window.dispatchEvent(new Event("focus")));
+  installDesktop(["browser.begin", "file.taken", "file.get"]);
+  try {
+    const view = drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [
+      runTurn("make-key", "working"),
+    ]);
+    await wait(0);
+    const ended = runTurn("make-key", "completed", [{}], "Made the key.");
+    now = recordedOn(ended, "done", "Made the key.");
+    outcomes.push(await engineRefusal(BEHIND), new RestError(0, { error: "network" }));
+    view.redraw([ended]);
+    await wait(0);
+    const refused = reads();
+    expect(says()).toEqual({ reading: false, why: true, press: false });
+    // THE TAB COME BACK TO, and nothing answers its read.
+    focus();
+    await wait(0);
+    expect(reads()).toBe(refused + 1);
+    await wait(120_000);
+    expect(reads()).toBe(refused + 1);
+    expect(says()).toEqual({ reading: false, why: true, press: false });
+    focus();
+    await wait(700);
+    expect(reads()).toBe(refused + 2);
+    expect(stateOfStep(title)).toBe("done");
+    expect(screen.queryByText(BEHIND)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
 // A STEP MADE CURRENT AGAIN KEEPS ITS EARLIER RUN AS HISTORY: Ask Crewlet
 // reopened a step whose run is still the thread's newest of it, the reopen
 // cleared its record, and the step waits for Continue. No frame draws that

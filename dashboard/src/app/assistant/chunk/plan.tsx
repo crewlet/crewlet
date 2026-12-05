@@ -76,6 +76,7 @@ import { newActOpID } from "~/protocol/act.ts";
 import { call, versioned } from "~/protocol/assistant.ts";
 import { RestError } from "~/protocol/rest.ts";
 import { retryAfterMs, throttledWaitMs } from "~/protocol/retry.ts";
+import { RETRY_AFTER_MAX_MS, UNAVAILABLE_RETRY_MS } from "~/contract/retry.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { on as onBus } from "../bus.ts";
 import { useAssistantControl } from "../control.ts";
@@ -645,22 +646,27 @@ export function Plan({
   };
   // WHAT THE CARD HOLDS OF ITS READS, by when each was sent ([nextSend]): the
   // newest answer it holds (drawn, or a newer one drawn in its place; never
-  // one a press dropped), and the newest refusal of a read of its own, read
+  // one a press dropped), the newest refusal of a read of its own, read
   // again at the wait the engine named where no watch's look does it, or,
-  // naming none, said on a run's step it leaves settling ([weighOwn]).
+  // naming none, said on a run's step it leaves settling, and the newest of
+  // its own reads that failed with nobody's refusal, counting those in a
+  // row, read again on a backoff while a run's end waits on it ([weighOwn]).
   const [landed, setLanded] = useState(0);
   const refusedAt = useRef(0);
   const [rereadAt, setRereadAt] = useState<{ at: number; due: number } | null>(null);
   const [unread, setUnread] = useState<{ at: number; said: string } | null>(null);
+  const [lost, setLost] = useState<{ at: number; n: number } | null>(null);
   const take = useCallback(
     (next: AssistantPlanCard, at: number, pace = false): Promise<void> => {
       // THE ENGINE ANSWERED, waiting to be drawn or not: a hold a read sent
       // before this request put on a watch goes, with its words ([noteAnswered]),
-      // and so does a refusal of the card's own read sent before it.
+      // and so does a refusal, or a failure, of the card's own read sent
+      // before it.
       noteAnswered(next.plan_id, at);
       if (alive.current) {
         setRereadAt((was) => (was !== null && was.at < at ? null : was));
         setUnread((was) => (was !== null && was.at < at ? null : was));
+        setLost((was) => (was !== null && was.at < at ? null : was));
       }
       const land = (held: boolean) => {
         if (held && alive.current) setLanded((was) => Math.max(was, at));
@@ -703,15 +709,22 @@ export function Plan({
    * `at`, by when it was sent, as a watch's read is ([weighRead]): one naming
    * a wait has the plan read again once it is out where `timed` (no watch's
    * look does), and one no wait changes is said until an answer comes; a
-   * failure nobody answered, or one sent before a newer refusal or an answer,
-   * changes nothing ([lookAgainIn]).
+   * failure nobody refused ([lookAgainIn]'s 0) is the newest such ([lost])
+   * until an answer or a refusal of a later read, read again on a backoff
+   * while a run's end waits on it ([relost]); one sent before a newer
+   * refusal or an answer changes nothing.
    */
   const weighOwn = useCallback(
     (at: number, err: unknown, timed: boolean) => {
       const wait = lookAgainIn(err);
-      if (!alive.current || wait === 0 || at <= refusedAt.current) return;
+      if (!alive.current || at <= refusedAt.current) return;
       if (answeredAfter(card.plan_id, at)) return;
+      if (wait === 0) {
+        setLost((was) => (was !== null && was.at >= at ? was : { at, n: was ? was.n + 1 : 0 }));
+        return;
+      }
       refusedAt.current = at;
+      setLost((was) => (was !== null && was.at < at ? null : was));
       setUnread(wait === null ? { at, said: refusalText(err) } : null);
       setRereadAt(timed && wait !== null ? { at, due: Date.now() + wait } : null);
     },
@@ -1772,9 +1785,11 @@ export function Plan({
   // A BROWSER RUN THAT ENDED settles once the card holds an answer to the read
   // it sends for it, or to a later request ([pending]): a record the engine
   // made before the run ended is on that answer, so one missing there is
-  // never coming. A read refused leaves it settling, read again at the wait
-  // the engine named or at the next read ([weighOwn]). Keyed by the runs' ids
-  // as a list, since a send refused before its turn began has an empty one.
+  // never coming. A read not answered leaves it settling, read again at the
+  // wait the engine named, on a backoff where nobody refused it ([relost]),
+  // or, refused naming none, at the next read ([weighOwn]). Keyed by the
+  // runs' ids as a list, since a send refused before its turn began has an
+  // empty one.
   const pendingRuns = JSON.stringify(plan.steps.filter(pending).map((s) => runOf(s)!.id));
   useEffect(() => {
     const ids = (JSON.parse(pendingRuns) as string[]).filter((id) => !settleFrom.has(id));
@@ -1783,6 +1798,25 @@ export function Plan({
     setSettleFrom((was) => new Map([...was, ...ids.map((id) => [id, at] as const)]));
     void read(at);
   }, [pendingRuns, settleFrom, read, send]);
+  // A RUN'S END WAITING ON A READ NOBODY REFUSED ([lost]), sent with the read
+  // for it or since, has the plan read again on the backoff ([lostWait])
+  // while its step says it reads and no wait the engine named is out, so a
+  // read is always out or due; a step whose read the engine refused naming
+  // no wait says so instead, and nothing reads it again on its own.
+  const relost =
+    lost !== null &&
+    rereadAt === null &&
+    plan.steps.some(
+      (s) =>
+        pending(s) &&
+        unreadOf(s) === undefined &&
+        (settleFrom.get(runOf(s)!.id) ?? Infinity) <= lost.at,
+    );
+  useEffect(() => {
+    if (!relost || lost === null) return;
+    const timer = window.setTimeout(() => void reload(), lostWait(lost.n));
+    return () => window.clearTimeout(timer);
+  }, [relost, lost, reload]);
 
   // THE STEP UNDER WAY STAYS IN VIEW: followed only when it changes, never on
   // the card's first draw, so the person's own scrolling is never fought.
@@ -2217,15 +2251,28 @@ function bringIntoView(el: HTMLElement): void {
  * engine named, which takes the place of the schedule's next look, sooner or
  * later, read as every wait is (`protocol/retry.ts`): a 429's, thirty
  * seconds at most, and a 503's hint. 0, the schedule's own next look, for a
- * failure nobody answered or a server's error; null for a refusal no wait
- * changes: a 503 naming none, a node no wait repairs, or a refusal of the
- * look itself, which no look on a timer may repeat.
+ * failure nobody answered or a server's error (the card's own read a run's
+ * end waits on has a backoff for one, [lostWait]); null for a refusal no
+ * wait changes: a 503 naming none, a node no wait repairs, or a refusal of
+ * the look itself, which no look on a timer may repeat.
  */
 function lookAgainIn(err: unknown): number | null {
   if (!(err instanceof RestError)) return 0;
   if (err.status === 429) return throttledWaitMs(err.retryAfterSeconds) ?? 0;
   if (err.retryHint !== null) return retryAfterMs(err.retryHint);
   return err.unanswered || err.status < 400 || err.status >= 500 ? 0 : null;
+}
+
+/**
+ * How long the card waits to read the plan again after the `n`th failure in
+ * a row (0 the first) of its own read that nobody refused, while a run's end
+ * waits on it ([relost]): five seconds, the engine's own wait when it can
+ * say no better ([UNAVAILABLE_RETRY_MS]), doubling to thirty, this
+ * dashboard's ceiling on waiting for an engine to come back
+ * ([RETRY_AFTER_MAX_MS]).
+ */
+function lostWait(n: number): number {
+  return Math.min(UNAVAILABLE_RETRY_MS * 2 ** n, RETRY_AFTER_MAX_MS);
 }
 
 /**
