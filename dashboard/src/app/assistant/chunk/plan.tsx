@@ -2153,10 +2153,11 @@ interface Watcher {
  * round's last read or since does, back before a look or after
  * ([readWaitFrom]), and no more once a look answers `end`. PAUSED while the
  * panel is closed or the tab hidden, going on after a pause from its next
- * look, which a watch a refused check ended answers `end` again, checking
- * nothing; started again from the first look when the step changes or at the
- * person's Check now, told it is theirs (`pressed`), a look of the round
- * before counting for nothing; nothing at all for no watch.
+ * look (which a watch a refused check ended answers `end` again, checking
+ * nothing), or as a look still out comes back, never with a second; started
+ * again from the first look when the step changes or at the person's Check
+ * now, told it is theirs (`pressed`), a look of the round before counting
+ * for nothing; nothing at all for no watch.
  */
 function useWatch(
   watch: { plan: string; step: string } | null,
@@ -2184,10 +2185,11 @@ function useWatch(
     read.current = 0;
   }
   const retime = useRef<(() => void) | null>(null);
+  // THE LOOK OUT, by its round's key, and the schedule it comes back to.
+  const out = useRef<string | null>(null);
+  const back = useRef<((looked: Looked) => void) | null>(null);
   useEffect(() => {
     if (watch === null || !open || !visible) return;
-    let live = true;
-    let looking = false;
     let ended = false;
     let timer: number | undefined;
     /** The wait the engine named for a read sent with the round's last read or since, from now. */
@@ -2200,32 +2202,35 @@ function useWatch(
         () => {
           const now = pressed.current;
           pressed.current = false;
-          looking = true;
+          out.current = key;
           void lookRef.current(watch.step, now).then((looked) => {
-            looking = false;
+            if (out.current === key) out.current = null;
             if (at.current !== key) return;
             looks.current++;
             if (looked.read !== undefined) read.current = looked.read;
-            if (!live) return;
-            if (looked.next === "end") ended = true;
-            else next(named() ?? (looked.next > 0 ? looked.next : undefined));
+            back.current?.(looked);
           });
         },
         wait ?? watchDelay(looks.current),
       );
     };
+    back.current = (looked) => {
+      if (looked.next === "end") ended = true;
+      else next(named() ?? (looked.next > 0 ? looked.next : undefined));
+    };
     // A LOOK OUT IS TIMED AS IT COMES BACK, by the newest word whatever came
-    // back first, and an ended watch stays so. A round starts at once, and a
-    // pause goes on from the next look as the newest word times it.
+    // back first, one sent before a pause included, and an ended watch stays
+    // so. A round starts at once; a pause goes on from the next look as the
+    // newest word times it, or from the look still out as it comes back.
     retime.current = () => {
-      const wait = looking || ended ? undefined : named();
+      const wait = out.current === key || ended ? undefined : named();
       if (wait === undefined) return;
       window.clearTimeout(timer);
       next(wait);
     };
-    next(looks.current === 0 ? undefined : named());
+    if (out.current !== key) next(looks.current === 0 ? undefined : named());
     return () => {
-      live = false;
+      back.current = null;
       retime.current = null;
       window.clearTimeout(timer);
     };

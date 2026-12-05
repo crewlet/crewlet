@@ -5046,6 +5046,53 @@ test.each(["before", "after"] as const)(
   },
 );
 
+// A WATCH PAUSED WHILE ITS LOOK IS OUT SENDS NO SECOND ONE AS IT GOES ON: the
+// tab hidden and shown again while a look is out, its first or one the
+// engine's wait timed, reads nothing more, and that look times the next as
+// it comes back: 10 s after the first, 15 s after the second. Mutation: let
+// the watch going on look again whatever is out, and a second read goes at
+// once.
+test.each([
+  { look: "its first look", held: [2], next: 10_000 },
+  { look: "a look the engine's wait timed", held: [2, 3], next: 15_000 },
+])("a watch paused while $look is out reads once, and goes on as it comes back", async (row) => {
+  vi.useFakeTimers();
+  const reads = readsHeldOpen(() => watchPlan("next", "read"), row.held);
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const hidden = (yes: boolean) => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => (yes ? "hidden" : "visible"),
+    });
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+  };
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(watchPlan("next", "read"), true);
+    await wait(0);
+    if (row.held.length > 1) {
+      // THE FIRST LOOK REFUSED NAMING 5 S: the next goes once that wait is out.
+      await reads.settle(2, await engineRefusal(LATER_WORDS, 5));
+      await wait(5_000);
+    }
+    const out = row.held.at(-1)!;
+    expect(reads.sent()).toBe(out);
+    hidden(true);
+    hidden(false);
+    await wait(0);
+    expect(reads.sent()).toBe(out);
+    await reads.settle(out, null);
+    await wait(row.next - 1);
+    expect(reads.sent()).toBe(out);
+    await wait(1);
+    expect(reads.sent()).toBe(out + 1);
+  } finally {
+    Reflect.deleteProperty(document, "visibilityState");
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
 /** The setup plan the plan runner works, its key's hand-off under way. */
 const handOffNext = (): AssistantPlanCard => ({
   ...plan,
