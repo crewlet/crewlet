@@ -251,6 +251,20 @@
 //                                          polls are answered in turn, N of
 //                                          them: how many it asked, and the
 //                                          most in flight at once
+//   {"op":"relay_hold","answers":A,"breaks":B,"until":U}
+//                                          a relay on the probe's clock whose
+//                                          polls are answered A in turn, each
+//                                          {after, hold}: 200 after that many
+//                                          ms, of hub "probe" at its turn's
+//                                          level, stating hold as given, the
+//                                          rest never; its stand-in
+//                                          supervisor's link closed at each
+//                                          of B's times, each next one
+//                                          answering its hello at once; until
+//                                          U ms on: each poll's time and
+//                                          query, and every record the relay
+//                                          handed a supervisor, in order, each
+//                                          with its link and time
 // A person's control's (internal/browser/boxhelper/control), on the box's
 // config:
 //   {"op":"hold","call":C,"args":A}        C "new" makes a hold on the probe's
@@ -1236,6 +1250,61 @@ const commands = {
     clock.advance(2 * config.relay.parent_ms)
     await settledChains()
     return { stayed, gone, bye: told.find((m) => m.t === "bye")?.at ?? null }
+  },
+  async relay_hold({ answers, breaks, until }) {
+    const config = await readConfig(folder)
+    const start = clock.now()
+    const polls = []
+    const records = []
+    let links = 0
+    let current
+    // connect is the stand-in supervisor's side of each link the relay
+    // opens: each record kept whole, and the hello answered at once.
+    const connect = () => {
+      const link = ++links
+      const sock = new EventEmitter()
+      sock.destroyed = false
+      sock.write = (bytes) => {
+        const header = JSON.parse(bytes.subarray(4, 4 + bytes.readUInt32BE(0)).toString("utf8"))
+        records.push({ ...header, link, at: clock.now() - start })
+        return true
+      }
+      sock.destroy = () => {
+        if (sock.destroyed) return
+        sock.destroyed = true
+        sock.emit("close")
+      }
+      sock.end = (done) => {
+        sock.destroy()
+        done?.()
+      }
+      queueMicrotask(() => {
+        sock.emit("connect")
+        sock.emit("data", recordOf({ t: "hello", v: 1, helper: config.helper, boot: "0123456789abcdef", chromium: {} }))
+      })
+      current = sock
+      return sock
+    }
+    const request = (url) => {
+      const u = new URL(url)
+      if (u.pathname.split("/").pop() !== "poll") return never()
+      const turn = polls.length
+      polls.push({ at: clock.now() - start, query: u.search.slice(1) })
+      if (turn >= answers.length) return never()
+      const { after = 0, hold } = answers[turn]
+      const body = Buffer.from(JSON.stringify({ v: 1, hub: "probe", level: turn + 1, watch: { on: false, fps: 2 }, hold }))
+      return new Promise((resolve) => clock.setTimeout(() => resolve({ status: 200, body }), after))
+    }
+    const relay = new Relay({
+      config,
+      wiring: { url: "http://127.0.0.1:1/mcp/crewlet_rt1.probe/browser", job: "0a1b2c3d-0000-4000-8000-00000000000a" },
+      socket: path.join(folder, "relay.sock"),
+      io: { clock, log: () => {}, exit: () => {}, ppid: () => 4242, connect, request, random: Math.random },
+    })
+    for (const at of breaks ?? []) clock.setTimeout(() => current.destroy(), at)
+    relay.start()
+    await untilDone(() => clock.now() >= start + until)
+    return { polls, records }
   },
   async install({ folder, fail, abort }) {
     const pids = []

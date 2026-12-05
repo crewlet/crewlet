@@ -46,14 +46,15 @@
 // connection, since a box runs one job at a time and a hold outliving its job
 // would refuse the next; at the supervisor's stop; and once its time to live
 // passes unrestated, which is how a dead relay, an ended job or a silent seat
-// holder leaves it. A relay's bye or its connection's close ends nothing, and
-// the next hello restates it. An earlier epoch of the job is ignored, so a
-// stale hub cannot place an older lease's hold, and the same epoch is placed
-// again once its hold has gone, as a hub restates a lease it reads live
-// again. The state reports the hold, its job, epoch and phase, so the seat's
-// holder hears it arm and hold. Every timer is the supervisor's clock's: a box
-// paused under a hold lapses it as it resumes. The log names each hold by its
-// epoch and phase, and each end by why, never by words.
+// holder leaves it. A relay's bye or its connection's close ends nothing:
+// after its next hello the relay restates what is left of it
+// (internal/browser/boxhelper/live). An earlier epoch of the job is ignored,
+// so a stale hub cannot place an older lease's hold, and the same epoch is
+// placed again once its hold has gone, as a hub restates a lease it reads
+// live again. The state reports the hold, its job, epoch and phase, so the
+// seat's holder hears it arm and hold. Every timer is the supervisor's
+// clock's: a box paused under a hold lapses it as it resumes. The log names
+// each hold by its epoch and phase, and each end by why, never by words.
 //
 // # The box's claim, not a boundary
 //

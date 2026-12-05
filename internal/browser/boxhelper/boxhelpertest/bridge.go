@@ -69,6 +69,7 @@ type FakeBridge struct {
 	hub      string
 	level    int
 	watch    browser.Watch
+	hold     *browser.Hold
 	changed  chan struct{}
 	refuse   map[string]refusal
 	spoil    map[string]spoiling
@@ -209,7 +210,7 @@ func (b *FakeBridge) poll(w http.ResponseWriter, r *http.Request) {
 		}
 		b.mu.Lock()
 	}
-	answer := browser.PollAnswer{V: 1, Hub: b.hub, Level: b.level, Watch: b.watch}
+	answer := browser.PollAnswer{V: 1, Hub: b.hub, Level: b.level, Watch: b.watch, Hold: b.hold}
 	b.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(answer)
@@ -221,6 +222,28 @@ func (b *FakeBridge) Watch(on bool, fps int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.watch = browser.Watch{On: on, FPS: fps}
+	b.level++
+	close(b.changed)
+	b.changed = make(chan struct{})
+}
+
+// Place answers the held poll, and every later one, with hold, at a level
+// above the last, as a hub states a person's hold.
+func (b *FakeBridge) Place(hold browser.Hold) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.hold = &hold
+	b.level++
+	close(b.changed)
+	b.changed = make(chan struct{})
+}
+
+// Release answers the held poll, and every later one, with no hold, at a
+// level above the last, as a hub states a person's hold ended.
+func (b *FakeBridge) Release() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.hold = nil
 	b.level++
 	close(b.changed)
 	b.changed = make(chan struct{})

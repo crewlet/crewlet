@@ -2,9 +2,10 @@
 // reads its run's route from the wiring file, says its job's hello on
 // relay.sock, and carries the box's frames, state and check-ins to the run's
 // bridge, directly, holding one poll whose answer says whether anybody
-// watches. Each answer is read as the contract says: retried, dropped, or the
-// relay's end. It leaves on TERM within term_ms, once its parent script is
-// gone, or once the bridge says its token or its browser is gone.
+// watches and what hold of a person's the supervisor is to keep. Each answer
+// is read as the contract says: retried, dropped, or the relay's end. It
+// leaves on TERM within term_ms, once its parent script is gone, or once the
+// bridge says its token or its browser is gone.
 // internal/browser/boxhelper/live's package doc carries the argument.
 
 import fs from "node:fs"
@@ -149,6 +150,10 @@ export class Relay {
     this.watch = undefined
     this.toldWatch = undefined
     this.refusedRate = undefined
+    // held is the hold record of the newest answer, handed on with each one
+    // and restated after each hello, and heldAt when that answer came.
+    this.held = undefined
+    this.heldAt = undefined
     this.answering = false
     this.absentSince = io.clock.now()
     this.state = new Slot(this, "state")
@@ -203,12 +208,13 @@ export class Relay {
   }
 
   // linked is the supervisor's answer to the hello: the relay restates its
-  // watch, and the supervisor its state and check-in.
+  // watch and its hold, and the supervisor its state and check-in.
   linked() {
     this.linkAttempt = 0
     this.answering = true
     this.toldWatch = undefined
     if (this.watch !== undefined) this.tellWatch(this.watch)
+    this.tellHold()
   }
 
   // unlinked is the supervisor's socket gone: the relay reports none
@@ -273,7 +279,7 @@ export class Relay {
   }
 
   // pollAnswer takes a poll's 200, or answers undefined for one it cannot
-  // read.
+  // read: its hold, too, is handed on, after its watch.
   pollAnswer(body) {
     let a
     try {
@@ -282,8 +288,9 @@ export class Relay {
       return undefined
     }
     const w = a?.watch
+    const held = isObject(a) ? this.holdOf(a.hold) : undefined
     if (!isObject(a) || typeof a.hub !== "string" || !Number.isInteger(a.level) || a.level < 0 || !isObject(w) ||
-      typeof w.on !== "boolean" || !Number.isInteger(w.fps)) {
+      typeof w.on !== "boolean" || !Number.isInteger(w.fps) || held === undefined) {
       return undefined
     }
     const newHub = a.hub !== this.hub
@@ -298,11 +305,39 @@ export class Relay {
       this.watch = watch
       if (this.toldWatch?.on !== watch.on || this.toldWatch?.fps !== watch.fps) this.tellWatch(watch)
     }
+    this.held = held
+    this.heldAt = this.clock.now()
+    this.tellHold()
     if (newHub) {
       this.state.restate()
       this.checkin.restate()
     }
     return a
+  }
+
+  // holdOf is the record an answer's hold is handed on as: the hold, or a
+  // hold of epoch 0 where the answer states none, as a hub of an older build
+  // states none; undefined for one that is no hold of this relay's job,
+  // which leaves the answer unread. The supervisor holds it to its bounds.
+  holdOf(hold) {
+    if (hold === undefined || hold === null) return { t: "hold", v: VERSION, epoch: 0 }
+    if (!isObject(hold) || hold.job !== this.wiring.job) return undefined
+    const { job, epoch, ttl_ms, refusal, cut, lost } = hold
+    return { t: "hold", v: VERSION, job, epoch, ttl_ms, refusal, cut, lost }
+  }
+
+  // tellHold hands the supervisor the newest hold, once it has answered the
+  // hello: a link not yet answered is told after it is. Its time to live is
+  // what is left of the answer's since it came (a clock set back takes none
+  // off), and with none left it is not told: restated after a hello, a hold
+  // lives no longer than its hub said. One whose time to live is no positive
+  // integer goes as it came, for the supervisor to refuse.
+  tellHold() {
+    if (this.held === undefined || this.link?.hello !== true) return
+    const ttl = this.held.ttl_ms
+    if (!Number.isInteger(ttl) || ttl < 1) return void this.link.send(this.held)
+    const left = ttl - Math.max(0, this.clock.now() - this.heldAt)
+    if (left > 0) this.link.send({ ...this.held, ttl_ms: left })
   }
 
   // postFrame posts a frame the supervisor sent on link, its header the

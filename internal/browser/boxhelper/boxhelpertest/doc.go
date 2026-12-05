@@ -145,6 +145,12 @@
 // sh that waits for it, its pid and its parent's in hand to TERM the one or
 // kill the other; [Box.StandIn] plays the supervisor's side of relay.sock.
 //
+// # A person's hold
+//
+// A case places a person's hold through the fake bridge and lets it go
+// ([FakeBridge.Place], [FakeBridge.Release]), each answering the held poll and
+// every later one at a level above, as a hub states a hold and its end.
+//
 // # What a dead test binary leaves
 //
 // A home outlives a test binary that dies before its cases' cleanup runs,

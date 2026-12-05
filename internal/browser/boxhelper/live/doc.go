@@ -175,8 +175,14 @@
 // It says its job's hello on relay.sock. Refused as another helper's, it
 // exits 69, which no retry in its job changes; on any other refusal, or a
 // socket absent or closed, it connects again at the retry's pace, and
-// meanwhile posts a check-in of its own saying no supervisor answers. After
-// each hello it restates its watch.
+// meanwhile posts a check-in of its own saying no supervisor answers. It
+// hands its supervisor each poll answer's hold after its watch, which
+// renews it: the hold as the answer states it, or a hold of epoch 0 where it
+// states none, as a hub of an older build states none; an answer whose hold
+// names another job is unread. After each hello it restates its watch and the
+// newest hold, for what is left of its time to live since its answer came, and
+// not at all once none is: a box whose relay reconnects holds no longer than
+// its hub said.
 //
 // It reaches the bridge directly, through HTTP agents of its own that no proxy
 // variable reaches, as the harness does. A request ends at the first of its
@@ -214,8 +220,9 @@
 // relay's run as its job's script starts it against a stand-in bridge and
 // supervisor (boxhelpertest.FakeBridge, Box.Relay, Box.StandIn). The screen's
 // pacing, the table, the state's fitting, the ids and the relay's retries,
-// gaps, TERM and parent check run on the probe's clock, as does the screen
-// once a relay's connection closes, through the live view's own relay.sock:
-// with the relay gone, nothing reaches relay.sock for a real browser's case
-// to read. No Go text names a DevTools method (internal/browser).
+// gaps, TERM, parent check and restated holds run on the probe's clock, as
+// does the screen once a relay's connection closes, through the live view's
+// own relay.sock: with the relay gone, nothing reaches relay.sock for a real
+// browser's case to read. No Go text names a DevTools method
+// (internal/browser).
 package live
