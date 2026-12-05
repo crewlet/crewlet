@@ -349,8 +349,8 @@ export function BrowserPanel({ watch, agent }: { watch: BrowserWatch; agent: str
   const label = panelLabel(agent);
 
   // FOCUS NEVER FALLS OUT OF THE PANEL. What last took focus in it (`held`,
-  // kept while the window is behind) that a commit took away hands focus to
-  // the control in its place, else to the panel.
+  // kept while the window is behind) that a commit took away, or left unable
+  // to hold it, hands focus to the control in its place, else to the panel.
   const root = useRef<HTMLElement | null>(null);
   const control = useRef<HTMLButtonElement | null>(null);
   const pressed = useRef<HTMLButtonElement | null>(null);

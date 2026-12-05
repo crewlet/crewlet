@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, type FocusEvent } from "react";
+import { useEffect, useId, useMemo, useReducer, useRef, type FocusEvent } from "react";
 
 /**
  * The props of an element that takes the focus when the control that held it
@@ -36,38 +36,69 @@ export function useFocusLanding(active: boolean): FocusLanding {
 export interface KeptFocus {
   /** For the container: what takes focus in it is kept. */
   onFocus: (event: FocusEvent) => void;
-  /** For the container: a move off it within the page forgets what it kept ([movedOff]). */
+  /**
+   * For the container: a move off it within the page forgets what it kept
+   * ([movedOff]); the browser letting go of what can no longer hold focus
+   * ([holdsFocus]) draws the container again, for [gone] to say so.
+   */
   onBlur: (event: FocusEvent) => void;
-  /** Whether a commit took away what it kept, which it then forgets. */
+  /** Whether what it kept lost focus with no move of the person's, which it then forgets. */
   gone: () => boolean;
 }
 
 /**
- * What last took focus in a container, for a control a commit takes away
- * while it holds focus, which the browser drops on the page: once [gone]
- * says so and focus is on the page ([focusOnPage]), the container lands it
- * where it belongs. A dialog it opens is portalled out, and keeps focus its
- * own way.
+ * What last took focus in a container, for a control a commit takes away, or
+ * leaves in place unable to hold focus, which the browser drops on the page:
+ * once [gone] says so and focus is on the page ([focusOnPage]), the container
+ * lands it where it belongs. A NODE KEPT IN PLACE LOSES FOCUS TOO: one a
+ * commit strips of its tabindex is blurred inside the commit, where React
+ * dispatches no event, so [gone] asks whether it still holds focus, never
+ * only whether it is in the document; one a commit hides, disables or makes
+ * inert is blurred a frame later, and [onBlur] draws the container again for
+ * it. A dialog it opens is portalled out, and keeps focus its own way.
  */
 export function useKeptFocus(): KeptFocus {
   const kept = useRef<Element | null>(null);
+  const [, drawAgain] = useReducer((n: number) => n + 1, 0);
   return useMemo<KeptFocus>(
     () => ({
       onFocus: (event) => {
         kept.current = event.currentTarget.contains(event.target) ? event.target : null;
       },
       onBlur: (event) => {
-        if (movedOff(event)) kept.current = null;
+        if (!movedOff(event)) return;
+        if (holdsFocus(event.target)) kept.current = null;
+        else drawAgain();
       },
       gone: () => {
         const was = kept.current;
-        if (was === null || was.isConnected) return false;
+        if (was === null || (was.isConnected && document.activeElement === was)) return false;
         kept.current = null;
         return true;
       },
     }),
     [],
   );
+}
+
+/**
+ * Whether `el` can still hold focus: in the document and drawn, neither
+ * disabled nor inert, and focusable at all, natively or by a tabindex of its
+ * own. A person moving off one leaves it able to; the browser blurs one
+ * that no longer is.
+ */
+function holdsFocus(el: Element): boolean {
+  if (!el.isConnected || el.closest("[hidden],[inert]") !== null || el.matches(":disabled")) {
+    return false;
+  }
+  // jsdom lays nothing out, and has no `checkVisibility`.
+  if (
+    typeof el.checkVisibility === "function" &&
+    !el.checkVisibility({ visibilityProperty: true })
+  ) {
+    return false;
+  }
+  return el.hasAttribute("tabindex") || (el as HTMLElement).tabIndex >= 0;
 }
 
 /**

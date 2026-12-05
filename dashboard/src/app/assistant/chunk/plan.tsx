@@ -1663,12 +1663,13 @@ export function Plan({
   }, [currentId]);
 
   // FOCUS NEVER FALLS TO THE PAGE from the card. What last took focus in it
-  // (`focused`, kept while the window is behind) that a commit took away hands
-  // focus to the step under way, else to the plan's title, a reading position
-  // with no ring: a pressed choice, Continue or Try again, a held step's Check
-  // now once a read is answered, a step read done, Stop plan. A press whose
-  // landing is elsewhere names it (`focusTo`), read once, on the render its
-  // press brought, so none is left to take focus later.
+  // (`focused`, kept while the window is behind) that a commit took away, or
+  // left in place unable to hold it, hands focus to the step under way, else
+  // to the plan's title, a reading position with no ring: a pressed choice,
+  // Continue or Try again, a held step's Check now once a read is answered, a
+  // step read done, whose content stays to draw its words with no focus stop,
+  // Stop plan. A press whose landing is elsewhere names it (`focusTo`), read
+  // once, on the render its press brought, so none is left to take focus later.
   const head = useRef<HTMLDivElement>(null);
   const focused = useKeptFocus();
   useLayoutEffect(() => {
