@@ -100,6 +100,7 @@ import { OutsideCard } from "./outside.tsx";
 import { saveHeldKey } from "./saveKey.ts";
 import { accessApi, refusalWords } from "~/lib/seatAccess/api.ts";
 import {
+  answeredAfter,
   arm,
   busyOf,
   checkedHere,
@@ -111,6 +112,8 @@ import {
   guideAct,
   isOneShot,
   leftAuto,
+  nextSend,
+  noteAnswered,
   noteBusy,
   noteChecked,
   noteFailed,
@@ -123,6 +126,8 @@ import {
   PREPARE_AGAIN,
   proceededAt,
   proceededOn,
+  readHeldOn,
+  readRefused,
   rearm,
   savedHere,
   sawDone,
@@ -508,11 +513,6 @@ export function Plan({
   // A WATCH A REFUSAL STOPPED looks again at the person's Check now, which
   // starts it again from its first look ([useWatch]).
   const [watchRound, setWatchRound] = useState(0);
-  // A READ OF THE PLAN REFUSED WITH NO WAIT holds the looks of the watch that
-  // read it, its step saying why in the engine's words, until the engine
-  // answers again ([take]), as every poll here is held ([lookAgainIn]).
-  const readHeld = useRef<{ step: string; said: string } | null>(null);
-  const [heldRead, setHeldRead] = useState("");
   // WHERE FOCUS GOES once a press's button leaves: the step under way after a
   // choice, Continue or Try again; the recorded way after Change; Change
   // after a press on the way already recorded.
@@ -551,11 +551,11 @@ export function Plan({
 
   // ONE PLAN AS IT STANDS: the engine counts each move on the plan's
   // version, and an answer is drawn only after every one drawn, by version and
-  // then by when its request was sent, so a read or a check in flight never
-  // draws back a plan a Stop or a switch moved on, even at the same version.
-  const sent = useRef(0);
+  // then by when its request was sent (the page view's order, [nextSend]), so
+  // a read or a check in flight never draws back a plan a Stop or a switch
+  // moved on, even at the same version.
   const shown = useRef({ version: card.version ?? 0, sent: 0, plan: card, phase: phaseOf(card) });
-  const send = () => ++sent.current;
+  const send = nextSend;
   const draw = useCallback((next: AssistantPlanCard, at: number) => {
     const version = next.version ?? 0;
     const drawn = shown.current;
@@ -614,16 +614,9 @@ export function Plan({
   };
   const take = useCallback(
     (next: AssistantPlanCard, at: number, pace = false): Promise<void> => {
-      // THE ENGINE ANSWERED, so a hold a read refused with no wait put on a
-      // watch's looks goes, and so do its words ([readHeld]).
-      const held = readHeld.current;
-      if (held !== null) {
-        readHeld.current = null;
-        setHeldRead("");
-        if (failedOf(next.plan_id, held.step) === held.said) {
-          noteFailed(next.plan_id, held.step, null);
-        }
-      }
+      // THE ENGINE ANSWERED, waiting to be drawn or not: a hold a read sent
+      // before this request put on a watch goes, with its words ([noteAnswered]).
+      noteAnswered(next.plan_id, at);
       if (
         !pace ||
         !paced.current ||
@@ -660,21 +653,6 @@ export function Plan({
       // on the next change or focus.
     }
   }, [cardId, take]);
-
-  /**
-   * Hold the looks of the watch on `step`, whose read of the plan the engine
-   * refused with no wait, saying why in `said` ([readHeld]); a hold an
-   * earlier step's read put on goes, with its words.
-   */
-  function holdReads(step: string, said: string) {
-    const was = readHeld.current;
-    if (was !== null && was.step !== step && failedOf(plan.plan_id, was.step) === was.said) {
-      noteFailed(plan.plan_id, was.step, null);
-    }
-    readHeld.current = { step, said };
-    setHeldRead(step);
-    noteFailed(plan.plan_id, step, said);
-  }
 
   useEffect(() => {
     alive.current = true;
@@ -1520,19 +1498,23 @@ export function Plan({
       // A WATCH HAS AN EXIT: timed from its first look in this page view.
       if (timed && current) noteWatching(plan.plan_id, watchKey(current), Date.now());
       if (confirming) {
-        // HELD, A LOOK ASKS NOTHING until the engine answers again ([readHeld]).
-        if (readHeld.current?.step === step) return 0;
+        // HELD, A LOOK ASKS NOTHING until the engine answers a read sent
+        // after the one it refused, from any card of the plan ([readRefused]).
+        if (readHeldOn(plan.plan_id, step)) return 0;
         if (rereads && claimReread(plan.plan_id, step, current.run!.turn_id))
           await confirmSeat(step);
         // THE READ IS HELD TO THE ENGINE'S WAIT as a check is ([lookAgainIn]):
-        // a refusal no wait changes holds the looks, and the step says why.
+        // a refusal no wait changes holds the looks, the step saying why, one
+        // naming a wait lifts that hold, and either is weighed by when its
+        // read was sent, never by when it came back.
         const at = send();
         let wait: number | null = 0;
         try {
           await take(await call("GET /assistant/cards/{id}/plan", null, { id: cardId }), at, true);
         } catch (err) {
           wait = lookAgainIn(err);
-          if (wait === null && alive.current) holdReads(step, refusalText(err));
+          if (wait !== 0)
+            readRefused(plan.plan_id, step, at, wait === null ? refusalText(err) : null);
         }
         if (alive.current) {
           setConfirmed((was) => ({ step, looks: was.step === step ? was.looks + 1 : 1 }));
@@ -1563,10 +1545,12 @@ export function Plan({
         // step says in the engine's words until a look is made again, and
         // reads the plan again as it stands: a 503 naming no wait, or a
         // refusal of the move itself (a plan stopped, a step gone, a check
-        // its reader may not make). A check inside the engine's gap is a
-        // 429's wait.
+        // its reader may not make). One of a check sent before a request the
+        // engine already answered is stale, and the watch goes on. A check
+        // inside the engine's gap is a 429's wait.
         const wait = lookAgainIn(err);
         if (wait !== null) return wait;
+        if (answeredAfter(plan.plan_id, at)) return 0;
         noteFailed(plan.plan_id, step, refusalText(err));
         void reload();
         return "end";
@@ -1718,7 +1702,7 @@ export function Plan({
       checking: local?.step === s.id && local.state === "checking",
       wayOut: confirmed.step === s.id && watchedLong(confirmed.looks),
       failed,
-      readHeld: heldRead === s.id,
+      readHeld: readHeldOn(plan.plan_id, s.id),
       held: waits(s) || sawMarkOn(plan.plan_id, s.id),
       changed: waits(s) ? changedAfter(plan, s.id) : undefined,
       elsewhere,
@@ -2084,7 +2068,7 @@ interface StepRunner {
   wayOut: boolean;
   /** Why its last action on the step did not finish. */
   failed: string | undefined;
-  /** Its watch's reads of the plan wait on the engine, which refused one with no wait. */
+  /** Its watch's reads of the plan wait on the engine, which refused one with no wait, said in `failed` ([readRefused]). */
   readHeld: boolean;
   /** The step waits for the person's press on it (a revision or Ask Crewlet's reopen). */
   held: boolean;

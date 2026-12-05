@@ -11,6 +11,7 @@ import {
 } from "~/contract/assistant.ts";
 import type { HandedFile } from "~/lib/desktop/handoff.ts";
 import {
+  answeredAfter,
   arm,
   armed,
   checkedHere,
@@ -21,6 +22,8 @@ import {
   guideAct,
   leftAuto,
   mayRun,
+  nextSend,
+  noteAnswered,
   noteChecked,
   noteFailed,
   noteSaved,
@@ -28,6 +31,8 @@ import {
   onRevision,
   onRunner,
   proceededOn,
+  readHeldOn,
+  readRefused,
   rearm,
   reloadRunnerForTest,
   resetRunnerForTest,
@@ -330,6 +335,62 @@ test("a step's action runs once, and again only at a press of the person's for t
   expect(claim("p1", "s", false)).toBe(true);
   expect(claim("p1", "t", false)).toBe(true);
   expect(claim("p2", "s", false)).toBe(false);
+});
+
+// A READ THE ENGINE REFUSED WITH NO WAIT HOLDS ITS STEP'S WATCH WHILE ITS
+// WORDS STAND, WEIGHED BY WHEN IT WAS SENT: an answer to a request sent after
+// it lifts the hold and its words, one sent before it does not; a refusal of
+// a read sent before an answer already taken, or before the hold's own, is
+// stale; a refusal naming a wait lifts the hold; other words on the step, a
+// press asking for it, its claim and a new page view take the hold with
+// them; and the send order is the page view's, whatever card sent. Mutation:
+// lift on any answer, hold on a stale refusal, or keep a hold its words no
+// longer stand for, and this fails.
+test("a read refused with no wait holds its step's watch until a read sent after it is answered", () => {
+  const [first, second, third, fourth] = [nextSend(), nextSend(), nextSend(), nextSend()];
+  expect(first < second && second < third && third < fourth).toBe(true);
+  readRefused("p1", "s", third, "This node cannot read the plan now.");
+  expect(readHeldOn("p1", "s")).toBe(true);
+  expect(failedOf("p1", "s")).toBe("This node cannot read the plan now.");
+  noteAnswered("p1", first);
+  expect(readHeldOn("p1", "s")).toBe(true);
+  expect(answeredAfter("p1", first)).toBe(false);
+  // A REFUSAL OF A READ SENT BEFORE THE HOLD'S takes nothing from it.
+  readRefused("p1", "s", second, "Older words.");
+  readRefused("p1", "s", second, null);
+  expect(readHeldOn("p1", "s")).toBe(true);
+  expect(failedOf("p1", "s")).toBe("This node cannot read the plan now.");
+  noteAnswered("p1", fourth);
+  expect(readHeldOn("p1", "s")).toBe(false);
+  expect(failedOf("p1", "s")).toBeUndefined();
+  expect(answeredAfter("p1", third)).toBe(true);
+  // STALE: sent before the answer already taken.
+  readRefused("p1", "s", third, "Stale words.");
+  expect(readHeldOn("p1", "s")).toBe(false);
+  expect(failedOf("p1", "s")).toBeUndefined();
+  // A WAIT NAMED lifts a hold, and holds nothing where none stood.
+  readRefused("p1", "s", nextSend(), "Held.");
+  readRefused("p1", "s", nextSend(), null);
+  expect(readHeldOn("p1", "s")).toBe(false);
+  expect(failedOf("p1", "s")).toBeUndefined();
+  noteFailed("p1", "s", "An act's words.");
+  readRefused("p1", "s", nextSend(), null);
+  expect(failedOf("p1", "s")).toBe("An act's words.");
+  // OTHER WORDS, A PRESS, A CLAIM AND A NEW PAGE VIEW each take the hold.
+  readRefused("p1", "s", nextSend(), "Held.");
+  noteFailed("p1", "s", "Other words.");
+  expect(readHeldOn("p1", "s")).toBe(false);
+  readRefused("p1", "s", nextSend(), "Held.");
+  arm("p1", { own: ["s"] });
+  expect(readHeldOn("p1", "s")).toBe(false);
+  expect(failedOf("p1", "s")).toBeUndefined();
+  readRefused("p1", "s", nextSend(), "Held.");
+  expect(claim("p1", "s", false)).toBe(true);
+  expect(readHeldOn("p1", "s")).toBe(false);
+  readRefused("p1", "s", nextSend(), "Held.");
+  resetRunnerForTest();
+  expect(readHeldOn("p1", "s")).toBe(false);
+  expect(failedOf("p1", "s")).toBeUndefined();
 });
 
 // A PLAN THAT LEFT LET ASK CREWLET DO IT FORGETS THE PRESS: once this view

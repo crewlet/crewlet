@@ -4522,6 +4522,186 @@ test("a watch that reads the plan follows the engine's wait, and a read refused 
   }
 });
 
+/** What a watched step says while Crewlet looks at it again on its own. */
+const CHECKS_AGAIN = "Crewlet checks again on its own until this is done.";
+
+/** The engine's refusal of a plan read or a check, in `message`, naming `wait` seconds or none. */
+async function engineRefusal(message: string, wait: number | null = null) {
+  const { RestError } = await import("~/protocol/rest.ts");
+  return new RestError(503, { error: "unavailable", message }, wait, true);
+}
+
+// A HOLD IS THE PLAN'S, NOT ONE CARD'S: a read the engine refused with no
+// wait holds the watch's looks, its step saying why, across Ask Crewlet
+// closed and opened again, so the card drawn again reads nothing on the
+// schedule and never says it checks again until a read of its own is
+// answered, which lifts the hold and its words. Mutation: keep the hold in
+// the card, or lift it on no answer, and this fails.
+test.each([
+  ["its first read is answered", true],
+  ["the tab is come back to, its first read refused too", false],
+] as const)(
+  "a held read outlasts its card, and the card drawn again lifts it once %s",
+  async (_, answered) => {
+    vi.useFakeTimers();
+    const words = "This node cannot read the plan now.";
+    // THE FIRST CARD'S READ IS ANSWERED and its watch's refused; the card drawn
+    // again's own first read as the row says; every read after them answered.
+    const outcomes = [
+      null,
+      await engineRefusal(words),
+      answered ? null : await engineRefusal(words),
+    ];
+    call.mockImplementation(async (route: string) => {
+      const refusal = route === "GET /assistant/cards/{id}/plan" && outcomes.shift();
+      if (refusal) throw refusal;
+      return watchPlan("next", "read");
+    });
+    const reads = () =>
+      call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const step = () => stepItem("The reader works");
+    try {
+      installDesktop(["browser.begin"]);
+      drawOpen(watchPlan("next", "read"), true);
+      await wait(0);
+      expect(reads()).toBe(2);
+      expect(within(step()).getByText(words)).toBeTruthy();
+      // ASK CREWLET CLOSED AND OPENED AGAIN: its card is drawn anew.
+      cleanup();
+      drawOpen(watchPlan("next", "read"), true);
+      await wait(0);
+      if (!answered) {
+        // STILL HELD: the words stand, and nothing reads on the schedule.
+        expect(reads()).toBe(3);
+        expect(within(step()).getByText(words)).toBeTruthy();
+        expect(within(step()).queryByText(CHECKS_AGAIN)).toBeNull();
+        await wait(300_000);
+        expect(reads()).toBe(3);
+        act(() => void window.dispatchEvent(new Event("focus")));
+        await wait(0);
+        expect(reads()).toBe(4);
+      }
+      // ANSWERED: the words go, and the watch reads on its schedule again.
+      expect(within(step()).queryByText(words)).toBeNull();
+      expect(within(step()).getByText(CHECKS_AGAIN)).toBeTruthy();
+      const read = reads();
+      await wait(60_000);
+      expect(reads()).toBeGreaterThan(read);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+// A REFUSAL IS WEIGHED BY WHEN ITS REQUEST WAS SENT, as every answer is drawn:
+// one of a request sent before a read the engine already answered is stale
+// and changes nothing, so a watch's read refused with no wait after a later
+// read was answered holds nothing, and a check refused so ends nothing; the
+// step goes on saying it checks again, and is looked at on its schedule.
+// Mutation: hold the reads, or end the watch, on a refusal whatever was sent
+// after it, and this fails.
+test.each(["read", "check"] as const)(
+  "a %s refused after a later read was answered changes nothing",
+  async (how) => {
+    vi.useFakeTimers();
+    const words =
+      how === "read"
+        ? "This node cannot read the plan now."
+        : "This node cannot record a check now.";
+    const refusal = await engineRefusal(words);
+    const route =
+      how === "read" ? "GET /assistant/cards/{id}/plan" : "POST /assistant/cards/{id}/plan/check";
+    // THE WATCH'S FIRST LOOK IS OUT until the test refuses it: the plan's
+    // second read, or its first check.
+    let refuse: ((err: unknown) => void) | null = null;
+    let sent = 0;
+    call.mockImplementation((r: string) => {
+      if (r === route && ++sent === (how === "read" ? 2 : 1)) {
+        return new Promise((_, reject) => {
+          refuse = reject;
+        });
+      }
+      return Promise.resolve(watchPlan("next", how));
+    });
+    const looks = () => call.mock.calls.filter(([r]) => r === route).length;
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const step = () => stepItem("The reader works");
+    try {
+      installDesktop(["browser.begin"]);
+      drawOpen(watchPlan("next", how), true);
+      await wait(0);
+      expect(refuse).not.toBeNull();
+      // THE PERSON BACK IN THE TAB: a read sent after the look's is answered first.
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(0);
+      await act(async () => refuse!(refusal));
+      await wait(700);
+      expect(within(step()).queryByText(words)).toBeNull();
+      expect(within(step()).getByText(CHECKS_AGAIN)).toBeTruthy();
+      const looked = looks();
+      await wait(10_000);
+      expect(looks()).toBe(looked + 1);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+// AN ANSWER TO A REQUEST SENT BEFORE A REFUSAL TAKES NOTHING BACK: the card's
+// first read answered only after the watch's read, or its check, was refused
+// with no wait leaves the hold, or the watch's end, and the step's words as
+// they are, and nothing is looked at on the schedule. Mutation: lift the
+// hold on any answer, whenever its read was sent, and this fails.
+test.each(["read", "check"] as const)(
+  "the card's first read answered after a %s was refused takes nothing back",
+  async (how) => {
+    vi.useFakeTimers();
+    const words =
+      how === "read"
+        ? "This node cannot read the plan now."
+        : "This node cannot record a check now.";
+    const refusal = await engineRefusal(words);
+    const route =
+      how === "read" ? "GET /assistant/cards/{id}/plan" : "POST /assistant/cards/{id}/plan/check";
+    // THE CARD'S FIRST READ IS OUT until the test answers it; the watch's
+    // first look is refused with no wait.
+    let answer: ((p: AssistantPlanCard) => void) | null = null;
+    let reads = 0;
+    let looked = 0;
+    call.mockImplementation((r: string) => {
+      if (r === "GET /assistant/cards/{id}/plan" && ++reads === 1) {
+        return new Promise((resolve) => {
+          answer = resolve;
+        });
+      }
+      if (r === route && ++looked === 1) return Promise.reject(refusal);
+      return Promise.resolve(watchPlan("next", how));
+    });
+    const looks = () => call.mock.calls.filter(([r]) => r === route).length;
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const step = () => stepItem("The reader works");
+    try {
+      installDesktop(["browser.begin"]);
+      drawOpen(watchPlan("next", how), true);
+      await wait(0);
+      expect(within(step()).getByText(words)).toBeTruthy();
+      await act(async () => answer!(watchPlan("next", how)));
+      await wait(700);
+      expect(within(step()).getByText(words)).toBeTruthy();
+      expect(within(step()).queryByText(CHECKS_AGAIN)).toBeNull();
+      const before = looks();
+      await wait(300_000);
+      expect(looks()).toBe(before);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
 // FOCUS AND WORDS FOLLOW THE RUNNER: once a way is chosen focus lands on the
 // step under way, in either way, and after Try again on the step it picked
 // up; what the runner starts is said aloud. Mutation: leave focus where the

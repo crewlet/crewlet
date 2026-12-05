@@ -439,8 +439,10 @@ interface Runs {
   marked: Set<string>;
   /** The steps last seen done, null before the plan was first seen. */
   seen: Set<string> | null;
-  /** Why a step's last action did not finish, by step. */
-  failed: Map<string, string>;
+  /** Why a step's last action did not finish, by step ([Failed]). */
+  failed: Map<string, Failed>;
+  /** The latest place in the send order ([nextSend]) of a request of the plan's the engine answered. */
+  answered: number;
   /** What the runner is doing on a step now ("Saving the key"), by step. */
   busy: Map<string, string>;
   /** When this view started watching each step, by [watchKey]. */
@@ -451,12 +453,34 @@ interface Runs {
   presses: Map<string, number> | null;
 }
 
+/**
+ * Why a step's last action did not finish, in the words the step says. A
+ * read of the plan the engine refused with no wait holds the reads of the
+ * step's watch while its words stand (`read`, the place that read was sent
+ * at), so a hold is never silent and never outlives its words ([readRefused]).
+ */
+interface Failed {
+  said: string;
+  read?: number;
+}
+
 const ranKey = (step: string, round: string) => `${step}\u0000${round}`;
 
 const plans = new Map<string, Runs>();
 const listeners = new Set<() => void>();
 /** A count of changes, which a render reads to know to draw again. */
 let version = 0;
+/**
+ * The page view's send order: every request a plan card sends takes the next
+ * place, so an answer or a refusal is weighed by when it was sent, never by
+ * when it came back, across a card drawn again too ([noteAnswered]).
+ */
+let sends = 0;
+
+/** The next place in the page view's send order. */
+export function nextSend(): number {
+  return ++sends;
+}
 
 function runsOf(plan: string): Runs {
   let r = plans.get(plan);
@@ -472,6 +496,7 @@ function runsOf(plan: string): Runs {
       marked: new Set(),
       seen: null,
       failed: new Map(),
+      answered: 0,
       busy: new Map(),
       watching: new Map(),
       checked: new Set(),
@@ -703,17 +728,61 @@ export function checkedHere(plan: string, step: string): boolean {
   return plans.get(plan)?.checked.has(step) ?? false;
 }
 
-/** Say why `step`'s action did not finish; null clears it. */
+/** Say why `step`'s action did not finish; null clears it, and a hold its words stood for. */
 export function noteFailed(plan: string, step: string, said: string | null): void {
   const r = runsOf(plan);
   if (said === null) r.failed.delete(step);
-  else r.failed.set(step, said);
+  else r.failed.set(step, { said });
   changed();
 }
 
 /** Why `step`'s last action did not finish, or undefined. */
 export function failedOf(plan: string, step: string): string | undefined {
-  return plans.get(plan)?.failed.get(step);
+  return plans.get(plan)?.failed.get(step)?.said;
+}
+
+/**
+ * The engine refused the read of the plan that `step`'s watch sent `at`
+ * ([nextSend]). `said`, the words of a refusal no wait changes, holds the
+ * watch's reads while they stand on the step; null, a refusal naming a wait,
+ * lifts such a hold. A refusal of a read sent before the latest one the
+ * engine answered, or before the hold's own, is stale and changes nothing.
+ */
+export function readRefused(plan: string, step: string, at: number, said: string | null): void {
+  const r = runsOf(plan);
+  const was = r.failed.get(step);
+  if (at <= r.answered || at <= (was?.read ?? 0)) return;
+  if (said !== null) r.failed.set(step, { said, read: at });
+  else if (was?.read !== undefined) r.failed.delete(step);
+  else return;
+  changed();
+}
+
+/**
+ * The engine answered a request of `plan`'s sent `at` ([nextSend]): a hold a
+ * read sent before it put on a watch goes, with its words ([readRefused]).
+ */
+export function noteAnswered(plan: string, at: number): void {
+  const r = runsOf(plan);
+  r.answered = Math.max(r.answered, at);
+  let lifted = false;
+  for (const [step, failed] of r.failed) {
+    if (failed.read !== undefined && failed.read < at) {
+      r.failed.delete(step);
+      lifted = true;
+    }
+  }
+  if (lifted) changed();
+}
+
+/** Whether the engine answered a request of `plan`'s sent after `at` ([noteAnswered]). */
+export function answeredAfter(plan: string, at: number): boolean {
+  return (plans.get(plan)?.answered ?? 0) > at;
+}
+
+/** Whether `step`'s watch reads nothing on its own: the engine refused its read with no wait ([readRefused]). */
+export function readHeldOn(plan: string, step: string): boolean {
+  return plans.get(plan)?.failed.get(step)?.read !== undefined;
 }
 
 /** Say what the runner does on `step` now; null when it is done with it. */
