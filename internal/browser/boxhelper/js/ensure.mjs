@@ -245,6 +245,7 @@ class Run {
       frames: this.config.frames,
       state: this.config.state,
       relay: { header_bytes: this.config.relay.header_bytes },
+      control: this.config.control,
     }
     const env = { ...this.childEnv }
     if (choice.route === "channel" && choice.browsers_path !== undefined) env.PLAYWRIGHT_BROWSERS_PATH = choice.browsers_path

@@ -90,6 +90,12 @@ const (
 	// five minutes without input, so a browser held from a forgotten tab
 	// comes back to its agent.
 	IdleLimit = 5 * time.Minute
+	// MaxHoldWordsBytes bounds each of a hold's sentences, in UTF-8 bytes:
+	// eight times the 512 the engine's longest stays under (a stopped call's,
+	// naming the holder twice, at a seat handle's width). A hold whose three
+	// run to it, escaped at their worst at six bytes a byte, takes 73,848 of
+	// relay.sock's 81,920 header bytes, so its record crosses whole.
+	MaxHoldWordsBytes = 4 << 10
 )
 
 // JPEGHeaderBytes is how far into a frame image/jpeg reads its header, here

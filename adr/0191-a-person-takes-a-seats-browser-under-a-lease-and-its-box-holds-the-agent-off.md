@@ -12,6 +12,11 @@
   - `internal/browser/screen.TestAHubAnswersNoPollBeforeItsJobsControlHasRead`
   - `internal/browser/screen.TestAHubWithoutAControlServesItsScreenAndNoControl`
   - `internal/engine.TestANodeFollowsItsSeatsBrowsersControlOnlyWhereItsStoreOffersTheClass`
+  - `internal/browser/boxhelper/control.TestABrowserCallDuringAHoldIsRefusedInTheEnginesWords`
+  - `internal/browser/boxhelper/control.TestATakeIsArmedOnlyOnceTheModelsRunningCallHasEnded`
+  - `internal/browser/boxhelper/control.TestAHoldLapsesWhenItsRenewalsStop`
+  - `internal/browser/screen.TestATakenBrowserHoldsTheAgentOffAcrossTheWire`
+  - `internal/browser/boxhelper/live.TestARelayRestatesAHoldOnlyForWhatItsAnswerLeftIt`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -32,6 +37,16 @@ before the job's first read. A node whose store offers no control class
 serves its screens and no control. Idle is counted on the seat's holder from
 the box first saying it holds, so a seat move or a recovery counts afresh.
 
+**The box holds the agent off once its running call has ended, and for no
+longer than a lease's TTL past the last answer stating the hold.** The job's
+relay hands the box each answer's hold, and while it lives the box refuses
+every call of the job's model in the engine's words. A take arms while the
+model's call runs and holds once none does, and a call still running at the
+arming bound is cut off. Each answer restates the hold, and one not restated
+lapses within the lease's own TTL, a relay that reconnects restating only
+what is left of it: so a box cut off from its hub holds up to a TTL past the
+lease's end. Its detail is `internal/browser/boxhelper/control`'s.
+
 ## Why the obvious alternatives are wrong
 
 **A deadline judged on its reader's clock.** The seat's holder would keep or
@@ -50,10 +65,16 @@ can.
 lease by the outage, holding the agent off a browser the store has already let
 go. Stating an end instead would tell the agent what nobody knows.
 
+**A take that holds at once, or one that waits without bound.** Held at once,
+a take completes while the agent's last call still acts on the page, so the
+person and the agent act on the browser together. Waiting without bound, one
+call that never returns, a script awaiting its page's own promise, keeps the
+take waiting for good.
+
 ## What this does not decide
 
 Who may take a seat's browser and the routes a person takes, renews, lets go
-and hands it back on; how the box holds the agent off, which its helper
-decides; the lease class itself, which is coord's; and how a box's screen
-reaches the seat's holder, which is
+and hands it back on; the box's arming, lapse and refusals in detail, which
+its helper decides; the lease class itself, which is coord's; and how a box's
+screen reaches the seat's holder, which is
 [ADR-0182](0182-a-seats-browser-screen-leaves-its-box-only-for-its-seats-holder.md)'s.

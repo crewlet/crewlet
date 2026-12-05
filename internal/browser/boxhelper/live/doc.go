@@ -12,7 +12,9 @@
 // config.json carries for the box beside this package's own knobs
 // ([OversizeQuality] and its fellows). The split is boxhelper's: what
 // sits behind relay.sock is here, the browser's server (ensure, the tree,
-// the supervisor, serving, the fence, the shim) there.
+// the supervisor, serving, the fence, the shim) there. A person's control,
+// composed beside the live view (internal/browser/boxhelper/control), answers
+// the model's calls in the server's place, as this package answers none.
 //
 // # What attaches
 //
@@ -133,7 +135,9 @@
 // title loses its control characters and is cut to state.title_chars; an
 // address past state.url_bytes is its origin. The whole is fitted to
 // state.max_bytes as the relay will post it, addresses to origins and then
-// titles, each from the last tab. The newest replaces one not yet written.
+// titles, each from the last tab. While a person's hold lives, the state
+// carries the control's word on it, its job, epoch and phase
+// (internal/browser's StateHold). The newest replaces one not yet written.
 // The check-in tells the relay whether its own job's shim holds the browser,
 // and since when by the box's clock: after its hello, and as that changes.
 //
@@ -148,7 +152,9 @@
 // accepted relay closes the one before, and is sent the newest state and its
 // check-in. A record past its bounds or off its end's types, a watch at a
 // rate the settings do not name, or any other malformed record ends the
-// connection, logged, and the supervisor serves on.
+// connection, logged, and the supervisor serves on. A relay's hold goes to
+// the control, which ends the connection on one off its shape or of another
+// job than the relay's, as a live view composed without one ends it on any.
 //
 // # The relay
 //
@@ -169,8 +175,14 @@
 // It says its job's hello on relay.sock. Refused as another helper's, it
 // exits 69, which no retry in its job changes; on any other refusal, or a
 // socket absent or closed, it connects again at the retry's pace, and
-// meanwhile posts a check-in of its own saying no supervisor answers. After
-// each hello it restates its watch.
+// meanwhile posts a check-in of its own saying no supervisor answers. It
+// hands its supervisor each poll answer's hold after its watch, which
+// renews it: the hold as the answer states it, or a hold of epoch 0 where it
+// states none, as a hub of an older build states none; an answer whose hold
+// names another job is unread. After each hello it restates its watch and the
+// newest hold, for what is left of its time to live since its answer came, and
+// not at all once none is: a box whose relay reconnects holds no longer than
+// its hub said.
 //
 // It reaches the bridge directly, through HTTP agents of its own that no proxy
 // variable reaches, as the harness does. A request ends at the first of its
@@ -215,8 +227,9 @@
 // relay's run as its job's script starts it against a stand-in bridge and
 // supervisor (boxhelpertest.FakeBridge, Box.Relay, Box.StandIn). The screen's
 // pacing, the table, the state's fitting, the ids and the relay's retries,
-// gaps, TERM and parent check run on the probe's clock, as does the screen
-// once a relay's connection closes, through the live view's own relay.sock:
-// with the relay gone, nothing reaches relay.sock for a real browser's case
-// to read. No Go text names a DevTools method (internal/browser).
+// gaps, TERM, parent check and restated holds run on the probe's clock, as
+// does the screen once a relay's connection closes, through the live view's
+// own relay.sock: with the relay gone, nothing reaches relay.sock for a real
+// browser's case to read. No Go text names a DevTools method
+// (internal/browser).
 package live
