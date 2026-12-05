@@ -4331,10 +4331,10 @@ test("a check refused for anything but the engine's gap ends the watch, and a fa
 // brings the next look forward from the schedule's ten seconds, a 429's wait
 // is held to thirty seconds, and a 503 naming none, which no wait changes,
 // ends the watch, the plan read once more and the step saying why in the
-// engine's words, never that it checks again, until a look is made again.
-// Mutation: take the later of the wait and the schedule, wait a 429 out
-// unbounded, look again after a 503 naming no wait, or keep the checking
-// line after it, and this fails.
+// engine's words, never that it checks again, the panel closed and opened
+// again included. Mutation: take the later of the wait and the schedule,
+// wait a 429 out unbounded, look again after a 503 naming no wait or as the
+// panel opens again, or keep the checking line after it, and this fails.
 test("a wait the engine names takes the place of the watch's next look, and a 503 naming none ends it", async () => {
   const { RestError } = await import("~/protocol/rest.ts");
   vi.useFakeTimers();
@@ -4384,12 +4384,12 @@ test("a wait the engine names takes the place of the watch's next look, and a 50
     ).toBeNull();
     await wait(600_000);
     expect(checks()).toBe(3);
-    // A LOOK MADE AGAIN, once the panel is open again, takes the words back.
+    // ENDED, IT STAYS SO with the panel closed and open again.
     view.setOpen(false);
     view.setOpen(true);
-    await wait(30_000);
-    expect(checks()).toBe(4);
-    expect(within(step()).queryByText("This node cannot record a check now.")).toBeNull();
+    await wait(120_000);
+    expect(checks()).toBe(3);
+    expect(within(step()).getByText("This node cannot record a check now.")).toBeTruthy();
   } finally {
     vi.useRealTimers();
     removeDesktop();
@@ -5178,17 +5178,9 @@ test("walked through, a step whose reads the engine holds says why, and its Chec
   }
 });
 
-// WALKED THROUGH, A STEP CHECKED ON ITS OWN SAYS WHY ITS CHECKING ENDED: a
-// step its browser run did that Crewlet checks is checked on its own while
-// the person walks the plan, and a check the engine refuses with no wait ends
-// that checking, the step saying why in the engine's words until its own
-// Check now looks again, which starts the checking again. Mutation: draw the
-// words only on a running plan, or make the press a check of its own that
-// leaves the checking ended, and this fails.
-test("walked through, a step whose check the engine refused says why, and its Check now checks on", async () => {
-  vi.useFakeTimers();
-  const words = "This node cannot record a check now.";
-  const ranReader = (): AssistantPlanCard => ({
+/** A walked-through plan whose reader step its browser run did, which Crewlet checks on its own. */
+function walkedReader(): AssistantPlanCard {
+  return {
     ...plan,
     mode: "guide",
     steps: plan.steps.map((s) =>
@@ -5208,12 +5200,24 @@ test("walked through, a step whose check the engine refused says why, and its Ch
           }
         : s,
     ),
-  });
+  };
+}
+
+// WALKED THROUGH, A STEP CHECKED ON ITS OWN SAYS WHY ITS CHECKING ENDED: a
+// step its browser run did that Crewlet checks is checked on its own while
+// the person walks the plan, and a check the engine refuses with no wait ends
+// that checking, the step saying why in the engine's words until its own
+// Check now looks again, which starts the checking again. Mutation: draw the
+// words only on a running plan, or make the press a check of its own that
+// leaves the checking ended, and this fails.
+test("walked through, a step whose check the engine refused says why, and its Check now checks on", async () => {
+  vi.useFakeTimers();
+  const words = "This node cannot record a check now.";
   const refusals = [await engineRefusal(words)];
   call.mockImplementation(async (route: string) => {
     const refusal = route === "POST /assistant/cards/{id}/plan/check" && refusals.shift();
     if (refusal) throw refusal;
-    return ranReader();
+    return walkedReader();
   });
   const checks = () =>
     call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/check").length;
@@ -5221,7 +5225,7 @@ test("walked through, a step whose check the engine refused says why, and its Ch
   const step = () => stepItem("Invite the company reader");
   try {
     installDesktop(["browser.begin"]);
-    drawOpen(ranReader(), true);
+    drawOpen(walkedReader(), true);
     await wait(0);
     expect(checks()).toBe(1);
     expect(within(step()).getByText(words)).toBeTruthy();
@@ -5247,6 +5251,113 @@ const askedFor = () =>
 
 /** What the runner asks of Ask Crewlet once ten minutes confirmed nothing. */
 const UNCONFIRMED = { card_id: "plan-1", step: "works", act: "unconfirmed" };
+
+// A WATCH A REFUSED CHECK ENDED STAYS ENDED UNTIL THE PERSON'S CHECK NOW,
+// whichever way the plan is worked: the tab hidden and shown again, and Ask
+// Crewlet closed and opened again, which draws the card anew, check nothing,
+// the step still saying why; its Check now checks it and takes the words
+// back. Mutation: let a look on the schedule check a watch a refusal ended,
+// and the tab's return checks it; keep its end in the card alone, and the
+// card drawn anew does.
+test.each([
+  {
+    way: "Let Ask Crewlet do it",
+    card: (): AssistantPlanCard => ({ ...watchPlan("next", "check"), proceeded: 1 }),
+    title: "The reader works",
+    press: "Check now",
+  },
+  {
+    way: "walked through",
+    card: walkedReader,
+    title: "Invite the company reader",
+    press: "Check again",
+  },
+])("a watch a refused check ended, $way, stays ended until Check now", async (row) => {
+  vi.useFakeTimers();
+  const words = "This node cannot record a check now.";
+  const refusals = [await engineRefusal(words)];
+  call.mockImplementation(async (route: string) => {
+    const refusal = route === "POST /assistant/cards/{id}/plan/check" && refusals.shift();
+    if (refusal) throw refusal;
+    return row.card();
+  });
+  const checks = () =>
+    call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/check").length;
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const step = () => stepItem(row.title);
+  const hidden = (yes: boolean) => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => (yes ? "hidden" : "visible"),
+    });
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+  };
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(row.card(), true);
+    await wait(0);
+    expect(checks()).toBe(1);
+    expect(within(step()).getByText(words)).toBeTruthy();
+    // THE TAB HIDDEN AND SHOWN AGAIN checks nothing.
+    hidden(true);
+    await wait(60_000);
+    hidden(false);
+    await wait(120_000);
+    expect(checks()).toBe(1);
+    expect(within(step()).getByText(words)).toBeTruthy();
+    // ASK CREWLET CLOSED AND OPENED AGAIN draws the card anew, and checks nothing.
+    cleanup();
+    drawOpen(row.card(), true);
+    await wait(0);
+    await wait(120_000);
+    expect(checks()).toBe(1);
+    expect(within(step()).getByText(words)).toBeTruthy();
+    fireEvent.click(within(step()).getByRole("button", { name: row.press }));
+    await wait(0);
+    expect(checks()).toBe(2);
+    expect(within(step()).queryByText(words)).toBeNull();
+  } finally {
+    Reflect.deleteProperty(document, "visibilityState");
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// THE TEN-MINUTE QUESTION WAITS WHILE A REFUSED CHECK HAS ENDED THE CHECKING:
+// it says Crewlet checked the step all that time, which it has not since the
+// refusal, so it is asked once Check now has checked the step again.
+// Mutation: ask it whatever ended the checking, and it is asked at ten
+// minutes.
+test("a step whose checking a refused check ended is asked about only once it is checked again", async () => {
+  vi.useFakeTimers();
+  const words = "This node cannot record a check now.";
+  const card = { ...watchPlan("next", "check"), proceeded: 1 };
+  const refusals = [await engineRefusal(words)];
+  // A FRESH COPY, so every check redraws the card.
+  call.mockImplementation(async (route: string) => {
+    const refusal = route === "POST /assistant/cards/{id}/plan/check" && refusals.shift();
+    if (refusal) throw refusal;
+    return { ...card };
+  });
+  const askForPlan = askedFor();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const step = () => stepItem("The reader works");
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(card, true, { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on);
+    await wait(0);
+    expect(within(step()).getByText(words)).toBeTruthy();
+    await wait(660_000);
+    expect(askForPlan).not.toHaveBeenCalled();
+    fireEvent.click(within(step()).getByRole("button", { name: "Check now" }));
+    for (let i = 0; i < 5; i++) await wait(0);
+    expect(within(step()).queryByText(words)).toBeNull();
+    expect(askForPlan).toHaveBeenCalledWith(UNCONFIRMED);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
 
 // THE TEN-MINUTE QUESTION IS THE CARD'S OWN CLOCK: a step ten minutes after
 // its watch's first look with nothing confirming it is asked about at that
@@ -5575,6 +5686,90 @@ test("a check that ended a watch is not said on the run that follows it", async 
     await wait(0);
     await wait(700);
     expect(askInBrowser).toHaveBeenCalledOnce();
+    expect(within(step()).queryByText(words)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// A REFUSED CHECK ENDS ITS OWN WATCH ALONE: once a read finds the step's run
+// refuted and the runner runs it again, the watch that follows the new run
+// checks on its own, the old run's refusal neither said nor ending it.
+// Mutation: keep a watch's end by its step, and the new run's watch checks
+// nothing, under the old run's words.
+test("a check that ended a run's watch ends no watch of the run after it", async () => {
+  vi.useFakeTimers();
+  const words = "This node cannot record a check now.";
+  const ran = (turn: string, attempt: number, at: string) => ({
+    turn_id: turn,
+    outcome: "done" as const,
+    said: "Invited the reader.",
+    at,
+    attempt,
+  });
+  const reader = (stage: "watched" | "refuted" | "ran again"): AssistantPlanCard => ({
+    ...browserPlan,
+    mode: "auto",
+    proceeded: 1,
+    steps: browserPlan.steps.map((s) =>
+      s.id === "reader"
+        ? {
+            ...s,
+            state: stage === "refuted" ? ("failed" as const) : ("checking" as const),
+            watch: "check",
+            run:
+              stage === "ran again"
+                ? ran("run-2", 2, "2026-12-01T09:10:00Z")
+                : ran("run-1", 1, "2026-12-01T09:00:00Z"),
+            ...(stage === "refuted"
+              ? {
+                  check: {
+                    outcome: "missing" as const,
+                    said: "The reader is not listed at Play Console yet.",
+                    at: "2026-12-01T09:05:00Z",
+                  },
+                }
+              : {}),
+          }
+        : s,
+    ),
+  });
+  let now = reader("watched");
+  const refusals = [await engineRefusal(words)];
+  call.mockImplementation(async (route: string) => {
+    const refusal = route === "POST /assistant/cards/{id}/plan/check" && refusals.shift();
+    if (refusal) throw refusal;
+    return now;
+  });
+  const checks = () =>
+    call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/check").length;
+  const askInBrowser = vi.fn(
+    async (_: AssistantBrowserRequest, __: AssistantTurnBrowser): Promise<SendRefusal | null> =>
+      null,
+  );
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const step = () => stepItem("Invite the company reader");
+  try {
+    installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+    drawOpen(now, true, { ...handlers(), askInBrowser } as typeof on);
+    await wait(0);
+    expect(within(step()).getByText(words)).toBeTruthy();
+    const checked = checks();
+    // A READ SINCE FINDS THE RUN REFUTED, and the runner runs it again.
+    now = reader("refuted");
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(0);
+    await wait(700);
+    expect(askInBrowser).toHaveBeenCalledOnce();
+    // THE NEW RUN DID THE STEP, drawn once the run's start has been on screen
+    // its 700 ms: its own watch checks it at once, the old run's words unsaid.
+    now = reader("ran again");
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(0);
+    await wait(700);
+    await wait(0);
+    expect(checks()).toBeGreaterThan(checked);
     expect(within(step()).queryByText(words)).toBeNull();
   } finally {
     vi.useRealTimers();

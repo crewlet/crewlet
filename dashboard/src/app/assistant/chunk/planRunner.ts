@@ -49,8 +49,9 @@
  * browser does not reach leaves to one it does; one no check
  * confirms within [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS] is asked about, at that
  * minute by the card's own clock ([watchedOutAt]), or once its reads go on
- * where the engine holds them ([readRefused]), since the question says
- * Crewlet checked it all that time. Ask Crewlet asks the person one question
+ * where the engine holds them ([readRefused]) or its checking where a
+ * refused check ended it ([noteStopped]), since the question says Crewlet
+ * checked it all that time. Ask Crewlet asks the person one question
  * with the recommended option, and the runner keeps watching. Each of these
  * runs once for the run or change it follows, so a new run is a new action
  * and a plan read again repeats none.
@@ -468,7 +469,7 @@ interface Runs {
   seen: Set<string> | null;
   /** Why a step's last act did not finish, by step ([noteFailed]). */
   failed: Map<string, string>;
-  /** Why the engine refused the check that ended a step's watch, by step ([noteStopped]). */
+  /** Why the engine refused the check that ended a watch, by [watchKey] ([noteStopped]). */
   stops: Map<string, string>;
   /** Why the vendor re-read of a step's agent did not finish, by step ([noteReread]). */
   reread: Map<string, string>;
@@ -701,8 +702,12 @@ export function sawDone(plan: string, done: readonly string[]): void {
     for (const step of r.seen) if (!now.has(step) && !r.asked.has(step)) r.held.add(step);
   }
   // A SAVED KEY'S STEP SEEN DONE is the plan's word on it: made current again
-  // later, it is a new step to work.
+  // later, it is a new step to work, and so is a step whose watch a refused
+  // check ended ([noteStopped]).
   for (const step of now) moved = forgetSaved(plan, step) || moved;
+  for (const key of r.stops.keys()) {
+    if (now.has(key.slice(0, key.indexOf("\u0000")))) moved = r.stops.delete(key) || moved;
+  }
   r.seen = now;
   if (moved || r.held.size !== held) changed();
 }
@@ -787,20 +792,22 @@ export function failedOf(plan: string, step: string): string | undefined {
 }
 
 /**
- * Say why the engine refused the check of `step`'s watch, which ends the
- * watch; null, a look made again, takes it back. Nothing else does, a press
- * or a claim that takes back the act's words included.
+ * Say why the engine refused a check of the watch `key` ([watchKey]), which
+ * ends it in every card of the plan, a card drawn anew included: its looks
+ * check nothing on their own until the person's Check now, a look made
+ * again, takes it back (null). Nothing else does, a press or a claim that
+ * takes back the act's words included, but its step seen done ([sawDone]).
  */
-export function noteStopped(plan: string, step: string, said: string | null): void {
+export function noteStopped(plan: string, key: string, said: string | null): void {
   const r = runsOf(plan);
-  if (said !== null) r.stops.set(step, said);
-  else if (!r.stops.delete(step)) return;
+  if (said !== null) r.stops.set(key, said);
+  else if (!r.stops.delete(key)) return;
   changed();
 }
 
-/** Why the engine refused the check that ended `step`'s watch, or undefined ([noteStopped]). */
-export function stoppedOf(plan: string, step: string): string | undefined {
-  return plans.get(plan)?.stops.get(step);
+/** Why the engine refused the check that ended the watch `key`, or undefined ([noteStopped]). */
+export function stoppedOf(plan: string, key: string): string | undefined {
+  return plans.get(plan)?.stops.get(key);
 }
 
 /**

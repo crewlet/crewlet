@@ -1505,13 +1505,15 @@ export function Plan({
   // it starts once that answer ends, as the waiting message is sent. AN ACT
   // HANDED BACK is a new try of the same act, in the same round, and so is
   // one a press made elsewhere asked for ([sawPresses]).
-  // A STEP NOT CONFIRMED IN TEN MINUTES is asked about only while its reads
-  // go on: the question says Crewlet checked it all that time, which a watch
-  // whose reads the engine holds ([readRefused]) did not.
+  // A STEP NOT CONFIRMED IN TEN MINUTES is asked about only while its watch
+  // looks: the question says Crewlet checked it all that time, which a watch
+  // whose reads the engine holds ([readRefused]), or whose checking a refused
+  // check ended ([noteStopped]), did not.
   const unconfirmedHeld =
     oneShot?.kind === "ask" &&
     oneShot.about === "unconfirmed" &&
-    readHeldOn(plan.plan_id, current!.id);
+    (readHeldOn(plan.plan_id, current!.id) ||
+      stoppedOf(plan.plan_id, watchKey(current!)) !== undefined);
   const actKey =
     oneShot && idle && !(holding && startsAnswer(oneShot)) && !unconfirmedHeld
       ? `${current!.id}\u0000${leaseRound(oneShot)}\u0000${handBacks(plan.plan_id, current!.id)}\u0000${current!.presses ?? 0}`
@@ -1554,14 +1556,15 @@ export function Plan({
   const readsSaidOf = (s: AssistantPlanStep): (string | undefined)[] =>
     s.id === readsHere ? [rereadFailedOf(plan.plan_id, s.id), holdOf(plan.plan_id, s.id)] : [];
   // A STEP WATCHED BY ITS CHECK: a check the engine refuses ends the watch,
-  // which says why until a look is made again ([noteStopped]).
+  // in every card of the plan, which says why until the person's Check now
+  // looks again ([noteStopped]).
   const checksHere =
     act !== null && (act.kind === "watch" || act.kind === "ask") && act.by === "check"
       ? current?.id
       : undefined;
   /** Why the engine refused the check that ended step `s`'s watch, where it watches by its check. */
   const stoppedHere = (s: AssistantPlanStep): string | undefined =>
-    s.id === checksHere ? stoppedOf(plan.plan_id, s.id) : undefined;
+    s.id === checksHere ? stoppedOf(plan.plan_id, watchKey(s)) : undefined;
   // THE AGENT'S IDENTITY IS READ AT THE VENDOR once after the run that did
   // its step, in this tab; again only at the person's Check now.
   const rereads =
@@ -1604,12 +1607,20 @@ export function Plan({
         }
         return wait;
       }
+      // A WATCH A REFUSED CHECK ENDED STAYS ENDED wherever its card is drawn
+      // (the tab come back to, Ask Crewlet opened again): a look on the
+      // schedule checks nothing, and the person's Check now, a look made
+      // again, takes back what ended it ([noteStopped]).
+      const watched = plan.steps.find((s) => s.id === step);
+      const watch = watched ? watchKey(watched) : step;
+      if (stoppedOf(plan.plan_id, watch) !== undefined) {
+        if (!pressed) return "end";
+        noteStopped(plan.plan_id, watch, null);
+      }
       const at = send();
-      // THE CHECK IS A PHASE OF ITS OWN from the moment it is sent, and takes
-      // back what stopped the watch before it.
+      // THE CHECK IS A PHASE OF ITS OWN from the moment it is sent.
       phaseAt.current = Date.now();
       setLocal({ step, state: "checking" });
-      if (stoppedOf(plan.plan_id, step) !== undefined) noteStopped(plan.plan_id, step, null);
       const checked = () => {
         if (alive.current) setLocal((was) => (was?.step === step ? null : was));
       };
@@ -1625,7 +1636,7 @@ export function Plan({
       } catch (err) {
         checked();
         // A REFUSAL NO WAIT CHANGES ([lookAgainIn]) ends the watch, which the
-        // step says in the engine's words until a look is made again, and
+        // step says in the engine's words until the person's Check now, and
         // reads the plan again as it stands: a 503 naming no wait, or a
         // refusal of the move itself (a plan stopped, a step gone, a check
         // its reader may not make). One of a check sent before a request the
@@ -1634,7 +1645,7 @@ export function Plan({
         const wait = lookAgainIn(err);
         if (wait !== null) return wait;
         if (answeredAfter(plan.plan_id, at)) return 0;
-        noteStopped(plan.plan_id, step, refusalText(err));
+        noteStopped(plan.plan_id, watch, refusalText(err));
         void reload();
         return "end";
       }
@@ -2128,9 +2139,10 @@ interface Watcher {
  * backing off, a look's own wait taking the place of the next where it names
  * one (the engine's), as one named for another read does ([Watcher]), and no
  * more once a look answers `end`. PAUSED while the panel is closed or the
- * tab hidden, and started again from the first look when the step changes or
- * at the person's Check now, told it is theirs (`pressed`); nothing at all
- * for no watch.
+ * tab hidden, going on after a pause from its next look, which a watch a
+ * refused check ended answers `end` again, checking nothing; started again
+ * from the first look when the step changes or at the person's Check now,
+ * told it is theirs (`pressed`); nothing at all for no watch.
  */
 function useWatch(
   watch: { plan: string; step: string } | null,
@@ -2238,7 +2250,7 @@ interface StepRunner {
   failed: string | undefined;
   /** Its last act on the step was refused ([failedOf]), so its press is Try again. */
   refused: boolean;
-  /** The engine refused a check of its watch, which ended it ([stoppedOf]) until a look. */
+  /** The engine refused a check of its watch, which ended it ([stoppedOf]) until its Check now. */
   watchEnded: boolean;
   /** Its watch reads the plan in place ([readsInPlace]), and Check now is that watch's look. */
   reads: boolean;

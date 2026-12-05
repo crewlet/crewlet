@@ -479,16 +479,33 @@ test("only an act's own words are its refusal, and a vendor re-read's never take
 // Mutation: write it as the act's refusal, or take it back at a press or a
 // claim, and this fails.
 test("a check that ended a watch is no refusal of the act, and stands until a look", () => {
-  noteStopped("p1", "s", "This node cannot record a check now.");
-  expect(stoppedOf("p1", "s")).toBe("This node cannot record a check now.");
+  const watch = watchKey(step({}));
+  noteStopped("p1", watch, "This node cannot record a check now.");
+  expect(stoppedOf("p1", watch)).toBe("This node cannot record a check now.");
   expect(failedOf("p1", "s")).toBeUndefined();
   noteFailed("p1", "s", "An act's words.");
   arm("p1", { own: ["s"] });
   expect(failedOf("p1", "s")).toBeUndefined();
   expect(claim("p1", "s", false)).toBe(true);
-  expect(stoppedOf("p1", "s")).toBe("This node cannot record a check now.");
-  noteStopped("p1", "s", null);
-  expect(stoppedOf("p1", "s")).toBeUndefined();
+  expect(stoppedOf("p1", watch)).toBe("This node cannot record a check now.");
+  noteStopped("p1", watch, null);
+  expect(stoppedOf("p1", watch)).toBeUndefined();
+});
+
+// A CHECK THAT ENDED A WATCH ENDS THAT WATCH ALONE, UNTIL ITS STEP IS SEEN
+// DONE: a watch of the step's next run is a watch it never ended, and a step
+// seen done is a new step to work once it is current again. Mutation: keep a
+// watch's end by its step, or past its step seen done, and this fails.
+test("a check that ended a watch ends that watch alone, until its step is seen done", () => {
+  const ran = (turn: string) =>
+    step({ run: { turn_id: turn, outcome: "done", said: "Invited.", at: "", attempt: 1 } });
+  const words = "This node cannot record a check now.";
+  noteStopped("p1", watchKey(ran("run-1")), words);
+  expect(stoppedOf("p1", watchKey(ran("run-2")))).toBeUndefined();
+  sawDone("p1", ["other"]);
+  expect(stoppedOf("p1", watchKey(ran("run-1")))).toBe(words);
+  sawDone("p1", ["other", "s"]);
+  expect(stoppedOf("p1", watchKey(ran("run-1")))).toBeUndefined();
 });
 
 // ONE NOTION OF A WATCH THAT READS THE PLAN IN PLACE decides which steps a
