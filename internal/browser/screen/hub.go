@@ -175,7 +175,9 @@ func NewHub(opts HubOptions) (*Hub, error) {
 		serving: opts.Serving, leases: map[string]lease{}, unwatched: map[string]unwatched{}}, nil
 }
 
-// ID is the hub's id, which every answer to its relay's poll names.
+// ID is the hub's id, which every answer it gives its relay while it serves
+// names: a poll's in its body, and each one's in [browser.HubHeader]
+// (internal/api/mcpbridge).
 func (h *Hub) ID() string { return h.id }
 
 // Serving reports whether the hub serves its job's browser: false while its

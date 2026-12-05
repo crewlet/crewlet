@@ -70,6 +70,12 @@ const (
 	RelayWiringVersion = 1
 )
 
+// HubHeader names, on every answer a job's serving hub gives its relay, that
+// hub's id, as a poll's answer does ([PollAnswer]): so the relay knows which
+// hub took a post or refused it for good, and posts it again only to a hub
+// that has not answered it.
+const HubHeader = "X-Crewlet-Hub"
+
 // JPEGHeaderBytes is how far into a frame image/jpeg reads its header, here
 // and in the box, which drops a frame whose header lies further: the most one
 // marker segment takes, so an encoder's tables and one segment of metadata
