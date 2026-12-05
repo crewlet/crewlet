@@ -487,8 +487,9 @@ interface Runs {
  * A read of the plan the engine refused with no wait ([readRefused]): the
  * step's watch reads nothing on its own, saying why in `said`, until the
  * engine answers a request sent after `at`, the place that read was sent at
- * ([noteAnswered]). Nothing else lifts it: other words on the step, and a
- * press or a claim that takes them back, leave it and its words standing.
+ * ([noteAnswered]), or refuses a later read naming a wait. Nothing else lifts
+ * it: other words on the step, and a press or a claim that takes them back,
+ * leave it and its words standing.
  */
 interface Hold {
   said: string;
@@ -800,18 +801,20 @@ export function stoppedOf(plan: string, step: string): string | undefined {
 }
 
 /**
- * The engine refused the read of the plan that `step`'s watch sent `at`
- * ([nextSend]). `said`, the words of a refusal no wait changes, holds the
- * watch's reads ([Hold]); null, a refusal naming a wait, lifts such a hold.
- * A refusal of a read sent before the latest one the engine answered, or
- * before the hold's own, is stale and changes nothing.
+ * The engine refused a read of the plan sent `at` ([nextSend]), whatever sent
+ * it, while `step`'s watch reads the plan in place. `said`, the words of a
+ * refusal no wait changes, holds the watch's reads ([Hold]); null, a refusal
+ * naming a wait, lifts such a hold. A refusal of a read sent before the
+ * latest one the engine answered, or before the hold's own, is stale and
+ * changes nothing. Answers whether the refusal counts: false where stale.
  */
-export function readRefused(plan: string, step: string, at: number, said: string | null): void {
+export function readRefused(plan: string, step: string, at: number, said: string | null): boolean {
   const r = runsOf(plan);
-  if (at <= r.answered || at <= (r.holds.get(step)?.at ?? 0)) return;
+  if (at <= r.answered || at <= (r.holds.get(step)?.at ?? 0)) return false;
   if (said !== null) r.holds.set(step, { said, at });
-  else if (!r.holds.delete(step)) return;
+  else if (!r.holds.delete(step)) return true;
   changed();
+  return true;
 }
 
 /**

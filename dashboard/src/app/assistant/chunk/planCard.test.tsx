@@ -4702,6 +4702,144 @@ test.each(["read", "check"] as const)(
   },
 );
 
+/** What the engine says of a plan read it refuses after the one that held the step's reads. */
+const LATER_WORDS = "This node's log is full.";
+
+// EVERY READ OF THE PLAN IS WEIGHED AS ITS WATCH'S OWN, WHATEVER SENT IT: a
+// read made as the person comes back to the tab or as an answer ends, of a
+// step Crewlet reads in place, refused naming a wait lifts the hold on the
+// step's reads and its words, and the step is read again once that wait is
+// out; refused with no wait, it holds them, saying its own words; a failure
+// nobody answered changes nothing. Mutation: keep that read's refusal to
+// itself, or let its wait time nothing, and this fails.
+test.each([
+  {
+    read: "the tab come back to",
+    step: "a held step",
+    refused: "naming a wait",
+    refusal: () => engineRefusal(LATER_WORDS, 5),
+    says: null,
+  },
+  {
+    read: "an answer's end",
+    step: "a held step",
+    refused: "naming a wait",
+    refusal: () => engineRefusal(LATER_WORDS, 5),
+    says: null,
+  },
+  {
+    read: "the tab come back to",
+    step: "a held step",
+    refused: "with no wait",
+    refusal: () => engineRefusal(LATER_WORDS),
+    says: LATER_WORDS,
+  },
+  {
+    read: "the tab come back to",
+    step: "a held step",
+    refused: "by nobody",
+    refusal: async () => new TypeError("Failed to fetch"),
+    says: "This node cannot read the plan now.",
+  },
+  {
+    read: "the tab come back to",
+    step: "a step read on its schedule",
+    refused: "with no wait",
+    refusal: () => engineRefusal(LATER_WORDS),
+    says: LATER_WORDS,
+  },
+])("a read made as $read, of $step, refused $refused", async (row) => {
+  vi.useFakeTimers();
+  const words = "This node cannot read the plan now.";
+  // THE CARD'S FIRST READ IS ANSWERED, the watch's first held or answered as
+  // the row says, the read the row makes refused, and every read after it
+  // answered.
+  const outcomes: unknown[] = [
+    null,
+    row.step === "a held step" ? await engineRefusal(words) : null,
+    await row.refusal(),
+  ];
+  call.mockImplementation(async (route: string) => {
+    const outcome = route === "GET /assistant/cards/{id}/plan" ? outcomes.shift() : null;
+    if (outcome) throw outcome;
+    return watchPlan("next", "read");
+  });
+  const reads = () =>
+    call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const step = () => stepItem("The reader works");
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(watchPlan("next", "read"), true);
+    await wait(0);
+    expect(reads()).toBe(2);
+    if (row.read === "an answer's end") act(() => void [...turnDone].forEach((told) => told()));
+    else act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(0);
+    expect(reads()).toBe(3);
+    if (row.says === null) {
+      // THE HOLD LIFTED: its words go, and the next read waits out the engine's wait.
+      expect(within(step()).queryByText(words)).toBeNull();
+      expect(within(step()).getByText(CHECKS_AGAIN)).toBeTruthy();
+      await wait(4_999);
+      expect(reads()).toBe(3);
+      await wait(1);
+      expect(reads()).toBe(4);
+    } else {
+      // HELD: the step says the words of the refusal that holds it, and nothing reads.
+      expect(within(step()).getByText(row.says)).toBeTruthy();
+      if (row.says !== words) expect(within(step()).queryByText(words)).toBeNull();
+      expect(within(step()).queryByText(CHECKS_AGAIN)).toBeNull();
+      await wait(300_000);
+      expect(reads()).toBe(3);
+    }
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// A READ'S REFUSAL IS WEIGHED BY WHEN IT WAS SENT, WHATEVER SENT IT: the
+// card's own first read, refused with no wait only after the watch's first
+// look, sent after it, was answered, holds nothing; the step goes on saying
+// it checks again, and is read on its schedule. Mutation: weigh the card's
+// own read's refusal whenever it was sent, and this fails.
+test("the card's first read refused after a later read was answered holds nothing", async () => {
+  vi.useFakeTimers();
+  const words = "This node cannot read the plan now.";
+  const refusal = await engineRefusal(words);
+  // THE CARD'S FIRST READ IS OUT until the test refuses it; every other is answered.
+  let refuse: ((err: unknown) => void) | null = null;
+  let sent = 0;
+  call.mockImplementation((route: string) => {
+    if (route === "GET /assistant/cards/{id}/plan" && ++sent === 1) {
+      return new Promise((_, reject) => {
+        refuse = reject;
+      });
+    }
+    return Promise.resolve(watchPlan("next", "read"));
+  });
+  const reads = () =>
+    call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const step = () => stepItem("The reader works");
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(watchPlan("next", "read"), true);
+    await wait(0);
+    expect(reads()).toBe(2);
+    await act(async () => refuse!(refusal));
+    await wait(0);
+    expect(within(step()).queryByText(words)).toBeNull();
+    expect(within(step()).getByText(CHECKS_AGAIN)).toBeTruthy();
+    await wait(10_000);
+    expect(reads()).toBe(3);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
 /** The setup plan the plan runner works, its key's hand-off under way. */
 const handOffNext = (): AssistantPlanCard => ({
   ...plan,

@@ -408,6 +408,33 @@ test("a read refused with no wait holds its step's watch until a read sent after
   expect(holdOf("p1", "s")).toBeUndefined();
 });
 
+// A REFUSAL SAYS WHETHER IT COUNTS, by when its read was sent, so the wait it
+// names times the watch's next look only where it does: one of a read sent
+// after the latest answer and after the hold's own counts, holding or naming
+// a wait alike, where nothing was held too; one sent before either is stale.
+// Mutation: count a stale refusal, or not one naming a wait where nothing was
+// held, and this fails.
+test.each([
+  {
+    read: "sent after the latest answer, with no wait",
+    stale: "answer",
+    said: "Held.",
+    counts: true,
+  },
+  { read: "naming a wait, nothing held", stale: null, said: null, counts: true },
+  { read: "sent before the latest answer", stale: "answer", said: null, counts: false },
+  { read: "sent before the hold's own", stale: "hold", said: null, counts: false },
+] as const)("a refusal of a read $read counts: $counts", ({ stale, said, counts }) => {
+  const early = nextSend();
+  if (stale === "answer") noteAnswered("p1", nextSend());
+  if (stale === "hold") readRefused("p1", "s", nextSend(), "The hold's words.");
+  const at = counts ? nextSend() : early;
+  expect(readRefused("p1", "s", at, said)).toBe(counts);
+  expect(holdOf("p1", "s")).toBe(
+    counts ? (said ?? undefined) : stale === "hold" ? "The hold's words." : undefined,
+  );
+});
+
 // A STEP'S WORDS ARE KEPT BY WHO WROTE THEM: only its act's refusal is one a
 // press tries again ([failedOf]), never a hold on its watch's reads nor its
 // agent's re-read at the vendor; the re-read's refusal neither lifts a hold
