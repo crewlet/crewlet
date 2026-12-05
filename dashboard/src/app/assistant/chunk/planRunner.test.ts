@@ -529,7 +529,7 @@ test("only an act's own words are its refusal, and a vendor re-read's never take
 // claim takes back every round's. Mutation: read a refusal by its step alone,
 // or keep one past the step's act moving on, and this fails.
 test("an act's refusal is read for its own act alone, and goes once the step's act moves on", () => {
-  const [check, browser] = ["check\u0000check", "browser\u0000"];
+  const [check, browser] = ["check", "browser\u0000"];
   noteFailed("p1", "s", check, "This node cannot record a check now.");
   expect(failedOf("p1", "s", check)).toBe("This node cannot record a check now.");
   expect(failedOf("p1", "s", browser)).toBeUndefined();
