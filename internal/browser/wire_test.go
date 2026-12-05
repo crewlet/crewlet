@@ -10,6 +10,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -486,6 +487,146 @@ func TestACheckinNamesItsJobAndWhetherItsSupervisorAnswers(t *testing.T) {
 		refusedAs(t, tc.name, err, tc.want)
 		if err == nil && got.Job != job {
 			t.Errorf("%s was read as %+v", tc.name, got)
+		}
+	}
+}
+
+// A CHECK-IN NAMES WHAT ITS BOX PLAYS: plays is read as this build knows it,
+// a part a later build plays dropped and the rest kept, each once, and a
+// check-in naming none, the relay's own among them, reads as nothing played,
+// never refused: a check-in is a report.
+//
+// Mutations, each red: refuse a check-in naming an unknown play; keep an
+// unknown play.
+func TestACheckinNamesWhatItsBoxPlays(t *testing.T) {
+	t.Parallel()
+	const job = "0b7c9c2e-4a51-4a8e-9a43-3c1d2f5e6a7b"
+	for _, tc := range []struct {
+		plays string
+		want  []browser.Play
+	}{
+		{`,"plays":["hold"]`, []browser.Play{browser.PlayHold}},
+		{`,"plays":["batch","hold","hold"]`, []browser.Play{browser.PlayHold}},
+		{`,"plays":["batch"]`, nil},
+		{`,"plays":[]`, nil},
+		{``, nil},
+	} {
+		body := `{"v":1,"job":"` + job + `","connected":true,"since_ms":12,"supervisor":"answering"` + tc.plays + `}`
+		got, err := browser.ParseCheckin([]byte(body), job)
+		if err != nil || !slices.Equal(got.Plays, tc.want) {
+			t.Errorf("a check-in naming %q was read as playing %q (%v), want %q", tc.plays, got.Plays, err, tc.want)
+		}
+	}
+}
+
+// reportOf is a hold's report of epoch 3 within every bound, as JSON with
+// edit made to it.
+func reportOf(t *testing.T, edit func(r map[string]any)) []byte {
+	t.Helper()
+	tab := func(id string) map[string]any {
+		return map[string]any{"id": id, "title": "Bücher", "origin": "https://bücher.example"}
+	}
+	r := map[string]any{"v": 1, "t": "hold_report", "epoch": 3, "id": "0123456789abcdef",
+		"origins": []string{"https://example.com"}, "tabs_opened": []any{tab("t4")}, "tabs_closed": []any{tab("t2")},
+		"more": 0, "model_refused": 2, "cut": true, "hubs": 1}
+	edit(r)
+	body, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+// A HOLD REPORT IS READ WHOLE OR REFUSED NAMING WHY: one at every bound is
+// read field for field, a key it does not declare ignored, as is one naming
+// the longest origin a page commits to by name; one past any bound (its bytes,
+// the origins, an origin's bytes in its list or a tab's, the tabs each way, a
+// tab's id or title) is refused whole, why report, as is one of another t, a
+// later version, an epoch below 1, an id that is not 16 lower-case hex digits,
+// a tab's id of another form, an origin carrying a user, or any count below
+// zero.
+//
+// Mutations, each red: trim the origins rather than refuse them; take an
+// outcome of another t; bound the tabs opened alone; let more or hubs fall
+// below zero; hold a tab's origin to no bytes.
+func TestAHoldReportIsReadWholeOrRefusedNamingWhy(t *testing.T) {
+	t.Parallel()
+	tabs := func(n int) []any {
+		out := make([]any, n)
+		for i := range out {
+			out[i] = map[string]any{"id": fmt.Sprintf("t%d", i+1), "title": strings.Repeat("é", browser.MaxTitleChars),
+				"origin": "https://" + strings.Repeat("a", browser.MaxOriginBytes-len("https://"))}
+		}
+		return out
+	}
+	origins := func(n, bytes int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = "https://" + strings.Repeat("o", bytes-len("https://"))
+		}
+		return out
+	}
+	// longest is an https origin naming a host at DNS's 253 bytes, its labels
+	// at their 63, with the root's dot and a five-digit port.
+	label := strings.Repeat("a", 63)
+	longest := "https://" + strings.Join([]string{label, label, label, strings.Repeat("b", 61)}, ".") + ".:65535"
+	set := func(key string, v any) func(map[string]any) { return func(r map[string]any) { r[key] = v } }
+	tab := func(key string, v any) func(map[string]any) {
+		return func(r map[string]any) {
+			m := map[string]any{"id": "t9", "title": "x", "origin": "https://example.com"}
+			m[key] = v
+			r["tabs_closed"] = []any{m}
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(map[string]any)
+		want browser.Why
+	}{
+		{"one within its bounds", func(map[string]any) {}, ""},
+		{"one at every bound", func(r map[string]any) {
+			r["origins"] = origins(browser.MaxReportOrigins, browser.MaxOriginBytes)
+			r["tabs_opened"], r["tabs_closed"] = tabs(browser.MaxReportTabs), tabs(browser.MaxReportTabs)
+		}, ""},
+		{"one with a key it does not declare", set("applied", 4), ""},
+		{"one naming the longest origin a page commits to by name", set("origins", []string{longest}), ""},
+		{"one past its bytes", set("pad", strings.Repeat("x", browser.MaxOutcomeBytes)), browser.WhyReport},
+		{"one naming an origin too many", set("origins", origins(browser.MaxReportOrigins+1, 20)), browser.WhyReport},
+		{"one of an origin past its bytes", set("origins", origins(1, browser.MaxOriginBytes+1)), browser.WhyReport},
+		{"one of an origin carrying a user", set("origins", []string{"https://jane:pw@example.com"}),
+			browser.WhyReport},
+		{"one naming a tab opened too many", set("tabs_opened", tabs(browser.MaxReportTabs+1)), browser.WhyReport},
+		{"one naming a tab closed too many", set("tabs_closed", tabs(browser.MaxReportTabs+1)), browser.WhyReport},
+		{"one of a title past its bound", tab("title", strings.Repeat("é", browser.MaxTitleChars+1)),
+			browser.WhyReport},
+		{"one of a tab's origin past its bytes", tab("origin", origins(1, browser.MaxOriginBytes+1)[0]),
+			browser.WhyReport},
+		{"one of a tab's origin carrying a user", tab("origin", "https://jane@example.com"), browser.WhyReport},
+		{"one of a tab's id of another form", tab("id", "d1"), browser.WhyReport},
+		{"one of a tab's id past nine digits", tab("id", "t1234567890"), browser.WhyReport},
+		{"another t's", set("t", "outcome"), browser.WhyReport},
+		{"a later version", set("v", 2), browser.WhyReport},
+		{"epoch 0's", set("epoch", 0), browser.WhyReport},
+		{"one naming no id", set("id", ""), browser.WhyReport},
+		{"one of an id of another form", set("id", "0123456789ABCDEF"), browser.WhyReport},
+		{"one counting refused calls below zero", set("model_refused", -1), browser.WhyReport},
+		{"one counting more tabs below zero", set("more", -1), browser.WhyReport},
+		{"one counting hubs below zero", set("hubs", -1), browser.WhyReport},
+		{"one of no JSON object of its fields", set("origins", "https://example.com"), browser.WhyReport},
+	} {
+		body := reportOf(t, tc.edit)
+		got, err := browser.ParseHoldReport(body)
+		refusedAs(t, tc.name, err, tc.want)
+		if tc.want != "" || err != nil {
+			continue
+		}
+		var want browser.HoldReport
+		if err := json.Unmarshal(body, &want); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) || got.T != browser.OutcomeHoldReport || got.Epoch != 3 ||
+			got.ID != "0123456789abcdef" {
+			t.Errorf("%s was read as %+v, want %+v", tc.name, got, want)
 		}
 	}
 }
