@@ -18,6 +18,12 @@ import (
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
+// untraced is a node's hold book that keeps nothing: no case here reads a
+// hold's trace, which the control package and the engine hold.
+type untraced struct{}
+
+func (untraced) Published(context.Context, control.Held) error { return nil }
+
 // signalledControl is a job's control that signals each wake it hands its
 // hub, so a case waits on the control having moved, never on the time.
 type signalledControl struct {
@@ -68,7 +74,7 @@ func (c signalledControl) until(t *testing.T, hub mcpbridge.Browser, what string
 func TestThePollPlacesAHoldFirstItsCommandsInOrderAndAReleaseLast(t *testing.T) {
 	t.Parallel()
 	leases := coordmemory.New()
-	controls, err := control.NewControls(t.Context(), leases)
+	controls, err := control.NewControls(t.Context(), leases, untraced{})
 	if err != nil {
 		t.Fatal(err)
 	}

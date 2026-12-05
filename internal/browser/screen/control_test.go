@@ -27,15 +27,17 @@ import (
 
 // fakeControl is a job's control as a case sets it: what its polls answer, the
 // wake its hub handed it, each after and room its polls were handed, the
-// box's words it was handed, and its closes.
+// box's words, check-ins and reports it was handed, and its closes.
 type fakeControl struct {
-	mu     sync.Mutex
-	poll   control.Poll
-	err    error
-	wake   func()
-	asked  []asked
-	boxes  []*browser.StateHold
-	closes []bool
+	mu       sync.Mutex
+	poll     control.Poll
+	err      error
+	wake     func()
+	asked    []asked
+	boxes    []*browser.StateHold
+	checkins []browser.Checkin
+	reports  []browser.HoldReport
+	closes   []bool
 }
 
 // asked is what a hub handed its control for one poll's answer.
@@ -74,6 +76,25 @@ func (f *fakeControl) Box(hold *browser.StateHold) {
 	f.boxes = append(f.boxes, hold)
 }
 
+func (f *fakeControl) Checkin(c browser.Checkin) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.checkins = append(f.checkins, c)
+}
+
+func (f *fakeControl) Report(r browser.HoldReport) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reports = append(f.reports, r)
+}
+
+// reported is the reports the control was handed, in order.
+func (f *fakeControl) reported() []browser.HoldReport {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.reports)
+}
+
 func (f *fakeControl) Close(runOver bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -103,6 +124,12 @@ func (f *fakeControl) handed() []*browser.StateHold {
 	defer f.mu.Unlock()
 	return slices.Clone(f.boxes)
 }
+
+// heldBook is a node's hold book that keeps nothing: these cases trace no
+// hold, which the control package and the across-the-wire case hold.
+type heldBook struct{}
+
+func (*heldBook) Published(context.Context, control.Held) error { return nil }
 
 // newHubWith is a serving hub of the case's job asking ctl, closed as t ends
 // as one whose seat left.
@@ -286,7 +313,7 @@ func TestAHubStatesTheHoldItsJobsControlReadsItsLevelRisingAsItMoves(t *testing.
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		leases := coordmemory.New()
-		controls, err := control.NewControls(t.Context(), leases)
+		controls, err := control.NewControls(t.Context(), leases, &heldBook{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -474,7 +501,7 @@ func TestAnAnswersCommandsAreItsOwnWhileItsControlMovesItsQueue(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		leases := coordmemory.New()
-		controls, err := control.NewControls(t.Context(), leases)
+		controls, err := control.NewControls(t.Context(), leases, &heldBook{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -532,4 +559,38 @@ func TestAnAnswersCommandsAreItsOwnWhileItsControlMovesItsQueue(t *testing.T) {
 				"given, %s", got, want)
 		}
 	})
+}
+
+// A HUB HANDS ITS CONTROL EACH CHECK-IN AND HOLD REPORT IT TAKES: a check-in
+// and a hold's report its relay posts reach the job's control whole, once the
+// post is charged and read; one the hub refuses reaches nothing.
+//
+// Mutations, each red: hand the control no check-in; hand it a report the hub
+// refused.
+func TestAHubHandsItsControlEachCheckinAndHoldReportItTakes(t *testing.T) {
+	t.Parallel()
+	ctl := &fakeControl{}
+	h := newHubWith(t, ctl)
+	body := func(s string) func() ([]byte, error) { return func() ([]byte, error) { return []byte(s), nil } }
+	checkin := `{"v":1,"job":"` + job + `","connected":true,"since_ms":1,"supervisor":"answering"}`
+	if err := h.Checkin(t.Context(), body(checkin)); err != nil {
+		t.Fatal(err)
+	}
+	report := `{"v":1,"t":"hold_report","epoch":2,"id":"0123456789abcdef","origins":[],"tabs_opened":[],` +
+		`"tabs_closed":[],"more":0,"model_refused":1,"cut":false,"hubs":1}`
+	if err := h.Outcome(t.Context(), body(report)); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Outcome(t.Context(), body(`{"v":1,"t":"outcome","epoch":2}`)); err == nil {
+		t.Error("an outcome of another kind was taken")
+	}
+	ctl.mu.Lock()
+	checkins := slices.Clone(ctl.checkins)
+	ctl.mu.Unlock()
+	if len(checkins) != 1 || !checkins[0].Connected || checkins[0].Job != job {
+		t.Errorf("the control was handed the check-ins %+v, want the one taken", checkins)
+	}
+	if got := ctl.reported(); len(got) != 1 || got[0].Epoch != 2 || got[0].ModelRefused != 1 {
+		t.Errorf("the control was handed the reports %+v, want the one taken, epoch 2", got)
+	}
 }

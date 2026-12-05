@@ -103,6 +103,10 @@ type JobControl interface {
 	Poll(after int64, room int) (control.Poll, error)
 	// Box hands the control the box's word on its hold, from a state taken.
 	Box(hold *browser.StateHold)
+	// Checkin hands the control a check-in taken.
+	Checkin(c browser.Checkin)
+	// Report hands the control a hold's report its box posted.
+	Report(r browser.HoldReport)
 	// Close ends the control with the hub, saying whether the run is over.
 	Close(runOver bool)
 }
@@ -316,7 +320,34 @@ func (h *Hub) Checkin(ctx context.Context, read func() ([]byte, error)) error {
 		since = last.since
 	}
 	h.checkin = &checkin{connected: c.Connected, supervisor: c.Supervisor, since: since, sinceMS: c.SinceMS}
+	if h.control != nil {
+		h.control.Checkin(c)
+	}
 	h.changedLocked()
+	return nil
+}
+
+// Outcome takes an outcome of its relay's, charged first ([Hub.admit]), then
+// read whole as a hold's report (browser.ParseHoldReport) and handed to the
+// job's control, which drops one of no hold it traces, as a hub with no
+// control drops every one. nil for one taken or dropped alike.
+func (h *Hub) Outcome(ctx context.Context, read func() ([]byte, error)) error {
+	body, err := h.admit(ctx, "outcome", h.limits.Outcomes, read)
+	if err != nil {
+		return err
+	}
+	r, err := browser.ParseHoldReport(body)
+	if err != nil {
+		return h.refused(ctx, "outcome", err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return browser.ErrScreenClosed
+	}
+	if h.control != nil {
+		h.control.Report(r)
+	}
 	return nil
 }
 

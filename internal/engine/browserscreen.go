@@ -78,7 +78,8 @@ func (h heldScreens) Opening(seat uuid.UUID, turn, launch string) (*screen.Hub, 
 // asked about before this node answers for it. A node with no broker asks and
 // answers nobody; one with no coordination store reads no seat's holder, one
 // with no fleet record follows no run, one with no bridge holds no hub, and
-// one whose store offers no control class serves its hubs no control.
+// one whose store offers no control class serves its hubs no control; each
+// hold of a seat's browser that ends is traced in its turn (browserHolds).
 func (e *Engine) armBrowserScreens(ctx context.Context) error {
 	if e.backends == nil || e.backends.Queue == nil {
 		return nil
@@ -104,7 +105,11 @@ func (e *Engine) armBrowserScreens(ctx context.Context) error {
 		return nil
 	}
 	if class, ok := e.backends.Coord.(control.Class); ok {
-		controls, err := control.NewControls(ctx, class)
+		holds := browserHolds{pub: e.backends.Queue}
+		if e.backends.Fleet != nil {
+			holds.records = sandbox.NewCoordStore(e.backends.Fleet)
+		}
+		controls, err := control.NewControls(ctx, class, holds)
 		if err != nil {
 			return err
 		}

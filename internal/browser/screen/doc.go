@@ -32,10 +32,10 @@
 // relay. So a hub charges every post to its limits before it reads a byte of
 // it, reads it into internal/browser's closed values, refuses it whole past
 // any bound, never decodes a frame past its header, and decides nothing from
-// what the box says: a frame or a state changes only what the hub would show
-// or hands its job's control, and a check-in only what it would report. What
-// it keeps is bounded by the wire's own bounds, one of each, and a refusal it
-// logs names the verb and why, never the box's words.
+// what the box says: a frame, a state or a check-in changes only what the hub
+// would show or report, or hands its job's control, as a hold's report does
+// alone. What it keeps is bounded by the wire's own bounds, one of each, and a
+// refusal it logs names the verb and why, never the box's words.
 //
 // # The newest only
 //
@@ -69,9 +69,10 @@
 // A job's frames are held to twenty a second with a burst of four: twice the
 // fastest a box sends (ten, while a person controls its browser), as a bucket
 // rather than a least gap between frames, since frames bunch in transit and a
-// gap would drop the newer of two. Its states and check-ins are held to
-// internal/browser's ReportRate, ten a second, each with a burst of four, so a
-// relay that meets a hub lacking both restates them and retries each. A
+// gap would drop the newer of two. Its states, check-ins and hold reports are
+// held to internal/browser's ReportRate, ten a second, each with a burst of
+// four, so a relay that meets a hub lacking both restates them and retries
+// each, and a box reports each hold once. A
 // node's are two hundred a second with a burst of forty, each verb: ten times
 // a job's frames, which the browser jobs one node's memory holds (a box's
 // browser alone peaks near 600 MiB) never reach watched at two frames a

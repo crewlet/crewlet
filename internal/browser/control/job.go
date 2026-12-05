@@ -110,6 +110,21 @@ type Job struct {
 	idle      *time.Timer
 	// commands is what the job queued for its box (commands.go).
 	commands queue
+	// checkedIn is whether the job has taken a check-in, connected whether
+	// the newest says the job's model connection holds the browser, and
+	// heldOff whether every check-in it took said so throughout the tenure
+	// tallied since the job first read it live; traces is each ended
+	// tenure's trace waiting for its box's report, early the reports of the
+	// live tenure taken before its end was read, and boxKeeps the epoch the
+	// newest state says the box keeps a hold of, arming or held, 0 for none
+	// (report.go).
+	checkedIn bool
+	connected bool
+	heldOff   bool
+	tallied   int64
+	traces    map[int64]*unreported
+	early     *reported
+	boxKeeps  int64
 }
 
 // said is what a job's poll answer says, compared before and after a change:
@@ -188,14 +203,24 @@ func (j *Job) movedLocked(before said) func() {
 	return j.wake
 }
 
-// Box takes the box's word on its hold, from a state the hub took: only a
-// hold of the job's launch saying held counts, and idle counts from the first
-// time the box said it held an epoch, by this node's clock, once the job has
-// read that epoch live. It never wakes the hub, whose call it is.
+// Box takes the box's word on its hold, from a state the hub took: the epoch
+// of the job's launch it keeps a hold of, whose report a trace of that
+// tenure waits for; only a hold saying held counts beside, and idle counts
+// from the first time the box said it held an epoch, by this node's clock,
+// once the job has read that epoch live. It never wakes the hub, whose call
+// it is.
 func (j *Job) Box(hold *browser.StateHold) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if j.closed || hold == nil || hold.Job != j.launchID || hold.Phase != browser.HoldHeld {
+	if j.closed {
+		return
+	}
+	j.boxKeeps = 0
+	if hold == nil || hold.Job != j.launchID {
+		return
+	}
+	j.boxKeeps = hold.Epoch
+	if hold.Phase != browser.HoldHeld {
 		return
 	}
 	if hold.Epoch != j.heldEpoch {
@@ -205,11 +230,12 @@ func (j *Job) Box(hold *browser.StateHold) {
 }
 
 // Close ends the job's control with its hub, never waiting on the store: its
-// read in flight and its idle end are cancelled and its timers stopped. Where
-// runOver, the run under it over, the tenure its last read found live is
-// handed to the node to end as job_ended, which outlives the job; otherwise,
-// its seat gone to another node or opened again here, the lease is left to
-// the job that serves it next. Safe to call more than once.
+// read in flight and its idle end are cancelled, its timers stopped, and each
+// trace waiting for its box's report published without it. Where runOver,
+// the run under it over, the tenure its last read found live is handed to the
+// node to end as job_ended and then trace, which outlives the job; otherwise,
+// its seat gone to another node or opened again here, the lease and its
+// trace are left to the job that serves it next. Safe to call more than once.
 func (j *Job) Close(runOver bool) {
 	j.mu.Lock()
 	if j.closed {
@@ -221,14 +247,20 @@ func (j *Job) Close(runOver bool) {
 	stopTimer(&j.trust)
 	stopTimer(&j.overdue)
 	stopTimer(&j.idle)
+	j.closeTracesLocked()
 	live := j.live
+	var held Held
+	if live != nil {
+		held = j.heldLocked(*live)
+	}
 	j.mu.Unlock()
 	j.end()
 	j.controls.forget(j)
 	if runOver && live != nil {
-		owner, epoch := live.Owner, live.Epoch
+		ending := *live
 		j.controls.outlive(func(ctx context.Context) {
-			j.controls.endRun(ctx, j.launch, owner, epoch, j.turn, j.seat)
+			held.Tenure = j.controls.endRun(ctx, j.launch, ending, j.turn, j.seat)
+			j.controls.publish(ctx, held)
 		})
 	}
 }
@@ -320,6 +352,9 @@ func (j *Job) landed(asked time.Time, control coord.BrowserControl, found bool, 
 		if was != nil && (j.live == nil || j.live.Epoch != was.Epoch) {
 			j.endedLocked(was.Epoch, control, found)
 		}
+		if j.live != nil && (was == nil || was.Epoch != j.live.Epoch) {
+			j.tallyLocked()
+		}
 		j.wantLocked(j.again)
 		j.trustLocked(now)
 		j.idleLocked()
@@ -337,10 +372,10 @@ func (j *Job) landed(asked time.Time, control coord.BrowserControl, found bool, 
 // endedLocked queues the engine's words for how the tenure at epoch ended, a
 // tenure the job read live and a read now finds no longer live: in the move
 // that drops its hold, unless the lease turned unread first, which dropped it
-// with no words (the package doc's "The commands"). Once an epoch, since no
-// later read finds it live again. A record that no longer carries the epoch
-// says nothing of its end, and a run's end has no words; either queues
-// nothing. Under mu.
+// with no words (the package doc's "The commands"); and traces it. Once an
+// epoch, since no later read finds it live again. A record that no longer
+// carries the epoch says nothing of its end, which goes untold and untraced;
+// a run's end has no words. Under mu.
 func (j *Job) endedLocked(epoch int64, control coord.BrowserControl, found bool) {
 	t, ok := control.Of(epoch)
 	if !found || !ok || !t.Ended() {
@@ -349,6 +384,7 @@ func (j *Job) endedLocked(epoch int64, control coord.BrowserControl, found bool)
 	if words := endWords(j.boundary, t); words != "" {
 		j.commands.ended(epoch, words)
 	}
+	j.traceLocked(t)
 }
 
 // trustLocked arms the instant the tenure the last read found live turns

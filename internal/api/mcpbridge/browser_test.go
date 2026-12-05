@@ -148,6 +148,10 @@ func (f *fakeScreen) Checkin(_ context.Context, read func() ([]byte, error)) err
 	return f.post(read)
 }
 
+func (f *fakeScreen) Outcome(_ context.Context, read func() ([]byte, error)) error {
+	return f.post(read)
+}
+
 func (f *fakeScreen) Poll(context.Context, browser.PollQuery) (browser.PollAnswer, <-chan struct{}, error) {
 	return f.answers, nil, f.take()
 }
@@ -228,7 +232,7 @@ type browserCall struct {
 	host                                   string
 }
 
-// The four verbs, each as a relay makes it, the poll naming no hub yet.
+// The five verbs, each as a relay makes it, the poll naming no hub yet.
 func frameCall(seq int64) browserCall {
 	return browserCall{method: http.MethodPost, verb: "frame", contentType: browser.FrameType, meta: frameHead(seq),
 		body: frameShot()}
@@ -244,11 +248,18 @@ func checkinCall() browserCall {
 func pollCall(hub string, level int) browserCall {
 	return browserCall{method: http.MethodGet, verb: "poll", query: "hub=" + hub + "&level=" + strconv.Itoa(level)}
 }
+func outcomeCall(body string) browserCall {
+	return browserCall{method: http.MethodPost, verb: "outcome", contentType: "application/json", body: []byte(body)}
+}
+
+// reportBody is a hold's report of the fixture's epoch 1, as a relay posts it.
+const reportBody = `{"v":1,"t":"hold_report","epoch":1,"id":"0123456789abcdef","origins":["https://example.com"],` +
+	`"tabs_opened":[],"tabs_closed":[],"more":0,"model_refused":2,"cut":false,"hubs":1}`
 
 // everyVerb is one call of each verb.
 func everyVerb() map[string]browserCall {
 	return map[string]browserCall{"a frame": frameCall(1), "a state": stateCall(1), "a check-in": checkinCall(),
-		"a poll": pollCall("", 0)}
+		"an outcome": outcomeCall(reportBody), "a poll": pollCall("", 0)}
 }
 
 // browserAnswer is a browser route's answer: its status, its refusal's code and
@@ -362,9 +373,9 @@ func TestTheBrowserRoutesReachTheHubOnlyThroughTheirToken(t *testing.T) {
 		t.Errorf("a poll naming a public Host was answered %d %+v (%s), want the hub's answer", got.status,
 			got.poll, got.raw)
 	}
-	outcome := browserCall{method: http.MethodPost, verb: "outcome", contentType: "application/json",
+	later := browserCall{method: http.MethodPost, verb: "later", contentType: "application/json",
 		body: []byte(`{"v":1}`)}
-	wantRefused(t, "a verb this build does not serve", outcome.to(ctx, t, client, f.url), http.StatusNotFound,
+	wantRefused(t, "a verb this build does not serve", later.to(ctx, t, client, f.url), http.StatusNotFound,
 		"no_route")
 	for name, c := range map[string]browserCall{
 		"a state fetched": {method: http.MethodGet, verb: "state"},
@@ -673,9 +684,11 @@ func TestAnOpeningsEndTellsItsBrowserWhetherTheRunIsOver(t *testing.T) {
 // controls it, and never does.
 type unreadControl struct{}
 
-func (unreadControl) Attach(func())          { /* it never wakes the hub */ }
-func (unreadControl) Box(*browser.StateHold) { /* it counts nothing of the box */ }
-func (unreadControl) Close(bool)             { /* it holds nothing to end */ }
+func (unreadControl) Attach(func())             { /* it never wakes the hub */ }
+func (unreadControl) Box(*browser.StateHold)    { /* it counts nothing of the box */ }
+func (unreadControl) Close(bool)                { /* it holds nothing to end */ }
+func (unreadControl) Checkin(browser.Checkin)   { /* it counts nothing of the box */ }
+func (unreadControl) Report(browser.HoldReport) { /* it traces nothing */ }
 func (unreadControl) Poll(int64, int) (control.Poll, error) {
 	return control.Poll{}, browser.ErrHoldUnread
 }
@@ -690,8 +703,10 @@ func (heldControl) Poll(int64, int) (control.Poll, error) {
 		Refusal: "A person holds the browser.", Cut: "A person took the browser.",
 		Lost: "A person held the browser."}, Commands: []browser.Command{}}, nil
 }
-func (heldControl) Box(*browser.StateHold) { /* it counts nothing of the box */ }
-func (heldControl) Close(bool)             { /* it holds nothing to end */ }
+func (heldControl) Box(*browser.StateHold)    { /* it counts nothing of the box */ }
+func (heldControl) Close(bool)                { /* it holds nothing to end */ }
+func (heldControl) Checkin(browser.Checkin)   { /* it counts nothing of the box */ }
+func (heldControl) Report(browser.HoldReport) { /* it traces nothing */ }
 
 // newControlledHub is a serving hub of the fixture's job on limits of its
 // own, whose job's control is c.
@@ -844,7 +859,7 @@ func TestEveryAnswerOfAServingScreenNamesItsHub(t *testing.T) {
 			meta: frameHead(1), body: frameShot()}, http.StatusUnsupportedMediaType},
 		{"a state fetched", browserCall{method: http.MethodGet, verb: "state"}, http.StatusMethodNotAllowed},
 		{"a poll", pollCall("", 0), http.StatusOK},
-		{"a verb this build does not serve", browserCall{method: http.MethodPost, verb: "outcome",
+		{"a verb this build does not serve", browserCall{method: http.MethodPost, verb: "later",
 			contentType: "application/json", body: []byte(`{"v":1}`)}, http.StatusNotFound},
 	} {
 		if got := c.call.to(ctx, t, f.server.Client(), f.url); got.status != c.status || got.hub != hub.ID() {

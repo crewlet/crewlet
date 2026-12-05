@@ -29,15 +29,16 @@ type Browser interface {
 	// names ([browser.HubHeader]).
 	ID() string
 
-	// Frame, State and Checkin take one post of the relay's, its body read
-	// whole within its bound by read, which the screen calls only once it
-	// has charged the post: nil for one taken or dropped as stale, a
-	// *browser.Invalid or *browser.TooFast for one refused, read's own error
-	// for a body it could not read, and browser.ErrScreenClosed once the
-	// screen has closed.
+	// Frame, State, Checkin and Outcome take one post of the relay's, its
+	// body read whole within its bound by read, which the screen calls only
+	// once it has charged the post: nil for one taken or dropped as stale or
+	// of no hold, a *browser.Invalid or *browser.TooFast for one refused,
+	// read's own error for a body it could not read, and
+	// browser.ErrScreenClosed once the screen has closed.
 	Frame(ctx context.Context, meta string, read func() ([]byte, error)) error
 	State(ctx context.Context, read func() ([]byte, error)) error
 	Checkin(ctx context.Context, read func() ([]byte, error)) error
+	Outcome(ctx context.Context, read func() ([]byte, error)) error
 
 	// Poll answers the relay's poll q: the answer as it stands, and nil where
 	// it is answered now, else a channel closed when it moves, which
@@ -76,6 +77,7 @@ const (
 	verbFrame   = "frame"
 	verbState   = "state"
 	verbCheckin = "checkin"
+	verbOutcome = "outcome"
 	verbPoll    = "poll"
 )
 
@@ -125,9 +127,11 @@ func (b *Bridge) serveBrowser(w http.ResponseWriter, r *http.Request, opened *bi
 		postReport(w, r, screen.State, browser.MaxStateBytes)
 	case verb == verbCheckin && r.Method == http.MethodPost:
 		postReport(w, r, screen.Checkin, browser.MaxCheckinBytes)
+	case verb == verbOutcome && r.Method == http.MethodPost:
+		postReport(w, r, screen.Outcome, browser.MaxOutcomeBytes)
 	case verb == verbPoll && r.Method == http.MethodGet:
 		b.pollBrowser(w, r, screen)
-	case verb == verbFrame || verb == verbState || verb == verbCheckin || verb == verbPoll:
+	case verb == verbFrame || verb == verbState || verb == verbCheckin || verb == verbOutcome || verb == verbPoll:
 		httpjson.Fail(w, http.StatusMethodNotAllowed, httpjson.CodeMethodNotAllowed)
 	default:
 		httpjson.NoRoute(w, r)
@@ -148,8 +152,8 @@ func postFrame(w http.ResponseWriter, r *http.Request, screen Browser) {
 	answerPost(w, r, screen.Frame(r.Context(), r.Header.Get(browser.FrameHeader), body.read), body)
 }
 
-// postReport hands the screen one state or check-in, its body read within
-// bound once the screen has charged it.
+// postReport hands the screen one state, check-in or outcome, its body read
+// within bound once the screen has charged it.
 func postReport(w http.ResponseWriter, r *http.Request,
 	take func(context.Context, func() ([]byte, error)) error, bound int64) {
 	body := &postBody{w: w, r: r, bound: bound}

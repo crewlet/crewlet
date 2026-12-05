@@ -87,6 +87,26 @@
 // queue's only splits a drain over more round trips. Its cursor is the last
 // carried, or the newest numbered where none waits.
 //
+// # The hold's report and trace
+//
+// Every tenure a job read live and then read ended is traced once, in the
+// node's [HoldBook], from this node: who held it, from when to when and how it
+// ended, the store's word; when the box first told this node it held it, by
+// its clock; whether the job's model connection was checked in throughout,
+// from the newest check-in as the job first read the tenure live, or the
+// first after where none had come, as after a seat move or a recovery, no
+// check-in yet being no word on it; and the box's report (internal/browser's
+// HoldReport), its claim, which the hub hands the job, each once by its id.
+// The trace waits for that report up to [HoldReportWait], one poll's hold,
+// within which the box hears of the end, and goes without it past that; a
+// report that came before the end was read goes with it at once, unless the
+// box keeps the hold again, placed after its own lapsed, whose report the
+// trace then waits for, the two merged; and one of no tenure traced is
+// dropped. A run's end traces the tenure it ends at once, as the store
+// answered the end; a seat leaving leaves it to the next job, and an end
+// before that job's first read, like any no read could tell, is untraced, as
+// it is untold.
+//
 // # The words
 //
 // A hold carries the engine's sentences to the model: for a call refused while

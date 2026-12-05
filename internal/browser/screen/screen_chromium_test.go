@@ -571,15 +571,36 @@ type crossHolding struct {
 	model  *boxhelpertest.MCP
 	hub    *heardHub
 	leases *coordmemory.Backend
+	book   *tracedHolds
 	launch uuid.UUID
 	seen   int
+}
+
+// tracedHolds is a node's hold book as a case reads it: every hold its
+// controls traced, each told on came.
+type tracedHolds struct {
+	mu   sync.Mutex
+	held []control.Held
+	came chan struct{}
+}
+
+func (b *tracedHolds) Published(_ context.Context, h control.Held) error {
+	b.mu.Lock()
+	b.held = append(b.held, h)
+	b.mu.Unlock()
+	select {
+	case b.came <- struct{}{}:
+	default:
+	}
+	return nil
 }
 
 // crossHold stands a crossHolding up for env, its box as o differs from the
 // engine's, once the relay has polled the hub.
 func crossHold(t *testing.T, env boxhelpertest.Env, o boxhelpertest.Options) *crossHolding {
 	t.Helper()
-	c := &crossHolding{page: boxhelpertest.NewHeldPage(t), leases: coordmemory.New(), launch: uuid.MustParse(crossJob)}
+	c := &crossHolding{page: boxhelpertest.NewHeldPage(t), leases: coordmemory.New(), launch: uuid.MustParse(crossJob),
+		book: &tracedHolds{came: make(chan struct{}, 1)}}
 	box := boxhelpertest.Start(t, env, o)
 	if got := box.Ensure(t); got.Verdict != browser.EnsureReady {
 		t.Fatalf("ensure answered %+v", got)
@@ -589,7 +610,7 @@ func crossHold(t *testing.T, env boxhelpertest.Env, o boxhelpertest.Options) *cr
 	if r := c.model.Call("browser_navigate", map[string]any{"url": c.page.URL()}); r.Error != nil || r.IsError {
 		t.Fatalf("the first navigate was answered %+v %q", r.Error, r.Text())
 	}
-	controls, err := control.NewControls(t.Context(), c.leases)
+	controls, err := control.NewControls(t.Context(), c.leases, c.book)
 	if err != nil {
 		t.Fatal(err)
 	}
