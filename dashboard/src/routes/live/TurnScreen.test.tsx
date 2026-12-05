@@ -18,6 +18,7 @@ import { TURN_TABS, TurnPeek, TurnScreen } from "./Turn.tsx";
 import { WATCH_TAB, watchHref } from "~/lib/turns.ts";
 import { ABSORBED } from "~/contract/turnbands.ts";
 import { Router } from "~/app/router.tsx";
+import { HOLD_FRAMES } from "~/lib/scroller.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
@@ -1520,14 +1521,28 @@ function oneRoundIn() {
  * scroll restoration, which asks itself again until the scroll holds.
  *
  * A FRAME THAT MOVED NOTHING is judged once no frame is left, never after a
- * count of real frames, which a reveal one frame deeper outruns. An endless
- * chain fails at the faked clock's loop limit rather than hanging the case.
+ * count of real frames, which a reveal one frame deeper outruns. AN ENDLESS
+ * CHAIN FAILS, naming its frame, rather than hanging the case: one asked
+ * again inside its frame at the faked clock's loop limit, and one an effect
+ * asks again, a round a frame, past the longest chain a screen asks for.
  */
 async function framesRun(): Promise<void> {
-  for (;;) {
-    await afterMicrotasks();
-    if (vi.getTimerCount() === 0) return;
-    await act(async () => void vi.runAllTimers());
+  const asked = vi.spyOn(globalThis, "requestAnimationFrame");
+  try {
+    for (let rounds = 0; ; rounds++) {
+      await afterMicrotasks();
+      if (vi.getTimerCount() === 0) return;
+      if (rounds > HOLD_FRAMES) {
+        const frame = asked.mock.lastCall?.[0];
+        throw new Error(
+          `the page still asks for a frame after ${rounds} rounds, more than the scroll ` +
+            `hold's ${HOLD_FRAMES} frames: last ${frame?.name || String(frame).split("\n")[0]}`,
+        );
+      }
+      await act(async () => void vi.runAllTimers());
+    }
+  } finally {
+    asked.mockRestore();
   }
 }
 
