@@ -33,7 +33,10 @@ type HeldPage struct {
 func NewHeldPage(t testing.TB) *HeldPage {
 	t.Helper()
 	p := &HeldPage{t: t, arrived: map[string]chan struct{}{}, release: map[string]chan struct{}{}}
-	p.srv = httptest.NewServer(http.HandlerFunc(p.serve))
+	mux := http.NewServeMux()
+	mux.HandleFunc("/held/", p.held)
+	mux.HandleFunc("/", page)
+	p.srv = httptest.NewServer(mux)
 	t.Cleanup(func() {
 		p.mu.Lock()
 		for name := range p.release {
@@ -45,13 +48,18 @@ func NewHeldPage(t testing.TB) *HeldPage {
 	return p
 }
 
-func (p *HeldPage) serve(w http.ResponseWriter, r *http.Request) {
-	name, held := strings.CutPrefix(r.URL.Path, "/held/")
-	if !held {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, "<!doctype html><title>Held</title><p>held")
-		return
-	}
+// page is the page a case opens, whose script fetches the held requests.
+func page(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = io.WriteString(w, "<!doctype html><title>Held</title><p>held")
+}
+
+// held holds a request under /held/ until the case releases its name, then
+// answers text naming it: a handler of its own, typed as plain text with
+// nosniff as the engine's listeners answer, so no browser reads what a
+// request named as a page.
+func (p *HeldPage) held(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(r.URL.Path, "/held/")
 	p.mu.Lock()
 	arrived, release := p.chans(name)
 	p.mu.Unlock()
@@ -61,8 +69,6 @@ func (p *HeldPage) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	select {
 	case <-release:
-		// The answer is text naming what the case asked, typed as such so
-		// no browser reads it as a page, as the engine's listeners answer.
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		_, _ = io.WriteString(w, "released "+name)
