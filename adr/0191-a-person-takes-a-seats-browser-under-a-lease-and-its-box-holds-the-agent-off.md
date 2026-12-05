@@ -22,6 +22,8 @@
   - `internal/browser/boxhelper/live.TestTheRelayHandsAHoldOverBeforeItsCommandsAndItsEndAfter`
   - `internal/browser/boxhelper/live.TestTheRelayMovesItsCursorOnlyOnceItHandedTheCommandsOver`
   - `internal/browser/boxhelper/control.TestTheFirstCallAfterAnUntoldEndIsRefusedOnceWithEveryEnd`
+  - `internal/browser/control.TestTheViewSaysHeldOnlyForThisJobsLiveEpochWithItsRelayHeard`
+  - `internal/browser/screen.TestAHubWhoseBoxPlaysNoHoldOffersNoControl`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -66,6 +68,23 @@ words that come later for an end it was told of so are told at its next
 call. The words are `internal/browser/control`'s, and the refusal's detail
 is `internal/browser/boxhelper/control`'s.
 
+**A box's check-in says what it plays, which each hub keeps for its life,
+and a person's control is shown only where the box plays the hold.** A hub
+that serves control and has heard no check-in shows none, so a take tells a
+box not yet heard from one that cannot hold; one whose box names the hold
+shows who controls the browser, held only for the job's live epoch the box
+says it holds with its relay heard, and nobody while the lease is unread.
+The relay restates its check-in to every new hub. The view's detail is
+`internal/browser/control`'s.
+
+**Every hold the node holding the seat read live and then read ended is
+traced in its turn, once, by that node,** with the box's report of the hold
+where it comes within one poll's hold; a run's end traces the hold it ends at
+once, and a seat leaving leaves the trace to the next holder. A hold that
+ends before the next holder first reads it, like one that begins and ends
+between two reads, is untraced, as it is untold. The report is the box's
+claim, and the trace's detail is `internal/browser/control`'s.
+
 ## Why the obvious alternatives are wrong
 
 **A deadline judged on its reader's clock.** The seat's holder would keep or
@@ -89,6 +108,14 @@ a take completes while the agent's last call still acts on the page, so the
 person and the agent act on the browser together. Waiting without bound, one
 call that never returns, a script awaiting its page's own promise, keeps the
 take waiting for good.
+
+**What a box plays read from a poll's parameter, or from its newest check-in
+alone.** A parameter says what the relay sends, not what its box can do: a
+relay's first poll names no cursor, so every box would read as one that
+cannot hold, and none would read as one that also takes a person's input.
+The newest check-in alone would withdraw control mid-hold at every
+supervisor restart, the relay's own check-in naming nothing meanwhile, so a
+take would read a box that holds as one that cannot.
 
 **Letting the agent's next call run, the end's words beside its answer.** The
 call acts on a page the person may have changed under the agent, on a
