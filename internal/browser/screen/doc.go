@@ -14,9 +14,10 @@
 // browser: the opening's end closes it, whichever end it is, and a job opened
 // again (a relaunch, a recovery, its seat moved to another node) gets a hub of
 // its own. Nothing survives a hub. A new one starts empty under an id of its
-// own, which every answer to its relay names, and a relay that sees the id
-// change sends again what it holds that the hub has not answered, so nothing
-// a hub keeps is written anywhere or needs anybody else to agree on it.
+// own, which every answer it gives its relay while it serves names, and a
+// relay that sees the id change sends again what it holds that the hub has
+// not answered, so nothing a hub keeps is written anywhere or needs anybody
+// else to agree on it.
 //
 // A hub built for a launch WAITS until the job's ensure answers ready at or
 // above internal/browser's floor ([Hub.Serve]), and the bridge answers every

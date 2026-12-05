@@ -15,8 +15,8 @@ const (
 	frameRate  = 20
 	frameBurst = 4
 	// reportBurst is a job's states' burst, and its check-ins', each at
-	// browser.ReportRate: a relay meeting a new hub restates both and
-	// retries each.
+	// browser.ReportRate: a relay meeting a hub lacking both restates them
+	// and retries each.
 	reportBurst = 4
 	// nodeRate and nodeBurst are a node's, each verb's: ten times a job's
 	// frames, which the browser jobs one node's memory holds never reach.

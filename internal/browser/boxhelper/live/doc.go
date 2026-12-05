@@ -181,11 +181,12 @@
 // answered at once; the answer's watch is told the supervisor where its rate is
 // one the settings name; and a hub it has not heard from, the first included,
 // has the newest state and check-in posted again, each unless that hub answered
-// its post, taking it or refusing it for good. Every answer names the hub that
-// gave it (internal/browser's HubHeader), and one naming none is no hub's: so
-// no hub is restated what it answered, and a hub of another build is still
-// offered what one before it refused. A frame is posted with its header less
-// its type and acknowledged once answered, or given up at
+// its post, taking it or refusing it for good. A serving hub's answer names it
+// (internal/browser's HubHeader); one naming none, as every answer of an older
+// bridge does, is no hub's, so against such a bridge each hub the relay hears,
+// the first included, is posted the newest again. A hub of another build is
+// still offered what one before it refused. A frame is posted with its header
+// less its type and acknowledged once answered, or given up at
 // relay.frame_give_up_ms; one refused as too fast is acknowledged once its
 // Retry-After has passed, and never posted again. States and check-ins are
 // posted newest only, one at a time, relay.post_gap_ms apart under the hub's

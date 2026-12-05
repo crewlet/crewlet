@@ -150,13 +150,13 @@
 // header ([CheckJPEG]); a key this build does not declare is ignored, since
 // each is a report, and a later version refused. The per-job hub that takes
 // them on the seat's holder, internal/browser/screen, decides nothing from what
-// the box says, and every answer it gives names it ([HubHeader]): the relay
-// posts what it holds again only to a hub that has not answered it, so a hub
-// of another build that would take what this one refused is still offered it.
-// Its bounds ([MaxFrameBytes] and its fellows) decide both sides: the box's
-// config.json is rendered from them. A ready browser below [MinChromiumMajor]
-// has no live view: the suite proves the box's screen on the two pins, and no
-// further down.
+// the box says, and every answer it gives while it serves names it
+// ([HubHeader]): the relay posts what it holds again only to a hub that has
+// not answered it, so a hub of another build that would take what this one
+// refused is still offered it. Its bounds ([MaxFrameBytes] and its fellows)
+// decide both sides: the box's config.json is rendered from them. A ready
+// browser below [MinChromiumMajor] has no live view: the suite proves the box's
+// screen on the two pins, and no further down.
 //
 // # DevTools only through the artifact render's client
 //

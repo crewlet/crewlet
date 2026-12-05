@@ -91,12 +91,12 @@ func acked(t *testing.T, c *boxhelpertest.RelaySock, seq int64) {
 // THE RELAY ANSWERS EVERY STATUS AS ITS CONTRACT SAYS: a frame posted with
 // its header less its type, acknowledged once answered, and never posted
 // again once refused as too fast; a state refused 400, 413 or 415 never
-// posted again, one answered 502 or 503 posted again until taken; a new hub's
-// answer has the newest state and check-in posted again; a watch at a rate it
-// does not know told nobody, its next poll naming the answer's hub and level;
-// a 404 of a route another build lacks retried; and a 401, or a 404
-// not_found, its end, bye and exit 0. Newest alone: the rules are the
-// relay's.
+// posted again, one answered 502 or 503 posted again until taken; a new hub,
+// which answered neither, has the newest state and check-in posted again; a
+// watch at a rate it does not know told nobody, its next poll naming the
+// answer's hub and level; a 404 of a route another build lacks retried; and a
+// 401, or a 404 not_found, its end, bye and exit 0. Newest alone: the rules
+// are the relay's.
 //
 // Mutations, each red: post a frame refused too fast again; end on any 404;
 // leave a poll's hub and level as they were.

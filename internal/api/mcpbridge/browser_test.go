@@ -580,8 +580,8 @@ func TestOnlyAPollOfItsOwnRouteIsHeld(t *testing.T) {
 // EVERY END OF AN OPENING CLOSES ITS SCREEN, once: the run's end, a relaunch's
 // replacement, a recovery's, and the seat leaving this node alike, unlike the
 // note inbox a recovery keeps. An opening of the job again gets a screen of
-// its own, under a new hub id the relay reads as its cue to restate what it
-// holds, and the new one stays open.
+// its own, under a new hub id on which the relay sends again what it holds
+// that the screen has not answered, and the new one stays open.
 //
 // Mutation: keep the screen on a recovery, as the inbox is kept, and the
 // recovery's and the seat's leaving go red.
