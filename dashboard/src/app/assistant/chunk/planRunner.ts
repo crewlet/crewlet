@@ -36,10 +36,11 @@
  * step-up, a second time without a press.
  *
  * CHECKED BEFORE ITS RUN: a vendor step its own check reads is checked first,
- * unless a check read it within [ASSISTANT_PLAN_CHECK_GAP_MS], so a step done
- * since (by hand, or by an earlier run) asks the person nothing, and one on its
- * way at the vendor is watched; the engine checks it again before it binds a
- * run. The check and the run it lets start are one press's action: the check
+ * unless a check read it within [ASSISTANT_PLAN_CHECK_GAP_MS] or let its run
+ * start already (the run's claim is on the plan, whichever view took it), so
+ * a step done since (by hand, or by an earlier run) asks the person nothing,
+ * and one on its way at the vendor is watched; the engine checks it again
+ * before it binds a run. The check and the run it lets start are one press's action: the check
  * keeps the press's ask for the run, which starts as any act does, held by
  * every gate the runner holds an act to.
  *
@@ -195,8 +196,9 @@ export interface StepFacts {
   watchedOut: boolean;
   /**
    * The step's own check read it within [ASSISTANT_PLAN_CHECK_GAP_MS]
-   * ([checkedWithinGap]), or this view's check before its run left it to do
-   * since a press asked for it ([checkedHere]).
+   * ([checkedWithinGap]), this view's check before its run left it to do
+   * since a press asked for it ([checkedHere]), or the plan holds its run's
+   * claim, which a check let start in whichever view took it.
    */
   checkedNow: boolean;
 }

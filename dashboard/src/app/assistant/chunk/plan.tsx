@@ -339,6 +339,9 @@ function changedAfter(plan: AssistantPlanCard, id: string): string | undefined {
 /** What a step's buttons say while its browser run is live. */
 const RUNNING = "Working in your browser";
 
+/** A step's first browser run, as a check before it lets the run start ([runnerAct]). */
+const BROWSER_RUN: OneShot = { kind: "browser" };
+
 /** What a step the runner watches says while it waits. */
 const WATCHING = "Crewlet checks again on its own until this is done.";
 
@@ -1476,7 +1479,12 @@ export function Plan({
       listed,
       saved: savedHere(plan.plan_id, s.id),
       watchedOut: watchedOut(plan.plan_id, watchKey(s), Date.now()),
-      checkedNow: checkedWithinGap(s, Date.now()) || checkedHere(plan.plan_id, s.id),
+      // A CHECK ALREADY LET ITS RUN START where the plan holds the run's claim,
+      // whichever view's check it was.
+      checkedNow:
+        checkedWithinGap(s, Date.now()) ||
+        checkedHere(plan.plan_id, s.id) ||
+        claimedOn(s, BROWSER_RUN),
     };
   };
   const stateOf = (s: AssistantPlanStep): AssistantPlanStepState => {

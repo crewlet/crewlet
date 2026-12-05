@@ -1600,6 +1600,67 @@ test("a check before a run refused says why only while that check is the step's 
   }
 });
 
+// A RUN'S CLAIM ON THE PLAN IS A CHECK THAT LET IT START, whichever view
+// checked: once this view's own check before the run was refused, another
+// tab's check and the run it claimed are read here as that run, within the
+// check's gap and after it, so the step says another tab started it, with
+// Continue, and nothing runs here or says this view's old refusal.
+// Mutation: count only this view's check or the gap's reading, and after the
+// gap the step offers its check again with the old words.
+test.each(["within", "after"] as const)(
+  "a run another tab claimed after a check is said started there, %s the check's gap",
+  async (gap) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const reader = (patch: Partial<AssistantPlanStep>): AssistantPlanCard => ({
+      ...browserPlan,
+      mode: "auto",
+      proceeded: 1,
+      steps: browserPlan.steps.map((s) =>
+        s.id === "reader" ? { ...s, watch: "check" as const, ...patch } : s,
+      ),
+    });
+    let now = reader({});
+    call.mockImplementation(async (route: string) => {
+      if (route === "POST /assistant/cards/{id}/plan/check") throw await engineRefusal(NO_CHECK);
+      return now;
+    });
+    const askInBrowser = vi.fn();
+    const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+    const step = () => stepItem("Invite the company reader");
+    const taken =
+      "Ask Crewlet started this step in another tab or window. Press Continue to start it here instead.";
+    try {
+      drawOpen(now, true, { ...handlers(), askInBrowser } as typeof on);
+      await wait(700);
+      expect(within(step()).getByText(NO_CHECK)).toBeTruthy();
+      // ANOTHER TAB'S CHECK LEFT THE STEP TO DO, and its run claimed it.
+      const ago = gap === "within" ? 0 : 60_000;
+      now = claimedInOtherTab(
+        reader({
+          state: "failed",
+          check: { outcome: "missing", said: "", at: new Date(Date.now() - ago).toISOString() },
+        }),
+        "reader",
+        "browser",
+      );
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(700);
+      expect(within(step()).getByText(taken)).toBeTruthy();
+      expect(within(step()).getByRole("button", { name: "Continue" })).toBeTruthy();
+      expect(within(step()).queryByRole("button", { name: "Try again" })).toBeNull();
+      expect(within(step()).queryByText(NO_CHECK)).toBeNull();
+      await wait(60_000);
+      expect(within(step()).getByText(taken)).toBeTruthy();
+      expect(app.invoke).not.toHaveBeenCalledWith("browser.begin", expect.anything());
+      expect(askInBrowser).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
 // WALK ME THROUGH IT IS THE PERSON'S OWN HANDS: its press shows the guided
 // steps at once, and nothing starts by itself. Mutation: run the plan
 // whatever the mode, and the browser is asked.
