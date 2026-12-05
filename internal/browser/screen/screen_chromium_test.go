@@ -57,12 +57,13 @@ type heard struct {
 // heardHub is a real hub as its bridge serves it, handing the case every post
 // the hub read and every poll, in the order they came, whatever the hub
 // answered: what the box sent across the bridge, which the hub keeps no more of
-// than its newest.
+// than its newest; and every answer it gave a poll.
 type heardHub struct {
 	*screen.Hub
-	mu   sync.Mutex
-	all  []heard
-	came chan struct{}
+	mu       sync.Mutex
+	all      []heard
+	answered []browser.PollAnswer
+	came     chan struct{}
 }
 
 func (h *heardHub) hear(e heard) {
@@ -106,7 +107,43 @@ func (h *heardHub) heardBody(verb string, read func() ([]byte, error)) func() ([
 
 func (h *heardHub) Poll(ctx context.Context, q browser.PollQuery) (browser.PollAnswer, <-chan struct{}, error) {
 	h.hear(heard{verb: "poll", query: q})
-	return h.Hub.Poll(ctx, q)
+	answer, moved, err := h.Hub.Poll(ctx, q)
+	if err == nil && moved == nil {
+		h.answer(answer)
+	}
+	return answer, moved, err
+}
+
+func (h *heardHub) Answer(q browser.PollQuery) (browser.PollAnswer, error) {
+	answer, err := h.Hub.Answer(q)
+	if err == nil {
+		h.answer(answer)
+	}
+	return answer, err
+}
+
+// answer keeps an answer the hub gave a poll.
+func (h *heardHub) answer(a browser.PollAnswer) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.answered = append(h.answered, a)
+}
+
+// ended is the words of the ended of epoch an answer the hub gave carried,
+// failing t on none.
+func (h *heardHub) ended(t *testing.T, epoch int64) string {
+	t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, a := range h.answered {
+		for _, c := range a.Commands {
+			if c.Kind == browser.CommandEnded && c.Epoch == epoch {
+				return c.Words
+			}
+		}
+	}
+	t.Fatalf("no answer the hub gave carried an ended of epoch %d", epoch)
+	return ""
 }
 
 // polledAt holds for the relay's poll of h at level, the level of the answer it
@@ -621,19 +658,19 @@ func (c *crossHolding) stated(t *testing.T) browser.Hold {
 	return *answer.Hold
 }
 
-// A TAKEN BROWSER HOLDS THE AGENT OFF ACROSS THE WIRE: the box helper's
-// supervisor and its job's real relay, the real bridge over a hub asking the
-// job's control of the lease on the memory twin. A take while the model's
-// call awaits its page arms the box until that call returns, its answer
-// whole, then holds; a call while held gets the hub's refusal byte for byte;
-// the lease ended, the next call is told once how the hold ended, naming the
-// holder, and the one after runs. With the arming bound shortened, a call
-// that never returns gets the hub's cut, and the box holds. Both pins, each
-// with its Node.
+// A TAKEN BROWSER HOLDS THE AGENT OFF AND TELLS IT ONCE ACROSS THE WIRE: the
+// real supervisor and relay, the real bridge over a hub asking the job's
+// control of the lease on the memory twin. A take while the model's call
+// awaits its page arms the box until that call returns, its answer whole, then
+// holds; a call while held gets the hub's refusal byte for byte; the lease
+// ended, the next call is refused once with the hub's words for that end and
+// the closing words, byte for byte, and the one after runs. With the arming
+// bound shortened, a call that never returns gets the hub's cut. Both pins,
+// each with its Node.
 //
-// Mutations, each red: hand no hold on; refuse nothing while held; cut no
-// call at the arming bound; skip deny-once.
-func TestATakenBrowserHoldsTheAgentOffAcrossTheWire(t *testing.T) {
+// Mutations, each red: hand no hold, or no ended, on; refuse nothing while
+// held; cut no call at the arming bound; skip deny-once.
+func TestATakenBrowserHoldsTheAgentOffAndTellsItOnceAcrossTheWire(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		c := crossHold(t, env, boxhelpertest.Options{})
 		running := c.model.Begin("browser_evaluate", map[string]any{"function": c.page.Await("taken")})
@@ -656,10 +693,14 @@ func TestATakenBrowserHoldsTheAgentOffAcrossTheWire(t *testing.T) {
 			t.Fatalf("release the control on the twin: %v, %v", ended, err)
 		}
 		c.boxSays(t, "the box letting go once the lease ended", 0, "")
-		if r := c.model.Call("browser_snapshot", nil); r.Error != nil || !r.IsError || !strings.Contains(r.Text(),
-			"jane") || !strings.HasSuffix(r.Text(), "\n\n"+browser.ClosingWords) {
-			t.Errorf("the first call once the lease ended was answered %+v %q, want it told how jane's hold "+
-				"ended, closing with the closing words", r.Error, r.Text())
+		words := c.hub.ended(t, epoch)
+		if !strings.Contains(words, "jane") || !strings.HasSuffix(words, ", and let it go.") {
+			t.Errorf("the hub worded the end %q, want jane's release", words)
+		}
+		if r := c.model.Call("browser_snapshot", nil); r.Error != nil || !r.IsError ||
+			r.Text() != words+"\n\n"+browser.ClosingWords {
+			t.Errorf("the first call once the lease ended was answered %+v %q, want an error of the hub's words "+
+				"for the end, then the closing words", r.Error, r.Text())
 		}
 		if r := c.model.Call("browser_snapshot", nil); r.Error != nil || r.IsError {
 			t.Errorf("the call after it was answered %+v %q, want it run", r.Error, r.Text())

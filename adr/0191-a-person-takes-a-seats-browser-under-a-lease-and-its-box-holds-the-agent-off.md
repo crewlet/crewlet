@@ -15,7 +15,7 @@
   - `internal/browser/boxhelper/control.TestABrowserCallDuringAHoldIsRefusedInTheEnginesWords`
   - `internal/browser/boxhelper/control.TestATakeIsArmedOnlyOnceTheModelsRunningCallHasEnded`
   - `internal/browser/boxhelper/control.TestAHoldLapsesWhenItsRenewalsStop`
-  - `internal/browser/screen.TestATakenBrowserHoldsTheAgentOffAcrossTheWire`
+  - `internal/browser/screen.TestATakenBrowserHoldsTheAgentOffAndTellsItOnceAcrossTheWire`
   - `internal/browser/boxhelper/live.TestARelayRestatesAHoldOnlyForWhatItsAnswerLeftIt`
 - **Tag-status:** unreleased
 
