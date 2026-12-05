@@ -98,6 +98,21 @@ const (
 	MaxHoldWordsBytes = 4 << 10
 )
 
+// The bounds of the dialogs a box's state names (the package doc's "The box's
+// screen on the wire"). A prompt's default is bounded as a title is
+// ([MaxTitleChars]).
+const (
+	// MaxDialogs is how many open dialogs a state names: the page in view's,
+	// whose page a person acts in, and the newest others'. Four at their
+	// bounds take under 20 KiB of [MaxStateBytes] at four bytes a character,
+	// so the tabs keep the rest.
+	MaxDialogs = 4
+	// MaxDialogMessageChars bounds a dialog's message, in characters, its
+	// lines kept: five titles' worth, past the line or two a question a
+	// person answers runs to, so a longer message shows its start, cut.
+	MaxDialogMessageChars = 1000
+)
+
 // JPEGHeaderBytes is how far into a frame image/jpeg reads its header, here
 // and in the box, which drops a frame whose header lies further: the most one
 // marker segment takes, so an encoder's tables and one segment of metadata
@@ -217,7 +232,7 @@ func ParseFrameMeta(header string, body int) (FrameMeta, error) {
 		return FrameMeta{}, refuse(WhyMetadata, "boot is not 16 lower-case hex digits")
 	case m.Seq < 1:
 		return FrameMeta{}, refuse(WhyMetadata, "seq is %d, below 1", m.Seq)
-	case !tabID(m.Tab):
+	case !numbered(m.Tab, 't'):
 		return FrameMeta{}, refuse(WhyMetadata, "tab is not t and 1 to 9 digits")
 	case !m.Capture.Valid():
 		return FrameMeta{}, refuse(WhyMetadata, "capture is neither %s nor %s", CaptureScreencast, CaptureScreenshot)
@@ -284,15 +299,61 @@ func RunStates() []RunState {
 func (s RunState) Valid() bool { return slices.Contains(RunStates(), s) }
 
 // State is the box's state of its browser: the boot it numbers under, its
-// rev, what the browser is doing, its tabs, and the hold it keeps for a
-// person, nil for none. A report: keys it does not declare are ignored.
+// rev, what the browser is doing, its tabs, the dialogs its pages have open,
+// the file chooser a page opened while a person holds the browser, nil for
+// none, and the hold it keeps for a person, nil for none. A report: keys it
+// does not declare are ignored.
 type State struct {
-	V       int        `json:"v"`
-	Boot    string     `json:"boot"`
-	Rev     int64      `json:"rev"`
-	Running RunState   `json:"running"`
-	Tabs    []Tab      `json:"tabs"`
-	Hold    *StateHold `json:"hold"`
+	V           int          `json:"v"`
+	Boot        string       `json:"boot"`
+	Rev         int64        `json:"rev"`
+	Running     RunState     `json:"running"`
+	Tabs        []Tab        `json:"tabs"`
+	Dialogs     []Dialog     `json:"dialogs"`
+	FileChooser *FileChooser `json:"file_chooser"`
+	Hold        *StateHold   `json:"hold"`
+}
+
+// DialogType is what a dialog a page opened asks: an alert acknowledged, a
+// confirm accepted or dismissed, a prompt's line of text, or whether to leave
+// the page (beforeunload).
+type DialogType string
+
+// The types of dialog a page opens.
+const (
+	DialogAlert        DialogType = "alert"
+	DialogConfirm      DialogType = "confirm"
+	DialogPrompt       DialogType = "prompt"
+	DialogBeforeUnload DialogType = "beforeunload"
+)
+
+// DialogTypes is every type of dialog a page opens.
+func DialogTypes() []DialogType {
+	return []DialogType{DialogAlert, DialogConfirm, DialogPrompt, DialogBeforeUnload}
+}
+
+// Valid reports whether t is a type of dialog a page opens.
+func (t DialogType) Valid() bool { return slices.Contains(DialogTypes(), t) }
+
+// Dialog is a dialog open on one of the state's tabs: its id in the state's
+// boot, the tab, its type, its message, Cut where the box cut it to fit, and
+// a prompt's default answer, empty for every other type. The message and the
+// default are the page's words.
+type Dialog struct {
+	ID      string     `json:"id"`
+	Tab     string     `json:"tab"`
+	Type    DialogType `json:"type"`
+	Message string     `json:"message" untrusted:"fence"`
+	Cut     bool       `json:"cut"`
+	Default string     `json:"default" untrusted:"name"`
+}
+
+// FileChooser is the file chooser a page opened on one of the state's tabs
+// while a person held the browser, and whether it takes several files. The
+// box sets nothing on it, so nothing reaches the box from the person.
+type FileChooser struct {
+	Tab      string `json:"tab"`
+	Multiple bool   `json:"multiple"`
 }
 
 // HoldPhase is how far a box's hold for a person has come: arming while the
@@ -341,9 +402,13 @@ type Tab struct {
 // a state the browser is in; at most MaxTabs tabs, none named twice and at
 // most one in front (none when no page is in view); each title at most
 // MaxTitleChars characters, its controls aside; each address at most
-// MaxURLBytes, with no user name or password; and a hold, where it names one,
-// of a job named by its lower-case UUID, at an epoch of at least 1, in a
-// phase a hold is in.
+// MaxURLBytes, with no user name or password; at most MaxDialogs dialogs, none
+// named twice, each of a type a page opens on a tab the state lists, its
+// message at most MaxDialogMessageChars characters, its lines counted and its
+// other controls aside, and its default at most MaxTitleChars, as a title;
+// a file chooser, where it names one, on a tab the state lists; and a hold,
+// where it names one, of a job named by its lower-case UUID, at an epoch of
+// at least 1, in a phase a hold is in.
 func ParseState(body []byte) (State, error) {
 	if len(body) > MaxStateBytes {
 		return State{}, refuse(WhyState, "the state is %d bytes, past %d", len(body), MaxStateBytes)
@@ -364,6 +429,8 @@ func ParseState(body []byte) (State, error) {
 			RunStateCrashedOut)
 	case len(s.Tabs) > MaxTabs:
 		return State{}, refuse(WhyState, "the state names %d tabs, past %d", len(s.Tabs), MaxTabs)
+	case len(s.Dialogs) > MaxDialogs:
+		return State{}, refuse(WhyState, "the state names %d dialogs, past %d", len(s.Dialogs), MaxDialogs)
 	case s.Hold != nil && !uuidText(s.Hold.Job):
 		return State{}, refuse(WhyState, "the hold's job is no lower-case UUID")
 	case s.Hold != nil && s.Hold.Epoch < 1:
@@ -383,14 +450,53 @@ func ParseState(body []byte) (State, error) {
 	if front > 1 {
 		return State{}, refuse(WhyState, "%d tabs are in front, and at most one page is in view", front)
 	}
+	for i, d := range s.Dialogs {
+		if err := checkDialog(i, d, s.Dialogs[:i], s.Tabs); err != nil {
+			return State{}, err
+		}
+	}
+	if s.FileChooser != nil && !listsTab(s.Tabs, s.FileChooser.Tab) {
+		return State{}, refuse(WhyState, "the file chooser names a tab the state does not list")
+	}
 	return s, nil
+}
+
+// checkDialog holds the i-th dialog to its bounds and to a tab of tabs, and
+// to an id none of before names.
+func checkDialog(i int, d Dialog, before []Dialog, tabs []Tab) error {
+	switch {
+	case !numbered(d.ID, 'd'):
+		return refuse(WhyState, "dialog %d's id is not d and 1 to 9 digits", i)
+	case !listsTab(tabs, d.Tab):
+		return refuse(WhyState, "dialog %d names a tab the state does not list", i)
+	case !d.Type.Valid():
+		return refuse(WhyState, "dialog %d's type is none of %s, %s, %s and %s", i, DialogAlert, DialogConfirm,
+			DialogPrompt, DialogBeforeUnload)
+	case messageChars(d.Message) > MaxDialogMessageChars:
+		return refuse(WhyState, "dialog %d's message is %d characters, past %d", i, messageChars(d.Message),
+			MaxDialogMessageChars)
+	case titleChars(d.Default) > MaxTitleChars:
+		return refuse(WhyState, "dialog %d's default is %d characters, past %d", i, titleChars(d.Default),
+			MaxTitleChars)
+	}
+	for j, other := range before {
+		if other.ID == d.ID {
+			return refuse(WhyState, "dialogs %d and %d have one id", j, i)
+		}
+	}
+	return nil
+}
+
+// listsTab reports whether one of tabs is the tab id names.
+func listsTab(tabs []Tab, id string) bool {
+	return slices.ContainsFunc(tabs, func(tab Tab) bool { return tab.ID == id })
 }
 
 // checkTab holds the i-th tab to its bounds, and to an id none of before
 // names.
 func checkTab(i int, tab Tab, before []Tab) error {
 	switch {
-	case !tabID(tab.ID):
+	case !numbered(tab.ID, 't'):
 		return refuse(WhyState, "tab %d's id is not t and 1 to 9 digits", i)
 	case titleChars(tab.Title) > MaxTitleChars:
 		return refuse(WhyState, "tab %d's title is %d characters, past %d", i, titleChars(tab.Title), MaxTitleChars)
@@ -413,6 +519,19 @@ func titleChars(title string) int {
 	n := 0
 	for _, r := range title {
 		if !unicode.IsControl(r) {
+			n++
+		}
+	}
+	return n
+}
+
+// messageChars is how many characters a dialog's message is: its code points,
+// its line feeds and tabs counted and its other controls aside, which the box
+// strips, keeping its lines.
+func messageChars(message string) int {
+	n := 0
+	for _, r := range message {
+		if r == '\n' || r == '\t' || !unicode.IsControl(r) {
 			n++
 		}
 	}
@@ -675,9 +794,11 @@ func uuidText(s string) bool {
 	return true
 }
 
-// tabID reports whether s is a tab's id: t and 1 to 9 decimal digits.
-func tabID(s string) bool {
-	return len(s) >= 2 && len(s) <= 10 && s[0] == 't' && digits(s[1:])
+// numbered reports whether s is an id the box numbers within one boot, a tab's
+// (t) or a dialog's (d): prefix and 1 to 9 decimal digits, since the box draws
+// a new boot rather than a tenth digit.
+func numbered(s string, prefix byte) bool {
+	return len(s) >= 2 && len(s) <= 10 && s[0] == prefix && digits(s[1:])
 }
 
 // digits reports whether s is one or more decimal digits.

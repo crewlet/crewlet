@@ -158,6 +158,13 @@
 // browser below [MinChromiumMajor] has no live view: the suite proves the box's
 // screen on the two pins, and no further down.
 //
+// The state names too what the box's pages ask a person: each dialog open on a
+// tab it lists ([Dialog]), at most [MaxDialogs], its message within
+// [MaxDialogMessageChars] characters, cut by the box to fit and marked so, and
+// a prompt's default within [MaxTitleChars]; and, while a person holds the
+// browser, the file chooser a page opened ([FileChooser]), on which the box
+// sets nothing. Their words are the page's, as a title is.
+//
 // # A person's hold on the wire
 //
 // A person may take a seat's browser from its agent, under a lease the seat's
