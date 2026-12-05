@@ -1559,16 +1559,15 @@ export function Plan({
         return 0;
       } catch (err) {
         checked();
-        // A REFUSAL NO WAIT CHANGES ([lookAgainIn]) ends the watch and reads
-        // the plan again as it stands: a 503 naming no wait, which the step
-        // says in the engine's words until a look is made again, or a refusal
-        // of the move itself (a plan stopped, a step gone). A check inside
-        // the engine's gap is a 429's wait.
+        // A REFUSAL NO WAIT CHANGES ([lookAgainIn]) ends the watch, which the
+        // step says in the engine's words until a look is made again, and
+        // reads the plan again as it stands: a 503 naming no wait, or a
+        // refusal of the move itself (a plan stopped, a step gone, a check
+        // its reader may not make). A check inside the engine's gap is a
+        // 429's wait.
         const wait = lookAgainIn(err);
         if (wait !== null) return wait;
-        if (err instanceof RestError && err.retryHint !== null) {
-          noteFailed(plan.plan_id, step, refusalText(err));
-        }
+        noteFailed(plan.plan_id, step, refusalText(err));
         void reload();
         return "end";
       }

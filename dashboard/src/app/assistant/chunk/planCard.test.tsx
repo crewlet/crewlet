@@ -4278,9 +4278,11 @@ test("a read answered after a move is not drawn over it", async () => {
 
 // A REFUSED CHECK ENDS THE WATCH, A FAILED ONE DOES NOT: a check the engine
 // refuses for anything but its gap (the plan moved under it) is not asked
-// again and the plan is read as it stands, while a network failure or a
+// again, the step saying why in the engine's words, never that it checks
+// again, and the plan is read as it stands, while a network failure or a
 // server's error only waits the next look. Mutation: look again after a
-// refusal, read nothing, or give up on a failure, and this fails.
+// refusal, say it only for a 503, read nothing, or give up on a failure, and
+// this fails.
 test("a check refused for anything but the engine's gap ends the watch, and a failure does not", async () => {
   const { RestError } = await import("~/protocol/rest.ts");
   vi.useFakeTimers();
@@ -4311,6 +4313,11 @@ test("a check refused for anything but the engine's gap ends the watch, and a fa
     await wait(30_000);
     expect(checks()).toBe(4);
     expect(reads()).toBe(read + 1);
+    const step = stepItem("The reader works");
+    expect(within(step).getByText("No such move.")).toBeTruthy();
+    expect(
+      within(step).queryByText("Crewlet checks again on its own until this is done."),
+    ).toBeNull();
     await wait(600_000);
     expect(checks()).toBe(4);
   } finally {
