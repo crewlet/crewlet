@@ -409,6 +409,31 @@ describe("a refusal reads as every question's", () => {
     expect(result.current.data).toBeNull();
   });
 
+  // A GATEWAY'S 400 OR 404 IS NO REFUSAL OF THE ENGINE'S, and its detail no
+  // sentence of the engine's (`RestError.unanswered`): the read failed, and
+  // says nothing more, on the hook and on an older page alike.
+  // Mutation: take the detail of any 400 or 404, and the gateway's is said.
+  test("a gateway's 400 or 404 carries no sentence of the engine's", async () => {
+    for (const status of [400, 404]) {
+      stub(
+        () =>
+          new Response(JSON.stringify({ error: "blocked", detail: "Request blocked by policy" }), {
+            status,
+            headers: { "Content-Type": "application/json" },
+          }),
+      );
+      const { result, unmount } = renderHook(() => useCodeQuery("code_pushes", { name: "web" }));
+      await waitFor(() => expect(result.current.error).toBe("query_failed"));
+      expect(result.current.detail).toBeUndefined();
+      unmount();
+      const refused = await codeRest
+        .query("code_pushes", { name: "web", cursor: "x" })
+        .catch((err: unknown) => err);
+      expect((refused as QueryError).message).toBe("query_failed");
+      expect((refused as QueryError).detail).toBeNull();
+    }
+  });
+
   test("a request the engine refused is bad_params, with its sentence", async () => {
     const sentence = 'repo: "Web" is not a repository name';
     stub(() => json({ error: "bad_params", detail: sentence }, 400));

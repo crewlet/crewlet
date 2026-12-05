@@ -20,9 +20,11 @@
  *   of a URL path segment, which imports nothing, held below) or
  *   `~/protocol/configAnswer.ts` (the ONE reading of a `/config` refusal,
  *   which imports nothing but types and `engineAnswer.ts`, itself importing
- *   nothing but the contract's mark of an engine answer, both held below); the rest of `~/protocol`
- *   is imported for TYPES only, because its runtime half is the socket and
- *   `fetch`;
+ *   nothing but the contract's mark of an engine answer, both held below) or
+ *   `~/protocol/retry.ts` (the ONE reading of the engine's wait, arithmetic
+ *   importing nothing but the contract's bound, held below); the rest of
+ *   `~/protocol` is imported for TYPES only, because its runtime half is the
+ *   socket and `fetch`;
  * - no module names a browser or time global.
  */
 
@@ -30,8 +32,9 @@ import { describe, expect, test } from "vitest";
 
 import { modules } from "~/test/source.ts";
 
-/** The one runtime import the model may make from `~/protocol`. */
+/** The runtime imports the model may make from `~/protocol`: two pure readings. */
 const CONFIG_ANSWER = "~/protocol/configAnswer.ts";
+const RETRY = "~/protocol/retry.ts";
 
 /** The one runtime import the model may make from `~/lib` beyond formatting and storage keys. */
 const AVATAR = "~/lib/avatar.ts";
@@ -113,6 +116,7 @@ describe("the builder core", () => {
           spec === "~/lib/storage.ts" ||
           spec.startsWith("~/contract/") ||
           spec === CONFIG_ANSWER ||
+          spec === RETRY ||
           spec === AVATAR ||
           spec === SEGMENT ||
           (typeOnly && spec.startsWith("~/protocol/"));
@@ -144,6 +148,26 @@ describe("the builder core", () => {
     expect(mark, "contract/engine.ts is gone").toBeDefined();
     expect(imports(mark!.text)).toEqual([]);
     for (const { text } of [answer!, engine!, mark!]) {
+      const body = code(text);
+      const reached = FORBIDDEN_GLOBALS.filter(([, pattern]) => pattern.test(body)).map(
+        ([label]) => label,
+      );
+      expect(reached).toEqual([]);
+    }
+  });
+
+  test("reads the engine's wait through a protocol module that is itself pure", () => {
+    // THE SECOND DOOR: when a check is asked again is the engine's to say,
+    // read the one way every retry here reads it. It stays a door only while
+    // it is arithmetic over the contract's bound, which imports nothing.
+    const retry = modules().find(({ path }) => path === "protocol/retry.ts");
+    expect(retry, "protocol/retry.ts is gone").toBeDefined();
+    const runtime = imports(retry!.text).filter(({ typeOnly }) => !typeOnly);
+    expect(runtime.map(({ spec }) => spec)).toEqual(["../contract/retry.ts"]);
+    const bound = modules().find(({ path }) => path === "contract/retry.ts");
+    expect(bound, "contract/retry.ts is gone").toBeDefined();
+    expect(imports(bound!.text)).toEqual([]);
+    for (const { text } of [retry!, bound!]) {
       const body = code(text);
       const reached = FORBIDDEN_GLOBALS.filter(([, pattern]) => pattern.test(body)).map(
         ([label]) => label,

@@ -33,7 +33,7 @@ import {
   type ConfigWriteOutcome,
 } from "~/protocol/configWrite.ts";
 import { isAbort, pathSegment, rest, RestError, type RestResponse } from "~/protocol/rest.ts";
-import { QueryError, queryErrorCode } from "~/protocol/index.ts";
+import { isLogRefusal, QueryError, queryErrorCode, unavailableRetryMs } from "~/protocol/index.ts";
 import type { CompanyDocument } from "~/protocol/types.ts";
 import { MODEL_CREDENTIAL_BUDGET_SECONDS, MODEL_RETRY_BUDGET_SECONDS } from "~/contract/models.ts";
 import type { RemovalSecrets, SecretDeletion } from "~/contract/config.ts";
@@ -48,6 +48,7 @@ import type {
   ModelRepoint,
   RetryAnswer,
 } from "~/protocol/models.ts";
+import { refusalText } from "~/lib/refusal.ts";
 
 /** What one model route answered: its body, or the engine's refusal. */
 export type ModelAnswer<T> =
@@ -55,13 +56,19 @@ export type ModelAnswer<T> =
   | {
       kind: "refused";
       status: number;
-      /** The engine's code: `credential_rejected`, `already_exists`, `unreachable`, ... */
+      /**
+       * The engine's code: `credential_rejected`, `already_exists`, ...; ""
+       * where it did not answer.
+       */
       code: string;
-      /** The engine's sentence for it, what a person is shown by default. */
+      /** The engine's sentence for it, or who answered where it did not: shown by default. */
       sentence: string;
       detail: string;
       hint: string;
-      /** Every field the refusal carried (`problems`, `check`, `names`, `running`, `references`). */
+      /**
+       * Every field the refusal carried (`problems`, `check`, `names`,
+       * `running`, `references`); none where the engine did not write it.
+       */
       body: Record<string, unknown>;
     };
 
@@ -77,20 +84,24 @@ async function settle<T>(request: Promise<RestResponse>): Promise<ModelAnswer<T>
   } catch (err) {
     if (isAbort(err)) throw err;
     if (err instanceof RestError) {
+      // WHO ANSWERED, where the engine did not ([RestError.unanswered]): a
+      // body it did not write names no code, words or fields of its, so a
+      // flow reads none of them as the engine's refusal.
+      const own = !err.unanswered;
       return {
         kind: "refused",
         status: err.status,
-        code: err.code,
-        sentence: err.sentence || err.detail,
-        detail: err.detail,
-        hint: err.hint,
-        body: err.body,
+        code: own ? err.code : "",
+        sentence: own ? err.sentence || err.detail : refusalText(err),
+        detail: own ? err.detail : "",
+        hint: own ? err.hint : "",
+        body: own ? err.body : {},
       };
     }
     return {
       kind: "refused",
       status: 0,
-      code: "unreachable",
+      code: "",
       sentence: "The engine could not be reached.",
       detail: err instanceof Error ? err.message : "",
       hint: "",
@@ -168,9 +179,6 @@ const CHECK_POLL_MS = 2000;
  */
 export type AskCheck = (key: string) => Promise<ModelCheck>;
 
-/** Query failures a poll asks again after: the node could not answer yet. */
-const PASSING_QUERY_FAILURES = ["unavailable", "timeout"];
-
 /**
  * `POST /llm/providers/{key}/check`: the model's test, with a real call when
  * `smoke`. The test runs on the answering node's own time, so the route
@@ -180,6 +188,12 @@ const PASSING_QUERY_FAILURES = ["unavailable", "timeout"];
  * or another test of the model replaced it first. Such a refusal is the
  * test's own, never the route's, so its `code` is the question's failure or
  * the empty string, which no flow branches on.
+ *
+ * A QUESTION THE NODE COULD NOT ANSWER YET (`unavailable`) is asked again on
+ * the wait its frame named (`unavailableRetryMs`), never sooner, and one
+ * naming none ends the poll in the engine's words, since asked again it is
+ * refused the same for as long as the dialog stays open. One nobody answered
+ * (`timeout`) keeps the poll.
  */
 export async function checkModel(
   key: string,
@@ -195,15 +209,27 @@ export async function checkModel(
   );
   if (started.kind === "refused") return started;
   let check = started.value;
+  let wait = CHECK_POLL_MS;
   while (check.state === "running") {
-    await pause(CHECK_POLL_MS, signal);
+    await pause(wait, signal);
+    wait = CHECK_POLL_MS;
     let polled: ModelCheck;
     try {
       polled = await ask(key);
     } catch (err) {
       if (signal?.aborted) throw signal.reason;
       const code = (err instanceof QueryError && queryErrorCode(err.message)) || "";
-      if (PASSING_QUERY_FAILURES.includes(code)) continue;
+      if (code === "timeout") continue;
+      if (code === "unavailable" && err instanceof QueryError) {
+        const later = unavailableRetryMs(err.refusal);
+        if (later !== null) {
+          wait = later;
+          continue;
+        }
+        const { refusal } = err;
+        const said = refusal !== null && isLogRefusal(refusal) ? (refusal.detail ?? "") : "";
+        return testRefusal(started.status, code, said || STUCK_SENTENCE, check);
+      }
       return testRefusal(started.status, code, unreadSentence(code), check);
     }
     if (signal?.aborted) throw signal.reason;
@@ -227,6 +253,9 @@ export async function checkModel(
     check,
   );
 }
+
+/** A test's outcome no wait will let this node read, where the engine wrote no words for why. */
+const STUCK_SENTENCE = "The test's outcome can't be read here, and waiting won't change that.";
 
 /** Why a running test's outcome could not be read, in words. */
 function unreadSentence(code: string): string {

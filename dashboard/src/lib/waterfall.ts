@@ -60,6 +60,8 @@
  * [callMeasured]'s, which every surface asks.
  */
 
+import type { BROWSER_ENSURE_VERDICTS } from "~/contract/browser.ts";
+import { readableVerdict } from "~/protocol/browserAnswer.ts";
 import type { EventRecord } from "~/protocol/index.ts";
 import { auxiliaryRecords, purposeLabel } from "./auxiliary.ts";
 import { tsKey } from "./format.ts";
@@ -108,6 +110,11 @@ export interface Span {
   invocation: number;
   /** The launch, for a launch's span; "" otherwise. */
   launchId: string;
+  /** The launch's browser as its announcement readied it, for the launch still
+   *  out: the one whose browser can still be watched. Null on every other span,
+   *  and for a launch announced with no browser, before there were any, or with
+   *  a verdict this build cannot read (`readableVerdict`). */
+  browser: (typeof BROWSER_ENSURE_VERDICTS)[number] | null;
   /** A tool call placed from its duration rather than stamped by the engine. */
   placed: boolean;
 }
@@ -204,6 +211,7 @@ function span(over: Partial<Span> & Pick<Span, "id" | "kind" | "label" | "start"
     runningIndex: -1,
     invocation: 0,
     launchId: "",
+    browser: null,
     placed: false,
     ...over,
   };
@@ -526,6 +534,17 @@ function flattenUntimed(n: Node, out: Untimed[]) {
   for (const c of n.children) flattenUntimed(c, out);
 }
 
+/**
+ * A launch's browser as its announcement readied it (`browser.state`), read as
+ * its list: null where the announcement names none this build can read.
+ */
+function launchBrowser(p: Record<string, unknown>): Span["browser"] {
+  const b = p.browser;
+  const state =
+    b !== null && typeof b === "object" ? str((b as Record<string, unknown>).state) : "";
+  return readableVerdict(state) ? state : null;
+}
+
 /** The executor's launches this turn made, one span per launch. */
 function runNodes(
   events: readonly EventRecord[],
@@ -591,6 +610,7 @@ function runNodes(
           end: Math.max(start, now),
           open: true,
           launchId: launch,
+          browser: launchBrowser(p),
         }),
         children: [],
       });

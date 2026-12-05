@@ -4,15 +4,16 @@
  *
  * ASKED AFTER A PAUSE, NEVER PER KEYSTROKE: a check is sent once the text has
  * rested for [CHECK_PAUSE_MS], and an edit while one is out aborts it, so the
- * answer drawn is always about the text on screen. A budget the engine says is
- * spent is waited out (its `Retry-After`), not retried at once.
+ * answer drawn is always about the text on screen. A spent budget, the
+ * engine's or a proxy's, is waited out (its `Retry-After`, a second at least
+ * and thirty seconds at most: `throttledWaitMs`), not retried at once.
  *
  * WHAT IS DRAWN IS THE LAST ANSWER until the next arrives, so a list of
  * findings does not blink away and back on every edit.
  */
 
 import { useEffect, useRef, useState } from "react";
-import { isAbort, RestError, type ArtifactCheckAnswer } from "~/protocol/index.ts";
+import { isAbort, RestError, throttledWaitMs, type ArtifactCheckAnswer } from "~/protocol/index.ts";
 import {
   ARTIFACT_CHECK_MAX_BYTES,
   ARTIFACT_CHECK_MAX_FILES,
@@ -37,10 +38,12 @@ export type CheckState =
 
 /**
  * An engine older than the check route: the path is answered as an
- * artifact's own (`/artifacts/{id}`), which takes no POST, or not at all.
+ * artifact's own (`/artifacts/{id}`), which takes no POST, or not at all. The
+ * engine's answer alone: a gateway's 404 or 405 says nothing of what the
+ * engine serves ([RestError.unanswered]).
  */
 function notServed(err: unknown): boolean {
-  return err instanceof RestError && (err.status === 404 || err.status === 405);
+  return err instanceof RestError && !err.unanswered && (err.status === 404 || err.status === 405);
 }
 
 /** Why a check could not be answered, in the reader's words. */
@@ -96,7 +99,8 @@ export function useChecks(
         if (isAbort(err)) return;
         if (err instanceof RestError && err.status === 429) {
           // THE BUDGET IS WAITED OUT, and the same text checked then.
-          timer = setTimeout(() => void ask(), Math.max(1, err.retryAfterSeconds ?? 1) * 1000);
+          const wait = Math.max(throttledWaitMs(err.retryAfterSeconds) ?? 0, 1_000);
+          timer = setTimeout(() => void ask(), wait);
           return;
         }
         if (notServed(err)) unsupported.current = true;

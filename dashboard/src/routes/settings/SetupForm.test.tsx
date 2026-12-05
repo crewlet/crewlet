@@ -34,7 +34,8 @@ import {
   vendorLink,
 } from "./SetupForm.tsx";
 import type { SetupRequirement, SetupToolState, SetupVerdict } from "~/protocol/index.ts";
-import { eventually } from "~/test/settle.ts";
+import { eventually, settled } from "~/test/settle.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 import { STILL_WORKING } from "~/lib/waiting.ts";
 
 function req(over: Partial<SetupRequirement>): SetupRequirement {
@@ -623,15 +624,14 @@ test("submitting asks for the mint and sends only what was filled in", async () 
 // A LITERAL REFUSAL LANDS ON THE FIELD, not in a banner nobody connects to an
 // input.
 test("a literal_in_config refusal is shown against its field", async () => {
-  stubFetch(
-    () =>
-      new Response(
-        JSON.stringify({
-          error: "literal_in_config",
-          path: "integrations.datadog.webhook_token",
-        }),
-        { status: 409 },
-      ),
+  stubFetch(() =>
+    engineJson(
+      {
+        error: "literal_in_config",
+        path: "integrations.datadog.webhook_token",
+      },
+      409,
+    ),
   );
   render(
     <SetupForm
@@ -695,17 +695,16 @@ test("a credential field refuses every saved login", () => {
 // the located refusals and the sentence lands in the banner.
 test("an invalid_input refusal is shown against the field its path names", async () => {
   const detail = "The token holds a line break. Paste only the token's value.";
-  stubFetch(
-    () =>
-      new Response(
-        JSON.stringify({
-          error: "invalid_input",
-          detail,
-          field: "api_token",
-          path: "integrations.cloudflare.provisioning.api_token",
-        }),
-        { status: 400 },
-      ),
+  stubFetch(() =>
+    engineJson(
+      {
+        error: "invalid_input",
+        detail,
+        field: "api_token",
+        path: "integrations.cloudflare.provisioning.api_token",
+      },
+      400,
+    ),
   );
   render(
     <SetupForm
@@ -740,6 +739,59 @@ test("an invalid_input refusal is shown against the field its path names", async
   const describedBy = (field.getAttribute("aria-describedby") ?? "").split(" ");
   expect(describedBy).toContain(said.closest("[id]")!.id);
   expect(screen.queryByRole("alert", { name: detail })).toBeNull();
+});
+
+// A SAVE SOMETHING IN FRONT OF THE ENGINE ANSWERED names no field and refuses
+// nothing ([RestError.unanswered]): the banner says who answered, and no line
+// lands under a field. Mutation: read the body before asking whose answer it
+// is, and the gateway's sentence is placed under the token as the engine's.
+test("a save a gateway answered says who answered and places nothing under a field", async () => {
+  const detail = "The token holds a line break. Paste only the token's value.";
+  stubFetch(
+    () =>
+      new Response(
+        JSON.stringify({
+          error: "invalid_input",
+          detail,
+          path: "integrations.cloudflare.provisioning.api_token",
+        }),
+        { status: 400 },
+      ),
+  );
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Cloudflare",
+          tool: {
+            ...tool,
+            key: "cloudflare",
+            requirements: [
+              req({
+                field: "api_token",
+                label: "Provisioner token",
+                kind: "secret",
+                connect: true,
+                secret_name: "CLOUDFLARE_API_TOKEN",
+                config_path: "integrations.cloudflare.provisioning.api_token",
+              }),
+            ],
+          },
+        },
+      ]}
+      title="Cloudflare"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText(/Provisioner token/), {
+    target: { value: "cfat_example_value" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Connect|Save/ }));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Something in front of the engine answered 400.",
+  );
+  expect(screen.queryByText(detail)).toBeNull();
 });
 
 // THE FORM SAYS WHAT CONNECTING DOES BEFORE IT ASKS FOR ANYTHING.
@@ -2256,18 +2308,17 @@ test("a save the Forge relay will refuse names the field that clears it", async 
 // such input on it, because the field is real, required, and behind "More
 // settings" with nothing saying so.
 test("a refusal opens the fold hiding the field it names", async () => {
-  stubFetch(
-    () =>
-      new Response(
-        JSON.stringify({
-          error: "invalid_config",
-          detail:
-            "integrations.datadog.route_to required value missing: name the " +
-            "handle of the seat an alert should wake when no monitor tag " +
-            "names an owner",
-        }),
-        { status: 422 },
-      ),
+  stubFetch(() =>
+    engineJson(
+      {
+        error: "invalid_config",
+        detail:
+          "integrations.datadog.route_to required value missing: name the " +
+          "handle of the seat an alert should wake when no monitor tag " +
+          "names an owner",
+      },
+      422,
+    ),
   );
   const { baseElement } = render(
     <SetupForm
@@ -2331,15 +2382,14 @@ test("a refusal opens the fold hiding the field it names", async () => {
 // whenever anything is refused" would be the settings form differing from the
 // connect form again, by another route.
 test("a refusal naming a visible field leaves the fold shut", async () => {
-  stubFetch(
-    () =>
-      new Response(
-        JSON.stringify({
-          error: "invalid_config",
-          detail: "integrations.datadog.api_key required value missing: give a key",
-        }),
-        { status: 422 },
-      ),
+  stubFetch(() =>
+    engineJson(
+      {
+        error: "invalid_config",
+        detail: "integrations.datadog.api_key required value missing: give a key",
+      },
+      422,
+    ),
   );
   const { baseElement } = render(
     <SetupForm
@@ -2953,6 +3003,42 @@ test("a check the engine turns away says why and claims no verdict", async () =>
   stubFetch((_path, init) =>
     String(init?.method ?? "GET").toUpperCase() === "GET"
       ? new Response("[]", { status: 200 })
+      : engineJson(
+          {
+            error: "invalid_input",
+            detail: "There is no secret DD_KEY.",
+            hint: "store it first, or type the value itself",
+          },
+          400,
+        ),
+  );
+  render(
+    <SetupForm
+      sections={[{ name: "Datadog", tool: checkable }]}
+      title="Datadog"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("API key"), { target: { value: "${DD_KEY}" } });
+  fireEvent.click(screen.getByRole("button", { name: "Test key" }));
+
+  const said = await screen.findByText(/There is no secret DD_KEY\./);
+  const status = said.closest(".crewlet-status");
+  expect(status?.querySelector(".crewlet-status-dot--danger")).toBeNull();
+  expect(status?.querySelector(".crewlet-status-dot--success")).toBeNull();
+  // WHAT TO DO IS ITS OWN ACTION, where the hint used to be dropped.
+  expect(screen.getByText("Store it first, or type the value itself.")).toBeTruthy();
+});
+
+// A CHECK SOMETHING IN FRONT OF THE ENGINE ANSWERED did not run either, and
+// says who answered ([RestError.unanswered]), never the gateway's sentence as
+// the engine's or its hint as what to do. Mutation: word it from the body
+// alone, as the check did, and the gateway's sentence and hint are drawn.
+test("a check a gateway answered says who answered and claims no verdict", async () => {
+  stubFetch((_path, init) =>
+    String(init?.method ?? "GET").toUpperCase() === "GET"
+      ? new Response("[]", { status: 200 })
       : new Response(
           JSON.stringify({
             error: "invalid_input",
@@ -2973,12 +3059,9 @@ test("a check the engine turns away says why and claims no verdict", async () =>
   fireEvent.change(screen.getByLabelText("API key"), { target: { value: "${DD_KEY}" } });
   fireEvent.click(screen.getByRole("button", { name: "Test key" }));
 
-  const said = await screen.findByText(/There is no secret DD_KEY\./);
-  const status = said.closest(".crewlet-status");
-  expect(status?.querySelector(".crewlet-status-dot--danger")).toBeNull();
-  expect(status?.querySelector(".crewlet-status-dot--success")).toBeNull();
-  // WHAT TO DO IS ITS OWN ACTION, where the hint used to be dropped.
-  expect(screen.getByText("Store it first, or type the value itself.")).toBeTruthy();
+  const said = await screen.findByText("Something in front of the engine answered 400.");
+  expect(said.closest(".crewlet-status")?.querySelector(".crewlet-status-dot--danger")).toBeNull();
+  expect(screen.queryByText(/There is no secret|Store it first/)).toBeNull();
 });
 
 // A VERDICT IS ABOUT THE VALUE IT CHECKED. Typing over the key makes the
@@ -3886,17 +3969,16 @@ test("a surface held by a Crewlet service is left off the form and said once", a
 // only the rest stays in the banner. Mutation: send every config refusal to
 // the banner and the token's line is not on the field.
 test("a config refusal's lines go under the fields their paths name", async () => {
-  stubFetch(
-    () =>
-      new Response(
-        JSON.stringify({
-          error: "config_invalid",
-          detail:
-            "integrations.datadog.site required value missing: the region your account is in\n" +
-            "knowledge.backend conflicting settings: something else",
-        }),
-        { status: 400 },
-      ),
+  stubFetch(() =>
+    engineJson(
+      {
+        error: "config_invalid",
+        detail:
+          "integrations.datadog.site required value missing: the region your account is in\n" +
+          "knowledge.backend conflicting settings: something else",
+      },
+      400,
+    ),
   );
   render(
     <SetupForm
@@ -3954,7 +4036,7 @@ test("a landed write keeps the form busy until the page has read it", async () =
   );
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   expect(await screen.findByRole("button", { name: "Connecting" })).toBeTruthy();
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => onClose.mock.calls.length);
   expect(onClose).not.toHaveBeenCalled();
   settle();
   await eventually(() => expect(onClose).toHaveBeenCalled());
@@ -4120,6 +4202,44 @@ const googleCloud: SetupToolState = {
   ],
 };
 
+// A KEY THE FORM COULD NOT MAKE says why in the engine's words, and who
+// answered where the engine did not ([RestError.unanswered]). Mutation: word
+// it from the body alone, as the form did, and the gateway's detail reads as
+// the engine's.
+test.each([
+  [
+    "a gateway's",
+    () =>
+      new Response(JSON.stringify({ error: "bad_gateway", detail: "upstream connect error" }), {
+        status: 502,
+      }),
+    "Something in front of the engine answered 502. Close the form and open it again to retry.",
+  ],
+  [
+    "the engine's",
+    () => engineJson({ error: "unavailable", detail: "the store is busy" }, 503),
+    "The store is busy. Close the form and open it again to retry.",
+  ],
+])("a key %s answer refused to make says who refused it", async (_whose, mint, said) => {
+  stubFetch((path) =>
+    path.endsWith("/inputs")
+      ? mint()
+      : new Response(JSON.stringify({ secrets: [] }), { status: 200 }),
+  );
+  render(
+    <SetupForm
+      sections={[{ name: "Google Cloud", tool: googleCloud }]}
+      title="Google Cloud"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const callout = (await screen.findByText("Crewlet could not make the setup block's key")).closest(
+    ".crewlet-callout",
+  );
+  expect(callout?.textContent).toContain(said);
+});
+
 test("Google Cloud's key is made as the form opens, and its block follows the typed project", async () => {
   const held: SetupToolState = {
     ...googleCloud,
@@ -4143,13 +4263,13 @@ test("Google Cloud's key is made as the form opens, and its block follows the ty
     if (path.endsWith("/draw")) {
       const { values } = JSON.parse(String(init?.body)) as { values: Record<string, string> };
       if (values.identity_project === "Nimbus-IDs")
-        return new Response(
-          JSON.stringify({
-            code: "invalid_input",
+        return engineJson(
+          {
+            error: "invalid_input",
             detail: "This is not a Google Cloud project ID.",
             field: "identity_project",
-          }),
-          { status: 400 },
+          },
+          400,
         );
       return new Response(
         JSON.stringify({

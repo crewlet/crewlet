@@ -14,6 +14,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { rest, RestError, setStepUpConfirmer } from "./index.ts";
 import { eventually } from "~/test/settle.ts";
+import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 
 interface Sent {
   method: string;
@@ -50,7 +51,7 @@ function engine(...answers: { status: number; body: unknown }[]): Sent[] {
       const answer = answers.length > 1 ? answers.shift()! : answers[0]!;
       return new Response(JSON.stringify(answer.body), {
         status: answer.status,
-        headers: { "Content-Type": "application/json" },
+        headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
       });
     }),
   );

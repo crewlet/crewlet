@@ -61,7 +61,7 @@ import type {
   CompanyDocument,
   WriteResult,
 } from "~/protocol/index.ts";
-import { classifyConfigRefusal } from "~/protocol/configAnswer.ts";
+import { classifyConfigRefusal, engineWrote, unsettledSentence } from "~/protocol/configAnswer.ts";
 import { isRecord, jsonEqual } from "./json.ts";
 import type { KeySource } from "./keys.ts";
 import { fromDocument, toDocument } from "./document.ts";
@@ -135,8 +135,9 @@ export type SaveOutcome =
   | { readonly kind: "refused"; readonly outcome: CheckOutcome }
   /**
    * Whether it landed is not known yet: settle it with [settleUnknownWrite].
-   * `detail` is what the answer said, if it said anything, for a failure
-   * that settles as not landed and would otherwise be reported with no cause.
+   * `detail` is what the engine said, if it said anything, for a failure
+   * that settles as not landed and would otherwise be reported with no cause:
+   * its own words, never a gateway's nor a bare code ([engineWrote]).
    */
   | {
       readonly kind: "unknown";
@@ -174,12 +175,7 @@ export function classifySave(
   // stored. `protocol/configAnswer.ts` draws exactly that line, for every
   // /config writer.
   const refusal = classifyConfigRefusal(answer);
-  const detail =
-    typeof body.detail === "string" && body.detail !== ""
-      ? body.detail
-      : typeof body.error === "string"
-        ? body.error
-        : "";
+  const detail = engineWrote(answer) ? engineWords(answer) : "";
   if (refusal.kind === "unsettled") {
     return { kind: "unknown", currentRevisionId: null, detail };
   }
@@ -266,11 +262,9 @@ export async function settleUnknownWrite(
   let current = currentRevisionId;
   if (current === null) {
     const answer = await transport.current(signal);
-    if (
-      answer.status === 404 &&
-      isRecord(answer.body) &&
-      answer.body.error === "no_active_revision"
-    ) {
+    // NO COMPANY ONLY WHERE THE ENGINE SAYS SO ([engineWrote]): a gateway's
+    // 404 naming the code says nothing of what the fleet runs.
+    if (answer.status === 404 && engineWrote(answer) && codeOf(answer) === "no_active_revision") {
       return { kind: "not_landed", currentRevisionId: null };
     }
     if (answer.status !== 200) return { kind: "unknown", detail: unanswered(answer) };
@@ -284,12 +278,13 @@ export async function settleUnknownWrite(
   for (let step = 0; step < UPDATE_ANCESTRY_LIMIT; step++) {
     const answer = await transport.revision(at, signal);
     if (answer.status !== 200 || !isRecord(answer.body)) {
+      // A REVISION THIS NODE DOES NOT HOLD is the engine's `not_found`, and
+      // only that: a gateway's 404, or the engine's for a route it does not
+      // serve, says nothing of which revisions it holds.
+      const behind = answer.status === 404 && engineWrote(answer) && codeOf(answer) === "not_found";
       return {
         kind: "unknown",
-        detail:
-          answer.status === 404
-            ? "This node does not hold the active revision yet."
-            : unanswered(answer),
+        detail: behind ? "This node does not hold the active revision yet." : unanswered(answer),
       };
     }
     const revision = answer.body as unknown as ConfigRevision;
@@ -310,9 +305,23 @@ export async function settleUnknownWrite(
 
 function unanswered(answer: HttpAnswer): string {
   if (answer.status === 0) return "The engine could not be reached.";
-  const detail =
-    isRecord(answer.body) && typeof answer.body.detail === "string" ? answer.body.detail : "";
-  return detail || `The engine answered with status ${answer.status}.`;
+  // AN ANSWER THE ENGINE DID NOT WRITE is said as the config surface says one
+  // ([unsettledSentence]), never as what the engine answered.
+  const read = answer.status === 200 ? null : classifyConfigRefusal(answer);
+  if (read?.kind === "unsettled" && !read.answered) return unsettledSentence(read);
+  return engineWords(answer) || `The engine answered with status ${answer.status}.`;
+}
+
+/** The engine's words in an answer it wrote: its detail, else its sentence for the code. */
+function engineWords(answer: HttpAnswer): string {
+  const said = (key: string) =>
+    isRecord(answer.body) && typeof answer.body[key] === "string" ? answer.body[key] : "";
+  return said("detail") || said("message");
+}
+
+/** The error code an answer's body names, or "". */
+function codeOf(answer: HttpAnswer): string {
+  return isRecord(answer.body) && typeof answer.body.error === "string" ? answer.body.error : "";
 }
 
 /**

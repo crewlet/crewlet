@@ -24,11 +24,15 @@ import { LayerHost, ToastProvider } from "@crewlethq/ui";
 import { Router } from "~/app/router.tsx";
 import { FrameReadings } from "~/app/Shell.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
-import { LiveSocket, Store } from "~/protocol/index.ts";
+import { LiveSocket, Store, setTabReader } from "~/protocol/index.ts";
 import { ACT_ERRORS } from "~/contract/errors.ts";
 import { EXECUTOR_TAIL_POLL_MS } from "~/contract/executor.ts";
 import { RUNS_POLL_MS } from "~/lib/runs.ts";
 import { overflowing } from "~/testing.tsx";
+
+/** The host a link names, parsed as the browser parses it, never read off its text. */
+const hostOf = (href: string | null) =>
+  href === null ? null : new URL(href, location.href).hostname;
 import {
   BridgeLog,
   BridgeSummary,
@@ -37,11 +41,23 @@ import {
   runTitle,
   taskTitle,
 } from "./Executors.tsx";
-import type { ExecutorRow } from "~/protocol/index.ts";
+import type { ExecutorEntry, ExecutorRow } from "~/protocol/index.ts";
+import { notRunningWords } from "./browser/words.ts";
 import { healthFrame } from "~/test/health.ts";
 import { withDerived } from "~/test/org.ts";
-import { afterMicrotasks } from "~/test/settle.ts";
+import { afterMicrotasks, settled } from "~/test/settle.ts";
+import { readBound } from "~/test/readBound.tsx";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
+import {
+  browserView,
+  end,
+  fedBody,
+  frame,
+  hello,
+  standInDecode,
+  streamAnswer,
+  view,
+} from "~/test/browserStream.ts";
 
 afterEach(() => {
   cleanup();
@@ -619,16 +635,31 @@ const ORG = {
 
 /**
  * Mount `#/live/executors/turn-1` over stubbed answers, recording every question
- * and every write; `outcome` is what the engine answers a write with.
+ * and every write; `outcome` is what the engine answers a write with, and
+ * `frames` what it answers a GET with: a seat's browser's stream, for a case
+ * that watches one. `boardReads` is the most reads of the board the case makes
+ * (`test/readBound.tsx`).
  */
-function mountPage(answers: Record<string, unknown>, outcome = "pending") {
+function mountPage(
+  answers: Record<string, unknown>,
+  outcome = "pending",
+  frames?: (url: string) => Response,
+  boardReads?: number,
+) {
+  const bound = boardReads === undefined ? null : readBound("the board", boardReads);
   location.hash = "#/live/executors/turn-1";
   Object.defineProperty(globalThis, "WebSocket", { writable: true, value: InertWebSocket });
   const asked: { what: string; params: Record<string, unknown> }[] = [];
   const posted: { tool: string; args: Record<string, unknown> }[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string, init: RequestInit) => {
+    vi.fn(async (url: string, init: RequestInit = {}) => {
+      // ONLY A POST IS A WRITE: a GET is a browser's stream, which a case that
+      // watches one answers, and one nothing answers is a defect to name.
+      if (init.method !== "POST") {
+        if (!frames) throw new Error(`nothing answers GET ${String(url)}`);
+        return frames(String(url));
+      }
       const tool = decodeURIComponent(String(url).split("/operator/act/")[1] ?? "");
       const body = JSON.parse(init.body as string) as { args: Record<string, unknown> };
       posted.push({ tool, args: body.args });
@@ -644,6 +675,7 @@ function mountPage(answers: Record<string, unknown>, outcome = "pending") {
   const socket = new LiveSocket(store);
   socket.query = ((what: string, params?: Record<string, unknown>) => {
     asked.push({ what, params: params ?? {} });
+    if (what === "executors") bound?.read();
     const all: Record<string, unknown> = {
       viewer: JANE,
       inbox: { handle: "jane", notices: [], primary_reasons: [] },
@@ -668,12 +700,13 @@ function mountPage(answers: Record<string, unknown>, outcome = "pending") {
             <Router>
               <ExecutorScreen turnId="turn-1" />
             </Router>
+            {bound?.tripwire}
           </FrameReadings>
         </ClientContext.Provider>
       </LayerHost>
     </ToastProvider>,
   );
-  return { asked, posted };
+  return { asked, posted, store };
 }
 
 async function settle() {
@@ -900,7 +933,7 @@ test("a parked run's question opens only what the dashboard built", async () => 
     }
     return found;
   });
-  expect(hrefs.filter((href) => href?.includes("evil.example.net"))).toEqual([]);
+  expect(hrefs.map(hostOf)).not.toContain("evil.example.net");
   expect(hrefs).toContain("https://github.com/acme/backend/pull/11");
   expect(dialog.textContent).toContain("https://evil.example.net/c?q=secret");
   expect(dialog.textContent).toContain("https://evil.example.net/r?q=secret");
@@ -961,18 +994,22 @@ test("a run's page keeps asking about a job still being set up", async () => {
 // A LATER JOB ON THE SAME RUN IS FOLLOWED, IN A VIEW OF ITS OWN. A `replaced`
 // answer reads the board again, the row names the new job, and the view of it
 // starts empty rather than with the old job's output above the new one's —
-// the view is keyed by the job, not by the run.
+// the view is keyed by the job, not by the run. On a clock moved by the live
+// output's one poll and never as far as the board's, so no poll of the board
+// can stand in for the read the answer asks.
 //
 // Mutation: let a view outlive its job — no key, and no reset of the hook's
 // view when its job changes — and the old job's text is still on screen after
-// the switch; drop the refetch, and the page waits out the board's poll on
-// "replaced".
+// the switch; drop the refetch, and the board is not read again.
 test("a run's page follows a later job into a view of its own", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   let job = "job-1";
-  const { asked } = mountPage({
+  let tails = 0;
+  const page = mountPage({
     executors: () => ({ runs: [run({ status: "running", launch_id: job })] }),
     turn: { turn_id: "turn-1", events: [] },
     executor_tail: (params: Record<string, unknown>) => {
+      tails++;
       if (params.launch_id === "job-1") {
         if (job === "job-1") {
           job = "job-2";
@@ -998,18 +1035,19 @@ test("a run's page follows a later job into a view of its own", async () => {
       };
     },
   });
-  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
-  expect(await screen.findByText(/the first job's output/)).toBeTruthy();
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(EXECUTOR_TAIL_POLL_MS * 2);
-  });
-  await settle();
-  expect(await screen.findByText(/the second job's output/)).toBeTruthy();
+  const boards = () => page.asked.filter((a) => a.what === "executors").length;
+  await settled(boards, () => tails);
+  expect(screen.getByText(/the first job's output/)).toBeTruthy();
+  const before = boards();
+  expect(EXECUTOR_TAIL_POLL_MS).toBeLessThan(RUNS_POLL_MS);
+  await act(() => vi.advanceTimersByTimeAsync(EXECUTOR_TAIL_POLL_MS));
+  await settled(boards, () => tails);
+  expect(boards(), "the replaced answer reads the board again").toBe(before + 1);
+  expect(screen.getByText(/the second job's output/)).toBeTruthy();
   expect(screen.queryByText(/the first job's output/)).toBeNull();
-  expect(asked.some((a) => a.what === "executor_tail" && a.params.launch_id === "job-2")).toBe(
+  expect(page.asked.some((a) => a.what === "executor_tail" && a.params.launch_id === "job-2")).toBe(
     true,
   );
-  vi.useRealTimers();
 });
 
 /** An output that is the whole of what a job has said: a reset at its start. */
@@ -1467,12 +1505,29 @@ function browserAnswer(extra: Record<string, unknown> = {}) {
   };
 }
 
+/** A tab's reader, so the page can open a browser's stream naming them. */
+const READER = { current: () => "018f3a9c-0000-7000-8000-0000000000aa", moved: () => {} };
+
+/** The bodies a watched page's frames requests were answered with, and the answer. */
+function streams() {
+  const bodies: ReturnType<typeof fedBody>[] = [];
+  return {
+    bodies,
+    answer: () => {
+      const body = fedBody();
+      bodies.push(body);
+      return streamAnswer(body.stream);
+    },
+  };
+}
+
 // THE BOX CARD NAMES ITS RUN'S BROWSER IN ITS READER'S WORDS. A job with no
 // browser has no Browser row. A reader the run's body is withheld from reads
 // the row's own word, and nothing is asked for them: why a browser was withheld
 // is the seat's leads' to read. A reader shown the body is answered once for
 // the page, by the job's turn and launch, on the board's poll while the job
-// runs and once otherwise.
+// runs and no panel streams, and once otherwise; a stream's views speak for
+// the row while it is open, and the read asks again as it closes.
 //
 // Mutation: ask `executor_browser` whatever the reader is shown, and the reader
 // the body is withheld from asks a question the engine refuses them.
@@ -1500,21 +1555,32 @@ test("a run's box card names its browser in its reader's words", async () => {
   expect(screen.getByText("Withheld")).toBeTruthy();
   cleanup();
 
-  const lead = mountPage({
-    executors: { runs: [run({ status: "running", launch_id: "job-1", browser: "ready" })] },
-    turn: { turn_id: "turn-1", events: [] },
-    executor_browser: browserAnswer(),
-  });
+  const uninstall = setTabReader(READER);
+  const { bodies, answer } = streams();
+  const lead = mountPage(
+    {
+      executors: { runs: [run({ status: "running", launch_id: "job-1", browser: "ready" })] },
+      turn: { turn_id: "turn-1", events: [] },
+      executor_browser: browserAnswer(),
+    },
+    "pending",
+    answer,
+  );
   await settle();
   expect(
     await screen.findByText("Ready · Chromium 158.0.8127.18, a build this Crewlet has not tested"),
   ).toBeTruthy();
   const asked = () => lead.asked.filter((a) => a.what === "executor_browser");
   expect(asked()[0]?.params).toEqual({ turn_id: "turn-1", launch_id: "job-1" });
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  act(() => bodies[0]!.send([hello("turn-1", "job-1")]));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(RUNS_POLL_MS + 1000);
   });
-  expect(asked().length).toBeGreaterThan(1);
+  expect(asked(), "asked while the panel streams").toHaveLength(1);
+  act(() => bodies[0]!.send([end("superseded")]));
+  await waitFor(() => expect(asked()).toHaveLength(2));
+  uninstall();
   cleanup();
 
   const parked = mountPage({
@@ -1531,4 +1597,744 @@ test("a run's box card names its browser in its reader's words", async () => {
   });
   expect(parked.asked.filter((a) => a.what === "executor_browser").length).toBe(1);
   vi.useRealTimers();
+});
+
+/** A watched page's frame pictures, counted rather than made, each decoded as it is asked. */
+function countPictures() {
+  const { createObjectURL, revokeObjectURL } = URL;
+  let made = 0;
+  Object.assign(URL, { createObjectURL: () => `blob:frame/${++made}`, revokeObjectURL: () => {} });
+  const restoreDecode = standInDecode();
+  return () => {
+    restoreDecode();
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+  };
+}
+
+const JPEG = new Uint8Array([0xff, 0xd8, 1, 2, 3, 0xff, 0xd9]);
+
+/** The page's browser panel, or null where none is drawn. */
+const browserPanel = () => document.querySelector<HTMLElement>(".browser-panel");
+
+// THE PANEL IS ITS OWN CARD AFTER DOING NOW, never inside it: Doing now goes
+// once the run waits on a person, and the watch, with its last picture, stays
+// where it was, dimmed, on the one stream it had.
+//
+// Mutation: draw the panel inside Doing now, and the park unmounts it and ends
+// its stream.
+test("the page keeps its browser, dimmed, when the run starts waiting on a person", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+  const restore = countPictures();
+  const uninstall = setTabReader(READER);
+  const { bodies, answer } = streams();
+  let status: ExecutorRow["status"] = "running";
+  try {
+    mountPage(
+      {
+        executors: () => ({
+          runs: [run({ status, launch_id: "job-1", browser: "ready", question: "Which one?" })],
+        }),
+        turn: { turn_id: "turn-1", events: [] },
+        executor_browser: browserAnswer(),
+      },
+      "pending",
+      answer,
+    );
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    act(() =>
+      bodies[0]!.send([
+        hello("turn-1", "job-1"),
+        view(browserView("turn-1", "job-1")),
+        frame(JPEG),
+      ]),
+    );
+    await waitFor(() => expect(browserPanel()?.querySelector("img")).toBeTruthy());
+    expect(screen.getByText("Doing now")).toBeTruthy();
+    status = "awaiting_clarification";
+    act(() => bodies[0]!.send([view(browserView("turn-1", "job-1", { outcome: "box_paused" }))]));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RUNS_POLL_MS + 1000);
+    });
+    await waitFor(() => expect(screen.queryByText("Doing now")).toBeNull());
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]!.cancelled).toBe(false);
+    expect(browserPanel()!.querySelector(".browser-frame")!.classList.contains("is-stale")).toBe(
+      true,
+    );
+  } finally {
+    uninstall();
+    restore();
+  }
+});
+
+// ONE READ A PAGE: the box card's row and the panel are answered by the one
+// status read, which is off while the panel streams; the row then reads the
+// stream's views, which carry the same answer.
+//
+// Mutations: give the panel a read of its own; keep the read on while the
+// panel streams.
+test("the page asks executor_browser once for the row and the panel, nothing while the panel streams, and the row reads the stream's view meanwhile", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+  const uninstall = setTabReader(READER);
+  const { bodies, answer } = streams();
+  try {
+    const page = mountPage(
+      {
+        executors: { runs: [run({ status: "running", launch_id: "job-1", browser: "ready" })] },
+        turn: { turn_id: "turn-1", events: [] },
+        executor_browser: browserAnswer(),
+      },
+      "pending",
+      answer,
+    );
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    act(() =>
+      bodies[0]!.send([
+        hello("turn-1", "job-1"),
+        view(browserView("turn-1", "job-1", { outcome: "helper_silent" })),
+      ]),
+    );
+    expect(await screen.findByText("Not heard from its box")).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RUNS_POLL_MS + 1000);
+    });
+    expect(page.asked.filter((a) => a.what === "executor_browser")).toHaveLength(1);
+  } finally {
+    uninstall();
+  }
+});
+
+// THE CARD IS DRAWN ONLY WHILE IT CAN SHOW SOMETHING: on a fresh load of a run
+// that has ended, whose box is kept, whose browser is withheld or below the
+// floor, or whose answer this build cannot read, the box card's Browser row
+// says all there is, the reload sentence once, and no watch is opened.
+//
+// Mutations: draw the card for a ready row alone; draw it for an answer this
+// build cannot read, and the reload sentence is said twice.
+test("a fresh load of an ended run, a kept box, a withheld or below-floor browser, or a first answer this build cannot read draws no browser card, and its row says why, the reload sentence once", async () => {
+  const uninstall = setTabReader(READER);
+  const { bodies, answer } = streams();
+  const ending = { at: "2026-06-15T12:05:00Z", reason: "stopped", stopped_by: "jane" };
+  const cases: [string, Partial<ExecutorRow>, Record<string, unknown>, string][] = [
+    [
+      "an ended run",
+      { ending },
+      browserAnswer({ outcome: "not_running", status: "ended", running: "", checkin: null }),
+      "Not running",
+    ],
+    ["a kept box", {}, browserAnswer({ outcome: "box_paused" }), "Kept with its box"],
+    [
+      "a withheld browser",
+      { browser: "withheld" },
+      browserAnswer({
+        outcome: "withheld",
+        browser: { ...browserAnswer().browser, state: "withheld", reason: "web_denied" },
+      }),
+      "Withheld. This box cannot run the agent's browser:",
+    ],
+    [
+      "a browser below the floor",
+      {},
+      browserAnswer({ outcome: "live_view_unavailable" }),
+      "Ready, with no live view below Chromium 153",
+    ],
+    [
+      "an answer this build cannot read",
+      {},
+      browserAnswer({ outcome: "streaming" }),
+      "This version of the dashboard cannot say more: reload the page.",
+    ],
+  ];
+  try {
+    for (const [what, row, state, says] of cases) {
+      mountPage(
+        {
+          executors: {
+            runs: [run({ status: "running", launch_id: "job-1", browser: "ready", ...row })],
+          },
+          turn: { turn_id: "turn-1", events: [] },
+          executor_browser: state,
+        },
+        "pending",
+        answer,
+      );
+      await settle();
+      expect(await screen.findByText(says, { exact: false }), what).toBeTruthy();
+      expect(screen.queryByText("Its browser"), what).toBeNull();
+      expect(browserPanel(), what).toBeNull();
+      expect(
+        document.body.textContent!.split("reload the page").length - 1,
+        `${what}: the reload sentence`,
+      ).toBeLessThanOrEqual(1);
+      cleanup();
+    }
+    expect(bodies).toHaveLength(0);
+  } finally {
+    uninstall();
+  }
+});
+
+// THE RUN'S BODY AND THE WATCH ADMIT THE SAME PEOPLE: a reader the body is
+// withheld from is drawn no panel, and asks for neither state nor screen.
+//
+// Mutation: drop the body's guard from the page's watch.
+test("a reader the run's body is withheld from is drawn no panel and asks nothing", async () => {
+  const uninstall = setTabReader(READER);
+  const { bodies, answer } = streams();
+  try {
+    const page = mountPage(
+      {
+        executors: {
+          runs: [
+            run({ status: "running", launch_id: "job-1", browser: "ready", body_withheld: true }),
+          ],
+        },
+        turn: { turn_id: "turn-1", events: [] },
+        executor_browser: browserAnswer(),
+      },
+      "pending",
+      answer,
+    );
+    await settle();
+    expect(await screen.findByText("The box")).toBeTruthy();
+    expect(page.asked.some((a) => a.what === "executor_browser")).toBe(false);
+    expect(browserPanel()).toBeNull();
+    expect(bodies).toHaveLength(0);
+  } finally {
+    uninstall();
+  }
+});
+
+// A LATER LAUNCH IS FOLLOWED AT ONCE: an answer naming this one replaced reads
+// the board again, as the live output's does, rather than waiting out its
+// poll, on a clock that never moves, so no poll can stand in for it.
+//
+// Mutation: drop `onReplaced` from the page's watch.
+test("a replaced launch reads the board again", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const uninstall = setTabReader(READER);
+  const { bodies, answer } = streams();
+  try {
+    const page = mountPage(
+      {
+        executors: { runs: [run({ status: "running", launch_id: "job-1", browser: "ready" })] },
+        turn: { turn_id: "turn-1", events: [] },
+        executor_browser: browserAnswer(),
+      },
+      "pending",
+      answer,
+    );
+    const boards = () => page.asked.filter((a) => a.what === "executors").length;
+    await settled(() => bodies.length, boards);
+    expect(bodies).toHaveLength(1);
+    const before = boards();
+    const replaced = { error: "not_running", status: "replaced", message: "Not running." };
+    act(() => bodies[0]!.send([hello("turn-1", "job-1"), end("not_running", replaced, 409)]));
+    await settled(boards);
+    expect(boards()).toBe(before + 1);
+  } finally {
+    uninstall();
+  }
+});
+
+/** turn-1's answer a delegate gave under `rule`, as the turn carries it. */
+const answeredUnder = (rule: number) => ({
+  id: "a-1",
+  type: "executor_answered",
+  timestamp: "2026-06-15T12:05:00Z",
+  source: "SWE",
+  actor: "SWE",
+  summary: "SWE's executor was answered",
+  category: "task",
+  trace_id: "tr-1",
+  span_id: "",
+  parent_span_id: "",
+  topic: "",
+  payload: { turn_id: "turn-1", delegated_rule: rule },
+});
+
+// A RUN'S STATUS MOVES ASK ITS TURN AGAIN AS PUSHES, and never give up the
+// read out: the moves that land while it is out are answered by one read after
+// it, and its answer lands, on a clock that never moves. Given up on every
+// move, a run whose status moved faster than the turn's round trip was not
+// read again while it moved.
+// Mutation: ask the turn again through `refetch`, and every move gives the
+// read out up for another: four reads where two are out, and none lands.
+test("status moves that land while the turn's read is out cost one read after it, and that read lands", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let status: ExecutorRow["status"] = "running";
+  let hold = false;
+  const held: (() => void)[] = [];
+  const page = mountPage({
+    executors: () => ({ runs: [run({ status, launch_id: "job-1" })] }),
+    turn: () => {
+      if (!hold) return { turn_id: "turn-1", events: [] };
+      const answer = { turn_id: "turn-1", events: [answeredUnder(2)] };
+      return new Promise((resolve) => held.push(() => resolve(answer)));
+    },
+  });
+  const turns = () => page.asked.filter((a) => a.what === "turn").length;
+  const boards = () => page.asked.filter((a) => a.what === "executors").length;
+  await settled(turns, boards);
+  const first = turns();
+  hold = true;
+  for (const next of ["awaiting_clarification", "running", "awaiting_clarification"] as const) {
+    status = next;
+    act(() => page.store.applyExecutors([pushedRun("job-1", next)]));
+    await settled(turns, boards);
+  }
+  expect(turns(), "the first move's read, still out").toBe(first + 1);
+  await act(async () => held.shift()?.());
+  await settled(turns);
+  expect(screen.getByText("Decided under delegation, rule 2"), "the read out lands").toBeTruthy();
+  expect(turns(), "and one read after it, for the moves it was sent before").toBe(first + 2);
+});
+
+// A REPLACED END IS A PUSH, asked of the board as its moves are: the board's
+// read out when it comes is not given up, and one read after it answers it.
+// Mutation: read the board again through `refetch` on a replaced end, and the
+// read out is given up: its answer never lands.
+test("a replaced end while the board's read is out costs one read after it, and that read lands", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const uninstall = setTabReader(READER);
+  const { bodies, answer } = streams();
+  let hold = false;
+  const held: (() => void)[] = [];
+  try {
+    const page = mountPage(
+      {
+        executors: () => {
+          if (!hold) {
+            return { runs: [run({ status: "running", launch_id: "job-1", browser: "ready" })] };
+          }
+          const later = { runs: [run({ status: "launching", launch_id: "job-2" })] };
+          return new Promise((resolve) => held.push(() => resolve(later)));
+        },
+        turn: { turn_id: "turn-1", events: [] },
+        executor_browser: browserAnswer(),
+      },
+      "pending",
+      answer,
+    );
+    const boards = () => page.asked.filter((a) => a.what === "executors").length;
+    await settled(() => bodies.length, boards);
+    expect(bodies).toHaveLength(1);
+    hold = true;
+    act(() => page.store.applyExecutors([pushedRun("job-2", "launching")]));
+    await settled(boards);
+    const before = boards();
+    const replaced = { error: "not_running", status: "replaced", message: "Not running." };
+    act(() => bodies[0]!.send([hello("turn-1", "job-1"), end("not_running", replaced, 409)]));
+    await settled(boards);
+    expect(boards(), "the move's read, still out").toBe(before);
+    await act(async () => held.shift()?.());
+    await settled(boards);
+    expect(browserRow(), "the read out lands: the next launch names no browser yet").toBeNull();
+    expect(boards(), "and one read after it, for the replaced end").toBe(before + 1);
+  } finally {
+    uninstall();
+  }
+});
+
+// THE LIVE OUTPUT'S REPLACED ANSWER IS ASKED OF THE BOARD AS A MOVE too: the
+// board's read out when it comes is not given up, and one read after it
+// answers it.
+// Mutation: read the board again through `refetch` on the live output's
+// replaced answer, and the read out is given up: its answer never lands.
+test("the live output's replaced answer while the board's read is out costs one read after it", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let hold = false;
+  let tails = 0;
+  const held: (() => void)[] = [];
+  const page = mountPage({
+    executors: () => {
+      if (!hold) return { runs: [run({ status: "running", launch_id: "job-1" })] };
+      const later = { runs: [run({ status: "launching", launch_id: "job-2" })] };
+      return new Promise((resolve) => held.push(() => resolve(later)));
+    },
+    turn: { turn_id: "turn-1", events: [] },
+    executor_tail: (params: Record<string, unknown>) => {
+      if (params.launch_id !== "job-1") return { outcome: "launching", turn_id: "turn-1" };
+      tails++;
+      return tails === 1
+        ? {
+            outcome: "tail",
+            turn_id: "turn-1",
+            launch_id: "job-1",
+            output: liveOutput("the first job's output\n"),
+          }
+        : { outcome: "not_running", turn_id: "turn-1", launch_id: "job-1", status: "replaced" };
+    },
+  });
+  const boards = () => page.asked.filter((a) => a.what === "executors").length;
+  await settled(boards, () => tails);
+  expect(screen.getByText(/the first job's output/)).toBeTruthy();
+  hold = true;
+  act(() => page.store.applyExecutors([pushedRun("job-2", "launching")]));
+  await settled(boards);
+  const before = boards();
+  await act(() => vi.advanceTimersByTimeAsync(EXECUTOR_TAIL_POLL_MS));
+  await settled(boards, () => tails);
+  expect(tails, "the tail answered replaced").toBe(2);
+  expect(boards(), "the move's read, still out").toBe(before);
+  await act(async () => held.shift()?.());
+  const next = () => page.asked.filter((a) => a.params.launch_id === "job-2").length;
+  await settled(boards, next);
+  expect(next(), "the read out lands: the next launch's output is asked").toBeGreaterThan(0);
+  expect(boards(), "and one read after it, for the replaced answer").toBe(before + 1);
+});
+
+/** turn-1's run on the live push, on launch, in status: what the socket's `executors` frame carries. */
+function pushedRun(launch: string, status: string): ExecutorEntry {
+  return {
+    turn_id: "turn-1",
+    role: "SWE",
+    agent_handle: "ada",
+    agent_id: "a-ada",
+    harness: "claude",
+    sandbox_id: "box-1",
+    status,
+    started_at: "2026-06-15T12:00:00Z",
+    question_context: "",
+    launch_id: launch,
+  };
+}
+
+/**
+ * A page watching job-1's browser, whose board answers `row()` as it stands
+ * and whose `executor_browser` answers each launch asked as browser(launch)
+ * does; every stream answered, and the launch each was opened for.
+ * `boardReads` is the most reads of the board the case makes (`test/readBound.tsx`).
+ */
+async function watchedPage(
+  row: () => ExecutorRow,
+  browser: (launch: string) => unknown = (launch) => browserAnswer({ launch_id: launch }),
+  boardReads?: number,
+) {
+  const bodies: ReturnType<typeof fedBody>[] = [];
+  const opened: string[] = [];
+  const page = mountPage(
+    {
+      executors: () => ({ runs: [row()] }),
+      turn: { turn_id: "turn-1", events: [] },
+      executor_browser: (p: Record<string, unknown>) => browser(String(p.launch_id)),
+    },
+    "pending",
+    (url) => {
+      opened.push(new URL(url, "http://engine.example").searchParams.get("launch_id") ?? "");
+      const body = fedBody();
+      bodies.push(body);
+      return streamAnswer(body.stream);
+    },
+    boardReads,
+  );
+  // THE BOARD'S FIRST ANSWER LANDS INSIDE `act`, so a read loop it starts
+  // trips the case's bound there rather than spinning through the waits below.
+  await settle();
+  // WAITED ON SIGNALS, never on a clock, so a case may hold its clock still.
+  await settled(() => bodies.length);
+  expect(bodies).toHaveLength(1);
+  act(() =>
+    bodies[0]!.send([hello("turn-1", "job-1"), view(browserView("turn-1", "job-1")), frame(JPEG)]),
+  );
+  await settle();
+  expect(browserPanel()?.querySelector("img")).toBeTruthy();
+  return {
+    ...page,
+    bodies,
+    opened,
+    boards: () => page.asked.filter((a) => a.what === "executors").length,
+    /** job-1's stream ends: the record names a later launch. */
+    replace: () =>
+      act(() =>
+        bodies[0]!.send([
+          end("not_running", { error: "not_running", status: "replaced", message: "x" }, 409),
+        ]),
+      ),
+    push: (launch: string, status: string) =>
+      act(() => page.store.applyExecutors([pushedRun(launch, status)])),
+  };
+}
+
+/** The panel's notice lines, as text. */
+const notices = () =>
+  [...(browserPanel()?.querySelectorAll(".browser-notice") ?? [])].map((n) => n.textContent ?? "");
+
+/** The Browser row's words in the box card, or null where it has none. */
+const browserRow = () => {
+  const label = screen.queryByText("Browser", { exact: true });
+  return label ? (label.closest("div")?.textContent ?? "").replace(/^Browser/, "") : null;
+};
+
+// THE NEXT LAUNCH IS FOLLOWED ON THE PUSH'S MOVE, NOT THE BOARD'S POLL. The
+// replaced end reads the board while the next launch is still launching, its
+// browser not named yet; the record names it with the launch's box, before
+// the announcement that moves the run to running on the live push. Each move
+// reads the board once, and the move to running brings the next launch's
+// browser: its card watches it and its Browser row words it, with the clock
+// never advanced by a poll. A push saying what it said, and a redraw, ask
+// nothing. The board is read four times in all, once at mount (the frame's
+// one read, `lib/runs.ts`) and once for each of the replaced end and the two
+// moves, and the fake engine fails the case past them.
+//
+// Mutations: drop the board's read on a move of the push (`refetchOnMove`),
+// and the next launch is followed only after RUNS_POLL_MS; ask on every
+// render, and the fifth read fails the case.
+test("the next launch's card and Browser row follow the push's move, never the board's poll", async () => {
+  // A CLOCK THAT NEVER MOVES: no poll can stand in for a move, however short.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const restore = countPictures();
+  const uninstall = setTabReader(READER);
+  let row = run({ status: "running", launch_id: "job-1", browser: "ready" });
+  try {
+    const page = await watchedPage(() => row, undefined, 4);
+    row = run({ status: "launching", launch_id: "job-2" });
+    const before = page.boards();
+    page.replace();
+    await settled(page.boards);
+    expect(page.boards()).toBe(before + 1);
+    expect(browserRow()).toBeNull();
+    page.push("job-2", "launching");
+    await settled(page.boards);
+    expect(page.boards()).toBe(before + 2);
+    row = run({ status: "running", launch_id: "job-2", browser: "ready" });
+    page.push("job-2", "running");
+    await settled(page.boards, () => page.opened.length);
+    expect(page.opened).toEqual(["job-1", "job-2"]);
+    expect(page.boards(), "one read for each of the replaced end and the two moves").toBe(
+      before + 3,
+    );
+    expect(browserRow()).toBe(
+      "Ready · Chromium 158.0.8127.18, a build this Crewlet has not tested",
+    );
+    expect(screen.getByText("Its browser")).toBeTruthy();
+    act(() =>
+      page.bodies[1]!.send([
+        hello("turn-1", "job-2"),
+        view(browserView("turn-1", "job-2")),
+        frame(JPEG),
+        frame(JPEG),
+      ]),
+    );
+    await settle();
+    expect(browserPanel()?.querySelector("img")).toBeTruthy();
+    page.push("job-2", "running");
+    await settle();
+    expect(page.boards(), "read for a redraw, or a push that moved nothing").toBe(before + 3);
+  } finally {
+    uninstall();
+    restore();
+  }
+});
+
+// A PUSH THAT MOVES ONLY THE RUN'S LAUNCH IS A MOVE TOO. A lost job resumed in
+// a new launch ends its stream on the record's `resumed`, which reads
+// nothing, and the next launch's announcement moves the push from running
+// under job-1 to running under job-2, its status unchanged. That move reads
+// the board once, and the card and the Browser row follow job-2.
+//
+// Mutation: key the push's move on its status alone, and the resumed run's
+// next launch is followed only after RUNS_POLL_MS.
+test("a push that moves the run's launch alone is followed as a move", async () => {
+  // A CLOCK THAT NEVER MOVES: no poll can stand in for the move.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const restore = countPictures();
+  const uninstall = setTabReader(READER);
+  let row = run({ status: "running", launch_id: "job-1", browser: "ready" });
+  let ended = false;
+  try {
+    const page = await watchedPage(
+      () => row,
+      // A RESUMED LAUNCH ASKED AGAIN: its node never answers in this case.
+      (launch) =>
+        launch === "job-1" && ended ? new Promise(() => {}) : browserAnswer({ launch_id: launch }),
+    );
+    page.push("job-1", "running");
+    await settle();
+    const before = page.boards();
+    ended = true;
+    const resumed = { error: "not_running", status: "resumed", message: "Not running." };
+    act(() => page.bodies[0]!.send([end("not_running", resumed, 409)]));
+    await settled(page.boards);
+    expect(notices()).toEqual([notRunningWords("resumed")]);
+    expect(page.boards(), "a resumed end reads nothing").toBe(before);
+    row = run({ status: "running", launch_id: "job-2", browser: "ready" });
+    page.push("job-2", "running");
+    await settled(page.boards, () => page.opened.length);
+    expect(page.opened).toEqual(["job-1", "job-2"]);
+    expect(page.boards(), "one read for the launch's move").toBe(before + 1);
+    expect(browserRow()).toBe(
+      "Ready · Chromium 158.0.8127.18, a build this Crewlet has not tested",
+    );
+    expect(screen.getByText("Its browser")).toBeTruthy();
+  } finally {
+    uninstall();
+    restore();
+  }
+});
+
+// THE GAP HOLDS THE LAST PICTURE. Between the replaced end and the next
+// launch's first answer the card stays where it was, the replaced launch's
+// last picture dimmed and said to be replaced, no control beside it, while the
+// box card has no Browser row until the record names the next launch's
+// browser; the next launch's card then takes its place, the card never gone
+// in between.
+//
+// Mutations: gate the card on the row's word alone, or key it by the launch,
+// and the card goes for the gap or comes back anew; drop the replaced launch's
+// picture as the place moves on, and the card goes until the next answer.
+test("between the replaced end and the next launch's first answer, the card keeps the last picture, dimmed and said replaced", async () => {
+  // A CLOCK THAT NEVER MOVES: no poll of the board can stand in for a move.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const restore = countPictures();
+  const uninstall = setTabReader(READER);
+  const removed: string[] = [];
+  const watcher = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.removedNodes) {
+        if (!(node instanceof HTMLElement)) continue;
+        if (node.matches(".browser-panel") || node.querySelector(".browser-panel")) {
+          removed.push(node.className);
+        }
+      }
+    }
+  });
+  let row = run({ status: "running", launch_id: "job-1", browser: "ready" });
+  let release: (answer: unknown) => void = () => {};
+  const held = new Promise((settled) => {
+    release = settled;
+  });
+  try {
+    const page = await watchedPage(
+      () => row,
+      (launch) => (launch === "job-1" ? browserAnswer({ launch_id: launch }) : held),
+    );
+    const picture = browserPanel()!.querySelector("img")!.getAttribute("src");
+    watcher.observe(document.body, { childList: true, subtree: true });
+    row = run({ status: "launching", launch_id: "job-2" });
+    page.replace();
+    await settled(page.boards);
+    expect(browserRow()).toBeNull();
+    page.push("job-2", "launching");
+    await settled(page.boards);
+    const gap = () => {
+      const panel = browserPanel()!;
+      expect(panel.querySelector("img")!.getAttribute("src")).toBe(picture);
+      expect(panel.querySelector(".browser-frame")!.classList.contains("is-stale")).toBe(true);
+      expect(notices()).toEqual([notRunningWords("replaced")]);
+      expect(within(panel).queryAllByRole("button")).toHaveLength(0);
+    };
+    gap();
+    // THE NEXT LAUNCH'S RECORD NAMES ITS BROWSER before the launch answers.
+    row = run({ status: "running", launch_id: "job-2", browser: "ready" });
+    page.push("job-2", "running");
+    await settled(page.boards);
+    expect(browserRow()).toBe("Ready");
+    gap();
+    expect(page.opened).toEqual(["job-1"]);
+    await act(async () => {
+      release(browserAnswer({ launch_id: "job-2" }));
+      await held;
+    });
+    await settled(() => page.opened.length);
+    expect(page.opened).toEqual(["job-1", "job-2"]);
+    expect(notices()).not.toContain(notRunningWords("replaced"));
+    expect(browserPanel()!.querySelector("img")).toBeNull();
+    expect(browserPanel()!.querySelector(".browser-frame")).toBeTruthy();
+    expect(removed, "the card went in the gap").toEqual([]);
+  } finally {
+    watcher.disconnect();
+    uninstall();
+    restore();
+  }
+});
+
+// THE NEXT LAUNCH'S RECORD ENDS THE GAP EITHER WAY: a launch whose browser the
+// record names withheld, or that names none, takes the card away, and the box
+// card's row says what there is to say, the withheld rule or nothing.
+//
+// Mutation: hold the replaced picture until the next launch answers whatever
+// its record names, and it stands over a launch that has no browser to watch.
+test("a next launch whose record names its browser withheld, or none, ends the replaced picture", async () => {
+  // A CLOCK THAT NEVER MOVES: no poll of the board can stand in for a move.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const restore = countPictures();
+  const uninstall = setTabReader(READER);
+  const withheld = browserAnswer({
+    outcome: "withheld",
+    running: "",
+    checkin: null,
+    browser: { ...browserAnswer().browser, state: "withheld", reason: "web_denied" },
+  });
+  try {
+    for (const [what, next, says] of [
+      ["withheld", { browser: "withheld" as const }, "Withheld. This box cannot run"],
+      ["none", {}, null],
+    ] as const) {
+      let row = run({ status: "running", launch_id: "job-1", browser: "ready" });
+      const page = await watchedPage(
+        () => row,
+        (launch) =>
+          launch === "job-1"
+            ? browserAnswer({ launch_id: launch })
+            : { ...withheld, launch_id: launch },
+      );
+      row = run({ status: "launching", launch_id: "job-2" });
+      page.replace();
+      await settled(page.boards);
+      expect(browserRow(), what).toBeNull();
+      expect(browserPanel(), what).toBeTruthy();
+      row = run({ status: "running", launch_id: "job-2", ...next });
+      page.push("job-2", "running");
+      await settled(page.boards, () => page.asked.length);
+      expect(browserPanel(), what).toBeNull();
+      if (says) expect(browserRow()?.startsWith(says), what).toBe(true);
+      else expect(browserRow(), what).toBeNull();
+      expect(page.opened, what).toEqual(["job-1"]);
+      cleanup();
+    }
+  } finally {
+    uninstall();
+    restore();
+  }
+});
+
+// THE PUSH CAN NAME THE NEXT LAUNCH BEFORE THE STREAM ENDS: the record names
+// it at once, the replaced launch's stream ends within a renewal. The page
+// follows the push, so the replaced launch's stream closes there and then and
+// its last picture stays, dimmed, saying the launch was replaced rather than
+// that the panel is asking.
+//
+// Mutation: say the replaced launch's words only when its own stream ended
+// so, and a page that moved first says it is asking over the last picture.
+test("a push naming the next launch before the stream ends closes it and says the picture's launch was replaced", async () => {
+  // A CLOCK THAT NEVER MOVES: no poll of the board can stand in for the push.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const restore = countPictures();
+  const uninstall = setTabReader(READER);
+  let row = run({ status: "running", launch_id: "job-1", browser: "ready" });
+  try {
+    const page = await watchedPage(
+      () => row,
+      (launch) =>
+        launch === "job-1" ? browserAnswer({ launch_id: launch }) : new Promise(() => {}),
+    );
+    act(() =>
+      page.bodies[0]!.send([view(browserView("turn-1", "job-1", { outcome: "box_paused" }))]),
+    );
+    await settle();
+    expect(notices()[0]).toMatch(/kept for what its run does next/);
+    row = run({ status: "launching", launch_id: "job-2" });
+    page.push("job-2", "launching");
+    await settled(page.boards);
+    expect(notices()).toEqual([notRunningWords("replaced")]);
+    expect(page.bodies[0]!.cancelled).toBe(true);
+    expect(browserPanel()!.querySelector(".browser-frame")!.classList.contains("is-stale")).toBe(
+      true,
+    );
+    expect(page.opened).toEqual(["job-1"]);
+  } finally {
+    uninstall();
+    restore();
+  }
 });

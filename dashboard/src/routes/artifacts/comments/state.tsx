@@ -179,12 +179,14 @@ export function useArtifactComments({
   const nav = useNavigator();
   const asked = version > 0 ? { id: detail.id, version } : { id: detail.id };
   const read = useQuery("artifact_comments", asked);
-  const { refetch } = read;
-  // THE ROOM'S HINT, never content: the threads are asked for again.
+  // THE ROOM'S HINT, never content: the threads are asked for again, as a
+  // move of their question (`moved`), never giving up a read of them that is
+  // out.
+  const { refetch, moved: threadsMoved } = read;
   useEffect(() => {
-    moved.add(refetch);
-    return () => void moved.delete(refetch);
-  }, [moved, refetch]);
+    moved.add(threadsMoved);
+    return () => void moved.delete(threadsMoved);
+  }, [moved, threadsMoved]);
 
   const [filterRaw, setFilterRaw] = useParam("filter", "");
   const [thread] = useParam("thread", "");

@@ -12,8 +12,10 @@ import {
   isUnsealedRefusal,
   unsettledSentence,
   warningWords,
+  type ConfigUnsettled,
 } from "./configAnswer.ts";
 import {
+  answerOf,
   configTransport,
   createEntity,
   dryRunCreate,
@@ -75,10 +77,19 @@ test("a refusal resolves with the engine's status and body", async () => {
   expect(answer.body).toEqual({ error: "revision_advanced", current_revision_id: "r2" });
 });
 
-test("a request that never reached the engine resolves as status 0", async () => {
+// NOTHING CAME BACK, which status 0 says: the answer names no code, which is
+// the engine's to write, whether the request or the call itself failed.
+// Mutation: name it `unreachable` again, and the answer carries a code.
+test("a request that never reached the engine resolves as status 0, naming no code", async () => {
   stub(() => Promise.reject(new TypeError("Failed to fetch")));
   const answer = await configTransport.current(new AbortController().signal);
-  expect(answer.status).toBe(0);
+  expect([answer.status, answer.body]).toEqual([0, { detail: "Failed to fetch" }]);
+  expect(await answerOf(Promise.reject(new TypeError("boom")))).toEqual({
+    status: 0,
+    body: { detail: "boom" },
+    etag: null,
+    fromEngine: false,
+  });
 });
 
 // A SUPERSEDED CHECK IS NOT AN UNREACHABLE ENGINE. The check runner drops an
@@ -145,6 +156,19 @@ describe("the helpers every /config writer uses", () => {
   test("no company yet is its own answer, not a refusal", async () => {
     stub(async () => json({ error: "no_active_revision" }, 404));
     expect(await getConfig(never())).toEqual({ kind: "none" });
+  });
+
+  // A 404 SOMETHING IN FRONT OF THE ENGINE WROTE IS NO COMPANY MISSING, nor an
+  // entity: it says nothing of the document ([RestError.unanswered]), so each
+  // read is the unsettled answer it is, holding none of the gateway's words
+  // or its code as a detail.
+  // Mutation: read any 404 as none, and the gateway's says no company yet.
+  test("a gateway's 404 to a read is no document and no entity missing", async () => {
+    stub(async () => new Response(JSON.stringify({ error: "not_found" }), { status: 404 }));
+    const unsettled = { kind: "unsettled", answered: false, status: 404, detail: "" };
+    expect(await getConfig(never())).toEqual(unsettled);
+    expect(await getConfigText(never())).toEqual(unsettled);
+    expect(await getEntity("roles", "ghost", never())).toEqual(unsettled);
   });
 
   // A DOCUMENT NO WRITE CAN BE CONDITIONAL ON is refused rather than handed
@@ -315,21 +339,11 @@ describe("one reading of a /config refusal", () => {
       { kind: "draining", detail: "shutting down" },
     ],
     [503, { error: "starting", detail: "recovering" }, { kind: "starting", detail: "recovering" }],
-    // NOT THE ENGINE'S ANSWER: no engine code, or a body that was not its JSON.
+    // NOT THE ENGINE'S ANSWER: no engine code, or nothing came back.
     [502, {}, { kind: "unsettled", answered: false, status: 502, detail: "" }],
     [
-      504,
-      { error: "unreadable_body", detail: "a 504 came back without the engine's JSON" },
-      {
-        kind: "unsettled",
-        answered: false,
-        status: 504,
-        detail: "a 504 came back without the engine's JSON",
-      },
-    ],
-    [
       0,
-      { error: "unreachable", detail: "offline" },
+      { detail: "offline" },
       { kind: "unsettled", answered: false, status: 0, detail: "offline" },
     ],
     // THE ENGINE'S OWN 5xx: it answered, and failed.
@@ -360,18 +374,92 @@ describe("one reading of a /config refusal", () => {
 
   // A PROXY'S REFUSAL IS NO REFUSAL OF THE ENGINE'S, however it is spelled: a
   // 403 or a 413 in the engine's own envelope, without the engine's mark, is an
-  // answer that says nothing about what the engine did. Read as the engine's,
-  // its 403 asked a person for a grant and its 413 for a smaller document.
+  // answer that says nothing about what the engine did, and its words are
+  // none of the engine's. Read as the engine's, its 403 asked a person for a
+  // grant and its 413 for a smaller document. Mutation: keep the body's detail
+  // as the refusal's, and the proxy's words ride as the engine's.
   test.each([403, 413])("a proxy's %i in the engine's shape, unmarked, is unsettled", (status) => {
     const body = { error: "unauthorized", detail: "blocked by policy" };
     expect(classifyConfigRefusal({ status, body, fromEngine: false })).toEqual({
       kind: "unsettled",
       answered: false,
       status,
-      detail: "blocked by policy",
+      detail: "",
     });
     // The same answer, marked, is the engine's own refusal.
     expect(classifyConfigRefusal({ status, body, fromEngine: true }).kind).not.toBe("unsettled");
+  });
+
+  // EVERY CODE IS THE ENGINE'S TO WRITE: its `400 unreadable_body` is a write
+  // whose body did not reach it whole, which stored nothing, so it is a
+  // refusal in its own sentence, never a write that may have landed. A body
+  // the reader could not read is unsettled in the reader's own words, under
+  // the engine's mark or not ([ConfigAnswer.unread]), and a gateway's JSON
+  // naming that code is a gateway's, whose words are none of the reader's.
+  // Mutations: read the code as the reader's own state, and the engine's
+  // refusal is unsettled; take the reader's words from the code, and the
+  // gateway's are said.
+  test("the engine's unreadable_body is a refusal; a body nobody could read is unsettled", () => {
+    const again = "The request body did not arrive in full. Send it again.";
+    expect(
+      classifyConfigRefusal({
+        status: 400,
+        body: { error: "unreadable_body", message: again },
+        fromEngine: true,
+      }),
+    ).toEqual({
+      kind: "problems",
+      problems: [{ path: "", segments: null, kind: "invalid", message: again }],
+      derived: null,
+      code: "unreadable_body",
+      hint: "",
+    });
+    const cut = "a 400 came back but could not be read, so nothing here knows what it said";
+    expect(
+      classifyConfigRefusal({ status: 400, body: { detail: cut }, fromEngine: true, unread: true }),
+    ).toEqual({
+      kind: "unsettled",
+      answered: false,
+      status: 400,
+      detail: cut,
+      unreadUnderMark: true,
+    });
+    expect(
+      classifyConfigRefusal({
+        status: 400,
+        body: { error: "unreadable_body", detail: "sign in again at the address below" },
+        fromEngine: false,
+      }),
+    ).toEqual({ kind: "unsettled", answered: false, status: 400, detail: "" });
+  });
+
+  // AND THE TRANSPORT CARRIES WHICH IT IS: an answer cut short under the
+  // engine's mark reaches the classifier as one the reader could not read,
+  // never as the engine's refusal, and is said as what came back, claiming no
+  // engine that did not answer. Mutations: name the reader's state with the
+  // engine's code, or drop `unread` from the answer, and it is a refusal or
+  // loses the reader's words; drop `unreadUnderMark`, and every screen says
+  // "The engine did not answer." of an answer under its mark.
+  test("an answer cut short under the engine's mark reaches the classifier unread", async () => {
+    stub(
+      async () =>
+        new Response('{"error":"unreadable_bo', {
+          status: 400,
+          headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+        }),
+    );
+    const answer = await configTransport.current(new AbortController().signal);
+    const refusal = classifyConfigRefusal(answer);
+    expect(refusal).toEqual({
+      kind: "unsettled",
+      answered: false,
+      status: 400,
+      detail: "a 400 came back but could not be read, so nothing here knows what it said",
+      unreadUnderMark: true,
+    });
+    expect(unsettledSentence(refusal as ConfigUnsettled)).toBe(
+      "A 400 came back but could not be read, so nothing here knows what it said.",
+    );
   });
 
   // "DID NOT ANSWER" ONLY WHERE THE ENGINE'S ANSWER NEVER ARRIVED. The owner
@@ -379,13 +467,13 @@ describe("one reading of a /config refusal", () => {
   // showed it answering; every screen opens with this one sentence.
   test.each([
     [
-      { status: 0, body: { error: "unreachable", detail: "Failed to fetch" }, fromEngine: false },
+      { status: 0, body: { detail: "Failed to fetch" }, fromEngine: false },
       "The engine did not answer.",
     ],
     [
       {
         status: 0,
-        body: { error: "unreachable", detail: "the engine did not answer within 30 seconds" },
+        body: { detail: "the engine did not answer within 30 seconds" },
         fromEngine: false,
       },
       "The engine did not answer.",
@@ -393,10 +481,26 @@ describe("one reading of a /config refusal", () => {
     [
       {
         status: 504,
-        body: { error: "unreadable_body", detail: "a 504 came back without the engine's JSON" },
-        fromEngine: true,
+        body: {
+          detail: "a 504 came back without the engine's JSON, so something in front of it answered",
+        },
+        fromEngine: false,
+        unread: true,
       },
       "The engine did not answer.",
+    ],
+    // WHAT CAME BACK UNDER THE ENGINE'S MARK AND COULD NOT BE READ reached it:
+    // the reader's sentence says so, and nothing here knows what it said.
+    [
+      {
+        status: 504,
+        body: {
+          detail: "a 504 came back but could not be read, so nothing here knows what it said",
+        },
+        fromEngine: true,
+        unread: true,
+      },
+      "A 504 came back but could not be read, so nothing here knows what it said.",
     ],
     [
       {
@@ -414,9 +518,36 @@ describe("one reading of a /config refusal", () => {
       },
       "The engine failed: The fleet pointer is unreadable.",
     ],
+    // THE ENGINE'S SENTENCE FOR ITS CODE where it named no detail, a 503's
+    // reason where it said why there, and words where it said neither: never
+    // the bare code. Mutation: fall back to the code, and the last reads
+    // "The engine failed: internal_error."
     [
-      { status: 500, body: { error: "internal" }, fromEngine: true },
-      "The engine failed: internal.",
+      {
+        status: 500,
+        body: {
+          error: "internal_error",
+          message: "Something went wrong inside the engine. The reason is in this node's log.",
+        },
+        fromEngine: true,
+      },
+      "The engine failed: Something went wrong inside the engine. The reason is in this node's log.",
+    ],
+    [
+      {
+        status: 503,
+        body: {
+          error: "unavailable",
+          reason: "the fleet's activation could not be read from the coordination store",
+          message: "Can't answer right now.",
+        },
+        fromEngine: true,
+      },
+      "The engine failed: the fleet's activation could not be read from the coordination store.",
+    ],
+    [
+      { status: 500, body: { error: "internal_error" }, fromEngine: true },
+      "The engine failed with status 500.",
     ],
   ])("%j is said as %j", (answer, sentence) => {
     const refusal = classifyConfigRefusal(answer);
@@ -538,7 +669,7 @@ describe("one reading of a /config refusal", () => {
       classifyConfigRefusal({
         status: 503,
         body: { error: "seat_holders_unavailable", detail: said, seats: ["sre"] },
-        retryAfter: 2,
+        retryHint: 2,
         fromEngine: true,
       }),
     ).toEqual({ kind: "unavailable", detail: said });

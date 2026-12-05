@@ -1,6 +1,7 @@
 /**
  * A list of commits' marks: asked once per page by its whole ids, a refusal
- * said once, and asked again each minute only while a check on screen runs.
+ * said once, and asked again each minute only while a check on screen runs,
+ * a re-ask the node refused being asked again only on the engine's wait.
  */
 
 import { act, cleanup, render, screen } from "@testing-library/react";
@@ -120,6 +121,94 @@ test("a failed re-ask keeps the marks already drawn", async () => {
   });
   await afterMicrotasks();
   expect(asked).toHaveLength(3);
+});
+
+/** Marks for A, a running check, until `refusal()` names an answer to give instead. */
+function stubRunning(refusal: () => Response | null) {
+  return stubCodeEngine({
+    "/query/code_commit_marks": () =>
+      refusal() ??
+      jsonAnswer({
+        commit_marks: [
+          { commit: A, checks: [{ target: "refs/heads/main", state: "running", counts: {} }] },
+        ],
+        position: CODE_POSITION,
+        level: "session",
+      }),
+  });
+}
+
+/** Moves the clock and lets what it wakes settle. */
+async function advance(ms: number): Promise<void> {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+  await afterMicrotasks();
+}
+
+// A RE-ASK THE NODE COULD NOT ANSWER YET is asked again when it said, never
+// on the minute: the minute's tick holds off while the wait runs. Mutation:
+// treat it as any failed re-ask and the next ask waits the whole minute.
+test("a re-ask the node could not answer yet is asked again on the wait it named", async () => {
+  vi.useFakeTimers();
+  let refuse: Response | null = null;
+  const asked = stubRunning(() => refuse);
+  render(<Marks pages={[[A]]} />);
+  await afterMicrotasks();
+  refuse = engineJson({ error: "unavailable", detail: "catching up" }, 503, { "Retry-After": "7" });
+  await advance(MARKS_POLL_MS);
+  expect(asked).toHaveLength(2);
+  refuse = null;
+  await advance(7_000 - 1);
+  expect(asked).toHaveLength(2);
+  await advance(1);
+  expect(asked).toHaveLength(3);
+  expect(rows()).toEqual(["a running"]);
+  // ANSWERED, the minute asks again as before.
+  await advance(MARKS_POLL_MS - 7_000);
+  expect(asked).toHaveLength(4);
+});
+
+// NOR DOES THE MINUTE ASK INSIDE A WAIT: refusals waited out one after another
+// leave a wait across the minute's tick, which held its ask until the wait
+// ended. Mutation: let the minute's tick through and it asks 25 s early.
+test("the minute does not ask inside a wait the engine named", async () => {
+  vi.useFakeTimers();
+  const waits = [30, 25, 30];
+  let refusing = false;
+  const asked = stubRunning(() => {
+    if (!refusing || waits.length === 0) return null;
+    return engineJson({ error: "unavailable", detail: "catching up" }, 503, {
+      "Retry-After": String(waits.shift()),
+    });
+  });
+  render(<Marks pages={[[A]]} />);
+  await afterMicrotasks();
+  refusing = true;
+  // The minute's ask at 60 s, then the engine's at 90 s and 115 s; the last
+  // names thirty seconds, across the minute's tick at 120 s.
+  await advance(MARKS_POLL_MS + 30_000 + 25_000);
+  expect(asked).toHaveLength(4);
+  await advance(145_000 - 115_000 - 1);
+  expect(asked).toHaveLength(4);
+  await advance(1);
+  expect(asked).toHaveLength(5);
+});
+
+// A ZERO IS SAID, BESIDE THE MARKS DRAWN, and nothing asks it again on a
+// timer: the minute only repeated a refusal waiting cannot change. Try again
+// asks. Mutation: keep a zero's page on the minute and it is asked again.
+test("a re-ask the node says no wait answers is said, and leaves the minute's asks", async () => {
+  vi.useFakeTimers();
+  let refuse: Response | null = null;
+  const asked = stubRunning(() => refuse);
+  render(<Marks pages={[[A]]} />);
+  await afterMicrotasks();
+  refuse = engineJson({ error: "unavailable", detail: "the code log is full" }, 503);
+  await advance(MARKS_POLL_MS);
+  expect(rows()).toEqual(["a running", "failed unavailable: the code log is full"]);
+  await advance(5 * MARKS_POLL_MS);
+  expect(asked).toHaveLength(2);
 });
 
 // A REFUSAL IS ITS CODE AND THE ENGINE'S SENTENCE, once. Mutation: drop the sentence.

@@ -53,6 +53,7 @@ import {
 import { useRecheck } from "~/routes/settings/recheck.ts";
 import { workspaceRow, type Workspace } from "~/app/nav.ts";
 import { splitFields } from "../SetupForm.tsx";
+import { refusalText } from "~/lib/refusal.ts";
 
 /**
  * What an agent can do once a tool is connected, and how it gets in.
@@ -1024,7 +1025,10 @@ export function useIntegrations(): Model {
         watch();
         return "";
       } catch (err) {
-        return err instanceof RestError ? err.detail || err.code || "Refused." : String(err);
+        // WHO ANSWERED, where the engine did not ([RestError.unanswered]).
+        return err instanceof RestError && !err.unanswered
+          ? err.detail || err.sentence || "Refused."
+          : refusalText(err);
       }
     },
     [setup.byKey, watch],

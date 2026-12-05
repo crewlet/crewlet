@@ -334,10 +334,10 @@ export function UserBlock({
   // on the way must not leave them none until a reload.
   const frame = useFrameSession();
   const session = frame.answer;
-  // FAILED, NOT REFUSED: a `401` is nobody, and `rest.ts` sends the tab to the
-  // sign-in; anything else says nothing about whether this browser holds a
-  // session (see the module's note).
-  const failed = session === null && frame.error !== null && frame.error.status !== 401;
+  // FAILED, NOT REFUSED: the engine's `401` is nobody, and `rest.ts` sends the
+  // tab to the sign-in; anything else says nothing about whether this browser
+  // holds a session (see the module's note).
+  const failed = session === null && frame.error !== null && !frame.error.needsSignIn;
   const who = whoLine(viewer, seatName, session, failed);
   const answered = !viewer.loading && !viewer.anonymous;
   // WHO THIS IS IS SETTLED by the viewer, or by the session while the viewer

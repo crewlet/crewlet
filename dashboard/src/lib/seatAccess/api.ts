@@ -30,6 +30,7 @@ import { useRest, type RestResult } from "~/lib/useRest.ts";
 import { asSentence } from "~/lib/format.ts";
 import { managedBlock } from "~/lib/useWriteAccess.ts";
 import { useViewer } from "~/lib/viewer.ts";
+import { engineWords, refusalText } from "~/lib/refusal.ts";
 
 /** The line a read-only Agents tab shows when the Kubernetes operator manages access. */
 export const OPERATOR_MANAGED =
@@ -177,9 +178,13 @@ const REFUSALS: Record<string, string> = {
   config_managed: OPERATOR_MANAGED,
 };
 
-/** Whether a write was refused because somebody saved in between, so the tab reads again. */
+/**
+ * Whether a write was refused because somebody saved in between, so the tab
+ * reads again: the ENGINE'S refusal alone ([RestError.unanswered]), since a
+ * gateway's JSON naming the code says nothing of who saved.
+ */
 export function isStale(err: unknown): boolean {
-  return err instanceof RestError && err.code === "revision_advanced";
+  return err instanceof RestError && !err.unanswered && err.code === "revision_advanced";
 }
 
 /** A refusal in the reader's words: what was wrong, and what to do where the engine says. */
@@ -191,9 +196,12 @@ export interface RefusalParts {
 /** The two parts of a refusal, whatever shape it came in. */
 export function refusalParts(err: unknown): RefusalParts {
   if (err instanceof RestError) {
+    // WHO ANSWERED, where the engine did not ([RestError.unanswered]): a
+    // gateway's code, words and hint are none of the engine's.
+    if (err.unanswered) return { said: refusalText(err) };
     const words = REFUSALS[err.code];
     if (words) return { said: words };
-    const said = asSentence(err.sentence || err.detail || err.message);
+    const said = asSentence(err.sentence || err.detail) || engineWords(err);
     return err.hint ? { said, action: asSentence(err.hint) } : { said };
   }
   return { said: err instanceof Error ? err.message : "Something went wrong." };
@@ -224,11 +232,14 @@ const isRefusalField = (v: unknown): v is AccessRefusalField =>
 
 /**
  * Where a refusal belongs: the seat, lane and control an `access_not_offered`
- * refusal names. Null for any other refusal, or one naming no control, which
- * the tab says in its banner instead.
+ * refusal names. Null for any other refusal, one naming no control, or an
+ * answer the engine did not write ([RestError.unanswered]), which the tab
+ * says in its banner instead.
  */
 export function placedRefusal(err: unknown): PlacedRefusal | null {
-  if (!(err instanceof RestError) || err.code !== "access_not_offered") return null;
+  if (!(err instanceof RestError) || err.unanswered || err.code !== "access_not_offered") {
+    return null;
+  }
   const { seat, lane, field } = err.body;
   if (typeof seat !== "string" || typeof lane !== "string" || !isRefusalField(field)) return null;
   return { seat, lane, field, words: refusalWords(err) };

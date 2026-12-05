@@ -40,6 +40,7 @@ import { healthFrame } from "~/test/health.ts";
 import { withDerived } from "~/test/org.ts";
 import { ZERO_VERSIONS } from "~/test/liveCall.ts";
 import { afterMicrotasks, settled } from "~/test/settle.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 import type { ToolRow } from "~/contract/tools.ts";
 import { ADMIN_STATUS } from "~/routes/settings/mcp-tools/fixtures.ts";
 
@@ -616,7 +617,7 @@ describe("a section, for a reader holding none of its grants", () => {
       // `401` says nobody is — which sends the tab to the sign-in instead.
       vi.stubGlobal(
         "fetch",
-        vi.fn(async () => new Response(JSON.stringify({ error: "unauthorized" }), { status: 403 })),
+        vi.fn(async () => engineJson({ error: "unauthorized" }, 403)),
       );
       location.hash = buildHash(section.path);
       // HOLDING NO ACCESS AT ALL, which the socket serves the overview: what
@@ -690,7 +691,7 @@ describe("a section, for a reader holding none of its grants", () => {
       // sign-in rather than leaving the screen to say what it was refused.
       vi.stubGlobal(
         "fetch",
-        vi.fn(async () => new Response(JSON.stringify({ error: "unauthorized" }), { status: 403 })),
+        vi.fn(async () => engineJson({ error: "unauthorized" }, 403)),
       );
       location.hash = buildHash(section.path);
       const { view } = mountAs(Promise.reject(new QueryError("timeout")));

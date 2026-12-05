@@ -22,6 +22,10 @@
  * the settings (each path a chip), says where they are changed, and offers
  * Disconnect again: telling a person the vendor was in the way sent them to
  * look where nothing was wrong.
+ *
+ * A FORCE NOBODY CONFIRMED IS NOT FORCED AGAIN ([unconfirmedWords]): it may
+ * already be the company, and a second one stores another revision. The
+ * dialog says so, and where to look.
  */
 
 import { useState } from "react";
@@ -39,47 +43,43 @@ import type { AgentAvatar } from "~/lib/avatar.ts";
 import { PlugGlyph, ExternalLinkGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import { marked } from "~/ui/Problems.tsx";
-import { pathSegment, rest, RestError } from "~/protocol/index.ts";
+import { storedUnconfirmedSentence } from "~/lib/configRefusal.ts";
+import { refusalText } from "~/lib/refusal.ts";
+import { pathSegment, rest, RestError, retryAfterMs } from "~/protocol/index.ts";
 import type { SetupConsentRevocation } from "~/contract/setup.ts";
 
 /**
- * How long one surface is waited out while something else is writing at it.
- *
- * A reconcile tick or an operator's own pass holds a surface while it runs,
- * and the engine answers `surface_busy` — a 503 that says, unlike every other
- * refusal here, that the request is worth repeating. This dialog used to stop
- * at the first refusal of any kind, so a collision on the second of
- * Atlassian's three surfaces left the tool half disconnected with nothing
- * retrying: measured on a live disconnect, where the same gesture minutes
- * later completed cleanly.
- *
- * Bounded rather than indefinite, because a pass can hold a surface for
- * minutes and a modal that spun that long would be indistinguishable from one
- * that had hung. Past the window the operator is told which surface is busy
- * and what has already been taken away, and pressing Disconnect again resumes
- * — every step is idempotent.
+ * How long one surface is waited out in all, while the engine says a wait
+ * clears what refused it: a pass holding the surface (`surface_busy`), or a
+ * condition of the node a wait clears (a store too busy, a fleet it lost touch
+ * with). The dialog cannot be closed while it waits, so the wait is bounded:
+ * THREE of the reconcile loop's fifteen-second intervals
+ * (`integration.Interval`), by which the tick it met has let go, so a surface
+ * still held is a long pass (four minutes at most, `setup.PassDeadline`), and
+ * a condition has been asked again at its longest hint (`RETRY_AFTER_MAX_MS`).
+ * Past it the operator is told what refused, and Disconnect again resumes.
  */
-const BUSY_RETRY_MS = 45_000;
-
-/** How long between attempts while a surface is busy. */
-const BUSY_RETRY_EVERY_MS = 3_000;
+const WAIT_WINDOW_MS = 45_000;
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /**
- * disconnectOne asks for one surface's disconnect, sitting out a busy one.
- *
- * Only `surface_busy` is retried. Every other refusal is terminal by
- * construction — a bad body, a node with no status store, a credential the
- * engine will not accept — and repeating one of those is a slower way to fail.
+ * disconnectOne asks for one surface's disconnect, sitting out what the engine
+ * says a wait clears: EVERY REFUSAL IT WROTE NAMING A WAIT, asked again on it
+ * (`retryAfterMs`, bounded), a busy surface or a condition of the node, since
+ * every step is idempotent. One naming none (a condition no wait clears, whose
+ * sentence says what does), a proxy's and every other refusal are said at
+ * once, as is a forced one whose outcome is unknown, which is no refusal: its
+ * revision may already be the company, and sent again it makes another. A
+ * wait that would end past the window is not begun.
  */
 async function disconnectOne(
   kind: string,
   removeSeats: boolean,
   force: boolean,
-  waiting: (on: string | null) => void,
+  waiting: (on: RestError | null) => void,
 ): Promise<unknown> {
-  const until = Date.now() + BUSY_RETRY_MS;
+  const until = Date.now() + WAIT_WINDOW_MS;
   for (;;) {
     try {
       const answer = await rest.del(`/setup/integrations/${pathSegment(kind)}`, {
@@ -89,12 +89,44 @@ async function disconnectOne(
       waiting(null);
       return answer;
     } catch (err) {
-      const busy = err instanceof RestError && err.code === "surface_busy";
-      if (!busy || Date.now() >= until) throw err;
-      waiting(kind);
-      await sleep(BUSY_RETRY_EVERY_MS);
+      if (!(err instanceof RestError) || err.retryHint === null) throw err;
+      if (err.body.outcome === "unknown") throw err;
+      const wait = retryAfterMs(err.retryHint);
+      if (wait === null || Date.now() + wait > until) throw err;
+      waiting(err);
+      await sleep(wait);
     }
   }
+}
+
+/**
+ * What the dialog says while it sits a refusal out: its own sentence for a
+ * busy surface, which is no fault, and the engine's for a condition of the
+ * node, as a screen waiting one out draws it (`RefusedByTheNode`).
+ */
+function waitWords(name: string, refusal: RestError): string {
+  return refusal.code === "surface_busy"
+    ? `Waiting for ${name} to finish provisioning.`
+    : refusal.detail || refusal.sentence;
+}
+
+/**
+ * What a FORCED disconnect nobody could confirm says, or null for an answer
+ * that settles it. The engine's unknown outcome stored the revision dropping
+ * the block and got no answer to its activation
+ * (`configapi.RefuseActivationUnknown`), said as every config write says it,
+ * with the active revision as where to look; one the engine did not write
+ * ([RestError.unanswered]) says who answered ([refusalText]). Neither is a
+ * refusal.
+ */
+function unconfirmedWords(err: unknown): string | null {
+  if (!(err instanceof RestError)) return null;
+  const unsure = "The change may or may not have landed. Open Configuration before trying again.";
+  if (err.unanswered) return `${refusalText(err)} ${unsure}`;
+  if (err.body.outcome !== "unknown") return null;
+  const stored = typeof err.body.stored_revision_id === "string" ? err.body.stored_revision_id : "";
+  const node = typeof err.body.node === "string" ? err.body.node : "";
+  return stored ? storedUnconfirmedSentence(stored, node, "Open Configuration") : unsure;
 }
 
 export function DisconnectDialog({
@@ -169,13 +201,19 @@ export function DisconnectDialog({
    */
   const [orphans, setOrphans] = useState<string[] | null>(null);
   /**
-   * What the engine is waiting on, while a surface is busy being provisioned.
+   * The refusal being sat out, while the engine says a wait clears it: a
+   * surface busy being provisioned, or a condition of the node.
    *
    * Shown instead of the error banner, because it is not one: the disconnect
    * has not failed, it has not started yet, and the next attempt is already
    * scheduled.
    */
-  const [waitingOn, setWaitingOn] = useState<string | null>(null);
+  const [waitingOn, setWaitingOn] = useState<RestError | null>(null);
+  /**
+   * What a forced disconnect nobody could confirm says ([unconfirmedWords]),
+   * in place of the error banner and its force.
+   */
+  const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
   /**
    * Whether the engine still OWES a teardown, which decides what the credential
    * list may tell somebody to do with it.
@@ -198,6 +236,7 @@ export function DisconnectDialog({
   async function submit(force: boolean) {
     setBusy(true);
     setError(null);
+    setUnconfirmed(null);
     setWaitingOn(null);
     try {
       // ONE AT A TIME, in order, and the first refusal stops the rest.
@@ -205,9 +244,9 @@ export function DisconnectDialog({
       // The organization goes LAST on Atlassian because the two products are
       // reached with their own credentials and the organization's is what
       // removes the accounts: taking it first would strand whatever the
-      // products still hold. Which is also why a busy surface is RETRIED
-      // rather than skipped: carrying on past it would take the organization
-      // away from a product that still needs it.
+      // products still hold. Which is also why a surface refused for now is
+      // RETRIED rather than skipped: carrying on past it would take the
+      // organization away from a product that still needs it.
       const left = new Set<string>();
       // ANY surface, not all of them. A card is several requests, and one
       // still owing a teardown is enough to make revoking now unsafe: the
@@ -235,12 +274,19 @@ export function DisconnectDialog({
       setOwed(stillOwed);
       setOrphans([...left].sort());
     } catch (err) {
-      // `message` rather than `detail || code`: those two are both empty on
-      // a refusal that carried neither, and an empty string is falsy, so the
-      // banner never rendered and the button looked like it did nothing.
-      // RestError.message already falls back to the status itself.
-      setError(err instanceof RestError ? err.message : String(err));
-      setBySettings(err instanceof RestError && err.code === "validation_error");
+      const unsure = force ? unconfirmedWords(err) : null;
+      if (unsure !== null) {
+        setUnconfirmed(unsure);
+        return;
+      }
+      // IN A PERSON'S WORDS, NEVER EMPTY AND NEVER A CODE (`message` fell back
+      // to one): the engine's, or who answered where it did not
+      // ([refusalText]). The settings' refusal is the engine's alone, and keeps
+      // its detail whole, whose paths the banner marks.
+      const held =
+        err instanceof RestError && !err.unanswered && err.code === "validation_error" ? err : null;
+      setError(held?.detail || refusalText(err));
+      setBySettings(held !== null);
     } finally {
       setWaitingOn(null);
       setBusy(false);
@@ -340,8 +386,8 @@ export function DisconnectDialog({
       : []),
   ];
 
-  // A DISCONNECT IS SEVERAL SURFACES IN ORDER, and one may sit out a busy
-  // vendor for up to forty-five seconds: `submitting` holds the dialog open.
+  // A DISCONNECT IS SEVERAL SURFACES IN ORDER, and one may be sat out for up
+  // to forty-five seconds: `submitting` holds the dialog open.
   return (
     <ConfirmModal
       open
@@ -386,17 +432,17 @@ export function DisconnectDialog({
       )}
 
       {/* NOT AN ERROR, so not the error banner. Something else is writing
-          at this surface — a reconcile tick, or an operator's own pass —
-          and the disconnect has not failed, it has not started yet. This
-          dialog used to stop dead at that refusal, which on a card
-          covering three surfaces left the tool half disconnected. */}
+          at this surface — a reconcile tick, or an operator's own pass — or
+          the node met a condition a wait clears, and the disconnect has not
+          failed, it has not started yet. This dialog used to stop dead at
+          that refusal, which on a card covering three surfaces left the
+          tool half disconnected. */}
       {waitingOn && !error && (
         // NOT AN ERROR AND NOT A WARNING, so the neutral tone and the clock
-        // rather than either feedback mark: nothing has failed, the surface
-        // is simply held by something else and the next attempt is already
-        // scheduled.
+        // rather than either feedback mark: nothing has failed, and the next
+        // attempt is already scheduled.
         <Callout variant="neutral">
-          <span>Waiting for {name} to finish provisioning.</span>
+          <span>{waitWords(name, waitingOn)}</span>
         </Callout>
       )}
 
@@ -434,6 +480,23 @@ export function DisconnectDialog({
           }
         >
           {error} Disconnecting anyway leaves anything still there for you to remove.
+        </Callout>
+      )}
+
+      {/* NO FORCE OFFERED: a second one stores another revision. The ordinary
+          Disconnect stays, since it stores none (every step is idempotent). */}
+      {unconfirmed && (
+        <Callout
+          variant="warning"
+          role="alert"
+          title="Couldn’t confirm the disconnect"
+          action={
+            <a className="t-link" href={href(["settings", "config"])}>
+              Open Configuration
+            </a>
+          }
+        >
+          {unconfirmed}
         </Callout>
       )}
     </ConfirmModal>

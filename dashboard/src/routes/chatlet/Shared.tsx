@@ -56,7 +56,7 @@ export function SharedList({ channelID }: { channelID: string }) {
   );
   // A MESSAGE POSTED ANYWHERE may carry a link here, so the first page is
   // asked again on what the socket has seen, as the rail is.
-  useCoalesced(useChatActivity(), first.refetch);
+  useCoalesced(useChatActivity(), first.moved);
 
   return (
     <div className="chat-pane-section">

@@ -74,7 +74,7 @@ import {
 } from "~/contract/work.ts";
 import { fmtCivilDay, plural, possessive, textBudget } from "~/lib/format.ts";
 import { CHECKED_WORDS, renderMarkdown, renderTokens } from "~/lib/markdown.ts";
-import { RUNS_POLL_MS, runAskTexts, unanswerable } from "~/lib/runs.ts";
+import { runAskTexts, unanswerable, useRunsBoard } from "~/lib/runs.ts";
 import { RunQuestion } from "./RunQuestion.tsx";
 import { HeldCallButtons } from "./HeldCallButtons.tsx";
 import { TokenScope } from "./InlineToken.tsx";
@@ -1604,8 +1604,8 @@ function AnswerRunDialog({
     write.dismiss();
     close();
   };
-  const runs = useQuery("executors", undefined, { pollMs: RUNS_POLL_MS });
-  const shown = runs.data?.runs.find((r) => r.turn_id === run.turn_id) ?? run;
+  const board = useRunsBoard();
+  const shown = board.data?.runs.find((r) => r.turn_id === run.turn_id) ?? run;
   const question = (shown.question ?? "").trim();
   const context = shown.question_context.trim();
   const decision = shown.decision;

@@ -74,7 +74,8 @@
 // before the stream would have been refused for the same cause, that refusal
 // and its status, so a refusal during the stream reads as one before it. A
 // reader that left, or one cut for its pace (internal/api/paced), is told
-// nothing more.
+// nothing more. The dashboard's reader is held to these records by a golden
+// this codec writes (testdata/stream.json, `make browser-stream`).
 //
 // # The drain
 //

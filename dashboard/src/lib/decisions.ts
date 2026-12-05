@@ -17,6 +17,16 @@
  *  - WAITING ON OTHERS, YOU CAN ANSWER: listed after, with the same controls,
  *    and counted by nothing, since nobody has asked the reader yet.
  *
+ * # Asked again on the push for the reader's record, and on a poll
+ *
+ * Every read of the reader's own asks takes the push for their record
+ * (`refetchOnInboxOf`): an ask put to them lands as a notice on it (Worklet's
+ * `asked`), so the frame that moves their inbox has moved their decisions too.
+ * The poll is for what moves them with no notice to the reader: their own
+ * answer given in another tab, an executor parked on a question to them or a
+ * fold-in, which are the sandbox's and write no notice, and who a run's
+ * question is put to once a delegate's deadline passes.
+ *
  * Pure but for the count's hooks, and free of any control, so the frame can
  * count what the screens draw without carrying their write controls into the
  * entry chunk (`components/DecisionRow.tsx` draws the rows).
@@ -242,8 +252,8 @@ export function needsYouCount(
  * nobody to ask for.
  */
 export function useNeedsYouCount(enabled: boolean, pollMs: number, owner = ""): NeedsYouCount {
-  // ASKED AGAIN ON THE PUSH for the viewer's own record: an ask put to them
-  // lands as a notice on it (`refetchOnInboxOf`).
+  // ASKED AGAIN ON THE PUSH for the viewer's own record, as every read of
+  // their asks is (the module doc).
   const decisions = useQuery("decisions", undefined, { enabled, pollMs, refetchOnInboxOf: owner });
   const seats = useSeatDecisions();
   const { shown, putOff } = useAttentionSplit();

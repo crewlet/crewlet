@@ -18,12 +18,11 @@ import { EventRow } from "~/components/common.tsx";
 import { useNow } from "~/lib/clock.ts";
 import { endOfBucket } from "~/lib/range.ts";
 import { fmtDateTime, fmtDuration, plural, relTime } from "~/lib/format.ts";
-import { RUNS_POLL_MS } from "~/lib/runs.ts";
 import { indexOrg, nameOfIn } from "~/lib/seats.ts";
-import { useEngineHealth, useEvents, useOrg, useExecutors } from "~/lib/store-hooks.ts";
+import { useEngineHealth, useEvents, useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { RunStatus, runTitle } from "~/routes/live/Executors.tsx";
-import { mergeRuns } from "~/lib/runs.ts";
+import { useRuns } from "~/lib/runs.ts";
 import {
   WIDGET_PAGE,
   WidgetCard,
@@ -42,12 +41,8 @@ function Executors() {
   const now = useNow();
   const org = useOrg();
   const nameOf = useMemo(() => nameOfIn(indexOrg(org)), [org]);
-  const live = useExecutors();
-  // The Executors screen's own read: the durable rows have no push behind them.
-  const { data, loading, error, refusal } = useQuery("executors", undefined, {
-    pollMs: RUNS_POLL_MS,
-  });
-  const rows = useMemo(() => mergeRuns(data?.runs ?? [], live), [data, live]);
+  // EVERY RUN AS THE EXECUTORS SCREEN DRAWS IT, off the frame's one read.
+  const { runs: rows, loading, error, refusal } = useRuns();
   return (
     <WidgetCard title="Executors" from="live-executors">
       <WidgetQuery
