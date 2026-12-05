@@ -37,6 +37,7 @@ import {
   readHeldOn,
   readRefused,
   readsInPlace,
+  readWaitFrom,
   rearm,
   reloadRunnerForTest,
   rereadFailedOf,
@@ -358,15 +359,15 @@ test("a step's action runs once, and again only at a press of the person's for t
 test("a read refused with no wait holds its step's watch until a read sent after it is answered", () => {
   const [first, second, third, fourth] = [nextSend(), nextSend(), nextSend(), nextSend()];
   expect(first < second && second < third && third < fourth).toBe(true);
-  readRefused("p1", "s", third, "This node cannot read the plan now.");
+  readRefused("p1", "s", third, { said: "This node cannot read the plan now." });
   expect(readHeldOn("p1", "s")).toBe(true);
   expect(holdOf("p1", "s")).toBe("This node cannot read the plan now.");
   noteAnswered("p1", first);
   expect(readHeldOn("p1", "s")).toBe(true);
   expect(answeredAfter("p1", first)).toBe(false);
   // A REFUSAL OF A READ SENT BEFORE THE HOLD'S takes nothing from it.
-  readRefused("p1", "s", second, "Older words.");
-  readRefused("p1", "s", second, null);
+  readRefused("p1", "s", second, { said: "Older words." });
+  readRefused("p1", "s", second, { due: 5_000 });
   expect(readHeldOn("p1", "s")).toBe(true);
   expect(holdOf("p1", "s")).toBe("This node cannot read the plan now.");
   noteAnswered("p1", fourth);
@@ -374,21 +375,21 @@ test("a read refused with no wait holds its step's watch until a read sent after
   expect(holdOf("p1", "s")).toBeUndefined();
   expect(answeredAfter("p1", third)).toBe(true);
   // STALE: sent before the answer already taken.
-  readRefused("p1", "s", third, "Stale words.");
+  readRefused("p1", "s", third, { said: "Stale words." });
   expect(readHeldOn("p1", "s")).toBe(false);
   expect(holdOf("p1", "s")).toBeUndefined();
   // A WAIT NAMED lifts a hold, and holds nothing where none stood.
-  readRefused("p1", "s", nextSend(), "Held.");
-  readRefused("p1", "s", nextSend(), null);
+  readRefused("p1", "s", nextSend(), { said: "Held." });
+  readRefused("p1", "s", nextSend(), { due: 5_000 });
   expect(readHeldOn("p1", "s")).toBe(false);
   expect(holdOf("p1", "s")).toBeUndefined();
   noteFailed("p1", "s", "An act's words.");
-  readRefused("p1", "s", nextSend(), null);
+  readRefused("p1", "s", nextSend(), { due: 5_000 });
   expect(failedOf("p1", "s")).toBe("An act's words.");
   expect(readHeldOn("p1", "s")).toBe(false);
   // OTHER WORDS, AND A PRESS OR A CLAIM TAKING THEM BACK, leave the hold;
   // a new page view forgets it.
-  readRefused("p1", "s", nextSend(), "Held.");
+  readRefused("p1", "s", nextSend(), { said: "Held." });
   noteFailed("p1", "s", "Other words.");
   noteReread("p1", "s", "The vendor's words.");
   expect(readHeldOn("p1", "s")).toBe(true);
@@ -409,31 +410,77 @@ test("a read refused with no wait holds its step's watch until a read sent after
   expect(holdOf("p1", "s")).toBeUndefined();
 });
 
-// A REFUSAL SAYS WHETHER IT COUNTS, by when its read was sent, so the wait it
-// names times the watch's next look only where it does: one of a read sent
-// after the latest answer and after the hold's own counts, holding or naming
-// a wait alike, where nothing was held too; one sent before either is stale.
-// Mutation: count a stale refusal, or not one naming a wait where nothing was
-// held, and this fails.
+// A REFUSAL SAYS WHETHER IT COUNTS, by when its read was sent, whichever came
+// back first, so the wait it names times the watch's next look only where it
+// does: one of a read sent after the latest answer and after the step's
+// newest refusal counts, holding or naming a wait alike, where nothing was
+// held too; one sent before either is stale, a counted refusal naming a wait
+// included, and holds nothing and times nothing. Mutation: count a stale
+// refusal, keep no place for a counted one naming a wait, or count not one
+// naming a wait where nothing was held, and this fails.
 test.each([
   {
     read: "sent after the latest answer, with no wait",
-    stale: "answer",
-    said: "Held.",
+    before: "answer",
+    refused: { said: "Held." },
     counts: true,
   },
-  { read: "naming a wait, nothing held", stale: null, said: null, counts: true },
-  { read: "sent before the latest answer", stale: "answer", said: null, counts: false },
-  { read: "sent before the hold's own", stale: "hold", said: null, counts: false },
-] as const)("a refusal of a read $read counts: $counts", ({ stale, said, counts }) => {
+  { read: "naming a wait, nothing held", before: null, refused: { due: 5_000 }, counts: true },
+  {
+    read: "sent before the latest answer",
+    before: "answer",
+    refused: { due: 5_000 },
+    counts: false,
+  },
+  { read: "sent before the hold's own", before: "hold", refused: { due: 5_000 }, counts: false },
+  {
+    read: "sent before a counted refusal naming a wait, with no wait",
+    before: "wait",
+    refused: { said: "Older words." },
+    counts: false,
+  },
+  {
+    read: "sent before a counted refusal naming a wait, naming its own",
+    before: "wait",
+    refused: { due: 20_000 },
+    counts: false,
+  },
+] as const)("a refusal of a read $read counts: $counts", ({ before, refused, counts }) => {
   const early = nextSend();
-  if (stale === "answer") noteAnswered("p1", nextSend());
-  if (stale === "hold") readRefused("p1", "s", nextSend(), "The hold's words.");
+  if (before === "answer") noteAnswered("p1", nextSend());
+  if (before === "hold") readRefused("p1", "s", nextSend(), { said: "The hold's words." });
+  const waited = nextSend();
+  if (before === "wait") expect(readRefused("p1", "s", waited, { due: 2_000 })).toBe(true);
   const at = counts ? nextSend() : early;
-  expect(readRefused("p1", "s", at, said)).toBe(counts);
+  expect(readRefused("p1", "s", at, refused)).toBe(counts);
   expect(holdOf("p1", "s")).toBe(
-    counts ? (said ?? undefined) : stale === "hold" ? "The hold's words." : undefined,
+    counts && "said" in refused
+      ? refused.said
+      : !counts && before === "hold"
+        ? "The hold's words."
+        : undefined,
   );
+  // THE WAIT THAT TIMES A LOOK sent at the first place is the newest one standing.
+  expect(readWaitFrom("p1", "s", early)).toBe(
+    counts && "due" in refused ? refused.due : before === "wait" ? 2_000 : undefined,
+  );
+});
+
+// A WAIT TIMES ONLY A LOOK WHOSE READ WENT OUT WITH ITS OWN OR BEFORE IT: a
+// look whose read went out after is the later word, and an answer to a read
+// sent after the refusal takes the wait away, while one to a read sent before
+// it does not. Mutation: time a look by any wait standing, or let an older
+// answer take it away or a later one keep it, and this fails.
+test("a wait times a look sent with its read or before it, until a later read is answered", () => {
+  const [look, refused, later] = [nextSend(), nextSend(), nextSend()];
+  readRefused("p1", "s", refused, { due: 30_000 });
+  expect(readWaitFrom("p1", "s", look)).toBe(30_000);
+  expect(readWaitFrom("p1", "s", refused)).toBe(30_000);
+  expect(readWaitFrom("p1", "s", later)).toBeUndefined();
+  noteAnswered("p1", look);
+  expect(readWaitFrom("p1", "s", look)).toBe(30_000);
+  noteAnswered("p1", later);
+  expect(readWaitFrom("p1", "s", look)).toBeUndefined();
 });
 
 // A STEP'S WORDS ARE KEPT BY WHO WROTE THEM: only its act's refusal is one a
@@ -457,7 +504,7 @@ test("only an act's own words are its refusal, and a vendor re-read's never take
   noteReread("p1", "s", null);
   expect(rereadFailedOf("p1", "s")).toBeUndefined();
   // A HOLD STANDS through the re-read's refusal and its answer alike.
-  readRefused("p1", "s", nextSend(), "This node cannot read the plan now.");
+  readRefused("p1", "s", nextSend(), { said: "This node cannot read the plan now." });
   expect(failedOf("p1", "s")).toBeUndefined();
   noteReread("p1", "s", "No answer came back from the engine.");
   expect(readHeldOn("p1", "s")).toBe(true);

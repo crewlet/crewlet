@@ -135,6 +135,7 @@ import {
   readHeldOn,
   readRefused,
   readsInPlace,
+  readWaitFrom,
   rearm,
   rereadFailedOf,
   savedHere,
@@ -659,9 +660,7 @@ export function Plan({
   );
 
   // THE STEP CREWLET READS IN PLACE, as last drawn, and its watch ([reload]).
-  const inPlace = useRef<{ plan: string; step: string; lookIn: (wait: number) => void } | null>(
-    null,
-  );
+  const inPlace = useRef<{ plan: string; step: string; waitNamed: () => void } | null>(null);
   /**
    * Read the plan again; settles once its answer is drawn, or not, as [take]
    * decides. ITS REFUSAL IS WEIGHED AS A LOOK'S where a step is read in place
@@ -674,9 +673,7 @@ export function Plan({
       await take(await call("GET /assistant/cards/{id}/plan", null, { id: cardId }), at, true);
     } catch (err) {
       const reads = inPlace.current;
-      if (reads === null) return;
-      const wait = weighRead(reads.plan, reads.step, at, err);
-      if (wait > 0) reads.lookIn(wait);
+      if (reads !== null && weighRead(reads.plan, reads.step, at, err)) reads.waitNamed();
     }
   }, [cardId, take]);
 
@@ -1260,17 +1257,18 @@ export function Plan({
 
   /**
    * Read the plan for `step`'s watch, a look on its schedule or the person's
-   * Check now alike ([useWatch]): when to look next, its refusal weighed as
-   * every read of the plan is ([weighRead]).
+   * Check now alike ([useWatch]), its refusal weighed as every read of the
+   * plan is ([weighRead]): the place in the send order the read took, which
+   * the watch's next look is timed from ([readWaitFrom]).
    */
   async function readLook(step: string): Promise<number> {
     const at = send();
     try {
       await take(await call("GET /assistant/cards/{id}/plan", null, { id: cardId }), at, true);
-      return 0;
     } catch (err) {
-      return weighRead(plan.plan_id, step, at, err);
+      weighRead(plan.plan_id, step, at, err);
     }
+    return at;
   }
 
   /**
@@ -1598,14 +1596,14 @@ export function Plan({
         // read sent after the one it refused, from any card of the plan, or
         // names a wait for one ([readRefused]); the person's Check now is a
         // look that asks.
-        if (!pressed && readHeldOn(plan.plan_id, step)) return 0;
+        if (!pressed && readHeldOn(plan.plan_id, step)) return { next: 0 };
         if (rereads && claimReread(plan.plan_id, step, current.run!.turn_id))
           await confirmSeat(step);
-        const wait = await readLook(step);
+        const read = await readLook(step);
         if (alive.current) {
           setConfirmed((was) => ({ step, looks: was.step === step ? was.looks + 1 : 1 }));
         }
-        return wait;
+        return { next: 0, read };
       }
       // A WATCH A REFUSED CHECK ENDED STAYS ENDED wherever its card is drawn
       // (the tab come back to, Ask Crewlet opened again): a look on the
@@ -1614,7 +1612,7 @@ export function Plan({
       const watched = plan.steps.find((s) => s.id === step);
       const watch = watched ? watchKey(watched) : step;
       if (stoppedOf(plan.plan_id, watch) !== undefined) {
-        if (!pressed) return "end";
+        if (!pressed) return { next: "end" };
         noteStopped(plan.plan_id, watch, null);
       }
       const at = send();
@@ -1632,7 +1630,7 @@ export function Plan({
         );
         // THE SCHEDULE NEVER WAITS ON THE DRAW, which may hold the answer back.
         void take(answer, at, true).then(checked);
-        return 0;
+        return { next: 0 };
       } catch (err) {
         checked();
         // A REFUSAL NO WAIT CHANGES ([lookAgainIn]) ends the watch, which the
@@ -1643,18 +1641,18 @@ export function Plan({
         // engine already answered is stale, and the watch goes on. A check
         // inside the engine's gap is a 429's wait.
         const wait = lookAgainIn(err);
-        if (wait !== null) return wait;
-        if (answeredAfter(plan.plan_id, at)) return 0;
+        if (wait !== null) return { next: wait };
+        if (answeredAfter(plan.plan_id, at)) return { next: 0 };
         noteStopped(plan.plan_id, watch, refusalText(err));
         void reload();
-        return "end";
+        return { next: "end" };
       }
     },
   );
   inPlace.current =
     readsHere === undefined
       ? null
-      : { plan: plan.plan_id, step: readsHere, lookIn: watcher.lookIn };
+      : { plan: plan.plan_id, step: readsHere, waitNamed: watcher.waitNamed };
 
   // A BROWSER RUN THAT ENDED settles once a read after it is drawn
   // ([pending]): a record the engine made before the run ended is on that
@@ -2115,41 +2113,56 @@ function lookAgainIn(err: unknown): number | null {
 /**
  * Weigh `err`, the engine's refusal of a read of `plan` sent `at`, for the
  * watch that reads `step` in place, whatever sent the read (a look, Check
- * now, the card's own read): its hold put or lifted by when it was sent
- * ([readRefused]), and when the watch looks next ([lookAgainIn]), the wait a
- * refusal that counts names, else 0, the schedule's own next look.
+ * now, the card's own read), by when it was sent ([readRefused]): one no wait
+ * changes holds the watch, and a wait named times its next look
+ * ([readWaitFrom]); a failure nobody answered, or a server's error, changes
+ * nothing ([lookAgainIn]). Answers whether a wait it named counts.
  */
-function weighRead(plan: string, step: string, at: number, err: unknown): number {
+function weighRead(plan: string, step: string, at: number, err: unknown): boolean {
   const wait = lookAgainIn(err);
-  if (wait === 0) return 0;
-  const counts = readRefused(plan, step, at, wait === null ? refusalText(err) : null);
-  return counts && wait !== null ? wait : 0;
+  if (wait === 0) return false;
+  const refusal = wait === null ? { said: refusalText(err) } : { due: Date.now() + wait };
+  return readRefused(plan, step, at, refusal) && wait !== null;
 }
 
-/** A watch's two ways to look sooner than its schedule ([useWatch]). */
+/**
+ * What a look of a watch answers ([useWatch]): when to look next (`next`: a
+ * wait, 0 for the schedule's own next look, or `end`), and where it read the
+ * plan, the place in the send order that read took (`read`, [nextSend]).
+ */
+interface Looked {
+  next: number | "end";
+  read?: number;
+}
+
+/** What makes a watch look other than on its schedule ([useWatch]). */
 interface Watcher {
   /** The person's Check now: the watch again from a first look made now, a hold stopping none. */
   lookNow: () => void;
-  /** A wait the engine named for another read of what it reads, in place of its next look's. */
-  lookIn: (wait: number) => void;
+  /** The engine named a wait for a read of what it reads ([readWaitFrom]). */
+  waitNamed: () => void;
 }
 
 /**
  * Look at a watched step on its schedule ([watchDelay]): at once, then
  * backing off, a look's own wait taking the place of the next where it names
- * one (the engine's), as one named for another read does ([Watcher]), and no
- * more once a look answers `end`. PAUSED while the panel is closed or the
- * tab hidden, going on after a pause from its next look, which a watch a
- * refused check ended answers `end` again, checking nothing; started again
- * from the first look when the step changes or at the person's Check now,
- * told it is theirs (`pressed`); nothing at all for no watch.
+ * one (the engine's), as a wait named for a read of the plan sent with the
+ * round's last read or since does, back before a look or after
+ * ([readWaitFrom]), and no more once a look answers `end`. PAUSED while the
+ * panel is closed or the tab hidden, going on after a pause from its next
+ * look, which a watch a refused check ended answers `end` again, checking
+ * nothing; started again from the first look when the step changes or at the
+ * person's Check now, told it is theirs (`pressed`), a look of the round
+ * before counting for nothing; nothing at all for no watch.
  */
 function useWatch(
   watch: { plan: string; step: string } | null,
   open: boolean,
-  look: (step: string, pressed: boolean) => Promise<number | "end">,
+  look: (step: string, pressed: boolean) => Promise<Looked>,
 ): Watcher {
   const looks = useRef(0);
+  // WHERE THE ROUND'S LAST READ OF THE PLAN WENT in the send order, 0 before one.
+  const read = useRef(0);
   const lookRef = useRef(look);
   lookRef.current = look;
   const [round, setRound] = useState(0);
@@ -2165,38 +2178,49 @@ function useWatch(
   if (at.current !== key) {
     at.current = key;
     looks.current = 0;
+    read.current = 0;
   }
-  const retime = useRef<((wait: number) => void) | null>(null);
+  const retime = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (watch === null || !open || !visible) return;
     let live = true;
     let looking = false;
     let ended = false;
     let timer: number | undefined;
-    const next = (named: number) => {
+    /** The wait the engine named for a read sent with the round's last read or since, from now. */
+    const named = (): number | undefined => {
+      const due = readWaitFrom(watch.plan, watch.step, read.current);
+      return due === undefined ? undefined : Math.max(0, due - Date.now());
+    };
+    const next = (wait: number | undefined) => {
       timer = window.setTimeout(
         () => {
           const now = pressed.current;
           pressed.current = false;
           looking = true;
-          void lookRef.current(watch.step, now).then((wait) => {
+          void lookRef.current(watch.step, now).then((looked) => {
             looking = false;
+            if (at.current !== key) return;
             looks.current++;
+            if (looked.read !== undefined) read.current = looked.read;
             if (!live) return;
-            if (wait === "end") ended = true;
-            else next(wait);
+            if (looked.next === "end") ended = true;
+            else next(named() ?? (looked.next > 0 ? looked.next : undefined));
           });
         },
-        named > 0 ? named : watchDelay(looks.current),
+        wait ?? watchDelay(looks.current),
       );
     };
-    // A LOOK OUT TIMES THE NEXT BY ITS OWN ANSWER, and an ended watch stays so.
-    retime.current = (wait) => {
-      if (looking || ended) return;
+    // A LOOK OUT IS TIMED AS IT COMES BACK, by the newest word whatever came
+    // back first, and an ended watch stays so. A round starts at once, and a
+    // pause goes on from the next look as the newest word times it.
+    retime.current = () => {
+      const wait = looking || ended ? undefined : named();
+      if (wait === undefined) return;
       window.clearTimeout(timer);
       next(wait);
     };
-    next(0);
+    next(looks.current === 0 ? undefined : named());
     return () => {
       live = false;
       retime.current = null;
@@ -2209,8 +2233,8 @@ function useWatch(
     pressed.current = true;
     setRound((n) => n + 1);
   }, []);
-  const lookIn = useCallback((wait: number) => retime.current?.(wait), []);
-  return { lookNow, lookIn };
+  const waitNamed = useCallback(() => retime.current?.(), []);
+  return { lookNow, waitNamed };
 }
 
 /** What a step's controls do. */

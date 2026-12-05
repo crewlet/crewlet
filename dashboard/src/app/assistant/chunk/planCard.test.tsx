@@ -4535,22 +4535,28 @@ async function engineRefusal(message: string, wait: number | null = null) {
 // wait holds the watch's looks, its step saying why, across Ask Crewlet
 // closed and opened again, so the card drawn again reads nothing on the
 // schedule and never says it checks again until a read of its own is
-// answered, which lifts the hold and its words. Mutation: keep the hold in
-// the card, or lift it on no answer, and this fails.
+// answered, which lifts the hold and its words, or refused naming a wait,
+// which lifts them too and times its next read, though none of its looks has
+// read. Mutation: keep the hold in the card, lift it on no answer, or time a
+// look by a wait only once a look of its round has read, and this fails.
 test.each([
-  ["its first read is answered", true],
-  ["the tab is come back to, its first read refused too", false],
+  ["its first read is answered", "first"],
+  ["the tab is come back to, its first read refused too", "focus"],
+  ["the tab is come back to, refused naming a wait", "wait"],
 ] as const)(
   "a held read outlasts its card, and the card drawn again lifts it once %s",
-  async (_, answered) => {
+  async (_, lifts) => {
     vi.useFakeTimers();
     const words = "This node cannot read the plan now.";
+    const answered = lifts === "first";
     // THE FIRST CARD'S READ IS ANSWERED and its watch's refused; the card drawn
-    // again's own first read as the row says; every read after them answered.
+    // again's own first read as the row says, and the tab's read; every read
+    // after them answered.
     const outcomes = [
       null,
       await engineRefusal(words),
       answered ? null : await engineRefusal(words),
+      lifts === "wait" ? await engineRefusal(LATER_WORDS, 5) : null,
     ];
     call.mockImplementation(async (route: string) => {
       const refusal = route === "GET /assistant/cards/{id}/plan" && outcomes.shift();
@@ -4582,10 +4588,16 @@ test.each([
         await wait(0);
         expect(reads()).toBe(4);
       }
-      // ANSWERED: the words go, and the watch reads on its schedule again.
+      // LIFTED: the words go, and the watch reads again, once the wait is out.
       expect(within(step()).queryByText(words)).toBeNull();
       expect(within(step()).getByText(CHECKS_AGAIN)).toBeTruthy();
       const read = reads();
+      if (lifts === "wait") {
+        await wait(4_999);
+        expect(reads()).toBe(read);
+        await wait(1);
+        expect(reads()).toBe(read + 1);
+      }
       await wait(60_000);
       expect(reads()).toBeGreaterThan(read);
     } finally {
@@ -4839,6 +4851,200 @@ test("the card's first read refused after a later read was answered holds nothin
     removeDesktop();
   }
 });
+
+/** What the engine says of a read of the plan sent before the one that decides, refused with no wait. */
+const OLDER_WORDS = "This node cannot read the plan now.";
+
+/**
+ * The reads of the plan the test holds open, by number (1 is the card's
+ * first), each until the test settles it: answered with `card` where its
+ * outcome is null, refused with it otherwise. Every other request is answered
+ * with `card` at once.
+ */
+function readsHeldOpen(card: () => AssistantPlanCard, held: readonly number[]) {
+  const open = new Map<number, (outcome: unknown) => void>();
+  let sent = 0;
+  call.mockImplementation((route: string) => {
+    const n = route === "GET /assistant/cards/{id}/plan" ? ++sent : 0;
+    if (!held.includes(n)) return Promise.resolve(card());
+    return new Promise((resolve, reject) => {
+      open.set(n, (outcome) => (outcome === null ? resolve(card()) : reject(outcome)));
+    });
+  });
+  return {
+    /** How many reads of the plan were sent. */
+    sent: () => sent,
+    /** Settle read `n` with `outcome`: null answers it, anything else refuses it. */
+    settle: (n: number, outcome: unknown) => act(async () => open.get(n)!(outcome)),
+  };
+}
+
+/** How a read of the plan comes back: answered, refused with no wait or naming seconds, or a 429's. */
+type ReadBack = "answered" | "no wait" | { wait: number } | { throttled: number };
+
+/**
+ * Two reads of a step Crewlet reads in place, by when each was sent: the
+ * watch's look, then the read the tab come back to or Check now makes; or the
+ * card's own first read, then the watch's look. `next` is when the step is
+ * read next after both came back.
+ */
+const twoReads: { name: string; then: string; older: ReadBack; later: ReadBack; next: number }[] = [
+  {
+    name: "the look refused with no wait, the tab's read naming 5 s",
+    then: "the tab come back to",
+    older: "no wait",
+    later: { wait: 5 },
+    next: 5_000,
+  },
+  {
+    name: "the look refused with no wait, Check now's read naming 5 s",
+    then: "Check now",
+    older: "no wait",
+    later: { wait: 5 },
+    next: 5_000,
+  },
+  {
+    name: "the look refused naming 20 s, the tab's read naming 5 s",
+    then: "the tab come back to",
+    older: { wait: 20 },
+    later: { wait: 5 },
+    next: 5_000,
+  },
+  {
+    name: "the look answered, the tab's read refused naming 30 s",
+    then: "the tab come back to",
+    older: "answered",
+    later: { wait: 30 },
+    next: 30_000,
+  },
+  {
+    name: "the look answered, the tab's read refused naming 2 s",
+    then: "the tab come back to",
+    older: "answered",
+    later: { wait: 2 },
+    next: 2_000,
+  },
+  {
+    name: "the look answered, the tab's read throttled for 30 s",
+    then: "the tab come back to",
+    older: "answered",
+    later: { throttled: 30 },
+    next: 30_000,
+  },
+  {
+    name: "the card's first read refused naming 30 s, the look answered",
+    then: "the look",
+    older: { wait: 30 },
+    later: "answered",
+    next: 10_000,
+  },
+];
+
+// EVERY WORD ON A STEP'S READS IS WEIGHED BY WHEN ITS READ WAS SENT, NEVER BY
+// WHEN IT CAME BACK: of two reads of a step Crewlet reads in place, the later
+// sent decides, back first or last. Its refusal naming a wait lifts any hold
+// and times the next read, so the older read's refusal holds nothing and
+// times nothing, nor does its answer; the card's first read, sent before the
+// watch's look, times nothing once the look is answered, which times the next
+// read on the schedule. Mutations: keep no place for a counted refusal naming
+// a wait, and the rows whose look is refused back after the later read fail;
+// time a look out by its own answer whatever was sent after it, and every row
+// with the tab's read back first fails.
+test.each(
+  twoReads.flatMap((row) =>
+    (["in the order sent", "the later first"] as const).map((back) => ({ ...row, back })),
+  ),
+)("$name, back $back, reads the step next as the later read says", async (row) => {
+  vi.useFakeTimers();
+  const { RestError } = await import("~/protocol/rest.ts");
+  const outcome = async (back: ReadBack): Promise<unknown> =>
+    back === "answered"
+      ? null
+      : back === "no wait"
+        ? engineRefusal(OLDER_WORDS)
+        : "wait" in back
+          ? engineRefusal(LATER_WORDS, back.wait)
+          : new RestError(
+              429,
+              { error: "read_budget", message: LATER_WORDS },
+              back.throttled,
+              true,
+            );
+  // THE TWO READS ARE OUT until the test settles them: the card's first and
+  // the watch's look, or the look and the read sent after it.
+  const [older, later] = row.then === "the look" ? [1, 2] : [2, 3];
+  const reads = readsHeldOpen(() => watchPlan("next", "read"), [older, later]);
+  const settle = async (n: number, back: ReadBack) => reads.settle(n, await outcome(back));
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const step = () => stepItem("The reader works");
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(watchPlan("next", "read"), true);
+    await wait(0);
+    if (row.then === "the tab come back to") {
+      act(() => void window.dispatchEvent(new Event("focus")));
+    } else if (row.then === "Check now") {
+      fireEvent.click(within(step()).getByRole("button", { name: "Check now" }));
+    }
+    await wait(0);
+    expect(reads.sent()).toBe(later);
+    if (row.back === "in the order sent") {
+      await settle(older, row.older);
+      await settle(later, row.later);
+    } else {
+      await settle(later, row.later);
+      await settle(older, row.older);
+    }
+    await wait(0);
+    expect(within(step()).queryByText(OLDER_WORDS)).toBeNull();
+    expect(within(step()).getByText(CHECKS_AGAIN)).toBeTruthy();
+    await wait(row.next - 1);
+    expect(reads.sent()).toBe(later);
+    await wait(1);
+    expect(reads.sent()).toBe(later + 1);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// CHECK NOW STARTS THE SCHEDULE AGAIN FROM ITS OWN FIRST LOOK: the watch's
+// look out when the person presses it counts for nothing once back, before
+// Check now's read or after it, so the step is read again 10 s after that
+// read and 15 s after that. Mutation: count a look of the round before, and
+// the schedule backs off a step further.
+test.each(["before", "after"] as const)(
+  "Check now made while a look is out times the schedule from its own, the look back %s it",
+  async (back) => {
+    vi.useFakeTimers();
+    // THE WATCH'S LOOK IS OUT until the test answers it, and Check now's read
+    // too where the look comes back before it.
+    const held = back === "before" ? [2, 3] : [2];
+    const reads = readsHeldOpen(() => watchPlan("next", "read"), held);
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const step = () => stepItem("The reader works");
+    try {
+      installDesktop(["browser.begin"]);
+      drawOpen(watchPlan("next", "read"), true);
+      await wait(0);
+      fireEvent.click(within(step()).getByRole("button", { name: "Check now" }));
+      await wait(0);
+      expect(reads.sent()).toBe(3);
+      for (const n of held) await reads.settle(n, null);
+      await wait(9_999);
+      expect(reads.sent()).toBe(3);
+      await wait(1);
+      expect(reads.sent()).toBe(4);
+      await wait(14_999);
+      expect(reads.sent()).toBe(4);
+      await wait(1);
+      expect(reads.sent()).toBe(5);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
 
 /** The setup plan the plan runner works, its key's hand-off under way. */
 const handOffNext = (): AssistantPlanCard => ({
