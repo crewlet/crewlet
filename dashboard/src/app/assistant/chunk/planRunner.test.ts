@@ -47,6 +47,7 @@ import {
   runnerVersion,
   runsAfterCheck,
   savedHere,
+  sawAct,
   sawDone,
   sawMarked,
   startsAnswer,
@@ -334,9 +335,9 @@ test("a step's action runs once, and again only at a press of the person's for t
   expect(claim("p1", "s", false)).toBe(true);
   expect(claim("p1", "s", false)).toBe(false);
   expect(claim("p1", "t", false)).toBe(true);
-  noteFailed("p1", "t", "You did not confirm it’s you, so the key was not saved.");
+  noteFailed("p1", "t", "", "You did not confirm it’s you, so the key was not saved.");
   arm("p1", { own: ["t"] });
-  expect(failedOf("p1", "t")).toBeUndefined();
+  expect(failedOf("p1", "t", "")).toBeUndefined();
   expect(claim("p1", "t", false)).toBe(true);
   // A STEP THAT RAN BEFORE, made current again by anything but a press for it.
   expect(claim("p1", "s", false)).toBe(false);
@@ -383,25 +384,25 @@ test("a read refused with no wait holds its step's watch until a read sent after
   readRefused("p1", "s", nextSend(), { due: 5_000 });
   expect(readHeldOn("p1", "s")).toBe(false);
   expect(holdOf("p1", "s")).toBeUndefined();
-  noteFailed("p1", "s", "An act's words.");
+  noteFailed("p1", "s", "", "An act's words.");
   readRefused("p1", "s", nextSend(), { due: 5_000 });
-  expect(failedOf("p1", "s")).toBe("An act's words.");
+  expect(failedOf("p1", "s", "")).toBe("An act's words.");
   expect(readHeldOn("p1", "s")).toBe(false);
   // OTHER WORDS, AND A PRESS OR A CLAIM TAKING THEM BACK, leave the hold;
   // a new page view forgets it.
   readRefused("p1", "s", nextSend(), { said: "Held." });
-  noteFailed("p1", "s", "Other words.");
+  noteFailed("p1", "s", "", "Other words.");
   noteReread("p1", "s", "The vendor's words.");
   expect(readHeldOn("p1", "s")).toBe(true);
   expect(holdOf("p1", "s")).toBe("Held.");
   arm("p1", { own: ["s"] });
-  expect(failedOf("p1", "s")).toBeUndefined();
+  expect(failedOf("p1", "s", "")).toBeUndefined();
   expect(rereadFailedOf("p1", "s")).toBeUndefined();
   expect(holdOf("p1", "s")).toBe("Held.");
-  noteFailed("p1", "s", "Other words.");
+  noteFailed("p1", "s", "", "Other words.");
   noteReread("p1", "s", "The vendor's words.");
   expect(claim("p1", "s", false)).toBe(true);
-  expect(failedOf("p1", "s")).toBeUndefined();
+  expect(failedOf("p1", "s", "")).toBeUndefined();
   expect(rereadFailedOf("p1", "s")).toBeUndefined();
   expect(readHeldOn("p1", "s")).toBe(true);
   expect(holdOf("p1", "s")).toBe("Held.");
@@ -492,12 +493,12 @@ test("a wait times a look sent with its read or before it, until a later read is
 // the hold at the re-read's refusal, or clear another's words at its answer,
 // and this fails.
 test("only an act's own words are its refusal, and a vendor re-read's never take a hold", () => {
-  noteFailed("p1", "s", "An act's words.");
-  expect(failedOf("p1", "s")).toBe("An act's words.");
-  noteFailed("p1", "s", null);
+  noteFailed("p1", "s", "", "An act's words.");
+  expect(failedOf("p1", "s", "")).toBe("An act's words.");
+  noteFailed("p1", "s", "", null);
   noteReread("p1", "s", "Something in front of the engine answered 409.");
   expect(rereadFailedOf("p1", "s")).toBe("Something in front of the engine answered 409.");
-  expect(failedOf("p1", "s")).toBeUndefined();
+  expect(failedOf("p1", "s", "")).toBeUndefined();
   expect(readHeldOn("p1", "s")).toBe(false);
   noteAnswered("p1", nextSend());
   expect(rereadFailedOf("p1", "s")).toBe("Something in front of the engine answered 409.");
@@ -505,19 +506,62 @@ test("only an act's own words are its refusal, and a vendor re-read's never take
   expect(rereadFailedOf("p1", "s")).toBeUndefined();
   // A HOLD STANDS through the re-read's refusal and its answer alike.
   readRefused("p1", "s", nextSend(), { said: "This node cannot read the plan now." });
-  expect(failedOf("p1", "s")).toBeUndefined();
+  expect(failedOf("p1", "s", "")).toBeUndefined();
   noteReread("p1", "s", "No answer came back from the engine.");
   expect(readHeldOn("p1", "s")).toBe(true);
   expect(holdOf("p1", "s")).toBe("This node cannot read the plan now.");
   expect(rereadFailedOf("p1", "s")).toBe("No answer came back from the engine.");
-  expect(failedOf("p1", "s")).toBeUndefined();
+  expect(failedOf("p1", "s", "")).toBeUndefined();
   noteReread("p1", "s", null);
   expect(readHeldOn("p1", "s")).toBe(true);
   expect(holdOf("p1", "s")).toBe("This node cannot read the plan now.");
-  noteFailed("p1", "s", "An act's words.");
+  noteFailed("p1", "s", "", "An act's words.");
   noteReread("p1", "s", null);
-  expect(failedOf("p1", "s")).toBe("An act's words.");
+  expect(failedOf("p1", "s", "")).toBe("An act's words.");
   expect(holdOf("p1", "s")).toBe("This node cannot read the plan now.");
+});
+
+// AN ACT'S REFUSAL IS READ FOR THAT ACT ALONE, AND GOES ONCE THE STEP'S ACT
+// MOVES ON: a check's refusal is never another act's of the same step; the
+// plan drawn giving the step another act, or none, or another step, drops it,
+// and the step's act coming back finds none; a refusal of an act a press ran
+// ahead of the plan drawn stands until the plan draws it; and a press or a
+// claim takes back every round's. Mutation: read a refusal by its step alone,
+// or keep one past the step's act moving on, and this fails.
+test("an act's refusal is read for its own act alone, and goes once the step's act moves on", () => {
+  const [check, browser] = ["check\u0000check", "browser\u0000"];
+  noteFailed("p1", "s", check, "This node cannot record a check now.");
+  expect(failedOf("p1", "s", check)).toBe("This node cannot record a check now.");
+  expect(failedOf("p1", "s", browser)).toBeUndefined();
+  sawAct("p1", "s", check);
+  expect(failedOf("p1", "s", check)).toBe("This node cannot record a check now.");
+  // A WATCH, NO ONE-SHOT: the check's words go, and stay gone as it comes back.
+  sawAct("p1", "s", null);
+  expect(failedOf("p1", "s", check)).toBeUndefined();
+  sawAct("p1", "s", check);
+  expect(failedOf("p1", "s", check)).toBeUndefined();
+  // AN ACT A PRESS RAN AHEAD of the plan drawn, refused: said once it is drawn.
+  noteFailed("p1", "s", browser, "You did not let Crewlet work in your browser.");
+  expect(failedOf("p1", "s", browser)).toBe("You did not let Crewlet work in your browser.");
+  sawAct("p1", "s", browser);
+  expect(failedOf("p1", "s", browser)).toBe("You did not let Crewlet work in your browser.");
+  // ANOTHER STEP UNDER WAY, or none: the first step's goes.
+  sawAct("p1", "t", "fill\u0000");
+  expect(failedOf("p1", "s", browser)).toBeUndefined();
+  noteFailed("p1", "t", "fill\u0000", "Ask Crewlet is busy.");
+  sawAct("p1", null, null);
+  expect(failedOf("p1", "t", "fill\u0000")).toBeUndefined();
+  // A PRESS, OR A CLAIM, takes back every round's words.
+  noteFailed("p1", "t", "fill\u0000", "Ask Crewlet is busy.");
+  noteFailed("p1", "t", "prepare\u0000", "Ask Crewlet is busy.");
+  arm("p1", { own: ["t"] });
+  expect(failedOf("p1", "t", "fill\u0000")).toBeUndefined();
+  expect(failedOf("p1", "t", "prepare\u0000")).toBeUndefined();
+  noteFailed("p1", "t", "fill\u0000", "Ask Crewlet is busy.");
+  noteFailed("p1", "t", "prepare\u0000", "Ask Crewlet is busy.");
+  expect(claim("p1", "t", false, "fill\u0000")).toBe(true);
+  expect(failedOf("p1", "t", "fill\u0000")).toBeUndefined();
+  expect(failedOf("p1", "t", "prepare\u0000")).toBeUndefined();
 });
 
 // A CHECK THE ENGINE REFUSED, WHICH ENDED A STEP'S WATCH, IS THE WATCH'S OWN
@@ -529,10 +573,10 @@ test("a check that ended a watch is no refusal of the act, and stands until a lo
   const watch = watchKey(step({}));
   noteStopped("p1", watch, "This node cannot record a check now.");
   expect(stoppedOf("p1", watch)).toBe("This node cannot record a check now.");
-  expect(failedOf("p1", "s")).toBeUndefined();
-  noteFailed("p1", "s", "An act's words.");
+  expect(failedOf("p1", "s", "")).toBeUndefined();
+  noteFailed("p1", "s", "", "An act's words.");
   arm("p1", { own: ["s"] });
-  expect(failedOf("p1", "s")).toBeUndefined();
+  expect(failedOf("p1", "s", "")).toBeUndefined();
   expect(claim("p1", "s", false)).toBe(true);
   expect(stoppedOf("p1", watch)).toBe("This node cannot record a check now.");
   noteStopped("p1", watch, null);

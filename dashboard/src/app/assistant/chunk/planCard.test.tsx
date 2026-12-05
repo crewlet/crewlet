@@ -1533,6 +1533,73 @@ test.each(["engine", "gateway"] as const)(
   },
 );
 
+/** What the engine says of a check it cannot record now, naming no wait. */
+const NO_CHECK = "This node cannot record a check now.";
+
+// AN ACT'S REFUSAL IS SAID ONLY WHILE THAT ACT IS ITS STEP'S: this view's
+// check before a run, refused with no wait, says why with Try again; once the
+// plan the card reads finds the step on its way at the vendor (another tab's
+// check), it is watched and says only that Crewlet checks again, through the
+// watch's answered checks; and once the check is the step's act again, the
+// old words are not said again. Mutation: read a refusal by its step whatever
+// its act, or keep it past the step's act moving on, and this fails.
+test("a check before a run refused says why only while that check is the step's act", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const reader = (patch: Partial<AssistantPlanStep>): AssistantPlanCard => ({
+    ...browserPlan,
+    mode: "auto",
+    proceeded: 1,
+    steps: browserPlan.steps.map((s) =>
+      s.id === "reader" ? { ...s, watch: "check" as const, ...patch } : s,
+    ),
+  });
+  let now = reader({});
+  let checks = 0;
+  call.mockImplementation(async (route: string) => {
+    if (route === "POST /assistant/cards/{id}/plan/check" && ++checks === 1) {
+      throw await engineRefusal(NO_CHECK);
+    }
+    return now;
+  });
+  const step = () => stepItem("Invite the company reader");
+  const says = () => ({
+    words: within(step()).queryByText(NO_CHECK) !== null,
+    checksAgain: within(step()).queryByText(CHECKS_AGAIN) !== null,
+    tryAgain: within(step()).queryByRole("button", { name: "Try again" }) !== null,
+  });
+  const focus = async () => {
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(700);
+  };
+  installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  try {
+    drawOpen(now, true);
+    await wait(700);
+    expect(checks).toBe(1);
+    expect(says()).toEqual({ words: true, checksAgain: false, tryAgain: true });
+    // ANOTHER TAB'S CHECK FOUND THE STEP ON ITS WAY at the vendor.
+    now = reader({ check: { outcome: "pending", said: "", at: new Date().toISOString() } });
+    await focus();
+    expect(says()).toEqual({ words: false, checksAgain: true, tryAgain: false });
+    const watched = checks;
+    await wait(10_000);
+    expect(checks).toBeGreaterThan(watched);
+    expect(says()).toEqual({ words: false, checksAgain: true, tryAgain: false });
+    // THE CHECK IS THE STEP'S ACT AGAIN, the reading on the plan a minute old.
+    now = reader({
+      state: "failed",
+      check: { outcome: "missing", said: "", at: new Date(Date.now() - 60_000).toISOString() },
+    });
+    await focus();
+    expect(within(step()).queryByText(CHECKS_AGAIN)).toBeNull();
+    expect(says().words).toBe(false);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
 // WALK ME THROUGH IT IS THE PERSON'S OWN HANDS: its press shows the guided
 // steps at once, and nothing starts by itself. Mutation: run the plan
 // whatever the mode, and the browser is asked.

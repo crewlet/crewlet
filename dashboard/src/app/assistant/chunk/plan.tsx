@@ -139,6 +139,7 @@ import {
   rearm,
   rereadFailedOf,
   savedHere,
+  sawAct,
   sawDone,
   sawMarked,
   sawMarkOn,
@@ -1085,6 +1086,7 @@ export function Plan({
         noteFailed(
           plan.plan_id,
           step.id,
+          leaseRound(act),
           code === "denied" || code === "cancelled"
             ? "You did not let Crewlet work in your browser, so nothing was started."
             : code === "activation"
@@ -1106,7 +1108,7 @@ export function Plan({
    * be reached) starts nothing, as a run on that plan would be refused too,
    * and the step waits on Try again.
    */
-  async function checkFirst(step: AssistantPlanStep) {
+  async function checkFirst(step: AssistantPlanStep, act: Extract<OneShot, { kind: "check" }>) {
     let at = send();
     phaseAt.current = Date.now();
     setLocal({ step: step.id, state: "checking" });
@@ -1139,7 +1141,7 @@ export function Plan({
       step.id,
       !answer?.stopped && now !== undefined && runsAfterCheck(now),
     );
-    if (refused !== null) noteFailed(plan.plan_id, step.id, refused);
+    if (refused !== null) noteFailed(plan.plan_id, step.id, leaseRound(act), refused);
   }
 
   /**
@@ -1157,7 +1159,7 @@ export function Plan({
     if (outcome.saved) {
       await reload();
     } else {
-      noteFailed(plan.plan_id, step.id, outcome.said);
+      noteFailed(plan.plan_id, step.id, leaseRound(act), outcome.said);
     }
     noteBusy(plan.plan_id, step.id, null);
   }
@@ -1169,7 +1171,7 @@ export function Plan({
         inBrowser(step, act);
         return;
       case "check":
-        void checkFirst(step);
+        void checkFirst(step, act);
         return;
       case "save_key":
         void saveKey(step, act);
@@ -1199,7 +1201,7 @@ export function Plan({
    */
   function refuseAct(step: AssistantPlanStep, act: OneShot, said: string) {
     if (act.kind === "prepare" || act.kind === "fill") setRefused(said);
-    else noteFailed(plan.plan_id, step.id, said);
+    else noteFailed(plan.plan_id, step.id, leaseRound(act), said);
   }
 
   /**
@@ -1576,6 +1578,17 @@ export function Plan({
         : guideAct(current)
       : null;
   const oneShot = act !== null && isOneShot(act) ? act : null;
+  // WHAT AN ACT'S REFUSAL SAYS LASTS WHILE THAT ACT IS THE STEP'S UNDER WAY,
+  // as the plan the card read draws it ([sawAct]), never as its first draw,
+  // the thread's own copy of the plan, would.
+  const acting = current ? `${current.id}\u0000${oneShot ? leaseRound(oneShot) : ""}` : "";
+  const readOnce = landed > 0;
+  useEffect(() => {
+    if (!readOnce) return;
+    sawAct(plan.plan_id, current?.id ?? null, oneShot ? leaseRound(oneShot) : null);
+    // `current` and `oneShot` are this render's; `acting` names them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plan.plan_id, acting, readOnce]);
   // A ONE-SHOT ACTION RUNS ONCE, as its step becomes current after the
   // person's press, and again only at a press for that step; never while its
   // run or its change is under way.
@@ -1886,11 +1899,12 @@ export function Plan({
     ) {
       return undefined;
     }
-    // ONLY THE STEP'S OWN ACT REFUSED ASKS FOR TRY AGAIN ([failedOf]): a check
-    // that ended its watch, a hold on its reads, or its agent's re-read
-    // refused at the vendor is said beside the press the step offers, and
-    // Check now looks again.
-    const refused = failedOf(plan.plan_id, s.id) !== undefined;
+    // ONLY THE STEP'S OWN ACT REFUSED ASKS FOR TRY AGAIN ([failedOf]), and
+    // only while that act is the step's: a check that ended its watch, a hold
+    // on its reads, or its agent's re-read refused at the vendor is said
+    // beside the press the step offers, and Check now looks again.
+    const own = oneShot !== null ? failedOf(plan.plan_id, s.id, leaseRound(oneShot)) : undefined;
+    const refused = own !== undefined;
     // TRY AGAIN where what ran came back undone, or a check since refuted it
     // (which runs it in the browser once more); CONTINUE where nothing ran in
     // this view or something else made the step current again.
@@ -1908,7 +1922,7 @@ export function Plan({
       busy: busyOf(plan.plan_id, s.id),
       checking: local?.step === s.id && local.state === "checking",
       wayOut: confirmed.step === s.id && watchedLong(confirmed.looks),
-      failed: passage([failedOf(plan.plan_id, s.id), stoppedHere(s), ...readsSaidOf(s)]),
+      failed: passage([own, stoppedHere(s), ...readsSaidOf(s)]),
       refused,
       watchEnded: stoppedHere(s) !== undefined,
       reads: confirming,
