@@ -61,6 +61,10 @@ func (p *HeldPage) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	select {
 	case <-release:
+		// The answer is text naming what the case asked, typed as such so
+		// no browser reads it as a page, as the engine's listeners answer.
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		_, _ = io.WriteString(w, "released "+name)
 	case <-r.Context().Done():
 	}
