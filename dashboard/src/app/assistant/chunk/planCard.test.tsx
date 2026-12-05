@@ -4729,6 +4729,82 @@ const applyingNext = (): AssistantPlanCard => {
   };
 };
 
+/**
+ * The steps Crewlet reads in place, as the runner draws each while its reads
+ * are held: a watched one, and three nothing watches, whose Check now is drawn
+ * only while the hold stands. `card` is null for the key plan run to its save.
+ */
+const heldKinds = [
+  {
+    kind: "a step the plan reads",
+    title: "The reader works",
+    card: () => watchPlan("next", "read"),
+    watched: true,
+    checking: CHECKS_AGAIN,
+    buttons: ["Check now"],
+  },
+  {
+    kind: "a saved key",
+    title: "Hand the key to Crewlet",
+    card: null,
+    watched: false,
+    checking: SAVED_LINE,
+    buttons: ["Check now"],
+  },
+  {
+    kind: "a change being applied",
+    title: "Cap the release agent",
+    card: applyingNext,
+    watched: false,
+    checking: null,
+    buttons: ["Check now"],
+  },
+  {
+    kind: "a value only the person gives",
+    title: "API key",
+    card: handOffNext,
+    watched: false,
+    checking: null,
+    buttons: ["Check now", "Show me the field"],
+  },
+] as const;
+
+/**
+ * `card` drawn running (the key plan run to its save where it is null), the
+ * next read of its step's watch refused with `refusal`, every read after it
+ * answered. Answers the test's clock.
+ */
+async function holdReads(card: (() => AssistantPlanCard) | null, refusal: unknown) {
+  if (card === null) {
+    // THE KEY SAVED, its next read refused.
+    const run = await keySaved();
+    const answered = call.getMockImplementation()!;
+    let refuse = true;
+    call.mockImplementation(async (route: string, body: unknown) => {
+      if (route === "GET /assistant/cards/{id}/plan" && refuse) {
+        refuse = false;
+        throw refusal;
+      }
+      return answered(route, body);
+    });
+    await run.wait(10_100);
+    return run.wait;
+  }
+  // THE CARD'S FIRST READ ANSWERED, its watch's first refused.
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  installDesktop(["browser.begin"]);
+  const now = card();
+  let sent = 0;
+  call.mockImplementation(async (route: string) => {
+    if (route === "GET /assistant/cards/{id}/plan" && ++sent === 2) throw refusal;
+    return now;
+  });
+  drawOpen(now, true);
+  await wait(0);
+  return wait;
+}
+
 // A HELD STEP READ IN PLACE SAYS WHY, WITH ONE PRESS THAT READS IT AGAIN:
 // whatever its kind, a read the engine refused with no wait puts the engine's
 // words on the step, takes back every word that says it is checking and the
@@ -4737,101 +4813,47 @@ const applyingNext = (): AssistantPlanCard => {
 // hold, the step saying it checks again. Mutation: draw Check now only on a
 // watched step, keep the saved key's checking line or state, or read nothing
 // at the press, and this fails.
-test.each([
-  {
-    kind: "a step the plan reads",
-    title: "The reader works",
-    card: () => watchPlan("next", "read"),
-    checking: CHECKS_AGAIN,
-    buttons: ["Check now"],
-  },
-  {
-    kind: "a saved key",
-    title: "Hand the key to Crewlet",
-    card: null,
-    checking: SAVED_LINE,
-    buttons: ["Check now"],
-  },
-  {
-    kind: "a change being applied",
-    title: "Cap the release agent",
-    card: applyingNext,
-    checking: null,
-    buttons: ["Check now"],
-  },
-  {
-    kind: "a value only the person gives",
-    title: "API key",
-    card: handOffNext,
-    checking: null,
-    buttons: ["Check now", "Show me the field"],
-  },
-] as const)("$kind whose reads are held says why, with one quiet Check now", async (row) => {
-  const words = "This node cannot read the plan now.";
-  const refusal = await engineRefusal(words);
-  let wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  try {
-    if (row.card === null) {
-      // THE KEY SAVED, its next read refused with no wait.
-      const run = await keySaved();
-      wait = run.wait;
-      const answered = call.getMockImplementation()!;
-      let refuse = true;
-      call.mockImplementation(async (route: string, body: unknown) => {
-        if (route === "GET /assistant/cards/{id}/plan" && refuse) {
-          refuse = false;
-          throw refusal;
-        }
-        return answered(route, body);
-      });
-      await wait(10_100);
-    } else {
-      // THE CARD'S FIRST READ ANSWERED, its watch's first refused with no wait.
-      vi.useFakeTimers();
-      installDesktop(["browser.begin"]);
-      const card = row.card();
-      let sent = 0;
-      call.mockImplementation(async (route: string) => {
-        if (route === "GET /assistant/cards/{id}/plan" && ++sent === 2) throw refusal;
-        return card;
-      });
-      drawOpen(card, true);
+test.each(heldKinds)(
+  "$kind whose reads are held says why, with one quiet Check now",
+  async (row) => {
+    const words = "This node cannot read the plan now.";
+    try {
+      const wait = await holdReads(row.card, await engineRefusal(words));
+      const step = () => stepItem(row.title);
+      const reads = () =>
+        call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
+      expect(within(step()).getByText(words)).toBeTruthy();
+      expect(within(step()).queryByText(CHECKS_AGAIN)).toBeNull();
+      if (row.checking !== null) expect(within(step()).queryByText(row.checking)).toBeNull();
+      if (row.card === null) {
+        expect(within(step()).getByText("Saved the key to Growth.")).toBeTruthy();
+        expect(stateOfStep(row.title)).not.toBe("checking");
+      }
+      const buttons = within(step()).getAllByRole("button");
+      expect(buttons.map((b) => b.textContent)).toEqual(row.buttons);
+      for (const b of buttons) expect(b.className).toMatch(/crewlet-btn--ghost/);
+      // HELD: nothing reads on the schedule; the press reads once, and its
+      // answer lifts the hold.
+      const read = reads();
+      await wait(120_000);
+      expect(reads()).toBe(read);
+      fireEvent.click(within(step()).getByRole("button", { name: "Check now" }));
       await wait(0);
+      expect(reads()).toBe(read + 1);
+      expect(within(step()).queryByText(words)).toBeNull();
+      expect(within(step()).queryAllByRole("button", { name: "Check now" })).toHaveLength(
+        row.watched ? 1 : 0,
+      );
+      if (row.checking !== null) expect(within(step()).getByText(row.checking)).toBeTruthy();
+      if (row.card === null) expect(stateOfStep(row.title)).toBe("checking");
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      removeDesktop();
+      vi.unstubAllGlobals();
     }
-    const step = () => stepItem(row.title);
-    const reads = () =>
-      call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
-    expect(within(step()).getByText(words)).toBeTruthy();
-    expect(within(step()).queryByText(CHECKS_AGAIN)).toBeNull();
-    if (row.checking !== null) expect(within(step()).queryByText(row.checking)).toBeNull();
-    if (row.card === null) {
-      expect(within(step()).getByText("Saved the key to Growth.")).toBeTruthy();
-      expect(stateOfStep(row.title)).not.toBe("checking");
-    }
-    const buttons = within(step()).getAllByRole("button");
-    expect(buttons.map((b) => b.textContent)).toEqual(row.buttons);
-    for (const b of buttons) expect(b.className).toMatch(/crewlet-btn--ghost/);
-    // HELD: nothing reads on the schedule; the press reads once, and its
-    // answer lifts the hold.
-    const read = reads();
-    await wait(120_000);
-    expect(reads()).toBe(read);
-    fireEvent.click(within(step()).getByRole("button", { name: "Check now" }));
-    await wait(0);
-    expect(reads()).toBe(read + 1);
-    expect(within(step()).queryByText(words)).toBeNull();
-    expect(within(step()).queryAllByRole("button", { name: "Check now" })).toHaveLength(
-      row.kind === "a step the plan reads" ? 1 : 0,
-    );
-    if (row.checking !== null) expect(within(step()).getByText(row.checking)).toBeTruthy();
-    if (row.card === null) expect(stateOfStep(row.title)).toBe("checking");
-  } finally {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-    removeDesktop();
-    vi.unstubAllGlobals();
-  }
-});
+  },
+);
 
 // CHECK NOW ON A HELD STEP IS THE WATCH'S FIRST LOOK, MADE NOW: its read is
 // weighed as every look's, so a refusal no wait changes says why again in its
@@ -5089,6 +5111,154 @@ test("focus lands on the step after a choice and after Try again, and the runner
     await waitFor(() => expect(onStep()).toBe(true));
   } finally {
     heard.mockRestore();
+    removeDesktop();
+  }
+});
+
+// A HELD STEP'S CHECK NOW LEAVES FOCUS IN THE CARD: on a step read in place
+// that nothing watches (a saved key, a change being applied, a value only the
+// person gives) Check now is drawn only while its reads are held, so the
+// answer to the read it makes takes it away, and the focus it held lands on
+// the step's own content, never on the page; a watched step's Check now
+// stays, and keeps focus. Mutation: land focus only where a press names it,
+// and focus falls to the page.
+test.each(heldKinds)(
+  "Check now on $kind whose reads are held leaves focus in the card",
+  async (row) => {
+    const words = "This node cannot read the plan now.";
+    try {
+      const wait = await holdReads(row.card, await engineRefusal(words));
+      const step = () => stepItem(row.title);
+      const press = within(step()).getByRole("button", { name: "Check now" });
+      press.focus();
+      fireEvent.click(press);
+      await wait(0);
+      expect(within(step()).queryByText(words)).toBeNull();
+      if (row.watched) {
+        expect(document.activeElement).toBe(
+          within(step()).getByRole("button", { name: "Check now" }),
+        );
+      } else {
+        expect(within(step()).queryByRole("button", { name: "Check now" })).toBeNull();
+        const task = step().querySelector("[data-step-task]");
+        expect(task).not.toBeNull();
+        expect(document.activeElement).toBe(task);
+      }
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      removeDesktop();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+// A HOLD LIFTED BY ANOTHER READ HANDS ITS CHECK NOW'S FOCUS TO THE STEP, AND
+// MOVES NO FOCUS THE PERSON TOOK OFF IT: a change being applied, its reads
+// held, is read again as the person comes back to the tab, and the answer
+// takes Check now away; focus it held lands on the step's own content, and
+// focus the person moved off it first stays where they put it. Mutation:
+// land focus only after a press, or remember it past the person's own move,
+// and this fails.
+test.each([
+  { focus: "holding focus", left: false },
+  { focus: "the person left", left: true },
+])("a held step's Check now $focus, once another read lifts the hold", async ({ left }) => {
+  try {
+    const wait = await holdReads(
+      applyingNext,
+      await engineRefusal("This node cannot read the plan now."),
+    );
+    const step = () => stepItem("Cap the release agent");
+    const press = within(step()).getByRole("button", { name: "Check now" });
+    press.focus();
+    if (left) press.blur();
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(0);
+    expect(press.isConnected).toBe(false);
+    const task = step().querySelector("[data-step-task]");
+    expect(task).not.toBeNull();
+    expect(document.activeElement).toBe(left ? document.body : task);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+/** The goal plan's read step, `works`, with a check step after it. */
+function readThenCheck(works: "next" | "done"): AssistantPlanCard {
+  const card = watchPlan(works, "read");
+  return {
+    ...card,
+    steps: [
+      ...card.steps,
+      {
+        id: "stays",
+        title: "The reader stays",
+        where: "Crewlet",
+        kind: "check",
+        state: works === "done" ? "next" : "waiting",
+        reopenable: false,
+        watch: "check",
+      },
+    ],
+  };
+}
+
+/** The plan's title, where focus lands with no step under way to take it. */
+const planTitle = () => screen.getByRole("heading", { level: 3, name: plan.title });
+
+// A CONTROL THAT GOES WITH FOCUS HANDS IT TO THE STEP UNDER WAY, ELSE TO THE
+// PLAN'S TITLE: a step's Check now whose read finds it done lands focus on
+// the next step's own content, or on the title where no step is left to do,
+// and Stop plan on the title. Mutation: land focus only where a press names
+// it, or only on a step, and focus falls to the page.
+test.each([
+  {
+    goes: "Check now on a step whose read finds it done",
+    lands: "the next step",
+    before: () => readThenCheck("next"),
+    after: () => readThenCheck("done"),
+    control: () => within(stepItem("The reader works")).getByRole("button", { name: "Check now" }),
+    landing: () => stepItem("The reader stays").querySelector("[data-step-task]"),
+  },
+  {
+    goes: "Check now on the last step, its read finding it done",
+    lands: "the plan's title",
+    before: () => watchPlan("next", "read"),
+    after: () => watchPlan("done", "read"),
+    control: () => within(stepItem("The reader works")).getByRole("button", { name: "Check now" }),
+    landing: planTitle,
+  },
+  {
+    goes: "Stop plan",
+    lands: "the plan's title",
+    before: () => watchPlan("next", "read"),
+    after: () => ({ ...watchPlan("next", "read"), stopped: true }),
+    control: () => screen.getByRole("button", { name: "Stop plan" }),
+    landing: planTitle,
+  },
+])("$goes hands its focus to $lands", async (row) => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  let now = row.before();
+  call.mockImplementation(async () => now);
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(now, true);
+    await wait(0);
+    const control = row.control();
+    control.focus();
+    now = row.after();
+    fireEvent.click(control);
+    await wait(0);
+    await wait(700);
+    expect(control.isConnected).toBe(false);
+    const landing = row.landing();
+    expect(landing).not.toBeNull();
+    expect(document.activeElement).toBe(landing);
+  } finally {
+    vi.useRealTimers();
     removeDesktop();
   }
 });

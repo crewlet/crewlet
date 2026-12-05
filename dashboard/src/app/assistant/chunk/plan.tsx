@@ -24,6 +24,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -82,6 +83,7 @@ import { draftPaths, fillDraft } from "../context.ts";
 import { clearSpotlight, spotlight } from "../spotlight.ts";
 import { setupPath } from "~/lib/setupPath.ts";
 import { scrollerOf } from "~/lib/scroller.ts";
+import { focusQuietly } from "~/lib/wizardFocus.ts";
 import { hasDesktop, invokeDesktop, isDesktopError } from "~/lib/desktop/desktop.ts";
 import {
   armFile,
@@ -516,11 +518,11 @@ export function Plan({
   // LOOKS AT A STEP WHOSE KEY WAS SAVED, not yet read done: once they back
   // off to a minute apart, the step offers the identity's Open, quietly.
   const [confirmed, setConfirmed] = useState({ step: "", looks: 0 });
-  // WHERE FOCUS GOES once a press's button leaves: the step under way after a
-  // choice, Continue or Try again; the recorded way after Change; Change
-  // after a press on the way already recorded.
+  // WHERE A PRESS SENDS FOCUS outside the step under way, once its button
+  // leaves: the recorded way after Change, and Change after a press on the
+  // way already recorded. Every other landing is the card's own ([focused]).
   const modeBox = useRef<HTMLDivElement>(null);
-  const focusTo = useRef<"step" | "choices" | "record" | null>(null);
+  const focusTo = useRef<"choices" | "record" | null>(null);
   // THE REVISION UNDER THE PRESS: a choice binds to the plan drawn when the
   // press began, never to a revision drawn under the pointer before it ended.
   const pressedOn = useRef<number | null>(null);
@@ -816,8 +818,8 @@ export function Plan({
 
   /**
    * Record how the person works the plan, which they may change at any time;
-   * once it is recorded focus goes to the step under way. One choice is sent
-   * at a time.
+   * once it is recorded, the choice the person pressed goes, handing focus to
+   * the step under way ([focused]). One choice is sent at a time.
    */
   async function choose(next: AssistantPlanMode) {
     if (sending.current) return;
@@ -834,7 +836,6 @@ export function Plan({
         { ...versioned, step: "", mode: next, revision: plan.revision },
         { id: cardId, opKey: newActOpID() },
       );
-      focusTo.current = "step";
       notePresses(plan.plan_id, pressesOf(chosen));
       if (next === "guide") endRuns("plan_guided");
       // LET ASK CREWLET DO IT, RECORDED, is the person's press for the step
@@ -1258,7 +1259,6 @@ export function Plan({
     // not, so this view may claim its act once more.
     const taken = move("resume", step.id).then(async (took) => {
       if (!took || !alive.current) return false;
-      focusTo.current = "step";
       arm(plan.plan_id, { own: [step.id] });
       startedOver(plan.plan_id, step.id);
       return (
@@ -1605,24 +1605,32 @@ export function Plan({
     requestAnimationFrame(() => bringIntoView(el));
   }, [currentId]);
 
-  // FOCUS NEVER FALLS TO THE PAGE when the button pressed goes: after a
-  // choice, Continue or Try again took effect it lands on the step under way,
-  // after Change on the recorded way, and after a press on that way on Change.
-  // An intent is read once, on the render its press brought, so none is left
-  // to take focus later.
-  useEffect(() => {
+  // FOCUS NEVER FALLS TO THE PAGE from the card. `focused` is what last took
+  // focus in it, forgotten once focus leaves while it is still there; one a
+  // commit took away hands focus to the step under way, else to the plan's
+  // title, a reading position with no ring: a pressed choice, Continue or Try
+  // again, a held step's Check now once a read is answered, a step read done,
+  // Stop plan. A press whose landing is elsewhere names it (`focusTo`), read
+  // once, on the render its press brought, so none is left to take focus later.
+  const head = useRef<HTMLDivElement>(null);
+  const focused = useRef<Element | null>(null);
+  useLayoutEffect(() => {
     const want = focusTo.current;
-    if (want === null) return;
     focusTo.current = null;
-    const lost = document.activeElement === document.body || !document.activeElement?.isConnected;
-    if (!lost) return;
+    const gone = focused.current !== null && !focused.current.isConnected;
+    if (gone) focused.current = null;
+    if (want === null && !gone) return;
+    const at = document.activeElement;
+    if (at !== null && at !== document.body && at.isConnected) return;
     const target =
-      want === "step"
-        ? steps.current?.querySelector<HTMLElement>("[data-step-task]")
+      (want === null
+        ? null
         : modeBox.current?.querySelector<HTMLElement>(
             want === "choices" ? 'button[aria-pressed="true"]' : "button",
-          );
-    target?.focus();
+          )) ??
+      steps.current?.querySelector<HTMLElement>("[data-step-task]") ??
+      head.current?.querySelector<HTMLElement>("h3");
+    if (target) focusQuietly(target);
   });
   // THE RUNNER IS HEARD: what it starts, saves or waits on; why it stopped
   // is its live callout's to say (`RunnerStep`), once.
@@ -1766,9 +1774,21 @@ export function Plan({
       : undefined;
 
   return (
-    <Card as="article" padding="md" className="plan-card" aria-label={plan.title}>
-      <div className="plan-card-head">
-        <Text variant="heading" as="h3">
+    <Card
+      as="article"
+      padding="md"
+      className="plan-card"
+      aria-label={plan.title}
+      // A DIALOG THE CARD OPENS is portalled out of it, and keeps focus its own way.
+      onFocus={(event) => {
+        focused.current = event.currentTarget.contains(event.target) ? event.target : null;
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) focused.current = null;
+      }}
+    >
+      <div ref={head} className="plan-card-head">
+        <Text variant="heading" as="h3" tabIndex={-1}>
           {plan.title}
         </Text>
         <Text variant="caption" tone="secondary">
@@ -2126,8 +2146,8 @@ function ActionRow({ children }: { children: ReactNode }) {
 }
 
 /**
- * A step's own content. The step under way's is where focus lands once a
- * press's button leaves (`data-step-task`), so focus never falls to the page.
+ * A step's own content. The step under way's (`data-step-task`) is where focus
+ * lands once a control in the card that held it goes ([Plan]'s `focused`).
  */
 function Task({ current, children }: { current: boolean; children: ReactNode }) {
   return current ? (
