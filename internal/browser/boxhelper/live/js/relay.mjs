@@ -346,11 +346,12 @@ export class Relay {
       this.watch = watch
       if (this.toldWatch?.on !== watch.on || this.toldWatch?.fps !== watch.fps) this.tellWatch(watch)
     }
+    const now = this.clock.now()
     this.held = held
-    this.heldAt = this.clock.now()
+    this.heldAt = now
     const records = this.recordsOf(queued.commands)
     const handed = records.length === 0 || this.link?.hello === true
-    if (handed) this.hand(records, queued.cursor)
+    if (handed) this.hand(records, queued.cursor, now)
     else this.unhanded = { hub: a.hub, records, cursor: queued.cursor }
     if (newHub) {
       this.state.restate()
@@ -360,15 +361,16 @@ export class Relay {
   }
 
   // hand hands the supervisor the newest hold and records, on a link that
-  // answered its hello: a hold that places or renews one first, then the
-  // records in order, then a hold of epoch 0 where the newest answer states
-  // none, so an end reaches the box in the engine's words before the hold
-  // that carried none is let go; then the cursor moves to cursor, if given.
-  hand(records, cursor) {
+  // answered its hello, at now: a hold that places or renews one first, then
+  // the records in order, then a hold of epoch 0 where the newest answer
+  // states none, so an end reaches the box in the engine's words before the
+  // hold that carried none is let go; then the cursor moves to cursor, if
+  // given.
+  hand(records, cursor, now = this.clock.now()) {
     const releases = this.held?.epoch === 0
-    if (!releases) this.tellHold()
+    if (!releases) this.tellHold(now)
     for (const r of records) this.link.send(r)
-    if (releases) this.tellHold()
+    if (releases) this.tellHold(now)
     if (cursor !== undefined) this.cursor = Math.max(this.cursor ?? 0, cursor)
   }
 
@@ -418,15 +420,15 @@ export class Relay {
 
   // tellHold hands the supervisor the newest hold, once it has answered the
   // hello: a link not yet answered is told after it is. Its time to live is
-  // what is left of the answer's since it came (a clock set back takes none
-  // off), and with none left it is not told: restated after a hello, a hold
-  // lives no longer than its hub said. One whose time to live is no positive
-  // integer goes as it came, for the supervisor to refuse.
-  tellHold() {
+  // what is left of the answer's at now, the whole of it as the answer is
+  // handed on (a clock set back takes none off), and with none left it is not
+  // told: restated after a hello, a hold lives no longer than its hub said.
+  // One whose time to live is no positive integer goes as it came.
+  tellHold(now) {
     if (this.held === undefined || this.link?.hello !== true) return
     const ttl = this.held.ttl_ms
     if (!Number.isInteger(ttl) || ttl < 1) return void this.link.send(this.held)
-    const left = ttl - Math.max(0, this.clock.now() - this.heldAt)
+    const left = ttl - Math.max(0, now - this.heldAt)
     if (left > 0) this.link.send({ ...this.held, ttl_ms: left })
   }
 
