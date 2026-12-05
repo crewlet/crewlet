@@ -1692,6 +1692,22 @@ export function Plan({
     };
   };
 
+  /**
+   * The Continue on change step `s` whose Prepare or Do it another tab or
+   * window of the person's took, where a press is what picks it up, as on a
+   * runner's step; undefined otherwise. A change draws no runner ([runnerOf]),
+   * so its own step says so, with Continue in place of its own press.
+   */
+  const elsewhereOf = (s: AssistantPlanStep): (() => void) | undefined =>
+    s.id === current?.id &&
+    (oneShot?.kind === "prepare" || oneShot?.kind === "fill") &&
+    idle &&
+    claimedOn(s, oneShot) &&
+    claimedElsewhere(s) &&
+    !mayRun(plan.plan_id, s.id, waits(s), leaseRound(oneShot), needsPress(oneShot))
+      ? () => resume(s, oneShot)
+      : undefined;
+
   return (
     <Card as="article" padding="md" className="plan-card" aria-label={plan.title}>
       <div className="plan-card-head">
@@ -1803,6 +1819,7 @@ export function Plan({
                   inert={running(s) ? RUNNING : undefined}
                   mode={mode}
                   runner={runnerOf(s)}
+                  elsewhere={elsewhereOf(s)}
                   act={{
                     do: () => pressChange(s, () => doIt(s)),
                     show: () => showField(s),
@@ -2076,6 +2093,7 @@ function StepBody({
   inert,
   mode,
   runner,
+  elsewhere,
   act,
 }: {
   step: AssistantPlanStep;
@@ -2100,6 +2118,8 @@ function StepBody({
   mode: AssistantPlanMode | null;
   /** What the plan runner does on this step, where it works it. */
   runner: StepRunner | undefined;
+  /** A change another tab or window of the person's took: the Continue that starts it here. */
+  elsewhere: (() => void) | undefined;
   act: StepActs;
 }): ReactNode {
   // EACH MODE DRAWS ITS OWN ACTIONS, and none before the person chooses.
@@ -2194,22 +2214,33 @@ function StepBody({
   );
   switch (step.kind) {
     case "change": {
+      // TAKEN IN ANOTHER TAB OR WINDOW, the step says so, and Continue starts
+      // it here in place of its own Prepare or Do it, as on a runner's step.
+      const taken = elsewhere && <Caption tone="secondary">{TAKEN_ELSEWHERE}</Caption>;
+      const here = elsewhere && (
+        <Button size="small" variant="primary" onClick={elsewhere}>
+          {ASSISTANT_PLAN_LABEL_CONTINUE}
+        </Button>
+      );
       // A SETUP FORM'S OWN STEP is filled on the form; any other change (an
       // agent's goal on a setup plan) is prepared and approved as a goal's.
       if (!goal && step.field) {
         return (
           <Task current={current}>
             {text}
+            {taken}
             {active && (
               <Actions>
-                <Button
-                  size="small"
-                  variant="primary"
-                  loading={state === "in_progress"}
-                  onClick={act.do}
-                >
-                  {ASSISTANT_PLAN_LABEL_DO_IT}
-                </Button>
+                {here || (
+                  <Button
+                    size="small"
+                    variant="primary"
+                    loading={state === "in_progress"}
+                    onClick={act.do}
+                  >
+                    {ASSISTANT_PLAN_LABEL_DO_IT}
+                  </Button>
+                )}
                 {skip}
               </Actions>
             )}
@@ -2220,9 +2251,11 @@ function StepBody({
       const prepared = change?.proposal_state;
       const decide =
         prepared === undefined || PREPARE_AGAIN.has(prepared) ? (
-          <Button size="small" variant="primary" onClick={act.prepare}>
-            {ASSISTANT_PLAN_LABEL_PREPARE}
-          </Button>
+          here || (
+            <Button size="small" variant="primary" onClick={act.prepare}>
+              {ASSISTANT_PLAN_LABEL_PREPARE}
+            </Button>
+          )
         ) : prepared === "proposed" || APPLYING.has(prepared) ? (
           <Button
             size="small"
@@ -2239,6 +2272,7 @@ function StepBody({
           {written}
           {held}
           {change?.summary && <Caption>{change.summary}</Caption>}
+          {taken}
           {active && (
             <Actions>
               {decide}

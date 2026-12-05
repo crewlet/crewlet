@@ -6441,6 +6441,67 @@ test("a change step's claim the engine did not answer is said on its card", asyn
   }
 });
 
+/** A running setup plan whose form's own change step is next, which the runner fills. */
+const fillNext = (): AssistantPlanCard => ({
+  ...browserPlan,
+  mode: "auto",
+  proceeded: 1,
+  steps: browserPlan.steps.map((s) => (s.id === "enabled" ? { ...s, state: "next" as const } : s)),
+});
+
+// ANOTHER TAB'S CLAIM ON A CHANGE IS SAID ON ITS STEP (ADR-0186): a change
+// draws no runner, so a second tab refused its claim of the step's Prepare or
+// Do it reads the claim and says on the step that it was started in another
+// tab, with Continue in place of the step's own press, which takes it here.
+// Mutation: say it on a runner's step alone, and the change step offers its
+// own press with nothing said.
+test.each([
+  {
+    act: "prepare",
+    card: prepareNext,
+    step: "cap",
+    title: "Cap the release agent",
+    own: "Prepare",
+  },
+  { act: "fill", card: fillNext, step: "enabled", title: "Turn Google Play on", own: "Do it" },
+] as const)(
+  "another tab's claim on a change step's $act is said on it, with Continue to start it here",
+  async ({ act: kind, card, step, title, own }) => {
+    const engine = leaseEngine(card());
+    installDesktop(["browser.begin"]);
+    const askForPlan = vi.fn(async (): Promise<SendRefusal | null> => null);
+    const using = { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on;
+    try {
+      draw(card(), { using });
+      await waitFor(() => expect(askForPlan).toHaveBeenCalledOnce());
+
+      // ANOTHER TAB, with its own id, drawn on the plan as it was before.
+      cleanup();
+      resetRunnerForTest();
+      resetLeaseForTest();
+      draw(card(), { using });
+      const item = () => stepItem(title);
+      expect(
+        await within(item()).findByText(
+          "Ask Crewlet started this step in another tab or window. Press Continue to start it here instead.",
+        ),
+      ).toBeTruthy();
+      expect(within(item()).queryByRole("button", { name: own })).toBeNull();
+      expect(engine.claims()).toHaveLength(2);
+      expect(askForPlan).toHaveBeenCalledOnce();
+
+      fireEvent.click(within(item()).getByRole("button", { name: "Continue" }));
+      await waitFor(() => expect(askForPlan).toHaveBeenCalledTimes(2));
+      expect(askForPlan).toHaveBeenLastCalledWith({ card_id: "plan-1", step, act: kind });
+      const [first, , here] = engine.claims();
+      expect(here).toMatchObject({ step, act: kind });
+      expect(here!.tab).not.toBe(first!.tab);
+    } finally {
+      removeDesktop();
+    }
+  },
+);
+
 // A HELD STEP, AND A KEY'S SAVE, STILL WAIT FOR A PRESS AFTER A RELOAD
 // (ADR-0186): the recorded choice arms a new view, but a step the engine
 // holds for the person's press starts only at Continue, and a key the app
