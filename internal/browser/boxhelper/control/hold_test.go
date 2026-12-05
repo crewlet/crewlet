@@ -407,12 +407,14 @@ func TestAHoldOutlivesItsOwnJobsConnections(t *testing.T) {
 }
 
 // A HOLD OFF ITS SHAPE IS REFUSED: a hold whose epoch is no positive integer,
-// whose time to live is none or past coord.BrowserControlTTL, or one of whose
-// sentences is missing, empty or past browser.MaxHoldWordsBytes is answered
+// whose time to live is none or past coord.BrowserControlTTL, one of whose
+// sentences is missing, empty or past browser.MaxHoldWordsBytes, or which
+// sets a key this build does not declare, a release among them, is answered
 // bad_hold, which ends its relay's connection, and the live hold stands; one
 // at each bound is taken. On the probe's clock on each Node.
 //
-// Mutations, each red: take any time to live; take a sentence of any length.
+// Mutations, each red: take any time to live; take a sentence of any length;
+// carry out a hold short of a key it sets.
 func TestAHoldOffItsShapeIsRefused(t *testing.T) {
 	t.Parallel()
 	ttlMax := coord.BrowserControlTTL.Milliseconds()
@@ -425,6 +427,13 @@ func TestAHoldOffItsShapeIsRefused(t *testing.T) {
 		"an empty refusal":                func(h map[string]any) { h["refusal"] = "" },
 		"a cut past the words' bound": func(h map[string]any) {
 			h["cut"] = strings.Repeat("x", browser.MaxHoldWordsBytes+1)
+		},
+		"a key this build does not declare": func(h map[string]any) { h["holder"] = "jane" },
+		"a release setting a key this build does not declare": func(h map[string]any) {
+			for key := range h {
+				delete(h, key)
+			}
+			h["t"], h["v"], h["epoch"], h["since"] = "hold", 1, 0, 1764940000000
 		},
 	}
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {

@@ -28,12 +28,13 @@
 // BrowserControlTTL, the lease's own, as no holder states a longer one), with
 // the engine's three sentences, the refusal, the cut, and the words for an end
 // the box never heard, each 1 to control.words_bytes (internal/browser's
-// MaxHoldWordsBytes). A record off that shape ends the relay's connection.
+// MaxHoldWordsBytes). A record off that shape, or setting a key the box does
+// not declare, ends the relay's connection: it would be carried out short.
 // While the hold lives, every call of an allowed tool on its job's model
-// connection is answered with the refusal, as an error, never fenced and
-// never forwarded. The hold arms while a call of the job runs, as the
-// supervisor counts them, and holds once none does, so a take completes only
-// once the model has the answer to the call it made first. One still arming
+// connection is answered with the refusal, as an error, never fenced and never
+// forwarded. The hold arms while a call of the job runs, as the supervisor
+// counts them, and holds once none does, so a take completes only once the
+// model has the answer to the call it made first. One still arming
 // control.arm_limit_ms after it was placed (internal/browser's ArmLimit: a
 // script awaiting its page's own promise has no bound of the server's) cuts
 // the job's running calls off with the cut, each cancelled toward the server,

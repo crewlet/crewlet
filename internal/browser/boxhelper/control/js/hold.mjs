@@ -12,6 +12,10 @@
 // heard.
 const WORDS = ["refusal", "cut", "lost"]
 
+// HOLD_KEYS are the keys a hold record declares: its type and version, and
+// what a hold is.
+const HOLD_KEYS = new Set(["t", "v", "job", "epoch", "ttl_ms", ...WORDS])
+
 // Hold is one supervisor's hold, of at most one job at a time, every timer on
 // clock. bounds is launch.json's control: arm_limit_ms, how long a hold arms
 // before it cuts the job's calls off; ttl_max_ms, the most a hold's time to
@@ -41,6 +45,7 @@ export class Hold {
   // with the words it restates; a later one ends the live hold and is placed;
   // an earlier one of the same job is ignored.
   restated(job, h) {
+    if (Object.keys(h).some((key) => !HOLD_KEYS.has(key))) return "bad_hold"
     if (h.epoch === 0) return void this.end("released")
     const refused = this.check(job, h)
     if (refused !== undefined) return refused
