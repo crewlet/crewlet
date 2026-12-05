@@ -2270,9 +2270,9 @@ interface Watcher {
  * panel is closed or the tab hidden, going on after a pause from its next
  * look (which a watch a refused check ended answers `end` again, checking
  * nothing), or as a look still out comes back, never with a second; started
- * again from the first look when the step changes or at the person's Check
- * now, told it is theirs (`pressed`), a look of the round before counting
- * for nothing; nothing at all for no watch.
+ * again from the first look as it starts (the step changing, to another or
+ * to none and back) and at the person's Check now, told it is theirs
+ * (`pressed`), an earlier round's look counting for nothing; none for no watch.
  */
 function useWatch(
   watch: { plan: string; step: string } | null,
@@ -2292,7 +2292,13 @@ function useWatch(
     document.addEventListener("visibilitychange", seen);
     return () => document.removeEventListener("visibilitychange", seen);
   }, []);
-  const key = watch ? `${watch.plan}\u0000${watch.step}\u0000${round}` : null;
+  // EACH START OF THE WATCH IS A ROUND OF ITS OWN, as each Check now is: the
+  // watched step changing, to another or to none and back, starts one, and a
+  // pause, which changes neither, keeps it.
+  const watched = watch ? `${watch.plan}\u0000${watch.step}\u0000${round}` : null;
+  const start = useRef({ watched, n: 0 });
+  if (start.current.watched !== watched) start.current = { watched, n: start.current.n + 1 };
+  const key = watched === null ? null : `${watched}\u0000${start.current.n}`;
   const at = useRef(key);
   if (at.current !== key) {
     at.current = key;

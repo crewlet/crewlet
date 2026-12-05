@@ -5362,6 +5362,91 @@ test.each([
   }
 });
 
+// EACH START OF A WATCH IS A ROUND OF ITS OWN: a look of step A still out as
+// the plan moves to step B, another step read in place, and back to A (Do it
+// again on A) counts for nothing as it comes back, so A's new watch reads on
+// its own schedule alone, 10, 15, 30 and 60 s apart, nothing while the tab
+// is hidden and nothing once the card goes. Mutation: key a watch's round by
+// its step and Check now alone, and that look starts a second schedule.
+test("a look out across another watched step counts for nothing in the watch started again", async () => {
+  vi.useFakeTimers();
+  const twoReads = (a: "next" | "done", b: "next" | "waiting", version: number) => {
+    const base = watchPlan("next", "read");
+    return {
+      ...base,
+      version,
+      steps: [
+        base.steps[0]!,
+        { ...base.steps[1]!, id: "a", title: "Step A", state: a, reopenable: a === "done" },
+        { ...base.steps[1]!, id: "b", title: "Step B", state: b, reopenable: false },
+      ],
+    };
+  };
+  let now: AssistantPlanCard = twoReads("next", "waiting", 1);
+  // A's FIRST LOOK, the plan's second read, is out until the test answers it.
+  let release: (() => void) | null = null;
+  let sent = 0;
+  call.mockImplementation((route: string) => {
+    if (route === "POST /assistant/cards/{id}/plan/reopen") {
+      now = twoReads("next", "waiting", 3);
+      return Promise.resolve(now);
+    }
+    if (route !== "GET /assistant/cards/{id}/plan") return Promise.resolve(now);
+    const answer = now;
+    if (++sent !== 2) return Promise.resolve(answer);
+    return new Promise((resolve) => (release = () => resolve(answer)));
+  });
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const hidden = (yes: boolean) => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => (yes ? "hidden" : "visible"),
+    });
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+  };
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(twoReads("next", "waiting", 1), true);
+    await wait(0);
+    expect(sent).toBe(2);
+    // THE TAB'S READ DRAWS A DONE AND B CURRENT, whose first look is answered.
+    now = twoReads("done", "next", 2);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(0);
+    await wait(0);
+    expect(stateOfStep("Step B")).toBe("next");
+    expect(sent).toBe(4);
+    // DO IT AGAIN ON A: its watch starts again, its first look at once.
+    const fold = within(stepItem("Step A")).queryByRole("button", { name: /Step A/ });
+    if (fold?.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
+    fireEvent.click(within(stepItem("Step A")).getByRole("button", { name: "Do it again" }));
+    for (let i = 0; i < 5; i++) await wait(0);
+    expect(stateOfStep("Step A")).toBe("next");
+    expect(sent).toBe(5);
+    // A's LOOK FROM BEFORE B COMES BACK, and starts nothing.
+    await act(async () => release!());
+    await wait(0);
+    expect(sent).toBe(5);
+    const marks: number[] = [];
+    for (const ms of [10_000, 15_000, 30_000, 60_000]) {
+      await wait(ms);
+      marks.push(sent);
+    }
+    expect(marks).toEqual([6, 7, 8, 9]);
+    hidden(true);
+    await wait(240_000);
+    expect(sent).toBe(9);
+    hidden(false);
+    cleanup();
+    await wait(300_000);
+    expect(sent).toBe(9);
+  } finally {
+    Reflect.deleteProperty(document, "visibilityState");
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
 /** The setup plan the plan runner works, its key's hand-off under way. */
 const handOffNext = (): AssistantPlanCard => ({
   ...plan,
