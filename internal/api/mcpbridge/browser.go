@@ -41,11 +41,11 @@ type Browser interface {
 
 	// Poll answers the relay's poll q: the answer as it stands, and nil where
 	// it is answered now, else a channel closed when it moves, which
-	// [Browser.Answer] then answers; browser.ErrHoldUnread while the screen
-	// has not read who controls the browser, and browser.ErrScreenClosed once
-	// closed.
+	// [Browser.Answer] then answers for q; browser.ErrHoldUnread while the
+	// screen has not read who controls the browser, and
+	// browser.ErrScreenClosed once closed.
 	Poll(ctx context.Context, q browser.PollQuery) (browser.PollAnswer, <-chan struct{}, error)
-	Answer() (browser.PollAnswer, error)
+	Answer(q browser.PollQuery) (browser.PollAnswer, error)
 
 	// Close ends the screen with its opening, saying whether the opening's
 	// run is over for its box (runOver) rather than going on behind another
@@ -237,7 +237,7 @@ func (b *Bridge) pollBrowser(w http.ResponseWriter, r *http.Request, screen Brow
 		case <-r.Context().Done():
 			return
 		}
-		answer, err = screen.Answer()
+		answer, err = screen.Answer(q)
 	}
 	if errors.Is(err, browser.ErrHoldUnread) {
 		log.DebugContext(r.Context(), "mcp_bridge_browser_hold_unread",

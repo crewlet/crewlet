@@ -369,7 +369,7 @@ func TestTheBoxsScreenReachesTheHubOnlyWhileWatched(t *testing.T) {
 		if err = hub.Unwatch("node-a", 2); err != nil {
 			t.Fatal(err)
 		}
-		if a, err := hub.Answer(); err != nil || a.Level != 2 || a.Watch.On {
+		if a, err := hub.Answer(browser.PollQuery{}); err != nil || a.Level != 2 || a.Watch.On {
 			t.Fatalf("right after Unwatch the hub answers %+v (%v), want level 2 with nobody watching", a, err)
 		}
 		_, at = hub.next(t, "the relay's poll at the level that stopped its screen", at, polledAt(hub, 2))
@@ -507,7 +507,7 @@ func TestTheBoxsScreenReachesAPersonsStreamAcrossTheFleet(t *testing.T) {
 		// and its relay polls at the level that stopped its screen.
 		stream.Close()
 		followers.Close(t.Context())
-		answer, err := raw.Answer()
+		answer, err := raw.Answer(browser.PollQuery{})
 		if err != nil || answer.Watch.On {
 			t.Fatalf("once the follower of the closed stream ended the hub answers %+v (%v), want nobody "+
 				"watching", answer, err)
@@ -614,7 +614,7 @@ func (c *crossHolding) boxSays(t *testing.T, what string, epoch int64, phase bro
 // stated is the hold the hub answers its relay's polls with now.
 func (c *crossHolding) stated(t *testing.T) browser.Hold {
 	t.Helper()
-	answer, err := c.hub.Answer()
+	answer, err := c.hub.Answer(browser.PollQuery{})
 	if err != nil || answer.Hold == nil {
 		t.Fatalf("the hub answers %+v (%v), want a hold stated", answer, err)
 	}

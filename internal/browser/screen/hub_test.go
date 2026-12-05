@@ -468,7 +468,7 @@ func TestAHeldPollIsAnsweredWhenItsLevelMoves(t *testing.T) {
 		if !closedNow(moved) {
 			t.Fatal("the first lease left the held poll held")
 		}
-		if answer, err := h.Answer(); err != nil || answer.Level != 1 || !answer.Watch.On {
+		if answer, err := h.Answer(browser.PollQuery{}); err != nil || answer.Level != 1 || !answer.Watch.On {
 			t.Errorf("the answer once watched: %+v, %v; want level 1, watched", answer, err)
 		}
 		_, moved, err = h.Poll(t.Context(), browser.PollQuery{Hub: h.ID(), Level: 1})
@@ -484,7 +484,7 @@ func TestAHeldPollIsAnsweredWhenItsLevelMoves(t *testing.T) {
 		if !closedNow(moved) {
 			t.Fatal("the last lease's end left the held poll held")
 		}
-		if answer, err := h.Answer(); err != nil || answer.Level != 2 || answer.Watch.On {
+		if answer, err := h.Answer(browser.PollQuery{}); err != nil || answer.Level != 2 || answer.Watch.On {
 			t.Errorf("the answer once unwatched: %+v, %v; want level 2, not watched", answer, err)
 		}
 	})
@@ -507,7 +507,7 @@ func TestANodesOlderWatchOrUnwatchChangesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHub(t, job, NewLimits(nil))
 		watching := func() bool {
-			answer, err := h.Answer()
+			answer, err := h.Answer(browser.PollQuery{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -578,7 +578,7 @@ func TestOnlyOnePollOfAJobIsHeld(t *testing.T) {
 		if closedNow(second) {
 			t.Error("the second poll was answered by taking the first's place")
 		}
-		if answer, err := h.Answer(); err != nil || answer.Hub != h.ID() || answer.Level != 0 {
+		if answer, err := h.Answer(browser.PollQuery{}); err != nil || answer.Hub != h.ID() || answer.Level != 0 {
 			t.Errorf("the first poll's answer: %+v, %v; want the hub's, at level 0", answer, err)
 		}
 	})
@@ -625,7 +625,7 @@ func TestAWatchLeaseLapsesUnlessRenewed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHub(t, job, NewLimits(nil))
 		level := func() (int, bool) {
-			answer, err := h.Answer()
+			answer, err := h.Answer(browser.PollQuery{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -747,7 +747,7 @@ func TestAClosedHubAnswersItsHeldPollAndTakesNothing(t *testing.T) {
 		}
 		meta, body := frameOf(bootOf(1), 1)
 		_, _, pollErr := h.Poll(t.Context(), browser.PollQuery{})
-		_, answerErr := h.Answer()
+		_, answerErr := h.Answer(browser.PollQuery{})
 		for name, err := range map[string]error{
 			"a frame":    h.Frame(t.Context(), meta, readOf(body)),
 			"a state":    h.State(t.Context(), readOf(stateOf(bootOf(1), 1))),
@@ -852,7 +852,7 @@ func TestEachHubAnswersUnderAnIdOfItsOwn(t *testing.T) {
 			t.Errorf("a hub's id is %q, want 32 lower-case hex digits", id)
 		}
 	}
-	answer, err := a.Answer()
+	answer, err := a.Answer(browser.PollQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}

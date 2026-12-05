@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -88,16 +89,18 @@ type HubOptions struct {
 
 // JobControl is what a hub asks of its job's control of the browser, which
 // internal/browser/control's Job implements: what each poll's answer carries
-// of a person's hold, and what the box said of it. The hub calls it holding
-// its own lock; the control calls the hub back only through the wake Attach
-// hands it, from its own goroutines and timers, holding no lock of its own,
-// and never inside a call the hub made.
+// of a person's control, and what the box said of it. The hub calls it
+// holding its own lock; the control calls the hub back only through the wake
+// Attach hands it, from its own goroutines and timers, holding no lock of its
+// own, and never inside a call the hub made.
 type JobControl interface {
 	// Attach hands the control the hub's wake, which raises its level.
 	Attach(wake func())
-	// Poll is what a poll's answer carries of the hold, or
-	// browser.ErrHoldUnread until the control has read the job's lease.
-	Poll() (control.Poll, error)
+	// Poll is what a poll's answer carries of the hold and the commands past
+	// after, as many as fit room, the bytes the answer's bound leaves beside
+	// the hub's own fields; or browser.ErrHoldUnread until the control has
+	// read the job's lease.
+	Poll(after int64, room int) (control.Poll, error)
 	// Box hands the control the box's word on its hold, from a state taken.
 	Box(hold *browser.StateHold)
 	// Close ends the control with the hub, saying whether the run is over.
@@ -367,13 +370,17 @@ func (h *Hub) wasReplacedLocked(boot string) bool {
 }
 
 // Poll answers its relay's poll q: the answer as it stands, and nil where it
-// is answered now, q naming another hub or a level below the hub's. Else the
-// poll is held, and the channel closes when it moves: the level moved, a
-// newer poll took its place, or the hub closed; [Hub.Answer] is then its
-// answer. Every poll answers the one held before it at once, so one poll a
-// job is held. Until its job's control has read the lease, every poll is
-// held, whatever it names, and answered [browser.ErrHoldUnread] at its hold's
-// end. [browser.ErrScreenClosed] once the hub has closed.
+// is answered now, q naming another hub or a level below the hub's, or an
+// after its job's control holds commands past. A poll naming no after holds
+// no cursor to pass them with, as a relay that reads none names none ever, so
+// commands answer it only as the level moves: answered at once, such a relay
+// would ask again at once for as long as one waits. Else the poll is held,
+// and the channel closes when it moves: the level moved, a newer poll took
+// its place, or the hub closed; [Hub.Answer] is then its answer. Every poll
+// answers the one held before it at once, so one poll a job is held. Until
+// its job's control has read the lease, every poll is held, whatever it
+// names, and answered [browser.ErrHoldUnread] at its hold's end.
+// [browser.ErrScreenClosed] once the hub has closed.
 func (h *Hub) Poll(ctx context.Context, q browser.PollQuery) (browser.PollAnswer, <-chan struct{}, error) {
 	h.hear(ctx)
 	h.mu.Lock()
@@ -385,47 +392,69 @@ func (h *Hub) Poll(ctx context.Context, q browser.PollQuery) (browser.PollAnswer
 		close(h.held)
 		h.held = nil
 	}
-	answer, err := h.answerLocked()
-	if err == nil && (q.Hub != h.id || q.Level < h.level) {
+	answer, err := h.answerLocked(q)
+	if err == nil && (q.Hub != h.id || q.Level < h.level || q.NamesAfter && len(answer.Commands) > 0) {
 		return answer, nil, nil
 	}
 	h.held = make(chan struct{})
 	return answer, h.held, nil
 }
 
-// Answer is the hub's answer to a poll as it stands now, for one whose hold
-// ended or moved; [browser.ErrHoldUnread] while its job's control has not
-// read the lease, and [browser.ErrScreenClosed] once the hub has closed.
-func (h *Hub) Answer() (browser.PollAnswer, error) {
+// Answer is the hub's answer to the poll q as it stands now, for one whose
+// hold ended or moved; [browser.ErrHoldUnread] while its job's control has
+// not read the lease, and [browser.ErrScreenClosed] once the hub has closed.
+func (h *Hub) Answer(q browser.PollQuery) (browser.PollAnswer, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
 		return browser.PollAnswer{}, browser.ErrScreenClosed
 	}
-	return h.answerLocked()
+	return h.answerLocked(q)
 }
 
-// answerLocked is a poll's answer as the hub stands, every field set, its hold
-// its job's control's and its list of commands empty, none yet queued; under
+// answerLocked is the poll q's answer as the hub stands, every field set; its
+// hold, commands and cursor its job's control's, handed q's after, read as 0
+// where q names another hub, since only this hub's cursor passes its
+// commands, and the room the answer's bound leaves beside the hub's own
+// fields; or no hold, no commands and a cursor of 0 with no control. Under
 // mu. The rate, the most frames a second a watched box sends, is set whether
 // or not anybody watches, since it says how fast, never whether.
-func (h *Hub) answerLocked() (browser.PollAnswer, error) {
+func (h *Hub) answerLocked(q browser.PollQuery) (browser.PollAnswer, error) {
 	answer := browser.PollAnswer{V: browser.WireVersion, Hub: h.id, Level: h.level,
 		Watch: browser.Watch{On: len(h.leases) > 0, FPS: browser.WatchFPS}, Commands: []browser.Command{}}
 	if h.control == nil {
 		return answer, nil
 	}
-	held, err := h.control.Poll()
+	after := q.After
+	if q.Hub != h.id {
+		after = 0
+	}
+	held, err := h.control.Poll(after, roomBeside(answer))
 	if err != nil {
 		return browser.PollAnswer{}, err
 	}
-	answer.Hold = held.Hold
+	answer.Hold, answer.Cursor, answer.Commands = held.Hold, held.Cursor, held.Commands
 	return answer, nil
 }
 
-// controlMoved is the wake a hub hands its job's control, called when the hold
-// a poll reads moved: the level rises, answering the held poll, and the sender
-// is woken. Nothing once the hub has closed.
+// roomBeside is the bytes browser.MaxPollAnswerBytes leaves beside a's own
+// fields, a carrying no hold, a cursor of 0 and no commands: what the hold,
+// the cursor and the commands its job's control adds may take, as
+// encoding/json writes the answer. A PollAnswer of strings and numbers always
+// encodes; one that would not leaves no room, its control's first command
+// still carried.
+func roomBeside(a browser.PollAnswer) int {
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return 0
+	}
+	return browser.MaxPollAnswerBytes - len(raw)
+}
+
+// controlMoved is the wake a hub hands its job's control, called when what a
+// poll's answer carries of a person's control moved, its hold or a command
+// queued: the level rises, answering the held poll, and the sender is woken.
+// Nothing once the hub has closed.
 func (h *Hub) controlMoved() {
 	h.mu.Lock()
 	defer h.mu.Unlock()

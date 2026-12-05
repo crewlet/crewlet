@@ -139,7 +139,7 @@ func answerSealed[Q signedask.Request](t *testing.T, s *viewServer, sealed []byt
 // watched is whether h's answer to its relay says somebody watches.
 func watched(t *testing.T, h *Hub) bool {
 	t.Helper()
-	a, err := h.Answer()
+	a, err := h.Answer(browser.PollQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func watched(t *testing.T, h *Hub) bool {
 // levelOf is h's poll level: it moves only as the screen turns on or off.
 func levelOf(t *testing.T, h *Hub) int {
 	t.Helper()
-	answer, err := h.Answer()
+	answer, err := h.Answer(browser.PollQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -152,8 +152,10 @@ func (f *fakeScreen) Poll(context.Context, browser.PollQuery) (browser.PollAnswe
 	return f.answers, nil, f.take()
 }
 
-func (f *fakeScreen) Answer() (browser.PollAnswer, error) { return f.answers, f.take() }
-func (f *fakeScreen) Close(bool)                          {}
+func (f *fakeScreen) Answer(browser.PollQuery) (browser.PollAnswer, error) {
+	return f.answers, f.take()
+}
+func (f *fakeScreen) Close(bool) {}
 
 // browserFixture is a bridge serving one run whose session holds a browser
 // screen, on every route of the bridge's.
@@ -671,20 +673,22 @@ func TestAnOpeningsEndTellsItsBrowserWhetherTheRunIsOver(t *testing.T) {
 // controls it, and never does.
 type unreadControl struct{}
 
-func (unreadControl) Attach(func())               { /* it never wakes the hub */ }
-func (unreadControl) Poll() (control.Poll, error) { return control.Poll{}, browser.ErrHoldUnread }
-func (unreadControl) Box(*browser.StateHold)      { /* it counts nothing of the box */ }
-func (unreadControl) Close(bool)                  { /* it holds nothing to end */ }
+func (unreadControl) Attach(func())          { /* it never wakes the hub */ }
+func (unreadControl) Box(*browser.StateHold) { /* it counts nothing of the box */ }
+func (unreadControl) Close(bool)             { /* it holds nothing to end */ }
+func (unreadControl) Poll(int64, int) (control.Poll, error) {
+	return control.Poll{}, browser.ErrHoldUnread
+}
 
 // heldControl is a job's control of its browser that read a person's hold on
 // it, which every poll's answer states and which never moves.
 type heldControl struct{}
 
 func (heldControl) Attach(func()) { /* the hold never moves */ }
-func (heldControl) Poll() (control.Poll, error) {
+func (heldControl) Poll(int64, int) (control.Poll, error) {
 	return control.Poll{Hold: &browser.Hold{Job: browserJob, Epoch: 1, TTLMS: 30_000,
 		Refusal: "A person holds the browser.", Cut: "A person took the browser.",
-		Lost: "A person held the browser."}}, nil
+		Lost: "A person held the browser."}, Commands: []browser.Command{}}, nil
 }
 func (heldControl) Box(*browser.StateHold) { /* it counts nothing of the box */ }
 func (heldControl) Close(bool)             { /* it holds nothing to end */ }
