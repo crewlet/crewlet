@@ -1638,6 +1638,15 @@ export function Plan({
     flush();
   }, [phase, flush]);
 
+  /**
+   * Whether another tab or window of the person's took the act of `s`, the
+   * step under way, in its round: a press here is what picks it up. Read off
+   * the claim the plan drawn carries, never off this view's runner, which
+   * records that claim only once no answer holds its act back ([actKey]).
+   */
+  const tookElsewhere = (s: AssistantPlanStep): boolean =>
+    oneShot !== null && claimedOn(s, oneShot) && claimedElsewhere(s);
+
   /** What the runner shows on step `s`, where it works it. */
   const runnerOf = (s: AssistantPlanStep): StepRunner | undefined => {
     // A CHANGE THE RUNNER PREPARED OR FILLED is the person's to approve, with
@@ -1663,6 +1672,7 @@ export function Plan({
       oneShot?.kind === "ask" && oneShot.about === "missing" && inReach(s)
         ? ({ kind: "browser", again: oneShot.after } as const)
         : oneShot;
+    const elsewhere = tookElsewhere(s);
     return {
       act,
       // A RUN'S SETTLING IS SAID IN ITS BLOCK, which says how it ended.
@@ -1672,7 +1682,7 @@ export function Plan({
       failed,
       held: waits(s) || sawMarkOn(plan.plan_id, s.id),
       changed: waits(s) ? changedAfter(plan, s.id) : undefined,
-      elsewhere: oneShot !== null && claimedOn(s, oneShot) && claimedElsewhere(s),
+      elsewhere,
       // A PRESS PICKS THE STEP UP where nothing is about to: a step held for
       // it, a key's save no press in this page view armed, a step another
       // view claimed, after a refusal, or a round that already ran it.
@@ -1680,7 +1690,9 @@ export function Plan({
         oneShot &&
         again &&
         idle &&
-        (!mayRun(plan.plan_id, s.id, waits(s), leaseRound(oneShot), needsPress(oneShot)) || failed)
+        (elsewhere ||
+          failed ||
+          !mayRun(plan.plan_id, s.id, waits(s), leaseRound(oneShot), needsPress(oneShot)))
           ? {
               label:
                 failed || undone || again !== oneShot
@@ -1694,17 +1706,15 @@ export function Plan({
 
   /**
    * The Continue on change step `s` whose Prepare or Do it another tab or
-   * window of the person's took, where a press is what picks it up, as on a
-   * runner's step; undefined otherwise. A change draws no runner ([runnerOf]),
-   * so its own step says so, with Continue in place of its own press.
+   * window of the person's took ([tookElsewhere]), as on a runner's step;
+   * undefined otherwise. A change draws no runner ([runnerOf]), so its own
+   * step says so, with Continue in place of its own press.
    */
   const elsewhereOf = (s: AssistantPlanStep): (() => void) | undefined =>
     s.id === current?.id &&
     (oneShot?.kind === "prepare" || oneShot?.kind === "fill") &&
     idle &&
-    claimedOn(s, oneShot) &&
-    claimedElsewhere(s) &&
-    !mayRun(plan.plan_id, s.id, waits(s), leaseRound(oneShot), needsPress(oneShot))
+    tookElsewhere(s)
       ? () => resume(s, oneShot)
       : undefined;
 

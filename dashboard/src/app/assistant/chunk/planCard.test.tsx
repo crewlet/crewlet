@@ -14,6 +14,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { engineJson } from "~/test/engineAnswer.ts";
 import type { SendRefusal, TurnView } from "./turn.ts";
 import type {
+  AssistantBrowserRequest,
   AssistantCardEvent,
   AssistantPlanAct,
   AssistantPlanCard,
@@ -21,6 +22,7 @@ import type {
   AssistantPlanStepRequest,
   AssistantProposalCard,
   AssistantStepEvent,
+  AssistantTurnBrowser,
 } from "~/contract/assistant.ts";
 
 const { call, turnDone, holding } = vi.hoisted(() => ({
@@ -5914,8 +5916,9 @@ const ENGINE_ACTS: ReadonlySet<string> = new Set([
 /**
  * The engine's plan, arbitrating each step's claim as the engine does: an act
  * it does not know is refused, and one claim of an act in its round stands
- * until the person's press clears it. Its refusals carry the engine's mark,
- * as a stub playing the engine must (`test/engineAnswer.ts`).
+ * until the person's press clears it, which the plan counts (`plan.Press`).
+ * Its refusals carry the engine's mark, as a stub playing the engine must
+ * (`test/engineAnswer.ts`).
  */
 function leaseEngine(
   start: AssistantPlanCard,
@@ -5970,7 +5973,9 @@ function leaseEngine(
       setClaim(body.step, undefined);
       now = {
         ...now,
-        steps: now.steps.map((s) => (s.id === body.step ? { ...s, awaits_press: undefined } : s)),
+        steps: now.steps.map((s) =>
+          s.id === body.step ? { ...s, awaits_press: undefined, presses: (s.presses ?? 0) + 1 } : s,
+        ),
       };
     }
     now = moved(route, body) ?? now;
@@ -6449,55 +6454,112 @@ const fillNext = (): AssistantPlanCard => ({
   steps: browserPlan.steps.map((s) => (s.id === "enabled" ? { ...s, state: "next" as const } : s)),
 });
 
-// ANOTHER TAB'S CLAIM ON A CHANGE IS SAID ON ITS STEP (ADR-0186): a change
-// draws no runner, so a second tab refused its claim of the step's Prepare or
-// Do it reads the claim and says on the step that it was started in another
-// tab, with Continue in place of the step's own press, which takes it here.
-// Mutation: say it on a runner's step alone, and the change step offers its
-// own press with nothing said.
-test.each([
+/** SRE's goal running, its invite's second run refuted by a read since: the runner asks about it. */
+const askNext = (): AssistantPlanCard => ({ ...refutedSeat(2, "auto"), proceeded: 1 });
+
+/** The steps another tab takes: a goal's Prepare, a setup form's Do it, and a runner's question. */
+const takenSteps = [
   {
     act: "prepare",
     card: prepareNext,
     step: "cap",
     title: "Cap the release agent",
     own: "Prepare",
+    press: "Continue",
+    takes: "prepare",
+    starts: "askForPlan",
+    asked: { act: "prepare" },
   },
-  { act: "fill", card: fillNext, step: "enabled", title: "Turn Google Play on", own: "Do it" },
-] as const)(
-  "another tab's claim on a change step's $act is said on it, with Continue to start it here",
-  async ({ act: kind, card, step, title, own }) => {
-    const engine = leaseEngine(card());
-    installDesktop(["browser.begin"]);
-    const askForPlan = vi.fn(async (): Promise<SendRefusal | null> => null);
-    const using = { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on;
-    try {
-      draw(card(), { using });
-      await waitFor(() => expect(askForPlan).toHaveBeenCalledOnce());
+  {
+    act: "fill",
+    card: fillNext,
+    step: "enabled",
+    title: "Turn Google Play on",
+    own: "Do it",
+    press: "Continue",
+    takes: "fill",
+    starts: "askForPlan",
+    asked: { act: "fill" },
+  },
+  {
+    act: "missing",
+    card: askNext,
+    step: SEAT_INVITE,
+    title: "Invite SRE's own account",
+    own: undefined,
+    press: "Try again",
+    takes: "browser",
+    starts: "askInBrowser",
+    asked: { scope_id: SCOPE },
+  },
+] as const;
 
-      // ANOTHER TAB, with its own id, drawn on the plan as it was before.
+// ANOTHER TAB'S CLAIM ON A STEP IS SAID ON IT, HOWEVER IT ARRIVES (ADR-0186):
+// a second tab says on the step that it was started in another tab, with
+// the press that takes it here (on a change, in place of its own Prepare or
+// Do it), whether it was refused the claim itself or read it while the first
+// tab's answer runs, when its own runner waits its turn and records nothing.
+// Mutation: say it only once this view's runner recorded the claim, or on a
+// runner's step alone, and the step offers its own press, or none.
+test.each(
+  takenSteps.flatMap((row) => [
+    { ...row, order: "was refused its own claim", answerRuns: false },
+    { ...row, order: "read the claim while that tab's answer runs", answerRuns: true },
+  ]),
+)(
+  "another tab's claim on a step's $act is said on it, with $press, where this tab $order",
+  async ({ card, step, title, own, press, takes, starts, asked, answerRuns }) => {
+    const engine = leaseEngine(card());
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
+            status: 200,
+          }),
+      ),
+    );
+    installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+    const browse = () =>
+      vi.fn(
+        async (_: AssistantBrowserRequest, __: AssistantTurnBrowser): Promise<SendRefusal | null> =>
+          null,
+      );
+    const first = { ...handlers(), askInBrowser: browse() };
+    const here = { ...handlers(), askInBrowser: browse() };
+    try {
+      draw(card(), { using: first as typeof on });
+      await waitFor(() => expect(first.askForPlan).toHaveBeenCalledOnce());
+
+      // ANOTHER TAB, with its own id: drawn on the plan as it was before the
+      // first tab's claim, or on that claim once the first tab's question is
+      // under way, which the session says as an answer the conversation holds.
+      if (answerRuns) holdAnswer(true);
       cleanup();
       resetRunnerForTest();
       resetLeaseForTest();
-      draw(card(), { using });
+      draw(answerRuns ? engine.now() : card(), { using: here as typeof on });
       const item = () => stepItem(title);
       expect(
-        await within(item()).findByText(
-          "Ask Crewlet started this step in another tab or window. Press Continue to start it here instead.",
-        ),
+        await within(item()).findByText(/Ask Crewlet started this step in another tab or window/),
       ).toBeTruthy();
-      expect(within(item()).queryByRole("button", { name: own })).toBeNull();
-      expect(engine.claims()).toHaveLength(2);
-      expect(askForPlan).toHaveBeenCalledOnce();
+      expect(within(item()).getByRole("button", { name: press })).toBeTruthy();
+      if (own) expect(within(item()).queryByRole("button", { name: own })).toBeNull();
+      expect(engine.claims()).toHaveLength(answerRuns ? 1 : 2);
+      expect(here.askForPlan).not.toHaveBeenCalled();
+      expect(here.askInBrowser).not.toHaveBeenCalled();
 
-      fireEvent.click(within(item()).getByRole("button", { name: "Continue" }));
-      await waitFor(() => expect(askForPlan).toHaveBeenCalledTimes(2));
-      expect(askForPlan).toHaveBeenLastCalledWith({ card_id: "plan-1", step, act: kind });
-      const [first, , here] = engine.claims();
-      expect(here).toMatchObject({ step, act: kind });
-      expect(here!.tab).not.toBe(first!.tab);
+      // THE FIRST TAB'S ANSWER ENDS, and the press takes the act here.
+      await act(async () => holdAnswer(false));
+      fireEvent.click(within(item()).getByRole("button", { name: press }));
+      await waitFor(() => expect(here[starts]).toHaveBeenCalledOnce());
+      expect(here[starts].mock.calls[0]![0]).toMatchObject({ card_id: "plan-1", step, ...asked });
+      const claims = engine.claims();
+      expect(claims.at(-1)).toMatchObject({ step, act: takes });
+      expect(claims.at(-1)!.tab).not.toBe(claims[0]!.tab);
     } finally {
       removeDesktop();
+      vi.unstubAllGlobals();
     }
   },
 );
