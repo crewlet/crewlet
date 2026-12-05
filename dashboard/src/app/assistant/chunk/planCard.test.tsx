@@ -1600,6 +1600,79 @@ test("a check before a run refused says why only while that check is the step's 
   }
 });
 
+// A CHECK'S REFUSAL ENDS THE SAME WHICHEVER CAME BACK FIRST, it or a later
+// read that moved its step on: this view's check before a run, refused with
+// no wait before or after the plan the card reads finds the step on its way
+// at the vendor (another tab's check), says nothing while the step is
+// watched, nor once the check is the step's act again, which then offers
+// Continue. Mutation: keep a refusal whenever it comes back, or weigh it by
+// when it came back, and the refusal after the read is said with Try again.
+test.each(["before", "after"] as const)(
+  "a check before a run refused %s a later read moved its step on ends saying nothing",
+  async (order) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const reader = (patch: Partial<AssistantPlanStep>): AssistantPlanCard => ({
+      ...browserPlan,
+      mode: "auto",
+      proceeded: 1,
+      steps: browserPlan.steps.map((s) =>
+        s.id === "reader" ? { ...s, watch: "check" as const, ...patch } : s,
+      ),
+    });
+    let now = reader({});
+    let checks = 0;
+    let refuse: (err: unknown) => void = () => {};
+    call.mockImplementation(async (route: string) => {
+      if (route === "POST /assistant/cards/{id}/plan/check" && ++checks === 1) {
+        if (order === "before") throw await engineRefusal(NO_CHECK);
+        return new Promise((_, reject) => {
+          refuse = reject;
+        });
+      }
+      return now;
+    });
+    const step = () => stepItem("Invite the company reader");
+    const says = () => ({
+      words: within(step()).queryByText(NO_CHECK) !== null,
+      checksAgain: within(step()).queryByText(CHECKS_AGAIN) !== null,
+      tryAgain: within(step()).queryByRole("button", { name: "Try again" }) !== null,
+      cont: within(step()).queryByRole("button", { name: "Continue" }) !== null,
+    });
+    const focus = async () => {
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(700);
+    };
+    installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+    try {
+      drawOpen(now, true);
+      await wait(700);
+      expect(checks).toBe(1);
+      // ANOTHER TAB'S CHECK FOUND THE STEP ON ITS WAY at the vendor: watched.
+      now = reader({ check: { outcome: "pending", said: "", at: new Date().toISOString() } });
+      await focus();
+      await wait(10_000);
+      expect(checks).toBeGreaterThan(2);
+      const watched = { words: false, checksAgain: true, tryAgain: false, cont: false };
+      expect(says()).toEqual(watched);
+      // THIS VIEW'S CHECK IS REFUSED only now, where it was still out.
+      refuse(await engineRefusal(NO_CHECK));
+      await wait(700);
+      expect(says()).toEqual(watched);
+      // THE CHECK IS THE STEP'S ACT AGAIN, the reading on the plan a minute old.
+      now = reader({
+        state: "failed",
+        check: { outcome: "missing", said: "", at: new Date(Date.now() - 60_000).toISOString() },
+      });
+      await focus();
+      expect(says()).toEqual({ words: false, checksAgain: false, tryAgain: false, cont: true });
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
 // A RUN'S CLAIM ON THE PLAN IS A CHECK THAT LET IT START, whichever view
 // checked: once this view's own check before the run was refused, another
 // tab's check and the run it claimed are read here as that run, within the
@@ -2466,6 +2539,75 @@ test("a browser step the person declined in the app waits with Try again", async
     removeDesktop();
   }
 });
+
+// AN APP'S QUESTION DECLINED ENDS THE SAME WHICHEVER CAME BACK FIRST, it or a
+// later read that moved its step on: a browser step's question declined in
+// the app before or after the plan the card reads finds the step done
+// (another tab ran it) is not said once Ask Crewlet makes the step current
+// again, which then waits for Continue and asks the app nothing. Mutation:
+// keep a refusal whenever it comes back, or weigh it by when it came back,
+// and the question declined after the read is said again with Try again.
+test.each(["before", "after"] as const)(
+  "a browser step's question declined %s a later read moved it on is not said once it comes back",
+  async (order) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const reader = (patch: Partial<AssistantPlanStep>): AssistantPlanCard => ({
+      ...browserPlan,
+      mode: "auto",
+      proceeded: 1,
+      steps: browserPlan.steps.map((s) => (s.id === "reader" ? { ...s, ...patch } : s)),
+    });
+    let now = reader({});
+    call.mockImplementation(async () => now);
+    let decline = () => {};
+    const app = installDesktop(["browser.begin"], (method) =>
+      method === "browser.begin"
+        ? new Promise((_, reject) => {
+            decline = () => reject({ name: "CrewletDesktopError", code: "denied", message: "No." });
+          })
+        : {},
+    );
+    const declined = "You did not let Crewlet work in your browser, so nothing was started.";
+    const focus = async () => {
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(700);
+    };
+    try {
+      drawOpen(now, true);
+      await wait(700);
+      const asks = () => app.invoke.mock.calls.filter(([m]) => m === "browser.begin").length;
+      expect(asks()).toBe(1);
+      if (order === "before") {
+        decline();
+        await wait(700);
+        expect(screen.getByText(declined)).toBeTruthy();
+      }
+      // ANOTHER TAB RAN THE STEP, and the plan the card reads holds it done.
+      now = reader({
+        state: "done",
+        run: { turn_id: "t-other", outcome: "done", said: "Invited.", at: "", attempt: 1 },
+      });
+      await focus();
+      if (order === "after") {
+        decline();
+        await wait(700);
+      }
+      expect(screen.queryByText(declined)).toBeNull();
+      // ASK CREWLET MAKES THE STEP CURRENT AGAIN, held for the person's press.
+      now = reader({ awaits_press: true });
+      await focus();
+      const step = stepItem("Invite the company reader");
+      expect(within(step).queryByText(declined)).toBeNull();
+      expect(within(step).queryByRole("button", { name: "Try again" })).toBeNull();
+      expect(within(step).getByRole("button", { name: "Continue" })).toBeTruthy();
+      expect(asks()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
 
 /** A goal plan whose check step, watched by `how`, follows a done outside step, in `mode`. */
 function watchPlan(

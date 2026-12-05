@@ -335,7 +335,7 @@ test("a step's action runs once, and again only at a press of the person's for t
   expect(claim("p1", "s", false)).toBe(true);
   expect(claim("p1", "s", false)).toBe(false);
   expect(claim("p1", "t", false)).toBe(true);
-  noteFailed("p1", "t", "", "You did not confirm it’s you, so the key was not saved.");
+  noteFailed("p1", "t", "", nextSend(), "You did not confirm it’s you, so the key was not saved.");
   arm("p1", { own: ["t"] });
   expect(failedOf("p1", "t", "")).toBeUndefined();
   expect(claim("p1", "t", false)).toBe(true);
@@ -384,14 +384,14 @@ test("a read refused with no wait holds its step's watch until a read sent after
   readRefused("p1", "s", nextSend(), { due: 5_000 });
   expect(readHeldOn("p1", "s")).toBe(false);
   expect(holdOf("p1", "s")).toBeUndefined();
-  noteFailed("p1", "s", "", "An act's words.");
+  noteFailed("p1", "s", "", nextSend(), "An act's words.");
   readRefused("p1", "s", nextSend(), { due: 5_000 });
   expect(failedOf("p1", "s", "")).toBe("An act's words.");
   expect(readHeldOn("p1", "s")).toBe(false);
   // OTHER WORDS, AND A PRESS OR A CLAIM TAKING THEM BACK, leave the hold;
   // a new page view forgets it.
   readRefused("p1", "s", nextSend(), { said: "Held." });
-  noteFailed("p1", "s", "", "Other words.");
+  noteFailed("p1", "s", "", nextSend(), "Other words.");
   noteReread("p1", "s", "The vendor's words.");
   expect(readHeldOn("p1", "s")).toBe(true);
   expect(holdOf("p1", "s")).toBe("Held.");
@@ -399,7 +399,7 @@ test("a read refused with no wait holds its step's watch until a read sent after
   expect(failedOf("p1", "s", "")).toBeUndefined();
   expect(rereadFailedOf("p1", "s")).toBeUndefined();
   expect(holdOf("p1", "s")).toBe("Held.");
-  noteFailed("p1", "s", "", "Other words.");
+  noteFailed("p1", "s", "", nextSend(), "Other words.");
   noteReread("p1", "s", "The vendor's words.");
   expect(claim("p1", "s", false)).toBe(true);
   expect(failedOf("p1", "s", "")).toBeUndefined();
@@ -493,9 +493,9 @@ test("a wait times a look sent with its read or before it, until a later read is
 // the hold at the re-read's refusal, or clear another's words at its answer,
 // and this fails.
 test("only an act's own words are its refusal, and a vendor re-read's never take a hold", () => {
-  noteFailed("p1", "s", "", "An act's words.");
+  noteFailed("p1", "s", "", nextSend(), "An act's words.");
   expect(failedOf("p1", "s", "")).toBe("An act's words.");
-  noteFailed("p1", "s", "", null);
+  noteFailed("p1", "s", "", nextSend(), null);
   noteReread("p1", "s", "Something in front of the engine answered 409.");
   expect(rereadFailedOf("p1", "s")).toBe("Something in front of the engine answered 409.");
   expect(failedOf("p1", "s", "")).toBeUndefined();
@@ -515,7 +515,7 @@ test("only an act's own words are its refusal, and a vendor re-read's never take
   noteReread("p1", "s", null);
   expect(readHeldOn("p1", "s")).toBe(true);
   expect(holdOf("p1", "s")).toBe("This node cannot read the plan now.");
-  noteFailed("p1", "s", "", "An act's words.");
+  noteFailed("p1", "s", "", nextSend(), "An act's words.");
   noteReread("p1", "s", null);
   expect(failedOf("p1", "s", "")).toBe("An act's words.");
   expect(holdOf("p1", "s")).toBe("This node cannot read the plan now.");
@@ -530,7 +530,7 @@ test("only an act's own words are its refusal, and a vendor re-read's never take
 // or keep one past the step's act moving on, and this fails.
 test("an act's refusal is read for its own act alone, and goes once the step's act moves on", () => {
   const [check, browser] = ["check", "browser\u0000"];
-  noteFailed("p1", "s", check, "This node cannot record a check now.");
+  noteFailed("p1", "s", check, nextSend(), "This node cannot record a check now.");
   expect(failedOf("p1", "s", check)).toBe("This node cannot record a check now.");
   expect(failedOf("p1", "s", browser)).toBeUndefined();
   sawAct("p1", "s", check);
@@ -541,27 +541,70 @@ test("an act's refusal is read for its own act alone, and goes once the step's a
   sawAct("p1", "s", check);
   expect(failedOf("p1", "s", check)).toBeUndefined();
   // AN ACT A PRESS RAN AHEAD of the plan drawn, refused: said once it is drawn.
-  noteFailed("p1", "s", browser, "You did not let Crewlet work in your browser.");
+  noteFailed("p1", "s", browser, nextSend(), "You did not let Crewlet work in your browser.");
   expect(failedOf("p1", "s", browser)).toBe("You did not let Crewlet work in your browser.");
   sawAct("p1", "s", browser);
   expect(failedOf("p1", "s", browser)).toBe("You did not let Crewlet work in your browser.");
   // ANOTHER STEP UNDER WAY, or none: the first step's goes.
   sawAct("p1", "t", "fill\u0000");
   expect(failedOf("p1", "s", browser)).toBeUndefined();
-  noteFailed("p1", "t", "fill\u0000", "Ask Crewlet is busy.");
+  noteFailed("p1", "t", "fill\u0000", nextSend(), "Ask Crewlet is busy.");
   sawAct("p1", null, null);
   expect(failedOf("p1", "t", "fill\u0000")).toBeUndefined();
   // A PRESS, OR A CLAIM, takes back every round's words.
-  noteFailed("p1", "t", "fill\u0000", "Ask Crewlet is busy.");
-  noteFailed("p1", "t", "prepare\u0000", "Ask Crewlet is busy.");
+  noteFailed("p1", "t", "fill\u0000", nextSend(), "Ask Crewlet is busy.");
+  noteFailed("p1", "t", "prepare\u0000", nextSend(), "Ask Crewlet is busy.");
   arm("p1", { own: ["t"] });
   expect(failedOf("p1", "t", "fill\u0000")).toBeUndefined();
   expect(failedOf("p1", "t", "prepare\u0000")).toBeUndefined();
-  noteFailed("p1", "t", "fill\u0000", "Ask Crewlet is busy.");
-  noteFailed("p1", "t", "prepare\u0000", "Ask Crewlet is busy.");
+  noteFailed("p1", "t", "fill\u0000", nextSend(), "Ask Crewlet is busy.");
+  noteFailed("p1", "t", "prepare\u0000", nextSend(), "Ask Crewlet is busy.");
   expect(claim("p1", "t", false, "fill\u0000")).toBe(true);
   expect(failedOf("p1", "t", "fill\u0000")).toBeUndefined();
   expect(failedOf("p1", "t", "prepare\u0000")).toBeUndefined();
+});
+
+// AN ACT'S REFUSAL IS WEIGHED BY WHEN THE ACT BEGAN, WHENEVER IT COMES BACK:
+// one of an act the plan as drawn has moved on from since, away and back or
+// to another act, is not kept, nor said once the step's act comes back; one
+// of the act drawn all along is kept; and one of an act a press ran ahead of
+// the plan drawn is kept as the plan then draws it, and not once the plan
+// drew another first. Mutation: keep a refusal whenever it comes back, weigh
+// it by when it came back or by the last move alone, or drop one a press ran
+// ahead of the plan, and this fails.
+test("an act's refusal that comes back after its step's act moved on is not kept", () => {
+  const [check, browser, missing] = ["check", "browser\u0000t1", "missing\u0000t1"];
+  const [noCheck, declined] = ["This node cannot record a check now.", "You declined it."];
+  rearm("p1");
+  sawAct("p1", "s", check);
+  // AWAY AND BACK before the refusal came back.
+  const checked = nextSend();
+  sawAct("p1", "s", null);
+  sawAct("p1", "s", check);
+  noteFailed("p1", "s", check, checked, noCheck);
+  expect(failedOf("p1", "s", check)).toBeUndefined();
+  // MOVED ON to another act: not kept, nor said once the act comes back.
+  const again = nextSend();
+  sawAct("p1", "s", null);
+  noteFailed("p1", "s", check, again, noCheck);
+  sawAct("p1", "s", check);
+  expect(failedOf("p1", "s", check)).toBeUndefined();
+  // THE ACT DRAWN ALL ALONG.
+  noteFailed("p1", "s", check, nextSend(), noCheck);
+  expect(failedOf("p1", "s", check)).toBe(noCheck);
+  // A PRESS RAN AHEAD of the plan drawn: kept as the plan draws its act...
+  sawAct("p1", "s", missing);
+  const pressed = nextSend();
+  sawAct("p1", "s", browser);
+  noteFailed("p1", "s", browser, pressed, declined);
+  expect(failedOf("p1", "s", browser)).toBe(declined);
+  // ...and not once the plan drew another first.
+  sawAct("p1", "s", missing);
+  const ahead = nextSend();
+  sawAct("p1", "s", null);
+  noteFailed("p1", "s", browser, ahead, declined);
+  sawAct("p1", "s", browser);
+  expect(failedOf("p1", "s", browser)).toBeUndefined();
 });
 
 // A CHECK THE ENGINE REFUSED, WHICH ENDED A STEP'S WATCH, IS THE WATCH'S OWN
@@ -574,7 +617,7 @@ test("a check that ended a watch is no refusal of the act, and stands until a lo
   noteStopped("p1", watch, "This node cannot record a check now.");
   expect(stoppedOf("p1", watch)).toBe("This node cannot record a check now.");
   expect(failedOf("p1", "s", "")).toBeUndefined();
-  noteFailed("p1", "s", "", "An act's words.");
+  noteFailed("p1", "s", "", nextSend(), "An act's words.");
   arm("p1", { own: ["s"] });
   expect(failedOf("p1", "s", "")).toBeUndefined();
   expect(claim("p1", "s", false)).toBe(true);

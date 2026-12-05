@@ -475,6 +475,13 @@ interface Runs {
   seen: Set<string> | null;
   /** Why a step's act did not finish, by [ranKey] of the step and its act's round ([noteFailed]). */
   failed: Map<string, string>;
+  /**
+   * The act the plan as drawn gives the step under way, by [ranKey] (its
+   * round "" for no one-shot, null for no step), and the places in the send
+   * order of its last two moves, 0 before one ([sawAct]): what a refusal
+   * that comes back late is weighed by ([noteFailed]).
+   */
+  act: { drawn: string | null; moved: number; before: number };
   /** Why the engine refused the check that ended a watch, by [watchKey] ([noteStopped]). */
   stops: Map<string, string>;
   /** Why the vendor re-read of a step's agent did not finish, by step ([noteReread]). */
@@ -537,6 +544,7 @@ function runsOf(plan: string): Runs {
       marked: new Set(),
       seen: null,
       failed: new Map(),
+      act: { drawn: null, moved: 0, before: 0 },
       stops: new Map(),
       reread: new Map(),
       refusals: new Map(),
@@ -781,13 +789,26 @@ export function checkedHere(plan: string, step: string): boolean {
 }
 
 /**
- * Say why `step`'s act of `round` (`leaseRound` in `planLease.ts`) did not
- * finish; null clears it.
+ * Say why `step`'s act of `round` (`leaseRound` in `planLease.ts`), begun at
+ * `at` in the send order ([nextSend]), did not finish; null clears it.
+ * WEIGHED BY WHEN THE ACT BEGAN, whenever it comes back ([sawAct]): the
+ * refusal of an act the plan as drawn has since moved the step under way on
+ * from, to another act or away and back, is not kept, so none comes back
+ * with its act; that of an act a press ran ahead of the plan drawn is kept
+ * until the plan moves the step to another act, and said once it draws it.
  */
-export function noteFailed(plan: string, step: string, round: string, said: string | null): void {
+export function noteFailed(
+  plan: string,
+  step: string,
+  round: string,
+  at: number,
+  said: string | null,
+): void {
   const r = runsOf(plan);
-  if (said === null) r.failed.delete(ranKey(step, round));
-  else r.failed.set(ranKey(step, round), said);
+  const key = ranKey(step, round);
+  if (said === null) r.failed.delete(key);
+  else if (r.act.before >= at || (r.act.moved >= at && r.act.drawn !== key)) return;
+  else r.failed.set(key, said);
   changed();
 }
 
@@ -812,15 +833,18 @@ function forgetFailed(r: Runs, step: string): void {
  * `round` (null for none, and for no step): a refusal of any other act, or
  * of another step's, goes ([failedOf]). It no longer says why what the step
  * does did not finish, so it is not said beside another act, nor again
- * should the step come back to its act.
+ * should the step come back to its act. A move to another act is placed
+ * after every request sent before it, by which a refusal that comes back
+ * later is weighed ([noteFailed]).
  */
 export function sawAct(plan: string, step: string | null, round: string | null): void {
   const r = plans.get(plan);
   if (!r) return;
-  const kept = step !== null && round !== null ? ranKey(step, round) : null;
+  const drawn = step === null ? null : ranKey(step, round ?? "");
+  if (drawn !== r.act.drawn) r.act = { drawn, moved: sends, before: r.act.moved };
   let moved = false;
   for (const key of r.failed.keys()) {
-    if (key !== kept) moved = r.failed.delete(key) || moved;
+    if (key !== drawn) moved = r.failed.delete(key) || moved;
   }
   if (moved) changed();
 }

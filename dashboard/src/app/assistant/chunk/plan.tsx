@@ -1045,9 +1045,15 @@ export function Plan({
    * Crewlet works the step under the scope it gave. Asked before anything is
    * awaited, so an older app that wants a press takes the press it came from;
    * the run starts once `taken` says the press and its claim were too, and
-   * the scope ends unused where they were not.
+   * the scope ends unused where they were not. The act began at `began` in
+   * the send order, which weighs its refusal ([noteFailed]).
    */
-  function inBrowser(step: AssistantPlanStep, act: OneShot, taken: Promise<boolean> | true = true) {
+  function inBrowser(
+    step: AssistantPlanStep,
+    act: OneShot,
+    began: number,
+    taken: Promise<boolean> | true = true,
+  ) {
     const b = step.browser;
     const ask = on.askInBrowser;
     if (!b || !ask) return;
@@ -1093,7 +1099,7 @@ export function Plan({
           // A REFUSED SEND IS ITS RUN'S, which the step draws ("Not started in
           // your browser"), so nothing here says it again; one turned away for
           // an answer still running is asked again after it.
-          if (refused?.code === "assistant_turn_running") void handBack(step, act);
+          if (refused?.code === "assistant_turn_running") void handBack(step, act, began);
         });
       },
       (err: unknown) => {
@@ -1103,6 +1109,7 @@ export function Plan({
           plan.plan_id,
           step.id,
           leaseRound(act),
+          began,
           code === "denied" || code === "cancelled"
             ? "You did not let Crewlet work in your browser, so nothing was started."
             : code === "activation"
@@ -1119,12 +1126,17 @@ export function Plan({
    * leaves to do starts its run as the runner's next act, held by every gate
    * an act is. A check the engine ran within its gap is read off the plan.
    * The rule is the engine's: a check that could not read the step (it reads
-   * `unchecked`) lets the run start, which decides on the page, while a check
-   * the engine refuses (the plan moved on or stopped, or the engine could not
-   * be reached) starts nothing, as a run on that plan would be refused too,
-   * and the step waits on Try again.
+   * `unchecked`) lets the run start, which decides on the page, while one the
+   * engine refuses (the plan moved on or stopped, or the engine could not be
+   * reached) starts nothing and spends the press, as a run on that plan would
+   * be refused too: the step waits on Try again, unless the plan has moved it
+   * on from the check since the check `began` ([noteFailed]).
    */
-  async function checkFirst(step: AssistantPlanStep, act: Extract<OneShot, { kind: "check" }>) {
+  async function checkFirst(
+    step: AssistantPlanStep,
+    act: Extract<OneShot, { kind: "check" }>,
+    began: number,
+  ) {
     let at = send();
     phaseAt.current = Date.now();
     setLocal({ step: step.id, state: "checking" });
@@ -1157,16 +1169,21 @@ export function Plan({
       step.id,
       !answer?.stopped && now !== undefined && runsAfterCheck(now),
     );
-    if (refused !== null) noteFailed(plan.plan_id, step.id, leaseRound(act), refused);
+    if (refused !== null) noteFailed(plan.plan_id, step.id, leaseRound(act), began, refused);
   }
 
   /**
    * Save the key the app holds for `step` where the plan names, through the
    * identity sheet's own save. SAVED, THE STEP STAYS THE RUNNER'S, saying it
    * saves, until the plan read after the save is drawn: the key is let go
-   * once saved, and the step is done only on the engine's word.
+   * once saved, and the step is done only on the engine's word. The save
+   * began at `began` in the send order, which weighs its refusal ([noteFailed]).
    */
-  async function saveKey(step: AssistantPlanStep, act: Extract<OneShot, { kind: "save_key" }>) {
+  async function saveKey(
+    step: AssistantPlanStep,
+    act: Extract<OneShot, { kind: "save_key" }>,
+    began: number,
+  ) {
     phaseAt.current = Date.now();
     noteBusy(plan.plan_id, step.id, `Saving the key to ${act.identity.agent}…`);
     const outcome = await saveHeldKey(act.file, act.identity, () =>
@@ -1175,22 +1192,22 @@ export function Plan({
     if (outcome.saved) {
       await reload();
     } else {
-      noteFailed(plan.plan_id, step.id, leaseRound(act), outcome.said);
+      noteFailed(plan.plan_id, step.id, leaseRound(act), began, outcome.said);
     }
     noteBusy(plan.plan_id, step.id, null);
   }
 
-  /** Do the runner's one-shot action on `step`. */
-  function runAct(step: AssistantPlanStep, act: OneShot) {
+  /** Do the runner's one-shot action on `step`, begun at `began` in the send order. */
+  function runAct(step: AssistantPlanStep, act: OneShot, began: number) {
     switch (act.kind) {
       case "browser":
-        inBrowser(step, act);
+        inBrowser(step, act, began);
         return;
       case "check":
-        void checkFirst(step, act);
+        void checkFirst(step, act, began);
         return;
       case "save_key":
-        void saveKey(step, act);
+        void saveKey(step, act, began);
         return;
       // THE RUNNER'S OWN QUESTIONS leave the composer as it is, and move no
       // page: the person's Do it fills the form beside the panel. One the
@@ -1202,8 +1219,8 @@ export function Plan({
       case "ask":
         void askAbout(step, act.kind === "ask" ? (act.about ?? "ask") : act.kind).then(
           (refused) => {
-            if (refused?.code === "assistant_turn_running") void handBack(step, act);
-            else if (refused) refuseAct(step, act, refused.sentence);
+            if (refused?.code === "assistant_turn_running") void handBack(step, act, began);
+            else if (refused) refuseAct(step, act, refused.sentence, began);
           },
         );
         return;
@@ -1211,13 +1228,14 @@ export function Plan({
   }
 
   /**
-   * Say why `act` on `step` did not start, where the step draws it: a change
-   * keeps its own buttons, so the card says it; any other act is the
-   * runner's, whose step says it, with Try again ([failedOf]).
+   * Say why `act` on `step`, begun at `began` in the send order, did not
+   * start, where the step draws it: a change keeps its own buttons, so the
+   * card says it; any other act is the runner's, whose step says it, with
+   * Try again, where the plan has not moved on from it since ([noteFailed]).
    */
-  function refuseAct(step: AssistantPlanStep, act: OneShot, said: string) {
+  function refuseAct(step: AssistantPlanStep, act: OneShot, said: string, began: number) {
     if (act.kind === "prepare" || act.kind === "fill") setRefused(said);
-    else noteFailed(plan.plan_id, step.id, leaseRound(act), said);
+    else noteFailed(plan.plan_id, step.id, leaseRound(act), began, said);
   }
 
   /**
@@ -1225,14 +1243,19 @@ export function Plan({
    * of the person's took it or the plan moved under it, and the plan is read
    * again to say so; taken by a card no longer drawn, it is handed back
    * unstarted. The claim's answer is not drawn: it says only what this view
-   * did, and the act's own run is drawn as it goes.
+   * did, and the act's own run is drawn as it goes. The act begins with the
+   * claim, which takes its place in the send order.
    */
   async function leased(step: AssistantPlanStep, act: OneShot) {
-    if (await claimed(step, act)) runAct(step, act);
+    const began = send();
+    if (await claimed(step, act, began)) runAct(step, act, began);
   }
 
-  /** Claim `act` on `step` ([leased]): true where this view took it and is still drawn. */
-  async function claimed(step: AssistantPlanStep, act: OneShot): Promise<boolean> {
+  /**
+   * Claim `act` on `step`, begun at `began` in the send order ([leased]):
+   * true where this view took it and is still drawn.
+   */
+  async function claimed(step: AssistantPlanStep, act: OneShot, began: number): Promise<boolean> {
     // THE CHECK BEFORE A RUN TAKES NO CLAIM (planLease.ts): the run it lets start does.
     if (!isLeased(act)) return alive.current;
     try {
@@ -1248,7 +1271,7 @@ export function Plan({
       // answer is said as a move's refusal is ([refusalText]), never
       // `message`, and where the step draws it ([refuseAct]).
       if (!(err instanceof RestError && err.status === 409 && !err.unanswered)) {
-        refuseAct(step, act, refusalText(err));
+        refuseAct(step, act, refusalText(err), began);
       }
       void reload();
       return false;
@@ -1283,9 +1306,10 @@ export function Plan({
    * The engine turned `act` on `step` away for an answer still running: it
    * never started, so its claim goes back and the runner takes it again once
    * no answer is open. Twice in a row with no answer in view, or a claim that
-   * cannot go back, and the step waits for the person's Try again.
+   * cannot go back, and the step waits for the person's Try again, said as
+   * the act's refusal from where it `began` in the send order ([refuseAct]).
    */
-  async function handBack(step: AssistantPlanStep, act: OneShot) {
+  async function handBack(step: AssistantPlanStep, act: OneShot, began: number) {
     const back =
       isLeased(act) && turnedAway(plan.plan_id, step.id, holdsMessages())
         ? await release(step, act)
@@ -1298,7 +1322,7 @@ export function Plan({
           : act.kind === "fill"
             ? ASSISTANT_PLAN_LABEL_DO_IT
             : ASSISTANT_PLAN_LABEL_RETRY;
-      refuseAct(step, act, stillAnswering(press));
+      refuseAct(step, act, stillAnswering(press), began);
       return;
     }
     handedBack(plan.plan_id, step.id);
@@ -1373,9 +1397,11 @@ export function Plan({
   /**
    * The person's Continue or Try again on a step the runner works: a step
    * held for their press is told it was pressed, and acted on once the engine
-   * took it, since the engine starts no held step either.
+   * took it, since the engine starts no held step either. The act begins at
+   * the press, ahead of the plan drawn where it is not the step's act there.
    */
   function resume(step: AssistantPlanStep, act: OneShot) {
+    const began = send();
     const held = waits(step) || sawMarkOn(plan.plan_id, step.id);
     // THE PRESS CLEARS THE STEP'S HOLD AND ITS CLAIM on the plan, held or
     // not, so this view may claim its act once more.
@@ -1385,14 +1411,14 @@ export function Plan({
       startedOver(plan.plan_id, step.id);
       return (
         claim(plan.plan_id, step.id, waits(step), leaseRound(act), needsPress(act)) &&
-        (await claimed(step, act))
+        (await claimed(step, act, began))
       );
     });
     // A BROWSER STEP ASKS THE APP AT THE PRESS ITSELF ([inBrowser]), unless
     // the step is held: the engine starts no held step, so the app is asked
     // once the engine took the press.
-    if (act.kind === "browser" && !held) inBrowser(step, act, taken);
-    else void taken.then((ok) => ok && runAct(step, act));
+    if (act.kind === "browser" && !held) inBrowser(step, act, began, taken);
+    else void taken.then((ok) => ok && runAct(step, act, began));
   }
 
   /**
