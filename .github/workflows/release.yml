@@ -21,8 +21,11 @@ name: release
 # one scanned. On a tag the image job builds it from `make image-context`, as
 # main-image.yml builds main's, and pushes it by digest with no tag; the scan
 # job holds each platform's digest to the image scan (RELEASING.md, "The image
-# scan"); the publish job then signs, tags and attests that digest. The
-# snapshot job builds the same images into the local Docker and scans them.
+# scan"); the publish job signs that digest, publishes the archives, holds the
+# image's binaries to theirs, and only then tags and attests the digest. The
+# snapshot job builds the same images into the local Docker and scans them,
+# and both it and the tag dry run hold the image context's binaries to
+# goreleaser's, so no tag makes that comparison first.
 #
 # The image of main is built by main-image.yml, a workflow of its own:
 # docs-publish.yml reads every completed run of THIS workflow whose event was
@@ -65,6 +68,10 @@ on:
       # on the pull request that makes it, not first on the tag.
       - "scripts/git.sh"
       - "scripts/git-pin.env"
+      # `make image-context`, which builds every engine image's binaries: the
+      # snapshot job and the tag dry run hold them to goreleaser's, so a build
+      # changed in only one of the two fails here, not first on a tag.
+      - "Makefile"
 
 permissions:
   contents: read
@@ -219,8 +226,9 @@ jobs:
     name: tag dry run
     # The tag path without a tag on GitHub: the next minor version is tagged
     # inside the runner alone, held to the tag check, and built by goreleaser
-    # as a release that publishes nothing. It builds no image: a tag's is
-    # built as the snapshot job builds its own.
+    # as a release that publishes nothing. It stages the image context a tag's
+    # image job stages and holds its binaries to goreleaser's, as a tag's
+    # publish job does; the snapshot job builds and scans the images.
     if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     steps:
@@ -250,6 +258,16 @@ jobs:
           git tag --list 'v*' | go run ./scripts/releasetag check "${tag}"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
 
+      # As a tag's image job builds it: from the tagged checkout, stamped with
+      # the tag. Outside the checkout, so goreleaser still finds it clean.
+      - name: build the image context
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          make image-context VERSION="${TAG}" IMAGE_CONTEXT="${RUNNER_TEMP}/image"
+          (cd "${RUNNER_TEMP}/image" && sha256sum linux/*/crewlet) > "${RUNNER_TEMP}/image.sha256"
+
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: "~> v2"
@@ -265,10 +283,10 @@ jobs:
           version: "~> v2"
           args: release --clean --skip=publish,sign --release-notes ${{ runner.temp }}/notes.md
 
-      - name: Prove the build is the tag, and every archive is checksummed
+      - name: Prove the build is the tag, every archive is checksummed, and the image context holds its binaries
         env:
           TAG: ${{ steps.tag.outputs.tag }}
-        run: go run ./scripts/releasetag verify -tag "${TAG}" dist
+        run: go run ./scripts/releasetag verify -tag "${TAG}" -image "${RUNNER_TEMP}/image.sha256" dist
 
   # A TAG'S IMAGE, pushed by digest with no tag, so nothing names it until
   # the scan job has passed it and the publish job has signed it. Built as
@@ -467,30 +485,12 @@ jobs:
           args: check
 
       # Keyless, by the digest the image job pushed and the scan job passed,
-      # before any tag names it, so no tag names an unsigned image.
+      # before any tag names it, so no tag names an unsigned image. First, so
+      # a signing failure stops the job before the Release is public.
       - name: sign the image
         env:
           DIGEST: ${{ needs.image.outputs.digest }}
         run: cosign sign --yes "ghcr.io/crewlet/crewlet@${DIGEST}"
-
-      # The tag itself, and `latest` only on a stable release: a pre-release
-      # is the one tag releasetag check lets carry a `-`. `imagetools create`
-      # from one index pushes that index unchanged; the check holds that.
-      - name: tag the image
-        env:
-          DIGEST: ${{ needs.image.outputs.digest }}
-        run: |
-          set -euo pipefail
-          tags=("${GITHUB_REF_NAME}")
-          case "${GITHUB_REF_NAME}" in *-*) ;; *) tags+=(latest) ;; esac
-          for tag in "${tags[@]}"; do
-            docker buildx imagetools create --tag "ghcr.io/crewlet/crewlet:${tag}" "ghcr.io/crewlet/crewlet@${DIGEST}"
-            tagged="$(docker buildx imagetools inspect "ghcr.io/crewlet/crewlet:${tag}" --format '{{.Manifest.Digest}}')"
-            if [ "${tagged}" != "${DIGEST}" ]; then
-              echo "::error::${tag} names ${tagged}, not the image scanned and signed, ${DIGEST}"
-              exit 1
-            fi
-          done
 
       # The archives, checksums, their signature and the Release.
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
@@ -512,6 +512,27 @@ jobs:
           set -euo pipefail
           printf '%s\n' "${IMAGE_BINARIES}" > "${RUNNER_TEMP}/image.sha256"
           go run ./scripts/releasetag verify -tag "${GITHUB_REF_NAME}" -image "${RUNNER_TEMP}/image.sha256" dist
+
+      # Only now, with the digest scanned, signed and running the archives'
+      # binaries, does a tag name it: the tag itself, and `latest` only on a
+      # stable release (a pre-release is the one tag releasetag check lets
+      # carry a `-`). `imagetools create` from one index pushes that index
+      # unchanged; the check holds that.
+      - name: tag the image
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          tags=("${GITHUB_REF_NAME}")
+          case "${GITHUB_REF_NAME}" in *-*) ;; *) tags+=(latest) ;; esac
+          for tag in "${tags[@]}"; do
+            docker buildx imagetools create --tag "ghcr.io/crewlet/crewlet:${tag}" "ghcr.io/crewlet/crewlet@${DIGEST}"
+            tagged="$(docker buildx imagetools inspect "ghcr.io/crewlet/crewlet:${tag}" --format '{{.Manifest.Digest}}')"
+            if [ "${tagged}" != "${DIGEST}" ]; then
+              echo "::error::${tag} names ${tagged}, not the image scanned and signed, ${DIGEST}"
+              exit 1
+            fi
+          done
 
       # SLSA BUILD PROVENANCE, signed with the run's OIDC identity like the
       # cosign signatures: which workflow, commit and run built each archive

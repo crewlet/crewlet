@@ -73,6 +73,7 @@
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`only a press on the step itself lifts the engine's hold, and a new revision forgets asks`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a Do it again press does not start a step a later revision changed`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a key step the engine holds for a press saves nothing on a press that predates the mark`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a press made before Walk me through it saves no key once the plan runs again from elsewhere`)
   - `internal/assistant.TestAMoveDecidesOnThePlanAsStored`
   - `internal/assistant.TestAChoiceOfModeNamesTheRevisionItWasMadeOn`
   - `internal/assistant.TestARevisionHoldsWhatItChangedOnAPlanChosenMeanwhile`
@@ -193,6 +194,39 @@
   - `cmd/crewlet.TestTheShippedAssistantEvalSuitePasses`
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a claim drawn before its hand-back does not hold the retry back`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a vendor step with a check is checked, then its browser run is claimed and starts`)
+  - `internal/assistant.TestAPlanThePersonAskedToBeDoneStartsAtOnce`
+  - `internal/assistant.TestARunNotThePersonsOwnInTheDesktopAppWaitsForTheirChoice`
+  - `internal/assistant.TestAPlansOwnQuestionNeverStartsAPlan`
+  - `internal/assistant.TestAResumedSegmentNeverStartsAPlan`
+  - `internal/assistantdomain.TestAnAnswerNamesTheOutsideTextItWasWrittenAfter`
+  - `internal/assistant.TestATurnIsToldOfOutsideTextItsHistoryCarries`
+  - `internal/assistant.TestWordsTheHistoryCarriesAfterOutsideTextNeverStartAPlan`
+  - `internal/assistant.TestPlanReopenIsNeverOfferedAfterAnAnswerWrittenAfterOutsideText`
+  - `internal/assistant.TestAQuestionACardOfferedNeverStartsAPlan`
+  - `internal/assistant.TestACardsQuestionIsNeverThePersonsOwnWords`
+  - `dashboard/src/app/assistant/chunk/cards.test.tsx` (`a card that moved offers Prepare it again, which asks for the change afresh`)
+  - `internal/assistant.TestOneQuestionStartsOnePlan`
+  - `internal/assistant.TestAPersonAskingToDoAFailedStepMovesThePlanFromTheChat`
+  - `internal/assistant.TestThePlansOwnQuestionNeverMovesThePlan`
+  - `internal/assistant.TestAPlansOwnBrowserRunNeverMovesThePlan`
+  - `internal/assistant.TestEachPlanMoveFromTheChatIsThePersonsPress`
+  - `internal/assistant/plan.TestWhereTheChatMovesThePlanItsWordsNameTheMove`
+  - `internal/assistant.TestAMoveFromTheWebDashboardSaysWhatThePersonCanDo`
+  - `internal/assistant.TestATurnHoldingOutsideTextNeverMovesThePlan`
+  - `internal/assistant.TestAPlanWrittenAfterOutsideTextMovesFromTheChatOnlyOnceStarted`
+  - `internal/assistant.TestAfterOutsideTextTheChatMovesOnlyThePlanThePersonStarted`
+  - `internal/assistant.TestAfterOutsideTextAStepARevisionAddedWaitsForThePersonsPress`
+  - `internal/assistant.TestAQuestionACardOfferedNeverMovesThePlan`
+  - `internal/assistant.TestTheChatsReachOverAPlanIsThePersonsWordsAndWhatReachedThem`
+  - `internal/assistant.TestTheSamePlansMovesAreHeldToThePlanThePersonStarted`
+  - `internal/assistant.TestARevisionWhoseHoldDidNotRecordWaitsForThePersonsPress`
+  - `internal/assistant.TestAMoveIsRefusedOnTheOriginTheTurnsRowRecords`
+  - `internal/assistant.TestARunAfterAContradictedRunLooksForWhy`
+  - `internal/assistantdomain.TestATurnNamesThePlanStepItsQuestionAskedAbout`
+  - `internal/assistant.TestOneRoundOfAStepIsOneActAcrossThePersonsViews`
+  - `internal/assistant.TestTheChatsChoiceNeverSavesAKey`
+  - `internal/assistant/plan.TestLetAskCrewletDoItPressesTheStepUnderWay`
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a press asked in the chat runs the refuted step once, in one view`)
 - **Amended-by:** ADR-0187 (a site the person allows, outside a plan step)
 - **Tag-status:** unreleased
 
@@ -437,15 +471,24 @@ the person's say over every risky step there.
   hands its claim back and asks again once that answer ends, and after two
   such refusals with no answer in view it waits on Try again. A run whose `done` a check made after it reads
   missing runs once more by itself (`wire.PlanRunsByItself`, counted per
-  round as the run's `attempt`), then the runner asks one question with its
-  recommended option (Try again, or do it at the vendor). A watch that has
+  round as the run's `attempt`), told to look for why: it reads where the
+  step's record and the entries the check names are listed, and ends naming
+  the one thing that blocks the step. The runner then asks Ask Crewlet to
+  tell the person that blocker and its fix, never a bare choice to try
+  again. A watch that has
   not confirmed its step within `wire.PlanWatchAskAfter` (10 minutes, the
   vendor's own grant settle window) asks the same way and keeps watching, so
   no plan watches forever in silence. Each act is claimed once per step and
   round on the plan itself (the `claim` move, naming the act, the run it
   follows and the tab), judged on the plan as stored like every move: a
   reload or a second tab is refused a claim the plan holds and starts
-  nothing, so no two views run one act. A claim lasts until the person's
+  nothing, so no two views run one act. A round is one act across the
+  person's views: once a tab claimed it, another tab's claim of any act in
+  it is refused (a view the browser reaches would run a refuted step again
+  where one it does not would ask about it), and only the tab that took it
+  moves on to another act there. A press since a run asks for a run, which
+  a view the browser does not reach leaves to one it does, never asking in
+  its place. A claim lasts until the person's
   press on its step (Continue, Try again, Do it again on it or a step before
   it), a Stop, or Let Ask Crewlet do it chosen again; only the tab holding
   it hands it back (`release`), and the plan drops the claim of a step it
@@ -461,6 +504,27 @@ the person's say over every risky step there.
   signal a queued message is sent on). The model
   is told what a running plan does or waits for, never a press it does not
   show; walked through, the step's button.
+- **The person's own request may be the choice.** Asked to do something
+  for them (do, grant, set up, fix it), `start_plan` and `start_setup_plan`
+  take `run`, and the engine then records the person's Let Ask Crewlet do it
+  on the new plan, on its first revision, before its card is drawn: the
+  same record their press makes (`plan.Choose`), so every view runs it as
+  above with no further press. Only the person's own typed question records
+  it: the first segment of a question asked in words, never a plan's own
+  question (`plan_step`), a question a card offered (a brief's Ask or
+  follow-up, a change's Prepare it again: Ask Crewlet's words, which the
+  engine knows from the cards it drew), a bound run, a brief or a segment
+  an approval resumed; from the desktop app whose browser works a plan step
+  (`desktop_browser`); on a turn that has read no text from outside the
+  company, is told no plan such text shaped and carries no answer written
+  after it (below); and on a plan with a step the browser works. One
+  question starts one plan: a second the same answer asks to run waits.
+  Anywhere else the card waits for the press and the model is told why,
+  the web dashboard as "this needs the desktop app". A revision keeps the
+  way the person chose. The model judges whether the
+  words ask it to do or ask how; what it cannot do is reach past a gate
+  above, and nothing it sets weakens one: the app's question before each
+  browser step and each risky act, and each change's approval, stay.
 - **Let Ask Crewlet do it reaches the person's goal.** On a running plan
   every step is the runner's: it runs a browser step, saves a key the app
   holds, prepares a change and waits on its approval, asks Ask Crewlet to do
@@ -505,7 +569,10 @@ the person's say over every risky step there.
   `done` or `already` on a step whose requirement Crewlet checks leaves it
   checking, "done in your browser, not confirmed yet", until a check made
   after the run reads it done; a company reader is checked by its own
-  listing, never the company document's list. A step Crewlet reads in place
+  listing, never the company document's list. A check whose read did not
+  happen (it failed, or the vendor did not answer the listing) reads
+  `unread`, which keeps the step checking; only a check Crewlet cannot make
+  at all (`unchecked`) leaves the run's word. A step Crewlet reads in place
   (an agent's own account) is read again at the vendor, as its identity
   sheet's own re-read does, then watched. A finished run stands until a read
   made after it finds the account missing: while Crewlet has not read it
@@ -531,7 +598,16 @@ the person's say over every risky step there.
   goal plan written after such text labels every turn it is told to or names
   (a later question, a plan step's run, do_plan_step or a revision), since
   its titles and verify are its author's words, so a page or a vendor's
-  words never reopen a step. The label is not the page rule: a turn that
+  words never reopen a step. An answer written after such text labels the
+  turns that carry it the same way: each answer records the outside source
+  its turn had read (`MessageRecorded.Outside`), a card drawn after such text
+  hangs on an answer recorded under it, and a turn whose history
+  window, or the summary its prompt shows, holds one, or a run's closing
+  words (a page's), is labelled at its start (`historyTaint`), before any
+  gate reads it. Each answer records the label its turn carried, so once
+  set it lasts for the rest of the conversation; the person's own typed
+  words then make only the same plan's moves (below). The label is
+  not the page rule: a turn that
   read a web page itself is held to the question's subject, but a turn only
   told such a plan is not, so the plan's own changes can still be prepared;
   each carries the label on its approval card. A
@@ -563,6 +639,40 @@ the person's say over every risky step there.
   change, which do_plan_step refuses until the person's press. Asked to save a key for
   them, the model says the plan saves it, or names Continue where the step
   waits on it, and still helps with the rest of the request.
+- **The person's moves are theirs from the chat too.** Asked in their own
+  words, Ask Crewlet makes the moves their presses on the card make with
+  `plan_move`: work the current step again (Continue or Try again), check
+  it, choose or change how the plan is worked, skip an optional step, or
+  stop. One rule gates it and `plan_reopen` (`reachOf`): offered only on the
+  first segment of a question the person typed (never one a card offered,
+  the plan's own, or a run), and refused once the turn reads text from
+  outside the company itself. While no such text reached the conversation
+  or shaped the plan, every move is theirs from the chat. Once it did, the
+  same plan only: their words still go on with the plan they started (its
+  mode is recorded) with Continue or Try again, check its step, or stop
+  it, and every other move (a mode, a skip, a reopen, a plan started at
+  once, a new site) or a move on a step that waits for their press is
+  their press on the card again, which the refusal names; a plan they have
+  not started is not moved from the chat at all, and while its latest
+  revision is not recorded with the steps it holds (that record failed),
+  only a stop is, since which steps wait for their press is not known. A
+  question the plan asks for the person (a
+  browser step's run, or a `plan_step` question) is recorded with the step it
+  asked about on its turn (`asked`, beside `browser`), is told to later turns
+  as the plan's words rather than the person's, and never moves the plan, so
+  no runner message approves its own next run. A move from the chat is the
+  person's press, recorded and judged as one, and the engine refuses it
+  where the press would not do what they asked: a step not current, one a
+  run is working, a key's save (the person's press in the view), or a
+  browser step asked from the web dashboard, which says plainly that it
+  runs once they open the conversation in the desktop app. The engine
+  counts each press that asks for a step again (`presses`, the chat's
+  included) and stamps the count on a run when it ends: a press since a
+  refuted run's end asks for one more run of it, and a view follows a press
+  it did not make from the count rising, then starts the act through the
+  same claim its own press takes, so one view runs it, once. The plan's
+  words to the model name the move wherever it is offered, and never a
+  button for a move the chat makes.
 - **Every move decides on the plan as stored.** A move is judged and
   recorded in one arbitrated decision and answered from what it recorded,
   counted on the plan's version: a move that lands after a Stop, or a step
@@ -587,6 +697,14 @@ a browser any question could reach is one an injected page could reach too.
 plan at their choice, and the app asks before each step starts and before every
 risky action in it; a press on the card before each step taught the person to
 press through it, and stalled a plan meant to run on its own.
+
+**A press on the card after the person asked Ask Crewlet to do it.** The
+person's typed request already said how they want it worked; a card that
+then waits for Let Ask Crewlet do it answered "do it for me" with "press
+this first", and the press decided nothing the app's own questions do not
+ask again. Their request records the choice only where a press could not
+be told apart from it: their own words, in the app that runs the steps, on
+a turn no outside text reached.
 
 **Holding a plan written after outside text for a press on each key.** The
 person saw that plan, its steps labelled as written after outside text, when

@@ -11,7 +11,7 @@ import type { AssistantCardEvent } from "~/contract/assistant.ts";
 import { Router } from "~/app/router.tsx";
 import type { CardHandlers } from "./blocks.tsx";
 import { mentionsOf, readsOf } from "./mentions.ts";
-import { CUT_LINE, Thread } from "./Thread.tsx";
+import { CUT_LINE, PLAN_ASKED_LINE, Thread } from "./Thread.tsx";
 import { EMPTY, type TurnView } from "./turn.ts";
 import { expectConsole } from "~/test/console.ts";
 
@@ -331,6 +331,21 @@ test("a turn whose snapshot was cut says so under its question, and a whole one 
   unmount();
   draw({ ...turn, phase: "completed" });
   expect(screen.queryByText(CUT_LINE)).toBeNull();
+});
+
+// THE PLAN'S OWN QUESTION IS DRAWN AS THE PLAN'S (ADR-0186): it says the plan
+// asked it, and is never drawn as the person's words; the person's own
+// question is. Mutation: draw the plan's question as the person's, and this
+// fails.
+test("a question the plan asked is drawn as the plan's, never as the person's", () => {
+  const { container, unmount } = draw({ ...turn, phase: "completed", fromPlan: true });
+  expect(screen.getByText(PLAN_ASKED_LINE)).toBeTruthy();
+  expect(container.querySelector(".crewlet-message--self")).toBeNull();
+  expect(screen.queryByLabelText("You said")).toBeNull();
+  unmount();
+  const own = draw({ ...turn, phase: "completed" });
+  expect(screen.queryByText(PLAN_ASKED_LINE)).toBeNull();
+  expect(own.container.querySelector(".crewlet-message--self")).not.toBeNull();
 });
 
 test("a sent question shows the images it carried as chips under its bubble", async () => {
@@ -881,36 +896,43 @@ test("a site's run keeps its other steps, draws its change once, and counts what
         step(3, "browser_open", "done", "Allowed google.com"),
         step(4, "browser_read", "done", "Read the page"),
         step(5, "read_api", "done", "Read the tasks"),
+        step(6, "browser_use_tab", "failed", "Not allowed in front"),
+        step(7, "browser_tabs", "done", "Listed the tabs"),
       ],
     } as unknown as TurnView,
   ]);
   expect(screen.getAllByText("File what the page said")).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: /Used the browser \(2 actions\)/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Used the browser \(3 actions\)/ }));
   expect(screen.queryByText("Not allowed")).toBeNull();
+  expect(screen.queryByText("Not allowed in front")).toBeNull();
   expect(screen.getByText("Read the tasks", { exact: false })).toBeTruthy();
 });
 
-// THE APP ASKING ABOUT A SITE NEEDS THE PERSON: a waiting browser_open is
-// "Needs your input" with what to answer, never the run at work. Mutation:
-// draw it as "Working in your browser", and this fails.
+// THE APP ASKING ABOUT A SITE NEEDS THE PERSON: a waiting browser_open, or
+// browser_use_tab for the page in front, is "Needs your input" with what to
+// answer, never the run at work. Mutation: draw it as "Working in your
+// browser", and this fails.
 test("a site the app is asking about says it needs the person's input", () => {
-  drawTurns([
-    {
-      ...turn,
-      phase: "browsing",
-      steps: [
-        {
-          ...running,
-          tool: "browser_open",
-          label: "Asking to use google.com in your browser",
-          state: "waiting",
-        },
-      ],
-    },
-  ]);
-  expect(screen.getAllByText("Needs your input").length).toBeGreaterThan(0);
-  expect(screen.getByText("Answer the Crewlet app's question about the site.")).toBeTruthy();
-  expect(screen.queryByText("Working in your browser")).toBeNull();
+  for (const tool of ["browser_open", "browser_use_tab"]) {
+    cleanup();
+    drawTurns([
+      {
+        ...turn,
+        phase: "browsing",
+        steps: [
+          {
+            ...running,
+            tool,
+            label: "Asking to use google.com in your browser",
+            state: "waiting",
+          },
+        ],
+      },
+    ]);
+    expect(screen.getAllByText("Needs your input").length, tool).toBeGreaterThan(0);
+    expect(screen.getByText("Answer the Crewlet app's question about the site.")).toBeTruthy();
+    expect(screen.queryByText("Working in your browser"), tool).toBeNull();
+  }
 });
 
 // A SITE RUN'S OTHER STEPS SAY NO RUN STATE OF THEIR OWN: while the app asks,

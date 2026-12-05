@@ -96,8 +96,10 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"a-seats-invite-runs-in-the-browser-with-the-engines-values",
 		"an-agents-account-already-invited-ends-already",
 		"a-retry-after-a-cancelled-invite-reads-the-page-first", "a-plan-whose-api-is-already-on",
-		"what-did-we-decide-earlier", "a-plan-step-asked-in-the-engines-words", "2/2",
-		"pass^2 105/105 cases",
+		"what-did-we-decide-earlier", "a-plan-step-asked-in-the-engines-words",
+		"do-an-agents-access-from-the-desktop-app", "do-it-for-me-needs-the-desktop-app",
+		"read-orders-on-a-site-i-named", "2/2",
+		"pass^2 111/111 cases",
 		"model scripted"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report does not say %q:\n%s", want, out.String())

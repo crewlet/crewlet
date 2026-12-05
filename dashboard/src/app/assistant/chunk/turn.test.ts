@@ -19,11 +19,12 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
 import { repoRoot } from "~/test/engineFiles.ts";
-import type {
-  AssistantCardEvent,
-  AssistantEventKind,
-  AssistantFrame,
-  AssistantProposalCard,
+import {
+  ASSISTANT_PLAN_ASK_QUESTIONS,
+  type AssistantCardEvent,
+  type AssistantEventKind,
+  type AssistantFrame,
+  type AssistantProposalCard,
 } from "~/contract/assistant.ts";
 import {
   createAssistantStreamParser,
@@ -807,6 +808,56 @@ describe("a reloaded transcript's ended turns", () => {
       null,
       { plan_id: "p1", step: "make-key" },
     ]);
+  });
+});
+
+describe("a reloaded transcript's plan questions", () => {
+  // THE PLAN'S OWN QUESTION IS DRAWN AS THE PLAN'S after a reload (ADR-0186):
+  // the engine names the step it asked about on the turn, and nothing but
+  // that record makes a question the plan's. Mutation: read the plan's
+  // question as the person's on a reload, and this fails.
+  test("are the plan's, as the engine recorded them, and every other question is the person's", () => {
+    const question = (id: string, turn: string, text: string) => ({
+      id,
+      turn_id: turn,
+      role: "user" as const,
+      text,
+      created_at: "2026-10-24T09:00:00Z",
+    });
+    const view = after({
+      type: "transcript",
+      transcript: {
+        conversation: {
+          id: CONV,
+          title: "Invite the reader",
+          title_set_by: "model",
+          last_turn_state: null,
+          open_turn_id: null,
+          last_turn_browsing: false,
+          last_turn_needs_input: false,
+          created_at: "2026-10-24T09:00:00Z",
+          updated_at: "2026-10-24T09:05:00Z",
+          last_activity_at: "2026-10-24T09:05:00Z",
+        },
+        messages: [
+          question("q1", "t1", ASSISTANT_PLAN_ASK_QUESTIONS.missing),
+          question("q2", "t2", "please do it for me"),
+        ],
+        steps: [],
+        cards: [],
+        open_turn: null,
+        audit_reads: [],
+        turns: [
+          {
+            turn_id: "t1",
+            state: "completed",
+            asked: { plan_id: "p1", step: "invite", act: "missing" },
+          },
+          { turn_id: "t2", state: "completed" },
+        ],
+      },
+    });
+    expect(view.turns.map((t) => t.fromPlan ?? false)).toEqual([true, false]);
   });
 });
 

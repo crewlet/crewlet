@@ -13,6 +13,37 @@ import (
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
+// LET ASK CREWLET DO IT PRESSES THE STEP UNDER WAY (ADR-0186): the choice
+// lifts every hold and claim and counts a press on the current step, so a
+// view that held it for the person's press takes it up whoever chose,
+// while Walk me through it presses nothing. Mutation: drop the press from
+// [plan.Choose], or press on the guided choice, and this fails.
+func TestLetAskCrewletDoItPressesTheStepUnderWay(t *testing.T) {
+	t.Parallel()
+	card := wire.PlanCard{Steps: []wire.PlanStep{{ID: "done", State: wire.PlanDone},
+		{ID: "held", State: wire.PlanNext, AwaitsPress: true}, {ID: "later", State: wire.PlanWaiting}}}
+	held := func() assistantdomain.PlanState {
+		return assistantdomain.PlanState{AwaitPress: []string{"held", "later"},
+			Claims:  map[string]wire.PlanClaim{"held": {Act: wire.PlanActBrowser, Tab: "t"}},
+			Presses: map[string]int{"held": 2}}
+	}
+	st := held()
+	plan.Choose(card, &st, wire.PlanAuto, 3)
+	if st.Mode != wire.PlanAuto || st.Proceeded != 3 || len(st.AwaitPress) != 0 || len(st.Claims) != 0 {
+		t.Errorf("Let Ask Crewlet do it left %+v, want every hold and claim lifted on revision 3", st)
+	}
+	if st.Presses["held"] != 3 || st.Presses["later"] != 0 {
+		t.Errorf("Let Ask Crewlet do it counted presses %v, want one more on the step under way alone",
+			st.Presses)
+	}
+	guided := held()
+	plan.Choose(card, &guided, wire.PlanGuide, 3)
+	if guided.Presses["held"] != 2 || len(guided.AwaitPress) != 2 {
+		t.Errorf("Walk me through it left presses %v and holds %v, want both as they were", guided.Presses,
+			guided.AwaitPress)
+	}
+}
+
 // A REOPEN CLEARS ONLY WHAT THE PLAN RECORDED, FROM THE STEP ON: the steps
 // before it keep theirs, the person's skips stay, a change still waiting on
 // the person keeps its proposal (its card stays approvable, and no second one
@@ -271,5 +302,76 @@ func TestAHeldChangeStepWaitsForThePersonsPrepare(t *testing.T) {
 	if next := plan.Next(card, at); !strings.Contains(next, "press “"+wire.PlanLabelDoIt+"” on it") ||
 		strings.Contains(next, "prepares its change by itself") || strings.Contains(next, "do_plan_step") {
 		t.Errorf("a held setup change step reads %q, want the person's Do it", next)
+	}
+}
+
+// WHERE THE CHAT MAKES THE PERSON'S MOVES, THE PLAN'S WORDS NAME THE MOVE, NEVER
+// A PRESS FOR IT (ADR-0186): an unstarted plan, a step the plan works by
+// itself, one held for the person's word and one the check still refutes are
+// each told with the move, and none with the Continue or Try again a move
+// makes. A key's save stays the person's own press. Without the move, the
+// press is named as before. Mutation: drop the move from any of these, or
+// offer a key's save as a move, and this fails.
+func TestWhereTheChatMovesThePlanItsWordsNameTheMove(t *testing.T) {
+	t.Parallel()
+	const move = "plan_move"
+	step := wire.PlanStep{ID: "invite", Title: "Invite the company reader", Where: "Play Console",
+		Kind: wire.PlanOutside, State: wire.PlanNext,
+		Browser: &wire.PlanBrowser{Sites: []string{"play.google.com"}}}
+	with := func(mode wire.PlanMode, edit func(*wire.PlanStep)) wire.PlanCard {
+		s := step
+		edit(&s)
+		return wire.PlanCard{Title: "Connect Google Play", Mode: mode, Steps: []wire.PlanStep{s}}
+	}
+	refuted := func(s *wire.PlanStep) {
+		s.State = wire.PlanFailed
+		s.Run = &wire.PlanRun{Outcome: wire.PlanRunAlready, At: "2026-12-01T10:00:00Z",
+			Attempt: wire.PlanRunsByItself}
+		s.Check = &wire.PlanCheck{Outcome: wire.PlanCheckMissing, At: "2026-12-01T10:01:00Z"}
+	}
+	presses := []string{"press “" + wire.PlanLabelContinue, "that one press picks it up"}
+	for _, c := range []struct {
+		name  string
+		card  wire.PlanCard
+		moved string
+	}{
+		{"unstarted", with("", func(*wire.PlanStep) {}), "make that move with " + move},
+		{"worked by itself", with(wire.PlanAuto, func(*wire.PlanStep) {}), "make the resume move with " + move},
+		{"held for the person's word", with(wire.PlanAuto, func(s *wire.PlanStep) { s.AwaitsPress = true }),
+			"asked to go on, make the resume move with " + move},
+		{"refuted again", with(wire.PlanAuto, refuted), "make the resume move with " + move},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			next := plan.Next(c.card, plan.Asked{Desktop: true, Move: move})
+			if !strings.Contains(next, c.moved) {
+				t.Errorf("with the move offered the plan reads %q, want %q", next, c.moved)
+			}
+			for _, press := range presses {
+				if strings.Contains(next, press) {
+					t.Errorf("with the move offered the plan names a press (%q): %q", press, next)
+				}
+			}
+			if bare := plan.Next(c.card, plan.Asked{Desktop: true}); strings.Contains(bare, move) {
+				t.Errorf("with no move offered the plan names it: %q", bare)
+			}
+		})
+	}
+	held := with(wire.PlanAuto, func(s *wire.PlanStep) { s.AwaitsPress = true })
+	if next := plan.Next(held, plan.Asked{Desktop: true}); !strings.Contains(next,
+		"press “"+wire.PlanLabelContinue+"” on it") {
+		t.Errorf("with no move offered a held step reads %q, want the person's Continue", next)
+	}
+	key := wire.PlanCard{Title: "Fix the key", Mode: wire.PlanAuto, Steps: []wire.PlanStep{
+		{ID: "make-key", Title: "Generate a key", Where: "App Store Connect", Kind: wire.PlanOutside,
+			State: wire.PlanDone, Browser: &wire.PlanBrowser{Sites: []string{"appstoreconnect.apple.com"},
+				Upload: "hand-in", Identity: &wire.PlanBrowserIdentity{Seat: "sre", Agent: "SRE",
+					Lane: "app_store_connect", LaneName: "App Store Connect"}}},
+		{ID: "hand-in", Title: "Set up its identity", Where: "Crewlet", Kind: wire.PlanCrewlet,
+			State: wire.PlanNext, Watch: wire.PlanWatchRead, AwaitsPress: true},
+	}}
+	at := plan.Asked{Desktop: true, Move: move, Held: map[string]wire.HeldFileWhere{"hand-in": wire.HeldInApp}}
+	if next := plan.Next(key, at); !strings.Contains(next, "press “"+wire.PlanLabelContinue+"” on it") ||
+		strings.Contains(next, "resume move") {
+		t.Errorf("a held key's save reads %q, want the person's own Continue", next)
 	}
 }

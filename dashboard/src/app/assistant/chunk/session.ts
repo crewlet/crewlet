@@ -89,6 +89,7 @@ import {
   unconfirmedOf,
 } from "~/lib/desktop/scopes.ts";
 import { hasDesktop } from "~/lib/desktop/desktop.ts";
+import { browserContextNow } from "./browserContext.ts";
 import { filesOf } from "~/lib/desktop/handoff.ts";
 import { takeAction } from "./pageActions.ts";
 import { emit } from "../bus.ts";
@@ -745,7 +746,7 @@ async function post(
   mode: AssistantTurnMode,
   browser: { request: AssistantBrowserRequest; step: AssistantTurnBrowser } | undefined,
   planStep: AssistantPlanStepRequest | undefined,
-  own: { bounced: boolean } | null,
+  own: { bounced: boolean; browserPage: string | null } | null,
 ): Promise<SendRefusal | null> {
   const key = newActOpID();
   const mine = generation;
@@ -767,6 +768,9 @@ async function post(
   });
   try {
     id = await ensureConversation();
+    // THE PERSON'S OWN QUESTION carries the desktop browser as it is now: its
+    // site in front, and the page only where they added it on that site.
+    const desktopBrowser = own === null ? null : await browserContextNow(own.browserPage);
     const accepted = await call(
       "POST /assistant/conversations/{id}/turns",
       {
@@ -787,6 +791,11 @@ async function post(
         ...heldReport(id),
         // A SITE OUTSIDE A PLAN STEP is asked for where the app's browser takes one.
         ...(!browser && hasDesktop("browser.request") ? { desktop_open: true } : {}),
+        // THE PAGE IN FRONT is asked for on the same terms, where the app takes it.
+        ...(!browser && hasDesktop("browser.useTab") ? { desktop_use_tab: true } : {}),
+        // A RUN NAMES ITS TABS where the app lists them.
+        ...(mode !== "brief" && hasDesktop("browser.tabs") ? { desktop_tabs: true } : {}),
+        ...(desktopBrowser !== null ? { browser_context: desktopBrowser } : {}),
         page_context: page ? withView(page.context) : null,
         ...(mode === "ask" ? {} : { mode }),
         ...(attachments.length > 0 ? { attachments: attachments.map((a) => a.file_id) } : {}),
@@ -821,7 +830,7 @@ async function post(
       requeue(
         key,
         id,
-        { text, page, attachments: [...attachments] },
+        { text, page, attachments: [...attachments], browserPage: own.browserPage },
         own.bounced,
         mine === generation,
       )
@@ -880,6 +889,11 @@ export interface Outgoing {
   text: string;
   page: PageSnapshot | null;
   attachments: AssistantFileRef[];
+  /**
+   * The site of the desktop browser page the person added with the composer's
+   * "Browser:" chip, or null: the page goes only while that site is in front.
+   */
+  browserPage: string | null;
 }
 
 /**
@@ -992,8 +1006,9 @@ function joined(first: QueuedMessage, later: Outgoing): QueuedMessage | null {
     ...first,
     text: `${first.text}\n\n${later.text}`,
     attachments: [...first.attachments, ...later.attachments],
-    // THE PAGE AS THE PERSON LAST ATTACHED IT, as the composer's chip says.
+    // THE PAGE AS THE PERSON LAST ATTACHED IT, as the composer's chips say.
     page: later.page,
+    browserPage: later.browserPage,
   };
 }
 
@@ -1006,6 +1021,7 @@ export function ask(message: Outgoing): "sent" | "queued" | "full" {
   if (!holdsMessages()) {
     void post(message.text, message.page, message.attachments, "ask", undefined, undefined, {
       bounced: false,
+      browserPage: message.browserPage,
     });
     return "sent";
   }
@@ -1049,6 +1065,7 @@ function settle(): void {
   setQueued(key, null);
   void post(held.text, pageNow(held.page), held.attachments, "ask", undefined, undefined, {
     bounced: held.bounced,
+    browserPage: held.browserPage,
   });
 }
 
@@ -1123,6 +1140,7 @@ export async function sendQueuedNow(): Promise<void> {
   setQueued(key, null);
   await post(held.text, pageNow(held.page), held.attachments, "ask", undefined, undefined, {
     bounced: false,
+    browserPage: held.browserPage,
   });
 }
 

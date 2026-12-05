@@ -82,6 +82,16 @@
 // person, and [Principal.AssistScope] is set exactly when [Principal.Via]
 // names a grant, on a person and nobody else.
 //
+// # A person at their own browser
+//
+// [SignedInPerson] is the one rule for a person at their own browser: active,
+// seated, acting through their own session, never a token, a Tier A token's
+// session or an assistant grant. It is named for that person, not for a
+// gesture asking it, so every gesture only such a person makes asks one rule
+// by one name. Nor is it an internal/authz presence value, which belongs to a
+// verb's row: internal/api/auth asks it where no verb is decided, as it
+// derives and re-composes a grant.
+//
 // # Permissions, and what is everybody's
 //
 // A permission is the only authority a principal carries beside its relations

@@ -14,15 +14,18 @@
  *   What the app holds is read once as the frame starts (`file.list`), so a
  *   reloaded tab finds the files its steps were waiting for.
  * - `browser.changed`: the person's turn in the browser (`waiting`), which
- *   the step's run says (`lib/desktop/waiting.ts`).
+ *   the step's run says (`lib/desktop/waiting.ts`), and the tab in front,
+ *   which a question from Ask Crewlet names by its site (`lib/desktop/front.ts`).
+ *   The tab in front is read once as the frame starts (`browser.state`).
  * - `browser.stopped`: the step's scope is over.
  */
 
 import { receiveFile, stepStopped } from "./desktopSteps.ts";
-import { onDesktop } from "~/lib/desktop/desktop.ts";
+import { hasDesktop, invokeDesktop, onDesktop } from "~/lib/desktop/desktop.ts";
 import { fileReleased, readHeld } from "~/lib/desktop/handoff.ts";
 import { noteWaiting } from "~/lib/desktop/waiting.ts";
 import { notePageMoved } from "~/lib/desktop/pages.ts";
+import { frontTab, noteFront } from "~/lib/desktop/front.ts";
 
 /**
  * What the frame does for the app. Handed in rather than imported, so this
@@ -48,8 +51,9 @@ export function listenToDesktop(frame: DesktopFrame): () => void {
   const offs = [
     onDesktop("layout.changed", ({ browserOpen }) => fold(browserOpen)),
     onDesktop("ask.open", () => openAssistant()),
-    onDesktop("browser.changed", ({ scopeId, waiting, url, title, loading }) => {
+    onDesktop("browser.changed", ({ open, scopeId, waiting, url, title, loading, activeTabId }) => {
       noteWaiting(scopeId, waiting);
+      noteFront({ open, url, title, scopeId, tabId: activeTabId });
       if (scopeId !== null) notePageMoved(scopeId, { url, title, loading });
     }),
     onDesktop("browser.stopped", ({ scopeId }) => stepStopped(scopeId)),
@@ -57,6 +61,14 @@ export function listenToDesktop(frame: DesktopFrame): () => void {
     onDesktop("file.released", (released) => fileReleased(released)),
   ];
   void readHeld();
+  // THE TAB IN FRONT BEFORE IT NEXT CHANGES: an event may already be newer.
+  if (hasDesktop("browser.state")) {
+    void invokeDesktop("browser.state", {})
+      .then((state) => {
+        if (frontTab() === null) noteFront(state);
+      })
+      .catch(() => {});
+  }
   return () => {
     for (const off of offs) off();
     fold(false);

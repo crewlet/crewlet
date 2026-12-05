@@ -40,15 +40,18 @@ import {
   ASSISTANT_BROWSER_FILE_NAME_MAX_BYTES,
   ASSISTANT_BROWSER_HANDOFF_WINDOW_MS,
   ASSISTANT_BROWSER_MAX_FILES,
+  ASSISTANT_BROWSER_MAX_TABS,
   ASSISTANT_BROWSER_OUTLINE_MAX_BYTES,
   ASSISTANT_BROWSER_STEP_WINDOW_MS,
   type AssistantActionEvent,
   type AssistantActionReport,
   type AssistantBrowserCall,
   type AssistantBrowserReport,
+  type AssistantBrowserTab,
 } from "~/contract/assistant.ts";
 import { clipUtf8 } from "~/lib/clip.ts";
-import type { BrowserAction } from "~/lib/desktop/bridge.ts";
+import type { BrowserAction, BrowserTab, ValueSource } from "~/lib/desktop/bridge.ts";
+import { bareAddress, hostKey } from "~/lib/desktop/front.ts";
 import { hasDesktop, invokeDesktop, isDesktopError } from "~/lib/desktop/desktop.ts";
 import {
   bindTurn,
@@ -57,6 +60,7 @@ import {
   noteFile,
   noteUnconfirmed,
   scopeEnded,
+  scopeOf,
   scopesOfTurn,
   takeFiles,
   type FileList,
@@ -72,6 +76,8 @@ const CALLS: readonly AssistantBrowserCall[] = [
   "browser.handoff",
   "browser.end",
   "browser.request",
+  "browser.useTab",
+  "browser.tabs",
 ];
 
 /** Whether an action names a browser call. */
@@ -115,22 +121,60 @@ export interface BrowserActionDeps {
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
-/**
- * A host as a browser reads it (ASCII, lower case, no port, no trailing dot),
- * from a bare host or, with `isURL`, an address; null for neither.
- */
-function hostKey(raw: string, isURL = false): string | null {
-  if (!isURL && /[/?#@\\\s]/.test(raw)) return null;
-  try {
-    return new URL(isURL ? raw : `https://${raw}/`).hostname.replace(/\.$/, "") || null;
-  } catch {
-    return null;
-  }
-}
-
 /** The page's address and title as a report carries them. */
 function page(url: string, title: string): Pick<AssistantBrowserReport, "url" | "title"> {
   return { url: clipUtf8(url, URL_MAX_BYTES), title: clipUtf8(title, TITLE_MAX_BYTES) };
+}
+
+/** The tab a call answered from, as a report carries it; nothing where the app named none. */
+function inTab(tabId: string | null | undefined): Pick<AssistantBrowserReport, "tab_id"> {
+  return typeof tabId === "string" && tabId !== "" ? { tab_id: tabId } : {};
+}
+
+/** The tab a call names (`tabId`, the engine's mapping of the model's handle), if any. */
+function tabOf(payload: Record<string, unknown>): { tabId?: string } {
+  return typeof payload.tabId === "string" ? { tabId: payload.tabId } : {};
+}
+
+/** Where a typed value was read, as the engine recorded it (`from`), if it says. */
+function sourceOf(payload: Record<string, unknown>): { from?: ValueSource } {
+  const from = payload.from as Partial<ValueSource> | undefined;
+  return typeof from?.tabId === "string" && typeof from.url === "string"
+    ? { from: { tabId: from.tabId, url: from.url } }
+    : {};
+}
+
+/**
+ * The tabs the app listed, as a report carries them: each address bare and
+ * every value within the engine's bounds, at most the browser's cap in all.
+ */
+function tabsOf(tabs: readonly BrowserTab[], others: number): AssistantBrowserReport {
+  const listed: AssistantBrowserTab[] = [];
+  for (const tab of tabs.slice(0, ASSISTANT_BROWSER_MAX_TABS)) {
+    const url = bareAddress(tab.url);
+    if (url === null) continue;
+    listed.push({
+      tab_id: tab.tabId,
+      url: clipUtf8(url, URL_MAX_BYTES),
+      ...(tab.title !== "" ? { title: clipUtf8(tab.title, TITLE_MAX_BYTES) } : {}),
+      ...(tab.active ? { active: true } : {}),
+      ...(tab.openedBy === "person" ? { person: true } : {}),
+    });
+  }
+  const other = Math.min(Math.max(0, others), ASSISTANT_BROWSER_MAX_TABS - listed.length);
+  return { tabs: listed, ...(other > 0 ? { other_tabs: other } : {}) };
+}
+
+/**
+ * The scope the app allowed for `turn`: held by this tab and bound to the
+ * turn, its earlier scope over, since another site is another scope. The app
+ * answers a live scope again without asking: it stays held as it is, with the
+ * files it noted for its next report, and is never ended here.
+ */
+function bindAllowed(scopeId: string, turn: BrowserActionDeps["turn"]): void {
+  if (scopeOf(scopeId) === null) holdScope({ scopeId, kind: "", upload: null });
+  for (const earlier of scopesOfTurn(turn.turn)) if (earlier !== scopeId) void endScope(earlier);
+  bindTurn(scopeId, turn.conversation, turn.turn);
 }
 
 /**
@@ -142,7 +186,7 @@ function page(url: string, title: string): Pick<AssistantBrowserReport, "url" | 
 function windowOf(call: AssistantBrowserCall): number {
   // THE PERSON'S OWN ANSWER, a hand-off's Continue or a site's Allow, takes
   // the person's window.
-  return call === "browser.handoff" || call === "browser.request"
+  return call === "browser.handoff" || call === "browser.request" || call === "browser.useTab"
     ? ASSISTANT_BROWSER_HANDOFF_WINDOW_MS
     : ASSISTANT_BROWSER_STEP_WINDOW_MS;
 }
@@ -199,23 +243,50 @@ async function run(
           void endScope(allowed.scopeId);
           return {};
         }
-        holdScope({ scopeId: allowed.scopeId, kind: "", upload: null });
-        // ANOTHER SITE IS ANOTHER SCOPE: the turn's earlier one is over.
-        for (const earlier of scopesOfTurn(turn.turn)) void endScope(earlier);
-        bindTurn(allowed.scopeId, turn.conversation, turn.turn);
+        bindAllowed(allowed.scopeId, turn);
         notePageMoved(allowed.scopeId, { url, title: allowed.site, loading: true });
-        return { scope_id: allowed.scopeId, site: allowed.site, url: clipUtf8(url, URL_MAX_BYTES) };
+        return {
+          scope_id: allowed.scopeId,
+          site: allowed.site,
+          url: clipUtf8(url, URL_MAX_BYTES),
+          ...inTab(allowed.tabId),
+        };
+      }
+      case "browser.useTab": {
+        // THE PAGE IN FRONT, the person's own tab: the app asks them in its own
+        // area and loads nothing there (ADR-0187). Its answer names the
+        // page's site, which the engine holds to the sites it uses.
+        const allowed = await invokeDesktop("browser.useTab", {
+          reason: String(payload.reason),
+          ...(payload.untrusted === true ? { untrusted: true } : {}),
+        });
+        if (late()) {
+          void endScope(allowed.scopeId);
+          return { code: "cancelled" };
+        }
+        if (hostKey(allowed.site) === null) {
+          void endScope(allowed.scopeId);
+          return {};
+        }
+        bindAllowed(allowed.scopeId, turn);
+        return { scope_id: allowed.scopeId, site: allowed.site, ...inTab(allowed.tabId) };
+      }
+      case "browser.tabs": {
+        const listed = await invokeDesktop("browser.tabs", {});
+        return tabsOf(listed.tabs, listed.otherTabs);
       }
       case "browser.read": {
         // THE STILL IS THE TAB'S, for the live page card: never in the report.
         const snap = await invokeDesktop("browser.read", {
           scopeId,
+          ...tabOf(payload),
           outline: true,
           screenshot: true,
         });
         notePageRead(scopeId, snap);
         return {
           ...page(snap.url, snap.title),
+          ...inTab(snap.tabId),
           snapshot_id: snap.snapshotId,
           ...(snap.outline
             ? { outline: clipUtf8(snap.outline, ASSISTANT_BROWSER_OUTLINE_MAX_BYTES) }
@@ -225,15 +296,18 @@ async function run(
       case "browser.act": {
         const moved = await invokeDesktop("browser.act", {
           scopeId,
+          ...tabOf(payload),
           snapshotId: String(payload.snapshotId),
           action: payload.action as BrowserAction,
+          ...sourceOf(payload),
         });
         notePageMoved(scopeId, { url: moved.url, title: moved.title, loading: false });
-        return page(moved.url, moved.title);
+        return { ...page(moved.url, moved.title), ...inTab(moved.tabId) };
       }
       case "browser.handoff":
         await invokeDesktop("browser.handoff", {
           scopeId,
+          ...tabOf(payload),
           kind: payload.kind as "sign-in" | "verify" | "other",
           message: String(payload.message),
         });
@@ -335,12 +409,12 @@ export async function takeBrowserAction(
   const files = takeFiles(scopeId);
   const ended = answered === null || endsStep(action.name, answer);
   if (ended) void endScope(scopeId);
-  // THE SCOPE THE STEP GOES ON IN: none once the call ended it, the one a
-  // site's allow opened (a site's question names no scope of its own), else
-  // the call's.
+  // THE SCOPE THE STEP GOES ON IN: none once the call ended it, the one the
+  // person's allow opened (a question about a site or the page in front names
+  // no scope of its own), else the call's.
   const goesOn = ended
     ? null
-    : action.name === "browser.request"
+    : action.name === "browser.request" || action.name === "browser.useTab"
       ? (answer.scope_id ?? null)
       : scopeId;
   const named = [

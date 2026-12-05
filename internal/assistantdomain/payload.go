@@ -139,6 +139,9 @@ type TurnOpened struct {
 	// Browser is the plan step the turn works in the person's desktop
 	// browser (ADR-0186), nil for every other turn.
 	Browser *wire.TurnBrowser `json:"browser,omitempty"`
+	// Asked is the plan step the turn's question asked about in the engine's
+	// words, nil for a question the person wrote (ADR-0186).
+	Asked *wire.TurnAsked `json:"asked,omitempty"`
 }
 
 // TurnParked parks a running turn, its loop's conversation sealed beside it.
@@ -182,6 +185,10 @@ type MessageRecorded struct {
 	// AttachmentsSealed is the files a user message was sent with: a JSON
 	// array of wire FileRefs, sealed.
 	AttachmentsSealed string `json:"attachments_sealed,omitempty"`
+	// Outside is the source of the text from outside the company an answer
+	// was written after (a provenance.Source), empty for none and on every
+	// message of the person's.
+	Outside string `json:"outside,omitempty"`
 }
 
 // StepRecorded is one tool step at its latest state: its place, its tool, its

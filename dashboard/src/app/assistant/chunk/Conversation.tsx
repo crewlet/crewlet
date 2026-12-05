@@ -15,7 +15,10 @@
  *   until a question is asked, then the conversation;
  * - [AskFoot], the composer, with the page attached to the next question as a
  *   chip inside its edge (removing it sends the question with no page, until
- *   the reader adds it back or opens another page, which attaches itself),
+ *   the reader adds it back or opens another page, which attaches itself);
+ *   in the desktop app, beside it, the page in front of its browser, which
+ *   goes only once the reader adds it (the "Browser:" chip, ADR-0187) and
+ *   stays until they remove it or the browser shows another site,
  *   and the one line that says the assistant can be wrong. Images join the
  *   page in that row, picked with Attach image, dropped on the composer or
  *   pasted into it (a screenshot): each is uploaded at once and drawn as a
@@ -60,6 +63,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ClipboardEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -89,6 +93,7 @@ import {
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
 import {
   CircleAlertGlyph,
+  GlobeGlyph,
   LayoutDashboardGlyph,
   LockGlyph,
   MessageSquareGlyph,
@@ -116,6 +121,7 @@ import { keyRow, matchesRow, pressText } from "../../keymap.ts";
 import { useKeyHints } from "../../layout.ts";
 import { on as onBus, emit } from "../bus.ts";
 import { usePageSnapshot, type PageSnapshot } from "../context.ts";
+import { frontSite, onFront } from "~/lib/desktop/front.ts";
 import { briefQuestion } from "../brief.ts";
 import {
   ASSISTANT_COMPOSER_ID,
@@ -215,6 +221,12 @@ interface Ask {
   page: PageSnapshot | null;
   /** The page as the next question carries it, or null where the reader removed it. */
   attached: PageSnapshot | null;
+  /** The site of the desktop browser's page in front, while the app shows it; null otherwise. */
+  frontSite: string | null;
+  /** The reader added that page to the next question ("Browser:" chip). */
+  browserAdded: boolean;
+  addBrowserPage: () => void;
+  removeBrowserPage: () => void;
   attachments: ReturnType<typeof useAttachments>;
   /** Why no question can be sent now, or undefined where one can. */
   disabledReason: string | undefined;
@@ -318,6 +330,15 @@ export function AskProvider({
   const own = useDraftBox();
   const draft = box ?? own;
   const [removed, setRemoved] = useState<string | null>(null);
+  // THE BROWSER PAGE GOES ONLY ONCE ADDED, by the site it was added on: it is
+  // off by default, and the tab in front leaving that site (for another, a
+  // page the app withholds, or a closed browser) takes it off (ADR-0187).
+  const site = useSyncExternalStore(onFront, frontSite, () => null);
+  const [browserSite, setBrowserSite] = useState<string | null>(null);
+  useEffect(() => {
+    if (browserSite !== null && site !== browserSite) setBrowserSite(null);
+  }, [browserSite, site]);
+  const browserAdded = browserSite !== null && browserSite === site;
   const [deleting, setDeleting] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [deleteFailed, setDeleteFailed] = useState<string | null>(null);
@@ -437,10 +458,11 @@ export function AskProvider({
         text: question,
         page: attached,
         attachments: [...(again ?? take())],
+        browserPage: browserAdded ? browserSite : null,
       });
       if (outcome === "queued") announce(`Queued. ${QUEUED_WORDS}.`);
     },
-    [attached, take, draft, ready],
+    [attached, take, draft, ready, browserAdded, browserSite],
   );
   // A PLAN STEP IN THE DESKTOP BROWSER carries no question of the person's:
   // the engine words it from the step, and the run is drawn inside that step.
@@ -562,6 +584,17 @@ export function AskProvider({
     thread,
     page,
     attached,
+    frontSite: site,
+    browserAdded,
+    addBrowserPage: () => {
+      if (site === null) return;
+      setBrowserSite(site);
+      announce(`The browser page on ${site} added to this question`);
+    },
+    removeBrowserPage: () => {
+      setBrowserSite(null);
+      announce("The browser page removed from this question");
+    },
     attachments,
     disabledReason,
     stoppable: canStop,
@@ -830,7 +863,7 @@ export function AskFoot() {
   // NO COMPOSER WHERE NO CONVERSATION CAN BE: the reader may not ask, or the
   // one asked for is not theirs to open.
   if (unavailable !== null || a.view.opening?.state === "missing") return null;
-  const { attachments, disabledReason, page, attached } = a;
+  const { attachments, disabledReason, page, attached, frontSite: browserSite, browserAdded } = a;
   const crumb = page?.title ?? "";
   // WHY NO IMAGE IS TAKEN NOW, as the Attach button and the drop overlay say it.
   const dropClosed = disabledReason ?? attach?.short;
@@ -904,7 +937,7 @@ export function AskFoot() {
           disabledReason={disabledReason}
           attachmentsLabel="Attached to this question"
           attachments={
-            page === null && attachments.drafts.length === 0 ? undefined : (
+            page === null && browserSite === null && attachments.drafts.length === 0 ? undefined : (
               <>
                 {page === null ? null : attached ? (
                   <Tag
@@ -926,6 +959,28 @@ export function AskFoot() {
                     onClick={a.addPage}
                   >
                     Add this page
+                  </Button>
+                )}
+                {browserSite === null ? null : browserAdded ? (
+                  <Tag
+                    size="sm"
+                    appearance="outline"
+                    leadingIcon={<GlobeGlyph size="xs" />}
+                    title="Ask Crewlet can see this browser page's address, title and selection"
+                    onRemove={a.removeBrowserPage}
+                    removeAriaLabel={`Remove the browser page on ${browserSite} from this question`}
+                  >
+                    {`Browser: ${browserSite}`}
+                  </Tag>
+                ) : (
+                  <Button
+                    size="small"
+                    variant="ghost"
+                    leadingIcon={<PlusGlyph size="sm" />}
+                    aria-label={`Add the browser page on ${browserSite} to this question`}
+                    onClick={a.addBrowserPage}
+                  >
+                    Add the browser page
                   </Button>
                 )}
                 {attachments.drafts.map((d) => (

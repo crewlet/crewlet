@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/holderask"
 )
 
 // FleetWireVersion is the shape of what this package sends between nodes, apart
@@ -201,6 +202,16 @@ type viewRequest struct {
 // Binding is the id and the deadline the request was minted under.
 func (r viewRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
 
+// About is the seat whose holder the request is for, and its run.
+func (r viewRequest) About() (uuid.UUID, string) { return r.Seat, r.TurnID }
+
+// Bound is the request bound to one ask of a seat's holder
+// (internal/browser/holderask).
+func (r viewRequest) Bound(b holderask.Binding) viewRequest {
+	r.V, r.ID, r.Deadline, r.BudgetMS, r.Holder = b.V, b.ID, b.Deadline, b.BudgetMS, b.Holder
+	return r
+}
+
 // strictMembers is json.Unmarshal's own decoding refusing a member no field
 // declares, at any depth, as the typed error naming its place; built at first
 // use, so it costs no process its init.
@@ -280,12 +291,12 @@ const (
 	answerNotRunning holderAnswer = "not_running"
 	// answerMoved is a seat this node does not hold, not yet or no longer,
 	// or a request naming another process of this node.
-	answerMoved holderAnswer = "moved"
+	answerMoved holderAnswer = holderask.Moved
 	// answerUndeclared is a request of another build: a version, or a
 	// member, this build does not read.
-	answerUndeclared holderAnswer = "undeclared"
+	answerUndeclared holderAnswer = holderask.Undeclared
 	// answerInvalid is a request past one of its bounds.
-	answerInvalid holderAnswer = "invalid"
+	answerInvalid holderAnswer = holderask.Invalid
 	// answerBusy is a watch whose reply's weight the node's answer budget
 	// did not free in time, its lease renewed, or a request whose asker's
 	// wait was spent before it could be answered, which changed nothing.
@@ -322,3 +333,14 @@ type viewReply struct {
 
 // Answers is the id of the request the reply answers.
 func (r viewReply) Answers() string { return r.Request }
+
+// Said is the reply in internal/browser/holderask's words.
+func (r viewReply) Said() holderask.Said {
+	return holderask.Said{V: r.V, Holder: r.Holder, Answer: string(r.Answer), Why: r.Why}
+}
+
+// Foreign is the reply as another build's answer, saying why: undeclared, with
+// nothing of this build's shape, which its members may not mean.
+func (r viewReply) Foreign(why string) viewReply {
+	return viewReply{V: r.V, Request: r.Request, Holder: r.Holder, Answer: answerUndeclared, Why: why}
+}

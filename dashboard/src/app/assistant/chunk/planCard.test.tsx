@@ -2143,6 +2143,68 @@ test("a key step waits for Continue on a plan drawn running, and again when a tu
   }
 });
 
+// A PRESS BEFORE WALK ME THROUGH IT SAVES NO LATER KEY: the person chose Let
+// Ask Crewlet do it here, then Walk me through it, and the plan was chosen to
+// run again elsewhere (the chat); the key step that comes current then waits
+// for their Continue here. Mutation: keep this view's press once it sees the
+// plan walked through, and the key is saved with no press since.
+test("a press made before Walk me through it saves no key once the plan runs again from elsewhere", async () => {
+  const browsing = (mode?: "auto" | "guide"): AssistantPlanCard => {
+    const k = keyPlanOf(mode);
+    return {
+      ...k,
+      steps: [
+        { ...k.steps[0]!, state: "next" as const },
+        { ...k.steps[1]!, state: "waiting" as const },
+      ],
+    };
+  };
+  let now = browsing(undefined);
+  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = browsing(body.mode);
+    return now;
+  });
+  const app = installDesktop(["browser.begin", "file.taken", "file.get"]);
+  const engine = keyEngine(0);
+  try {
+    drawWithStepUp(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
+    await pressWay(AUTO_WAY);
+    await switchTo(GUIDE_WAY);
+    await waitFor(() =>
+      expect(call).toHaveBeenCalledWith(
+        "POST /assistant/cards/{id}/plan/mode",
+        expect.objectContaining({ mode: "guide" }),
+        expect.anything(),
+      ),
+    );
+    // CHOSEN AGAIN ELSEWHERE, the browser step done and its key held.
+    routeFile(
+      {
+        kind: "app_store_connect",
+        field: "identity:growth:app_store_connect",
+        plan: plan.plan_id,
+        step: "hand-in",
+      },
+      "-----BEGIN PRIVATE KEY-----",
+    );
+    now = { ...keyPlanOf("auto"), proceeded: plan.revision };
+    await act(async () => {
+      for (const told of turnDone) told();
+    });
+    const resume = await within(stepItem("Hand the key to Crewlet")).findByRole("button", {
+      name: "Continue",
+    });
+    await act(async () => {});
+    expect(engine.saves()).toHaveLength(0);
+    fireEvent.click(resume);
+    await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
+    expect(engine.saves()).toHaveLength(1);
+  } finally {
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
 /** What the model could read: every request to the assistant's routes and every question asked. */
 function modelSide(using: Record<string, unknown>): string {
   const asked = Object.values(using)
@@ -5882,8 +5944,13 @@ function leaseEngine(
           true,
         );
       }
+      // ONE ROUND, ONE ACT ACROSS VIEWS, as the engine's claimRefusal decides.
       const held = now.steps.find((s) => s.id === body.step)?.claim;
-      if (held && held.act === body.act && (held.round ?? "") === (body.round ?? "")) {
+      if (
+        held &&
+        (held.round ?? "") === (body.round ?? "") &&
+        (held.act === body.act || held.tab !== body.tab)
+      ) {
         throw new LeaseError(
           409,
           { error: "invalid_input", message: "already started" },
@@ -5986,6 +6053,139 @@ test("two tabs never both start a step: the second is refused its claim and star
     expect(engine.claims()).toHaveLength(2);
     expect(begins()).toBe(1);
     expect(askInBrowser).toHaveBeenCalledOnce();
+  } finally {
+    removeDesktop();
+  }
+});
+
+/**
+ * `card` with step `id` pressed `presses` times in all, its run answering
+ * `answered` of them, and the claim a press clears gone where it pressed since.
+ */
+function pressedOn(
+  card: AssistantPlanCard,
+  id: string,
+  presses: number,
+  answered: number,
+): AssistantPlanCard {
+  return {
+    ...card,
+    steps: card.steps.map((s) => {
+      if (s.id !== id) return s;
+      const { claim, ...rest } = s;
+      return {
+        ...rest,
+        ...(presses > answered || !claim ? {} : { claim }),
+        presses,
+        run: { ...s.run!, presses: answered },
+      };
+    }),
+  };
+}
+
+// A PRESS ASKED IN THE CHAT RUNS THE REFUTED STEP ONCE, IN ONE VIEW (ADR-0186):
+// the plan's own runs of SRE's invite were refuted and the plan asked about
+// it; the person then asks Ask Crewlet to try again, which the engine counts
+// as their press. The view runs the step again in the round of the run it
+// follows, claimed first, once; another view drawn on the plan then reads
+// that claim and starts nothing. Mutation: run a refuted step again only by
+// itself, or start the run without its claim, and this fails.
+test("a press asked in the chat runs the refuted step once, in one view", async () => {
+  const engine = leaseEngine({
+    ...pressedOn(refutedSeat(2, "auto"), SEAT_INVITE, 1, 1),
+    proceeded: 1,
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
+          status: 200,
+        }),
+    ),
+  );
+  installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const askForPlan = vi.fn(async () => null);
+  const askInBrowser = vi.fn(async () => null);
+  const using = { ...handlers(), askForPlan, askInBrowser } as typeof on;
+  const turnEnds = () =>
+    act(async () => {
+      for (const told of turnDone) told();
+    });
+  try {
+    drawOpen(engine.now(), true, using);
+    await waitFor(() =>
+      expect(askForPlan).toHaveBeenCalledWith({
+        card_id: "plan-1",
+        step: SEAT_INVITE,
+        act: "missing",
+      }),
+    );
+    expect(askInBrowser).not.toHaveBeenCalled();
+
+    // THE PERSON'S PRESS, ASKED IN THE CHAT, as the engine records it.
+    engine.set(pressedOn(engine.now(), SEAT_INVITE, 2, 1));
+    await turnEnds();
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+    const runs = () => engine.claims().filter((c) => c.act === "browser");
+    expect(runs()).toMatchObject([{ step: SEAT_INVITE, act: "browser", round: "run-2" }]);
+
+    // ANOTHER VIEW, drawn on the plan with that claim.
+    cleanup();
+    resetRunnerForTest();
+    resetLeaseForTest();
+    drawOpen(engine.now(), true, using);
+    await act(async () => {});
+    expect(askInBrowser).toHaveBeenCalledOnce();
+    expect(runs()).toHaveLength(1);
+  } finally {
+    removeDesktop();
+    vi.unstubAllGlobals();
+  }
+});
+
+// A VIEW FOLLOWS A PRESS IT DID NOT MAKE (ADR-0186): the reader step's run
+// ended not done and waits for a press, its act claimed; the person asks Ask
+// Crewlet to try again, the engine counts the press and clears the claim, and
+// the view, reading the count risen, starts the step again with no press of
+// its own. Mutation: follow only this view's own presses, and the step waits.
+test("a press asked in the chat starts again a step whose run ended not done", async () => {
+  const notDone: AssistantPlanCard = {
+    ...browserPlan,
+    mode: "auto",
+    proceeded: 1,
+    steps: browserPlan.steps.map((s) =>
+      s.id === "reader"
+        ? {
+            ...s,
+            presses: 1,
+            claim: { act: "browser" as const, tab: "an-earlier-tab" },
+            run: {
+              turn_id: "run-1",
+              outcome: "not_done" as const,
+              said: "The invite form did not load.",
+              at: "2026-12-01T09:01:00Z",
+              attempt: 1,
+              presses: 1,
+            },
+          }
+        : s,
+    ),
+  };
+  const engine = leaseEngine(notDone);
+  installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const askInBrowser = vi.fn(async () => null);
+  try {
+    draw(engine.now(), { using: { ...handlers(), askInBrowser } as typeof on });
+    await act(async () => {});
+    expect(askInBrowser).not.toHaveBeenCalled();
+
+    engine.set(pressedOn(engine.now(), "reader", 2, 1));
+    await act(async () => {
+      for (const told of turnDone) told();
+    });
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+    expect(engine.claims()).toMatchObject([{ step: "reader", act: "browser" }]);
   } finally {
     removeDesktop();
   }

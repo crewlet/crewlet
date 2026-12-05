@@ -1,9 +1,10 @@
 /**
  * THE RUNNER'S CLAIM ON A STEP (ADR-0186): before the plan runner takes a
  * step's one-shot act, it claims that act on the plan, and the engine grants
- * the claim once for each act and round until the person's own press on the
- * step asks for it again. So of every page view the person's recorded choice
- * arms (a reload, another tab), one takes each act, once. A claim names the
+ * each round of a step to one tab, and each act in it once, until the
+ * person's own press on the step asks for it again. So of every page view the
+ * person's recorded choice arms (a reload, another tab), one takes a round's
+ * act, once, whatever act another view would pick there. A claim names the
  * tab that took it, for this tab's words alone: whichever tab took it, it
  * stands, and a claim grants nothing a press did not. The check before a
  * step's run takes none: it reads the step as the person and starts nothing,
