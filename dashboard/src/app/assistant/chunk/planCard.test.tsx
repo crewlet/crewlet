@@ -6564,6 +6564,112 @@ test.each(
   },
 );
 
+/** `card` with step `step` claimed for `act` in `round` by another tab of the person's. */
+const claimedInOtherTab = (
+  card: AssistantPlanCard,
+  step: string,
+  act: AssistantPlanAct,
+  round?: string,
+): AssistantPlanCard => ({
+  ...card,
+  steps: card.steps.map((s) =>
+    s.id === step ? { ...s, claim: { act, ...(round ? { round } : {}), tab: OTHER_TAB } } : s,
+  ),
+});
+
+/** The setup plan running, its reader's browser step under way: unstarted, or its run ended `not_done`. */
+const readerNext = (ended?: "not_done"): AssistantPlanCard => ({
+  ...browserPlan,
+  mode: "auto",
+  proceeded: 1,
+  steps: browserPlan.steps.map((s) =>
+    s.id === "reader" && ended
+      ? {
+          ...s,
+          run: {
+            turn_id: "run-1",
+            outcome: ended,
+            said: "A key already exists.",
+            at: "2026-12-01T09:01:00Z",
+            attempt: 1,
+          },
+        }
+      : s,
+  ),
+});
+
+// A STEP ANOTHER TAB TOOK NAMES THE PRESS IT OFFERS (ADR-0186): Continue
+// where nothing stopped the step, and on a change in place of its Prepare or
+// Do it; Try again where its last run ended not done or a read since refuted
+// it, the press every tab offers there. Mutation: name Continue whatever the
+// step offers, and a step that offers Try again says to press Continue.
+test.each([
+  {
+    state: "nothing ran",
+    card: () => claimedInOtherTab(readerNext(), "reader", "browser"),
+    title: "Invite the company reader",
+    press: "Continue",
+    other: "Try again",
+  },
+  {
+    state: "its run ended not done",
+    card: () => claimedInOtherTab(readerNext("not_done"), "reader", "browser"),
+    title: "Invite the company reader",
+    press: "Try again",
+    other: "Continue",
+  },
+  {
+    state: "a read since refuted its run",
+    card: () => claimedInOtherTab(askNext(), SEAT_INVITE, "missing", "run-2"),
+    title: "Invite SRE's own account",
+    press: "Try again",
+    other: "Continue",
+  },
+  {
+    state: "it is a goal's change",
+    card: () => claimedInOtherTab(prepareNext(), "cap", "prepare"),
+    title: "Cap the release agent",
+    press: "Continue",
+    other: "Try again",
+  },
+  {
+    state: "it is a setup form's change",
+    card: () => claimedInOtherTab(fillNext(), "enabled", "fill"),
+    title: "Turn Google Play on",
+    press: "Continue",
+    other: "Try again",
+  },
+])(
+  "a step another tab took names the press it offers: $press, where $state",
+  async ({ card, title, press, other }) => {
+    call.mockResolvedValue(card());
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
+            status: 200,
+          }),
+      ),
+    );
+    installDesktop(["browser.begin"]);
+    try {
+      draw(card(), { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+      const item = () => stepItem(title);
+      expect(
+        await within(item()).findByText(
+          `Ask Crewlet started this step in another tab or window. Press ${press} to start it here instead.`,
+        ),
+      ).toBeTruthy();
+      expect(within(item()).getByRole("button", { name: press })).toBeTruthy();
+      expect(within(item()).queryByRole("button", { name: other })).toBeNull();
+    } finally {
+      removeDesktop();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
 // A HELD STEP, AND A KEY'S SAVE, STILL WAIT FOR A PRESS AFTER A RELOAD
 // (ADR-0186): the recorded choice arms a new view, but a step the engine
 // holds for the person's press starts only at Continue, and a key the app

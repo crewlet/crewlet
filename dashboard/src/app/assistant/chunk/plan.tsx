@@ -286,8 +286,13 @@ const ASKED_HOW =
 const stillAnswering = (press: string): string =>
   `An answer was still running in this conversation, so this step did not start. Press ${press} once it ends.`;
 
-/** What a step says that the runner took in another tab or window of the person's. */
-const TAKEN_ELSEWHERE = `Ask Crewlet started this step in another tab or window. Press ${ASSISTANT_PLAN_LABEL_CONTINUE} to start it here instead.`;
+/**
+ * What a step says that the runner took in another tab or window of the
+ * person's, naming `press`, the press the step offers there: Continue, or
+ * Try again where its state calls for one, as it does in every tab.
+ */
+const takenElsewhere = (press: string): string =>
+  `Ask Crewlet started this step in another tab or window. Press ${press} to start it here instead.`;
 
 /**
  * Whether `act` runs only after a press made in this page view: a key's save,
@@ -2226,7 +2231,9 @@ function StepBody({
     case "change": {
       // TAKEN IN ANOTHER TAB OR WINDOW, the step says so, and Continue starts
       // it here in place of its own Prepare or Do it, as on a runner's step.
-      const taken = elsewhere && <Caption tone="secondary">{TAKEN_ELSEWHERE}</Caption>;
+      const taken = elsewhere && (
+        <Caption tone="secondary">{takenElsewhere(ASSISTANT_PLAN_LABEL_CONTINUE)}</Caption>
+      );
       const here = elsewhere && (
         <Button size="small" variant="primary" onClick={elsewhere}>
           {ASSISTANT_PLAN_LABEL_CONTINUE}
@@ -2507,8 +2514,9 @@ function RunnerStep({
         </ActionRow>
       )}
       {runner.busy && <Caption tone="secondary">{runner.busy}</Caption>}
+      {/* TAKEN IN ANOTHER TAB OR WINDOW, it names the press below, whichever it is. */}
       {runner.elsewhere && runner.resume && !runner.failed && (
-        <Caption tone="secondary">{TAKEN_ELSEWHERE}</Caption>
+        <Caption tone="secondary">{takenElsewhere(runner.resume.label)}</Caption>
       )}
       {runner.failed && (
         <Callout variant="warning" title="Not done" live="polite">
