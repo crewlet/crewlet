@@ -13,7 +13,7 @@ import fs from "node:fs"
 import net from "node:net"
 import path from "node:path"
 
-import { RELAY_SOCKET, isObject, readConfig, realClock } from "./common.mjs"
+import { RELAY_SOCKET, WORD_MAX, isObject, readConfig, realClock } from "./common.mjs"
 import { Failed, dialer } from "./dial.mjs"
 import { FROM_SUPERVISOR, Reader, Refused, VERSION, Writer } from "./frames.mjs"
 
@@ -107,7 +107,7 @@ function route(url) {
 // errorCode is what of an error the log may carry: its code, never its
 // message, which may hold the route and so the token.
 export function errorCode(err) {
-  return typeof err?.code === "string" ? err.code.slice(0, 64) : String(err?.name ?? "error").slice(0, 64)
+  return typeof err?.code === "string" ? err.code.slice(0, WORD_MAX) : String(err?.name ?? "error").slice(0, WORD_MAX)
 }
 
 // fileLog is the relay's log on stderr, which the job script appends to
@@ -384,7 +384,7 @@ export class Relay {
         out.push({ t: "ended", v: VERSION, epoch: c.epoch, words: c.words })
       } else if (!this.unread.has(c.kind)) {
         this.unread.add(c.kind)
-        this.log("command_unread", { kind: c.kind.slice(0, 64) })
+        this.log("command_unread", { kind: c.kind.slice(0, WORD_MAX) })
       }
     }
     return out
@@ -551,7 +551,7 @@ function commandsOf(a) {
 function codeOf(body) {
   try {
     const parsed = JSON.parse(body.toString("utf8"))
-    return typeof parsed?.error === "string" ? parsed.error.slice(0, 64) : ""
+    return typeof parsed?.error === "string" ? parsed.error.slice(0, WORD_MAX) : ""
   } catch {
     return ""
   }
@@ -689,7 +689,7 @@ class Link {
     const relay = this.relay
     if (!this.hello) {
       if (header.t === "refused") {
-        relay.log("hello_refused", { reason: String(header.reason).slice(0, 64) })
+        relay.log("hello_refused", { reason: String(header.reason).slice(0, WORD_MAX) })
         if (header.reason === "helper_mismatch") {
           relay.leaving = true
           return relay.io.exit(UNAVAILABLE)

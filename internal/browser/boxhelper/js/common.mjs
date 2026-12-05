@@ -36,6 +36,12 @@ export const LINE_PREFIX = "crewlet-browser-ensure/1"
 // many times over.
 export const LINE_MAX = 32 << 20
 
+// WORD_MAX is the most of a word a peer chose (an error's code, a refusal's
+// reason, an MCP method, a command's kind) the helper keeps to log or compare:
+// every word the engine, Node and MCP name fits well within it, so the cut only
+// bounds what a broken or hostile peer can write into the box's log.
+export const WORD_MAX = 64
+
 // VERSION_PROBE_MS bounds one --version the helper asks a program: a build or
 // an npm answers in well under a second (npm in 0.13-0.18 s), so one silent
 // for ten has hung, and a caller keeps room for several inside its deadline.
