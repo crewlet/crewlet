@@ -14,19 +14,21 @@ import (
 	"github.com/crewlet/crewlet/internal/boxproto"
 )
 
-// CgroupRoot is where a box pod's container sees its own cgroup v2
-// accounting, under the cgroup namespace its runtime gives it.
+// CgroupRoot is where a box pod's container sees its cgroup accounting,
+// under the cgroup namespace its runtime gives it: v2's files at the root, or
+// v1's controllers in directories under it (gVisor's default).
 const CgroupRoot = "/sys/fs/cgroup"
 
-// cgroupFileBytes bounds one read of an accounting file: cpu.stat, the
-// longest, is a handful of short lines.
-const cgroupFileBytes = 4 << 10
+// cgroupFileBytes bounds one read of an accounting file: memory.stat, the
+// longest, is a few dozen short lines.
+const cgroupFileBytes = 16 << 10
 
-// CgroupUsage is what a box has used, read from its cgroup v2 accounting
-// under one root (ADR-0194): the most memory it held (memory.peak, else the
-// highest memory.current sampled) and the highest CPU rate over each
-// [boxproto.UsageCPUWindow] between samples (cpu.stat's usage_usec). A file
-// it cannot read or parse is a value it does not report, never an error.
+// CgroupUsage is what a box has used, read from its cgroup accounting under
+// one root (ADR-0194): the highest working set sampled (memory in use less
+// the inactive page cache, as the kubelet counts it) and the highest CPU rate
+// over each [boxproto.UsageCPUWindow] between samples. It reads cgroup v2's
+// files where they are and v1's otherwise. A file it cannot read or parse is
+// a value it does not report, never an error.
 type CgroupUsage struct {
 	root string
 	now  func() time.Time
@@ -52,16 +54,16 @@ func NewCgroupUsage(root string, now func() time.Time) *CgroupUsage {
 	return &CgroupUsage{root: root, now: now}
 }
 
-// Sample reads the accounting once: memory.current toward the highest seen,
-// and usage_usec, closing the CPU window once it has run its span.
+// Sample reads the accounting once: the working set toward the highest seen,
+// and the CPU time used, closing the CPU window once it has run its span.
 func (u *CgroupUsage) Sample() {
-	current, memOK := u.read("memory.current")
+	working, memOK := u.workingSet()
 	usec, cpuOK := u.cpuUsec()
 	at := u.now()
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if memOK {
-		u.memory = max(u.memory, current)
+		u.memory = max(u.memory, working)
 	}
 	switch {
 	case !cpuOK:
@@ -77,20 +79,45 @@ func (u *CgroupUsage) Sample() {
 }
 
 // Usage is what the box has used so far, sampled once more; nil where
-// nothing could be read.
+// nothing could be read. memory.peak is not read: it counts the page cache.
 func (u *CgroupUsage) Usage() *boxproto.Usage {
 	u.Sample()
-	peak, peakOK := u.read("memory.peak")
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	out := boxproto.Usage{MemoryPeakBytes: u.memory, CPUPeakMillicores: u.cpuPeak}
-	if peakOK {
-		out.MemoryPeakBytes = max(out.MemoryPeakBytes, peak)
-	}
 	if out == (boxproto.Usage{}) {
 		return nil
 	}
 	return &out
+}
+
+// workingSet is the memory the box holds less its inactive page cache, which
+// the kernel reclaims before it ends anything: v2's memory.current and
+// inactive_file, else v1's memory.usage_in_bytes and total_inactive_file.
+func (u *CgroupUsage) workingSet() (int64, bool) {
+	inUse, ok := u.read("memory.current")
+	stat, inactiveKey := "memory.stat", "inactive_file"
+	if !ok {
+		inUse, ok = u.read("memory/memory.usage_in_bytes")
+		stat, inactiveKey = "memory/memory.stat", "total_inactive_file"
+	}
+	if !ok {
+		return 0, false
+	}
+	if inactive, found := u.stat(stat, inactiveKey); found {
+		inUse = max(0, inUse-inactive)
+	}
+	return inUse, true
+}
+
+// cpuUsec is the CPU time the box has used, in microseconds: v2's cpu.stat
+// usage_usec, else v1's cpuacct.usage, in nanoseconds.
+func (u *CgroupUsage) cpuUsec() (int64, bool) {
+	if usec, ok := u.stat("cpu.stat", "usage_usec"); ok {
+		return usec, true
+	}
+	nsec, ok := u.read("cpuacct/cpuacct.usage")
+	return nsec / 1000, ok
 }
 
 // read is the one non-negative integer an accounting file holds.
@@ -103,15 +130,16 @@ func (u *CgroupUsage) read(name string) (int64, bool) {
 	return n, err == nil && n >= 0
 }
 
-// cpuUsec is cpu.stat's usage_usec.
-func (u *CgroupUsage) cpuUsec() (int64, bool) {
-	raw, ok := u.file("cpu.stat")
+// stat is the non-negative value of key in a flat-keyed file such as
+// memory.stat or cpu.stat.
+func (u *CgroupUsage) stat(name, key string) (int64, bool) {
+	raw, ok := u.file(name)
 	if !ok {
 		return 0, false
 	}
 	lines := bufio.NewScanner(bytes.NewReader(raw))
 	for lines.Scan() {
-		if value, found := strings.CutPrefix(lines.Text(), "usage_usec "); found {
+		if value, found := strings.CutPrefix(lines.Text(), key+" "); found {
 			n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 			return n, err == nil && n >= 0
 		}

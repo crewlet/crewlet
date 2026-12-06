@@ -37,7 +37,7 @@ func TestBoxServeServesItsBoxAndEndsWithIt(t *testing.T) {
 	t.Parallel()
 	dir, token, roots := writeBoxSecret(t)
 	cgroup := t.TempDir()
-	if err := os.WriteFile(filepath.Join(cgroup, "memory.peak"), []byte("123456789\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(cgroup, "memory.current"), []byte("123456789\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// serve runs the helper on listen until stop, as its pod runs it.
@@ -96,7 +96,7 @@ func TestBoxServeServesItsBoxAndEndsWithIt(t *testing.T) {
 		err = json.NewDecoder(resp.Body).Decode(&answer)
 		_ = resp.Body.Close()
 		if err != nil || answer.Usage == nil || answer.Usage.MemoryPeakBytes != 123456789 {
-			t.Errorf("the box's answer = %+v, %v; want the memory its cgroup's memory.peak holds", answer, err)
+			t.Errorf("the box's answer = %+v, %v; want the memory its cgroup says the box holds", answer, err)
 		}
 		if err := <-done; err != nil {
 			t.Errorf("box-serve after its lease lapsed = %v, want a clean exit", err)
