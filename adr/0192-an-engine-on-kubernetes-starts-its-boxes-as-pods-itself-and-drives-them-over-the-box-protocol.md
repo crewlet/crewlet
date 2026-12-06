@@ -7,10 +7,13 @@
   - `internal/sandbox.TestANewEngineFindsItsBoxesAgainAndAnEndedPodIsGone`
   - `internal/sandbox.TestAFullQuotaHoldsTheRunAndAReachedCeilingSaysWhich`
   - `internal/sandbox.TestAPodThatCannotStartIsRefusedAndRemoved`
+  - `internal/sandbox.TestAStartThatGoesWrongIsHeldOrRefusedAndLeavesNoPod`
+  - `internal/sandbox.TestAnotherNodesPodAndAnotherPodsCertificateAreRefused`
   - `internal/sandbox.TestABoxPodCarriesItsFinalizersAndIsGoneWhileTheyHoldIt`
   - `internal/sandbox.TestABoxWhoseHomeIsFixedHasItThereAndIsTheOnlyOne`
   - `internal/boxserve.TestTheHelperAnswersForItsOneBoxToTheEngineAlone`
   - `internal/boxserve.TestTheBoxEndsWhenItsEngineStopsTouchingIt`
+  - `cmd/crewlet.TestBoxServeServesItsBoxAndEndsWithIt`
   - `internal/kubeapi.TestTheTokenIsReadForEveryCallAndNeverFollowsARedirect`
   - `internal/kubeapi.TestAQuotasRefusalIsToldFromAnyOther`
   - `internal/config.TestAKubernetesBlockIsHeldToWhatTheClusterAccepts`

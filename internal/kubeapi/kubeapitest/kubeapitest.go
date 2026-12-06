@@ -37,6 +37,8 @@ type Server struct {
 	OnSecret func(pod kubeapi.Pod, secret kubeapi.Secret)
 
 	mu         sync.Mutex
+	expire     int
+	noSecrets  bool
 	rv         int
 	pods       map[string]*kubeapi.Pod
 	secrets    map[string]*kubeapi.Secret
@@ -119,6 +121,30 @@ func (s *Server) Ready(name, ip string) {
 		p.Status.Phase, p.Status.PodIP = kubeapi.PodRunning, ip
 		p.Status.Conditions = []kubeapi.PodCondition{{Type: "Ready", Status: "True"}}
 	})
+}
+
+// Delete deletes the pod named name, as a DELETE of it does.
+func (s *Server) Delete(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.pods[name]; ok {
+		s.deleteLocked(p)
+	}
+}
+
+// ExpireWatches answers the next n watches 410 Expired, as the API server
+// answers one from a version it no longer holds.
+func (s *Server) ExpireWatches(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expire = n
+}
+
+// RefuseSecrets refuses every Secret create, as RBAC refuses one.
+func (s *Server) RefuseSecrets() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.noSecrets = true
 }
 
 // SetConfigMap stores a ConfigMap.
@@ -215,6 +241,11 @@ func (s *Server) createSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
+	if s.noSecrets {
+		s.mu.Unlock()
+		refuse(w, http.StatusForbidden, kubeapi.ReasonForbidden, "secrets is forbidden: cannot create secrets")
+		return
+	}
 	s.bumpLocked(&sec.Metadata)
 	s.secrets[sec.Metadata.Name] = &sec
 	var owner *kubeapi.Pod
@@ -242,17 +273,20 @@ func (s *Server) deletePod(w http.ResponseWriter, name string) {
 		refuse(w, http.StatusNotFound, kubeapi.ReasonNotFound, "pods \""+name+"\" not found")
 		return
 	}
-	if len(p.Metadata.Finalizers) > 0 {
-		if p.Metadata.DeletionTimestamp == nil {
-			now := time.Now().UTC()
-			p.Metadata.DeletionTimestamp = &now
-			s.bumpLocked(&p.Metadata)
-		}
-		answer(w, http.StatusOK, p)
+	s.deleteLocked(p)
+	answer(w, http.StatusOK, p)
+}
+
+func (s *Server) deleteLocked(p *kubeapi.Pod) {
+	if len(p.Metadata.Finalizers) == 0 {
+		s.removeLocked(p)
 		return
 	}
-	s.removeLocked(p)
-	answer(w, http.StatusOK, p)
+	if p.Metadata.DeletionTimestamp == nil {
+		now := time.Now().UTC()
+		p.Metadata.DeletionTimestamp = &now
+		s.bumpLocked(&p.Metadata)
+	}
 }
 
 // Release removes the finalizers of the pod named name, as their owner does,
@@ -313,6 +347,16 @@ func (s *Server) listPods(w http.ResponseWriter, r *http.Request) {
 func (s *Server) watchPod(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Query().Get("fieldSelector"), "metadata.name=")
 	sent, _ := strconv.Atoi(r.URL.Query().Get("resourceVersion"))
+	s.mu.Lock()
+	expired := s.expire > 0
+	if expired {
+		s.expire--
+	}
+	s.mu.Unlock()
+	if expired {
+		refuse(w, http.StatusGone, kubeapi.ReasonExpired, "too old resource version")
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	flusher, _ := w.(http.Flusher)

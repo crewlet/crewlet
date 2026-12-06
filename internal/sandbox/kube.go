@@ -307,7 +307,9 @@ func (k *KubeBoxes) list(ctx context.Context, purpose string) ([]kubeapi.Pod, er
 	}
 	out := pods[:0]
 	for _, p := range pods {
-		if kubeBoxID.MatchString(p.Metadata.Name) {
+		// A deleting pod is a box already gone; one a finalizer holds would
+		// otherwise be deleted again on every sweep.
+		if kubeBoxID.MatchString(p.Metadata.Name) && p.Metadata.DeletionTimestamp == nil {
 			out = append(out, p)
 		}
 	}
@@ -402,21 +404,17 @@ func (k *KubeBoxes) awaitReady(ctx context.Context, pod *kubeapi.Pod) (*kubeapi.
 	bounded, cancel := context.WithTimeout(ctx, k.startBudget)
 	defer cancel()
 	name, last := pod.Metadata.Name, pod
+	var err error
 	for {
-		seen, err := k.api.WatchPod(bounded, k.opts.Namespace, name, last.Metadata.ResourceVersion,
-			func(p *kubeapi.Pod) bool { return podReady(p) || podEnded(p) || podStuck(p) != "" })
-		if seen != nil {
-			last = seen
-		}
 		switch {
 		case podReady(last):
 			return last, nil
-		case podEnded(last):
-			return nil, Because(WhyProviderUnavailable,
-				fmt.Errorf("sandbox: the box's pod ended before it was ready (%s)", podEndSaid(last)))
 		case podStuck(last) != "":
 			return nil, Because(WhyConfiguration, fmt.Errorf("sandbox: the box's pod cannot start: %s; check "+
 				"providers.sandbox.kubernetes", podStuck(last)))
+		case podEnded(last):
+			return nil, Because(WhyProviderUnavailable,
+				fmt.Errorf("sandbox: the box's pod ended before it was ready (%s)", podEndSaid(last)))
 		case kubeapi.IsNotFound(err):
 			return nil, Because(WhyProviderUnavailable, errors.New("sandbox: the box's pod was deleted before it was ready"))
 		case cancelledBy(ctx):
@@ -425,12 +423,25 @@ func (k *KubeBoxes) awaitReady(ctx context.Context, pod *kubeapi.Pod) (*kubeapi.
 			return nil, Because(WhyProviderUnavailable, fmt.Errorf("sandbox: the box's pod was not ready within %s (%s)",
 				k.startBudget, podWaitSaid(last)))
 		case kubeapi.IsReason(err, kubeapi.ReasonExpired) || kubeapi.IsReason(err, kubeapi.ReasonGone):
-			// The watch's version is too old: read the pod again and go on.
-			if last, err = k.api.GetPod(bounded, k.opts.Namespace, name); err != nil {
-				return nil, kubeRefusal(ctx, "read the box's pod", err)
+			// The watch's version is too old: read the pod again, and decide
+			// on what it says before watching from there.
+			fresh, rerr := k.api.GetPod(bounded, k.opts.Namespace, name)
+			if rerr != nil && !kubeapi.IsNotFound(rerr) {
+				return nil, kubeRefusal(ctx, "read the box's pod", rerr)
 			}
+			if fresh != nil {
+				last = fresh
+			}
+			err = rerr
+			continue
 		case err != nil:
 			return nil, kubeRefusal(ctx, "watch the box's pod", err)
+		}
+		var seen *kubeapi.Pod
+		seen, err = k.api.WatchPod(bounded, k.opts.Namespace, name, last.Metadata.ResourceVersion,
+			func(p *kubeapi.Pod) bool { return podReady(p) || podEnded(p) || podStuck(p) != "" })
+		if seen != nil {
+			last = seen
 		}
 	}
 }
@@ -625,6 +636,14 @@ func podStuck(p *kubeapi.Pod) string {
 			switch w.Reason {
 			case "InvalidImageName", "CreateContainerConfigError", "CreateContainerError":
 				return kubeWord(w.Reason)
+			}
+		}
+		// Under restartPolicy Never a container the runtime could not start
+		// ends at once, its pod Failed.
+		if t := c.State.Terminated; t != nil {
+			switch t.Reason {
+			case "StartError", "ContainerCannotRun":
+				return kubeWord(t.Reason)
 			}
 		}
 	}

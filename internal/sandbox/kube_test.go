@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
@@ -32,16 +33,21 @@ type kubeFixture struct {
 	mu      sync.Mutex
 	helpers map[string]string
 	ones    map[string]*boxserve.One
+	// sent are the Authorization headers each pod's helper was sent.
+	sent map[string][]string
 	// start decides what a pod does once its Secret exists; nil starts its
 	// helper and marks it ready.
 	start func(pod kubeapi.Pod, secret kubeapi.Secret)
-	// finalizers are what an engine built by [kubeFixture.engine] sets.
+	// finalizers are what an engine built by [kubeFixture.engine] sets, and
+	// budget its start budget (a minute where zero).
 	finalizers []string
+	budget     time.Duration
 }
 
 func newKube(t *testing.T) *kubeFixture {
 	t.Helper()
-	f := &kubeFixture{api: kubeapitest.New(t), helpers: map[string]string{}, ones: map[string]*boxserve.One{}}
+	f := &kubeFixture{api: kubeapitest.New(t), helpers: map[string]string{}, ones: map[string]*boxserve.One{},
+		sent: map[string][]string{}}
 	f.api.OnSecret = func(pod kubeapi.Pod, secret kubeapi.Secret) {
 		f.mu.Lock()
 		start := f.start
@@ -71,11 +77,15 @@ func (f *kubeFixture) engine(t *testing.T) *sandbox.KubeBoxes {
 	if err != nil {
 		t.Fatalf("NewKubeBoxes: %v", err)
 	}
+	budget := f.budget
+	if budget == 0 {
+		budget = time.Minute
+	}
 	sandbox.ReachKubeBoxesAt(boxes, func(pod string) string {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		return f.helpers[pod]
-	}, time.Minute)
+	}, budget)
 	return boxes
 }
 
@@ -110,14 +120,20 @@ func (f *kubeFixture) helper(t *testing.T, pod kubeapi.Pod, secret kubeapi.Secre
 		t.Errorf("NewOne: %v", err)
 		return false
 	}
-	srv := httptest.NewUnstartedServer(one.Handler())
+	name, handler := pod.Metadata.Name, one.Handler()
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.sent[name] = append(f.sent[name], r.Header.Get("Authorization"))
+		f.mu.Unlock()
+		handler.ServeHTTP(w, r)
+	}))
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	f.mu.Lock()
-	f.helpers[pod.Metadata.Name], f.ones[pod.Metadata.Name] = srv.URL, one
+	f.helpers[name], f.ones[name] = srv.URL, one
 	f.mu.Unlock()
-	f.api.Ready(pod.Metadata.Name, "127.0.0.1")
+	f.api.Ready(name, "127.0.0.1")
 	return true
 }
 
@@ -206,11 +222,12 @@ func TestAKubernetesBoxIsAPodTheEngineDrivesOverTheProtocol(t *testing.T) {
 }
 
 // A BOX POD CARRIES THE FINALIZERS IT IS GIVEN, and the engine removes none:
-// a closed box's pod stays deleting, read as gone, until their owner releases
-// it, and only then do the pod and its Secret go.
+// a closed box's pod stays deleting, read as gone and left out of the sweep's
+// listing, until their owner releases it, and only then do the pod and its
+// Secret go.
 //
-// Mutation: drop the finalizers from the pod, or read a deleting pod as
-// running, and this fails.
+// Mutation: drop the finalizers from the pod, read a deleting pod as running,
+// or list it for the sweep, and this fails.
 func TestABoxPodCarriesItsFinalizersAndIsGoneWhileTheyHoldIt(t *testing.T) {
 	t.Parallel()
 	f := newKube(t)
@@ -233,6 +250,9 @@ func TestABoxPodCarriesItsFinalizersAndIsGoneWhileTheyHoldIt(t *testing.T) {
 	}
 	if _, err := f.engine(t).Attach(ctx, box.ID()); !errors.Is(err, sandbox.ErrBoxGone) {
 		t.Errorf("Attach of a deleting pod = %v, want gone", err)
+	}
+	if listed, err := f.boxes.RunBoxes(ctx); err != nil || len(listed) != 0 {
+		t.Errorf("RunBoxes while a finalizer holds the pod = %+v, %v; want none", listed, err)
 	}
 	f.api.Release(box.ID())
 	if _, held := f.api.Pod(box.ID()); held {
@@ -315,31 +335,151 @@ func TestAFullQuotaHoldsTheRunAndAReachedCeilingSaysWhich(t *testing.T) {
 	}
 }
 
-// A POD THAT CANNOT START AS WRITTEN IS REFUSED AT ONCE AND REMOVED, and a
-// login file of the engine host is refused before any pod is made.
+// A POD THAT CANNOT START AS WRITTEN IS REFUSED AT ONCE AND REMOVED, whether
+// its container waits on what can never start or ended as the runtime failed
+// to start it, and a login file of the engine host is refused before any pod
+// is made.
 //
-// Mutation: wait out the start budget on an invalid image, or keep the pod,
-// and this fails.
+// Mutation: wait out the start budget on an invalid image, read a container
+// that could not start as a pod that ended, or keep the pod, and this fails.
 func TestAPodThatCannotStartIsRefusedAndRemoved(t *testing.T) {
 	t.Parallel()
-	f := newKube(t)
-	f.start = func(pod kubeapi.Pod, _ kubeapi.Secret) {
-		f.api.SetPod(pod.Metadata.Name, func(p *kubeapi.Pod) {
+	for reason, state := range map[string]func(*kubeapi.Pod){
+		"InvalidImageName": func(p *kubeapi.Pod) {
 			p.Status.Containers = []kubeapi.ContainerStatus{{Name: "box",
 				State: kubeapi.ContainerState{Waiting: &kubeapi.ContainerWaiting{Reason: "InvalidImageName"}}}}
+		},
+		"StartError": func(p *kubeapi.Pod) {
+			p.Status.Phase = kubeapi.PodFailed
+			p.Status.Containers = []kubeapi.ContainerStatus{{Name: "box",
+				State: kubeapi.ContainerState{Terminated: &kubeapi.ContainerTerminated{Reason: "StartError", ExitCode: 128}}}}
+		},
+	} {
+		t.Run(reason, func(t *testing.T) {
+			t.Parallel()
+			f := newKube(t)
+			f.start = func(pod kubeapi.Pod, _ kubeapi.Secret) { f.api.SetPod(pod.Metadata.Name, state) }
+			_, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, Check: "check-1"})
+			if why, _ := sandbox.WhyOf(err); why != sandbox.WhyConfiguration || !strings.Contains(err.Error(), reason) {
+				t.Fatalf("Create = %v (%s), want a configuration refusal naming %s", err, why, reason)
+			}
+			if pods := f.api.Pods(); len(pods) != 0 {
+				t.Errorf("the refused pod was kept: %v", pods)
+			}
 		})
 	}
-	ctx := t.Context()
-	_, err := f.boxes.Create(ctx, sandbox.Spec{Placement: sandbox.Kubernetes, Check: "check-1"})
-	if why, _ := sandbox.WhyOf(err); why != sandbox.WhyConfiguration || !strings.Contains(err.Error(), "InvalidImageName") {
-		t.Fatalf("Create with an invalid image = %v (%s), want a configuration refusal naming it", err, why)
-	}
-	if pods := f.api.Pods(); len(pods) != 0 {
-		t.Errorf("the refused pod was kept: %v", pods)
-	}
-	_, err = f.boxes.Create(ctx, sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-4",
+	f := newKube(t)
+	_, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-4",
 		CredentialFiles: map[string]string{"/home/user/.login": "/engine/login"}})
 	if why, _ := sandbox.WhyOf(err); why != sandbox.WhyConfiguration {
 		t.Errorf("Create with a host login = %v, want a configuration refusal", err)
+	}
+}
+
+// A START THAT GOES WRONG HOLDS THE RUN OR REFUSES IT, AND LEAVES NO POD: a pod
+// not ready within the start budget or deleted while it starts (seen on the
+// watch, or on the read after a watch expired) is a provider that did not
+// answer, a Secret the API refuses is configuration, and a watch that expired
+// reads the pod again and goes on from what it says.
+//
+// Mutation: class a pod deleted behind an expired watch as configuration,
+// watch again after a read that found the pod ready, or keep the pod of a
+// start that failed, and this fails.
+func TestAStartThatGoesWrongIsHeldOrRefusedAndLeavesNoPod(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		arm  func(*kubeFixture)
+		why  sandbox.Why
+		said string
+	}{
+		"not ready within the budget": {func(f *kubeFixture) {
+			f.budget = 50 * time.Millisecond
+			f.start = func(kubeapi.Pod, kubeapi.Secret) {}
+		}, sandbox.WhyProviderUnavailable, "not ready within"},
+		"deleted while it starts": {func(f *kubeFixture) {
+			f.start = func(pod kubeapi.Pod, _ kubeapi.Secret) { f.api.Delete(pod.Metadata.Name) }
+		}, sandbox.WhyProviderUnavailable, "deleted before it was ready"},
+		"deleted behind an expired watch": {func(f *kubeFixture) {
+			f.start = func(pod kubeapi.Pod, _ kubeapi.Secret) {
+				f.api.ExpireWatches(1)
+				f.api.Delete(pod.Metadata.Name)
+			}
+		}, sandbox.WhyProviderUnavailable, "deleted before it was ready"},
+		"its Secret refused": {func(f *kubeFixture) { f.api.RefuseSecrets() },
+			sandbox.WhyConfiguration, "refused to"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKube(t)
+			c.arm(f)
+			f.boxes = f.engine(t)
+			_, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-5"})
+			if why, _ := sandbox.WhyOf(err); why != c.why || !strings.Contains(err.Error(), c.said) {
+				t.Fatalf("Create = %v (%s), want %s saying %q", err, why, c.why, c.said)
+			}
+			if pods := f.api.Pods(); len(pods) != 0 {
+				t.Errorf("the failed start left pods %v", pods)
+			}
+		})
+	}
+	t.Run("ready behind an expired watch", func(t *testing.T) {
+		t.Parallel()
+		f := newKube(t)
+		f.start = func(pod kubeapi.Pod, secret kubeapi.Secret) {
+			f.serve(t, pod, secret)
+			f.api.ExpireWatches(1)
+		}
+		box, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-6"})
+		if err != nil {
+			t.Fatalf("Create = %v, want the ready pod found on the read after the watch expired", err)
+		}
+		if err := box.Close(t.Context()); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	})
+}
+
+// ANOTHER NODE'S POD AND ANOTHER POD'S CERTIFICATE ARE REFUSED: a pod labelled
+// for another node is a box gone and off this node's listing, and a helper
+// that answers with any certificate but its own pod's (a pod address reused
+// by another box) is never trusted, nor sent the box's token.
+//
+// Mutation: drop the owner check from reach, or trust any certificate the
+// pool holds without the pod's name, and this fails.
+func TestAnotherNodesPodAndAnotherPodsCertificateAreRefused(t *testing.T) {
+	t.Parallel()
+	f := newKube(t)
+	ctx := t.Context()
+	mine, err := f.boxes.Create(ctx, sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-7"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	other, err := f.boxes.Create(ctx, sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-8"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	secret, _ := f.api.Secret(mine.ID())
+	bearer := "Bearer " + string(secret.Data[sandbox.KubeBoxToken])
+	f.mu.Lock()
+	f.helpers[mine.ID()] = f.helpers[other.ID()]
+	f.mu.Unlock()
+	if _, err := f.engine(t).Attach(ctx, mine.ID()); err == nil {
+		t.Fatal("Attach through another pod's helper succeeded, want its certificate refused")
+	}
+	f.mu.Lock()
+	sent := slices.Clone(f.sent[other.ID()])
+	f.mu.Unlock()
+	if slices.Contains(sent, bearer) {
+		t.Error("the box's token was sent to another pod's helper")
+	}
+
+	f.api.SetPod(other.ID(), func(p *kubeapi.Pod) { p.Metadata.Labels["crewlet.ai/box-owner"] = "another-node" })
+	if _, err := f.engine(t).Attach(ctx, other.ID()); !errors.Is(err, sandbox.ErrBoxGone) {
+		t.Errorf("Attach of another node's pod = %v, want gone", err)
+	}
+	listed, err := f.boxes.RunBoxes(ctx)
+	if err != nil || len(listed) != 1 || listed[0].SandboxID != mine.ID() {
+		t.Errorf("RunBoxes = %+v, %v; want this node's box alone", listed, err)
 	}
 }
