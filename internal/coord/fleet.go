@@ -1715,6 +1715,7 @@ type Fleet interface {
 	ConversationHolds
 	BoxReadings
 	BoxUses
+	BoxMeters
 	Mailboxes
 	ObjectStores
 	TrashReaps

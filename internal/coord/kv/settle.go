@@ -255,6 +255,7 @@ var (
 		{keys: coord.DocumentFilter(coord.SeatPauseClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.BoxReadingClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.BoxUseClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.BoxMeterClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.ConversationHoldClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.ModelRetryClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.MCPAcceptedClass), class: smallValue},
