@@ -89,7 +89,7 @@ func TestEachReachedCellNeedsTheBlockThatServesIt(t *testing.T) {
 func TestARemoteEntryMaySignInOnlyWithAKey(t *testing.T) {
 	t.Parallel()
 	err := rejects(t, remoteCompany(remoteBlock, "{model: sonnet, run_in: remote}"), "providers.llm.main.auth.mode")
-	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "never sent to a box service") {
+	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "never leaves this host") {
 		t.Errorf("a subscription entry in the remote cell = %v, want a conflict saying the login stays here", err)
 	}
 }

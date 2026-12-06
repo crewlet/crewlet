@@ -1,0 +1,89 @@
+# ADR-0192: An engine on Kubernetes starts its boxes as pods itself, and drives them over the box protocol
+
+- **Status:** accepted
+- **Authority:** `internal/sandbox`
+- **Enforced-by:**
+  - `internal/sandbox.TestAKubernetesBoxIsAPodTheEngineDrivesOverTheProtocol`
+  - `internal/sandbox.TestANewEngineFindsItsBoxesAgainAndAnEndedPodIsGone`
+  - `internal/sandbox.TestAFullQuotaHoldsTheRunAndAReachedCeilingSaysWhich`
+  - `internal/sandbox.TestAPodThatCannotStartIsRefusedAndRemoved`
+  - `internal/sandbox.TestABoxWhoseHomeIsFixedHasItThereAndIsTheOnlyOne`
+  - `internal/boxserve.TestTheHelperAnswersForItsOneBoxToTheEngineAlone`
+  - `internal/boxserve.TestTheBoxEndsWhenItsEngineStopsTouchingIt`
+  - `internal/kubeapi.TestTheTokenIsReadForEveryCallAndNeverFollowsARedirect`
+  - `internal/kubeapi.TestAQuotasRefusalIsToldFromAnyOther`
+  - `internal/config.TestAKubernetesBlockIsHeldToWhatTheClusterAccepts`
+  - `internal/config.TestAKubernetesEntryMaySignInOnlyWithAKeyAndItsBlockMustBeReached`
+- **Tag-status:** unreleased
+
+## The decision
+
+**Kubernetes is the one scheduler the engine drives itself.** An engine that
+runs in a Kubernetes cluster may serve the `kubernetes` cell
+(`providers.sandbox.kubernetes`): each box is a pod the engine starts in the
+namespace the block names, through the API server of the cluster it runs in,
+with plain HTTPS calls (`internal/kubeapi`) authenticated by the token the
+kubelet projects into the engine's pod. The engine creates, reads, watches and
+deletes pods and their Secrets, and reads one ConfigMap; it never execs into a
+pod and never patches one. Every other place a box runs keeps the open box
+protocol of [ADR-0188](0188-a-remote-box-is-driven-over-an-open-protocol-by-the-node-that-launched-it.md)
+as it is.
+
+**A box pod is driven over the box protocol, served by a helper inside it.**
+The pod's one container runs `crewlet box-serve` from the box image, which
+makes the one box its pod was made for at the protocol's home and serves the
+protocol's routes for it (`internal/boxserve`, shared with the reference
+service). The pod's name is the box's id. The engine's side is the remote
+backend's client, so a kubernetes box answers to the same contract suites as a
+remote one, and the node that launched it drives it as ADR-0188 says.
+
+**The run's secrets ride the box's Secret, never the pod's spec.** The box as
+the protocol makes it (its environment included), the bearer token the helper
+knows the engine by, and the helper's TLS certificate and key are the per-box
+Secret, owned by the pod so it goes with it. The engine trusts that one
+certificate alone for that one pod, so nothing else on the pod network can
+answer for a box.
+
+**A box ends when its engine stops touching it, and at its hard limit.** The
+helper keeps the protocol's two leases (ADR-0188) and, past them, ends its box
+and exits, so the pod stops and frees its room in the namespace's quota. Every
+box pod carries `activeDeadlineSeconds` from the block's `max_run_seconds`. A
+pod that ended for any reason (its deadline, its helper's exit, an eviction, a
+deletion) is a box that is gone. Pause stops the box's processes inside its
+pod, which keeps its room.
+
+**A box asks for the block's default size, limited to its ceiling.** A full
+quota holds the run as a provider that did not answer, since a box ending
+frees room. Where the namespace's quota is closed because a ceiling is reached,
+the run is held the same way and its words name the ceiling and its totals, read
+from the ConfigMap `crewlet-box-limits` that the cluster's operator writes.
+
+**A kubernetes box takes no login file of the engine host,** as a remote box
+takes none: its harness signs in with a credential its entry names.
+
+## Why the obvious alternative is wrong
+
+The obvious alternative is a box service in the cluster that every engine asks
+for boxes. It would hold the right to start pods and run commands in every
+company's boxes, see every company's run secrets, and keep its leases in
+memory, and it would drive a box through the API server's `exec`, which clips
+long output and commands and which the API server's fairness rules do not
+cover. An engine that starts its own pods needs rights in its own namespace
+alone, and the shared part is the Kubernetes API itself.
+
+The other obvious shape is a Kubernetes client library. It would bring a code
+generator's types and a dependency tree larger than the engine's into every
+build, for a handful of calls on three kinds that the API server documents and
+keeps stable.
+
+Renewing a lease on the pod rather than through the helper would need `patch`
+of pods, which would also let an engine drop a finalizer another party relies
+on.
+
+## What this does not decide
+
+Which cells a deployment allows: whatever renders the engine's configuration
+(an operator, for example) decides that. How the cluster
+isolates a pod (its RuntimeClass, network policies and quota) is the cluster
+operator's. Learning a box's size from what its seat used, a browser in a
+kubernetes box and Gitlet's checks in this cell are later decisions.

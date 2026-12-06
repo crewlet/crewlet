@@ -187,19 +187,12 @@ func (r *BoxService) Create(ctx context.Context, spec Spec) (_ Sandbox, err erro
 	if spec.Placement != Remote {
 		return nil, fmt.Errorf("sandbox: the remote backend makes boxes in the %q cell, not %q", Remote, spec.Placement)
 	}
-	if len(spec.CredentialFiles) > 0 {
-		return nil, Because(WhyConfiguration, errors.New("sandbox: a remote box takes no login file of the "+
-			"engine host: sign its harness in with a credential its entry names"))
-	}
-	pauseTTL := time.Duration(spec.PauseTTLSec * float64(time.Second))
-	lease := r.grace + remoteLeaseMargin
-	req := boxproto.CreateBox{
-		Owner: r.owner, Turn: spec.TurnID, Check: spec.Check, Harness: spec.Harness, Env: spec.Env,
-		LeaseSeconds:       lease.Seconds(),
-		PausedLeaseSeconds: (pauseTTL + lease).Seconds(),
+	if err := refuseHostLogin(spec, "a remote box"); err != nil {
+		return nil, err
 	}
 	var answer boxproto.Box
-	if err = r.call(ctx, r.callBudget, http.MethodPost, boxproto.RouteCreate, nil, nil, req, &answer); err != nil {
+	if err = r.call(ctx, r.callBudget, http.MethodPost, boxproto.RouteCreate, nil, nil,
+		leasedCreate(r.owner, r.grace, spec), &answer); err != nil {
 		return nil, err
 	}
 	box, err := r.box(answer, boxproto.StateRunning)
@@ -210,6 +203,19 @@ func (r *BoxService) Create(ctx context.Context, spec Spec) (_ Sandbox, err erro
 		return nil, err
 	}
 	return box, nil
+}
+
+// leasedCreate is spec's box as the protocol makes it under owner: a running
+// box's lease runs [remoteLeaseMargin] past the host grace, a paused one's its
+// pause TTL further, so a box its node stopped touching ends on its side.
+func leasedCreate(owner string, grace time.Duration, spec Spec) boxproto.CreateBox {
+	pauseTTL := time.Duration(spec.PauseTTLSec * float64(time.Second))
+	lease := grace + remoteLeaseMargin
+	return boxproto.CreateBox{
+		Owner: owner, Turn: spec.TurnID, Check: spec.Check, Harness: spec.Harness, Env: spec.Env,
+		LeaseSeconds:       lease.Seconds(),
+		PausedLeaseSeconds: (pauseTTL + lease).Seconds(),
+	}
 }
 
 // Connect reaches a box by id, resuming it where it is paused.

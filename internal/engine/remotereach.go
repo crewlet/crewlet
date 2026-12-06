@@ -38,7 +38,7 @@ func (e *Engine) offHostRefusal(cell sandbox.Placement) error {
 			return sandbox.Because(sandbox.WhyConfiguration, fmt.Errorf(
 				"a box in the %s cell runs on another machine and dials the engine's addresses as "+
 					"written, and %s names this host's loopback (%s): set it to the fleet's address "+
-					"that the box service's boxes reach", cell, address.name, address.value))
+					"that its boxes reach", cell, address.name, address.value))
 		}
 	}
 	return nil

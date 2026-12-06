@@ -73,12 +73,12 @@ func TestTheRemoteCellIsReadyWhereItsServiceAnswers(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewBoxService: %v", err)
 		}
-		got := probeCells(t.Context(), spec, backend, now).Remote
+		got := probeCells(t.Context(), spec, backend, nil, now).Remote
 		if got.State != want || (want == coord.RunnerNotReady && got.Fix == "") {
 			t.Errorf("token %q = %+v, want %s with a fix where not ready", token, got, want)
 		}
 	}
-	if got := probeCells(t.Context(), spec, nil, now); got.Direct.State != coord.RunnerUnconfigured {
+	if got := probeCells(t.Context(), spec, nil, nil, now); got.Direct.State != coord.RunnerUnconfigured {
 		t.Errorf("direct on a remote catalogue = %+v, want unconfigured", got.Direct)
 	}
 }
@@ -158,7 +158,7 @@ func TestTheRemoteCellsStatusCarriesNoTokenAHostileServiceEchoes(t *testing.T) {
 			t.Fatalf("NewBoxService: %v", err)
 		}
 		spec := &config.SandboxProvider{Remote: &config.RemoteSandbox{URL: srv.URL, Token: tok}}
-		cell := probeCells(t.Context(), spec, backend, now).Remote
+		cell := probeCells(t.Context(), spec, backend, nil, now).Remote
 		for _, piece := range []string{tok[:6], tok[len(tok)-5:], "elsewhere"} {
 			if strings.Contains(strings.ToLower(cell.Detail+cell.Fix), piece) {
 				t.Errorf("%s: the remote cell's status carries the service's %q: %+v", name, piece, cell)

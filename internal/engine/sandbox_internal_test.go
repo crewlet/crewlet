@@ -30,6 +30,8 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/kubeapi"
+	"github.com/crewlet/crewlet/internal/kubeapi/kubeapitest"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
@@ -447,7 +449,18 @@ func TestEveryConfiguredPlacementCanBeBuilt(t *testing.T) {
 		Local: &config.LocalSandbox{Image: "example.invalid/box:1"},
 		// And a box service for the remote cell: building it dials nothing.
 		Remote: &config.RemoteSandbox{URL: "https://boxes.example.com", Token: "a-token"},
+		// And a cluster for the kubernetes cell, stood in for: building it
+		// calls nothing either.
+		Kubernetes: &config.KubernetesSandbox{
+			Namespace: "acme-box", Image: "registry.example/box@sha256:" + strings.Repeat("a", 64),
+			RuntimeClass: "gvisor", DefaultSize: config.BoxSize{CPUMillicores: 500, MemoryMiB: 1024},
+			Ceiling: config.BoxSize{CPUMillicores: 1000, MemoryMiB: 2048}, MaxRunSeconds: 3600,
+		},
 	}
+	api := kubeapitest.New(t)
+	inCluster := kubeAPI
+	kubeAPI = func() (*kubeapi.Client, error) { return api.Client(t), nil }
+	t.Cleanup(func() { kubeAPI = inCluster })
 	if !spec.Enabled() {
 		t.Fatal("a catalogue with local: configures no box")
 	}

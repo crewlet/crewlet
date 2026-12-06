@@ -2,7 +2,7 @@
 
 The remote box protocol is the HTTP API through which the engine drives boxes on a **box service** it does not run: a service that makes an isolated box for each executor run, runs commands and detached jobs in it, reads and writes its files, and removes it. Any service that answers every route below is a box backend the engine can drive: a company places runs on it with `run_in: remote` and a `providers.sandbox.remote` block ([Remote sandboxes](../concepts/code-sandbox.md#remote-sandboxes)). The protocol names no runtime or scheduler: how a service isolates, sizes and places a box is its own decision.
 
-This page is for the author of a service. Why the engine drives boxes this way is [ADR-0188](../../adr/0188-a-remote-box-is-driven-over-an-open-protocol-by-the-node-that-launched-it.md); the wire types are `internal/boxproto`, and `internal/sandbox/remotetest` is a complete reference service over the engine's own local backend.
+This page is for the author of a service. Why the engine drives boxes this way is [ADR-0188](../../adr/0188-a-remote-box-is-driven-over-an-open-protocol-by-the-node-that-launched-it.md); the wire types are `internal/boxproto`, and `internal/sandbox/remotetest` is a complete reference service over the engine's own local backend. The engine's own kubernetes cell serves the same protocol from inside each box pod (`crewlet box-serve`, [ADR-0192](../../adr/0192-an-engine-on-kubernetes-starts-its-boxes-as-pods-itself-and-drives-them-over-the-box-protocol.md)), one box per pod, its routes shared with the reference service (`internal/boxserve`).
 
 ## Requests
 
