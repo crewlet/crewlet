@@ -95,7 +95,9 @@ ungranted pod is removed and the box is asked for at `default_size`. A box that
 starts at the default runs as any other, and the engine logs
 `kubernetes_box_size_not_granted` with the size the cluster refused; where the
 default is not granted either, the run is held as before and its words name
-the learned size, why it was refused, and the default's refusal. A box that
+the learned size, why it was refused, and the default's refusal (within the
+hour that follows, the node asks only for the default, and a refusal reads as
+a full namespace's). A box that
 asked for the default is not asked for again. So a seat whose uses outgrew
 what the namespace or its nodes can grant, after a box the kernel ended at the
 ceiling for instance, still gets a box. For an hour after such a refusal, the

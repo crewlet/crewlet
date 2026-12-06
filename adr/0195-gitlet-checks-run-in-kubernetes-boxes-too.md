@@ -40,8 +40,10 @@ one; a `kubernetes:` block beside checks that run in containers, with no seat
 in it, is refused the same way.
 
 **A check's pod is a kubernetes box like any other** (ADR-0192): made by the
-Gitlet node that claimed the check, through the same backend, namespace, image,
-size and ceiling as a seat's, labelled as a check's and recording its attempt.
+Gitlet node that claimed the check, through the same backend, namespace, image
+and ceiling as a seat's, at `default_size` since it belongs to no seat
+([ADR-0194](0194-a-kubernetes-box-asks-for-what-its-seats-last-boxes-used.md)),
+labelled as a check's and recording its attempt.
 Its environment, its check's token file among the files its setup writes,
 rides the pod's Secret, never its spec; the engine pins its helper's
 certificate. The engine's rights in the namespace do not change.
@@ -135,7 +137,8 @@ the pod.
 
 ## What this does not decide
 
-A check's own image, size or namespace apart from its company's seats': a
-check's pod is made as a seat's box is. Checks in the `remote` cell. How the
+A check's own image or namespace apart from its company's seats', or a size
+learned from past checks: a check's pod is made as a seat's box is, at
+`default_size`. Checks in the `remote` cell. How the
 cluster isolates a check's pod (its RuntimeClass, network policies and quota)
 stays the cluster operator's, as ADR-0192 says.
