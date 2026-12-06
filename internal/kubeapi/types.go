@@ -18,6 +18,9 @@ type ObjectMeta struct {
 	Finalizers        []string          `json:"finalizers,omitempty"`
 	CreationTimestamp *time.Time        `json:"creationTimestamp,omitempty"`
 	DeletionTimestamp *time.Time        `json:"deletionTimestamp,omitempty"`
+	// DeletionGracePeriodSeconds is the grace a deleting object was given:
+	// DeletionTimestamp is the request's time plus it.
+	DeletionGracePeriodSeconds *int64 `json:"deletionGracePeriodSeconds,omitempty"`
 }
 
 // OwnerReference ties an object to the one whose deletion deletes it.
@@ -176,8 +179,9 @@ type PodStatus struct {
 
 // PodCondition is one of a pod's conditions.
 type PodCondition struct {
-	Type   string `json:"type"`
-	Status string `json:"status"`
+	Type               string     `json:"type"`
+	Status             string     `json:"status"`
+	LastTransitionTime *time.Time `json:"lastTransitionTime,omitempty"`
 }
 
 // ContainerStatus is one container's state.
@@ -200,8 +204,26 @@ type ContainerWaiting struct {
 
 // ContainerTerminated is a container that ended.
 type ContainerTerminated struct {
-	Reason   string `json:"reason,omitempty"`
-	ExitCode int32  `json:"exitCode"`
+	Reason     string     `json:"reason,omitempty"`
+	ExitCode   int32      `json:"exitCode"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+}
+
+// PodMetrics is one pod's resource use as the cluster's resource metrics API
+// (metrics.k8s.io) last measured it: each container's CPU, as a rate over
+// Window ending at Timestamp, and its memory working set at Timestamp, both
+// read by the pod's node from outside the pod.
+type PodMetrics struct {
+	Metadata   ObjectMeta         `json:"metadata"`
+	Timestamp  time.Time          `json:"timestamp"`
+	Window     string             `json:"window"`
+	Containers []ContainerMetrics `json:"containers"`
+}
+
+// ContainerMetrics is one container's use, as quantities by resource name.
+type ContainerMetrics struct {
+	Name  string            `json:"name"`
+	Usage map[string]string `json:"usage"`
 }
 
 // Secret is a Secret. Data's values are its raw bytes: encoding/json writes

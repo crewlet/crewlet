@@ -176,9 +176,45 @@ func (c *Client) GetPod(ctx context.Context, ns, name string) (*Pod, error) {
 	return &out, c.call(ctx, http.MethodGet, podsPath(ns)+"/"+url.PathEscape(name), nil, nil, &out)
 }
 
+// GetPodAt is GetPod with the API server's time as it answered. An answer
+// with no Date is refused, since the caller asked for the server's clock
+// rather than this node's.
+func (c *Client) GetPodAt(ctx context.Context, ns, name string) (*Pod, time.Time, error) {
+	var out Pod
+	at, err := c.callAt(ctx, http.MethodGet, podsPath(ns)+"/"+url.PathEscape(name), nil, nil, &out)
+	if err == nil && at.IsZero() {
+		err = errNoServerTime
+	}
+	return &out, at, err
+}
+
 // ListPods lists the pods in ns that selector, a label selector, matches.
 func (c *Client) ListPods(ctx context.Context, ns, selector string) ([]Pod, error) {
-	return listAll[Pod](ctx, c, podsPath(ns), selector)
+	pods, _, err := listAll[Pod](ctx, c, podsPath(ns), selector)
+	return pods, err
+}
+
+// ListPodsAt is ListPods with the API server's time as it answered the first
+// page, which no pod of the list was read before. An answer with no Date is
+// refused, as GetPodAt refuses one.
+func (c *Client) ListPodsAt(ctx context.Context, ns, selector string) ([]Pod, time.Time, error) {
+	pods, at, err := listAll[Pod](ctx, c, podsPath(ns), selector)
+	if err == nil && at.IsZero() {
+		return nil, time.Time{}, errNoServerTime
+	}
+	return pods, at, err
+}
+
+// errNoServerTime is an answer that carried no Date header.
+var errNoServerTime = errors.New("kubeapi: the API server's answer carries no Date, so its time is unknown")
+
+// ListPodMetrics lists the resource metrics of every pod in ns that the
+// cluster's resource metrics API holds. A cluster that serves no such API
+// answers it not found, and an account not allowed to read it forbidden.
+func (c *Client) ListPodMetrics(ctx context.Context, ns string) ([]PodMetrics, error) {
+	metrics, _, err := listAll[PodMetrics](ctx, c,
+		"/apis/metrics.k8s.io/v1beta1/namespaces/"+url.PathEscape(ns)+"/pods", "")
+	return metrics, err
 }
 
 // DeletePod deletes a pod, at uid where one is given so a pod made again
@@ -259,8 +295,11 @@ func (c *Client) GetConfigMap(ctx context.Context, ns, name string) (*ConfigMap,
 		"/api/v1/namespaces/"+url.PathEscape(ns)+"/configmaps/"+url.PathEscape(name), nil, nil, &out)
 }
 
-func listAll[T any](ctx context.Context, c *Client, path, selector string) ([]T, error) {
-	var out []T
+func listAll[T any](ctx context.Context, c *Client, path, selector string) ([]T, time.Time, error) {
+	var (
+		out   []T
+		first time.Time
+	)
 	cont := ""
 	for {
 		q := url.Values{"limit": {fmt.Sprint(pageSize)}}
@@ -271,12 +310,16 @@ func listAll[T any](ctx context.Context, c *Client, path, selector string) ([]T,
 			q.Set("continue", cont)
 		}
 		var page list[T]
-		if err := c.call(ctx, http.MethodGet, path, q, nil, &page); err != nil {
-			return nil, err
+		at, err := c.callAt(ctx, http.MethodGet, path, q, nil, &page)
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		if first.IsZero() {
+			first = at
 		}
 		out = append(out, page.Items...)
 		if cont = page.Metadata.Continue; cont == "" {
-			return out, nil
+			return out, first, nil
 		}
 	}
 }
@@ -295,21 +338,30 @@ func (c *Client) delete(ctx context.Context, path, uid string) error {
 
 // call sends one request bounded by [callBudget] and decodes its answer.
 func (c *Client) call(ctx context.Context, method, path string, q url.Values, body, out any) error {
+	_, err := c.callAt(ctx, method, path, q, body, out)
+	return err
+}
+
+// callAt is call, answering the API server's time from the answer's Date
+// header (whole seconds, as HTTP dates are), or the zero time where it sent
+// none.
+func (c *Client) callAt(ctx context.Context, method, path string, q url.Values, body, out any) (time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, callBudget)
 	defer cancel()
 	resp, err := c.send(ctx, method, path, q, body)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	at, _ := http.ParseTime(resp.Header.Get("Date"))
 	if out == nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, answerBytes))
-		return nil
+		return at, nil
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, answerBytes)).Decode(out); err != nil {
-		return fmt.Errorf("kubeapi: the answer to %s %s did not decode: %w", method, path, err)
+		return time.Time{}, fmt.Errorf("kubeapi: the answer to %s %s did not decode: %w", method, path, err)
 	}
-	return nil
+	return at, nil
 }
 
 // send sends one request with the token read now, answering a refusal as its
