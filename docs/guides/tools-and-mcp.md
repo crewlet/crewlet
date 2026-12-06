@@ -1816,8 +1816,8 @@ the engine's own keys. `crewlet validate` and a `/config` write advise each
 such enabled server, at the command or argument that names Playwright MCP, as
 *A browser on the engine host*, and every node logs it as a
 [`config_advisory`](../concepts/configuration.md#what-an-applied-company-is-worth-knowing).
-A seat that needs a browser gets one in its own container box with
-`role.sandbox.browser: true` instead
+A seat that needs a browser gets one in its own container or kubernetes box
+with `role.sandbox.browser: true` instead
 ([A seat's browser](../concepts/code-sandbox.md#a-seats-browser)): keep such a
 server only where a browser on the engine host is what you mean.
 
