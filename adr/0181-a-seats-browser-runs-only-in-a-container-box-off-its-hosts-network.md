@@ -123,3 +123,10 @@ and taking control of it, which is
 How the helper is packaged and the switches it launches Chromium with, which are
 `internal/browser/boxhelper`'s. How the launch's check dials and bounds a
 route, which is `internal/browser/hostreach`'s.
+
+## Amendment: a kubernetes box
+
+A seat's browser also runs in a `kubernetes` box, whose pod has a network
+namespace of its own: the rule names that cell beside `container`, and the
+launch judges such a box by its pod's spec rather than by the check above
+([ADR-0196](0196-a-seats-browser-runs-in-a-kubernetes-box-judged-by-its-pods-own-network.md)).

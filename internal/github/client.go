@@ -137,6 +137,8 @@ type APIError struct {
 	// credential waits on a person, so a caller deciding which a refusal is
 	// reads this beside the status.
 	RateLimited bool
+	// RetryAfter is the wait a rate-limited refusal named, zero for none.
+	RetryAfter time.Duration
 }
 
 func (e *APIError) Error() string {
@@ -172,6 +174,34 @@ func (e *APIError) PlanLacks() bool {
 	return strings.Contains(detail, "upgrade to github") || strings.Contains(detail, "make this repository public")
 }
 
+// apiRefusal is the [APIError] a status of 400 or more reads as.
+func apiRefusal(method, path string, res *http.Response) *APIError {
+	out := &APIError{
+		Method: method, Path: path, Status: res.StatusCode,
+		Detail: httpx.ReadRefusal(res), RateLimited: rateLimited(res),
+	}
+	if out.RateLimited {
+		out.RetryAfter = retryAfter(res.Header, time.Now())
+	}
+	return out
+}
+
+// retryAfter is the wait GitHub named: its `retry-after`, or the rest of the
+// primary window `x-ratelimit-reset` (a Unix time) closes; zero for neither.
+func retryAfter(h http.Header, now time.Time) time.Duration {
+	if wait, ok := httpx.RetryAfter(h, now); ok {
+		return wait
+	}
+	if h.Get("X-RateLimit-Remaining") != "0" {
+		return 0
+	}
+	reset, err := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return max(time.Unix(reset, 0).Sub(now), 0)
+}
+
 // rateLimited reports whether res is GitHub refusing for its rate limit
 // ([APIError.RateLimited]).
 func rateLimited(res *http.Response) bool {
@@ -185,6 +215,13 @@ func rateLimited(res *http.Response) bool {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, params url.Values, in, out any) error {
+	_, err := c.exchange(ctx, method, path, params, in, out)
+	return err
+}
+
+// exchange is [Client.do], also answering the response's headers, which a
+// cursor-paged listing reads its next page from.
+func (c *Client) exchange(ctx context.Context, method, path string, params url.Values, in, out any) (http.Header, error) {
 	target := c.base + path
 	if len(params) > 0 {
 		target += "?" + params.Encode()
@@ -193,13 +230,13 @@ func (c *Client) do(ctx context.Context, method, path string, params url.Values,
 	if in != nil {
 		encoded, err := json.Marshal(in)
 		if err != nil {
-			return fmt.Errorf("github: encode %s: %w", path, err)
+			return nil, fmt.Errorf("github: encode %s: %w", path, err)
 		}
 		body = bytes.NewReader(encoded)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
-		return fmt.Errorf("github: %s: %w", path, err)
+		return nil, fmt.Errorf("github: %s: %w", path, err)
 	}
 	// A BEARER, which covers all three token kinds. The older `token`
 	// scheme works for a classic PAT and not for an installation token —
@@ -214,23 +251,20 @@ func (c *Client) do(ctx context.Context, method, path string, params url.Values,
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("github: %s: %w", path, err)
+		return nil, fmt.Errorf("github: %s: %w", path, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return &APIError{
-			Method: method, Path: path, Status: resp.StatusCode,
-			Detail: httpx.ReadRefusal(resp), RateLimited: rateLimited(resp),
-		}
+		return nil, apiRefusal(method, path, resp)
 	}
 	if out == nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-		return nil
+		return resp.Header, nil
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, httpx.MaxResponseBody)).Decode(out); err != nil {
-		return fmt.Errorf("github: decode %s: %w", path, err)
+		return nil, fmt.Errorf("github: decode %s: %w", path, err)
 	}
-	return nil
+	return resp.Header, nil
 }
 
 func (c *Client) get(ctx context.Context, path string, params url.Values, out any) error {

@@ -11,8 +11,6 @@ import (
 	"net/url"
 	"strconv"
 	"time"
-
-	"github.com/crewlet/crewlet/internal/httpx"
 )
 
 // A workflow run's logs, as a check searches them: GitHub answers
@@ -93,8 +91,7 @@ func (c *AppClient) redirect(ctx context.Context, bearer, path string) (*url.URL
 	defer func() { _ = res.Body.Close() }()
 	switch {
 	case res.StatusCode >= http.StatusBadRequest:
-		return nil, &APIError{Method: http.MethodGet, Path: path, Status: res.StatusCode,
-			Detail: httpx.ReadRefusal(res), RateLimited: rateLimited(res)}
+		return nil, apiRefusal(http.MethodGet, path, res)
 	case res.StatusCode < http.StatusMultipleChoices:
 		return nil, fmt.Errorf("github: GET %s answered %d, not a redirect", path, res.StatusCode)
 	}

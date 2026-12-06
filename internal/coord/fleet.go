@@ -182,6 +182,15 @@ const (
 	// tests hold the two together, and internal/sandbox's a save entry's hold.
 	UploadRetention = 30 * time.Hour
 
+	// DeliveryRetention is how long the fleet remembers a webhook delivery it
+	// took ([Deliveries]), and so the deliveries bucket's age.
+	//
+	// Eight days: GitLab resends an event for seven days after its log entry
+	// and GitHub redelivers for three, each under the delivery's own id, so a
+	// shorter memory would take a resend for a new delivery. The eighth day is
+	// clock margin. Longer keeps records no vendor can resend against.
+	DeliveryRetention = 8 * 24 * time.Hour
+
 	// SandboxRunRetention is absent for the same reason as the channel
 	// bucket's, one step sharper: a detached executor can sit parked on
 	// a person's answer for DAYS (see sandbox.StatusAwaiting), and its
@@ -1739,6 +1748,7 @@ type Fleet interface {
 	Custody
 	UploadReservations
 	SaveAllowances
+	Deliveries
 }
 
 // ErrObjectBackendMoved is a move of the fleet's object backend from a store

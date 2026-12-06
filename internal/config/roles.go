@@ -394,9 +394,9 @@ type RoleSandbox struct {
 	// its harness drives through the box's own MCP server
 	// ([browser.ServerName]). A plain bool: no browser, its zero, is the
 	// default. Refused unless every run of the seat lands in a container box
-	// off its host's network, on an entry that keeps the web
-	// ([Company.validateBrowserSeats]).
-	Browser bool `yaml:"browser,omitempty" json:"browser,omitempty" desc:"Give this seat's executor a browser in its box: a headless Chromium its harness drives through the browser MCP server. Refused unless every run of the seat lands in a container box off the host's network, on a providers.llm entry that keeps its web tools."`
+	// off its host's network or a kubernetes box, on an entry that keeps the
+	// web ([Company.validateBrowserSeats]).
+	Browser bool `yaml:"browser,omitempty" json:"browser,omitempty" desc:"Give this seat's executor a browser in its box: a headless Chromium its harness drives through the browser MCP server. Refused unless every run of the seat lands in a container box off the host's network or a kubernetes box, on a providers.llm entry that keeps its web tools."`
 }
 
 // RoleSandboxMCP is the server-level scope for a seat's executor box.

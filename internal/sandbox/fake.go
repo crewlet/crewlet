@@ -96,6 +96,10 @@ type FakeSandbox struct {
 	// ([hostreach.Command]) instead of a clean answer on the double's kernel:
 	// a box that dials the engine's port, prints another kernel or nothing.
 	ReachFunc func(ctx context.Context, opts ExecOptions) (ExecResult, error)
+
+	// OnNodeNetwork is what [FakeSandbox.SharesNodeNetwork] answers, as a
+	// kubernetes box's pod written with hostNetwork.
+	OnNodeNetwork bool
 }
 
 // FakeKernel is the kernel a [FakeSandbox]'s runtime runs on unless its
@@ -156,6 +160,10 @@ func (s *FakeSandbox) EngineKernel() (hostreach.Kernel, error) {
 	}
 	return FakeKernel, nil
 }
+
+// SharesNodeNetwork answers as a kubernetes box does
+// ([kubeBox.SharesNodeNetwork]): its OnNodeNetwork.
+func (s *FakeSandbox) SharesNodeNetwork() bool { return s.OnNodeNetwork }
 
 // FakeExec is one command a [FakeSandbox] was asked to run, and the
 // environment and directory it was given.

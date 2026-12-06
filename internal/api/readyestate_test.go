@@ -93,3 +93,22 @@ func TestTheEstateNeverOutranksADrain(t *testing.T) {
 			status, body)
 	}
 }
+
+// THE NODE'S OWN READINESS IS THE VERDICT /ready ANSWERS, estate term
+// included: the webhook catch-up starts on it, and a redelivery asked of a
+// node not yet routed fails again.
+func TestReadyIsTheVerdictTheProbeAnswers(t *testing.T) {
+	t.Parallel()
+	var established atomic.Bool
+	a := newApp(t, api.Options{
+		Sources: queries.Sources{Company: active(t)},
+		Estate:  func(context.Context) (bool, string) { return established.Load(), "below_floor" },
+	})
+	if a.Ready(t.Context()) {
+		t.Error("a node the estate holds out of rotation reads as ready")
+	}
+	established.Store(true)
+	if !a.Ready(t.Context()) {
+		t.Error("a node /ready admits reads as not ready")
+	}
+}

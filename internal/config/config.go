@@ -83,8 +83,9 @@
 //
 // `role.sandbox.browser` gives a seat a headless Chromium in its executor's
 // box, and every rule about it is an ADMISSION rule: the seat refused where
-// any run of it can land outside a container box off its host's network, or
-// on an entry that denies the web ([Company.validateBrowserSeats]); a server
+// any run of it can land outside a container box off its host's network or a
+// kubernetes box, or on an entry that denies the web
+// ([Company.validateBrowserSeats]); a server
 // named browser ([Company.validateMCPNames]); a chromium_sandbox nothing reads
 // or off its list. No run depends on them, and a rule this build adds must
 // not refuse a revision another build admitted. internal/browser's package

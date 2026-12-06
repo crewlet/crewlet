@@ -15,6 +15,8 @@ import (
 
 	"github.com/crewlet/crewlet/internal/boxproto"
 	"github.com/crewlet/crewlet/internal/boxserve"
+	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/boxhelper"
 	"github.com/crewlet/crewlet/internal/kubeapi"
 	"github.com/crewlet/crewlet/internal/kubeapi/kubeapitest"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -485,4 +487,142 @@ func TestAnotherNodesPodAndAnotherPodsCertificateAreRefused(t *testing.T) {
 	if err != nil || len(listed) != 1 || listed[0].SandboxID != mine.ID() {
 		t.Errorf("RunBoxes = %+v, %v; want this node's box alone", listed, err)
 	}
+}
+
+// kubeEnsureReady is ensure's ready line for a box whose Chromium sandbox is
+// waived, and kubeEnsureSeccomp a withheld one, as a pod's default seccomp
+// profile refuses Chromium's own sandbox.
+const (
+	kubeEnsureReady = "crewlet-browser-ensure/1 ready helper=0123456789abcdef pin=0.0.86 node=22.23.5 " +
+		"chromium=" + browser.ExpectedChromiumVersion + " build=expected sandbox=waived supervisor=started"
+	kubeEnsureSeccomp = "crewlet-browser-ensure/1 withheld reason=chromium_sandbox_unavailable cause=seccomp"
+)
+
+// standInNode puts a node on box's login PATH that answers ensure's version
+// probe as Node 22 and ensure itself with line, appending to ~/ensured each
+// time ensure runs it. Written through the protocol, since the box's helper
+// keeps the box's home where its command names cannot reach it.
+func standInNode(t *testing.T, box sandbox.Sandbox, line string) {
+	t.Helper()
+	ctx := t.Context()
+	for name, body := range map[string]string{
+		".profile":    "PATH=\"$HOME/bin:$PATH\"\n",
+		"bin/node":    "#!/bin/sh\n[ \"$1\" = -p ] && { echo 22.23.5; exit 0; }\necho ran >> \"$HOME/ensured\"\ncat \"$HOME/ensure.line\"\n",
+		"ensure.line": line + "\n",
+	} {
+		if err := box.WriteFile(ctx, box.Home()+"/"+name, []byte(body)); err != nil {
+			t.Fatalf("writing %s: %v", name, err)
+		}
+	}
+	if res, err := box.Exec(ctx, `chmod +x "$HOME/bin/node"`, sandbox.ExecOptions{}); err != nil || res.ExitCode != 0 {
+		t.Fatalf("chmod = %+v, %v", res, err)
+	}
+}
+
+// kubeBrowser runs the launch's browser step in box, a kubernetes box, with
+// Chromium's sandbox waived.
+func kubeBrowser(t *testing.T, box sandbox.Sandbox) sandbox.BrowserOutcome {
+	t.Helper()
+	out, err := sandbox.EnsureBrowser(t.Context(), box, sandbox.BrowserStep{Placement: sandbox.Kubernetes,
+		Browser: sandbox.BrowserLaunch{Sandbox: browser.SandboxWaived}, LaunchID: "launch-1", ProviderKey: "main",
+		Harness: "claude-code"})
+	if err != nil {
+		t.Fatalf("EnsureBrowser: %v", err)
+	}
+	return out
+}
+
+// boxFile is the file at rel under box's home, empty where there is none.
+func boxFile(t *testing.T, box sandbox.Sandbox, rel string) string {
+	t.Helper()
+	raw, err := box.ReadFile(t.Context(), box.Home()+"/"+rel)
+	if err != nil {
+		t.Fatalf("reading %s: %v", rel, err)
+	}
+	return string(raw)
+}
+
+// A KUBERNETES BOX'S BROWSER GOES THROUGH ENSURE OVER THE PROTOCOL: the step
+// writes the helper through the pod's helper with the cell's Chromium sandbox,
+// runs ensure once and reads its answer, ready (the server rooted at the
+// workspace) or withheld for the box's reason. A pod on its node's network is
+// withheld as host_network before the helper is written or ensure runs, at its
+// create and when a new engine reaches it. The box's node is a stand-in on its login PATH; the
+// helper's own cases drive a real one (internal/browser/boxhelper).
+//
+// Mutations, each red: judge a kubernetes box by the host check; drop the
+// pod's hostNetwork at create or at Connect; write the helper's settings as
+// required whatever the launch hands.
+func TestAKubernetesBoxsBrowserGoesThroughEnsureOverTheProtocol(t *testing.T) {
+	t.Parallel()
+	settings := boxhelper.Folder(boxproto.Home) + "/config.json"
+	t.Run("ready", func(t *testing.T) {
+		t.Parallel()
+		f := newKube(t)
+		box, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-b1"})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		standInNode(t, box, kubeEnsureReady)
+		out := kubeBrowser(t, box)
+		if out.Record.State != browser.EnsureReady || out.Server == nil ||
+			!slices.Contains(out.Server.Args, boxproto.Home+"/"+sandbox.WorkspaceSubdir) {
+			t.Fatalf("the browser is %+v, server %+v; want it ready, served at the box's workspace", out.Record,
+				out.Server)
+		}
+		var written struct {
+			Sandbox browser.ChromiumSandbox `json:"sandbox"`
+		}
+		if err := json.Unmarshal([]byte(boxFile(t, box, strings.TrimPrefix(settings, boxproto.Home+"/"))),
+			&written); err != nil || written.Sandbox != browser.SandboxWaived {
+			t.Errorf("the helper's settings name Chromium's sandbox %q (%v), want waived", written.Sandbox, err)
+		}
+		if ran := boxFile(t, box, "ensured"); ran != "ran\n" {
+			t.Errorf("ensure ran %q, want once", ran)
+		}
+	})
+	t.Run("withheld by the box", func(t *testing.T) {
+		t.Parallel()
+		f := newKube(t)
+		box, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-b2"})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		standInNode(t, box, kubeEnsureSeccomp)
+		out := kubeBrowser(t, box)
+		if out.Record.State != browser.EnsureWithheld || out.Server != nil ||
+			out.Record.Reason != browser.ReasonChromiumSandboxUnavailable || out.Record.Cause != browser.CauseSeccomp {
+			t.Errorf("the browser is %+v, want withheld chromium_sandbox_unavailable seccomp, unserved", out.Record)
+		}
+	})
+	t.Run("on its node's network", func(t *testing.T) {
+		t.Parallel()
+		f := newKube(t)
+		f.start = func(pod kubeapi.Pod, secret kubeapi.Secret) {
+			f.api.SetPod(pod.Metadata.Name, func(p *kubeapi.Pod) { p.Spec.HostNetwork = true })
+			f.serve(t, pod, secret)
+		}
+		made, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-b3"})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		standInNode(t, made, kubeEnsureReady)
+		again, err := f.engine(t).Connect(t.Context(), made.ID())
+		if err != nil {
+			t.Fatalf("Connect from a new engine: %v", err)
+		}
+		for name, box := range map[string]sandbox.Sandbox{"made": made, "reached again": again} {
+			out := kubeBrowser(t, box)
+			if out.Record.State != browser.EnsureWithheld || out.Record.Reason != browser.ReasonHostNetwork ||
+				out.Record.Cause != browser.CauseLoopback || out.Server != nil {
+				t.Errorf("%s: the browser is %+v, want withheld host_network loopback", name, out.Record)
+			}
+		}
+		if got := boxFile(t, made, strings.TrimPrefix(settings, boxproto.Home+"/")); got != "" {
+			t.Errorf("the helper was written into a pod on its node's network: %s", got)
+		}
+		if ran := boxFile(t, made, "ensured"); ran != "" {
+			t.Errorf("ensure ran in a pod on its node's network: %q", ran)
+		}
+	})
 }
