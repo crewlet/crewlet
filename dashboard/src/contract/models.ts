@@ -179,7 +179,7 @@ export type ModelCheckState = "running" | "ended" | "lost";
  * Where a model's executors run (`config.Placement`). Held against
  * `config.Placements` by the entry gate.
  */
-export type RunnerCellName = "direct" | "container" | "remote";
+export type RunnerCellName = "direct" | "container" | "remote" | "kubernetes";
 
 /**
  * The longest the engine lets each model route work before it answers, in

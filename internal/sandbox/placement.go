@@ -40,29 +40,35 @@ const (
 	// isolated by the service, reaching the engine only at its published
 	// addresses.
 	Remote Placement = "remote"
+
+	// Kubernetes runs each box as a pod the engine starts itself in a
+	// namespace of the cluster it runs in ([KubeBoxes], ADR-0192), driven
+	// over the remote box protocol served by the helper in the box.
+	Kubernetes Placement = "kubernetes"
 )
 
 // Placements is the closed set.
-var Placements = []Placement{Direct, Container, Remote}
+var Placements = []Placement{Direct, Container, Remote, Kubernetes}
 
 // Valid reports whether p names a cell this engine can run. A placement
 // arrives on a row a peer of another build wrote, so an unknown one fails
 // that run rather than panicking the node reading it.
 func (p Placement) Valid() bool {
 	switch p {
-	case Direct, Container, Remote:
+	case Direct, Container, Remote, Kubernetes:
 		return true
 	}
 	return false
 }
 
 // OwnsMemory reports whether a box in this cell is held to a memory domain of
-// its own (a container's cgroup, a remote box's machine), so a kill counted
-// there for memory is the box's. A direct box shares the engine host's.
-func (p Placement) OwnsMemory() bool { return p == Container || p == Remote }
+// its own (a container's cgroup, a remote box's machine, a pod's limit), so a
+// kill counted there for memory is the box's. A direct box shares the engine
+// host's.
+func (p Placement) OwnsMemory() bool { return p == Container || p == Remote || p == Kubernetes }
 
 // OnEngineHost reports whether a box in this cell runs on the engine host, so
 // an address of the host's loopback can reach the engine from it (as written,
-// or through its runtime's alias for the host). A remote box reaches the engine
-// only at an address its own network routes to.
+// or through its runtime's alias for the host). A remote or kubernetes box
+// reaches the engine only at an address its own network routes to.
 func (p Placement) OnEngineHost() bool { return p == Direct || p == Container }

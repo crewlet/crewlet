@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/hostbox"
+	"github.com/crewlet/crewlet/internal/kubeapi"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -47,6 +48,12 @@ const (
 	// remote box protocol (internal/boxproto, ADR-0188): another machine, which
 	// reaches the engine only at the fleet's published addresses.
 	PlacementRemote Placement = "remote"
+
+	// PlacementKubernetes runs each box as a pod the engine itself starts, in
+	// a namespace of the cluster it runs in that it is given
+	// ([KubernetesSandbox], ADR-0192), and drives over the remote box protocol
+	// served by a helper in the box: off the engine host, as a remote box is.
+	PlacementKubernetes Placement = "kubernetes"
 )
 
 // Placements is the closed set — every value a `run_in` may take, each of
@@ -55,7 +62,12 @@ const (
 // Walked against the switch that builds them by a test: a value the list
 // names and the switch does not build validates cleanly, reports a configured
 // sandbox on the dashboard, and fails at its first run.
-var Placements = []Placement{PlacementDirect, PlacementContainer, PlacementRemote}
+var Placements = []Placement{PlacementDirect, PlacementContainer, PlacementRemote, PlacementKubernetes}
+
+// OffHost reports whether a box in this cell runs away from the engine host,
+// so it takes no login file the host keeps and reaches the engine only at the
+// fleet's published addresses.
+func (p Placement) OffHost() bool { return p == PlacementRemote || p == PlacementKubernetes }
 
 // SandboxProvider is the engine-wide CATALOGUE of cells every agent seat's
 // executor runs in.
@@ -80,6 +92,10 @@ type SandboxProvider struct {
 	// a run is placed there, and refused where none is.
 	Remote *RemoteSandbox `yaml:"remote,omitempty" json:"remote,omitempty" desc:"The box service that runs boxes for run_in remote, driven over the remote box protocol."`
 
+	// Kubernetes is the namespace and pod shape that serve the `kubernetes`
+	// cell. Required where a run is placed there, and refused where none is.
+	Kubernetes *KubernetesSandbox `yaml:"kubernetes,omitempty" json:"kubernetes,omitempty" desc:"The namespace and pod shape of the boxes for run_in kubernetes, which the engine starts as pods in the cluster it runs in."`
+
 	// Fake wires the in-process double: no real box and no real harness,
 	// every run completed by the double's own runner. For a
 	// deployment demonstrating the flow, and named in config rather than
@@ -101,7 +117,7 @@ type SandboxProvider struct {
 	// REQUIRED ONLY WHERE SOMETHING WOULD READ IT. A catalogue whose every
 	// launchable entry names its cell has nothing to default, so the refusal is
 	// written at the entry that named none. See [Company.validateSandboxPlacement].
-	DefaultRunIn Placement `yaml:"default_run_in,omitempty" json:"default_run_in,omitempty" js:"enum=direct|container|remote" desc:"Where a run launched on a providers.llm entry with no run_in happens. Required unless fake is true, or every entry a seat's executor can launch on names its own."`
+	DefaultRunIn Placement `yaml:"default_run_in,omitempty" json:"default_run_in,omitempty" js:"enum=direct|container|remote|kubernetes" desc:"Where a run launched on a providers.llm entry with no run_in happens. Required unless fake is true, or every entry a seat's executor can launch on names its own."`
 
 	// HostGraceSeconds is how long the node that launched a run's box may be
 	// absent from the fleet, or its store silent, before the run is recorded
@@ -234,28 +250,48 @@ func (s *SandboxProvider) PauseTTL() *float64 {
 }
 
 // Enabled reports whether the catalogue configures any box at all: `local:`
-// serves direct and container, `remote:` the remote cell, and the double
-// answers every placement.
+// serves direct and container, `remote:` the remote cell, `kubernetes:` the
+// kubernetes cell, and the double answers every placement.
 //
 // A catalogue with nothing in it is not enabled: the block was written and
 // configures no box, so no executor run has anywhere to happen.
 func (s *SandboxProvider) Enabled() bool {
-	return s != nil && (s.Fake || s.Local != nil || s.Remote != nil)
+	return s != nil && (s.Fake || s.Local != nil || s.Remote != nil || s.Kubernetes != nil)
 }
 
 // Cells are the cells the catalogue's blocks serve, in the closed set's
-// order: `local:` serves direct and container, `remote:` the remote cell, and
-// the double every cell.
+// order: `local:` serves direct and container, `remote:` the remote cell,
+// `kubernetes:` the kubernetes cell, and the double every cell.
 func (s *SandboxProvider) Cells() []Placement {
 	var out []Placement
 	for _, cell := range Placements {
-		switch {
-		case s == nil:
-		case s.Fake, cell == PlacementRemote && s.Remote != nil, cell != PlacementRemote && s.Local != nil:
+		if s != nil && (s.Fake || s.serves(cell)) {
 			out = append(out, cell)
 		}
 	}
 	return out
+}
+
+// serves reports whether one of the catalogue's real blocks serves cell.
+func (s *SandboxProvider) serves(cell Placement) bool {
+	switch cell {
+	case PlacementRemote:
+		return s.Remote != nil
+	case PlacementKubernetes:
+		return s.Kubernetes != nil
+	}
+	return s.Local != nil
+}
+
+// servingBlock is the path of the block that serves cell.
+func servingBlock(cell Placement) string {
+	switch cell {
+	case PlacementRemote:
+		return "providers.sandbox.remote"
+	case PlacementKubernetes:
+		return "providers.sandbox.kubernetes"
+	}
+	return "providers.sandbox.local"
 }
 
 // RunIn is where a run launched on an entry that names no placement
@@ -302,18 +338,18 @@ func (s *SandboxProvider) validate(path Path) error {
 		// seat's executor runs in one of its cells, and this one has none
 		// to run in.
 		p.add(path, ErrMissing,
-			"a sandbox block configures nothing: give it `local:`, `remote:` or "+
+			"a sandbox block configures nothing: give it `local:`, `remote:`, `kubernetes:` or "+
 				"`fake: true`. Every agent seat's executor runs in one of its "+
 				"cells; only a company with no agent seat or no providers.llm entry "+
 				"yet may leave the block out")
 		return p.err()
-	case s.Fake && (s.Local != nil || s.Remote != nil):
+	case s.Fake && (s.Local != nil || s.Remote != nil || s.Kubernetes != nil):
 		// The double is not a backend beside the real one — it replaces
 		// it, so a real block underneath it reads as configuration and
 		// configures nothing.
 		p.add(at(path, "fake"), ErrConflict,
-			"the in-process double answers every placement, so a `local:` or "+
-				"`remote:` block beside it is never read. Remove one of them")
+			"the in-process double answers every placement, so a `local:`, "+
+				"`remote:` or `kubernetes:` block beside it is never read. Remove one of them")
 		return p.err()
 	}
 
@@ -322,6 +358,9 @@ func (s *SandboxProvider) validate(path Path) error {
 	}
 	if s.Remote != nil {
 		p.wrap(s.Remote.validate(at(path, "remote")))
+	}
+	if s.Kubernetes != nil {
+		p.wrap(s.Kubernetes.validate(at(path, "kubernetes")))
 	}
 
 	switch {
@@ -398,6 +437,162 @@ func (r *RemoteSandbox) validate(path Path) error {
 	if strings.TrimSpace(r.Token) == "" {
 		p.add(at(path, "token"), ErrMissing,
 			"the box service authenticates every request by this token: give it as a ${VAR} reference")
+	}
+	return p.err()
+}
+
+// KubernetesSandbox is the `kubernetes:` block: the namespace the engine
+// starts its boxes in, as pods of the cluster it runs in, and the shape of
+// every box pod (ADR-0192). The engine's pod reaches the API server with the
+// token its kubelet projects; whoever runs the engine grants that token pods
+// and Secrets in Namespace alone, and bounds the namespace with a quota and a
+// limit range the engine cannot change.
+type KubernetesSandbox struct {
+	// Namespace is where every box pod and its per-run Secret is made.
+	Namespace string `yaml:"namespace" json:"namespace" desc:"The namespace the engine makes its box pods in."`
+
+	// Image is every box pod's image, pinned by digest: it holds crewlet on
+	// its PATH, sh and the harnesses the seats run.
+	Image string `yaml:"image" json:"image" desc:"Every box pod's image, pinned by digest (name@sha256:...). It holds crewlet, sh and the harnesses."`
+
+	// RuntimeClass is the RuntimeClass every box runs under: a sandboxed
+	// runtime, since a box runs code the company's people and agents supply.
+	RuntimeClass string `yaml:"runtime_class" json:"runtime_class" desc:"The RuntimeClass every box pod runs under, such as gvisor."`
+
+	// NodeSelector and Tolerations place every box on the nodes meant for
+	// boxes.
+	NodeSelector map[string]string      `yaml:"node_selector,omitempty" json:"node_selector,omitempty" desc:"Node labels every box pod is placed by."`
+	Tolerations  []KubernetesToleration `yaml:"tolerations,omitempty" json:"tolerations,omitempty" desc:"The taints of the box nodes every box pod tolerates."`
+
+	// DefaultSize is what every box requests; Ceiling is what every box is
+	// limited to.
+	DefaultSize BoxSize `yaml:"default_size" json:"default_size" desc:"What every box pod requests."`
+	Ceiling     BoxSize `yaml:"ceiling" json:"ceiling" desc:"What every box pod is limited to, at least its default size."`
+
+	// MaxRunSeconds is every box pod's hard time limit (its
+	// activeDeadlineSeconds), paused or not: the cell's own bound on what one
+	// box can use, not a run limit of the engine's, which the box's end
+	// carries on from like any box that is gone.
+	MaxRunSeconds int `yaml:"max_run_seconds" json:"max_run_seconds" js:"min=600" desc:"Every box pod's hard time limit, in seconds, paused or not. At least 600."`
+
+	// Finalizers are set on every box pod and never removed by the engine:
+	// another party in the cluster, such as a usage meter, removes its own
+	// once it has read the pod, which until then stays as it ended.
+	Finalizers []string `yaml:"finalizers,omitempty" json:"finalizers,omitempty" desc:"Finalizers set on every box pod, at most 4, each removed by the party that owns it (a usage meter, say); the engine removes none."`
+}
+
+// maxBoxFinalizers bounds Finalizers: each is a party's hold on every box.
+const maxBoxFinalizers = 4
+
+// MinBoxRunSeconds is the shortest hard time limit a box may have: a box
+// starts, clones and provisions within minutes, and a limit below ten would
+// end most boxes before their harness began.
+const MinBoxRunSeconds = 600
+
+// BoxSize is a box pod's CPU and memory.
+type BoxSize struct {
+	CPUMillicores int `yaml:"cpu_millicores" json:"cpu_millicores" js:"min=1" desc:"CPU, in thousandths of a core."`
+	MemoryMiB     int `yaml:"memory_mib" json:"memory_mib" js:"min=1" desc:"Memory, in MiB."`
+}
+
+// MinBoxMemoryMiB is the least memory a box may have: a harness's runtime and
+// a git checkout do not fit in less.
+const MinBoxMemoryMiB = 512
+
+// KubernetesToleration is one taint a box pod tolerates, as Kubernetes spells
+// it.
+type KubernetesToleration struct {
+	Key      string `yaml:"key,omitempty" json:"key,omitempty" desc:"The taint's key; empty with operator Exists tolerates every taint."`
+	Operator string `yaml:"operator,omitempty" json:"operator,omitempty" js:"enum=Equal|Exists" desc:"Equal (the default) or Exists."`
+	Value    string `yaml:"value,omitempty" json:"value,omitempty" desc:"The taint's value, for operator Equal."`
+	Effect   string `yaml:"effect,omitempty" json:"effect,omitempty" js:"enum=NoSchedule|PreferNoSchedule|NoExecute" desc:"The taint's effect; empty tolerates every effect."`
+}
+
+func (k *KubernetesSandbox) validate(path Path) error {
+	var p problems
+	if err := kubeapi.DNSLabel(k.Namespace); err != nil {
+		p.add(at(path, "namespace"), ErrShape, "%v", err)
+	}
+	if err := kubeapi.ImageByDigest(k.Image); err != nil {
+		p.add(at(path, "image"), ErrShape, "%v", err)
+	}
+	if err := kubeapi.DNSSubdomain(k.RuntimeClass); err != nil {
+		p.add(at(path, "runtime_class"), ErrShape,
+			"%v. Every box runs code the company's people and agents supply, so it names a sandboxed runtime", err)
+	}
+	for _, key := range slices.Sorted(maps.Keys(k.NodeSelector)) {
+		if err := kubeapi.LabelKey(key); err != nil {
+			p.add(at(at(path, "node_selector"), key), ErrShape, "%v", err)
+		} else if err := kubeapi.LabelValue(k.NodeSelector[key]); err != nil {
+			p.add(at(at(path, "node_selector"), key), ErrShape, "%v", err)
+		}
+	}
+	for i, t := range k.Tolerations {
+		p.wrap(t.validate(idx(at(path, "tolerations"), i)))
+	}
+	if len(k.Finalizers) > maxBoxFinalizers {
+		p.add(at(path, "finalizers"), ErrOutOfRange, "%d finalizers (at most %d)", len(k.Finalizers), maxBoxFinalizers)
+	}
+	for i, f := range k.Finalizers {
+		if err := kubeapi.Finalizer(f); err != nil {
+			p.add(idx(at(path, "finalizers"), i), ErrShape, "%v", err)
+		} else if slices.Index(k.Finalizers, f) < i {
+			p.add(idx(at(path, "finalizers"), i), ErrConflict, "%q is named twice", f)
+		}
+	}
+	p.wrap(k.DefaultSize.validate(at(path, "default_size")))
+	p.wrap(k.Ceiling.validate(at(path, "ceiling")))
+	if k.DefaultSize.CPUMillicores > k.Ceiling.CPUMillicores || k.DefaultSize.MemoryMiB > k.Ceiling.MemoryMiB {
+		p.add(at(path, "default_size"), ErrConflict,
+			"a box's default size is above its ceiling, which every box is limited to: lower it to the ceiling or below")
+	}
+	if k.MaxRunSeconds < MinBoxRunSeconds {
+		p.add(at(path, "max_run_seconds"), ErrOutOfRange,
+			"%d (every box pod needs a hard time limit of at least %d seconds: a box starts and provisions "+
+				"within minutes)", k.MaxRunSeconds, MinBoxRunSeconds)
+	}
+	return p.err()
+}
+
+func (b BoxSize) validate(path Path) error {
+	var p problems
+	if b.CPUMillicores < 1 {
+		p.add(at(path, "cpu_millicores"), ErrOutOfRange, "%d (a box needs some CPU: at least 1)", b.CPUMillicores)
+	}
+	if b.MemoryMiB < MinBoxMemoryMiB {
+		p.add(at(path, "memory_mib"), ErrOutOfRange,
+			"%d (a box needs at least %d MiB: a harness's runtime and a git checkout do not fit in less)",
+			b.MemoryMiB, MinBoxMemoryMiB)
+	}
+	return p.err()
+}
+
+func (t KubernetesToleration) validate(path Path) error {
+	var p problems
+	switch t.Operator {
+	case "", "Equal":
+		if t.Key == "" {
+			p.add(at(path, "key"), ErrMissing, "operator Equal tolerates one taint, named by its key")
+		}
+	case "Exists":
+		if t.Value != "" {
+			p.add(at(path, "value"), ErrConflict, "operator Exists tolerates any value, so it takes none")
+		}
+	default:
+		p.add(at(path, "operator"), ErrUnknownValue, "%q (want Equal or Exists)", t.Operator)
+	}
+	if t.Key != "" {
+		if err := kubeapi.LabelKey(t.Key); err != nil {
+			p.add(at(path, "key"), ErrShape, "%v", err)
+		}
+	}
+	if err := kubeapi.LabelValue(t.Value); err != nil {
+		p.add(at(path, "value"), ErrShape, "%v", err)
+	}
+	switch t.Effect {
+	case "", "NoSchedule", "PreferNoSchedule", "NoExecute":
+	default:
+		p.add(at(path, "effect"), ErrUnknownValue, "%q (want NoSchedule, PreferNoSchedule or NoExecute)", t.Effect)
 	}
 	return p.err()
 }

@@ -33,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/kubeapi"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -75,7 +76,7 @@ import (
 // cannot run a single turn.
 //
 // play is what a `providers.sandbox.fake` company's runs do ([fakeRunners]), nil
-// the double's demonstration; owner names this node's remote boxes ([remoteBoxOwner]).
+// the double's demonstration; owner names this node's off-host boxes ([remoteBoxOwner]).
 func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelReceiver,
 	play fakePlayer, homes sandbox.HomeMeter, owner string) (*sandbox.Manager, error) {
 	spec := c.Providers.Sandbox
@@ -175,7 +176,7 @@ func demoRun(_ context.Context, _ sandbox.RunRequest) sandbox.Result {
 
 // buildSandboxProviders turns the catalogue into one backend per placement the
 // company reaches (`local:` serves direct and container, `remote:` the remote
-// cell, and the double every cell).
+// cell, `kubernetes:` the kubernetes cell, and the double every cell).
 //
 // THE CLOSED SET AND THIS FUNCTION ARE THE SAME LIST, asserted by a test: a
 // default naming a backend with no case here validates cleanly and fails at the
@@ -227,6 +228,19 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 		return sandbox.NewBoxService(sandbox.BoxServiceOptions{
 			URL: spec.Remote.URL, Token: env.Value(spec.Remote.Token), Owner: owner, HostGrace: spec.HostGrace(),
 		})
+	case config.PlacementKubernetes:
+		if owner == "" {
+			return nil, errors.New("providers.sandbox.kubernetes: this node has no name unique to its fleet " +
+				"to make boxes under, since its keyring (secrets.keys) derives none: give the keyring an " +
+				"active key, as every node's must have")
+		}
+		api, err := kubeAPI()
+		if err != nil {
+			return nil, fmt.Errorf("providers.sandbox.kubernetes: %w", err)
+		}
+		opts := kubeOptions(spec.Kubernetes, owner, spec.HostGrace())
+		opts.API = api
+		return sandbox.NewKubeBoxes(opts)
 	default:
 		// UNREACHABLE THROUGH A PARSED CONFIG, because the closed set and
 		// this switch are the same list.
@@ -235,6 +249,32 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 		// hand is a caller, not an operator to be crashed at.
 		return nil, fmt.Errorf("providers.sandbox: %q is not one of %s",
 			placement, words.Or(config.Placements))
+	}
+}
+
+// kubeAPI is the client of the cluster the engine runs in, through its pod's
+// own token; a suite stands its own server in.
+var kubeAPI = func() (*kubeapi.Client, error) {
+	in, err := kubeapi.InCluster()
+	if err != nil {
+		return nil, err
+	}
+	return kubeapi.New(in)
+}
+
+// kubeOptions maps the kubernetes block onto the backend's options.
+func kubeOptions(k *config.KubernetesSandbox, owner string, grace time.Duration) sandbox.KubeBoxesOptions {
+	tolerations := make([]kubeapi.Toleration, 0, len(k.Tolerations))
+	for _, t := range k.Tolerations {
+		tolerations = append(tolerations, kubeapi.Toleration{Key: t.Key, Operator: t.Operator, Value: t.Value,
+			Effect: t.Effect})
+	}
+	return sandbox.KubeBoxesOptions{
+		Namespace: k.Namespace, Image: k.Image, RuntimeClass: k.RuntimeClass,
+		NodeSelector: k.NodeSelector, Tolerations: tolerations,
+		DefaultSize:   sandbox.KubeSize{CPUMillicores: k.DefaultSize.CPUMillicores, MemoryMiB: k.DefaultSize.MemoryMiB},
+		Ceiling:       sandbox.KubeSize{CPUMillicores: k.Ceiling.CPUMillicores, MemoryMiB: k.Ceiling.MemoryMiB},
+		MaxRunSeconds: k.MaxRunSeconds, Owner: owner, HostGrace: grace, Finalizers: slices.Clone(k.Finalizers),
 	}
 }
 
