@@ -172,6 +172,10 @@ type Fleet struct {
 	sshTests entryRecords[coord.SSHTest, coord.SSHTest]
 	// issueReports are the engine defects the company reported, by fingerprint.
 	issueReports entryRecords[coord.IssueReport, coord.IssueReport]
+	// taken is the delivery memory, when each delivery was last taken, by
+	// key; edge is the edge's serving record ([coord.Deliveries]).
+	taken map[string]time.Time
+	edge  coord.EdgeRecord
 	// insightRecords are the operating insights the company shares, by class and week.
 	insightRecords entryRecords[coord.InsightRecord, coord.InsightRecord]
 	// platformMail is the queued platform mail, by idempotency key.
@@ -290,6 +294,7 @@ func NewFleet() *Fleet {
 		checks:            newCheckRecords(),
 		sshTests:          newSSHTestRecords(),
 		issueReports:      newIssueReportRecords(),
+		taken:             map[string]time.Time{},
 		insightRecords:    newInsightRecords(),
 		platformMail:      newPlatformMail(),
 		oauth:             newGrantFamilies(),

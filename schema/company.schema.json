@@ -3395,6 +3395,15 @@
           "$ref": "#/$defs/BoxSize",
           "description": "What every box pod is limited to, at least its default size."
         },
+        "chromium_sandbox": {
+          "description": "Chromium's own sandbox in a browser seat's kubernetes box: required (default) or waived, which runs Chromium with --no-sandbox.",
+          "enum": [
+            "required",
+            "waived",
+            "",
+            null
+          ]
+        },
         "default_size": {
           "$ref": "#/$defs/BoxSize",
           "description": "The least a box pod requests: a seat's first box asks for this, a later one what the seat's last boxes used, up to the ceiling."
@@ -6399,7 +6408,7 @@
       "additionalProperties": false,
       "properties": {
         "browser": {
-          "description": "Give this seat's executor a browser in its box: a headless Chromium its harness drives through the browser MCP server. Refused unless every run of the seat lands in a container box off the host's network, on a providers.llm entry that keeps its web tools.",
+          "description": "Give this seat's executor a browser in its box: a headless Chromium its harness drives through the browser MCP server. Refused unless every run of the seat lands in a container box off the host's network or a kubernetes box, on a providers.llm entry that keeps its web tools.",
           "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
           "type": [
             "boolean",
