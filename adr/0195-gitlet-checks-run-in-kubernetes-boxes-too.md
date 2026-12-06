@@ -8,6 +8,7 @@
   - `internal/gitlet/checkrun.TestACellThatCanRunOutOfRoomMakesOneCheckBoxAtATime`
   - `internal/gitlet/checkrun.TestACheckHeldPastItsHoldBudgetEndsSayingItsCellHadNoRoom`
   - `internal/gitlet/checkrun.TestAHeldAttemptWhoseRowEndsAsksNoMore`
+  - `internal/gitlet/checkrun.TestACheckWhoseCompanyNoLongerRunsChecksEndsDefsInvalid`
   - `internal/gitlet/checkrun.TestACheckDeadlineIsHeldToItsPodsLife`
   - `internal/gitlet/checkrun.TestAKubernetesCheckBoxItsAttemptLeftIsReclaimed`
   - `internal/gitlet/checkrun.TestANodeWhoseGitBaseIsLoopbackClaimsNoCheckForAPod`

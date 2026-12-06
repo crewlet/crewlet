@@ -157,6 +157,29 @@ func TestAHeldAttemptWhoseRowEndsAsksNoMore(t *testing.T) {
 	})
 }
 
+// A CHECK WHOSE COMPANY NO LONGER RUNS CHECKS ENDS AS ITS DEFINITION'S: an
+// apply between its claim and its box that left the company no cell for checks
+// ends it `errored defs_invalid` with the company's own reason, and no box is
+// asked for.
+//
+// Mutation: read the company's checks once, at the walk, and this fails.
+func TestACheckWhoseCompanyNoLongerRunsChecksEndsDefsInvalid(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cell := &fullCell{}
+		company := &config.Company{Code: config.Code{Backend: config.CodeGitlet}}
+		_, a := heldAttempt(t, cell, unused{}, company)
+
+		ended, _ := a.run(t.Context())
+		if ended == nil || ended.State != gitlet.CheckStateErrored || ended.Reason != gitlet.CheckReasonDefsInvalid ||
+			ended.Summary != company.ChecksRefusal() {
+			t.Fatalf("the attempt ended %+v, want errored defs_invalid with the company's reason", ended)
+		}
+		if cell.asked != 0 {
+			t.Errorf("a box was asked for %d times, want none", cell.asked)
+		}
+	})
+}
+
 // A CHECK'S DEADLINE IS HELD TO ITS POD'S LIFE: a command begun late in its
 // box's grace still times out at most the grace and its timeout past its
 // claim, the life its kubernetes pod must allow.

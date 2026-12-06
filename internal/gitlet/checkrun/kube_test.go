@@ -68,18 +68,48 @@ func (k *kubeFleet) newManager(t *testing.T) *sandbox.Manager {
 	return manager
 }
 
+// mintedTokens mints as every case's tokens do and keeps what it minted.
+type mintedTokens struct {
+	tokens
+	mu     sync.Mutex
+	minted []string
+}
+
+func (m *mintedTokens) Mint(k gitlet.CheckKey, repo string, timeout time.Duration) (string, error) {
+	token, err := m.tokens.Mint(k, repo, timeout)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.minted = append(m.minted, token)
+	return token, err
+}
+
+// last is the token minted last, failing t where none was.
+func (m *mintedTokens) last(t *testing.T) string {
+	t.Helper()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.minted) == 0 || m.minted[len(m.minted)-1] == "" {
+		t.Fatal("no check token was minted")
+	}
+	return m.minted[len(m.minted)-1]
+}
+
 // A CHECK RUNS TO ITS VERDICT IN A KUBERNETES BOX: the node claims it, makes
 // it a pod of the company's kubernetes block through the API, reaches the
 // pod's helper, hands the box its bases as written (a pod has no name for
 // the engine host), its environment riding the pod's Secret, never its spec,
-// and records the check passed, the pod gone with its box.
+// its token in neither, and records the check passed, the pod gone with its
+// box.
 //
 // Mutation: make a check's box in the container cell whatever its company
-// says, and this fails.
+// says, or hand the box its token in its environment, and this fails.
 func TestACheckRunsToItsVerdictInAKubernetesBox(t *testing.T) {
 	t.Parallel()
 	k := newKubeFleet(t)
-	k.runner(k.options("node-1", 1, &order{nodes: []string{"node-1"}}))
+	o := k.options("node-1", 1, &order{nodes: []string{"node-1"}})
+	minted := &mintedTokens{}
+	o.Tokens = minted
+	k.runner(o)
 	key := k.queue(oidOf("a"), def("unit", time.Minute))
 
 	box := k.container.box(t)
@@ -99,6 +129,21 @@ func TestACheckRunsToItsVerdictInAKubernetesBox(t *testing.T) {
 	if env["CREWLET_GIT_URL"] != gitBase || env["CREWLET_CHECK_API"] != codeBase+"/web" {
 		t.Errorf("the box dials %q and reads its commit at %q, want the bases as written (%q, %q)",
 			env["CREWLET_GIT_URL"], env["CREWLET_CHECK_API"], gitBase, codeBase+"/web")
+	}
+	token := minted.last(t)
+	secret, _ := k.api.Secret(pods[0])
+	for name, value := range secret.Data {
+		if strings.Contains(string(value), token) {
+			t.Errorf("the check's token is in its pod's Secret (%s), want it written to a file by setup alone", name)
+		}
+	}
+	for name, value := range env {
+		if strings.Contains(value, token) {
+			t.Errorf("the check's token is in its box's environment (%s), want it in a file alone", name)
+		}
+	}
+	if raw, _ := json.Marshal(pod); strings.Contains(string(raw), token) {
+		t.Error("the check's token is in its pod")
 	}
 
 	k.container.end(box, 0, "ok\n")
