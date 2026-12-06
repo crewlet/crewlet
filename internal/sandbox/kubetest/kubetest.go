@@ -24,14 +24,15 @@ import (
 
 // Helpers are the helpers a suite's pods run, by pod name.
 type Helpers struct {
-	mu   sync.Mutex
-	urls map[string]string
-	sent map[string][]string
+	mu    sync.Mutex
+	urls  map[string]string
+	sent  map[string][]string
+	usage map[string]*boxproto.Usage
 }
 
 // New is a suite's helpers, none started.
 func New() *Helpers {
-	return &Helpers{urls: map[string]string{}, sent: map[string][]string{}}
+	return &Helpers{urls: map[string]string{}, sent: map[string][]string{}, usage: map[string]*boxproto.Usage{}}
 }
 
 // Serve starts pod's helper over backend from its Secret and marks the pod
@@ -56,13 +57,14 @@ func (h *Helpers) start(t testing.TB, backend sandbox.Provider, pod kubeapi.Pod,
 		t.Errorf("the box's certificate: %v", err)
 		return false
 	}
-	one, err := boxserve.NewOne(t.Context(), backend, pod.Metadata.Name, req, string(secret.Data[sandbox.KubeBoxToken]),
-		nil)
+	name := pod.Metadata.Name
+	one, err := boxserve.NewOne(t.Context(), backend, name, req, string(secret.Data[sandbox.KubeBoxToken]),
+		boxserve.OneOptions{Usage: func() *boxproto.Usage { return h.usageOf(name) }})
 	if err != nil {
 		t.Errorf("NewOne: %v", err)
 		return false
 	}
-	name, handler := pod.Metadata.Name, one.Handler()
+	handler := one.Handler()
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		h.sent[name] = append(h.sent[name], r.Header.Get("Authorization"))
@@ -96,4 +98,21 @@ func (h *Helpers) Sent(pod string) []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.sent[pod])
+}
+
+// SetUsage has pod's helper say its box used u; nil says nothing.
+func (h *Helpers) SetUsage(pod string, u *boxproto.Usage) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if u == nil {
+		delete(h.usage, pod)
+		return
+	}
+	h.usage[pod] = u
+}
+
+func (h *Helpers) usageOf(pod string) *boxproto.Usage {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.usage[pod]
 }

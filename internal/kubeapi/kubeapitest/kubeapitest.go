@@ -32,6 +32,10 @@ type Server struct {
 	// namespace may hold; a create past it is refused as a ResourceQuota
 	// refuses it. Set it before the server is used, or with [Server.SetQuota].
 	Quota int
+	// RequestsMemoryMiB, where above zero, is how much memory the requests of
+	// the pods that have not ended may add up to, in MiB; a create past it is
+	// refused as a ResourceQuota on requests.memory refuses it.
+	RequestsMemoryMiB int
 	// OnSecret, where set, is told each Secret as it is created and the pod
 	// it belongs to: a test starts the box's helper there.
 	OnSecret func(pod kubeapi.Pod, secret kubeapi.Secret)
@@ -244,24 +248,32 @@ func (s *Server) createPod(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusConflict, kubeapi.ReasonAlreadyExists, "pods \""+p.Metadata.Name+"\" already exists")
 		return
 	}
-	if s.Quota >= 0 {
-		running := 0
-		for _, held := range s.pods {
-			if held.Status.Phase != kubeapi.PodSucceeded && held.Status.Phase != kubeapi.PodFailed {
-				running++
-			}
+	running, requested := 0, 0
+	for _, held := range s.pods {
+		if held.Status.Phase != kubeapi.PodSucceeded && held.Status.Phase != kubeapi.PodFailed {
+			running++
+			requested += requestedMiB(held)
 		}
-		if running >= s.Quota {
-			if dry {
-				s.dryRefused++
-			} else {
-				s.refused++
-			}
-			refuse(w, http.StatusForbidden, kubeapi.ReasonForbidden, fmt.Sprintf("pods %q is forbidden: exceeded "+
-				"quota: crewlet-company, requested: pods=1, used: pods=%d, limited: pods=%d",
-				p.Metadata.Name, running, s.Quota))
-			return
+	}
+	// quotaRefuses answers a create the quota refuses, counting dry runs apart.
+	quotaRefuses := func(msg string) {
+		if dry {
+			s.dryRefused++
+		} else {
+			s.refused++
 		}
+		refuse(w, http.StatusForbidden, kubeapi.ReasonForbidden, msg)
+	}
+	if s.Quota >= 0 && running >= s.Quota {
+		quotaRefuses(fmt.Sprintf("pods %q is forbidden: exceeded quota: crewlet-company, requested: pods=1, "+
+			"used: pods=%d, limited: pods=%d", p.Metadata.Name, running, s.Quota))
+		return
+	}
+	if asks := requestedMiB(&p); s.RequestsMemoryMiB > 0 && requested+asks > s.RequestsMemoryMiB {
+		quotaRefuses(fmt.Sprintf("pods %q is forbidden: exceeded quota: crewlet-company, requested: "+
+			"requests.memory=%dMi, used: requests.memory=%dMi, limited: requests.memory=%dMi",
+			p.Metadata.Name, asks, requested, s.RequestsMemoryMiB))
+		return
 	}
 	now := time.Now().UTC()
 	p.Metadata.UID = "uid-" + p.Metadata.Name
@@ -274,6 +286,18 @@ func (s *Server) createPod(w http.ResponseWriter, r *http.Request) {
 	s.bumpLocked(&p.Metadata)
 	s.pods[p.Metadata.Name] = &p
 	answer(w, http.StatusCreated, p)
+}
+
+// requestedMiB is the memory p's containers request, in MiB; a quantity in
+// another unit counts as none.
+func requestedMiB(p *kubeapi.Pod) int {
+	total := 0
+	for _, c := range p.Spec.Containers {
+		if n, err := strconv.Atoi(strings.TrimSuffix(c.Resources.Requests["memory"], "Mi")); err == nil {
+			total += n
+		}
+	}
+	return total
 }
 
 func (s *Server) createSecret(w http.ResponseWriter, r *http.Request) {

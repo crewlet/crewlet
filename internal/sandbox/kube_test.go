@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/boxproto"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
+	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/kubeapi"
 	"github.com/crewlet/crewlet/internal/kubeapi/kubeapitest"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -37,11 +38,14 @@ type kubeFixture struct {
 	// budget its start budget (a minute where zero).
 	finalizers []string
 	budget     time.Duration
+	// uses is the fleet's store every engine of the fixture keeps its boxes'
+	// uses in; what each pod's helper says its box used is on helpers.
+	uses *memory.Fleet
 }
 
 func newKube(t *testing.T) *kubeFixture {
 	t.Helper()
-	f := &kubeFixture{api: kubeapitest.New(t), helpers: kubetest.New()}
+	f := &kubeFixture{api: kubeapitest.New(t), helpers: kubetest.New(), uses: memory.NewFleet()}
 	f.api.OnSecret = func(pod kubeapi.Pod, secret kubeapi.Secret) {
 		f.mu.Lock()
 		start := f.start
@@ -66,7 +70,7 @@ func (f *kubeFixture) engine(t *testing.T) *sandbox.KubeBoxes {
 		DefaultSize:   sandbox.KubeSize{CPUMillicores: 500, MemoryMiB: 1024},
 		Ceiling:       sandbox.KubeSize{CPUMillicores: 2000, MemoryMiB: 4096},
 		MaxRunSeconds: 3600, Owner: "f1eet/node-1", HostGrace: time.Minute, API: f.api.Client(t),
-		Finalizers: f.finalizers,
+		Finalizers: f.finalizers, Uses: f.uses,
 	})
 	if err != nil {
 		t.Fatalf("NewKubeBoxes: %v", err)

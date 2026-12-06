@@ -75,10 +75,10 @@ import (
 // fails the apply, because the alternative publishes a company whose seats
 // cannot run a single turn.
 //
-// play is what a `providers.sandbox.fake` company's runs do ([fakeRunners]), nil
-// the double's demonstration; owner names this node's off-host boxes ([remoteBoxOwner]).
+// play is what a `providers.sandbox.fake` company's runs do ([fakeRunners]), nil the double's demonstration;
+// owner names this node's off-host boxes ([remoteBoxOwner]); uses keeps what kubernetes boxes used.
 func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelReceiver,
-	play fakePlayer, homes sandbox.HomeMeter, owner string) (*sandbox.Manager, error) {
+	play fakePlayer, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (*sandbox.Manager, error) {
 	spec := c.Providers.Sandbox
 	if spec == nil || !spec.Enabled() {
 		return nil, nil
@@ -88,7 +88,7 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 	// container backend for a company whose seats all run direct, and failed
 	// the apply demanding an image the validator had just refused as a field
 	// nothing would read.
-	providers, err := buildSandboxProviders(spec, env, c.SandboxPlacements(), homes, owner)
+	providers, err := buildSandboxProviders(spec, env, c.SandboxPlacements(), homes, owner, uses)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +186,7 @@ func demoRun(_ context.Context, _ sandbox.RunRequest) sandbox.Result {
 // have to be told which cell it serves on every call, a block-wide mode in
 // disguise.
 func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, reached map[config.Placement]string,
-	homes sandbox.HomeMeter, owner string) (map[sandbox.Placement]sandbox.Provider, error) {
+	homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (map[sandbox.Placement]sandbox.Provider, error) {
 	built := make(map[sandbox.Placement]sandbox.Provider, len(reached))
 	// WALKED IN THE CLOSED SET'S ORDER, not the map's: a map iterates
 	// randomly, and an error naming whichever backend happened to come
@@ -195,7 +195,7 @@ func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, r
 		if _, want := reached[placement]; !want {
 			continue
 		}
-		provider, err := buildSandboxProvider(spec, env, placement, homes, owner)
+		provider, err := buildSandboxProvider(spec, env, placement, homes, owner, uses)
 		if err != nil {
 			return nil, err
 		}
@@ -205,7 +205,7 @@ func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, r
 }
 
 func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, placement config.Placement,
-	homes sandbox.HomeMeter, owner string) (sandbox.Provider, error) {
+	homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (sandbox.Provider, error) {
 	if spec.Fake {
 		// The in-process double, for a deployment demonstrating the flow
 		// without a real box. Named in config rather than inferred, so
@@ -239,7 +239,7 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 			return nil, fmt.Errorf("providers.sandbox.kubernetes: %w", err)
 		}
 		opts := kubeOptions(spec.Kubernetes, owner, spec.HostGrace())
-		opts.API = api
+		opts.API, opts.Uses = api, uses
 		return sandbox.NewKubeBoxes(opts)
 	default:
 		// UNREACHABLE THROUGH A PARSED CONFIG, because the closed set and
@@ -2744,7 +2744,8 @@ func (e *Engine) sandboxCoordinator() *sandbox.Coordinator {
 // An apply builds the catalogue itself, earlier, so that a revision whose
 // catalogue cannot be built is refused before anything else moves.
 func (e *Engine) startSandboxFor(ctx context.Context, c *Company) error {
-	manager, err := buildSandbox(c.Config, e.resolver(), e.sandboxOtel, e.fakePlay, homeMeter{metrics: e.metrics}, e.boxOwner)
+	manager, err := buildSandbox(c.Config, e.resolver(), e.sandboxOtel, e.fakePlay, homeMeter{metrics: e.metrics},
+		e.boxOwner, e.kubeUses())
 	if err != nil {
 		return err
 	}

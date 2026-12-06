@@ -20,6 +20,15 @@
 // [boxproto.CodeUnavailable]; the engine's client repeats only the route, the
 // status and the code (ADR-0188), so nothing a box writes reaches the engine's
 // words.
+//
+// # What a box used
+//
+// The helper alone answers its box's route with what the box has used, read
+// from the cgroup files its container sees, v2's or else v1's ([CgroupUsage],
+// ADR-0194): its highest working set (all it held, where the cgroup does not
+// account for its page cache) and its busiest minute of CPU. The
+// engine sizes the seat's next box from it, so a value the box's own code
+// changes moves only that seat's request, within the cell's bounds.
 package boxserve
 
 import (

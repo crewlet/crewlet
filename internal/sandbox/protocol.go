@@ -96,6 +96,11 @@ type Spec struct {
 	// Set by [Coordinator.Launch], never by a caller.
 	TurnID string
 
+	// Seat is the agent id of the seat whose run the box is made for, which a
+	// kubernetes box is sized by (ADR-0194); empty for a check. Set by
+	// [Coordinator.Launch], never by a caller.
+	Seat string
+
 	// Check is the check attempt a box with no harness is made for, as its
 	// caller spells it (internal/gitlet/checkrun): recorded in the box's own
 	// directory as TurnID is, so the node's check runner tells a box whose
@@ -1011,6 +1016,18 @@ type boxGone struct{ err error }
 
 func (g boxGone) Error() string   { return g.err.Error() }
 func (g boxGone) Unwrap() []error { return []error{g.err, ErrBoxGone} }
+
+// ErrBoxOutOfMemory is a box gone ([ErrBoxGone]) because the kernel ended it
+// for holding all the memory it is limited to: its job's loss says so
+// ([LossBoxOutOfMemory]).
+var ErrBoxOutOfMemory = errors.New("sandbox: the box reached its memory limit")
+
+// outOfMemory is a box its backend saw ended for its memory, in the backend's
+// words.
+type outOfMemory struct{ err error }
+
+func (e outOfMemory) Error() string   { return e.err.Error() }
+func (e outOfMemory) Unwrap() []error { return []error{e.err, ErrBoxGone, ErrBoxOutOfMemory} }
 
 // ErrBoxPaused is a [Provider.Attach] that found the box PAUSED where its
 // backend cannot read a paused box without waking it: a paused container,

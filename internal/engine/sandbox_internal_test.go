@@ -467,7 +467,7 @@ func TestEveryConfiguredPlacementCanBeBuilt(t *testing.T) {
 	for _, placement := range config.Placements {
 		// NO RESOLVER: this asks whether each backend can be CONSTRUCTED,
 		// and the catalogue holds no reference to resolve.
-		provider, err := buildSandboxProvider(spec, nil, placement, nil, "node-1")
+		provider, err := buildSandboxProvider(spec, nil, placement, nil, "node-1", nil)
 		if err != nil {
 			t.Errorf("run_in %q is accepted by the config and cannot be "+
 				"built: %v", placement, err)
@@ -544,7 +544,7 @@ roles:
 		if got := localOptions(spec, nil, config.PlacementDirect, nil).HostGrace; got != tc.local {
 			t.Errorf("%q hands the reaper %v, want %v", tc.line, got, tc.local)
 		}
-		manager, err := buildSandbox(c, nil, nil, nil, nil, "node-1")
+		manager, err := buildSandbox(c, nil, nil, nil, nil, "node-1", nil)
 		if err != nil || manager == nil {
 			t.Fatalf("buildSandbox = %v, %v", manager, err)
 		}
@@ -574,7 +574,7 @@ func TestTheDoubleAnswersEveryPlacement(t *testing.T) {
 	t.Parallel()
 	spec := &config.SandboxProvider{Fake: true}
 	for _, placement := range config.Placements {
-		provider, err := buildSandboxProvider(spec, nil, placement, nil, "node-1")
+		provider, err := buildSandboxProvider(spec, nil, placement, nil, "node-1", nil)
 		if err != nil {
 			t.Fatalf("the double cannot serve %q: %v", placement, err)
 		}
