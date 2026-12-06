@@ -24,8 +24,6 @@ func DNSLabel(s string) error {
 	return nil
 }
 
-var qualifiedName = regexp.MustCompile(`^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$`)
-
 // DNSSubdomain is why s cannot name a RuntimeClass (RFC 1123 subdomain: DNS
 // labels joined by '.', at most 253 characters), or nil.
 func DNSSubdomain(s string) error {

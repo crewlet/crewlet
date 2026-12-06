@@ -19,15 +19,15 @@ var boxMeterCases = []fleetCase{
 		if err != nil || !landed || written.Version == 0 {
 			h.t.Fatalf("creating the shard answered %+v, %t, %v", written, landed, err)
 		}
-		if _, landed, err := h.f.PutBoxMeterShard(h.ctx, s); err != nil || landed {
+		if _, landed, err = h.f.PutBoxMeterShard(h.ctx, s); err != nil || landed {
 			h.t.Fatalf("a second create at version 0 answered %t, %v; want a lost race", landed, err)
 		}
 		next := written.Clone()
 		next.Boxes[0].BoxMS = 3000
-		if _, landed, err := h.f.PutBoxMeterShard(h.ctx, next); err != nil || !landed {
+		if _, landed, err = h.f.PutBoxMeterShard(h.ctx, next); err != nil || !landed {
 			h.t.Fatalf("an update at the read version answered %t, %v", landed, err)
 		}
-		if _, landed, err := h.f.PutBoxMeterShard(h.ctx, next); err != nil || landed {
+		if _, landed, err = h.f.PutBoxMeterShard(h.ctx, next); err != nil || landed {
 			h.t.Fatalf("an update at a superseded version answered %t, %v; want a lost race", landed, err)
 		}
 		got, err := h.f.BoxMeterShard(h.ctx, 3)
