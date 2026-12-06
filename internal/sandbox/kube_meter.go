@@ -19,11 +19,22 @@ import (
 // CPU and memory above the default size once per metrics sample. The node
 // that ends a box counts it before deleting its pod. A figure is only ever
 // raised, so a pass run twice counts nothing twice; nothing a box's helper
-// says is counted.
+// says is counted. The meter counts every box pod in the namespace, which one
+// fleet manages alone.
 
 // KubeMeterInterval is how often the box meter reads the boxes: the resource
 // metrics API's own resolution.
 const KubeMeterInterval = 15 * time.Second
+
+// kubeCountBudget bounds a meter pass and a count of a box's end, well within
+// half the box meter's retention, so a slow one gives up before its reading
+// could file again a box that was folded since.
+const kubeCountBudget = 3 * KubeMeterInterval
+
+// KubeEndedGrace is how long the meter leaves a box pod that ended to the node
+// that made it; past it, once the pod's figures are filed, the meter deletes
+// it, so a node that left holds no slot of the meter for ever.
+const KubeEndedGrace = 10 * time.Minute
 
 // kubeMeterMemory keeps the box meter's shards in this backend's memory, for
 // a node with no fleet store.
@@ -61,6 +72,8 @@ func (m *kubeMeterMemory) PutBoxMeterShard(_ context.Context, s coord.BoxMeterSh
 
 // Meter is one pass of the box meter over every box pod in the namespace.
 func (k *KubeBoxes) Meter(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, kubeCountBudget)
+	defer cancel()
 	pods, at, err := k.api.ListPodsAt(ctx, k.opts.Namespace, kubeLabelManagedBy+"=crewlet,"+kubeLabelComponent+"=box")
 	if err != nil {
 		return kubeRefusal(ctx, "list the boxes' pods to count them", err)
@@ -78,10 +91,19 @@ func (k *KubeBoxes) Meter(ctx context.Context) error {
 	var failed []error
 	full := map[string]bool{}
 	for shard := range coord.BoxMeterShards {
+		var done []kubeapi.Pod
 		err := coord.ChangeBoxMeterShard(ctx, k.uses, shard, func(s *coord.BoxMeterShard) (bool, error) {
-			moved := false
-			for _, p := range byShard[shard] {
-				raised, err := k.raise(s, &p, at, samples[p.Metadata.Name])
+			done = done[:0]
+			// AN OLDER PASS MOVES NO GONE MARK, and a stale one files no box
+			// either, so it cannot file again a box folded since it read the
+			// pods; both still raise. The gone marks come first, so a box
+			// present again is live before anything is filed.
+			latest := !at.Before(s.Passed)
+			moved := latest && s.Settle(present, at)
+			file := !s.Stale(at)
+			for i := range byShard[shard] {
+				p := &byShard[shard][i]
+				raised, filed, err := k.raise(s, p, at, samples[p.Metadata.Name], file)
 				switch {
 				case errors.Is(err, coord.ErrBoxMeterShardFull):
 					full[p.Metadata.Name] = true
@@ -89,11 +111,21 @@ func (k *KubeBoxes) Meter(ctx context.Context) error {
 					return false, err
 				}
 				moved = moved || raised
+				if filed && kubeEndedBefore(p, at.Add(-KubeEndedGrace)) {
+					done = append(done, *p)
+				}
 			}
-			return s.Settle(present, at) || moved, nil
+			if moved && latest {
+				s.Passed = at
+			}
+			return moved, nil
 		})
 		if err != nil {
 			failed = append(failed, err)
+			continue
+		}
+		for i := range done {
+			k.removeEnded(ctx, &done[i])
 		}
 	}
 	if len(full) > 0 {
@@ -109,8 +141,11 @@ func (k *KubeBoxes) Meter(ctx context.Context) error {
 }
 
 // raise raises the entry of pod p in s by what its record and sample say at
-// now, filing it where s holds none and it has something to count.
-func (k *KubeBoxes) raise(s *coord.BoxMeterShard, p *kubeapi.Pod, now time.Time, sample *kubeapi.PodMetrics) (bool, error) {
+// now, filing it where s holds none, file allows and it has something to
+// count. It reports whether s moved, and whether s holds all p has to count.
+func (k *KubeBoxes) raise(
+	s *coord.BoxMeterShard, p *kubeapi.Pod, now time.Time, sample *kubeapi.PodMetrics, file bool,
+) (moved, filed bool, err error) {
 	uid := p.Metadata.UID
 	held := s.Find(uid)
 	next := coord.BoxMeterEntry{UID: uid}
@@ -121,16 +156,52 @@ func (k *KubeBoxes) raise(s *coord.BoxMeterShard, p *kubeapi.Pod, now time.Time,
 	k.charge(&next, p, sample)
 	switch {
 	case held != nil && next == *held:
-		return false, nil
+		return false, true, nil
 	case held == nil && next == coord.BoxMeterEntry{UID: uid}:
-		return false, nil
+		return false, true, nil
+	case held == nil && !file:
+		return false, false, nil
 	}
 	e, err := s.Entry(uid)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	*e = next
-	return true, nil
+	return true, true, nil
+}
+
+// removeEnded deletes the ended pod p, whose node left it past
+// [KubeEndedGrace], by its UID; its Secret goes with it.
+func (k *KubeBoxes) removeEnded(ctx context.Context, p *kubeapi.Pod) {
+	err := k.api.DeletePod(ctx, k.opts.Namespace, p.Metadata.Name, p.Metadata.UID)
+	switch {
+	case err == nil:
+		log.InfoContext(ctx, "kubernetes_box_ended_pod_removed", "sandbox_id", p.Metadata.Name,
+			"owner", p.Metadata.Labels[kubeLabelOwner], "detail", "the box ended and was counted, and the node that "+
+				"made it did not remove its pod")
+	case kubeapi.IsReason(err, kubeapi.ReasonConflict):
+		// Another pod by its name since: not this box.
+	default:
+		log.WarnContext(ctx, "kubernetes_box_ended_pod_not_removed", "sandbox_id", p.Metadata.Name,
+			"error", err.Error())
+	}
+}
+
+// kubeEndedBefore is whether p ended (Succeeded or Failed) before cutoff, as
+// its record says, at its creation where it says nothing more.
+func kubeEndedBefore(p *kubeapi.Pod, cutoff time.Time) bool {
+	if p.Status.Phase != kubeapi.PodSucceeded && p.Status.Phase != kubeapi.PodFailed {
+		return false
+	}
+	end, ok := kubeEndOf(p)
+	switch {
+	case ok:
+	case p.Metadata.CreationTimestamp != nil:
+		end = *p.Metadata.CreationTimestamp
+	default:
+		return true
+	}
+	return end.Before(cutoff)
 }
 
 // charge adds what sample says p used above the default size, once per sample:
@@ -176,33 +247,41 @@ func (k *KubeBoxes) above(sample *kubeapi.PodMetrics) (cpu, memory int64, ok boo
 	return max(cpu, 0), max(memory, 0), true
 }
 
-// kubeBoxMS is p's box time at now in milliseconds: from its start to its end
-// once it ended, to its deletion once deleted, else to now; nothing for a pod
-// that never started.
+// kubeBoxMS is p's box time at now in milliseconds: from its start to the
+// earlier of its end once it ended and its deletion once deleted, else to
+// now; nothing for a pod that never started, and nothing more than counted
+// for an ended one whose record says no end.
 func kubeBoxMS(p *kubeapi.Pod, now time.Time) int64 {
-	if p.Status.StartTime == nil {
+	start := p.Status.StartTime
+	if start == nil {
 		return 0
 	}
 	end := now
-	switch {
-	case p.Status.Phase == kubeapi.PodSucceeded || p.Status.Phase == kubeapi.PodFailed:
-		end = kubeEndOf(p, now)
-	case p.Metadata.DeletionTimestamp != nil:
+	if p.Status.Phase == kubeapi.PodSucceeded || p.Status.Phase == kubeapi.PodFailed {
+		ended, ok := kubeEndOf(p)
+		if !ok {
+			return 0
+		}
+		end = ended
+	}
+	if d := p.Metadata.DeletionTimestamp; d != nil {
 		grace := time.Duration(0)
 		if g := p.Metadata.DeletionGracePeriodSeconds; g != nil {
 			grace = time.Duration(*g) * time.Second
 		}
-		end = p.Metadata.DeletionTimestamp.Add(-grace)
+		if deleted := d.Add(-grace); deleted.Before(end) {
+			end = deleted
+		}
 	}
 	if end.After(now) {
 		end = now
 	}
-	return max(end.Sub(*p.Status.StartTime).Milliseconds(), 0)
+	return max(end.Sub(*start).Milliseconds(), 0)
 }
 
 // kubeEndOf is when an ended pod ended as its record says: its containers'
-// last finish, else its conditions' last change, else now.
-func kubeEndOf(p *kubeapi.Pod, now time.Time) time.Time {
+// last finish, else its conditions' last change; false where it says neither.
+func kubeEndOf(p *kubeapi.Pod) (time.Time, bool) {
 	var finished, changed []time.Time
 	for _, c := range p.Status.Containers {
 		if t := c.State.Terminated; t != nil && t.FinishedAt != nil {
@@ -216,11 +295,11 @@ func kubeEndOf(p *kubeapi.Pod, now time.Time) time.Time {
 	}
 	switch {
 	case len(finished) > 0:
-		return slices.MaxFunc(finished, time.Time.Compare)
+		return slices.MaxFunc(finished, time.Time.Compare), true
 	case len(changed) > 0:
-		return slices.MaxFunc(changed, time.Time.Compare)
+		return slices.MaxFunc(changed, time.Time.Compare), true
 	}
-	return now
+	return time.Time{}, false
 }
 
 // The resource metrics API's states as the meter says them.
@@ -269,17 +348,29 @@ func (k *KubeBoxes) meterSamples(ctx context.Context) map[string]*kubeapi.PodMet
 	return out
 }
 
+// errKubeEndStale refuses a count whose reading is stale for its shard.
+var errKubeEndStale = errors.New("sandbox: the box's pod was read too long before the box meter's last pass " +
+	"to be filed now")
+
 // countEnd counts pod p to its end, as its record states it or at the API
-// server's time at where it has not ended, before the pod is deleted.
+// server's time at where it has not ended, before the pod is deleted. A count
+// whose reading is stale for the shard files nothing new ([errKubeEndStale]):
+// the pod is read again.
 func (k *KubeBoxes) countEnd(ctx context.Context, p *kubeapi.Pod, at time.Time) error {
 	uid, ms := p.Metadata.UID, kubeBoxMS(p, at)
 	if uid == "" || ms == 0 {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, kubeCountBudget)
+	defer cancel()
 	return coord.ChangeBoxMeterShard(ctx, k.uses, coord.BoxMeterShardOf(uid),
 		func(s *coord.BoxMeterShard) (bool, error) {
-			if e := s.Find(uid); e != nil && e.BoxMS >= ms {
+			held := s.Find(uid)
+			switch {
+			case held != nil && held.BoxMS >= ms:
 				return false, nil
+			case held == nil && s.Stale(at):
+				return false, errKubeEndStale
 			}
 			e, err := s.Entry(uid)
 			if err != nil {
@@ -294,6 +385,8 @@ func (k *KubeBoxes) countEnd(ctx context.Context, p *kubeapi.Pod, at time.Time) 
 // time, and counts it to its end ([KubeBoxes.countEnd]); a pod already gone
 // was counted by whoever deleted it, or by the meter while it lived.
 func (k *KubeBoxes) countEndOf(ctx context.Context, name string) error {
+	ctx, cancel := context.WithTimeout(ctx, kubeCountBudget)
+	defer cancel()
 	pod, at, err := k.api.GetPodAt(ctx, k.opts.Namespace, name)
 	switch {
 	case kubeapi.IsNotFound(err):

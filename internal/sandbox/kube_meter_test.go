@@ -3,7 +3,9 @@ package sandbox_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -250,4 +252,194 @@ func (r *refusingMeters) PutBoxMeterShard(ctx context.Context, s coord.BoxMeterS
 		return coord.BoxMeterShard{}, false, coord.ErrUnavailable
 	}
 	return r.Fleet.PutBoxMeterShard(ctx, s)
+}
+
+// gatedMeters holds the first shard read of a meter pass until release, as a
+// pass that stalls once it listed the pods (a slow API server or store, a
+// paused process).
+type gatedMeters struct {
+	*memory.Fleet
+	once    sync.Once
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (g *gatedMeters) BoxMeterShard(ctx context.Context, shard int) (coord.BoxMeterShard, error) {
+	g.once.Do(func() { close(g.entered); <-g.release })
+	return g.Fleet.BoxMeterShard(ctx, shard)
+}
+
+// stalledPass starts a pass of another node's meter that lists the pods now
+// and stalls before it writes; finish lets it write and waits for it.
+func (f *kubeFixture) stalledPass(t *testing.T) (finish func()) {
+	t.Helper()
+	g := &gatedMeters{Fleet: f.uses, entered: make(chan struct{}), release: make(chan struct{})}
+	stale := f.engineOf(t, "f1eet/node-b", g)
+	done := make(chan error, 1)
+	go func() { done <- stale.Meter(context.Background()) }()
+	<-g.entered
+	return func() {
+		t.Helper()
+		close(g.release)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// namesInShard is n box pod names whose UIDs, as the stand-in API server
+// gives them, file in shard.
+func namesInShard(shard, n int) []string {
+	var out []string
+	for i := 0; len(out) < n; i++ {
+		name := fmt.Sprintf("box-%012x", i)
+		if coord.BoxMeterShardOf("uid-"+name) == shard {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// A STALE PASS FILES NO FOLDED BOX: a pass that read the pods before a box was
+// deleted, and writes only after the box was folded, counts it no second time.
+//
+// Mutation: let a stale pass file a box, and this fails.
+func TestAStalePassFilesNoFoldedBox(t *testing.T) {
+	t.Parallel()
+	f := newMeter(t)
+	f.boxPod(t, "box-0000000000a1", "node-a")
+	f.api.Advance(10 * time.Minute)
+	meter(t, f.boxes)
+	finish := f.stalledPass(t)
+
+	f.api.Delete("box-0000000000a1")
+	f.api.Advance(15 * time.Second)
+	meter(t, f.boxes)
+	f.api.Advance(coord.BoxMeterRetention)
+	meter(t, f.boxes)
+	folded := f.totals(t).BoxMS
+	finish()
+	if got := f.totals(t).BoxMS; got != folded {
+		t.Fatalf("the stale pass raised box time from %d to %d ms: the folded box is counted twice", folded, got)
+	}
+}
+
+// A FULL SHARD FOLDS NO BOX EARLY: the box it has no room for waits uncounted
+// until a gone box is folded at the retention, and a pass overlapping the
+// next one counts no killed box twice.
+//
+// Mutation: fold gone boxes early to make room, or let an overlapping pass
+// file a box, and this fails.
+func TestAFullShardFoldsNoBoxEarly(t *testing.T) {
+	t.Parallel()
+	f := newMeter(t)
+	names := namesInShard(0, coord.MaxBoxMeterBoxes+1)
+	for _, n := range names[:coord.MaxBoxMeterBoxes] {
+		f.boxPod(t, n, "node-a")
+	}
+	f.api.Advance(10 * time.Minute)
+	meter(t, f.boxes)
+	finish := f.stalledPass(t)
+
+	for _, n := range names[:2] {
+		if err := f.boxes.Kill(t.Context(), n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.boxPod(t, names[coord.MaxBoxMeterBoxes], "node-a")
+	f.api.Advance(15 * time.Second)
+	meter(t, f.boxes)
+	f.api.Advance(15 * time.Second)
+	meter(t, f.boxes)
+	settled := f.totals(t).BoxMS
+	finish()
+	if got := f.totals(t).BoxMS; got != settled {
+		t.Fatalf("the overlapping pass raised box time from %d to %d ms: a killed box is counted twice", settled, got)
+	}
+	// 54 boxes ran 10.5 minutes and the two killed 10; the new one is not
+	// filed until the killed ones fold.
+	want := int64(54*630_000 + 2*600_000)
+	if settled != want {
+		t.Fatalf("box time = %d ms; want %d, the new box uncounted", settled, want)
+	}
+	f.api.Advance(coord.BoxMeterRetention)
+	meter(t, f.boxes)
+	if got := f.totals(t).BoxMS; got != want+54*coord.BoxMeterRetention.Milliseconds()+330_000 {
+		t.Fatalf("once the killed boxes folded, box time = %d ms; want the new box's 330000 ms counted", got)
+	}
+}
+
+// AN ENDED POD NO NODE REMOVES IS REMOVED BY THE METER once it is counted and
+// its grace has passed, by its UID; one the meter could not file stays.
+//
+// Mutation: delete an ended pod before its grace or before it is filed, or
+// without its UID, and this fails.
+func TestTheMeterRemovesAnEndedPodItsNodeLeft(t *testing.T) {
+	t.Parallel()
+	f := newMeter(t)
+	f.boxPod(t, "box-0000000000b1", "node-gone")
+	f.api.Advance(time.Minute)
+	f.api.End("box-0000000000b1", kubeapi.PodSucceeded)
+	f.api.Advance(sandbox.KubeEndedGrace - time.Second)
+	meter(t, f.boxes)
+	if _, held := f.api.Pod("box-0000000000b1"); !held {
+		t.Fatal("an ended pod was removed within its grace")
+	}
+	f.api.Advance(2 * time.Second)
+	meter(t, f.boxes)
+	if _, held := f.api.Pod("box-0000000000b1"); held {
+		t.Fatal("an ended pod past its grace, counted, is still held")
+	}
+	if uid, _ := f.api.DeletedBy("box-0000000000b1"); uid != "uid-box-0000000000b1" {
+		t.Fatalf("the ended pod was deleted with UID precondition %q; want its own", uid)
+	}
+	if got := f.totals(t).BoxMS; got != 60_000 {
+		t.Fatalf("the removed pod counts %d ms; want its 60000", got)
+	}
+
+	names := namesInShard(1, coord.MaxBoxMeterBoxes+1)
+	for _, n := range names[:coord.MaxBoxMeterBoxes] {
+		f.boxPod(t, n, "node-a")
+	}
+	f.api.Advance(time.Second)
+	meter(t, f.boxes)
+	unfiled := names[coord.MaxBoxMeterBoxes]
+	f.boxPod(t, unfiled, "node-gone")
+	f.api.Advance(time.Minute)
+	f.api.End(unfiled, kubeapi.PodFailed)
+	f.api.Advance(sandbox.KubeEndedGrace + time.Minute)
+	meter(t, f.boxes)
+	if _, held := f.api.Pod(unfiled); !held {
+		t.Fatal("an ended pod a full shard could not file was removed uncounted")
+	}
+}
+
+// AN ENDED POD'S END IS ITS RECORD'S: the earlier of its finish and its
+// deletion, and none past what was counted where its record says no end.
+//
+// Mutation: count a deleting pod to its finish past its deletion, or an
+// ended pod with no end to the meter's time, and this fails.
+func TestAnEndedPodsEndIsWhatItsRecordSays(t *testing.T) {
+	t.Parallel()
+	f := newMeter(t)
+	f.boxPod(t, "box-0000000000c1", "node-a")
+	f.boxPod(t, "box-0000000000c2", "node-a")
+	f.api.Advance(time.Minute)
+	meter(t, f.boxes)
+	deletedAt := f.api.Now()
+	f.api.SetPod("box-0000000000c1", func(p *kubeapi.Pod) {
+		p.Metadata.Finalizers = []string{"example.com/hold"}
+		p.Metadata.DeletionTimestamp = &deletedAt
+	})
+	f.api.Advance(30 * time.Second)
+	f.api.End("box-0000000000c1", kubeapi.PodSucceeded)
+	f.api.SetPod("box-0000000000c2", func(p *kubeapi.Pod) {
+		p.Status.Phase = kubeapi.PodFailed
+		p.Status.Conditions, p.Status.Containers = nil, nil
+	})
+	f.api.Advance(time.Minute)
+	meter(t, f.boxes)
+	if got := f.totals(t).BoxMS; got != 2*60_000 {
+		t.Fatalf("box time = %d ms; want each box's 60000: one to its deletion, one as counted", got)
+	}
 }

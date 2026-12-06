@@ -2,14 +2,16 @@
 // cell's suites: pods, their Secrets and ConfigMaps in memory, a pod quota,
 // finalizers that hold a deleted pod until [Server.Release], owner-reference
 // collection of a removed pod's Secrets, watches that answer each change, the
-// resource metrics API's pod metrics, and a clock every answer's Date header
-// reads. A test moves a pod's status itself ([Server.SetPod]); nothing here
+// resource metrics API's pod metrics, a delete's UID precondition, and a
+// clock every answer's Date header reads. A test moves a pod's status itself ([Server.SetPod]); nothing here
 // schedules or runs a container.
 package kubeapitest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -56,7 +58,9 @@ type Server struct {
 	pods       map[string]*kubeapi.Pod
 	secrets    map[string]*kubeapi.Secret
 	configMaps map[string]*kubeapi.ConfigMap
-	changed    chan struct{}
+	// deletedBy is the UID precondition of each pod's last delete, by name.
+	deletedBy map[string]string
+	changed   chan struct{}
 }
 
 // New starts a server, stopped with t.
@@ -65,7 +69,7 @@ func New(t testing.TB) *Server {
 	s := &Server{
 		Quota: -1, pods: map[string]*kubeapi.Pod{}, secrets: map[string]*kubeapi.Secret{},
 		configMaps: map[string]*kubeapi.ConfigMap{}, metrics: map[string]kubeapi.PodMetrics{},
-		changed: make(chan struct{}),
+		deletedBy: map[string]string{}, changed: make(chan struct{}),
 	}
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.Close)
@@ -326,7 +330,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	case kind == "pods" && r.Method == http.MethodGet:
 		answerObject(w, s, s.pods, "pods", name)
 	case kind == "pods" && r.Method == http.MethodDelete:
-		s.deletePod(w, name)
+		s.deletePod(w, r, name)
 	case kind == "secrets" && r.Method == http.MethodPost:
 		s.createSecret(w, r)
 	case kind == "secrets" && r.Method == http.MethodGet:
@@ -434,7 +438,18 @@ func (s *Server) createSecret(w http.ResponseWriter, r *http.Request) {
 
 // deletePod deletes a pod: one with finalizers is marked deleting and kept
 // until they are released, as the API server does.
-func (s *Server) deletePod(w http.ResponseWriter, name string) {
+// deletePod deletes the pod name, refusing it as Conflict where the
+// request's UID precondition names another pod.
+func (s *Server) deletePod(w http.ResponseWriter, r *http.Request, name string) {
+	var options struct {
+		Preconditions struct {
+			UID string `json:"uid"`
+		} `json:"preconditions"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&options); err != nil && !errors.Is(err, io.EOF) {
+		refuse(w, http.StatusBadRequest, "BadRequest", err.Error())
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, ok := s.pods[name]
@@ -442,8 +457,24 @@ func (s *Server) deletePod(w http.ResponseWriter, name string) {
 		refuse(w, http.StatusNotFound, kubeapi.ReasonNotFound, "pods \""+name+"\" not found")
 		return
 	}
+	uid := options.Preconditions.UID
+	s.deletedBy[name] = uid
+	if uid != "" && uid != p.Metadata.UID {
+		refuse(w, http.StatusConflict, kubeapi.ReasonConflict, "the UID in the precondition does not match "+
+			"the UID in record")
+		return
+	}
 	s.deleteLocked(p)
 	answer(w, http.StatusOK, p)
+}
+
+// DeletedBy is the UID precondition of the last delete of the pod named name,
+// "" where it named none, and false where the pod was never deleted.
+func (s *Server) DeletedBy(name string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	uid, ok := s.deletedBy[name]
+	return uid, ok
 }
 
 func (s *Server) deleteLocked(p *kubeapi.Pod) {

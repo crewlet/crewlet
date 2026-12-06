@@ -71,16 +71,21 @@ type liveLease struct {
 
 // newLiveLease is the lease on name for owner, preferring nodeID.
 func newLiveLease(backend coord.Backend, name, owner, nodeID string, ttl time.Duration) liveLease {
-	resource := coord.WorkerResource(name)
 	return liveLease{
-		claim: schedule.ClaimNamedDuty(backend, name, owner, nodeID, ttl),
-		release: func(ctx context.Context) (bool, error) {
-			lease, err := backend.Get(ctx, resource)
-			if err != nil || lease == nil || lease.Owner != owner {
-				return false, err
-			}
-			return backend.Release(ctx, resource, owner, lease.Epoch)
-		},
+		claim:   schedule.ClaimNamedDuty(backend, name, owner, nodeID, ttl),
+		release: releaseDuty(backend, name, owner),
+	}
+}
+
+// releaseDuty gives back owner's lease on the duty name, where owner holds it.
+func releaseDuty(backend coord.Backend, name, owner string) func(context.Context) (bool, error) {
+	resource := coord.WorkerResource(name)
+	return func(ctx context.Context) (bool, error) {
+		lease, err := backend.Get(ctx, resource)
+		if err != nil || lease == nil || lease.Owner != owner {
+			return false, err
+		}
+		return backend.Release(ctx, resource, owner, lease.Epoch)
 	}
 }
 

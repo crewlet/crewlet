@@ -62,11 +62,13 @@ type BoxMeterEntry struct {
 }
 
 // BoxMeterShard is one shard: the folded figures of the boxes gone past the
-// retention, and the boxes still filed.
+// retention, the boxes still filed, and the API server's time of the pod
+// list of the last meter pass that changed it.
 type BoxMeterShard struct {
 	Shard  int             `json:"shard"`
 	Folded BoxMeterFigures `json:"folded,omitzero"`
 	Boxes  []BoxMeterEntry `json:"boxes,omitempty"`
+	Passed time.Time       `json:"passed,omitzero"`
 
 	// Version is the store's version of the shard as it was read, 0 for
 	// one not kept. Not on the wire.
@@ -77,16 +79,24 @@ const (
 	// BoxMeterShards is how many shards the boxes are filed across.
 	BoxMeterShards = 32
 	// MaxBoxMeterBoxes is how many boxes one shard files, its widest within
-	// [SmallValueBytes]: 1,792 across the shards, live and retained.
+	// [SmallValueBytes]. Boxes hash to shards unevenly, so some shard is
+	// likely full from about 1,100 boxes, live and retained, of the 1,792.
 	MaxBoxMeterBoxes = 56
 	// MaxBoxMeterUID bounds a pod's UID, which Kubernetes issues as a UUID.
 	MaxBoxMeterUID = 64
 	// BoxMeterRetention is how long a gone box stays filed before it is
-	// folded: longer than any node takes from reading a pod to marking its
-	// end, so a late mark raises the box's own entry rather than filing the
-	// box again.
+	// folded, never sooner: longer than any node takes from reading a pod to
+	// marking its end, so a late mark raises the box's own entry rather than
+	// filing the box again.
 	BoxMeterRetention = 5 * time.Minute
 )
+
+// Stale is whether a pass or a count that read the pods at read is too old to
+// file a box in s or mark one gone: half the retention older than the last
+// pass that changed s. It may still raise the boxes s files.
+func (s BoxMeterShard) Stale(read time.Time) bool {
+	return s.Passed.Sub(read) >= BoxMeterRetention/2
+}
 
 // ErrBoxMeterShardFull refuses a box a full shard has no room to file.
 var ErrBoxMeterShardFull = errors.New("coord: the box meter's shard files no more boxes")
@@ -184,14 +194,13 @@ func (s *BoxMeterShard) Find(uid string) *BoxMeterEntry {
 }
 
 // Entry is the entry of the box uid, filed where the shard holds none and has
-// room ([ErrBoxMeterShardFull] where it has none even once the gone boxes are
-// folded early). The pointer holds until the shard's boxes next change.
+// room, [ErrBoxMeterShardFull] where it has none. A gone box is never folded
+// to make room: one folded early could be filed again by a pass that read
+// its pod before it went. The pointer holds until the shard's boxes next
+// change.
 func (s *BoxMeterShard) Entry(uid string) (*BoxMeterEntry, error) {
 	if e := s.Find(uid); e != nil {
 		return e, nil
-	}
-	if len(s.Boxes) >= MaxBoxMeterBoxes {
-		s.foldGone(func(BoxMeterEntry) bool { return true })
 	}
 	if len(s.Boxes) >= MaxBoxMeterBoxes {
 		return nil, ErrBoxMeterShardFull
@@ -214,19 +223,14 @@ func (s *BoxMeterShard) Settle(present map[string]bool, now time.Time) bool {
 		}
 	}
 	before := len(s.Boxes)
-	s.foldGone(func(b BoxMeterEntry) bool { return now.Sub(b.Gone) >= BoxMeterRetention })
-	return moved || len(s.Boxes) != before
-}
-
-// foldGone folds every gone box ripe says may go into the folded figures.
-func (s *BoxMeterShard) foldGone(ripe func(BoxMeterEntry) bool) {
 	s.Boxes = slices.DeleteFunc(s.Boxes, func(b BoxMeterEntry) bool {
-		if b.Gone.IsZero() || !ripe(b) {
+		if b.Gone.IsZero() || now.Sub(b.Gone) < BoxMeterRetention {
 			return false
 		}
 		s.Folded = s.Folded.Plus(b.BoxMeterFigures)
 		return true
 	})
+	return moved || len(s.Boxes) != before
 }
 
 // boxMeterAttempts bounds one change's compare-and-set: the meter and the
