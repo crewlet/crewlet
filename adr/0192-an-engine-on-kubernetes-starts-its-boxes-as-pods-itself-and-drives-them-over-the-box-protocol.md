@@ -24,8 +24,8 @@ runs in a Kubernetes cluster may serve the `kubernetes` cell
 namespace the block names, through the API server of the cluster it runs in,
 with plain HTTPS calls (`internal/kubeapi`) authenticated by the token the
 kubelet projects into the engine's pod. The engine creates, reads, watches and
-deletes pods and their Secrets, and reads one ConfigMap; it never execs into a
-pod and never patches one. Every other place a box runs keeps the open box
+deletes pods, creates and reads their Secrets, and reads one ConfigMap; it never
+execs into a pod and never patches or updates one. Every other place a box runs keeps the open box
 protocol of [ADR-0188](0188-a-remote-box-is-driven-over-an-open-protocol-by-the-node-that-launched-it.md)
 as it is.
 

@@ -244,11 +244,6 @@ func (c *Client) GetSecret(ctx context.Context, ns, name string) (*Secret, error
 	return &out, c.call(ctx, http.MethodGet, secretsPath(ns)+"/"+url.PathEscape(name), nil, nil, &out)
 }
 
-// DeleteSecret deletes a Secret; one already gone is no error.
-func (c *Client) DeleteSecret(ctx context.Context, ns, name string) error {
-	return c.delete(ctx, secretsPath(ns)+"/"+url.PathEscape(name), "")
-}
-
 // GetConfigMap reads one ConfigMap.
 func (c *Client) GetConfigMap(ctx context.Context, ns, name string) (*ConfigMap, error) {
 	var out ConfigMap
