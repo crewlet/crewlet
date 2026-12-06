@@ -416,6 +416,7 @@ The `kubernetes:` backend runs each box as a pod the engine starts itself, in th
 - **The box reaches the engine at the fleet's published addresses**, as a remote box does: `CREWLET_MCP_BRIDGE_URL`, `CREWLET_SANDBOX_OTEL_RECEIVER_URL` and `CREWLET_BOX_GIT_URL` must name addresses the boxes' pods route to, never this host's loopback.
 - **A seat's MCP servers in the box**: a stdio server's command comes from the box image or a setup step, and an HTTP server on this host's loopback is unreachable from the box.
 - **No browser** runs in a kubernetes box yet: a seat with `role.sandbox.browser` must run every executor in `container`.
+- **No code check** runs in a kubernetes box yet: a Gitlet check runs in a container made from `providers.sandbox.local.image`, so a company whose catalogue has no `local` block runs none of its checks, and says so.
 
 ### Bring your own image
 
