@@ -63,16 +63,16 @@
 // A seat whose role.sandbox sets browser gets a headless Chromium in its
 // executor's box, driven by its harness through the box's own MCP server,
 // [ServerName], a name config reserves so that no company server takes it.
-// Where it may run is recorded as ADR-0181.
+// Where it may run is recorded as ADR-0181 and ADR-0196.
 //
-// The rule names the one cell it admits: every run of the seat lands in a
-// container box, off its host's network. A direct box is the engine host
-// itself, where a page would reach an agent running as the engine's user
-// beside the fleet's keys, and a container on the host's network reaches
-// every service listening on the host's loopback, where a page could lead
-// the agent. A cell the rule does not name is refused by the same comparison,
-// with no branch of its own, so a cell added later is refused until a
-// decision admits it. A seat whose entry denies its harness the web
+// The rule names the cells it admits: every run of the seat lands in a
+// container box off its host's network, or in a kubernetes box. A direct box
+// is the engine host itself, where a page would reach an agent running as the
+// engine's user beside the fleet's keys, and a container on the host's network
+// reaches every service listening on the host's loopback, where a page could
+// lead the agent. A cell the rule does not name is refused by the same
+// comparison, with no branch of its own, so a cell added later is refused
+// until a decision admits it. A seat whose entry denies its harness the web
 // (web_tools: denied) is refused too: a browser would open the web that
 // denial closes.
 //
@@ -82,16 +82,26 @@
 // applies, with a warning.
 //
 // So the launch holds the rule again: a revision another build admitted, or a
-// default a reload moved, can still land a run outside a container
-// (cell_not_container) or on an entry that denies the web (web_denied), each
-// withheld before anything runs in the box. Whether the box is off its host's
-// network the launch asks the box itself, before it writes the helper
-// (host_network, internal/browser/hostreach): a kept box keeps the network it
-// was made on whatever a later revision says, and a runtime's own
-// configuration or a virtual machine's design leads a box to the host's
-// loopback by no setting config reads. A browser the box already runs, a kept
-// box's from a launch whose check passed, is stopped there, so its pages run
-// on in no box that may reach the host's loopback.
+// default a reload moved, can still land a run outside both cells
+// (cell_not_container, a kubernetes box being a container too) or on an entry
+// that denies the web (web_denied), each withheld before anything runs in the
+// box. Whether a container box is off its host's network the launch asks the
+// box itself, before it writes the helper (host_network,
+// internal/browser/hostreach): a kept box keeps the network it was made on
+// whatever a later revision says, and a runtime's own configuration or a
+// virtual machine's design leads a box to the host's loopback by no setting
+// config reads. A browser the box already runs, a kept box's from a launch
+// whose check passed, is stopped there, so its pages run on in no box that
+// may reach the host's loopback.
+//
+// A kubernetes box is a pod in a network namespace of its own, which no route
+// to the engine's loopback or its node's crosses, so the launch runs no such
+// check there: the engine runs in another pod, and a sandboxed runtime gives
+// the pod a kernel of its own, which the check's first test would refuse. It
+// reads the pod as the API server held it when the node reached the box, and
+// withholds a pod that shares its node's network namespace (host_network
+// loopback), which the engine never writes and an admission webhook could,
+// and a box whose handle cannot say (unchecked).
 //
 // Nor does a browser go where it would hide the run's own tools. A harness
 // that hides every MCP server's tools behind its own search once a run's
@@ -113,17 +123,23 @@
 // box already runs: the run is handed no server, and only host_network finds
 // that the box may lead a page to its host's loopback.
 //
-// Chromium keeps its own sandbox in the box unless the catalogue waives it
-// (local.chromium_sandbox). A value this build does not know reads as
-// required, the stricter, so this build runs a later build's revision rather
-// than refusing it and splitting the fleet's epoch.
+// Chromium keeps its own sandbox in the box unless the catalogue waives it for
+// the box's cell (local.chromium_sandbox for a container box,
+// kubernetes.chromium_sandbox for a kubernetes box), each block read for its
+// own cell alone, since the two waive different boundaries. A value this
+// build does not know reads as required, the stricter, so this build runs a
+// later build's revision rather than refusing it and splitting the fleet's
+// epoch.
 //
 // Every launch writes the helper and runs ensure, a kept box's too, since the
 // engine's build decides the helper and a kept box's supervisor may be another
 // build's. Ensure runs in the box's home with the run's environment, the one
 // its setup ran with, so the box's npm reaches the mirror, token, proxy and CA
 // the run's own npm would; a kept container box holds no environment of its
-// own, so the launch hands it. The supervisor keeps its allowlist.
+// own, so the launch hands it. The supervisor keeps its allowlist. A
+// kubernetes box is written to and runs ensure over the box protocol, as it
+// runs everything, and its relay reaches the bridge at the fleet's published
+// address, so its browser needs no port of its own.
 //
 // The run is handed the box's browser server only where ensure answered
 // ready: a box that cannot run the browser would hand the model a server that
