@@ -16,7 +16,7 @@
 // first, the runner-up a stagger later if the home did not, and so on — every
 // node computing the same order from the same set, with no lease and no
 // coordinator. The home holds the repository's warm copy, so its checks run
-// beside it; a home whose containers are all running, or that runs none
+// beside it; a home whose check slots are all running, or that runs none
 // (gitlet.max_checks 0), leaves its attempts to the next node a stagger later.
 // REJECTED: home-only runners — a large company's checks are more boxes at
 // once than one node's cores (the design's ~1 700 concurrent checks); a lease
@@ -24,12 +24,13 @@
 // the claim is one record on the log the attempt already lives on.
 //
 // A WALK READS ONLY WHAT IT CAN CLAIM: the queue, one range oldest queued
-// first, and only while this node can start a check now — its CURRENT
-// catalogue makes containers and one is free — read no further once none is.
-// A node with every container running reads nothing, however long the queue:
-// read whole, every Gitlet node would page the queue to its end at every walk
-// while it claimed nothing. A company that runs no check
-// (config.Company.ChecksRefusal: it sets no providers.sandbox.local.image) has
+// first, and only while this node can start a check now (its CURRENT
+// catalogue makes boxes in the checks' cell and a slot is free), read no
+// further once it cannot. A node with every slot running reads nothing,
+// however long the queue: read whole, every Gitlet node would page the queue
+// to its end at every walk while it claimed nothing. A company that runs no
+// check (config.Company.ChecksRefusal: it sets neither
+// providers.sandbox.local.image nor providers.sandbox.kubernetes) has
 // its queue read whole, every attempt ended `errored defs_invalid` by the node
 // whose turn it is, saying why, whatever that node's catalogue.
 //
@@ -45,14 +46,26 @@
 // holder records the box's handle on the attempt with a second check_started
 // repeating its claim, which the writer sets once.
 //
-// # Containers under gitlet.max_checks
+// # Boxes under gitlet.max_checks
 //
-// A check runs in a container made from the company's
-// providers.sandbox.local.image on this node's own machine: a repository's
-// build or tests running beside Gitlet's git, so at most gitlet.max_checks of
-// them run at once (Tier A: unset a quarter of the node's cores, at least one;
-// 0 none). A runner with no container free claims no check, and the next
-// node of the attempt's order claims it a stagger later.
+// A check runs in a box of the cell its company's checks run in
+// (config.Company.ChecksCell, ADR-0195): a container made from
+// providers.sandbox.local.image on this node's own machine, a repository's
+// build or tests beside Gitlet's git, or a pod of
+// providers.sandbox.kubernetes, made from that block's image in its namespace.
+// Either holds a slot, so at most gitlet.max_checks run at once (Tier A: unset
+// a quarter of the node's cores, at least one; 0 none). A runner with no slot
+// free claims no check, and the next node of the attempt's order claims it a
+// stagger later. A node whose catalogue lacks the cell, or whose
+// CREWLET_BOX_GIT_URL names loopback beside a cell off the engine host, claims
+// none, and says so once (`code_checks_cell_unconfigured`).
+//
+// A FULL CELL HOLDS THE CHECK, as it holds a run: a box the cell has no room
+// for (its namespace's quota or its box ceiling, sandbox.ErrNoRoom) is asked
+// for again every poll within the setup's budget, and its runner claims
+// nothing more meanwhile, so the checks behind it wait queued rather than
+// each spending an attempt on a refusal. Past the budget, which the check's
+// token allows no more of, the attempt is `errored box_failed`.
 //
 // # What a check's box holds
 //
@@ -66,9 +79,12 @@
 // file holding its check's token (CREWLET_GIT_URL, CREWLET_GIT_ACCESS_FILE),
 // with git configured to present it under the user `check` for that base
 // alone — and no user.name or user.email, since a check acts as nobody. Both
-// bases, Gitlet's and _API's, are written as the container dials them: one
-// naming the engine host's loopback, under the runtime's name for the host
-// ([sandbox.Manager.EngineHost]). Its setup writes that file (the token is in
+// bases, Gitlet's and _API's, are written as the box dials them: in a
+// container one naming the engine host's loopback is under the runtime's name
+// for the host ([sandbox.Manager.EngineHost]); a pod has no such name, so
+// they are as written, the same CREWLET_BOX_GIT_URL a run's box dials. Its
+// image carries git and whatever the check's command runs (code-sandbox.md).
+// Its setup writes that file (the token is in
 // no variable), checks the git floor and checks out its ONE COMMIT, depth one,
 // blobless, with its cone (sandbox.CloneRecipe's single-sha) — or no checkout
 // at all for a check whose file says `checkout: none`, which reads its commit
@@ -142,9 +158,10 @@
 // IN THE REPOSITORY'S GIT ORDER — a node that left the fleet — or whose claim
 // is older than its check's timeout, the setup's grace and [SweepPolls] polls — a
 // runner that restarted, and so is in the order again without the run — is
-// ended `errored runner_lost`. Its container is on the runner's own node,
-// which no other node's runtime reaches, so the sweep ends the row and kills
-// nothing: that node's runner reclaims the box (below). The home queues such
+// ended `errored runner_lost`. Its box is the runner's own, which no other
+// node's catalogue records, so the sweep ends the row and kills nothing: that
+// node's runner reclaims the box (below), and a pod's lease and deadline end
+// it should that node never return. The home queues such
 // an attempt again, so a dead
 // runner's check runs at most gitlet.AutoRequeueAttempts attempts. A runner that
 // was only slow and ends its attempt after the sweep replaces runner_lost
@@ -158,24 +175,25 @@
 //
 // A box outlives its run where the runner's process ends without closing it (a
 // crash, a kill): a container on the runner's node running `sleep infinity`,
-// holding its disk and memory, and perhaps still the check's command. Nothing
-// on the box ends it, since no box has a timer, and the node's orphan reaper
-// cannot judge it: a container exists for as long as it is left, and the
-// reaper reads no attempt's row. So a check's box RECORDS ITS ATTEMPT
+// holding its disk and memory, and perhaps still the check's command, or a
+// pod holding its namespace's room until its lease or deadline lapses. The
+// node's orphan reaper cannot judge it, since it reads no attempt's row. So a
+// check's box RECORDS ITS ATTEMPT
 // (sandbox.Spec.Check, which sandbox.Manager.AcquireBox requires), the reaper
 // leaves every box that records one, and the node's runner reclaims them: at
 // its start and at each walk, every check box on its node whose attempt it
 // does not run itself and whose row has ended, runs in another box or is gone,
 // or whose record names no attempt it reads, is killed through the backend its
 // record names (Local's Kill: `docker rm -f`, then, once the runtime lists the
-// container no more, its directory) and logged once. A box whose close at its
-// run's end could not remove its container is left the same way, recorded, as
+// container no more, its directory; KubeBoxes' Kill: the pod and its Secret)
+// and logged once. A box whose close at its run's end could not remove it is
+// left the same way, recorded, as
 // is one a failed acquire made and never handed over (its create's answer
 // lost, or its teardown refused), whose attempt ends `errored box_failed`. A
 // row still running in the box, or naming none yet (its box still being made),
 // keeps it: a predecessor's attempt is ended first, by the home's sweep above,
 // and its box reclaimed at a walk after. Only the node can do it, since no
-// other node's runtime reaches its containers.
+// other node records its boxes.
 //
 // Each judgement reads the attempt's row at `linearizable`, since a kill is
 // final and a copy behind the claim holds no row; a walk judges at most

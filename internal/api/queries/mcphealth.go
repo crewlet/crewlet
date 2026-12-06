@@ -5,7 +5,6 @@ package queries
 
 import (
 	"context"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -242,19 +241,13 @@ func placementWarning(server *config.MCPServer, seat string, cell config.Placeme
 		return MCPPlacementWarning{Seat: seat, Message: runs + "which starts this server's command from the " +
 			"image providers.sandbox.kubernetes names: the image, or a setup step, must provide " +
 			strings.TrimSpace(server.Command)}, true
-	case server.Kind() == config.TransportHTTP && cell.OffHost() && loopbackAddress(server.URL):
+	case server.Kind() == config.TransportHTTP && cell.OffHost() && httpx.LoopbackURL(server.URL):
 		return MCPPlacementWarning{Seat: seat, Message: runs + "on another machine, which dials this server's " +
 			"address as written, and " + strings.TrimSpace(server.URL) + " is this host's loopback, which the " +
 			"box cannot reach: serve the server at an address the cell's boxes reach, or leave it out " +
 			"of the seat's sandbox.mcp.servers so the tool bridge serves it"}, true
 	}
 	return MCPPlacementWarning{}, false
-}
-
-// loopbackAddress reports whether raw names this host's loopback.
-func loopbackAddress(raw string) bool {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	return err == nil && u.Host != "" && httpx.LoopbackHost(u.Hostname())
 }
 
 // authOf is how the engine proves who it is to server.

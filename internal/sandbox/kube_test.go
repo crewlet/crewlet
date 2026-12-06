@@ -1,11 +1,8 @@
 package sandbox_test
 
 import (
-	"crypto/tls"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,27 +11,23 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/boxproto"
-	"github.com/crewlet/crewlet/internal/boxserve"
 	"github.com/crewlet/crewlet/internal/kubeapi"
 	"github.com/crewlet/crewlet/internal/kubeapi/kubeapitest"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/kubetest"
 )
 
 const kubeNamespace = "acme-box"
 
 // kubeFixture is a stand-in API server whose box pods each get a real helper
-// ([boxserve.One] over a direct local backend), served over TLS with the
-// certificate the engine put in the box's Secret, and the engine's kubernetes
+// (kubetest.Helpers over a direct local backend), and the engine's kubernetes
 // backend pointed at both.
 type kubeFixture struct {
-	api   *kubeapitest.Server
-	boxes *sandbox.KubeBoxes
+	api     *kubeapitest.Server
+	boxes   *sandbox.KubeBoxes
+	helpers *kubetest.Helpers
 
-	mu      sync.Mutex
-	helpers map[string]string
-	ones    map[string]*boxserve.One
-	// sent are the Authorization headers each pod's helper was sent.
-	sent map[string][]string
+	mu sync.Mutex
 	// start decides what a pod does once its Secret exists; nil starts its
 	// helper and marks it ready.
 	start func(pod kubeapi.Pod, secret kubeapi.Secret)
@@ -46,8 +39,7 @@ type kubeFixture struct {
 
 func newKube(t *testing.T) *kubeFixture {
 	t.Helper()
-	f := &kubeFixture{api: kubeapitest.New(t), helpers: map[string]string{}, ones: map[string]*boxserve.One{},
-		sent: map[string][]string{}}
+	f := &kubeFixture{api: kubeapitest.New(t), helpers: kubetest.New()}
 	f.api.OnSecret = func(pod kubeapi.Pod, secret kubeapi.Secret) {
 		f.mu.Lock()
 		start := f.start
@@ -81,60 +73,21 @@ func (f *kubeFixture) engine(t *testing.T) *sandbox.KubeBoxes {
 	if budget == 0 {
 		budget = time.Minute
 	}
-	sandbox.ReachKubeBoxesAt(boxes, func(pod string) string {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		return f.helpers[pod]
-	}, budget)
+	sandbox.ReachKubeBoxesAt(boxes, f.helpers.URL, budget)
 	return boxes
 }
 
-// serve starts the pod's helper from its Secret, as `crewlet box-serve` does,
-// and marks the pod ready; a helper that cannot start ends its pod.
+// serve starts the pod's helper over a direct local backend of its own.
 func (f *kubeFixture) serve(t *testing.T, pod kubeapi.Pod, secret kubeapi.Secret) {
-	if !f.helper(t, pod, secret) {
-		f.api.SetPod(pod.Metadata.Name, func(p *kubeapi.Pod) { p.Status.Phase = kubeapi.PodFailed })
-	}
-}
-
-func (f *kubeFixture) helper(t *testing.T, pod kubeapi.Pod, secret kubeapi.Secret) bool {
-	var req boxproto.CreateBox
-	if err := json.Unmarshal(secret.Data[sandbox.KubeBoxCreate], &req); err != nil {
-		t.Errorf("the box's %s: %v", sandbox.KubeBoxCreate, err)
-		return false
-	}
-	cert, err := tls.X509KeyPair(secret.Data[sandbox.KubeBoxCert], secret.Data[sandbox.KubeBoxKey])
-	if err != nil {
-		t.Errorf("the box's certificate: %v", err)
-		return false
-	}
 	dir := t.TempDir()
 	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: filepath.Join(dir, "state"),
 		Home: filepath.Join(dir, "home")})
 	if err != nil {
 		t.Errorf("NewLocal: %v", err)
-		return false
+		f.api.SetPod(pod.Metadata.Name, func(p *kubeapi.Pod) { p.Status.Phase = kubeapi.PodFailed })
+		return
 	}
-	one, err := boxserve.NewOne(t.Context(), local, pod.Metadata.Name, req, string(secret.Data[sandbox.KubeBoxToken]), nil)
-	if err != nil {
-		t.Errorf("NewOne: %v", err)
-		return false
-	}
-	name, handler := pod.Metadata.Name, one.Handler()
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		f.mu.Lock()
-		f.sent[name] = append(f.sent[name], r.Header.Get("Authorization"))
-		f.mu.Unlock()
-		handler.ServeHTTP(w, r)
-	}))
-	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}
-	srv.StartTLS()
-	t.Cleanup(srv.Close)
-	f.mu.Lock()
-	f.helpers[name], f.ones[name] = srv.URL, one
-	f.mu.Unlock()
-	f.api.Ready(name, "127.0.0.1")
-	return true
+	f.helpers.Serve(t, f.api, local, pod, secret)
 }
 
 // A KUBERNETES BOX IS A POD THE ENGINE STARTS AND DRIVES OVER THE PROTOCOL: it
@@ -309,25 +262,27 @@ func TestANewEngineFindsItsBoxesAgainAndAnEndedPodIsGone(t *testing.T) {
 }
 
 // A FULL QUOTA HOLDS THE RUN, AND A REACHED CEILING SAYS WHICH: both wait,
-// since the quota reopens as a box ends or the ceiling moves, and neither
-// leaves a pod behind.
+// since the quota reopens as a box ends or the ceiling moves, both say the
+// cell has no room (ErrNoRoom, which a check runner holds its check on), and
+// neither leaves a pod behind.
 //
-// Mutation: class the quota's refusal as configuration, or drop the
-// ceiling's name, and this fails.
+// Mutation: class the quota's refusal as configuration, drop the ceiling's
+// name, or leave either refusal unmarked as no room, and this fails.
 func TestAFullQuotaHoldsTheRunAndAReachedCeilingSaysWhich(t *testing.T) {
 	t.Parallel()
 	f := newKube(t)
 	f.api.Quota = 0
 	ctx := t.Context()
 	_, err := f.boxes.Create(ctx, sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-3"})
-	if why, _ := sandbox.WhyOf(err); why != sandbox.WhyProviderUnavailable || !strings.Contains(err.Error(), "no room") {
+	if why, _ := sandbox.WhyOf(err); why != sandbox.WhyProviderUnavailable || !strings.Contains(err.Error(), "no room") ||
+		!errors.Is(err, sandbox.ErrNoRoom) {
 		t.Fatalf("Create past the quota = %v (%s), want a wait for room", err, why)
 	}
 	f.api.SetConfigMap(sandbox.KubeLimitsConfigMap, map[string]string{"limits.json": `{"closed":true,` +
 		`"ceilings":[{"name":"box-hours","limit":"100","spent":"98","committed":"3","reached":true}]}`})
 	_, err = f.boxes.Create(ctx, sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-3"})
 	if why, _ := sandbox.WhyOf(err); why != sandbox.WhyProviderUnavailable ||
-		!strings.Contains(err.Error(), "box-hours: 98 spent and 3 committed of 100") {
+		!strings.Contains(err.Error(), "box-hours: 98 spent and 3 committed of 100") || !errors.Is(err, sandbox.ErrNoRoom) {
 		t.Fatalf("Create past a reached ceiling = %v (%s), want the ceiling named", err, why)
 	}
 	if pods := f.api.Pods(); len(pods) != 0 {
@@ -464,16 +419,11 @@ func TestAnotherNodesPodAndAnotherPodsCertificateAreRefused(t *testing.T) {
 
 	secret, _ := f.api.Secret(mine.ID())
 	bearer := "Bearer " + string(secret.Data[sandbox.KubeBoxToken])
-	f.mu.Lock()
-	f.helpers[mine.ID()] = f.helpers[other.ID()]
-	f.mu.Unlock()
+	f.helpers.Point(mine.ID(), f.helpers.URL(other.ID()))
 	if _, err := f.engine(t).Attach(ctx, mine.ID()); err == nil {
 		t.Fatal("Attach through another pod's helper succeeded, want its certificate refused")
 	}
-	f.mu.Lock()
-	sent := slices.Clone(f.sent[other.ID()])
-	f.mu.Unlock()
-	if slices.Contains(sent, bearer) {
+	if slices.Contains(f.helpers.Sent(other.ID()), bearer) {
 		t.Error("the box's token was sent to another pod's helper")
 	}
 

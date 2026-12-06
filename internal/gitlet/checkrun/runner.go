@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/gitletfault"
+	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -40,10 +41,11 @@ type Order interface {
 
 // Boxes is this node's sandbox catalogue (sandbox.Manager): a box with no
 // harness, the cells the CURRENT catalogue configures (Placements, the only
-// ones a new box is made in), of which a check needs the container, the name
-// the engine host answers to in that cell's boxes, and for reclaiming a box an
-// attempt left (package doc, "A box its attempt left") the boxes on this node
-// recording an attempt and the backend that reaches each.
+// ones a new box is made in), of which a check needs the one its company runs
+// checks in (config.Company.ChecksCell), the name the engine host answers to
+// in that cell's boxes, and for reclaiming a box an attempt left (package doc,
+// "A box its attempt left") the boxes this node made recording an attempt and
+// the backend that reaches each.
 type Boxes interface {
 	AcquireBox(ctx context.Context, spec sandbox.Spec, setup []sandbox.SetupStep) (sandbox.Sandbox, error)
 	Placements() []sandbox.Placement
@@ -141,12 +143,12 @@ const (
 	ReclaimPerWalk = 4
 
 	// WalkPage is how many queued attempts one read of the walk takes: 256,
-	// JUDGMENT. A Gitlet node claims at most its free containers' worth a
+	// JUDGMENT. A Gitlet node claims at most its free slots' worth a
 	// walk (a few dozen), among the attempts ranked to it, about one in each
 	// Gitlet node of its fleet; 256 is one read a walk for a fleet of a few
 	// nodes and a queue of a hundred, a page of definitions under a hundred
-	// KiB. It holds because a walk reads only while its node has a container
-	// free and stops once it has none (Runner.walk).
+	// KiB. It holds because a walk reads only while its node has a slot free
+	// and stops once it has none (Runner.walk).
 	WalkPage = 256
 )
 
@@ -180,7 +182,9 @@ type Options struct {
 	// GitBase is Gitlet's base in this node's host's network — its
 	// CREWLET_BOX_GIT_URL, as sandbox.ParseBoxURL read it: a public listener
 	// and /box/git — which a check's box dials under the engine host's name
-	// in its container where it names loopback (Boxes.EngineHost).
+	// in its container where it names loopback (Boxes.EngineHost), and as
+	// written from a pod, where a loopback one claims no check
+	// (Runner.configured).
 	GitBase string
 	// CodeBase is where a check's box reads its commit without a clone, in
 	// the same network and handed the same way: the same listener and the
@@ -189,7 +193,7 @@ type Options struct {
 	// SPELLED HERE: the engine builds it from the route itself, so a rename of
 	// the route cannot leave every check's read answering 404.
 	CodeBase string
-	// Slots is how many checks this node runs at once, a container each:
+	// Slots is how many checks this node runs at once, a box each:
 	// gitlet.max_checks as config.Gitlet.MaxChecksFor resolved it, 0 none.
 	Slots int
 	// Logs stores a failed run's log; nil keeps none, and a failed run's
@@ -242,10 +246,13 @@ type Runner struct {
 	stopped bool
 	ending  context.Context
 	// running is the attempts this runner runs now, each from its reserved
-	// container to its box closed: at most Slots.
+	// slot to its box closed: at most Slots.
 	running map[gitlet.CheckKey]bool
-	// unconfigured is a catalogue with no container backend said once, until
-	// one has it again.
+	// held is how many of them wait for room in a full cell (attempt.acquire),
+	// while which this runner claims nothing more.
+	held int
+	// unconfigured is a node that cannot make its company's check boxes said
+	// once, until it can again.
 	unconfigured bool
 
 	// judged is when each check box the loop's reclaim last judged and kept
@@ -274,7 +281,7 @@ func New(o Options) (*Runner, error) {
 		return nil, fmt.Errorf("%w: %s", ErrOptions, strings.Join(missing, ", "))
 	}
 	if o.Slots < 0 {
-		return nil, fmt.Errorf("%w: Slots %d is no count of containers", ErrOptions, o.Slots)
+		return nil, fmt.Errorf("%w: Slots %d is no count of boxes", ErrOptions, o.Slots)
 	}
 	if base, ok := strings.CutSuffix(o.GitBase, boxGitSuffix); !ok || base == "" {
 		return nil, fmt.Errorf("%w: GitBase: %s must name Gitlet's public listener ending in %s "+
@@ -421,24 +428,24 @@ func (r *Runner) watch(ctx context.Context) func() {
 var stale = statelog.Freshness{Level: statelog.ReadStale}
 
 // walk reads the queue and claims, and starts, every attempt this node may run
-// now: one it ranks for that has waited its rank's staggers, with a container
+// now: one it ranks for that has waited its rank's staggers, with a slot
 // free. It answers the earliest instant an attempt it read falls due at this
 // node's rank, zero for none.
 //
 // IT READS ONLY WHAT IT CAN ACT ON (package doc, "Every Gitlet node runs
 // checks, ranked per repository"): under a company that runs checks, only
-// while this node makes containers and has one free (Runner.room); under one
-// that runs none (config.Company.ChecksRefusal), all of it, each attempt ended
-// unrun by the node whose turn it is — whatever this node's catalogue, since
-// such a company may configure none, and an attempt no node ends waits queued
-// for code_checks_backlog.
+// while this node makes boxes in their cell and has a slot free (Runner.room);
+// under one that runs none (config.Company.ChecksRefusal), all of it, each
+// attempt ended unrun by the node whose turn it is, whatever this node's
+// catalogue, since such a company may configure none, and an attempt no node
+// ends waits queued for code_checks_backlog.
 func (r *Runner) walk(ctx context.Context) time.Time {
 	company, ok := r.o.Company()
 	if !ok || company.Config == nil || company.Config.CodeBackendFor() != config.CodeGitlet {
 		return time.Time{}
 	}
 	w := &walking{ranks: map[string]int{}, refusal: company.Config.ChecksRefusal()}
-	if w.refusal == "" && !r.configured() {
+	if w.refusal == "" && !r.configured(sandbox.Placement(company.Config.ChecksCell())) {
 		return time.Time{}
 	}
 	var (
@@ -459,7 +466,7 @@ func (r *Runner) walk(ctx context.Context) time.Time {
 			return next
 		}
 		for _, c := range a.Runnable {
-			// A NODE WITH NO CONTAINER LEFT reads and considers no further.
+			// A NODE WITH NO SLOT LEFT reads and considers no further.
 			if w.refusal == "" && !r.room() {
 				return next
 			}
@@ -543,55 +550,81 @@ func (r *Runner) consider(ctx context.Context, w *walking, c gitlet.RunnableChec
 	return time.Time{}
 }
 
-// configured reports whether this node's CURRENT catalogue makes containers
-// (sandbox.Manager.Placements: never a dropped cell, whose backend the manager
-// keeps only for the boxes already on it), and says once, until it does again,
-// where it makes none.
-func (r *Runner) configured() bool {
+// configured reports whether this node can make its company's check boxes
+// in cell: its CURRENT catalogue makes boxes there (sandbox.Manager.Placements:
+// never a dropped cell, whose backend the manager keeps only for the boxes
+// already on it), and a box there reaches this node's Gitlet base. It says
+// once, until it can again, where it cannot.
+func (r *Runner) configured(cell sandbox.Placement) bool {
 	var cells []sandbox.Placement
 	if boxes, ok := r.o.Boxes(); ok && boxes != nil {
 		cells = boxes.Placements()
 	}
-	has := slices.Contains(cells, sandbox.Container)
+	why := ""
+	switch {
+	case !slices.Contains(cells, cell):
+		// The company's own validation builds the cell's backend, so this is
+		// a node behind its company's apply or one whose backend could not
+		// be built.
+		why = fmt.Sprintf("this node's sandbox catalogue has no %s backend, so it claims no check: the "+
+			"company's checks run in that cell", cell)
+	case !cell.OnEngineHost() && httpx.LoopbackURL(r.o.GitBase):
+		// A BOX OFF THE ENGINE HOST dials the base as written, as a run's does
+		// (ADR-0195), so a loopback one reaches nothing.
+		why = fmt.Sprintf("a check's box in the %s cell runs on another machine and dials %s as written, "+
+			"which names this host's loopback, so this node claims no check: set it to the fleet's address "+
+			"its boxes reach", cell, sandbox.BoxGitURLVar)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if has {
+	if why == "" {
 		r.unconfigured = false
 		return true
 	}
-	// A COMPANY THAT RUNS CHECKS, A CATALOGUE WITH NO CONTAINER BACKEND: the
-	// company's own validation builds one, so this is a node behind its
-	// company's apply or one whose backend could not be built — said once,
-	// and the checks left queued for a node that has one.
+	// Said once, and the checks left queued for a node that can run them.
 	if !r.unconfigured {
 		r.unconfigured = true
-		r.log.Warn("code_checks_container_unconfigured", "configured", cells, "detail",
-			"this node's sandbox catalogue has no container backend, so it claims no check: a check runs in "+
-				"a container")
+		r.log.Warn("code_checks_cell_unconfigured", "cell", string(cell), "configured", cells, "detail", why)
 	}
 	return false
 }
 
-// room reports whether this node can start one more check: a container free
-// under gitlet.max_checks.
+// room reports whether this node can start one more check: a slot free under
+// gitlet.max_checks, and no attempt of its held for want of room in its cell,
+// which another box would want too.
 func (r *Runner) room() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return len(r.running) < r.o.Slots
+	return len(r.running) < r.o.Slots && r.held == 0
 }
 
-// reserve takes a container under gitlet.max_checks for attempt, false where
-// none is free or this runner runs attempt already: a queue read behind its
-// claim lists it again, and claiming it again would be refused.
+// reserve takes a slot under gitlet.max_checks for attempt, false where this
+// node has no room (Runner.room) or runs attempt already: a queue read behind
+// its claim lists it again, and claiming it again would be refused.
 func (r *Runner) reserve(attempt gitlet.CheckKey) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.running) >= r.o.Slots || r.running[attempt] {
+	if len(r.running) >= r.o.Slots || r.held > 0 || r.running[attempt] {
 		return false
 	}
 	r.running[attempt] = true
 	r.gauge()
 	return true
+}
+
+// hold counts an attempt waiting for room in its cell, and unhold its wait
+// ended, which may leave room for a walk to claim again.
+func (r *Runner) hold() {
+	r.mu.Lock()
+	r.held++
+	r.mu.Unlock()
+}
+
+func (r *Runner) unhold() {
+	r.mu.Lock()
+	r.held--
+	r.mu.Unlock()
+	r.Nudge()
 }
 
 // release gives back what reserve took for attempt.
@@ -600,8 +633,8 @@ func (r *Runner) release(attempt gitlet.CheckKey) {
 	delete(r.running, attempt)
 	r.gauge()
 	r.mu.Unlock()
-	// A CONTAINER FREED is a walk's worth of room: a check left queued for
-	// want of it is claimable now.
+	// A SLOT FREED is a walk's worth of room: a check left queued for want
+	// of it is claimable now.
 	r.Nudge()
 }
 
@@ -612,7 +645,7 @@ func (r *Runner) gauge() {
 	}
 }
 
-// Held is how many checks this runner runs now, a container each, which
+// Held is how many checks this runner runs now, a box each, which
 // gitlet.max_checks bounds.
 func (r *Runner) Held() int {
 	r.mu.Lock()

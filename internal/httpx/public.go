@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 )
@@ -266,4 +267,12 @@ func LoopbackHost(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// LoopbackURL reports whether raw is an absolute URL whose host names this
+// machine's loopback ([LoopbackHost]): an address no process on another
+// machine can dial.
+func LoopbackURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	return err == nil && u.Host != "" && LoopbackHost(u.Hostname())
 }

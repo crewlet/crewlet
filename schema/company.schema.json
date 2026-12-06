@@ -3415,7 +3415,7 @@
           ]
         },
         "image": {
-          "description": "Every box pod's image, pinned by digest (name@sha256:...). It holds crewlet, sh and the harnesses.",
+          "description": "Every box pod's image, pinned by digest (name@sha256:...). It holds crewlet, sh and the harnesses, and where the company's code checks run in this cell, git 2.40 or newer and what they build with.",
           "type": [
             "string",
             "number",
@@ -3758,7 +3758,7 @@
           ]
         },
         "image": {
-          "description": "Container image: with the harness installed for an executor run's box, and git 2.40 or newer and what its checks build with for a check's. Required where an executor run is placed in a container; on a company hosting code (code.backend: gitlet), setting it runs the repositories' checks in containers made from it, and leaving it out runs none.",
+          "description": "Container image: with the harness installed for an executor run's box, and git 2.40 or newer and what its checks build with for a check's. Required where an executor run is placed in a container; on a company hosting code (code.backend: gitlet), setting it runs the repositories' checks in containers made from it, unless default_run_in is kubernetes and the kubernetes block runs them as pods.",
           "type": [
             "string",
             "number",

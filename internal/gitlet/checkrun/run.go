@@ -48,8 +48,8 @@ const EndPolls = 4
 // ($CREWLET_CHECK_SUMMARY) and the copies of its reports.
 //
 // AT sandbox.DefaultHome, NEVER A BOX'S OWN Home: the summary's path is in the
-// box's environment, fixed before the box exists, and a check's container
-// keeps its home there.
+// box's environment, fixed before the box exists, and a check's container or
+// pod keeps its home there.
 const (
 	checkHome   = sandbox.DefaultHome + "/.crewlet-check"
 	outputFile  = checkHome + "/output"
@@ -136,31 +136,42 @@ func (a *attempt) run(ctx context.Context) (*gitlet.CheckFinished, string) {
 		return a.ended(gitlet.CheckStateErrored, gitlet.CheckReasonBoxFailed, nil,
 			"the Gitlet node that claimed the check has no sandbox catalogue now (providers.sandbox)"), opID
 	}
+	// THE CELL THE EPOCH NAMES, read again here since an apply may have moved
+	// it, or taken the company's checks away, since the walk that claimed it.
+	if refusal := company.Config.ChecksRefusal(); refusal != "" {
+		return a.ended(gitlet.CheckStateErrored, gitlet.CheckReasonDefsInvalid, nil, refusal), opID
+	}
+	cell := sandbox.Placement(company.Config.ChecksCell())
 	a.timeout = min(a.c.Def.Timeout(), company.Config.Code.Checks.MaxTimeout())
-	spec, setup, refused := a.spec(company, boxes.EngineHost(sandbox.Container))
+	spec, setup, refused := a.spec(company, cell, boxes.EngineHost(cell))
 	if refused != nil {
 		return refused, opID
 	}
 
 	// THE BOX, made within the setup's budget, which the check's token
-	// outlives its timeout by.
+	// outlives its timeout by, and held within it while its cell is full.
 	made, cancel := context.WithDeadline(ctx, a.claimed.Add(gitlet.CheckBoxGrace))
-	box, err := boxes.AcquireBox(made, spec, setup)
+	box, err := a.acquire(made, boxes, spec, setup)
 	cancel()
 	if err != nil {
 		if ctx.Err() != nil {
 			return a.stopped(), opID
 		}
 		var failed *sandbox.SetupError
-		if errors.As(err, &failed) {
+		switch {
+		case errors.As(err, &failed):
 			return a.ended(gitlet.CheckStateErrored, gitlet.CheckReasonSetupFailed, nil,
 				"its box's setup failed: "+err.Error()), opID
+		case errors.Is(err, sandbox.ErrNoRoom):
+			return a.ended(gitlet.CheckStateErrored, gitlet.CheckReasonBoxFailed, nil,
+				fmt.Sprintf("its %s cell had no room for its box within %s, the most a box may take to be "+
+					"made: %v", cell, gitlet.CheckBoxGrace, err)), opID
 		}
 		return a.ended(gitlet.CheckStateErrored, gitlet.CheckReasonBoxFailed, nil,
 			"its box could not be made: "+err.Error()), opID
 	}
 	// CLOSED ON EVERY PATH, under a context the runner's stop does not reach:
-	// a box left open is a container holding its node's disk and memory.
+	// a box left open holds its node's disk and memory, or its cell's room.
 	defer func() {
 		if err := box.Close(context.WithoutCancel(ctx)); err != nil {
 			r.log.Warn("code_check_box_not_closed", "box", box.ID(), "repo_id", a.c.RepoID, "check", a.c.Name,
@@ -174,11 +185,51 @@ func (a *attempt) run(ctx context.Context) (*gitlet.CheckFinished, string) {
 	return a.command(ctx, box)
 }
 
-// spec is the attempt's box and its setup (package doc, "What a check's box
-// holds"), its two bases written as a box whose engine host is host dials
-// them, or the ending of an attempt whose box cannot be specified.
-func (a *attempt) spec(company Company, host sandbox.EngineHost) (sandbox.Spec, []sandbox.SetupStep,
-	*gitlet.CheckFinished) {
+// acquire is the attempt's box, asked of boxes again every poll while its cell
+// has no room (sandbox.ErrNoRoom), until ctx, the box's budget, ends: the
+// attempt is HELD, as a run is held on a full cell, and its runner claims
+// nothing more meanwhile (Runner.room), so the checks behind it wait queued
+// rather than each spending an attempt on a refusal. Any other answer is the
+// box's, and the last refusal is answered once ctx ends.
+func (a *attempt) acquire(ctx context.Context, boxes Boxes, spec sandbox.Spec, setup []sandbox.SetupStep) (
+	sandbox.Sandbox, error) {
+	held := false
+	defer func() {
+		if held {
+			a.r.unhold()
+		}
+	}()
+	for {
+		box, err := boxes.AcquireBox(ctx, spec, setup)
+		if err == nil || !errors.Is(err, sandbox.ErrNoRoom) {
+			return box, err
+		}
+		if !held {
+			held = true
+			a.r.hold()
+			a.r.log.InfoContext(ctx, "code_check_held", "repo_id", a.c.RepoID, "check", a.c.Name,
+				"attempt", a.c.Attempt, "cell", string(spec.Placement), "detail", err.Error())
+		}
+		wait := time.NewTimer(a.r.timing.Poll)
+		select {
+		case <-ctx.Done():
+			wait.Stop()
+			return nil, err
+		case <-wait.C:
+		}
+		// A poll that ends with the budget asks no more: a box asked for under
+		// an ended context would answer the context, not the cell.
+		if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+			return nil, err
+		}
+	}
+}
+
+// spec is the attempt's box in cell and its setup (package doc, "What a
+// check's box holds"), its two bases written as a box whose engine host is
+// host dials them, or the ending of an attempt whose box cannot be specified.
+func (a *attempt) spec(company Company, cell sandbox.Placement, host sandbox.EngineHost) (sandbox.Spec,
+	[]sandbox.SetupStep, *gitlet.CheckFinished) {
 	r, def := a.r, a.c.Def
 	env := map[string]string{}
 	secrets := company.Config.Code.Checks.Env
@@ -228,7 +279,7 @@ func (a *attempt) spec(company Company, host sandbox.EngineHost) (sandbox.Spec, 
 		}
 		setup = append(setup, sandbox.GitVersionStep(), clone)
 	}
-	spec := sandbox.Spec{Placement: sandbox.Container, Check: check, Env: env}
+	spec := sandbox.Spec{Placement: cell, Check: check, Env: env}
 	return spec, setup, nil
 }
 
@@ -251,7 +302,7 @@ func (a *attempt) checkEnv(host sandbox.EngineHost) map[string]string {
 
 // nameBox records the box's handle on the attempt, repeating its claim, and
 // reports a row that has ENDED meanwhile, which runs nothing more. The handle
-// is the attempt's provenance — which container on which runner node — on
+// is the attempt's provenance (which box of which runner node) on
 // every row the API answers, and the record's `claimed` refusal is what stops
 // a box whose row ended before its command started. A record that could not
 // be made leaves the box unnamed and runs on: the measurement needs no handle.

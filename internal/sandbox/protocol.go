@@ -1025,6 +1025,20 @@ type boxPaused struct{ err error }
 func (p boxPaused) Error() string   { return p.err.Error() }
 func (p boxPaused) Unwrap() []error { return []error{p.err, ErrBoxPaused} }
 
+// ErrNoRoom is a [Provider.Create] refused because the cell has no room for
+// another box now: the kubernetes cell's namespace quota full, or closed at a
+// reached ceiling. It waits for a box to end ([WhyProviderUnavailable]), so a
+// caller that can hold its work while it waits, as a check runner does, holds
+// it rather than failing it.
+var ErrNoRoom = errors.New("sandbox: the cell has no room for another box now")
+
+// noRoom is a backend's own sentence saying its cell is full, which is also
+// [ErrNoRoom].
+type noRoom struct{ err error }
+
+func (n noRoom) Error() string   { return n.err.Error() }
+func (n noRoom) Unwrap() []error { return []error{n.err, ErrNoRoom} }
+
 // Provider mints sandboxes. Configured under providers.sandbox and swapped
 // wholesale on an apply, mirroring the LLM providers beside it.
 type Provider interface {

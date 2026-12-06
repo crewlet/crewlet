@@ -139,6 +139,13 @@ type kubeRemote struct {
 
 var _ Provider = (*KubeBoxes)(nil)
 
+// ReachHelpersAt points k at each pod's helper through url rather than at the
+// pod's address, for a suite whose helpers listen on loopback; it pins each
+// helper's certificate as ever. Called before k makes or reaches a box.
+func (k *KubeBoxes) ReachHelpersAt(url func(pod string) string) {
+	k.boxURL = func(p *kubeapi.Pod) string { return url(p.Metadata.Name) }
+}
+
 // NewKubeBoxes validates the options and reaches the cluster's API.
 func NewKubeBoxes(opts KubeBoxesOptions) (*KubeBoxes, error) {
 	switch {
@@ -527,11 +534,11 @@ func (k *KubeBoxes) createRefusal(ctx context.Context, err error) error {
 		return kubeRefusal(ctx, "create the box's pod", err)
 	}
 	if reached := k.ceilingsReached(ctx); reached != "" {
-		return Because(WhyProviderUnavailable, fmt.Errorf("sandbox: the company's box ceiling is reached (%s): "+
-			"no box starts until it moves", reached))
+		return Because(WhyProviderUnavailable, noRoom{fmt.Errorf("sandbox: the company's box ceiling is reached "+
+			"(%s): no box starts until it moves", reached)})
 	}
-	return Because(WhyProviderUnavailable, fmt.Errorf("sandbox: the boxes namespace %s has no room for another "+
-		"box now: the run waits for a box to end", k.opts.Namespace))
+	return Because(WhyProviderUnavailable, noRoom{fmt.Errorf("sandbox: the boxes namespace %s has no room for "+
+		"another box now: the run waits for a box to end", k.opts.Namespace)})
 }
 
 // kubeLimits is the operator's ConfigMap of the namespace's ceilings.
