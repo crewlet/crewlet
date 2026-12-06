@@ -51,10 +51,10 @@ type HookEvent struct {
 }
 
 // DeliveryID is the event's delivery id, the same on a resend: the signed
-// `webhook-id`, which equals the `Idempotency-Key` GitLab keeps it by.
+// `webhook-id` the edge keys a delivery on.
 func (e HookEvent) DeliveryID() string {
 	for name, value := range e.RequestHeaders {
-		if strings.EqualFold(name, "webhook-id") || strings.EqualFold(name, "Idempotency-Key") {
+		if strings.EqualFold(name, "webhook-id") {
 			if value = strings.TrimSpace(value); value != "" {
 				return value
 			}

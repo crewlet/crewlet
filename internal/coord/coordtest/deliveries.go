@@ -95,10 +95,10 @@ var deliveryCases = []fleetCase{{
 			ServedAt: h.now().Add(3 * time.Hour), AwayFrom: h.now(),
 			AwayUntil: h.now().Add(3 * time.Hour), Version: first.Version,
 		}
-		if _, ok, err := h.f.MarkEdgeServing(h.ctx, away); err != nil || !ok {
+		if _, ok, err = h.f.MarkEdgeServing(h.ctx, away); err != nil || !ok {
 			h.t.Fatalf("a write at the version read did not land (%v, %v)", ok, err)
 		}
-		if _, ok, err := h.f.MarkEdgeServing(h.ctx, away); err != nil || ok {
+		if _, ok, err = h.f.MarkEdgeServing(h.ctx, away); err != nil || ok {
 			h.t.Fatalf("a write at a stale version landed (%v, %v)", ok, err)
 		}
 		got, err := h.nodes(2)[1].EdgeServing(h.ctx)
