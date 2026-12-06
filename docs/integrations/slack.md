@@ -239,6 +239,8 @@ Then paste each pair into that agent's block in Company › Integrations, or sto
 >
 > An unsigned delivery is never recorded, published, or shown on the dashboard.
 
+Slack switches off an app's events when its deliveries fail for an hour, and only a person can switch them back on, on the app's **Event Subscriptions** page. After an hour or more in which no node served webhooks, the integration reports `deliveries_missed` for each agent's app that has taken no event since ([Webhook Catch-up](../concepts/webhook-catch-up.md#slacks-switched-off-events)).
+
 ---
 
 ## Reaching humans on Slack

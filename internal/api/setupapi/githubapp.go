@@ -328,7 +328,7 @@ func (s *Service) beginApp(w http.ResponseWriter, r *http.Request) {
 	manifest := github.BuildManifest(github.ManifestOptions{
 		Seat:        handle,
 		Name:        github.AppName(company.Name, seat.Name),
-		DeliveryURL: base + "/webhooks/github/" + handle,
+		DeliveryURL: github.SeatHookTarget(base, handle),
 		DeliveryOff: !deliverable,
 		RedirectURL: base + "/webhooks/github-app",
 		SetupURL:    base + "/webhooks/github-app?installed=" + handle,

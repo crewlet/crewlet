@@ -823,6 +823,13 @@ type Hook struct {
 	// signing secret over a connection nothing authenticates.
 	EnableSSLVerification bool `json:"enable_ssl_verification"`
 
+	// AlertStatus is whether GitLab calls the hook: [HookExecutable], or
+	// `temporarily_disabled` until DisabledUntil after four failures in a
+	// row, or `disabled` for good after forty. Never part of [Hook.Converged]:
+	// a hook GitLab stopped calling is woken, not rewritten.
+	AlertStatus   string     `json:"alert_status"`
+	DisabledUntil *time.Time `json:"disabled_until"`
+
 	// Events is which subscriptions the hook actually holds, keyed by the
 	// names in [hookEvents].
 	//
@@ -876,6 +883,9 @@ func (h *Hook) UnmarshalJSON(raw []byte) error {
 	}
 	return nil
 }
+
+// Off reports a hook GitLab has stopped calling.
+func (h Hook) Off() bool { return h.AlertStatus != "" && h.AlertStatus != HookExecutable }
 
 // Converged reports a hook that already carries what [hookBody] would write,
 // so writing it again would change nothing at the instance.

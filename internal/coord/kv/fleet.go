@@ -230,7 +230,7 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 
 // The fleet-shared state on JetStream KV.
 //
-// # Why TWENTY-FOUR buckets and not one
+// # Why TWENTY-FIVE buckets and not one
 //
 // A bucket's TTL is its stream's MaxAge and jetstream.KeyTTL is create-only
 // (package doc, "Per-key TTL cannot be used for this"), so retention belongs
@@ -243,6 +243,10 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 
 //	claims     the dedupe window, minutes: covers an app's retries and a
 //	           replay, never a deliberate re-send later
+//	deliveries eight days, the longest window a vendor redelivers in and a
+//	           day: a redelivery keeps its id, so an earlier expiry takes it
+//	           for a new delivery (ADR-0193)
+
 //	ledger     days: outlasts the redelivery horizon and the catchup floor
 //	status     a minute: a node that stops reporting leaves the fleet view
 //	nodeStatus the same minute: rows rewritten every reconcile interval, so
@@ -323,13 +327,14 @@ const (
 	custodySuffix      = "_custody"
 	uploadsSuffix      = "_uploads"
 	nodeStatusSuffix   = "_node_status"
+	deliveriesSuffix   = "_deliveries"
 	// activationKey holds the pointer, which names the current revision's
 	// sealed body under [coord.BodyClass] — see [coord.ActivationRecord].
 	activationKey = "activation"
 )
 
 // FleetConfig is what a [FleetStore] needs at construction. Every duration is
-// a BUCKET's retention; see "Why TWENTY-FOUR buckets" for why each has its own.
+// a BUCKET's retention; see "Why TWENTY-FIVE buckets" for why each has its own.
 type FleetConfig struct {
 	// BucketPrefix names every bucket. Empty means "crewlet", matching the
 	// lease store; two companies on one NATS account take different prefixes.
@@ -377,6 +382,11 @@ type FleetConfig struct {
 	// longest hold forgets a hold on bytes still in the object store.
 	UploadRetention time.Duration
 
+	// DeliveryRetention is how long a taken webhook delivery is remembered.
+	// Zero takes [coord.DeliveryRetention]: shorter than a vendor's
+	// redelivery window takes a redelivery for a new delivery.
+	DeliveryRetention time.Duration
+
 	// Replicas is the JetStream replica count for every bucket.
 	Replicas int
 
@@ -411,6 +421,9 @@ func (c *FleetConfig) normalize() error {
 	if c.UploadRetention == 0 {
 		c.UploadRetention = coord.UploadRetention
 	}
+	if c.DeliveryRetention == 0 {
+		c.DeliveryRetention = coord.DeliveryRetention
+	}
 	required := []struct {
 		name  string
 		value time.Duration
@@ -423,6 +436,7 @@ func (c *FleetConfig) normalize() error {
 		{"StatusFreshness", c.StatusFreshness},
 		{"CustodyRetention", c.CustodyRetention},
 		{"UploadRetention", c.UploadRetention},
+		{"DeliveryRetention", c.DeliveryRetention},
 	}
 	for _, field := range required {
 		switch {
@@ -468,6 +482,7 @@ type FleetStore struct {
 	custody      jetstream.KeyValue
 	uploads      jetstream.KeyValue
 	nodeStatus   jetstream.KeyValue
+	deliveries   jetstream.KeyValue
 
 	// positions is the register the ageless key classes share (log
 	// positions, trim holds, backup points, published floors, capacity
@@ -595,6 +610,10 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 			"Crewlet inbound-delivery claims; each record carries its own deadline, and the " +
 				"bucket age is the longest claim's",
 			cfg.MaxClaimTTL, claimHolding},
+		{&store.deliveries, deliveriesSuffix,
+			"Crewlet webhook deliveries taken, by the vendor's delivery id; the bucket TTL outlasts the " +
+				"longest window a vendor redelivers in",
+			cfg.DeliveryRetention, claimHolding},
 		{&store.ledger, ledgerSuffix,
 			"Crewlet turn completions; the bucket TTL is the retention horizon",
 			cfg.LedgerRetention, ledgerHolding},
@@ -737,7 +756,7 @@ func (f *FleetStore) Allow(ctx context.Context, bucket string, limit int, window
 	if limit <= 0 || window <= 0 {
 		return false, nil
 	}
-	// THE BUCKET WHOSE AGE OUTLASTS THE WINDOW (see "Why TWENTY-FOUR buckets"):
+	// THE BUCKET WHOSE AGE OUTLASTS THE WINDOW (see "Why TWENTY-FIVE buckets"):
 	// one reaped before it closed restarts its count mid-window, so a longer
 	// window is refused loudly.
 	kv, lines := f.rate, &f.rates

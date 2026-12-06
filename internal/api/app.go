@@ -1524,6 +1524,10 @@ type Inbound struct {
 	Publisher queue.Publisher
 	Claims    coord.Claims
 
+	// Deliveries remembers the GitHub and GitLab deliveries the edge took
+	// for as long as either can redeliver one. See [webhooks.Options.Deliveries].
+	Deliveries webhooks.DeliveryMemory
+
 	// AppFlow finishes a GitHub App creation begun on the setup surface.
 	//
 	// Threaded from the caller rather than built here because it belongs to
@@ -1559,6 +1563,7 @@ func (a *App) mountWebhooks(mux httpjson.Router, in Inbound, signIns webhooks.OA
 		Secrets:    in.Secrets,
 		Publisher:  in.Publisher,
 		Claims:     in.Claims,
+		Deliveries: in.Deliveries,
 		Keys:       in.Keys,
 		CloudIDs:   in.CloudIDs,
 		AppFlow:    in.AppFlow,

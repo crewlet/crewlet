@@ -775,21 +775,27 @@ func (c *AppClient) request(ctx context.Context, bearer, method, path string, bo
 // token for the few reads GitHub serves only to an installation
 // ([AppClient.InstallationRepositories]).
 func (c *AppClient) send(ctx context.Context, bearer, method, path string, body, out any) error {
+	_, err := c.exchange(ctx, bearer, method, path, body, out)
+	return err
+}
+
+// exchange is [AppClient.send], also answering the response's headers.
+func (c *AppClient) exchange(ctx context.Context, bearer, method, path string, body, out any) (http.Header, error) {
 	var encoded []byte
 	if body != nil {
 		var err error
 		if encoded, err = json.Marshal(body); err != nil {
-			return fmt.Errorf("github: encode %s %s: %w", method, path, err)
+			return nil, fmt.Errorf("github: encode %s %s: %w", method, path, err)
 		}
 	}
 	req, err := c.request(ctx, bearer, method, path, encoded)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	res, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("github: %s %s: %w", method, path, err)
+		return nil, fmt.Errorf("github: %s %s: %w", method, path, err)
 	}
 	defer func() { _ = res.Body.Close() }()
 
@@ -797,13 +803,13 @@ func (c *AppClient) send(ctx context.Context, bearer, method, path string, body,
 		// THROUGH [httpx.ReadRefusal] like the client's own arm: a raw
 		// body here put a proxy's HTML page into the error, cut at 2 KiB
 		// with nothing to say so.
-		return &APIError{
+		return nil, &APIError{
 			Method: method, Path: path, Status: res.StatusCode,
 			Detail: httpx.ReadRefusal(res), RateLimited: rateLimited(res),
 		}
 	}
 	if out == nil {
-		return nil
+		return res.Header, nil
 	}
 	// BOUNDED, like every other outbound client here. The success arm is
 	// the one that runs on every call, and c.base is the operator's own
@@ -811,7 +817,7 @@ func (c *AppClient) send(ctx context.Context, bearer, method, path string, body,
 	// for why an endpoint does not get to choose this process's memory
 	// ceiling.
 	if err := json.NewDecoder(io.LimitReader(res.Body, httpx.MaxResponseBody)).Decode(out); err != nil {
-		return fmt.Errorf("github: decode %s %s: %w", method, path, err)
+		return nil, fmt.Errorf("github: decode %s %s: %w", method, path, err)
 	}
-	return nil
+	return res.Header, nil
 }

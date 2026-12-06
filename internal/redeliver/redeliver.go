@@ -1,0 +1,198 @@
+// Package redeliver catches up the webhook deliveries a vendor holds as
+// failed while this engine's edge was away, and remembers which deliveries
+// the fleet took for as long as a vendor can send one again (ADR-0193).
+//
+// # Why the engine asks
+//
+// Webhooks reach the engine directly and nothing in front of it stores them.
+// A delivery that arrives while a node drains or boots is answered 503 and
+// waits at its vendor. Slack and Jira send such a delivery again on their own;
+// GitHub and GitLab do not. Both keep a log of what they tried and both offer
+// an API that sends a logged delivery again, so a node that begins to serve
+// asks them to, through [CatchUp]:
+//
+//   - GitHub keeps an app's, an organization's and a repository's hook
+//     deliveries for three days, and redelivers one through the REST API.
+//   - GitLab keeps a group's and a project's hook events for seven days, and
+//     resends one through the REST API (GitLab 17.4 and later).
+//
+// Nothing a vendor's API returns is ever published as a delivery. A
+// redelivery re-enters through the signed edge like the original, verified
+// against the vendor's own signature, so a catch-up adds no path by which an
+// unsigned payload reaches a seat, and no relay's word decides when or
+// whether a delivery arrived.
+//
+// # What counts as failed
+//
+// Only a failure a redelivery can cure: a delivery that got no answer at all
+// (a refused connection, a timeout) or a 5xx. A 4xx is the edge refusing the
+// delivery itself (a signature that did not verify, a body too large), and
+// sending it again earns the same answer, so it is never asked again. A
+// delivery whose id the fleet remembers ([coord.Deliveries]) was taken, by a
+// later attempt or by a person's own redelivery, and is skipped. A delivery
+// already redelivered [MaxAsks] times is left for a person.
+//
+// # Who asks, and when
+//
+// A node asks once it serves, never while its edge answers starting or
+// draining, and again one claim's life later ([SecondRound]): a redelivery
+// that met a claim another node held is answered 503 (below) and is asked
+// again by the second round, once the claim has lapsed. Each hook is drained
+// under a fleet claim of its own ([coord.Claims], [coord.MaxClaimTTL]), so of
+// the nodes starting together one asks, and each round ends inside its
+// claim. A rolling restart asks once per node; the memory makes every repeat
+// a skip.
+//
+// Not in the integration loop's pass: a pass runs on the one node holding
+// the loop under a deadline its lease is not renewed past, and a node that
+// restarts cannot wake another node's pass. GitLab's resend allows five asks
+// a minute for every hook of a group, so a drain takes minutes.
+//
+// A round stops a hook at its first failed ask. GitLab counts every failed
+// delivery toward switching the hook off (four in a row for a minute at
+// first, forty for good), so a catch-up that kept asking a hook that still
+// fails would switch it off itself. A synchronous vendor (GitLab answers a
+// resend once the engine has) is held to the memory: a resend the fleet did
+// not take is a failed ask.
+//
+// # A hook its vendor switched off
+//
+// GitLab stops calling a hook that failed four times in a row, for a minute
+// at first and longer with every failure, and for good after forty. A round
+// wakes such a hook first, with a test delivery, the one call that switches
+// it back on, because GitLab refuses to resend through a hook it holds off.
+// What GitLab did not send while the hook was off it never logged, and no
+// API reads it back: the engine reports the span instead of inventing the
+// events.
+//
+// # The memory
+//
+// A redelivery keeps its delivery id, so the edge remembers every GitHub and
+// GitLab delivery it took, by that id, for [coord.DeliveryRetention], past
+// the longest window a vendor redelivers in. A delivery the fleet remembers
+// is answered `duplicate`, and the record restarts its age, since a resend
+// is a fresh log entry with its own window. A claim another node holds and
+// nobody remembers yet is a delivery in flight, or one whose node stopped
+// before it published: the edge answers 503 with a Retry-After, never
+// `duplicate`, so a delivery is never lost to a node that died holding it.
+//
+// GitLab's delivery id is the signed `webhook-id`, the same value as its
+// `Idempotency-Key` and the same on a resend. `X-Gitlab-Event-UUID` is not
+// signed and names the request that caused the event, so two events of one
+// request share it while a resend of one event does not.
+//
+// # Slack
+//
+// Slack switches a busy app's events off after an hour in which its
+// deliveries failed, and only a person can switch them on again; no API
+// reports it. So every serving node keeps one record of when the fleet's edge
+// last served ([Heartbeat]), and the first node to serve after an hour or
+// more in which none did records the absence. Each Slack app's last taken
+// delivery is remembered too, and [QuietApps] names the apps that have taken
+// none since the edge came back, which the Integrations page reports as
+// events that may be off. An absence longer than the memory's age leaves no
+// record to measure it by, and is not reported.
+package redeliver
+
+import (
+	"slices"
+	"strconv"
+	"time"
+)
+
+// MaxAsks is how many redeliveries of one delivery a catch-up asks for
+// across every start before it leaves the delivery for a person.
+const MaxAsks = 3
+
+// DeliveryKey is the fleet's key for the vendor delivery id from source: the
+// edge's claim and memory key, and the catch-up's.
+func DeliveryKey(source, id string) string { return source + "|" + id }
+
+// AppKey is the memory key of the last delivery a per-seat app took.
+func AppKey(source, handle string) string { return "app|" + source + "|" + handle }
+
+// WokenKey is the memory key of when the hook named hookID at source was
+// last switched back on after its vendor stopped calling it.
+func WokenKey(source, hookID string) string { return "woken|" + source + "|" + hookID }
+
+// Attempt is one try a vendor logged at sending a delivery.
+type Attempt struct {
+	// ID is the vendor's delivery id, the same on every attempt.
+	ID string
+	// Attempt is the vendor's id of this try, which a redelivery names.
+	Attempt int64
+	// At is when the vendor made this try.
+	At time.Time
+	// Status is the HTTP status the engine answered, zero for no answer.
+	Status int
+	// Redelivery is whether this try was asked for after the first.
+	Redelivery bool
+}
+
+// Failure is one delivery a vendor holds as failed for a reason a
+// redelivery can cure.
+type Failure struct {
+	// Key is the delivery's memory key ([DeliveryKey]).
+	Key string
+	// Attempt is the vendor's id of the newest try, the one asked again.
+	Attempt int64
+	// At is when the newest try was made.
+	At time.Time
+	// Asked is how many redeliveries of it were already made.
+	Asked int
+}
+
+// Pending folds attempts from source into the deliveries still owed: by
+// delivery id, a delivery no try of which succeeded and whose newest try
+// failed retryably, newest first.
+func Pending(source string, attempts []Attempt) []Failure {
+	type folded struct {
+		newest    Attempt
+		succeeded bool
+		asked     int
+	}
+	byID := map[string]*folded{}
+	for _, a := range attempts {
+		if a.ID == "" {
+			continue
+		}
+		f := byID[a.ID]
+		if f == nil {
+			f = &folded{newest: a}
+			byID[a.ID] = f
+		}
+		if a.At.After(f.newest.At) {
+			f.newest = a
+		}
+		if a.Redelivery {
+			f.asked++
+		}
+		f.succeeded = f.succeeded || (a.Status >= 200 && a.Status < 400)
+	}
+	var out []Failure
+	for id, f := range byID {
+		if f.succeeded || !Retryable(f.newest.Status) {
+			continue
+		}
+		out = append(out, Failure{
+			Key: DeliveryKey(source, id), Attempt: f.newest.Attempt,
+			At: f.newest.At, Asked: f.asked,
+		})
+	}
+	slices.SortFunc(out, func(a, b Failure) int { return b.At.Compare(a.At) })
+	return out
+}
+
+// Retryable reports whether a delivery answered status may succeed when sent
+// again: no answer at all, or a 5xx.
+func Retryable(status int) bool { return status == 0 || status >= 500 }
+
+// ParseStatus reads a vendor's recorded status: a number, or zero for a
+// recorded failure to get any answer (GitLab writes "internal error").
+func ParseStatus(s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 100 || n > 599 {
+		return 0
+	}
+	return n
+}

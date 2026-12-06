@@ -185,6 +185,13 @@ func rateLimited(res *http.Response) bool {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, params url.Values, in, out any) error {
+	_, err := c.exchange(ctx, method, path, params, in, out)
+	return err
+}
+
+// exchange is [Client.do], also answering the response's headers, which a
+// cursor-paged listing reads its next page from.
+func (c *Client) exchange(ctx context.Context, method, path string, params url.Values, in, out any) (http.Header, error) {
 	target := c.base + path
 	if len(params) > 0 {
 		target += "?" + params.Encode()
@@ -193,13 +200,13 @@ func (c *Client) do(ctx context.Context, method, path string, params url.Values,
 	if in != nil {
 		encoded, err := json.Marshal(in)
 		if err != nil {
-			return fmt.Errorf("github: encode %s: %w", path, err)
+			return nil, fmt.Errorf("github: encode %s: %w", path, err)
 		}
 		body = bytes.NewReader(encoded)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
-		return fmt.Errorf("github: %s: %w", path, err)
+		return nil, fmt.Errorf("github: %s: %w", path, err)
 	}
 	// A BEARER, which covers all three token kinds. The older `token`
 	// scheme works for a classic PAT and not for an installation token —
@@ -214,23 +221,23 @@ func (c *Client) do(ctx context.Context, method, path string, params url.Values,
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("github: %s: %w", path, err)
+		return nil, fmt.Errorf("github: %s: %w", path, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return &APIError{
+		return nil, &APIError{
 			Method: method, Path: path, Status: resp.StatusCode,
 			Detail: httpx.ReadRefusal(resp), RateLimited: rateLimited(resp),
 		}
 	}
 	if out == nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-		return nil
+		return resp.Header, nil
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, httpx.MaxResponseBody)).Decode(out); err != nil {
-		return fmt.Errorf("github: decode %s: %w", path, err)
+		return nil, fmt.Errorf("github: decode %s: %w", path, err)
 	}
-	return nil
+	return resp.Header, nil
 }
 
 func (c *Client) get(ctx context.Context, path string, params url.Values, out any) error {
