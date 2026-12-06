@@ -546,8 +546,8 @@ func boxFile(t *testing.T, box sandbox.Sandbox, rel string) string {
 // writes the helper through the pod's helper with the cell's Chromium sandbox,
 // runs ensure once and reads its answer, ready (the server rooted at the
 // workspace) or withheld for the box's reason. A pod on its node's network is
-// withheld as host_network before anything runs, at its create and when a new
-// engine reaches it. The box's node is a stand-in on its login PATH; the
+// withheld as host_network before the helper is written or ensure runs, at its
+// create and when a new engine reaches it. The box's node is a stand-in on its login PATH; the
 // helper's own cases drive a real one (internal/browser/boxhelper).
 //
 // Mutations, each red: judge a kubernetes box by the host check; drop the

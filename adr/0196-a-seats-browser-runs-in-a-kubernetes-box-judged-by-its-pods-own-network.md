@@ -6,6 +6,7 @@
   - `internal/sandbox.TestAKubernetesBoxsBrowserGoesThroughEnsureOverTheProtocol`
   - `internal/sandbox.TestAKubernetesBoxsNetworkIsItsPodsNeverTheHostChecks`
   - `internal/sandbox.TestALaunchOutsideAContainerBoxNeverRunsAnythingInIt`
+  - `internal/sandbox/executor.TestTheRelaysWiringsNameTheEngineHostAsTheBoxReachesIt`
   - `internal/config.TestABrowserSeatIsRefusedWhereAnyRunOfItLandsOutsideAContainer`
   - `internal/config.TestAKubernetesChromiumSandboxIsHeldToItsOwnCell`
   - `internal/config.TestTheChromiumSandboxIsRequiredUnlessTheContainerCellWaivesIt`
@@ -36,8 +37,9 @@ instead, as the API server held it when the node reached the box (at its
 create, or again after a restart), with no call of its own. A pod whose spec
 shares its node's network namespace (`hostNetwork`), which the engine never
 writes and an admission webhook could, is withheld as `host_network`
-`loopback` before anything is written or run in it, and a box whose handle
-cannot say is withheld as `host_network` `unchecked`. A pod's spec cannot
+`loopback` before the helper is written or ensure is run, and a box whose
+handle cannot say is withheld as `host_network` `unchecked`; either stops a
+browser the box already runs, as a container box's verdict does. A pod's spec cannot
 change, so that read answers for the box's life.
 
 **Chromium's own sandbox is the cell's to waive.**
@@ -51,6 +53,15 @@ seccomp profile, which refuses the sandbox's user namespaces on many runtimes:
 ensure then withholds the browser as `chromium_sandbox_unavailable` with its
 cause, until the operator waives the sandbox and the RuntimeClass is the
 boundary a renderer exploit meets. Nothing waives it silently.
+
+**The box image carries what a container box's does.** The image is the
+cluster operator's own, as every kubernetes box's is (ADR-0192); the engine
+ships none. A browser seat's needs Node.js 22 or newer with its npm and a
+Chromium, as a container box's image does. Playwright MCP is not baked in:
+ensure installs it from the engine's lock, from the registry, a mirror or an
+npm cache in the image, as in a container box, so the engine's build decides
+the tree. A pod's root filesystem is read-only, so such a cache must hold the
+whole locked tree.
 
 **Everything else is the container box's.** The helper is written and ensure
 is run over the box protocol, through the pod's helper on 8443, as every file
