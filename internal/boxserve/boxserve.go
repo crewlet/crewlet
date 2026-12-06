@@ -227,25 +227,26 @@ type tracked struct {
 	wrote bool
 }
 
+// WriteHeader and Write keep a box's bytes from ever being read as a page: a
+// type no route set is opaque, and no client may sniff another.
 func (t *tracked) WriteHeader(status int) {
 	t.wrote = true
-	safeContent(t.Header())
+	h := t.ResponseWriter.Header()
+	if h.Get("Content-Type") == "" {
+		h.Set("Content-Type", "application/octet-stream")
+	}
+	h.Set("X-Content-Type-Options", "nosniff")
 	t.ResponseWriter.WriteHeader(status)
 }
 
 func (t *tracked) Write(p []byte) (int, error) {
 	t.wrote = true
-	safeContent(t.Header())
-	return t.ResponseWriter.Write(p)
-}
-
-// safeContent keeps a box's bytes from ever being read as a page: a type no
-// route set is opaque, and no client may sniff another.
-func safeContent(h http.Header) {
+	h := t.ResponseWriter.Header()
 	if h.Get("Content-Type") == "" {
 		h.Set("Content-Type", "application/octet-stream")
 	}
 	h.Set("X-Content-Type-Options", "nosniff")
+	return t.ResponseWriter.Write(p)
 }
 
 // local is p, an absolute path in the protocol's home, as a path in b's own.
