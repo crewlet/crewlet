@@ -592,6 +592,31 @@
         "null"
       ]
     },
+    "BoxSize": {
+      "additionalProperties": false,
+      "properties": {
+        "cpu_millicores": {
+          "description": "CPU, in thousandths of a core.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "memory_mib": {
+          "description": "Memory, in MiB.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "Chat": {
       "additionalProperties": false,
       "properties": {
@@ -3363,6 +3388,144 @@
         "null"
       ]
     },
+    "KubernetesSandbox": {
+      "additionalProperties": false,
+      "properties": {
+        "ceiling": {
+          "$ref": "#/$defs/BoxSize",
+          "description": "What every box pod is limited to, at least its default size."
+        },
+        "default_size": {
+          "$ref": "#/$defs/BoxSize",
+          "description": "What every box pod requests."
+        },
+        "finalizers": {
+          "description": "Finalizers set on every box pod, at most 4, each removed by the party that owns it (a usage meter, say); the engine removes none.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "image": {
+          "description": "Every box pod's image, pinned by digest (name@sha256:...). It holds crewlet, sh and the harnesses.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "max_run_seconds": {
+          "description": "Every box pod's hard time limit, in seconds, paused or not. At least 600.",
+          "minimum": 600,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "namespace": {
+          "description": "The namespace the engine makes its box pods in.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "node_selector": {
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "description": "Node labels every box pod is placed by.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "runtime_class": {
+          "description": "The RuntimeClass every box pod runs under, such as gvisor.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "tolerations": {
+          "description": "The taints of the box nodes every box pod tolerates.",
+          "items": {
+            "$ref": "#/$defs/KubernetesToleration"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "KubernetesToleration": {
+      "additionalProperties": false,
+      "properties": {
+        "effect": {
+          "description": "The taint's effect; empty tolerates every effect.",
+          "enum": [
+            "NoSchedule",
+            "PreferNoSchedule",
+            "NoExecute",
+            "",
+            null
+          ]
+        },
+        "key": {
+          "description": "The taint's key; empty with operator Exists tolerates every taint.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "operator": {
+          "description": "Equal (the default) or Exists.",
+          "enum": [
+            "Equal",
+            "Exists",
+            "",
+            null
+          ]
+        },
+        "value": {
+          "description": "The taint's value, for operator Equal.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "LLMFleet": {
       "additionalProperties": false,
       "properties": {
@@ -3500,6 +3663,7 @@
             "direct",
             "container",
             "remote",
+            "kubernetes",
             "",
             null
           ]
@@ -6774,6 +6938,7 @@
             "direct",
             "container",
             "remote",
+            "kubernetes",
             "",
             null
           ]
@@ -6794,6 +6959,10 @@
             "number",
             "null"
           ]
+        },
+        "kubernetes": {
+          "$ref": "#/$defs/KubernetesSandbox",
+          "description": "The namespace and pod shape of the boxes for run_in kubernetes, which the engine starts as pods in the cluster it runs in."
         },
         "local": {
           "$ref": "#/$defs/LocalSandbox",

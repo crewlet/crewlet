@@ -1783,8 +1783,9 @@ func (c *Company) validateSandboxPlacement() error {
 }
 
 // validateSandboxBackends refuses a reached cell no block serves, and a
-// `remote:` block no cell reaches: each reads as configuration and either
-// fails every launch there or configures nothing. The double serves every cell.
+// `remote:` or `kubernetes:` block no cell reaches: each reads as
+// configuration and either fails every launch there or configures nothing. The
+// double serves every cell.
 func (c *Company) validateSandboxBackends(reached map[Placement]string) error {
 	var p problems
 	catalogue := c.Providers.Sandbox
@@ -1794,34 +1795,42 @@ func (c *Company) validateSandboxBackends(reached map[Placement]string) error {
 	for _, cell := range Placements {
 		named, wanted := reached[cell]
 		switch {
-		case !wanted:
-		case cell == PlacementRemote && catalogue.Remote == nil:
-			p.add(field("providers.sandbox.remote"), ErrMissing,
+		case !wanted || catalogue.serves(cell):
+		case cell == PlacementRemote:
+			p.add(field(servingBlock(cell)), ErrMissing,
 				"%s runs in the remote cell, so providers.sandbox needs `remote:` naming the box service", named)
-		case cell != PlacementRemote && catalogue.Local == nil:
-			p.add(field("providers.sandbox.local"), ErrMissing,
+		case cell == PlacementKubernetes:
+			p.add(field(servingBlock(cell)), ErrMissing,
+				"%s runs in the kubernetes cell, so providers.sandbox needs `kubernetes:` naming the "+
+					"namespace and the box pods' image", named)
+		default:
+			p.add(field(servingBlock(cell)), ErrMissing,
 				"%s runs in the %s cell, on this host, so providers.sandbox needs `local:`", named, cell)
 		}
 	}
-	if _, wanted := reached[PlacementRemote]; catalogue.Remote != nil && !wanted {
-		p.add(field("providers.sandbox.remote"), ErrConflict,
-			"no executor runs in the remote cell, so the box service is never asked for a box. "+
-				"Give an entry a seat runs on `run_in: remote` (or make it providers.sandbox.default_run_in), "+
-				"or remove the block")
+	for _, cell := range []Placement{PlacementRemote, PlacementKubernetes} {
+		if _, wanted := reached[cell]; catalogue.serves(cell) && !wanted {
+			p.add(field(servingBlock(cell)), ErrConflict,
+				"no executor runs in the %s cell, so the block is never asked for a box. "+
+					"Give an entry a seat runs on `run_in: %s` (or make it providers.sandbox.default_run_in), "+
+					"or remove the block", cell, cell)
+		}
 	}
 	return p.err()
 }
 
-// validateRemoteSignIns refuses an entry placed in the remote cell that signs
-// its harness in with a login this host keeps: a login file never leaves the
-// engine host (ADR-0188), so every launch there would be refused.
+// validateRemoteSignIns refuses an entry placed in a cell off the engine host
+// that signs its harness in with a login this host keeps: a login file never
+// leaves the engine host (ADR-0188, ADR-0192), so every launch there would be
+// refused.
 func (c *Company) validateRemoteSignIns() error {
 	var p problems
 	if c.Providers.Sandbox.Fake {
 		return nil
 	}
 	for _, key := range c.executorKeys() {
-		if c.EntryCell(key) != PlacementRemote {
+		cell := c.EntryCell(key)
+		if !cell.OffHost() {
 			continue
 		}
 		entry := c.Providers.LLM[key]
@@ -1833,9 +1842,9 @@ func (c *Company) validateRemoteSignIns() error {
 			continue
 		}
 		p.add(at(entryPath(key), "auth.mode"), ErrConflict,
-			"this entry runs in the remote cell and signs %s in with the login this host keeps, "+
-				"which is never sent to a box service: sign it in with a key (auth.mode: api-key "+
-				"with auth.api_key, or env), or run the entry in a cell on this host", entry.HarnessName())
+			"this entry runs in the %s cell and signs %s in with the login this host keeps, "+
+				"which never leaves this host: sign it in with a key (auth.mode: api-key "+
+				"with auth.api_key, or env), or run the entry in a cell on this host", cell, entry.HarnessName())
 	}
 	return p.err()
 }

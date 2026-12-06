@@ -16,7 +16,7 @@
 
 import type { ReactNode } from "react";
 import { ChoiceCards, Skeleton, Text, type ChoiceCardOption } from "@crewlethq/ui";
-import { NetworkGlyph, PackageGlyph, ServerGlyph } from "@crewlethq/icons/glyphs";
+import { LayersGlyph, NetworkGlyph, PackageGlyph, ServerGlyph } from "@crewlethq/icons/glyphs";
 import type { RunnerCellName } from "~/contract/models.ts";
 import { listed } from "~/lib/format.ts";
 import { useQuery } from "~/lib/useQuery.ts";
@@ -24,7 +24,7 @@ import type { RunnersAnswer } from "~/protocol/models.ts";
 import { RUN_IN } from "../../words.ts";
 import type { Draft, RunIn } from "../draft.ts";
 
-const PLACES: readonly RunnerCellName[] = ["direct", "container", "remote"];
+const PLACES: readonly RunnerCellName[] = ["direct", "container", "remote", "kubernetes"];
 
 /** Each place's line and isolation, its glyph drawn at the harness marks' size so both card sets stand alike. */
 const PLACE_WORDS: Record<
@@ -46,6 +46,11 @@ const PLACE_WORDS: Record<
     isolation: "Another machine",
     media: <NetworkGlyph size="xl" />,
   },
+  kubernetes: {
+    description: "A fresh pod in your cluster for each run.",
+    isolation: "Own pod, another machine",
+    media: <LayersGlyph size="xl" />,
+  },
 };
 
 /**
@@ -59,6 +64,7 @@ const NOT_SET_UP: Record<RunnerCellName, string> = {
   direct: "This host isn't set up for this company's coding. Set it up in Configuration.",
   container: "Containers aren't set up for this company. Set them up in Configuration.",
   remote: "A box service isn't set up for this company. Set it up in Configuration.",
+  kubernetes: "Kubernetes boxes aren't set up for this company. Set them up in Configuration.",
 };
 
 /**

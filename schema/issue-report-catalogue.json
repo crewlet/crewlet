@@ -41,6 +41,7 @@
       "direct",
       "container",
       "remote",
+      "kubernetes",
       "unknown"
     ],
     "topology.stream": [

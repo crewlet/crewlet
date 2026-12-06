@@ -478,7 +478,7 @@ providers:
                                         #   with the harness's own sign-in error, which names it, where
                                         #   a missing model has no such tell
       run_in: ""                        # optional — where a seat's executor runs when it launches
-                                        #   on this entry: direct | container | remote; empty takes
+                                        #   on this entry: direct | container | remote | kubernetes; empty takes
                                         #   providers.sandbox.default_run_in. Only the ten harnesses
                                         #   with an in-box runner (claude-code, codex, gemini-cli,
                                         #   qwen-code, opencode, copilot, grok, muse-code, kimi-code,
@@ -591,8 +591,16 @@ providers:
     # remote:                           # a box service for run_in remote, driven over the
     #   url: https://boxes.example.com  #   remote box protocol (reference/box-protocol.md)
     #   token: "${BOX_SERVICE_TOKEN}"
+    # kubernetes:                       # pods the engine starts in its own cluster, for
+    #   namespace: acme-box             #   run_in kubernetes (code-sandbox.md, Kubernetes boxes)
+    #   image: registry.example/box@sha256:<64 hex>   # pinned by digest
+    #   runtime_class: gvisor
+    #   default_size: {cpu_millicores: 500, memory_mib: 1024}
+    #   ceiling: {cpu_millicores: 2000, memory_mib: 4096}
+    #   max_run_seconds: 21600          # each box pod's hard time limit, at least 600
+    #   finalizers: [meter.example.com/usage]   # optional, set on each box pod
     # fake: true                        # the in-process double, for demonstrations;
-                                        #   never beside local: or remote:
+                                        #   never beside local:, remote: or kubernetes:
     default_run_in: direct              # where a run on an entry with no run_in happens. direct
                                         #   runs the harness on this host as the engine's user.
                                         #   Required unless fake: true, or every entry an

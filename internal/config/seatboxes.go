@@ -116,13 +116,13 @@ func (c *Company) EntryCell(key string) Placement {
 // A box writes one only inside its home, by [hostbox.InHome] — the rule both
 // cells call themselves. A direct box's home is minted per box, so no document
 // names it — the empty home. A container box's is its mount,
-// [hostbox.ContainerHome], and a remote box's is at that path too.
+// [hostbox.ContainerHome], and a remote or kubernetes box's is at that path too.
 func setupFileRefused(cell Placement, file string) bool {
 	switch cell {
 	case PlacementDirect:
 		_, inside := hostbox.InHome("", file)
 		return !inside
-	case PlacementContainer, PlacementRemote:
+	case PlacementContainer, PlacementRemote, PlacementKubernetes:
 		_, inside := hostbox.InHome(hostbox.ContainerHome, file)
 		return !inside
 	}
@@ -210,7 +210,7 @@ func setupFileRefusal(step, file string, cell Placement, first SeatBox, others i
 	case cell == PlacementDirect:
 		why = "it writes a setup file only inside its own home, which it mints per " +
 			"box, so no absolute path a document holds is inside it"
-	case cell == PlacementRemote:
+	case cell.OffHost():
 		why = fmt.Sprintf("it writes a setup file only under its home at %s", hostbox.ContainerHome)
 	default:
 		why = fmt.Sprintf("it writes a setup file only under its home mount at %s",
