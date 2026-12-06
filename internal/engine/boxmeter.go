@@ -56,7 +56,12 @@ func (e *Engine) stopBoxMeter() {
 // meterBoxes is one pass: the current manager's kubernetes backend metered,
 // where this node holds the duty.
 func (e *Engine) meterBoxes(ctx context.Context, claim schedule.DutyFunc) {
-	manager := e.sandboxManager()
+	meterManager(ctx, e.sandboxManager(), claim)
+}
+
+// meterManager meters manager's kubernetes backend, where it has one and
+// claim says this node holds the duty.
+func meterManager(ctx context.Context, manager *sandbox.Manager, claim schedule.DutyFunc) {
 	if manager == nil {
 		return
 	}

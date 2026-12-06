@@ -10,6 +10,7 @@
   - `internal/sandbox.TestEveryBoxIsCountedOnceAcrossARestartAndANodeChange`
   - `internal/sandbox.TestAnEndedBoxIsCountedBeforeItsPodGoes`
   - `internal/sandbox.TestABoxPodCarriesNoFinalizerAndGoesAtOnce`
+  - `internal/engine.TestTheBoxMeterCountsTheCellOnlyUnderItsDuty`
   - `internal/coord.TestAGoneBoxIsFoldedAfterTheRetentionAndTheSumNeverFalls`
   - `internal/coord.TestAFullShardFoldsGoneBoxesEarlyThenRefuses`
   - `internal/coord/kv.TestFleetContract`
@@ -36,8 +37,9 @@ a raw total, kept in milliseconds and rounded down to whole seconds once
 summed.
 
 **One node at a time counts them: the box meter.** The `box-meter` duty, a
-`workers` singleton, runs every 15 seconds on a node that serves the
-`kubernetes` cell. Each pass lists every box pod in the boxes namespace,
+`workers` singleton, runs every 15 seconds; every node whose configuration
+reaches the `kubernetes` cell builds it, whatever its roles, so a node that
+holds `workers` alone meters too. Each pass lists every box pod in the boxes namespace,
 whichever node made it and for whatever purpose, deleting ones included, and
 takes the API server's `Date` as the pass's time, never this node's clock. It
 then raises each box's figures in the box meter's shards in the coordination
