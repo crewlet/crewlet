@@ -34,10 +34,8 @@ type kubeFixture struct {
 	// start decides what a pod does once its Secret exists; nil starts its
 	// helper and marks it ready.
 	start func(pod kubeapi.Pod, secret kubeapi.Secret)
-	// finalizers are what an engine built by [kubeFixture.engine] sets, and
-	// budget its start budget (a minute where zero).
-	finalizers []string
-	budget     time.Duration
+	// budget is an engine's start budget (a minute where zero).
+	budget time.Duration
 	// uses is the fleet's store every engine of the fixture keeps its boxes'
 	// uses in; what each pod's helper says its box used is on helpers.
 	uses *memory.Fleet
@@ -63,14 +61,20 @@ func newKube(t *testing.T) *kubeFixture {
 // engine is a kubernetes backend of a node, as a fresh engine builds it.
 func (f *kubeFixture) engine(t *testing.T) *sandbox.KubeBoxes {
 	t.Helper()
+	return f.engineOf(t, "f1eet/node-1", f.uses)
+}
+
+// engineOf is the kubernetes backend of the node named owner, keeping its
+// boxes' uses and counting them in uses.
+func (f *kubeFixture) engineOf(t *testing.T, owner string, uses sandbox.KubeUses) *sandbox.KubeBoxes {
+	t.Helper()
 	boxes, err := sandbox.NewKubeBoxes(sandbox.KubeBoxesOptions{
 		Namespace: kubeNamespace, Image: "registry.example/box@sha256:" + strings.Repeat("a", 64),
 		RuntimeClass: "gvisor", NodeSelector: map[string]string{"pool": "boxes"},
 		Tolerations:   []kubeapi.Toleration{{Key: "boxes", Operator: "Exists", Effect: "NoSchedule"}},
 		DefaultSize:   sandbox.KubeSize{CPUMillicores: 500, MemoryMiB: 1024},
 		Ceiling:       sandbox.KubeSize{CPUMillicores: 2000, MemoryMiB: 4096},
-		MaxRunSeconds: 3600, Owner: "f1eet/node-1", HostGrace: time.Minute, API: f.api.Client(t),
-		Finalizers: f.finalizers, Uses: f.uses,
+		MaxRunSeconds: 3600, Owner: owner, HostGrace: time.Minute, API: f.api.Client(t), Uses: uses,
 	})
 	if err != nil {
 		t.Fatalf("NewKubeBoxes: %v", err)
@@ -180,45 +184,29 @@ func TestAKubernetesBoxIsAPodTheEngineDrivesOverTheProtocol(t *testing.T) {
 	}
 }
 
-// A BOX POD CARRIES THE FINALIZERS IT IS GIVEN, and the engine removes none:
-// a closed box's pod stays deleting, read as gone and left out of the sweep's
-// listing, until their owner releases it, and only then do the pod and its
-// Secret go.
+// A BOX POD CARRIES NO FINALIZER: nothing has to read a box before it goes, so
+// a closed box's pod and its Secret go at once.
 //
-// Mutation: drop the finalizers from the pod, read a deleting pod as running,
-// or list it for the sweep, and this fails.
-func TestABoxPodCarriesItsFinalizersAndIsGoneWhileTheyHoldIt(t *testing.T) {
+// Mutation: set any finalizer on the pod, and this fails.
+func TestABoxPodCarriesNoFinalizerAndGoesAtOnce(t *testing.T) {
 	t.Parallel()
 	f := newKube(t)
-	f.finalizers = []string{"meter.example.com/usage"}
-	f.boxes = f.engine(t)
 	ctx := t.Context()
 	box, err := f.boxes.Create(ctx, sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-f"})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if pod, _ := f.api.Pod(box.ID()); !slices.Equal(pod.Metadata.Finalizers, f.finalizers) {
-		t.Fatalf("the pod's finalizers = %v, want %v", pod.Metadata.Finalizers, f.finalizers)
+	if pod, _ := f.api.Pod(box.ID()); len(pod.Metadata.Finalizers) != 0 {
+		t.Fatalf("the pod's finalizers = %v, want none", pod.Metadata.Finalizers)
 	}
 	if err := box.Close(ctx); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	pod, held := f.api.Pod(box.ID())
-	if !held || pod.Metadata.DeletionTimestamp == nil || !slices.Equal(pod.Metadata.Finalizers, f.finalizers) {
-		t.Fatalf("after Close the pod is %+v (held %v), want it deleting with its finalizers", pod.Metadata, held)
-	}
-	if _, err := f.engine(t).Attach(ctx, box.ID()); !errors.Is(err, sandbox.ErrBoxGone) {
-		t.Errorf("Attach of a deleting pod = %v, want gone", err)
-	}
-	if listed, err := f.boxes.RunBoxes(ctx); err != nil || len(listed) != 0 {
-		t.Errorf("RunBoxes while a finalizer holds the pod = %+v, %v; want none", listed, err)
-	}
-	f.api.Release(box.ID())
 	if _, held := f.api.Pod(box.ID()); held {
-		t.Error("the released pod is still held")
+		t.Error("the closed box's pod is still held")
 	}
 	if _, held := f.api.Secret(box.ID()); held {
-		t.Error("the released pod's Secret is still held")
+		t.Error("the closed box's Secret is still held")
 	}
 }
 

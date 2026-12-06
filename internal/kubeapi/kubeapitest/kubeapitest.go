@@ -176,9 +176,11 @@ func (s *Server) Now() time.Time {
 	return s.clockLocked()
 }
 
+// clockLocked is the clock to the second, as the API server stamps an object
+// and dates an answer.
 func (s *Server) clockLocked() time.Time {
 	if s.now.IsZero() {
-		return time.Now().UTC()
+		return time.Now().UTC().Truncate(time.Second)
 	}
 	return s.now
 }

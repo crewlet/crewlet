@@ -39,6 +39,7 @@ var dutyNames = map[string][]string{
 	"flowDutyName":          {flowDutyName},
 	"watchDutyName":         {watchDutyName},
 	"codeRetentionDutyName": {codeRetentionDutyName},
+	"boxMeterDutyName":      {boxMeterDutyName},
 	"name":                  identityDutyNames(),
 }
 
@@ -66,6 +67,7 @@ var dutyPhrases = map[string][]string{
 	flowDutyName:          {"flow duty", "tracker-flow"},
 	watchDutyName:         {"watch duty", "tracker-watch"},
 	codeRetentionDutyName: {"code retention", "code-retention"},
+	boxMeterDutyName:      {"box meter", "box-meter"},
 	identitySweepDuty:     {"identity sweep"},
 }
 

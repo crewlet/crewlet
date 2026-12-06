@@ -158,16 +158,17 @@ func TestABoxAnotherEngineMadeIsSizedForItsSeat(t *testing.T) {
 }
 
 // A BOX THE KERNEL ENDED FOR ITS MEMORY SAYS IT REACHED ITS CEILING, naming
-// the setting, on every reach while its pod is held, and the seat's next box
-// asks for the whole ceiling, kept once for the one box.
+// the setting, on every reach while its pod is held (here, while its end
+// cannot be counted), and the seat's next box asks for the whole ceiling,
+// kept once for the one box as its pod goes.
 //
 // Mutation: say the pod's end without its memory, let a deletion hide it, or
 // keep the box's use on every reach, and this fails.
 func TestABoxTheKernelEndedForItsMemorySaysItReachedItsCeiling(t *testing.T) {
 	t.Parallel()
 	f := newKube(t)
-	f.finalizers = []string{"meter.example.com/usage"}
-	f.boxes = f.engine(t)
+	refusing := &refusingMeters{Fleet: f.uses}
+	f.boxes = f.engineOf(t, "f1eet/node-1", refusing)
 	ctx := t.Context()
 	seat := uuid.New()
 	box, err := f.boxes.Create(ctx, sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-o", Seat: seat.String()})
@@ -175,21 +176,26 @@ func TestABoxTheKernelEndedForItsMemorySaysItReachedItsCeiling(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	f.api.SetPod(box.ID(), func(p *kubeapi.Pod) {
+		ended := p.Status.StartTime.Add(time.Minute)
 		p.Status.Phase = kubeapi.PodFailed
 		p.Status.Containers = []kubeapi.ContainerStatus{{Name: "box", State: kubeapi.ContainerState{
-			Terminated: &kubeapi.ContainerTerminated{Reason: "OOMKilled", ExitCode: 137}}}}
+			Terminated: &kubeapi.ContainerTerminated{Reason: "OOMKilled", ExitCode: 137, FinishedAt: &ended}}}}
 	})
-	for range 2 {
+	f.api.Advance(2 * time.Minute)
+	for i := range 3 {
+		refusing.ok = i == 2
 		_, err := f.boxes.Attach(ctx, box.ID())
 		if !errors.Is(err, sandbox.ErrBoxGone) || !errors.Is(err, sandbox.ErrBoxOutOfMemory) ||
 			!strings.Contains(err.Error(), "memory ceiling of 4096 MiB (providers.sandbox.kubernetes.ceiling)") {
 			t.Fatalf("Attach of a box the kernel ended for its memory = %v, want it gone at its ceiling", err)
 		}
+		if _, held := f.api.Pod(box.ID()); held != (i < 2) {
+			t.Fatalf("reach %d: the pod held = %v, want it held until its end is counted", i, held)
+		}
 	}
 	if kept, _, _ := f.uses.SeatBoxUse(ctx, seat); len(kept.Boxes) != 1 || kept.Boxes[0].MemoryMiB != 4096 {
 		t.Fatalf("the seat keeps %+v, want the one box at its whole ceiling", kept.Boxes)
 	}
-	f.finalizers = nil
 	if _, memory := f.next(t, f.engine(t), sandbox.Spec{Seat: seat.String()}); memory != "4096Mi" {
 		t.Errorf("the seat's next box requests %s of memory, want the ceiling", memory)
 	}

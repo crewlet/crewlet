@@ -175,12 +175,20 @@ func (s BoxMeterShard) Clone() BoxMeterShard {
 	return s
 }
 
+// Find is the entry of the box uid, nil where the shard files none.
+func (s *BoxMeterShard) Find(uid string) *BoxMeterEntry {
+	if i := slices.IndexFunc(s.Boxes, func(b BoxMeterEntry) bool { return b.UID == uid }); i >= 0 {
+		return &s.Boxes[i]
+	}
+	return nil
+}
+
 // Entry is the entry of the box uid, filed where the shard holds none and has
 // room ([ErrBoxMeterShardFull] where it has none even once the gone boxes are
-// folded early).
+// folded early). The pointer holds until the shard's boxes next change.
 func (s *BoxMeterShard) Entry(uid string) (*BoxMeterEntry, error) {
-	if i := slices.IndexFunc(s.Boxes, func(b BoxMeterEntry) bool { return b.UID == uid }); i >= 0 {
-		return &s.Boxes[i], nil
+	if e := s.Find(uid); e != nil {
+		return e, nil
 	}
 	if len(s.Boxes) >= MaxBoxMeterBoxes {
 		s.foldGone(func(BoxMeterEntry) bool { return true })
