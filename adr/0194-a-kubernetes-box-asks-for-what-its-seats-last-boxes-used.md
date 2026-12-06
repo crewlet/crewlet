@@ -10,6 +10,7 @@
   - `internal/sandbox.TestABoxTheKernelEndedForItsMemoryIsLostToItsMemory`
   - `internal/sandbox.TestABoxTheKernelEndedForItsMemoryIsKeptByAnEngineThatDidNotMakeIt`
   - `internal/sandbox.TestALearnedSizeTheClusterDoesNotGrantIsAskedForAtTheDefault`
+  - `internal/sandbox.TestASeatWhoseLearnedSizeWasNotGrantedStartsAtTheDefaultForAnHour`
   - `internal/sandbox.TestASeatsBoxesEndingAtOnceOnOneNodeEachCount`
   - `internal/sandbox.TestAUseDatedAheadOfTheFleetsClocksDoesNotCount`
   - `internal/sandbox.TestAReadingNearItsLargestIsKeptInWholeMiB`
@@ -97,8 +98,14 @@ default is not granted either, the run is held as before and its words name
 the learned size, why it was refused, and the default's refusal. A box that
 asked for the default is not asked for again. So a seat whose uses outgrew
 what the namespace or its nodes can grant, after a box the kernel ended at the
-ceiling for instance, still gets a box; while the larger uses are in its
-record, each of its boxes asks for them first.
+ceiling for instance, still gets a box. For an hour after such a refusal, the
+node starts that seat's boxes at the default without asking for the learned
+size: a refusal costs the start budget where no node takes the pod, and paying
+it on every box would hold each of the seat's runs ten minutes. After the hour,
+the learned size is asked for again, so room the cluster has since freed is
+used within the hour. The note is the node's alone, kept in its memory: another
+node, or the same one after a restart, asks for the learned size once before it
+falls back.
 
 **A box that reaches its memory ceiling says so.** The run's words name the
 ceiling (`providers.sandbox.kubernetes.ceiling`) and its size, on every read
@@ -136,8 +143,8 @@ unread, and a reading past the ceiling counts as the ceiling. The engine's
 account in the cluster is unchanged. A learned request the cluster does not
 grant is asked for once more at the default, so code that drives its own
 seat's request up (by reaching the ceiling on purpose, say) cannot keep the
-seat from a box; it costs that seat one refused request per box, or the start
-budget where no node takes the pod.
+seat from a box; it costs that seat one refused request, or the start budget
+where no node takes the pod, once an hour on each node.
 
 ## What this does not decide
 

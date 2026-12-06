@@ -114,6 +114,41 @@ func (g *gatedUses) readCount() int {
 	return g.reads
 }
 
+// A SEAT WHOSE LEARNED SIZE WAS NOT GRANTED STARTS AT THE DEFAULT FOR AN HOUR:
+// within the hour its boxes ask for the default without trying the learned
+// size, and once the hour has passed the learned size is asked for again.
+//
+// Mutation: ignore the note, keep it past the hour, or drop it before, and
+// this fails.
+func TestASeatWhoseLearnedSizeWasNotGrantedStartsAtTheDefaultForAnHour(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		floor, ceiling := KubeSize{CPUMillicores: 500, MemoryMiB: 1024}, KubeSize{CPUMillicores: 2000, MemoryMiB: 4096}
+		seat, other, ctx := uuid.New(), uuid.New(), t.Context()
+		uses := map[uuid.UUID]coord.SeatBoxUse{}
+		for _, s := range []uuid.UUID{seat, other} {
+			uses[s] = coord.SeatBoxUse{Seat: s, Boxes: []coord.BoxUse{{CPUMillicores: 1200, MemoryMiB: 3000, At: time.Now()}}}
+		}
+		k := &KubeBoxes{opts: KubeBoxesOptions{DefaultSize: floor, Ceiling: ceiling}, uses: &kubeUseMemory{uses: uses}}
+		learned := KubeSize{CPUMillicores: 1400, MemoryMiB: 3456}
+		if got := k.sizeFor(ctx, seat); got != learned {
+			t.Fatalf("the seat's box asks %+v, want its learned size", got)
+		}
+		k.noteUngranted(seat)
+		time.Sleep(kubeUngrantedFor - time.Second)
+		if got := k.sizeFor(ctx, seat); got != floor {
+			t.Errorf("the seat's box a second before the hour asks %+v, want the default", got)
+		}
+		if got := k.sizeFor(ctx, other); got != learned {
+			t.Errorf("another seat's box asks %+v, want its own learned size", got)
+		}
+		time.Sleep(time.Second)
+		if got := k.sizeFor(ctx, seat); got != learned {
+			t.Errorf("the seat's box once the hour has passed asks %+v, want its learned size again", got)
+		}
+	})
+}
+
 // A SEAT'S BOXES ENDING AT ONCE ON ONE NODE EACH COUNT: one box's keep of the
 // seat's record waits while another's reads and writes it, so neither
 // overwrites the other's use.

@@ -200,11 +200,13 @@ func TestABoxTheKernelEndedForItsMemorySaysItReachedItsCeiling(t *testing.T) {
 // A LEARNED SIZE THE CLUSTER DOES NOT GRANT IS ASKED FOR AT THE DEFAULT, once:
 // where a quota has no room for it, or no node takes its pod within the start
 // budget, the box starts at the default size and the ungranted pod is gone.
-// Where the default is not granted either, the run's words name both, and a
-// box that asked for the default is not asked for again.
+// The seat's next box on that node starts at the default with no attempt at
+// the learned size, though the cluster would now grant it, while another node
+// asks for it. Where the default is not granted either, the run's words name
+// both, and a box that asked for the default is not asked for again.
 //
 // Mutation: hold the run on the learned size, ask again for a box already at
-// the default, or keep the ungranted pod, and this fails.
+// the default, keep the ungranted pod, or note no refusal, and this fails.
 func TestALearnedSizeTheClusterDoesNotGrantIsAskedForAtTheDefault(t *testing.T) {
 	t.Parallel()
 	for name, arm := range map[string]func(t *testing.T, f *kubeFixture){
@@ -239,6 +241,17 @@ func TestALearnedSizeTheClusterDoesNotGrantIsAskedForAtTheDefault(t *testing.T) 
 			}
 			if pods := f.api.Pods(); len(pods) != 1 || pods[0] != box.ID() {
 				t.Errorf("the namespace holds pods %v, want the box's alone", pods)
+			}
+
+			f.mu.Lock()
+			f.start = nil
+			f.mu.Unlock()
+			f.api.RequestsMemoryMiB = 0
+			if cpu, memory := f.next(t, f.boxes, sandbox.Spec{Seat: seat.String()}); cpu != "500m" || memory != "1024Mi" {
+				t.Errorf("the seat's next box on this node requests %s and %s, want the default", cpu, memory)
+			}
+			if cpu, memory := f.next(t, f.engine(t), sandbox.Spec{Seat: seat.String()}); cpu != "1400m" || memory != "3456Mi" {
+				t.Errorf("the seat's box on another node requests %s and %s, want its learned size", cpu, memory)
 			}
 		})
 	}

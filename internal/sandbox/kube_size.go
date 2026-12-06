@@ -46,6 +46,11 @@ const (
 	// kubeUseAhead is how far past this node's clock a use may be dated and
 	// still count: two nodes' clocks differ by up to twice the assumed skew.
 	kubeUseAhead = 2 * objstore.AssumedClockSkew
+	// kubeUngrantedFor is how long a seat whose learned size the cluster did
+	// not grant starts at the default: it pays the refusal or the start budget
+	// once an hour rather than on every box, and a cluster that freed room is
+	// asked again within the hour.
+	kubeUngrantedFor = time.Hour
 )
 
 // kubeUseCounts reports whether a use dated at sizes a box at now: within the
@@ -117,10 +122,11 @@ func mostOf(a, b coord.BoxUse) coord.BoxUse {
 	return coord.BoxUse{CPUMillicores: max(a.CPUMillicores, b.CPUMillicores), MemoryMiB: max(a.MemoryMiB, b.MemoryMiB)}
 }
 
-// sizeFor is what seat's next box asks for; the default for no seat, and
-// where the store does not answer, which costs the box its learned size only.
+// sizeFor is what seat's next box asks for; the default for no seat, for a
+// seat whose learned size was lately not granted, and where the store does
+// not answer, which costs the box its learned size only.
 func (k *KubeBoxes) sizeFor(ctx context.Context, seat uuid.UUID) KubeSize {
-	if seat == uuid.Nil {
+	if seat == uuid.Nil || k.ungrantedLately(seat) {
 		return k.opts.DefaultSize
 	}
 	kept, found, err := k.uses.SeatBoxUse(ctx, seat)
@@ -132,6 +138,29 @@ func (k *KubeBoxes) sizeFor(ctx context.Context, seat uuid.UUID) KubeSize {
 		return k.opts.DefaultSize
 	}
 	return kubeSize(kept.Boxes, time.Now(), k.opts.DefaultSize, k.opts.Ceiling)
+}
+
+// noteUngranted starts seat's boxes at the default for [kubeUngrantedFor].
+func (k *KubeBoxes) noteUngranted(seat uuid.UUID) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.ungranted == nil {
+		k.ungranted = map[uuid.UUID]time.Time{}
+	}
+	k.ungranted[seat] = time.Now()
+}
+
+// ungrantedLately reports whether seat's learned size was not granted within
+// [kubeUngrantedFor], and drops a note older than that.
+func (k *KubeBoxes) ungrantedLately(seat uuid.UUID) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	at, ok := k.ungranted[seat]
+	if ok && time.Since(at) >= kubeUngrantedFor {
+		delete(k.ungranted, seat)
+		return false
+	}
+	return ok
 }
 
 // saw keeps the most a running box's helper has said it used.

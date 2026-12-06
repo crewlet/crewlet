@@ -135,6 +135,9 @@ type KubeBoxes struct {
 	remotes map[string]kubeRemote
 	// keeping is each seat's lock on its record ([KubeBoxes.lockSeat]).
 	keeping map[uuid.UUID]chan struct{}
+	// ungranted is when each seat's learned size was last not granted
+	// ([KubeBoxes.noteUngranted]).
+	ungranted map[uuid.UUID]time.Time
 
 	// boxURL is where a pod's helper is reached; a test points it at its own
 	// listener. startBudget is [kubeStartBudget], a field for a test.
@@ -191,7 +194,8 @@ func NewKubeBoxes(opts KubeBoxesOptions) (*KubeBoxes, error) {
 // its helper, and reaches the box over the protocol. A pod that does not come
 // up is removed. A learned size the cluster does not grant is asked for once
 // more at the default size, so a seat whose uses outgrew the namespace or its
-// nodes still gets a box.
+// nodes still gets a box, and the seat's boxes start at the default for
+// [kubeUngrantedFor].
 func (k *KubeBoxes) Create(ctx context.Context, spec Spec) (Sandbox, error) {
 	if spec.Placement != Kubernetes {
 		return nil, fmt.Errorf("sandbox: the kubernetes backend makes boxes in the %q cell, not %q",
@@ -209,7 +213,8 @@ func (k *KubeBoxes) Create(ctx context.Context, spec Spec) (Sandbox, error) {
 	}
 	log.WarnContext(ctx, "kubernetes_box_size_not_granted", "seat", seat.String(),
 		"cpu_millicores", size.CPUMillicores, "memory_mib", size.MemoryMiB, "error", err.Error(),
-		"detail", "the box is asked for once more at the default size")
+		"detail", "the box is asked for once more at the default size, and the seat's boxes start at it for an hour")
+	k.noteUngranted(seat)
 	box, err = k.start(ctx, spec, seat, k.opts.DefaultSize)
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: the cluster did not grant the box at its seat's learned size of %dm CPU "+
