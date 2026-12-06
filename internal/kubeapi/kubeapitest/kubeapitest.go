@@ -38,6 +38,7 @@ type Server struct {
 
 	mu         sync.Mutex
 	expire     int
+	watches    int
 	noSecrets  bool
 	rv         int
 	pods       map[string]*kubeapi.Pod
@@ -138,6 +139,13 @@ func (s *Server) ExpireWatches(n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expire = n
+}
+
+// Watches is how many watches the server was asked for.
+func (s *Server) Watches() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.watches
 }
 
 // RefuseSecrets refuses every Secret create, as RBAC refuses one.
@@ -348,6 +356,7 @@ func (s *Server) watchPod(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Query().Get("fieldSelector"), "metadata.name=")
 	sent, _ := strconv.Atoi(r.URL.Query().Get("resourceVersion"))
 	s.mu.Lock()
+	s.watches++
 	expired := s.expire > 0
 	if expired {
 		s.expire--

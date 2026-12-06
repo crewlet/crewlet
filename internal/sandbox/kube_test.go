@@ -433,6 +433,9 @@ func TestAStartThatGoesWrongIsHeldOrRefusedAndLeavesNoPod(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Create = %v, want the ready pod found on the read after the watch expired", err)
 		}
+		if n := f.api.Watches(); n != 1 {
+			t.Errorf("the start watched %d times, want once: the read after the expired watch found the pod ready", n)
+		}
 		if err := box.Close(t.Context()); err != nil {
 			t.Fatalf("Close: %v", err)
 		}
