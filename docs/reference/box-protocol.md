@@ -64,7 +64,7 @@ A service that cannot make a box now (at its own capacity, or out of room) answe
 
 `state` is `running` or `paused`. `home` is `/home/user` in every box, the path a container box's home is at, so setup steps and images name one home whichever cell runs them; the engine refuses a box whose home is elsewhere.
 
-`GET /v1/boxes/{box}` may also carry `usage`, what the box has used so far, and only that route: `{"memory_peak_bytes": 3221225472, "cpu_peak_millicores": 1200}`, the most memory the box held and its busiest minute of CPU, each left out where it was not read. The field is optional and a service without it is answered as before. The engine reads it only from the helper in a `kubernetes` box (`crewlet box-serve`, which reads it from the box's own cgroup v2 files) and ignores it from any other service ([ADR-0194](../../adr/0194-a-kubernetes-box-asks-for-what-its-seats-last-boxes-used.md)).
+`GET /v1/boxes/{box}` may also carry `usage`, what the box has used so far, and only that route: `{"memory_peak_bytes": 3221225472, "cpu_peak_millicores": 1200}`, the most memory the box held at once less its inactive page cache (its working set) and its busiest minute of CPU, each left out where it was not read. The field is optional and a service without it is answered as before. The engine reads it only from the helper in a `kubernetes` box (`crewlet box-serve`, which reads it from the box's own cgroup files, v2's or else v1's) and ignores it from any other service ([ADR-0194](../../adr/0194-a-kubernetes-box-asks-for-what-its-seats-last-boxes-used.md)).
 
 ### Commands
 

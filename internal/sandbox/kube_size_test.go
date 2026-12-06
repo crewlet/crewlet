@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -193,5 +194,97 @@ func TestABoxTheKernelEndedForItsMemorySaysItReachedItsCeiling(t *testing.T) {
 	f.finalizers = nil
 	if _, memory := f.next(t, f.engine(t), sandbox.Spec{Seat: seat.String()}); memory != "4096Mi" {
 		t.Errorf("the seat's next box requests %s of memory, want the ceiling", memory)
+	}
+}
+
+// A LEARNED SIZE THE CLUSTER DOES NOT GRANT IS ASKED FOR AT THE DEFAULT, once:
+// where a quota has no room for it, or no node takes its pod within the start
+// budget, the box starts at the default size and the ungranted pod is gone.
+// Where the default is not granted either, the run's words name both, and a
+// box that asked for the default is not asked for again.
+//
+// Mutation: hold the run on the learned size, ask again for a box already at
+// the default, or keep the ungranted pod, and this fails.
+func TestALearnedSizeTheClusterDoesNotGrantIsAskedForAtTheDefault(t *testing.T) {
+	t.Parallel()
+	for name, arm := range map[string]func(t *testing.T, f *kubeFixture){
+		"a quota with no room for it": func(_ *testing.T, f *kubeFixture) { f.api.RequestsMemoryMiB = 2048 },
+		"no node that takes it": func(t *testing.T, f *kubeFixture) {
+			f.budget = 50 * time.Millisecond
+			f.start = func(pod kubeapi.Pod, secret kubeapi.Secret) {
+				if pod.Spec.Containers[0].Resources.Requests["memory"] == "1024Mi" {
+					f.serve(t, pod, secret)
+					return
+				}
+				f.api.SetPod(pod.Metadata.Name, func(p *kubeapi.Pod) {
+					p.Status.Conditions = []kubeapi.PodCondition{{Type: "PodScheduled", Status: "False"}}
+				})
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKube(t)
+			seat := uuid.New()
+			f.runBox(t, f.boxes, seat, 1200, 3000)
+			arm(t, f)
+			f.boxes = f.engine(t)
+			box, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-g",
+				Seat: seat.String()})
+			if err != nil {
+				t.Fatalf("Create = %v, want the box at the default size", err)
+			}
+			if cpu, memory := f.requested(t, box); cpu != "500m" || memory != "1024Mi" {
+				t.Errorf("the box requests %s and %s, want the default size", cpu, memory)
+			}
+			if pods := f.api.Pods(); len(pods) != 1 || pods[0] != box.ID() {
+				t.Errorf("the namespace holds pods %v, want the box's alone", pods)
+			}
+		})
+	}
+
+	f := newKube(t)
+	seat := uuid.New()
+	f.runBox(t, f.boxes, seat, 1200, 3000)
+	f.api.RequestsMemoryMiB = 512
+	_, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-h",
+		Seat: seat.String()})
+	if why, _ := sandbox.WhyOf(err); why != sandbox.WhyProviderUnavailable ||
+		!strings.Contains(err.Error(), "learned size of 1400m CPU and 3456 MiB") ||
+		!strings.Contains(err.Error(), "no room") {
+		t.Errorf("Create with no room for either size = %v (%s), want a wait naming the learned size", err, why)
+	}
+	_, err = f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-i",
+		Seat: uuid.NewString()})
+	if err == nil || strings.Contains(err.Error(), "learned size") {
+		t.Errorf("Create of a box at the default with no room = %v, want the wait for room alone", err)
+	}
+}
+
+// A BOX THE KERNEL ENDED FOR ITS MEMORY IS KEPT BY AN ENGINE THAT DID NOT MAKE
+// IT: a node that restarted finds the pod ended, its seat named on it, and
+// keeps the whole memory ceiling for that seat.
+//
+// Mutation: keep nothing for an ended pod this engine holds no remote of, and
+// this fails.
+func TestABoxTheKernelEndedForItsMemoryIsKeptByAnEngineThatDidNotMakeIt(t *testing.T) {
+	t.Parallel()
+	f := newKube(t)
+	ctx := t.Context()
+	seat := uuid.New()
+	box, err := f.boxes.Create(ctx, sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-k", Seat: seat.String()})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	f.api.SetPod(box.ID(), func(p *kubeapi.Pod) {
+		p.Status.Phase = kubeapi.PodFailed
+		p.Status.Containers = []kubeapi.ContainerStatus{{Name: "box", State: kubeapi.ContainerState{
+			Terminated: &kubeapi.ContainerTerminated{Reason: "OOMKilled", ExitCode: 137}}}}
+	})
+	if _, err := f.engine(t).Attach(ctx, box.ID()); !errors.Is(err, sandbox.ErrBoxOutOfMemory) {
+		t.Fatalf("Attach from a restarted engine = %v, want the box gone at its ceiling", err)
+	}
+	if kept, _, _ := f.uses.SeatBoxUse(ctx, seat); len(kept.Boxes) != 1 || kept.Boxes[0].MemoryMiB != 4096 {
+		t.Errorf("the seat keeps %+v, want the one box at its whole ceiling", kept.Boxes)
 	}
 }

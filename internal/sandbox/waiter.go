@@ -849,7 +849,7 @@ func (w *Waiter) forget(runs []PendingRun) {
 type pollState int
 
 const (
-	pollRunning       pollState = iota // not yet, or a transient error — retry next pass
+	pollRunning       pollState = iota // not yet, or a transient error: retry next pass
 	pollDone                           // the job finished
 	pollGone                           // the box could not be reached for the give-up window
 	pollLostJob                        // the job went with the engine that last saw it running

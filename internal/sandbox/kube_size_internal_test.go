@@ -1,9 +1,16 @@
 package sandbox
 
 import (
+	"context"
+	"math"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/boxproto"
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
@@ -44,4 +51,93 @@ func TestABoxsUseSizesItsSeatForAWeekAndTenBoxes(t *testing.T) {
 	if aged := kubeUsesAfter([]coord.BoxUse{heavy}, coord.BoxUse{MemoryMiB: 1, At: now.Add(2 * 24 * time.Hour)}); len(aged) != 1 {
 		t.Errorf("a box kept after the heavy one aged out keeps %d, want only itself", len(aged))
 	}
+}
+
+// A USE DATED AHEAD OF THE FLEET'S CLOCKS DOES NOT COUNT: a use stamped by a
+// node whose clock runs further ahead than two nodes' clocks may differ sizes
+// no box, and the seat's next write drops it.
+//
+// Mutation: count a use whatever its date ahead, and this fails.
+func TestAUseDatedAheadOfTheFleetsClocksDoesNotCount(t *testing.T) {
+	t.Parallel()
+	floor, ceiling := KubeSize{CPUMillicores: 500, MemoryMiB: 1024}, KubeSize{CPUMillicores: 2000, MemoryMiB: 4096}
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	skewed := coord.BoxUse{CPUMillicores: 1700, MemoryMiB: 3500, At: now.Add(kubeUseAhead + time.Minute)}
+	if got := kubeSize([]coord.BoxUse{skewed}, now, floor, ceiling); got != floor {
+		t.Errorf("a use dated past the fleet's skew sizes the next box as %+v, want the default", got)
+	}
+	ahead := coord.BoxUse{MemoryMiB: 2000, At: now.Add(time.Hour)}
+	if got := kubeSize([]coord.BoxUse{ahead}, now, floor, ceiling); got.MemoryMiB != 2304 {
+		t.Errorf("a use dated within the fleet's skew sizes the next box as %+v, want its memory", got)
+	}
+	if kept := kubeUsesAfter([]coord.BoxUse{skewed, ahead}, coord.BoxUse{MemoryMiB: 1, At: now}); len(kept) != 2 ||
+		kept[0] != ahead {
+		t.Errorf("the seat's next write keeps %+v, want the use within the skew and its own", kept)
+	}
+}
+
+// A READING NEAR ITS LARGEST IS KEPT IN WHOLE MIB: the conversion divides
+// before it rounds up, so no reading wraps to a negative size.
+//
+// Mutation: round up before dividing, and this fails.
+func TestAReadingNearItsLargestIsKeptInWholeMiB(t *testing.T) {
+	t.Parallel()
+	if got := kubeUseOf(&boxproto.Usage{MemoryPeakBytes: math.MaxInt64}).MemoryMiB; got != math.MaxInt64>>20+1 {
+		t.Errorf("the largest reading is kept as %d MiB, want %d", got, int64(math.MaxInt64>>20+1))
+	}
+	if got := kubeUseOf(&boxproto.Usage{MemoryPeakBytes: 3<<20 + 1}).MemoryMiB; got != 4 {
+		t.Errorf("a reading a byte past 3 MiB is kept as %d MiB, want 4", got)
+	}
+}
+
+// gatedUses holds every read of a seat's record until release closes, and
+// counts the reads.
+type gatedUses struct {
+	KubeUses
+	release chan struct{}
+
+	mu    sync.Mutex
+	reads int
+}
+
+func (g *gatedUses) SeatBoxUse(ctx context.Context, seat uuid.UUID) (coord.SeatBoxUse, bool, error) {
+	g.mu.Lock()
+	g.reads++
+	g.mu.Unlock()
+	<-g.release
+	return g.KubeUses.SeatBoxUse(ctx, seat)
+}
+
+func (g *gatedUses) readCount() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.reads
+}
+
+// A SEAT'S BOXES ENDING AT ONCE ON ONE NODE EACH COUNT: one box's keep of the
+// seat's record waits while another's reads and writes it, so neither
+// overwrites the other's use.
+//
+// Mutation: keep a use without the seat's lock, and this fails.
+func TestASeatsBoxesEndingAtOnceOnOneNodeEachCount(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		store := &gatedUses{KubeUses: &kubeUseMemory{uses: map[uuid.UUID]coord.SeatBoxUse{}},
+			release: make(chan struct{})}
+		k := &KubeBoxes{uses: store}
+		seat, ctx := uuid.New(), t.Context()
+		var ended sync.WaitGroup
+		for _, memory := range []int64{1000, 2000} {
+			ended.Go(func() { k.keepUse(ctx, seat, coord.BoxUse{MemoryMiB: memory}) })
+		}
+		synctest.Wait()
+		if n := store.readCount(); n != 1 {
+			t.Fatalf("%d keeps read the seat's record at once, want one while the other waits", n)
+		}
+		close(store.release)
+		ended.Wait()
+		if kept, _, _ := store.SeatBoxUse(ctx, seat); len(kept.Boxes) != 2 {
+			t.Errorf("the seat keeps %+v, want both boxes", kept.Boxes)
+		}
+	})
 }

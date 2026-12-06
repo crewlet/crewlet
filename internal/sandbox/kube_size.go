@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/boxproto"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/objstore"
 )
 
 // A KUBERNETES BOX ASKS FOR WHAT ITS SEAT'S BOXES USED (ADR-0194). Its helper
@@ -42,13 +43,22 @@ const (
 	// kubeUseReadBudget bounds the read of a box's use as it is killed: its
 	// helper answers at once, and a kill waits for no more than this.
 	kubeUseReadBudget = 5 * time.Second
+	// kubeUseAhead is how far past this node's clock a use may be dated and
+	// still count: two nodes' clocks differ by up to twice the assumed skew.
+	kubeUseAhead = 2 * objstore.AssumedClockSkew
 )
+
+// kubeUseCounts reports whether a use dated at sizes a box at now: within the
+// horizon, and not dated further ahead than two nodes' clocks differ.
+func kubeUseCounts(at, now time.Time) bool {
+	return now.Sub(at) <= kubeUseHorizon && at.Sub(now) <= kubeUseAhead
+}
 
 // kubeSize is the size a seat's next box asks for, from its kept uses at now.
 func kubeSize(uses []coord.BoxUse, now time.Time, floor, ceiling KubeSize) KubeSize {
 	var cpu, memory int64
 	for _, b := range uses {
-		if now.Sub(b.At) <= kubeUseHorizon {
+		if kubeUseCounts(b.At, now) {
 			cpu, memory = max(cpu, b.CPUMillicores), max(memory, b.MemoryMiB)
 		}
 	}
@@ -70,12 +80,12 @@ func kubeGrown(used int64, step, floor, ceiling int) int {
 	return int(min(max(need, int64(floor)), int64(ceiling)))
 }
 
-// kubeUsesAfter is a seat's kept uses with box's added: those past the
-// horizon dropped, the newest [coord.MaxSeatBoxUses] kept.
+// kubeUsesAfter is a seat's kept uses with box's added: those that no longer
+// count dropped, the newest [coord.MaxSeatBoxUses] kept.
 func kubeUsesAfter(kept []coord.BoxUse, box coord.BoxUse) []coord.BoxUse {
 	out := make([]coord.BoxUse, 0, len(kept)+1)
 	for _, b := range kept {
-		if box.At.Sub(b.At) <= kubeUseHorizon {
+		if kubeUseCounts(b.At, box.At) {
 			out = append(out, b)
 		}
 	}
@@ -91,7 +101,10 @@ func kubeUseOf(u *boxproto.Usage) coord.BoxUse {
 	}
 	var out coord.BoxUse
 	if u.MemoryPeakBytes > 0 {
-		out.MemoryMiB = (u.MemoryPeakBytes + 1<<20 - 1) >> 20
+		out.MemoryMiB = u.MemoryPeakBytes / (1 << 20)
+		if u.MemoryPeakBytes%(1<<20) != 0 {
+			out.MemoryMiB++
+		}
 	}
 	if u.CPUPeakMillicores > 0 {
 		out.CPUMillicores = u.CPUPeakMillicores
@@ -138,14 +151,45 @@ func (k *KubeBoxes) keepUse(ctx context.Context, seat uuid.UUID, used coord.BoxU
 	if seat == uuid.Nil || (used.CPUMillicores == 0 && used.MemoryMiB == 0) {
 		return
 	}
-	used.At = time.Now().UTC()
-	kept, _, err := k.uses.SeatBoxUse(ctx, seat)
-	if err == nil {
-		err = k.uses.PutSeatBoxUse(ctx, coord.SeatBoxUse{Seat: seat, Boxes: kubeUsesAfter(kept.Boxes, used)})
-	}
-	if err != nil {
+	if err := k.appendUse(ctx, seat, used); err != nil {
 		log.WarnContext(ctx, "kubernetes_box_use_unkept", "seat", seat.String(), "error", err.Error(),
 			"detail", "the seat's next box asks for its last size")
+	}
+}
+
+// appendUse adds used to seat's record, under the seat's lock.
+func (k *KubeBoxes) appendUse(ctx context.Context, seat uuid.UUID, used coord.BoxUse) error {
+	unlock, held := k.lockSeat(ctx, seat)
+	if !held {
+		return ctx.Err()
+	}
+	defer unlock()
+	used.At = time.Now().UTC()
+	kept, _, err := k.uses.SeatBoxUse(ctx, seat)
+	if err != nil {
+		return err
+	}
+	return k.uses.PutSeatBoxUse(ctx, coord.SeatBoxUse{Seat: seat, Boxes: kubeUsesAfter(kept.Boxes, used)})
+}
+
+// lockSeat holds seat's record for one keep, so two boxes of the seat ending
+// on this node at once both count; false where ctx ended first.
+func (k *KubeBoxes) lockSeat(ctx context.Context, seat uuid.UUID) (unlock func(), held bool) {
+	k.mu.Lock()
+	if k.keeping == nil {
+		k.keeping = map[uuid.UUID]chan struct{}{}
+	}
+	lock, ok := k.keeping[seat]
+	if !ok {
+		lock = make(chan struct{}, 1)
+		k.keeping[seat] = lock
+	}
+	k.mu.Unlock()
+	select {
+	case lock <- struct{}{}:
+		return func() { <-lock }, true
+	case <-ctx.Done():
+		return nil, false
 	}
 }
 

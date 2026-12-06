@@ -133,6 +133,8 @@ type KubeBoxes struct {
 
 	mu      sync.Mutex
 	remotes map[string]kubeRemote
+	// keeping is each seat's lock on its record ([KubeBoxes.lockSeat]).
+	keeping map[uuid.UUID]chan struct{}
 
 	// boxURL is where a pod's helper is reached; a test points it at its own
 	// listener. startBudget is [kubeStartBudget], a field for a test.
@@ -185,9 +187,12 @@ func NewKubeBoxes(opts KubeBoxesOptions) (*KubeBoxes, error) {
 	}, nil
 }
 
-// Create starts a pod for spec's run or check, waits for its helper, and
-// reaches the box over the protocol. A pod that does not come up is removed.
-func (k *KubeBoxes) Create(ctx context.Context, spec Spec) (_ Sandbox, err error) {
+// Create starts a pod for spec's run or check, sized for its seat, waits for
+// its helper, and reaches the box over the protocol. A pod that does not come
+// up is removed. A learned size the cluster does not grant is asked for once
+// more at the default size, so a seat whose uses outgrew the namespace or its
+// nodes still gets a box.
+func (k *KubeBoxes) Create(ctx context.Context, spec Spec) (Sandbox, error) {
 	if spec.Placement != Kubernetes {
 		return nil, fmt.Errorf("sandbox: the kubernetes backend makes boxes in the %q cell, not %q",
 			Kubernetes, spec.Placement)
@@ -195,6 +200,26 @@ func (k *KubeBoxes) Create(ctx context.Context, spec Spec) (_ Sandbox, err error
 	if refused := refuseHostLogin(spec, "a kubernetes box"); refused != nil {
 		return nil, refused
 	}
+	seat := kubeSeat(spec)
+	size := k.sizeFor(ctx, seat)
+	box, err := k.start(ctx, spec, seat, size)
+	var refused notGranted
+	if err == nil || size == k.opts.DefaultSize || !errors.As(err, &refused) {
+		return box, err
+	}
+	log.WarnContext(ctx, "kubernetes_box_size_not_granted", "seat", seat.String(),
+		"cpu_millicores", size.CPUMillicores, "memory_mib", size.MemoryMiB, "error", err.Error(),
+		"detail", "the box is asked for once more at the default size")
+	box, err = k.start(ctx, spec, seat, k.opts.DefaultSize)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: the cluster did not grant the box at its seat's learned size of %dm CPU "+
+			"and %d MiB (%v), and at the default size: %w", size.CPUMillicores, size.MemoryMiB, refused.err, err)
+	}
+	return box, nil
+}
+
+// start makes one box for spec at size, as [KubeBoxes.Create] says.
+func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size KubeSize) (_ Sandbox, err error) {
 	name, token, err := kubeBoxSecrets()
 	if err != nil {
 		return nil, err
@@ -207,8 +232,7 @@ func (k *KubeBoxes) Create(ctx context.Context, spec Spec) (_ Sandbox, err error
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: encoding the box: %w", err)
 	}
-	seat := kubeSeat(spec)
-	made, err := k.api.CreatePod(ctx, k.opts.Namespace, k.pod(name, spec, seat, k.sizeFor(ctx, seat)))
+	made, err := k.api.CreatePod(ctx, k.opts.Namespace, k.pod(name, spec, seat, size))
 	if err != nil {
 		return nil, k.createRefusal(ctx, err)
 	}
@@ -478,8 +502,12 @@ func (k *KubeBoxes) awaitReady(ctx context.Context, pod *kubeapi.Pod) (*kubeapi.
 		case cancelledBy(ctx):
 			return nil, ctx.Err()
 		case bounded.Err() != nil:
-			return nil, Because(WhyProviderUnavailable, fmt.Errorf("sandbox: the box's pod was not ready within %s (%s)",
+			late := Because(WhyProviderUnavailable, fmt.Errorf("sandbox: the box's pod was not ready within %s (%s)",
 				k.startBudget, podWaitSaid(last)))
+			if podUnscheduled(last) {
+				return nil, notGranted{late}
+			}
+			return nil, late
 		case kubeapi.IsReason(err, kubeapi.ReasonExpired) || kubeapi.IsReason(err, kubeapi.ReasonGone):
 			// The watch's version is too old: read the pod again, and decide
 			// on what it says before watching from there.
@@ -593,6 +621,14 @@ func kubeQuantities(s KubeSize) map[string]string {
 	return map[string]string{"cpu": strconv.Itoa(s.CPUMillicores) + "m", "memory": strconv.Itoa(s.MemoryMiB) + "Mi"}
 }
 
+// notGranted is a box the cluster did not grant at the size it asked for: a
+// quota with no room for it, or no node that took its pod within the start
+// budget.
+type notGranted struct{ err error }
+
+func (e notGranted) Error() string { return e.err.Error() }
+func (e notGranted) Unwrap() error { return e.err }
+
 // createRefusal classes a refused pod create. A quota with no room holds the
 // run until a box ends; a reached ceiling holds it too, naming the ceiling,
 // since the operator opens the quota again once the ceiling moves.
@@ -604,8 +640,8 @@ func (k *KubeBoxes) createRefusal(ctx context.Context, err error) error {
 		return Because(WhyProviderUnavailable, fmt.Errorf("sandbox: the company's box ceiling is reached (%s): "+
 			"no box starts until it moves", reached))
 	}
-	return Because(WhyProviderUnavailable, fmt.Errorf("sandbox: the boxes namespace %s has no room for another "+
-		"box now: the run waits for a box to end", k.opts.Namespace))
+	return notGranted{Because(WhyProviderUnavailable, fmt.Errorf("sandbox: the boxes namespace %s has no room for "+
+		"another box now: the run waits for a box to end", k.opts.Namespace))}
 }
 
 // kubeLimits is the operator's ConfigMap of the namespace's ceilings.
@@ -760,12 +796,20 @@ func podWaitSaid(p *kubeapi.Pod) string {
 			return "its container waits: " + kubeWord(w.Reason)
 		}
 	}
-	for _, c := range p.Status.Conditions {
-		if c.Type == "PodScheduled" && c.Status != "True" {
-			return "no node took it"
-		}
+	if podUnscheduled(p) {
+		return "no node took it"
 	}
 	return "phase " + kubeWord(p.Status.Phase)
+}
+
+// podUnscheduled reports whether the scheduler has said no node takes p.
+func podUnscheduled(p *kubeapi.Pod) bool {
+	for _, c := range p.Status.Conditions {
+		if c.Type == "PodScheduled" && c.Status != "True" {
+			return true
+		}
+	}
+	return false
 }
 
 // kubeBoxSecrets are a new box's name and the token its helper knows the
