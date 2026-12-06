@@ -9,7 +9,7 @@
   - `internal/sandbox.TestAPodThatCannotStartIsRefusedAndRemoved`
   - `internal/sandbox.TestAStartThatGoesWrongIsHeldOrRefusedAndLeavesNoPod`
   - `internal/sandbox.TestAnotherNodesPodAndAnotherPodsCertificateAreRefused`
-  - `internal/sandbox.TestABoxPodCarriesItsFinalizersAndIsGoneWhileTheyHoldIt`
+  - `internal/sandbox.TestABoxPodCarriesNoFinalizerAndGoesAtOnce`
   - `internal/sandbox.TestABoxWhoseHomeIsFixedHasItThereAndIsTheOnlyOne`
   - `internal/boxserve.TestTheHelperAnswersForItsOneBoxToTheEngineAlone`
   - `internal/boxserve.TestTheBoxEndsWhenItsEngineStopsTouchingIt`
@@ -55,9 +55,9 @@ lease is housekeeping: the box's own code runs as the helper's user and could
 keep it alive, so the hard bounds are `activeDeadlineSeconds`, from the block's
 `max_run_seconds`, and the quota. A pod that ended for any reason (its
 deadline, its helper's exit, an eviction, a deletion) is a box that is gone,
-and the engine deletes it when it sees it. The engine sets the block's
-`finalizers` on every box pod and removes none: their owner (a usage meter,
-say) releases the pod once it has read it. Pause stops the box's processes
+and the engine deletes it when it sees it, once it has counted the box to its
+end ([ADR-0197](0197-the-fleet-counts-every-kubernetes-box-once.md)), so a box
+pod carries no finalizer and a deleted one goes at once. Pause stops the box's processes
 inside its pod, which keeps its room.
 
 **A box is limited to the block's ceiling and asks for at least its default
@@ -87,8 +87,8 @@ build, for a handful of calls on three kinds that the API server documents and
 keeps stable.
 
 Renewing a lease on the pod rather than through the helper would need `patch`
-of pods, which would also let an engine drop a finalizer another party relies
-on.
+of pods, which would also let an engine change the labels and annotations the
+fleet reads its boxes by.
 
 ## What this does not decide
 

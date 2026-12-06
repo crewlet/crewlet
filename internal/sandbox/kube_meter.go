@@ -13,20 +13,12 @@ import (
 )
 
 // THE BOXES ARE COUNTED ONCE, BY THE FLEET (ADR-0197). One node at a time (the
-// engine's box-meter duty) reads every box pod in the namespace, whichever
-// node made it, and the cluster's resource metrics for them every
-// [KubeMeterInterval], and raises each box's figures in the box meter's
-// shards ([coord.BoxMeters]):
-//
-//   - box time from the pod's own record: from its start to its end once it
-//     ended, to its deletion once deleted, else to the API server's time;
-//   - CPU and memory above the default size from each resource metrics
-//     sample, charged once per sample over at most the sample's window, so a
-//     stretch with no sample is not charged.
-//
-// The node that ends a box counts its pod to its end before deleting it. A
-// figure is only ever raised, so a pass run twice, on a restarted node or on
-// two nodes while the duty moves, counts nothing twice. Nothing a box's helper
+// box-meter duty) reads every box pod in the namespace and their resource
+// metrics every [KubeMeterInterval], and raises each box's figures in the box
+// meter's shards ([coord.BoxMeters]): box time from the pod's own record, and
+// CPU and memory above the default size once per metrics sample. The node
+// that ends a box counts it before deleting its pod. A figure is only ever
+// raised, so a pass run twice counts nothing twice; nothing a box's helper
 // says is counted.
 
 // KubeMeterInterval is how often the box meter reads the boxes: the resource

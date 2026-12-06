@@ -133,7 +133,6 @@ providers:
     #   default_size: {cpu_millicores: 500, memory_mib: 1024}   # the least a box requests
     #   ceiling: {cpu_millicores: 2000, memory_mib: 4096}       # what every box is limited to
     #   max_run_seconds: 21600          # every box pod's hard time limit, at least 600
-    #   finalizers: [meter.example.com/usage]   # set on every box pod; their owner removes them
     #   chromium_sandbox: ""            # required (empty) or waived: Chromium's own sandbox
     #                                   #   in a browser seat's kubernetes box (below)
 
@@ -409,7 +408,7 @@ The `remote:` backend runs each box on a **box service**: any service that answe
 
 The `kubernetes:` backend runs each box as a pod the engine starts itself, in the namespace the block names, through the API server of the cluster the engine runs in ([ADR-0192](../../adr/0192-an-engine-on-kubernetes-starts-its-boxes-as-pods-itself-and-drives-them-over-the-box-protocol.md)). It calls the API with plain HTTPS and the token Kubernetes projects into the engine's pod, read again for every call, and never execs into a pod. The pod's one container runs `crewlet box-serve` from the box image, which serves the [remote box protocol](../reference/box-protocol.md) for the one box its pod was made for; the engine drives it as it drives a remote box, by the node that launched it.
 
-- **The engine's account manages the boxes namespace alone.** It needs to create, read, list, watch and delete pods there, to create and read Secrets there (each goes with its pod), and to read the ConfigMap `crewlet-box-limits`. Nothing else: no `exec`, no `patch` of a pod, no other namespace. A cluster operator that renders this block grants exactly that.
+- **The engine's account manages the boxes namespace alone.** It needs to create, read, list, watch and delete pods there, to create and read Secrets there (each goes with its pod), to read the ConfigMap `crewlet-box-limits`, and to get and list the pods' resource metrics (`pods.metrics.k8s.io`) there. Nothing else: no `exec`, no `patch` of a pod, no other namespace. A cluster operator that renders this block grants exactly that.
 - **The run's secrets ride the box's Secret.** The box's environment (the credential its harness signs in with among it), the token its helper knows the engine by and the helper's TLS key are one Secret per box, owned by its pod, so it is removed with it; the pod's spec holds none of them. The engine trusts the helper's own certificate alone.
 - **A box pod is locked down.** It runs as a non-root user under the RuntimeClass, with no service account token, no host namespaces, no privilege escalation, every capability dropped, a read-only root filesystem and the default seccomp profile. Its writable directories are its home (`/home/user`), `/tmp` and the helper's own state, each empty when the pod starts.
 - **Its home is `/home/user`**, as a remote or container box's is.
@@ -419,13 +418,30 @@ The `kubernetes:` backend runs each box as a pod the engine starts itself, in th
 - **The pod names its seat.** Every box pod made for a seat's run carries the seat's agent id as the annotation `crewlet.ai/box-seat`, and nothing else of the seat, so a node that restarted or applied a new configuration attributes a box it finds to its seat. A check's box carries none.
 - **A box that reaches its memory ceiling says so.** A box the kernel ends for its memory (`OOMKilled`) is gone, its run's words say it reached its memory ceiling (`providers.sandbox.kubernetes.ceiling`) and name the size, and its job is lost as `box_out_of_memory`. Its seat's next box requests the whole memory ceiling; raise the ceiling when a seat's work needs more.
 - **A box ends when nobody drives it, and at its hard limit.** Its helper holds the protocol's two leases (the host grace plus a minute while running, the pause TTL on top while paused) and ends its box and its pod past them, so a node that leaves for good leaves nothing behind for long. The lease is housekeeping, not a bound on the box's own code, which runs as the helper's user: the hard bounds are `activeDeadlineSeconds`, which every box pod carries from `max_run_seconds`, paused or not, and the namespace's quota. A pod that ended for any reason, or is being deleted, is a box that is gone: the engine deletes it when it sees it ended, and the run carries on as for any lost box.
-- **Finalizers are another party's.** The engine sets `finalizers` on every box pod it creates and removes none: a party in the cluster that must read every box before it goes (a usage meter, say) removes its own, and until it does a deleted pod stays deleting, with its Secret. Without that party running, box pods never finish deleting, so name a finalizer only where its owner runs.
+- **The fleet counts every box once** ([Counting what the boxes use](#counting-what-the-boxes-use)), so a box pod carries no finalizer: the node that ends a box counts its pod to its end before deleting it, and a deleted pod goes at once with its Secret.
 - **A full namespace holds the run.** When the boxes namespace's quota has no room, the launch waits as for a provider that did not answer, until a box ends. Where the quota is closed because a ceiling the cluster's operator keeps is reached, the run waits the same way and says which ceiling, from `crewlet-box-limits`. A pod that cannot start as written (an image name the runtime refuses, or a container it could not start) is refused at once and removed; one no node takes or whose image does not arrive is given up after ten minutes.
 - **A harness signs in with a key**, as in a remote box: a login this host keeps never leaves it.
 - **The box reaches the engine at the fleet's published addresses**, as a remote box does: `CREWLET_MCP_BRIDGE_URL`, `CREWLET_SANDBOX_OTEL_RECEIVER_URL` and `CREWLET_BOX_GIT_URL` must name addresses the boxes' pods route to, never this host's loopback.
 - **A seat's MCP servers in the box**: a stdio server's command comes from the box image or a setup step, and an HTTP server on this host's loopback is unreachable from the box.
 - **A seat's browser runs in its box** as in a container box ([A seat's browser](#a-seats-browser)): the box image carries Node.js, its npm and a Chromium, the launch reads the pod's own network rather than checking the box's, and `kubernetes.chromium_sandbox` keeps or waives Chromium's own sandbox. Its helper is written and run over the box protocol, and its screen and a person's hold travel the bridge, so it needs no port or network policy of its own ([ADR-0196](../../adr/0196-a-seats-browser-runs-in-a-kubernetes-box-judged-by-its-pods-own-network.md)).
 - **A code check runs in a kubernetes box too** ([ADR-0195](../../adr/0195-gitlet-checks-run-in-kubernetes-boxes-too.md)): on a company hosting code whose `default_run_in` is `kubernetes`, or that sets no `providers.sandbox.local.image`, each Gitlet check is a pod of this block at `default_size`, since a check's box belongs to no seat, made by the Gitlet node that claimed it and driven as any box here. The image then also holds git 2.40 or newer and whatever the checks build with, `max_run_seconds` must outlast a check's longest timeout plus the ten minutes its box may take to be made and two to read its ending, and a full namespace leaves the check queued rather than failing it ([Check boxes](#check-boxes)).
+
+### Counting what the boxes use
+
+The company's kubernetes boxes are counted by one node at a time, the `box-meter` [singleton duty](seat-ownership.md#singleton-duties), into three meters on the [usage totals](../guides/operate.md#usage-totals) ([ADR-0197](../../adr/0197-the-fleet-counts-every-kubernetes-box-once.md)):
+
+| Meter | Counts |
+|---|---|
+| `box_seconds` | The time box pods ran, from each pod's start to its end as its record states it. |
+| `box_cpu_above_default_millicore_seconds` | The CPU box pods used above `default_size`, in millicore-seconds. |
+| `box_memory_above_default_mib_seconds` | The memory box pods held above `default_size`, in MiB-seconds. |
+
+- **Every 15 seconds** the meter lists every box pod in the namespace, whichever node made it, at the API server's time, and reads the cluster's resource metrics API (`metrics.k8s.io`, as [metrics-server](https://github.com/kubernetes-sigs/metrics-server) serves it) for the namespace. The engine's account needs `get` and `list` on `pods.metrics.k8s.io` there.
+- **Box time is read off each pod's record**, so a pod that ran while no meter did, or across a restart or a move of the duty, is counted once and in full when a meter next reads it.
+- **CPU and memory are charged once per sample**, over the sample's window, above `default_size` and held to `ceiling`. No sample, no charge: where the cluster serves no pod metrics, or the account may not read them, CPU and memory stay still, box time goes on, and the engine logs `kubernetes_box_metrics_unavailable` once (and `kubernetes_box_metrics_available` once they return).
+- **Nothing a box reports about itself is counted.** Its helper's reading sizes its seat's next box and nothing else.
+- **A box is counted before its pod goes.** The node that ends a box counts its pod to its end first, and keeps an ended pod whose end it could not count until it can. A pod another party deletes between two passes loses at most one pass.
+- **The figures are kept per box in the coordination store** (the `box_meter` class, 32 shards that only grow), 1,792 boxes at once, live and those gone for less than five minutes. A shard with no room logs `kubernetes_box_meter_full`, and the box it could not file is not counted until one it files ends.
 
 ### Bring your own image
 
