@@ -95,3 +95,5 @@ Which cells a deployment allows: whatever renders the engine's configuration
 isolates a pod (its RuntimeClass, network policies and quota) is the cluster
 operator's. Learning a box's size from what its seat used, a browser in a
 kubernetes box and Gitlet's checks in this cell are later decisions.
+[ADR-0195](0195-gitlet-checks-run-in-kubernetes-boxes-too.md) has since
+decided Gitlet's checks: they run in this cell too.

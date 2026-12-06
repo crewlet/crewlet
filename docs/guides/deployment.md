@@ -1951,30 +1951,36 @@ The node that publishes also holds:
 
 Every Gitlet node runs the company's [checks](../concepts/gitlet.md#who-runs-a-check):
 each claims the queued attempts its repositories' git order ranks it first
-for, and a box of the company's sandbox catalogue runs each. A `container`
-check is a container on the Gitlet node's own machine, so **`gitlet.max_checks`**
-bounds how many run there at once:
+for, and a box of the company's sandbox catalogue runs each: a container on
+the Gitlet node's own machine, or a pod it makes in the `kubernetes` cell
+([Check boxes](../concepts/code-sandbox.md#check-boxes)). **`gitlet.max_checks`**
+bounds how many run there at once, in either cell:
 
 ```yaml
 gitlet:
   max_checks: 4      # unset: a quarter of the node's cores, at least one; 0: none
 ```
 
-- **Unset**, a node runs one container check for every four cores
+- **Unset**, a node runs one check for every four cores
   (GOMAXPROCS), and at least one: a check runs as many processes as it is let
   (`go test ./...`, `make -j`), so four cores a check leave the node's own git
   lanes (`max_processes`, a core a slot) three quarters of the machine, and a
   parallel build room to be parallel. A node whose checks are most of its work
   raises it; a node that should serve git and nothing else sets **`0`**, and
-  the fleet's other Gitlet nodes run its repositories' container checks two
-  seconds later, as the next of each repository's order.
+  the fleet's other Gitlet nodes run its repositories' checks two seconds
+  later, as the next of each repository's order. A pod runs on the cluster's
+  nodes rather than this one, but the node still polls and reads each, and the
+  namespace's quota holds a check whose pod finds no room.
 - **A node needs `CREWLET_BOX_GIT_URL`** to run any check: the public
   listener with `/box/git` on the end, where a check's box clones its commit,
   and whose `/box/gitlet` sibling a `checkout: none` check reads it at. A node
-  without it says `code_checks_not_run` once and runs none.
+  without it says `code_checks_not_run` once and runs none. Where checks run
+  in the `kubernetes` cell, a pod dials it as written, so it names an address
+  the pods route to; a loopback one claims no check
+  (`code_checks_cell_unconfigured`).
 - **`crewlet.code.checks.running` pinned at
   `gitlet.max_checks`** while [`code_checks_backlog`](../reference/alarms.md)
-  stands is a fleet whose container cells are too few for its checks: raise
+  stands is a fleet whose check slots are too few for its checks: raise
   `max_checks` where the cores allow it, or add a Gitlet node.
 
 ---
