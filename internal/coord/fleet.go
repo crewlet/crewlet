@@ -1705,6 +1705,7 @@ type Fleet interface {
 	WatchRuns
 	ConversationHolds
 	BoxReadings
+	BoxUses
 	Mailboxes
 	ObjectStores
 	TrashReaps

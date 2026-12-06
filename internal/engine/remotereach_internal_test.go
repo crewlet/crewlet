@@ -109,7 +109,7 @@ func TestARemoteOwnerWithoutAFleetTagRefusesTheBuild(t *testing.T) {
 		}
 	}
 	spec := &config.SandboxProvider{Remote: &config.RemoteSandbox{URL: "https://boxes.example.com", Token: "a-token"}}
-	_, err := buildSandboxProvider(spec, nil, config.PlacementRemote, nil, remoteBoxOwner(nil, "node-1"))
+	_, err := buildSandboxProvider(spec, nil, config.PlacementRemote, nil, remoteBoxOwner(nil, "node-1"), nil)
 	if err == nil || !strings.Contains(err.Error(), "secrets.keys") {
 		t.Fatalf("building the remote cell with no fleet tag = %v, want a refusal naming the keyring", err)
 	}

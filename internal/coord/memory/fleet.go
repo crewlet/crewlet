@@ -99,7 +99,9 @@ type Fleet struct {
 	sessionClaimRevision uint64
 	// boxReadings is each seat's box readings, by seat and cell.
 	boxReadings map[boxReadingKey]coord.BoxReading
-	mailboxes   map[uuid.UUID]coord.MailboxRecord
+	// boxUses is each seat's last boxes' use, by seat.
+	boxUses   map[uuid.UUID]coord.SeatBoxUse
+	mailboxes map[uuid.UUID]coord.MailboxRecord
 
 	// objectBackend is the fleet's recorded object backend, empty until a
 	// node records one, and objectCollection the collector's last report.
@@ -274,6 +276,7 @@ func NewFleet() *Fleet {
 		sessionClaims:     map[string]coord.SessionClaim{},
 		seen:              map[string]seenMark{},
 		boxReadings:       map[boxReadingKey]coord.BoxReading{},
+		boxUses:           map[uuid.UUID]coord.SeatBoxUse{},
 		mailboxes:         map[uuid.UUID]coord.MailboxRecord{},
 		pauses:            map[uuid.UUID]coord.SeatPause{},
 		uploads:           map[string]versioned{},

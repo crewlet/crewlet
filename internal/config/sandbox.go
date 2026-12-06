@@ -464,9 +464,9 @@ type KubernetesSandbox struct {
 	NodeSelector map[string]string      `yaml:"node_selector,omitempty" json:"node_selector,omitempty" desc:"Node labels every box pod is placed by."`
 	Tolerations  []KubernetesToleration `yaml:"tolerations,omitempty" json:"tolerations,omitempty" desc:"The taints of the box nodes every box pod tolerates."`
 
-	// DefaultSize is what every box requests; Ceiling is what every box is
-	// limited to.
-	DefaultSize BoxSize `yaml:"default_size" json:"default_size" desc:"What every box pod requests."`
+	// DefaultSize is the least a box requests, more where its seat's last
+	// boxes used more (ADR-0194); Ceiling is what every box is limited to.
+	DefaultSize BoxSize `yaml:"default_size" json:"default_size" desc:"The least a box pod requests: a seat's first box asks for this, a later one what the seat's last boxes used, up to the ceiling."`
 	Ceiling     BoxSize `yaml:"ceiling" json:"ceiling" desc:"What every box pod is limited to, at least its default size."`
 
 	// MaxRunSeconds is every box pod's hard time limit (its

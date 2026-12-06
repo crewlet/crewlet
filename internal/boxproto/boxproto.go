@@ -49,6 +49,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
 )
@@ -246,7 +247,25 @@ type Box struct {
 	Owner string `json:"owner"`
 	Turn  string `json:"turn,omitempty"`
 	Check string `json:"check,omitempty"`
+	// Usage is what the box has used so far, on [RouteBox] alone and only
+	// from a service that reads it; nil where it does not.
+	Usage *Usage `json:"usage,omitempty"`
 }
+
+// Usage is what one box has used of its resources since it was made, each
+// zero where the service could not read it.
+type Usage struct {
+	// MemoryPeakBytes is the most memory the box held at once.
+	MemoryPeakBytes int64 `json:"memory_peak_bytes,omitempty"`
+	// CPUPeakMillicores is the box's highest CPU use, averaged over each
+	// [UsageCPUWindow] it ran, in thousandths of a core.
+	CPUPeakMillicores int64 `json:"cpu_peak_millicores,omitempty"`
+}
+
+// UsageCPUWindow is the span a box's CPU use is averaged over: long enough
+// that a burst its limit absorbs does not read as the box's need, short
+// enough that a build's minutes of work does.
+const UsageCPUWindow = time.Minute
 
 // Home is every remote box's home, the path a container box's is mounted at,
 // so a setup step, an image and the docs name one home whichever cell a box

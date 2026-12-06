@@ -24,6 +24,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/kubeapi"
 )
 
@@ -66,6 +69,7 @@ const (
 	kubeLabelFor       = "crewlet.ai/box-for"
 	kubeAnnotateTurn   = "crewlet.ai/box-turn"
 	kubeAnnotateCheck  = "crewlet.ai/box-check"
+	kubeAnnotateSeat   = "crewlet.ai/box-seat"
 )
 
 // KubeLimitsConfigMap is the ConfigMap the operator writes the boxes
@@ -100,8 +104,12 @@ type KubeBoxesOptions struct {
 	// NodeSelector and Tolerations place the boxes on their node pool.
 	NodeSelector map[string]string
 	Tolerations  []kubeapi.Toleration
-	// DefaultSize is what a box requests, and Ceiling its limit.
+	// DefaultSize is the least a box requests, and Ceiling its limit and the
+	// most it requests ([KubeBoxes.sizeFor]).
 	DefaultSize, Ceiling KubeSize
+	// Uses keeps what each seat's boxes used; nil keeps it in this backend's
+	// memory.
+	Uses KubeUses
 	// MaxRunSeconds is the hard limit on a box pod's life.
 	MaxRunSeconds int
 	// Owner names the node that makes and drives a box, as for a remote box
@@ -121,6 +129,7 @@ type KubeBoxes struct {
 	opts  KubeBoxesOptions
 	api   *kubeapi.Client
 	owner string // the label value naming opts.Owner
+	uses  KubeUses
 
 	mu      sync.Mutex
 	remotes map[string]kubeRemote
@@ -131,10 +140,13 @@ type KubeBoxes struct {
 	startBudget time.Duration
 }
 
-// kubeRemote is the protocol client of one box pod, by the pod's uid.
+// kubeRemote is the protocol client of one box pod, by the pod's uid, with
+// the seat the box is sized for and the most its helper said it used.
 type kubeRemote struct {
 	uid    string
 	remote *BoxService
+	seat   uuid.UUID
+	used   coord.BoxUse
 }
 
 var _ Provider = (*KubeBoxes)(nil)
@@ -160,8 +172,12 @@ func NewKubeBoxes(opts KubeBoxesOptions) (*KubeBoxes, error) {
 		opts.HostGrace = DefaultHostGrace
 	}
 	sum := sha256.Sum256([]byte(opts.Owner))
+	uses := opts.Uses
+	if uses == nil {
+		uses = &kubeUseMemory{uses: map[uuid.UUID]coord.SeatBoxUse{}}
+	}
 	return &KubeBoxes{
-		opts: opts, api: opts.API, owner: hex.EncodeToString(sum[:16]), remotes: map[string]kubeRemote{},
+		opts: opts, api: opts.API, owner: hex.EncodeToString(sum[:16]), uses: uses, remotes: map[string]kubeRemote{},
 		boxURL: func(p *kubeapi.Pod) string {
 			return "https://" + net.JoinHostPort(p.Status.PodIP, strconv.Itoa(KubeBoxPort))
 		},
@@ -191,7 +207,8 @@ func (k *KubeBoxes) Create(ctx context.Context, spec Spec) (_ Sandbox, err error
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: encoding the box: %w", err)
 	}
-	made, err := k.api.CreatePod(ctx, k.opts.Namespace, k.pod(name, spec))
+	seat := kubeSeat(spec)
+	made, err := k.api.CreatePod(ctx, k.opts.Namespace, k.pod(name, spec, seat, k.sizeFor(ctx, seat)))
 	if err != nil {
 		return nil, k.createRefusal(ctx, err)
 	}
@@ -221,11 +238,12 @@ func (k *KubeBoxes) Create(ctx context.Context, spec Spec) (_ Sandbox, err error
 	if err != nil {
 		return nil, err
 	}
-	box, err := remote.Attach(ctx, name)
+	box, usage, err := remote.attach(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	return &kubeBox{remoteBox: box.(*remoteBox), boxes: k}, nil
+	k.saw(name, usage)
+	return &kubeBox{remoteBox: box, boxes: k}, nil
 }
 
 // Connect reaches a box by id, resuming it where it is paused.
@@ -241,24 +259,38 @@ func (k *KubeBoxes) Connect(ctx context.Context, sandboxID string) (Sandbox, err
 	return &kubeBox{remoteBox: box.(*remoteBox), boxes: k}, nil
 }
 
-// Attach reaches a box by id without resuming it.
+// Attach reaches a box by id without resuming it, keeping what its helper
+// says it has used: every poll of a running run attaches.
 func (k *KubeBoxes) Attach(ctx context.Context, sandboxID string) (Sandbox, error) {
 	remote, err := k.reach(ctx, sandboxID)
 	if err != nil {
 		return nil, err
 	}
-	box, err := remote.Attach(ctx, sandboxID)
+	box, usage, err := remote.attach(ctx, sandboxID)
 	if err != nil {
 		return nil, err
 	}
-	return &kubeBox{remoteBox: box.(*remoteBox), boxes: k}, nil
+	k.saw(sandboxID, usage)
+	return &kubeBox{remoteBox: box, boxes: k}, nil
 }
 
 // Kill deletes a box's pod without resuming it; its Secret goes with it. One
-// already gone is no error.
+// already gone is no error. What the box used, read once more, is kept for its
+// seat first.
 func (k *KubeBoxes) Kill(ctx context.Context, sandboxID string) error {
 	if !kubeBoxID.MatchString(sandboxID) {
 		return nil
+	}
+	k.mu.Lock()
+	held, ok := k.remotes[sandboxID]
+	k.mu.Unlock()
+	if ok && held.seat != uuid.Nil {
+		bounded, cancel := context.WithTimeout(ctx, kubeUseReadBudget)
+		if answer, err := held.remote.read(bounded, sandboxID); err == nil {
+			held.used = mostOf(held.used, kubeUseOf(answer.Usage))
+		}
+		cancel()
+		k.keepUse(ctx, held.seat, held.used)
 	}
 	k.forget(sandboxID)
 	if err := k.api.DeletePod(ctx, k.opts.Namespace, sandboxID, ""); err != nil {
@@ -333,8 +365,11 @@ func (k *KubeBoxes) reach(ctx context.Context, id string) (*BoxService, error) {
 	case pod.Metadata.Labels[kubeLabelOwner] != k.owner:
 		return nil, boxGone{errors.New("sandbox: the box's pod belongs to another node")}
 	case podEnded(pod):
-		k.remove(ctx, id, pod.Metadata.UID)
-		return nil, boxGone{fmt.Errorf("sandbox: the box's pod ended (%s)", podEndSaid(pod))}
+		k.ended(ctx, pod)
+		if podOutOfMemory(pod) {
+			return nil, outOfMemory{fmt.Errorf("sandbox: the box's pod ended: %s", k.podEndSaid(pod))}
+		}
+		return nil, boxGone{fmt.Errorf("sandbox: the box's pod ended (%s)", k.podEndSaid(pod))}
 	}
 	k.mu.Lock()
 	held, ok := k.remotes[id]
@@ -350,6 +385,28 @@ func (k *KubeBoxes) reach(ctx context.Context, id string) (*BoxService, error) {
 		return nil, kubeRefusal(ctx, "read the box's Secret", err)
 	}
 	return k.remoteFor(pod, string(secret.Data[KubeBoxToken]), secret.Data[KubeBoxCert])
+}
+
+// ended keeps what a box whose pod ended used, once, and deletes the pod.
+// The kernel ending it for its memory says it used all of its ceiling, which
+// is kept even where nothing was read of it before.
+func (k *KubeBoxes) ended(ctx context.Context, pod *kubeapi.Pod) {
+	id, uid := pod.Metadata.Name, pod.Metadata.UID
+	k.mu.Lock()
+	held, ok := k.remotes[id]
+	k.mu.Unlock()
+	whole := coord.BoxUse{MemoryMiB: int64(k.opts.Ceiling.MemoryMiB)}
+	switch {
+	case ok && held.uid == uid && podOutOfMemory(pod):
+		k.keepUse(ctx, held.seat, mostOf(held.used, whole))
+	case ok && held.uid == uid:
+		k.keepUse(ctx, held.seat, held.used)
+	case podOutOfMemory(pod) && pod.Metadata.DeletionTimestamp == nil:
+		// Not deleting yet, so no sight of it kept this before.
+		seat, _ := uuid.Parse(pod.Metadata.Annotations[kubeAnnotateSeat])
+		k.keepUse(ctx, seat, whole)
+	}
+	k.remove(ctx, id, uid)
 }
 
 // remoteFor is the protocol client of pod's helper, trusting its certificate
@@ -374,8 +431,9 @@ func (k *KubeBoxes) remoteFor(pod *kubeapi.Pod, token string, certPEM []byte) (*
 	if err != nil {
 		return nil, Because(WhyProviderUnavailable, err)
 	}
+	seat, _ := uuid.Parse(pod.Metadata.Annotations[kubeAnnotateSeat])
 	k.mu.Lock()
-	k.remotes[pod.Metadata.Name] = kubeRemote{uid: pod.Metadata.UID, remote: remote}
+	k.remotes[pod.Metadata.Name] = kubeRemote{uid: pod.Metadata.UID, remote: remote, seat: seat}
 	k.mu.Unlock()
 	return remote, nil
 }
@@ -414,7 +472,7 @@ func (k *KubeBoxes) awaitReady(ctx context.Context, pod *kubeapi.Pod) (*kubeapi.
 				"providers.sandbox.kubernetes", podStuck(last)))
 		case podEnded(last):
 			return nil, Because(WhyProviderUnavailable,
-				fmt.Errorf("sandbox: the box's pod ended before it was ready (%s)", podEndSaid(last)))
+				fmt.Errorf("sandbox: the box's pod ended before it was ready (%s)", k.podEndSaid(last)))
 		case kubeapi.IsNotFound(err):
 			return nil, Because(WhyProviderUnavailable, errors.New("sandbox: the box's pod was deleted before it was ready"))
 		case cancelledBy(ctx):
@@ -446,9 +504,9 @@ func (k *KubeBoxes) awaitReady(ctx context.Context, pod *kubeapi.Pod) (*kubeapi.
 	}
 }
 
-// pod is the box pod named name for spec, as docs/reference/box-pods.md in
-// the operator writes it.
-func (k *KubeBoxes) pod(name string, spec Spec) *kubeapi.Pod {
+// pod is the box pod named name for spec, sized size for seat, as
+// docs/reference/box-pods.md in the operator writes it.
+func (k *KubeBoxes) pod(name string, spec Spec, seat uuid.UUID, size KubeSize) *kubeapi.Pod {
 	yes, no := true, false
 	user := int64(KubeBoxUser)
 	deadline := int64(k.opts.MaxRunSeconds)
@@ -459,6 +517,9 @@ func (k *KubeBoxes) pod(name string, spec Spec) *kubeapi.Pod {
 		annotations[kubeAnnotateCheck] = spec.Check
 	} else {
 		annotations[kubeAnnotateTurn] = spec.TurnID
+	}
+	if seat != uuid.Nil {
+		annotations[kubeAnnotateSeat] = seat.String()
 	}
 	empty := func(name string) kubeapi.Volume {
 		return kubeapi.Volume{Name: name, EmptyDir: &kubeapi.EmptyDirVolumeSource{}}
@@ -480,7 +541,7 @@ func (k *KubeBoxes) pod(name string, spec Spec) *kubeapi.Pod {
 				Name: "box", Image: k.opts.Image, Command: []string{"crewlet", "box-serve"},
 				Ports: []kubeapi.ContainerPort{{Name: "box", ContainerPort: KubeBoxPort, Protocol: "TCP"}},
 				Resources: kubeapi.Resources{
-					Requests: kubeQuantities(k.opts.DefaultSize),
+					Requests: kubeQuantities(size),
 					Limits:   kubeQuantities(k.opts.Ceiling),
 				},
 				SecurityContext: &kubeapi.SecurityContext{
@@ -503,6 +564,19 @@ func (k *KubeBoxes) pod(name string, spec Spec) *kubeapi.Pod {
 			},
 		},
 	}
+}
+
+// kubeSeat is the seat spec's box is sized for: a run's, never a check's,
+// which belongs to no seat.
+func kubeSeat(spec Spec) uuid.UUID {
+	if spec.Check != "" {
+		return uuid.Nil
+	}
+	seat, err := uuid.Parse(spec.Seat)
+	if err != nil {
+		return uuid.Nil
+	}
+	return seat
 }
 
 func (k *KubeBoxes) labels(spec Spec) map[string]string {
@@ -650,8 +724,23 @@ func podStuck(p *kubeapi.Pod) string {
 	return ""
 }
 
-func podEndSaid(p *kubeapi.Pod) string {
+// podOutOfMemory reports whether the kernel ended p's box for its memory.
+func podOutOfMemory(p *kubeapi.Pod) bool {
+	for _, c := range p.Status.Containers {
+		if t := c.State.Terminated; t != nil && t.Reason == "OOMKilled" {
+			return true
+		}
+	}
+	return false
+}
+
+// podEndSaid is why p ended: its memory ceiling first, which a deletion that
+// follows must not hide.
+func (k *KubeBoxes) podEndSaid(p *kubeapi.Pod) string {
 	switch {
+	case podOutOfMemory(p):
+		return fmt.Sprintf("the box reached its memory ceiling of %d MiB (providers.sandbox.kubernetes.ceiling) "+
+			"and the kernel ended it", k.opts.Ceiling.MemoryMiB)
 	case p.Metadata.DeletionTimestamp != nil:
 		return "deleted"
 	case p.Status.Reason != "":

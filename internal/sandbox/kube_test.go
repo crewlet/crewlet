@@ -15,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/boxproto"
 	"github.com/crewlet/crewlet/internal/boxserve"
+	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/kubeapi"
 	"github.com/crewlet/crewlet/internal/kubeapi/kubeapitest"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -42,12 +43,16 @@ type kubeFixture struct {
 	// budget its start budget (a minute where zero).
 	finalizers []string
 	budget     time.Duration
+	// used is what each pod's helper says its box used, nil for nothing; uses
+	// is the fleet's store every engine of the fixture keeps them in.
+	used map[string]*boxproto.Usage
+	uses *memory.Fleet
 }
 
 func newKube(t *testing.T) *kubeFixture {
 	t.Helper()
 	f := &kubeFixture{api: kubeapitest.New(t), helpers: map[string]string{}, ones: map[string]*boxserve.One{},
-		sent: map[string][]string{}}
+		sent: map[string][]string{}, used: map[string]*boxproto.Usage{}, uses: memory.NewFleet()}
 	f.api.OnSecret = func(pod kubeapi.Pod, secret kubeapi.Secret) {
 		f.mu.Lock()
 		start := f.start
@@ -72,7 +77,7 @@ func (f *kubeFixture) engine(t *testing.T) *sandbox.KubeBoxes {
 		DefaultSize:   sandbox.KubeSize{CPUMillicores: 500, MemoryMiB: 1024},
 		Ceiling:       sandbox.KubeSize{CPUMillicores: 2000, MemoryMiB: 4096},
 		MaxRunSeconds: 3600, Owner: "f1eet/node-1", HostGrace: time.Minute, API: f.api.Client(t),
-		Finalizers: f.finalizers,
+		Finalizers: f.finalizers, Uses: f.uses,
 	})
 	if err != nil {
 		t.Fatalf("NewKubeBoxes: %v", err)
@@ -115,7 +120,13 @@ func (f *kubeFixture) helper(t *testing.T, pod kubeapi.Pod, secret kubeapi.Secre
 		t.Errorf("NewLocal: %v", err)
 		return false
 	}
-	one, err := boxserve.NewOne(t.Context(), local, pod.Metadata.Name, req, string(secret.Data[sandbox.KubeBoxToken]), nil)
+	pod0 := pod.Metadata.Name
+	one, err := boxserve.NewOne(t.Context(), local, pod0, req, string(secret.Data[sandbox.KubeBoxToken]),
+		boxserve.OneOptions{Usage: func() *boxproto.Usage {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			return f.used[pod0]
+		}})
 	if err != nil {
 		t.Errorf("NewOne: %v", err)
 		return false

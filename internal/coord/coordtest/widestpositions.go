@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -252,6 +253,19 @@ func WidestPositionsRecords() []PositionsWidest {
 			past := reading
 			past.Cell += "<"
 			return f.PutBoxReading(ctx, past)
+		}})
+
+	uses := coord.SeatBoxUse{Seat: seat}
+	for range coord.MaxSeatBoxUses {
+		uses.Boxes = append(uses.Boxes, coord.BoxUse{CPUMillicores: math.MaxInt64, MemoryMiB: math.MaxInt64, At: widestAt})
+	}
+	add(PositionsWidest{Class: coord.BoxUseClass, Key: coord.BoxUseKey(seat), Bound: coord.SmallValueBytes,
+		Record: uses,
+		Write:  func(ctx context.Context, f coord.Fleet) error { return f.PutSeatBoxUse(ctx, uses) },
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := uses
+			past.Boxes = append(slices.Clone(uses.Boxes), uses.Boxes[0])
+			return f.PutSeatBoxUse(ctx, past)
 		}})
 
 	held := coord.ConversationHold{Seat: seat, Conversation: escaped(coord.MaxConversationIDBytes),

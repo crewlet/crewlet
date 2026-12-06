@@ -29,6 +29,18 @@ func (c *clock) Add(d time.Duration) {
 
 func newOne(t *testing.T, now *clock) (*boxserve.One, *httptest.Server) {
 	t.Helper()
+	return startOne(t, boxserve.OneOptions{Now: now.Now})
+}
+
+// newOneWith is a helper's server built with opts.
+func newOneWith(t *testing.T, opts boxserve.OneOptions) *httptest.Server {
+	t.Helper()
+	_, srv := startOne(t, opts)
+	return srv
+}
+
+func startOne(t *testing.T, opts boxserve.OneOptions) (*boxserve.One, *httptest.Server) {
+	t.Helper()
 	dir := t.TempDir()
 	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: filepath.Join(dir, "state"),
 		Home: filepath.Join(dir, "home")})
@@ -37,7 +49,7 @@ func newOne(t *testing.T, now *clock) (*boxserve.One, *httptest.Server) {
 	}
 	one, err := boxserve.NewOne(t.Context(), local, "box-0123456789ab", boxproto.CreateBox{
 		Owner: "f1eet/node-1", Turn: "turn-1", LeaseSeconds: 60, PausedLeaseSeconds: 600,
-	}, "the-token", now.Now)
+	}, "the-token", opts)
 	if err != nil {
 		t.Fatalf("NewOne: %v", err)
 	}

@@ -3397,7 +3397,7 @@
         },
         "default_size": {
           "$ref": "#/$defs/BoxSize",
-          "description": "What every box pod requests."
+          "description": "The least a box pod requests: a seat's first box asks for this, a later one what the seat's last boxes used, up to the ceiling."
         },
         "finalizers": {
           "description": "Finalizers set on every box pod, at most 4, each removed by the party that owns it (a usage meter, say); the engine removes none.",

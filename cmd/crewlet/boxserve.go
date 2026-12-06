@@ -44,15 +44,17 @@ func runBoxServe(args []string, stderr io.Writer) error {
 	defer stop()
 	return boxServe(ctx, boxServeOptions{
 		Dir: sandbox.KubeBoxDir, StateDir: sandbox.KubeBoxStateDir, Home: boxproto.Home, ID: name,
-		Listen: fmt.Sprintf(":%d", sandbox.KubeBoxPort), Tick: boxLeaseCheck,
+		Listen: fmt.Sprintf(":%d", sandbox.KubeBoxPort), Tick: boxLeaseCheck, Cgroup: boxserve.CgroupRoot,
 	})
 }
 
 // boxServeOptions are where the helper reads its box and serves it.
 type boxServeOptions struct {
 	Dir, StateDir, Home, ID, Listen string
-	// Tick is how often the lease is checked.
+	// Tick is how often the lease is checked and the box's usage sampled.
 	Tick time.Duration
+	// Cgroup is where the box's cgroup v2 accounting is read.
+	Cgroup string
 	// ready, where set, is told the address the helper serves on.
 	ready func(net.Addr)
 }
@@ -85,7 +87,8 @@ func boxServe(ctx context.Context, o boxServeOptions) error {
 	if err != nil {
 		return fmt.Errorf("box-serve: %w", err)
 	}
-	one, err := boxserve.NewOne(ctx, backend, o.ID, req, string(token), nil)
+	usage := boxserve.NewCgroupUsage(o.Cgroup, nil)
+	one, err := boxserve.NewOne(ctx, backend, o.ID, req, string(token), boxserve.OneOptions{Usage: usage.Usage})
 	if err != nil {
 		return fmt.Errorf("box-serve: making the box: %w", err)
 	}
@@ -123,6 +126,7 @@ func boxServe(ctx context.Context, o boxServeOptions) error {
 			shutdown()
 			return nil
 		case <-ticker.C:
+			usage.Sample()
 			one.Expire(ctx)
 		case err := <-served:
 			_ = one.End(ctx)
