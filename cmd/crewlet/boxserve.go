@@ -89,7 +89,7 @@ func boxServe(ctx context.Context, o boxServeOptions) error {
 	if err != nil {
 		return fmt.Errorf("box-serve: making the box: %w", err)
 	}
-	ln, err := net.Listen("tcp", o.Listen)
+	ln, err := new(net.ListenConfig).Listen(ctx, "tcp", o.Listen)
 	if err != nil {
 		_ = one.End(ctx)
 		return fmt.Errorf("box-serve: %w", err)

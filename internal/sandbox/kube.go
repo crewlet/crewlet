@@ -173,8 +173,8 @@ func (k *KubeBoxes) Create(ctx context.Context, spec Spec) (_ Sandbox, err error
 		return nil, fmt.Errorf("sandbox: the kubernetes backend makes boxes in the %q cell, not %q",
 			Kubernetes, spec.Placement)
 	}
-	if err := refuseHostLogin(spec, "a kubernetes box"); err != nil {
-		return nil, err
+	if refused := refuseHostLogin(spec, "a kubernetes box"); refused != nil {
+		return nil, refused
 	}
 	name, token, err := kubeBoxSecrets()
 	if err != nil {

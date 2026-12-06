@@ -187,8 +187,8 @@ func (r *BoxService) Create(ctx context.Context, spec Spec) (_ Sandbox, err erro
 	if spec.Placement != Remote {
 		return nil, fmt.Errorf("sandbox: the remote backend makes boxes in the %q cell, not %q", Remote, spec.Placement)
 	}
-	if err := refuseHostLogin(spec, "a remote box"); err != nil {
-		return nil, err
+	if refused := refuseHostLogin(spec, "a remote box"); refused != nil {
+		return nil, refused
 	}
 	var answer boxproto.Box
 	if err = r.call(ctx, r.callBudget, http.MethodPost, boxproto.RouteCreate, nil, nil,

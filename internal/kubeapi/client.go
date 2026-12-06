@@ -313,9 +313,9 @@ func (c *Client) send(ctx context.Context, method, path string, q url.Values, bo
 	}
 	var reader io.Reader
 	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return nil, err
+		raw, merr := json.Marshal(body)
+		if merr != nil {
+			return nil, merr
 		}
 		reader = bytes.NewReader(raw)
 	}

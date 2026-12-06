@@ -229,12 +229,23 @@ type tracked struct {
 
 func (t *tracked) WriteHeader(status int) {
 	t.wrote = true
+	safeContent(t.Header())
 	t.ResponseWriter.WriteHeader(status)
 }
 
 func (t *tracked) Write(p []byte) (int, error) {
 	t.wrote = true
+	safeContent(t.Header())
 	return t.ResponseWriter.Write(p)
+}
+
+// safeContent keeps a box's bytes from ever being read as a page: a type no
+// route set is opaque, and no client may sniff another.
+func safeContent(h http.Header) {
+	if h.Get("Content-Type") == "" {
+		h.Set("Content-Type", "application/octet-stream")
+	}
+	h.Set("X-Content-Type-Options", "nosniff")
 }
 
 // local is p, an absolute path in the protocol's home, as a path in b's own.
@@ -443,6 +454,7 @@ func Refuse(w http.ResponseWriter, p boxproto.ProblemBody) {
 // Answer writes v as the JSON answer with status.
 func Answer(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
