@@ -3,19 +3,11 @@ package engine
 import (
 	"encoding/hex"
 	"fmt"
-	"net/url"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
-
-// loopbackURL reports whether raw is an address of this host's loopback, which
-// no box on another machine can dial (ADR-0188).
-func loopbackURL(raw string) bool {
-	u, err := url.Parse(raw)
-	return err == nil && u.Host != "" && httpx.LoopbackHost(u.Hostname())
-}
 
 // offHostRefusal is why a launch into cell cannot hand its box the engine's
 // addresses: a box off the engine host is handed each as written, so one on
@@ -34,7 +26,7 @@ func (e *Engine) offHostRefusal(cell sandbox.Placement) error {
 		{sandbox.OtelReceiverURLVar, otel},
 		{sandbox.BoxGitURLVar, e.boxGitURL},
 	} {
-		if loopbackURL(address.value) {
+		if httpx.LoopbackURL(address.value) {
 			return sandbox.Because(sandbox.WhyConfiguration, fmt.Errorf(
 				"a box in the %s cell runs on another machine and dials the engine's addresses as "+
 					"written, and %s names this host's loopback (%s): set it to the fleet's address "+

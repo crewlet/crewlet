@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/httpx"
 )
 
 // reportCompanyAdvisories logs every advisory the applied revision raises
@@ -89,7 +90,7 @@ func bridgeGaps(cfg *config.Company, offline bool, bridge *mcpbridge.Bridge) []b
 			fix = "this node has no tool bridge a box can dial: set " + mcpbridge.BaseURLVar +
 				" to the fleet's address a box reaches (any node that serves the API, or a " +
 				"load balancer in front of them)"
-		case box.Cell.OffHost() && loopbackURL(bridge.Reaches(false)):
+		case box.Cell.OffHost() && httpx.LoopbackURL(bridge.Reaches(false)):
 			fix = "a box in the " + string(box.Cell) + " cell runs on another machine, and " + mcpbridge.BaseURLVar +
 				" names this host's loopback: set it to the fleet's address that its boxes reach"
 		case bridge.Reaches(box.Cell == config.PlacementDirect) != "":

@@ -93,6 +93,8 @@ on.
 Which cells a deployment allows: whatever renders the engine's configuration
 (an operator, for example) decides that. How the cluster
 isolates a pod (its RuntimeClass, network policies and quota) is the cluster
-operator's. Learning a box's size from what its seat used and Gitlet's checks
-in this cell are later decisions; a browser in a kubernetes box is
-[ADR-0196](0196-a-seats-browser-runs-in-a-kubernetes-box-judged-by-its-pods-own-network.md)'s.
+operator's. Learning a box's size from what its seat used is a later decision.
+A browser in a kubernetes box is
+[ADR-0196](0196-a-seats-browser-runs-in-a-kubernetes-box-judged-by-its-pods-own-network.md)'s,
+and Gitlet's checks in this cell are
+[ADR-0195](0195-gitlet-checks-run-in-kubernetes-boxes-too.md)'s.

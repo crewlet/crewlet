@@ -663,3 +663,37 @@ func TestAServerAddressIsNeverThisHostOrLinkLocal(t *testing.T) {
 		}
 	}
 }
+
+// A LOOPBACK URL IS ONE NO OTHER MACHINE CAN DIAL: an absolute URL whose host
+// is localhost, a name under it or a loopback address in either family, and
+// nothing else, so a box off the engine host is never handed one.
+//
+// Mutation: read a URL with no host, or a private address, as loopback, and
+// this fails.
+func TestALoopbackURLIsOneNoOtherMachineCanDial(t *testing.T) {
+	t.Parallel()
+	for raw, want := range map[string]bool{
+		"http://127.0.0.1:8000/box/git":     true,
+		"http://localhost:8000/box/git":     true,
+		"https://git.localhost/box/git":     true,
+		"http://[::1]:8000/box/git":         true,
+		" http://127.0.0.2/x \n":            true,
+		"https://git.example.com/box/git":   false,
+		"http://10.0.0.7:8000/box/git":      false,
+		"http://crewlet.acme.svc:8000/x":    false,
+		"localhost:8000":                    false,
+		"/box/git":                          false,
+		"":                                  false,
+		"http://%zz":                        false,
+		"http://localhost.example.com/x":    false,
+		"http://[fe80::1%25eth0]:8000/x":    false,
+		"http://169.254.169.254/latest/x":   false,
+		"http://0.0.0.0:8000/box/git":       false,
+		"http://[::ffff:127.0.0.1]:8000/x":  true,
+		"https://user:pass@localhost:443/x": true,
+	} {
+		if got := httpx.LoopbackURL(raw); got != want {
+			t.Errorf("LoopbackURL(%q) = %v, want %v", raw, got, want)
+		}
+	}
+}

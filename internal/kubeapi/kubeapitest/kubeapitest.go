@@ -30,7 +30,7 @@ type Server struct {
 
 	// Quota, where at least zero, is how many pods that have not ended the
 	// namespace may hold; a create past it is refused as a ResourceQuota
-	// refuses it.
+	// refuses it. Set it before the server is used, or with [Server.SetQuota].
 	Quota int
 	// OnSecret, where set, is told each Secret as it is created and the pod
 	// it belongs to: a test starts the box's helper there.
@@ -40,6 +40,8 @@ type Server struct {
 	expire     int
 	watches    int
 	noSecrets  bool
+	refused    int
+	dryRefused int
 	rv         int
 	pods       map[string]*kubeapi.Pod
 	secrets    map[string]*kubeapi.Secret
@@ -148,6 +150,28 @@ func (s *Server) Watches() int {
 	return s.watches
 }
 
+// SetQuota sets [Server.Quota] while the server is in use.
+func (s *Server) SetQuota(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Quota = n
+}
+
+// Refused is how many pod creates the quota refused, dry runs apart.
+func (s *Server) Refused() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refused
+}
+
+// DryRunsRefused is how many dry-run pod creates (dryRun=All) the quota
+// refused: each is answered as its create would be, and none is stored.
+func (s *Server) DryRunsRefused() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.dryRefused
+}
+
 // RefuseSecrets refuses every Secret create, as RBAC refuses one.
 func (s *Server) RefuseSecrets() {
 	s.mu.Lock()
@@ -213,6 +237,7 @@ func (s *Server) createPod(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusBadRequest, "BadRequest", err.Error())
 		return
 	}
+	dry := r.URL.Query().Get("dryRun") == "All"
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.pods[p.Metadata.Name]; ok {
@@ -227,6 +252,11 @@ func (s *Server) createPod(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if running >= s.Quota {
+			if dry {
+				s.dryRefused++
+			} else {
+				s.refused++
+			}
 			refuse(w, http.StatusForbidden, kubeapi.ReasonForbidden, fmt.Sprintf("pods %q is forbidden: exceeded "+
 				"quota: crewlet-company, requested: pods=1, used: pods=%d, limited: pods=%d",
 				p.Metadata.Name, running, s.Quota))
@@ -237,6 +267,10 @@ func (s *Server) createPod(w http.ResponseWriter, r *http.Request) {
 	p.Metadata.UID = "uid-" + p.Metadata.Name
 	p.Metadata.CreationTimestamp = &now
 	p.Status = kubeapi.PodStatus{Phase: kubeapi.PodPending}
+	if dry {
+		answer(w, http.StatusCreated, p)
+		return
+	}
 	s.bumpLocked(&p.Metadata)
 	s.pods[p.Metadata.Name] = &p
 	answer(w, http.StatusCreated, p)
