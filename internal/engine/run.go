@@ -468,6 +468,10 @@ type Engine struct {
 	// ([Engine.ShuttingDown]).
 	shuttingDown atomic.Bool
 
+	// edge is what this node owes its vendors while its edge serves
+	// ([Engine.StartWebhookEdge]), ended as the drain begins.
+	edge webhookEdge
+
 	// mediaInline is why takes last kept their media inline, a node below or
 	// readers unread, logged once each time it changes
 	// ([Engine.executorMediaRead]).
@@ -2760,6 +2764,9 @@ func (e *Engine) Drain(ctx context.Context) {
 		if e.watchdog != nil {
 			e.watchdog.Stop()
 		}
+		// Before the edge answers draining: a redelivery asked into a draining
+		// edge fails, and GitLab counts it toward switching the hook off.
+		e.stopWebhookEdge()
 		// No apply runs on a stopping node: one past this point would restart
 		// what the drain and teardown end (the scheduler and its duty, passes
 		// handed to loops that are gone, the inbound edge). The drain waits out

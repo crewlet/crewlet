@@ -418,7 +418,9 @@ directions.
 
 **If the key may have leaked**, re-run with `-rotate`, which replaces the signing secret as well as the seat tokens.
 
-GitLab **does not auto-retry** failed deliveries (and auto-disables a hook after 4 consecutive failures), so use the manual resend endpoint; the engine carries the delivery UUID / `Idempotency-Key` into event metadata so resends are idempotent.
+A delivery is deduped on its signed `webhook-id`, the same value as its `Idempotency-Key` and the same on a resend, and the fleet remembers every delivery it took for eight days, past the seven GitLab keeps an event it can resend, so a resend of a taken delivery is answered `duplicate`. `X-Gitlab-Event-UUID` is not the key: it is not signed, and it names the request behind an event, which two events can share.
+
+GitLab **does not auto-retry** failed deliveries, and stops calling a hook after four failures in a row (for good after forty). A node that becomes ready asks GitLab to resend each event it logged as a server failure in the last seven days, on each hook of this engine's name that delivers to its `/webhooks/gitlab`, and first wakes a hook GitLab stopped calling with a test push event; every integration pass wakes one too. What GitLab did not send while a hook was off it never logged, so the integration reports `deliveries_missed` for that hook instead. The catch-up needs GitLab 17.4 or later, for a hook's events API ([Webhook Catch-up](../concepts/webhook-catch-up.md)).
 
 ### Event routing
 
