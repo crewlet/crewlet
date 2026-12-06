@@ -53,7 +53,7 @@ type boxServeOptions struct {
 	Dir, StateDir, Home, ID, Listen string
 	// Tick is how often the lease is checked and the box's usage sampled.
 	Tick time.Duration
-	// Cgroup is where the box's cgroup v2 accounting is read.
+	// Cgroup is where the box's cgroup accounting is read.
 	Cgroup string
 	// ready, where set, is told the address the helper serves on.
 	ready func(net.Addr)

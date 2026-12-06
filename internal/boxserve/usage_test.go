@@ -27,14 +27,18 @@ func (d cgroupDir) write(t *testing.T, name, value string) {
 	}
 }
 
-// cgroupLayout is one hierarchy's files as a test writes them.
+// cgroupLayout is one hierarchy's files as a test writes them, and the most
+// memory the test's samples read as: the working set where the layout keeps
+// memory.stat, the whole usage where it does not.
 type cgroupLayout struct {
-	memory func(d cgroupDir, t *testing.T, inUse, inactive int64)
-	cpu    func(d cgroupDir, t *testing.T, usec int64)
+	memory     func(d cgroupDir, t *testing.T, inUse, inactive int64)
+	cpu        func(d cgroupDir, t *testing.T, usec int64)
+	wantMemory int64
 }
 
 var cgroupLayouts = map[string]cgroupLayout{
-	"cgroup v2": {
+	"kernel cgroup v2": {
+		wantMemory: 300 * mib,
 		memory: func(d cgroupDir, t *testing.T, inUse, inactive int64) {
 			d.write(t, "memory.current", strconv.FormatInt(inUse, 10))
 			d.write(t, "memory.stat", "anon 1\nactive_file 2\ninactive_file "+strconv.FormatInt(inactive, 10))
@@ -45,11 +49,23 @@ var cgroupLayouts = map[string]cgroupLayout{
 			d.write(t, "cpu.stat", "usage_usec "+strconv.FormatInt(usec, 10)+"\nuser_usec 1\nsystem_usec 1")
 		},
 	},
-	"cgroup v1, as gVisor keeps it by default": {
+	"kernel cgroup v1": {
+		wantMemory: 300 * mib,
 		memory: func(d cgroupDir, t *testing.T, inUse, inactive int64) {
 			d.write(t, "memory/memory.usage_in_bytes", strconv.FormatInt(inUse, 10))
 			d.write(t, "memory/memory.stat", "inactive_file 7\ntotal_inactive_file "+strconv.FormatInt(inactive, 10))
 			d.write(t, "memory/memory.max_usage_in_bytes", strconv.FormatInt(inUse+900*mib, 10))
+		},
+		cpu: func(d cgroupDir, t *testing.T, usec int64) {
+			d.write(t, "cpuacct/cpuacct.usage", strconv.FormatInt(usec*1000, 10))
+		},
+	},
+	// gVisor's default cgroup v1 keeps no memory.stat, so its page cache and
+	// tmpfs count as use.
+	"gVisor cgroup v1": {
+		wantMemory: 900 * mib,
+		memory: func(d cgroupDir, t *testing.T, inUse, _ int64) {
+			d.write(t, "memory/memory.usage_in_bytes", strconv.FormatInt(inUse, 10))
 		},
 		cpu: func(d cgroupDir, t *testing.T, usec int64) {
 			d.write(t, "cpuacct/cpuacct.usage", strconv.FormatInt(usec*1000, 10))
@@ -61,13 +77,14 @@ const mib = 1 << 20
 
 // THE HELPER REPORTS WHAT ITS CGROUP SAYS THE BOX USED, in cgroup v2's files
 // or v1's: the highest working set it sampled (memory in use less the
-// inactive page cache), never a peak that counts the cache, and CPU as the
-// highest average over each full window between samples, never a window cut
-// short. A file it cannot read or parse reports nothing.
+// inactive page cache) where the cgroup keeps memory.stat, the highest whole
+// usage where it does not (gVisor), never a peak that counts the cache, and
+// CPU as the highest average over each full window between samples. A file
+// it cannot read or parse reports nothing.
 //
-// Mutation: read v2 alone, count the page cache, keep the latest sample rather
-// than the highest, close a CPU window before its span, or average over the
-// whole life, and this fails.
+// Mutation: read v2 alone, count the page cache where memory.stat says it,
+// keep the latest sample rather than the highest, close a CPU window before
+// its span, or average over the whole life, and this fails.
 func TestTheHelperReportsWhatItsCgroupSaysTheBoxUsed(t *testing.T) {
 	t.Parallel()
 	for name, layout := range cgroupLayouts {
@@ -87,8 +104,8 @@ func TestTheHelperReportsWhatItsCgroupSaysTheBoxUsed(t *testing.T) {
 			layout.memory(dir, t, 900*mib, 700*mib)
 			layout.cpu(dir, t, 15_000_000)
 			usage.Sample()
-			if got := usage.Usage(); got == nil || got.CPUPeakMillicores != 0 || got.MemoryPeakBytes != 300*mib {
-				t.Fatalf("Usage half a window in = %+v, want the 300 MiB working set and no CPU yet", got)
+			if got := usage.Usage(); got == nil || got.CPUPeakMillicores != 0 || got.MemoryPeakBytes != layout.wantMemory {
+				t.Fatalf("Usage half a window in = %+v, want %d MiB and no CPU yet", got, layout.wantMemory/mib)
 			}
 			now.Add(30 * time.Second)
 			layout.cpu(dir, t, 45_000_000)
@@ -98,8 +115,9 @@ func TestTheHelperReportsWhatItsCgroupSaysTheBoxUsed(t *testing.T) {
 			layout.memory(dir, t, 100*mib, 0)
 			usage.Sample()
 			got := usage.Usage()
-			if got == nil || got.CPUPeakMillicores != 750 || got.MemoryPeakBytes != 300*mib {
-				t.Fatalf("Usage after two windows = %+v, want 750 millicores, the busier window, and 300 MiB", got)
+			if got == nil || got.CPUPeakMillicores != 750 || got.MemoryPeakBytes != layout.wantMemory {
+				t.Fatalf("Usage after two windows = %+v, want 750 millicores, the busier window, and %d MiB", got,
+					layout.wantMemory/mib)
 			}
 		})
 	}

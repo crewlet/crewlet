@@ -37,14 +37,19 @@ box-serve` samples the cgroup accounting its container sees under
 `/sys/fs/cgroup` every five seconds: cgroup v2's files where they are
 (`memory.current`, `memory.stat`, `cpu.stat`), else cgroup v1's
 (`memory/memory.usage_in_bytes`, `memory/memory.stat`,
-`cpuacct/cpuacct.usage`), which is what gVisor gives a container by default.
-Memory is the box's working set, the memory in use less the inactive page cache
+`cpuacct/cpuacct.usage`). Where the cgroup keeps `memory.stat`, memory is the
+box's working set, the memory in use less the inactive page cache
 (`inactive_file`, v1's `total_inactive_file`) that the kernel reclaims before
-it ends anything, as the kubelet counts it, and the highest sample is kept.
-`memory.peak` is not read: it counts the page cache, so a box that cloned a
-large repository would read as one that needed its limit. CPU is `cpu.stat`'s
-`usage_usec` (v1's `cpuacct.usage`, in nanoseconds), averaged over each full
-minute between samples, the highest such minute kept. The helper answers both
+it ends anything, as the kubelet counts it. gVisor's cgroups keep no
+`memory.stat` in either layout (its v1 memory controller has
+`memory.usage_in_bytes` and its v2 `memory.current`), so under gVisor memory is
+the box's whole usage, its page cache and tmpfs included, and a box that
+filled `/tmp` asks for more than its working set; it is still held within the
+ceiling. The highest sample is kept. `memory.peak` is not read: it counts the
+page cache, so a box that cloned a large repository would read as one that
+needed its limit. CPU is `cpu.stat`'s `usage_usec` (v1's `cpuacct.usage`, in
+nanoseconds), averaged over each full minute between samples, the highest such
+minute kept. The helper answers both
 on the box's own route (`GET /v1/boxes/{box}`, the optional `usage` field),
 which every poll of a running run already reads. A file it cannot read is a
 value it does not report.
@@ -107,8 +112,8 @@ The obvious alternative is to read usage from the cluster's metrics API
 (`metrics.k8s.io`). It would need metrics-server in every cluster and a wider
 role for the engine's account, and it keeps a pod's working set at a
 resolution of a minute or so, too coarse to see the peak that decides whether a
-box fits. The helper samples the same working set every five seconds from the
-box's own cgroup, and already answers the engine on every poll.
+box fits. The helper samples the box's own cgroup every five seconds, and
+already answers the engine on every poll.
 
 Learning on the pod rather than in the store would need `patch` of pods, which
 ADR-0192 refuses the engine. Learning in the node's memory alone would have

@@ -25,10 +25,11 @@ const cgroupFileBytes = 16 << 10
 
 // CgroupUsage is what a box has used, read from its cgroup accounting under
 // one root (ADR-0194): the highest working set sampled (memory in use less
-// the inactive page cache, as the kubelet counts it) and the highest CPU rate
-// over each [boxproto.UsageCPUWindow] between samples. It reads cgroup v2's
-// files where they are and v1's otherwise. A file it cannot read or parse is
-// a value it does not report, never an error.
+// the inactive page cache, as the kubelet counts it, or the whole usage where
+// the cgroup keeps no memory.stat) and the highest CPU rate over each
+// [boxproto.UsageCPUWindow] between samples. It reads cgroup v2's files where
+// they are and v1's otherwise. A file it cannot read or parse is a value it
+// does not report, never an error.
 type CgroupUsage struct {
 	root string
 	now  func() time.Time
@@ -93,7 +94,8 @@ func (u *CgroupUsage) Usage() *boxproto.Usage {
 
 // workingSet is the memory the box holds less its inactive page cache, which
 // the kernel reclaims before it ends anything: v2's memory.current and
-// inactive_file, else v1's memory.usage_in_bytes and total_inactive_file.
+// inactive_file, else v1's memory.usage_in_bytes and total_inactive_file. A
+// cgroup with no memory.stat (gVisor's) reads as its whole usage.
 func (u *CgroupUsage) workingSet() (int64, bool) {
 	inUse, ok := u.read("memory.current")
 	stat, inactiveKey := "memory.stat", "inactive_file"

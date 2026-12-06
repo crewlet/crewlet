@@ -255,8 +255,9 @@ type Box struct {
 // Usage is what one box has used of its resources since it was made, each
 // zero where the service could not read it.
 type Usage struct {
-	// MemoryPeakBytes is the most memory the box held at once, its page
-	// cache the kernel may reclaim left out (its working set).
+	// MemoryPeakBytes is the most memory the box held at once: its working
+	// set, the page cache the kernel may reclaim left out, where its cgroup
+	// accounts for that cache, else all it held.
 	MemoryPeakBytes int64 `json:"memory_peak_bytes,omitempty"`
 	// CPUPeakMillicores is the box's highest CPU use, averaged over each
 	// [UsageCPUWindow] it ran, in thousandths of a core.
