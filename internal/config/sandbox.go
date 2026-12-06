@@ -474,7 +474,15 @@ type KubernetesSandbox struct {
 	// box can use, not a run limit of the engine's, which the box's end
 	// carries on from like any box that is gone.
 	MaxRunSeconds int `yaml:"max_run_seconds" json:"max_run_seconds" js:"min=600" desc:"Every box pod's hard time limit, in seconds, paused or not. At least 600."`
+
+	// Finalizers are set on every box pod and never removed by the engine:
+	// another party in the cluster, such as a usage meter, removes its own
+	// once it has read the pod, which until then stays as it ended.
+	Finalizers []string `yaml:"finalizers,omitempty" json:"finalizers,omitempty" desc:"Finalizers set on every box pod, at most 4, each removed by the party that owns it (a usage meter, say); the engine removes none."`
 }
+
+// maxBoxFinalizers bounds Finalizers: each is a party's hold on every box.
+const maxBoxFinalizers = 4
 
 // MinBoxRunSeconds is the shortest hard time limit a box may have: a box
 // starts, clones and provisions within minutes, and a limit below ten would
@@ -521,6 +529,16 @@ func (k *KubernetesSandbox) validate(path Path) error {
 	}
 	for i, t := range k.Tolerations {
 		p.wrap(t.validate(idx(at(path, "tolerations"), i)))
+	}
+	if len(k.Finalizers) > maxBoxFinalizers {
+		p.add(at(path, "finalizers"), ErrOutOfRange, "%d finalizers (at most %d)", len(k.Finalizers), maxBoxFinalizers)
+	}
+	for i, f := range k.Finalizers {
+		if err := kubeapi.Finalizer(f); err != nil {
+			p.add(idx(at(path, "finalizers"), i), ErrShape, "%v", err)
+		} else if slices.Index(k.Finalizers, f) < i {
+			p.add(idx(at(path, "finalizers"), i), ErrConflict, "%q is named twice", f)
+		}
 	}
 	p.wrap(k.DefaultSize.validate(at(path, "default_size")))
 	p.wrap(k.Ceiling.validate(at(path, "ceiling")))

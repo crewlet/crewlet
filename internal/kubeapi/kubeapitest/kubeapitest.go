@@ -1,7 +1,7 @@
 // Package kubeapitest is a stand-in Kubernetes API server for the kubernetes
 // cell's suites: pods, their Secrets and ConfigMaps in memory, a pod quota,
-// owner-reference collection of a deleted pod's Secrets, and watches that
-// answer each change as it is made. A test moves a pod's status itself
+// finalizers that hold a deleted pod until [Server.Release], owner-reference
+// collection of a removed pod's Secrets, and watches that answer each change. A test moves a pod's status itself
 // ([Server.SetPod]); nothing here schedules or runs a container.
 package kubeapitest
 
@@ -232,8 +232,8 @@ func (s *Server) createSecret(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusCreated, sec)
 }
 
-// deletePod deletes a pod and, as the garbage collector does, every Secret it
-// owns.
+// deletePod deletes a pod: one with finalizers is marked deleting and kept
+// until they are released, as the API server does.
 func (s *Server) deletePod(w http.ResponseWriter, name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -242,7 +242,40 @@ func (s *Server) deletePod(w http.ResponseWriter, name string) {
 		refuse(w, http.StatusNotFound, kubeapi.ReasonNotFound, "pods \""+name+"\" not found")
 		return
 	}
-	delete(s.pods, name)
+	if len(p.Metadata.Finalizers) > 0 {
+		if p.Metadata.DeletionTimestamp == nil {
+			now := time.Now().UTC()
+			p.Metadata.DeletionTimestamp = &now
+			s.bumpLocked(&p.Metadata)
+		}
+		answer(w, http.StatusOK, p)
+		return
+	}
+	s.removeLocked(p)
+	answer(w, http.StatusOK, p)
+}
+
+// Release removes the finalizers of the pod named name, as their owner does,
+// and the pod with them where it is deleting.
+func (s *Server) Release(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.pods[name]
+	if !ok {
+		return
+	}
+	p.Metadata.Finalizers = nil
+	if p.Metadata.DeletionTimestamp != nil {
+		s.removeLocked(p)
+		return
+	}
+	s.bumpLocked(&p.Metadata)
+}
+
+// removeLocked removes p and, as the garbage collector does, every Secret it
+// owns.
+func (s *Server) removeLocked(p *kubeapi.Pod) {
+	delete(s.pods, p.Metadata.Name)
 	for key, sec := range s.secrets {
 		for _, ref := range sec.Metadata.OwnerReferences {
 			if ref.UID == p.Metadata.UID {
@@ -251,7 +284,6 @@ func (s *Server) deletePod(w http.ResponseWriter, name string) {
 		}
 	}
 	s.bumpLocked(&p.Metadata)
-	answer(w, http.StatusOK, p)
 }
 
 func (s *Server) listPods(w http.ResponseWriter, r *http.Request) {

@@ -3399,6 +3399,21 @@
           "$ref": "#/$defs/BoxSize",
           "description": "What every box pod requests."
         },
+        "finalizers": {
+          "description": "Finalizers set on every box pod, at most 4, each removed by the party that owns it (a usage meter, say); the engine removes none.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "image": {
           "description": "Every box pod's image, pinned by digest (name@sha256:...). It holds crewlet, sh and the harnesses.",
           "type": [

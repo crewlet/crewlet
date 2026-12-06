@@ -598,6 +598,7 @@ providers:
     #   default_size: {cpu_millicores: 500, memory_mib: 1024}
     #   ceiling: {cpu_millicores: 2000, memory_mib: 4096}
     #   max_run_seconds: 21600          # each box pod's hard time limit, at least 600
+    #   finalizers: [meter.example.com/usage]   # optional, set on each box pod
     # fake: true                        # the in-process double, for demonstrations;
                                         #   never beside local:, remote: or kubernetes:
     default_run_in: direct              # where a run on an entry with no run_in happens. direct

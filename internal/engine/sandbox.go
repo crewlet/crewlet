@@ -274,7 +274,7 @@ func kubeOptions(k *config.KubernetesSandbox, owner string, grace time.Duration)
 		NodeSelector: k.NodeSelector, Tolerations: tolerations,
 		DefaultSize:   sandbox.KubeSize{CPUMillicores: k.DefaultSize.CPUMillicores, MemoryMiB: k.DefaultSize.MemoryMiB},
 		Ceiling:       sandbox.KubeSize{CPUMillicores: k.Ceiling.CPUMillicores, MemoryMiB: k.Ceiling.MemoryMiB},
-		MaxRunSeconds: k.MaxRunSeconds, Owner: owner, HostGrace: grace,
+		MaxRunSeconds: k.MaxRunSeconds, Owner: owner, HostGrace: grace, Finalizers: slices.Clone(k.Finalizers),
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -34,6 +35,8 @@ type kubeFixture struct {
 	// start decides what a pod does once its Secret exists; nil starts its
 	// helper and marks it ready.
 	start func(pod kubeapi.Pod, secret kubeapi.Secret)
+	// finalizers are what an engine built by [kubeFixture.engine] sets.
+	finalizers []string
 }
 
 func newKube(t *testing.T) *kubeFixture {
@@ -63,6 +66,7 @@ func (f *kubeFixture) engine(t *testing.T) *sandbox.KubeBoxes {
 		DefaultSize:   sandbox.KubeSize{CPUMillicores: 500, MemoryMiB: 1024},
 		Ceiling:       sandbox.KubeSize{CPUMillicores: 2000, MemoryMiB: 4096},
 		MaxRunSeconds: 3600, Owner: "f1eet/node-1", HostGrace: time.Minute, API: f.api.Client(t),
+		Finalizers: f.finalizers,
 	})
 	if err != nil {
 		t.Fatalf("NewKubeBoxes: %v", err)
@@ -198,6 +202,44 @@ func TestAKubernetesBoxIsAPodTheEngineDrivesOverTheProtocol(t *testing.T) {
 	}
 	if _, err := f.boxes.Connect(ctx, box.ID()); !errors.Is(err, sandbox.ErrBoxGone) {
 		t.Errorf("Connect after Close = %v, want the box gone", err)
+	}
+}
+
+// A BOX POD CARRIES THE FINALIZERS IT IS GIVEN, and the engine removes none:
+// a closed box's pod stays deleting, read as gone, until their owner releases
+// it, and only then do the pod and its Secret go.
+//
+// Mutation: drop the finalizers from the pod, or read a deleting pod as
+// running, and this fails.
+func TestABoxPodCarriesItsFinalizersAndIsGoneWhileTheyHoldIt(t *testing.T) {
+	t.Parallel()
+	f := newKube(t)
+	f.finalizers = []string{"meter.example.com/usage"}
+	f.boxes = f.engine(t)
+	ctx := t.Context()
+	box, err := f.boxes.Create(ctx, sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-f"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if pod, _ := f.api.Pod(box.ID()); !slices.Equal(pod.Metadata.Finalizers, f.finalizers) {
+		t.Fatalf("the pod's finalizers = %v, want %v", pod.Metadata.Finalizers, f.finalizers)
+	}
+	if err := box.Close(ctx); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	pod, held := f.api.Pod(box.ID())
+	if !held || pod.Metadata.DeletionTimestamp == nil || !slices.Equal(pod.Metadata.Finalizers, f.finalizers) {
+		t.Fatalf("after Close the pod is %+v (held %v), want it deleting with its finalizers", pod.Metadata, held)
+	}
+	if _, err := f.engine(t).Attach(ctx, box.ID()); !errors.Is(err, sandbox.ErrBoxGone) {
+		t.Errorf("Attach of a deleting pod = %v, want gone", err)
+	}
+	f.api.Release(box.ID())
+	if _, held := f.api.Pod(box.ID()); held {
+		t.Error("the released pod is still held")
+	}
+	if _, held := f.api.Secret(box.ID()); held {
+		t.Error("the released pod's Secret is still held")
 	}
 }
 

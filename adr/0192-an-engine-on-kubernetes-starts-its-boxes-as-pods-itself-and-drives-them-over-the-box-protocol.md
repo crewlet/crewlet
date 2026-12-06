@@ -7,6 +7,7 @@
   - `internal/sandbox.TestANewEngineFindsItsBoxesAgainAndAnEndedPodIsGone`
   - `internal/sandbox.TestAFullQuotaHoldsTheRunAndAReachedCeilingSaysWhich`
   - `internal/sandbox.TestAPodThatCannotStartIsRefusedAndRemoved`
+  - `internal/sandbox.TestABoxPodCarriesItsFinalizersAndIsGoneWhileTheyHoldIt`
   - `internal/sandbox.TestABoxWhoseHomeIsFixedHasItThereAndIsTheOnlyOne`
   - `internal/boxserve.TestTheHelperAnswersForItsOneBoxToTheEngineAlone`
   - `internal/boxserve.TestTheBoxEndsWhenItsEngineStopsTouchingIt`
@@ -51,7 +52,9 @@ lease is housekeeping: the box's own code runs as the helper's user and could
 keep it alive, so the hard bounds are `activeDeadlineSeconds`, from the block's
 `max_run_seconds`, and the quota. A pod that ended for any reason (its
 deadline, its helper's exit, an eviction, a deletion) is a box that is gone,
-and the engine deletes it when it sees it. Pause stops the box's processes
+and the engine deletes it when it sees it. The engine sets the block's
+`finalizers` on every box pod and removes none: their owner (a usage meter,
+say) releases the pod once it has read it. Pause stops the box's processes
 inside its pod, which keeps its room.
 
 **A box asks for the block's default size, limited to its ceiling.** A full

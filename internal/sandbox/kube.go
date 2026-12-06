@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -109,6 +110,8 @@ type KubeBoxesOptions struct {
 	// HostGrace is how long a running box may go untouched before its
 	// helper ends it ([DefaultHostGrace] where zero).
 	HostGrace time.Duration
+	// Finalizers are set on every box pod; the engine removes none.
+	Finalizers []string
 	// API reaches the Kubernetes API of the cluster the engine runs in.
 	API *kubeapi.Client
 }
@@ -450,7 +453,9 @@ func (k *KubeBoxes) pod(name string, spec Spec) *kubeapi.Pod {
 		return kubeapi.Volume{Name: name, EmptyDir: &kubeapi.EmptyDirVolumeSource{}}
 	}
 	return &kubeapi.Pod{
-		Metadata: kubeapi.ObjectMeta{Name: name, Labels: k.labels(spec), Annotations: annotations},
+		Metadata: kubeapi.ObjectMeta{
+			Name: name, Labels: k.labels(spec), Annotations: annotations, Finalizers: slices.Clone(k.opts.Finalizers),
+		},
 		Spec: kubeapi.PodSpec{
 			RuntimeClassName: k.opts.RuntimeClass, NodeSelector: k.opts.NodeSelector, Tolerations: k.opts.Tolerations,
 			ActiveDeadlineSeconds: &deadline, RestartPolicy: "Never",
