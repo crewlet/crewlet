@@ -99,7 +99,7 @@ export const REASON_CLAUSES: Record<WithheldReason, string> = {
     "a browser runs inside Chromium's own sandbox unless its cell waives it",
   chromium_start_failed: "a browser needs a Chromium that starts in the box",
   supervisor_failed: "a browser needs its supervisor running in the box",
-  cell_not_container: "a browser runs only in a container box",
+  cell_not_container: "a browser runs only in a container or kubernetes box",
   web_denied: "a browser runs only on an entry that lets its harness reach the web",
   bridge_deferred:
     "a browser runs only where its tools leave the seat's own tools in its harness's view",
