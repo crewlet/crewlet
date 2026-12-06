@@ -64,6 +64,11 @@ const (
 // sandbox on the dashboard, and fails at its first run.
 var Placements = []Placement{PlacementDirect, PlacementContainer, PlacementRemote, PlacementKubernetes}
 
+// BrowserCells are the cells a seat's browser may run in (ADR-0181,
+// ADR-0196): named, so that a cell added later has none until a decision
+// admits it. internal/sandbox names the same cells for the launch.
+var BrowserCells = []Placement{PlacementContainer, PlacementKubernetes}
+
 // OffHost reports whether a box in this cell runs away from the engine host,
 // so it takes no login file the host keeps and reaches the engine only at the
 // fleet's published addresses.
@@ -223,15 +228,29 @@ func (s *SandboxProvider) AttributesCommits() bool {
 	return s == nil || s.CommitAttribution == nil || *s.CommitAttribution
 }
 
-// ChromiumSandbox is Chromium's own sandbox in a browser seat's container box
-// ([LocalSandbox.ChromiumSandbox]): waived only where local.chromium_sandbox
-// is exactly waived, and required, the stricter, for an unset value and for
-// one this build does not know. Nil-safe, as [SandboxProvider.MaxTurns] is.
-func (s *SandboxProvider) ChromiumSandbox() browser.ChromiumSandbox {
-	if s == nil || s.Local == nil || s.Local.ChromiumSandbox != browser.SandboxWaived {
+// ChromiumSandbox is Chromium's own sandbox in a browser seat's box in cell:
+// waived only where that cell's block sets chromium_sandbox exactly waived
+// (local's for container, kubernetes' for kubernetes), and required, the
+// stricter, for an unset value, one this build does not know and any other
+// cell. Nil-safe, as [SandboxProvider.MaxTurns] is.
+func (s *SandboxProvider) ChromiumSandbox(cell Placement) browser.ChromiumSandbox {
+	if s.chromiumSandboxIn(cell) != browser.SandboxWaived {
 		return browser.SandboxRequired
 	}
 	return browser.SandboxWaived
+}
+
+// chromiumSandboxIn is chromium_sandbox as cell's block writes it, "" where
+// the block or the field is absent.
+func (s *SandboxProvider) chromiumSandboxIn(cell Placement) browser.ChromiumSandbox {
+	switch {
+	case s == nil:
+	case cell == PlacementContainer && s.Local != nil:
+		return s.Local.ChromiumSandbox
+	case cell == PlacementKubernetes && s.Kubernetes != nil:
+		return s.Kubernetes.ChromiumSandbox
+	}
+	return ""
 }
 
 // PauseTTL is the paused-box TTL as configured, or nil when the field is
@@ -481,6 +500,12 @@ type KubernetesSandbox struct {
 	// another party in the cluster, such as a usage meter, removes its own
 	// once it has read the pod, which until then stays as it ended.
 	Finalizers []string `yaml:"finalizers,omitempty" json:"finalizers,omitempty" desc:"Finalizers set on every box pod, at most 4, each removed by the party that owns it (a usage meter, say); the engine removes none."`
+
+	// ChromiumSandbox is Chromium's own sandbox in a browser seat's kubernetes
+	// box, held as [LocalSandbox.ChromiumSandbox] is for a container box: an
+	// admission rule ([Company.validateBrowserSeats]), read through
+	// [SandboxProvider.ChromiumSandbox].
+	ChromiumSandbox browser.ChromiumSandbox `yaml:"chromium_sandbox,omitempty" json:"chromium_sandbox,omitempty" js:"enum=required|waived" desc:"Chromium's own sandbox in a browser seat's kubernetes box: required (default) or waived, which runs Chromium with --no-sandbox."`
 }
 
 // maxBoxFinalizers bounds Finalizers: each is a party's hold on every box.
@@ -668,7 +693,8 @@ type LocalSandbox struct {
 
 	// ChromiumSandbox is Chromium's own sandbox in a browser seat's container
 	// box: required, the default, or waived, which runs Chromium with
-	// --no-sandbox. Read through [SandboxProvider.ChromiumSandbox].
+	// --no-sandbox. Read through [SandboxProvider.ChromiumSandbox]; the
+	// kubernetes block holds its own ([KubernetesSandbox.ChromiumSandbox]).
 	//
 	// HELD BY NO RUNNABLE RULE: a later build may add a value, and this build
 	// runs such a revision on the stricter reading. Off its list, or set where

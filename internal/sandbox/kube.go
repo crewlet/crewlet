@@ -232,12 +232,12 @@ func (k *KubeBoxes) Create(ctx context.Context, spec Spec) (_ Sandbox, err error
 	if err != nil {
 		return nil, err
 	}
-	return &kubeBox{remoteBox: box.(*remoteBox), boxes: k}, nil
+	return k.boxOf(box, ready), nil
 }
 
 // Connect reaches a box by id, resuming it where it is paused.
 func (k *KubeBoxes) Connect(ctx context.Context, sandboxID string) (Sandbox, error) {
-	remote, err := k.reach(ctx, sandboxID)
+	remote, pod, err := k.reach(ctx, sandboxID)
 	if err != nil {
 		return nil, err
 	}
@@ -245,12 +245,12 @@ func (k *KubeBoxes) Connect(ctx context.Context, sandboxID string) (Sandbox, err
 	if err != nil {
 		return nil, err
 	}
-	return &kubeBox{remoteBox: box.(*remoteBox), boxes: k}, nil
+	return k.boxOf(box, pod), nil
 }
 
 // Attach reaches a box by id without resuming it.
 func (k *KubeBoxes) Attach(ctx context.Context, sandboxID string) (Sandbox, error) {
-	remote, err := k.reach(ctx, sandboxID)
+	remote, pod, err := k.reach(ctx, sandboxID)
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +258,12 @@ func (k *KubeBoxes) Attach(ctx context.Context, sandboxID string) (Sandbox, erro
 	if err != nil {
 		return nil, err
 	}
-	return &kubeBox{remoteBox: box.(*remoteBox), boxes: k}, nil
+	return k.boxOf(box, pod), nil
+}
+
+// boxOf is the box the protocol reached in pod, as the API server held it.
+func (k *KubeBoxes) boxOf(box Sandbox, pod *kubeapi.Pod) *kubeBox {
+	return &kubeBox{remoteBox: box.(*remoteBox), boxes: k, nodeNetwork: pod.Spec.HostNetwork}
 }
 
 // Kill deletes a box's pod without resuming it; its Secret goes with it. One
@@ -324,39 +329,40 @@ func (k *KubeBoxes) list(ctx context.Context, purpose string) ([]kubeapi.Pod, er
 }
 
 // reach is the protocol client of a box pod this node made and that still
-// runs; any other id is a box that is gone. A pod that ended is deleted at
-// once, so its Secret goes with it.
-func (k *KubeBoxes) reach(ctx context.Context, id string) (*BoxService, error) {
+// runs, and the pod as just read; any other id is a box that is gone. A pod
+// that ended is deleted at once, so its Secret goes with it.
+func (k *KubeBoxes) reach(ctx context.Context, id string) (*BoxService, *kubeapi.Pod, error) {
 	if !kubeBoxID.MatchString(id) {
-		return nil, boxGone{fmt.Errorf("sandbox: %q is no kubernetes box's id", id)}
+		return nil, nil, boxGone{fmt.Errorf("sandbox: %q is no kubernetes box's id", id)}
 	}
 	pod, err := k.api.GetPod(ctx, k.opts.Namespace, id)
 	switch {
 	case kubeapi.IsNotFound(err):
 		k.forget(id)
-		return nil, boxGone{errors.New("sandbox: the box's pod is gone")}
+		return nil, nil, boxGone{errors.New("sandbox: the box's pod is gone")}
 	case err != nil:
-		return nil, kubeRefusal(ctx, "read the box's pod", err)
+		return nil, nil, kubeRefusal(ctx, "read the box's pod", err)
 	case pod.Metadata.Labels[kubeLabelOwner] != k.owner:
-		return nil, boxGone{errors.New("sandbox: the box's pod belongs to another node")}
+		return nil, nil, boxGone{errors.New("sandbox: the box's pod belongs to another node")}
 	case podEnded(pod):
 		k.remove(ctx, id, pod.Metadata.UID)
-		return nil, boxGone{fmt.Errorf("sandbox: the box's pod ended (%s)", podEndSaid(pod))}
+		return nil, nil, boxGone{fmt.Errorf("sandbox: the box's pod ended (%s)", podEndSaid(pod))}
 	}
 	k.mu.Lock()
 	held, ok := k.remotes[id]
 	k.mu.Unlock()
 	if ok && held.uid == pod.Metadata.UID {
-		return held.remote, nil
+		return held.remote, pod, nil
 	}
 	secret, err := k.api.GetSecret(ctx, k.opts.Namespace, id)
 	switch {
 	case kubeapi.IsNotFound(err):
-		return nil, boxGone{errors.New("sandbox: the box's Secret is gone")}
+		return nil, nil, boxGone{errors.New("sandbox: the box's Secret is gone")}
 	case err != nil:
-		return nil, kubeRefusal(ctx, "read the box's Secret", err)
+		return nil, nil, kubeRefusal(ctx, "read the box's Secret", err)
 	}
-	return k.remoteFor(pod, string(secret.Data[KubeBoxToken]), secret.Data[KubeBoxCert])
+	remote, err := k.remoteFor(pod, string(secret.Data[KubeBoxToken]), secret.Data[KubeBoxCert])
+	return remote, pod, err
 }
 
 // remoteFor is the protocol client of pod's helper, trusting its certificate
@@ -730,11 +736,18 @@ func kubeBoxCert(name string, life time.Duration) (certPEM, keyPEM []byte, err e
 		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), nil
 }
 
-// kubeBox is a remote box whose Close deletes its pod.
+// kubeBox is a remote box whose Close deletes its pod. nodeNetwork is its
+// pod's hostNetwork as the API server held it when the box was reached.
 type kubeBox struct {
 	*remoteBox
-	boxes *KubeBoxes
+	boxes       *KubeBoxes
+	nodeNetwork bool
 }
+
+// SharesNodeNetwork reports whether the box's pod shares its node's network
+// namespace, which a seat's browser never runs in (ADR-0196). A pod's spec
+// cannot change, so the read that reached the box answers for its life.
+func (b *kubeBox) SharesNodeNetwork() bool { return b.nodeNetwork }
 
 // Close deletes the box's pod; the helper ends the box's processes as the
 // pod stops.

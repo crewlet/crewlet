@@ -2198,12 +2198,13 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// whichever node the load balancer picks, so a node-local claim
 		// would suppress nothing.
 		Inbound: api.Inbound{
-			Secrets:   func() webhooks.Secrets { return companySecrets(e) },
-			Publisher: e.Backends().Queue,
-			Claims:    e.Backends().Fleet,
-			AppFlow:   setupSurface.AppFlow(),
-			Recheck:   e,
-			CloudIDs:  e.AtlassianCloudIDs(),
+			Secrets:    func() webhooks.Secrets { return companySecrets(e) },
+			Publisher:  e.Backends().Queue,
+			Claims:     e.Backends().Fleet,
+			Deliveries: e.Backends().Fleet,
+			AppFlow:    setupSurface.AppFlow(),
+			Recheck:    e,
+			CloudIDs:   e.AtlassianCloudIDs(),
 			// Each agent's Slack install, finished here when Slack returns the
 			// browser; the object the setup surface mints links with.
 			SlackInstalls: slackInstalls,
@@ -2368,6 +2369,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		surface.public = listeners.public
 		publicAddr = listeners.public.socket.Addr().String()
 	}
+	// Every listener a vendor delivers to serves now; the vendors are asked
+	// for what failed meanwhile once this node's readiness verdict holds.
+	e.StartWebhookEdge(ctx, app.Ready)
 	// The artifact origin, the third listener, last: it serves no probe and
 	// no route an outside party calls.
 	if origin != nil {

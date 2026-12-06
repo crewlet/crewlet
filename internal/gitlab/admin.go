@@ -55,10 +55,7 @@ func (c *Client) send(ctx context.Context, method, path string, body, out any) e
 		// THROUGH [httpx.ReadRefusal] like the client's own read arm: a
 		// raw body here put a proxy's HTML page into the error, cut at
 		// 2 KiB with nothing to say so.
-		return &APIError{
-			Method: method, Path: path, Status: resp.StatusCode,
-			Detail: httpx.ReadRefusal(resp),
-		}
+		return refusal(method, path, resp)
 	}
 	if out == nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
@@ -81,6 +78,20 @@ type APIError struct {
 	Path   string
 	Status int
 	Detail string
+	// RetryAfter is the wait a 429 named in its `Retry-After`, zero for none.
+	RetryAfter time.Duration
+}
+
+// RateLimited reports GitLab refusing for its rate limit, which a wait clears.
+func (e *APIError) RateLimited() bool { return e.Status == http.StatusTooManyRequests }
+
+// refusal is the [APIError] a status of 400 or more reads as.
+func refusal(method, path string, resp *http.Response) *APIError {
+	out := &APIError{Method: method, Path: path, Status: resp.StatusCode, Detail: httpx.ReadRefusal(resp)}
+	if out.RateLimited() {
+		out.RetryAfter, _ = httpx.RetryAfter(resp.Header, time.Now())
+	}
+	return out
 }
 
 func (e *APIError) Error() string {
@@ -823,6 +834,13 @@ type Hook struct {
 	// signing secret over a connection nothing authenticates.
 	EnableSSLVerification bool `json:"enable_ssl_verification"`
 
+	// AlertStatus is whether GitLab calls the hook: [HookExecutable], or
+	// `temporarily_disabled` until DisabledUntil after four failures in a
+	// row, or `disabled` for good after forty. Never part of [Hook.Converged]:
+	// a hook GitLab stopped calling is woken, not rewritten.
+	AlertStatus   string     `json:"alert_status"`
+	DisabledUntil *time.Time `json:"disabled_until"`
+
 	// Events is which subscriptions the hook actually holds, keyed by the
 	// names in [hookEvents].
 	//
@@ -876,6 +894,9 @@ func (h *Hook) UnmarshalJSON(raw []byte) error {
 	}
 	return nil
 }
+
+// Off reports a hook GitLab has stopped calling.
+func (h Hook) Off() bool { return h.AlertStatus != "" && h.AlertStatus != HookExecutable }
 
 // Converged reports a hook that already carries what [hookBody] would write,
 // so writing it again would change nothing at the instance.
