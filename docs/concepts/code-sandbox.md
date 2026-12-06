@@ -2428,7 +2428,7 @@ A seat with `role.sandbox.browser: true` gets a web browser in its executor's bo
 
 Nothing else: the image carries no Playwright MCP of its own.
 
-A kubernetes box's image carries the same, under that cell's rules ([Kubernetes boxes](#kubernetes-boxes)): its root filesystem is read-only and its home and `/tmp` start empty, so the box's npm installs the tree into the home, and an npm cache in the image ([recipe 3](#bring-your-own-image)) is read-only there and must hold the whole locked tree, as recipe 3's build leaves it. Recipe 3's `/ms-playwright` is one of the directories the helper searches, so its Chromium is found with no variable set.
+A kubernetes box's image carries the same, under that cell's rules ([Kubernetes boxes](#kubernetes-boxes)): its root filesystem is read-only and its home and `/tmp` start empty, so the box's npm installs the tree into the home, and an npm cache in the image ([recipe 3](#bring-your-own-image)) is read-only there and must hold the whole locked tree, as recipe 3's build leaves it. Recipe 3's `/ms-playwright` is one of the directories the helper searches, so its Chromium is found with no variable set. Chromium runs with `--disable-dev-shm-usage`, a Playwright default the helper keeps and `TestChromiumRunsWithTheListedCommandLine` pins, so its shared memory lives in `/tmp`, the box's disk-backed emptyDir counted as its ephemeral storage, rather than in the pod's 64 MiB `/dev/shm`.
 
 ### How the browser starts
 
