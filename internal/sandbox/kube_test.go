@@ -232,6 +232,12 @@ func TestANewEngineFindsItsBoxesAgainAndAnEndedPodIsGone(t *testing.T) {
 	if _, err := again.Attach(ctx, box.ID()); !errors.Is(err, sandbox.ErrBoxGone) {
 		t.Errorf("Attach of a pod its deadline ended = %v, want gone", err)
 	}
+	if _, held := f.api.Pod(box.ID()); held {
+		t.Error("the ended pod is still held, want it deleted when the engine saw it ended")
+	}
+	if _, held := f.api.Secret(box.ID()); held {
+		t.Error("the ended pod's Secret is still held, want it gone with its pod")
+	}
 	if err := again.Kill(ctx, box.ID()); err != nil {
 		t.Fatalf("Kill: %v", err)
 	}

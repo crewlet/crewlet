@@ -46,11 +46,13 @@ answer for a box.
 
 **A box ends when its engine stops touching it, and at its hard limit.** The
 helper keeps the protocol's two leases (ADR-0188) and, past them, ends its box
-and exits, so the pod stops and frees its room in the namespace's quota. Every
-box pod carries `activeDeadlineSeconds` from the block's `max_run_seconds`. A
-pod that ended for any reason (its deadline, its helper's exit, an eviction, a
-deletion) is a box that is gone. Pause stops the box's processes inside its
-pod, which keeps its room.
+and exits, so the pod stops and frees its room in the namespace's quota. The
+lease is housekeeping: the box's own code runs as the helper's user and could
+keep it alive, so the hard bounds are `activeDeadlineSeconds`, from the block's
+`max_run_seconds`, and the quota. A pod that ended for any reason (its
+deadline, its helper's exit, an eviction, a deletion) is a box that is gone,
+and the engine deletes it when it sees it. Pause stops the box's processes
+inside its pod, which keeps its room.
 
 **A box asks for the block's default size, limited to its ceiling.** A full
 quota holds the run as a provider that did not answer, since a box ending

@@ -312,7 +312,8 @@ func (k *KubeBoxes) list(ctx context.Context, purpose string) ([]kubeapi.Pod, er
 }
 
 // reach is the protocol client of a box pod this node made and that still
-// runs; any other id is a box that is gone.
+// runs; any other id is a box that is gone. A pod that ended is deleted at
+// once, so its Secret goes with it.
 func (k *KubeBoxes) reach(ctx context.Context, id string) (*BoxService, error) {
 	if !kubeBoxID.MatchString(id) {
 		return nil, boxGone{fmt.Errorf("sandbox: %q is no kubernetes box's id", id)}
@@ -327,7 +328,7 @@ func (k *KubeBoxes) reach(ctx context.Context, id string) (*BoxService, error) {
 	case pod.Metadata.Labels[kubeLabelOwner] != k.owner:
 		return nil, boxGone{errors.New("sandbox: the box's pod belongs to another node")}
 	case podEnded(pod):
-		k.forget(id)
+		k.remove(ctx, id, pod.Metadata.UID)
 		return nil, boxGone{fmt.Errorf("sandbox: the box's pod ended (%s)", podEndSaid(pod))}
 	}
 	k.mu.Lock()
