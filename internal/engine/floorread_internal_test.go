@@ -220,6 +220,13 @@ func (f *listingsHeld) ListSeatPauses(ctx context.Context) ([]coord.SeatPause, e
 	return f.wrappedFleet.ListSeatPauses(ctx)
 }
 
+func (f *listingsHeld) ListSeatBoxUses(ctx context.Context) ([]coord.SeatBoxUse, error) {
+	if err := f.hold(ctx); err != nil {
+		return nil, err
+	}
+	return f.wrappedFleet.ListSeatBoxUses(ctx)
+}
+
 func (f *listingsHeld) WatchSeatPauses(ctx context.Context) (<-chan coord.SeatPauseUpdate, error) {
 	if err := f.hold(ctx); err != nil {
 		return nil, err
