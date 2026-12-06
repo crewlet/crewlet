@@ -26,15 +26,20 @@ const boxServeID = "box-0123456789ab"
 
 // BOX-SERVE SERVES THE BOX ITS SECRET DESCRIBES, AND ENDS WITH IT: it reads
 // the four files of the box's Secret, answers the protocol over TLS under its
-// pod's name and token, exits once its engine stops touching the box, ends the
-// box when its pod stops, and ends it too when it cannot listen.
+// pod's name and token, with what its cgroup says the box used, exits once its
+// engine stops touching the box, ends the box when its pod stops, and ends it
+// too when it cannot listen.
 //
-// Mutation: read the certificate from anywhere but the Secret's files, never
-// expire the lease, or return on a stop without ending the box, and this
-// fails.
+// Mutation: read the certificate from anywhere but the Secret's files, read
+// the usage from anywhere but its cgroup, never expire the lease, or return on
+// a stop without ending the box, and this fails.
 func TestBoxServeServesItsBoxAndEndsWithIt(t *testing.T) {
 	t.Parallel()
 	dir, token, roots := writeBoxSecret(t)
+	cgroup := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cgroup, "memory.current"), []byte("123456789\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	// serve runs the helper on listen until stop, as its pod runs it.
 	serve := func(t *testing.T, listen string) (addr <-chan net.Addr, done <-chan error, stop context.CancelFunc) {
 		t.Helper()
@@ -42,7 +47,7 @@ func TestBoxServeServesItsBoxAndEndsWithIt(t *testing.T) {
 		served, ended := make(chan net.Addr, 1), make(chan error, 1)
 		o := boxServeOptions{
 			Dir: dir, StateDir: filepath.Join(t.TempDir(), "state"), Home: filepath.Join(t.TempDir(), "home"),
-			ID: boxServeID, Listen: listen, Tick: 10 * time.Millisecond,
+			ID: boxServeID, Listen: listen, Tick: 10 * time.Millisecond, Cgroup: cgroup,
 			ready: func(a net.Addr) { served <- a },
 		}
 		go func() { ended <- boxServe(ctx, o) }()
@@ -65,11 +70,11 @@ func TestBoxServeServesItsBoxAndEndsWithIt(t *testing.T) {
 		t.Parallel()
 		addr, done, _ := serve(t, "127.0.0.1:0")
 		at := await(t, addr, done)
+		client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
+			RootCAs: roots, ServerName: boxServeID, MinVersion: tls.VersionTLS13,
+		}}}
 		remote, err := sandbox.NewBoxService(sandbox.BoxServiceOptions{
-			URL: "https://" + at.String(), Token: token, Owner: "node-1", HostGrace: time.Minute,
-			Client: &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
-				RootCAs: roots, ServerName: boxServeID, MinVersion: tls.VersionTLS13,
-			}}},
+			URL: "https://" + at.String(), Token: token, Owner: "node-1", HostGrace: time.Minute, Client: client,
 		})
 		if err != nil {
 			t.Fatalf("NewBoxService: %v", err)
@@ -80,6 +85,18 @@ func TestBoxServeServesItsBoxAndEndsWithIt(t *testing.T) {
 		}
 		if res, err := box.Exec(t.Context(), "echo served", sandbox.ExecOptions{}); err != nil || res.Stdout != "served\n" {
 			t.Fatalf("Exec = %+v, %v", res, err)
+		}
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+at.String()+"/v1/boxes/"+boxServeID, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("GET the box: %v", err)
+		}
+		var answer boxproto.Box
+		err = json.NewDecoder(resp.Body).Decode(&answer)
+		_ = resp.Body.Close()
+		if err != nil || answer.Usage == nil || answer.Usage.MemoryPeakBytes != 123456789 {
+			t.Errorf("the box's answer = %+v, %v; want the memory its cgroup says the box holds", answer, err)
 		}
 		if err := <-done; err != nil {
 			t.Errorf("box-serve after its lease lapsed = %v, want a clean exit", err)

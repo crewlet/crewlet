@@ -60,11 +60,13 @@ and the engine deletes it when it sees it. The engine sets the block's
 say) releases the pod once it has read it. Pause stops the box's processes
 inside its pod, which keeps its room.
 
-**A box asks for the block's default size, limited to its ceiling.** A full
-quota holds the run as a provider that did not answer, since a box ending
-frees room. Where the namespace's quota is closed because a ceiling is reached,
-the run is held the same way and its words name the ceiling and its totals, read
-from the ConfigMap `crewlet-box-limits` that the cluster's operator writes.
+**A box is limited to the block's ceiling and asks for at least its default
+size;**
+[ADR-0194](0194-a-kubernetes-box-asks-for-what-its-seats-last-boxes-used.md)
+decides how much more. A full quota holds the run as a provider that did not
+answer, since a box ending frees room. Where the namespace's quota is closed
+because a ceiling is reached, the run is held the same way and its words name
+the ceiling and its totals, read from the ConfigMap `crewlet-box-limits` that the cluster's operator writes.
 
 **A kubernetes box takes no login file of the engine host,** as a remote box
 takes none: its harness signs in with a credential its entry names.
@@ -93,6 +95,9 @@ on.
 Which cells a deployment allows: whatever renders the engine's configuration
 (an operator, for example) decides that. How the cluster
 isolates a pod (its RuntimeClass, network policies and quota) is the cluster
-operator's. Learning a box's size from what its seat used and Gitlet's checks
-in this cell are later decisions; a browser in a kubernetes box is
-[ADR-0196](0196-a-seats-browser-runs-in-a-kubernetes-box-judged-by-its-pods-own-network.md)'s.
+operator's. Learning a box's size from what its seat used is
+[ADR-0194](0194-a-kubernetes-box-asks-for-what-its-seats-last-boxes-used.md)'s
+decision, a browser in a kubernetes box is
+[ADR-0196](0196-a-seats-browser-runs-in-a-kubernetes-box-judged-by-its-pods-own-network.md)'s,
+and Gitlet's checks in this cell are
+[ADR-0195](0195-gitlet-checks-run-in-kubernetes-boxes-too.md)'s.

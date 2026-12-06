@@ -1069,6 +1069,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// THE BOX IS MADE FOR THIS TURN, which the box records so its host
 	// can tell when no run names it any more ([Spec.TurnID]).
 	req.Spec.TurnID = req.Turn.TurnID
+	// AND FOR ITS SEAT, which a kubernetes box is sized by ([Spec.Seat]).
+	req.Spec.Seat = req.Turn.AgentID
 	// WHAT NO CACHED HOME MAY HOLD ([Spec.Secrets]): the launch's own set,
 	// the scrub's, whole and by its JSON strings.
 	req.Spec.Secrets = handedSecrets(req, req.Spec.Env).Values

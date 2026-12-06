@@ -20,16 +20,25 @@ import (
 type One struct {
 	box   *Box
 	token string
+	usage func() *boxproto.Usage
 
 	end  sync.Once
 	done chan struct{}
 }
 
+// OneOptions are a helper's own seams, each zero for its default.
+type OneOptions struct {
+	// Now is the lease's clock; nil is time.Now.
+	Now func() time.Time
+	// Usage is what the box has used ([CgroupUsage.Usage]), answered on its
+	// own route; nil answers none.
+	Usage func() *boxproto.Usage
+}
+
 // NewOne makes the box req asks for on backend, answered under id; token is
-// the bearer credential the engine is known by. now is the lease's clock; nil
-// is time.Now.
+// the bearer credential the engine is known by.
 func NewOne(ctx context.Context, backend sandbox.Provider, id string, req boxproto.CreateBox, token string,
-	now func() time.Time) (*One, error) {
+	opts OneOptions) (*One, error) {
 	switch {
 	case id == "":
 		return nil, errors.New("boxserve: the box needs its pod's name")
@@ -45,7 +54,8 @@ func NewOne(ctx context.Context, backend sandbox.Provider, id string, req boxpro
 	if err != nil {
 		return nil, err
 	}
-	return &One{box: NewBox(backend, made, id, req, now), token: token, done: make(chan struct{})}, nil
+	return &One{box: NewBox(backend, made, id, req, opts.Now), token: token, usage: opts.Usage,
+		done: make(chan struct{})}, nil
 }
 
 // Done is closed once the box ended.
@@ -54,6 +64,7 @@ func (o *One) Done() <-chan struct{} { return o.done }
 // Handler is the helper's routes, each behind the engine's token.
 func (o *One) Handler() http.Handler {
 	routes := BoxRoutes(o.lookup)
+	routes[boxproto.RouteBox] = o.get
 	routes[boxproto.RouteService] = ServiceRoute(nil)
 	routes[boxproto.RouteCreate] = func(w http.ResponseWriter, _ *http.Request) {
 		Refuse(w, boxproto.ProblemBody{Code: boxproto.CodeAtCapacity,
@@ -116,6 +127,19 @@ func (o *One) lookup(w http.ResponseWriter, r *http.Request) (*Box, bool) {
 		return nil, false
 	}
 	return o.box, true
+}
+
+// get answers the box with what it has used, where the helper reads that.
+func (o *One) get(w http.ResponseWriter, r *http.Request) {
+	b, ok := o.lookup(w, r)
+	if !ok {
+		return
+	}
+	meta := b.Meta()
+	if o.usage != nil {
+		meta.Usage = o.usage()
+	}
+	Answer(w, http.StatusOK, meta)
 }
 
 func (o *One) list(w http.ResponseWriter, r *http.Request) {

@@ -61,7 +61,10 @@ Chromium, as a container box's image does. Playwright MCP is not baked in:
 ensure installs it from the engine's lock, from the registry, a mirror or an
 npm cache in the image, as in a container box, so the engine's build decides
 the tree. A pod's root filesystem is read-only, so such a cache must hold the
-whole locked tree.
+whole locked tree. Chromium runs with `--disable-dev-shm-usage`, a Playwright
+default the helper keeps and `TestChromiumRunsWithTheListedCommandLine` pins,
+so its shared memory lives in `/tmp`, the box's disk-backed emptyDir counted
+as its ephemeral storage, rather than in the pod's 64 MiB `/dev/shm`.
 
 **Everything else is the container box's.** The helper is written and ensure
 is run over the box protocol, through the pod's helper on 8443, as every file

@@ -93,3 +93,30 @@ func TestAQuotasRefusalIsToldFromAnyOther(t *testing.T) {
 		t.Errorf("the quota's refusal = %v, want the API server's status", err)
 	}
 }
+
+// A DRY-RUN CREATE STORES NOTHING and is refused past the quota as the create
+// would be, so a caller asks for room without making a pod.
+//
+// Mutation: send the dry run without dryRun=All, and this fails.
+func TestADryRunCreateStoresNothingAndMeetsTheQuota(t *testing.T) {
+	t.Parallel()
+	api := kubeapitest.New(t)
+	c := api.Client(t)
+	pod := func() *kubeapi.Pod {
+		return &kubeapi.Pod{Metadata: kubeapi.ObjectMeta{Name: "box-1"},
+			Spec: kubeapi.PodSpec{Containers: []kubeapi.Container{{Name: "box", Image: "i"}}}}
+	}
+	if err := c.DryRunPod(t.Context(), "ns", pod()); err != nil {
+		t.Fatalf("a dry run with room = %v, want none", err)
+	}
+	if _, err := c.GetPod(t.Context(), "ns", "box-1"); !kubeapi.IsNotFound(err) {
+		t.Errorf("the dry run's pod read back = %v, want none stored", err)
+	}
+	api.SetQuota(0)
+	if err := c.DryRunPod(t.Context(), "ns", pod()); !kubeapi.QuotaExceeded(err) {
+		t.Errorf("a dry run past the quota = %v, want the quota's refusal", err)
+	}
+	if api.DryRunsRefused() != 1 || api.Refused() != 0 {
+		t.Errorf("refused %d dry runs and %d creates, want the one dry run alone", api.DryRunsRefused(), api.Refused())
+	}
+}

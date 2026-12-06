@@ -1,9 +1,9 @@
 // Package sandbox is the executor runtime: every agent seat's executor is its
-// harness's own run, inside a box placed in one of the catalogue's cells. See
-// docs/concepts/code-sandbox.md, and ADR-0192 on kubernetes.
+// harness's own run, in a box in one of the catalogue's cells. See
+// docs/concepts/code-sandbox.md, and ADR-0192 and ADR-0194 on kubernetes.
 //
 // A run is DETACHED: the launch starts it, the turn suspends, and the engine
-// resumes the same turn with the run's report when it completes, possibly
+// resumes that turn with the run's report when it completes, possibly
 // after a restart or on another node. Nothing parks a goroutine on a job: a
 // goroutine does not survive a restart, and a harness outlives a deploy.
 //

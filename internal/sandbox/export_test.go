@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
-	"github.com/crewlet/crewlet/internal/kubeapi"
 )
 
 // NewContainerBoxAt is a container box rooted at root, for the file contract
@@ -91,6 +90,6 @@ func BoxServiceProxy(s *BoxService, req *http.Request) (*url.URL, error) {
 // ReachKubeBoxesAt points k at each pod's helper through url, and bounds a
 // pod's start by budget, for a suite whose helpers listen on loopback.
 func ReachKubeBoxesAt(k *KubeBoxes, url func(pod string) string, budget time.Duration) {
-	k.boxURL = func(p *kubeapi.Pod) string { return url(p.Metadata.Name) }
+	k.ReachHelpersAt(url)
 	k.startBudget = budget
 }

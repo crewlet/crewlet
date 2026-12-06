@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -27,6 +28,7 @@ import (
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/crewlet/crewlet/internal/boxproto"
+	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/httpx"
 )
 
@@ -235,21 +237,37 @@ func (r *BoxService) Connect(ctx context.Context, sandboxID string) (_ Sandbox, 
 
 // Attach reaches a box by id without resuming it: a paused one is
 // [ErrBoxPaused], since the protocol promises no read of a paused box.
-func (r *BoxService) Attach(ctx context.Context, sandboxID string) (_ Sandbox, err error) {
-	defer r.boundTo(&err)
-	var answer boxproto.Box
-	if err = r.call(ctx, r.callBudget, http.MethodGet, boxproto.RouteBox, []string{sandboxID}, nil, nil,
-		&answer); err != nil {
-		return nil, err
-	}
-	if answer.State == boxproto.StatePaused {
-		return nil, boxPaused{errors.New("sandbox: the remote box is paused")}
-	}
-	box, err := r.box(answer, boxproto.StateRunning)
+func (r *BoxService) Attach(ctx context.Context, sandboxID string) (Sandbox, error) {
+	box, _, err := r.attach(ctx, sandboxID)
 	if err != nil {
 		return nil, err
 	}
 	return box, nil
+}
+
+// attach is [BoxService.Attach] with what the service says the box has used,
+// nil where it says nothing.
+func (r *BoxService) attach(ctx context.Context, sandboxID string) (_ *remoteBox, _ *boxproto.Usage, err error) {
+	defer r.boundTo(&err)
+	answer, err := r.read(ctx, sandboxID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if answer.State == boxproto.StatePaused {
+		return nil, nil, boxPaused{errors.New("sandbox: the remote box is paused")}
+	}
+	box, err := r.box(answer, boxproto.StateRunning)
+	if err != nil {
+		return nil, nil, err
+	}
+	return box, answer.Usage, nil
+}
+
+// read is the service's answer for a box, without waking or touching it.
+func (r *BoxService) read(ctx context.Context, sandboxID string) (boxproto.Box, error) {
+	var answer boxproto.Box
+	err := r.call(ctx, r.callBudget, http.MethodGet, boxproto.RouteBox, []string{sandboxID}, nil, nil, &answer)
+	return answer, err
 }
 
 // Kill removes a box by id without resuming it; one already gone is no error.
@@ -815,7 +833,7 @@ func (b *remoteBox) WriteStream(ctx context.Context, path string, content io.Rea
 	held := &heldReader{r: content}
 	defer held.release()
 	resp, err := b.remote.stream(ctx, held, http.MethodPut, boxproto.RouteWriteFile, b.id,
-		url.Values{boxproto.ParamPath: {path}})
+		url.Values{boxproto.ParamPath: {inBox(path)}})
 	if failed := held.failed.Load(); failed != nil {
 		if err == nil {
 			_ = resp.Body.Close()
@@ -990,11 +1008,22 @@ func (b *remoteBox) OpenRange(ctx context.Context, path string, off, n int64) (_
 	return b.open(ctx, path, query, n)
 }
 
+// inBox is path as the protocol names it, an absolute path in its home: a
+// home-relative one, or one under "~/", is the home's as a local box reads it
+// (hostbox.InHome, a setup step's files and [GitAccessFile] among them). Any
+// other path is sent as written, for the service to refuse.
+func inBox(path string) string {
+	if rel, ok := hostbox.InHome(boxproto.Home, path); ok && !strings.HasPrefix(path, "/") {
+		return boxproto.Home + "/" + filepath.ToSlash(rel)
+	}
+	return path
+}
+
 // open reads path with query's mode, its body held to at most most bytes
 // (unbounded where negative) and the file's size from [boxproto.HeaderFileSize],
 // which an answer must carry.
 func (b *remoteBox) open(ctx context.Context, path string, query url.Values, most int64) (io.ReadCloser, int64, error) {
-	query.Set(boxproto.ParamPath, path)
+	query.Set(boxproto.ParamPath, inBox(path))
 	resp, err := b.remote.stream(ctx, nil, http.MethodGet, boxproto.RouteReadFile, b.id, query)
 	if err != nil {
 		var refused *remoteError

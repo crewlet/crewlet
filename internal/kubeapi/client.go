@@ -162,6 +162,14 @@ func (c *Client) CreatePod(ctx context.Context, ns string, p *Pod) (*Pod, error)
 	return &out, c.call(ctx, http.MethodPost, podsPath(ns), nil, p, &out)
 }
 
+// DryRunPod asks for p created in ns as a dry run (dryRun=All): admission,
+// the namespace's quota among it, answers as it would the create, and nothing
+// is stored.
+func (c *Client) DryRunPod(ctx context.Context, ns string, p *Pod) error {
+	p.APIVersion, p.Kind = "v1", "Pod"
+	return c.call(ctx, http.MethodPost, podsPath(ns), url.Values{"dryRun": {"All"}}, p, nil)
+}
+
 // GetPod reads one pod.
 func (c *Client) GetPod(ctx context.Context, ns, name string) (*Pod, error) {
 	var out Pod

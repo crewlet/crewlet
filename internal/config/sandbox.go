@@ -471,8 +471,10 @@ type KubernetesSandbox struct {
 	Namespace string `yaml:"namespace" json:"namespace" desc:"The namespace the engine makes its box pods in."`
 
 	// Image is every box pod's image, pinned by digest: it holds crewlet on
-	// its PATH, sh and the harnesses the seats run.
-	Image string `yaml:"image" json:"image" desc:"Every box pod's image, pinned by digest (name@sha256:...). It holds crewlet, sh and the harnesses."`
+	// its PATH, sh and the harnesses the seats run, and where the company's
+	// checks run in this cell ([Company.ChecksCell]) git and what they build
+	// with.
+	Image string `yaml:"image" json:"image" desc:"Every box pod's image, pinned by digest (name@sha256:...). It holds crewlet, sh and the harnesses, and where the company's code checks run in this cell, git 2.40 or newer and what they build with."`
 
 	// RuntimeClass is the RuntimeClass every box runs under: a sandboxed
 	// runtime, since a box runs code the company's people and agents supply.
@@ -483,9 +485,9 @@ type KubernetesSandbox struct {
 	NodeSelector map[string]string      `yaml:"node_selector,omitempty" json:"node_selector,omitempty" desc:"Node labels every box pod is placed by."`
 	Tolerations  []KubernetesToleration `yaml:"tolerations,omitempty" json:"tolerations,omitempty" desc:"The taints of the box nodes every box pod tolerates."`
 
-	// DefaultSize is what every box requests; Ceiling is what every box is
-	// limited to.
-	DefaultSize BoxSize `yaml:"default_size" json:"default_size" desc:"What every box pod requests."`
+	// DefaultSize is the least a box requests, more where its seat's last
+	// boxes used more (ADR-0194); Ceiling is what every box is limited to.
+	DefaultSize BoxSize `yaml:"default_size" json:"default_size" desc:"The least a box pod requests: a seat's first box asks for this, a later one what the seat's last boxes used, up to the ceiling."`
 	Ceiling     BoxSize `yaml:"ceiling" json:"ceiling" desc:"What every box pod is limited to, at least its default size."`
 
 	// MaxRunSeconds is every box pod's hard time limit (its
@@ -650,10 +652,11 @@ type LocalSandbox struct {
 	// Image is the container image, required wherever an executor run is
 	// placed in a container, with deliberately no default: a box whose image
 	// lacks the harness fails only once an agent tries to use it. On a company
-	// hosting code it is also what runs checks: each check is a container made
+	// hosting code it is also what runs checks, unless they run in the
+	// kubernetes cell ([Company.ChecksCell]): each check is a container made
 	// from it on a Gitlet node, so it holds git and whatever the checks build
-	// with, and a company that sets none runs no check ([Company.ChecksRefusal]).
-	Image string `yaml:"image,omitempty" json:"image,omitempty" desc:"Container image: with the harness installed for an executor run's box, and git 2.40 or newer and what its checks build with for a check's. Required where an executor run is placed in a container; on a company hosting code (code.backend: gitlet), setting it runs the repositories' checks in containers made from it, and leaving it out runs none."`
+	// with.
+	Image string `yaml:"image,omitempty" json:"image,omitempty" desc:"Container image: with the harness installed for an executor run's box, and git 2.40 or newer and what its checks build with for a check's. Required where an executor run is placed in a container; on a company hosting code (code.backend: gitlet), setting it runs the repositories' checks in containers made from it, unless default_run_in is kubernetes and the kubernetes block runs them as pods."`
 
 	Runtime ContainerRuntime `yaml:"runtime,omitempty" json:"runtime,omitempty" js:"enum=auto|docker|podman" desc:"Container CLI to drive."`
 
