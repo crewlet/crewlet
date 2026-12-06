@@ -760,13 +760,15 @@ export function Plan({
   /**
    * Read the plan again on the card's own, as the request sent `at`: for a
    * browser run's end, once the wait the engine named is out, or on the
-   * backoff ([lostWait]). Its failure nobody refused is the `n`th in a row
-   * (0 for the run's read and one at the engine's wait, one more for each
-   * on the backoff), and an earlier one's counts for nothing ([weighOwn]).
+   * backoff, taking the place of a read due on it ([lostWait]). Its failure
+   * nobody refused is the `n`th in a row (0 for the run's read and one at
+   * the engine's wait, one more for each on the backoff), and an earlier
+   * one's counts for nothing ([weighOwn]).
    */
   const readAgain = useCallback(
     (at: number, n: number) => {
       ownAt.current = at;
+      setLost(null);
       return read(at, n);
     },
     [read],
@@ -1844,7 +1846,8 @@ export function Plan({
   // A RUN'S END WAITING ON THE CARD'S OWN READ FOR IT, FAILED WITH NOBODY'S
   // REFUSAL ([lost]), has the plan read again on the backoff ([lostWait])
   // while its step says it reads and no wait the engine named is out, timed
-  // from that failure alone, which no other read's failure changes. A step
+  // from that failure alone, which no other read's failure changes, and never
+  // while a read the card made on its own since is out ([readAgain]). A step
   // whose read the engine refused naming no wait says so instead, and
   // nothing reads it again on its own.
   const relost =

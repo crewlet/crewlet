@@ -4164,6 +4164,110 @@ test.each([
   },
 );
 
+// THE BACKOFF FOR A RUN'S END WAITS ON THE NEWEST READ OF THE CARD'S OWN: the
+// read made once the engine's wait for a refused read is out is the one its
+// end waits on, and nothing more is sent for it until that read comes back,
+// though a later read failed meanwhile (the tab come back to), the run's own
+// read failed before a read sent earlier came back refused naming that wait,
+// or the backoff's read sent before it fails while it is out; the backoff
+// then starts at its failure. Mutation: arm the backoff while the read at the
+// wait is out, or on the failure of a read of the card's own before it, and
+// this fails.
+test.each([
+  "a later read fails meanwhile",
+  "an earlier read comes back refused late",
+  "the backoff's read fails while it is out",
+] as const)(
+  "a run's end read again at the engine's wait sends nothing more until that read comes back, when %s",
+  async (how) => {
+    const { RestError } = await import("~/protocol/rest.ts");
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    // A TENTH OF A SECOND AT A TIME, so the card draws between its timers.
+    const pass = async (ms: number) => {
+      for (let t = 0; t < ms; t += 100) await wait(100);
+    };
+    const title = "Make a new team key at Apple";
+    const failure = () => new RestError(0, { error: "network" });
+    let now = threeStepKeyPlan(0, "auto");
+    const outcomes: (Error | "hold")[] = [];
+    let release: (err: Error) => void = () => {};
+    let from = Date.now();
+    const gets: number[] = [];
+    call.mockImplementation(async (route: string) => {
+      if (route !== "GET /assistant/cards/{id}/plan") return now;
+      gets.push(Date.now() - from);
+      const next = outcomes.shift();
+      if (next === "hold") {
+        return new Promise((_, reject) => {
+          release = reject;
+        });
+      }
+      if (next) throw next;
+      return now;
+    });
+    const focus = () => act(() => void window.dispatchEvent(new Event("focus")));
+    installDesktop(["browser.begin", "file.taken", "file.get"]);
+    try {
+      const view = drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [
+        runTurn("make-key", "working"),
+      ]);
+      await wait(0);
+      let early: (err: Error) => void = () => {};
+      if (how !== "a later read fails meanwhile") {
+        // THE TAB COME BACK TO AS THE RUN WORKS: its read is still out at the run's end.
+        outcomes.push("hold");
+        focus();
+        early = release;
+      }
+      const ended = runTurn("make-key", "completed", [{}], "Made the key.");
+      now = recordedOn(ended, "done", "Made the key.");
+      from = Date.now();
+      gets.length = 0;
+      if (how === "a later read fails meanwhile") {
+        outcomes.push(await engineRefusal(BEHIND, 2), failure(), "hold");
+        view.redraw([ended]);
+        await wait(0);
+        await pass(1_000);
+        focus();
+      } else if (how === "an earlier read comes back refused late") {
+        outcomes.push(failure(), "hold");
+        view.redraw([ended]);
+        await wait(0);
+        await pass(1_000);
+        const refused = await engineRefusal(BEHIND, 2);
+        await act(async () => early(refused));
+      } else {
+        outcomes.push(failure(), "hold", "hold");
+        view.redraw([ended]);
+        await wait(0);
+        await pass(5_100);
+        const backoff = release;
+        await pass(900);
+        const refused = await engineRefusal(BEHIND, 2);
+        await act(async () => early(refused));
+        await pass(3_000);
+        await act(async () => backoff(failure()));
+      }
+      // THE READ AT THE WAIT IS OUT until it fails, five seconds before the next.
+      const fails = how === "the backoff's read fails while it is out" ? 25_000 : 10_000;
+      await pass(fails - (Date.now() - from));
+      await act(async () => release(failure()));
+      await pass(fails + 6_000 - (Date.now() - from));
+      const before = {
+        "a later read fails meanwhile": [0, 1_000, 2_000],
+        "an earlier read comes back refused late": [0, 3_000],
+        "the backoff's read fails while it is out": [0, 5_000, 8_000],
+      }[how];
+      expect(gets).toEqual([...before, fails + 5_000]);
+      expect(stateOfStep(title)).toBe("done");
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
 // A STEP MADE CURRENT AGAIN KEEPS ITS EARLIER RUN AS HISTORY: Ask Crewlet
 // reopened a step whose run is still the thread's newest of it, the reopen
 // cleared its record, and the step waits for Continue. No frame draws that
