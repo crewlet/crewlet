@@ -1848,11 +1848,19 @@ func (c *Company) validateSandboxBackends(reached map[Placement]string) error {
 	return p.err()
 }
 
+// CheckEndSlackSeconds is how much longer than a check's box grace and its
+// timeout its pod must be let live: two minutes, for its runner to see the
+// timeout at its next poll and read the check's ending before the pod's
+// deadline ends it (internal/gitlet/checkrun's suite holds it to the runner's
+// poll and ending budget).
+const CheckEndSlackSeconds = 120
+
 // validateChecksPodLife refuses a kubernetes cell whose box pods end before a
 // check its company lets run could: a check's box may take MinBoxRunSeconds to
 // be made (gitlet.CheckBoxGrace, held equal by internal/gitlet/checkrun's
-// suite) and then runs up to code.checks.max_timeout_seconds, and a pod its
-// deadline ends reads as a box that failed, never as a check that timed out.
+// suite), then runs up to code.checks.max_timeout_seconds, and its ending is
+// read within CheckEndSlackSeconds. A pod its deadline ends reads as a box
+// that failed, never as a check that timed out.
 func (c *Company) validateChecksPodLife() error {
 	var p problems
 	k := c.Providers.Sandbox.Kubernetes
@@ -1860,12 +1868,12 @@ func (c *Company) validateChecksPodLife() error {
 		return nil
 	}
 	timeout := int(c.Code.Checks.MaxTimeout() / time.Second)
-	if need := timeout + MinBoxRunSeconds; k.MaxRunSeconds < need {
+	if need := timeout + MinBoxRunSeconds + CheckEndSlackSeconds; k.MaxRunSeconds < need {
 		p.add(field("providers.sandbox.kubernetes.max_run_seconds"), ErrConflict,
 			"this company's checks run in the kubernetes cell, each for up to code.checks.max_timeout_seconds "+
-				"(%d) once its box is made, which may take %d seconds, so every box pod must be let live at "+
-				"least %d seconds: raise this, or lower code.checks.max_timeout_seconds",
-			timeout, MinBoxRunSeconds, need)
+				"(%d) once its box is made, which may take %d seconds, and its ending is read within %d more, so "+
+				"every box pod must be let live at least %d seconds: raise this, or lower "+
+				"code.checks.max_timeout_seconds", timeout, MinBoxRunSeconds, CheckEndSlackSeconds, need)
 	}
 	return p.err()
 }

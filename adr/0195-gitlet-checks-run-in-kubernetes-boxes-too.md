@@ -8,9 +8,10 @@
   - `internal/gitlet/checkrun.TestACellThatCanRunOutOfRoomMakesOneCheckBoxAtATime`
   - `internal/gitlet/checkrun.TestACheckHeldPastItsHoldBudgetEndsSayingItsCellHadNoRoom`
   - `internal/gitlet/checkrun.TestAHeldAttemptWhoseRowEndsAsksNoMore`
+  - `internal/gitlet/checkrun.TestACheckDeadlineIsHeldToItsPodsLife`
   - `internal/gitlet/checkrun.TestAKubernetesCheckBoxItsAttemptLeftIsReclaimed`
   - `internal/gitlet/checkrun.TestANodeWhoseGitBaseIsLoopbackClaimsNoCheckForAPod`
-  - `internal/gitlet/checkrun.TestTheKubernetesCellsPodLifeCountsACheckBoxsGrace`
+  - `internal/gitlet/checkrun.TestTheKubernetesCellsPodLifeCountsACheckBoxsGraceAndItsEnding`
   - `internal/config.TestAChecksCellIsKubernetesWhereItsDefaultOrItsCatalogueSaysSo`
   - `internal/config.TestTheChecksBlockIsHeldToItsRules`
   - `internal/config.TestAChecksContainerIsReachedExactlyWhereTheImageIs`
@@ -87,9 +88,12 @@ namespace's quota bounds the cluster's side.
 
 **A pod lives as long as its check may.** A company whose checks run in the
 `kubernetes` cell is refused a `max_run_seconds` below
-`code.checks.max_timeout_seconds` plus the ten minutes of `CheckBoxGrace`, so a
-check's own timeout always ends it before its pod's deadline, and a timeout
-reads as the commit's, never as a lost box.
+`code.checks.max_timeout_seconds` plus the ten minutes of `CheckBoxGrace` plus
+two minutes for its runner to see the timeout at its next poll and read the
+ending (`config.CheckEndSlackSeconds`). A check's deadline is also never later
+than `CheckBoxGrace` and its timeout past its claim, before which its pod was
+made. So a check's own timeout always ends it before its pod's deadline, and a
+timeout reads as the commit's, never as a lost box.
 
 **A box an attempt left is reclaimed as a container is.** The node's runner
 lists its check pods, judges each by its attempt's row and deletes those whose

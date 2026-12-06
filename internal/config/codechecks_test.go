@@ -135,7 +135,12 @@ func TestTheChecksBlockIsHeldToItsRules(t *testing.T) {
 			says: []string{"no executor or check runs in the kubernetes cell", "runs this company's checks there too"}},
 		"a pod life shorter than a check's": {
 			doc:  checksDoc(cells{kube: true, maxRun: 3600, defaultRunIn: "kubernetes"}),
-			path: "providers.sandbox.kubernetes.max_run_seconds", kind: "conflict", says: []string{"4200"}},
+			path: "providers.sandbox.kubernetes.max_run_seconds", kind: "conflict", says: []string{"4320"}},
+		"a pod life with no time left to read a check's ending": {
+			doc:  checksDoc(cells{kube: true, maxRun: 4200, defaultRunIn: "kubernetes"}),
+			path: "providers.sandbox.kubernetes.max_run_seconds", kind: "conflict", says: []string{"4320"}},
+		"a pod life that reads a check's ending": {
+			doc: checksDoc(cells{kube: true, maxRun: 4320, defaultRunIn: "kubernetes"})},
 		"a pod life a shorter check fits": {
 			doc: checksDoc(cells{kube: true, maxRun: 3600, defaultRunIn: "kubernetes"}, "max_timeout_seconds: 600")},
 	} {

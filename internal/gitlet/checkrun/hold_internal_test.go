@@ -157,15 +157,39 @@ func TestAHeldAttemptWhoseRowEndsAsksNoMore(t *testing.T) {
 	})
 }
 
-// THE KUBERNETES CELL'S POD LIFE COUNTS A CHECK BOX'S GRACE: the config
-// refuses a pod deadline shorter than a check's timeout and the time its box
-// may take to be made, which it reads as config.MinBoxRunSeconds.
+// A CHECK'S DEADLINE IS HELD TO ITS POD'S LIFE: a command begun late in its
+// box's grace still times out at most the grace and its timeout past its
+// claim, the life its kubernetes pod must allow.
 //
-// Mutation: move either constant alone, and this fails.
-func TestTheKubernetesCellsPodLifeCountsACheckBoxsGrace(t *testing.T) {
+// Mutation: time the command from its start alone, and this fails.
+func TestACheckDeadlineIsHeldToItsPodsLife(t *testing.T) {
+	t.Parallel()
+	claimed := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
+	a := &attempt{claimed: claimed, timeout: time.Hour}
+	if got, want := a.deadline(claimed.Add(time.Minute)), claimed.Add(time.Hour+time.Minute); !got.Equal(want) {
+		t.Errorf("a command begun a minute in times out at %s, want %s", got, want)
+	}
+	late := claimed.Add(gitlet.CheckBoxGrace + time.Minute)
+	if got, want := a.deadline(late), claimed.Add(gitlet.CheckBoxGrace+time.Hour); !got.Equal(want) {
+		t.Errorf("a command begun past its box's grace times out at %s, want %s", got, want)
+	}
+}
+
+// THE KUBERNETES CELL'S POD LIFE COUNTS A CHECK BOX'S GRACE AND ITS ENDING:
+// the config refuses a pod deadline shorter than a check's timeout, the time
+// its box may take to be made (config.MinBoxRunSeconds) and the time its
+// runner takes to see the timeout and read the ending (CheckEndSlackSeconds).
+//
+// Mutation: move the grace alone, or shrink the slack under a poll and an
+// ending's read, and this fails.
+func TestTheKubernetesCellsPodLifeCountsACheckBoxsGraceAndItsEnding(t *testing.T) {
 	t.Parallel()
 	if got := time.Duration(config.MinBoxRunSeconds) * time.Second; got != gitlet.CheckBoxGrace {
 		t.Fatalf("config.MinBoxRunSeconds is %s and gitlet.CheckBoxGrace %s, want them equal", got,
 			gitlet.CheckBoxGrace)
+	}
+	slack, need := time.Duration(config.CheckEndSlackSeconds)*time.Second, CheckPoll+Production().End
+	if slack < need {
+		t.Fatalf("config.CheckEndSlackSeconds is %s, want at least a poll and an ending's read: %s", slack, need)
 	}
 }

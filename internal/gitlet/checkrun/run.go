@@ -249,6 +249,16 @@ func (a *attempt) rowEnded(ctx context.Context) bool {
 	return err == nil && len(row.Checks) == 1 && row.Checks[0].State.Ended()
 }
 
+// deadline is when a command begun at began has run past its timeout: its
+// timeout after it began, and never later than its box's grace and its timeout
+// after its claim, the pod life a kubernetes cell must allow (config).
+func (a *attempt) deadline(began time.Time) time.Time {
+	if latest := a.claimed.Add(gitlet.CheckBoxGrace + a.timeout); latest.Before(began.Add(a.timeout)) {
+		return latest
+	}
+	return began.Add(a.timeout)
+}
+
 // spec is the attempt's box in cell and its setup (package doc, "What a
 // check's box holds"), its two bases written as a box whose engine host is
 // host dials them, or the ending of an attempt whose box cannot be specified.
@@ -385,7 +395,7 @@ func (a *attempt) command(ctx context.Context, box sandbox.Sandbox) (*gitlet.Che
 			"its command could not be started in its box: "+err.Error()), opID
 	}
 	began := r.now()
-	deadline := began.Add(a.timeout)
+	deadline := a.deadline(began)
 	tick := time.NewTicker(r.timing.Poll)
 	defer tick.Stop()
 	lost := 0
