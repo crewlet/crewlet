@@ -137,6 +137,8 @@ type APIError struct {
 	// credential waits on a person, so a caller deciding which a refusal is
 	// reads this beside the status.
 	RateLimited bool
+	// RetryAfter is the wait a rate-limited refusal named, zero for none.
+	RetryAfter time.Duration
 }
 
 func (e *APIError) Error() string {
@@ -170,6 +172,34 @@ func (e *APIError) PlanLacks() bool {
 	}
 	detail := strings.ToLower(e.Detail)
 	return strings.Contains(detail, "upgrade to github") || strings.Contains(detail, "make this repository public")
+}
+
+// apiRefusal is the [APIError] a status of 400 or more reads as.
+func apiRefusal(method, path string, res *http.Response) *APIError {
+	out := &APIError{
+		Method: method, Path: path, Status: res.StatusCode,
+		Detail: httpx.ReadRefusal(res), RateLimited: rateLimited(res),
+	}
+	if out.RateLimited {
+		out.RetryAfter = retryAfter(res.Header, time.Now())
+	}
+	return out
+}
+
+// retryAfter is the wait GitHub named: its `retry-after`, or the rest of the
+// primary window `x-ratelimit-reset` (a Unix time) closes; zero for neither.
+func retryAfter(h http.Header, now time.Time) time.Duration {
+	if wait, ok := httpx.RetryAfter(h, now); ok {
+		return wait
+	}
+	if h.Get("X-RateLimit-Remaining") != "0" {
+		return 0
+	}
+	reset, err := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return max(time.Unix(reset, 0).Sub(now), 0)
 }
 
 // rateLimited reports whether res is GitHub refusing for its rate limit
@@ -225,10 +255,7 @@ func (c *Client) exchange(ctx context.Context, method, path string, params url.V
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return nil, &APIError{
-			Method: method, Path: path, Status: resp.StatusCode,
-			Detail: httpx.ReadRefusal(resp), RateLimited: rateLimited(resp),
-		}
+		return nil, apiRefusal(method, path, resp)
 	}
 	if out == nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))

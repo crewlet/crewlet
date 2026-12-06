@@ -44,6 +44,9 @@ type EdgeRecord struct {
 	// AwayFrom and AwayUntil bound the last long absence; zero for none.
 	AwayFrom  time.Time `json:"away_from,omitzero"`
 	AwayUntil time.Time `json:"away_until,omitzero"`
+	// RememberedSince is when the record was first written, and so when the
+	// memory began: a failure older than it may have been taken unremembered.
+	RememberedSince time.Time `json:"remembered_since,omitzero"`
 	// Version is the store's version of the record; never encoded.
 	Version uint64 `json:"-"`
 }

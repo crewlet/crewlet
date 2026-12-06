@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -18,10 +19,12 @@ import (
 )
 
 // StartWebhookEdge begins what a node owes its vendors while its edge
-// serves: the edge's heartbeat, and one catch-up asking GitHub and GitLab to
-// redeliver what failed while it was away (ADR-0193). Call it once the node
-// serves; [Engine.Drain] ends it first. Once, and never on a draining node.
-func (e *Engine) StartWebhookEdge(ctx context.Context) {
+// serves: the edge's heartbeat at once, and, once ready reports the node's
+// own readiness verdict true, one catch-up asking GitHub and GitLab to
+// redeliver what failed while it was away (ADR-0193). Call it once the
+// listeners serve; [Engine.Drain] ends it first. Once, and never on a
+// draining node.
+func (e *Engine) StartWebhookEdge(ctx context.Context, ready func(context.Context) bool) {
 	e.edge.mu.Lock()
 	defer e.edge.mu.Unlock()
 	if e.edge.cancel != nil || e.shuttingDown.Load() {
@@ -31,12 +34,18 @@ func (e *Engine) StartWebhookEdge(ctx context.Context) {
 	done := make(chan struct{})
 	e.edge.cancel, e.edge.done = cancel, done
 	fleet := e.backends.Fleet
+	targets := e.edge.targets
+	if targets == nil {
+		targets = e.catchUpTargets
+	}
 	go func() {
 		defer close(done)
 		var beats sync.WaitGroup
 		beats.Go(func() { redeliver.Heartbeat(ctx, fleet) })
-		catchUp := redeliver.CatchUp{Targets: e.catchUpTargets, Memory: fleet, Claims: fleet}
-		catchUp.Run(ctx)
+		if awaitReady(ctx, ready) {
+			catchUp := redeliver.CatchUp{Targets: targets, Memory: fleet, Claims: fleet, Edge: fleet}
+			catchUp.Run(ctx)
+		}
 		beats.Wait()
 	}()
 }
@@ -46,6 +55,26 @@ type webhookEdge struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc
 	done   <-chan struct{}
+	// targets lists the catch-up's hooks; nil reads the company's
+	// ([Engine.catchUpTargets]).
+	targets func(ctx context.Context) []redeliver.Target
+}
+
+// readyPoll is how often a node not yet ready asks again.
+const readyPoll = 5 * time.Second
+
+// awaitReady returns true once ready holds, false when ctx ends first.
+func awaitReady(ctx context.Context, ready func(context.Context) bool) bool {
+	ticker := time.NewTicker(readyPoll)
+	defer ticker.Stop()
+	for !ready(ctx) {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ticker.C:
+		}
+	}
+	return ctx.Err() == nil
 }
 
 // stopWebhookEdge ends the edge's work and waits for it to return.
@@ -65,7 +94,12 @@ func (e *Engine) stopWebhookEdge() {
 // read is logged and skipped; the next start reads it again.
 func (e *Engine) catchUpTargets(ctx context.Context) []redeliver.Target {
 	company := e.Company()
-	if company == nil || e.webhookBase == "" {
+	switch {
+	case company == nil:
+		log.Info("webhook_catchup_skipped", "detail", "no company revision is active on this node")
+		return nil
+	case e.webhookBase == "":
+		log.Info("webhook_catchup_skipped", "detail", "no public base names where vendors deliver")
 		return nil
 	}
 	env := e.resolver()
@@ -80,9 +114,28 @@ func (e *Engine) catchUpTargets(ctx context.Context) []redeliver.Target {
 	return out
 }
 
-// githubPace spaces asks of GitHub's REST API, far inside its secondary
-// limit on requests that write.
+// vendorLimited reads a vendor's refusal for its rate limit as
+// [redeliver.RateLimited], so the catch-up rests the credential rather than
+// ask on into a longer penalty.
+func vendorLimited(err error) error {
+	var hub *github.APIError
+	if errors.As(err, &hub) && hub.RateLimited {
+		return &redeliver.RateLimited{After: hub.RetryAfter, Err: err}
+	}
+	var lab *gitlab.APIError
+	if errors.As(err, &lab) && lab.RateLimited() {
+		return &redeliver.RateLimited{After: lab.RetryAfter, Err: err}
+	}
+	return err
+}
+
+// githubPace spaces asks spent on one GitHub credential, far inside its
+// secondary limit on requests that write.
 const githubPace = time.Second
+
+// githubTokenCredential names the organization token every organization
+// and repository hook is read and asked with.
+const githubTokenCredential = "github token"
 
 // githubCatchUp is the organization's and the repositories' hooks this
 // engine registered, read with the org token, and each agent's own app hook
@@ -102,7 +155,7 @@ func (e *Engine) githubCatchUp(ctx context.Context, company *Company, cfg *confi
 		}
 		for _, hook := range hooks {
 			out = append(out, &githubHook{
-				name: hook.String(),
+				name: hook.String(), credential: githubTokenCredential,
 				list: func(ctx context.Context, since time.Time) ([]github.Delivery, error) {
 					return client.HookDeliveries(ctx, hook, since)
 				},
@@ -113,7 +166,16 @@ func (e *Engine) githubCatchUp(ctx context.Context, company *Company, cfg *confi
 		}
 	}
 	apiBase, _ := cfg.Bases(env.LookupOK)
-	for _, seat := range e.githubSeatApps(company, env) {
+	return append(out, githubAppHooks(ctx, e.githubSeatApps(company, env), apiBase, e.webhookBase)...)
+}
+
+// githubAppHooks is each seat's own app hook that delivers to base, each app
+// a credential of its own. An app switched off, or whose hook a person
+// pointed elsewhere, holds nothing of this engine's: a redelivery goes
+// wherever the hook points now.
+func githubAppHooks(ctx context.Context, seats []github.SeatApp, apiBase, base string) []redeliver.Target {
+	var out []redeliver.Target
+	for _, seat := range seats {
 		if seat.Off || seat.AppID == 0 || seat.Key == "" {
 			continue
 		}
@@ -122,20 +184,18 @@ func (e *Engine) githubCatchUp(ctx context.Context, company *Company, cfg *confi
 			log.Warn("webhook_catchup_unreadable", "vendor", "github", "seat", seat.Handle, "error", err)
 			continue
 		}
-		// ONLY A HOOK DELIVERING HERE: a redelivery goes wherever the app's
-		// hook points now, and one a person pointed elsewhere is not ours.
 		url, err := app.HookURL(ctx)
 		if err != nil {
 			log.Warn("webhook_catchup_unreadable", "vendor", "github", "seat", seat.Handle, "error", err)
 			continue
 		}
-		if url != github.SeatHookTarget(e.webhookBase, seat.Handle) {
+		if url != github.SeatHookTarget(base, seat.Handle) {
 			continue
 		}
+		name := "app " + strconv.FormatInt(seat.AppID, 10)
 		out = append(out, &githubHook{
-			name: "app " + strconv.FormatInt(seat.AppID, 10) + " hook",
-			list: app.HookDeliveries,
-			ask:  app.RedeliverHook,
+			name: name + " hook", credential: "github " + name,
+			list: app.HookDeliveries, ask: app.RedeliverHook,
 		})
 	}
 	return out
@@ -144,12 +204,13 @@ func (e *Engine) githubCatchUp(ctx context.Context, company *Company, cfg *confi
 // githubHook is one GitHub hook, an app's own or an organization's or a
 // repository's, as a catch-up target.
 type githubHook struct {
-	name string
-	list func(ctx context.Context, since time.Time) ([]github.Delivery, error)
-	ask  func(ctx context.Context, id int64) error
+	name, credential string
+	list             func(ctx context.Context, since time.Time) ([]github.Delivery, error)
+	ask              func(ctx context.Context, id int64) error
 }
 
 func (h *githubHook) Name() string        { return "github " + h.name }
+func (h *githubHook) Credential() string  { return h.credential }
 func (h *githubHook) Pace() time.Duration { return githubPace }
 
 // Synchronous is false: GitHub accepts a redelivery and sends it later.
@@ -161,7 +222,7 @@ func (h *githubHook) Wake(context.Context) (bool, error) { return false, nil }
 func (h *githubHook) Failed(ctx context.Context) ([]redeliver.Failure, error) {
 	deliveries, err := h.list(ctx, time.Now().Add(-github.DeliveryHorizon))
 	if err != nil {
-		return nil, err
+		return nil, vendorLimited(err)
 	}
 	attempts := make([]redeliver.Attempt, 0, len(deliveries))
 	for _, d := range deliveries {
@@ -174,16 +235,20 @@ func (h *githubHook) Failed(ctx context.Context) ([]redeliver.Failure, error) {
 }
 
 func (h *githubHook) Redeliver(ctx context.Context, f redeliver.Failure) error {
-	return h.ask(ctx, f.Attempt)
+	return vendorLimited(h.ask(ctx, f.Attempt))
 }
 
-// gitlabPace spaces resends of one group's hooks: GitLab allows five a
+// gitlabPace spaces resends spent on the GitLab token: GitLab allows five a
 // minute for every hook of a group or project, and a margin keeps a clock
 // skew from spending the sixth.
 const gitlabPace = 13 * time.Second
 
+// gitlabTokenCredential names the group Owner token every GitLab hook is
+// read and resent with.
+const gitlabTokenCredential = "gitlab token"
+
 // gitlabCatchUp is every hook this engine registered on the group and its
-// declared projects, read with the group Owner token.
+// declared projects that delivers here, read with the group Owner token.
 func (e *Engine) gitlabCatchUp(ctx context.Context, cfg *config.GitLab, env *config.Resolver) []redeliver.Target {
 	admin := gitlabAdminToken(cfg, env, "")
 	if admin == "" || cfg.Provisioning == nil {
@@ -200,7 +265,7 @@ func (e *Engine) gitlabCatchUp(ctx context.Context, cfg *config.GitLab, env *con
 			"group", cfg.Provisioning.Group, "found", found, "error", err)
 		return nil
 	}
-	hooks, err := client.OwnHooks(ctx, group.ID, cfg.Provisioning.Projects, cfg.WebhookNameOrDefault())
+	hooks, err := client.OwnHooks(ctx, group.ID, cfg.Provisioning.Projects, cfg.WebhookNameOrDefault(), e.webhookBase)
 	if err != nil {
 		log.Warn("webhook_catchup_unreadable", "vendor", "gitlab", "error", err)
 		return nil
@@ -221,6 +286,7 @@ type gitlabHook struct {
 }
 
 func (h *gitlabHook) Name() string        { return "gitlab " + h.hook.String() }
+func (h *gitlabHook) Credential() string  { return gitlabTokenCredential }
 func (h *gitlabHook) Pace() time.Duration { return gitlabPace }
 
 // Synchronous is true: GitLab answers a resend once the engine has.
@@ -231,19 +297,19 @@ func (h *gitlabHook) Wake(ctx context.Context) (bool, error) {
 	if woke && err == nil {
 		h.woken(ctx, h.hook, time.Now())
 	}
-	return woke, err
+	return woke, vendorLimited(err)
 }
 
 func (h *gitlabHook) Failed(ctx context.Context) ([]redeliver.Failure, error) {
 	events, err := h.client.FailedHookEvents(ctx, h.hook, time.Now().Add(-gitlab.EventHorizon))
 	if err != nil {
-		return nil, err
+		return nil, vendorLimited(err)
 	}
 	return redeliver.Pending("gitlab", gitlabAttempts(events)), nil
 }
 
 func (h *gitlabHook) Redeliver(ctx context.Context, f redeliver.Failure) error {
-	return h.client.ResendHookEvent(ctx, h.hook, f.Attempt)
+	return vendorLimited(h.client.ResendHookEvent(ctx, h.hook, f.Attempt))
 }
 
 // gitlabAttempts reads GitLab's failed events as attempts. GitLab logs a

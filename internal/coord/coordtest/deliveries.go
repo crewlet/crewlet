@@ -93,7 +93,7 @@ var deliveryCases = []fleetCase{{
 		}
 		away := coord.EdgeRecord{
 			ServedAt: h.now().Add(3 * time.Hour), AwayFrom: h.now(),
-			AwayUntil: h.now().Add(3 * time.Hour), Version: first.Version,
+			AwayUntil: h.now().Add(3 * time.Hour), RememberedSince: h.now(), Version: first.Version,
 		}
 		if _, ok, err = h.f.MarkEdgeServing(h.ctx, away); err != nil || !ok {
 			h.t.Fatalf("a write at the version read did not land (%v, %v)", ok, err)
@@ -103,7 +103,8 @@ var deliveryCases = []fleetCase{{
 		}
 		got, err := h.nodes(2)[1].EdgeServing(h.ctx)
 		if err != nil || !got.ServedAt.Equal(away.ServedAt) || !got.AwayFrom.Equal(away.AwayFrom) ||
-			!got.AwayUntil.Equal(away.AwayUntil) || !got.Away() {
+			!got.AwayUntil.Equal(away.AwayUntil) || !got.RememberedSince.Equal(away.RememberedSince) ||
+			!got.Away() {
 			h.t.Fatalf("read back (%+v, %v), want %+v", got, err, away)
 		}
 	},

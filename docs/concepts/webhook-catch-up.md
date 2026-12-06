@@ -6,8 +6,8 @@ Webhooks reach the engine directly, and nothing in front of it stores them. A de
 |---|---|---|---|
 | Slack | Yes, a few times within minutes | No | Reports an app whose events Slack may have switched off ([below](#slacks-switched-off-events)) |
 | Jira | Yes | No | Nothing more is needed |
-| GitHub | No | Three days | Asks GitHub to redeliver it, once a node serves |
-| GitLab | No | Seven days, GitLab 17.4 and later | Asks GitLab to resend it, once a node serves, and wakes a hook GitLab stopped calling |
+| GitHub | No | Three days | Asks GitHub to redeliver it, once a node is ready |
+| GitLab | No | Seven days, GitLab 17.4 and later | Asks GitLab to resend it, once a node is ready, and wakes a hook GitLab stopped calling |
 
 The decision and why the alternatives were rejected are in [ADR-0193](../../adr/0193-a-node-that-begins-to-serve-asks-github-and-gitlab-to-redeliver-what-failed.md).
 
@@ -19,12 +19,12 @@ A catch-up asks the vendor to send a delivery again, and the redelivery re-enter
 
 ## What a node asks for when it begins to serve
 
-A node asks once its edge serves, never while it answers starting or draining: a redelivery into an edge that answers `503` fails again, and GitLab counts every failure toward switching the hook off. It reads each hook this engine registered, and each agent's own GitHub App hook that delivers to it:
+A node asks once its own readiness verdict holds, the one `/ready` answers: configured, not draining, and able to serve from the replicated estate. Until then an orchestrator may not route to it, a redelivery fails again, and GitLab counts every failure toward switching the hook off. It reads each hook this engine registered that delivers to it, and each agent's own GitHub App hook that does:
 
 - **GitHub:** the organization hook and each repository hook whose delivery URL is this engine's `/webhooks/github`, read with `integrations.github.token`, and each agent's app hook that delivers to `/webhooks/github/<handle>`, read as the app. It lists the attempts of the last three days and asks for a redelivery through `POST .../deliveries/{id}/attempts`.
-- **GitLab:** the group hook and each project hook carrying this engine's hook name, read with the group Owner token. It lists the events GitLab logged as server failures in the last seven days and asks for a resend through `POST .../events/{id}/resend`.
+- **GitLab:** the group hook and each project hook carrying this engine's hook name whose URL is this engine's `/webhooks/gitlab`, read with the group Owner token. A hook of the name left at an old address is not asked: GitLab resends only through a hook whose URL is unchanged. It lists the events GitLab logged as server failures in the last seven days and asks for a resend through `POST .../events/{id}/resend`.
 
-The credentials are the ones that registered the hooks, so a catch-up needs no grant of its own. A vendor that cannot be read is logged as `webhook_catchup_unreadable` and skipped; the next start reads it again.
+The credentials are the ones that registered the hooks, so a catch-up needs no grant of its own. A vendor that cannot be read is logged as `webhook_catchup_unreadable` and skipped; the next start reads it again. A round with nothing to read, because no company revision is active or no public base names where vendors deliver, logs `webhook_catchup_skipped` with which.
 
 ### Which deliveries
 
@@ -32,15 +32,19 @@ Only a failure a redelivery can cure: a delivery that got no answer at all (a re
 
 A delivery is skipped when the fleet already took it, by a later attempt or by a person's own redelivery ([the delivery memory](#the-delivery-memory)), and when it was already redelivered three times, across every start: it is left for a person.
 
+A failure whose newest attempt came before the memory began is skipped too. The memory begins when its edge record is first written: on the first start of an engine that keeps one, and again when the bucket was lost. A person may have resent such a delivery while nothing remembered it, and GitLab lists failures only, so the success would not show. Each drain counts these as `older` in its log line.
+
 ### Who asks
 
-Each hook is drained under a fleet claim of its own, so of the nodes starting together one asks for each hook, and a rolling restart asks once per node with every repeat a skip. A node drains again one claim's life after its first round (six minutes): a redelivery the first round sent into a claim a stopped node still held is answered `503`, and the second round asks for it once that claim has lapsed.
+The hooks of one vendor credential are drained under one fleet claim: the organization token's hooks together, each agent's GitHub App alone, and every GitLab hook under the group Owner token. Of the nodes starting together one asks with each credential, and a rolling restart asks once per node with every repeat a skip. A node drains again one claim's life after its first round (six minutes): a redelivery the first round sent into a claim a stopped node still held is answered `503`, and the second round asks for it once that claim has lapsed.
 
 A failure that happens while a node serves, such as a broker outage answering `503`, is asked for by the next node to begin serving, since every start reads the whole of each vendor's window.
 
 ### At what pace, and when it stops
 
-GitLab allows five resends a minute for every hook of a group or project, so a GitLab hook is asked at most once every thirteen seconds; a GitHub hook once a second. A round asks at most a hundred times per hook; the next start asks for the rest.
+A vendor limits the credential, not the hook, so one pace spaces every ask spent on a credential: GitLab allows five resends a minute for every hook of a group or project, so the GitLab token asks at most once every thirteen seconds; a GitHub credential once a second. A round asks at most a hundred times per credential; the next start asks for the rest.
+
+A refusal for the vendor's rate limit (GitHub's `403` or `429` with its rate-limit headers, GitLab's `429`) ends the credential's round, and the credential is not asked again before the wait the vendor named, a minute when it named none. A wait that reaches past the second round is logged as `webhook_catchup_rate_limited`, and the next start asks for the rest.
 
 A round stops a hook at its first failed ask. GitLab switches a hook off after four failures in a row, so a catch-up that kept asking a hook that still fails would switch it off itself. GitLab answers a resend only once the engine has, so a resend the fleet did not take counts as a failed ask too. Each drain logs `webhook_catchup_done` with what it asked, or `webhook_catchup_stopped` with why it stopped.
 
@@ -71,6 +75,7 @@ The Slack integration then reports `deliveries_missed` for every agent's app tha
 
 ## What it does not do
 
+- **It does not ask for a failure from before the memory began.** A person who wants one sent again resends it by hand.
 - **It does not replay a delivery the fleet took.** A person who redelivers a delivery by hand after it was taken gets `duplicate`. Asking again for one the engine never took still works.
 - **It does not switch Slack's events back on.** That is a person's action at Slack; the engine reports it.
 - **It does not report an absence longer than eight days.** The record of when the edge last served ages out with the bucket.

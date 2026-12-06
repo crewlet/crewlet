@@ -243,10 +243,6 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 
 //	claims     the dedupe window, minutes: covers an app's retries and a
 //	           replay, never a deliberate re-send later
-//	deliveries eight days, the longest window a vendor redelivers in and a
-//	           day: a redelivery keeps its id, so an earlier expiry takes it
-//	           for a new delivery (ADR-0193)
-
 //	ledger     days: outlasts the redelivery horizon and the catchup floor
 //	status     a minute: a node that stops reporting leaves the fleet view
 //	nodeStatus the same minute: rows rewritten every reconcile interval, so
@@ -292,6 +288,7 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 //	           ledger entry keeps, so what lapsed goes with no sweep
 //	positions  none: an expired position reads as a node that applied NOTHING,
 //	           which pins the trim or lets it delete what that node still needs
+//	deliveries eight days, past a vendor's longest redelivery window (ADR-0193)
 //
 // Putting two of those in one bucket would give one of them the other's
 // retention, and every such mistake is silent.

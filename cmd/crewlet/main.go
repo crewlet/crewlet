@@ -2369,9 +2369,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		surface.public = listeners.public
 		publicAddr = listeners.public.socket.Addr().String()
 	}
-	// Every listener a vendor delivers to serves now, so the vendors may be
-	// asked for what failed meanwhile.
-	e.StartWebhookEdge(ctx)
+	// Every listener a vendor delivers to serves now; the vendors are asked
+	// for what failed meanwhile once this node's readiness verdict holds.
+	e.StartWebhookEdge(ctx, app.Ready)
 	// The artifact origin, the third listener, last: it serves no probe and
 	// no route an outside party calls.
 	if origin != nil {

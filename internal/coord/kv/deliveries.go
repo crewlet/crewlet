@@ -110,5 +110,6 @@ func (f *FleetStore) MarkEdgeServing(ctx context.Context, rec coord.EdgeRecord) 
 // normalEdge holds every instant of rec in UTC.
 func normalEdge(rec coord.EdgeRecord) coord.EdgeRecord {
 	rec.ServedAt, rec.AwayFrom, rec.AwayUntil = rec.ServedAt.UTC(), rec.AwayFrom.UTC(), rec.AwayUntil.UTC()
+	rec.RememberedSince = rec.RememberedSince.UTC()
 	return rec
 }

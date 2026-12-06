@@ -104,10 +104,7 @@ func (c *Client) open(ctx context.Context, path string, params url.Values, accep
 		// means — 404 is "not there yet", 403 is "this credential
 		// cannot" — would otherwise substring-match a message whose
 		// wording differs by GitLab version and by locale.
-		return nil, &APIError{
-			Method: http.MethodGet, Path: path, Status: resp.StatusCode,
-			Detail: httpx.ReadRefusal(resp),
-		}
+		return nil, refusal(http.MethodGet, path, resp)
 	}
 	return resp, nil
 }

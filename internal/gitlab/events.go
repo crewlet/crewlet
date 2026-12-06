@@ -119,18 +119,33 @@ func (c *Client) ReadHook(ctx context.Context, hook HookRef) (Hook, error) {
 	return out, err
 }
 
-// OwnHooks is every hook this deployment registered under name, on the group
-// and on each project: [Reconcile] registers on one or the other by tier.
-// A container that serves no hooks API (a group on a tier without group
-// hooks) holds none.
-func (c *Client) OwnHooks(ctx context.Context, group int, projects []string, name string) ([]HookRef, error) {
+// OwnHooks is every hook this deployment registered under name that
+// delivers to base, on the group and on each project: [Reconcile] registers
+// on one or the other by tier. A hook of the name still at an old address is
+// left, since GitLab resends only through a hook whose URL is unchanged. A
+// container that serves no hooks API (a group on a tier without group hooks)
+// holds none.
+func (c *Client) OwnHooks(ctx context.Context, group int, projects []string, name, base string) ([]HookRef, error) {
+	target := webhookTarget(base)
+	if target == "" {
+		return nil, nil
+	}
+	here := func(hooks []Hook) []int {
+		var ids []int
+		for _, h := range mine(hooks, name) {
+			if h.URL == target {
+				ids = append(ids, h.ID)
+			}
+		}
+		return ids
+	}
 	var out []HookRef
 	hooks, err := c.GroupHooks(ctx, group)
 	if err != nil && !gatedByTier(err) {
 		return nil, err
 	}
-	for _, h := range mine(hooks, name) {
-		out = append(out, HookRef{Group: group, ID: h.ID})
+	for _, id := range here(hooks) {
+		out = append(out, HookRef{Group: group, ID: id})
 	}
 	for _, project := range projects {
 		hooks, err := c.ProjectHooks(ctx, project)
@@ -140,8 +155,8 @@ func (c *Client) OwnHooks(ctx context.Context, group int, projects []string, nam
 			}
 			return nil, err
 		}
-		for _, h := range mine(hooks, name) {
-			out = append(out, HookRef{Project: project, ID: h.ID})
+		for _, id := range here(hooks) {
+			out = append(out, HookRef{Project: project, ID: id})
 		}
 	}
 	return out, nil

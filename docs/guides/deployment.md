@@ -353,6 +353,10 @@ objects in S3 (`store.objects.backend: s3`) no bucket is reserved, and the
 logs' 8.81 GiB alone needs 11.75 GiB free. These are the least that **boots**:
 the mailboxes, the coordination buckets and a joining node's snapshot reserve
 nothing and grow into whatever is left, so give a production host far more.
+The webhook delivery memory, `crewlet_deliveries`, is bounded by age alone:
+about 200 bytes for each GitHub or GitLab delivery the fleet took, kept eight
+days, so ten thousand such deliveries a day hold about 16 MB a replica
+([Webhook catch-up](../concepts/webhook-catch-up.md)).
 
 Below the minimum the node refuses to boot with an error naming the log it
 could not reserve, the bytes it needed, the bytes the broker had left, the

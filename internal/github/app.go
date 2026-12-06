@@ -803,10 +803,7 @@ func (c *AppClient) exchange(ctx context.Context, bearer, method, path string, b
 		// THROUGH [httpx.ReadRefusal] like the client's own arm: a raw
 		// body here put a proxy's HTML page into the error, cut at 2 KiB
 		// with nothing to say so.
-		return nil, &APIError{
-			Method: method, Path: path, Status: res.StatusCode,
-			Detail: httpx.ReadRefusal(res), RateLimited: rateLimited(res),
-		}
+		return nil, apiRefusal(method, path, res)
 	}
 	if out == nil {
 		return res.Header, nil

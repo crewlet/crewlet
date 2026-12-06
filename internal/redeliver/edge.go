@@ -7,9 +7,14 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
-// EdgeStore is the edge's serving record ([coord.Deliveries]).
-type EdgeStore interface {
+// EdgeReader reads the edge's serving record ([coord.Deliveries]).
+type EdgeReader interface {
 	EdgeServing(ctx context.Context) (coord.EdgeRecord, error)
+}
+
+// EdgeStore reads and writes the edge's serving record.
+type EdgeStore interface {
+	EdgeReader
 	MarkEdgeServing(ctx context.Context, rec coord.EdgeRecord) (coord.EdgeRecord, bool, error)
 }
 
@@ -35,8 +40,9 @@ func Heartbeat(ctx context.Context, store EdgeStore) {
 }
 
 // Beat moves the edge record to now, recording the absence when no node
-// served for [coord.EdgeAwayThreshold] or more. Of the nodes that read one
-// version, one moves it, so a fleet returning together records one absence.
+// served for [coord.EdgeAwayThreshold] or more, and when the memory began
+// where the record holds none. Of the nodes that read one version, one moves
+// it, so a fleet returning together records one absence.
 func Beat(ctx context.Context, store EdgeStore, now time.Time) error {
 	held, err := store.EdgeServing(ctx)
 	if err != nil {
@@ -47,6 +53,10 @@ func Beat(ctx context.Context, store EdgeStore, now time.Time) error {
 	}
 	next := held
 	next.ServedAt = now
+	if next.RememberedSince.IsZero() {
+		// A new or lost record: the memory vouches only from here on.
+		next.RememberedSince = now
+	}
 	if !held.ServedAt.IsZero() && now.Sub(held.ServedAt) >= coord.EdgeAwayThreshold {
 		next.AwayFrom, next.AwayUntil = held.ServedAt, now
 		log.Warn("webhook_edge_was_away", "from", held.ServedAt, "until", now,
@@ -67,7 +77,7 @@ type AppMemory interface {
 // record holds no absence, or one that ended a [coord.DeliveryRetention]
 // before now, when an app's last delivery has aged out of the memory and a
 // quiet app cannot be told from an idle one.
-func QuietApps(ctx context.Context, edge EdgeStore, apps AppMemory, source string,
+func QuietApps(ctx context.Context, edge EdgeReader, apps AppMemory, source string,
 	handles []string, now time.Time,
 ) (coord.EdgeRecord, []string, error) {
 	rec, err := edge.EdgeServing(ctx)

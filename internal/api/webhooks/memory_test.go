@@ -1,6 +1,8 @@
 package webhooks_test
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"testing"
@@ -134,5 +136,28 @@ func TestASlackAppsDeliveryIsRemembered(t *testing.T) {
 	at, ok, err := memory.DeliveryTaken(t.Context(), redeliver.AppKey("slack", "ceo"))
 	if err != nil || !ok || !at.Equal(pinned) {
 		t.Fatalf("the app's delivery read (%v, %v, %v), want remembered at %v", at, ok, err, pinned)
+	}
+}
+
+// unreadableMemory is a delivery memory whose reads fail.
+type unreadableMemory struct{ *coordmemory.Fleet }
+
+func (unreadableMemory) DeliveryTaken(context.Context, string) (time.Time, bool, error) {
+	return time.Time{}, false, errors.New("broker unreachable")
+}
+
+// AN UNREADABLE MEMORY READS AS NOT TAKEN, like the claim: refusing every
+// delivery while the memory is down would lose them all, where taking one
+// twice is the rarer harm.
+func TestAnUnreadableMemoryTakesTheDelivery(t *testing.T) {
+	t.Parallel()
+	e := newEdge(t, func(o *webhooks.Options) {
+		o.Deliveries = unreadableMemory{coordmemory.NewFleet()}
+		o.Now = func() time.Time { return pinned }
+	})
+	res := e.post(t, "/webhooks/github", issueBody, githubDelivery(issueBody, "gh-secret"))
+	if res.Code != http.StatusOK || e.published.count() != 1 {
+		t.Fatalf("with the memory unreadable the delivery answered %d with %d published, want 200 and 1: %s",
+			res.Code, e.published.count(), res.Body)
 	}
 }

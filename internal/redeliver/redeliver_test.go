@@ -56,14 +56,16 @@ func TestPendingAsksOnlyForADeliveryNoTryOfWhichSucceededAndWhoseNewestFailedRet
 
 // fakeTarget is a hook whose vendor the case scripts.
 type fakeTarget struct {
-	mu       sync.Mutex
-	name     string
-	pace     time.Duration
-	sync     bool
-	off      bool
-	wakeErr  error
-	failures []redeliver.Failure
-	failOn   map[string]error
+	mu   sync.Mutex
+	name string
+	// credential defaults to the name, one credential per hook.
+	credential string
+	pace       time.Duration
+	sync       bool
+	off        bool
+	wakeErr    error
+	failures   []redeliver.Failure
+	failOn     map[string]error
 	// takes is the memory a synchronous vendor's redelivery reaches.
 	takes   *coordmemory.Fleet
 	calls   []string
@@ -73,6 +75,13 @@ type fakeTarget struct {
 func (f *fakeTarget) Name() string        { return f.name }
 func (f *fakeTarget) Pace() time.Duration { return f.pace }
 func (f *fakeTarget) Synchronous() bool   { return f.sync }
+
+func (f *fakeTarget) Credential() string {
+	if f.credential != "" {
+		return f.credential
+	}
+	return f.name
+}
 
 func (f *fakeTarget) Wake(context.Context) (bool, error) {
 	f.mu.Lock()
@@ -125,11 +134,38 @@ func failures(keys ...string) []redeliver.Failure {
 	return out
 }
 
-func catchUp(store *coordmemory.Fleet, targets ...redeliver.Target) *redeliver.CatchUp {
+// remembering is when the cases' memory began: before every failure they
+// script, so only a case about it meets a failure the memory cannot vouch for.
+var remembering = t0.Add(-30 * 24 * time.Hour)
+
+// catchUp is a catch-up over store, whose edge record says the memory began
+// at [remembering].
+func catchUp(t *testing.T, store *coordmemory.Fleet, targets ...redeliver.Target) *redeliver.CatchUp {
+	t.Helper()
+	rec, err := store.EdgeServing(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Version == 0 {
+		seed := coord.EdgeRecord{ServedAt: remembering, RememberedSince: remembering}
+		if _, _, err := store.MarkEdgeServing(t.Context(), seed); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return &redeliver.CatchUp{
 		Targets: func(context.Context) []redeliver.Target { return targets },
-		Memory:  store, Claims: store,
+		Memory:  store, Claims: store, Edge: store,
 	}
+}
+
+// drainOne is one hook's round, its credential its own.
+func drainOne(t *testing.T, store *coordmemory.Fleet, target redeliver.Target) redeliver.Outcome {
+	t.Helper()
+	outs := catchUp(t, store).Drain(t.Context(), remembering, target)
+	if len(outs) != 1 {
+		t.Fatalf("a round over one hook gave %d outcomes", len(outs))
+	}
+	return outs[0]
 }
 
 // A DELIVERY THE FLEET TOOK, OR ONE ASKED FOR MaxAsks TIMES, IS NOT ASKED FOR.
@@ -141,7 +177,7 @@ func TestADrainSkipsWhatTheFleetTookAndWhatWasAskedForMaxAsksTimes(t *testing.T)
 	}
 	spent := redeliver.Failure{Key: "github|spent", Attempt: 9, At: t0, Asked: redeliver.MaxAsks}
 	target := &fakeTarget{name: "hook", failures: append(failures("github|taken", "github|owed"), spent)}
-	out := catchUp(store).Drain(t.Context(), target)
+	out := drainOne(t, store, target)
 	if got := target.asks(); !slices.Equal(got, []string{"github|owed"}) || out.Skipped != 2 {
 		t.Fatalf("asked for %v and skipped %d, want only github|owed and two skipped", got, out.Skipped)
 	}
@@ -156,7 +192,7 @@ func TestADrainStopsAtTheFirstAskThatFails(t *testing.T) {
 		name: "hook", failures: failures("gitlab|a", "gitlab|b", "gitlab|c"),
 		failOn: map[string]error{"gitlab|b": errors.New("422")},
 	}
-	out := catchUp(store).Drain(t.Context(), target)
+	out := drainOne(t, store, target)
 	if got := target.asks(); !slices.Equal(got, []string{"gitlab|a", "gitlab|b"}) || out.Stopped == nil {
 		t.Fatalf("asked for %v (stopped: %v), want a and b, then a stop", got, out.Stopped)
 	}
@@ -168,12 +204,12 @@ func TestASynchronousRedeliveryTheFleetDidNotTakeStopsTheHook(t *testing.T) {
 	t.Parallel()
 	store := coordmemory.NewFleet()
 	target := &fakeTarget{name: "hook", sync: true, failures: failures("gitlab|a", "gitlab|b")}
-	out := catchUp(store).Drain(t.Context(), target)
+	out := drainOne(t, store, target)
 	if got := target.asks(); !slices.Equal(got, []string{"gitlab|a"}) || !errors.Is(out.Stopped, redeliver.ErrStillFailing) {
 		t.Fatalf("asked for %v (stopped: %v), want one ask and a stop", got, out.Stopped)
 	}
 	taking := &fakeTarget{name: "hook", sync: true, takes: store, failures: failures("gitlab|c", "gitlab|d")}
-	if out := catchUp(store).Drain(t.Context(), taking); out.Stopped != nil || out.Asked != 2 {
+	if out := drainOne(t, store, taking); out.Stopped != nil || out.Asked != 2 {
 		t.Fatalf("a hook whose resends were taken stopped (%v) after %d asks", out.Stopped, out.Asked)
 	}
 }
@@ -184,12 +220,12 @@ func TestADrainWakesASwitchedOffHookBeforeItAsks(t *testing.T) {
 	t.Parallel()
 	store := coordmemory.NewFleet()
 	target := &fakeTarget{name: "hook", off: true, failures: failures("gitlab|a")}
-	out := catchUp(store).Drain(t.Context(), target)
+	out := drainOne(t, store, target)
 	if !out.Woke || !slices.Equal(target.calls, []string{"wake", "failed", "ask gitlab|a"}) {
 		t.Fatalf("woke %v with calls %v, want the wake first", out.Woke, target.calls)
 	}
 	stuck := &fakeTarget{name: "hook", off: true, wakeErr: errors.New("422"), failures: failures("gitlab|a")}
-	if out := catchUp(store).Drain(t.Context(), stuck); out.Stopped == nil || len(stuck.asks()) != 0 {
+	if out := drainOne(t, store, stuck); out.Stopped == nil || len(stuck.asks()) != 0 {
 		t.Fatalf("a hook that stayed off was asked %v (stopped: %v)", stuck.asks(), out.Stopped)
 	}
 }
@@ -203,7 +239,7 @@ func TestAsksAreSpacedAtTheHooksPace(t *testing.T) {
 		target := &fakeTarget{name: "hook", pace: 13 * time.Second, off: true,
 			failures: failures("gitlab|a", "gitlab|b", "gitlab|c")}
 		start := time.Now()
-		catchUp(store).Drain(t.Context(), target)
+		drainOne(t, store, target)
 		want := []time.Duration{13 * time.Second, 26 * time.Second, 39 * time.Second}
 		for i, at := range target.askedAt {
 			if got := at.Sub(start); got != want[i] {
@@ -222,8 +258,8 @@ func TestOfTwoNodesStartingTogetherOneDrainsAHook(t *testing.T) {
 		target := &fakeTarget{name: "hook", pace: time.Second, failures: failures("github|a", "github|b")}
 		ctx, cancel := context.WithCancel(t.Context())
 		var wg sync.WaitGroup
-		for range 2 {
-			wg.Go(func() { catchUp(store, target).Run(ctx) })
+		for _, node := range []*redeliver.CatchUp{catchUp(t, store, target), catchUp(t, store, target)} {
+			wg.Go(func() { node.Run(ctx) })
 		}
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
@@ -244,7 +280,7 @@ func TestTheSecondRoundAsksAgainOnceAClaimsLifeHasPassed(t *testing.T) {
 		store := coordmemory.NewFleet()
 		target := &fakeTarget{name: "hook", failures: failures("github|a")}
 		start := time.Now()
-		catchUp(store, target).Run(t.Context())
+		catchUp(t, store, target).Run(t.Context())
 		if len(target.askedAt) != 2 {
 			t.Fatalf("asked %d times, want once a round", len(target.askedAt))
 		}

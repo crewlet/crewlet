@@ -788,10 +788,11 @@ does not wake the seat again. The fleet remembers every delivery it took for
 eight days, past the three GitHub keeps one it can redeliver, so a redelivery
 of a taken delivery is answered `duplicate` however late it comes.
 
-GitHub does not send a failed delivery again on its own. A node that begins
-to serve asks GitHub to redeliver what got no answer or a `5xx` in the last
+GitHub does not send a failed delivery again on its own. A node that becomes
+ready asks GitHub to redeliver what got no answer or a `5xx` in the last
 three days, on the organization hook, each repository hook and each agent's
-app hook that delivers to this engine
+app hook that delivers to this engine, pacing the asks of each credential and
+resting one GitHub rate-limits
 ([Webhook Catch-up](../concepts/webhook-catch-up.md)).
 
 The event name arrives in the **`X-GitHub-Event` header**, not the body: the

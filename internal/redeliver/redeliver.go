@@ -32,16 +32,26 @@
 // later attempt or by a person's own redelivery, and is skipped. A delivery
 // already redelivered [MaxAsks] times is left for a person.
 //
+// A failure whose newest attempt came before the memory began is left too
+// ([coord.EdgeRecord.RememberedSince], set when the edge record is first
+// written, so also when the bucket was lost): a person may have resent it
+// while nothing remembered, and GitLab lists failures only, so no success
+// of it would show.
+//
 // # Who asks, and when
 //
-// A node asks once it serves, never while its edge answers starting or
-// draining, and again one claim's life later ([SecondRound]): a redelivery
-// that met a claim another node held is answered 503 (below) and is asked
-// again by the second round, once the claim has lapsed. Each hook is drained
-// under a fleet claim of its own ([coord.Claims], [coord.MaxClaimTTL]), so of
-// the nodes starting together one asks, and each round ends inside its
-// claim. A rolling restart asks once per node; the memory makes every repeat
-// a skip.
+// A node asks once its own readiness verdict holds (configured, not
+// draining, and able to serve from the estate), so a redelivery reaches a
+// node that can take it, and again one claim's life later ([SecondRound]): a
+// redelivery that met a claim another node held is answered 503 (below) and
+// is asked again by the second round, once the claim has lapsed. The hooks
+// of one vendor credential are drained under one fleet claim ([coord.Claims],
+// [coord.MaxClaimTTL]) at one pace, since a vendor limits the credential, so
+// of the nodes starting together one asks with it, and each round ends
+// inside its claim. A rate limit ends the credential's round, and the
+// credential rests for the wait its vendor names; a rest past the second
+// round leaves the rest to the next start. A rolling restart asks once per
+// node; the memory makes every repeat a skip.
 //
 // Not in the integration loop's pass: a pass runs on the one node holding
 // the loop under a deadline its lease is not renewed past, and a node that
