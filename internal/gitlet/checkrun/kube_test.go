@@ -3,6 +3,7 @@ package checkrun_test
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -112,44 +113,92 @@ func TestACheckRunsToItsVerdictInAKubernetesBox(t *testing.T) {
 	}
 }
 
-// A FULL CELL HOLDS THE CHECK RATHER THAN FAILING IT: past the namespace's
-// quota the attempt asks for its box again every poll, still its first, and
-// its runner claims no check queued meanwhile; once a box's worth of room
-// opens it runs to its verdict, and the check queued behind it is claimed and
-// run after.
+// A FULL CELL LEAVES ITS CHECKS QUEUED, AND ROOM FOR ONE RUNS ONE AT A TIME:
+// with a backlog queued before its runner starts and the namespace's quota
+// full, the runner asks for room before each claim (a dry-run create) and
+// claims nothing, so no attempt is spent however long the cell stays full.
+// Once room for one box opens it runs one check, and the next only once that
+// box is gone: no create is refused, so no attempt is held or requeued.
 //
-// Mutation: end an attempt on its first refusal, or let a held runner claim
-// on, and this fails.
-func TestAFullCellHoldsTheCheckQueuedUntilThereIsRoom(t *testing.T) {
+// Mutation: claim without asking the cell for room, and this fails.
+func TestAFullCellLeavesItsChecksQueuedAndRoomForOneRunsOneAtATime(t *testing.T) {
 	t.Parallel()
 	k := newKubeFleet(t)
 	k.api.SetQuota(0)
+	keys := []gitlet.CheckKey{k.queue(oidOf("a"), def("unit", time.Minute)),
+		k.queue(oidOf("a"), def("lint", time.Minute))}
 	k.runner(k.options("node-1", 2, &order{nodes: []string{"node-1"}}))
-	first := k.queue(oidOf("a"), def("unit", time.Minute))
-	// Asked again, so held: its first refusal comes a moment before its hold.
-	eventually(t, "the check asked for its box again", func() bool { return k.api.Refused() >= 2 })
-	second := k.queue(oidOf("a"), def("lint", time.Minute))
 
-	// Several polls' worth of refusals, each a walk's chance (a few
-	// milliseconds apart) for a runner that claimed on to claim the second.
-	held := k.api.Refused()
-	eventually(t, "the held check asked for its box again", func() bool { return k.api.Refused() >= held+5 })
-	if row, _ := k.row(first); row.State != gitlet.CheckStateRunning {
-		t.Fatalf("the held attempt is %s %s: %q, want it running, held for room", row.State, row.Reason, row.Summary)
-	}
-	if row, _ := k.row(second); row.State != gitlet.CheckStateQueued {
-		t.Fatalf("the check behind the held one is %s, want it queued while its runner waits for room", row.State)
+	eventually(t, "the runner asked the full cell for room again", func() bool { return k.api.DryRunsRefused() >= 3 })
+	for _, key := range keys {
+		if row, _ := k.row(key); row.State != gitlet.CheckStateQueued {
+			t.Fatalf("%s is %s %s: %q, want it queued while the cell has no room", key.Name, row.State, row.Reason,
+				row.Summary)
+		}
 	}
 
 	k.api.SetQuota(1)
-	k.container.end(k.container.box(t), 0, "ok\n")
-	if row := k.ended(first); row.State != gitlet.CheckStatePassed {
-		t.Fatalf("the held attempt ended %s %s: %q, want passed once there was room", row.State, row.Reason,
-			row.Summary)
+	box := k.container.box(t)
+	refused := k.api.DryRunsRefused()
+	eventually(t, "the runner asked for room for the next check", func() bool {
+		return k.api.DryRunsRefused() > refused
+	})
+	running := 0
+	for _, key := range keys {
+		if row, _ := k.row(key); row.State == gitlet.CheckStateRunning {
+			running++
+		}
 	}
+	if running != 1 {
+		t.Fatalf("%d checks run in room for one box, want one, the other queued", running)
+	}
+	k.container.end(box, 0, "ok\n")
 	k.container.end(k.container.box(t), 0, "ok\n")
-	if row := k.ended(second); row.State != gitlet.CheckStatePassed {
-		t.Fatalf("the check behind it ended %s %s: %q, want passed", row.State, row.Reason, row.Summary)
+	for _, key := range keys {
+		if row := k.ended(key); row.State != gitlet.CheckStatePassed {
+			t.Errorf("%s ended %s %s: %q, want passed", key.Name, row.State, row.Reason, row.Summary)
+		}
+	}
+	if n := k.api.Refused(); n != 0 {
+		t.Errorf("%d box creates were refused, want none: the room asked for before each claim", n)
+	}
+}
+
+// A CELL THAT CAN RUN OUT OF ROOM MAKES ONE CHECK BOX AT A TIME: a node claims
+// its next check only once its last box is answered, so the room it asked for
+// is never claimed twice by checks whose pods do not exist yet.
+//
+// Mutation: claim on while a box is still being made, and this fails.
+func TestACellThatCanRunOutOfRoomMakesOneCheckBoxAtATime(t *testing.T) {
+	t.Parallel()
+	k := newKubeFleet(t)
+	release, once := make(chan struct{}), sync.Once{}
+	open := func() { once.Do(func() { close(release) }) }
+	// Opened before the stand-in API server stops, whatever the case did.
+	t.Cleanup(open)
+	k.api.OnSecret = func(pod kubeapi.Pod, secret kubeapi.Secret) {
+		<-release
+		k.helpers.Serve(t, k.api, k.container, pod, secret)
+	}
+	keys := []gitlet.CheckKey{k.queue(oidOf("a"), def("unit", time.Minute)),
+		k.queue(oidOf("a"), def("lint", time.Minute))}
+	o := k.options("node-1", 2, &order{nodes: []string{"node-1"}})
+	var w walks
+	w.counting(&o)
+	r := k.runner(o)
+
+	eventually(t, "the first check's pod was made", func() bool { return len(k.api.Pods()) > 0 })
+	w.walked(t, r, 3)
+	if pods := k.api.Pods(); len(pods) != 1 {
+		t.Fatalf("pods %v while the first box is still being made, want that one alone", pods)
+	}
+	open()
+	k.container.end(k.container.box(t), 0, "ok\n")
+	k.container.end(k.container.box(t), 0, "ok\n")
+	for _, key := range keys {
+		if row := k.ended(key); row.State != gitlet.CheckStatePassed {
+			t.Errorf("%s ended %s %s: %q, want passed", key.Name, row.State, row.Reason, row.Summary)
+		}
 	}
 }
 

@@ -42,12 +42,13 @@ type Order interface {
 // Boxes is this node's sandbox catalogue (sandbox.Manager): a box with no
 // harness, the cells the CURRENT catalogue configures (Placements, the only
 // ones a new box is made in), of which a check needs the one its company runs
-// checks in (config.Company.ChecksCell), the name the engine host answers to
-// in that cell's boxes, and for reclaiming a box an attempt left (package doc,
-// "A box its attempt left") the boxes this node made recording an attempt and
-// the backend that reaches each.
+// checks in (config.Company.ChecksCell), whether that cell can run out of room
+// and has room now (Room), the name the engine host answers to in its boxes,
+// and for reclaiming a box an attempt left (package doc, "A box its attempt
+// left") the boxes this node made recording an attempt and their backends.
 type Boxes interface {
 	AcquireBox(ctx context.Context, spec sandbox.Spec, setup []sandbox.SetupStep) (sandbox.Sandbox, error)
+	Room(ctx context.Context, placement sandbox.Placement) (bounded bool, err error)
 	Placements() []sandbox.Placement
 	EngineHost(placement sandbox.Placement) sandbox.EngineHost
 	CheckBoxes(ctx context.Context) ([]sandbox.CheckBox, error)
@@ -248,12 +249,15 @@ type Runner struct {
 	// running is the attempts this runner runs now, each from its reserved
 	// slot to its box closed: at most Slots.
 	running map[gitlet.CheckKey]bool
-	// held is how many of them wait for room in a full cell (attempt.acquire),
-	// while which this runner claims nothing more.
-	held int
+	// making is those of them in a cell that can run out of room whose box
+	// is not yet answered, and held how many wait for room (attempt.acquire):
+	// while either is, this runner claims nothing more.
+	making map[gitlet.CheckKey]bool
+	held   int
 	// unconfigured is a node that cannot make its company's check boxes said
-	// once, until it can again.
+	// once, until it can again; roomSaid what it last said of its cell's room.
 	unconfigured bool
+	roomSaid     string
 
 	// judged is when each check box the loop's reclaim last judged and kept
 	// was judged, by id; unlisted a listing failure said once, until the boxes
@@ -293,7 +297,7 @@ func New(o Options) (*Runner, error) {
 			"(CREWLET_CHECK_API), and no base names it", ErrOptions)
 	}
 	r := &Runner{o: o, timing: o.Timing, log: o.Logger, now: o.Now, wake: make(chan struct{}, 1),
-		running: map[gitlet.CheckKey]bool{}, judged: map[string]time.Time{}}
+		running: map[gitlet.CheckKey]bool{}, making: map[gitlet.CheckKey]bool{}, judged: map[string]time.Time{}}
 	if r.timing == (Timing{}) {
 		r.timing = Production()
 	}
@@ -444,8 +448,9 @@ func (r *Runner) walk(ctx context.Context) time.Time {
 	if !ok || company.Config == nil || company.Config.CodeBackendFor() != config.CodeGitlet {
 		return time.Time{}
 	}
-	w := &walking{ranks: map[string]int{}, refusal: company.Config.ChecksRefusal()}
-	if w.refusal == "" && !r.configured(sandbox.Placement(company.Config.ChecksCell())) {
+	w := &walking{ranks: map[string]int{}, refusal: company.Config.ChecksRefusal(),
+		cell: sandbox.Placement(company.Config.ChecksCell())}
+	if w.refusal == "" && !r.configured(w.cell) {
 		return time.Time{}
 	}
 	var (
@@ -453,7 +458,7 @@ func (r *Runner) walk(ctx context.Context) time.Time {
 		cursor string
 	)
 	for {
-		if w.refusal == "" && !r.room() {
+		if w.refusal == "" && (w.full || !r.room()) {
 			return next
 		}
 		a, err := r.o.Estate.Read(ctx, gitlet.ReadQuery{Kind: gitlet.ReadChecksQueued, Cursor: cursor,
@@ -466,8 +471,9 @@ func (r *Runner) walk(ctx context.Context) time.Time {
 			return next
 		}
 		for _, c := range a.Runnable {
-			// A NODE WITH NO SLOT LEFT reads and considers no further.
-			if w.refusal == "" && !r.room() {
+			// A NODE WITH NO SLOT LEFT, or whose cell has no room, reads
+			// and considers no further.
+			if w.refusal == "" && (w.full || !r.room()) {
 				return next
 			}
 			if due := r.consider(ctx, w, c); !due.IsZero() && (next.IsZero() || due.Before(next)) {
@@ -485,7 +491,8 @@ func (r *Runner) walk(ctx context.Context) time.Time {
 }
 
 // walking is what one walk has learned that the rest of it reads: each
-// repository's rank, and why its company runs no check ("" where it runs them).
+// repository's rank, why its company runs no check ("" where it runs them),
+// the cell its checks run in, and whether that cell has no room.
 type walking struct {
 	// ranks is this node's place in each repository's git order, read once
 	// a walk, so every attempt of a repository is ranked against one reading.
@@ -493,6 +500,8 @@ type walking struct {
 	// refusal is config.Company.ChecksRefusal under the walk's epoch: the
 	// summary each attempt is ended unrun with, "" where checks run.
 	refusal string
+	cell    sandbox.Placement
+	full    bool
 }
 
 // rank is this node's place in repoID's git order, -1 where it holds none.
@@ -533,7 +542,8 @@ func (r *Runner) consider(ctx context.Context, w *walking, c gitlet.RunnableChec
 		r.endUnrun(ctx, c, w.refusal)
 		return time.Time{}
 	}
-	if !r.reserve(c.CheckKey) {
+	bounded, room := r.roomIn(ctx, w)
+	if !room || !r.reserve(c.CheckKey, bounded) {
 		return time.Time{}
 	}
 	started := r.now()
@@ -590,26 +600,82 @@ func (r *Runner) configured(cell sandbox.Placement) bool {
 }
 
 // room reports whether this node can start one more check: a slot free under
-// gitlet.max_checks, and no attempt of its held for want of room in its cell,
-// which another box would want too.
+// gitlet.max_checks, no box of its still to be answered in a cell that can run
+// out of room, and none of its attempts held for want of room there.
 func (r *Runner) room() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return len(r.running) < r.o.Slots && r.held == 0
+	return r.roomLocked()
+}
+
+func (r *Runner) roomLocked() bool {
+	return len(r.running) < r.o.Slots && len(r.making) == 0 && r.held == 0
+}
+
+// roomIn asks, before a claim, whether w's cell has room for one more box
+// (Boxes.Room): a cell that has none ends the walk with nothing claimed, so
+// its checks wait queued, spending no attempt, and code_checks_backlog
+// watches the wait. It answers whether the cell can run out of room, and
+// whether to claim: one that could not tell claims, and the box's own create
+// answers.
+func (r *Runner) roomIn(ctx context.Context, w *walking) (bounded, claim bool) {
+	boxes, ok := r.o.Boxes()
+	if !ok || boxes == nil {
+		return false, true
+	}
+	bounded, err := boxes.Room(ctx, w.cell)
+	said, detail := "", ""
+	switch {
+	case err == nil:
+	case errors.Is(err, sandbox.ErrNoRoom):
+		w.full = true
+		said, detail = "code_checks_cell_full", err.Error()+": this node claims no check until the cell has room, "+
+			"and the checks wait queued"
+	default:
+		said, detail = "code_checks_room_unknown", "this node could not ask whether the cell has room, so it claims "+
+			"and the box's own create answers: "+err.Error()
+	}
+	r.mu.Lock()
+	changed := said != r.roomSaid
+	r.roomSaid = said
+	r.mu.Unlock()
+	// Said once, until the cell's answer changes.
+	if changed && said != "" {
+		r.log.WarnContext(ctx, said, "cell", string(w.cell), "detail", detail)
+	}
+	return bounded, !w.full
 }
 
 // reserve takes a slot under gitlet.max_checks for attempt, false where this
 // node has no room (Runner.room) or runs attempt already: a queue read behind
-// its claim lists it again, and claiming it again would be refused.
-func (r *Runner) reserve(attempt gitlet.CheckKey) bool {
+// its claim lists it again, and claiming it again would be refused. In a cell
+// that can run out of room (bounded) the attempt is making its box until its
+// first answer (Runner.answered), so a cell's room is asked after the last box
+// took its share: room for one is never claimed twice.
+func (r *Runner) reserve(attempt gitlet.CheckKey, bounded bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.running) >= r.o.Slots || r.held > 0 || r.running[attempt] {
+	if !r.roomLocked() || r.running[attempt] {
 		return false
 	}
 	r.running[attempt] = true
+	if bounded {
+		r.making[attempt] = true
+	}
 	r.gauge()
 	return true
+}
+
+// answered is attempt's box answered for the first time, made or refused,
+// which may leave room for a walk to claim again.
+func (r *Runner) answered(attempt gitlet.CheckKey) {
+	r.mu.Lock()
+	making := r.making[attempt]
+	delete(r.making, attempt)
+	r.mu.Unlock()
+	if making {
+		r.Nudge()
+	}
 }
 
 // hold counts an attempt waiting for room in its cell, and unhold its wait
@@ -631,6 +697,7 @@ func (r *Runner) unhold() {
 func (r *Runner) release(attempt gitlet.CheckKey) {
 	r.mu.Lock()
 	delete(r.running, attempt)
+	delete(r.making, attempt)
 	r.gauge()
 	r.mu.Unlock()
 	// A SLOT FREED is a walk's worth of room: a check left queued for want

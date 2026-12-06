@@ -1985,8 +1985,8 @@ var table = []rule{
 			"CREWLET_BOX_GIT_URL (`code_checks_not_run`), or none able to make a " +
 			"box in the cell the company's checks run in (`code_checks_cell_unconfigured`); " +
 			"or every Gitlet node's check boxes busy, `gitlet.max_checks` of them a " +
-			"node (`crewlet.code.checks.running` pinned there), or its next one " +
-			"held by a cell with no room for it (`code_check_held`). Read the Gitlet nodes' " +
+			"node (`crewlet.code.checks.running` pinned there), or the cell they run in " +
+			"with no room for another box (`code_checks_cell_full`). Read the Gitlet nodes' " +
 			"logs and `crewlet.code.checks.claims`: claims refused `claimed` are " +
 			"nodes racing for the same attempts, which is no backlog. Against the " +
 			"rate attempts end (`crewlet.code.checks.finished`) the queue's " +

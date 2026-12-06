@@ -292,6 +292,48 @@ func TestAFullQuotaHoldsTheRunAndAReachedCeilingSaysWhich(t *testing.T) {
 	}
 }
 
+// A KUBERNETES CELL IS ASKED FOR ROOM WITHOUT A POD BEING MADE: the manager
+// reads it as a cell that can run out of room, and its answer is a dry-run
+// create's, so a full quota or a reached ceiling is ErrNoRoom as Create's
+// refusal is, and no pod or Secret is left. A container cell cannot run out.
+//
+// Mutation: make a real pod to ask, or answer a full quota as room, and this
+// fails.
+func TestAKubernetesCellIsAskedForRoomWithoutAPodBeingMade(t *testing.T) {
+	t.Parallel()
+	f := newKube(t)
+	ctx := t.Context()
+	m, err := sandbox.NewManager(sandbox.ManagerOptions{
+		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Kubernetes: f.boxes,
+			sandbox.Container: sandbox.NewFakeProvider()},
+		DefaultPlacement: sandbox.Kubernetes,
+		Runners:          map[string]sandbox.Runner{"claude-code": sandbox.NewFakeRunner("claude-code")},
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	if bounded, err := m.Room(ctx, sandbox.Kubernetes); !bounded || err != nil {
+		t.Fatalf("Room with space = %t, %v; want a bounded cell with room", bounded, err)
+	}
+	if bounded, err := m.Room(ctx, sandbox.Container); bounded || err != nil {
+		t.Errorf("Room of a container cell = %t, %v; want a cell that cannot run out", bounded, err)
+	}
+	f.api.SetQuota(0)
+	if _, err := m.Room(ctx, sandbox.Kubernetes); !errors.Is(err, sandbox.ErrNoRoom) {
+		t.Errorf("Room past the quota = %v, want ErrNoRoom", err)
+	}
+	f.api.SetConfigMap(sandbox.KubeLimitsConfigMap, map[string]string{"limits.json": `{"closed":true,` +
+		`"ceilings":[{"name":"box-hours","limit":"100","spent":"98","committed":"3","reached":true}]}`})
+	if _, err := m.Room(ctx, sandbox.Kubernetes); !errors.Is(err, sandbox.ErrNoRoom) ||
+		!strings.Contains(err.Error(), "box-hours") {
+		t.Errorf("Room past a reached ceiling = %v, want ErrNoRoom naming it", err)
+	}
+	if pods := f.api.Pods(); len(pods) != 0 || f.api.Refused() != 0 || f.api.DryRunsRefused() != 2 {
+		t.Errorf("asking left pods %v and refused %d creates and %d dry runs, want no pod and two dry runs",
+			pods, f.api.Refused(), f.api.DryRunsRefused())
+	}
+}
+
 // A POD THAT CANNOT START AS WRITTEN IS REFUSED AT ONCE AND REMOVED, whether
 // its container waits on what can never start or ended as the runtime failed
 // to start it, and a login file of the engine host is refused before any pod

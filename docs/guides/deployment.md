@@ -1973,8 +1973,11 @@ gitlet:
   raises it; a node that should serve git and nothing else sets **`0`**, and
   the fleet's other Gitlet nodes run its repositories' checks two seconds
   later, as the next of each repository's order. A pod runs on the cluster's
-  nodes rather than this one, but the node still polls and reads each, and the
-  namespace's quota holds a check whose pod finds no room.
+  nodes rather than this one, but the node still polls and reads each. While
+  the namespace's quota has no room the node claims no check, so they wait
+  queued, and it makes one check box at a time there. Its kubernetes backend
+  is built as a seat's is, from the engine pod's own token, so a node that
+  builds it runs in that cluster.
 - **A node needs `CREWLET_BOX_GIT_URL`** to run any check: the public
   listener with `/box/git` on the end, where a check's box clones its commit,
   and whose `/box/gitlet` sibling a `checkout: none` check reads it at. A node

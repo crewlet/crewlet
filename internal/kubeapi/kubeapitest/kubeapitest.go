@@ -41,6 +41,7 @@ type Server struct {
 	watches    int
 	noSecrets  bool
 	refused    int
+	dryRefused int
 	rv         int
 	pods       map[string]*kubeapi.Pod
 	secrets    map[string]*kubeapi.Secret
@@ -156,11 +157,19 @@ func (s *Server) SetQuota(n int) {
 	s.Quota = n
 }
 
-// Refused is how many pod creates the quota refused.
+// Refused is how many pod creates the quota refused, dry runs apart.
 func (s *Server) Refused() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.refused
+}
+
+// DryRunsRefused is how many dry-run pod creates (dryRun=All) the quota
+// refused: each is answered as its create would be, and none is stored.
+func (s *Server) DryRunsRefused() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.dryRefused
 }
 
 // RefuseSecrets refuses every Secret create, as RBAC refuses one.
@@ -228,6 +237,7 @@ func (s *Server) createPod(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusBadRequest, "BadRequest", err.Error())
 		return
 	}
+	dry := r.URL.Query().Get("dryRun") == "All"
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.pods[p.Metadata.Name]; ok {
@@ -242,7 +252,11 @@ func (s *Server) createPod(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if running >= s.Quota {
-			s.refused++
+			if dry {
+				s.dryRefused++
+			} else {
+				s.refused++
+			}
 			refuse(w, http.StatusForbidden, kubeapi.ReasonForbidden, fmt.Sprintf("pods %q is forbidden: exceeded "+
 				"quota: crewlet-company, requested: pods=1, used: pods=%d, limited: pods=%d",
 				p.Metadata.Name, running, s.Quota))
@@ -253,6 +267,10 @@ func (s *Server) createPod(w http.ResponseWriter, r *http.Request) {
 	p.Metadata.UID = "uid-" + p.Metadata.Name
 	p.Metadata.CreationTimestamp = &now
 	p.Status = kubeapi.PodStatus{Phase: kubeapi.PodPending}
+	if dry {
+		answer(w, http.StatusCreated, p)
+		return
+	}
 	s.bumpLocked(&p.Metadata)
 	s.pods[p.Metadata.Name] = &p
 	answer(w, http.StatusCreated, p)

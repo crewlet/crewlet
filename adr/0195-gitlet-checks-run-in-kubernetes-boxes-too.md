@@ -4,8 +4,10 @@
 - **Authority:** `internal/gitlet/checkrun`
 - **Enforced-by:**
   - `internal/gitlet/checkrun.TestACheckRunsToItsVerdictInAKubernetesBox`
-  - `internal/gitlet/checkrun.TestAFullCellHoldsTheCheckQueuedUntilThereIsRoom`
-  - `internal/gitlet/checkrun.TestACheckHeldPastItsBoxsBudgetEndsSayingItsCellHadNoRoom`
+  - `internal/gitlet/checkrun.TestAFullCellLeavesItsChecksQueuedAndRoomForOneRunsOneAtATime`
+  - `internal/gitlet/checkrun.TestACellThatCanRunOutOfRoomMakesOneCheckBoxAtATime`
+  - `internal/gitlet/checkrun.TestACheckHeldPastItsHoldBudgetEndsSayingItsCellHadNoRoom`
+  - `internal/gitlet/checkrun.TestAHeldAttemptWhoseRowEndsAsksNoMore`
   - `internal/gitlet/checkrun.TestAKubernetesCheckBoxItsAttemptLeftIsReclaimed`
   - `internal/gitlet/checkrun.TestANodeWhoseGitBaseIsLoopbackClaimsNoCheckForAPod`
   - `internal/gitlet/checkrun.TestTheKubernetesCellsPodLifeCountsACheckBoxsGrace`
@@ -13,6 +15,8 @@
   - `internal/config.TestTheChecksBlockIsHeldToItsRules`
   - `internal/config.TestAChecksContainerIsReachedExactlyWhereTheImageIs`
   - `internal/sandbox.TestAFullQuotaHoldsTheRunAndAReachedCeilingSaysWhich`
+  - `internal/sandbox.TestAKubernetesCellIsAskedForRoomWithoutAPodBeingMade`
+  - `internal/kubeapi.TestADryRunCreateStoresNothingAndMeetsTheQuota`
   - `internal/sandbox.TestAHomeRelativePathIsTheHomesInARemoteBox`
   - `internal/engine.TestALoopbackBindOnLinuxWarnsAContainerCompany`
   - `internal/httpx.TestALoopbackURLIsOneNoOtherMachineCanDial`
@@ -48,14 +52,34 @@ loopback, or whose catalogue lacks the checks' cell, claims no check and says
 so once (`code_checks_cell_unconfigured`), leaving them to nodes that can, as
 a run's launch is refused where such an address cannot reach its box.
 
-**A full cell holds the check.** A pod the namespace's quota has no room for,
-or that a reached ceiling refuses (`sandbox.ErrNoRoom`), is asked for again
-every poll within the ten minutes a check's box may take to be made
-(`gitlet.CheckBoxGrace`), and the node claims no other check meanwhile, so
-those behind it wait queued, claimed by nobody, as `gitlet.max_checks` already
-holds them. Past those ten minutes the attempt ends `errored box_failed`,
-saying the cell had no room, and the home queues it again as any infrastructure
-ending below `gitlet.AutoRequeueAttempts`.
+**A full cell leaves its checks queued.** Before each claim in the
+`kubernetes` cell a node asks the API server for room with a dry-run create of
+a box pod (`sandbox.Manager.Room`), which quota admission answers as it would
+the create, with the engine's existing right to create pods. While the
+namespace's quota is full, or closed at a reached ceiling
+(`sandbox.ErrNoRoom`), the node claims nothing and says so once
+(`code_checks_cell_full`). The checks wait queued, claimed by nobody and
+spending no attempt however long the cell stays full, and
+`code_checks_backlog` raises the wait once it outlasts their timeouts.
+
+**A node makes one check box at a time in that cell.** It claims its next
+check only once its last box is made or refused, so the room one dry run saw
+is never claimed twice by checks whose pods do not exist yet. A burst of
+checks then starts one box after another on each node: the price of never
+spending an attempt on room it had already promised.
+
+**A check that loses a race for the room is held.** Another node or a seat can
+take the room between the ask and the create. The attempt's box is then asked
+for again every poll for five minutes after its claim (`checkrun.HoldBudget`,
+half of `gitlet.CheckBoxGrace`), so a box made at the end still has five
+minutes to start and clone in, and the node claims nothing meanwhile. A held
+attempt whose row ends (a push superseded it, a person stopped it) asks no
+more. Past the five minutes it ends `errored box_failed`, saying the cell had
+no room, and the home queues it again as any infrastructure ending below
+`gitlet.AutoRequeueAttempts`. A cluster that cannot answer a dry run (an
+admission webhook not declared free of side effects refuses one) leaves the
+node unable to ask: it says so once (`code_checks_room_unknown`) and claims as
+before, letting each create answer.
 
 **`gitlet.max_checks` bounds checks in either cell.** A pod runs off the
 node's machine, but the node still polls and reads each one, and the
@@ -84,12 +108,16 @@ A switch of its own (`code.checks.run_in`) would repeat the cell blocks or
 contradict them: a check needs the cell's block either way, and the default is
 already where a company says its boxes run.
 
-Failing an attempt at the first full quota would spend one of its three
-automatic attempts on each refusal, so a busy namespace would error the checks
-it is about to have room for. Holding it without bound would outlive the
-check's token, which allows its timeout and `CheckBoxGrace` alone, and the
-home's sweep, which counts the same grace; a wait longer than that is the
-queue's, which `code_checks_backlog` watches.
+Claiming first and holding the claimed attempt until the cell has room spends
+an attempt on every hold that outlasts its budget: a cell full for half an
+hour errors its checks for good, and a node claims a backlog up to
+`gitlet.max_checks` at a time into holds. Holding without bound would outlive
+the check's token, which allows its timeout and `CheckBoxGrace` alone, and the
+home's sweep, which counts the same grace. Counting a no-room ending apart
+from `gitlet.AutoRequeueAttempts` would need a new ending older data nodes
+refuse during a rolling upgrade, and would still spend boxes on asking. A wait
+for room is the queue's, which `code_checks_backlog` watches, so the room is
+asked before the claim.
 
 A second address for pods would let a check's box and a run's box reach Gitlet
 at different places, one of them wrong. A second slot setting for pods would

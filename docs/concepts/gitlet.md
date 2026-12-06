@@ -1726,10 +1726,10 @@ unset, a quarter of its cores and at least one; `0`, none
 ([Deployment](../guides/deployment.md#running-checks-on-gitlet-nodes)). A node
 with no free slot claims no check, and the next node of the attempt's order
 claims it two seconds later. In the `kubernetes` cell the namespace's quota
-bounds them too: a check whose pod finds no room is **held**, its box asked for
-again every fifteen seconds within its ten minutes of setup, and its node claims
-no other check meanwhile, so the rest wait queued rather than each spending an
-attempt on the refusal.
+bounds them too: a node asks the cell for room before each claim and claims
+nothing while it has none, so the checks wait queued and spend no attempt, and
+it makes one check box at a time there
+([Check boxes](code-sandbox.md#check-boxes)).
 
 **The run.** The box is a [check box](code-sandbox.md#check-boxes): no harness,
 no model's sign-in, none of `providers.sandbox.setup`; only the company's check
@@ -1744,7 +1744,7 @@ runner asks whether it still runs and reads the attempt's row:
 | The command exits 0 | `passed`, its summary and its report's test counts |
 | The command exits non-zero | `failed`, with the failures its reports name, the last 16 KiB of its output, how many lines that output has, its kept log and its report's test counts |
 | The command runs past its timeout (the file's `timeout_seconds`, held to `code.checks.max_timeout_seconds`, from the command's start) | `failed` `timed_out`, with its tail, how many lines its output had then, and its log, its box closed: the timeout is the check's own, so running past it measured the commit |
-| The box could not be made, its cell had no room for it within the ten minutes of setup, or it stopped answering for four polls in a row | `errored` `box_failed` |
+| The box could not be made, its cell had no room for it within five minutes of the claim, or it stopped answering for four polls in a row | `errored` `box_failed` |
 | A setup step failed (the git floor, the checkout) or a named secret resolved to nothing | `errored` `setup_failed` |
 | The file names a secret the company does not declare, or the company runs no check (it sets neither `providers.sandbox.local.image` nor `providers.sandbox.kubernetes`, which every check's box is made from) | `errored` `defs_invalid`, with no box |
 | The row ended meanwhile: its head moved on, a person stopped it, the home swept it | nothing more: its box is closed |

@@ -60,12 +60,13 @@
 // CREWLET_BOX_GIT_URL names loopback beside a cell off the engine host, claims
 // none, and says so once (`code_checks_cell_unconfigured`).
 //
-// A FULL CELL HOLDS THE CHECK, as it holds a run: a box the cell has no room
-// for (its namespace's quota or its box ceiling, sandbox.ErrNoRoom) is asked
-// for again every poll within the setup's budget, and its runner claims
-// nothing more meanwhile, so the checks behind it wait queued rather than
-// each spending an attempt on a refusal. Past the budget, which the check's
-// token allows no more of, the attempt is `errored box_failed`.
+// A FULL CELL LEAVES ITS CHECKS QUEUED: before each claim in a cell that can
+// run out of room the runner asks it for room (Boxes.Room, a dry-run create),
+// claims nothing while it has none (`code_checks_cell_full`), and claims its
+// next check only once its last box is answered, so room for one is never
+// claimed twice. A create that still finds no room (another node or a seat
+// won the race) holds its attempt, asking every poll for HoldBudget, then it
+// is `errored box_failed`.
 //
 // # What a check's box holds
 //

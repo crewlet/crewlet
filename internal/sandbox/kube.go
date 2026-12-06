@@ -547,6 +547,21 @@ func (k *KubeBoxes) createRefusal(ctx context.Context, err error) error {
 		"another box now: the run waits for a box to end", k.opts.Namespace)})
 }
 
+// Room asks whether the boxes namespace has room for another box now without
+// making one: a box pod's create as a dry run, which the API server's
+// admission, quota among it, answers as it would the create, refused as
+// Create's would be ([ErrNoRoom] where the quota is full or closed).
+func (k *KubeBoxes) Room(ctx context.Context) error {
+	name, _, err := kubeBoxSecrets()
+	if err != nil {
+		return err
+	}
+	if err := k.api.DryRunPod(ctx, k.opts.Namespace, k.pod(name, Spec{Placement: Kubernetes, Check: "room"})); err != nil {
+		return k.createRefusal(ctx, err)
+	}
+	return nil
+}
+
 // kubeLimits is the operator's ConfigMap of the namespace's ceilings.
 type kubeLimits struct {
 	Closed   bool `json:"closed"`
