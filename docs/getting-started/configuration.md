@@ -598,7 +598,6 @@ providers:
     #   default_size: {cpu_millicores: 500, memory_mib: 1024}
     #   ceiling: {cpu_millicores: 2000, memory_mib: 4096}
     #   max_run_seconds: 21600          # each box pod's hard time limit, at least 600
-    #   finalizers: [meter.example.com/usage]   # optional, set on each box pod
     #   chromium_sandbox: required      # or waived: Chromium's own sandbox in a browser seat's
     #                                   #   kubernetes box (code-sandbox.md)
     # fake: true                        # the in-process double, for demonstrations;

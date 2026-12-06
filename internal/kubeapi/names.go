@@ -24,19 +24,6 @@ func DNSLabel(s string) error {
 	return nil
 }
 
-// Finalizer is why s cannot be a finalizer the engine sets: a qualified name
-// with its own prefix (example.com/name), so it is no other party's, or nil.
-func Finalizer(s string) error {
-	prefix, name, ok := strings.Cut(s, "/")
-	if !ok || DNSSubdomain(prefix) != nil || len(name) > 63 || !qualifiedName.MatchString(name) {
-		return fmt.Errorf("%q is not a finalizer: a DNS subdomain, '/', and a name of at most 63 letters, "+
-			"digits, '-', '_' and '.', starting and ending with a letter or digit", s)
-	}
-	return nil
-}
-
-var qualifiedName = regexp.MustCompile(`^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$`)
-
 // DNSSubdomain is why s cannot name a RuntimeClass (RFC 1123 subdomain: DNS
 // labels joined by '.', at most 253 characters), or nil.
 func DNSSubdomain(s string) error {

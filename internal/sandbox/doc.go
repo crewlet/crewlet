@@ -1,6 +1,6 @@
 // Package sandbox is the executor runtime: every agent seat's executor is its
 // harness's own run, in a box in one of the catalogue's cells. See
-// docs/concepts/code-sandbox.md, and ADR-0192 and ADR-0194 on kubernetes.
+// docs/concepts/code-sandbox.md; kubernetes: ADR-0192, ADR-0194, ADR-0197.
 //
 // A run is DETACHED: the launch starts it, the turn suspends, and the engine
 // resumes that turn with the run's report when it completes, possibly

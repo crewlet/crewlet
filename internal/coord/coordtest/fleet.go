@@ -62,6 +62,7 @@ func RunFleet(t *testing.T, newFleet func(t *testing.T) (node func() coord.Fleet
 		{"seen_through", seenThroughCases},
 		{"box_readings", boxReadingCases},
 		{"box_uses", boxUseCases},
+		{"box_meter", boxMeterCases},
 		{"mailboxes", mailboxCases},
 		{"object stores", objectStoreCases},
 		{"trash reaps", trashReapCases},

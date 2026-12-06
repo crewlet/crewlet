@@ -18,7 +18,6 @@ import (
 	"net"
 	"net/http"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -118,8 +117,6 @@ type KubeBoxesOptions struct {
 	// HostGrace is how long a running box may go untouched before its
 	// helper ends it ([DefaultHostGrace] where zero).
 	HostGrace time.Duration
-	// Finalizers are set on every box pod; the engine removes none.
-	Finalizers []string
 	// API reaches the Kubernetes API of the cluster the engine runs in.
 	API *kubeapi.Client
 }
@@ -138,6 +135,9 @@ type KubeBoxes struct {
 	// ungranted is when each seat's learned size was last not granted
 	// ([KubeBoxes.noteUngranted]).
 	ungranted map[uuid.UUID]time.Time
+	// metricsSaid is the resource metrics API's state as the meter last said
+	// it ([KubeBoxes.meterSamples]).
+	metricsSaid string
 
 	// boxURL is where a pod's helper is reached; a test points it at its own
 	// listener. startBudget is [kubeStartBudget], a field for a test.
@@ -186,7 +186,8 @@ func NewKubeBoxes(opts KubeBoxesOptions) (*KubeBoxes, error) {
 	sum := sha256.Sum256([]byte(opts.Owner))
 	uses := opts.Uses
 	if uses == nil {
-		uses = &kubeUseMemory{uses: map[uuid.UUID]coord.SeatBoxUse{}}
+		uses = &kubeUseMemory{uses: map[uuid.UUID]coord.SeatBoxUse{},
+			kubeMeterMemory: kubeMeterMemory{shards: map[int]coord.BoxMeterShard{}}}
 	}
 	return &KubeBoxes{
 		opts: opts, api: opts.API, owner: hex.EncodeToString(sum[:16]), uses: uses, remotes: map[string]kubeRemote{},
@@ -250,7 +251,11 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 	}
 	defer func() {
 		if err != nil {
-			k.remove(context.WithoutCancel(ctx), name, made.Metadata.UID)
+			cleanup := context.WithoutCancel(ctx)
+			if counted := k.countEndOf(cleanup, name); counted != nil {
+				log.Warn("kubernetes_box_end_not_counted", "sandbox_id", name, "error", counted.Error())
+			}
+			k.remove(cleanup, name, made.Metadata.UID)
 		}
 	}()
 	immutable := true
@@ -333,6 +338,11 @@ func (k *KubeBoxes) Kill(ctx context.Context, sandboxID string) error {
 		cancel()
 		k.keepUse(ctx, held.seat, held.used)
 	}
+	// COUNTED TO NOW BEFORE IT GOES. A kill stops a box all the same where
+	// the count fails: the meter has counted it to its last pass.
+	if err := k.countEndOf(ctx, sandboxID); err != nil {
+		log.WarnContext(ctx, "kubernetes_box_end_not_counted", "sandbox_id", sandboxID, "error", err.Error())
+	}
 	k.forget(sandboxID)
 	if err := k.api.DeletePod(ctx, k.opts.Namespace, sandboxID, ""); err != nil {
 		return kubeRefusal(ctx, "delete the box's pod", err)
@@ -380,8 +390,8 @@ func (k *KubeBoxes) list(ctx context.Context, purpose string) ([]kubeapi.Pod, er
 	}
 	out := pods[:0]
 	for _, p := range pods {
-		// A deleting pod is a box already gone; one a finalizer holds would
-		// otherwise be deleted again on every sweep.
+		// A deleting pod is a box already gone, which a sweep would
+		// otherwise delete again until its containers stop.
 		if kubeBoxID.MatchString(p.Metadata.Name) && p.Metadata.DeletionTimestamp == nil {
 			out = append(out, p)
 		}
@@ -396,7 +406,7 @@ func (k *KubeBoxes) reach(ctx context.Context, id string) (*BoxService, *kubeapi
 	if !kubeBoxID.MatchString(id) {
 		return nil, nil, boxGone{fmt.Errorf("sandbox: %q is no kubernetes box's id", id)}
 	}
-	pod, err := k.api.GetPod(ctx, k.opts.Namespace, id)
+	pod, at, err := k.api.GetPodAt(ctx, k.opts.Namespace, id)
 	switch {
 	case kubeapi.IsNotFound(err):
 		k.forget(id)
@@ -406,7 +416,7 @@ func (k *KubeBoxes) reach(ctx context.Context, id string) (*BoxService, *kubeapi
 	case pod.Metadata.Labels[kubeLabelOwner] != k.owner:
 		return nil, nil, boxGone{errors.New("sandbox: the box's pod belongs to another node")}
 	case podEnded(pod):
-		k.ended(ctx, pod)
+		k.ended(ctx, pod, at)
 		if podOutOfMemory(pod) {
 			return nil, nil, outOfMemory{fmt.Errorf("sandbox: the box's pod ended: %s", k.podEndSaid(pod))}
 		}
@@ -429,11 +439,18 @@ func (k *KubeBoxes) reach(ctx context.Context, id string) (*BoxService, *kubeapi
 	return remote, pod, err
 }
 
-// ended keeps what a box whose pod ended used, once, and deletes the pod.
-// The kernel ending it for its memory says it used all of its ceiling, which
-// is kept even where nothing was read of it before.
-func (k *KubeBoxes) ended(ctx context.Context, pod *kubeapi.Pod) {
+// ended counts a box whose pod ended to its end, keeps what it used, once, and
+// deletes the pod. The kernel ending it for its memory says it used all of its
+// ceiling, which is kept even where nothing was read of it before.
+func (k *KubeBoxes) ended(ctx context.Context, pod *kubeapi.Pod, at time.Time) {
 	id, uid := pod.Metadata.Name, pod.Metadata.UID
+	// COUNTED IN FULL BEFORE IT GOES: a pod whose end could not be counted
+	// is kept, its use with it, and both are done when it is next reached.
+	if err := k.countEnd(ctx, pod, at); err != nil {
+		log.WarnContext(ctx, "kubernetes_box_end_not_counted", "sandbox_id", id, "error", err.Error(),
+			"detail", "the ended pod is kept until its end is counted")
+		return
+	}
 	k.mu.Lock()
 	held, ok := k.remotes[id]
 	k.mu.Unlock()
@@ -572,7 +589,7 @@ func (k *KubeBoxes) pod(name string, spec Spec, seat uuid.UUID, size KubeSize) *
 	}
 	return &kubeapi.Pod{
 		Metadata: kubeapi.ObjectMeta{
-			Name: name, Labels: k.labels(spec), Annotations: annotations, Finalizers: slices.Clone(k.opts.Finalizers),
+			Name: name, Labels: k.labels(spec), Annotations: annotations,
 		},
 		Spec: kubeapi.PodSpec{
 			RuntimeClassName: k.opts.RuntimeClass, NodeSelector: k.opts.NodeSelector, Tolerations: k.opts.Tolerations,

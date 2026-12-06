@@ -53,11 +53,9 @@ func TestAKubernetesBlockIsHeldToWhatTheClusterAccepts(t *testing.T) {
 			"providers.sandbox.kubernetes.max_run_seconds", "600"},
 		{"a toleration naming a value it ignores", "operator: Exists,", "operator: Exists, value: x,",
 			"providers.sandbox.kubernetes.tolerations[0].value", "takes none"},
-		{"a finalizer with no prefix", "max_run_seconds: 3600", "max_run_seconds: 3600\n      finalizers: [usage]",
-			"providers.sandbox.kubernetes.finalizers[0]", "not a finalizer"},
-		{"a finalizer named twice", "max_run_seconds: 3600",
-			"max_run_seconds: 3600\n      finalizers: [meter.example.com/usage, meter.example.com/usage]",
-			"providers.sandbox.kubernetes.finalizers[1]", "named twice"},
+		{"finalizers, which no box pod carries", "max_run_seconds: 3600",
+			"max_run_seconds: 3600\n      finalizers: [meter.example.com/usage]",
+			"providers.sandbox.kubernetes.finalizers", "finalizers"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

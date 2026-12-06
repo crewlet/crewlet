@@ -274,7 +274,7 @@ func kubeOptions(k *config.KubernetesSandbox, owner string, grace time.Duration)
 		NodeSelector: k.NodeSelector, Tolerations: tolerations,
 		DefaultSize:   sandbox.KubeSize{CPUMillicores: k.DefaultSize.CPUMillicores, MemoryMiB: k.DefaultSize.MemoryMiB},
 		Ceiling:       sandbox.KubeSize{CPUMillicores: k.Ceiling.CPUMillicores, MemoryMiB: k.Ceiling.MemoryMiB},
-		MaxRunSeconds: k.MaxRunSeconds, Owner: owner, HostGrace: grace, Finalizers: slices.Clone(k.Finalizers),
+		MaxRunSeconds: k.MaxRunSeconds, Owner: owner, HostGrace: grace,
 	}
 }
 
@@ -2788,6 +2788,7 @@ func (e *Engine) startSandbox(ctx context.Context, manager *sandbox.Manager) (bo
 			return true, err
 		}
 	}
+	e.startBoxMeter(ctx)
 	e.prepareHeldSeats(ctx, rt)
 	return true, nil
 }
@@ -3188,6 +3189,7 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 // last ([sandbox.Coordinator.Stop]), through [holdLeases], one step of the
 // allowance every lease give-back shares ([Engine.stopping]).
 func (e *Engine) stopSandbox() {
+	e.stopBoxMeter()
 	if w := e.sandboxWaiter.Load(); w != nil {
 		w.Stop()
 	}

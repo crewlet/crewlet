@@ -100,7 +100,11 @@ type Fleet struct {
 	// boxReadings is each seat's box readings, by seat and cell.
 	boxReadings map[boxReadingKey]coord.BoxReading
 	// boxUses is each seat's last boxes' use, by seat.
-	boxUses   map[uuid.UUID]coord.SeatBoxUse
+	boxUses map[uuid.UUID]coord.SeatBoxUse
+	// boxMeter is the box meter's shards, and the counter their versions
+	// are drawn from.
+	boxMeter  map[int]coord.BoxMeterShard
+	boxMeterV uint64
 	mailboxes map[uuid.UUID]coord.MailboxRecord
 
 	// objectBackend is the fleet's recorded object backend, empty until a
@@ -281,6 +285,7 @@ func NewFleet() *Fleet {
 		seen:              map[string]seenMark{},
 		boxReadings:       map[boxReadingKey]coord.BoxReading{},
 		boxUses:           map[uuid.UUID]coord.SeatBoxUse{},
+		boxMeter:          map[int]coord.BoxMeterShard{},
 		mailboxes:         map[uuid.UUID]coord.MailboxRecord{},
 		pauses:            map[uuid.UUID]coord.SeatPause{},
 		uploads:           map[string]versioned{},
