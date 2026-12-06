@@ -648,14 +648,15 @@ export function Plan({
   // newest answer it holds (drawn, or a newer one drawn in its place; never
   // one a press dropped), the newest refusal of a read of its own, read
   // again at the wait the engine named where no watch's look does it, or,
-  // naming none, said on a run's step it leaves settling, and the newest of
-  // its own reads that failed with nobody's refusal, counting those in a
-  // row, read again on a backoff while a run's end waits on it ([weighOwn]).
+  // naming none, said on a run's step it leaves settling, and the newest read
+  // it made on its own (`ownAt`, [readAgain]) once that failed with nobody's
+  // refusal, read again on a backoff while a run's end waits on it ([weighOwn]).
   const [landed, setLanded] = useState(0);
   const refusedAt = useRef(0);
   const [rereadAt, setRereadAt] = useState<{ at: number; due: number } | null>(null);
   const [unread, setUnread] = useState<{ at: number; said: string } | null>(null);
   const [lost, setLost] = useState<{ at: number; n: number } | null>(null);
+  const ownAt = useRef(0);
   const take = useCallback(
     (next: AssistantPlanCard, at: number, pace = false): Promise<void> => {
       // THE ENGINE ANSWERED, waiting to be drawn or not: a hold a read sent
@@ -709,18 +710,19 @@ export function Plan({
    * `at`, by when it was sent, as a watch's read is ([weighRead]): one naming
    * a wait has the plan read again once it is out where `timed` (no watch's
    * look does), and one no wait changes is said until an answer comes; a
-   * failure nobody refused ([lookAgainIn]'s 0) is the newest such ([lost])
-   * until an answer or a refusal of a later read, read again on a backoff
-   * while a run's end waits on it ([relost]); one sent before a newer
-   * refusal or an answer changes nothing.
+   * failure nobody refused ([lookAgainIn]'s 0) of the newest read the card
+   * made on its own, the `n`th of those to fail in a row ([readAgain]), is
+   * [lost] until an answer or a refusal of a later read, and of any other
+   * read changes nothing; one sent before a newer refusal or an answer
+   * changes nothing.
    */
   const weighOwn = useCallback(
-    (at: number, err: unknown, timed: boolean) => {
+    (at: number, err: unknown, timed: boolean, n?: number) => {
       const wait = lookAgainIn(err);
       if (!alive.current || at <= refusedAt.current) return;
       if (answeredAfter(card.plan_id, at)) return;
       if (wait === 0) {
-        setLost((was) => (was !== null && was.at >= at ? was : { at, n: was ? was.n + 1 : 0 }));
+        if (n !== undefined && at === ownAt.current) setLost({ at, n });
         return;
       }
       refusedAt.current = at;
@@ -738,22 +740,37 @@ export function Plan({
    * drawn, or not, as [take] decides. ITS REFUSAL IS WEIGHED AS A LOOK'S where
    * a step is read in place ([weighRead]), a wait it names timing that step's
    * next look, and as the card's own read everywhere ([weighOwn]), its wait
-   * timing the read again where no step is read in place.
+   * timing the read again where no step is read in place; `n` places a read
+   * the card made on its own in its row of failures ([readAgain]).
    */
   const read = useCallback(
-    async (at: number): Promise<void> => {
+    async (at: number, n?: number): Promise<void> => {
       try {
         await take(await call("GET /assistant/cards/{id}/plan", null, { id: cardId }), at, true);
       } catch (err) {
         const reads = inPlace.current;
         if (reads !== null && weighRead(reads.plan, reads.step, at, err)) reads.waitNamed();
-        weighOwn(at, err, reads === null);
+        weighOwn(at, err, reads === null, n);
       }
     },
     [cardId, take, weighOwn],
   );
   /** Read the plan again now ([read]). */
   const reload = useCallback(() => read(send()), [read]);
+  /**
+   * Read the plan again on the card's own, as the request sent `at`: for a
+   * browser run's end, once the wait the engine named is out, or on the
+   * backoff ([lostWait]). Its failure nobody refused is the `n`th in a row
+   * (0 for the run's read and one at the engine's wait, one more for each
+   * on the backoff), and an earlier one's counts for nothing ([weighOwn]).
+   */
+  const readAgain = useCallback(
+    (at: number, n: number) => {
+      ownAt.current = at;
+      return read(at, n);
+    },
+    [read],
+  );
 
   useEffect(() => {
     alive.current = true;
@@ -792,10 +809,10 @@ export function Plan({
     if (rereadAt === null) return;
     const timer = window.setTimeout(() => {
       setRereadAt(null);
-      void reload();
+      void readAgain(send(), 0);
     }, rereadAt.due - Date.now());
     return () => window.clearTimeout(timer);
-  }, [rereadAt, reload]);
+  }, [rereadAt, readAgain]);
 
   // A STOPPED PLAN, OR ONE THE PERSON WALKS THROUGH, lets go of every file
   // held for its steps and of this view's press: the runner saves no key on
@@ -1822,13 +1839,14 @@ export function Plan({
     if (ids.length === 0) return;
     const at = send();
     setSettleFrom((was) => new Map([...was, ...ids.map((id) => [id, at] as const)]));
-    void read(at);
-  }, [pendingRuns, settleFrom, read, send]);
-  // A RUN'S END WAITING ON A READ NOBODY REFUSED ([lost]), sent with the read
-  // for it or since, has the plan read again on the backoff ([lostWait])
-  // while its step says it reads and no wait the engine named is out, so a
-  // read is always out or due; a step whose read the engine refused naming
-  // no wait says so instead, and nothing reads it again on its own.
+    void readAgain(at, 0);
+  }, [pendingRuns, settleFrom, readAgain, send]);
+  // A RUN'S END WAITING ON THE CARD'S OWN READ FOR IT, FAILED WITH NOBODY'S
+  // REFUSAL ([lost]), has the plan read again on the backoff ([lostWait])
+  // while its step says it reads and no wait the engine named is out, timed
+  // from that failure alone, which no other read's failure changes. A step
+  // whose read the engine refused naming no wait says so instead, and
+  // nothing reads it again on its own.
   const relost =
     lost !== null &&
     rereadAt === null &&
@@ -1840,9 +1858,9 @@ export function Plan({
     );
   useEffect(() => {
     if (!relost || lost === null) return;
-    const timer = window.setTimeout(() => void reload(), lostWait(lost.n));
+    const timer = window.setTimeout(() => void readAgain(send(), lost.n + 1), lostWait(lost.n));
     return () => window.clearTimeout(timer);
-  }, [relost, lost, reload]);
+  }, [relost, lost, readAgain]);
 
   // THE STEP UNDER WAY STAYS IN VIEW: followed only when it changes, never on
   // the card's first draw, so the person's own scrolling is never fought.
@@ -2290,11 +2308,12 @@ function lookAgainIn(err: unknown): number | null {
 }
 
 /**
- * How long the card waits to read the plan again after the `n`th failure in
- * a row (0 the first) of its own read that nobody refused, while a run's end
- * waits on it ([relost]): five seconds, the engine's own wait when it can
- * say no better ([UNAVAILABLE_RETRY_MS]), doubling to thirty, this
- * dashboard's ceiling on waiting for an engine to come back
+ * How long the card waits to read the plan again after its own read for a
+ * run's end failed with nobody's refusal ([relost]), the `n`th of those in a
+ * row (0 the run's read, or one made at the wait the engine named, and one
+ * more for each read again on this backoff): five seconds, the engine's own
+ * wait when it can say no better ([UNAVAILABLE_RETRY_MS]), doubling to
+ * thirty, this dashboard's ceiling on waiting for an engine to come back
  * ([RETRY_AFTER_MAX_MS]).
  */
 function lostWait(n: number): number {

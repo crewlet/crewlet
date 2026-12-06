@@ -4028,6 +4028,142 @@ test("a run's end refused naming no wait says so through a later failure, read a
   }
 });
 
+// A RUN'S END'S BACKOFF STARTS AT ITS OWN READ, weighed by when each read was
+// sent: the read for a browser run's end failing with nobody's refusal is
+// made again five seconds later, then ten after that one fails too, whatever
+// failed before it (the turn's end read, sent before or after it and failing
+// first or last; the card's first read as it is drawn again; reads as the
+// tab was come back to) and whatever fails meanwhile. Mutation: count every
+// failed read of the card, count them as they come back, or time the wait
+// from a later failure, and this fails.
+test.each([
+  "the turn's end read sent first fails first",
+  "the turn's end read sent first fails last",
+  "the turn's end read sent after it fails",
+  "the card drawn again after the run ended fails its first read",
+  "three reads failed before",
+  "a read the tab sends fails meanwhile",
+] as const)(
+  "a run's end is read again five seconds after its own read fails, when %s",
+  async (how) => {
+    const { RestError } = await import("~/protocol/rest.ts");
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    // A TENTH OF A SECOND AT A TIME, so the card draws between its timers.
+    const pass = async (ms: number) => {
+      for (let t = 0; t < ms; t += 100) await wait(100);
+    };
+    const title = "Make a new team key at Apple";
+    const failure = () => new RestError(0, { error: "network" });
+    let now = threeStepKeyPlan(0, "auto");
+    let fails = 0;
+    let hold = false;
+    let release: (err: Error) => void = () => {};
+    let from = Date.now();
+    const gets: number[] = [];
+    call.mockImplementation(async (route: string) => {
+      if (route !== "GET /assistant/cards/{id}/plan") return now;
+      gets.push(Date.now() - from);
+      if (hold) {
+        hold = false;
+        return new Promise((_, reject) => {
+          release = reject;
+        });
+      }
+      if (fails > 0) {
+        fails--;
+        throw failure();
+      }
+      return now;
+    });
+    const told = () =>
+      act(() => {
+        for (const t of turnDone) t();
+      });
+    const focus = () => act(() => void window.dispatchEvent(new Event("focus")));
+    const says = () => {
+      const step = stepItem(title);
+      return {
+        reading: within(step).queryByText("Reading where the step stands…") !== null,
+        press: within(step).queryByRole("button", { name: /Continue|Try again/ }) !== null,
+      };
+    };
+    const using = { ...handlers(), askInBrowser: vi.fn() } as typeof on;
+    const ended = runTurn("make-key", "completed", [{}], "Made the key.");
+    // THE RUN'S END AND THE READS AROUND IT, after which its read again fails once more.
+    const end = async (view: { redraw: (runs: TurnView[]) => void }) => {
+      now = recordedOn(ended, "done", "Made the key.");
+      from = Date.now();
+      gets.length = 0;
+      switch (how) {
+        case "the turn's end read sent first fails first":
+          fails = 3;
+          told();
+          view.redraw([ended]);
+          break;
+        case "the turn's end read sent first fails last":
+          hold = true;
+          fails = 2;
+          told();
+          view.redraw([ended]);
+          await wait(0);
+          await pass(1_000);
+          await act(async () => release(failure()));
+          break;
+        case "the turn's end read sent after it fails":
+          fails = 3;
+          view.redraw([ended]);
+          told();
+          break;
+        case "three reads failed before":
+          fails = 2;
+          view.redraw([ended]);
+          break;
+        case "a read the tab sends fails meanwhile":
+          fails = 1;
+          view.redraw([ended]);
+          await wait(0);
+          await pass(2_000);
+          fails = 2;
+          focus();
+          break;
+      }
+    };
+    installDesktop(["browser.begin", "file.taken", "file.get"]);
+    try {
+      if (how === "the card drawn again after the run ended fails its first read") {
+        now = recordedOn(ended, "done", "Made the key.");
+        fails = 3;
+        drawInPanel(threeStepKeyPlan(0, "auto"), using, [ended]);
+      } else {
+        const view = drawInPanel(now, using, [runTurn("make-key", "working")]);
+        await wait(0);
+        if (how === "three reads failed before") {
+          fails = 3;
+          for (let i = 0; i < 3; i++) {
+            focus();
+            await pass(1_000);
+          }
+        }
+        await end(view);
+      }
+      await wait(0);
+      expect(says()).toEqual({ reading: true, press: false });
+      await pass(4_900 - (Date.now() - from));
+      expect(says()).toEqual({ reading: true, press: false });
+      await pass(16_000 - (Date.now() - from));
+      const before = how === "three reads failed before" ? [0] : [0, 0];
+      const meanwhile = how === "a read the tab sends fails meanwhile" ? [0, 2_000] : before;
+      expect(gets).toEqual([...meanwhile, 5_000, 15_000]);
+      expect(stateOfStep(title)).toBe("done");
+      expect(screen.getByText("Done in your browser: Made the key.")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
 // A STEP MADE CURRENT AGAIN KEEPS ITS EARLIER RUN AS HISTORY: Ask Crewlet
 // reopened a step whose run is still the thread's newest of it, the reopen
 // cleared its record, and the step waits for Continue. No frame draws that
