@@ -37,12 +37,13 @@
  *
  * CHECKED BEFORE ITS RUN: a vendor step its own check reads is checked first,
  * unless a check read it within [ASSISTANT_PLAN_CHECK_GAP_MS] or let its run
- * start already (the run's claim is on the plan, whichever view took it), so
- * a step done since (by hand, or by an earlier run) asks the person nothing,
- * and one on its way at the vendor is watched; the engine checks it again
- * before it binds a run. The check and the run it lets start are one press's
- * action: the check keeps the press's ask for the run, which starts as any
- * act does, held by every gate the runner holds an act to.
+ * start already (the run's claim is on the plan, whichever view took it, or a
+ * press here asked for that run, [takeRun]), so a step done since (by hand,
+ * or by an earlier run) asks the person nothing, and one on its way at the
+ * vendor is watched; the engine checks it again before it binds a run. The
+ * check and the run it lets start are one press's action: the check keeps
+ * the press's ask for the run, which starts as any act does, held by every
+ * gate the runner holds an act to.
  *
  * EVERY WATCH HAS AN EXIT: a step whose finished browser run a check since
  * reads missing is run once more by itself, then asked about, and run once
@@ -197,8 +198,9 @@ export interface StepFacts {
   /**
    * The step's own check read it within [ASSISTANT_PLAN_CHECK_GAP_MS]
    * ([checkedWithinGap]), this view's check before its run left it to do
-   * since a press asked for it ([checkedHere]), or the plan holds its run's
-   * claim, which a check let start in whichever view took it.
+   * since a press asked for it ([checkedHere]), the plan holds its run's
+   * claim, which a check let start in whichever view took it, or a press here
+   * asked for that run, until a read sent after its claim is drawn ([takingRun]).
    */
   checkedNow: boolean;
 }
@@ -496,6 +498,11 @@ interface Runs {
   watching: Map<string, number>;
   /** The steps whose check before their run left them to do, since a press asked for them. */
   checked: Set<string>;
+  /**
+   * The steps whose first run a press here took, by step: where in the send
+   * order its claim came back, Infinity while it is out ([takeRun]).
+   */
+  taking: Map<string, number>;
   /** Each step's press count as this view last saw it, null before the plan was first seen. */
   presses: Map<string, number> | null;
 }
@@ -552,6 +559,7 @@ function runsOf(plan: string): Runs {
       busy: new Map(),
       watching: new Map(),
       checked: new Set(),
+      taking: new Map(),
       presses: null,
     };
     plans.set(plan, r);
@@ -786,6 +794,49 @@ export function noteChecked(plan: string, step: string, runs: boolean): void {
 /** Whether this view's check before `step`'s run left it to do since a press asked for it. */
 export function checkedHere(plan: string, step: string): boolean {
   return plans.get(plan)?.checked.has(step) ?? false;
+}
+
+/**
+ * The engine took a press here on `step`'s first run: the press clears the
+ * run's claim and this view's check of it ([arm]), and the claim this view
+ * takes next is not drawn, so the run stays the step's act ([StepFacts]'s
+ * `checkedNow`) until a read sent after that claim came back is drawn
+ * ([tookRun], [sawDrawn]), which then says where the step stands.
+ */
+export function takeRun(plan: string, step: string): void {
+  runsOf(plan).taking.set(step, Infinity);
+  changed();
+}
+
+/**
+ * This view's claim of a run a press here took ([takeRun]) came back, answered
+ * or refused, at `at` in the send order ([nextSend]); null forgets the press's
+ * hold, the claim never made.
+ */
+export function tookRun(plan: string, step: string, at: number | null): void {
+  const r = plans.get(plan);
+  if (!r?.taking.has(step)) return;
+  if (at === null) r.taking.delete(step);
+  else r.taking.set(step, at);
+  changed();
+}
+
+/** Whether a press here took `step`'s first run and no read drawn since says where it stands ([takeRun]). */
+export function takingRun(plan: string, step: string): boolean {
+  return plans.get(plan)?.taking.has(step) ?? false;
+}
+
+/**
+ * The plan as answered to a request sent `at` ([nextSend]) is drawn: a run a
+ * press here took whose claim came back before that request is the plan's to
+ * say ([takeRun]).
+ */
+export function sawDrawn(plan: string, at: number): void {
+  const r = plans.get(plan);
+  if (!r) return;
+  let read = false;
+  for (const [step, from] of r.taking) if (from < at) read = r.taking.delete(step) || read;
+  if (read) changed();
 }
 
 /**

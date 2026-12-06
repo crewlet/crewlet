@@ -49,9 +49,13 @@ import {
   savedHere,
   sawAct,
   sawDone,
+  sawDrawn,
   sawMarked,
   startsAnswer,
   stoppedOf,
+  takeRun,
+  takingRun,
+  tookRun,
   watchDelay,
   watchedOut,
   watchedOutAt,
@@ -242,6 +246,30 @@ test("a vendor step its check reads is checked before its browser run", () => {
   noteChecked("p", "s", false);
   expect(checkedHere("p", "s")).toBe(false);
   expect(mayRun("p", "s", true, "")).toBe(false);
+});
+
+// A RUN A PRESS HERE TOOK STAYS ITS STEP'S ACT until the plan drawn can say
+// where it stands: through reads drawn while its claim is out, or sent before
+// the claim came back, and no longer once a read sent after it is drawn; a
+// step no press here took, and a press whose claim was never made, hold
+// nothing. Mutation: end it on a read drawn before its claim came back, or
+// keep it past one sent after, and this fails.
+test("a run a press here took stays its step's act until a read sent after its claim is drawn", () => {
+  takeRun("p", "s");
+  expect(takingRun("p", "s")).toBe(true);
+  sawDrawn("p", nextSend());
+  expect(takingRun("p", "s")).toBe(true);
+  const before = nextSend();
+  tookRun("p", "s", nextSend());
+  sawDrawn("p", before);
+  expect(takingRun("p", "s")).toBe(true);
+  sawDrawn("p", nextSend());
+  expect(takingRun("p", "s")).toBe(false);
+  tookRun("p", "t", nextSend());
+  expect(takingRun("p", "t")).toBe(false);
+  takeRun("p", "s");
+  tookRun("p", "s", null);
+  expect(takingRun("p", "s")).toBe(false);
 });
 
 /** Every shape of step a plan draws, by its kind, words, check, run and key. */

@@ -2609,6 +2609,224 @@ test.each(["before", "after"] as const)(
   },
 );
 
+// A PRESS ON A STEP'S RUN KEEPS THE RUN ITS ACT until this view's claim of it
+// is read, though the press clears the run's claim and the check before it
+// was made past the engine's gap: Try again on a vendor step whose question
+// in the app was declined, held for the press or not, and Continue on a run
+// another tab took, ask the app again and check nothing more, and the
+// question declined again says why with Try again, the plan read before that
+// or not; a read after that claim then says where the step stands, so a press
+// made elsewhere has it checked again before its run. Mutation: let the run
+// go as the act before its claim is read, or keep it so past that read, and
+// this fails.
+test.each([
+  ["held for the press", "with nothing read before"],
+  ["not held", "with the plan read before"],
+  ["not held", "with nothing read before"],
+  ["taken by another tab", "with nothing read before"],
+] as const)(
+  "a press on a step's run %s says why its question was declined again, %s",
+  async (how, between) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const elsewhere = how === "taken by another tab";
+    const minuteAgo = () => new Date(Date.now() - 60_000).toISOString();
+    // THE ENGINE AS internal/assistant KEEPS A PLAN: every move counts its
+    // version, a check stamps the step, a claim is recorded, and a press
+    // clears the step's claim and its hold and counts itself.
+    let now: AssistantPlanCard = {
+      ...browserPlan,
+      mode: "auto",
+      proceeded: 1,
+      version: 1,
+      steps: browserPlan.steps.map((s) =>
+        s.id !== "reader"
+          ? s
+          : {
+              ...s,
+              watch: "check" as const,
+              ...(elsewhere
+                ? {
+                    state: "failed" as const,
+                    check: { outcome: "missing" as const, said: "", at: minuteAgo() },
+                    claim: { act: "browser" as const, tab: OTHER_TAB },
+                  }
+                : {}),
+            },
+      ),
+    };
+    const move = (change: (s: AssistantPlanStep) => AssistantPlanStep) => {
+      now = {
+        ...now,
+        version: (now.version ?? 0) + 1,
+        steps: now.steps.map((s) => (s.id === "reader" ? change(s) : s)),
+      };
+    };
+    let checks = 0;
+    call.mockImplementation(
+      async (route: string, body: { act?: AssistantPlanAct; tab?: string }) => {
+        if (route === "POST /assistant/cards/{id}/plan/check") {
+          checks++;
+          const at = new Date().toISOString();
+          move((s) => ({ ...s, state: "failed", check: { outcome: "missing", said: "", at } }));
+        } else if (route === "POST /assistant/cards/{id}/plan/claim") {
+          move((s) => ({ ...s, claim: { act: body.act!, tab: body.tab! } }));
+        } else if (route === "POST /assistant/cards/{id}/plan/resume") {
+          move(({ claim: _claim, awaits_press: _held, ...s }) => ({
+            ...s,
+            presses: (s.presses ?? 0) + 1,
+          }));
+        }
+        return now;
+      },
+    );
+    const denied = { name: "CrewletDesktopError", code: "denied", message: "No." };
+    let begins = 0;
+    let decline = () => {};
+    installDesktop(["browser.begin"], (method) => {
+      if (method !== "browser.begin") return {};
+      if (++begins === 1 && !elsewhere) return Promise.reject(denied);
+      return new Promise((_, reject) => {
+        decline = () => reject(denied);
+      });
+    });
+    const declined = "You did not let Crewlet work in your browser, so nothing was started.";
+    const says = () => {
+      const step = stepItem("Invite the company reader");
+      return {
+        begins,
+        checks,
+        words: within(step).queryByText(declined) !== null,
+        tryAgain: within(step).queryByRole("button", { name: "Try again" }) !== null,
+        cont: within(step).queryByRole("button", { name: "Continue" }) !== null,
+      };
+    };
+    const focus = async () => {
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(700);
+    };
+    try {
+      drawOpen(now, true);
+      await wait(700);
+      // THE FIRST QUESTION DECLINED, where this view checked and claimed the
+      // run; a minute later its check is past the engine's gap.
+      const first = elsewhere
+        ? { begins: 0, checks: 0, words: false, tryAgain: false, cont: true }
+        : { begins: 1, checks: 1, words: true, tryAgain: true, cont: false };
+      expect(says()).toEqual(first);
+      await wait(60_000);
+      if (how === "held for the press") {
+        move((s) => ({ ...s, awaits_press: true }));
+        await focus();
+      }
+      const press = elsewhere ? "Continue" : "Try again";
+      fireEvent.click(
+        within(stepItem("Invite the company reader")).getByRole("button", { name: press }),
+      );
+      await wait(700);
+      if (between === "with the plan read before") await focus();
+      act(() => decline());
+      await wait(700);
+      const again = { begins: first.begins + 1, checks: first.checks };
+      expect(says()).toEqual({ ...again, words: true, tryAgain: true, cont: false });
+      await wait(30_000);
+      expect(says()).toEqual({ ...again, words: true, tryAgain: true, cont: false });
+      // ANOTHER TAB'S TRY AGAIN, which clears the run's claim: this view checks first.
+      move(({ claim: _claim, ...s }) => ({ ...s, presses: (s.presses ?? 0) + 1 }));
+      await focus();
+      expect(says().checks).toBe(again.checks + 1);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+// A PRESS ON A STEP'S RUN TAKES NOTHING FOR A CARD CLOSED before the engine
+// took it: Continue on a held run another tab took, pressed as Ask Crewlet
+// closes, leaves the run to the plan as read once it is opened again, so
+// Continue there checks the step first, the check past the engine's gap.
+// Mutation: keep the run the press took past its card, and this fails.
+test("a press on a step's run whose card closed before the engine took it leaves the run to the plan", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  let now: AssistantPlanCard = {
+    ...browserPlan,
+    mode: "auto",
+    proceeded: 1,
+    version: 1,
+    steps: browserPlan.steps.map((s) =>
+      s.id !== "reader"
+        ? s
+        : {
+            ...s,
+            watch: "check" as const,
+            state: "failed" as const,
+            check: {
+              outcome: "missing" as const,
+              said: "",
+              at: new Date(Date.now() - 60_000).toISOString(),
+            },
+            claim: { act: "browser" as const, tab: OTHER_TAB },
+            awaits_press: true,
+          },
+    ),
+  };
+  let checks = 0;
+  let begins = 0;
+  let answered = () => {};
+  let holdPress = true;
+  call.mockImplementation(async (route: string) => {
+    if (route === "POST /assistant/cards/{id}/plan/check") {
+      checks++;
+      // OUT FOR GOOD: what the press did first is all this case reads.
+      return new Promise(() => {});
+    }
+    if (route === "POST /assistant/cards/{id}/plan/resume") {
+      now = {
+        ...now,
+        version: (now.version ?? 0) + 1,
+        steps: now.steps.map(({ claim: _claim, awaits_press: _held, ...s }) =>
+          s.id === "reader" ? { ...s, presses: (s.presses ?? 0) + 1 } : s,
+        ),
+      };
+      if (holdPress) {
+        holdPress = false;
+        await new Promise<void>((resolve) => {
+          answered = resolve;
+        });
+      }
+    }
+    return now;
+  });
+  installDesktop(["browser.begin"], (method) => {
+    if (method === "browser.begin") begins++;
+    return new Promise(() => {});
+  });
+  const press = () =>
+    fireEvent.click(
+      within(stepItem("Invite the company reader")).getByRole("button", { name: "Continue" }),
+    );
+  try {
+    drawOpen(now, true);
+    await wait(700);
+    press();
+    await wait(0);
+    // ASK CREWLET CLOSES before the engine takes the press.
+    cleanup();
+    await act(async () => answered());
+    drawOpen(now, true);
+    await wait(700);
+    expect({ checks, begins }).toEqual({ checks: 0, begins: 0 });
+    press();
+    await wait(700);
+    expect({ checks, begins }).toEqual({ checks: 1, begins: 0 });
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
 /** A goal plan whose check step, watched by `how`, follows a done outside step, in `mode`. */
 function watchPlan(
   works: "next" | "done",

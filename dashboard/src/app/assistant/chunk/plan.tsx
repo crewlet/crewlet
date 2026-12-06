@@ -142,6 +142,7 @@ import {
   savedHere,
   sawAct,
   sawDone,
+  sawDrawn,
   sawMarked,
   sawMarkOn,
   sawPresses,
@@ -151,6 +152,9 @@ import {
   stoppedOf,
   runnerVersion,
   runsAfterCheck,
+  takeRun,
+  takingRun,
+  tookRun,
   watchDelay,
   watchedLong,
   watchedOut,
@@ -342,6 +346,9 @@ const RUNNING = "Working in your browser";
 
 /** A step's first browser run, the one its check before it lets start ([runnerAct]). */
 const BROWSER_RUN: OneShot = { kind: "browser" };
+
+/** Whether `act` is a step's first browser run ([BROWSER_RUN]). */
+const isFirstRun = (act: OneShot): boolean => act.kind === "browser" && act.again === undefined;
 
 /** What a step the runner watches says while it waits. */
 const WATCHING = "Crewlet checks again on its own until this is done.";
@@ -597,6 +604,7 @@ export function Plan({
     }
     shown.current = { version, sent: at, plan: next, phase: phaseOf(next) };
     setPlan(next);
+    sawDrawn(next.plan_id, at);
   }, []);
 
   // A RUNNING PLAN'S PROGRESS IS DRAWN ONE PHASE AT A TIME: an answer that
@@ -1277,6 +1285,12 @@ export function Plan({
   async function claimed(step: AssistantPlanStep, act: OneShot, began: number): Promise<boolean> {
     // THE CHECK BEFORE A RUN TAKES NO CLAIM (planLease.ts): the run it lets start does.
     if (!isLeased(act)) return alive.current;
+    // A RUN A PRESS HERE TOOK is the plan's to say once a read sent after its
+    // claim came back, answered or refused, is drawn ([tookRun]); a claim
+    // handed back for a card no longer drawn leaves the press holding none.
+    const back = (held: boolean) => {
+      if (isFirstRun(act)) tookRun(plan.plan_id, step.id, held ? send() : null);
+    };
     try {
       await call(
         LEASE_ROUTE.claim,
@@ -1284,6 +1298,7 @@ export function Plan({
         { id: cardId, opKey: newActOpID() },
       );
     } catch (err) {
+      back(true);
       if (!alive.current) return false;
       // TAKEN ELSEWHERE, OR A PLAN THAT MOVED, only where the engine's 409
       // says so ([RestError.unanswered]), and the read says which. Any other
@@ -1295,6 +1310,7 @@ export function Plan({
       void reload();
       return false;
     }
+    back(alive.current);
     if (alive.current) return true;
     void release(step, act);
     return false;
@@ -1423,8 +1439,13 @@ export function Plan({
     const began = send();
     const held = waits(step) || sawMarkOn(plan.plan_id, step.id);
     // THE PRESS CLEARS THE STEP'S HOLD AND ITS CLAIM on the plan, held or
-    // not, so this view may claim its act once more.
-    const taken = move("resume", step.id).then(async (took) => {
+    // not, so this view may claim its act once more; a press on the step's
+    // first run takes it, the step's act until this view's claim is read
+    // ([takeRun]), and a card no longer drawn claims nothing.
+    const run = isFirstRun(act);
+    const takes = run ? () => takeRun(plan.plan_id, step.id) : undefined;
+    const taken = move("resume", step.id, takes).then(async (took) => {
+      if (took && !alive.current && run) tookRun(plan.plan_id, step.id, null);
       if (!took || !alive.current) return false;
       arm(plan.plan_id, { own: [step.id] });
       startedOver(plan.plan_id, step.id);
@@ -1538,11 +1559,13 @@ export function Plan({
       saved: savedHere(plan.plan_id, s.id),
       watchedOut: watchedOut(plan.plan_id, watchKey(s), Date.now()),
       // A CHECK ALREADY LET ITS RUN START where the plan holds the run's claim,
-      // whichever view's check it was.
+      // whichever view's check it was, or a press here asked for that run
+      // and no read since its claim says where it stands ([takeRun]).
       checkedNow:
         checkedWithinGap(s, Date.now()) ||
         checkedHere(plan.plan_id, s.id) ||
-        claimedOn(s, BROWSER_RUN),
+        claimedOn(s, BROWSER_RUN) ||
+        takingRun(plan.plan_id, s.id),
     };
   };
   const stateOf = (s: AssistantPlanStep): AssistantPlanStepState => {
