@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // THE LIMITS WHATEVER RUNS THE ENGINE SET: one record for the whole company,
@@ -123,9 +125,9 @@ func (n OperatorNotice) validate() error {
 	case len(n.ID) == 0 || len(n.ID) > MaxNoticeIDBytes || !noticeID().MatchString(n.ID):
 		return fmt.Errorf("id %q is 1 to %d of a-z, 0-9, _ and -", n.ID, MaxNoticeIDBytes)
 	case !n.Kind.Valid():
-		return fmt.Errorf("kind %q is one of %s", n.Kind, joinWords(NoticeKinds))
+		return fmt.Errorf("kind %q is not %s", n.Kind, words.Or(NoticeKinds))
 	case !n.Severity.Valid():
-		return fmt.Errorf("severity %q is one of %s", n.Severity, joinWords(NoticeSeverities))
+		return fmt.Errorf("severity %q is not %s", n.Severity, words.Or(NoticeSeverities))
 	case strings.TrimSpace(n.Title) == "" || strings.ContainsAny(n.Title, "\r\n"):
 		return errors.New("title is one line of text")
 	case TextBytes(n.Title) > MaxNoticeTitleBytes:
@@ -172,15 +174,6 @@ var NoticeSeverities = []NoticeSeverity{NoticeInfo, NoticeWarning, NoticeCritica
 
 // Valid reports whether s is one of [NoticeSeverities].
 func (s NoticeSeverity) Valid() bool { return slices.Contains(NoticeSeverities, s) }
-
-// joinWords is a closed set as an error names it.
-func joinWords[T ~string](set []T) string {
-	words := make([]string, len(set))
-	for i, w := range set {
-		words[i] = string(w)
-	}
-	return strings.Join(words, ", ")
-}
 
 // ErrInvalidOperatorLimits refuses limits [OperatorLimits.Validate] refuses.
 var ErrInvalidOperatorLimits = errors.New("coord: operator limits were refused")
