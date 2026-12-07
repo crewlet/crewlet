@@ -835,7 +835,7 @@
               "type": "string"
             }
           ],
-          "description": "Checks this node runs at once, each a container on this machine running a repository's build or tests; unset is a quarter of the node's cores (GOMAXPROCS), at least one; 0 is none, leaving the company's checks to its other Gitlet nodes."
+          "description": "Checks this node runs at once, each a container on this machine running a repository's build or tests, or a pod it makes in the kubernetes cell; unset is a quarter of the node's cores (GOMAXPROCS), at least one; 0 is none, leaving the company's checks to its other Gitlet nodes."
         },
         "max_processes": {
           "anyOf": [

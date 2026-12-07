@@ -1,15 +1,16 @@
 /**
- * ONE POLL FOR THE EXECUTORS' DURABLE RECORD.
+ * ONE READ OF THE BOARD PER TAB, AND IT FOLLOWS THE PUSH.
  *
- * The Executors board polled `executors` every 20 s and the attention queue
- * every 30 s, so an executor that parked on a question reached the board and then,
- * up to ten seconds later, the Inbox — two screens disagreeing about whether
- * anybody was being waited on. Every reader now names `RUNS_POLL_MS`, and this
- * reads the tree to hold it: a call site with a literal of its own, or with no
- * poll at all, is the drift coming back.
+ * Every screen that drew a run read `executors` for itself, two or three reads
+ * of one record on most screens, on polls that drifted apart, and only an
+ * executor's page asked again when the live push moved its run, so the rest
+ * drew a park, a resume or an end up to a poll after the record held it. The
+ * frame reads it once (`RunsBoardProvider`), on each move of the push and on
+ * `RUNS_POLL_MS` between them, and this reads the tree to hold it: a
+ * `useQuery("executors")` anywhere else is a screen reading it for itself.
  *
- * Mutation: put `pollMs: 30_000` back in `lib/useAttention.ts`, and this names
- * the line.
+ * Mutation: put `useQuery("executors", undefined, { pollMs: RUNS_POLL_MS })`
+ * back in `lib/useAttention.ts`, and this names the line.
  */
 
 import { expect, test } from "vitest";
@@ -17,9 +18,9 @@ import { expect, test } from "vitest";
 import { lineOf, modules, parse, stringValue, walk, type Node } from "../test/source.ts";
 import { RUNS_POLL_MS, runAskTexts } from "./runs.ts";
 
-test("every reader of executors polls on RUNS_POLL_MS", () => {
-  const off: string[] = [];
-  let sites = 0;
+test("the board is read in one place, which follows the push and polls on RUNS_POLL_MS", () => {
+  const sites: string[] = [];
+  const options: string[] = [];
   for (const mod of modules()) {
     if (mod.lang === "dts") continue;
     const line = lineOf(mod.text);
@@ -27,27 +28,27 @@ test("every reader of executors polls on RUNS_POLL_MS", () => {
       if (n.type !== "CallExpression") return;
       const callee = n.callee as Node;
       if (callee.type !== "Identifier" || callee.name !== "useQuery") return;
-      const [what, , options] = n.arguments as Node[];
+      const [what, , given] = n.arguments as Node[];
       if (stringValue(what) !== "executors") return;
-      sites++;
-      const poll =
-        options?.type === "ObjectExpression"
-          ? (options.properties as Node[]).find(
-              (p) =>
-                p.type === "Property" &&
-                (p.key as Node).type === "Identifier" &&
-                (p.key as Node).name === "pollMs",
-            )
-          : undefined;
-      const value = poll?.value as Node | undefined;
-      if (value?.type !== "Identifier" || value.name !== "RUNS_POLL_MS") {
-        off.push(`${mod.path}:${line(n.start)}`);
+      sites.push(`${mod.path}:${line(n.start)}`);
+      for (const p of given?.type === "ObjectExpression" ? (given.properties as Node[]) : []) {
+        const key = p.key as Node;
+        const value = p.value as Node;
+        if (p.type !== "Property" || key.type !== "Identifier") continue;
+        options.push(
+          `${String(key.name)}: ${value.type === "Identifier" ? String(value.name) : value.type}`,
+        );
       }
     });
   }
-  expect(off, "these read executors on a poll of their own").toEqual([]);
-  // NOT VACUOUS: the board, a run's page and rail, and the attention queue.
-  expect(sites).toBeGreaterThanOrEqual(4);
+  const own = sites.filter((site) => site.startsWith("lib/runs.ts:"));
+  expect(
+    sites.filter((site) => !own.includes(site)),
+    "these read the board for themselves",
+  ).toEqual([]);
+  // NOT VACUOUS: the frame's one read, following the push between its polls.
+  expect(own).toHaveLength(1);
+  expect(options).toEqual(["pollMs: RUNS_POLL_MS", "refetchOnMove: moves"]);
   expect(RUNS_POLL_MS).toBe(20_000);
 });
 

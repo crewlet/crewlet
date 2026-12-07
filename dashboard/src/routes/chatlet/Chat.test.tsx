@@ -23,13 +23,21 @@ import { href, samePath } from "~/app/router.tsx";
 import { currentReader, noteReader } from "~/lib/reader.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
 import { QueryError, type QueryName } from "~/protocol/index.ts";
-import { ADA, ADA_SESSION, actEngine, applied, mountChat, unknown } from "~/test/chat.tsx";
+import {
+  ADA,
+  ADA_SESSION,
+  actEngine,
+  applied,
+  mountChat,
+  refusedForNow,
+  unknown,
+} from "~/test/chat.tsx";
 import { fakeTransition } from "~/test/motion.ts";
 
 import { READ_FLUSH_MS, useReadCursors, type ReadCursors } from "./cursor.ts";
 import { mountScreen } from "./frameKit.tsx";
 import { resetDockForTest } from "./nav.tsx";
-import { runOutConfirmWaits, SENDS_UNCONFIRMED } from "~/test/settle.ts";
+import { afterMicrotasks, runOutConfirmWaits, SENDS_UNCONFIRMED, settled } from "~/test/settle.ts";
 
 const GENERAL = "0b0e9a8e-2f4c-4f7e-9d8a-5d1f0c6b7a10";
 const LAUNCH = "6a3c1e2b-8d4f-4a9e-b7c6-1f2e3d4c5b6a";
@@ -351,7 +359,7 @@ describe("a reader view's head", () => {
       location.hash = "#/chatlet/threads";
     });
     await waitFor(() => expect(trailHeading().textContent).toBe("Threads"));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await afterMicrotasks();
     expect(document.activeElement).toBe(menu);
   });
 });
@@ -776,7 +784,7 @@ describe("the keys", () => {
     await waitFor(() => expect(location.hash).toBe(`#/chatlet/${LAUNCH}`));
     // AND THE BARE ARROW IS NOBODY'S KEY HERE.
     press("ArrowDown");
-    await new Promise((r) => setTimeout(r, 20));
+    await afterMicrotasks();
     expect(location.hash).toBe(`#/chatlet/${LAUNCH}`);
   });
 
@@ -802,20 +810,22 @@ describe("the keys", () => {
     await waitFor(() => expect(location.hash).toBe(`#/chatlet/${GENERAL}`));
   });
 
+  // AT ONCE, never on the cursor's interval (READ_FLUSH_MS): the press is
+  // looked for once the work the key started has settled, on no clock.
   test("Escape marks the open room read through its newest message, written at once", async () => {
     const presses = actEngine((tool) => applied(tool));
-    mountScreen({
+    const { socket } = mountScreen({
       hash: `#/chatlet/${GENERAL}`,
       answer: chatAnswers([room(GENERAL, "general", { unread: 4 })]),
     });
     await screen.findByRole("button", { name: /#general/ });
-    await new Promise((r) => setTimeout(r, 50));
+    // THE ROOM'S NEWEST MESSAGE IS READ FIRST, which the mark is written through.
+    await settled(() => socket.query.mock.calls.length);
     press("Escape");
-    await waitFor(() =>
-      expect(presses.filter((p) => p.tool === "mark_chat_read").map((p) => p.args)).toContainEqual({
-        cursors: { [GENERAL]: expect.any(Number) },
-      }),
-    );
+    await settled(() => presses.length);
+    expect(presses.filter((p) => p.tool === "mark_chat_read").map((p) => p.args)).toContainEqual({
+      cursors: { [GENERAL]: expect.any(Number) },
+    });
   });
 
   test("Escape with a pane open closes nothing of the room's read state", async () => {
@@ -827,7 +837,7 @@ describe("the keys", () => {
     });
     await screen.findByRole("button", { name: /#general/ });
     press("Escape");
-    await new Promise((r) => setTimeout(r, 50));
+    await settled(() => presses.length);
     expect(presses.filter((p) => p.tool === "mark_chat_read")).toEqual([]);
   });
 
@@ -1072,6 +1082,44 @@ describe("a tab handed to another reader, or a seat that moves", () => {
     expect(marks(presses)).toEqual([]);
   });
 
+  // A READ CURSOR THE NODE REFUSED FOR NOW IS WRITTEN AGAIN WHEN IT SAID: the
+  // refusal's `Retry-After` reaches the writer, which put it back for the
+  // fifteen-second interval whatever it named. Mutation: drop the wait from
+  // the writer's put-back and the second write lands at the interval.
+  test("a read cursor refused for now is written again on the engine's wait", async () => {
+    const reader = ADA_SESSION.person;
+    vi.useFakeTimers();
+    noteReader(reader);
+    let refuse = true;
+    const presses = actEngine((tool) =>
+      tool === "mark_chat_read" && refuse
+        ? refusedForNow(tool, "This node is draining.", 30)
+        : applied(tool),
+    );
+    let cursors: ReadCursors | null = null;
+    mountChat(<Reader seat={{ current: "ada" }} onReader={(held) => (cursors = held)} />);
+    await flush(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    cursors!.see("room-1", 900);
+    await flush(async () => {
+      await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
+    });
+    expect(marks(presses)).toHaveLength(1);
+    refuse = false;
+    await flush(async () => {
+      await vi.advanceTimersByTimeAsync(30_000 - 1);
+    });
+    expect(marks(presses)).toHaveLength(1);
+    await flush(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(marks(presses)).toEqual([
+      { cursors: { "room-1": 900 } },
+      { cursors: { "room-1": 900 } },
+    ]);
+  });
+
   test("under StrictMode the writer set up again still takes what is read", async () => {
     const { presses, current } = await mountReader(true);
     current().see("room-1", 700);
@@ -1082,7 +1130,8 @@ describe("a tab handed to another reader, or a seat that moves", () => {
   });
 
   test("a seat that moves remounts the screen: its unsent message and draft go", async () => {
-    actEngine((tool) => (tool === "post_message" ? unknown(tool) : applied(tool)));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const presses = actEngine((tool) => (tool === "post_message" ? unknown(tool) : applied(tool)));
     // THE VIEWER THE SOCKET ANSWERS, moved in place below.
     const viewer: Record<string, unknown> = { ...ADA };
     const { store } = mountScreen({
@@ -1095,6 +1144,10 @@ describe("a tab handed to another reader, or a seat that moves", () => {
     const send = screen.getByRole("button", { name: /^send$/i });
     await waitFor(() => expect(send.getAttribute("aria-disabled")).not.toBe("true"));
     fireEvent.click(send);
+    await runOutConfirmWaits(
+      () => presses.filter((p) => p.tool === "post_message").length,
+      SENDS_UNCONFIRMED,
+    );
     await screen.findByRole("button", { name: /send again/i });
     fireEvent.change(box, { target: { value: "half a thought of ada's" } });
 

@@ -13,7 +13,7 @@
  * whether it asks at all.
  */
 
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { SeatScreen } from "./Seat.tsx";
@@ -21,6 +21,7 @@ import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { InboxCountsProvider } from "~/lib/useInboxCounts.ts";
+import { RunsBoardProvider } from "~/lib/runs.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { emptyDay } from "~/test/myWork.ts";
 import { settled } from "~/test/settle.ts";
@@ -116,9 +117,11 @@ async function askedAs(grants: string[], anaLeads = false): Promise<string[]> {
     <ClientContext.Provider value={{ store, socket }}>
       <Router>
         <ViewerProvider>
-          <InboxCountsProvider>
-            <SeatScreen handle="ceo" />
-          </InboxCountsProvider>
+          <RunsBoardProvider>
+            <InboxCountsProvider>
+              <SeatScreen handle="ceo" />
+            </InboxCountsProvider>
+          </RunsBoardProvider>
         </ViewerProvider>
       </Router>
     </ClientContext.Provider>,
@@ -175,4 +178,76 @@ test("a lead's overview of a report asks for their day", async () => {
   location.hash = "#/company/org/seats/ceo";
   const asked = await askedAs(["worklet"], true);
   await waitFor(() => expect(asked).toContain("work_person"));
+});
+
+// THE READER'S OWN SEAT FOLLOWS THE PUSH FOR THEIR RECORD, as My work does:
+// work handed to them, a question put to them or a reorder of their queue
+// writes them a notice, and the page drew their day and their work a poll
+// after the frame had moved. Only the watched seat's frames come, and one
+// for anybody else asks nothing. No timer runs here, so a poll cannot stand
+// in for the push. Mutation: ask any of these on the poll alone, and its
+// tab's case fails.
+test.each([
+  {
+    tab: "overview",
+    hash: "#/company/org/seats/ana",
+    kinds: ["work_items", "work_person", "work_my_work"],
+  },
+  {
+    tab: "work tab",
+    hash: "#/company/org/seats/ana?tab=work",
+    kinds: ["work_items", "work_my_work"],
+  },
+])("the reader's own $tab asks their record again on its push", async ({ hash, kinds }) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    location.hash = hash;
+    const store = new Store();
+    const socket = new LiveSocket(store);
+    const asked: string[] = [];
+    const answers: Record<string, unknown> = {
+      ...ANSWERS,
+      work_my_work: emptyDay("ana"),
+      work_person: { handle: "ana", version: 1, held: true, complete: true },
+      viewer: {
+        login: "ana.lee",
+        grants: ["worklet"],
+        handle: "ana",
+        name: "Ana",
+        kind: "human",
+        owner: "ana",
+        acts: [],
+      },
+    };
+    (socket as unknown as { query: (what: string) => Promise<unknown> }).query = (what) => {
+      asked.push(what);
+      return Promise.resolve(answers[what] ?? {});
+    };
+    store.applyOrg(company(false));
+    render(
+      <ClientContext.Provider value={{ store, socket }}>
+        <Router>
+          <ViewerProvider>
+            <RunsBoardProvider>
+              <InboxCountsProvider>
+                <SeatScreen handle="ana" />
+              </InboxCountsProvider>
+            </RunsBoardProvider>
+          </ViewerProvider>
+        </Router>
+      </ClientContext.Provider>,
+    );
+    await settled(() => asked.length);
+    const counts = () => kinds.map((kind) => asked.filter((a) => a === kind).length);
+    const before = counts();
+    expect(before.every((n) => n > 0)).toBe(true);
+    act(() => store.applyInboxChanged({ handle: "ceo" }));
+    await settled(() => asked.length);
+    expect(counts()).toEqual(before);
+    act(() => store.applyInboxChanged({ handle: "ana" }));
+    await settled(() => asked.length);
+    expect(counts()).toEqual(before.map((n) => n + 1));
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -16,7 +16,7 @@
  * tick, which re-issued the cookie just as well. Hidden or not: an open live
  * view is somebody using the dashboard, and the session's absolute deadline
  * still bounds how long that can last. A 401 is read where every other is
- * (`rest.ts`): a session that ended needs a sign-in.
+ * (`rest.ts`): the engine's is a session that ended, which needs a sign-in.
  *
  * THE READ IS MADE FOR THE TAB'S READER (`auth.keepAlive`), unlike the frame's
  * read of who the session is, so it is also how a tab that only listens learns
@@ -64,7 +64,7 @@ export class SessionKeepAlive {
   tick(now: number = Date.now()): void {
     if (!this.socket.connected) return;
     if (now - lastAnsweredAt() < SESSION_KEEPALIVE_MS) return;
-    // A refusal is noted by `rest.ts` (a 401 needs a sign-in, a
+    // A refusal is noted by `rest.ts` (the engine's 401 needs a sign-in, a
     // `reader_changed` hands the tab over); a failure that never reached the
     // engine changes nothing, and the next tick asks again.
     auth.keepAlive().catch(() => undefined);

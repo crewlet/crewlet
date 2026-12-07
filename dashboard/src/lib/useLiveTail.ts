@@ -31,7 +31,8 @@
  * `launching` (a box still being made), `box_paused`, `box_gone` (the record
  * has yet to move on: its job is recorded lost, and its round carried on in a
  * fresh one), a silent host and every other failed read go on asking, and
- * keep what the view holds on screen.
+ * keep what the view holds on screen. An `unavailable` read is asked again on
+ * the wait its frame named, in place of the poll's next tick, sooner or later.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -202,8 +203,8 @@ export function useLiveTail(
     let timer: ReturnType<typeof setTimeout> | 0 = 0;
     const run = async (): Promise<void> => {
       // The engine's own wait for a refusal it named one for (`retryDelayMs`),
-      // or null. A refusal that named no wait keeps the ordinary poll, and a
-      // named wait shorter than it brings the next ask forward.
+      // or null. A refusal that named no wait keeps the ordinary poll; a named
+      // wait replaces the poll's next tick, shorter or longer.
       let retryMs: number | null = null;
       // A refusal waiting can't clear (`retry_after` zero) STOPS the poll
       // until a reconnect or the view is opened again: see "When it stops".
@@ -232,7 +233,7 @@ export function useLiveTail(
         setState((prev) => ({ ...prev, error: code, refusal }));
       } finally {
         if (live && !view.current.final && !noWait) {
-          const next = retryMs ? Math.min(pollMs, retryMs) : pollMs;
+          const next = retryMs ?? pollMs;
           timer = setTimeout(() => void run(), next);
         }
       }

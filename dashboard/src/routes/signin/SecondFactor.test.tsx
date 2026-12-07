@@ -23,8 +23,10 @@ import {
 } from "./SecondFactor.tsx";
 import { sessionRestored } from "~/protocol/index.ts";
 import { scan } from "~/test/qr.ts";
+import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 
-type Answer = { status: number; body: unknown };
+/** The engine's answer, under its mark; a `Response` is something else's, as it stands. */
+type Answer = { status: number; body: unknown } | Response;
 
 /**
  * A stub engine. A route answers its one answer, or each of a list in turn —
@@ -46,9 +48,10 @@ function engine(
       sent.push({ method, path: url.pathname });
       const queue = queues.get(`${method} ${url.pathname}`);
       const answer = queue && (await (queue.length > 1 ? queue.shift()! : queue[0]!));
+      if (answer instanceof Response) return answer;
       return new Response(JSON.stringify(answer?.body ?? { error: "no_route" }), {
         status: answer?.status ?? 404,
-        headers: { "Content-Type": "application/json" },
+        headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
       });
     }),
   );
@@ -123,6 +126,28 @@ describe("recovery codes", () => {
     ).toBeDefined();
     expect(screen.queryByText(/still works/)).toBeNull();
   });
+
+  // NOR IS ONE SOMETHING IN FRONT OF THE ENGINE ANSWERED: a gateway's 502 may
+  // hide a set the engine stored (`RestError.unanswered`), so it is said
+  // unconfirmed, by who answered, never as codes that still work.
+  // Mutation: count only the engine's 503 and nothing answering as unknown,
+  // and the gateway's 502 says the current codes still work.
+  test("a set a gateway answered is not called harmless", async () => {
+    engine({
+      "POST /auth/totp/recovery": new Response(
+        JSON.stringify({ error: "bad_gateway", detail: "Upstream failed" }),
+        { status: 502 },
+      ),
+    });
+    dialog();
+    fireEvent.click(await screen.findByRole("button", { name: "Create new codes" }));
+    expect(
+      await screen.findByText(
+        "Something in front of the engine answered 502. Couldn’t confirm new codes were saved. Create a new set.",
+      ),
+    ).toBeDefined();
+    expect(screen.queryByText(/still work/)).toBeNull();
+  });
 });
 
 describe("setting up an authenticator", () => {
@@ -167,6 +192,32 @@ describe("setting up an authenticator", () => {
       URI,
     );
     expect(screen.getByRole("button", { name: "Copy key" })).toBeDefined();
+  });
+
+  // A GATEWAY'S 401 NAMING THE CODE IS NO FACTOR HELD: its JSON is not the
+  // engine's (`RestError.unanswered`), so the refusal says who answered and
+  // offers no sign-in for a factor nobody said was held.
+  // Mutation: read the code whoever wrote the answer, and the gateway's 401
+  // offers Sign in again.
+  test("an enrolment a gateway refused naming a held factor offers no sign-in", async () => {
+    engine({
+      "POST /auth/totp": [
+        SEED,
+        new Response(JSON.stringify({ error: "second_factor_required" }), { status: 401 }),
+      ],
+    });
+    render(
+      <ToastProvider>
+        <LayerHost>
+          <AuthenticatorDialog codes onClose={() => {}} />
+        </LayerHost>
+      </ToastProvider>,
+    );
+    await screen.findByRole("img", QR);
+    fireEvent.change(screen.getByLabelText(/^code from the app/i), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText("Something in front of the engine answered 401.")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Sign in again" })).toBeNull();
   });
 
   test("takes the code off the screen once the enrolment it was for has landed", async () => {

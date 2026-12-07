@@ -37,7 +37,9 @@ the base of the first landing above the green — and never from the commit it
 measures or a tip a landing has since moved. A file that does not run, or that defines no check the gate requires,
 errors that check at its dispatch saying so, and nobody runs it.
 
-A check runs in a container on the Gitlet node that claims it, created for the
+A check runs in a box the Gitlet node that claims it makes (a container on
+that node, or a pod in the `kubernetes` cell,
+[ADR-0195](0195-gitlet-checks-run-in-kubernetes-boxes-too.md)), created for the
 attempt after that node CLAIMS its row: never on the engine host (`direct`,
 `self`), never with a model's credential or a token budget — its results are
 durations and exit codes — and fetching only the one commit through a token

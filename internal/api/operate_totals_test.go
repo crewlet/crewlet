@@ -135,7 +135,8 @@ func TestTheUsageTotalsListEveryMeterAndCarryTheEstatesFigures(t *testing.T) {
 	w := totalsWorld(t, totals, coordmemory.NewFleet())
 	before := totalsAnswer(t, do(t, w.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
 	want := []string{api.MeterAgentRuns, api.MeterComputeSeconds, api.MeterLLMInputTokens,
-		api.MeterLLMOutputTokens, api.MeterToolCalls}
+		api.MeterLLMOutputTokens, api.MeterToolCalls, api.MeterBoxSeconds, api.MeterBoxCPUAboveDefault,
+		api.MeterBoxMemoryAboveDefault}
 	for _, name := range want {
 		if got := totalOf(t, before, name); got != 0 {
 			t.Errorf("%s before any use = %d, want 0", name, got)

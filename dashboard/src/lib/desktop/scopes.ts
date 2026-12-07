@@ -10,6 +10,11 @@
  * A SCOPE THAT ENDED IS REMEMBERED, so a call the engine sends for it later is
  * answered as over (`unavailable`) here rather than run: an older app answers a
  * call in an ended scope `stale`, which the model reads as "read the page again".
+ *
+ * A SCOPE WHOSE REPORT NOBODY ANSWERED is noted with its call's step, and the
+ * turn's next read decides it by that step (ADR-0186): what nobody answered
+ * may have landed and resumed the turn. The note is kept here so that a
+ * reload's read decides it too.
  */
 
 import { invokeDesktop } from "./desktop.ts";
@@ -47,10 +52,18 @@ export type FileList = "attached" | "ready" | "downloaded";
 
 type Scopes = Record<string, BrowserStepScope>;
 
-/** The steps this tab holds, and the scopes it saw end, newest last. */
+/** The steps this tab holds, the scopes it saw end, newest last, and the reports nobody answered. */
 interface Stored {
   held: Scopes;
   ended: string[];
+  /** A held scope whose report nobody answered, by id: its call's step. */
+  unconfirmed: Record<string, string>;
+}
+
+/** A held scope whose report nobody answered, and its call's step. */
+export interface UnconfirmedScope {
+  scopeId: string;
+  step: string;
 }
 
 /**
@@ -83,15 +96,31 @@ function uploadOf(v: unknown): StepUpload | null | undefined {
 function read(): Stored {
   try {
     const raw: unknown = JSON.parse(sessionStorage.getItem(STORAGE_KEYS.desktopScopes) ?? "{}");
-    if (typeof raw !== "object" || raw === null) return { held: {}, ended: [] };
-    const { held, ended } = raw as { held?: unknown; ended?: unknown };
+    if (typeof raw !== "object" || raw === null) return { held: {}, ended: [], unconfirmed: {} };
+    const { held, ended, unconfirmed } = raw as {
+      held?: unknown;
+      ended?: unknown;
+      unconfirmed?: unknown;
+    };
+    const scopes = typeof held === "object" && held !== null ? readHeld(held) : {};
     return {
-      held: typeof held === "object" && held !== null ? readHeld(held) : {},
+      held: scopes,
       ended: strings(ended) ? ended.slice(-ENDED_MAX) : [],
+      unconfirmed: readUnconfirmed(unconfirmed, scopes),
     };
   } catch {
-    return { held: {}, ended: [] };
+    return { held: {}, ended: [], unconfirmed: {} };
   }
+}
+
+/** The notes of a stored map that are for a scope held, each naming a step. */
+function readUnconfirmed(raw: unknown, held: Scopes): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return out;
+  for (const [id, step] of Object.entries(raw as Record<string, unknown>)) {
+    if (Object.hasOwn(held, id) && typeof step === "string" && step !== "") out[id] = step;
+  }
+  return out;
 }
 
 /** The well-formed scopes of a stored map. */
@@ -143,6 +172,7 @@ export function holdScope(scope: Omit<BrowserStepScope, "turn" | "conversation" 
     ready: [],
     downloaded: [],
   };
+  delete stored.unconfirmed[scope.scopeId];
   write(stored);
 }
 
@@ -191,7 +221,36 @@ export function scopeEnded(scopeId: string): boolean {
 export function releaseScope(scopeId: string): void {
   const stored = read();
   delete stored.held[scopeId];
+  delete stored.unconfirmed[scopeId];
   stored.ended = [...stored.ended.filter((id) => id !== scopeId), scopeId].slice(-ENDED_MAX);
+  write(stored);
+}
+
+/**
+ * Note that nobody answered the report of a call in the scope this tab holds
+ * under `scopeId`, the call the turn's step `step` waits on. A call whose step
+ * this tab never saw ("") is no note: no read could decide it.
+ */
+export function noteUnconfirmed(scopeId: string, step: string): void {
+  const stored = read();
+  if (!stored.held[scopeId] || step === "") return;
+  stored.unconfirmed[scopeId] = step;
+  write(stored);
+}
+
+/** The scopes this tab holds for `turn` whose report nobody answered. */
+export function unconfirmedOf(turn: string): UnconfirmedScope[] {
+  const stored = read();
+  return Object.entries(stored.unconfirmed)
+    .filter(([id]) => stored.held[id]?.turn === turn)
+    .map(([scopeId, step]) => ({ scopeId, step }));
+}
+
+/** The engine moved the step noted for `scopeId` on: it took the report, and the step goes on. */
+export function noteConfirmed(scopeId: string, step: string): void {
+  const stored = read();
+  if (stored.unconfirmed[scopeId] !== step) return;
+  delete stored.unconfirmed[scopeId];
   write(stored);
 }
 

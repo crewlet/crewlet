@@ -1,12 +1,15 @@
 /**
- * What a seat's browser is called on a run's box card: its state, why a launch
- * withheld it, and what its box claims of it.
+ * What a seat's browser is called on a run's box card and in the panel that
+ * watches it: its state, why a launch withheld it, what its box claims of it,
+ * and what the panel shows and why.
  *
  * `Record`s over the contract's lists, so a value the engine adds is a type
  * error here rather than a state drawn with no words. Every word states the
  * engine's rule and what to change, as the docs' table of withheld browsers
  * does (docs/concepts/code-sandbox.md, "When a browser is withheld"), and names
- * a figure only where the contract carries a copy the engine holds.
+ * a figure only where the contract carries a copy the engine holds, or where
+ * it is read off the answer it words. No instant is worded: the holder's are
+ * on its own clock, which no reader's is compared with.
  */
 
 import {
@@ -99,7 +102,7 @@ export const REASON_CLAUSES: Record<WithheldReason, string> = {
     "a browser runs inside Chromium's own sandbox unless its cell waives it",
   chromium_start_failed: "a browser needs a Chromium that starts in the box",
   supervisor_failed: "a browser needs its supervisor running in the box",
-  cell_not_container: "a browser runs only in a container box",
+  cell_not_container: "a browser runs only in a container or kubernetes box",
   web_denied: "a browser runs only on an entry that lets its harness reach the web",
   bridge_deferred:
     "a browser runs only where its tools leave the seat's own tools in its harness's view",
@@ -163,6 +166,19 @@ export const CAUSE_WORDS: Record<WithheldCause, string> = {
 };
 
 /**
+ * Why a launch withheld its job's browser, as the box card's row and the panel
+ * both say it: the rule its reason broke, then what to change for its cause
+ * where the reader can act on it.
+ */
+export function withheldWords(reason: "" | WithheldReason, cause: "" | WithheldCause): string {
+  if (!reason) return "This box cannot run the agent's browser.";
+  const change = cause ? CAUSE_WORDS[cause] : "";
+  return [`This box cannot run the agent's browser: ${REASON_CLAUSES[reason]}.`, change]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/**
  * What a ready browser's box claims of its Chromium's build, said as the box's:
  * "" for the build this Crewlet's Playwright expects, which claims nothing.
  */
@@ -187,4 +203,145 @@ export const OUTDATED_CLAIM = "older than the build this Crewlet's Playwright ex
 /** A Chromium named by its version, as its box reported it. */
 export function chromiumWords(version: string): string {
   return `Chromium ${version}`;
+}
+
+/** Whose browser it is: the agent's name as the page names the seat, where it has one. */
+function theirs(agent: string): string {
+  return agent ? `${agent}'s` : "the agent's";
+}
+
+/**
+ * The panel's label: the picture is the box's account of its browser, and
+ * nothing of Crewlet's is drawn over it.
+ */
+export function panelLabel(agent: string): string {
+  return agent
+    ? `${agent}'s browser, as its box reports it`
+    : "The agent's browser, as its box reports it";
+}
+
+/** The executor page's card that holds the panel. */
+export const PANEL_TITLE = "Its browser";
+
+/** The panel's controls: none acts on the browser itself. */
+export const PANEL_ACTIONS = {
+  stop: "Stop watching",
+  watch: "Watch",
+  here: "Watch here",
+  again: "Watch again",
+  reload: "Reload",
+} as const;
+
+/** What the panel says before the first answer, where it is drawn without one. */
+export const ASKING_WORDS = "Asking the node that holds the agent's browser…";
+
+/** `launching`, in the panel. */
+export const LAUNCHING_WORDS = "The agent's box is starting.";
+
+/**
+ * A worded presence, in the panel, `""` exactly where [PRESENCE_WORDS] is:
+ * said where the row says its own, in place of the run state, which is then
+ * the last one the supervisor reported. The check-in says only that nothing
+ * answers the relay; Chromium may still run.
+ */
+export const PANEL_PRESENCE_WORDS: Record<SupervisorPresence, string> = {
+  answering: "",
+  absent:
+    "The browser's supervisor in the agent's box is not answering, so its screen is not live.",
+};
+
+/** A worded run state, in the panel: the row's fragment as a sentence of its own. */
+export function runStateSentence(state: BrowserRunState): string {
+  return RUN_STATE_WORDS[state] ? `The agent's browser: ${RUN_STATE_WORDS[state]}.` : "";
+}
+
+/**
+ * `box_paused`, in the panel: kept, never paused, since the collection reads
+ * the box before it pauses it, and a kept box can end without showing again.
+ */
+export const KEPT_WORDS = {
+  picture:
+    "The agent's box is kept for what its run does next. This is the last picture of its browser.",
+  none: "The agent's box is kept for what its run does next, and shows nothing meanwhile.",
+} as const;
+
+/**
+ * `helper_silent`, in the panel, with no instant: the holder heard the relay
+ * by its own clock, which the reader's is never compared with.
+ */
+export const SILENT_BOX_WORDS = {
+  heard: "The agent's box has stopped reporting its browser.",
+  unheard: "The agent's box has not reported its browser yet.",
+} as const;
+
+/** `owner_silent`, in the panel: the row's words, as a sentence. */
+export function silentOwnerSentence(node: string): string {
+  return `${node ? silentHolderWords(node) : OUTCOME_WORDS.owner_silent}.`;
+}
+
+/**
+ * `not_running`, by the record's status: a later launch, the run's ending
+ * decided (or no record left), or a launch whose run goes on or may.
+ */
+export function notRunningWords(status: string): string {
+  if (status === "replaced") return "A later launch replaced this one.";
+  if (status === "ended" || status === "") return "This run has ended.";
+  return "This launch is no longer running.";
+}
+
+/** `no_browser`, in the panel. */
+export const NO_BROWSER_WORDS = "This run has no browser.";
+
+/** `live_view_unavailable`: both figures read off the answer. */
+export function belowFloorWords(chromiumMajor: number, floor: number): string {
+  return `This box's Chromium ${chromiumMajor} is older than ${floor}, the oldest the live view shows.`;
+}
+
+/** The open stream dropped, and is being dialled again. */
+export const RECONNECTING_WORDS = "The connection to the agent's browser dropped. Reconnecting…";
+
+/** The person watches the job in another tab or window, which took the stream. */
+export function supersededWords(agent: string): string {
+  return `You are watching ${theirs(agent)} browser in another tab or window, so it stopped here.`;
+}
+
+/** The panel stopped by its person, or opened stopped for a device asking for less motion. */
+export const HALTED_WORDS = {
+  person: "You stopped watching the agent's browser.",
+  motion:
+    "This device asks for less motion, so the agent's browser is shown only when you press Watch.",
+} as const;
+
+/** A stream this build cannot read. */
+export const MALFORMED_WORDS =
+  "The agent's browser could not be shown: its stream is not one this page reads.";
+
+/** A tab that names no reader, so no stream can be opened from it. */
+export const UNLEARNED_WORDS =
+  "This tab has not recorded who is signed in, which watching needs. Let this site keep data in your web browser, then reload.";
+
+/** What a screen reader is told of a stream open with nothing else to say. */
+export const STREAM_WORDS = {
+  connecting: "Connecting to the agent's browser.",
+  live: "Showing the agent's browser.",
+} as const;
+
+/** What a screen reader is told of a refusal the panel draws as a banner. */
+export const REFUSED_WORDS = "The agent's browser could not be shown.";
+
+/** A tab's marks, beside its title. */
+export const TAB_WORDS = {
+  front: "in front",
+  untitled: "(no title)",
+  loading: "loading",
+  crashed: "crashed",
+} as const;
+
+/**
+ * The picture's alternative text: the browser's, and the page it shows where
+ * its tab is the one in front, never assumed from the first.
+ */
+export function frameAlt(agent: string, title: string | null): string {
+  const browser = `${agent ? theirs(agent) : "The agent's"} browser`;
+  return title === null ? browser : `${browser}, showing ${title || "a page with no title"}`;
 }

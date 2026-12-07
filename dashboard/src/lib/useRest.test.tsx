@@ -13,6 +13,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { restErrorCode, useRest } from "./useRest.ts";
 import { retryFailedReads } from "./failedReads.ts";
+import { refusalText } from "./refusal.ts";
 import { ClientContext } from "./store-hooks.ts";
 import { LiveSocket, RestError, Store } from "~/protocol/index.ts";
 import { EVERY_QUESTION, session } from "~/protocol/session.ts";
@@ -119,12 +120,34 @@ describe("what a failure leaves on screen", () => {
     expect(result.current.code).toBe("closed");
   });
 
-  test("a read that throws something else reports an unreadable answer", async () => {
+  // A READ WHOSE OWN CODE THREW is a fault of the dashboard's own
+  // ([RestError.fault]), which knows nothing of what came back: no answer the
+  // reader could not read, no mark, and no code, since the engine's codes are
+  // its own (`unreadable_body` among them). It is a read that failed, said in
+  // the fault's one sentence, never in the exception's words, which are a
+  // program's ("Rows is not iterable." was said as the dashboard's), and the
+  // fault still reaches the console, as every uncaught error does.
+  // Mutations: make it an answer the reader could not read, and it is said as
+  // one cut short or not the engine's; name it with a code, or keep the
+  // exception's message as its detail, and the row says so; drop the rethrow,
+  // and the fault is lost.
+  test("a read that throws something else is a fault, never its exception or an answer", async () => {
+    vi.useFakeTimers();
     const { read, calls } = scripted<string>();
     const { result } = renderHook(() => useRest("/secrets", read));
-    await act(async () => calls[0]!.reject(new TypeError("rows is not iterable")));
-    expect(result.current.error?.code).toBe("unreadable_body");
+    const fault = new TypeError("rows is not iterable");
+    await act(async () => calls[0]!.reject(fault));
+    const error = result.current.error;
+    expect([error?.fault, error?.unread, error?.marked, error?.code, error?.detail]).toEqual([
+      true,
+      false,
+      false,
+      "",
+      "",
+    ]);
+    expect(refusalText(error)).toBe("This could not be done.");
     expect(result.current.code).toBe("query_failed");
+    expect(() => vi.runOnlyPendingTimers()).toThrow(fault);
   });
 });
 
@@ -167,6 +190,51 @@ describe("a retry is the engine's to schedule", () => {
     // banner that asking again will not change it.
     expect(result.current.code).toBe("unavailable");
     expect(result.current.refusal).toMatchObject({ retryAfter: 0 });
+  });
+
+  // A POLL IS NO WAY ROUND THE ENGINE'S WAIT: a tick of its own asks a node
+  // that said ten seconds at four and eight, and asks one no wait repairs for
+  // as long as the screen is open. It asks again once a read answers.
+  // Mutations: let a tick through while the wait runs, or after a zero.
+  test("a poll asks nothing while the engine's wait runs, and is held by one naming none", async () => {
+    vi.useFakeTimers();
+    const { read, calls } = scripted<string>();
+    const { result } = renderHook(() => useRest("/runs", read, { pollMs: 4_000 }));
+    await act(async () => calls[0]!.reject(refused(503, 10)));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(9_999);
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+
+    await act(async () => calls[1]!.reject(refused(503)));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+
+    void act(() => void result.current.reload());
+    await act(async () => calls[2]!.resolve("rows"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_000);
+    });
+    expect(read).toHaveBeenCalledTimes(4);
+  });
+
+  // A 503 SOMETHING IN FRONT OF THE ENGINE WROTE names nobody's wait, so the
+  // poll keeps its cadence through it. Mutation: hold the poll on any 503.
+  test("a poll keeps its cadence through a 503 the engine did not write", async () => {
+    vi.useFakeTimers();
+    const { read, calls } = scripted<string>();
+    renderHook(() => useRest("/runs", read, { pollMs: 4_000 }));
+    await act(async () => calls[0]!.reject(new RestError(503, { error: "x" }, 10, false)));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_000);
+    });
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   test("a newer read cancels the older read's retry", async () => {
@@ -342,6 +410,22 @@ describe("the code a refusal renders as", () => {
 
   test("no error is no code", () => {
     expect(restErrorCode(null)).toBeNull();
+  });
+
+  // AN ANSWER THE ENGINE DID NOT WRITE IS A READ THAT FAILED, whatever its
+  // status: a gateway's 400 is no request the engine refused, its 404 no
+  // object it lacks, its 401 no session it refused, its 403 no access the
+  // reader lacks. Mutation: map by status before asking whose answer it is,
+  // and a gateway's 400 draws "The engine refused this request.", its 401 the
+  // sign-in banner.
+  test.each([
+    [400, "query_failed"],
+    [401, "query_failed"],
+    [403, "query_failed"],
+    [404, "query_failed"],
+    [503, "query_failed"],
+  ] as const)("a gateway's %i is %s", (status, code) => {
+    expect(restErrorCode(new RestError(status, { error: "refused" }, 3))).toBe(code);
   });
 });
 

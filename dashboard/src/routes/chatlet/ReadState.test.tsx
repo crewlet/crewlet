@@ -149,6 +149,10 @@ test("a room that could not be read keeps its message box where it is", async ()
 
 test("a room whose standing is not read yet draws no empty join bar", async () => {
   // THE ROOM'S DETAIL NEVER ANSWERS: membership is unknown, not "outside".
+  // What the room is comes from the room list, asked once the viewer answers
+  // and the room claims it, which can land after the transcript; until then
+  // the bar says the room is being read. So the case waits for the name the
+  // list gives the room before it looks.
   // Mutation: draw the bar whenever membership is not known to be true.
   const { view } = loneRoom(async (what) => {
     if (what === "chat_channel") return new Promise(() => undefined);
@@ -164,6 +168,7 @@ test("a room whose standing is not read yet draws no empty join bar", async () =
     throw new QueryError("unknown_query");
   });
   await screen.findByText("the date moved to Thursday");
+  await screen.findByLabelText("Messages in #general");
   expect(view.container.querySelector(".chat-join-bar")).toBeNull();
 });
 

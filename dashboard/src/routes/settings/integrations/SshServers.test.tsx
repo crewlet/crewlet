@@ -333,8 +333,34 @@ test("a reader who may not change the configuration is held from every server wr
 test("a refusal says the engine's detail alone, and its code's sentence only without one", () => {
   const detail = "web-1.example.com does not resolve to an address. Check the host name.";
   const generic = "The server could not be reached, or it presented no key Crewlet can pin.";
-  expect(said(new RestError(502, { error: "server_unreachable", message: generic, detail }))).toBe(
-    detail,
+  const engine = (body: Record<string, unknown>) => new RestError(502, body, null, true);
+  expect(said(engine({ error: "server_unreachable", message: generic, detail }))).toBe(detail);
+  expect(said(engine({ error: "server_unreachable", message: generic }))).toBe(generic);
+  // NEVER THE BARE CODE `message` falls back to: the dashboard's words for it.
+  expect(said(engine({ error: "server_unreachable" }))).toBe(
+    "The engine refused this (server_unreachable).",
   );
-  expect(said(new RestError(502, { error: "server_unreachable", message: generic }))).toBe(generic);
+});
+
+// AND ONLY THE ENGINE'S ANSWER IS ITS WORDS ([RestError.unanswered]): the same
+// body from something in front of it says who answered. Mutation: relay the
+// body whoever wrote it, and the gateway's detail reads as the engine's.
+test("a refusal the engine did not write says who answered, not its body", () => {
+  const body = { error: "server_unreachable", message: "Unreachable.", detail: "host down" };
+  expect(said(new RestError(502, body))).toBe("Something in front of the engine answered 502.");
+});
+
+// A FAULT OF THE PAGE'S OWN IS NO PERSON'S WORDS: said as one, never as the
+// exception's text, which still reaches the console as every uncaught error
+// does ([refusalText]). Mutation: say a value that is no refusal as its
+// `String`, and "TypeError: hosts is not iterable" is drawn.
+test("a fault of the page's own says it could not be done, never its exception", () => {
+  vi.useFakeTimers();
+  try {
+    const fault = new TypeError("hosts is not iterable");
+    expect(said(fault)).toBe("This could not be done.");
+    expect(() => vi.runOnlyPendingTimers()).toThrow(fault);
+  } finally {
+    vi.useRealTimers();
+  }
 });

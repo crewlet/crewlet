@@ -684,6 +684,63 @@ describe("buildWaterfall", () => {
     expect([run.failed, run.open, run.end - T0]).toEqual([false, false, 4_000]);
   });
 
+  // THE LAUNCH STILL OUT CARRIES ITS BROWSER, as its announcement readied it
+  // and read as its list: it is the one launch whose browser can still be
+  // watched. A launch announced with none, or before there were any, carries
+  // none; so does a verdict this build cannot read, and so does every closed
+  // launch, collected or ended without a record.
+  //
+  // Mutation: read the verdict off any key but the announcement's
+  // `browser.state`, carry it unread, or carry it on a closed span, and this
+  // fails.
+  test("an open launch span carries its launch's browser; one announced before browsers, one whose state readableVerdict refuses, and a closed one, carry none", () => {
+    const stillOut = (announced: Record<string, unknown>) => {
+      const launched = event("executor_launched", 1_000, {
+        launch_id: "L1",
+        started_at: iso(1_000),
+        ...announced,
+      });
+      const input = { events: [launched], phases: [], now: T0 + 9_000 };
+      return byId(buildWaterfall({ ...input, running: true, parked: true }).spans, "run:L1");
+    };
+    const cases: [string, Record<string, unknown>, Span["browser"]][] = [
+      ["a ready browser", { browser: { state: "ready", build: "expected" } }, "ready"],
+      ["a withheld one", { browser: { state: "withheld", reason: "web_denied" } }, "withheld"],
+      ["an announcement from before browsers", {}, null],
+      ["a verdict a newer build records", { browser: { state: "partial" } }, null],
+    ];
+    for (const [what, announced, carried] of cases) {
+      const run = stillOut(announced);
+      expect(run.open, what).toBe(true);
+      expect(run.browser, what).toBe(carried);
+    }
+
+    // Every launch here announced a ready browser; only the one still out
+    // carries it.
+    const ready = { browser: { state: "ready" } };
+    const collected = phaseRecord({
+      key: "turn-1|execute|1|L1",
+      launch: true,
+      launchId: "L1",
+      clockStart: iso(1_000),
+      durationMs: 2_000,
+    });
+    const events = [
+      event("executor_launched", 1_000, { launch_id: "L1", started_at: iso(1_000), ...ready }),
+      event("executor_launched", 4_000, { launch_id: "L2", started_at: iso(4_000), ...ready }),
+      event("executor_failed", 5_000, {}),
+      event("executor_launched", 6_000, { launch_id: "L3", started_at: iso(6_000), ...ready }),
+    ];
+    const now = T0 + 9_000;
+    const w = buildWaterfall({ events, phases: [collected], now, running: true, parked: true });
+    const runs = w.spans.filter((s) => s.kind === "run");
+    expect(runs.map((r) => [r.launchId, r.open, r.browser])).toEqual([
+      ["L1", false, null],
+      ["L2", false, null],
+      ["L3", true, "ready"],
+    ]);
+  });
+
   test("review pending follows a finished executor while the turn runs, and not while it is parked", () => {
     const execute = phaseRecord({ clockStart: iso(0), durationMs: 2_000 });
     const input = { events: [], phases: [execute], now: T0 + 5_000, running: true };

@@ -94,11 +94,22 @@ export function furthest(messages: readonly ChatMessageView[]): number | null {
   return best;
 }
 
+/**
+ * A flush to put back for the next one, and when the engine said the next can
+ * land: its wait in ms, or none where it named none (the interval times it).
+ */
+export class StillOwed extends Error {
+  constructor(readonly afterMs?: number) {
+    super("the read cursor is still owed");
+    this.name = "StillOwed";
+  }
+}
+
 export interface ReadCursorOptions {
   /**
    * Write these cursors. Rejecting is expected — the engine may be
    * unreachable — and a rejection puts them back, so nothing is lost by a
-   * flush that failed.
+   * flush that failed; a [StillOwed] says when the engine will take them.
    */
   flush: (cursors: Record<string, number>, threads: Record<string, number>) => Promise<unknown>;
   /** Overridable for the suite only; every caller takes [READ_FLUSH_MS]. */
@@ -262,10 +273,16 @@ export class ReadCursors {
     // opposite failure and the harder one to notice: the cursor would move
     // only when they stopped.
     if (this.timer) return;
+    this.arm(this.opts.delay ?? READ_FLUSH_MS);
+  }
+
+  /** The one timer, for a flush `ms` from now, in place of any armed. */
+  private arm(ms: number): void {
+    this.clearTimer();
     this.timer = setTimeout(() => {
       this.timer = 0;
       void this.write();
-    }, this.opts.delay ?? READ_FLUSH_MS);
+    }, ms);
   }
 
   private clearTimer(): void {
@@ -281,7 +298,7 @@ export class ReadCursors {
     this.pendingThreads = {};
     try {
       await this.opts.flush(cursors, threads);
-    } catch {
+    } catch (err) {
       // PUT BACK, NEVER DROPPED. The engine being unreachable is not the
       // reader having un-read the room, and the next flush — or the one the
       // tab makes on its way out — carries it. Only where nothing newer has
@@ -295,7 +312,12 @@ export class ReadCursors {
       for (const [id, packed] of Object.entries(threads)) {
         if (packed > (this.pendingThreads[id] ?? 0)) this.pendingThreads[id] = packed;
       }
-      if (!this.stopped) this.schedule();
+      if (this.stopped) return;
+      // ON THE ENGINE'S WAIT where it named one, reading meanwhile riding it:
+      // the interval would ask a draining node again in half its thirty seconds.
+      const after = err instanceof StillOwed ? err.afterMs : undefined;
+      if (after === undefined) this.schedule();
+      else this.arm(after);
     }
   }
 }
@@ -440,7 +462,8 @@ function writerFor(
         { done: "Read", quiet: true },
       );
       if (stillOwed(result, latest.current.access)) {
-        throw new Error("the read cursor is still owed");
+        const named = result?.kind === "refused" || result?.kind === "unknown";
+        throw new StillOwed(named ? result.retryAfterMs : undefined);
       }
     },
   });

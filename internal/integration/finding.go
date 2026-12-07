@@ -165,6 +165,14 @@ const (
 	// Action required over agents receiving events well, and a note the card
 	// does not render tells nobody what the integration sees.
 	FindingCoveragePartial FindingKind = "coverage_partial"
+
+	// FindingDeliveriesMissed is events a third-party app may not have sent
+	// this engine: it stopped calling the webhook, or switched the app's
+	// events off, while the engine could not take them (ADR-0193).
+	//
+	// ADVISORY and the ADMIN's: the integration works for what arrives, and
+	// what was missed, or switching events back on, is at the third-party app.
+	FindingDeliveriesMissed FindingKind = "deliveries_missed"
 )
 
 // severity ranks the kinds from "nothing works" to "everything works, with a
@@ -226,25 +234,30 @@ func (f FindingKind) severity() int {
 		// is the only one with a date on it: the others are loose ends,
 		// and this one becomes an outage if nobody reads it.
 		return 14
-	case FindingGrantExcess:
-		// Beneath the expiring credential: a spare permission is a note
-		// that stays a note.
+	case FindingDeliveriesMissed:
+		// Beneath the expiring credential and above every other note:
+		// events may already be lost, and switched-off events stay off
+		// until a person acts.
 		return 15
+	case FindingGrantExcess:
+		// Beneath the missed deliveries: a spare permission is a note
+		// that stays a note.
+		return 16
 	case FindingLevelUnavailable:
 		// Beneath the excess grant: a level nobody holds is a choice a
 		// person cannot make yet, not access anybody has.
-		return 16
+		return 17
 	case FindingRegistrationOrphaned:
 		// Beneath the unavailable level. Each reports ready; this one is
 		// the more purely informational, because what it names is still
 		// working.
-		return 17
+		return 18
 	case FindingCoveragePartial:
 		// LAST OF ALL, because it is the only one naming nothing wrong.
 		// The ones above it are loose ends somebody may want to tidy; this
 		// is a decision already taken, reported so a reader does not have
 		// to infer it from silence. Anything else present outranks it.
-		return 18
+		return 19
 	default:
 		// A kind this build does not know, ranked ABOVE the advisory and
 		// below every real problem. A peer on a newer build can write one
@@ -316,6 +329,9 @@ func (f FindingKind) Verdict() (Phase, Actor) {
 		// OPERATOR's, because the answer is the company document: applied
 		// again, or with the name corrected.
 		return PhaseDegraded, ActorOperator
+	case FindingDeliveriesMissed:
+		// READY, and the ADMIN's: see [FindingDeliveriesMissed].
+		return PhaseReady, ActorAdmin
 	case FindingGrantExcess:
 		// READY, not degraded. It is a note on a working integration.
 		return PhaseReady, ActorAdmin
@@ -388,6 +404,8 @@ func (f FindingKind) sentence(subject string) string {
 		return "the company names a person by an account this third-party app does not have" + about
 	case FindingContactMoved:
 		return "a person's name holds another account than it did when the company was last applied" + about
+	case FindingDeliveriesMissed:
+		return "events may not have reached this engine" + about
 	case FindingGrantExcess:
 		return "an agent holds more access than its role needs" + about
 	case FindingLevelUnavailable:

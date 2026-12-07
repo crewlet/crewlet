@@ -1,0 +1,71 @@
+package coord
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// BoxUses are what each seat's last kubernetes boxes used, one record per
+// seat, so every node asks the same size for the seat's next box
+// (ADR-0194). In the positions register, which no clock ages: a use is read
+// only within its reader's horizon, and a removed seat's record goes with it.
+type BoxUses interface {
+	// SeatBoxUse is seat's record, false where none is kept.
+	SeatBoxUse(ctx context.Context, seat uuid.UUID) (SeatBoxUse, bool, error)
+	// ListSeatBoxUses is every seat's record.
+	ListSeatBoxUses(ctx context.Context) ([]SeatBoxUse, error)
+	// PutSeatBoxUse keeps u, replacing the seat's record.
+	PutSeatBoxUse(ctx context.Context, u SeatBoxUse) error
+	// DeleteSeatBoxUse drops seat's record; none kept is no error.
+	DeleteSeatBoxUse(ctx context.Context, seat uuid.UUID) error
+}
+
+// SeatBoxUse is what one seat's last boxes used, oldest first.
+type SeatBoxUse struct {
+	Seat  uuid.UUID `json:"seat"`
+	Boxes []BoxUse  `json:"boxes"`
+}
+
+// BoxUse is what one box used at most, each zero where it was not read, and
+// when it ended.
+type BoxUse struct {
+	CPUMillicores int64     `json:"cpu_millicores,omitempty"`
+	MemoryMiB     int64     `json:"memory_mib,omitempty"`
+	At            time.Time `json:"at"`
+}
+
+// MaxSeatBoxUses is how many boxes a seat's record keeps: the last ten of a
+// seat, about a day of a busy one's runs, so one heavy run in ten still sizes
+// the next.
+const MaxSeatBoxUses = 10
+
+// Validate reports why a record cannot be kept.
+func (u SeatBoxUse) Validate() error {
+	switch {
+	case u.Seat == uuid.Nil:
+		return errors.New("coord: a seat's box use names its seat")
+	case len(u.Boxes) == 0 || len(u.Boxes) > MaxSeatBoxUses:
+		return errors.New("coord: a seat's box use keeps one to ten boxes")
+	}
+	for _, b := range u.Boxes {
+		switch {
+		case b.CPUMillicores < 0 || b.MemoryMiB < 0:
+			return errors.New("coord: a box's use is never negative")
+		case b.At.IsZero():
+			return errors.New("coord: a box's use needs the instant its box ended")
+		}
+	}
+	return nil
+}
+
+// BoxUseClass is the key class a seat's box use is filed under.
+const BoxUseClass = "box_use"
+
+// BoxUseKey is seat's key.
+func BoxUseKey(seat uuid.UUID) string { return DocumentKey(BoxUseClass, seat.String()) }
+
+// BoxUsesFilter selects every seat's record.
+func BoxUsesFilter() string { return DocumentFilter(BoxUseClass) }

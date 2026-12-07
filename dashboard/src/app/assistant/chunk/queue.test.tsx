@@ -17,6 +17,7 @@ import { LayerHost, ToastProvider } from "@crewlethq/ui";
 
 import { AppAnnouncer } from "~/app/announcer.tsx";
 import { repoRoot } from "~/test/engineFiles.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { FrameReadings } from "~/app/Shell.tsx";
@@ -34,7 +35,7 @@ import {
   send,
 } from "./session.ts";
 import { sendNowLabel } from "./Queued.tsx";
-import { EMPTY, openTurn, reduce, type TurnEvent } from "./turn.ts";
+import { EMPTY, openTurn, reduce, type SendRefusal, type TurnEvent } from "./turn.ts";
 
 const CONVERSATION = "403212ed-5a4a-586d-8af6-c62411a17c2f";
 /** The golden's turn, which parks on a change for the person to approve. */
@@ -64,8 +65,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+/** An answer of the engine's, under its mark (`~/test/engineAnswer.ts`). */
+const json = (body: unknown, status = 200) => engineJson(body, status);
 
 const streamOf = (turn: string) => `/assistant/conversations/${CONVERSATION}/stream?turn=${turn}`;
 
@@ -403,14 +404,19 @@ const runningElsewhere = (open: boolean) => () => {
   };
 };
 
-const turnRunning = () =>
-  json(
-    {
-      error: "assistant_turn_running",
-      message: "Ask Crewlet is still working on this conversation.",
-    },
-    409,
-  );
+const TURN_RUNNING = {
+  error: "assistant_turn_running",
+  message: "Ask Crewlet is still working on this conversation.",
+};
+
+const turnRunning = () => json(TURN_RUNNING, 409);
+
+/** The same refusal as something in front of the engine writes it: no mark of the engine's. */
+const gatewayTurnRunning = () =>
+  new Response(JSON.stringify(TURN_RUNNING), {
+    status: 409,
+    headers: { "Content-Type": "application/json" },
+  });
 
 test("an answer started elsewhere turns the message into the waiting one, sent when that answer ends", async () => {
   const engineNow = engine({
@@ -453,6 +459,60 @@ test("an engine that keeps refusing with no answer in view is asked twice at mos
   // The person's send, and one more once the conversation showed no answer.
   expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", FOLLOW_UP, FOLLOW_UP]);
   expect(within(waiting()!).getByRole("button", { name: "Send now" })).toBeDefined();
+});
+
+// A GATEWAY'S ANSWER NAMING AN ANSWER RUNNING IS NO WORD OF THE ENGINE'S
+// ([RestError.unanswered]), and the question may have landed: it is never
+// kept to go again by itself, and stands as a question nobody answered.
+// Mutation: keep it on the code alone, and it waits and is sent twice.
+test("a gateway's refusal naming an answer running keeps nothing to send again", async () => {
+  const engineNow = engine({
+    question: (n) => (n === 2 ? gatewayTurnRunning() : null),
+    transcript: runningElsewhere(false),
+  });
+  await answering();
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() => expect(conversation().turns[0]?.phase).toBe("completed"));
+
+  await ask(FOLLOW_UP);
+  await waitFor(() => expect(conversation().turns[1]?.phase).toBe("refused"));
+  expect(conversation().turns[1]?.refusal?.code).toBe("");
+  expect(
+    screen.getByText("The question could not be sent. Check your connection and try again."),
+  ).toBeDefined();
+  expect(waiting()).toBeNull();
+  expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", FOLLOW_UP]);
+});
+
+// A PLAN'S QUESTION A GATEWAY TURNED AWAY NAMING AN ANSWER RUNNING is no word
+// of the engine's either ([RestError.unanswered]), and may have landed: it
+// stays in the thread as a question nobody answered, and hands the plan no
+// code to ask it again on. Mutation: withdraw it on the code alone, and it
+// leaves the thread.
+test("a gateway's refusal naming an answer running leaves a plan's question in the thread", async () => {
+  const engineNow = engine({
+    question: (n) => (n === 2 ? gatewayTurnRunning() : null),
+    transcript: runningElsewhere(false),
+  });
+  await answering();
+  await engineNow.write(FIRST_TURN, completed(FIRST_TURN));
+  await waitFor(() => expect(conversation().turns[0]?.phase).toBe("completed"));
+
+  let refused: SendRefusal | null = null;
+  await act(async () => {
+    refused = await send("", null, [], "ask", undefined, {
+      card_id: "7f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f",
+      step: "next",
+      act: "prepare",
+    });
+  });
+  expect(refused).toMatchObject({
+    code: "",
+    sentence: "The question could not be sent. Check your connection and try again.",
+  });
+  expect(conversation().turns[1]?.phase).toBe("refused");
+  expect(conversation().turns[1]?.refusal?.code).toBe("");
+  expect(engineNow.questionsSent()).toEqual(["Draft the release checklist", ""]);
 });
 
 // THE STORE SENDS IT, NOT THE PANEL: a reader who closes the panel mid answer

@@ -26,6 +26,7 @@ import { Modal } from "~/components/Modal.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { fmtDateTime } from "~/lib/format.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
 import { saysSomething, SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
@@ -38,7 +39,7 @@ import type {
   InsightsShare,
   InsightStatus,
 } from "~/protocol/insights.ts";
-import { RestError, rest } from "~/protocol/rest.ts";
+import { rest } from "~/protocol/rest.ts";
 import { uiletTone } from "~/ui/primitives.tsx";
 
 /** How often the record is read at rest, and while a node applies a change. */
@@ -292,11 +293,7 @@ function ReviewQueue({ answer, onDecided }: { answer: InsightsAnswer; onDecided:
       onDecided();
       return true;
     } catch (err) {
-      setRefused(
-        err instanceof RestError
-          ? err.detail || err.hint || err.code || "The engine refused that."
-          : String(err),
-      );
+      setRefused(refusalText(err));
       return false;
     } finally {
       setBusy("");

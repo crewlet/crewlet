@@ -123,3 +123,26 @@ test("Command+D copies a slide and Delete removes it, and the last slide stays",
   fireEvent.keyDown(thumbs()[0] as HTMLElement, { key: "Delete" });
   expect(thumbs()).toHaveLength(1);
 });
+
+// A SAVE WHOSE SOURCES COULD NOT BE READ IS SAID BY WHO ANSWERED: a gateway's
+// words are not the engine's, so the toast says who answered, never the
+// gateway's detail (`refusalText`).
+// Mutation: toast the read's `message`, and the gateway's detail is said.
+test("a save whose sources a gateway would not hand over says who answered", async () => {
+  serve({ ...golden, slides: golden.slides!.slice(0, 2) });
+  const deck = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    /\/versions\/1\/files\//.test(new URL(String(input), "http://engine.test").pathname)
+      ? new Response(JSON.stringify({ error: "bad_gateway", detail: "Upstream failed" }), {
+          status: 502,
+          headers: { "Content-Type": "application/json" },
+        })
+      : deck(input, init),
+  ) as typeof fetch;
+  mount();
+  await screen.findByRole("button", { name: "New slide" });
+  fireEvent.keyDown(thumbs()[0] as HTMLElement, { key: "d", metaKey: true });
+  fireEvent.click(await screen.findByRole("button", { name: "Save version" }));
+  expect(await screen.findByText("Something in front of the engine answered 502.")).toBeTruthy();
+  expect(screen.queryByText(/Upstream failed/)).toBeNull();
+});

@@ -22,7 +22,9 @@
  * socket whatever page is open, so the badge is live everywhere. A re-read is
  * coalesced: at the room's own rate ([LIVE_REFETCH_MS]) while a surface that
  * draws the rooms is mounted, and at [BADGE_REFETCH_MS] while only the badge
- * reads it.
+ * reads it. Each is a MOVE of the reading (`useQuery`'s `moved`): one that
+ * comes while a read is out is answered by one read after it, never by giving
+ * that read up, or a busy company would keep the list unread.
  *
  * # Who it is asked for
  *
@@ -52,7 +54,7 @@ import type { ChatChannelsAnswer, ChatKind } from "~/protocol/index.ts";
 import { LIVE_REFETCH_MS, useChatActivity, useChatRead, useCoalesced } from "./chatLive.ts";
 import { useServicesAsk } from "./services.ts";
 import { useClient } from "./store-hooks.ts";
-import { useQuery, type QueryResult } from "./useQuery.ts";
+import { useQuery, type QueryReading } from "./useQuery.ts";
 import { useViewer } from "./viewer.ts";
 
 /**
@@ -154,7 +156,7 @@ export function attentionFigure(attention: ChatAttention): string {
   return attention.capped ? `${attention.value}+` : String(attention.value);
 }
 
-type Reading = QueryResult<ChatChannelsAnswer>;
+type Reading = QueryReading<ChatChannelsAnswer>;
 
 const ReadingContext = createContext<Reading | null>(null);
 
@@ -187,9 +189,9 @@ export function ChatRoomsProvider({ children }: { children: ReactNode }) {
 
   // A LIVE FRAME IN ANY ROOM MOVES THE LIST, and so the reading re-reads, at
   // the rate of whoever is reading it (see the file's doc).
-  const { refetch } = reading;
+  const { moved } = reading;
   const window = drawn ? LIVE_REFETCH_MS : BADGE_REFETCH_MS;
-  useCoalesced(useChatActivity(), refetch, window);
+  useCoalesced(useChatActivity(), moved, window);
 
   // AND SO DOES THIS PERSON'S OWN READ STATE: every count and every mute in
   // the answer is answered from it. KEYED ON THE RECORD'S REVISION, never on
@@ -201,7 +203,7 @@ export function ChatRoomsProvider({ children }: { children: ReactNode }) {
   useCoalesced(
     readRevision,
     () => {
-      if (readRevision > drawnRevision) refetch();
+      if (readRevision > drawnRevision) moved();
     },
     window,
   );

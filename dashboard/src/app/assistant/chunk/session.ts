@@ -44,6 +44,7 @@ import {
   type AssistantProposalAnswer,
   type AssistantProposalCard,
   type AssistantProposalDecision,
+  type AssistantStepEvent,
   type AssistantTranscript,
   ASSISTANT_PLAN_ASK_QUESTIONS,
   type AssistantBrowserRequest,
@@ -72,6 +73,7 @@ import { newActOpID } from "~/protocol/act.ts";
 import { askedIn, planCards, planFrame, proposalMoved } from "./planFill.ts";
 import { isAbort, pathSegment, RestError } from "~/protocol/rest.ts";
 import { rereadViewer } from "~/lib/viewer.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { EVERY_QUESTION, session as floors, type SessionDomain } from "~/protocol/session.ts";
 import { writeFailed } from "~/protocol/writeOutcome.ts";
 import { setAssistantActivity } from "../status.ts";
@@ -79,7 +81,13 @@ import { CONVERSATION_ID, writeTab } from "../tab.ts";
 import { pageSnapshot, undoPageAction, type PageSnapshot } from "../context.ts";
 import { withView } from "../view.ts";
 import { endScopesOf, isBrowserCall, takeBrowserAction } from "./browserActions.ts";
-import { bindTurn, endScope, scopesBesides } from "~/lib/desktop/scopes.ts";
+import {
+  bindTurn,
+  endScope,
+  noteConfirmed,
+  scopesBesides,
+  unconfirmedOf,
+} from "~/lib/desktop/scopes.ts";
 import { hasDesktop } from "~/lib/desktop/desktop.ts";
 import { browserContextNow } from "./browserContext.ts";
 import { filesOf } from "~/lib/desktop/handoff.ts";
@@ -233,7 +241,9 @@ async function reread(id: string): Promise<void> {
     if (mine === generation) shown(transcript);
   } catch (err) {
     if (mine !== generation) return;
-    if (err instanceof RestError && err.status === 404) {
+    // GONE ONLY WHERE THE ENGINE SAYS SO: a gateway's 404 is no word about the
+    // conversation ([RestError.unanswered]).
+    if (err instanceof RestError && err.status === 404 && !err.unanswered) {
       dispatch({ type: "deleted", id });
       return;
     }
@@ -270,6 +280,18 @@ export function useConversation(): ConversationView {
 
 /** What a refusal of a question says to the person, from the engine's answer. */
 export function sendRefusalOf(err: RestError): SendRefusal {
+  // NOT THE ENGINE'S ANSWER ([RestError.unanswered]): a gateway's body and
+  // headers are not its word, so they name no code, wait, hint or remedy of
+  // its, and nothing holds the box or asks for access on them.
+  if (err.unanswered) {
+    return {
+      code: "",
+      sentence: refusalWords(err),
+      hint: null,
+      retryAfterSeconds: null,
+      remedy: null,
+    };
+  }
   // THE WAIT THE ENGINE NAMED, on a 429 (the person's question limit) or a
   // 503 (no model answering, or a condition of the node a wait clears): a
   // countdown the person can read, never a guess.
@@ -290,16 +312,22 @@ export function sendRefusalOf(err: RestError): SendRefusal {
  * `Retry-After` (a log at its byte ceiling says who makes room, and asks for
  * no wait). The code's own sentence beside it says only whether waiting
  * helps. A write whose outcome is unknown is no condition: its `detail` is
- * written for a program, which sends the same key again.
+ * written for a program, which sends the same key again. Nor is an answer the
+ * engine did not write ([RestError.unanswered]): a gateway's JSON names a code
+ * and a detail of its own, which say nothing of the node.
  */
 export function conditionWords(err: RestError): string | null {
-  return err.code === "unavailable" && err.body.outcome !== "unknown" && err.detail !== ""
+  return !err.unanswered &&
+    err.code === "unavailable" &&
+    err.body.outcome !== "unknown" &&
+    err.detail !== ""
     ? err.detail
     : null;
 }
 
 /** The sentence for a question the engine would not take. */
 function refusalWords(err: RestError): string {
+  if (err.unanswered) return "The question could not be sent. Check your connection and try again.";
   switch (err.code) {
     case "assistant_busy":
       return "Question limit reached.";
@@ -325,8 +353,6 @@ function refusalWords(err: RestError): string {
         ? "Your own Ask Crewlet budget for this window is spent."
         : "The company's token budget for this window is spent.";
     default:
-      if (err.unanswered)
-        return "The question could not be sent. Check your connection and try again.";
       return (
         conditionWords(err) ?? (err.sentence || err.detail || "The engine refused the question.")
       );
@@ -436,18 +462,27 @@ function pageAction(frame: AssistantNarrowFrame): void {
   if (isBrowserCall(action.name)) {
     // A CALL OF THE DESKTOP BROWSER is the app's to run, never the screen's
     // (`browserActions.ts`); its report resumes the turn as a page's does.
-    const at = generation;
     void takeBrowserAction(action, {
-      turn: { conversation: frame.conversation_id, turn: frame.turn_id },
+      turn: {
+        conversation: frame.conversation_id,
+        turn: frame.turn_id,
+        step: waitingStep(frame.turn_id),
+      },
     }).then((reported) => {
-      if (reported && at === generation) rejoin(frame.turn_id);
+      // THE TURN IS READ AGAIN wherever this tab still follows it, its
+      // conversation read again meanwhile included, and that read decides a
+      // report nobody answered. Where the tab follows the turn no more, its
+      // noted scopes end now, unless the conversation is opening again,
+      // whose read decides them.
+      if (reported && !rejoin(frame.turn_id) && view.opening?.id !== frame.conversation_id) {
+        endUnconfirmed(frame.turn_id);
+      }
     });
     return;
   }
   const mine =
     asked.has(frame.turn_id) ||
     (action.proposal_id !== undefined && approvals.has(action.proposal_id));
-  const at = generation;
   void takeAction(action, mine, {
     // A SCREEN READ has no receipt: the turn's step says it read the screen.
     settle: (local) => {
@@ -458,13 +493,19 @@ function pageAction(frame: AssistantNarrowFrame): void {
   }).then((reported) => {
     // THE TURN RESUMES ONLY ONCE THE PAGE HAS REPORTED, and the stream that
     // carried the action may already have closed on the parked turn, so the
-    // tab that reported it reads the turn again from where it was. Only that
-    // tab, once: a replayed frame of an action already taken reads nothing.
-    if (reported && at === generation) rejoin(frame.turn_id);
+    // tab that reported it reads the turn again from where it was, wherever
+    // it still follows the turn, its conversation read again meanwhile
+    // included. Only that tab, once: a replayed frame of an action already
+    // taken reads nothing.
+    if (reported) rejoin(frame.turn_id);
   });
 }
 
-/** The stream stopped for good: what the drawer says about it. */
+/**
+ * The stream stopped for good: what the drawer says about it. A refusal is the
+ * protocol's moving on only where the engine said so: a gateway's JSON naming
+ * the code is no word of the engine's ([RestError.unanswered]).
+ */
 function stopped(reason: StreamStop): TurnEvent {
   switch (reason.code) {
     case "protocol_mismatch":
@@ -473,7 +514,9 @@ function stopped(reason: StreamStop): TurnEvent {
       return {
         type: "fault",
         fault:
-          reason.error.code === "assistant_protocol_mismatch" ? "protocol_mismatch" : "refused",
+          !reason.error.unanswered && reason.error.code === "assistant_protocol_mismatch"
+            ? "protocol_mismatch"
+            : "refused",
       };
     default:
       return { type: "fault", fault: "malformed" };
@@ -497,10 +540,10 @@ function heldReport(conversation: string): { held_files?: AssistantHeldFile[] } 
   return files.length > 0 ? { held_files: files } : {};
 }
 
-/** Read the turn at `streamUrl`, resuming after `lastEventId` where one is held. */
-function follow(streamUrl: string, lastEventId: string | undefined): void {
+/** Read `turn` at `streamUrl`, resuming after `lastEventId` where one is held. */
+function follow(turn: string, streamUrl: string, lastEventId: string | undefined): void {
   stream?.close();
-  stream = read(streamUrl, lastEventId, true);
+  stream = read(turn, streamUrl, lastEventId, true);
 }
 
 /**
@@ -508,21 +551,71 @@ function follow(streamUrl: string, lastEventId: string | undefined): void {
  * Its frames reduce as any turn's do; the connection state the drawer shows
  * stays the running turn's.
  */
-function followAside(streamUrl: string, lastEventId: string | undefined): void {
-  const aside = read(streamUrl, lastEventId, false, () => asides.delete(aside));
+function followAside(turn: string, streamUrl: string, lastEventId: string | undefined): void {
+  const aside = read(turn, streamUrl, lastEventId, false, () => asides.delete(aside));
   asides.add(aside);
+}
+
+/**
+ * The step `turn` waits on in this tab's view, "" where it shows none: a turn
+ * waits on one call at a time, and the engine ends that call's step `waiting`
+ * before it sends the call.
+ */
+function waitingStep(turn: string): string {
+  const held = view.turns.find((t) => t.id === turn);
+  return held?.steps.findLast((s) => s.state === "waiting")?.step_id ?? "";
+}
+
+/** Step `step` of `turn` as this tab's view holds it: its frames, snapshot or transcript. */
+function stepState(turn: string, step: string): AssistantStepEvent["state"] | undefined {
+  return view.turns.find((t) => t.id === turn)?.steps.find((s) => s.step_id === step)?.state;
+}
+
+/** End the scopes of `turn` whose report nobody answered: no read of this tab's will decide them. */
+function endUnconfirmed(turn: string): void {
+  for (const { scopeId } of unconfirmedOf(turn)) void endScope(scopeId);
 }
 
 /** One turn stream, its frames dispatched while this conversation is open. */
 function read(
+  turn: string,
   streamUrl: string,
   lastEventId: string | undefined,
   own: boolean,
-  ended?: () => void,
+  closed?: () => void,
 ): TurnStream {
   const mine = generation;
   const live = (event: TurnEvent) => {
     if (mine === generation) dispatch(event);
+  };
+  // A REPORT NOBODY ANSWERED, noted before this read opened, is this read's
+  // to decide (ADR-0186) by its call's step, which the engine moves out of
+  // `waiting` only as it resumes the turn past the call or ends it: the step
+  // moved on in the view (by a frame, a snapshot or the transcript the read
+  // opened from) is the engine having taken the report, and the step goes
+  // on. The engine's word that nothing follows (its 204, or a body that ends
+  // after a done) with the step still waiting is the turn where the call
+  // left it, unseen here once it lapses, and a read refused for good is a
+  // turn this tab no longer follows: both end the scope. A read the tab
+  // closes itself decides nothing, nor does one that never shows the step.
+  const undecided = new Map(unconfirmedOf(turn).map((n) => [n.scopeId, n.step]));
+  const movedOn = () => {
+    for (const [scopeId, step] of undecided) {
+      const state = stepState(turn, step);
+      if (state === undefined || state === "waiting") continue;
+      noteConfirmed(scopeId, step);
+      undecided.delete(scopeId);
+    }
+  };
+  movedOn();
+  const endUndecided = (refused: boolean) => {
+    if (mine !== generation || undecided.size === 0) return;
+    const still = new Map(unconfirmedOf(turn).map((n) => [n.scopeId, n.step]));
+    for (const [scopeId, step] of undecided) {
+      if (still.get(scopeId) !== step) continue;
+      if (refused || stepState(turn, step) === "waiting") void endScope(scopeId);
+    }
+    undecided.clear();
   };
   return openTurnStream(
     streamUrl,
@@ -532,6 +625,7 @@ function read(
         invalidated(frame);
         planFrame(frame);
         dispatch({ type: "frame", frame });
+        movedOn();
         pageAction(frame);
         openAsked(frame);
         modelFailed(frame);
@@ -545,11 +639,13 @@ function read(
       },
       state: (state, since) => {
         if (own) live({ type: "stream", state, since });
-        if (state === "closed") ended?.();
+        if (state === "closed") closed?.();
       },
       stop: (reason) => {
+        endUndecided(true);
         if (own) live(stopped(reason));
       },
+      ended: () => endUndecided(false),
     },
     lastEventId === undefined ? {} : { lastEventId },
   );
@@ -716,15 +812,20 @@ async function post(
     dispatch({ type: "accepted", key, turnId: accepted.turn_id, afterSeq: accepted.after_seq });
     tell({ kind: "moved", conversation: id, turn: accepted.turn_id });
     follow(
+      accepted.turn_id,
       accepted.stream_url,
       accepted.after_seq > 0 ? assistantEventId(accepted.turn_id, accepted.after_seq) : undefined,
     );
     return null;
   } catch (err) {
+    // AN ANSWER RUNNING ONLY WHERE THE ENGINE SAYS SO ([RestError.unanswered]):
+    // a gateway's JSON naming the code may stand for a question that landed,
+    // which kept to go again would be sent twice.
     if (
       own !== null &&
       id !== null &&
       err instanceof RestError &&
+      !err.unanswered &&
       err.code === "assistant_turn_running" &&
       requeue(
         key,
@@ -739,11 +840,15 @@ async function post(
     if (mine !== generation || isAbort(err)) return null;
     // A PLAN'S QUESTION TURNED AWAY FOR AN ANSWER STILL RUNNING never
     // started: it leaves the thread, and the plan asks it again once no
-    // answer is open, read again first where this tab shows none.
+    // answer is open, read again first where this tab shows none. Only the
+    // engine says so ([RestError.unanswered]): a gateway's JSON naming the
+    // code may stand for a question that landed, which stays as one nobody
+    // answered.
     if (
       planStep &&
       id !== null &&
       err instanceof RestError &&
+      !err.unanswered &&
       err.code === "assistant_turn_running"
     ) {
       dispatch({ type: "withdrawn", key });
@@ -752,7 +857,7 @@ async function post(
     }
     // THE CONVERSATION IS GONE (deleted in another tab or on another device):
     // said as that, and the conversation takes no more questions.
-    if (err instanceof RestError && err.status === 404 && view.id !== null) {
+    if (err instanceof RestError && err.status === 404 && !err.unanswered && view.id !== null) {
       const gone = view.id;
       queues.delete(gone);
       dispatch({ type: "refused", key, refusal: DELETED_REFUSAL });
@@ -1241,19 +1346,26 @@ function shown(transcript: AssistantTranscript): void {
   const open = transcript.open_turn;
   if (open) {
     follow(
+      open.turn_id,
       open.stream_url,
       open.after_seq > 0 ? assistantEventId(open.turn_id, open.after_seq) : undefined,
     );
   }
 }
 
-/** Why a conversation could not be opened: missing on a 404, else the engine's words or that it was unreached. */
+/**
+ * Why a conversation could not be opened: missing on a 404, else the engine's
+ * words or that it was unreached. What came back under the engine's mark and
+ * could not be read did reach it, and is said in the reader's own sentence
+ * ([refusalText]), which says nothing here knows what it said.
+ */
 export function openFailure(err: unknown): { missing: boolean; sentence: string | null } {
   if (!(err instanceof RestError)) return { missing: false, sentence: null };
-  if (err.status === 404) return { missing: true, sentence: null };
+  if (err.unread && err.marked) return { missing: false, sentence: refusalText(err) };
   if (err.unanswered) {
     return { missing: false, sentence: "Crewlet could not be reached. Check your connection." };
   }
+  if (err.status === 404) return { missing: true, sentence: null };
   return { missing: false, sentence: conditionWords(err) ?? (err.sentence || null) };
 }
 
@@ -1310,15 +1422,21 @@ export function reconnect(): void {
   rejoin();
 }
 
-/** Read the open turn again from its last frame; only `turnId`'s, where one is named. */
-function rejoin(turnId?: string): void {
+/**
+ * Read the open turn again from its last frame; only `turnId`'s, where one is
+ * named. Answers whether it opened the read: a conversation deleted, though
+ * its view still draws the turn, has none to follow.
+ */
+function rejoin(turnId?: string): boolean {
   const turn = openTurn(view);
-  if (!turn || turn.id === "" || view.id === null) return;
-  if (turnId !== undefined && turn.id !== turnId) return;
+  if (!turn || turn.id === "" || view.id === null || view.deleted) return false;
+  if (turnId !== undefined && turn.id !== turnId) return false;
   follow(
+    turn.id,
     `/assistant/conversations/${pathSegment(view.id)}/stream?${new URLSearchParams({ turn: turn.id })}`,
     turn.seq > 0 ? assistantEventId(turn.id, turn.seq) : undefined,
   );
+  return true;
 }
 
 /**
@@ -1374,9 +1492,9 @@ function decided(proposal: AssistantProposalCard, answer: AssistantProposalAnswe
     // its receipt is read beside that turn, never in place of it.
     const current = openTurn(view);
     if (current && current.id !== "" && current.id !== answer.turn_id) {
-      followAside(answer.stream_url, after);
+      followAside(answer.turn_id, answer.stream_url, after);
     } else {
-      follow(answer.stream_url, after);
+      follow(answer.turn_id, answer.stream_url, after);
     }
   }
 }
@@ -1387,7 +1505,7 @@ function undecided(proposal: AssistantProposalCard, err: unknown): void {
   if (err instanceof RestError) {
     // THE ENGINE SAYS THE CARD IS AT ANOTHER STATE NOW: it expired, or the
     // record it was prepared against moved. The card says so in its own words.
-    if (err.code === "proposal_expired" || err.code === "proposal_stale") {
+    if (!err.unanswered && (err.code === "proposal_expired" || err.code === "proposal_stale")) {
       const state = err.code === "proposal_expired" ? "expired" : "stale";
       dispatch({ type: "approval_settled", proposalId, state });
       proposalMoved(proposal, state);

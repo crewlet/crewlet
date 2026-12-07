@@ -182,7 +182,7 @@ function Conversation({ channelID }: { channelID: string }) {
   // room's own detail is the frame's to read again (`nav.tsx`).
   useChatFrames(channelID, (frames) => {
     touched.current.push(...touchesOf(frames));
-    newest.refetch();
+    newest.moved();
   });
 
   // WHERE THIS TAB IS LOOKING: it joins this socket to the room's presence,

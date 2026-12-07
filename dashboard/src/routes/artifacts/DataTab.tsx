@@ -21,7 +21,9 @@ import {
   TableTextCell,
   Tag,
   downloadText,
+  sheetLabels,
   useToast,
+  type SheetSyncState,
 } from "@crewlethq/ui";
 import { ArrowDownToLineGlyph } from "@crewlethq/icons/glyphs";
 import { useParam } from "~/app/router.tsx";
@@ -29,6 +31,7 @@ import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { QueryState, Section } from "~/components/common.tsx";
 import { ledgerColumns } from "~/components/ledgerGrid.tsx";
 import { useNow } from "~/lib/clock.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { fmtBytes, openSentence, plural } from "~/lib/format.ts";
 import { useClient } from "~/lib/store-hooks.ts";
 import { usePaged } from "~/lib/usePaged.ts";
@@ -53,7 +56,7 @@ import {
   roleIncludes,
 } from "~/lib/artifacts/words.ts";
 import { SchemaEditor } from "./SchemaEditor.tsx";
-import { sheetCollections, useSheetParam } from "./SheetView.tsx";
+import { sheetCollections, unconfirmedSyncWords, useSheetParam } from "./SheetView.tsx";
 import { useRowDelete } from "./RowDelete.tsx";
 
 const VIEWS = ["rows", "schema", "history"] as const;
@@ -157,10 +160,12 @@ function ExportButton({
       if (!started)
         toast.show({ variant: "warning", title: "The browser did not take the download" });
     } catch (err) {
+      // THE ENGINE'S WORDS, OR WHO ANSWERED ([refusalText]): a read's
+      // `message` was a gateway's detail or the engine's bare code.
       toast.show({
         variant: "danger",
         title: "Could not export it",
-        message: err instanceof Error ? err.message : "The engine did not answer.",
+        message: refusalText(err),
       });
     } finally {
       setExporting(false);
@@ -223,6 +228,17 @@ function Rows({
     name,
     collection ? roleIncludes(role, collection.delete) : false,
   );
+  // NEVER "not saved" OF A CHANGE NOBODY COULD CONFIRM: it may have landed.
+  const unconfirmed = store.unconfirmedCount;
+  const labels = useMemo(
+    () => ({
+      sync: (state: SheetSyncState) =>
+        (!state.offline &&
+          unconfirmedSyncWords(state.failed ?? 0, unconfirmed, state.refused ?? 0)) ||
+        sheetLabels().sync(state),
+    }),
+    [unconfirmed],
+  );
   if (!collection)
     return (
       <EmptyState
@@ -268,6 +284,7 @@ function Rows({
             : undefined
         }
         sync={{ ...store.pending.sync(false), failed: store.unsettledCount }}
+        labels={labels}
         onRetry={() => void store.retry()}
         onDismissRefused={() => store.pending.dismissAll()}
       />

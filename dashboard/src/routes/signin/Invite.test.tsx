@@ -17,6 +17,7 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, needSession, Store, sessionRestored } from "~/protocol/index.ts";
 import { parseLink } from "./link.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -34,7 +35,8 @@ interface Sent {
   body: unknown;
 }
 
-type Answer = { status: number; body: unknown };
+/** One route's answer; `gateway` for one something in front of the engine wrote, without its mark. */
+type Answer = { status: number; body: unknown; gateway?: boolean };
 
 function engine(routes: Record<string, Answer | Answer[]>): Sent[] {
   const sent: Sent[] = [];
@@ -54,11 +56,13 @@ function engine(routes: Record<string, Answer | Answer[]>): Sent[] {
       });
       const queue = queues.get(`${method} ${url.pathname}`);
       const answer = queue && (queue.length > 1 ? queue.shift()! : queue[0]!);
-      if (!answer) return new Response(JSON.stringify({ error: "no_route" }), { status: 404 });
-      return new Response(JSON.stringify(answer.body), {
-        status: answer.status,
-        headers: { "Content-Type": "application/json" },
-      });
+      if (!answer) return engineJson({ error: "no_route" }, 404);
+      return answer.gateway
+        ? new Response(JSON.stringify(answer.body), {
+            status: answer.status,
+            headers: { "Content-Type": "application/json" },
+          })
+        : engineJson(answer.body, answer.status);
     }),
   );
   return sent;
@@ -252,6 +256,21 @@ describe("what the screen shows before anything is spent", () => {
       ),
     ).toBeDefined();
     expect(screen.queryByLabelText("Password")).toBeNull();
+  });
+
+  // SPENT ON THE ENGINE'S WORD ALONE ([RestError.unanswered]): a 410 something
+  // in front of it wrote says nothing of the invitation, and its sentence is
+  // not the engine's. Mutation: read the status alone, as the screen did, and
+  // the gateway's 410 says the invitation is spent, in the gateway's words.
+  test("a 410 something in front of the engine wrote is no spent invitation", async () => {
+    engine({ [`GET ${PATH}`]: { ...SPENT, gateway: true } });
+    await mount();
+    expect(
+      await screen.findByText(/^Something in front of the engine answered 410\./),
+    ).toBeDefined();
+    expect(screen.queryByText(/no longer valid/)).toBeNull();
+    // NOTHING WAS DECIDED ABOUT THE INVITATION, so it may be read again.
+    expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
   });
 
   // NOTHING WAS DECIDED about a link the engine could not read, so the screen
