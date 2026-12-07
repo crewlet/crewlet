@@ -1303,11 +1303,12 @@ export function Plan({
   async function claimed(step: AssistantPlanStep, act: OneShot, began: number): Promise<boolean> {
     // THE CHECK BEFORE A RUN TAKES NO CLAIM (planLease.ts): the run it lets start does.
     if (!isLeased(act)) return alive.current;
-    // A RUN A PRESS HERE TOOK is the plan's to say once a read sent after its
-    // claim came back, answered or refused, is drawn ([tookRun]); a claim
+    // A RUN A PRESS HERE TOOK is the plan's to say once a read sent after
+    // that press's claim came back, answered or refused, is drawn; a claim
     // handed back for a card no longer drawn leaves the press holding none.
+    // Only the press begun at `began` holds it ([tookRun]).
     const back = (held: boolean) => {
-      if (isFirstRun(act)) tookRun(plan.plan_id, step.id, held ? send() : null);
+      if (isFirstRun(act)) tookRun(plan.plan_id, step.id, began, held ? send() : null);
     };
     try {
       await call(
@@ -1458,12 +1459,12 @@ export function Plan({
     const held = waits(step) || sawMarkOn(plan.plan_id, step.id);
     // THE PRESS CLEARS THE STEP'S HOLD AND ITS CLAIM on the plan, held or
     // not, so this view may claim its act once more; a press on the step's
-    // first run takes it, the step's act until this view's claim is read
+    // first run takes it, the step's act until the press's own claim is read
     // ([takeRun]), and a card no longer drawn claims nothing.
     const run = isFirstRun(act);
-    const takes = run ? () => takeRun(plan.plan_id, step.id) : undefined;
+    const takes = run ? () => takeRun(plan.plan_id, step.id, began) : undefined;
     const taken = move("resume", step.id, takes).then(async (took) => {
-      if (took && !alive.current && run) tookRun(plan.plan_id, step.id, null);
+      if (took && !alive.current && run) tookRun(plan.plan_id, step.id, began, null);
       if (!took || !alive.current) return false;
       arm(plan.plan_id, { own: [step.id] });
       startedOver(plan.plan_id, step.id);

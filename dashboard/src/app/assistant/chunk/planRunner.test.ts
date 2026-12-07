@@ -255,20 +255,44 @@ test("a vendor step its check reads is checked before its browser run", () => {
 // nothing. Mutation: end it on a read drawn before its claim came back, or
 // keep it past one sent after, and this fails.
 test("a run a press here took stays its step's act until a read sent after its claim is drawn", () => {
-  takeRun("p", "s");
+  const press = nextSend();
+  takeRun("p", "s", press);
   expect(takingRun("p", "s")).toBe(true);
   sawDrawn("p", nextSend());
   expect(takingRun("p", "s")).toBe(true);
   const before = nextSend();
-  tookRun("p", "s", nextSend());
+  tookRun("p", "s", press, nextSend());
   sawDrawn("p", before);
   expect(takingRun("p", "s")).toBe(true);
   sawDrawn("p", nextSend());
   expect(takingRun("p", "s")).toBe(false);
-  tookRun("p", "t", nextSend());
+  tookRun("p", "t", nextSend(), nextSend());
   expect(takingRun("p", "t")).toBe(false);
-  takeRun("p", "s");
-  tookRun("p", "s", null);
+  const again = nextSend();
+  takeRun("p", "s", again);
+  tookRun("p", "s", again, null);
+  expect(takingRun("p", "s")).toBe(false);
+});
+
+// A RUN A PRESS HERE TOOK IS THAT PRESS'S: a claim of the run that comes back
+// for an earlier press, or for the runner's own act, answered or handed back,
+// neither ends nor forgets what a later press took, so a read drawn after it
+// leaves the run the step's act until the later press's own claim is back.
+// Mutation: let any claim of the step's run end it, and this fails.
+test("a run a later press took outlasts an earlier claim of it", () => {
+  const first = nextSend();
+  takeRun("p", "s", first);
+  const runner = nextSend();
+  const second = nextSend();
+  takeRun("p", "s", second);
+  tookRun("p", "s", first, nextSend());
+  tookRun("p", "s", runner, nextSend());
+  sawDrawn("p", nextSend());
+  expect(takingRun("p", "s")).toBe(true);
+  tookRun("p", "s", first, null);
+  expect(takingRun("p", "s")).toBe(true);
+  tookRun("p", "s", second, nextSend());
+  sawDrawn("p", nextSend());
   expect(takingRun("p", "s")).toBe(false);
 });
 

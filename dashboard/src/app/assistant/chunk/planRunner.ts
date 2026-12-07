@@ -500,9 +500,10 @@ interface Runs {
   checked: Set<string>;
   /**
    * The steps whose first run a press here took, by step: where in the send
-   * order its claim came back, Infinity while it is out ([takeRun]).
+   * order that press began, and where its claim came back, Infinity while it
+   * is out ([takeRun]).
    */
-  taking: Map<string, number>;
+  taking: Map<string, { began: number; until: number }>;
   /** Each step's press count as this view last saw it, null before the plan was first seen. */
   presses: Map<string, number> | null;
 }
@@ -797,27 +798,30 @@ export function checkedHere(plan: string, step: string): boolean {
 }
 
 /**
- * The engine took a press here on `step`'s first run: the press clears the
- * run's claim and this view's check of it ([arm]), and the claim this view
- * takes next is not drawn, so the run stays the step's act ([StepFacts]'s
- * `checkedNow`) until a read sent after that claim came back is drawn
- * ([tookRun], [sawDrawn]), which then says where the step stands.
+ * The engine took a press here on `step`'s first run, begun at `began` in the
+ * send order ([nextSend]): the press clears the run's claim and this view's
+ * check of it ([arm]), and the claim the press takes next is not drawn, so
+ * the run stays the step's act ([StepFacts]'s `checkedNow`) until a read sent
+ * after that claim came back is drawn ([tookRun], [sawDrawn]), which then
+ * says where the step stands. A later press's takes the place of an earlier.
  */
-export function takeRun(plan: string, step: string): void {
-  runsOf(plan).taking.set(step, Infinity);
+export function takeRun(plan: string, step: string, began: number): void {
+  runsOf(plan).taking.set(step, { began, until: Infinity });
   changed();
 }
 
 /**
- * This view's claim of a run a press here took ([takeRun]) came back, answered
- * or refused, at `at` in the send order ([nextSend]); null forgets the press's
- * hold, the claim never made.
+ * The claim of the press begun at `began` that took `step`'s run ([takeRun])
+ * came back, answered or refused, at `at` in the send order; null forgets the
+ * run it took, which no claim of the press holds: none was made, or one was
+ * handed back for a card no longer drawn. Any other claim of the run, an
+ * earlier press's or the runner's own, leaves alone what the press took.
  */
-export function tookRun(plan: string, step: string, at: number | null): void {
+export function tookRun(plan: string, step: string, began: number, at: number | null): void {
   const r = plans.get(plan);
-  if (!r?.taking.has(step)) return;
+  if (r?.taking.get(step)?.began !== began) return;
   if (at === null) r.taking.delete(step);
-  else r.taking.set(step, at);
+  else r.taking.set(step, { began, until: at });
   changed();
 }
 
@@ -835,7 +839,7 @@ export function sawDrawn(plan: string, at: number): void {
   const r = plans.get(plan);
   if (!r) return;
   let read = false;
-  for (const [step, from] of r.taking) if (from < at) read = r.taking.delete(step) || read;
+  for (const [step, { until }] of r.taking) if (until < at) read = r.taking.delete(step) || read;
   if (read) changed();
 }
 
