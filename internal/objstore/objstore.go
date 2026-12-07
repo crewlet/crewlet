@@ -83,10 +83,12 @@
 // # The company's storage limit
 //
 // ADR-0199. Whatever runs the engine may hold the company's files to one byte
-// limit, and every put through a [Store] is held to it before a byte moves
-// ([Room]): refused as a [*Full] past it, since a store need not hold a quota
-// of its own. What is used is counted from the rows that name objects
-// ([StoredBytes]), never by listing the store.
+// limit, and every put through a [Store] takes its room as its bytes move
+// ([Room]), under the room's lock so puts at once never share the last of it:
+// refused as a [*Full] past it, since a store need not hold a quota of its
+// own. What is used is counted from the rows that name objects
+// ([StoredBytes]), never by listing the store, plus what reservations hold.
+// Bytes a reservation already holds go through [Store.Unlimited].
 //
 // # The inventory is the estate
 //

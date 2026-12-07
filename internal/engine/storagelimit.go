@@ -5,16 +5,19 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 )
 
 // THE COMPANY'S STORAGE LIMIT (coord.OperatorLimits.MaxStorageBytes), held by
-// every node's object store before a put ([objstore.Room]) against the fleet's
-// last count of the rows that name the company's files, which one data node
-// takes on a duty ([storageCountDuty]), and the bytes this node put since that
-// count read the rows. A company may pass its limit by what the other nodes
-// store within one count, never by more.
+// every node's object store as bytes move ([objstore.Room]) against the
+// fleet's last count of the rows that name the company's files, which one data
+// node takes on a duty ([storageCountDuty]), the bytes this node stored since
+// that count read the rows or is storing now, and the upload reservation
+// ledger's holds. A company may pass its limit by what other nodes store or
+// reserve unseen, never by more (ADR-0199).
 
 // storageCountDuty is the fleet singleton that counts the company's files.
 const storageCountDuty = "storage-count"
@@ -30,21 +33,41 @@ const storageCountPoll = time.Minute
 // renewing it: three polls, the ratio every other singleton keeps.
 const storageCountTTL = 3 * storageCountPoll
 
-// storageRecords is what the limit is read from: the limits and the count.
+// storageRecords is what the limit is read from: the limits, the count and
+// the upload reservation ledger.
 type storageRecords interface {
 	coord.OperatorLimitsRecords
 	coord.StorageCounts
+	UploadLedger(ctx context.Context) ([]byte, uint64, error)
 }
 
-// storageRoom is this node's [objstore.Room].
+// storageRoom is this node's [objstore.Room]: what it knows the company uses,
+// under mu, so a check and the bytes it lets through are one step.
 type storageRoom struct {
 	records storageRecords
 	now     func() time.Time
 
-	// mu guards took: each put this node made, newest last, until a count
-	// that read the rows after it.
-	mu   sync.Mutex
-	took []tookBytes
+	mu sync.Mutex
+
+	// limited is whether the last read of the limits found one. With none,
+	// nothing is kept: a put is counted only while a limit can need it.
+	limited bool
+
+	// count is the newest count read, and took each put this node stored
+	// (or bytes it named out of a reservation) since that count read the
+	// rows, oldest first, summing to tookBytes.
+	count     coord.StorageCount
+	took      []tookBytes
+	tookBytes int64
+
+	// taking is what open holds have taken and not yet ended.
+	taking int64
+
+	// reserved is the upload ledger's live holds at reservedRev, counted
+	// until reservedUntil, when the last of them lapses.
+	reservedRev   uint64
+	reserved      int64
+	reservedUntil time.Time
 }
 
 // tookBytes is one put: when it ended and how many bytes it stored.
@@ -53,50 +76,147 @@ type tookBytes struct {
 	n  int64
 }
 
-// Left is the limit less the last count, the backups where the limits count
-// them, and what this node stored since; false where no limit is set. Either
-// record unread is unknown, which refuses the put.
-func (r *storageRoom) Left(ctx context.Context) (int64, bool, error) {
+// Hold reads the limit, the last count and the reservation ledger, and opens
+// a hold against them; nil where no limit is set. Any of them unread is
+// unknown, which refuses the bytes.
+func (r *storageRoom) Hold(ctx context.Context) (objstore.Hold, error) {
 	limits, found, err := r.records.OperatorLimits(ctx)
 	if err != nil {
-		return 0, false, err
+		return nil, err
 	}
 	if !found || limits.MaxStorageBytes == nil {
-		return 0, false, nil
+		r.mu.Lock()
+		r.limited, r.took, r.tookBytes = false, nil, 0
+		r.mu.Unlock()
+		return nil, nil
 	}
 	count, _, err := r.records.StorageCount(ctx)
 	if err != nil {
-		return 0, false, err
+		return nil, err
 	}
-	used := count.Bytes + r.since(count.CountedAt)
-	if limits.StorageCountsBackups {
-		used += count.BackupBytes
+	raw, rev, err := r.records.UploadLedger(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return *limits.MaxStorageBytes - used, true, nil
-}
-
-// Took records a put this node made.
-func (r *storageRoom) Took(n int64) {
+	reserved, until, err := artifactupload.Reserved(raw, r.now())
+	if err != nil {
+		return nil, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.took = append(r.took, tookBytes{at: r.now(), n: n})
+	r.limited = true
+	r.counted(count)
+	r.reserve(rev, reserved, until)
+	return &storageHold{room: r, limit: *limits.MaxStorageBytes, backups: limits.StorageCountsBackups}, nil
 }
 
-// since is what this node stored after counted, letting go of every put the
-// count already read.
-func (r *storageRoom) since(counted time.Time) int64 {
+// Reserved keeps the newest ledger this node read or wrote.
+func (r *storageRoom) Reserved(revision uint64, bytes int64, until time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.reserve(revision, bytes, until)
+}
+
+// Named counts bytes a record named out of a reservation, as a put's.
+func (r *storageRoom) Named(n int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.add(n)
+}
+
+// counted takes c where it read the rows later than the count held, letting
+// go of every put it read. Under mu.
+func (r *storageRoom) counted(c coord.StorageCount) {
+	if !c.CountedAt.After(r.count.CountedAt) {
+		return
+	}
+	r.count = c
 	kept := r.took[:0]
 	var n int64
 	for _, t := range r.took {
-		if t.at.After(counted) {
+		if t.at.After(c.CountedAt) {
 			kept = append(kept, t)
 			n += t.n
 		}
 	}
-	r.took = kept
+	r.took, r.tookBytes = kept, n
+}
+
+// reserve takes a ledger read or written at revision unless a later one is
+// held. Under mu.
+func (r *storageRoom) reserve(revision uint64, bytes int64, until time.Time) {
+	if revision < r.reservedRev {
+		return
+	}
+	r.reservedRev, r.reserved, r.reservedUntil = revision, bytes, until
+}
+
+// add counts n stored bytes until a count names them, where a limit holds.
+// Under mu.
+func (r *storageRoom) add(n int64) {
+	if !r.limited || n <= 0 {
+		return
+	}
+	r.took = append(r.took, tookBytes{at: r.now(), n: n})
+	r.tookBytes += n
+}
+
+// used is everything this node knows the company holds or is storing. Under
+// mu.
+func (r *storageRoom) used(backups bool) int64 {
+	n := r.count.Bytes + r.tookBytes + r.taking
+	if backups {
+		n += r.count.BackupBytes
+	}
+	if r.now().Before(r.reservedUntil) {
+		n += r.reserved
+	}
 	return n
+}
+
+// storageHold is one writer's [objstore.Hold] against its room.
+type storageHold struct {
+	room    *storageRoom
+	limit   int64
+	backups bool
+
+	// n is what the hold has taken, under room.mu.
+	n int64
+}
+
+// Take holds n more bytes where they fit under the limit beside everything
+// else this node knows is used, the company at the limit refused even for
+// none.
+func (h *storageHold) Take(n int64) bool {
+	r := h.room
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	left := h.limit - r.used(h.backups)
+	if left <= 0 || n > left {
+		return false
+	}
+	r.taking += n
+	h.n += n
+	return true
+}
+
+// Stored counts what the hold took as stored.
+func (h *storageHold) Stored() {
+	r := h.room
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.taking -= h.n
+	r.add(h.n)
+	h.n = 0
+}
+
+// Release gives back what the hold took.
+func (h *storageHold) Release() {
+	r := h.room
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.taking -= h.n
+	h.n = 0
 }
 
 // startStorageCount starts the count's duty over refs, beside the collector:

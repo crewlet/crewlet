@@ -4,11 +4,17 @@
 - **Authority:** `internal/objstore`
 - **Enforced-by:**
   - `internal/objstore.TestAPutPastTheStorageLimitIsRefusedAsAFullStore`
+  - `internal/objstore.TestPutsAtOnceStoreNoMoreThanIsLeft`
   - `internal/objstore.TestBytesThatSkipThePutAreHeldToTheStorageLimit`
   - `internal/objstore/references.TestTheStorageCountRunsOnTheReplicatedSchema`
   - `internal/engine.TestAStoreIsHeldToTheCompanysStorageLimit`
+  - `internal/engine.TestPutsAtOnceOnOneNodeStoreNoMoreThanTheLimit`
+  - `internal/engine.TestANodeKeepsNothingWhileNoLimitIsSet`
+  - `internal/engine.TestAnUploadsReservationCountsAgainstTheLimit`
   - `internal/engine.TestACountRecordsTheFilesAndTheBackups`
   - `internal/artifactupload.TestAnIntentPastTheStorageLimitIsRefusedAsAFullStore`
+  - `internal/artifactupload.TestIntentsAtOnceReserveNoMoreThanTheLimitLeaves`
+  - `internal/artifactupload.TestAnUploadsBytesAreCountedOnceFromIntentToVersion`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -22,17 +28,32 @@ it at write time, against a count of its own rows.**
   reference tables take (`internal/objstore/references`), each object once.
   With `storage_counts_backups` set, the count adds each node's newest backup
   as its taker measured it. The count goes into the coordination store.
-- **Held at every put.** `objstore.Store` asks its `Room` before a byte moves.
-  The room is the limit, less the last count, less what this node has stored
-  since the count read the rows. A put at the limit is refused, and one that
-  would pass it is cut at the byte past it. Either way it is refused as a
-  `*Full`, so every surface answers it as it answers a store with no room.
-  Bytes that never pass through the store's put (an artifact's presigned
-  upload) are checked at the intent, before any key is minted.
-- **Unknown refuses.** A limit or a count that cannot be read refuses the put
-  as unanswered.
+- **Taken as the bytes move.** Each node's room is the limit less the last
+  count, the bytes it stored since the count read the rows, the bytes its
+  puts are storing now, and the upload reservation ledger's live holds
+  (ADR-0036). `objstore.Store` takes each read of a put from the room under
+  the room's lock, so two puts never both take the last of it: a put at the
+  limit is refused before a byte moves, one that would pass it at the byte
+  past it, and either way as a `*Full`, so every surface answers it as it
+  answers a store with no room. A refused put gives back what it took; a
+  stored one counts at its size.
+- **Reserved bytes are held once.** An upload intent, and a publish's own
+  objects, take their room on the node before the ledger hold standing for
+  them is written, and give it back once the write is told to the room. The
+  room then counts the hold, so the engine's put of those bytes is not held
+  again, and bytes a presigned put brings are held from the intent. A record
+  that names reserved bytes counts them as stored on its node before the hold
+  lets them go.
+- **Nothing is kept without a limit.** A node with no limit set counts no
+  put, so the default costs no memory.
+- **Unknown refuses.** A limit, count or ledger that cannot be read refuses
+  the put as unanswered.
 
-A lowered limit deletes nothing. A backup is never refused by the limit.
+A company may pass its limit only by what other nodes store or reserve
+without this node seeing it: their puts since the last count, the holds
+written since this node last read the ledger, and what any node stored
+before the limit was set, until the next count. A lowered limit deletes
+nothing. A backup is never refused by the limit.
 
 ## Why the obvious alternative is wrong
 
@@ -42,15 +63,22 @@ after the bytes have moved, and from a party the engine cannot word for a
 person.
 
 **Listing the store** to measure it costs a full listing per measurement. It
-also counts what no row names: uploads in flight and objects the collector
-will delete. Those bytes are not the company's, so the company would be
-refused for them. The rows are what the company holds, and the engine
-already reads them for every audit.
+also counts what nothing names or holds: objects the collector will delete,
+and abandoned uploads past their hold. Those bytes are not the company's, so
+the company would be refused for them. The rows and the reservations are
+what the company holds, and the engine already reads both.
 
 **Counting at every put** would read every reference table on every write,
 from nodes that hold no estate at all. One count a minute, plus each node's
 own puts since, bounds the overshoot to what other nodes store between two
 counts.
+
+**Checking the room once before a put** lets every put that starts while
+room is left pass it: eight puts at once against room for one store eight.
+
+**A node-local hold for an intent until its finalize** stays on the node that
+took the intent, while the finalize may run on another, so the hold would
+outlive its bytes there. The reservation ledger is the company's already.
 
 ## What this does not decide
 

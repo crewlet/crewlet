@@ -5,21 +5,70 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
-// Room is how many more bytes the company may store under the storage limit
-// whatever runs the engine sets. HELD AT WRITE TIME, here, because a store
-// may keep no quota of its own (an S3-compatible bucket with none), and every
-// write of the company's files passes through [Store].
+// Room is the company's storage limit as this node holds it (ADR-0199). HELD
+// AT WRITE TIME, here, because a store may keep no quota of its own (an
+// S3-compatible bucket with none), and every write of the company's files
+// passes through [Store].
 type Room interface {
-	// Left answers the bytes left under the limit, at or below zero once it
-	// is reached, and false where no limit holds. An error is unknown, and
-	// refuses the put rather than letting it past.
-	Left(ctx context.Context) (int64, bool, error)
+	// Hold opens a hold for bytes about to move, nil where no limit holds.
+	// An error is unknown, and refuses the bytes rather than letting them
+	// past.
+	Hold(ctx context.Context) (Hold, error)
 
-	// Took tells it a put stored n bytes, which count until a count of the
-	// rows names them.
-	Took(n int64)
+	// Reserved tells the room the upload reservation ledger as it was read
+	// or written at revision: its live holds' bytes, until the last of them
+	// lapses. The newest revision stands.
+	Reserved(revision uint64, bytes int64, until time.Time)
+
+	// Named counts n bytes a record named out of a reservation: stored, they
+	// count until a count of the rows names them.
+	Named(n int64)
+}
+
+// Hold is room taken for bytes on their way into the store. TAKEN UNDER THE
+// ROOM'S LOCK as the bytes move, so two writers cannot both take the last of
+// it; ended once, by whichever of Stored and Release comes first.
+type Hold interface {
+	// Take holds n more bytes, false (taking nothing) where the company is
+	// at its limit or n would pass it.
+	Take(n int64) bool
+
+	// Stored ends the hold with what it took stored, which counts until a
+	// count of the rows names it.
+	Stored()
+
+	// Release ends the hold with nothing it took stored.
+	Release()
+}
+
+// Held is a [Hold] as a writer uses it. The zero Held is no limit, which
+// takes anything.
+type Held struct{ h Hold }
+
+// Take holds n more bytes, refused as a [*Full] where they would pass the
+// limit, or where the company is at it.
+func (h Held) Take(n int64) error {
+	if h.h == nil || h.h.Take(n) {
+		return nil
+	}
+	return limitFull()
+}
+
+// Stored ends the hold with what it took stored.
+func (h Held) Stored() {
+	if h.h != nil {
+		h.h.Stored()
+	}
+}
+
+// Release ends the hold with nothing it took stored; after Stored, nothing.
+func (h Held) Release() {
+	if h.h != nil {
+		h.h.Release()
+	}
 }
 
 // ErrStorageLimit is a put refused because the company's files reached their
@@ -32,28 +81,50 @@ var ErrStorageLimit = errors.New("objstore: the company's files reached their st
 const storageLimitRemedy = "an administrator deletes files or whatever runs the engine raises the " +
 	"company's storage limit"
 
-// limitFull is the refusal of a put past the storage limit.
+// limitFull is the refusal of bytes past the storage limit.
 func limitFull() *Full { return &Full{Remedy: storageLimitRemedy, Err: ErrStorageLimit} }
 
 // LimitRoom holds every later put to r. Set once, as the node builds its
-// store and before any put.
+// store and before any put or [Store.Unlimited].
 func (s *Store) LimitRoom(r Room) { s.room = r }
 
-// Fits refuses n more bytes past the storage limit, as a [*Full]: for bytes
-// that reach the store without passing through [Store.Put] (a presigned put),
-// asked before the client is handed the address.
-func (s *Store) Fits(ctx context.Context, n int64) error {
+// Hold opens a hold on the storage limit for bytes that reach the store
+// without passing through its put: an upload intent's, taken before its
+// reservation is written and released once the room counts the reservation.
+func (s *Store) Hold(ctx context.Context) (Held, error) {
 	if s.room == nil {
-		return nil
+		return Held{}, nil
 	}
-	left, capped, err := s.room.Left(ctx)
-	switch {
-	case err != nil:
-		return fmt.Errorf("objstore: read the storage limit: %w: %w", ErrUnanswered, err)
-	case capped && (left <= 0 || n > left):
-		return limitFull()
+	h, err := s.room.Hold(ctx)
+	if err != nil {
+		return Held{}, fmt.Errorf("objstore: read the storage limit: %w: %w", ErrUnanswered, err)
 	}
-	return nil
+	return Held{h: h}, nil
+}
+
+// Reserved tells the storage limit what the upload reservation ledger holds
+// ([Room.Reserved]).
+func (s *Store) Reserved(revision uint64, bytes int64, until time.Time) {
+	if s.room != nil {
+		s.room.Reserved(revision, bytes, until)
+	}
+}
+
+// Named tells the storage limit that a record named n bytes a reservation
+// held ([Room.Named]).
+func (s *Store) Named(n int64) {
+	if s.room != nil {
+		s.room.Named(n)
+	}
+}
+
+// Unlimited is this store with its puts held to no storage limit, for bytes
+// the limit already holds (ADR-0199): an upload's, which its reservation
+// holds.
+func (s *Store) Unlimited() *Store {
+	u := *s
+	u.room = nil
+	return &u
 }
 
 // StoredBytes is the statement answering how many bytes the objects tables

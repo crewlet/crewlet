@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -683,20 +684,168 @@ func TestAnIntentPastTheStorageLimitIsRefusedAsAFullStore(t *testing.T) {
 	t.Parallel()
 	for _, presign := range []bool{false, true} {
 		h := newHarness(t, options{presign: presign})
-		h.objects.LimitRoom(&limitedRoom{left: 3})
+		room := &countingRoom{limit: 3}
+		h.objects.LimitRoom(room)
 		_, err := h.svc.Intend(t.Context(), h.person("ada", ""), artifacts.ID{},
 			declare(map[string]string{"index.html": page}))
 		if !errors.Is(err, objstore.ErrStorageLimit) || !errors.Is(err, objstore.ErrFull) {
 			t.Errorf("presign=%v: an intent past the limit answered %v, want a full store", presign, err)
 		}
-		if held := h.held(); held != 0 {
-			t.Errorf("presign=%v: a refused intent left %d bytes reserved", presign, held)
+		if held := h.held(); held != 0 || room.counted() != 0 {
+			t.Errorf("presign=%v: a refused intent left %d bytes reserved, %d counted", presign, held,
+				room.counted())
 		}
 	}
 }
 
-// limitedRoom is a storage limit with left bytes under it.
-type limitedRoom struct{ left int64 }
+// INTENTS AT ONCE RESERVE NO MORE THAN THE LIMIT LEAVES: each takes its room
+// on the node before its hold is written, and the room counts the hold once
+// the write is told to it, so of eight intents with room for two, two hold.
+//
+// Mutation: check the room without taking it, and every intent is held.
+func TestIntentsAtOnceReserveNoMoreThanTheLimitLeaves(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, options{})
+	size := int64(len(page))
+	room := &countingRoom{limit: 2*size + size/2}
+	h.objects.LimitRoom(room)
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		held int64
+	)
+	start := make(chan struct{})
+	for i := range 8 {
+		wg.Go(func() {
+			<-start
+			_, err := h.svc.Intend(t.Context(), h.person(fmt.Sprintf("p%d", i), ""), artifacts.ID{},
+				declare(map[string]string{"index.html": page}))
+			switch {
+			case err == nil:
+				mu.Lock()
+				held++
+				mu.Unlock()
+			case !errors.Is(err, objstore.ErrStorageLimit):
+				t.Errorf("an intent past the limit = %v, want a full store", err)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	if held != 2 || h.held() != 2*size || room.counted() != 2*size {
+		t.Errorf("%d intents held, the ledger holds %d bytes and the room counts %d; want two of %d bytes",
+			held, h.held(), room.counted(), size)
+	}
+}
 
-func (r *limitedRoom) Left(context.Context) (int64, bool, error) { return r.left, true, nil }
-func (*limitedRoom) Took(int64)                                  {}
+// AN UPLOAD'S BYTES ARE COUNTED ONCE FROM INTENT TO VERSION: its reservation
+// holds them, so the engine's put of them is not held again (an upload filling
+// the limit exactly is stored), and the version that names them hands them to
+// the room as named before the hold lets them go.
+//
+// Mutation: put a held upload through the limited store, or release a hold
+// without naming its bytes, and a step here names it.
+func TestAnUploadsBytesAreCountedOnceFromIntentToVersion(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, options{})
+	room := &countingRoom{limit: int64(len(page))}
+	h.objects.LimitRoom(room)
+	c := h.person("ada", "")
+	files := map[string]string{"index.html": page}
+	h.upload(c, artifacts.ID{}, files)
+	if got := room.counted(); got != int64(len(page)) {
+		t.Errorf("the room counts %d bytes for a %d-byte upload", got, len(page))
+	}
+	if _, err := h.svc.Intend(t.Context(), c, artifacts.ID{}, declare(map[string]string{"a.html": "x"})); !errors.Is(err, objstore.ErrStorageLimit) {
+		t.Errorf("an intent beside an upload filling the limit = %v, want a full store", err)
+	}
+
+	h = newHarness(t, options{})
+	room = &countingRoom{limit: 1 << 20}
+	h.objects.LimitRoom(room)
+	published := h.create(c, files)
+	var versioned int64
+	stored := h.stored()
+	for _, e := range h.version(published.Artifact, published.Number).Manifest.Files {
+		versioned += stored[e.Object.Key]
+	}
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if room.named != versioned || room.reserved != 0 || room.taking != 0 {
+		t.Errorf("after the version the room counts %d named, %d reserved, %d taking; want the %d bytes "+
+			"it names, named", room.named, room.reserved, room.taking, versioned)
+	}
+}
+
+// countingRoom is a storage limit of limit bytes on one node with no count:
+// what its holds take, the newest ledger told to it, and what records named
+// (or puts stored), every one counted against the limit.
+type countingRoom struct {
+	limit int64
+
+	mu       sync.Mutex
+	taking   int64
+	named    int64
+	reserved int64
+	rev      uint64
+}
+
+// counted is everything the room counts against its limit.
+func (r *countingRoom) counted() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.taking + r.named + r.reserved
+}
+
+func (r *countingRoom) Hold(context.Context) (objstore.Hold, error) {
+	return &countingHold{room: r}, nil
+}
+
+func (r *countingRoom) Reserved(rev uint64, bytes int64, _ time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if rev >= r.rev {
+		r.rev, r.reserved = rev, bytes
+	}
+}
+
+func (r *countingRoom) Named(n int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.named += n
+}
+
+// countingHold takes from its room.
+type countingHold struct {
+	room *countingRoom
+	n    int64
+}
+
+func (h *countingHold) Take(n int64) bool {
+	r := h.room
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if left := r.limit - r.taking - r.named - r.reserved; left <= 0 || n > left {
+		return false
+	}
+	r.taking += n
+	h.n += n
+	return true
+}
+
+func (h *countingHold) Stored() {
+	r := h.room
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.taking -= h.n
+	r.named += h.n
+	h.n = 0
+}
+
+func (h *countingHold) Release() {
+	r := h.room
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.taking -= h.n
+	h.n = 0
+}

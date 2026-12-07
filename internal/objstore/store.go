@@ -28,7 +28,7 @@ type Store struct {
 	stall time.Duration
 
 	// room holds every put to the storage limit, nil where none is set
-	// ([Store.LimitRoom]).
+	// ([Store.LimitRoom], [Store.Unlimited]).
 	room Room
 }
 
@@ -92,26 +92,20 @@ func (s *Store) put(ctx context.Context, key Key, r io.Reader, limit int64, m Pu
 	if limit < 0 {
 		return Object{}, fmt.Errorf("objstore: a put limited to %d bytes", limit)
 	}
-	// THE STORAGE LIMIT BEFORE A BYTE MOVES, and as the bytes move: a put
-	// that would pass it is cut at the byte past it, and refused as a full
-	// store is, since nobody uploading can make the room.
-	held := false
-	if s.room != nil {
-		left, capped, err := s.room.Left(ctx)
-		switch {
-		case err != nil:
-			return Object{}, fmt.Errorf("objstore: read the storage limit: %w: %w", ErrUnanswered, err)
-		case capped && left <= 0:
-			return Object{}, fmt.Errorf("objstore: store the object: %w", limitFull())
-		case capped && left < limit:
-			limit, held = left, true
-		}
+	// THE STORAGE LIMIT, taken as the bytes move: refused at it before a
+	// byte does, and cut at the byte past it, as a full store is, since
+	// nobody uploading can make the room. A failed put stored nothing.
+	held, err := s.Hold(ctx)
+	if err != nil {
+		return Object{}, err
 	}
-	in := &metered{ctx: ctx, r: r, limit: limit, digest: sha256.New()}
-	err := s.backend.Put(ctx, key.Name(), in, m)
+	defer held.Release()
+	if err = held.Take(0); err != nil {
+		return Object{}, fmt.Errorf("objstore: store the object: %w", err)
+	}
+	in := &metered{ctx: ctx, r: r, limit: limit, digest: sha256.New(), held: held}
+	err = s.backend.Put(ctx, key.Name(), in, m)
 	switch {
-	case held && errors.Is(in.err, ErrTooLarge):
-		return Object{}, fmt.Errorf("objstore: store the object: %w", limitFull())
 	case in.err != nil:
 		return Object{}, in.err
 	case err != nil && ctx.Err() != nil:
@@ -128,19 +122,18 @@ func (s *Store) put(ctx context.Context, key Key, r io.Reader, limit int64, m Pu
 		return Object{}, fmt.Errorf("objstore: the backend stored %s after %d bytes, "+
 			"before the content ended", key, in.n)
 	}
-	if s.room != nil {
-		s.room.Took(in.n)
-	}
+	held.Stored()
 	return Object{Key: key, Hash: Hash(hex.EncodeToString(in.digest.Sum(nil))), Size: in.n}, nil
 }
 
-// metered is a put's reader: counted, hashed, held to its limit and to its
-// context, every failure recorded so [Store.Put] answers it.
+// metered is a put's reader: counted, hashed, held to its limit, the storage
+// limit and its context, every failure recorded so [Store.Put] answers it.
 type metered struct {
 	ctx    context.Context
 	r      io.Reader
 	limit  int64
 	digest hash.Hash
+	held   Held
 
 	n     int64
 	ended bool
@@ -162,6 +155,12 @@ func (m *metered) Read(p []byte) (int, error) {
 	if m.n+int64(n) > m.limit {
 		m.err = fmt.Errorf("%w (%d bytes)", ErrTooLarge, m.limit)
 		return 0, m.err
+	}
+	if n > 0 {
+		if full := m.held.Take(int64(n)); full != nil {
+			m.err = fmt.Errorf("objstore: store the object: %w", full)
+			return 0, m.err
+		}
 	}
 	m.n += int64(n)
 	_, _ = m.digest.Write(p[:n])

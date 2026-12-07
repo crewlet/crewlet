@@ -146,12 +146,6 @@ func (s *Service) intend(ctx context.Context, c artifactsdomain.Call, id artifac
 			Key: s.objects.Mint(), Transport: t, State: filePending,
 		})
 	}
-	// THE STORAGE LIMIT BEFORE A BYTE MOVES: a presigned put never passes
-	// through the store's own check, and a streamed one would be cut short.
-	if err := s.objects.Fits(ctx, total); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
-		giveBack()
-		return artifacts.UploadIntent{}, err
-	}
 	h := hold{
 		Upload: upload, Principal: principal, Bytes: total, Expires: r.Expires, Direct: direct,
 		// THE LAST BYTE CAN LAND a transfer's pace after the window closes:
@@ -167,7 +161,7 @@ func (s *Service) intend(ctx context.Context, c artifactsdomain.Call, id artifac
 		// NOTHING MOVED UNDER THE HOLD: with no record written it goes again,
 		// and an intent that lost to an identical one keeps the hold that one
 		// answers for, and answers it.
-		s.release(ctx, r.ID)
+		s.release(ctx, r.ID, 0)
 		giveBack()
 		if err != nil {
 			return artifacts.UploadIntent{}, err
