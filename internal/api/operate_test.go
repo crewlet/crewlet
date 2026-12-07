@@ -868,3 +868,34 @@ func TestOperateKeepsTheStorageLimitAWriteLeavesOut(t *testing.T) {
 		t.Errorf("the lifting write's audit says %+v, want 1 GiB before and none after", last)
 	}
 }
+
+// A STORAGE LIMIT NAMED IN ANOTHER CASE IS THE LIMIT, set and lifted alike:
+// the body decodes keys without regard to case, so a key it took is never
+// read as left out and the old limit kept.
+//
+// Mutation: probe for the exact key alone, and the upper-case write answers
+// 200 with the old limit standing.
+func TestOperateReadsTheStorageLimitInAnyCase(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	var answered string
+	write := func(body string) api.OperateLimits {
+		t.Helper()
+		got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits", body)
+		var l api.OperateLimits
+		if got.status != http.StatusOK || json.Unmarshal([]byte(got.body), &l) != nil {
+			t.Fatalf("%s answered %d: %s", body, got.status, got.body)
+		}
+		answered = got.body
+		return l
+	}
+	first := write(`{"max_storage_bytes": 1000, "version": 0}`)
+	second := write(`{"MAX_STORAGE_BYTES": 2000, "version": ` + strconv.FormatUint(first.Version, 10) + `}`)
+	if second.MaxStorageBytes == nil || *second.MaxStorageBytes != 2000 {
+		t.Fatalf("an upper-case limit of 2000 was not taken: the write answered %s", answered)
+	}
+	third := write(`{"Max_Storage_Bytes": null, "version": ` + strconv.FormatUint(second.Version, 10) + `}`)
+	if third.MaxStorageBytes != nil {
+		t.Errorf("a mixed-case null was not taken: the write answered %s", answered)
+	}
+}

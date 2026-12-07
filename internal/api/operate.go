@@ -684,14 +684,20 @@ func (a *App) serveOperateSetLimits(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, operateLimitsOf(stored, a.storageCount(r)))
 }
 
-// named reports whether a limits write names member, null included.
+// named reports whether a limits write names member, null included, matching
+// keys without regard to case as encoding/json does, so a key the decode
+// took is never read as left out.
 func named(raw []byte, member string) bool {
 	var members map[string]json.RawMessage
 	if json.Unmarshal(raw, &members) != nil {
 		return false
 	}
-	_, ok := members[member]
-	return ok
+	for k := range members {
+		if strings.EqualFold(k, member) {
+			return true
+		}
+	}
+	return false
 }
 
 // limitsSet is the limits as the audit records them.
