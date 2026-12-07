@@ -120,14 +120,17 @@ import {
   nextSend,
   noteAnswered,
   noteBusy,
+  noteBack,
   noteChecked,
   noteFailed,
+  noteOut,
   notePresses,
   noteReread,
   noteSaved,
   noteStopped,
   noteWatching,
   onRunner,
+  outOn,
   mayRun,
   onRevision,
   PREPARE_AGAIN,
@@ -1206,10 +1209,12 @@ export function Plan({
       }
       if (!answer) refused = refusalWords(err);
     }
+    // THE CHECK IS BACK, its act out no longer ([noteOut]).
+    noteBack(plan.plan_id, step.id, began);
     if (!alive.current) return;
     setLocal((was) => (was?.step === step.id ? null : was));
     if (answer) void take(answer, at, true);
-    noteChecked(plan.plan_id, step.id, answer);
+    noteChecked(plan.plan_id, step.id, began, answer);
     if (refused !== null) noteFailed(plan.plan_id, step.id, leaseRound(act), began, refused);
   }
 
@@ -1287,12 +1292,16 @@ export function Plan({
    * did, and the act's own run is drawn as it goes, so a first run it claims
    * is taken as a press's is ([takeRun]), never turned back to its check by
    * a gap running out meanwhile. The act begins with the claim, which takes
-   * its place in the send order.
+   * its place in the send order, and is out until the claim, or the check
+   * the act is, comes back ([noteOut]).
    */
   async function leased(step: AssistantPlanStep, act: OneShot) {
     const began = send();
     if (isFirstRun(act)) takeRun(plan.plan_id, step.id, began);
-    if (await claimed(step, act, began)) runAct(step, act, began);
+    noteOut(plan.plan_id, step.id, began);
+    const took = await claimed(step, act, began);
+    if (!took || isLeased(act)) noteBack(plan.plan_id, step.id, began);
+    if (took) runAct(step, act, began);
   }
 
   /**
@@ -1448,13 +1457,16 @@ export function Plan({
   }
 
   /**
-   * The person's Continue or Try again on a step the runner works: a step
-   * held for their press is told it was pressed, and acted on once the engine
-   * took it, since the engine starts no held step either. The act begins at
-   * the press, ahead of the plan drawn where it is not the step's act there.
+   * The person's `press` (Continue or Try again) on a step the runner works:
+   * a step held for their press is told it was pressed, and acted on once the
+   * engine took it, since the engine starts no held step either. The act
+   * begins at the press, ahead of the plan drawn where it is not the step's
+   * act there, and the press is out, drawn waiting, until the engine refused
+   * it or the act's claim, or the check the act is, came back ([noteOut]).
    */
-  function resume(step: AssistantPlanStep, act: OneShot) {
+  function resume(step: AssistantPlanStep, act: OneShot, press: string) {
     const began = send();
+    noteOut(plan.plan_id, step.id, began, press);
     const held = waits(step) || sawMarkOn(plan.plan_id, step.id);
     // THE PRESS CLEARS THE STEP'S HOLD AND ITS CLAIM on the plan, held or
     // not, so this view may claim its act once more; a press on the step's
@@ -1465,18 +1477,25 @@ export function Plan({
     const taken = move("resume", step.id, takes).then(async (took) => {
       if (took && !alive.current && run) tookRun(plan.plan_id, step.id, began, null);
       if (!took || !alive.current) return false;
-      arm(plan.plan_id, { own: [step.id] });
+      // ASKED FROM THE PRESS, so what its own act answers is its own ([arm]).
+      arm(plan.plan_id, { own: [step.id] }, began);
       startedOver(plan.plan_id, step.id);
       return (
-        claim(plan.plan_id, step.id, waits(step), leaseRound(act), needsPress(act)) &&
+        claim(plan.plan_id, step.id, waits(step), leaseRound(act), needsPress(act), began) &&
         (await claimed(step, act, began))
       );
     });
+    // THE PRESS IS BACK with its claim, or once the check it starts is
+    // ([checkFirst]), as its act starts, so no frame offers it in between.
+    const back = (ok: boolean): boolean => {
+      if (!ok || isLeased(act)) noteBack(plan.plan_id, step.id, began);
+      return ok;
+    };
     // A BROWSER STEP ASKS THE APP AT THE PRESS ITSELF ([inBrowser]), unless
     // the step is held: the engine starts no held step, so the app is asked
     // once the engine took the press.
-    if (act.kind === "browser" && !held) inBrowser(step, act, began, taken);
-    else void taken.then((ok) => ok && runAct(step, act, began));
+    if (act.kind === "browser" && !held) inBrowser(step, act, began, taken.then(back));
+    else void taken.then((ok) => back(ok) && runAct(step, act, began));
   }
 
   /**
@@ -1698,10 +1717,12 @@ export function Plan({
   }, [plan.plan_id, acting, readOnce]);
   // A ONE-SHOT ACTION RUNS ONCE, as its step becomes current after the
   // person's press, and again only at a press for that step; never while its
-  // run or its change is under way.
+  // run or its change is under way, nor while the claim of its act, or the
+  // check before its run, is out, whoever began it ([noteOut]).
   const idle =
     current !== undefined &&
     pressing === 0 &&
+    outOn(plan.plan_id, current.id) === undefined &&
     !running(current) &&
     lineOf(current) === undefined &&
     stateOf(current) !== "in_progress";
@@ -2046,6 +2067,13 @@ export function Plan({
         ? ({ kind: "browser", again: oneShot.after } as const)
         : oneShot;
     const elsewhere = tookElsewhere(s);
+    const label =
+      refused || undone || again !== oneShot
+        ? ASSISTANT_PLAN_LABEL_RETRY
+        : ASSISTANT_PLAN_LABEL_CONTINUE;
+    // ONE PRESS AT A TIME: one whose act's claim or check is out is drawn
+    // waiting, and takes no second press ([noteOut]).
+    const waiting = outOn(plan.plan_id, s.id)?.press;
     return {
       act,
       // A RUN'S SETTLING IS SAID IN ITS BLOCK, which says how it ended.
@@ -2063,37 +2091,35 @@ export function Plan({
       // A PRESS PICKS THE STEP UP where nothing is about to: a step held for
       // it, a key's save no press in this page view armed, a step another
       // view claimed, after a refusal, or a round that already ran it.
-      resume:
-        oneShot &&
-        again &&
-        idle &&
-        (elsewhere ||
-          refused ||
-          !mayRun(plan.plan_id, s.id, waits(s), leaseRound(oneShot), needsPress(oneShot)))
-          ? {
-              label:
-                refused || undone || again !== oneShot
-                  ? ASSISTANT_PLAN_LABEL_RETRY
-                  : ASSISTANT_PLAN_LABEL_CONTINUE,
-              press: () => resume(s, again),
-            }
+      resume: waiting
+        ? { label: waiting, press: null }
+        : oneShot &&
+            again &&
+            idle &&
+            (elsewhere ||
+              refused ||
+              !mayRun(plan.plan_id, s.id, waits(s), leaseRound(oneShot), needsPress(oneShot)))
+          ? { label, press: () => resume(s, again, label) }
           : undefined,
     };
   };
 
   /**
    * The Continue on change step `s` whose Prepare or Do it another tab or
-   * window of the person's took ([tookElsewhere]), as on a runner's step;
-   * undefined otherwise. A change draws no runner ([runnerOf]), so its own
-   * step says so, with Continue in place of its own press.
+   * window of the person's took ([tookElsewhere]), as on a runner's step, its
+   * press null while that press is out, drawn waiting in place of the step's
+   * own ([noteOut]); undefined otherwise. A change draws no runner
+   * ([runnerOf]), so its own step says so, with Continue in place of its own press.
    */
-  const elsewhereOf = (s: AssistantPlanStep): (() => void) | undefined =>
-    s.id === current?.id &&
-    (oneShot?.kind === "prepare" || oneShot?.kind === "fill") &&
-    idle &&
-    tookElsewhere(s)
-      ? () => resume(s, oneShot)
+  const elsewhereOf = (s: AssistantPlanStep): { press: (() => void) | null } | undefined => {
+    if (s.id !== current?.id || (oneShot?.kind !== "prepare" && oneShot?.kind !== "fill")) {
+      return undefined;
+    }
+    if (outOn(plan.plan_id, s.id)?.press) return { press: null };
+    return idle && tookElsewhere(s)
+      ? { press: () => resume(s, oneShot, ASSISTANT_PLAN_LABEL_CONTINUE) }
       : undefined;
+  };
 
   return (
     <Card
@@ -2549,8 +2575,11 @@ interface StepRunner {
   held: boolean;
   /** Why a revision after the person's choice holds it ([changedAfter]), undefined otherwise. */
   changed: string | undefined;
-  /** The person's press that picks the step up (Continue, Try again), where one is needed. */
-  resume: { label: string; press: () => void } | undefined;
+  /**
+   * The person's press that picks the step up (Continue, Try again), where
+   * one is needed: `press` null while it is out, drawn waiting ([noteOut]).
+   */
+  resume: { label: string; press: (() => void) | null } | undefined;
   /** Another tab or window of the person's took the step's act. */
   elsewhere: boolean;
 }
@@ -2655,8 +2684,11 @@ function StepBody({
   watchSaid: string | undefined;
   /** Its watch by its check ended at a refusal ([noteStopped]): Check now looks again. */
   watchEnded: boolean;
-  /** A change another tab or window of the person's took: the Continue that starts it here. */
-  elsewhere: (() => void) | undefined;
+  /**
+   * A change another tab or window of the person's took: the Continue that
+   * starts it here, `press` null while it is out, drawn waiting ([noteOut]).
+   */
+  elsewhere: { press: (() => void) | null } | undefined;
   act: StepActs;
 }): ReactNode {
   // EACH MODE DRAWS ITS OWN ACTIONS, and none before the person chooses.
@@ -2761,12 +2793,18 @@ function StepBody({
   switch (step.kind) {
     case "change": {
       // TAKEN IN ANOTHER TAB OR WINDOW, the step says so, and Continue starts
-      // it here in place of its own Prepare or Do it, as on a runner's step.
-      const taken = elsewhere && (
+      // it here in place of its own Prepare or Do it, as on a runner's step,
+      // drawn waiting, with nothing said of the other tab, while it is out.
+      const taken = elsewhere?.press && (
         <Caption tone="secondary">{takenElsewhere(ASSISTANT_PLAN_LABEL_CONTINUE)}</Caption>
       );
       const here = elsewhere && (
-        <Button size="small" variant="primary" onClick={elsewhere}>
+        <Button
+          size="small"
+          variant="primary"
+          loading={elsewhere.press === null}
+          onClick={elsewhere.press ?? undefined}
+        >
           {ASSISTANT_PLAN_LABEL_CONTINUE}
         </Button>
       );
@@ -2969,7 +3007,8 @@ function RunnerStep({
       <Button
         size="small"
         variant={runner.resume.label === ASSISTANT_PLAN_LABEL_CONTINUE ? "primary" : "secondary"}
-        onClick={runner.resume.press}
+        loading={runner.resume.press === null}
+        onClick={runner.resume.press ?? undefined}
       >
         {runner.resume.label}
       </Button>
@@ -3060,7 +3099,7 @@ function RunnerStep({
       )}
       {runner.busy && <Caption tone="secondary">{runner.busy}</Caption>}
       {/* TAKEN IN ANOTHER TAB OR WINDOW, it names the press below, whichever it is. */}
-      {runner.elsewhere && runner.resume && !runner.refused && (
+      {runner.elsewhere && runner.resume?.press && !runner.refused && (
         <Caption tone="secondary">{takenElsewhere(runner.resume.label)}</Caption>
       )}
       {runner.failed && (
