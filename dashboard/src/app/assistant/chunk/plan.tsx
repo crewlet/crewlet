@@ -615,10 +615,12 @@ export function Plan({
   // ([restrains]), are drawn at once, and a press drops the waiting answer.
   const paced = useRef(false);
   const phaseAt = useRef(0);
-  // EACH ANSWER WAITING is told whether it was drawn, or a newer one in its place.
+  // EACH ANSWER WAITING is told whether it was drawn, or a newer one in its
+  // place; `upTo` is where in the send order the newest of them was sent.
   const queued = useRef<{
     next: AssistantPlanCard;
     at: number;
+    upTo: number;
     drawn: ((held: boolean) => void)[];
   } | null>(null);
   const pacer = useRef<number | undefined>(undefined);
@@ -635,21 +637,28 @@ export function Plan({
     draw(held.next, held.at);
     for (const done of held.drawn) done(true);
   }, [draw]);
-  /** Drop the waiting answer undrawn, settling whoever waits on it: the person pressed. */
-  const drop = () => {
+  /**
+   * Drop the waiting answers undrawn, settling whoever waits on them: the
+   * person pressed. Answers where the newest of them was sent, 0 for none.
+   */
+  const drop = (): number => {
     window.clearTimeout(pacer.current);
     const held = queued.current;
     queued.current = null;
     for (const done of held?.drawn ?? []) done(false);
+    return held?.upTo ?? 0;
   };
   // ONE OF THE PERSON'S MOVES IN FLIGHT holds the runner still until it is answered.
   const [pressing, setPressing] = useState(0);
-  /** Begin one of the person's moves; the function it returns ends it. */
+  /** Begin one of the person's moves: `end` ends it, and `dropped` is what [drop] answered. */
   const press = () => {
-    drop();
+    const dropped = drop();
     setPressing((n) => n + 1);
-    return () => {
-      if (alive.current) setPressing((n) => n - 1);
+    return {
+      dropped,
+      end: () => {
+        if (alive.current) setPressing((n) => n - 1);
+      },
     };
   };
   // WHAT THE CARD HOLDS OF ITS READS, by when each was sent ([nextSend]): the
@@ -699,6 +708,7 @@ export function Plan({
         queued.current = {
           next: newer ? next : was.next,
           at: newer ? at : was.at,
+          upTo: Math.max(was?.upTo ?? 0, at),
           drawn: [
             ...(was?.drawn ?? []),
             (held) => {
@@ -767,11 +777,11 @@ export function Plan({
   const reload = useCallback(() => read(send()), [read]);
   /**
    * Read the plan again on the card's own, as the request sent `at`: for a
-   * browser run's end, once the wait the engine named is out, or on the
-   * backoff, taking the place of a read due on it ([lostWait]). Its failure
-   * nobody refused is the `n`th in a row (0 for the run's read and one at
-   * the engine's wait, one more for each on the backoff), and an earlier
-   * one's counts for nothing ([weighOwn]).
+   * browser run's end, once the wait the engine named is out, on the backoff,
+   * or after a press ([readAfterPress]), taking the place of a read due on it
+   * ([lostWait]). Its failure nobody refused is the `n`th in a row (0 for the
+   * run's read, one at the engine's wait or after a press, one more for each
+   * on the backoff), and an earlier one's counts for nothing ([weighOwn]).
    */
   const readAgain = useCallback(
     (at: number, n: number) => {
@@ -781,6 +791,14 @@ export function Plan({
     },
     [read],
   );
+  /**
+   * Read the plan again after a press the engine did not take, in place of
+   * the answers the press dropped, the newest sent `dropped` ([drop]): as the
+   * card's own ([readAgain]) where none of its own was sent since, as a run's
+   * end may then wait on nothing else, and otherwise as any read ([reload]).
+   */
+  const readAfterPress = (dropped: number) =>
+    dropped > 0 && dropped >= ownAt.current ? readAgain(send(), 0) : reload();
 
   useEffect(() => {
     alive.current = true;
@@ -939,13 +957,13 @@ export function Plan({
         // gateway's detail as the engine's, and the engine's bare code where its
         // refusal named nothing more. A fault of the page's own is said as one.
         setRefused(refusalText(err));
-        // THE ANSWER THE PRESS DROPPED is read again.
-        void reload();
+        // THE ANSWER THE PRESS DROPPED is read again ([readAfterPress]).
+        void readAfterPress(pressed.dropped);
       }
       return false;
     } finally {
       if (alive.current && m === "check") setLocal(null);
-      pressed();
+      pressed.end();
     }
   }
 
@@ -983,12 +1001,12 @@ export function Plan({
       if (alive.current) {
         // SAID AS A MOVE'S REFUSAL IS ([refusalText]), never `message`.
         setRefused(refusalText(err));
-        void reload();
+        void readAfterPress(pressed.dropped);
       }
     } finally {
       sending.current = false;
       if (alive.current) setChoosing(null);
-      pressed();
+      pressed.end();
     }
   }
 
@@ -1853,11 +1871,11 @@ export function Plan({
   // A BROWSER RUN THAT ENDED settles once the card holds an answer to the read
   // it sends for it, or to a later request ([pending]): a record the engine
   // made before the run ended is on that answer, so one missing there is
-  // never coming. A read not answered leaves it settling, read again at the
-  // wait the engine named, on a backoff where nobody refused it ([relost]),
-  // or, refused naming none, at the next read ([weighOwn]). Keyed by the
-  // runs' ids as a list, since a send refused before its turn began has an
-  // empty one.
+  // never coming. A read not answered, or whose answer a press dropped
+  // ([readAfterPress]), leaves it settling, read again at the wait the engine
+  // named, on a backoff where nobody refused it ([relost]), or, refused
+  // naming none, at the next read ([weighOwn]). Keyed by the runs' ids as a
+  // list, since a send refused before its turn began has an empty one.
   const pendingRuns = JSON.stringify(plan.steps.filter(pending).map((s) => runOf(s)!.id));
   useEffect(() => {
     const ids = (JSON.parse(pendingRuns) as string[]).filter((id) => !settleFrom.has(id));
@@ -2336,11 +2354,11 @@ function lookAgainIn(err: unknown): number | null {
 /**
  * How long the card waits to read the plan again after its own read for a
  * run's end failed with nobody's refusal ([relost]), the `n`th of those in a
- * row (0 the run's read, or one made at the wait the engine named, and one
- * more for each read again on this backoff): five seconds, the engine's own
- * wait when it can say no better ([UNAVAILABLE_RETRY_MS]), doubling to
- * thirty, this dashboard's ceiling on waiting for an engine to come back
- * ([RETRY_AFTER_MAX_MS]).
+ * row (0 the run's read, or one made at the wait the engine named or after a
+ * press, and one more for each read again on this backoff): five seconds, the
+ * engine's own wait when it can say no better ([UNAVAILABLE_RETRY_MS]),
+ * doubling to thirty, this dashboard's ceiling on waiting for an engine to
+ * come back ([RETRY_AFTER_MAX_MS]).
  */
 function lostWait(n: number): number {
   return Math.min(UNAVAILABLE_RETRY_MS * 2 ** n, RETRY_AFTER_MAX_MS);

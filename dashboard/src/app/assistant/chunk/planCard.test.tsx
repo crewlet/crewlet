@@ -4486,6 +4486,174 @@ test.each([
   },
 );
 
+// A RUN'S END WHOSE ANSWER A PRESS SET ASIDE IS READ AGAIN ON ITS OWN: an
+// answer drawn only once the phase on screen has been read, set aside by a
+// press the engine did not take (Stop plan failing or refused, a way chosen
+// after Change failing), has the read the press makes in its place count as
+// the card's own, so that read failing with nobody's refusal is made again
+// five seconds later and the step goes done: the run's own answer set aside,
+// or a read's that ended its backoff, sent after it though answered at an
+// older version. A press that set aside nothing, or only an answer sent
+// before the card's own newest read, leaves the backoff's schedule as it was.
+// Mutation: make that read as any read is, as the card's own whatever the
+// press set aside, or weigh what it set aside by the answer it would draw.
+test.each([
+  "Stop plan fails",
+  "Stop plan is refused",
+  "a way chosen after Change fails",
+  "Stop plan fails after a read the tab sent ended the backoff",
+  "Stop plan fails after an older version a read since answered ended the backoff",
+  "Stop plan fails while the backoff runs",
+  "Stop plan fails, the turn's end read sent before the run's own set aside",
+] as const)(
+  "a run's end whose answer a press set aside is read again on its own, when %s",
+  async (how) => {
+    const { RestError } = await import("~/protocol/rest.ts");
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    // A TENTH OF A SECOND AT A TIME, so the card draws between its timers.
+    const pass = async (ms: number) => {
+      for (let t = 0; t < ms; t += 100) await wait(100);
+    };
+    const title = "Make a new team key at Apple";
+    const failure = () => new RestError(0, { error: "network" });
+    let now = threeStepKeyPlan(0, "auto");
+    // HOW EACH READ OF THE PLAN COMES BACK, in the order sent: answered once these run out.
+    const reads: ("fails" | "held")[] = [];
+    const held: ((card: AssistantPlanCard) => void)[] = [];
+    const answer = (version?: number) =>
+      act(async () => held.shift()!(version === undefined ? now : { ...now, version }));
+    let from = Date.now();
+    const gets: number[] = [];
+    const refused =
+      how === "Stop plan is refused"
+        ? new RestError(409, { error: "plan_moved", message: "The plan moved on." }, null, true)
+        : failure();
+    call.mockImplementation(async (route: string) => {
+      if (route === "POST /assistant/cards/{id}/plan/stop") throw refused;
+      if (route === "POST /assistant/cards/{id}/plan/mode") throw failure();
+      if (route !== "GET /assistant/cards/{id}/plan") return now;
+      gets.push(Date.now() - from);
+      const next = reads.shift();
+      if (next === "fails") throw failure();
+      if (next === "held") return new Promise<AssistantPlanCard>((resolve) => held.push(resolve));
+      return now;
+    });
+    const focus = () => act(() => void window.dispatchEvent(new Event("focus")));
+    const says = () => {
+      const step = stepItem(title);
+      return {
+        reading: within(step).queryByText("Reading where the step stands…") !== null,
+        press: within(step).queryByRole("button", { name: /Continue|Try again/ }) !== null,
+      };
+    };
+    const press = () => {
+      if (how === "a way chosen after Change fails") {
+        fireEvent.click(screen.getByRole("button", { name: "Change how to do this" }));
+        const ways = screen.getByRole("group", { name: WAYS });
+        fireEvent.click(within(ways).getByRole("button", { name: GUIDE_WAY }));
+      } else {
+        fireEvent.click(screen.getByRole("button", { name: "Stop plan" }));
+      }
+    };
+    installDesktop(["browser.begin", "file.taken", "file.get"]);
+    try {
+      const view = drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [
+        runTurn("make-key", "working"),
+      ]);
+      await wait(0);
+      const ended = runTurn("make-key", "completed", [{}], "Made the key.");
+      now = recordedOn(ended, "done", "Made the key.");
+      from = Date.now();
+      gets.length = 0;
+      let last = 5_000;
+      switch (how) {
+        case "Stop plan fails after a read the tab sent ended the backoff":
+          // THE RUN'S READ FAILS, AND THE TAB'S READ ANSWERED, DRAWN ONLY ONCE THE
+          // PHASE IS READ, ENDS ITS BACKOFF before the press sets that answer aside.
+          reads.push("fails");
+          view.redraw([ended]);
+          await wait(0);
+          await pass(100);
+          focus();
+          await pass(100);
+          reads.push("fails");
+          press();
+          last = 5_200;
+          break;
+        case "Stop plan fails after an older version a read since answered ended the backoff":
+          // THE TURN'S END READ, SENT BEFORE THE RUN'S OWN, ANSWERS AT A NEWER
+          // VERSION, which is the one drawn, before the tab's read sent after it
+          // answers at an older one, ending its backoff.
+          reads.push("held", "fails", "held");
+          act(() => {
+            for (const told of turnDone) told();
+          });
+          view.redraw([ended]);
+          await wait(0);
+          await pass(100);
+          focus();
+          await pass(100);
+          await answer(3);
+          await pass(100);
+          await answer(2);
+          await pass(100);
+          reads.push("fails");
+          press();
+          last = 5_400;
+          break;
+        case "Stop plan fails while the backoff runs":
+          reads.push("fails", "fails", "fails");
+          view.redraw([ended]);
+          await wait(0);
+          await pass(7_000);
+          press();
+          last = 15_000;
+          break;
+        case "Stop plan fails, the turn's end read sent before the run's own set aside":
+          reads.push("held", "fails");
+          act(() => {
+            for (const told of turnDone) told();
+          });
+          view.redraw([ended]);
+          await wait(0);
+          await pass(100);
+          await answer();
+          await pass(100);
+          reads.push("fails");
+          press();
+          break;
+        default:
+          // THE RUN'S OWN READ ANSWERED, DRAWN ONLY ONCE THE PHASE IS READ.
+          view.redraw([ended]);
+          await wait(0);
+          reads.push("fails");
+          press();
+      }
+      await wait(0);
+      await pass(last - 100 - (Date.now() - from));
+      expect(says()).toEqual({ reading: true, press: false });
+      await pass(last + 1_000 - (Date.now() - from));
+      const before = {
+        "Stop plan fails": [0, 0],
+        "Stop plan is refused": [0, 0],
+        "a way chosen after Change fails": [0, 0],
+        "Stop plan fails after a read the tab sent ended the backoff": [0, 100, 200],
+        "Stop plan fails after an older version a read since answered ended the backoff": [
+          0, 0, 100, 400,
+        ],
+        "Stop plan fails while the backoff runs": [0, 5_000, 7_000],
+        "Stop plan fails, the turn's end read sent before the run's own set aside": [0, 0, 200],
+      }[how];
+      expect(gets).toEqual([...before, last]);
+      expect(stateOfStep(title)).toBe("done");
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
 // A STEP MADE CURRENT AGAIN KEEPS ITS EARLIER RUN AS HISTORY: Ask Crewlet
 // reopened a step whose run is still the thread's newest of it, the reopen
 // cleared its record, and the step waits for Continue. No frame draws that
