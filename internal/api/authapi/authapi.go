@@ -864,7 +864,7 @@ func (s *Service) refuseSignInWith(w http.ResponseWriter, r *http.Request,
 		// reader reconstruct who was being guessed at from a feed an
 		// operator's screen renders.
 		"reason", why, "method", string(attempt.Method), "route", r.URL.Path,
-		"source", attempt.Source)
+		logging.Remote(attempt.Source))
 	httpjson.FailWith(w, http.StatusUnauthorized, httpjson.CodeSignInRefused, detail)
 }
 
@@ -913,7 +913,7 @@ func (s *Service) admit(w http.ResponseWriter, r *http.Request,
 // caller that defers [credential.Ticket.Release] counts it as nothing.
 func abandoned(w http.ResponseWriter, r *http.Request, source string, err error) {
 	log.DebugContext(r.Context(), "api_sign_in_wait_abandoned",
-		"error", err, "source", source)
+		"error", err, logging.Remote(source))
 	httpjson.Unavailable(w, httpjson.CodeUnavailable, auth.RetryIdentity(err))
 }
 

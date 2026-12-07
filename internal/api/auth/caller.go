@@ -44,7 +44,7 @@ func Caller(w http.ResponseWriter, r *http.Request) (iam.Principal, bool) {
 		// that ran and could not answer.
 		logging.Get("api.auth").WarnContext(r.Context(), "api_identity_unavailable",
 			"route", r.URL.Path, "reason", iam.Reason(r.Context()),
-			"remote", remoteHost(r))
+			logging.Remote(clientOf(r)))
 		httpjson.Unavailable(w, httpjson.CodeIdentityUnavailable, RetryIdentitySeconds)
 		return iam.Principal{}, false
 	}

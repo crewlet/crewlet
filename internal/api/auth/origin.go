@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/logging"
 )
 
 // THE CROSS-SITE REQUEST CHECK, a separate gate from CORS: CORS stops a page
@@ -216,8 +217,8 @@ const addressHint = "Set this deployment's address in `api.external_url`, and an
 // refuse answers a request a page elsewhere could have caused, saying why and
 // what to change.
 func (c *CSRF) refuse(w http.ResponseWriter, r *http.Request, why, hint string) {
-	log.Warn("api_csrf_refused", "route", r.URL.Path, "reason", why,
-		"remote", remoteHost(r))
+	log.WarnContext(r.Context(), "api_csrf_refused", "route", r.URL.Path, "reason", why,
+		logging.Remote(clientOf(r)))
 	httpjson.FailWith(w, http.StatusForbidden, httpjson.CodeCSRFOrigin,
 		map[string]string{"detail": why, "hint": hint})
 }

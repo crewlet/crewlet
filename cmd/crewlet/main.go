@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/api/configapi"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/api/queries"
@@ -2525,7 +2526,8 @@ func bindTCP(ctx context.Context, addr string) (net.Listener, error) {
 // background until [apiListener.serve] hands it another, returning the
 // listener [shutdownListener] ends. One path for every listener, so they
 // cannot drift on the timeouts bounding an unauthenticated client, bind
-// failure reports, or how a stop ends the goroutine and socket.
+// failure reports, how a stop ends the goroutine and socket, or the request id
+// every answer and line carries ([httpjson.RequestIDs]).
 func listenAPI(ctx context.Context, bind bindFunc, addr string, handler http.Handler,
 	log *slog.Logger,
 ) (*apiListener, string, error) {
@@ -2536,7 +2538,7 @@ func listenAPI(ctx context.Context, bind bindFunc, addr string, handler http.Han
 	slot := newHandlerSlot(handler)
 	unused := newUnusedConns()
 	server := &http.Server{
-		Handler: slot,
+		Handler: httpjson.RequestIDs(slot),
 		// An unauthenticated client can reach this surface, and a read that
 		// never completes would hold a connection forever.
 		ReadHeaderTimeout: apiReadHeaderTimeout,
@@ -2789,7 +2791,7 @@ func attachLogFile(settings config.LogFileSettings, stderr bool, report io.Write
 	logging.SetFile(sink)
 	// The first line in the file says which file it is, so a relative path
 	// is not guessed at. Ordinary telemetry: through the logger, obeying the level.
-	logging.Get("cli").Info("log_file_opened", "path", f.Path(), "stderr", stderr)
+	logging.Get("cli").Info("log_file_opened", "path", f.Path(), "also_stderr", stderr)
 	if !stderr {
 		// The handover goes straight to stderr, as the sink's own failure
 		// report does: a logger cannot announce that it is about to stop

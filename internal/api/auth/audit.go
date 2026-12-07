@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
+	"github.com/crewlet/crewlet/internal/logging"
 )
 
 // WHAT THE GUARD TELLS THE AUDIT TRAIL, and which of it is allowed to be a row.
@@ -140,7 +141,7 @@ func (g *Guard) CountFailed(r *http.Request) {
 func (g *Guard) overreached(r *http.Request, entry config.APIToken, status int) {
 	log.WarnContext(r.Context(), "api_auth_token_overreach",
 		"token", entry.ID, "route", r.URL.Path, "status", status,
-		"remote", g.Client(r),
+		logging.Remote(g.Client(r)),
 		"detail", "An API token tried a route its grants don't cover.")
 }
 

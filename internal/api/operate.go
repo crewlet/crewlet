@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/version"
@@ -250,7 +251,7 @@ func (a *App) mountOperate(mux httpjson.Router, grant config.Operate, sources Op
 		// the grant learns nothing of which operate routes exist.
 		client := a.guard.Client(r)
 		if !grant.Allows(client) {
-			log.Warn("operate_refused_source", "route", r.URL.Path, "remote", client)
+			log.WarnContext(r.Context(), "operate_refused_source", "route", r.URL.Path, logging.Remote(client))
 			httpjson.NoRoute(w, r)
 			return
 		}
@@ -269,12 +270,12 @@ func (a *App) mountOperate(mux httpjson.Router, grant config.Operate, sources Op
 // nothing presented is a caller that has not tried, and only logged.
 func (a *App) refuseOperate(w http.ResponseWriter, r *http.Request, presented, client string) {
 	if presented == "" {
-		log.Debug("operate_refused", "route", r.URL.Path, "method", r.Method,
-			"remote", client, "reason", "no credential")
+		log.DebugContext(r.Context(), "operate_refused", "route", r.URL.Path, "method", r.Method,
+			logging.Remote(client), "reason", "no credential")
 	} else {
 		a.guard.CountFailed(r)
-		log.Warn("operate_refused", "route", r.URL.Path, "method", r.Method,
-			"remote", client, "reason", "credential refused")
+		log.WarnContext(r.Context(), "operate_refused", "route", r.URL.Path, "method", r.Method,
+			logging.Remote(client), "reason", "credential refused")
 	}
 	httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeInvalidToken)
 }
@@ -454,8 +455,8 @@ const operateBackupLayout = "20060102T150405.000000000Z"
 func (a *App) serveOperateBackup(w http.ResponseWriter, r *http.Request) {
 	held, err := operateBackups(a.operateStaging)
 	if err != nil {
-		log.Warn("api_backup_failed", "by", operateActor.Name, "dir", a.operateStaging,
-			"remote", a.guard.Client(r), "error", err)
+		log.WarnContext(r.Context(), "api_backup_failed", "by", operateActor.Name, "dir", a.operateStaging,
+			logging.Remote(a.guard.Client(r)), "error", err)
 		httpjson.FailWith(w, unnamedDestination.status, unnamedDestination.code,
 			map[string]string{"hint": unnamedDestination.hint})
 		return
@@ -500,7 +501,7 @@ type OperateDrain struct {
 // GET /operate/v1/health say how far it has got. One way, as SIGTERM's is.
 func (a *App) serveOperateDrain(w http.ResponseWriter, r *http.Request) {
 	client := a.guard.Client(r)
-	log.Info("operate_drain_asked", "by", operateActor.Name, "remote", client,
+	log.InfoContext(r.Context(), "operate_drain_asked", "by", operateActor.Name, logging.Remote(client),
 		"draining", a.runtime.ShuttingDown())
 	a.operateDrain.begin(a.operate.Node)
 	a.auditOperate(r, "drain", types.AuditApplied, 0)
@@ -518,7 +519,7 @@ func (a *App) serveOperateStopBoxes(w http.ResponseWriter, r *http.Request) {
 	if len(stopped.Failed) > 0 {
 		outcome = types.AuditFailed
 	}
-	log.Info("operate_boxes_stopped", "remote", a.guard.Client(r),
+	log.InfoContext(r.Context(), "operate_boxes_stopped", logging.Remote(a.guard.Client(r)),
 		"seats", len(stopped.Seats), "failed", len(stopped.Failed))
 	a.auditOperate(r, "stop_boxes", outcome, len(stopped.Seats))
 	writeJSON(w, http.StatusOK, map[string]any{"seats": stopped.Seats, "failed": stopped.Failed})
@@ -620,7 +621,7 @@ func (a *App) serveOperateSetLimits(w http.ResponseWriter, r *http.Request) {
 		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeStaleVersion, detail)
 		return
 	}
-	log.Info("operate_limits_set", "remote", a.guard.Client(r), "version", stored.Version,
+	log.InfoContext(r.Context(), "operate_limits_set", logging.Remote(a.guard.Client(r)), "version", stored.Version,
 		"max_people", limitWords(stored.MaxPeople), "max_agent_seats", limitWords(stored.MaxAgentSeats),
 		"was_max_people", limitWords(before.MaxPeople),
 		"was_max_agent_seats", limitWords(before.MaxAgentSeats))
