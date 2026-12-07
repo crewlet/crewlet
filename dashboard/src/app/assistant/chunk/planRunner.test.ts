@@ -7,6 +7,7 @@ import { afterEach, expect, test } from "vitest";
 import {
   ASSISTANT_PLAN_CHECK_GAP_MS,
   ASSISTANT_PLAN_WATCH_ASK_AFTER_MS,
+  type AssistantPlanCard,
   type AssistantPlanStep,
 } from "~/contract/assistant.ts";
 import type { HandedFile } from "~/lib/desktop/handoff.ts";
@@ -93,6 +94,18 @@ const file = (at: "app" | "downloads"): HandedFile => ({
   plan: "p1",
   step: "s",
   where: at === "app" ? { at: "app", until: 1 } : { at: "downloads" },
+});
+
+/** Plan "p" at `version`, as the engine answered it, holding `steps`. */
+const answered = (version: number, ...steps: AssistantPlanStep[]): AssistantPlanCard => ({
+  plan_id: "p",
+  source: "setup",
+  title: "A plan",
+  from: "",
+  revision: 1,
+  steps,
+  stopped: false,
+  version,
 });
 
 const facts = (over: Partial<StepFacts> = {}): StepFacts => ({
@@ -235,7 +248,7 @@ test("a vendor step its check reads is checked before its browser run", () => {
   arm("p", { own: ["s"] });
   expect(claim("p", "s", true, "check")).toBe(true);
   expect(checkedHere("p", "s")).toBe(false);
-  noteChecked("p", "s", true);
+  noteChecked("p", "s", answered(2, missing));
   expect(checkedHere("p", "s")).toBe(true);
   expect(claim("p", "s", true, "")).toBe(true);
   expect(claim("p", "s", true, "")).toBe(false);
@@ -243,9 +256,66 @@ test("a vendor step its check reads is checked before its browser run", () => {
   arm("p", { own: ["s"] });
   expect(checkedHere("p", "s")).toBe(false);
   expect(claim("p", "s", true, "check")).toBe(true);
-  noteChecked("p", "s", false);
+  noteChecked("p", "s", answered(3, pending));
   expect(checkedHere("p", "s")).toBe(false);
   expect(mayRun("p", "s", true, "")).toBe(false);
+});
+
+// A CHECK BEFORE A RUN LETS IT START UNTIL A PLAN DRAWN LATER HOLDS NO CHECK
+// OF THE STEP, which a reopen cleared: through a plan drawn older than the
+// answer (still paced) or later still holding a check, and no further than a
+// later one holding none, whatever older version a card draws after. An
+// answer holding no check (read after the engine's 429 inside its gap, a
+// reopen having cleared its reading) lets the run start as a check that
+// could not read the step does, until a later version is drawn; one refused,
+// or answered at a version a plan drawn since clears, spends the press.
+// Mutation: keep the mark past a later version holding no check, end it at
+// an older one or at one holding a check, or mark a check a plan drawn since
+// cleared, and this fails.
+test("a check before a run lets it start until a plan drawn later holds no check of the step", () => {
+  const bare = step({ kind: "outside", watch: "check" });
+  const missing: AssistantPlanStep = {
+    ...bare,
+    state: "failed",
+    check: { outcome: "missing", said: "", at: "2026-12-01T09:00:00Z" },
+  };
+  const pressed = () => {
+    arm("p", { own: ["s"] });
+    expect(claim("p", "s", true, "check")).toBe(true);
+  };
+  pressed();
+  noteChecked("p", "s", answered(3, missing));
+  sawDrawn(answered(2, bare), nextSend());
+  expect(checkedHere("p", "s")).toBe(true);
+  sawDrawn(answered(4, missing), nextSend());
+  expect(checkedHere("p", "s")).toBe(true);
+  expect(mayRun("p", "s", true, "")).toBe(true);
+  // A REOPEN cleared the check: the run waits on a press, which checks first.
+  sawDrawn(answered(5, bare), nextSend());
+  expect(checkedHere("p", "s")).toBe(false);
+  // ANSWERED AT A VERSION A PLAN DRAWN SINCE CLEARS, an older one drawn after.
+  pressed();
+  sawDrawn(answered(3, missing), nextSend());
+  noteChecked("p", "s", answered(4, missing));
+  expect(checkedHere("p", "s")).toBe(false);
+  expect(mayRun("p", "s", true, "")).toBe(false);
+  // NO CHECK OF THE STEP ON THE ANSWER: the run starts, until a later version holds none.
+  pressed();
+  noteChecked("p", "s", answered(6, bare));
+  expect(checkedHere("p", "s")).toBe(true);
+  sawDrawn(answered(6, bare), nextSend());
+  expect(mayRun("p", "s", true, "")).toBe(true);
+  sawDrawn(answered(7, bare), nextSend());
+  expect(checkedHere("p", "s")).toBe(false);
+  // A CHECK REFUSED spends the press.
+  pressed();
+  noteChecked("p", "s", null);
+  expect(checkedHere("p", "s")).toBe(false);
+  expect(mayRun("p", "s", true, "")).toBe(false);
+  // ON A LATER VERSION THAT KEEPS IT, it stands.
+  pressed();
+  noteChecked("p", "s", answered(8, missing));
+  expect(checkedHere("p", "s")).toBe(true);
 });
 
 // A RUN A PRESS HERE TOOK STAYS ITS STEP'S ACT until the plan drawn can say
@@ -258,13 +328,13 @@ test("a run a press here took stays its step's act until a read sent after its c
   const press = nextSend();
   takeRun("p", "s", press);
   expect(takingRun("p", "s")).toBe(true);
-  sawDrawn("p", nextSend());
+  sawDrawn(answered(1), nextSend());
   expect(takingRun("p", "s")).toBe(true);
   const before = nextSend();
   tookRun("p", "s", press, nextSend());
-  sawDrawn("p", before);
+  sawDrawn(answered(1), before);
   expect(takingRun("p", "s")).toBe(true);
-  sawDrawn("p", nextSend());
+  sawDrawn(answered(1), nextSend());
   expect(takingRun("p", "s")).toBe(false);
   tookRun("p", "t", nextSend(), nextSend());
   expect(takingRun("p", "t")).toBe(false);
@@ -287,12 +357,12 @@ test("a run a later press took outlasts an earlier claim of it", () => {
   takeRun("p", "s", second);
   tookRun("p", "s", first, nextSend());
   tookRun("p", "s", runner, nextSend());
-  sawDrawn("p", nextSend());
+  sawDrawn(answered(1), nextSend());
   expect(takingRun("p", "s")).toBe(true);
   tookRun("p", "s", first, null);
   expect(takingRun("p", "s")).toBe(true);
   tookRun("p", "s", second, nextSend());
-  sawDrawn("p", nextSend());
+  sawDrawn(answered(1), nextSend());
   expect(takingRun("p", "s")).toBe(false);
 });
 

@@ -43,7 +43,8 @@
  * vendor is watched; the engine checks it again before it binds a run. The
  * check and the run it lets start are one press's action: the check keeps
  * the press's ask for the run, which starts as any act does, held by every
- * gate the runner holds an act to.
+ * gate the runner holds an act to, until a plan drawn since holds no check of
+ * the step: a reopen cleared it, and the step is checked again ([sawDrawn]).
  *
  * EVERY WATCH HAS AN EXIT: a step whose finished browser run a check since
  * reads missing is run once more by itself, then asked about, and run once
@@ -65,6 +66,7 @@ import {
   ASSISTANT_PLAN_RUNS_BY_ITSELF,
   ASSISTANT_PLAN_WATCH_ASK_AFTER_MS,
   type AssistantPlanBrowserIdentity,
+  type AssistantPlanCard,
   type AssistantPlanRun,
   type AssistantPlanStep,
   type AssistantPlanStepState,
@@ -198,9 +200,10 @@ export interface StepFacts {
   /**
    * The step's own check read it within [ASSISTANT_PLAN_CHECK_GAP_MS]
    * ([checkedWithinGap]), this view's check before its run left it to do
-   * since a press asked for it ([checkedHere]), the plan holds its run's
-   * claim, which a check let start in whichever view took it, or a press here
-   * asked for that run, until a read sent after its claim is drawn ([takingRun]).
+   * since a press asked for it and no reopen cleared it since
+   * ([checkedHere]), the plan holds its run's claim, which a check let start
+   * in whichever view took it, or a press here asked for that run, until a
+   * read sent after its claim is drawn ([takingRun]).
    */
   checkedNow: boolean;
 }
@@ -496,8 +499,15 @@ interface Runs {
   busy: Map<string, string>;
   /** When this view started watching each step, by [watchKey] ([noteWatching]). */
   watching: Map<string, number>;
-  /** The steps whose check before their run left them to do, since a press asked for them. */
-  checked: Set<string>;
+  /**
+   * The steps whose check before their run left them to do since a press
+   * asked for them, by the version of the plan the check was answered at
+   * ([noteChecked]), until a plan drawn at a later version holds no check of
+   * the step: a reopen cleared it ([sawDrawn]).
+   */
+  checked: Map<string, number>;
+  /** The newest plan drawn: its version, and the steps it holds a check of ([sawDrawn]). */
+  drawn: { version: number; checks: ReadonlySet<string> };
   /**
    * The steps whose first run a press here took, by step: where in the send
    * order that press began, and where its claim came back, Infinity while it
@@ -559,7 +569,8 @@ function runsOf(plan: string): Runs {
       answered: 0,
       busy: new Map(),
       watching: new Map(),
-      checked: new Set(),
+      checked: new Map(),
+      drawn: { version: 0, checks: new Set() },
       taking: new Map(),
       presses: null,
     };
@@ -780,19 +791,36 @@ export function claim(
 }
 
 /**
- * The check before `step`'s run answered: where it left the step to do
- * (`runs`), the run is the press's next act on the step, whatever age the
- * plan drawn gives the check; otherwise (done, on its way, or refused) the
- * press is spent, and the step waits on another.
+ * The check before `step`'s run answered `answer`, the plan as the engine
+ * recorded it or, after its 429 inside the gap, as read then; null where it
+ * was refused. Where that leaves the step to do ([runsAfterCheck]), with a
+ * reading or with none a reopen left, the run is the press's next act on the
+ * step, whatever age the plan drawn gives the check, until a plan drawn later
+ * than `answer` holds no check of the step ([sawDrawn]); otherwise (done, on
+ * its way, stopped, refused, or cleared since) the press is spent, and the
+ * step waits on another.
  */
-export function noteChecked(plan: string, step: string, runs: boolean): void {
+export function noteChecked(plan: string, step: string, answer: AssistantPlanCard | null): void {
   const r = runsOf(plan);
-  if (runs) r.checked.add(step);
-  else r.asked.delete(step);
+  const now = answer && !answer.stopped ? answer.steps.find((s) => s.id === step) : undefined;
+  const version = answer?.version ?? 0;
+  if (now !== undefined && runsAfterCheck(now) && !clearedSince(r, step, version)) {
+    r.checked.set(step, version);
+  } else {
+    r.asked.delete(step);
+  }
   changed();
 }
 
-/** Whether this view's check before `step`'s run left it to do since a press asked for it. */
+/** Whether the newest plan drawn is later than `version` and holds no check of `step`. */
+function clearedSince(r: Runs, step: string, version: number): boolean {
+  return r.drawn.version > version && !r.drawn.checks.has(step);
+}
+
+/**
+ * Whether this view's check before `step`'s run left it to do since a press
+ * asked for it, and no reopen cleared it since ([noteChecked]).
+ */
 export function checkedHere(plan: string, step: string): boolean {
   return plans.get(plan)?.checked.has(step) ?? false;
 }
@@ -831,16 +859,26 @@ export function takingRun(plan: string, step: string): boolean {
 }
 
 /**
- * The plan as answered to a request sent `at` ([nextSend]) is drawn: a run a
- * press here took whose claim came back before that request is the plan's to
- * say ([takeRun]).
+ * `card`, the plan as answered to a request sent `at` ([nextSend]), is drawn:
+ * a run a press here took whose claim came back before that request is the
+ * plan's to say ([takeRun]), and a check before a step's run lets no run
+ * start once the newest version drawn in any card of the plan, later than
+ * the answer the check was read off, holds no check of the step, which a
+ * reopen cleared ([noteChecked]).
  */
-export function sawDrawn(plan: string, at: number): void {
-  const r = plans.get(plan);
-  if (!r) return;
-  let read = false;
-  for (const [step, { until }] of r.taking) if (until < at) read = r.taking.delete(step) || read;
-  if (read) changed();
+export function sawDrawn(card: AssistantPlanCard, at: number): void {
+  const r = runsOf(card.plan_id);
+  const version = card.version ?? 0;
+  if (version >= r.drawn.version) {
+    const checks = new Set(card.steps.filter((s) => s.check !== undefined).map((s) => s.id));
+    r.drawn = { version, checks };
+  }
+  let moved = false;
+  for (const [step, { until }] of r.taking) if (until < at) moved = r.taking.delete(step) || moved;
+  for (const [step, recorded] of r.checked) {
+    if (clearedSince(r, step, recorded)) moved = r.checked.delete(step) || moved;
+  }
+  if (moved) changed();
 }
 
 /**

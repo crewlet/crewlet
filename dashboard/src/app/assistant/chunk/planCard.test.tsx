@@ -1533,6 +1533,105 @@ test.each(["engine", "gateway"] as const)(
   },
 );
 
+// A STEP MADE CURRENT AGAIN IS CHECKED AGAIN BEFORE ITS RUN: this view's
+// check let the run start and the app's question was declined, then Ask
+// Crewlet made the step current again, which clears its check, claim and run
+// and holds it for a press. The plan read after says nothing of the declined
+// question and offers Continue, whose press checks the step again before the
+// app is asked: past the engine's gap that check reads the step, and inside
+// it, which outlasts the reopen, its 429 finds no reading on the plan, so
+// the run starts as on a check that could not read the step (ADR-0186).
+// Mutation: keep this view's mark of its check past a plan drawn later that
+// holds none, and this fails.
+test.each(["past", "inside"] as const)(
+  "a step made current again after its check is checked again before its run, %s the engine's gap",
+  async (gap) => {
+    const { RestError } = await import("~/protocol/rest.ts");
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    let now: AssistantPlanCard = {
+      ...browserPlan,
+      mode: "auto",
+      proceeded: 1,
+      version: 1,
+      steps: browserPlan.steps.map((s) =>
+        s.id === "reader" ? { ...s, watch: "check" as const } : s,
+      ),
+    };
+    const change = (f: (s: AssistantPlanStep) => AssistantPlanStep) => {
+      now = {
+        ...now,
+        version: (now.version ?? 0) + 1,
+        steps: now.steps.map((s) => (s.id === "reader" ? f(s) : s)),
+      };
+    };
+    const check = "POST /assistant/cards/{id}/plan/check";
+    let checkedAt = -Infinity;
+    call.mockImplementation(
+      async (route: string, body: { act?: AssistantPlanAct; round?: string; tab?: string }) => {
+        if (route === check) {
+          // WHEN THE STEP WAS LAST CHECKED outlasts the reopen.
+          if (Date.now() - checkedAt < 10_000) {
+            throw new RestError(
+              429,
+              { error: "step_check_budget", message: "Checked a moment ago." },
+              8,
+              true,
+            );
+          }
+          checkedAt = Date.now();
+          change((s) => ({
+            ...s,
+            state: "failed",
+            check: { outcome: "missing", said: "", at: new Date().toISOString() },
+          }));
+        } else if (route === "POST /assistant/cards/{id}/plan/claim") {
+          change((s) => ({
+            ...s,
+            claim: { act: body.act!, ...(body.round ? { round: body.round } : {}), tab: body.tab! },
+          }));
+        } else if (route === "POST /assistant/cards/{id}/plan/resume") {
+          change(({ claim: _claim, awaits_press: _held, ...s }) => ({
+            ...s,
+            presses: (s.presses ?? 0) + 1,
+          }));
+        }
+        return now;
+      },
+    );
+    const desk = declinableDesktop(true);
+    const checks = () => call.mock.calls.filter(([r]) => r === check).length;
+    const step = () => stepItem("Invite the company reader");
+    const declined = "You did not let Crewlet work in your browser, so nothing was started.";
+    const press = (name: string) => fireEvent.click(within(step()).getByRole("button", { name }));
+    try {
+      drawOpen(now, true);
+      await wait(700);
+      expect(checks()).toBe(1);
+      expect(within(step()).getByText(declined)).toBeTruthy();
+      await wait(gap === "past" ? 60_000 : 1_000);
+      // ASK CREWLET MAKES THE STEP CURRENT AGAIN, its check, run and claim cleared.
+      change(({ check: _check, claim: _claim, run: _run, ...s }) => ({
+        ...s,
+        state: "next",
+        awaits_press: true,
+      }));
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(700);
+      expect(within(step()).queryByText(declined)).toBeNull();
+      expect(within(step()).queryByRole("button", { name: "Try again" })).toBeNull();
+      press("Continue");
+      await wait(700);
+      expect(checks()).toBe(2);
+      expect(within(step()).queryByText("Checked a moment ago.")).toBeNull();
+      expect(desk.pending).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
 /** What the engine says of a check it cannot record now, naming no wait. */
 const NO_CHECK = "This node cannot record a check now.";
 

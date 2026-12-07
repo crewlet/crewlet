@@ -151,7 +151,6 @@ import {
   startsAnswer,
   stoppedOf,
   runnerVersion,
-  runsAfterCheck,
   takeRun,
   takingRun,
   tookRun,
@@ -604,7 +603,7 @@ export function Plan({
     }
     shown.current = { version, sent: at, plan: next, phase: phaseOf(next) };
     setPlan(next);
-    sawDrawn(next.plan_id, at);
+    sawDrawn(next, at);
   }, []);
 
   // A RUNNING PLAN'S PROGRESS IS DRAWN ONE PHASE AT A TIME: an answer that
@@ -1169,10 +1168,12 @@ export function Plan({
    * Check `step` before its browser run (ADR-0186): a step the check reads
    * done, or on its way at the vendor, asks the person nothing, and one it
    * leaves to do starts its run as the runner's next act, held by every gate
-   * an act is. A check the engine ran within its gap is read off the plan.
-   * The rule is the engine's: a check that could not read the step (it reads
-   * `unchecked`) lets the run start, which decides on the page, while one the
-   * engine refuses (the plan moved on or stopped, or the engine could not be
+   * an act is, until a plan drawn later holds no check of the step, which a
+   * reopen cleared ([noteChecked]). A check the engine ran within its gap is
+   * read off the plan. The rule is the engine's: a check that could not read
+   * the step (it reads `unchecked`, or a reopen cleared the gap's reading)
+   * lets the run start, which decides on the page, while one the engine
+   * refuses (the plan moved on or stopped, or the engine could not be
    * reached) starts nothing and spends the press, as a run on that plan would
    * be refused too: the step waits on Try again, unless the plan has moved it
    * on from the check since the check `began` ([noteFailed]).
@@ -1208,12 +1209,7 @@ export function Plan({
     if (!alive.current) return;
     setLocal((was) => (was?.step === step.id ? null : was));
     if (answer) void take(answer, at, true);
-    const now = answer?.steps.find((s) => s.id === step.id);
-    noteChecked(
-      plan.plan_id,
-      step.id,
-      !answer?.stopped && now !== undefined && runsAfterCheck(now),
-    );
+    noteChecked(plan.plan_id, step.id, answer);
     if (refused !== null) noteFailed(plan.plan_id, step.id, leaseRound(act), began, refused);
   }
 
