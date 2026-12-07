@@ -117,7 +117,7 @@ func CheckBrowserControlEnd(by BrowserControlEnd) error {
 }
 
 // BrowserControlOwner is who holds a browser control: a person, through the
-// browser session they act in, under one take, a uuid their panel mints per
+// browser session they act in, under one take, a uuid their client mints per
 // take gesture. Every tab of one session sends one cookie, so an owner of the
 // person and the session alone would hand two tabs one epoch, and the box
 // would answer one tab's input from its record of the other's.

@@ -118,9 +118,9 @@ func TestTheWordsShowEveryInstantAsUTCHoursAndMinutes(t *testing.T) {
 // THE WORDS OF EVERY END SAY WHO HAD THE BROWSER, WHEN AND HOW IT ENDED: each
 // end of coord's closed list a model can be told of names the holder, from
 // when to when, and how their control ended in words of its own, a hand-back
-// as a hand-back and a lapse as their panel going silent; an end this build
-// does not know, which a later build may write, is told without how; and a
-// run's end has no words, since its job's model is gone.
+// as a hand-back and a lapse as Crewlet no longer hearing from them; an end
+// this build does not know, which a later build may write, is told without
+// how; and a run's end has no words, since its job's model is gone.
 //
 // Mutations, each red: word a run's end; tell two ends alike; tell an end
 // this build does not know as a release.
@@ -131,7 +131,7 @@ func TestTheWordsOfEveryEndSayWhoHadTheBrowserWhenAndHowItEnded(t *testing.T) {
 	how := map[coord.BrowserControlEnd]string{
 		coord.ControlReleased:   ", and let it go.",
 		coord.ControlHandedBack: ", and handed it back.",
-		coord.ControlLapsed:     ", until their panel stopped answering.",
+		coord.ControlLapsed:     ", until Crewlet stopped hearing from them.",
 		coord.ControlIdle:       ", until " + statelog.Spoken(browser.IdleLimit) + " passed without input.",
 		coord.ControlRevoked:    ", until they lost the right to control it.",
 		unknownEnd:              ".",

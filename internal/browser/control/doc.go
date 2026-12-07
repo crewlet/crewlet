@@ -143,7 +143,7 @@
 //
 // The words of an end say who had the browser, from when to when, both the
 // store's instants, and how it ended: each end of coord's closed list in words
-// of its own, a hand-back as handed back and a lapse as their panel going
-// silent, and an end a later build writes without them. A run's end has no
-// words, its job's model being gone.
+// of its own, a hand-back as handed back and a lapse as Crewlet no longer
+// hearing from them, and an end a later build writes without them. A run's
+// end has no words, its job's model being gone.
 package control

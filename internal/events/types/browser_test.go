@@ -1,6 +1,11 @@
 package types
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+)
 
 // A WATCH'S ENDS ARE ONE CLOSED SET: each of the eight ways a watch of a seat's
 // browser ends is listed once and valid, so the stream's end record and the
@@ -72,5 +77,39 @@ func TestEveryWayAWatchEndsIsSaid(t *testing.T) {
 		DurationMS: 252_400}.SummaryFor("jane-founder")
 	if want := "jane-founder stopped watching eng's browser after 4m12s: they closed it"; got != want {
 		t.Errorf("the end reads %q, want %q", got, want)
+	}
+}
+
+// EVERY WAY A HOLD OF A SEAT'S BROWSER ENDS IS SAID IN ITS RECORD'S SUMMARY,
+// each in words of its own: a lapse as Crewlet no longer hearing from the
+// person, whatever they took it through, and an end this build does not know,
+// a later build's, as no more than that it ended.
+//
+// Mutations, each red: drop an end's words; word two ends alike; word a
+// lapse as anything but Crewlet no longer hearing from them.
+func TestEveryWayAHoldEndsIsSaid(t *testing.T) {
+	t.Parallel()
+	said := map[string]coord.BrowserControlEnd{}
+	for _, e := range coord.BrowserControlEnds {
+		words := heldEndWords[e]
+		if other, twice := said[words]; words == "" || twice {
+			t.Errorf("a hold that ended %s is said %q, as %q is", e, words, other)
+		}
+		said[words] = e
+	}
+	if len(heldEndWords) != len(coord.BrowserControlEnds) {
+		t.Errorf("the summary words %d ends, and a hold ends %d ways", len(heldEndWords),
+			len(coord.BrowserControlEnds))
+	}
+	held := AgentTurnBrowserHeld{AgentHandle: "swe", Person: "jane", EndedBy: coord.ControlLapsed,
+		From: time.Date(2026, 12, 5, 14, 5, 0, 0, time.UTC), To: time.Date(2026, 12, 5, 14, 12, 0, 0, time.UTC)}
+	for by, want := range map[coord.BrowserControlEnd]string{
+		coord.ControlLapsed: "swe had its browser held by jane from 14:05 to 14:12 UTC: Crewlet stopped hearing from them",
+		"withdrawn":         "swe had its browser held by jane from 14:05 to 14:12 UTC: it ended",
+	} {
+		held.EndedBy = by
+		if got := held.SummaryFor("swe"); got != want {
+			t.Errorf("a hold that ended %s reads %q, want %q", by, got, want)
+		}
 	}
 }
