@@ -7,7 +7,9 @@
 
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { OperatorNotices, noticeTone } from "./OperatorNotices.tsx";
+import { MegaphoneGlyph, WrenchGlyph } from "@crewlethq/icons/glyphs";
+import type { OperatorNoticeKind, OperatorNoticeSeverity } from "~/contract/operatorNotices.ts";
+import { OperatorNotices, noticeGlyph, noticeTone } from "./OperatorNotices.tsx";
 
 const query = vi.hoisted(() => vi.fn());
 vi.mock("~/lib/useQuery.ts", async (original) => ({
@@ -70,5 +72,10 @@ test("a severity this build cannot name is drawn as a warning, never as the leas
   expect(noticeTone("critical")).toBe("danger");
   expect(noticeTone("info")).toBe("info");
   expect(noticeTone("warning")).toBe("warning");
-  expect(noticeTone("severe")).toBe("warning");
+  expect(noticeTone("severe" as OperatorNoticeSeverity)).toBe("warning");
+});
+
+test("a kind this build cannot name wears the general mark", () => {
+  expect(noticeGlyph("maintenance")).toBe(WrenchGlyph);
+  expect(noticeGlyph("outage" as OperatorNoticeKind)).toBe(MegaphoneGlyph);
 });

@@ -11,7 +11,12 @@
 
 import { useEffect, useState } from "react";
 import { Callout } from "@crewlethq/ui";
-import type { OperatorNotice } from "~/contract/operatorNotices.ts";
+import { BanknoteGlyph, GaugeGlyph, MegaphoneGlyph, WrenchGlyph } from "@crewlethq/icons/glyphs";
+import type {
+  OperatorNotice,
+  OperatorNoticeKind,
+  OperatorNoticeSeverity,
+} from "~/contract/operatorNotices.ts";
 import { fmtDateTime } from "~/lib/format.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 
@@ -22,8 +27,21 @@ import { useQuery } from "~/lib/useQuery.ts";
  */
 export const NOTICES_POLL_MS = 5 * 60_000;
 
+/** Each kind's mark, beside its title. */
+const GLYPHS: Record<OperatorNoticeKind, typeof WrenchGlyph> = {
+  maintenance: WrenchGlyph,
+  limit: GaugeGlyph,
+  billing: BanknoteGlyph,
+  general: MegaphoneGlyph,
+};
+
+/** A kind's mark; one a later engine adds wears the general one. */
+export function noticeGlyph(kind: OperatorNoticeKind): typeof WrenchGlyph {
+  return Object.hasOwn(GLYPHS, kind) ? GLYPHS[kind] : MegaphoneGlyph;
+}
+
 /** The kit's tone for a severity; one a later engine adds is drawn as a warning. */
-export function noticeTone(severity: string): "info" | "warning" | "danger" {
+export function noticeTone(severity: OperatorNoticeSeverity): "info" | "warning" | "danger" {
   if (severity === "info") return "info";
   if (severity === "critical") return "danger";
   return "warning";
@@ -54,14 +72,23 @@ export function OperatorNotices() {
   if (notices.length === 0) return null;
   return (
     <div aria-label="Notices from whoever runs this engine" role="region">
-      {notices.map((n) => (
-        <Callout key={n.id} variant={noticeTone(n.severity)} layout="banner" title={n.title}>
-          {n.body}
-          {n.ends_at !== undefined && (
-            <span className="t-caption"> Until {fmtDateTime(n.ends_at)}.</span>
-          )}
-        </Callout>
-      ))}
+      {notices.map((n) => {
+        const Glyph = noticeGlyph(n.kind);
+        return (
+          <Callout
+            key={n.id}
+            variant={noticeTone(n.severity)}
+            layout="banner"
+            title={n.title}
+            icon={<Glyph size="sm" />}
+          >
+            {n.body}
+            {n.ends_at !== undefined && (
+              <span className="t-caption"> Until {fmtDateTime(n.ends_at)}.</span>
+            )}
+          </Callout>
+        );
+      })}
     </div>
   );
 }

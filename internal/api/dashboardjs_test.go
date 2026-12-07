@@ -1053,7 +1053,7 @@ const (
 	// the shell links: everything a reader downloads before the first screen
 	// can draw. It began at 300 KiB, under two seconds on a 1.5 Mbit/s link
 	// (the slow end of a phone tether), and has moved up with each kit release
-	// and frame feature; the last measure was 457.0 KiB, about 2.50 seconds,
+	// and frame feature; the last measure was 457.1 KiB, about 2.50 seconds,
 	// on kit 0.204.0, with the shell's layer region, Ask Crewlet's plan moves
 	// and the banners of the notices whatever runs the engine sets.
 	// The one sheet carries every design-system rule by rule (see
@@ -1080,7 +1080,7 @@ const (
 	// at 3 MiB over a 2.3 MB baseline and is set so a bundle that doubled the
 	// baseline is still refused; screens fetched only when opened (the rich
 	// editor, the brand and folder screens, the assistant's panel, Gitlet) and
-	// kit releases account for its growth, and the last measure was 7750.4 KiB,
+	// kit releases account for its growth, and the last measure was 7750.6 KiB,
 	// with a seat's browser watched beside a run's live output, Ask Crewlet's
 	// plans worked in the desktop app's browser to their goal, their acts
 	// claimed across tabs and moved from the chat, the browser page chip and
