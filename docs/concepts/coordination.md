@@ -846,7 +846,7 @@ A person's control of the browser an agent's executor runs is a lease in `duties
 
 It lasts 30 seconds from each take or renewal, judged on the store's clock and on no node's, as every lease is ([The three-valued answer](#the-three-valued-answer)): the node that takes it and the node holding the seat, which follows it, may stand hours apart. An end writes why it ended — released, handed back, idle, the job ended, revoked — while a lapse writes nothing and is read from the store's clock, ended at its deadline. Every later take carries the four newest ends of the launch forward on the record, within the [8 KiB a lease's meta may carry](#the-presences-bound), so how a tenure ended stays readable through four later ones and goes as [Retention is a bucket's age](#retention-is-a-buckets-age) says. Its tokens come from one counter for the class ([What the fleet shares](#what-the-fleet-shares)).
 
-Nothing takes one yet: the class is in place for the dashboard's control of an agent's browser to follow.
+A person takes one with [`PUT /executors/{turn_id}/browser/control`](../reference/api-endpoints.md#put-executorsturn_idbrowsercontrol) ([Taking control of a seat's browser](code-sandbox.md#taking-control-of-a-seats-browser)); no dashboard screen offers it yet.
 
 ---
 
