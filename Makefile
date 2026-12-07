@@ -872,11 +872,11 @@ lint: ## run golangci-lint (ci: golangci-lint)
 # pi's extension API — and of its Cursor Agent helper
 # (cursorcarry_internal_test.go), on real chat stores of the release — and
 # the box helper's relay (relay_test.go), which a run's script starts against
-# a stand-in bridge; internal/browser/boxhelper and its live view, which run
-# the box helper under this node and the floor's, each box installing the
-# Playwright tree with that Node's own npm, offline; and internal/browser/screen,
-# which carries a real box's screen across the real bridge. Without node those
-# cases fail under REQUIRED
+# a stand-in bridge; internal/browser/boxhelper, its live view and a person's
+# control beside it, which run the box helper under this node and the floor's,
+# each box installing the Playwright tree with that Node's own npm, offline;
+# and internal/browser/screen, which carries a real box's screen across the
+# real bridge. Without node those cases fail under REQUIRED
 # (internal/prereqtest's one rule), once the whole half has run; the
 # prerequisite says it before anything runs. ci.yml's `test (race)` installs
 # node for the same reason. (internal/e2e's dashboard replay is node's other

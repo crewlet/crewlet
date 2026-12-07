@@ -337,8 +337,8 @@ export async function readConfig(folder, io = fsp) {
   return config
 }
 
-// liveBounds holds config.json's frames, state and relay blocks to the
-// shape this helper reads, refusing the first key out of it by its path.
+// liveBounds holds config.json's frames, state, relay and control blocks to
+// the shape this helper reads, refusing the first key out of it by its path.
 function liveBounds(config, file) {
   const refuseAt = (block, key) => {
     const value = isObject(config[block]) ? config[block][key] : config[block]
@@ -391,6 +391,13 @@ function liveBounds(config, file) {
   if (config.relay.retry_ceiling_ms < config.relay.retry_base_ms) refuseAt("relay", "retry_ceiling_ms")
   const jitter = config.relay.retry_jitter
   if (typeof jitter !== "number" || !(jitter >= 0 && jitter < 1)) refuseAt("relay", "retry_jitter")
+  if (!isObject(config.control)) refuseAt("control")
+  const control = outside(config.control, {
+    arm_limit_ms: [1, BOUND_MAX],
+    ttl_max_ms: [1, BOUND_MAX],
+    words_bytes: [1, SIZE_MAX],
+  })
+  if (control !== "") refuseAt("control", control)
 }
 
 // bootID is the boot the kernel's tick counts belong to, read once: ticks
