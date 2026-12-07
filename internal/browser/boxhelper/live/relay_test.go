@@ -139,7 +139,7 @@ func TestTheRelayAnswersEveryStatusAsItsContractSays(t *testing.T) {
 		// answers post a state again here: what a hub is restated is
 		// TestAStateOrCheckinIsPostedAgainOnlyToAHubThatHasNotAnsweredIt's.
 		r.bridge.Await("the poll the bridge holds", 0, func(q boxhelpertest.Request) bool {
-			return q.Verb == "poll" && q.Query == "hub="+r.bridge.Hub()+"&level=0"
+			return q.Verb == "poll" && q.Query == "hub="+r.bridge.Hub()+"&level=0&after=0"
 		})
 		rev := 0
 		for _, status := range []int{400, 413, 415} {
@@ -185,12 +185,12 @@ func TestTheRelayAnswersEveryStatusAsItsContractSays(t *testing.T) {
 	t.Run("a watch at a rate it does not know", func(t *testing.T) {
 		r := relayOn(t, boxhelpertest.Newest(t), boxhelpertest.Options{})
 		r.bridge.Await("the poll the bridge holds", 0, func(q boxhelpertest.Request) bool {
-			return q.Verb == "poll" && q.Query == "hub="+r.bridge.Hub()+"&level=0"
+			return q.Verb == "poll" && q.Query == "hub="+r.bridge.Hub()+"&level=0&after=0"
 		})
 		r.bridge.Watch(true, 10)
 		r.bridge.Await("the poll naming the hub and level of an unknown rate's answer", 0,
 			func(q boxhelpertest.Request) bool {
-				return q.Verb == "poll" && q.Query == "hub="+r.bridge.Hub()+"&level=1"
+				return q.Verb == "poll" && q.Query == "hub="+r.bridge.Hub()+"&level=1&after=0"
 			})
 		r.bridge.Watch(true, browser.WatchFPS)
 		type watch struct {

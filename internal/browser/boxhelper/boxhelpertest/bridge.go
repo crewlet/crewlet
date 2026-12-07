@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,8 +60,10 @@ const (
 // the case answers it ([FakeBridge.Watch]) or the request ends, never on a
 // timer, and answering as a case says ([FakeBridge.Refuse],
 // [FakeBridge.Hold], [FakeBridge.Overlong], [FakeBridge.BreakOff]), every
-// answer naming its hub as the bridge's does (browser.HubHeader). It is no
-// hub: the engine's suite proves the real one.
+// answer naming its hub as the bridge's does (browser.HubHeader). A poll's
+// answer carries the commands its hub queued past the poll's after, as a
+// hub's does ([FakeBridge.Command]), unless the hub is of an older build
+// ([FakeBridge.Older]). It is no hub: the engine's suite proves the real one.
 type FakeBridge struct {
 	t     testing.TB
 	srv   *httptest.Server
@@ -73,6 +76,11 @@ type FakeBridge struct {
 	level    int
 	watch    browser.Watch
 	hold     *browser.Hold
+	// commands are those the hub queued that no poll's after has passed,
+	// numbered from 1 a hub, seq the newest; older is a hub of an older build.
+	commands []browser.Command
+	seq      int64
+	older    bool
 	changed  chan struct{}
 	refuse   map[string]refusal
 	spoil    map[string]spoiling
@@ -189,8 +197,22 @@ func spoil(w http.ResponseWriter, how spoiling) {
 	panic(http.ErrAbortHandler)
 }
 
+// olderAnswer is a poll's answer as a hub of an older build gives it: no
+// cursor and no commands.
+type olderAnswer struct {
+	V     int           `json:"v"`
+	Hub   string        `json:"hub"`
+	Level int           `json:"level"`
+	Watch browser.Watch `json:"watch"`
+	Hold  *browser.Hold `json:"hold"`
+}
+
 // poll answers a poll as a hub does: at once where it names another hub or
-// a lower level, and otherwise once the watch changes or the request ends.
+// a lower level, or an after commands wait past, and otherwise once the
+// watch, the hold or the commands change or the request ends. A hub of an
+// older build refuses a poll naming after, as one that declares none does,
+// one held since a newer hub served included, as a seat that moved to such a
+// node meets it.
 func (b *FakeBridge) poll(w http.ResponseWriter, r *http.Request) {
 	q, err := browser.ParsePollQuery(r.URL.Query())
 	if err != nil {
@@ -198,6 +220,7 @@ func (b *FakeBridge) poll(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_query"})
 		return
 	}
+	named := q.NamesAfter
 	b.mu.Lock()
 	b.polls++
 	b.maxPolls = max(b.maxPolls, b.polls)
@@ -206,7 +229,7 @@ func (b *FakeBridge) poll(w http.ResponseWriter, r *http.Request) {
 		b.polls--
 		b.mu.Unlock()
 	}()
-	for q.Hub == b.hub && q.Level >= b.level {
+	for (!b.older || !named) && q.Hub == b.hub && q.Level >= b.level && (!named || len(b.pastLocked(q)) == 0) {
 		changed := b.changed
 		b.mu.Unlock()
 		select {
@@ -216,11 +239,49 @@ func (b *FakeBridge) poll(w http.ResponseWriter, r *http.Request) {
 		}
 		b.mu.Lock()
 	}
-	answer := browser.PollAnswer{V: 1, Hub: b.hub, Level: b.level, Watch: b.watch, Hold: b.hold}
+	if b.older && named {
+		hub := b.hub
+		b.mu.Unlock()
+		w.Header().Set(browser.HubHeader, hub)
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_query"})
+		return
+	}
+	var answer any = olderAnswer{V: 1, Hub: b.hub, Level: b.level, Watch: b.watch, Hold: b.hold}
+	if !b.older {
+		commands := b.pastLocked(q)
+		cursor := b.seq
+		if len(commands) > 0 {
+			cursor = commands[len(commands)-1].Seq
+		}
+		answer = browser.PollAnswer{V: 1, Hub: b.hub, Level: b.level, Watch: b.watch, Hold: b.hold, Cursor: cursor,
+			Commands: commands}
+	}
+	hub := b.hub
 	b.mu.Unlock()
-	w.Header().Set(browser.HubHeader, answer.Hub)
+	w.Header().Set(browser.HubHeader, hub)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(answer)
+}
+
+// pastLocked is the commands waiting past q's after, all of them for a poll
+// naming another hub, once those it passes are dropped, a list of its own and
+// never nil, since an answer's commands are [] with none; under mu.
+func (b *FakeBridge) pastLocked(q browser.PollQuery) []browser.Command {
+	if q.Hub == b.hub {
+		b.commands = slices.DeleteFunc(b.commands, func(c browser.Command) bool { return c.Seq <= q.After })
+	}
+	return append([]browser.Command{}, b.commands...)
+}
+
+// queueLocked queues commands, each numbered next under the hub whatever
+// Seq it carries; under mu.
+func (b *FakeBridge) queueLocked(commands []browser.Command) {
+	for _, c := range commands {
+		b.seq++
+		c.Seq = b.seq
+		b.commands = append(b.commands, c)
+	}
 }
 
 // Watch answers the held poll, and every later one, with a watch of on at
@@ -235,35 +296,59 @@ func (b *FakeBridge) Watch(on bool, fps int) {
 }
 
 // Place answers the held poll, and every later one, with hold, at a level
-// above the last, as a hub states a person's hold.
-func (b *FakeBridge) Place(hold browser.Hold) {
+// above the last, as a hub states a person's hold, and queues commands with
+// it, which the same answer carries.
+func (b *FakeBridge) Place(hold browser.Hold, commands ...browser.Command) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.hold = &hold
+	b.queueLocked(commands)
 	b.level++
 	close(b.changed)
 	b.changed = make(chan struct{})
 }
 
 // Release answers the held poll, and every later one, with no hold, at a
-// level above the last, as a hub states a person's hold ended.
-func (b *FakeBridge) Release() {
+// level above the last, as a hub states a person's hold ended, and queues
+// commands with it, as a hub queues an end's ended before its hold turns
+// null.
+func (b *FakeBridge) Release(commands ...browser.Command) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.hold = nil
+	b.queueLocked(commands)
 	b.level++
 	close(b.changed)
 	b.changed = make(chan struct{})
 }
 
+// Command queues commands, each numbered next from 1 under the hub, answering
+// the held poll with them and every later one until a poll's after passes
+// them, as a hub queues a command for its box.
+func (b *FakeBridge) Command(commands ...browser.Command) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.queueLocked(commands)
+	close(b.changed)
+	b.changed = make(chan struct{})
+}
+
 // NewHub answers polls under a new hub id from now, as a hub that replaced
-// the last does: the held poll is answered at once, and every request from
-// now reaches the new hub.
-func (b *FakeBridge) NewHub() {
+// the last does: the held poll is answered at once, every request from now
+// reaches the new hub, and it has queued nothing.
+func (b *FakeBridge) NewHub() { b.replace(false) }
+
+// Older answers polls under a new hub id from now as a hub of an older build
+// does: a poll naming after is refused 400 invalid_query, and its answers
+// carry no cursor and no commands, as a seat moved to such a node meets.
+func (b *FakeBridge) Older() { b.replace(true) }
+
+// replace has a new hub answer from now, older or of this build.
+func (b *FakeBridge) replace(older bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.hub = randomHex(b.t, 16)
-	b.level = 0
+	b.level, b.commands, b.seq, b.older = 0, nil, 0, older
 	close(b.changed)
 	b.changed = make(chan struct{})
 }

@@ -173,7 +173,7 @@ func TestAJobWhoseReadsDoNotLandForATTLSaysSoOnce(t *testing.T) {
 		s.fail(false)
 		time.Sleep(paceCeiling + paceCeiling/5)
 		synctest.Wait()
-		if _, err := j.Poll(); err != nil || logs.count(read) != 1 {
+		if _, err := j.Poll(0, browser.MaxPollAnswerBytes); err != nil || logs.count(read) != 1 {
 			t.Fatalf("once a read landed the poll answers %v, and %s is logged %d times; want once", err, read,
 				logs.count(read))
 		}
@@ -286,7 +286,7 @@ func TestAJobStatesNoHoldBeforeItsFirstReadAndAsksAgainAtThePace(t *testing.T) {
 		s.fail(true)
 		j := open(t, c, launch)
 		synctest.Wait()
-		if _, err := j.Poll(); !errors.Is(err, browser.ErrHoldUnread) {
+		if _, err := j.Poll(0, browser.MaxPollAnswerBytes); !errors.Is(err, browser.ErrHoldUnread) {
 			t.Fatalf("before any read landed the poll answers %v, want %v", err, browser.ErrHoldUnread)
 		}
 		time.Sleep(time.Second)
@@ -294,7 +294,7 @@ func TestAJobStatesNoHoldBeforeItsFirstReadAndAsksAgainAtThePace(t *testing.T) {
 		if reads := s.readsOf(launch); reads != 4 {
 			t.Errorf("a second of failing reads made %d, want 4: 100 ms apart, doubling", reads)
 		}
-		if _, err := j.Poll(); !errors.Is(err, browser.ErrHoldUnread) {
+		if _, err := j.Poll(0, browser.MaxPollAnswerBytes); !errors.Is(err, browser.ErrHoldUnread) {
 			t.Errorf("a second of failing reads in, the poll answers %v, want %v", err, browser.ErrHoldUnread)
 		}
 		wakes := j.wakes.Load()

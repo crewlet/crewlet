@@ -15,8 +15,13 @@
   - `internal/browser/boxhelper/control.TestABrowserCallDuringAHoldIsRefusedInTheEnginesWords`
   - `internal/browser/boxhelper/control.TestATakeIsArmedOnlyOnceTheModelsRunningCallHasEnded`
   - `internal/browser/boxhelper/control.TestAHoldLapsesWhenItsRenewalsStop`
-  - `internal/browser/screen.TestATakenBrowserHoldsTheAgentOffAcrossTheWire`
+  - `internal/browser/screen.TestATakenBrowserHoldsTheAgentOffAndTellsItOnceAcrossTheWire`
   - `internal/browser/boxhelper/live.TestARelayRestatesAHoldOnlyForWhatItsAnswerLeftIt`
+  - `internal/browser/control.TestEveryEndQueuesTheEnginesWordsOnce`
+  - `internal/browser/control.TestAnEndReadOnlyAfterItsLeaseTurnedUnreadIsStillQueued`
+  - `internal/browser/boxhelper/live.TestTheRelayHandsAHoldOverBeforeItsCommandsAndItsEndAfter`
+  - `internal/browser/boxhelper/live.TestTheRelayMovesItsCursorOnlyOnceItHandedTheCommandsOver`
+  - `internal/browser/boxhelper/control.TestTheFirstCallAfterAnUntoldEndIsRefusedOnceWithEveryEnd`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -47,6 +52,20 @@ lapses within the lease's own TTL, a relay that reconnects restating only
 what is left of it: so a box cut off from its hub holds up to a TTL past the
 lease's end. Its detail is `internal/browser/boxhelper/control`'s.
 
+**The agent is told how a person's hold ended, in the engine's words, at
+its next browser call.** The node holding the seat queues the words of every
+end it reads of a control it stated. An end read while the last read still
+holds is queued in the move that drops the hold, so the answer releasing it
+carries them. A lease whose read runs out first, as at every lapse, which no
+write announces, is let go with none, its end not yet known, and its words
+follow once a read finds how it ended. The relay hands the box an answer's
+words before its release. The agent's next browser call is refused once with
+every end it was not told of, the hold's own words standing for an end whose
+words have not come, and words that close them, and the call after it runs;
+words that come later for an end it was told of so are told at its next
+call. The words are `internal/browser/control`'s, and the refusal's detail
+is `internal/browser/boxhelper/control`'s.
+
 ## Why the obvious alternatives are wrong
 
 **A deadline judged on its reader's clock.** The seat's holder would keep or
@@ -71,10 +90,18 @@ person and the agent act on the browser together. Waiting without bound, one
 call that never returns, a script awaiting its page's own promise, keeps the
 take waiting for good.
 
+**Letting the agent's next call run, the end's words beside its answer.** The
+call acts on a page the person may have changed under the agent, on a
+snapshot that no longer holds, before the agent has read what happened.
+Refused once, it is made again, if the agent still needs it, on a fresh
+snapshot. Telling the end only to an agent that asks leaves one that never
+asks acting on that page blind.
+
 ## What this does not decide
 
 Who may take a seat's browser and the routes a person takes, renews, lets go
 and hands it back on; the box's arming, lapse and refusals in detail, which
-its helper decides; the lease class itself, which is coord's; and how a box's
+its helper decides; the words of each end and how many wait, which the control
+package decides; the lease class itself, which is coord's; and how a box's
 screen reaches the seat's holder, which is
 [ADR-0182](0182-a-seats-browser-screen-leaves-its-box-only-for-its-seats-holder.md)'s.

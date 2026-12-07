@@ -2,9 +2,9 @@
 // for the job a relay names. Placed and restated by that job's relay on
 // relay.sock, it refuses every call of the job's model in the engine's words:
 // arming while a call of the job runs, held once none does, and a call still
-// running at the arming bound cut off. It ends at a hold of epoch 0, at a
-// later epoch, at another job's hello on either socket, at the supervisor's
-// stop, and, unrestated for its time to live, by lapsing.
+// running at the arming bound cut off. It ends at an ended of its epoch, at a
+// hold of epoch 0, at a later epoch, at another job's hello on either socket,
+// at the supervisor's stop, and, unrestated for its time to live, by lapsing.
 // internal/browser/boxhelper/control's package doc carries the argument.
 
 // WORDS are a hold's three sentences, the engine's: for a call refused while
@@ -12,25 +12,32 @@
 // heard.
 const WORDS = ["refusal", "cut", "lost"]
 
+// HOLD_KEYS are the keys a hold record declares: its type and version, and
+// what a hold is.
+const HOLD_KEYS = new Set(["t", "v", "job", "epoch", "ttl_ms", ...WORDS])
+
 // Hold is one supervisor's hold, of at most one job at a time, every timer on
 // clock. bounds is launch.json's control: arm_limit_ms, how long a hold arms
 // before it cuts the job's calls off; ttl_max_ms, the most a hold's time to
 // live may be; and words_bytes, the most each sentence may take. cut(job,
-// text) cuts off the calls in flight on job's model connection, and changed()
-// is told whenever what state() answers changes.
+// text) cuts off the calls in flight on job's model connection, changed() is
+// told whenever what state() answers changes, and over(job, epoch, lost) of
+// every end, with the hold's own words for an end the box never heard.
 export class Hold {
-  constructor({ clock, log, bounds, cut, changed }) {
+  constructor({ clock, log, bounds, cut, changed, over }) {
     this.clock = clock
     this.log = log
     this.bounds = bounds
     this.cutCalls = cut
     this.changed = changed
+    this.over = over
     // live is the hold: the record as last restated, its phase, and its
     // timers, ttl and, while arming, arming.
     this.live = undefined
-    // newest is the latest epoch of each job placed in this boot, the one
-    // job's at a time: a lower one is a stale hub's.
-    this.newest = { job: undefined, epoch: 0 }
+    // newest is the latest epoch of each job placed or ended in this boot,
+    // the one job's at a time: a lower one is a stale hub's, and the same one
+    // once its ended came a lease that will never live again.
+    this.newest = { job: undefined, epoch: 0, ended: false }
     // flight is the model connection's job and its calls in flight.
     this.flight = { job: undefined, n: 0 }
   }
@@ -39,12 +46,15 @@ export class Hold {
   // with why not: the relay is then to be cut off. A hold of epoch 0 ends the
   // live one; one of the live epoch renews it, restarting its time to live
   // with the words it restates; a later one ends the live hold and is placed;
-  // an earlier one of the same job is ignored.
+  // an earlier one of the same job, or the same once its ended came, is
+  // ignored.
   restated(job, h) {
+    if (Object.keys(h).some((key) => !HOLD_KEYS.has(key))) return "bad_hold"
     if (h.epoch === 0) return void this.end("released")
     const refused = this.check(job, h)
     if (refused !== undefined) return refused
-    if (this.newest.job === job && h.epoch < this.newest.epoch) return undefined
+    const newest = this.newest
+    if (newest.job === job && (h.epoch < newest.epoch || (h.epoch === newest.epoch && newest.ended))) return undefined
     const live = this.live
     if (live !== undefined && live.job === job && live.epoch === h.epoch) {
       this.clock.clearTimeout(live.ttl)
@@ -84,9 +94,17 @@ export class Hold {
     live.ttl = this.clock.setTimeout(() => this.end("lapsed"), h.ttl_ms)
     if (arming) live.arming = this.clock.setTimeout(() => this.armed(), this.bounds.arm_limit_ms)
     this.live = live
-    this.newest = { job, epoch: h.epoch }
+    this.newest = { job, epoch: h.epoch, ended: false }
     this.log("hold_placed", { epoch: h.epoch, phase: live.phase })
     this.changed()
+  }
+
+  // closed is an ended of job's epoch from its relay: the live hold of that
+  // epoch ends, and an epoch at or past the newest placed is never placed
+  // again, its lease being one that will not live again.
+  closed(job, epoch) {
+    if (this.newest.job !== job || epoch >= this.newest.epoch) this.newest = { job, epoch, ended: true }
+    if (this.live?.job === job && this.live.epoch === epoch) this.end("ended")
   }
 
   // armed is the arming bound reached: the job's calls still running are cut
@@ -132,8 +150,8 @@ export class Hold {
     return this.live !== undefined && this.live.job === job ? this.live.refusal : undefined
   }
 
-  // end ends the live hold, why one of released, superseded, lapsed,
-  // other_job or stopped.
+  // end ends the live hold, why one of ended, released, superseded, lapsed,
+  // other_job or stopped, and tells over of it.
   end(why) {
     const live = this.live
     if (live === undefined) return
@@ -141,6 +159,7 @@ export class Hold {
     if (live.arming !== undefined) this.clock.clearTimeout(live.arming)
     this.live = undefined
     this.log("hold_ended", { epoch: live.epoch, why })
+    this.over(live.job, live.epoch, live.lost)
     this.changed()
   }
 

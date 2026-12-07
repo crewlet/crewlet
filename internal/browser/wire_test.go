@@ -507,7 +507,7 @@ func TestAPollQueryCarriesOnlyWhatThisBuildDeclares(t *testing.T) {
 	}{
 		{"hub=&level=0", "", browser.PollQuery{}},
 		{"hub=" + hub + "&level=7", "", browser.PollQuery{Hub: hub, Level: 7}},
-		{"hub=&level=0&after=3", browser.WhyQuery, browser.PollQuery{}},
+		{"hub=&level=0&cursor=3", browser.WhyQuery, browser.PollQuery{}},
 		{"hub=&hub=" + hub + "&level=0", browser.WhyQuery, browser.PollQuery{}},
 		{"hub=&level=0&level=1", browser.WhyQuery, browser.PollQuery{}},
 		{"level=0", browser.WhyQuery, browser.PollQuery{}},
@@ -531,29 +531,120 @@ func TestAPollQueryCarriesOnlyWhatThisBuildDeclares(t *testing.T) {
 	}
 }
 
-// THE WIRE'S ANSWERS SAY EVERY FIELD: a poll's answer names its version, hub,
-// level, watch and hold, the watch whether it is on and its rate, and a hold
-// its job, epoch, lifetime and words, false, 0, "" and a null hold included,
-// since a relay reads a missing field as nothing said; and a relay's wiring
-// is the v, url and job it is started on.
+// A POLL IS READ WITH OR WITHOUT ITS AFTER: after, named once as a whole
+// number, is the cursor whose commands it passes, 0 and the largest a cursor
+// takes among them, and the poll is read as naming one; a poll naming none, as
+// a relay's first poll to a hub names none and a relay that reads no commands
+// names none ever, is read as after 0, the hub's word for nothing passed, and
+// as naming none; one named twice, signed, of a fraction or past what a cursor
+// holds is refused.
 //
-// Mutations, each red: omit a watch that is off; omit a null hold.
+// Mutations, each red: require after; read a signed after; read after=0 as
+// naming none.
+func TestAPollIsReadWithOrWithoutItsAfter(t *testing.T) {
+	t.Parallel()
+	const hub = "0123456789abcdef0123456789abcdef"
+	for _, tc := range []struct {
+		query string
+		want  browser.Why
+		read  browser.PollQuery
+	}{
+		{"hub=" + hub + "&level=4", "", browser.PollQuery{Hub: hub, Level: 4}},
+		{"hub=" + hub + "&level=4&after=0", "", browser.PollQuery{Hub: hub, Level: 4, NamesAfter: true}},
+		{"hub=" + hub + "&level=4&after=18", "", browser.PollQuery{Hub: hub, Level: 4, After: 18, NamesAfter: true}},
+		{"hub=&level=0&after=9223372036854775807", "", browser.PollQuery{After: 9223372036854775807,
+			NamesAfter: true}},
+		{"hub=&level=0&after=3&after=4", browser.WhyQuery, browser.PollQuery{}},
+		{"hub=&level=0&after=-1", browser.WhyQuery, browser.PollQuery{}},
+		{"hub=&level=0&after=%2B1", browser.WhyQuery, browser.PollQuery{}},
+		{"hub=&level=0&after=1.5", browser.WhyQuery, browser.PollQuery{}},
+		{"hub=&level=0&after=", browser.WhyQuery, browser.PollQuery{}},
+		{"hub=&level=0&after=9223372036854775808", browser.WhyQuery, browser.PollQuery{}},
+	} {
+		q, err := url.ParseQuery(tc.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := browser.ParsePollQuery(q)
+		refusedAs(t, "?"+tc.query, err, tc.want)
+		if err == nil && got != tc.read {
+			t.Errorf("?%s was read as %+v, want %+v", tc.query, got, tc.read)
+		}
+	}
+}
+
+// THE CLOSING WORDS ARE THE SNAPSHOT AND NOT-RUN SENTENCES: what closes the
+// words a model is told of the ends is the two sentences, the fresh snapshot's
+// and the call not run, in that order and spelled once each, every one a whole
+// sentence true of any end whoever held the browser.
+//
+// Mutations, each red: spell the closing words apart from the two sentences;
+// leave a name to fill in the snapshot's sentence.
+func TestTheClosingWordsAreTheSnapshotAndNotRunSentences(t *testing.T) {
+	t.Parallel()
+	if want := browser.SnapshotWords + " " + browser.NotRunWords; browser.ClosingWords != want {
+		t.Errorf("the closing words are %q, want the snapshot's sentence and the call not run's, %q",
+			browser.ClosingWords, want)
+	}
+	for name, sentence := range map[string]string{"snapshot": browser.SnapshotWords,
+		"not run": browser.NotRunWords} {
+		if strings.Count(sentence, ".") != 1 || !strings.HasSuffix(sentence, ".") ||
+			strings.ContainsAny(sentence, "\n%{}") {
+			t.Errorf("the %s words %q are not one whole sentence of the engine's", name, sentence)
+		}
+	}
+	if !strings.Contains(browser.SnapshotWords, "snapshot") || !strings.Contains(browser.SnapshotWords, "they") ||
+		!strings.Contains(browser.NotRunWords, "not run") {
+		t.Errorf("the closing words %q do not tell the model to read the page afresh and that its call was not run",
+			browser.ClosingWords)
+	}
+}
+
+// ENDED IS THE ONE KIND OF COMMAND THIS BUILD QUEUES: CommandKinds names ended
+// alone, and only it is valid, so a kind a later build adds, told among them,
+// and none at all, read off the wire, are values this build knows it does not
+// queue.
+//
+// Mutations, each red: list told among the kinds; take any kind as valid.
+func TestEndedIsTheOneKindOfCommandThisBuildQueues(t *testing.T) {
+	t.Parallel()
+	if got := browser.CommandKinds(); !slices.Equal(got, []browser.CommandKind{browser.CommandEnded}) {
+		t.Errorf("the kinds of command this build queues are %q, want ended alone", got)
+	}
+	for kind, valid := range map[browser.CommandKind]bool{browser.CommandEnded: true, "told": false, "": false} {
+		if kind.Valid() != valid {
+			t.Errorf("the kind %q is valid %v, want %v", kind, kind.Valid(), valid)
+		}
+	}
+}
+
+// THE WIRE'S ANSWERS SAY EVERY FIELD: a poll's answer names its version, hub,
+// level, watch, hold, cursor and commands, the watch whether it is on and its
+// rate, a hold its job, epoch, lifetime and words, and a command its seq,
+// kind, epoch and words, false, 0, "", a null hold and an empty list of
+// commands included, since a relay reads a missing field as nothing said;
+// and a relay's wiring is the v, url and job it is started on.
+//
+// Mutations, each red: omit a watch that is off; omit a null hold; omit a
+// cursor of 0.
 func TestTheWiresAnswersSayEveryField(t *testing.T) {
 	t.Parallel()
-	answer, err := json.Marshal(browser.PollAnswer{})
+	answer, err := json.Marshal(browser.PollAnswer{Commands: []browser.Command{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"v":0,"hub":"","level":0,"watch":{"on":false,"fps":0},"hold":null}`; string(answer) != want {
+	want := `{"v":0,"hub":"","level":0,"watch":{"on":false,"fps":0},"hold":null,"cursor":0,"commands":[]}`
+	if string(answer) != want {
 		t.Errorf("an answer of zeros is %s, want %s", answer, want)
 	}
-	held, err := json.Marshal(browser.PollAnswer{Hold: &browser.Hold{}})
+	held, err := json.Marshal(browser.PollAnswer{Hold: &browser.Hold{}, Commands: []browser.Command{{}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"v":0,"hub":"","level":0,"watch":{"on":false,"fps":0},"hold":{"job":"","epoch":0,"ttl_ms":0,` +
-		`"refusal":"","cut":"","lost":""}}`; string(held) != want {
-		t.Errorf("a hold of zeros is %s, want %s", held, want)
+	want = `{"v":0,"hub":"","level":0,"watch":{"on":false,"fps":0},"hold":{"job":"","epoch":0,"ttl_ms":0,` +
+		`"refusal":"","cut":"","lost":""},"cursor":0,"commands":[{"seq":0,"kind":"","epoch":0,"words":""}]}`
+	if string(held) != want {
+		t.Errorf("a hold and a command of zeros are %s, want %s", held, want)
 	}
 	const route, job = "http://host.example:8000/mcp/x/browser", "0b7c9c2e-4a51-4a8e-9a43-3c1d2f5e6a7b"
 	wiring, err := json.Marshal(browser.RelayWiring{V: browser.RelayWiringVersion, URL: route, Job: job})

@@ -152,8 +152,10 @@ func (f *fakeScreen) Poll(context.Context, browser.PollQuery) (browser.PollAnswe
 	return f.answers, nil, f.take()
 }
 
-func (f *fakeScreen) Answer() (browser.PollAnswer, error) { return f.answers, f.take() }
-func (f *fakeScreen) Close(bool)                          {}
+func (f *fakeScreen) Answer(browser.PollQuery) (browser.PollAnswer, error) {
+	return f.answers, f.take()
+}
+func (f *fakeScreen) Close(bool) {}
 
 // browserFixture is a bridge serving one run whose session holds a browser
 // screen, on every route of the bridge's.
@@ -671,20 +673,22 @@ func TestAnOpeningsEndTellsItsBrowserWhetherTheRunIsOver(t *testing.T) {
 // controls it, and never does.
 type unreadControl struct{}
 
-func (unreadControl) Attach(func())               { /* it never wakes the hub */ }
-func (unreadControl) Poll() (control.Poll, error) { return control.Poll{}, browser.ErrHoldUnread }
-func (unreadControl) Box(*browser.StateHold)      { /* it counts nothing of the box */ }
-func (unreadControl) Close(bool)                  { /* it holds nothing to end */ }
+func (unreadControl) Attach(func())          { /* it never wakes the hub */ }
+func (unreadControl) Box(*browser.StateHold) { /* it counts nothing of the box */ }
+func (unreadControl) Close(bool)             { /* it holds nothing to end */ }
+func (unreadControl) Poll(int64, int) (control.Poll, error) {
+	return control.Poll{}, browser.ErrHoldUnread
+}
 
 // heldControl is a job's control of its browser that read a person's hold on
 // it, which every poll's answer states and which never moves.
 type heldControl struct{}
 
 func (heldControl) Attach(func()) { /* the hold never moves */ }
-func (heldControl) Poll() (control.Poll, error) {
+func (heldControl) Poll(int64, int) (control.Poll, error) {
 	return control.Poll{Hold: &browser.Hold{Job: browserJob, Epoch: 1, TTLMS: 30_000,
 		Refusal: "A person holds the browser.", Cut: "A person took the browser.",
-		Lost: "A person held the browser."}}, nil
+		Lost: "A person held the browser."}, Commands: []browser.Command{}}, nil
 }
 func (heldControl) Box(*browser.StateHold) { /* it counts nothing of the box */ }
 func (heldControl) Close(bool)             { /* it holds nothing to end */ }
@@ -753,8 +757,10 @@ func TestEachHubRefusalIsAnsweredInItsCode(t *testing.T) {
 			http.StatusServiceUnavailable, "unavailable", "", "2", true},
 		{"a poll of a closed screen", browser.ErrScreenClosed, pollCall("", 0),
 			http.StatusServiceUnavailable, "unavailable", "", "2", true},
-		{"a poll asking after a cursor", nil, browserCall{method: http.MethodGet, verb: "poll",
-			query: "hub=&level=0&after=3"}, http.StatusBadRequest, "invalid_query", "query", "", false},
+		{"a poll naming its after twice", nil, browserCall{method: http.MethodGet, verb: "poll",
+			query: "hub=&level=0&after=3&after=4"}, http.StatusBadRequest, "invalid_query", "query", "", false},
+		{"a poll naming a parameter no build declares", nil, browserCall{method: http.MethodGet, verb: "poll",
+			query: "hub=&level=0&cursor=3"}, http.StatusBadRequest, "invalid_query", "query", "", false},
 		{"a state past its bound", nil, browserCall{method: http.MethodPost, verb: "state",
 			body: bytes.Repeat([]byte(" "), browser.MaxStateBytes+1)}, http.StatusRequestEntityTooLarge,
 			"body_too_large", "", "", true},
@@ -935,7 +941,8 @@ func TestAPostIsChargedBeforeItsBodyIsRead(t *testing.T) {
 // the hub at its level is held: the first watch lease moves it, and it is
 // answered at once with the answer as it then stands; one nothing moves is
 // answered at its hold with the answer it waited on. Every field is sent, the
-// watch's false and the level's 0 among them.
+// watch's false, the level's and the cursor's 0 and an empty list of commands
+// among them.
 //
 // Mutation: answer a moved poll with the answer it was held on, and it says
 // the level it already had.
@@ -948,7 +955,7 @@ func TestAHeldBrowserPollIsAnsweredWhenItMovesAndAtItsHold(t *testing.T) {
 	if first.status != http.StatusOK || first.poll.Hub != hub.ID() {
 		t.Fatalf("the first poll was answered %d %+v, want the hub's answer at once", first.status, first.poll)
 	}
-	for _, field := range []string{`"v":1`, `"level":0`, `"on":false`, `"fps":2`} {
+	for _, field := range []string{`"v":1`, `"level":0`, `"on":false`, `"fps":2`, `"cursor":0`, `"commands":[]`} {
 		if !strings.Contains(first.raw, field) {
 			t.Errorf("the first answer %s does not say %s", first.raw, field)
 		}
@@ -965,10 +972,11 @@ func TestAHeldBrowserPollIsAnsweredWhenItMovesAndAtItsHold(t *testing.T) {
 	quiet := newRecordedHub(t, true)
 	short := newBrowserFixture(t, quiet, nil)
 	mcpbridge.HoldPollsFor(short.bridge, time.Millisecond)
-	if got := pollCall(quiet.ID(), 0).to(t.Context(), t, short.server.Client(), short.url); got.status !=
-		http.StatusOK || got.poll != (browser.PollAnswer{V: 1, Hub: quiet.ID(), Watch: browser.Watch{FPS: 2}}) {
-		t.Errorf("a poll nothing moved was answered %d %+v at its hold, want the answer it waited on",
-			got.status, got.poll)
+	got := pollCall(quiet.ID(), 0).to(t.Context(), t, short.server.Client(), short.url)
+	if want := `{"v":1,"hub":"` + quiet.ID() + `","level":0,"watch":{"on":false,"fps":2},"hold":null,"cursor":0,` +
+		`"commands":[]}`; got.status != http.StatusOK || strings.TrimSpace(got.raw) != want {
+		t.Errorf("a poll nothing moved was answered %d %s at its hold, want the answer it waited on, %s",
+			got.status, got.raw, want)
 	}
 }
 

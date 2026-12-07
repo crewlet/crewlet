@@ -14,7 +14,7 @@ var js embed.FS
 
 // modules is every module of the control, in the order the box helper writes
 // them, after the live view's: each after every module it imports.
-var modules = []string{"hold.mjs", "control.mjs"}
+var modules = []string{"ends.mjs", "hold.mjs", "control.mjs"}
 
 // Modules is the control's modules by name, in the order they are written.
 func Modules() []string { return slices.Clone(modules) }

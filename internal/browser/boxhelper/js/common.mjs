@@ -36,6 +36,12 @@ export const LINE_PREFIX = "crewlet-browser-ensure/1"
 // many times over.
 export const LINE_MAX = 32 << 20
 
+// WORD_MAX is the most of a word a peer chose (an error's code, a refusal's
+// reason, an MCP method, a command's kind) the helper keeps to log or compare:
+// every word the engine, Node and MCP name fits well within it, so the cut only
+// bounds what a broken or hostile peer can write into the box's log.
+export const WORD_MAX = 64
+
 // VERSION_PROBE_MS bounds one --version the helper asks a program: a build or
 // an npm answers in well under a second (npm in 0.13-0.18 s), so one silent
 // for ten has hung, and a caller keeps room for several inside its deadline.
@@ -237,6 +243,11 @@ const FPS_MAX = 60
 // where the engine lets 32, so more is no engine's.
 const TABS_MAX = 1000
 
+// UNTOLD_MAX is the most ends config.json may let the box keep untold for the
+// model: sixty-four, sixteen times the engine's four, each end's words within
+// control.words_bytes, so more is no engine's.
+const UNTOLD_MAX = 64
+
 // outside is the first key of block, an object of config.json's, that is
 // not a whole number within counts' [least, most] for it, or "" where every
 // one is.
@@ -337,8 +348,9 @@ export async function readConfig(folder, io = fsp) {
   return config
 }
 
-// liveBounds holds config.json's frames, state, relay and control blocks to
-// the shape this helper reads, refusing the first key out of it by its path.
+// liveBounds holds config.json's frames, state, relay, control and words
+// blocks to the shape this helper reads, refusing the first key out of it by
+// its path.
 function liveBounds(config, file) {
   const refuseAt = (block, key) => {
     const value = isObject(config[block]) ? config[block][key] : config[block]
@@ -396,8 +408,14 @@ function liveBounds(config, file) {
     arm_limit_ms: [1, BOUND_MAX],
     ttl_max_ms: [1, BOUND_MAX],
     words_bytes: [1, SIZE_MAX],
+    untold: [1, UNTOLD_MAX],
   })
   if (control !== "") refuseAt("control", control)
+  if (!isObject(config.words)) refuseAt("words")
+  const closing = config.words.closing
+  if (typeof closing !== "string" || closing === "" || Buffer.byteLength(closing) > config.control.words_bytes) {
+    refuseAt("words", "closing")
+  }
 }
 
 // bootID is the boot the kernel's tick counts belong to, read once: ticks
