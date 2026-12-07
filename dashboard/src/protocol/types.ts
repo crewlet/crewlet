@@ -125,6 +125,7 @@ import type {
 import type { AgentEpisode, AgentMemory, MemoryOverview } from "../contract/memory.ts";
 import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
+import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
 import type { ExecutorSessionAnswer, ExecutorSessionsAnswer } from "../contract/sessions.ts";
 import type {
   LinkedFromStatus,
@@ -8874,6 +8875,8 @@ export interface QueryMap {
   schedule_runs: ScheduleRunsAnswer;
   integrations: IntegrationsAnswer;
   link_hosts: LinkHostsAnswer;
+  /** What whatever runs the engine tells every member, open ones only. */
+  operator_notices: OperatorNoticesAnswer;
   executors: { runs: ExecutorRow[] };
   executor_tail: ExecutorTailAnswer;
   /** What state a launch's browser is in, with no word of the page — decided
