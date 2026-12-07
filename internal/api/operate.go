@@ -92,6 +92,7 @@ const (
 	FeatureOperateStopBoxes    OperateFeature = "operate.stop_boxes"
 	FeatureOperateLimits       OperateFeature = "operate.limits"
 	FeatureOperateUsageTotals  OperateFeature = "operate.usage_totals"
+	FeatureOperateStorageLimit OperateFeature = "operate.storage_limit"
 )
 
 // operateFeatures is every feature this build serves, in the order the
@@ -100,7 +101,7 @@ var operateFeatures = []OperateFeature{
 	FeatureOperateHealth, FeatureOperateRevision, FeatureOperateFleet,
 	FeatureOperateIntegrations, FeatureOperateUsage, FeatureOperateMembers,
 	FeatureOperateSchedule, FeatureOperateBackup, FeatureOperateDrain,
-	FeatureOperateStopBoxes, FeatureOperateLimits, FeatureOperateUsageTotals,
+	FeatureOperateStopBoxes, FeatureOperateLimits, FeatureOperateUsageTotals, FeatureOperateStorageLimit,
 }
 
 // CapabilitiesSchema is the capabilities document's own version. Fields are
@@ -142,6 +143,9 @@ type OperateSources struct {
 	// Limits is the company's operator limits record
 	// ([coord.OperatorLimitsRecords]), written here and nowhere else.
 	Limits coord.OperatorLimitsRecords
+	// Storage is the last storage count ([coord.StorageCounts]), answered
+	// beside the limits; nil answers none.
+	Storage coord.StorageCounts
 	// Totals is the series the usage totals are counted in
 	// ([coord.UsageTotalsRecords]).
 	Totals coord.UsageTotalsRecords
@@ -544,20 +548,56 @@ func (a *App) auditOperateRecord(r *http.Request, rec types.OperatorActed) {
 // and writes them: each limit, null where none is set, and the version a
 // write states it read.
 type OperateLimits struct {
-	MaxPeople     *int       `json:"max_people"`
-	MaxAgentSeats *int       `json:"max_agent_seats"`
-	Version       uint64     `json:"version"`
-	SetAt         *time.Time `json:"set_at,omitempty"`
+	MaxPeople            *int       `json:"max_people"`
+	MaxAgentSeats        *int       `json:"max_agent_seats"`
+	MaxStorageBytes      *int64     `json:"max_storage_bytes"`
+	StorageCountsBackups bool       `json:"storage_counts_backups"`
+	Version              uint64     `json:"version"`
+	SetAt                *time.Time `json:"set_at,omitempty"`
+	// Storage is the last count of what the company stores, absent before
+	// the first: read-only, never part of a write.
+	Storage *OperateStorage `json:"storage,omitempty"`
 }
 
-// operateLimitsOf is a record as the surface answers it.
-func operateLimitsOf(l coord.OperatorLimits) OperateLimits {
-	out := OperateLimits{MaxPeople: l.MaxPeople, MaxAgentSeats: l.MaxAgentSeats, Version: l.Version}
+// OperateStorage is the last storage count ([coord.StorageCount]).
+type OperateStorage struct {
+	Bytes       int64     `json:"bytes"`
+	BackupBytes int64     `json:"backup_bytes"`
+	CountedAt   time.Time `json:"counted_at"`
+}
+
+// operateLimitsOf is a record as the surface answers it, with the last count
+// where there is one.
+func operateLimitsOf(l coord.OperatorLimits, count *coord.StorageCount) OperateLimits {
+	out := OperateLimits{MaxPeople: l.MaxPeople, MaxAgentSeats: l.MaxAgentSeats,
+		MaxStorageBytes: l.MaxStorageBytes, StorageCountsBackups: l.StorageCountsBackups, Version: l.Version}
 	if !l.SetAt.IsZero() {
 		at := l.SetAt.UTC()
 		out.SetAt = &at
 	}
+	if count != nil {
+		out.Storage = &OperateStorage{Bytes: count.Bytes, BackupBytes: count.BackupBytes,
+			CountedAt: count.CountedAt.UTC()}
+	}
 	return out
+}
+
+// storageCount is the last count for an answer, nil where none was taken or
+// none can be read: the limits are answered either way, and an unread count
+// is logged.
+func (a *App) storageCount(r *http.Request) *coord.StorageCount {
+	if a.operate.Storage == nil {
+		return nil
+	}
+	count, found, err := a.operate.Storage.StorageCount(r.Context())
+	if err != nil {
+		log.WarnContext(r.Context(), "operate_storage_count_unread", "error", err)
+		return nil
+	}
+	if !found {
+		return nil
+	}
+	return &count
 }
 
 func (a *App) serveOperateLimits(w http.ResponseWriter, r *http.Request) {
@@ -566,10 +606,10 @@ func (a *App) serveOperateLimits(w http.ResponseWriter, r *http.Request) {
 		writeQueryError(w, r, "operate limits", queries.ClassifyFailure(err))
 		return
 	}
-	writeJSON(w, http.StatusOK, operateLimitsOf(held))
+	writeJSON(w, http.StatusOK, operateLimitsOf(held, a.storageCount(r)))
 }
 
-// maxOperateLimitsBody bounds a limits write: two numbers and a version.
+// maxOperateLimitsBody bounds a limits write: four values and a version.
 const maxOperateLimitsBody = 1 << 10
 
 // serveOperateSetLimits replaces the limits, at the version the caller read
@@ -582,27 +622,39 @@ func (a *App) serveOperateSetLimits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var asked struct {
-		MaxPeople     *int   `json:"max_people"`
-		MaxAgentSeats *int   `json:"max_agent_seats"`
-		Version       uint64 `json:"version"`
+		MaxPeople            *int   `json:"max_people"`
+		MaxAgentSeats        *int   `json:"max_agent_seats"`
+		MaxStorageBytes      *int64 `json:"max_storage_bytes"`
+		StorageCountsBackups *bool  `json:"storage_counts_backups"`
+		Version              uint64 `json:"version"`
 	}
 	if err = httpjson.DecodeStrict(raw, &asked); err != nil {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalid,
 			map[string]string{"detail": err.Error()})
 		return
 	}
-	next := coord.OperatorLimits{MaxPeople: asked.MaxPeople, MaxAgentSeats: asked.MaxAgentSeats,
-		SetAt: a.now().UTC(), Version: asked.Version}
-	if err = next.Validate(); err != nil {
-		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalid,
-			map[string]string{"detail": err.Error()})
-		return
-	}
-	// THE LIMITS AS THEY STOOD, for the audit's before; a write at another
-	// version is refused below by the store whatever this read saw.
+	// THE LIMITS AS THEY STOOD, for the audit's before and the storage
+	// members a write leaves out; a write at another version is refused
+	// below by the store whatever this read saw.
 	before, _, err := a.operate.Limits.OperatorLimits(r.Context())
 	if err != nil {
 		writeQueryError(w, r, "operate limits", queries.ClassifyFailure(err))
+		return
+	}
+	// STORAGE MEMBERS LEFT OUT ARE KEPT, so a caller written before them
+	// rewrites the other limits without lifting the storage limit.
+	next := coord.OperatorLimits{MaxPeople: asked.MaxPeople, MaxAgentSeats: asked.MaxAgentSeats,
+		MaxStorageBytes: before.MaxStorageBytes, StorageCountsBackups: before.StorageCountsBackups,
+		SetAt: a.now().UTC(), Version: asked.Version}
+	if named(raw, "max_storage_bytes") {
+		next.MaxStorageBytes = asked.MaxStorageBytes
+	}
+	if asked.StorageCountsBackups != nil {
+		next.StorageCountsBackups = *asked.StorageCountsBackups
+	}
+	if err = next.Validate(); err != nil {
+		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalid,
+			map[string]string{"detail": err.Error()})
 		return
 	}
 	stored, ok, err := a.operate.Limits.SetOperatorLimits(r.Context(), next)
@@ -623,13 +675,43 @@ func (a *App) serveOperateSetLimits(w http.ResponseWriter, r *http.Request) {
 	log.InfoContext(r.Context(), "operate_limits_set", logging.Remote(auth.ClientOf(r)), "version", stored.Version,
 		"max_people", limitWords(stored.MaxPeople), "max_agent_seats", limitWords(stored.MaxAgentSeats),
 		"was_max_people", limitWords(before.MaxPeople),
-		"was_max_agent_seats", limitWords(before.MaxAgentSeats))
+		"was_max_agent_seats", limitWords(before.MaxAgentSeats),
+		"max_storage_bytes", storageWords(stored.MaxStorageBytes),
+		"was_max_storage_bytes", storageWords(before.MaxStorageBytes),
+		"storage_counts_backups", stored.StorageCountsBackups)
 	a.auditOperateRecord(r, types.OperatorActed{Tool: "set_limits", Outcome: types.AuditApplied,
-		Limits: &types.LimitsChange{
-			Before: types.OperatorLimitsSet{MaxPeople: before.MaxPeople, MaxAgentSeats: before.MaxAgentSeats},
-			After:  types.OperatorLimitsSet{MaxPeople: stored.MaxPeople, MaxAgentSeats: stored.MaxAgentSeats},
-		}})
-	writeJSON(w, http.StatusOK, operateLimitsOf(stored))
+		Limits: &types.LimitsChange{Before: limitsSet(before), After: limitsSet(stored)}})
+	writeJSON(w, http.StatusOK, operateLimitsOf(stored, a.storageCount(r)))
+}
+
+// named reports whether a limits write names member, null included, matching
+// keys without regard to case as encoding/json does, so a key the decode
+// took is never read as left out.
+func named(raw []byte, member string) bool {
+	var members map[string]json.RawMessage
+	if json.Unmarshal(raw, &members) != nil {
+		return false
+	}
+	for k := range members {
+		if strings.EqualFold(k, member) {
+			return true
+		}
+	}
+	return false
+}
+
+// limitsSet is the limits as the audit records them.
+func limitsSet(l coord.OperatorLimits) types.OperatorLimitsSet {
+	return types.OperatorLimitsSet{MaxPeople: l.MaxPeople, MaxAgentSeats: l.MaxAgentSeats,
+		MaxStorageBytes: l.MaxStorageBytes, StorageCountsBackups: l.StorageCountsBackups}
+}
+
+// storageWords is the storage limit as a log line says it.
+func storageWords(limit *int64) string {
+	if limit == nil {
+		return "none"
+	}
+	return strconv.FormatInt(*limit, 10)
 }
 
 // limitWords is a limit as a log line says it: its number, or none.
