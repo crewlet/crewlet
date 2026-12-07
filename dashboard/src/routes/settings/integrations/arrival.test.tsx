@@ -30,6 +30,7 @@ import { installWindow } from "~/testing.tsx";
 import { withDerived } from "~/test/org.ts";
 import { installDesktop, removeDesktop } from "~/test/desktopApp.ts";
 import { FILE_HOLD_MS, type HeldFile } from "~/lib/desktop/bridge.ts";
+import { SYNC_POLL_MS } from "~/lib/seatAccess/api.ts";
 import {
   armFile,
   identitySlot,
@@ -172,6 +173,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   sessionRestored();
   location.hash = "#/";
@@ -200,9 +202,13 @@ test.each([1440, 390])(
 );
 
 // A LINK THAT ARRIVES DURING A SYNC WAITS FOR IT, and opens its sheet once
-// the row can. Mutation: take the arrival once and drop what the row could
-// not open then, and the sheet never opens.
+// the row can: when the read that finds the sync over lands. While a sync
+// runs, that read is the access's poll (SYNC_POLL_MS), so the case moves a
+// faked clock by one poll; a window's focus re-reads nothing (`useRest`
+// wakes on `visibilitychange`). Mutation: take the arrival once and drop
+// what the row could not open then, and the sheet never opens.
 test("a link that arrives while a sync runs opens its sheet once the sync ends", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   let syncing = true;
   access = () => ({ ...appStoreConnectIdentityAnswer("refused"), syncing });
   mount(AGENTS);
@@ -212,9 +218,7 @@ test("a link that arrives while a sync runs opens its sheet once the sync ends",
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(location.hash).toContain("do=identity");
   syncing = false;
-  await act(async () => {
-    window.dispatchEvent(new Event("focus"));
-  });
+  await act(() => vi.advanceTimersByTimeAsync(SYNC_POLL_MS));
   expect(await screen.findByRole("dialog")).toBeTruthy();
 });
 
