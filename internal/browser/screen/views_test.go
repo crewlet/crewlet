@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -447,60 +450,52 @@ func TestAReplyCarriesOnlyWhatItsAskerLacks(t *testing.T) {
 	})
 }
 
-// fullState is the largest state a box can send whose words grow most when
-// encoded: MaxStateBytes to the byte, its dialogs at their bounds and its
-// tabs' titles and addresses made of `<`, which encoding/json writes in six
-// bytes, beside a file chooser, the last tab taking what room is left, its
-// address first.
-func fullState(t *testing.T, boot string, rev int64) []byte {
+// fullState is a state of boot at every bound ParseState holds one to,
+// MaxStateBytes to the byte, in the words encoding/json writes widest:
+// MaxTabs tabs and MaxDialogs dialogs, each id at its widest, each dialog a
+// beforeunload, a file chooser, the widest rev, the browser crashed out, and
+// every flag left out, so false and taking none of its bytes; its words `<`,
+// six bytes encoded, each title, message and default at its bound, and the
+// addresses sharing the room left, the first taking what does not share
+// evenly.
+func fullState(t *testing.T, boot string) []byte {
 	t.Helper()
-	s := browser.State{V: 1, Boot: boot, Rev: rev, Running: browser.RunStateRunning,
-		FileChooser: &browser.FileChooser{Tab: "t1", Multiple: true}}
-	for i := 1; i <= browser.MaxDialogs; i++ {
-		s.Dialogs = append(s.Dialogs, browser.Dialog{ID: fmt.Sprintf("d%d", i), Tab: fmt.Sprintf("t%d", i),
-			Type: browser.DialogPrompt, Message: strings.Repeat("<", browser.MaxDialogMessageChars), Cut: true,
-			Default: strings.Repeat("<", browser.MaxTitleChars)})
-	}
-	encoded := func() []byte {
-		raw, err := jsonPlain(s)
-		if err != nil {
-			t.Fatal(err)
+	tab := func(i int) string { return "t" + strconv.Itoa(999999999-i) }
+	lt := func(n int) string { return strings.Repeat("<", n) }
+	build := func(url, rest int) []byte {
+		var raw bytes.Buffer
+		raw.WriteString(`{"v":1,"boot":"` + boot + `","rev":` + strconv.FormatInt(math.MaxInt64, 10) +
+			`,"running":"` + string(browser.RunStateCrashedOut) + `","tabs":[`)
+		for i := range browser.MaxTabs {
+			if i > 0 {
+				raw.WriteByte(',')
+			}
+			address := lt(url)
+			if i == 0 {
+				address = lt(url + rest)
+			}
+			raw.WriteString(`{"id":"` + tab(i) + `","title":"` + lt(browser.MaxTitleChars) + `","url":"` +
+				address + `"}`)
 		}
-		return raw
-	}
-	for i := 1; i <= browser.MaxTabs; i++ {
-		s.Tabs = append(s.Tabs, browser.Tab{ID: fmt.Sprintf("t%d", i), Title: strings.Repeat("<", browser.MaxTitleChars),
-			URL: strings.Repeat("<", browser.MaxURLBytes)})
-		over := len(encoded()) - browser.MaxStateBytes
-		if over <= 0 {
-			continue
+		raw.WriteString(`],"dialogs":[`)
+		for i := range browser.MaxDialogs {
+			if i > 0 {
+				raw.WriteByte(',')
+			}
+			raw.WriteString(`{"id":"d` + strconv.Itoa(999999999-i) + `","tab":"` + tab(i) + `","type":"` +
+				string(browser.DialogBeforeUnload) + `","message":"` + lt(browser.MaxDialogMessageChars) +
+				`","default":"` + lt(browser.MaxTitleChars) + `"}`)
 		}
-		last := &s.Tabs[len(s.Tabs)-1]
-		cut := min(over, len(last.URL))
-		last.URL, over = last.URL[cut:], over-cut
-		if over >= len(last.Title) {
-			s.Tabs = s.Tabs[:len(s.Tabs)-1]
-		} else {
-			last.Title = last.Title[over:]
-		}
-		break
+		raw.WriteString(`],"file_chooser":{"tab":"` + tab(0) + `"}}`)
+		return raw.Bytes()
 	}
-	raw := encoded()
-	if _, err := browser.ParseState(raw); err != nil {
-		t.Fatalf("the fullest state is refused: %v", err)
+	room := browser.MaxStateBytes - len(build(0, 0))
+	raw := build(room/browser.MaxTabs, room%browser.MaxTabs)
+	if _, err := browser.ParseState(raw); err != nil || len(raw) != browser.MaxStateBytes {
+		t.Fatalf("the fullest state (%d bytes) was taken with %v, want one at its bound, %d", len(raw), err,
+			browser.MaxStateBytes)
 	}
 	return raw
-}
-
-// jsonPlain is v as JSON with no HTML escaping: as a box writes its state.
-func jsonPlain(v any) ([]byte, error) {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
 // fullFrame is a frame of boot at MaxFrameBytes: an 8 by 8 JPEG whose header
@@ -521,28 +516,49 @@ func fullFrame(boot string, seq int64) (string, []byte) {
 // A VIEW ANSWER HOLDS ITS WEIGHT OF THE NODE'S BUDGET until its reply is
 // written: a reply carrying a frame the frame's weight, a watch's carrying a
 // view alone the view's, a read's none; each weight at least four times the
-// sealed bytes of the largest reply of its shape (a state of `<` to its bound,
-// four dialogs at theirs among it, sixty-four watchers at the longest name of
-// `<`, a frame at its bound). A watch whose weight the budget does not free
-// within its share of the asker's wait is answered busy, its lease renewed.
+// sealed bytes of the largest reply of its shape (fullState, sixty-four
+// watchers at the longest name of `<` and the most the hub counts past them,
+// a person taking control under the widest seat handle, a check-in, a relay
+// gone silent, every instant to the nanosecond, a frame at its bound). A
+// watch whose weight the budget does not free within its share of the
+// asker's wait is answered busy, its lease renewed.
 //
 // Mutations, each red: acquire nothing, and no reply holds any of the budget;
 // weigh a view reply at 1.5 MiB, four times its largest reply no longer.
 func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
+		// The bubble's clock starts on a whole second: a nanosecond short of
+		// the next, every instant the hub stamps is written at its widest.
+		time.Sleep(time.Second - time.Nanosecond)
+		holder := strings.Repeat("h", iam.MaxLogin)
+		if !iam.ValidSeatHandle(holder) || iam.ValidSeatHandle(holder+"h") {
+			t.Fatalf("%q is not the widest seat handle", holder)
+		}
 		meter := &answerMeter{}
 		budget := queue.NewAnswerBudget(meter)
-		h := newHub(t, job, NewLimits(nil))
+		h := newHubWith(t, &fakeControl{view: &control.View{Phase: control.PhaseTaking, Epoch: math.MaxInt64,
+			Owner: uuid.New(), Holder: holder, Since: time.Now().UTC()}})
 		s := newViewServer(t, &openingsOf{verdict: httprelay.Serve, hub: h}, budget)
 		boot := bootOf(9)
-		if err := h.State(t.Context(), readOf(fullState(t, boot, 1))); err != nil {
+		if err := h.State(t.Context(), readOf(fullState(t, boot))); err != nil {
 			t.Fatal(err)
 		}
-		crowd := make([]Watcher, MaxNodeWatchers)
-		for i := range crowd {
-			crowd[i] = Watcher{Person: uuid.New(), Name: strings.Repeat("<", MaxWatcherNameBytes)}
+		if err := h.Checkin(t.Context(), readOf(checkinOf(job, false, 0))); err != nil {
+			t.Fatal(err)
 		}
+		// Every node the hub keeps a lease for names its most people at the
+		// longest name of `<` and counts the most past them, viewAsker first:
+		// the hub's view names MaxViewWatchers of them and counts the rest.
+		nodes, crowds := make([]string, MaxWatchNodes), make([][]Watcher, MaxWatchNodes)
+		for n := range nodes {
+			nodes[n], crowds[n] = fmt.Sprintf("node-%d", n), make([]Watcher, MaxNodeWatchers)
+			for i := range crowds[n] {
+				crowds[n][i] = Watcher{Person: uuid.New(), Name: strings.Repeat("<", MaxWatcherNameBytes)}
+			}
+		}
+		nodes[0] = viewAsker
+		most := MaxWatchNodes*(maxMore+MaxNodeWatchers) - MaxViewWatchers
 		// held answers req under a reply's context, as a backend runs it,
 		// and reports the reply, its sealed bytes and what it held of the
 		// budget until it was written.
@@ -572,9 +588,25 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 		if rep, _, holding := held(read); rep.View == nil || holding != 0 {
 			t.Errorf("a read's reply held %d bytes of the budget, want none", holding)
 		}
-		watch := viewRequestOf(modeWatch)
-		watch.Watchers = crowd
-		viewRep, viewBytes, viewHeld := held(watch)
+		// silent is viewAsker's watch naming its people and the most past
+		// them, asked once the relay has gone silent since it was last heard,
+		// every node's lease renewed halfway there and again as it is asked,
+		// so none lapses as the next renewal lands: a hub drops its frame
+		// with its last lease.
+		silent := func() viewRequest {
+			for range 2 {
+				time.Sleep(RelaySilent / 2)
+				for n, node := range nodes {
+					if err := h.Watch(node, nextOrder(), crowds[n], maxMore); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			req := viewRequestOf(modeWatch)
+			req.Watchers, req.More = crowds[0], maxMore
+			return req
+		}
+		viewRep, viewBytes, viewHeld := held(silent())
 		if viewRep.View == nil || viewRep.Frame != nil || viewHeld != viewReplyWeight {
 			t.Errorf("a watch's reply with its view alone held %d bytes, want %d", viewHeld, viewReplyWeight)
 		}
@@ -584,20 +616,29 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 		synctest.Wait()
-		again := viewRequestOf(modeWatch)
-		again.Watchers = crowd
-		frameRep, frameBytes, frameHeld := held(again)
+		frameRep, frameBytes, frameHeld := held(silent())
 		if frameRep.Frame == nil || frameRep.View == nil || frameHeld != frameReplyWeight {
 			t.Errorf("a watch's reply with a frame and a view held %d bytes, want %d", frameHeld, frameReplyWeight)
 		}
 		for _, c := range []struct {
 			shape  string
+			rep    viewReply
 			weight int64
 			bytes  int
 		}{
-			{"a view alone", viewReplyWeight, viewBytes},
-			{"a frame and a view", frameReplyWeight, frameBytes},
+			{"a view alone", viewRep, viewReplyWeight, viewBytes},
+			{"a frame and a view", frameRep, frameReplyWeight, frameBytes},
 		} {
+			v := c.rep.View
+			if v == nil {
+				t.Fatalf("the reply carrying %s carried no view", c.shape)
+			}
+			if v.Outcome != OutcomeHelperSilent || v.Control == nil || v.Checkin == nil ||
+				len(v.Watchers) != MaxViewWatchers || v.WatchersMore != most {
+				t.Errorf("the reply carrying %s shows %s, control %v, check-in %v, %d watchers and %d more; "+
+					"want %s, both, %d and %d", c.shape, v.Outcome, v.Control != nil, v.Checkin != nil,
+					len(v.Watchers), v.WatchersMore, OutcomeHelperSilent, MaxViewWatchers, most)
+			}
 			if c.weight < 4*int64(c.bytes) {
 				t.Errorf("a reply carrying %s weighs %d bytes, under four times its %d sealed", c.shape, c.weight,
 					c.bytes)
@@ -609,8 +650,10 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer release()
-		if err := h.Unwatch(viewAsker, nextOrder()); err != nil {
-			t.Fatal(err)
+		for _, node := range nodes {
+			if err := h.Unwatch(node, nextOrder()); err != nil {
+				t.Fatal(err)
+			}
 		}
 		before := levelOf(t, h)
 		busy := viewRequestOf(modeWatch)
