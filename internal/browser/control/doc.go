@@ -101,6 +101,16 @@
 //
 // # The hold's report and trace
 //
+// Every tenure a job reads live goes on its run's record as the job first
+// reads it live, and is completed there as the job reads its end, a run's end
+// included, through the node's [HoldBook], each write asked again at the pace
+// for up to a TTL: a collection reads the record before the job's opening
+// closes, so a hold live at the job's end is on it, open. So is every end the
+// lease's record carries that the job never read live, as one that came
+// between a seat's move and the next job's first read, or under a node of an
+// older build: left open, the review would read it as lasting until the job
+// ended. The record keeps one entry an epoch, so a write again changes nothing.
+//
 // Every tenure a job read live and then read ended is traced once, in the
 // node's [HoldBook], from this node: who held it, from when to when and how it
 // ended, the store's word; when the box first told this node it held it, by

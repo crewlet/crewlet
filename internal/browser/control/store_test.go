@@ -254,11 +254,50 @@ func controlsBooked(t *testing.T, s Class) (*Controls, *book) {
 	return c, b
 }
 
-// book is a node's hold book as a case reads it: every hold traced, in the
-// order its controls published them.
+// book is a node's hold book as a case reads it: every hold its controls put
+// on a run's record, opened or ended, and every hold traced, each in the
+// order its controls handed them; refusing the next refused record writes.
 type book struct {
-	mu   sync.Mutex
-	held []Held
+	mu      sync.Mutex
+	held    []Held
+	kept    []entry
+	refused int
+}
+
+// entry is one write of a hold to its run's record: opened, or ended.
+type entry struct {
+	ended bool
+	held  Held
+}
+
+func (b *book) Opened(_ context.Context, h Held) error { return b.keep(false, h) }
+
+func (b *book) Ended(_ context.Context, h Held) error { return b.keep(true, h) }
+
+// keep takes one record write, unless the book refuses it.
+func (b *book) keep(ended bool, h Held) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.refused > 0 {
+		b.refused--
+		return errors.New("the record could not be written")
+	}
+	b.kept = append(b.kept, entry{ended: ended, held: h})
+	return nil
+}
+
+// refuse has the book refuse the next n record writes.
+func (b *book) refuse(n int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.refused = n
+}
+
+// recorded is every record write the book took so far.
+func (b *book) recorded() []entry {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.kept)
 }
 
 func (b *book) Published(_ context.Context, h Held) error {

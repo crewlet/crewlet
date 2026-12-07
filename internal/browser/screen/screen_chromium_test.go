@@ -584,6 +584,9 @@ type tracedHolds struct {
 	came chan struct{}
 }
 
+func (*tracedHolds) Opened(context.Context, control.Held) error { return nil }
+func (*tracedHolds) Ended(context.Context, control.Held) error  { return nil }
+
 func (b *tracedHolds) Published(_ context.Context, h control.Held) error {
 	b.mu.Lock()
 	b.held = append(b.held, h)

@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -130,6 +131,9 @@ type Job struct {
 	traces    map[int64]*unreported
 	early     *reported
 	boxKeeps  int64
+	// recordedEnd is the newest epoch whose end the job handed the run's
+	// record, 0 for none ([Job.recordEndsLocked]).
+	recordedEnd int64
 }
 
 // said is what a job's poll answer says, compared before and after a change:
@@ -239,9 +243,10 @@ func (j *Job) Box(hold *browser.StateHold) {
 // read in flight and its idle end are cancelled, its timers stopped, and each
 // trace waiting for its box's report published without it. Where runOver,
 // the run under it over, the tenure its last read found live is handed to the
-// node to end as job_ended and then trace, which outlives the job; otherwise,
-// its seat gone to another node or opened again here, the lease and its
-// trace are left to the job that serves it next. Safe to call more than once.
+// node to end as job_ended, then complete on the run's record and trace at
+// once, which outlives the job; otherwise, its seat gone to another node or
+// opened again here, the lease, its record and its trace are left to the job
+// that serves it next. Safe to call more than once.
 func (j *Job) Close(runOver bool) {
 	j.mu.Lock()
 	if j.closed {
@@ -266,7 +271,10 @@ func (j *Job) Close(runOver bool) {
 		ending := *live
 		j.controls.outlive(func(ctx context.Context) {
 			held.Tenure = j.controls.endRun(ctx, j.launch, ending, j.turn, j.seat)
+			var recording sync.WaitGroup
+			recording.Go(func() { j.controls.record(ctx, held) })
 			j.controls.publish(ctx, held)
+			recording.Wait()
 		})
 	}
 }
@@ -358,8 +366,10 @@ func (j *Job) landed(asked time.Time, control coord.BrowserControl, found bool, 
 		if was != nil && (j.live == nil || j.live.Epoch != was.Epoch) {
 			j.endedLocked(was.Epoch, control, found)
 		}
+		j.recordEndsLocked(control, found)
 		if j.live != nil && (was == nil || was.Epoch != j.live.Epoch) {
 			j.tallyLocked()
+			j.controls.recorded(j.heldLocked(*j.live))
 		}
 		j.wantLocked(j.again)
 		j.trustLocked(now)
@@ -379,9 +389,9 @@ func (j *Job) landed(asked time.Time, control coord.BrowserControl, found bool, 
 // tenure the job read live and a read now finds no longer live: in the move
 // that drops its hold, unless the lease turned unread first, which dropped it
 // with no words (the package doc's "The commands"); and traces it. Once an
-// epoch, since no later read finds it live again. A record that no longer
-// carries the epoch says nothing of its end, which goes untold and untraced;
-// a run's end has no words. Under mu.
+// epoch, since no later read finds it live again. A lease record that no
+// longer carries the epoch says nothing of its end, which goes untold and
+// untraced; a run's end has no words. Under mu.
 func (j *Job) endedLocked(epoch int64, control coord.BrowserControl, found bool) {
 	t, ok := control.Of(epoch)
 	if !found || !ok || !t.Ended() {
@@ -391,6 +401,31 @@ func (j *Job) endedLocked(epoch int64, control coord.BrowserControl, found bool)
 		j.commands.ended(epoch, words)
 	}
 	j.traceLocked(t)
+}
+
+// recordEndsLocked hands the run's record every ended tenure control carries
+// past the newest end the job handed it: one it read live, and ONE IT NEVER
+// DID, ended before its first read (a seat's move, or a node of an older build
+// holding the seat meanwhile) or between two reads, which the record would
+// otherwise keep open, read by the review as lasting until the job ended. The
+// record places each by its start, and a write that changes nothing writes
+// nothing. Under mu.
+func (j *Job) recordEndsLocked(control coord.BrowserControl, found bool) {
+	if !found {
+		return
+	}
+	tenures := control.Earlier
+	if control.Current != nil {
+		tenures = append(slices.Clone(tenures), *control.Current)
+	}
+	newest := j.recordedEnd
+	for _, t := range tenures {
+		if t.Ended() && t.Epoch > j.recordedEnd {
+			newest = max(newest, t.Epoch)
+			j.controls.recorded(j.heldLocked(t))
+		}
+	}
+	j.recordedEnd = newest
 }
 
 // trustLocked arms the instant the tenure the last read found live turns

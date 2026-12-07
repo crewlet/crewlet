@@ -27,8 +27,8 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// traceRecords is the run records a case's hold book reads: one run, found or
-// not, or an error.
+// traceRecords is the run records a case's hold book reads and writes: one
+// run, found or not, or an error.
 type traceRecords struct {
 	run   sandbox.PendingRun
 	found bool
@@ -37,6 +37,10 @@ type traceRecords struct {
 
 func (r traceRecords) Get(context.Context, string) (sandbox.PendingRun, bool, error) {
 	return r.run, r.found, r.err
+}
+
+func (r traceRecords) RecordBrowserHold(context.Context, string, sandbox.BrowserHold) (bool, error) {
+	return r.found, r.err
 }
 
 // publishedHolds is a broker that keeps every event published, with its topic.
@@ -111,6 +115,68 @@ func TestAHoldIsPublishedUnderItsRunsIdentity(t *testing.T) {
 	unread := browserHolds{records: traceRecords{err: errors.New("the store is down")}, pub: pub}
 	if err := unread.Published(t.Context(), held); err == nil || len(pub.events) != 3 {
 		t.Errorf("a hold whose run's record could not be read was published (%v): %d events", err, len(pub.events))
+	}
+}
+
+// A HOLD IS KEPT ON ITS RUN'S RECORD AS ITS TENURE STANDS: a node's hold book
+// puts a tenure read live on its run's record open, named by its job and
+// epoch, held by the holder's seat from the store's instant of the take, and
+// completes it with the store's end; a record that is gone takes none, which
+// is no failure, so the controls never ask it again; a record the store could
+// not write is the book's error, which they do; a node with no fleet records
+// keeps none.
+//
+// Mutations, each red: name the agent's seat as the holder; leave the end off
+// the hold; fail where the record takes none; drop the store's error.
+func TestAHoldIsKeptOnItsRunsRecordAsItsTenureStands(t *testing.T) {
+	t.Parallel()
+	store := sandbox.NewCoordStore(coordmemory.NewFleet())
+	run, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "turn-9", AgentHandle: "swe"},
+		sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
+	taken, ended := time.Date(2026, 12, 5, 14, 5, 0, 0, time.UTC), time.Date(2026, 12, 5, 14, 9, 0, 0, time.UTC)
+	held := control.Held{Turn: "turn-9", Seat: "swe", Launch: uuid.MustParse(run.LaunchID),
+		Tenure: coord.BrowserControlTenure{Epoch: 3, Holder: coord.BrowserControlHolder{Seat: "jane"},
+			TakenAt: taken}}
+	book := browserHolds{records: store, pub: &publishedHolds{}}
+	kept := func(state string) []sandbox.BrowserHold {
+		t.Helper()
+		got, found, err := store.Get(t.Context(), "turn-9")
+		if err != nil || !found {
+			t.Fatalf("reading the run's record %s: found=%v err=%v", state, found, err)
+		}
+		holds, _ := got.RoundBrowserHolds()
+		return holds
+	}
+	if err := book.Opened(t.Context(), held); err != nil {
+		t.Fatal(err)
+	}
+	if holds := kept("after the take"); len(holds) != 1 || holds[0].Launch != run.LaunchID ||
+		holds[0].Epoch != 3 || holds[0].Seat != "jane" || !holds[0].From.Equal(taken) || holds[0].Ended() {
+		t.Fatalf("a tenure read live is on the record as %+v, want jane's at epoch 3 from %s, open", holds, taken)
+	}
+	held.Tenure.EndedBy, held.Tenure.EndedAt = coord.ControlReleased, ended
+	if err := book.Ended(t.Context(), held); err != nil {
+		t.Fatal(err)
+	}
+	if holds := kept("after the end"); len(holds) != 1 || holds[0].EndedBy != coord.ControlReleased ||
+		!holds[0].To.Equal(ended) {
+		t.Errorf("an ended tenure is on the record as %+v, want the one hold ended released at %s", holds, ended)
+	}
+
+	for name, b := range map[string]browserHolds{
+		"a record that is gone": {records: traceRecords{}},
+		"no fleet records":      {},
+	} {
+		if err := b.Opened(t.Context(), held); err != nil {
+			t.Errorf("a hold kept with %s failed: %v", name, err)
+		}
+	}
+	down := browserHolds{records: traceRecords{err: errors.New("the store is down")}}
+	if err := down.Ended(t.Context(), held); err == nil {
+		t.Error("a hold the store could not write was kept without an error")
 	}
 }
 

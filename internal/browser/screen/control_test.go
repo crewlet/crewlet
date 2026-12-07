@@ -140,10 +140,12 @@ func (f *fakeControl) handed() []*browser.StateHold {
 	return slices.Clone(f.boxes)
 }
 
-// heldBook is a node's hold book that keeps nothing: these cases trace no
-// hold, which the control package and the across-the-wire case hold.
+// heldBook is a node's hold book that keeps nothing: these cases record and
+// trace no hold, which the control package and the across-the-wire case hold.
 type heldBook struct{}
 
+func (*heldBook) Opened(context.Context, control.Held) error    { return nil }
+func (*heldBook) Ended(context.Context, control.Held) error     { return nil }
 func (*heldBook) Published(context.Context, control.Held) error { return nil }
 
 // newHubWith is a serving hub of the case's job asking ctl, closed as t ends
