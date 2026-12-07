@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events"
@@ -173,6 +174,9 @@ func newOperateWorld(t *testing.T, opts api.Options) operateWorld {
 	opts.Operate.People, opts.Operate.Node = w.people, w.node
 	w.limits = coordmemory.NewFleet()
 	opts.Operate.Limits = w.limits
+	if opts.Operate.Storage == nil {
+		opts.Operate.Storage = w.limits
+	}
 	if opts.Operate.Totals == nil {
 		opts.Operate.Totals = w.limits
 	}
@@ -796,5 +800,71 @@ func TestOperateLimitsAreWrittenAtTheirVersion(t *testing.T) {
 	}
 	if first := set[0].Limits; first == nil || first.Before.MaxPeople != nil || *first.After.MaxPeople != 25 {
 		t.Errorf("the first write's audit says %+v, want none before and 25 after", first)
+	}
+}
+
+// THE STORAGE LIMIT RIDES THE LIMITS RECORD: written with the others, kept by
+// a write that leaves it out (a caller older than it), lifted by null,
+// audited before and after, and answered beside the last count.
+//
+// Mutation: read a left-out `max_storage_bytes` as none, and the write that
+// knows nothing of it lifts the limit.
+func TestOperateKeepsTheStorageLimitAWriteLeavesOut(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	read := func() api.OperateLimits {
+		t.Helper()
+		got := do(t, w.app, http.MethodGet, "/operate/v1/limits", operateCredential)
+		var l api.OperateLimits
+		if got.status != http.StatusOK || json.Unmarshal([]byte(got.body), &l) != nil {
+			t.Fatalf("limits answered %d: %s", got.status, got.body)
+		}
+		return l
+	}
+	at := func(v uint64) string { return strconv.FormatUint(v, 10) }
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits",
+		`{"max_storage_bytes": 1073741824, "storage_counts_backups": true, "version": 0}`); got.status != http.StatusOK {
+		t.Fatalf("a write with a storage limit answered %d: %s", got.status, got.body)
+	}
+	first := read()
+	if first.MaxStorageBytes == nil || *first.MaxStorageBytes != 1<<30 || !first.StorageCountsBackups ||
+		first.Storage != nil {
+		t.Fatalf("the limits read %+v, want 1 GiB counting backups and no count yet", first)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits",
+		`{"max_people": 5, "version": `+at(first.Version)+`}`); got.status != http.StatusOK {
+		t.Fatalf("a write leaving the storage limit out answered %d: %s", got.status, got.body)
+	}
+	second := read()
+	if second.MaxStorageBytes == nil || *second.MaxStorageBytes != 1<<30 || !second.StorageCountsBackups {
+		t.Fatalf("a write leaving the storage limit out left %+v, want it kept", second)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits",
+		`{"max_storage_bytes": -1, "version": `+at(second.Version)+`}`); got.status != http.StatusBadRequest {
+		t.Fatalf("a storage limit below zero answered %d: %s", got.status, got.body)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits",
+		`{"max_storage_bytes": null, "version": `+at(second.Version)+`}`); got.status != http.StatusOK {
+		t.Fatalf("a write lifting the storage limit answered %d: %s", got.status, got.body)
+	}
+	counted := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	if err := w.limits.RecordStorageCount(t.Context(), coord.StorageCount{Node: "node-a", Bytes: 42,
+		BackupBytes: 7, CountedAt: counted}); err != nil {
+		t.Fatal(err)
+	}
+	third := read()
+	if third.MaxStorageBytes != nil || third.Storage == nil || third.Storage.Bytes != 42 ||
+		third.Storage.BackupBytes != 7 || !third.Storage.CountedAt.Equal(counted) {
+		t.Errorf("the limits read %+v (storage %+v), want no limit and the last count", third, third.Storage)
+	}
+	var last *types.LimitsChange
+	for _, r := range w.audit.acted() {
+		if r.Tool == "set_limits" {
+			last = r.Limits
+		}
+	}
+	if last == nil || last.Before.MaxStorageBytes == nil || *last.Before.MaxStorageBytes != 1<<30 ||
+		last.After.MaxStorageBytes != nil {
+		t.Errorf("the lifting write's audit says %+v, want 1 GiB before and none after", last)
 	}
 }
