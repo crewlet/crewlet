@@ -236,9 +236,11 @@ type config struct {
 
 // configControl is how long a hold arms before it cuts the model's calls
 // off, the longest time to live it takes, the most each of its sentences
-// takes, how many ends the box keeps untold for the model, and the bounds of
-// a hold's report: its bytes, which leave the relay room for what it adds
-// ([hubsBytes]), its origins, an origin's bytes, and its tabs each way.
+// takes, how many ends the box keeps untold for the model, the bounds of a
+// hold's report: its bytes, which leave the relay room for what it adds
+// ([hubsBytes]), its origins, an origin's bytes, and its tabs each way; and
+// the most dialogs a state lists, with each message's and default's
+// characters.
 type configControl struct {
 	ArmLimitMS    int `json:"arm_limit_ms"`
 	TTLMaxMS      int `json:"ttl_max_ms"`
@@ -248,6 +250,9 @@ type configControl struct {
 	ReportOrigins int `json:"report_origins"`
 	OriginBytes   int `json:"origin_bytes"`
 	ReportTabs    int `json:"report_tabs"`
+	Dialogs       int `json:"dialogs"`
+	DialogChars   int `json:"dialog_chars"`
+	DefaultChars  int `json:"default_chars"`
 }
 
 // hubsBytes is the most the relay adds to a hold's report as it posts it:
@@ -372,7 +377,8 @@ func configJSON(s Settings) ([]byte, error) {
 	c.Control = configControl{ArmLimitMS: int(browser.ArmLimit / time.Millisecond),
 		TTLMaxMS: int(coord.BrowserControlTTL / time.Millisecond), WordsBytes: browser.MaxHoldWordsBytes,
 		Untold: coord.MaxBrowserControlEnds, ReportBytes: browser.MaxOutcomeBytes - hubsBytes,
-		ReportOrigins: browser.MaxReportOrigins, OriginBytes: browser.MaxOriginBytes, ReportTabs: browser.MaxReportTabs}
+		ReportOrigins: browser.MaxReportOrigins, OriginBytes: browser.MaxOriginBytes, ReportTabs: browser.MaxReportTabs,
+		Dialogs: browser.MaxDialogs, DialogChars: browser.MaxDialogMessageChars, DefaultChars: browser.MaxTitleChars}
 	c.Words = configWords{Closing: browser.ClosingWords, Tabs: browser.TabsWords, Opened: browser.OpenedWords,
 		Closed: browser.ClosedWords, More: browser.MoreWords}
 	body, err := json.Marshal(c)

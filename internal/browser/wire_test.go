@@ -340,7 +340,7 @@ func TestAStateIsRefusedWholeNeverTrimmed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	withKey := strings.Replace(string(body), "{", `{"dialogs":[{"id":"d1"}],`, 1)
+	withKey := strings.Replace(string(body), "{", `{"later":{"of":"a later build"},`, 1)
 	if got, err := browser.ParseState([]byte(withKey)); err != nil || !equalStates(got, state(tab("t1", true))) {
 		t.Errorf("a state with a key this build does not declare was read as %+v (%v)", got, err)
 	}
@@ -349,11 +349,106 @@ func TestAStateIsRefusedWholeNeverTrimmed(t *testing.T) {
 	refusedAs(t, "a state past 64 KiB", err, browser.WhyState)
 }
 
-// equalStates reports whether a and b say the same, no tab and none listed
-// alike.
+// equalStates reports whether a and b say the same, no tab or dialog and none
+// listed alike.
 func equalStates(a, b browser.State) bool {
 	return a.V == b.V && a.Boot == b.Boot && a.Rev == b.Rev && a.Running == b.Running &&
-		slices.Equal(a.Tabs, b.Tabs) && (a.Hold == nil) == (b.Hold == nil) && (a.Hold == nil || *a.Hold == *b.Hold)
+		slices.Equal(a.Tabs, b.Tabs) && slices.Equal(a.Dialogs, b.Dialogs) &&
+		(a.FileChooser == nil) == (b.FileChooser == nil) && (a.FileChooser == nil || *a.FileChooser == *b.FileChooser) &&
+		(a.Hold == nil) == (b.Hold == nil) && (a.Hold == nil || *a.Hold == *b.Hold)
+}
+
+// A STATE'S DIALOGS AND FILE CHOOSER ARE HELD TO THEIR BOUNDS: what a page
+// asks a person is taken as sent within them, a dialog of each type, four at
+// once, a message of 1,000 characters whatever its bytes, its other controls
+// aside, a default of 200, and a file chooser on a tab the state lists; and
+// the whole state is refused for a fifth dialog, an id named twice or of
+// another form, a tab the state does not list, a type no page opens, a message
+// of 1,001 characters or of 1,000 and a line feed, a default of 201, or a file
+// chooser on a tab the state does not list. Nothing names none alike, null or
+// left out.
+//
+// Mutations, each red: drop the tab check; count the message's bytes.
+func TestAStatesDialogsAndFileChooserAreHeldToTheirBounds(t *testing.T) {
+	t.Parallel()
+	dialog := func(id, tab string, kind browser.DialogType) browser.Dialog {
+		return browser.Dialog{ID: id, Tab: tab, Type: kind, Message: "Leave this page?"}
+	}
+	asking := func(dialogs []browser.Dialog, chooser *browser.FileChooser) browser.State {
+		s := state(tab("t1", true), tab("t2", false), tab("t3", false), tab("t4", false), tab("t5", false))
+		s.Dialogs, s.FileChooser = dialogs, chooser
+		return s
+	}
+	with := func(d browser.Dialog, change func(*browser.Dialog)) []browser.Dialog {
+		change(&d)
+		return []browser.Dialog{d}
+	}
+	four := []browser.Dialog{dialog("d1", "t1", browser.DialogAlert), dialog("d2", "t2", browser.DialogConfirm),
+		dialog("d3", "t3", browser.DialogPrompt), dialog("d4", "t4", browser.DialogBeforeUnload)}
+	alert := dialog("d1", "t1", browser.DialogAlert)
+	for _, tc := range []struct {
+		name string
+		s    browser.State
+		want browser.Why
+	}{
+		{"no dialog and no file chooser", asking(nil, nil), ""},
+		{"a dialog of each type", asking(four, nil), ""},
+		{"a message of 1,000 characters of two bytes each", asking(with(alert, func(d *browser.Dialog) {
+			d.Message, d.Cut = strings.Repeat("é", browser.MaxDialogMessageChars), true
+		}), nil), ""},
+		{"a message of 1,000 characters on lines, holding other controls", asking(with(alert, func(d *browser.Dialog) {
+			d.Message = strings.Repeat("a\n", browser.MaxDialogMessageChars/2) + "\u0007\u009b\r\u007f"
+		}), nil), ""},
+		{"a prompt's default of 200 characters", asking(with(alert, func(d *browser.Dialog) {
+			d.Type, d.Default = browser.DialogPrompt, strings.Repeat("é", browser.MaxTitleChars)
+		}), nil), ""},
+		{"a file chooser on a tab the state lists", asking(nil, &browser.FileChooser{Tab: "t5", Multiple: true}), ""},
+		{"a fifth dialog", asking(append(slices.Clone(four), dialog("d5", "t5", browser.DialogAlert)), nil),
+			browser.WhyState},
+		{"a dialog id named twice", asking([]browser.Dialog{alert, dialog("d1", "t2", browser.DialogAlert)}, nil),
+			browser.WhyState},
+		{"a dialog id of another form", asking(with(alert, func(d *browser.Dialog) { d.ID = "t1" }), nil),
+			browser.WhyState},
+		{"a dialog id of ten digits", asking(with(alert, func(d *browser.Dialog) { d.ID = "d1234567890" }), nil),
+			browser.WhyState},
+		{"a dialog on a tab the state does not list", asking(with(alert, func(d *browser.Dialog) { d.Tab = "t6" }),
+			nil), browser.WhyState},
+		{"a type no page opens", asking(with(alert, func(d *browser.Dialog) { d.Type = "print" }), nil),
+			browser.WhyState},
+		{"no type", asking(with(alert, func(d *browser.Dialog) { d.Type = "" }), nil), browser.WhyState},
+		{"a message of 1,001 characters", asking(with(alert, func(d *browser.Dialog) {
+			d.Message = strings.Repeat("a", browser.MaxDialogMessageChars+1)
+		}), nil), browser.WhyState},
+		{"a message of 1,000 characters and a line feed", asking(with(alert, func(d *browser.Dialog) {
+			d.Message = strings.Repeat("a", browser.MaxDialogMessageChars) + "\n"
+		}), nil), browser.WhyState},
+		{"a default of 201 characters", asking(with(alert, func(d *browser.Dialog) {
+			d.Type, d.Default = browser.DialogPrompt, strings.Repeat("a", browser.MaxTitleChars+1)
+		}), nil), browser.WhyState},
+		{"a file chooser on a tab the state does not list", asking(nil, &browser.FileChooser{Tab: "t6"}),
+			browser.WhyState},
+	} {
+		got, err := parsed(t, tc.s)
+		refusedAs(t, tc.name, err, tc.want)
+		if err == nil && !equalStates(got, tc.s) {
+			t.Errorf("%s was read as %+v, want it as sent", tc.name, got)
+		}
+	}
+	body, err := json.Marshal(asking(nil, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsaid := strings.Replace(strings.Replace(string(body), `"dialogs":null,`, "", 1), `"file_chooser":null,`, "", 1)
+	got, err := browser.ParseState([]byte(unsaid))
+	if err != nil || got.Dialogs != nil || got.FileChooser != nil || len(unsaid) == len(body) {
+		t.Errorf("a state saying nothing of dialogs or a file chooser was read as %+v %+v (%v), want neither",
+			got.Dialogs, got.FileChooser, err)
+	}
+	for _, kind := range browser.DialogTypes() {
+		if !kind.Valid() {
+			t.Errorf("the dialog type %q is listed and not valid", kind)
+		}
+	}
 }
 
 // A STATE'S HOLD IS READ INTO CLOSED VALUES: the box's word on the hold it

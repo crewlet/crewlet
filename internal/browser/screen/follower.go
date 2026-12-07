@@ -136,13 +136,16 @@ type Record struct {
 
 // StreamView is a seat's browser's state as a person watching it is shown it:
 // its [Status], personalised for them, and the page as the box last reported
-// it, its tabs and the boot and rev its state was numbered under. Only a
-// stream carries it, a watch being audited.
+// it, its tabs, the dialogs its pages have open and the file chooser one
+// opened while a person holds the browser, and the boot and rev its state was
+// numbered under. Only a stream carries it, a watch being audited.
 type StreamView struct {
 	Status
-	Tabs []browser.Tab `json:"tabs"`
-	Boot string        `json:"boot"`
-	Rev  int64         `json:"rev"`
+	Tabs        []browser.Tab        `json:"tabs"`
+	Dialogs     []browser.Dialog     `json:"dialogs"`
+	FileChooser *browser.FileChooser `json:"file_chooser"`
+	Boot        string               `json:"boot"`
+	Rev         int64                `json:"rev"`
 }
 
 // Followers follows the watched jobs of one viewer's node (the package doc's
@@ -1062,13 +1065,16 @@ func (j *follower) pushLocked() {
 func (j *follower) viewFor(shown shownState, person uuid.UUID) *StreamView {
 	v := &StreamView{Status: Status{V: StatusVersion, TurnID: j.turnID, LaunchID: j.launch, Outcome: shown.outcome,
 		RecordStatus: shown.status, Node: shown.node, Floor: browser.MinChromiumMajor, Browser: shown.browser,
-		Watchers: []StatusWatcher{}}, Tabs: []browser.Tab{}}
+		Watchers: []StatusWatcher{}}, Tabs: []browser.Tab{}, Dialogs: []browser.Dialog{}}
 	if shown.view != nil {
 		v.withView(*shown.view, person)
 		if shown.view.Tabs != nil {
 			v.Tabs = shown.view.Tabs
 		}
-		v.Boot, v.Rev = shown.view.Boot, shown.view.Rev
+		if shown.view.Dialogs != nil {
+			v.Dialogs = shown.view.Dialogs
+		}
+		v.FileChooser, v.Boot, v.Rev = shown.view.FileChooser, shown.view.Boot, shown.view.Rev
 	}
 	return v
 }

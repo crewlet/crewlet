@@ -1,26 +1,33 @@
 // state.mjs: the box's state of its browser, as the hub reads one: its boot,
 // a rev that rises with every document the boot makes, what the browser is
 // doing, its tabs, each address without a user name or password, each title
-// without control characters, and the control's fields beside them, the
-// whole fitted to its byte bound in the contract's order, addresses to
-// origins and then titles, from the last tab, measured as the bytes the relay
-// will post. internal/browser/boxhelper/live's package doc carries the
-// argument.
+// without control characters, and the control's fields beside them, its hold
+// and what pages ask (each dialog, and the file chooser, of a tab it lists),
+// the whole fitted to its byte bound in the contract's order, dialogs'
+// messages from the last dialog, then addresses to origins and then titles,
+// from the last tab, measured as the bytes the relay will post.
+// internal/browser/boxhelper/live's package doc carries the argument.
 
 // RUNNING is what the browser is doing, by the supervisor's state: a state
 // is made only while it is one of these.
 export const RUNNING = Object.freeze({ ready: "running", restarting: "restarting", crashed_out: "crashed_out" })
 
-// States makes the documents of one box, rev counted per boot.
+// States makes the documents of one box, rev counted per boot. bounds is
+// launch.json's state, and control its control, whose dialogs, dialog_chars
+// and default_chars bound the dialogs a document lists.
 export class States {
-  constructor(bounds) {
+  constructor(bounds, control) {
     this.bounds = bounds
+    this.control = control
     this.boot = undefined
     this.rev = 0
   }
 
   // make is the next document of boot, running and tabs ({title, url,
-  // front, loading, crashed, id}, in order), and fields, the control's,
+  // front, loading, crashed, id}, in order), and fields, the control's: its
+  // hold, and the dialogs ({id, tab, type, message, default}, the page in
+  // view's first, each word as its page wrote it) and file chooser ({tab,
+  // multiple}) pages ask, each listed only where the document lists its tab;
   // fitted.
   make(boot, running, tabs, fields = {}) {
     if (boot !== this.boot) {
@@ -31,6 +38,7 @@ export class States {
     const listed = tabs.slice(0, this.bounds.max_tabs)
     const front = tabs.find((tab) => tab.front)
     if (front !== undefined && !listed.includes(front)) listed[listed.length - 1] = front
+    const { dialogs, file_chooser: chooser, ...rest } = fields
     const doc = {
       v: 1,
       boot,
@@ -44,14 +52,66 @@ export class States {
         loading: tab.loading,
         crashed: tab.crashed,
       })),
-      ...fields,
+      ...rest,
+    }
+    const named = new Set(listed.map((tab) => tab.id))
+    if (dialogs !== undefined) doc.dialogs = dialogsOf(dialogs, named, this.control)
+    if (chooser !== undefined && named.has(chooser.tab)) {
+      doc.file_chooser = { tab: chooser.tab, multiple: chooser.multiple }
     }
     return fit(doc, this.bounds.max_bytes)
   }
 }
 
+// dialogsOf is dialogs as a document lists them: those of a tab it names, the
+// first bounds.dialogs, each message its first bounds.dialog_chars code points
+// (messageOf), and each default its first bounds.default_chars (defaultOf).
+function dialogsOf(dialogs, named, bounds) {
+  return dialogs
+    .filter((d) => named.has(d.tab))
+    .slice(0, bounds.dialogs)
+    .map((d) => ({
+      id: d.id,
+      tab: d.tab,
+      type: d.type,
+      ...messageOf(d.message, bounds.dialog_chars),
+      default: defaultOf(d.default, bounds.default_chars),
+    }))
+}
+
+// LINE_CONTROLS are the C0 and C1 controls and DEL but the line feed and the
+// tab, which a dialog's message loses, its lines kept.
+const LINE_CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/gu
+
+// messageOf is text as a dialog's message: its first chars code points, well
+// formed, its lines kept and its other controls stripped, and whether more
+// followed.
+function messageOf(text, chars) {
+  const { start, more } = leading(text, chars)
+  return { message: start.toWellFormed().replace(LINE_CONTROLS, ""), cut: more }
+}
+
+// defaultOf is text as a prompt's default: its first chars code points, well
+// formed, its controls stripped.
+function defaultOf(text, chars) {
+  return leading(text, chars).start.toWellFormed().replace(CONTROLS, "")
+}
+
+// leading is text's first chars code points, read no further, and whether
+// more follow. A page writes a prompt's default as long as it likes, which no
+// Chromium bounds, so a dialog's words cost each state their bounds, controls
+// counted, never the page's length.
+function leading(text, chars) {
+  const points = []
+  for (const point of text ?? "") {
+    if (points.length === chars) return { start: points.join(""), more: true }
+    points.push(point)
+  }
+  return { start: points.join(""), more: false }
+}
+
 // CONTROLS are C0 and C1 control characters and DEL, which a title loses
-// before it is counted.
+// before it is counted, and a prompt's default as it is read.
 const CONTROLS = /[\u0000-\u001f\u007f-\u009f]/gu
 
 // titleOf is text as a tab's title: well formed, its controls stripped, cut
@@ -122,11 +182,22 @@ export function posted(doc) {
   return Buffer.byteLength(JSON.stringify(doc))
 }
 
-// fit is doc within bytes: each address, from the last tab, replaced by its
-// origin, then each title, from the last tab, cut by what it is over, until
-// it fits. Origins and empty titles of the most tabs fit far inside the bound.
+// fit is doc within bytes: each dialog's message, from the last dialog, cut
+// by what it is over, then each address, from the last tab, replaced by its
+// origin, then each title, from the last tab, cut by what it is over, until it
+// fits. Origins and empty titles of the most tabs, beside the most dialogs
+// with no message, fit far inside the bound.
 export function fit(doc, bytes) {
   let over = posted(doc) - bytes
+  const dialogs = doc.dialogs ?? []
+  for (let i = dialogs.length - 1; i >= 0 && over > 0; i--) {
+    const short = shortened(dialogs[i].message, over)
+    if (!short.cut) continue
+    dialogs[i].message = short.text
+    dialogs[i].cut = true
+    over = short.over
+  }
+  over = posted(doc) - bytes
   for (let i = doc.tabs.length - 1; i >= 0 && over > 0; i--) {
     const tab = doc.tabs[i]
     if (tab.url_cut) continue
@@ -138,18 +209,26 @@ export function fit(doc, bytes) {
   }
   over = posted(doc) - bytes
   for (let i = doc.tabs.length - 1; i >= 0 && over > 0; i--) {
-    const tab = doc.tabs[i]
-    const points = [...tab.title]
-    let cut = points.length
-    while (cut > 0 && over > 0) {
-      cut -= 1
-      over -= jsonBytes(points[cut]) - 2
-    }
-    if (cut === points.length) continue
-    tab.title = points.slice(0, cut).join("")
-    tab.title_cut = true
+    const short = shortened(doc.tabs[i].title, over)
+    if (!short.cut) continue
+    doc.tabs[i].title = short.text
+    doc.tabs[i].title_cut = true
+    over = short.over
   }
   return doc
+}
+
+// shortened is text cut by code points from its end until it takes over
+// fewer bytes as a JSON string, or none are left: the text, whether it was
+// cut, and what is still over.
+function shortened(text, over) {
+  const points = [...text]
+  let cut = points.length
+  while (cut > 0 && over > 0) {
+    cut -= 1
+    over -= jsonBytes(points[cut]) - 2
+  }
+  return { text: points.slice(0, cut).join(""), cut: cut !== points.length, over }
 }
 
 // jsonBytes is how many bytes text takes as a JSON string, quotes included.

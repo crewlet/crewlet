@@ -329,15 +329,25 @@ export class Pages {
   }
 
   // nextID is the next tab id of the boot; past ID_MAX a new boot is drawn
-  // and the live pages are numbered again from t1, no Chromium restarted.
+  // (renew).
   nextID() {
-    if (this.next > ID_MAX) {
-      this.boot = this.newBoot()
-      this.next = 1
-      for (const record of this.records) record.id = `t${this.next++}`
-      this.log("tabs_renumbered", { tabs: this.records.length })
-    }
+    if (this.next > ID_MAX) this.renew()
     return `t${this.next++}`
+  }
+
+  // renew draws a new boot and numbers the live pages again from t1, no
+  // Chromium restarted: what ran out of ids under the old boot, the tabs' or
+  // the dialogs' the control numbers, names nothing under the new.
+  renew() {
+    this.boot = this.newBoot()
+    this.next = 1
+    for (const record of this.records) record.id = `t${this.next++}`
+    this.log("tabs_renumbered", { tabs: this.records.length })
+  }
+
+  // tabOf is page's tab id, undefined for a page the registry does not number.
+  tabOf(page) {
+    return this.byPage.get(page)?.id
   }
 
   // tabs is every page, in the order they appeared, as a state lists them.

@@ -136,11 +136,14 @@
 // supervisor's state), and its tabs: at most state.max_tabs, the page in view
 // among them and alone in front, none in front when no page is in view. A
 // title loses its control characters and is cut to state.title_chars; an
-// address past state.url_bytes is its origin. The whole is fitted to
-// state.max_bytes as the relay will post it, addresses to origins and then
-// titles, each from the last tab. While a person's hold lives, the state
-// carries the control's word on it, its job, epoch and phase
-// (internal/browser's StateHold). The newest replaces one not yet written.
+// address past state.url_bytes is its origin. Beside them it carries the
+// control's fields: while a person's hold lives, the control's word on it, its
+// job, epoch and phase (internal/browser's StateHold); and what the browser's
+// pages ask (internal/browser/boxhelper/control's "Dialogs and the file
+// chooser"), each dialog and the file chooser only on a tab the state lists.
+// The whole is fitted to state.max_bytes as the relay will post it: dialogs'
+// messages from the last dialog, then addresses to origins and then titles,
+// each from the last tab. The newest replaces one not yet written.
 // The check-in tells the relay whether its own job's shim holds the browser,
 // and since when by the box's clock: after its hello, and as that changes;
 // and what of a person's control the box plays (internal/browser's Play), the

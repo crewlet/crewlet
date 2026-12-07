@@ -1,21 +1,23 @@
 // Package control is the box helper's side of a person's control of a seat's
 // browser: the hold that keeps the model off the browser while a person has
 // it, under the lease the seat's holder follows and states to the box
-// (internal/browser/control; ADR-0191). Its modules, js/*.mjs ([Modules]), are
-// written into the helper's folder after the live view's and before the
-// helper's entry, under the helper's one Version, and helper.mjs composes them
-// into the live view (internal/browser/boxhelper/live) as it attaches to the
-// supervisor, which imports nothing of either. The live view reads the browser
-// and acts on no page; the control answers the model's calls in the server's
-// place, so what answers the model is kept apart from what reads the browser.
+// (internal/browser/control; ADR-0191), and what the browser's pages ask that
+// person. Its modules, js/*.mjs ([Modules]), are written into the helper's
+// folder after the live view's and before the helper's entry, under the
+// helper's one Version, and helper.mjs composes them into the live view
+// (internal/browser/boxhelper/live) as it attaches to the supervisor, which
+// imports nothing of either. The live view only reads the browser; the control
+// acts, answering the model's calls in the server's place and closing a dialog
+// nobody would answer, so what acts is kept apart from what only reads.
 //
 // # What attaches
 //
 // The control is no attachment of its own. The live view builds it beside
 // itself, on the supervisor's clock and log, hands it relay.sock's hold and
-// ended records and each relay's hello, tells it the model connection's job,
-// lets it observe its pages and send its job's relay a record, puts its hold
-// in each state, and names in each check-in what it plays, the hold
+// ended records, each relay's hello, each browser the supervisor serves and its
+// registry of pages, tells it the model connection's job, lets it observe its
+// pages and send its job's relay a record, puts its hold and what pages ask in
+// each state, and names in each check-in what it plays, the hold
 // (internal/browser's Play). The supervisor asks it of each call of an allowed
 // tool, the call carrying its connection's fence, tells it how many run, and
 // cuts them off at its word (internal/browser/boxhelper's "Serving the
@@ -105,6 +107,37 @@
 // waits for that relay's hello, at most control.untold of them, the newest,
 // and another job's relay's hello drops it: no hub but its job's takes it.
 //
+// # Dialogs and the file chooser
+//
+// The control listens on every context of each browser the supervisor serves,
+// from its start, for each dialog a page opens and closes: a dialog the
+// model's last call raised before a take is Playwright MCP's to answer, and a
+// person taking the browser to unstick the page must see it, which a listener
+// added at the take would never hear of. Any listener stops Playwright's own
+// default, a beforeunload accepted and any other dismissed, so the control
+// applies it itself to a dialog nobody would answer: one that opens while no
+// hold lives with no listener but its own on its page or context (Playwright
+// MCP listens on each page its model connection uses), and, once no hold
+// lives, each still open with none. A later epoch placed over a hold is one
+// change of it, never a moment with no hold, so its person would answer what
+// the last was shown. The page then goes on as it would without the control's
+// listener. The state lists the open dialogs (internal/browser's Dialog), the
+// page in view's first and then the newest, at most control.dialogs, each on a
+// tab it lists: a message's first control.dialog_chars characters, its lines
+// kept and its other controls stripped, marked cut where more followed, and a
+// prompt's default's first control.default_chars, its controls stripped. The
+// box reads no further, since a page writes a default as long as it likes and
+// no Chromium bounds one. Ids run in the registry's boot, which draws a new
+// one past nine digits, as for tabs.
+//
+// While a hold lives the control listens on each page for its file chooser,
+// which a listener makes Playwright hold back from the browser, as Playwright
+// MCP's own does while the model is connected, so listening only then changes
+// nothing outside a hold. The state names the chooser, its tab and whether it
+// takes several files, until that tab's next navigation or the hold's end.
+// Nothing is ever set on it: the control reads only whether it takes several
+// files, so nothing reaches the box from a person watching.
+//
 // # The box's claim, not a boundary
 //
 // The model holds a shell in its box and can reach the browser around the
@@ -114,7 +147,9 @@
 // # The suite
 //
 // Real-browser cases run on the newest pair alone (boxhelpertest.Newest): the
-// hold is the supervisor's, which no Node or Chromium moves. They speak
+// hold is the supervisor's, which no Node or Chromium moves. Those of dialogs
+// and the file chooser run on each pin (boxhelpertest.Each), the dialogs and
+// what Playwright does with a listener being the pin's. They speak
 // relay.sock as a relay would (boxhelpertest.Box.DialRelay) and drive the model
 // through the shim, holding a call open (boxhelpertest.MCP.Begin) on a page
 // whose request the case lets go (boxhelpertest.HeldPage), which also serves
