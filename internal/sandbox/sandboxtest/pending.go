@@ -248,6 +248,7 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 		{"AClaimACrashLeftNeverBlocksItsOwnJob", testAClaimACrashLeftNeverBlocksItsOwnJob},
 	}
 	raw = append(raw, noteRawCases...)
+	raw = append(raw, browserHoldCases...)
 	raw = append(raw, bytesRawCases...)
 	raw = append(raw, savingRawCases...)
 	for _, tc := range raw {

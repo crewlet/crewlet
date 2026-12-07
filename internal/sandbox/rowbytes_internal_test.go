@@ -835,6 +835,15 @@ func worstRow(t *testing.T) PendingRun {
 		roundRefusals[i] = RoundRefusal{Job: uuid.NewString(), Messages: math.MaxInt, Bytes: math.MaxInt,
 			MaxBytes: math.MaxInt}
 	}
+	// AND THE PEOPLE WHO HELD ITS BROWSER, as many as the round keeps, each
+	// ended, its holder's handle at a seat handle's width and its end the
+	// longest this build writes.
+	browserHolds := &BrowserHolds{Round: uuid.NewString(), Dropped: math.MaxInt,
+		Holds: make([]BrowserHold, MaxBrowserHolds)}
+	for i := range browserHolds.Holds {
+		browserHolds.Holds[i] = BrowserHold{Launch: uuid.NewString(), Epoch: math.MaxInt64,
+			Seat: plain(iam.MaxLogin), From: worstAt, To: worstAt, EndedBy: coord.ControlHandedBack}
+	}
 	handBack := paddedTo(t, MaxAnswerBytes, []HandedBack{{ID: uuid.NewString(), Original: uuid.NewString()}},
 		func(h *[]HandedBack, pad string) {
 			(*h)[0].Event = json.RawMessage(`"` + pad + `"`)
@@ -1058,7 +1067,7 @@ func worstRow(t *testing.T) PendingRun {
 		ParkedInputTokens: math.MaxInt, ParkedOutputTokens: math.MaxInt,
 		ParkedCacheReadTokens: math.MaxInt, ParkedCacheWriteTokens: math.MaxInt,
 		AskedAt: worstAt, Answer: &answer, AnswerRefusal: refusal, DeclinedAnswers: handles(maxDeclinedAnswers),
-		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals,
+		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds,
 		Ending: &RecordedEnding{ID: uuid.NewString(), At: worstAt, Reason: plain(64), Detail: markup(1 << 10),
 			ErrorKind: plain(32), Returned: true, Unused: true, Reclaim: true},
 		Stop: &RunStop{By: markup(128), ByKind: plain(32), OperatorID: plain(64), Reason: markup(4 * 500),
@@ -1239,6 +1248,11 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	withoutParked.ParkedCalls = nil
 	if parked := whole - encoded(t, withoutParked); parked > parkedRowBytes {
 		t.Errorf("the calls the job parked on weigh %d, past their figure %d", parked, parkedRowBytes)
+	}
+	withoutHolds := run
+	withoutHolds.BrowserHolds = nil
+	if holds := whole - encoded(t, withoutHolds); holds > browserHoldRowBytes {
+		t.Errorf("the round's browser holds weigh %d, past their figure %d", holds, browserHoldRowBytes)
 	}
 	withoutMedia := run
 	for _, section := range []**SessionCapture{&withoutMedia.Capture, &withoutMedia.Kept, &withoutMedia.Saving} {

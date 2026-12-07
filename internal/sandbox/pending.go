@@ -1638,6 +1638,12 @@ type PendingRun struct {
 	// ([PendingRun.carriedOnFromRefusal], [Coordinator.refusedReply]).
 	RoundRefusals []RoundRefusal `json:"round_refusals,omitempty"`
 
+	// BrowserHolds is the people who held the browser of the round's jobs, for
+	// the round's review, written by the node holding the seat as each hold
+	// opens and ends ([PendingStore.RecordBrowserHold]). Cleared by a new
+	// round; read through [PendingRun.RoundBrowserHolds].
+	BrowserHolds *BrowserHolds `json:"browser_holds,omitempty"`
+
 	// HeldFor and HeldUntil hold back the resume of a job whose seat's conditions refused
 	// it (today the token budget). The resume waits until HeldUntil (the refusal lifting
 	// on the clock) or until the condition HeldFor names is signalled
@@ -2495,6 +2501,16 @@ type PendingStore interface {
 	// [MaxCodeHolds]. Unfenced: a hold is a fact about what the turn named, true
 	// whoever holds the seat, and a turn whose lease moved writes nothing else here.
 	AddCodeHolds(ctx context.Context, turnID string, keys []string) (bool, error)
+
+	// RecordBrowserHold puts a person's hold of a job's browser on the round's
+	// [PendingRun.BrowserHolds], through the read-decide-write every flip takes:
+	// an entry of its launch and epoch is completed where hold ends it, and is
+	// otherwise as the row holds it, which writes nothing; a hold of a job the
+	// row no longer runs joins no round. True where the row then holds it,
+	// written now or before. FALSE AND NO ERROR where the row is gone or its
+	// ending is decided. An invalid hold is an error. Unfenced, as a code hold:
+	// a hold of the run's browser is true whoever holds the seat.
+	RecordBrowserHold(ctx context.Context, turnID string, hold BrowserHold) (bool, error)
 
 	// RaiseCodeFloor raises a run's [PendingRun.CodeFloor], only while the row holds
 	// launch: raise gets the floor as it stands (token, "" for none) and answers the

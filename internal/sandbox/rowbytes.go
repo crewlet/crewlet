@@ -58,14 +58,15 @@ const (
 	// ([LaunchRecord.Extra], [HeldCall.Extra], [OwedCall.Extra],
 	// [SessionCapture.Extra] in each capture section, [ConversationBase.Extra] and
 	// its session's and siblings', [RunSteer.Extra] and its notes', their hooks'
-	// serves', the calls those answered, an item's late call or wakes and the
-	// notes' tellings), and that this build carries without reading: STATED HERE,
-	// so the next field a build adds is added inside it, and the build that adds
-	// it moves its own figure out of this one, as the wake items, fold-ins,
-	// writes and captures' media took theirs ([wakeRowBytes], [foldInRowBytes],
-	// [wroteRowBytes], [mediaRowBytes]). The turn's read of its conversation
-	// ([PendingRun.Base]) has its own place, at [ConversationBaseMaxBytes].
-	ExtraRowBytes = 256<<10 - wakeRowBytes - foldInRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes
+	// serves', the calls those answered, an item's late call or wakes, the notes'
+	// tellings, and [BrowserHolds.Extra] and its holds'), carried without reading:
+	// STATED HERE, so the next field a build adds is added inside it, and that
+	// build moves its own figure out, as the wake items, fold-ins, writes,
+	// captures' media and browser holds took theirs ([wakeRowBytes],
+	// [foldInRowBytes], [wroteRowBytes], [mediaRowBytes], [browserHoldRowBytes]).
+	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
+	ExtraRowBytes = 256<<10 - wakeRowBytes - foldInRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
+		browserHoldRowBytes
 
 	// wakeRowBytes is the turn's wake items' figure, moved out of the room a
 	// later build adds keys in: [MaxTurnWakes] items at their bound, a hundred
@@ -83,6 +84,14 @@ const (
 	// as themselves, 4,495 bytes with the field's name, which 4.5 KiB leaves a
 	// little over (TestTheWholeRowFitsItsBudget weighs them).
 	wroteRowBytes = 4<<10 + 512
+
+	// browserHoldRowBytes is the figure of the round's browser holds
+	// ([PendingRun.BrowserHolds]), moved out of the room a later build adds
+	// keys in: [MaxBrowserHolds] holds, each ended, its handle at
+	// iam.MaxLogin and every number at its widest, with the round and the
+	// dropped count, 4,345 bytes with the fields' names, which 4.5 KiB leaves a
+	// little over (TestTheWholeRowFitsItsBudget weighs them).
+	browserHoldRowBytes = 4<<10 + 512
 
 	// mediaRowBytes is the figure of the media its capture sections name
 	// ([SessionCapture.Media]), the archive they restore to and their count
@@ -287,8 +296,8 @@ const (
 // stated before them was read by nothing, and stayed what it was while the row
 // grew.
 const (
-	measuredOtherFields = 2_432_928
-	measuredSpare       = 350_688
+	measuredOtherFields = 2_437_273
+	measuredSpare       = 350_951
 )
 
 // The per-call bounds of the bridged call log. See [MaxBridgeCallBytes].
