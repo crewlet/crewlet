@@ -119,8 +119,8 @@ func (s *Store) Named(n int64) {
 }
 
 // Unlimited is this store with its puts held to no storage limit, for bytes
-// the limit already holds (ADR-0199): an upload's, which its reservation
-// holds.
+// the limit already holds or never counts (ADR-0199): an upload's, which its
+// reservation holds, and a maintenance rewrite of what the rows already name.
 func (s *Store) Unlimited() *Store {
 	u := *s
 	u.room = nil

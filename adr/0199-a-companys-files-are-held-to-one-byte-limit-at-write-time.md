@@ -44,6 +44,10 @@ it at write time, against a count of its own rows.**
   again, and bytes a presigned put brings are held from the intent. A record
   that names reserved bytes counts them as stored on its node before the hold
   lets them go.
+- **Rewrites are not held.** The Gitlet compactor's puts (a merge, an
+  expunge's rewrite, a published layer) store what the rows already name, or
+  a derived layer no count names, so a company over its limit still compacts
+  and expunges what it deleted.
 - **Nothing is kept without a limit.** A node with no limit set counts no
   put, so the default costs no memory.
 - **Unknown refuses.** A limit, count or ledger that cannot be read refuses
