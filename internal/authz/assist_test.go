@@ -318,11 +318,12 @@ func TestTheHumanOnlyListIsExactlyTheIntendedSet(t *testing.T) {
 		t.Errorf("the human-only list is %v, want %v: a verb joins or leaves it in a "+
 			"reviewed diff here", got, want)
 	}
-	// THE FAMILIES, so a later verb of one is held by its prefix.
+	// THE FAMILIES, so a later verb of one is held by its prefix: a seat's
+	// browser among them, whose every verb shows its pages or holds its agent off.
 	family := func(a authz.Action) bool {
 		s := string(a)
 		for _, prefix := range []string{"assistant.", "iam.credential.", "iam.session.",
-			"iam.signin."} {
+			"iam.signin.", "executors.browser."} {
 			if strings.HasPrefix(s, prefix) {
 				return true
 			}
@@ -335,8 +336,8 @@ func TestTheHumanOnlyListIsExactlyTheIntendedSet(t *testing.T) {
 			continue
 		}
 		if class, _ := authz.AssistOf(a); class != authz.AssistNever {
-			t.Errorf("%s is a ceremony or a verb of the assistant's own, and answers %q "+
-				"for the assistant", a, class)
+			t.Errorf("%s is a ceremony, a verb of the assistant's own or one of a seat's "+
+				"browser, and answers %q for the assistant", a, class)
 		}
 		if !strings.HasPrefix(string(a), "assistant.") {
 			continue
