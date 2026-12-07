@@ -123,15 +123,16 @@
 // a shim, so a case of another cell drives one it started in a container, over
 // `docker exec -i`, with the same client; [Box.Shim] hands a case whose
 // subject is the bytes the shim's stdio itself. A case waits on what the box's
-// supervisor records ([Box.AwaitSupervisor]), never on the time, and reads
-// what still runs on a box's profile ([Box.Browsers]). It reaches the live
-// view as a job's relay does, over relay.sock ([Box.DialRelay]): it writes
-// the relay's records and reads the supervisor's, each kept in the order it
-// came and held to the socket's bounds, and acknowledges each frame as it
-// comes where it plays a relay whose posts are answered at once. A case
-// holds a model's call open ([MCP.Begin]), awaiting or cancelling it, and a
-// call awaiting its page runs until the case lets the page answer
-// ([HeldPage]).
+// supervisor records and logs ([Box.AwaitSupervisor], [Box.AwaitLogged]),
+// never on the time, and reads what still runs on a box's profile
+// ([Box.Browsers]). It reaches the live view as a job's relay does, over
+// relay.sock ([Box.DialRelay]): it writes the relay's records and reads the
+// supervisor's, each kept in the order it came and held to the socket's bounds,
+// and acknowledges each frame as it comes where it plays a relay whose posts
+// are answered at once. A case holds a model's call open ([MCP.Begin]),
+// awaiting or cancelling it, and a call awaiting its page runs until the case
+// lets the page answer ([HeldPage]), whose pages tell the case what reached
+// them by beacon.
 //
 // # The bridge's side
 //
@@ -152,11 +153,12 @@
 // A case places a person's hold through the fake bridge and lets it go
 // ([FakeBridge.Place], [FakeBridge.Release]), each answering the held poll and
 // every later one at a level above, as a hub states a hold and its end, with
-// any commands queued beside it in the same answer; [FakeBridge.Command]
-// queues commands alone. Each is numbered from 1 a hub and carried by every
-// answer past its poll's after, with the cursor, as a hub's are. A hub of an
-// older build ([FakeBridge.Older]) refuses a poll naming after and answers
-// with no cursor or commands, as a seat moved to such a node meets.
+// any commands queued beside it in the same answer; [FakeBridge.Command] queues
+// commands alone, a person's batch in the engine's own type among them
+// (internal/browser's Batch.Command). Each is numbered from 1 a hub and carried
+// by every answer past its poll's after, with the cursor, as a hub's are. A hub
+// of an older build ([FakeBridge.Older]) refuses a poll naming after and
+// answers with no cursor or commands, as a seat moved to such a node meets.
 //
 // # What a dead test binary leaves
 //

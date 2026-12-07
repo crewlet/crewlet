@@ -2,10 +2,11 @@
 // a rev that rises with every document the boot makes, what the browser is
 // doing, its tabs, each address without a user name or password, each title
 // without control characters, and the control's fields beside them, its hold
-// and what pages ask (each dialog, and the file chooser, of a tab it lists),
-// the whole fitted to its byte bound in the contract's order, dialogs'
-// messages from the last dialog, then addresses to origins and then titles,
-// from the last tab, measured as the bytes the relay will post.
+// and what pages ask (each dialog, the popup select offered, and the file
+// chooser, of a tab it lists), the whole fitted to its byte bound in the
+// contract's order, the select's options from the last, dialogs' messages
+// from the last dialog, then addresses to origins and then titles, from the
+// last tab, measured as the bytes the relay will post.
 // internal/browser/boxhelper/live's package doc carries the argument.
 
 // RUNNING is what the browser is doing, by the supervisor's state: a state
@@ -14,7 +15,8 @@ export const RUNNING = Object.freeze({ ready: "running", restarting: "restarting
 
 // States makes the documents of one box, rev counted per boot. bounds is
 // launch.json's state, and control its control, whose dialogs, dialog_chars
-// and default_chars bound the dialogs a document lists.
+// and default_chars bound the dialogs a document lists, and label_chars a
+// select's labels.
 export class States {
   constructor(bounds, control) {
     this.bounds = bounds
@@ -26,7 +28,9 @@ export class States {
   // make is the next document of boot, running and tabs ({title, url,
   // front, loading, crashed, id}, in order), and fields, the control's: its
   // hold, and the dialogs ({id, tab, type, message, default}, the page in
-  // view's first, each word as its page wrote it) and file chooser ({tab,
+  // view's first, each word as its page wrote it), select ({id, tab, cut,
+  // options: [{value, label, selected, disabled}]}, at most control.options of
+  // them, each value within control.value_bytes) and file chooser ({tab,
   // multiple}) pages ask, each listed only where the document lists its tab;
   // fitted.
   make(boot, running, tabs, fields = {}) {
@@ -38,7 +42,7 @@ export class States {
     const listed = tabs.slice(0, this.bounds.max_tabs)
     const front = tabs.find((tab) => tab.front)
     if (front !== undefined && !listed.includes(front)) listed[listed.length - 1] = front
-    const { dialogs, file_chooser: chooser, ...rest } = fields
+    const { dialogs, select, file_chooser: chooser, ...rest } = fields
     const doc = {
       v: 1,
       boot,
@@ -56,6 +60,7 @@ export class States {
     }
     const named = new Set(listed.map((tab) => tab.id))
     if (dialogs !== undefined) doc.dialogs = dialogsOf(dialogs, named, this.control)
+    if (select !== undefined && named.has(select.tab)) doc.select = selectOf(select, this.control)
     if (chooser !== undefined && named.has(chooser.tab)) {
       doc.file_chooser = { tab: chooser.tab, multiple: chooser.multiple }
     }
@@ -77,6 +82,24 @@ function dialogsOf(dialogs, named, bounds) {
       ...messageOf(d.message, bounds.dialog_chars),
       default: defaultOf(d.default, bounds.default_chars),
     }))
+}
+
+// selectOf is the popup select offered as a document lists it, which takes
+// one value, as a select drawing its options as a popup does: each label as
+// a title reads (titleOf), its first bounds.label_chars code points; each
+// value as the page wrote it, which a choice names exactly.
+function selectOf(select, bounds) {
+  return {
+    id: select.id,
+    tab: select.tab,
+    cut: select.cut,
+    options: select.options.map((o) => ({
+      value: o.value,
+      label: titleOf(o.label, bounds.label_chars).title,
+      selected: o.selected,
+      disabled: o.disabled,
+    })),
+  }
 }
 
 // LINE_CONTROLS are the C0 and C1 controls and DEL but the line feed and the
@@ -182,13 +205,20 @@ export function posted(doc) {
   return Buffer.byteLength(JSON.stringify(doc))
 }
 
-// fit is doc within bytes: each dialog's message, from the last dialog, cut
-// by what it is over, then each address, from the last tab, replaced by its
+// fit is doc within bytes: the select's options, from the last, left out,
+// marking it cut, then each dialog's message, from the last dialog, cut by
+// what it is over, then each address, from the last tab, replaced by its
 // origin, then each title, from the last tab, cut by what it is over, until it
 // fits. Origins and empty titles of the most tabs, beside the most dialogs
-// with no message, fit far inside the bound.
+// with no message and a select of no option, fit far inside the bound.
 export function fit(doc, bytes) {
   let over = posted(doc) - bytes
+  const options = doc.select?.options ?? []
+  while (options.length > 0 && over > 0) {
+    over -= Buffer.byteLength(JSON.stringify(options.pop())) + (options.length > 0 ? 1 : 0)
+    doc.select.cut = true
+  }
+  over = posted(doc) - bytes
   const dialogs = doc.dialogs ?? []
   for (let i = dialogs.length - 1; i >= 0 && over > 0; i--) {
     const short = shortened(dialogs[i].message, over)

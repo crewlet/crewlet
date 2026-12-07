@@ -255,8 +255,16 @@ const UNTOLD_MAX = 64
 const REPORTED_MAX = 1000
 
 // KEPT_MAX is the most frames config.json may let the screen keep of those
-// it sent: a thousand, where the engine's are 64, so more is no engine's.
+// it sent, answers of an epoch the control keep, events a batch carry and
+// options a select's offer list: a thousand, where the engine's are 64, 64,
+// 64 and 500, so more is no engine's.
 const KEPT_MAX = 1000
+
+// CLICKS_MAX is the most clicks config.json may let one press count: ten,
+// where the engine lets three, and DELTA_MAX the largest wheel delta, in CSS
+// pixels: ten times the engine's 10,000. More of either is no engine's.
+const CLICKS_MAX = 10
+const DELTA_MAX = 100_000
 
 // WORDS are config.json's words: the closing words and those the tabs are
 // told in, each the engine's, more with one %d, the count.
@@ -433,6 +441,15 @@ function liveBounds(config, file) {
     dialogs: [1, TABS_MAX],
     dialog_chars: [0, SIZE_MAX],
     default_chars: [0, SIZE_MAX],
+    gap_ms: [1, BOUND_MAX],
+    records: [1, KEPT_MAX],
+    event_ms: [1, BOUND_MAX],
+    batch_events: [1, KEPT_MAX],
+    clicks: [1, CLICKS_MAX],
+    wheel_delta: [1, DELTA_MAX],
+    options: [1, KEPT_MAX],
+    label_chars: [1, SIZE_MAX],
+    value_bytes: [1, SIZE_MAX],
   })
   if (control !== "") refuseAt("control", control)
   if (!isObject(config.words)) refuseAt("words")

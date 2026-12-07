@@ -152,18 +152,24 @@ func TestTheBoxIsWrittenTheEmbeddedHelperThenAConfigNamingIt(t *testing.T) {
 	frames, _ := config["frames"].(map[string]any)
 	state, _ := config["state"].(map[string]any)
 	relay, _ := config["relay"].(map[string]any)
+	mcp, _ := config["mcp"].(map[string]any)
 	// A person's control's bounds are read where they are declared: the lease
 	// class's TTL and its count of ends from coord, never a copy, so a box
 	// keeps a hold no longer than the seat's holder states one, and as many
-	// ends untold as the hub keeps for it; and the dialogs a state lists from
-	// the bounds the hub reads them to.
+	// ends untold as the hub keeps for it; the dialogs a state lists, and a
+	// person's input, from the bounds the hub reads them to; and a person's
+	// event bounded as the model's action is.
 	for block, want := range map[string]map[string]any{
 		"control": {"arm_limit_ms": int(browser.ArmLimit / time.Millisecond),
 			"ttl_max_ms": int(coord.BrowserControlTTL / time.Millisecond), "words_bytes": browser.MaxHoldWordsBytes,
 			"untold": coord.MaxBrowserControlEnds, "report_bytes": browser.MaxOutcomeBytes - len(`,"hubs":`) - 16,
 			"report_origins": browser.MaxReportOrigins, "origin_bytes": browser.MaxOriginBytes,
 			"report_tabs": browser.MaxReportTabs, "dialogs": browser.MaxDialogs,
-			"dialog_chars": browser.MaxDialogMessageChars, "default_chars": browser.MaxTitleChars},
+			"dialog_chars": browser.MaxDialogMessageChars, "default_chars": browser.MaxTitleChars,
+			"gap_ms": int(browser.InputBudget / time.Millisecond), "records": browser.MaxOutcomeRecords,
+			"event_ms": count(mcp, "action_ms"), "batch_events": browser.MaxBatchEvents,
+			"clicks": browser.MaxClicks, "wheel_delta": browser.MaxWheelDelta, "options": browser.MaxSelectOptions,
+			"label_chars": browser.MaxTitleChars, "value_bytes": browser.MaxOptionValueBytes},
 		"frames": {"quality": browser.FrameQuality, "max_width": browser.MaxFrameWidth,
 			"max_height": browser.MaxFrameHeight, "max_bytes": browser.MaxFrameBytes,
 			"meta_bytes": browser.MaxFrameMetaBytes, "jpeg_header_bytes": browser.JPEGHeaderBytes,
@@ -314,7 +320,11 @@ func TestAConfigOfAnotherLiveShapeIsRefusedWhole(t *testing.T) {
 		{"control", "origin_bytes", 0}, {"control", "report_tabs", "16"},
 		{"control", "dialogs", 0}, {"control", "dialogs", 1001}, {"control", "dialogs", nil},
 		{"control", "dialog_chars", -1}, {"control", "dialog_chars", "1000"}, {"control", "default_chars", nil},
-		{"control", "default_chars", 1.5},
+		{"control", "default_chars", 1.5}, {"control", "gap_ms", 0}, {"control", "gap_ms", nil},
+		{"control", "records", 0}, {"control", "records", 1001}, {"control", "event_ms", "5000"},
+		{"control", "batch_events", 0}, {"control", "batch_events", 1001}, {"control", "clicks", 11},
+		{"control", "clicks", 0}, {"control", "wheel_delta", 100_001}, {"control", "options", nil},
+		{"control", "options", 1001}, {"control", "label_chars", 0}, {"control", "value_bytes", -1},
 		{"words", "", nil}, {"words", "closing", nil}, {"words", "closing", ""}, {"words", "closing", 4},
 		{"words", "closing", strings.Repeat("x", browser.MaxHoldWordsBytes+1)}, {"words", "tabs", nil},
 		{"words", "opened", ""}, {"words", "closed", 4}, {"words", "more", "And more tabs."},

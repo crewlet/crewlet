@@ -2,8 +2,9 @@
 // tab id of its boot, a DevTools session of the helper's own, its title, read
 // for every page at once on the clock and as a page loads, its address,
 // whether it loads and whether it crashed; the page in view, which follows
-// the model's own tab calls, since no page's state says which is shown; and
-// what is told every page's opening, closing and main frame's commits.
+// the model's own tab calls, since no page's state says which is shown, but
+// stays the person's while pinned; and what is told every page's opening,
+// closing, main frame's commits and coming into view.
 // internal/browser/boxhelper/live's package doc carries the argument.
 
 import { on, send } from "./cdp.mjs"
@@ -20,8 +21,8 @@ const BLANK = "about:blank"
 const TAB_LINE = /^- ([0-9]+):( \(current\))? \[/
 
 // tabsListed is what a browser_tabs answer lists in its Result section: how
-// many tabs, and the current one's index and line; undefined for an answer
-// that lists them out of order or names two current.
+// many tabs, each one's line, and the current one's index and line; undefined
+// for an answer that lists them out of order or names two current.
 export function tabsListed(answer) {
   const items = Array.isArray(answer?.content) ? answer.content : []
   const lines = items
@@ -29,20 +30,26 @@ export function tabsListed(answer) {
     .flatMap((item) => item.text.split("\n"))
   const start = lines.indexOf("### Result")
   if (start < 0) return undefined
-  let count = 0
+  const listed = []
   let current
   for (const line of lines.slice(start + 1)) {
     if (line.startsWith("### ")) break
     const m = TAB_LINE.exec(line)
     if (m === null) continue
-    if (Number(m[1]) !== count) return undefined
+    if (Number(m[1]) !== listed.length) return undefined
     if (m[2] !== undefined) {
       if (current !== undefined) return undefined
-      current = { index: count, line }
+      current = { index: listed.length, line }
     }
-    count += 1
+    listed.push(line)
   }
-  return { count, current }
+  return { count: listed.length, current, lines: listed }
+}
+
+// shows is whether a browser_tabs answer's line names record's address, as
+// the server lists a tab.
+export function shows(line, record) {
+  return line.includes(`](${record.page.url()})`)
 }
 
 // Pages is the registry. boot is the supervisor's, and newBoot draws another
@@ -65,14 +72,16 @@ export class Pages {
     this.generation = 0
     this.stops = []
     this.observer = undefined
+    this.pinned = false
   }
 
   // observe tells observer of every page from now on: opened(record) as it
   // is added, then committed(record, url) for the address it holds unless
   // that is the empty document every page begins on, since a popup is added
   // once its first navigation has committed; committed at each commit of
-  // its main frame after; and closed(record) as it closes, every page closing
-  // as the browser served is forgotten.
+  // its main frame after; closed(record) as it closes, every page closing
+  // as the browser served is forgotten; and viewed(record) as a page, or
+  // none, comes into view. Each is optional.
   observe(observer) {
     this.observer = observer
   }
@@ -81,7 +90,7 @@ export class Pages {
   // thrown into the registry's own work.
   tell(kind, record, url) {
     try {
-      this.observer?.[kind](record, url)
+      this.observer?.[kind]?.(record, url)
     } catch (err) {
       this.log("observer_failed", { kind, error: describe(err) })
     }
@@ -299,13 +308,14 @@ export class Pages {
     }
     const order = this.records.filter((r) => r.page.context() === this.persistent)
     this.mirror = { job, order, current: order[0], contexts: new Set([this.persistent]) }
-    this.see(order[0])
+    if (!this.pinned) this.see(order[0])
   }
 
   // told is a browser_tabs call of job's that moved the server's current
   // tab, with its answer: the tab it lists current, at its index in the
-  // connection's own order, comes into view, once the count and the address
-  // agree; a disagreement leaves the view where it was.
+  // connection's own order, becomes the server's and, unless pinned, comes
+  // into view, once the count and the address agree; a disagreement leaves
+  // both where they were.
   told(job, action, answer) {
     const m = this.mirror
     if (m === undefined || m.job !== job) return
@@ -314,18 +324,36 @@ export class Pages {
       return this.log("tabs_disagree", { action, listed: listed?.count ?? null, kept: m.order.length })
     }
     const record = listed.current === undefined ? undefined : m.order[listed.current.index]
-    if (record !== undefined && !listed.current.line.includes(`](${record.page.url()})`)) {
+    if (record !== undefined && !shows(listed.current.line, record)) {
       return this.log("tabs_disagree", { action, listed: listed.count, kept: m.order.length })
     }
     m.current = record
-    this.see(record)
+    if (!this.pinned) this.see(record)
+  }
+
+  // pin keeps the page in view the person's while their hold holds: the
+  // model's own moves keep the mirror of its server's tabs and move no view;
+  // a page another opens, and a closing page in view, still move it. unpin
+  // gives the view back to the model's moves.
+  pin() {
+    this.pinned = true
+  }
+
+  unpin() {
+    this.pinned = false
   }
 
   // see puts record in view, or none.
   see(record) {
     if (this.view === record) return
     this.view = record
+    this.tell("viewed", record)
     this.changed()
+  }
+
+  // byID is the open page whose tab id is id, or undefined.
+  byID(id) {
+    return this.records.find((r) => r.id === id)
   }
 
   // nextID is the next tab id of the boot; past ID_MAX a new boot is drawn
