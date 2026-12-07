@@ -591,7 +591,7 @@ func (a *App) storageCount(r *http.Request) *coord.StorageCount {
 	}
 	count, found, err := a.operate.Storage.StorageCount(r.Context())
 	if err != nil {
-		log.Warn("operate_storage_count_unread", "error", err)
+		log.WarnContext(r.Context(), "operate_storage_count_unread", "error", err)
 		return nil
 	}
 	if !found {
