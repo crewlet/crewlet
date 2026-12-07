@@ -1,8 +1,9 @@
 /**
  * How long a suite waits before it calls something hung: one bound for a
- * wait (`findBy…`, `waitFor`, and Vitest's own wait through `eventually`),
- * set in `setup.ts` and `settle.ts`, and one each for a whole case and a hook,
- * set in `vitest.config.ts` and again in `vitest.layout.config.ts`.
+ * wait (`findBy…`, `waitFor`, Vitest's own wait through `eventually`, and a
+ * page laid out in a real browser through `laidOut`), set in `setup.ts`,
+ * `settle.ts` and `laidOut.ts`, and one each for a whole case and a hook, set
+ * in `vitest.config.ts` and again in `vitest.layout.config.ts`.
  * `environment.test.tsx` holds all three to what they produce,
  * `environment.layout.test.tsx` the layout suites' case and hook, and
  * `budgets.test.ts` holds every suite to them: no case, hook or wait names a
@@ -53,9 +54,10 @@ export const WAIT_BOUND_MS = 10_000;
  * the stylesheet scan in `styles/classes.test.ts`, once the slowest at 5.5 s,
  * 1.6 s. Twice the worst is 15 s, inside the three waits.
  *
- * The layout suites run under it too. Their slowest case, a page region's
- * sweep of seventy-one widths, took 25.6 s in a whole layout run on a
- * heavily loaded twelve-core machine, past browser mode's own 15 s.
+ * The layout suites run under it too. Their slowest case, half a page
+ * region's sweep of widths laid out at each, took 10.8 s under the same
+ * load, twice which is inside the bound, and at most 18.9 s in whole layout
+ * runs under heavier ones.
  */
 export const CASE_BOUND_MS = 30_000;
 

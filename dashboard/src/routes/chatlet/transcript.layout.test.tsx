@@ -25,6 +25,7 @@ import { createRoot, type Root } from "react-dom/client";
 
 import { InertWebSocket, LayoutClient, actsApplied } from "~/test/layout.tsx";
 import { ADA } from "~/test/chat.tsx";
+import { laidOut } from "~/test/laidOut.ts";
 import { eventually } from "~/test/settle.ts";
 
 import { ReadCursors } from "./cursor.ts";
@@ -102,6 +103,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** `n` frames: a reader's pace between two steps down the room, never a wait for the page. */
 const frames = (n: number) =>
   new Promise<void>((resolve) => {
     const step = (left: number) =>
@@ -132,11 +134,11 @@ test("reading down a long room, the page moves the scroll only at the foot, and 
 
   // To the very start of the room, and settled there.
   const native = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
-  for (let i = 0; i < 10; i++) {
+  await eventually(async () => {
     native.set!.call(log, 0);
-    await frames(3);
-  }
-  expect(log.querySelector('[data-message-id="m-1"]')).toBeTruthy();
+    await laidOut();
+    expect(log.querySelector('[data-message-id="m-1"]')).toBeTruthy();
+  });
 
   // Every scroll the PAGE makes from here on, told apart from the reader's.
   const writes: { from: number; to: number }[] = [];
@@ -153,11 +155,15 @@ test("reading down a long room, the page moves the scroll only at the foot, and 
   const STEP = 120;
   const room = log.scrollHeight - log.clientHeight;
   let steps = 0;
+  // A QUICK READER, a step every two frames: the page answers one step while
+  // the next lands, and what it writes is recorded either way.
   while (log.scrollHeight - log.clientHeight - log.scrollTop > 1 && steps < 400) {
     native.set!.call(log, (native.get!.call(log) as number) + STEP);
     steps++;
     await frames(2);
   }
+  // READ ONCE THE PAGE HAS SETTLED: a scroll it makes after the last step counts too.
+  await laidOut();
   delete (log as { scrollTop?: number }).scrollTop;
 
   // The reader walked the whole room, never thrown to the foot.

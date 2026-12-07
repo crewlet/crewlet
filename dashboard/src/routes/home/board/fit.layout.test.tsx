@@ -4,6 +4,7 @@
  * browser, through the board's own frame and stylesheets.
  */
 import "~/test/layout.tsx";
+import { laidOut } from "~/test/laidOut.ts";
 import { afterEach, expect, test } from "vitest";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -20,10 +21,6 @@ afterEach(() => {
   root = null;
   host = null;
 });
-
-async function frames() {
-  for (let i = 0; i < 4; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
-}
 
 /** A board cell `rows` tall (null: its content's) holding a widget of `items` rows. */
 async function mount(rows: number | null, items: number) {
@@ -53,7 +50,7 @@ async function mount(rows: number | null, items: number) {
     ),
   );
   await document.fonts.ready;
-  await frames();
+  await laidOut();
   const frame = host.querySelector<HTMLElement>(".crewlet-arrange-frame")!;
   const card = host.querySelector<HTMLElement>(".home-widget")!;
   const list = host.querySelector<HTMLElement>(".crewlet-list")!;

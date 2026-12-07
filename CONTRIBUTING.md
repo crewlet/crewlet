@@ -290,7 +290,10 @@ stylesheets where a built page does (`src/test/layout.tsx`): the app's sheet,
 the design system's rules among it, after every screen's own sheet, so a
 screen's rule that sizes or restyles a design-system box loses there as it does
 for a reader. Ask the design system for the state instead (a prop), or style an
-element of the screen's own.
+element of the screen's own. A case waits for the page it measures with
+`laidOut` (`src/test/laidOut.ts`), until two whole frames in a row change
+nothing in the document and nothing in it moves, never for a count of frames,
+which a page still reacting on a loaded machine outlasts.
 
 Run the dashboard's suites through `npm test` (or `npm test -- <file>` for one
 file, `npm run test:watch` for the watch loop), and its benchmarks (a `.bench.ts`

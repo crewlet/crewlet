@@ -9,6 +9,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { pinZoneForTest } from "~/lib/prefs.ts";
 import { InertWebSocket, LayoutClient, unevenCardRows } from "~/test/layout.tsx";
+import { laidOut } from "~/test/laidOut.ts";
 import { EntryPage } from "./EntryPage.tsx";
 import { MODELS_NOW, MODELS_ORG, at, modelEntry, modelsData, signIn } from "./fixtures.ts";
 
@@ -55,7 +56,7 @@ async function mount(width: number) {
     ),
   );
   await document.fonts.ready;
-  for (let i = 0; i < 5; i++) await new Promise((r) => requestAnimationFrame(r));
+  await laidOut();
   return host;
 }
 

@@ -7,14 +7,15 @@
  * measured to take on a loaded machine and written down beside the figure
  * with the measurement it came from, and set where each is used: `testTimeout`
  * and `hookTimeout` in vitest.config.ts and again in vitest.layout.config.ts,
- * the wait's as testing-library's `asyncUtilTimeout` in `test/setup.ts`, and
- * the wait's again as the bound `eventually` hands Vitest's own wait, in
- * `test/settle.ts`. A case that sets its own is a second budget beside those,
- * with a figure nobody re-measures: it is how a loop of forty mounts came to
- * carry thirty seconds while the rest of the suite ran out of five, and how
- * the rich editor's longest document came to carry three times the suite's.
- * A case that needs more than the suite's bound is split or made cheaper
- * instead, and this refuses the other way out by name:
+ * the wait's as testing-library's `asyncUtilTimeout` in `test/setup.ts`, the
+ * wait's again as the bound `eventually` hands Vitest's own wait, in
+ * `test/settle.ts`, and as where `test/laidOut.ts` gives up. A case that sets
+ * its own is a second budget beside those, with a figure nobody re-measures:
+ * it is how a loop of forty mounts came to carry thirty seconds while the
+ * rest of the suite ran out of five, and how the rich editor's longest
+ * document came to carry three times the suite's. A case that needs more
+ * than the suite's bound is split or made cheaper instead, and this refuses
+ * the other way out by name:
  *
  *  - a third argument to `test`, `it`, `describe` or `suite`, in any of their
  *    forms (`test.each(rows)(…)`, `test.skip(…)`), or a `timeout` in the

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { InertWebSocket, LayoutClient, actsApplied } from "~/test/layout.tsx";
+import { laidOut } from "~/test/laidOut.ts";
 import type { DecisionSubject } from "~/lib/decisions.ts";
 import { eventually } from "~/test/settle.ts";
 import { DecisionList } from "./DecisionRow.tsx";
@@ -126,7 +127,7 @@ async function mount(width: number) {
     ),
   );
   await document.fonts.ready;
-  for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+  await laidOut();
   const row = host.querySelector<HTMLElement>(".decision-item")!;
   const words = row.querySelector<HTMLElement>(".decision-text")!;
   const sub = row.querySelector<HTMLElement>(".decision-sub")!;
@@ -192,7 +193,7 @@ test("answering in a fitted list keeps the ask being answered in view, alone", a
     ),
   );
   await document.fonts.ready;
-  for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+  await laidOut();
   const change = await eventually(() => {
     const b = Array.from(host!.querySelectorAll("button")).find((x) => x.textContent === "Change");
     if (!b || b.hasAttribute("disabled") || b.getAttribute("aria-disabled") === "true")
